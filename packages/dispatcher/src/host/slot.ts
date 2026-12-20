@@ -1,7 +1,6 @@
 // Scope: each attempt of the host, as it is on disk. Each step is written before
 // it is taken, so whatever kills this process, the next one knows what may have
-// happened. It never continues an attempt: it ends what is left of it and
-// gives the work back.
+// happened. It resolves what an attempt left before it takes more work.
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { WorkOfferedEvent } from "@jig/protocol/contract";

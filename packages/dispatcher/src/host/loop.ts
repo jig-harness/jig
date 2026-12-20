@@ -3,13 +3,14 @@
 // while attempts run, because that is how a stop arrives at once.
 import { HubRefusal } from "@jig/protocol/enrollment-failure";
 import { type HostPorts, hostAttempts, type Taken } from "./attempt.ts";
-import { CLEANUP_MS } from "./harness.ts";
-import { isDisowned, mayAnswerLater } from "./hub.ts";
-import { pause } from "./lease.ts";
+import { type CancelReason, CLEANUP_MS } from "./harness.ts";
+import { isDisowned, mayAnswerLater, type ReleaseReason } from "./hub.ts";
+import { keepLease, pause } from "./lease.ts";
 import { endLeftover } from "./process.ts";
+import type { ResumePublication } from "./publication.ts";
 import { openRunners } from "./runners.ts";
 import { openSeats } from "./seats.ts";
-import type { Held, Offer } from "./slot.ts";
+import type { Held, Offer, Slot } from "./slot.ts";
 import { statusReport } from "./status.ts";
 
 const RETRY_MS = 5_000;
@@ -20,6 +21,7 @@ type Feed = Awaited<ReturnType<HostPorts["hub"]["feed"]>>;
 export interface LoopPorts extends HostPorts {
   /** Become the host's one process: the hub fences every earlier one. */
   readonly takeOver: () => Promise<unknown>;
+  readonly resume?: ResumePublication;
 }
 
 /** How the lease of an attempt ends that an earlier process held. */
@@ -62,7 +64,8 @@ export async function runHost(
       }
   }
 
-  /** End the attempts an earlier process held. None is ever continued. */
+  /** End the attempts an earlier process held, except an approved
+   * publication that was saved: that one goes on. */
   async function recover() {
     const left = slots.held();
     // Only the process that claimed can learn what a lost answer said, so ask
@@ -86,8 +89,46 @@ export async function runHost(
       if (!held || held.phase === "claiming") continue;
       const { workId, attempt } = held.grant;
       log("recovered", { workId, attempt, phase: held.phase });
-      await attempts.release(slot, held.offer, held.grant, reasonOf(held));
+      const resume = held.phase === "launched" && ports.resume?.(held);
+      if (resume) resumePublication(slot, held, resume);
+      else await attempts.release(slot, held.offer, held.grant, reasonOf(held));
     }
+  }
+
+  /** Carry on with a saved publication. Its agent has ended, so it counts
+   * only toward the host's limit. */
+  function resumePublication(
+    slot: Slot,
+    { offer, grant }: Exclude<Held, { phase: "claiming" }>,
+    resume: NonNullable<ReturnType<ResumePublication>>,
+  ) {
+    const leave = seats.hold();
+    const stoppedAttempt = new AbortController();
+    const signal = AbortSignal.any([ending, stoppedAttempt.signal]);
+    let reason: ReleaseReason = "completed";
+    const stop = (why: CancelReason) => {
+      log("stopping", { workId: grant.workId, reason: why });
+      reason = why === "work-stopped" ? "stopped" : "host-shutdown";
+      stoppedAttempt.abort(why);
+    };
+    const lease = keepLease(hub, clock, grant, stop, true);
+    const ended = (async () => {
+      try {
+        {
+          await using kept = lease;
+          kept.renewNow();
+          await resume({
+            signal,
+            obstacle: kept.obstacle,
+            recheck: kept.renewNow,
+          });
+        }
+        if (!ending.aborted) await attempts.release(slot, offer, grant, reason);
+      } finally {
+        leave();
+      }
+    })();
+    void keepTrack({ renewNow: lease.renewNow, ended });
   }
 
   const open = new Set<Taken>();

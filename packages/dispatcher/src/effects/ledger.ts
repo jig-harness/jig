@@ -122,6 +122,7 @@ const PASSING = new Set([
   "recovery-paused",
   "quarantine-active",
   "deadline-passed",
+  "withdrawn-before-handoff",
   "never-reserved",
   "stale-revision",
 ]);
@@ -492,7 +493,7 @@ export function effectLedger(options: LedgerOptions) {
   async function admit(
     begun: EffectTry,
     digest: string,
-  ): Promise<{ admitted: boolean; effect: EffectTry }> {
+  ): Promise<{ expiresAtMs?: number; effect: EffectTry }> {
     let effect = begun;
     try {
       const { request } = begun;
@@ -526,18 +527,20 @@ export function effectLedger(options: LedgerOptions) {
         receipt.hostId === hostId &&
         receipt.incarnation === incarnation &&
         now() < receipt.receiptExpiresAtMs;
-      return { admitted, effect };
+      return {
+        effect,
+        ...(admitted ? { expiresAtMs: receipt.receiptExpiresAtMs } : {}),
+      };
     } catch (error) {
       const code = hubCode(error);
       const { step } = effect;
       if (step === "reserving" && error instanceof HubRefusal)
         return {
-          admitted: false,
           effect: journal.move(effect, "not-started", { code }),
         };
       if (step === "consuming")
-        return { admitted: false, effect: journal.burn(effect, now(), code) };
-      return { admitted: false, effect };
+        return { effect: journal.burn(effect, now(), code) };
+      return { effect };
     }
   }
 
@@ -581,6 +584,7 @@ export function effectLedger(options: LedgerOptions) {
     lease: AttemptLease,
     asked: Effect,
     handOver: (effect: EffectTry) => Promise<HandedOver>,
+    beforeHandOver?: () => Promise<void>,
   ): Promise<EffectOutcome> {
     const { workId, attempt } = lease;
     const slot = slotOf(asked);
@@ -598,11 +602,23 @@ export function effectLedger(options: LedgerOptions) {
       effectDigest: digest,
     } as Reserve;
     const { incarnation } = options.identity();
-    const { admitted, effect } = await admit(
+    const { expiresAtMs, effect } = await admit(
       journal.begin(slot, incarnation, request),
       digest,
     );
-    if (!admitted) return outcome(await close(effect));
+    if (expiresAtMs === undefined) return outcome(await close(effect));
+    try {
+      if (beforeHandOver) await beforeHandOver();
+    } catch (error) {
+      // The durable journal still says consuming. Prove the admission unused
+      // before returning the check's failure to its caller.
+      await close(journal.burn(effect, now(), "withdrawn-before-handoff"));
+      throw error;
+    }
+    if (now() >= expiresAtMs)
+      return outcome(
+        await close(journal.burn(effect, now(), "deadline-passed")),
+      );
     const spent = journal.spend(
       effect,
       now(),
@@ -629,7 +645,8 @@ export function effectLedger(options: LedgerOptions) {
       lease: AttemptLease,
       effect: Effect,
       handOver: (effect: EffectTry) => Promise<HandedOver>,
-    ) => inTurn(() => run(lease, effect, handOver)),
+      beforeHandOver?: () => Promise<void>,
+    ) => inTurn(() => run(lease, effect, handOver, beforeHandOver)),
 
     /** The worker ended and nothing of it still runs. */
     exited: (

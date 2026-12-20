@@ -19,7 +19,7 @@ import { type HostConfig, readHostConfig } from "./config.ts";
 import { hostHub } from "./hub.ts";
 import { runHost } from "./loop.ts";
 import { holdAlone, isInUnit, openGroup, StillRunning } from "./process.ts";
-import { hostEffects } from "./publication.ts";
+import { hostEffects, type ResumePublication } from "./publication.ts";
 import { CLAUDE_SIGN_IN } from "./runners.ts";
 import { openSlots } from "./slot.ts";
 import { hostUnit, REPLACED } from "./unit.ts";
@@ -47,7 +47,7 @@ type Effects = (
 ) => Pick<
   HostPorts,
   "ledger" | "finish" | "refuses" | "over" | "publicationApproved"
->;
+> & { readonly resume?: ResumePublication };
 
 /** Take the agent's sign-in out of this process's environment, which git and
  * gh inherit. */

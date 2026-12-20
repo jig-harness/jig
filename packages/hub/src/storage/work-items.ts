@@ -1,6 +1,7 @@
 // Scope: source items as work: each with its order, newest attempt, live offer
 // and the holds and stops in force. A read names the repositories it may see
 // first; an item outside them is found no more than one that does not exist.
+import { publicationRefusals } from "@jig/protocol/publication-preview";
 import { sql } from "drizzle-orm/sql";
 import { first, type Queries, readQuery, storedInteger } from "./connection.ts";
 import { type SkippedRunner, skippedRunners } from "./host.ts";
@@ -33,6 +34,7 @@ export interface WorkAttempt {
   readonly terminal: string | null;
   /** The model its agent runs. Absent until the agent was started. */
   readonly model?: string;
+  readonly refusal?: string;
   /** Absent until it has a result. */
   readonly publication?: PublicationWithApproval;
 }
@@ -130,13 +132,18 @@ export function workItemOperations(db: Queries, now: () => number) {
       proposal: string | null;
       generation: bigint;
       model: string | null;
+      refusal: string | null;
     }>(
       db,
       sql`SELECT attempt_no,host_id,expires_ms,granted_ms,terminal,proposal,
           (SELECT generation FROM instance_root WHERE singleton=1) AS generation,
           (SELECT json_extract(e.target_body,'$.model') FROM effect AS e
             WHERE e.p=a.p AND e.work_id=a.work_id AND e.attempt_no=a.attempt_no
-              AND e.effect_kind='launch' AND e.consumed_ms IS NOT NULL LIMIT 1) AS model
+              AND e.effect_kind='launch' AND e.consumed_ms IS NOT NULL LIMIT 1) AS model,
+          (SELECT json_extract(c.arguments,'$.refusal') FROM control_request AS c
+            WHERE c.p=a.p AND c.target=a.work_id AND c.action='hold' AND c.actor='hub'
+            AND c.request_id LIKE 'refused:%' AND json_extract(c.arguments,'$.attempt')=a.attempt_no
+            LIMIT 1) AS refusal
         FROM attempt AS a
         WHERE p='work' AND work_id=${workId} ORDER BY attempt_no DESC LIMIT 1`,
     );
@@ -150,6 +157,9 @@ export function workItemOperations(db: Queries, now: () => number) {
       now(),
       storedInteger(row.generation, "authority generation", 1),
     );
+    const refusal = Object.entries(publicationRefusals).find(
+      ([code]) => code === row.refusal,
+    )?.[1];
     return {
       grantedAtMs: storedInteger(row.granted_ms, "attempt.granted_ms"),
       attempt: {
@@ -158,6 +168,7 @@ export function workItemOperations(db: Queries, now: () => number) {
         leaseExpiresAtMs: storedInteger(row.expires_ms, "attempt.expires_ms"),
         terminal: row.terminal,
         ...(row.model === null ? {} : { model: row.model }),
+        ...(refusal ? { refusal } : {}),
         ...(publication ? { publication } : {}),
       },
     };

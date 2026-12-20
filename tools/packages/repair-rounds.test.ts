@@ -560,7 +560,9 @@ test.skipIf(isSkipped)(
             { checkName: "gates", logExcerpt: "line\n##[error]Lint is red." },
           ],
         });
-        await world.says("Repairing: round 1 of 5 is running");
+        await world.says(
+          "Repairing: round 1 of 5 (Claude, claude-sonnet-5-5) is running",
+        );
         review.open("PRRT_two", "And this?");
         await world.tell();
         signalIsolatedAgent(suite);
@@ -749,7 +751,9 @@ test.skipIf(isSkipped)(
           baseSha: older,
           mergeableState: "dirty",
         });
-        await world.says("Resolving a conflict: round 1 of 5 is running");
+        await world.says(
+          "Resolving a conflict: round 1 of 5 (Claude, claude-sonnet-5-5) is running",
+        );
         const base = forge.commit("main", "And more.\n", "MORE.md");
         // The next round merges the older commit instead of the one it was
         // given, which would lose what came after it.
@@ -972,7 +976,9 @@ test.skipIf(isSkipped)(
         review.check("FAILURE");
         await world.tell();
         await agentEvent(suite, "staying");
-        await world.says("Repairing: round 1 of 5 is running");
+        await world.says(
+          "Repairing: round 1 of 5 (Claude, claude-sonnet-5-5) is running",
+        );
 
         // A person merges it as it is. The round ends and changes nothing.
         const tracker = openTracker(forge, REPO);
