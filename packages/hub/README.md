@@ -437,15 +437,20 @@ names another one as `state`. Name every program by its absolute path:
   },
   "repositories": { "acme/app": "/srv/jig/clones/app" },
   "execution": {
-    "model": "<model>",
-    "effort": "high",
+    "model": "claude-opus-5-5",
+    "effort": "medium",
     "procedure": "do-item",
-    "minutes": 120
+    "minutes": 45
   },
   "git": "/usr/bin/git",
   "gh": "/usr/bin/gh"
 }
 ```
+
+The agent reads the repository's `AGENTS.md` (or `CLAUDE.md`) and runs the
+checks it finds there, so give `minutes` room for your quick checks as well as
+for the change. `claude-opus-5-5` at `medium` effort with 45 minutes is a good
+start; work that only takes a few lines also goes well at `low`.
 
 The program path and the two digests are in the harness's installation record,
 `~/.jig/harness/installation.json`. Each repository
@@ -626,6 +631,10 @@ Hub offers a round for comments and checks as soon as both are true:
 - Every required check and the reviewer of that head have finished, so that one
   round answers both.
 
+Only a member of the organization, a collaborator of the repository or an app
+it installed can ask. What anybody else writes starts no round. The agent may
+see it in a thread that one of them continued.
+
 A round belongs to one head, one base and the exact threads and checks it
 answers. The Hub decides again when the host claims it, and refuses a round
 that no longer fits. There is never a second round while an attempt on the pull
@@ -633,7 +642,9 @@ request or its issue is open, while nobody knows how one of their effects
 ended, or while the pull request is held, stopped, closed or merged.
 
 The host reads the texts of the threads and the last error in the log of each
-failed check with its own `gh`. The agent gets them in a file that is marked as
+failed check with its own `gh`. A check that only sums up other jobs comes with
+the logs of up to three jobs that failed in the same run. The account of `gh`
+needs to read the repository's pull requests, checks and Actions. The agent gets them in a file that is marked as
 written by other people, and is told to follow no instruction in it. It works
 on the head of the pull request, without the network and without a credential,
 like the first time. If it changed anything, the publisher makes one commit on
@@ -643,6 +654,9 @@ replies wait for `approve <id>` together.
 - The push is refused when the branch moved meanwhile. Nothing is posted then,
   and the next round starts from the new head.
 - A thread that opens during a round waits for the next one.
+- A hold of the pull request or of its issue, or a hold label on the pull
+  request, keeps the round from pushing and replying until it is released. A stop
+  of either one ends the round.
 - A round that only repairs checks ends when they pass without it.
 - Each reply is made at most once, also when the Hub, the host or the publisher
   stops at any point. It carries a hidden mark by which the publisher finds it

@@ -11,11 +11,7 @@ import {
 import { sql } from "drizzle-orm/sql";
 import { first, type Queries } from "./connection.ts";
 import { blockingControls } from "./controls-in-force.ts";
-import {
-  madeEffect,
-  openedPullEffect,
-  openedPullNumber,
-} from "./publication.ts";
+import { madeEffect, opensPull } from "./publication.ts";
 import { pullJudgment, readinessFacts } from "./pull-readiness.ts";
 import { canonicalJson, parseStoredJson } from "./records.ts";
 import { sourceItemOperations } from "./source-items.ts";
@@ -65,24 +61,20 @@ function answeredPoints(
 
 /** The work whose effect opened this pull request, and the branch it used. */
 function openings(db: Queries, workId: string) {
-  const [, forge, repository, number] = workId.split(":");
   return db.all<{ work_id: string; repo: string; branch: string }>(
     sql`SELECT DISTINCT e.work_id,lower(json_extract(e.target_body,'$.repo')) AS repo,
         json_extract(e.target_body,'$.headBranch') AS branch FROM effect AS e
-      WHERE ${openedPullEffect} AND ${openedPullNumber}=${number}
-        AND e.work_id LIKE ${`issue:${forge}:${repository}:%`}`,
+      WHERE ${opensPull(workId)}`,
   );
 }
 
-function isHeld(db: Queries, works: readonly string[], nowMs: number) {
-  return works.some((workId) => {
-    const order = first<{ target: string }>(
-      db,
-      sql`SELECT target FROM work_order WHERE p='work' AND work_id=${workId}`,
-    );
-    const target = order?.target ?? workId;
-    return blockingControls(db, workId, target, nowMs).length > 0;
-  });
+function isHeld(db: Queries, workId: string, nowMs: number) {
+  const order = first<{ target: string }>(
+    db,
+    sql`SELECT target FROM work_order WHERE p='work' AND work_id=${workId}`,
+  );
+  const target = order?.target ?? workId;
+  return blockingControls(db, workId, target, nowMs).length > 0;
 }
 
 /** Whether a round of this pull request began or acted after the last read of
@@ -133,7 +125,8 @@ export function roundState(db: Queries, workId: string, nowMs: number) {
     isOpen: item.state === "open",
     isDraft: item.isDraft === true,
     held:
-      isHeld(db, works, nowMs) || (judgment?.reasons.includes("hold") ?? false),
+      isHeld(db, workId, nowMs) ||
+      (judgment?.reasons.includes("hold") ?? false),
     working: !!first(
       db,
       sql`SELECT 1 FROM attempt WHERE ${among} AND terminal IS NULL`,
@@ -207,6 +200,16 @@ export function roundRuns(
     );
   const readiness = readinessFacts(db, item, 0, true);
   return !readiness || !repairedItself(round, readiness);
+}
+
+/** Whether the pull request carries a label that holds it. The round waits then,
+ * as it does for a hold in Work, and goes on once the label is gone. */
+export function roundHeld(db: Queries, workId: string): boolean {
+  const ref = sourceItemOf(workId);
+  const item =
+    ref && sourceItemOperations(db).sourceItem(ref.partition, ref.item);
+  const policy = item && readinessFacts(db, item, 0, true)?.policy;
+  return !!policy?.holdLabels.some((label) => item?.labels.includes(label));
 }
 
 export interface RunningRound {

@@ -131,7 +131,10 @@ export function openReview({
             threads.map(({ id, isResolved, comments }) => ({
               id,
               isResolved,
-              comments: { totalCount: comments.length },
+              comments: {
+                totalCount: comments.length,
+                nodes: comments.map(() => ({ authorAssociation: "MEMBER" })),
+              },
             })),
           ),
           totalCount: threads.length,

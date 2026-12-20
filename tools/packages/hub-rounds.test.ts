@@ -38,21 +38,34 @@ const ROUND = `pull:${FORGE}:${REPO_ID}:7`;
 const digest = `sha256:${"6".repeat(64)}`;
 const repositories = [{ repositoryId: String(REPO_ID), repoId: REPO }];
 
-/** A review at the head, with each thread at its number of comments. */
-const review = (
-  threads: Readonly<Record<string, number>>,
-  more: Record<string, unknown> = {},
-) => ({
+type Author = "member" | "app" | "stranger";
+const WRITERS: Readonly<Record<Author, object>> = {
+  member: { authorAssociation: "MEMBER", author: { __typename: "User" } },
+  app: { authorAssociation: "NONE", author: { __typename: "Bot" } },
+  stranger: { authorAssociation: "NONE", author: { __typename: "User" } },
+};
+/** The comments of each thread: how many of a member's, or who wrote them. */
+type Threads = Readonly<Record<string, number | readonly Author[]>>;
+const written = (comments: Threads[string]) =>
+  typeof comments === "number"
+    ? Array.from({ length: comments }, () => "member" as const)
+    : comments;
+
+/** A review at the head. */
+const review = (threads: Threads, more: Record<string, unknown> = {}) => ({
   mergeable: "MERGEABLE",
   reviewDecision: null,
   witnessComments: list([]),
   latestOpinionatedReviews: list([]),
   reviewThreads: {
     ...list(
-      Object.entries(threads).map(([id, totalCount]) => ({
+      Object.entries(threads).map(([id, comments]) => ({
         id,
         isResolved: false,
-        comments: { totalCount },
+        comments: {
+          totalCount: written(comments).length,
+          nodes: written(comments).map((author) => WRITERS[author]),
+        },
       })),
     ),
     totalCount: Object.keys(threads).length,
@@ -135,13 +148,6 @@ async function pullOnHub() {
     ...on,
     ledger,
     end,
-    renew: ({ workId, attempt, leaseId }: Lease) =>
-      store.renewLeases({
-        ...host,
-        authorityGeneration: 1,
-        nowMs: scratch.clock.now(),
-        leases: [{ workId, attempt, leaseId }],
-      }),
     /** Ask the Hub for an effect as a host without a ledger would. */
     reserve(
       { workId, attempt, leaseId, evidenceRevision }: Lease,
@@ -164,10 +170,7 @@ async function pullOnHub() {
       });
     },
     /** Let the Hub read the pull request as it is now. */
-    async read(
-      threads: Readonly<Record<string, number>>,
-      more?: Record<string, unknown>,
-    ) {
+    async read(threads: Threads, more?: Record<string, unknown>) {
       scratch.advance(1_000);
       reads.answer("JigPullReadiness", () =>
         success({
@@ -222,6 +225,16 @@ async function pullOnHub() {
             evidenceRevision: evidence,
           }
         : claim.code;
+    },
+    /** What the host learns when it renews the lease. */
+    async renew({ workId, attempt, leaseId }: Lease) {
+      const renewed = await store.renewLeases({
+        ...host,
+        authorityGeneration: 1,
+        leases: [{ workId, attempt, leaseId }],
+        nowMs: scratch.clock.now(),
+      });
+      return renewed.ok ? renewed.value[0] : renewed.code;
     },
     async [Symbol.asyncDispose]() {
       ledger[Symbol.dispose]();
@@ -339,9 +352,14 @@ test("an offered round ends when what it answers changes", async () => {
 
 test("a change request with a text of its own asks for a round", async () => {
   await using on = await pullOnHub();
-  const requests = (commit: string, body: string) => ({
+  const requests = (
+    commit: string,
+    body: string,
+    author: Author = "member",
+  ) => ({
     latestOpinionatedReviews: list([
       {
+        ...WRITERS[author],
         id: "review-1",
         state: "CHANGES_REQUESTED",
         body,
@@ -352,6 +370,8 @@ test("a change request with a text of its own asks for a round", async () => {
   await on.read({}, requests("9".repeat(40), "Do it again."));
   expect(on.due()).toEqual([]);
   await on.read({}, requests(HEAD, ""));
+  expect(on.due()).toEqual([]);
+  await on.read({}, requests(HEAD, "Do it again.", "stranger"));
   expect(on.due()).toEqual([]);
   await on.read({}, requests(HEAD, "Do it again."));
   expect(on.due()).toEqual([ROUND]);
@@ -388,6 +408,65 @@ test("a held pull request gets no round", async () => {
   expect(on.due()).toEqual([]);
 });
 
+test("only somebody of the repository or an app of it can start a round", async () => {
+  await using on = await pullOnHub();
+  await on.read({ "thread-1": ["stranger"] });
+  expect(on.due()).toEqual([]);
+  await on.read({ "thread-1": ["app"] });
+  expect(on.due()).toEqual([ROUND]);
+  // What a stranger adds is for nobody, and keeps nobody else's question back.
+  await on.read({ "thread-1": ["app", "stranger"] });
+  expect(await on.offer()).toMatchObject({ ok: true });
+  const lease = await on.claim();
+  assert(typeof lease === "object", String(lease));
+  recordProposal(on.hub, lease);
+  expect(
+    await on.ledger.perform(lease, reply("thread-1"), async () => ({
+      applied: {
+        kind: "forge-write-applied",
+        forgeRecordId: "PRRC_1",
+        observedAtMs: 1,
+      },
+    })),
+  ).toMatchObject({ state: "applied" });
+  expect(await on.end(lease)).toMatchObject({ ok: true });
+  await on.read({ "thread-1": ["app", "member", "stranger"] });
+  expect(on.due()).toEqual([]);
+  await on.read({ "thread-1": ["app", "member", "stranger", "member"] });
+  expect(on.due()).toEqual([ROUND]);
+});
+
+test("a hold or stop of the issue, or a label, reaches the round that runs", async () => {
+  await using on = await pullOnHub();
+  await on.read({ "thread-1": 1 });
+  expect(await on.offer()).toMatchObject({ ok: true });
+  const lease = await on.claim();
+  assert(typeof lease === "object", String(lease));
+  recordProposal(on.hub, lease);
+  const ask = async () => {
+    const asked = await on.reserve(lease, moved(HEAD));
+    return asked.ok ? "reserved" : asked.code;
+  };
+  const updatedAt = "2026-12-16T11:30:00Z";
+  const labels = list([{ name: "jig:hold" }]);
+  await on.read({ "thread-1": 1 }, { labels, updatedAt });
+  expect(await ask()).toBe("stale-evidence");
+  expect(await on.renew(lease)).toMatchObject({ stopReason: "hold" });
+  await on.read({ "thread-1": 1 }, { updatedAt: "2026-12-16T11:31:00Z" });
+  expect(await on.renew(lease)).toMatchObject({ status: "renewed" });
+  for (const action of ["hold", "stop"] as const) {
+    await on.hub.hub.recordWorkControl({
+      requestId: `control-${action}`,
+      target: ISSUE,
+      action,
+      actor: "operator",
+      revision: 1,
+    });
+    expect(await ask()).toBe("stale-evidence");
+    expect(await on.renew(lease)).toMatchObject({ stopReason: action });
+  }
+});
+
 test("a push lets a conflict round outlive its base only while it counts", async () => {
   const conflicting = { mergeable: "CONFLICTING" };
   const later = {
@@ -415,7 +494,7 @@ test("a push lets a conflict round outlive its base only while it counts", async
       await on.ledger.perform(lease, moved(HEAD), async () => ended),
     ).toMatchObject({ state });
     await on.read({}, later);
-    expect(await on.renew(lease)).toMatchObject({ value: [renewal] });
+    expect(await on.renew(lease)).toMatchObject(renewal);
   }
 });
 

@@ -28,7 +28,7 @@ import {
 } from "./records.ts";
 import { blockingControls } from "./controls-in-force.ts";
 import type { DriveRound } from "../drives/round.ts";
-import { roundRuns, roundStands } from "./drive-rounds.ts";
+import { roundHeld, roundRuns, roundStands } from "./drive-rounds.ts";
 import { offerEvidenceMatches, pickupBlocked } from "./source-reads.ts";
 import {
   type SourcePosition,
@@ -503,7 +503,7 @@ export function currentAttemptEvidence(
   return (
     inputs.every(({ partition }) => readHead(tx, partition) !== undefined) &&
     (round
-      ? roundRuns(tx, { workId, attempt, round })
+      ? !roundHeld(tx, workId) && roundRuns(tx, { workId, attempt, round })
       : inputs.every((position) => startedEvidenceMatches(tx, position)))
   );
 }

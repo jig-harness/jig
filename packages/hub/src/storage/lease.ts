@@ -10,7 +10,7 @@ import {
   storedInteger,
   unchanged,
 } from "./connection.ts";
-import { roundOfAttempt, roundRuns } from "./drive-rounds.ts";
+import { roundHeld, roundOfAttempt, roundRuns } from "./drive-rounds.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import { type CheckedHost, decidedNow, quarantined } from "./records.ts";
 import {
@@ -151,7 +151,7 @@ function renewed(
   tx.run(
     sql`UPDATE attempt SET expires_ms=${leaseExpiresAtMs} WHERE p='work' AND lease_id=${leaseId}`,
   );
-  return controls.includes("hold")
+  return controls.includes("hold") || (round && roundHeld(tx, workId))
     ? { leaseId, status: "work-stopped", stopReason: "hold", leaseExpiresAtMs }
     : { leaseId, status: "renewed", leaseExpiresAtMs };
 }

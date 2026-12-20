@@ -43,6 +43,7 @@ const MAX_BYTES = 64 << 20;
 /** What is kept of a log after the last error it names. */
 const AFTER_ERROR = 2_048;
 const MAX_COMMENTS = 50;
+const MAX_OTHER_JOBS = 3;
 const PATH = /^(?!.*\.\.)[A-Za-z0-9._/-]{1,256}$/;
 
 const OF_PULL = "pullRequest { number repository { nameWithOwner } }";
@@ -103,8 +104,16 @@ function threadOf(
   };
 }
 
-/** The end of a log, and the part that leads to its last error. */
-function excerpt(log: string): string {
+/** The lines of a log that name a failure. A test runner prints them long before
+ * the error that ends its job. */
+function failuresIn(text: string, limit: number): string {
+  const lines = text.match(/^.*(?:\(fail\)|\bFAILED\b|\berror\b).*$/gim) ?? [];
+  const named = [...new Set(lines)].join("\n").slice(0, limit - 64);
+  return named && `[Lines that name a failure]\n${named}\n[The end]\n`;
+}
+
+/** What names a log's failures, and the part that leads to its last error. */
+function excerpt(log: string, limit = LOG_LIMIT): string {
   const text = Bun.stripANSI(log).replace(
     /^\uFEFF?\d{4}-\d\d-\d\dT[\d:.]+Z /gm,
     "",
@@ -112,10 +121,10 @@ function excerpt(log: string): string {
   const error = text.lastIndexOf("##[error]");
   const end =
     error === -1 ? text.length : Math.min(text.length, error + AFTER_ERROR);
-  return text
-    .slice(Math.max(0, end - LOG_LIMIT), end)
-    .toWellFormed()
-    .trim();
+  const isWhole = end <= limit;
+  const named = isWhole ? "" : failuresIn(text, Math.floor(limit / 4));
+  const start = isWhole ? 0 : end - limit + named.length;
+  return (named + text.slice(start, end)).toWellFormed().trim();
 }
 
 export function roundReader(
@@ -142,12 +151,56 @@ export function roundReader(
     );
   }
 
+  /** Undefined when GitHub or gh does not give it. */
+  async function given(...args: string[]): Promise<string | undefined> {
+    try {
+      return await api(...args);
+    } catch (error) {
+      if (!(error instanceof ProgramFailed) || limits.signal.aborted)
+        throw error;
+      return undefined;
+    }
+  }
+
+  /** A job's log has colors, which gh prints only when it is told to. A gh
+   * that is too old to be told prints them anyway. */
+  async function jobLog(id: string): Promise<string> {
+    const path = `repos/${repo}/actions/jobs/${id}/logs`;
+    const log = await given("--allow-escape-sequences", path);
+    return log ?? (await given(path)) ?? "";
+  }
+
+  /** The log of a job, and of the jobs that failed in the same run: a required
+   * check is often a last job that only says that another one failed. */
+  async function runLogs(id: string): Promise<string> {
+    const own = await jobLog(id);
+    const job = await given(`repos/${repo}/actions/jobs/${id}`);
+    // Somebody may have run the failed jobs again since.
+    const { run_id: run, run_attempt: tried } = object(job && JSON.parse(job));
+    const jobs =
+      typeof run === "number" &&
+      typeof tried === "number" &&
+      (await given(
+        `repos/${repo}/actions/runs/${run}/attempts/${tried}/jobs?per_page=100`,
+      ));
+    const others = list(jobs && object(JSON.parse(jobs)).jobs)
+      .filter((one) => one.conclusion === "failure" && String(one.id) !== id)
+      .slice(0, MAX_OTHER_JOBS);
+    if (!others.length) return own;
+    const limit = Math.floor(LOG_LIMIT / (others.length + 1)) - 256;
+    const parts = [excerpt(own, limit)];
+    for (const { id: other, name } of others)
+      parts.push(
+        `[The job "${clip(String(name), 128)}" of the same run failed too]\n${excerpt(await jobLog(String(other)), limit)}`,
+      );
+    return parts.join("\n\n");
+  }
+
   /** What the check says of its failure. A log can be gone, and the check is
    * red all the same. */
   async function logOf({ provider, runId }: FailedCheck): Promise<string> {
     if (!/^\d+$/.test(runId)) return "";
-    if (provider === "github-actions")
-      return await api(`repos/${repo}/actions/jobs/${runId}/logs`);
+    if (provider === "github-actions") return await runLogs(runId);
     const { output } = object(
       JSON.parse(await api(`repos/${repo}/check-runs/${runId}`)),
     );
