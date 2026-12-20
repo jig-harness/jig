@@ -32,7 +32,7 @@ test.skipIf(
     import { join } from "node:path";
     import { setupWorktreeFixture } from ${JSON.stringify(join(import.meta.dir, "worktree-fixture.ts"))};
     import { worktreesKind } from ${JSON.stringify(join(harness, "gc/kinds/worktrees.ts"))};
-    import { processWorktreeRoot } from ${JSON.stringify(join(plugin, "shared/process-worktree-owner.ts"))};
+    import { processWorktreeRoot } from ${JSON.stringify(join(harness, "shared/process-worktree-owner.ts"))};
     import { ownIdentity } from ${JSON.stringify(join(plugin, "shared/liveness.ts"))};
     const root = ${JSON.stringify(root)};
     const f = setupWorktreeFixture(root);

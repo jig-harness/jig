@@ -551,7 +551,7 @@ else process.exitCode = 1;
   const probe = join(consumer, "probe.ts");
   writeFileSync(
     probe,
-    `import { defaultConfigPath, loadLadder } from ${JSON.stringify(join(shared, "review-threads", "ladder.ts"))}; const loaded = await loadLadder(defaultConfigPath()); console.log(JSON.stringify({path: defaultConfigPath(), valid: loaded.config !== null, anomaly: loaded.anomaly}));\n`,
+    `import { defaultConfigPath, loadLadder } from ${JSON.stringify(join(harnessSkills, "../shared/review-threads/ladder.ts"))}; const loaded = await loadLadder(defaultConfigPath()); console.log(JSON.stringify({path: defaultConfigPath(), valid: loaded.config !== null, anomaly: loaded.anomaly}));\n`,
   );
   const ladder = spawnSync(process.execPath, ["--no-install", probe], {
     cwd: consumer,

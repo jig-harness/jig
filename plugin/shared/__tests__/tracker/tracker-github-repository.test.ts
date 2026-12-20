@@ -203,7 +203,10 @@ describe("an opened GitHub tracker", () => {
     dir = null;
   });
 
-  const TRACKER = join(import.meta.dir, "..", "..", "..", "shared", "tracker");
+  const TRACKER = join(
+    import.meta.dir,
+    "../../../../packages/harness/src/shared/tracker",
+  );
 
   /** Open the tracker in a child whose `gh` is `gh`, and run `use` on it. */
   function runTracker(scratch: string, gh: string, use: string, args = "") {

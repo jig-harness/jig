@@ -167,11 +167,7 @@ describe("issue_tracker.github", () => {
       const consumer = repo("consumer", "https://github.com/acme/consumer.git");
       const modules = join(
         import.meta.dir,
-        "..",
-        "..",
-        "..",
-        "shared",
-        "tracker",
+        "../../../../packages/harness/src/shared/tracker",
       );
       const r = Bun.spawnSync(
         [
@@ -366,13 +362,7 @@ describe("GitHub transport", () => {
       writeFakeProgram(join(dir, "gh"), script);
       const transport = join(
         import.meta.dir,
-        "..",
-        "..",
-        "..",
-        "shared",
-        "tracker",
-        "github",
-        "transport.ts",
+        "../../../../packages/harness/src/shared/tracker/github/transport.ts",
       );
       const child = Bun.spawn(
         [

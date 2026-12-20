@@ -8,7 +8,8 @@ import {
 } from "../../../../packages/harness/src/shared/tracker/linear-credential-routes.ts";
 
 const PLUGIN = join(import.meta.dir, "..", "..", "..");
-const TRACKER = join(PLUGIN, "shared", "tracker");
+const HARNESS = join(PLUGIN, "../packages/harness/src");
+const TRACKER = join(HARNESS, "shared", "tracker");
 
 /** Every TypeScript source file under `dir`, tests and other trackers' adapters aside. */
 function sources(dir: string): string[] {
@@ -29,7 +30,7 @@ function sources(dir: string): string[] {
 }
 
 /** The files that send Linear documents: the adapter's own, and any other that takes a Linear transport. */
-const linearFiles = sources(PLUGIN).filter((file) => {
+const linearFiles = [...sources(PLUGIN), ...sources(HARNESS)].filter((file) => {
   const text = readFileSync(file, "utf8");
   return (
     (file.startsWith(TRACKER) && /[/\\]linear[^/\\]*\.ts$/.test(file)) ||

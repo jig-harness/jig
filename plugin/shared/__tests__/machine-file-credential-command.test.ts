@@ -22,9 +22,7 @@ import {
 
 const RESOLVER = join(
   import.meta.dir,
-  "..",
-  "machine-file",
-  "provider-credential.ts",
+  "../../../packages/harness/src/shared/machine-file/provider-credential.ts",
 );
 
 describe("the credential command's program and search path", () => {
