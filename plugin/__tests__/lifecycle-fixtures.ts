@@ -29,7 +29,7 @@ import { type AgentState, writeAgentFakes } from "./agent-fakes.ts";
 /** How long the git commands that set a machine up may take together. */
 const SETUP_TIMEOUT = 60_000;
 /** How long one `jig` command may take. */
-const JIG_TIMEOUT = 60_000;
+export const JIG_TIMEOUT = 60_000;
 /** How long removing one machine's root may take. */
 const REMOVAL_TIMEOUT = 120_000;
 

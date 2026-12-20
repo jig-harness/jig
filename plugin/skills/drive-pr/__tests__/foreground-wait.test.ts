@@ -37,8 +37,10 @@ import {
   byPlatform,
 } from "../../../../lib/test-helpers/windows-skip.ts";
 import {
+  awaitPidFile,
   capturedCommand,
   capturedRunner,
+  readPidFile,
 } from "./foreground-wait-observation.ts";
 
 const SCRIPT = resolve(import.meta.dir, "../scripts/foreground-wait.ts");
@@ -93,10 +95,8 @@ describe("foreground-wait.ts", () => {
     const gens = readdirSync(stateRoot()).filter((n) => /^gen-\d+$/.test(n));
     return join(stateRoot(), gens.sort().at(-1) as string);
   };
-  const pidOf = (name: string): number | null => {
-    const f = join(latestGen(), name);
-    return existsSync(f) ? Number.parseInt(readFileSync(f, "utf8"), 10) : null;
-  };
+  const pidOf = (name: string): number | null =>
+    readPidFile(join(latestGen(), name));
   // Children are stopped before their state directory goes, so a late runner
   // never writes into a deleted directory and a failed assertion leaks nothing.
   afterEach(async () => {
@@ -390,15 +390,9 @@ describe("foreground-wait.ts", () => {
         },
         0,
       );
-      const ready = Date.now() + 20000;
-      while (
-        (pidOf("cmd.pid") === null || !existsSync(bg)) &&
-        Date.now() < ready
-      )
-        await sleepMs(20);
+      const descendant = await awaitPidFile(bg, 20_000);
+      const command = await awaitPidFile(join(latestGen(), "cmd.pid"), 20_000);
       const runner = pidOf("runner.pid") as number;
-      const command = pidOf("cmd.pid") as number;
-      const descendant = Number(readFileSync(bg, "utf8"));
       await capturedCommand(ack, [command, descendant]);
       const targets = await capturedRunner(runner, [command, descendant]);
       const cancellation = byPlatform(
@@ -473,16 +467,10 @@ describe("foreground-wait.ts", () => {
         ),
         0,
       );
-      const ready = Date.now() + 20000;
       const pidFile = join(cwd, "stubborn.pid");
-      while (
-        (!existsSync(pidFile) || pidOf("cmd.pid") === null) &&
-        Date.now() < ready
-      )
-        await sleepMs(20);
+      const stubborn = await awaitPidFile(pidFile, 20_000);
+      const command = await awaitPidFile(join(latestGen(), "cmd.pid"), 20_000);
       expect(existsSync(pidFile)).toBe(true);
-      const stubborn = Number(readFileSync(pidFile, "utf8"));
-      const command = pidOf("cmd.pid") as number;
       const captured = await capturedCommand(capture, [command, stubborn]);
       const identity = captured.find((target) => target.pid === stubborn);
       expect(identity?.start).toBeTruthy();
@@ -873,11 +861,8 @@ describe("foreground-wait.ts", () => {
           runnerExited = true;
         });
         try {
-          const readyDeadline = Date.now() + 10_000;
-          while (!existsSync(marker) && Date.now() < readyDeadline)
-            await sleepMs(20);
+          const pid = await awaitPidFile(marker, 10_000);
           expect(existsSync(marker)).toBe(true);
-          const pid = Number(readFileSync(marker, "utf8"));
           if (mode === "unknown live identity")
             writeFileSync(
               snapshotFile,

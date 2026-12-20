@@ -11,7 +11,7 @@ import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { skipsOnWindows } from "../../lib/test-helpers/windows-skip.ts";
-import { type Machine, machine } from "./lifecycle-fixtures.ts";
+import { jigTestTimeout, type Machine, machine } from "./lifecycle-fixtures.ts";
 import { agreeingWithListing } from "../runtime/scoped-installs.ts";
 
 const onWindows = skipsOnWindows(
@@ -35,6 +35,15 @@ interface RecordEntry {
   gitCommitSha?: string;
 }
 
+/** How long one worktree-setup `git` command may take. */
+const GIT_TIMEOUT = 30_000;
+/** `worktrees()` runs three `git` commands (`init`, `commit`, `worktree add`). */
+const WORKTREES_TIMEOUT = 3 * GIT_TIMEOUT;
+
+/** Machine setup, the three worktree `git` commands, and `jigs` commands. */
+const worktreeTestTimeout = (jigs: number): number =>
+  jigTestTimeout(jigs) + WORKTREES_TIMEOUT;
+
 /** Runs git in `cwd` with the machine's environment, failing the test on an error. */
 function git(m: Machine, cwd: string, ...args: string[]): void {
   const result = Bun.spawnSync(["git", ...args], {
@@ -42,7 +51,7 @@ function git(m: Machine, cwd: string, ...args: string[]): void {
     env: m.env,
     stdout: "pipe",
     stderr: "pipe",
-    timeout: 30_000,
+    timeout: GIT_TIMEOUT,
   });
   expectSpawnExit(result, 0);
 }
@@ -193,6 +202,7 @@ test.skipIf(onWindows)(
       expect.objectContaining({ id: "plugin:claude:scopes", status: "pass" }),
     );
   },
+  worktreeTestTimeout(2),
 );
 
 test.skipIf(onWindows)(
@@ -215,6 +225,7 @@ test.skipIf(onWindows)(
     );
     expect(entries(record).map((e) => e.version)).toEqual(["0.2.0", "0.2.0"]);
   },
+  worktreeTestTimeout(1),
 );
 
 test.skipIf(onWindows)(
@@ -250,6 +261,7 @@ test.skipIf(onWindows)(
     expect(scopedUpdates(m)).toHaveLength(1);
     expect(entries(record).map((e) => e.version)).toEqual(["0.3.0", "0.3.0"]);
   },
+  jigTestTimeout(1),
 );
 
 test.skipIf(onWindows)(
@@ -276,6 +288,7 @@ test.skipIf(onWindows)(
     ).toEqual(["unchanged", "unchanged"]);
     expect(entries(record).map((e) => e.version)).toEqual(["0.3.0", "0.3.0"]);
   },
+  worktreeTestTimeout(2),
 );
 
 test.skipIf(onWindows)(
@@ -297,6 +310,7 @@ test.skipIf(onWindows)(
     expect(claude?.outcome).toBe("missing");
     expect(claude?.scoped?.map((r) => r.outcome)).not.toContain("left");
   },
+  worktreeTestTimeout(1),
 );
 
 test.skipIf(onWindows)(
@@ -314,6 +328,7 @@ test.skipIf(onWindows)(
     expect(rewritten?.version).toBe("0.3.0");
     expect(rewritten?.gitCommitSha).toBeUndefined();
   },
+  worktreeTestTimeout(1),
 );
 
 test.skipIf(onWindows)(
@@ -334,6 +349,7 @@ test.skipIf(onWindows)(
     expect(other?.version).toBe("0.1.0");
     expect(other?.gitCommitSha).toBe("commit-of-another-upgrade");
   },
+  worktreeTestTimeout(1),
 );
 
 test.skipIf(onWindows)(
@@ -361,6 +377,7 @@ test.skipIf(onWindows)(
     );
     expect(entries(record).map((e) => e.version)).toEqual(["0.3.0", "0.1.0"]);
   },
+  worktreeTestTimeout(1),
 );
 
 test.skipIf(onWindows)(
@@ -390,6 +407,7 @@ test.skipIf(onWindows)(
     ]);
     expect(entries(record).map((e) => e.version)).toEqual(["0.3.0", "0.3.0"]);
   },
+  worktreeTestTimeout(1),
 );
 
 test("a recorded target whose version, folder or commit differs from the listing is dropped from the snapshot", () => {

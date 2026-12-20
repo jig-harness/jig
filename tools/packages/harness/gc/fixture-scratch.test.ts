@@ -16,6 +16,7 @@ import {
   identityOf,
   reapOwnedIdentities,
 } from "../../../../lib/test-reap-children.ts";
+import { Defect } from "../../../../plugin/shared/outcome.ts";
 import { writeScratchOwner } from "../../../../plugin/shared/scratch-owner.ts";
 import { scratchKind } from "../../../../packages/harness/src/gc/kinds/scratch.ts";
 import { runCollection } from "../../../../packages/harness/src/gc/runner.ts";
@@ -24,6 +25,33 @@ const registration = resolve(
   import.meta.dir,
   "../../../../plugin/shared/test-fixture-registry.ts",
 );
+
+function parseReadyPid(path: string): number | null {
+  if (!existsSync(path)) return null;
+  try {
+    const parsed = JSON.parse(readFileSync(path, "utf8")) as {
+      pid?: unknown;
+    };
+    return typeof parsed.pid === "number" &&
+      Number.isInteger(parsed.pid) &&
+      parsed.pid > 0
+      ? parsed.pid
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+async function awaitReadyPid(path: string, ms = 10_000): Promise<number> {
+  const deadline = performance.now() + ms;
+  for (;;) {
+    const pid = parseReadyPid(path);
+    if (pid !== null) return pid;
+    if (performance.now() >= deadline)
+      throw new Defect(`${path} did not receive a ready pid within ${ms}ms`);
+    await Bun.sleep(20);
+  }
+}
 function setup(opaque = false, outside = false) {
   const base = mkdtempSync(join(tmpdir(), "gc-fixture-"));
   const root = join(base, "scope-dead");
@@ -110,9 +138,15 @@ test.skipIf(
       const child = Bun.spawn([process.execPath, "-e", source], {
         stdout: "ignore", stderr: "ignore", env: { ...process.env },
       });
-      const deadline = Date.now() + 10000;
-      while (!(await Bun.file(${JSON.stringify(ready)}).exists())) {
-        if (Date.now() >= deadline) {
+      const deadline = performance.now() + 10000;
+      for (;;) {
+        try {
+          const parsed = JSON.parse(await Bun.file(${JSON.stringify(ready)}).text());
+          if (typeof parsed?.pid === "number" && Number.isInteger(parsed.pid) && parsed.pid > 0) break;
+        } catch {
+          // The child has not finished writing the readiness record yet.
+        }
+        if (performance.now() >= deadline) {
           child.kill();
           throw new Error("fixture child did not acknowledge its registration");
         }
@@ -129,9 +163,7 @@ test.skipIf(
         },
       );
       expectSpawnExit(runner, 0);
-      const { pid } = JSON.parse(readFileSync(ready, "utf8")) as {
-        pid: number;
-      };
+      const pid = await awaitReadyPid(ready, 10_000);
       identity = await identityOf(pid);
       expect(identity).not.toBeNull();
 
@@ -155,11 +187,9 @@ test.skipIf(
         await Bun.sleep(20);
       expect(await identityOf(pid)).toBeNull();
     } finally {
-      if (!identity && existsSync(ready)) {
-        const { pid } = JSON.parse(readFileSync(ready, "utf8")) as {
-          pid: number;
-        };
-        identity = await identityOf(pid);
+      if (!identity) {
+        const pid = parseReadyPid(ready);
+        if (pid !== null) identity = await identityOf(pid);
       }
       if (identity) await reapOwnedIdentities([identity]);
       rmSync(f.base, { recursive: true, force: true });

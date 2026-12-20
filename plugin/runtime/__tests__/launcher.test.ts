@@ -20,6 +20,7 @@ import {
   writeClaudeFake,
   writeManifest,
 } from "../../../lib/test-helpers/release-record.ts";
+import { Defect } from "../../shared/outcome.ts";
 import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
 import {
   claudePluginDirectory,
@@ -324,11 +325,13 @@ test.skipIf(skipsOnWindows("powershell", "signals are POSIX"))(
       () => null,
       (error: Error) => error,
     );
-    const deadline = Date.now() + 10_000;
-    while (!existsSync(pidFile) && Date.now() < deadline) await Bun.sleep(20);
-    cancel.abort();
+    let pid: number;
+    try {
+      pid = await pidWhenWritten(pidFile, 10_000);
+    } finally {
+      cancel.abort();
+    }
     expect((await settled)?.message).toContain("received aborted");
-    const pid = Number(readFileSync(pidFile, "utf8"));
     const gone = Date.now() + 3000;
     let alive = true;
     while (alive && Date.now() < gone) {
@@ -366,7 +369,7 @@ test.skipIf(skipsOnWindows("powershell", "signals are POSIX"))(
     );
     expect(Date.now() - started).toBeLessThan(20_000);
     // The tool is gone, not left running beside the collector.
-    const pid = Number(readFileSync(pidFile, "utf8"));
+    const pid = await pidWhenWritten(pidFile, 3000);
     const deadline = Date.now() + 3000;
     let alive = true;
     while (alive && Date.now() < deadline) {
@@ -395,14 +398,18 @@ async function goneWithin(pid: number, ms: number): Promise<boolean> {
   return false;
 }
 
-/** Polls for a file a child writes, and reads it. */
-async function readWhenWritten(path: string, ms = 10_000): Promise<string> {
-  const deadline = Date.now() + ms;
-  while (!existsSync(path) || readFileSync(path, "utf8") === "") {
-    if (Date.now() > deadline) throw new Error(`${path} was never written`);
-    await Bun.sleep(50);
+/** Polls until `path` holds a positive process id, or fails at `ms`. */
+async function pidWhenWritten(path: string, ms = 10_000): Promise<number> {
+  const deadline = performance.now() + ms;
+  for (;;) {
+    if (existsSync(path)) {
+      const pid = Number(readFileSync(path, "utf8").trim());
+      if (Number.isInteger(pid) && pid > 0) return pid;
+    }
+    if (performance.now() >= deadline)
+      throw new Defect(`${path} did not receive a pid within ${ms}ms`);
+    await Bun.sleep(20);
   }
-  return readFileSync(path, "utf8");
 }
 
 test.skipIf(skipsOnWindows("powershell", "process groups are POSIX"))(
@@ -438,7 +445,7 @@ try { await listPlugins(process.argv[3], 1000); } catch (error) { console.error(
       ],
       { stdout: "pipe", stderr: "pipe", timeout: 20_000 },
     );
-    const descendant = Number(await readWhenWritten(pidFile));
+    const descendant = await pidWhenWritten(pidFile);
     try {
       expectSpawnExit(result, 3);
       expect(result.stderr.toString()).toContain("did not answer within 1s");
@@ -479,7 +486,7 @@ test.skipIf(skipsOnWindows("powershell", "signals are POSIX"))(
       ],
       { env: isolatedEnv(root), stdout: "pipe", stderr: "pipe" },
     );
-    const tool = Number(await readWhenWritten(pidFile));
+    const tool = await pidWhenWritten(pidFile);
     const started = Date.now();
     child.kill("SIGTERM");
     const status = await Promise.race([child.exited, Bun.sleep(15_000)]);

@@ -16,7 +16,7 @@ import {
 import { join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { skipsOnWindows } from "../../lib/test-helpers/windows-skip.ts";
-import { machine } from "./lifecycle-fixtures.ts";
+import { JIG_TIMEOUT, jigTestTimeout, machine } from "./lifecycle-fixtures.ts";
 
 const onWindows = skipsOnWindows(
   "powershell",
@@ -49,6 +49,7 @@ test.skipIf(onWindows)(
       false,
     );
   },
+  jigTestTimeout(4),
 );
 
 test.skipIf(onWindows)(
@@ -63,7 +64,7 @@ test.skipIf(onWindows)(
         env: m.env,
         stdout: "pipe",
         stderr: "pipe",
-        timeout: 60000,
+        timeout: JIG_TIMEOUT,
       });
     const help = run("--help");
     expectSpawnExit(help, 0);
@@ -82,6 +83,7 @@ test.skipIf(onWindows)(
     expectSpawnExit(updated, 0);
     expect(updated.stdout.toString()).toBe("next release: doctor --json\n");
   },
+  jigTestTimeout(3),
 );
 
 test.skipIf(onWindows)(
@@ -96,6 +98,7 @@ test.skipIf(onWindows)(
     expect(result.stderr.toString()).toContain("jig install did not write it");
     expect(readFileSync(command, "utf8")).toBe("#!/bin/sh\necho mine\n");
   },
+  jigTestTimeout(1),
 );
 
 test.skipIf(onWindows).each(["0.111.0", "0.156.0"])(
@@ -122,7 +125,7 @@ test.skipIf(onWindows).each(["0.111.0", "0.156.0"])(
         env: m.env,
         stdout: "pipe",
         stderr: "pipe",
-        timeout: 60000,
+        timeout: JIG_TIMEOUT,
       });
     const help = run("--help");
     expectSpawnExit(help, 0);
@@ -130,4 +133,5 @@ test.skipIf(onWindows).each(["0.111.0", "0.156.0"])(
     expectSpawnExit(run("upgrade", "--jobs-only"), 0);
     expect(readFileSync(launcher, "utf8")).toBe(current);
   },
+  jigTestTimeout(3),
 );
