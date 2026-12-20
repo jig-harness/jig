@@ -503,6 +503,67 @@ test("dispatch is one assignment in the tracker", async () => {
   expect(github.writes[0]?.init.body).toBe('{"assignees":["factory"]}');
 });
 
+test("hosted Dispatch adds one pickup label to a numeric GitHub issue", async () => {
+  const fixture = await writesFixture();
+  const row: ViewerRowUpdate = {
+    ...issue,
+    workId: "issue:github.com:1504206873:5",
+    issueRef: {
+      trackerInstanceId: "github.com",
+      namespace: "1504206873",
+      issueId: "5",
+      issueKey: "5",
+    },
+    state: "waiting",
+    issueLabels: [],
+    blockedBy: [],
+  };
+  delete row.workflowState;
+  const { github, writes, hub } = fixture;
+  fixture.rows(row);
+  expect(dispatchFault(row, fixture.state)).toContain("no GitHub pickup label");
+  fixture.set({ authority: { ...hello, githubPickupLabel: "jig:pickup" } });
+  hub.row = row;
+
+  github.issueRepo = "wrong/repository";
+  expect(await refusal(writes.prepareDispatch(row, signal))).toContain(
+    "does not match",
+  );
+  github.issueRepo = REPO;
+  github.labels.push("jig:hold");
+  expect(await refusal(writes.prepareDispatch(row, signal))).toContain("hold");
+  github.labels.length = 0;
+  github.blockers.push("open");
+  expect(await refusal(writes.prepareDispatch(row, signal))).toContain(
+    "open dependency",
+  );
+  github.blockers.length = 0;
+  expect(github.writes).toEqual([]);
+
+  const prepared = await writes.prepareDispatch(row, signal);
+  expect(prepared.write).toBe("Add label jig:pickup");
+  await writes.send(prepared, signal);
+  expect(github.writes.map(({ url, init }) => [url, init.body])).toEqual([
+    [
+      "https://api.github.com/repositories/1504206873/issues/5/labels",
+      '{"labels":["jig:pickup"]}',
+    ],
+  ]);
+});
+
+test("an unconfirmed pickup label write has an uncertain outcome", async () => {
+  const github = new FakeGitHub();
+  github.onWrite = () => Response.json([]);
+  const door = new GitHubDoor(TOKEN, signal, github.fetch);
+  await expect(
+    door.markForPickup("1504206873", 5, "jig:pickup"),
+  ).rejects.toMatchObject({
+    code: "invalid",
+    uncertain: true,
+  });
+  expect(github.labels).toEqual(["jig:pickup"]);
+});
+
 test("dispatch is refused when the tracker disagrees with the Hub", async () => {
   const cases: [string, (github: FakeGitHub) => void][] = [
     ["closed", ({ issue }) => Object.assign(issue, { state: "closed" })],

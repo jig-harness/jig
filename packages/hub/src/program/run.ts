@@ -151,6 +151,7 @@ async function serve(
           onDefect: (defect) => logger.log(sourceDefect(defect)),
         })
       : undefined;
+  const issueSource = intake?.issues;
   const identityOptions = {
     hub: authority,
     // A restore moved the generation past the one in the configuration.
@@ -165,6 +166,7 @@ async function serve(
     ...(intake?.forge ? { forge: intake.forge } : {}),
     random: randomBytes,
     ...(sources?.github ? { repositoryOf } : {}),
+    githubPickupLabel: issueSource?.pickupLabel,
     offeredTarget: authority.offeredTarget,
   };
   const identity = await createHubIdentity(identityOptions);
@@ -239,7 +241,7 @@ async function serve(
         clock,
         random: randomBytes,
         inTurn,
-        source: intake?.issues,
+        source: issueSource,
       }),
     },
     () =>
@@ -255,7 +257,7 @@ async function serve(
     storage: authority,
     clock,
     random: randomBytes,
-    source: intake?.issues,
+    source: issueSource,
     inTurn,
     onDefect: () =>
       logger.log({
