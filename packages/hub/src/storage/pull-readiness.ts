@@ -8,6 +8,8 @@ import {
 } from "../core/pull-readiness.ts";
 import { first, type Queries, readQuery } from "./connection.ts";
 import { decidedNow } from "./records.ts";
+import { APPROVAL_FAMILY } from "./source-facts.ts";
+import { readRow } from "./source-row.ts";
 import { openedPullEffect, openedPullNumber } from "./publication.ts";
 import { appendEvent, decidingRevision, latestEvent } from "./source-events.ts";
 import { pullItem } from "./source-facts.ts";
@@ -35,16 +37,22 @@ export function recordPullReadiness(
   if (!pullReadiness || read?.kind !== "forge") return;
   const pull = read.observation;
   const { observedAtMs, headSha, baseSha } = pull;
-  const complete = coverage === "complete" && Boolean(headSha && baseSha);
+  const row = readRow(db, partition, target);
+  const history = row?.families[APPROVAL_FAMILY];
+  const comparison = row?.families.comparison;
+  const complete =
+    coverage === "complete" &&
+    Boolean(headSha && baseSha) &&
+    history?.coverage === "complete" &&
+    history.trust === "trusted" &&
+    history.revision === comparison?.revision &&
+    comparison.trust === "trusted";
   const verdict = judgePull(pull, pullReadiness, complete);
   const expiresAtMs = observedAtMs + FRESH_MS;
   const { nowMs } = decidedNow({ nowMs: observedAtMs }, now);
-  const ready =
-    complete &&
-    pull.state === "open" &&
-    verdict.reasons.length === 0 &&
-    observedAtMs <= nowMs &&
-    nowMs < expiresAtMs;
+  // The feed wakes at this deadline for both a ready and a waiting verdict.
+  const current =
+    pull.state === "open" && observedAtMs <= nowMs && nowMs < expiresAtMs;
   appendEvent(db, {
     partition,
     family: FAMILY,
@@ -58,7 +66,7 @@ export function recordPullReadiness(
       verdict,
     },
   });
-  db.run(sql`UPDATE source_item SET readiness_expires=${ready ? expiresAtMs : null}
+  db.run(sql`UPDATE source_item SET readiness_expires=${current ? expiresAtMs : null}
     WHERE p=${partition} AND item=${target}`);
 }
 
@@ -130,13 +138,21 @@ export function pullReadinessOperations(db: Queries) {
         )
         SELECT o.number FROM opened AS o
         LEFT JOIN source_item AS i ON i.p=${partition} AND i.pr_number=CAST(o.number AS INTEGER)
-        WHERE i.source_state IS NULL OR i.source_state='open' OR
-          (i.source_state='closed' AND COALESCE(
-            (SELECT MAX(occurred_ms) FROM event_record
-             WHERE p=i.p AND entity=i.item AND family=${FAMILY}),0
-          )<=${nowMs - 3_600_000})
-        ORDER BY COALESCE((SELECT MAX(occurred_ms) FROM event_record WHERE p=i.p AND entity=i.item
-          AND family IN (${FAMILY},'coverage-gap')),0),o.number LIMIT 100`)
+        LEFT JOIN source_fence AS f ON f.p=${partition} AND f.target=json_array('pull',CAST(o.number AS INTEGER))
+        LEFT JOIN event_record AS gap ON gap.p=${partition}
+          AND gap.entity=json_array('pull',CAST(o.number AS INTEGER)) AND gap.family='coverage-gap'
+          AND gap.revision=(SELECT MAX(g.revision) FROM event_record AS g
+            WHERE g.p=gap.p AND g.entity=gap.entity AND g.family=gap.family)
+        WHERE (i.source_state IS NULL OR i.source_state='open' OR
+          (i.source_state='closed' AND
+            (SELECT MAX(occurred_ms) FROM event_record WHERE p=i.p AND entity=i.item AND family=${FAMILY})
+            <=${nowMs - 3_600_000}))
+          AND (gap.body IS NULL OR json_extract(gap.body,'$.status')<>'open' OR
+            json_extract(gap.body,'$.watermark')<COALESCE(f.latest,0) OR
+            COALESCE(json_extract(gap.body,'$.holdUntilAtMs'),0)<=${nowMs})
+        ORDER BY i.source_state IS 'closed',COALESCE(
+          (SELECT MAX(occurred_ms) FROM event_record WHERE p=i.p AND entity=i.item AND family=${FAMILY}),0
+        ),o.number LIMIT 100`)
           .flatMap(({ number }) =>
             /^[1-9]\d{0,14}$/.test(number)
               ? [{ partition, target: pullItem(Number(number)) }]

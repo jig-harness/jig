@@ -59,20 +59,26 @@ const BLOCKERS: Partial<Record<MergeReason, Blocker>> = {
   "human-gate": "human-decision",
 };
 
-function workReasons(work: WorkItem): readonly MergeReason[] | undefined {
-  return (
-    work.pullJudgment &&
-    withWorkControls(
-      work.pullJudgment.reasons,
-      work.controls,
-      work.attempt?.terminal === null,
-    )
-  );
+export const isLiveAttempt = ({ attempt }: WorkItem, nowMs: number): boolean =>
+  attempt?.terminal === null && attempt.leaseExpiresAtMs > nowMs;
+
+function workReasons(
+  work: WorkItem,
+  nowMs: number,
+): readonly MergeReason[] | undefined {
+  const { pullJudgment, attempt, controls } = work;
+  if (!pullJudgment) return undefined;
+  const working = isLiveAttempt(work, nowMs);
+  const reasons =
+    attempt?.terminal === null && !working
+      ? [...pullJudgment.reasons, "evidence" as const]
+      : pullJudgment.reasons;
+  return withWorkControls(reasons, controls, working);
 }
 
-export function blockersOf(work: WorkItem): readonly Blocker[] {
+export function blockersOf(work: WorkItem, nowMs: number): readonly Blocker[] {
   const { item, controls } = work;
-  const reasons = workReasons(work);
+  const reasons = workReasons(work, nowMs);
   if (reasons && isOpenPull(item))
     return [...new Set(reasons.flatMap((reason) => BLOCKERS[reason] ?? []))];
   const open = isOpenPull(item);
@@ -91,11 +97,11 @@ export function readinessOf(
 ): Readiness | undefined {
   const { item, controls } = work;
   if (!isOpenPull(item)) return undefined;
-  const reasons = workReasons(work);
+  const reasons = workReasons(work, nowMs);
   if (reasons?.some((reason) => reason !== "evidence")) return "blocked";
   if (reasons?.length) return "checking";
   if (
-    controls.includes("stop") ||
+    controls.length > 0 ||
     item.isDraft ||
     inConflict(item) ||
     item.ciStatus === "failed" ||
@@ -127,14 +133,13 @@ const WAIT_WORDS: Record<MergeReason, string> = {
 export function mergeSentences(
   work: WorkItem,
   readiness: Readiness | undefined,
+  nowMs: number,
 ): readonly string[] {
   if (!readiness) return [];
   const { item } = work;
-  const reasons = workReasons(work);
+  const reasons = workReasons(work, nowMs);
   if (reasons?.length)
-    return [
-      `Waiting for ${reasons.map((reason) => WAIT_WORDS[reason]).join(" · ")}.`,
-    ];
+    return reasons.map((reason) => `Waiting for ${WAIT_WORDS[reason]}.`);
   if (reasons && readiness === "ready") return [];
   const threads = item.unresolvedThreadCount ?? 0;
   return [

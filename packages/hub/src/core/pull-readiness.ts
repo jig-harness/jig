@@ -26,16 +26,19 @@ export interface MergePolicy {
   readonly revision: string | null;
   readonly requiredChecks: readonly string[];
   readonly reviewerApp: string | null;
+  readonly reviewerPattern: string | null;
   readonly holdLabels: readonly string[];
 }
 
 export interface PullCheck {
   readonly id: string;
+  readonly kind: "CheckRun" | "StatusContext";
   readonly name: string;
   readonly app: string | null;
   readonly required: boolean;
   readonly status: "pending" | "passed" | "failed";
-  readonly startedAtMs: number;
+  readonly startedAtMs: number | null;
+  readonly reviewSkipped: boolean;
 }
 
 export interface PullReadinessFacts {
@@ -43,6 +46,7 @@ export interface PullReadinessFacts {
   readonly checks: readonly PullCheck[] | null;
   readonly mergeable: "MERGEABLE" | "CONFLICTING" | "UNKNOWN" | null;
   readonly mergeState: string | null;
+  readonly threadsComplete: boolean;
 }
 
 export interface PullJudgment {
@@ -88,48 +92,49 @@ function reviewsAtHead(pull: Pull): MergeReason[] {
         "reviewedHeadSha" in review && review.reviewedHeadSha === pull.headSha,
     )
     ? []
-    : ["approval"];
+    : ["evidence"];
 }
 
-function latestChecks(checks: readonly PullCheck[]) {
-  const latest = new Map<string, PullCheck>();
-  for (const check of checks) {
-    const key = JSON.stringify([check.app, check.name]);
-    const prior = latest.get(key);
-    if (prior === undefined || prior.startedAtMs < check.startedAtMs) {
-      latest.set(key, check);
-    } else if (
-      prior.startedAtMs === check.startedAtMs &&
-      prior.id !== check.id
-    ) {
-      // GitHub timestamps can tie. An unordered pair can't certify a pass.
-      latest.set(key, {
-        ...check,
-        required: prior.required || check.required,
-        status: prior.status === check.status ? check.status : "pending",
-      });
-    }
-  }
-  return [...latest.values()];
+/** When order is unknown, both attempts are possible and either can block. */
+function supersedes(newer: PullCheck, older: PullCheck) {
+  return (
+    newer.kind === older.kind &&
+    newer.app === older.app &&
+    newer.name === older.name &&
+    newer.startedAtMs !== null &&
+    older.startedAtMs !== null &&
+    newer.startedAtMs > older.startedAtMs
+  );
 }
 
 function checkResult(facts: PullReadinessFacts): PullJudgment["checks"] {
   if (!facts.policy || !facts.checks) return null;
-  const { requiredChecks, reviewerApp } = facts.policy;
-  const current = latestChecks(facts.checks);
-  const needed = current.filter(
-    ({ required, name, app }) =>
-      required ||
-      requiredChecks.includes(name) ||
-      (app !== null && app === reviewerApp),
+  const { requiredChecks, reviewerApp, reviewerPattern } = facts.policy;
+  const pattern =
+    reviewerPattern === null ? null : new RegExp(reviewerPattern, "i");
+  const current = facts.checks.filter(
+    (check) => !facts.checks?.some((other) => supersedes(other, check)),
   );
-  if (needed.some(({ status }) => status === "failed")) return "failed";
+  const reviewers = current.filter(
+    ({ kind, app, name }) =>
+      kind === "CheckRun" &&
+      (reviewerApp === null || app === reviewerApp) &&
+      pattern?.test(name),
+  );
+  const required = current.filter(
+    ({ required, name }) => required || requiredChecks.includes(name),
+  );
+  if ([...required, ...reviewers].some(({ status }) => status === "failed"))
+    return "failed";
   if (
-    needed.some(({ status }) => status === "pending") ||
+    required.some(({ status }) => status === "pending") ||
     requiredChecks.some(
-      (name) => !needed.some((check) => check.name === name),
+      (name) => !required.some((check) => check.name === name),
     ) ||
-    (reviewerApp && !needed.some(({ app }) => app === reviewerApp))
+    (pattern && !reviewers.length) ||
+    reviewers.some(
+      ({ status, reviewSkipped }) => status !== "passed" || reviewSkipped,
+    )
   )
     return "queued";
   return "passed";
@@ -154,6 +159,7 @@ export function judgePull(
   const checks = checkResult(facts);
   if (
     !complete ||
+    !facts.threadsComplete ||
     pull.state !== "open" ||
     pull.isDraft === undefined ||
     pull.unresolvedThreadCount === undefined ||

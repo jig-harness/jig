@@ -159,7 +159,11 @@ export function statusBadges(
           : mergeLabels[merge],
       ),
   );
-  const said = own ? names : undefined;
+  const said = own
+    ? names
+    : merge === "blocked" && row.blockerKinds?.includes("hold")
+      ? "hold"
+      : undefined;
   const blockers = row.blockerKinds?.filter((kind) => kind !== said) ?? [];
   tags.append(...blockers.map((kind) => h("span", "tag blocked", words(kind))));
   return tags;

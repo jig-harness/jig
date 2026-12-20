@@ -202,13 +202,13 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
     { partition, repositoryId }: { partition: string; repositoryId: string },
     interval: number,
   ): Promise<number> {
-    let wait = interval;
+    const due = clock.monotonicMs() + interval;
+    let hold = 0;
     await step(partition, async () => {
       const { holdUntilAtMs } = await lister.list(repositoryId, signal);
-      if (holdUntilAtMs !== null)
-        wait = Math.max(wait, holdUntilAtMs - options.nowMs());
+      if (holdUntilAtMs !== null) hold = holdUntilAtMs - options.nowMs();
     });
-    return Math.min(wait, SCAN_MS);
+    return Math.min(Math.max(0, due - clock.monotonicMs(), hold), SCAN_MS);
   }
 
   async function listLoop(
@@ -223,14 +223,10 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
       repositoryId: subject.repoId,
     };
     while (!signal.aborted) {
-      const started = clock.monotonicMs();
       const wait = unbound.has(source)
         ? IDLE_MS
         : await listOnce(lister, listed, interval);
-      await clock.sleep(
-        Math.max(0, started + wait - clock.monotonicMs()),
-        signal,
-      );
+      await clock.sleep(wait, signal);
     }
   }
 

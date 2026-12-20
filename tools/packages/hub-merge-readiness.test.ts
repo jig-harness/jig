@@ -39,10 +39,21 @@ type Reply = (
   variables: Record<string, unknown>,
 ) => Response | Promise<Response>;
 
+const threads = (resolved: readonly boolean[] = [], next?: string) => ({
+  ...list(
+    resolved.map((isResolved, index) => ({
+      isResolved,
+      id: `thread-${index}`,
+    })),
+    next,
+  ),
+  totalCount: resolved.length + (next ? 1 : 0),
+});
+
 const pull = (more: Record<string, unknown> = {}) =>
   pullData({
     reviewDecision: null,
-    reviewThreads: list([]),
+    reviewThreads: threads(),
     mergeable: "MERGEABLE",
     headRef: {
       target: { oid: HEAD, statusCheckRollup: { contexts: list([check()]) } },
@@ -58,7 +69,11 @@ function check(conclusion = "SUCCESS", databaseId = 12) {
     name: "gates",
     isRequired: true,
     startedAt:
-      databaseId === 12 ? "2026-12-16T11:00:00Z" : "2026-12-16T12:00:00Z",
+      conclusion === "PENDING"
+        ? null
+        : databaseId === 12
+          ? "2026-12-16T11:00:00Z"
+          : "2026-12-16T12:00:00Z",
     status: conclusion === "PENDING" ? "IN_PROGRESS" : "COMPLETED",
     conclusion,
     checkSuite: { app: { slug: "github-actions" } },
@@ -118,7 +133,18 @@ async function setup() {
       expect(new Headers(init.headers).get("authorization")).toBe(
         "Bearer fake-read-only",
       );
-      const { variables } = JSON.parse(String(init.body));
+      const { variables, query } = JSON.parse(String(init.body));
+      expect(query).toContain("query JigPullReadiness");
+      for (const required of [
+        "statusCheckRollup",
+        "reviewThreads",
+        "isResolved",
+        "reviewDecision",
+        "headRefOid",
+        "baseRefOid",
+        "HEAD:.config/jig.yaml",
+      ])
+        expect(query).toContain(required);
       requests += 1;
       return reply(variables);
     },
@@ -198,16 +224,41 @@ async function setup() {
   };
 }
 
+async function establishReady(run: Awaited<ReturnType<typeof setup>>) {
+  await run.read();
+  expect(run.row()).toMatchObject({
+    mergeReadiness: "ready",
+    mergeTarget: { headSha: HEAD, baseSha: BASE },
+  });
+}
+
 test.skipIf(!postgresAddress)(
   "a head moving between pages retires the earlier readiness",
   async () => {
     await using run = await setup();
-    await run.read();
-    run.setReply(({ threads }) =>
+    await establishReady(run);
+    run.setReply(({ threads: cursor }) =>
       answer(
-        threads
-          ? pull({ headRefOid: NEXT_HEAD })
-          : pull({ reviewThreads: list([], "next") }),
+        cursor
+          ? pull({
+              headRefOid: NEXT_HEAD,
+              headRef: {
+                target: {
+                  oid: NEXT_HEAD,
+                  statusCheckRollup: { contexts: list([check()]) },
+                },
+              },
+            })
+          : pull({ reviewThreads: threads([], "next") }),
+      ),
+    );
+    await run.read();
+    expect(run.row()?.mergeReadiness).toBe("checking");
+    run.setReply(({ threads: cursor }) =>
+      answer(
+        pull({
+          reviewThreads: cursor ? threads([true]) : threads([true], "next"),
+        }),
       ),
     );
     await run.read();
@@ -233,7 +284,7 @@ test.skipIf(!postgresAddress)(
   "a rerun turning red changes readiness at the same head",
   async () => {
     await using run = await setup();
-    await run.read();
+    await establishReady(run);
     const rerun = (status: string) =>
       answer(
         pull({
@@ -267,10 +318,8 @@ test.skipIf(!postgresAddress)(
   "a newly unresolved thread blocks readiness",
   async () => {
     await using run = await setup();
-    await run.read();
-    run.setReply(() =>
-      answer(pull({ reviewThreads: list([{ isResolved: false }]) })),
-    );
+    await establishReady(run);
+    run.setReply(() => answer(pull({ reviewThreads: threads([false]) })));
     await run.read();
     expect(run.row()).toMatchObject({
       mergeReadiness: "blocked",
@@ -284,7 +333,7 @@ test.skipIf(!postgresAddress)(
   "a cut-short check page cannot keep a ready verdict",
   async () => {
     await using run = await setup();
-    await run.read();
+    await establishReady(run);
     run.setReply(() =>
       answer(
         pull({
@@ -331,7 +380,7 @@ for (const missing of ["403", "null"] as const) {
     `GitHub returning ${missing} retires readiness`,
     async () => {
       await using run = await setup();
-      await run.read();
+      await establishReady(run);
       run.setReply(() =>
         missing === "403" ? new Response("", { status: 403 }) : answer(null),
       );

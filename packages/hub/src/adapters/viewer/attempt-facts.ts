@@ -4,7 +4,7 @@
 // who may see that host.
 import type { ViewerRowUpdate } from "@jig/protocol/contract";
 import type { WorkItem } from "../../storage/index.ts";
-import { readinessOf, sourceEnd } from "./merge-facts.ts";
+import { isLiveAttempt, readinessOf, sourceEnd } from "./merge-facts.ts";
 
 /** How an attempt ended is shown only while it is a short code. */
 const SHORT_CODE = /^[a-z][a-z0-9:-]{0,63}$/;
@@ -14,17 +14,13 @@ const DISPATCHER = "bun --no-env-file --no-install main.js";
 export const time = (atMs: number) =>
   Temporal.Instant.fromEpochMilliseconds(atMs).toString();
 
-/** Whether a host may still work on it. */
-const isLive = ({ attempt }: WorkItem, nowMs: number): boolean =>
-  attempt?.terminal === null && attempt.leaseExpiresAtMs > nowMs;
-
 export const isPublished = ({ attempt }: WorkItem): boolean =>
   attempt?.publication?.state === "opened";
 
 /** Whether the next step is the host's owner's. A hold or a stop ends the
  * attempt, so there is nothing left to approve. */
 export const awaitsApproval = (work: WorkItem, nowMs: number): boolean =>
-  isLive(work, nowMs) &&
+  isLiveAttempt(work, nowMs) &&
   work.attempt?.publication?.state === "waiting" &&
   work.controls.length === 0;
 
@@ -39,7 +35,7 @@ export function stateOf(
   const open = attempt?.terminal === null;
   const ended = open ? undefined : sourceEnd(item);
   if (ended) return ended;
-  if (isLive(work, nowMs))
+  if (isLiveAttempt(work, nowMs))
     return hostVisible && awaitsApproval(work, nowMs) ? "waiting" : "running";
   if (controls.includes("stop")) return "stopped";
   if (open) return "checking";
@@ -63,7 +59,7 @@ function idleState(
 
 export function controlText(work: WorkItem, nowMs: number): string[] {
   const { controls } = work;
-  const live = isLive(work, nowMs);
+  const live = isLiveAttempt(work, nowMs);
   if (live && controls.length)
     return [
       `Asked to ${controls.includes("stop") ? "stop" : "hold"}. The host has not confirmed it yet.`,
@@ -120,7 +116,7 @@ export function attemptText(
   const { number, terminal, leaseExpiresAtMs, publication } = attempt;
   if (terminal !== null) return endText(work, number, terminal, hostVisible);
   const lease = hostVisible ? ` at ${time(leaseExpiresAtMs)}` : "";
-  if (!isLive(work, nowMs))
+  if (!isLiveAttempt(work, nowMs))
     return [
       hostVisible && publication
         ? `The lease of attempt ${number} ended${lease} before its result was published.`

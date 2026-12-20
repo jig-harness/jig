@@ -218,6 +218,7 @@ class PullRead {
   readonly timeline = new Gathered();
   #compared: string | undefined;
   #partial = false;
+  #multiplePages = false;
   #readiness: ReturnType<typeof readReadiness> | undefined;
   #readinessSnapshot: string | undefined;
 
@@ -230,8 +231,9 @@ class PullRead {
   #compareReadiness(pull: Json, policy: unknown): boolean {
     if (comparisonMoved(pull)) return false;
     const readiness = readReadiness(pull, policy);
+    const { threadsComplete: _threadsComplete, ...sameAcrossPages } = readiness;
     const snapshot = JSON.stringify([
-      readiness,
+      sameAcrossPages,
       pull.isDraft,
       pull.state,
       pull.reviewDecision,
@@ -244,6 +246,7 @@ class PullRead {
   /** Take one page. Answers why the pages are not whole, if they are not. */
   take({ item: pull, partial, policy }: Found): CoverageGapReason | undefined {
     const compared = comparison(pull);
+    this.#multiplePages = this.#compared !== undefined;
     this.#compared ??= compared;
     if (compared !== this.#compared) return "source-moved";
     if (this.#managed && !this.#compareReadiness(pull, policy))
@@ -266,7 +269,16 @@ class PullRead {
     );
     if (!facts) return unread("invalid-reply");
     return ok(
-      this.#readiness ? { ...facts, pullReadiness: this.#readiness } : facts,
+      this.#readiness
+        ? {
+            ...facts,
+            pullReadiness: {
+              ...this.#readiness,
+              threadsComplete:
+                !this.#multiplePages && this.#readiness.threadsComplete,
+            },
+          }
+        : facts,
     );
   }
 

@@ -8,14 +8,44 @@ import type {
 } from "../core/pull-readiness.ts";
 import { object } from "../server/wire.ts";
 import { checkRun, commitStatus } from "./github-facts.ts";
-import { members } from "./graphql.ts";
-import { commitSha, instantMs, type Json } from "./values.ts";
+import { members, wholeList } from "./graphql.ts";
+import { commitSha, instantMs, text, type Json } from "./values.ts";
 
 function strings(value: unknown): readonly string[] | undefined {
   return Array.isArray(value) &&
     value.every((item) => typeof item === "string" && item.length > 0)
     ? value
     : undefined;
+}
+
+const DEFAULT_POLICY: MergePolicy = {
+  revision: null,
+  requiredChecks: [],
+  reviewerApp: null,
+  reviewerPattern: null,
+  holdLabels: ["jig:hold", "ci:hold"],
+};
+
+function reviewPattern(
+  app: string | null,
+  pattern: unknown,
+): string | null | undefined {
+  if (app === null && pattern === undefined) return null;
+  const configured =
+    pattern === undefined
+      ? app === "coderabbitai"
+        ? "^CodeRabbit$"
+        : "^ai[ _-]?review(\\s*\\(.+\\))?$"
+      : pattern;
+  if (
+    typeof configured !== "string" ||
+    configured.length > 256 ||
+    !configured.startsWith("^") ||
+    !configured.endsWith("$")
+  )
+    return undefined;
+  const source = configured.replaceAll("[:space:]", "\\s");
+  return new RegExp(source, "i").source;
 }
 
 function settings(value: unknown): Omit<MergePolicy, "revision"> | undefined {
@@ -27,25 +57,29 @@ function settings(value: unknown): Omit<MergePolicy, "revision"> | undefined {
     return undefined;
   const requiredChecks =
     ci?.required_checks === undefined ? [] : strings(ci.required_checks);
-  const hold = ci?.hold_label === undefined ? "ci:hold" : ci.hold_label;
-  const reviewerApp = review?.reviewer_app ?? null;
+  const hold =
+    ci?.hold_label === undefined ? "ci:hold" : text(ci.hold_label, 128);
+  const app =
+    review?.reviewer_app === undefined ? null : text(review.reviewer_app, 128);
   if (
     !requiredChecks ||
-    typeof hold !== "string" ||
-    (reviewerApp !== null && typeof reviewerApp !== "string")
+    !hold?.trim() ||
+    app === undefined ||
+    app?.trim() === ""
   )
     return undefined;
-  return { requiredChecks, reviewerApp, holdLabels: ["jig:hold", hold] };
+  const pattern = reviewPattern(app, review?.reviewer_check_pattern);
+  if (pattern === undefined) return undefined;
+  return {
+    requiredChecks,
+    reviewerApp: app,
+    reviewerPattern: pattern,
+    holdLabels: ["jig:hold", hold],
+  };
 }
 
 function readPolicy(value: unknown): MergePolicy | null {
-  if (value === null)
-    return {
-      revision: null,
-      requiredChecks: [],
-      reviewerApp: null,
-      holdLabels: ["jig:hold", "ci:hold"],
-    };
+  if (value === null) return DEFAULT_POLICY;
   const blob = object(value);
   const revision = commitSha(blob?.oid);
   if (
@@ -57,10 +91,11 @@ function readPolicy(value: unknown): MergePolicy | null {
   )
     return null;
   try {
-    const policy = settings(load(blob.text, { schema: JSON_SCHEMA }) ?? {});
+    const policy = settings(load(blob.text, { schema: JSON_SCHEMA }));
     return policy ? { ...policy, revision } : null;
   } catch (error) {
-    if (error instanceof YAMLException) return null;
+    if (error instanceof YAMLException || error instanceof SyntaxError)
+      return null;
     throw error;
   }
 }
@@ -70,18 +105,14 @@ function pullCheck(check: Json): PullCheck | undefined {
     return undefined;
   const run =
     check.__typename === "CheckRun" ? checkRun(check) : commitStatus(check);
-  const { runId: id, checkName: name, status } = run;
-  if (
-    !id ||
-    typeof name !== "string" ||
-    !name ||
-    !status ||
-    typeof check.isRequired !== "boolean"
-  )
+  const { runId: id, status } = run;
+  const name = text(run.checkName, 256);
+  if (!id || !name || !status || typeof check.isRequired !== "boolean")
     return undefined;
   const app = object(object(check.checkSuite)?.app)?.slug;
   return {
     id,
+    kind: check.__typename,
     name,
     app: typeof app === "string" ? app : null,
     required: check.isRequired,
@@ -91,9 +122,23 @@ function pullCheck(check: Json): PullCheck | undefined {
         : status === "failed" || status === "cancelled"
           ? "failed"
           : "pending",
-    startedAtMs:
-      instantMs(check.startedAt ?? check.createdAt ?? check.completedAt) ?? 0,
+    startedAtMs: instantMs(check.startedAt ?? check.createdAt) ?? null,
+    reviewSkipped:
+      check.conclusion === "SKIPPED" ||
+      (typeof check.title === "string" &&
+        /^(?:ai )?review (?:paused|skipped)\b/i.test(check.title)),
   };
+}
+
+function completeThreads(connection: unknown): boolean {
+  const threads = wholeList(
+    members(connection, (thread) => text(thread.id, 128), 100),
+  );
+  return (
+    !!threads &&
+    new Set(threads).size === object(connection)?.totalCount &&
+    threads.length === object(connection)?.totalCount
+  );
 }
 
 export function readReadiness(pull: Json, policy: unknown): PullReadinessFacts {
@@ -102,6 +147,7 @@ export function readReadiness(pull: Json, policy: unknown): PullReadinessFacts {
   const checks = members(object(rollup)?.contexts, pullCheck, 100);
   const mergeable = pull.mergeable;
   return {
+    threadsComplete: completeThreads(pull.reviewThreads),
     checks: rollup === null ? [] : checks.complete ? checks.values : null,
     policy: readPolicy(policy),
     mergeable:
