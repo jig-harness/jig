@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { createJsonLinesWriter } from "../adapters/json-lines-writer.ts";
 import { createSystemClock } from "../adapters/system-clock.ts";
+import { createRecoveredWorkProjection } from "../adapters/viewer/recovered-work-projection.ts";
 import { createHubIdentity } from "../identity/index.ts";
 import type { IntakeDefect } from "../intake/index.ts";
 import type { LogInput } from "../core/log-record.ts";
@@ -19,6 +20,8 @@ import { reserveListeners } from "./ports.ts";
 import { connectRecovery } from "./recovery.ts";
 import { armShutdownDeadline } from "./shutdown.ts";
 import { connectSources } from "./sources.ts";
+import { feedReads } from "../viewer/feed-reads.ts";
+import { workReadHandlers } from "../viewer/work-reads.ts";
 
 // Starting never creates a database, and it never adopts one that provisioning
 // did not finish: the operator provisions again, which completes it.
@@ -111,6 +114,18 @@ async function serve(
   // A stop between a revocation and its last partition left work to finish.
   const resumed = await authority.resumeGrants();
   if (!resumed.ok) throw new Refusal("recovery-unavailable", resumed);
+  const { sources, sourceSecrets } = config;
+  const repositories = (sources?.github?.repositories ?? []).map(
+    ({ repositoryId, owner, name }) => ({
+      repositoryId,
+      repoId: `${owner}/${name}`.toLowerCase(),
+    }),
+  );
+  const { repositoryOf } = createRecoveredWorkProjection({
+    storage: authority,
+    repositories,
+    now: clock.wallMs,
+  });
   const identity = await createHubIdentity({
     hub: authority,
     instance: storage.instance,
@@ -119,8 +134,8 @@ async function serve(
     now: clock.wallMs,
     ...(config.frontSecret ? { frontSecret: config.frontSecret } : {}),
     random: randomBytes,
+    ...(sources?.github ? { repositoryOf } : {}),
   });
-  const { sources, sourceSecrets } = config;
   const intake =
     sources && sourceSecrets
       ? connectSources({
@@ -133,6 +148,14 @@ async function serve(
           onDefect: (defect) => logger.log(sourceDefect(defect)),
         })
       : undefined;
+  const views = {
+    hub: authority,
+    viewers: identity.viewers,
+    repositories,
+    now: clock.wallMs,
+  };
+  const feed = feedReads(views);
+  const viewReads = { ...workReadHandlers(views), ...feed.handlers };
   using stop = termination(config.shutdownMs);
   const result = await startHub({
     ...server,
@@ -154,6 +177,8 @@ async function serve(
     },
     handlers: {
       ...identity.handlers,
+      feed: { ...identity.handlers.feed, ...viewReads },
+      auth: { ...identity.handlers.auth, ...viewReads },
       ...(intake ? { webhooks: intake.handlers } : {}),
     },
     recoveryEpoch: anchor.recovery.recoveryEpoch,
@@ -175,6 +200,8 @@ async function serve(
       if (!outcome.ok) throw Refusal.listener(outcome.failure);
     },
   };
+  // Ends the held polls before the listeners wait for their requests.
+  using _feed = feed;
   await using _administration = await openAdministration(
     {
       databasePath: storage.databasePath,

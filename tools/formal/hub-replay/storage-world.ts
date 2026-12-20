@@ -12,7 +12,7 @@ import type {
   SourcePosition,
 } from "../../../packages/hub/src/storage/index.ts";
 import { isRecord } from "../../../lib/record.ts";
-import { canonicalDigest } from "../../../packages/hub/src/storage/burn.ts";
+import { canonicalDigest } from "../../../packages/protocol/src/effect-journal.ts";
 import {
   branch,
   grant,
