@@ -11,6 +11,7 @@ import {
   enrollmentScratch,
   openHost,
   openHub,
+  request,
 } from "./hub-enrollment-fixture.ts";
 
 /** A Hub and its host, with what the owner does on the server. */
@@ -171,4 +172,47 @@ test("a launch that its host escalated waits for that host until it is revoked",
   expect(await on.resolve({ reservationId, ...GONE })).toMatchObject({
     state: "operator-resolved",
   });
+});
+
+test("a host that is enrolled again has no say on what it left before its revocation", async () => {
+  await using on = await enrolled();
+  const launch = await on.reserve("started");
+  const { reservationId, invocationId, boot } = launch;
+  expect(await on.hub.hub.consumeEffect(launch)).toMatchObject({ ok: true });
+  await on.revoke();
+  const again = await openHost(on.scratch, on.hub, "again").join(request, {
+    rejoinHostId: on.hostId,
+  });
+  expect(again.hostId).toBe(on.hostId);
+
+  // The same proof settles a launch of an enrollment that goes on.
+  const { incarnation, grantRevision } = again;
+  const checkedAtMs = on.scratch.clock.now();
+  expect(
+    await on.hub.hub.settleEffect(
+      { ...launch, id: "fenced", boot: incarnation, grantRevision },
+      {
+        resolution: "confirmed-absent",
+        absenceEvidence: {
+          kind: "runtime-fence",
+          previousIncarnation: boot,
+          currentIncarnation: incarnation,
+          workerRunId: invocationId,
+          runtimeHandleId: `boot:${invocationId}`,
+          fenceKind: "cgroup-exited",
+          observedProcesses: 0,
+          terminalExitObservedAtMs: checkedAtMs,
+          checkedAtMs,
+        },
+      },
+    ),
+  ).toMatchObject({ ok: false, code: "reconciliation-proof-invalid" });
+  expect(on.state(reservationId)).toBe("escalated");
+  expect(on.holding()).toEqual([reservationId]);
+
+  // The owner still can, without revoking the host that is back.
+  expect(await on.resolve({ reservationId, ...GONE })).toMatchObject({
+    state: "operator-resolved",
+  });
+  expect(on.holding()).toEqual([]);
 });

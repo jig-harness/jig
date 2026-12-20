@@ -14,10 +14,9 @@ import {
   readQuery,
 } from "./connection.ts";
 import { type AppliedProof, provesWrite } from "./effect-outcomes.ts";
-import { storedEffect } from "./effects.ts";
+import { enrollmentEnded, storedEffect } from "./effects.ts";
 import { evidenceObject, purgedThrough } from "./evidence.ts";
 import type { RecoveryMutation } from "./recovered.ts";
-import { readEnrollment } from "./enrollment-records.ts";
 import { parseStoredJson } from "./records.ts";
 import { conflict } from "./replay.ts";
 import { releaseSettledEffect } from "./settlement.ts";
@@ -63,11 +62,9 @@ const stated = (value: string) =>
 
 type Effect = NonNullable<ReturnType<typeof storedEffect>>;
 
-const hostRevoked = (db: Queries, { host_id }: Effect) =>
-  readEnrollment(db, host_id)?.status === "revoked";
-
-/** A launch is no write: only its host can prove that its worker is gone. A
- * revoked host proves nothing, so then the owner decides that too. */
+/** A launch is no write: only its host can prove that its worker is gone. Once
+ * that host was revoked it proves nothing, also when it is enrolled again, so
+ * then the owner decides that too. */
 function decides(
   tx: Queries,
   effect: Effect,
@@ -86,7 +83,7 @@ function decides(
       provesWrite(tx, effect, input.proof)
     );
   return (
-    (effect.effect_kind !== "launch" || hostRevoked(tx, effect)) &&
+    (effect.effect_kind !== "launch" || enrollmentEnded(tx, effect)) &&
     stated(input.senderExclusionProof) &&
     stated(input.destinationExclusionProof)
   );
@@ -152,7 +149,7 @@ export function operatorOperations(
         workId: effect.work_id,
         attempt: Number(effect.attempt_no),
         hostId: effect.host_id,
-        hostRevoked: readQuery(() => hostRevoked(db, effect)),
+        hostRevoked: readQuery(() => enrollmentEnded(db, effect)),
         handedOverAtMs:
           effect.consumed_ms === null ? null : Number(effect.consumed_ms),
         ...(reason === undefined ? {} : { reason }),

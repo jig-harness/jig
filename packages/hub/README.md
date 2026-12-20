@@ -1025,7 +1025,7 @@ admissions wait for that time.
 
 Only the host that consumed an effect can settle or escalate it over the
 network, and only while its grant is enabled and unexpired. A restored effect of a host whose
-grant was revoked or has expired therefore holds admissions until a newer
+grant has expired therefore holds admissions until a newer
 enabled grant is applied and that host settles or escalates it. When the host
 never returns, revoke it, also if it is revoked already. Its open effects are
 then escalated, and those that the Hub had let it begin go on holding
@@ -1229,9 +1229,9 @@ that no agent runs on it any more, then `revoke` the host. That gives you every
 effect it left open, with the reason `host-revoked`, and frees nothing by
 itself. Decide each one: a launch with `--not-applied` once nothing of it can
 run any more, and also a reservation without an invocation, which the Hub never
-let the host begin. Decide the launches before you approve the host again,
-because an enrolled host settles its own. A host that leaves by itself keeps its
-open effects as they are until you revoke it.
+let the host begin. They stay yours to decide when you approve the same host
+again: it can prove nothing about what it left before. A host that leaves by
+itself keeps its open effects as they are until you revoke it.
 
 ## PostgreSQL setup
 
