@@ -65,7 +65,7 @@ issue's scope, (2) file the siblings as separate `pattern:<slug>` issues via
 latent debt. Never silently fix one instance when the scout shows many: the
 next agent re-fixes the same class. When the scout finds a class and
 reflection is on
-(`bun "<skill-dir>/../reflect/scripts/reflect.ts" status`), also run
+(`bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill reflect reflect status`), also run
 [`/jig:reflect`](../../reflect/SKILL.md) for what let the class spread (a
 missing gate, lint or instruction), so its recurrence reaches the review. Skip
 the pre-scout, and say so, when the issue is clearly isolated or already

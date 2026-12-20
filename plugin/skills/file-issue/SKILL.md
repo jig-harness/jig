@@ -49,7 +49,7 @@ configuration from the working directory.
 
 The skill reads `.config/jig.yaml` through the plugin's configuration
 reader; to read one value yourself, run
-`bun "${CLAUDE_SKILL_DIR}/../resolve-review-comments/scripts/jig-config.ts" <field>`.
+`bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-review-comments jig-config <field>`.
 
 | Field                        | What it sets                                                                                                                                      | When absent                                                                                               |
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
@@ -239,7 +239,7 @@ it from the discussion, or from the finding when the issue defers one, and
 check it against the repository's category list:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../resolve-review-comments/scripts/jig-config.ts" review.taxonomy.categories
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-review-comments jig-config review.taxonomy.categories
 ```
 
 It must be one of that list or `unknown` (with the field not set, only
@@ -317,7 +317,7 @@ commit that may be gone by then.
 **judgment** otherwise. Read whether it has one first:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../resolve-review-comments/scripts/jig-config.ts" drive.change_areas_catalog
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-review-comments jig-config drive.change_areas_catalog
 ```
 
 `... is not set in any layer` (exit `2`) means no catalog: take the
@@ -329,7 +329,7 @@ projection, the `linear` field of the resolver's JSON (`labels` and
 `flags`):
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../change-areas/scripts/resolve.ts" --worktree --base origin/main
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill change-areas resolve --worktree --base origin/main
 ```
 
 (Use the repository's base branch for `origin/main`.) Apply those labels

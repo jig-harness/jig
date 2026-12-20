@@ -29,7 +29,10 @@
     "plugin/shared/outcome.ts",
     "plugin/shared/yaml.ts",
     "plugin/shared/vendor/js-yaml.mjs",
+    "plugin/.claude-plugin/**",
     "plugin/shared/**",
+    "plugin/skills/adr/scripts/**",
+    "plugin/skills/do-item/scripts/**",
     "plugin/skills/drive-pr/scripts/**"
   ],
   "globalEnv": ["JIG_PACKAGES_PLATFORM"],

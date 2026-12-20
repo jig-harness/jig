@@ -129,7 +129,7 @@ dropped; what is traded is recall for rounds, an explicit human decision, measur
 Resolve it mechanically, per otherwise-accepted finding:
 
 ```bash
-bun "<skill-dir>/scripts/triage-ladder.ts" --severity <blocker|high|medium|low|unknown> --tier <tier> --category <token|unknown> --self-inflicted <true|false|unknown> [--pr N] [--obligatory]
+bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill resolve-review-comments triage-ladder --severity <blocker|high|medium|low|unknown> --tier <tier> --category <token|unknown> --self-inflicted <true|false|unknown> [--pr N] [--obligatory]
 ```
 
 One JSON verdict per finding: `stance`, a ready-to-post `reply` for a decline
@@ -170,7 +170,7 @@ The inputs it cannot compute for itself:
 `--round` is read for you, mechanically, never recalled from session memory:
 
 ```bash
-bun "<skill-dir>/scripts/current-round.ts" [PR]
+bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill resolve-review-comments current-round [PR]
 ```
 
 Run both commands with Bun available. Make it available first if its
@@ -314,7 +314,7 @@ round's decision.
    history. Read it explicitly, before triaging:
 
    ```bash
-   bun "<skill-dir>/scripts/list-unresolved-threads.ts" [PR] --resolved-summary --verify-authors
+   bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill resolve-review-comments list-unresolved-threads [PR] --resolved-summary --verify-authors
    ```
 
    Start with `--resolved-summary --verify-authors` so resolved threads arrive

@@ -9,14 +9,9 @@ import { readFileSync, writeFileSync } from "node:fs";
 
 import { join, delimiter } from "node:path";
 
-import {
-  SCRIPTS,
-  binDir,
-  writeFixture,
-  useDrivePrSuite,
-} from "./drive-pr-harness.ts";
+import { binDir, writeFixture, useDrivePrSuite } from "./drive-pr-harness.ts";
 
-import { scriptArgv } from "../../../../lib/test-helpers/script-argv.ts";
+import { scriptArgv } from "../../../../tools/packages/harness/skill-argv.ts";
 
 useDrivePrSuite();
 
@@ -48,17 +43,11 @@ describe("list-unresolved-threads.ts", () => {
       ],
     });
     const proc = Bun.spawn(
-      scriptArgv(
-        join(
-          SCRIPTS,
-          "..",
-          "..",
-          "resolve-review-comments",
-          "scripts",
-          "list-unresolved-threads.ts",
-        ),
+      [
+        process.execPath,
+        ...scriptArgv("resolve-review-comments", "list-unresolved-threads"),
         "999",
-      ),
+      ],
       {
         env: {
           ...process.env,
@@ -166,17 +155,11 @@ describe("list-unresolved-threads.ts", () => {
       }),
     );
     const proc = Bun.spawn(
-      scriptArgv(
-        join(
-          SCRIPTS,
-          "..",
-          "..",
-          "resolve-review-comments",
-          "scripts",
-          "list-unresolved-threads.ts",
-        ),
+      [
+        process.execPath,
+        ...scriptArgv("resolve-review-comments", "list-unresolved-threads"),
         "999",
-      ),
+      ],
       {
         env: {
           ...process.env,
@@ -220,17 +203,11 @@ describe("list-unresolved-threads.ts", () => {
   it("requests authorAssociation in the GraphQL comments selection", async () => {
     const { dir } = writeFixture({ threads: [] });
     const proc = Bun.spawn(
-      scriptArgv(
-        join(
-          SCRIPTS,
-          "..",
-          "..",
-          "resolve-review-comments",
-          "scripts",
-          "list-unresolved-threads.ts",
-        ),
+      [
+        process.execPath,
+        ...scriptArgv("resolve-review-comments", "list-unresolved-threads"),
         "999",
-      ),
+      ],
       {
         env: {
           ...process.env,
@@ -287,18 +264,12 @@ describe("list-unresolved-threads.ts", () => {
       }),
     );
     const proc = Bun.spawn(
-      scriptArgv(
-        join(
-          SCRIPTS,
-          "..",
-          "..",
-          "resolve-review-comments",
-          "scripts",
-          "list-unresolved-threads.ts",
-        ),
+      [
+        process.execPath,
+        ...scriptArgv("resolve-review-comments", "list-unresolved-threads"),
         "999",
         "--verify-authors",
-      ),
+      ],
       {
         env: {
           ...process.env,
