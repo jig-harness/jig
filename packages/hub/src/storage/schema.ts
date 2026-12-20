@@ -9,7 +9,11 @@ import recovery from "./migrations/0003_recovery.sql" with { type: "text" };
 
 import origin from "./migrations/0004_origin.sql" with { type: "text" };
 
-import revokedEffects from "./migrations/0005_revoked_effects.sql" with {
+import measurement from "./migrations/0005_measurement.sql" with {
+  type: "text",
+};
+
+import revokedEffects from "./migrations/0006_revoked_effects.sql" with {
   type: "text",
 };
 
@@ -21,7 +25,14 @@ import {
 
 // Preserved versioned steps: an upgrade adds a new file and never edits an
 // earlier one, so each predecessor keeps the baseline it was released with.
-const migrations = [authority, inventory, recovery, origin, revokedEffects];
+const migrations = [
+  authority,
+  inventory,
+  recovery,
+  origin,
+  measurement,
+  revokedEffects,
+];
 
 function schema(db: Database) {
   return JSON.stringify(

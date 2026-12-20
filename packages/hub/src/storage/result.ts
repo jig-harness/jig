@@ -1,4 +1,3 @@
-import type { WorkResultRequest } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
 import {
   changed,
@@ -11,6 +10,7 @@ import {
   storedInteger,
   unchanged,
 } from "./connection.ts";
+import { foldWorkResult, type WorkResult } from "./measurement/report.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import { canonicalJson, decidedNow } from "./records.ts";
 import {
@@ -23,7 +23,7 @@ import {
   saveReplay,
 } from "./replay.ts";
 
-export type WorkResult = WorkResultRequest["payload"];
+export type { WorkResult };
 
 export interface HostWorkResult extends KeyedRequest {
   readonly hostId: string;
@@ -69,39 +69,6 @@ function replayedReceipt(value: unknown): WorkResultReceipt {
     attemptClosed: record.attemptClosed,
     recordedAtMs: storedInteger(record.recordedAtMs, "replayed result time"),
   };
-}
-
-/** Keep what the host reports as it came, the tokens it used as rows. Each
- * report is an observation of its own, so a later one hides no earlier one. */
-function keepReport(
-  tx: Queries,
-  hostId: string,
-  attempt: ReportedAttempt,
-  result: WorkResult,
-  nowMs: number,
-) {
-  const { idempotencyKey: _key, leaseId: _lease, ...details } = result;
-  const { workId, attempt: attemptNo, resultKind, runEvidence } = details;
-  const source = canonicalJson(["host", hostId]);
-  const event = canonicalJson(["result", workId, attemptNo, resultKind]);
-  const prior = first<{ revision: bigint | null }>(
-    tx,
-    sql`SELECT max(revision) AS revision FROM observation
-      WHERE p='work' AND source=${source} AND event_id=${event}`,
-  );
-  const revision = storedInteger(prior?.revision ?? 0, "result revision") + 1;
-  tx.run(sql`INSERT INTO observation(p,source,event_id,revision,binding,occurred_ms,observed_ms,coverage,
-      work_id,attempt_no,generation,host_id,run_id,parent_id,details)
-    VALUES ('work',${source},${event},${revision},${attempt.target},${result.completedAtMs},${nowMs},
-      ${runEvidence?.coverage ?? "unknown"},${workId},${attemptNo},${attempt.generation},${hostId},
-      ${runEvidence?.runId ?? null},${runEvidence?.parentRunId ?? null},${canonicalJson(details)})`);
-  for (const [ordinal, line] of (result.usage?.tokenBreakdown ?? []).entries())
-    tx.run(sql`INSERT INTO token_line(p,source,event_id,revision,ordinal,provider,model,stage,source_event_id,
-        started_ms,ended_ms,input_tokens,output_tokens,cache_read,cache_write,reasoning)
-      VALUES ('work',${source},${event},${revision},${ordinal},${line.provider},${line.model},
-        ${line.stage ?? null},${line.sourceEventId ?? null},${line.startedAtMs},${line.endedAtMs},
-        ${line.inputTokens},${line.outputTokens},${line.cacheReadTokens ?? null},
-        ${line.cacheWriteTokens ?? null},${line.reasoningTokens ?? null})`);
 }
 
 function recordProposal(tx: Queries, result: WorkResult, nowMs: number) {
@@ -206,7 +173,17 @@ export function resultOperations(mutate: RecoveryMutation, now: () => number) {
               result.evidenceRevision
           )
             return refuse("stale-evidence");
-          keepReport(tx, hostId, stored, result, nowMs);
+          foldWorkResult(tx, {
+            hostId,
+            target: stored.target,
+            generation: storedInteger(
+              stored.generation,
+              "attempt.generation",
+              1,
+            ),
+            result,
+            receivedAtMs: nowMs,
+          });
           if (open && resultKind === "proposal")
             recordProposal(tx, result, nowMs);
           if (open && resultKind === "terminal")

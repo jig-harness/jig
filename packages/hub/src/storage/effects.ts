@@ -124,8 +124,9 @@ export function storedEffect(db: Queries, reservation: string) {
   );
 }
 
-/** Whether the enrollment that made this effect has ended. The same host may be
- * enrolled again since, under a later revision of its grant. */
+/** Whether the enrollment that made this effect has ended, by a revocation or
+ * because the host left. The same host may be enrolled again since, under a
+ * later revision of its grant. */
 export function enrollmentEnded(
   db: Queries,
   { host_id, work_id, attempt_no }: StoredEffect,

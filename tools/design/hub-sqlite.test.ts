@@ -40,6 +40,7 @@ test("preserved migration steps match the current schema inputs", () => {
     "inventory.sql",
     "recovery.sql",
     "origin.sql",
+    "measurement.sql",
   ])
     defined.exec(
       readFileSync(
@@ -76,6 +77,61 @@ test("upgrade preserves Hub identity, work sequence and replay outcome", () => {
       )
       .get(),
   ).toEqual({ instance_id: "sample", applied_seq: 1, outcome: "accepted" });
+});
+
+const migration = (name: string) =>
+  readFileSync(
+    new URL(
+      `../../packages/hub/src/storage/migrations/${name}.sql`,
+      import.meta.url,
+    ),
+    "utf8",
+  );
+
+test("rows and log entries from before a column was added stay readable", () => {
+  using old = new Database(":memory:");
+  for (const step of ["0001_authority", "0002_inventory", "0003_recovery"])
+    old.exec(migration(step));
+  old.exec(migration("0004_origin"));
+  old.exec(`PRAGMA application_id = 0x4a485542;
+    PRAGMA user_version = 4;
+    INSERT INTO observation(p,source,event_id,revision,binding,observed_ms,coverage,details)
+      VALUES ('work','host','["result"]',1,'item',1,'complete','{}')`);
+  migrateHub(old);
+  using db = Database.deserialize(old.serialize(), { safeIntegers: true });
+  const boundaries = () =>
+    db.query("SELECT revision,boundary FROM observation").all();
+  expect(boundaries()).toEqual([{ revision: 1n, boundary: null }]);
+
+  const cells = (revision: number, coverage: string) => {
+    const none = Array.from({ length: 8 }, () => null);
+    const named = ["work", "host", '["result"]', revision, "item", null, 1];
+    return JSON.stringify([...named, coverage, ...none, "{}"]);
+  };
+  const entry = (
+    table_name: string,
+    before_row: string | null,
+    after_row: string | null,
+  ) =>
+    new TextEncoder().encode(
+      JSON.stringify([{ after_row, before_row, table_name }]),
+    );
+  const rows = recoveryRows(db);
+  rows.apply("work", entry("observation", null, cells(2, "partial")));
+  rows.apply(
+    "work",
+    entry("observation", cells(2, "partial"), cells(2, "complete")),
+  );
+  expect(boundaries()).toHaveLength(2);
+  rows.apply("work", entry("observation", cells(2, "complete"), null));
+  expect(boundaries()).toEqual([{ revision: 1n, boundary: null }]);
+  // A row of any other length is damage, also in a table that has grown.
+  expect(() =>
+    rows.apply("work", entry("observation", null, '["work","host"]')),
+  ).toThrow("invalid recovery row change");
+  expect(() =>
+    rows.apply("work", entry("token_line", null, '["work","host"]')),
+  ).toThrow("invalid recovery row change");
 });
 
 test("interruption rolls back inventory and version together before retry", () => {

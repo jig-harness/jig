@@ -120,8 +120,11 @@ export async function openHub(
     readonly repositories?: WorkReadOptions["repositories"];
     /** What the Hub reads of GitHub when an owner decides an effect. */
     readonly forge?: HubIdentityOptions["forge"];
+    /** The address people open, when a test needs another than `ORIGIN`. */
+    readonly dashboardOrigin?: string;
   } = {},
 ) {
+  const { dashboardOrigin = ORIGIN } = options;
   const config = {
     databasePath: join(scratch.directory, `${instanceId}.sqlite`),
     instance: { instanceId, generation: 1, manifestDigest: MANIFEST },
@@ -163,7 +166,7 @@ export async function openHub(
       hub,
       instance: config.instance,
       signingKey,
-      dashboardOrigin: ORIGIN,
+      dashboardOrigin,
       now: scratch.clock.now,
       frontSecret: FRONT_SECRET,
       ...(options.forge ? { forge: options.forge } : {}),
@@ -205,7 +208,7 @@ export async function openHub(
         auth: listener,
       },
       authMode: "both",
-      dashboardOrigin: ORIGIN,
+      dashboardOrigin,
       signingKey,
       authority: hub,
       auth: identity.auth,

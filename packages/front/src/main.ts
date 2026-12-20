@@ -1,12 +1,17 @@
 // Scope: the trusted front as a program. `start <front.json>` serves Relay to
-// the person Tailscale Serve names, until SIGTERM or Ctrl+C.
+// the person Tailscale names, until SIGTERM or Ctrl+C.
 import { MESSAGE_KINDS, PROTOCOL_VERSION } from "@jig/protocol";
 import { privateSocket, readConfig } from "./config.ts";
 import { createFront } from "./front.ts";
+import { createOwnNameFront, privateAddress } from "./own-name.ts";
 
-function start(file: string): void {
+async function start(file: string): Promise<void> {
   const config = readConfig(file);
-  const server = createFront(config);
+  const behindServe = "socketPath" in config;
+  const server = behindServe ? createFront(config) : createOwnNameFront(config);
+  const at = behindServe
+    ? { path: privateSocket(config.socketPath) }
+    : await privateAddress(config);
   const signals = ["SIGTERM", "SIGINT"] as const;
   const stop = () => {
     for (const signal of signals) process.off(signal, stop);
@@ -18,10 +23,10 @@ function start(file: string): void {
     refuse(error.message, 1);
   });
   for (const signal of signals) process.on(signal, stop);
-  server.listen(privateSocket(config.socketPath), () =>
+  server.listen(at, () =>
     console.log(
       JSON.stringify({
-        listening: config.socketPath,
+        listening: "path" in at ? at.path : `${at.host} port ${at.port}`,
         open: config.dashboardOrigin,
       }),
     ),
@@ -46,7 +51,7 @@ else if (command !== "start" || file === undefined)
   refuse("usage: main.js start <front.json>", 2);
 else
   try {
-    start(file);
+    await start(file);
   } catch (error) {
     if (!(error instanceof Error)) throw error;
     refuse(error.message, 1);

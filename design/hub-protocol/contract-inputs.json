@@ -1,7 +1,7 @@
 {
   "$comment": "The contract input set: the reconciled inputs the shared contracts are generated from, with the decisions recorded beside them. Edit the decisions; `bun tools/design/verify-hub-freeze.ts --write` derives the digests, regressions, aggregate digest and version.",
-  "version": 23,
-  "aggregateDigest": "8ca57d4bcb83b8199395fb290067d4a4e32fba16f5eeb444a8527b3e5c23f21a",
+  "version": 24,
+  "aggregateDigest": "a941c44270ba45c132b14a4c012e1e85bf306a5efe4f61dde389a61d5d3eb587",
   "inputs": [
     {
       "path": "design/hub-parity/cases",
@@ -26,7 +26,7 @@
     {
       "path": "design/hub-protocol/catalog-effects-and-extensions.md",
       "role": "catalog",
-      "sha256": "58ae55ed6b5d6c5e1d78cceb372732d5ce034107bc1218aca4ec08e82c7d9631"
+      "sha256": "49210c071fd644184a92d8ee1d0a7cd183f7b94956ed71336c78e6ef3efd9149"
     },
     {
       "path": "design/hub-protocol/catalog-host-and-worker.md",
@@ -86,7 +86,7 @@
     {
       "path": "design/hub-storage/README.md",
       "role": "event record families",
-      "sha256": "c3d468376f60ec20183e9b7457f2da5714065be21915e993826b6357dd196baf"
+      "sha256": "35d8690dd2d05efdeb8981900a17aa4556d6a137a31f896bcc8fe1bc07a1b8bb"
     },
     {
       "path": "design/hub-storage/anchor.sql",
@@ -101,7 +101,7 @@
     {
       "path": "design/hub-storage/fact-matrix.md",
       "role": "fact matrix",
-      "sha256": "6de18ef8da44d05447ba0353e196c7a847779b52815ee73682b60a65f04b16d5"
+      "sha256": "81dc1f0a6469855999e6dc5314577fc2e793f4d56a054b8e24ab29bd6d4c980f"
     },
     {
       "path": "design/hub-storage/inventory.sql",
