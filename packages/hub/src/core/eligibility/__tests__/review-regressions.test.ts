@@ -249,6 +249,24 @@ describe("review regressions", () => {
         repo: "acme/app",
         targetId: "drive-1",
       }),
-    ).toEqual(["acme/app#new"]);
+    ).toEqual(["acme/app#new", "acme/app#other"]);
+  });
+
+  test("a stop on one batch member refreshes the whole batch's repository pickups", () => {
+    const state = {
+      repos: [repo()],
+      items: [
+        pickup("lead"),
+        pickup("member", { stableId: "drive-2" }),
+        pickup("far"),
+      ],
+    };
+    expect(
+      affectedWorkIds(state, {
+        kind: "control-changed",
+        repo: "acme/app",
+        targetId: "drive-2",
+      }),
+    ).toEqual(["acme/app#far", "acme/app#lead", "acme/app#member"]);
   });
 });

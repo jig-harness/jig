@@ -453,15 +453,22 @@ function controlChangedWorkIds(
   event: Extract<SourceChangeEvent, { kind: "control-changed" }>,
 ): string[] {
   if (event.targetId === undefined) return repoWorkIds(items, event.repo);
-  return items
-    .filter(
-      (item) =>
-        item.repo === event.repo &&
-        (item.workId === event.targetId ||
-          item.itemId === event.targetId ||
-          item.stableId === event.targetId),
-    )
-    .map((item) => item.workId);
+  const hit = items.filter(
+    (item) =>
+      item.repo === event.repo &&
+      (item.workId === event.targetId ||
+        item.itemId === event.targetId ||
+        item.stableId === event.targetId),
+  );
+  // A pickup may sit in a batch whose members the offer lists together, so a
+  // control change on one member refreshes every pickup in the repository.
+  if (hit.some((item) => item.actionKind === "pickup")) {
+    return items
+      .filter((i) => i.repo === event.repo && i.actionKind === "pickup")
+      .map((i) => i.workId)
+      .concat(hit.map((i) => i.workId));
+  }
+  return hit.map((item) => item.workId);
 }
 
 /**
