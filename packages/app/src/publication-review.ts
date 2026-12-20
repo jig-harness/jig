@@ -27,6 +27,15 @@ async function matchesPreview(preview: PublicationPreview): Promise<boolean> {
   );
 }
 
+/** An agent wrote this text. A character that shows nothing, or that turns the
+ * order of its neighbours around, shows as its code point. */
+const revealed = (text: string) =>
+  text.replace(
+    /(?![\n\t])[\p{C}\p{Zl}\p{Zp}]/gu,
+    (hidden) =>
+      `‹U+${(hidden.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0")}›`,
+  );
+
 function summary(status: Status) {
   const decision = status.decision;
   if (!decision) return undefined;
@@ -54,7 +63,7 @@ function reviewContent(preview: PublicationPreview) {
       h(
         "li",
         "",
-        h("code", "", path),
+        h("code", "", revealed(path)),
         preview.protectedFiles.includes(path) && " · Protected",
       ),
     ),
@@ -64,18 +73,18 @@ function reviewContent(preview: PublicationPreview) {
       ? h(
           "p",
           "muted",
-          "The diff is unavailable here. Inspect the commit on its host.",
+          "The change is not shown: it is too long or not plain text. Read the commit on its host before you approve.",
         )
       : h(
           "details",
           "",
           h("summary", "", "Change"),
-          h("pre", "publication-diff", preview.diff),
+          h("pre", "command-text", revealed(preview.diff)),
         );
   return [
-    h("h3", "", preview.title),
+    h("h3", "", revealed(preview.title)),
     h("p", "mono", preview.commit),
-    h("div", "publication-text", preview.body),
+    h("div", "publication-text", revealed(preview.body)),
     h("h4", "", "Changed files"),
     files,
     diff,
@@ -253,7 +262,7 @@ export class PublicationReview {
         },
         signal,
       );
-    const group = h("div", "");
+    const group = h("div", "publication-result");
     if (this.#retry) {
       const retry = this.#retry;
       const again = button("Retry decision");
@@ -266,7 +275,7 @@ export class PublicationReview {
       withdraw.disabled = this.#sending;
       group.append(withdraw);
     } else if (status.canApprove && this.#confirming) {
-      const accept = button("Approve result");
+      const accept = button("Approve result", "button primary");
       const cancel = button("Cancel", "button subtle");
       cancel.addEventListener("click", () => {
         this.#confirming = false;
@@ -290,9 +299,9 @@ export class PublicationReview {
       );
       if (protectedChange)
         group.append(h("label", "", read, " I’ve read the protected files"));
-      group.append(cancel, accept);
+      group.append(h("div", "quick-actions", accept, cancel));
     } else if (status.canApprove) {
-      const review = button("Review result");
+      const review = button("Review result", "button primary");
       review.addEventListener("click", () => {
         this.#confirming = true;
         this.#render(workId, signal);

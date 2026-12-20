@@ -45,6 +45,9 @@ export function previewOf(
   if (
     title.length > 256 ||
     body.length > 8192 ||
+    // Half a surrogate pair has no stable bytes, so the Hub takes no such text.
+    !title.isWellFormed() ||
+    !body.isWellFormed() ||
     paths.length === 0 ||
     paths.length > 50 ||
     paths.some((path) => path.length > 512 || /[\p{C}\uFFFD]/u.test(path))

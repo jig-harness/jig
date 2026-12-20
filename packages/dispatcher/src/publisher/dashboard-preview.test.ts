@@ -27,4 +27,6 @@ test("the approved digest binds the complete review, including the exact title a
   expect(
     previewOf({ ...draft, files: Array(51).fill(draft.files[0]) }, config, ""),
   ).toBeUndefined();
+  for (const cut of [{ title: "Fix \ud83d" }, { body: "Fix \ud83d" }])
+    expect(previewOf({ ...draft, ...cut }, config, "")).toBeUndefined();
 });

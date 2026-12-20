@@ -642,20 +642,7 @@ pre.command-text { margin: 0; max-height: 320px; overflow: auto; overflow-wrap: 
   .tag { border-color: CanvasText; }
 }
 
-.publication-review:empty {
-  display: none;
-}
-
-.publication-review {
-  padding: 1rem;
-  overflow-wrap: anywhere;
-}
-
-.publication-text {
-  white-space: pre-wrap;
-}
-
-.publication-diff {
-  overflow: auto;
-  max-height: 28rem;
-}
+.publication-review, .publication-result { display: grid; min-width: 0; gap: 10px; overflow-wrap: anywhere; }
+.publication-review:empty { display: none; }
+.publication-review code { unicode-bidi: isolate; }
+.publication-text { white-space: pre-wrap; }
