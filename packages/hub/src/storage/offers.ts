@@ -52,6 +52,8 @@ export type OfferedWork = WorkOfferedEvent["payload"];
  * `work_order.eligibility`. An open offer or attempt has a row of its own. */
 export interface PickupRecord {
   readonly wait?: OverlapWait;
+  readonly baseRefusal?: string;
+  readonly dispatchBaseRefusal?: string;
   /** The open offer, if the evaluator made it and not a person's command. */
   readonly offerId?: string;
   /** Why the issue is not offered. */
@@ -277,6 +279,11 @@ function decide(tx: Queries, terms: OfferTerms, nowMs: number): Decision {
     const record: PickupRecord = { ...(wait ? { wait } : {}), offerId };
     tx.run(sql`UPDATE work_order SET eligibility=${canonicalJson(record)}
       WHERE p='work' AND work_id=${workId}`);
+  } else {
+    // The prefix makes the value text again, which is all a row may hold.
+    tx.run(sql`UPDATE work_order SET eligibility='' || json_remove(eligibility,'$.dispatchBaseRefusal','$.baseRefusal')
+      WHERE p='work' AND work_id=${workId} AND (json_type(eligibility,'$.dispatchBaseRefusal') IS NOT NULL
+        OR json_type(eligibility,'$.baseRefusal') IS NOT NULL)`);
   }
   announce(tx, terms, {
     offerId,

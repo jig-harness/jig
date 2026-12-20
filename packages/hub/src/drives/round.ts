@@ -25,6 +25,7 @@ export interface DriveRound {
   readonly branch: string;
   readonly headSha: string;
   readonly baseSha: string;
+  readonly baseBranch?: string;
   readonly points: readonly ReviewPoint[];
   readonly checks: readonly Pick<PullCheck, "id" | "name" | "app">[];
 }
@@ -32,7 +33,7 @@ export interface DriveRound {
 export interface RoundFacts {
   readonly pull: Pick<
     DriveRound,
-    "repo" | "prNumber" | "branch" | "headSha" | "baseSha"
+    "repo" | "prNumber" | "branch" | "headSha" | "baseSha" | "baseBranch"
   >;
   readonly isOpen: boolean;
   readonly isDraft: boolean;

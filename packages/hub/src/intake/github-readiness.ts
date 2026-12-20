@@ -1,6 +1,6 @@
 import { mergeReadFingerprint } from "@jig/protocol/merge-readiness";
 // The extra fields of the governed pull read. Head checks, mergeability and
-// default-branch policy are selected in the same response as the pull.
+// base-branch policy are selected in the same response as the pull.
 import type {
   MergePolicy,
   PullCheck,
@@ -285,7 +285,7 @@ export function readReadiness(
   const parsedPolicy = readPolicy(policy);
   const mergeSha = commitSha(object(pull.mergeCommit)?.oid);
   return {
-    fingerprint: mergeReadFingerprint(pull, policy),
+    fingerprint: mergeReadFingerprint(pull),
     threadsComplete: completeThreads(pull.reviewThreads),
     checks: rollup === null ? [] : checks.complete ? checks.values : null,
     policy: parsedPolicy,

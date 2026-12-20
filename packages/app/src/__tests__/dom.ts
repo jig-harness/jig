@@ -9,6 +9,7 @@ const names = [
   "Event",
   "location",
   "matchMedia",
+  "window",
 ] as const;
 
 /** Put a document in the global scope. The answer takes it away again. */

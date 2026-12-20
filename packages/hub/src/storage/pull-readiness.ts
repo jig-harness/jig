@@ -11,7 +11,11 @@ import { first, type Queries, readQuery } from "./connection.ts";
 import { decidedNow } from "./records.ts";
 import { APPROVAL_FAMILY } from "./source-facts.ts";
 import { readRow } from "./source-row.ts";
-import { openedPullEffect, openedPullNumber } from "./publication.ts";
+import {
+  matchesOpeningBase,
+  openedPullEffect,
+  openedPullNumber,
+} from "./publication.ts";
 import { settlePull, unsettledMerge } from "./pull-settlement.ts";
 import { appendEvent, decidingRevision, latestEvent } from "./source-events.ts";
 import { pullItem } from "./source-facts.ts";
@@ -46,11 +50,17 @@ export function recordPullReadiness(
   const read = reads[0];
   if (!pullReadiness || read?.kind !== "forge") return;
   const pull = read.observation;
+  const sameBase = matchesOpeningBase(
+    db,
+    { partition, item: target },
+    pull.approvalEvidence?.baseRef,
+  );
   const { observedAtMs, headSha, baseSha } = pull;
   const row = readRow(db, partition, target);
   const history = row?.families[APPROVAL_FAMILY];
   const comparison = row?.families.comparison;
   const complete =
+    sameBase &&
     coverage === "complete" &&
     Boolean(headSha && baseSha) &&
     history?.coverage === "complete" &&
@@ -80,6 +90,9 @@ export function recordPullReadiness(
       verdict,
     },
   });
+  // Keep the changed comparison so a merge wish can end even if the pull
+  // is later retargeted back. Only a merge into the recorded base can settle.
+  if (!sameBase) return withholdPullReadiness(db, { partition, target });
   db.run(sql`UPDATE source_item SET readiness_expires=${current ? expiresAtMs : null}
     WHERE p=${partition} AND item=${target}`);
   const ref = { partition, item: target };

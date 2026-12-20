@@ -350,9 +350,12 @@ export function createPublisher(options: PublisherOptions) {
     const patchDigest = patchDigestOf(proposal);
     const { git, forge } = places(repo);
     requireOwnBranch(branch);
-    const baseBranch = await forge.defaultBranch();
-    if (branch === baseBranch)
-      throw person("The round's branch is the default branch");
+    const defaultBranch = await forge.defaultBranch();
+    const baseBranch = claim.baseBranch ?? defaultBranch;
+    if (branch === baseBranch || branch === defaultBranch)
+      throw person("The round's branch is a base branch");
+    if (claim.baseBranch !== undefined)
+      await forge.requireBase(prNumber, branch, baseBranch);
     await git.prepare(branch, baseSha, true);
     const preparedAtMs = now();
     const title = roundTitle(claim, "threadOutcomes" in proposal);
@@ -388,11 +391,12 @@ export function createPublisher(options: PublisherOptions) {
       throw person(`This host's publisher settings do not name ${repo}`);
     if (round) return await prepareRound(request, round, publication);
     const { git, forge, tracker } = places(repo);
-    const baseBranch = await forge.defaultBranch();
+    const defaultBranch = await forge.defaultBranch();
+    const baseBranch = claim.baseBranch ?? defaultBranch;
     const { workId, attempt, followup } = claim;
     const common = { workId, attempt, repo, forge: settings.forge, baseBranch };
     if (followup) {
-      const place = { git, tracker, directory, defaultBranch: baseBranch };
+      const place = { git, tracker, directory, managedBase: baseBranch };
       const { prNumber } = followup;
       return publication.prepare({
         ...common,
@@ -406,8 +410,8 @@ export function createPublisher(options: PublisherOptions) {
     const draft = readProposal(claim, proposal, files);
     const { patch, patchDigest, title, body } = draft;
     const branch = attemptBranch(workId, attempt);
-    if (branch === baseBranch)
-      throw person("The attempt's branch is the default branch");
+    if (branch === baseBranch || branch === defaultBranch)
+      throw person("The attempt's branch is a base branch");
     await git.prepare(baseBranch, baseSha, false);
     const preparedAtMs = now();
     const made = await git.commit({
@@ -571,6 +575,40 @@ export function createPublisher(options: PublisherOptions) {
     throw person("The issue changed while the attempt worked on it");
   }
 
+  async function checkRoundBase({ claim }: PublishRequest, prepared: Prepared) {
+    const { repo, branch, round } = prepared;
+    if (round && claim.baseBranch !== undefined)
+      await places(repo).forge.requireBase(
+        round.prNumber,
+        branch,
+        claim.baseBranch,
+      );
+  }
+
+  async function checkApprovedBase(
+    { claim }: PublishRequest,
+    prepared: Prepared,
+  ) {
+    const { git, forge } = places(prepared.repo);
+    const currentDefault = await forge.defaultBranch();
+    if (
+      prepared.branch === currentDefault ||
+      (claim.baseBranch === undefined && currentDefault !== prepared.baseBranch)
+    )
+      throw person(
+        "The default branch changed after the proposal was prepared",
+      );
+    await git.prepare(prepared.baseBranch, prepared.baseSha, false);
+    const config = await git.publicationPolicy();
+    if (
+      previewOf(prepared, config, prepared.preview?.diff)?.digest !==
+      prepared.preview?.digest
+    )
+      throw person(
+        "The protected files changed after the proposal was prepared",
+      );
+  }
+
   async function push(
     work: Work,
     prepared: Prepared,
@@ -579,24 +617,8 @@ export function createPublisher(options: PublisherOptions) {
   ) {
     const { request } = work;
     const { repo, branch, commit, baseSha, round } = prepared;
-    const { git, forge } = places(repo);
+    const { git } = places(repo);
     const from = round ? baseSha : null;
-    if (publicationDecisionId)
-      await work.pause.answered(async () => {
-        if ((await forge.defaultBranch()) !== prepared.baseBranch)
-          throw person(
-            "The default branch changed after the proposal was prepared",
-          );
-        await git.prepare(prepared.baseBranch, prepared.baseSha, false);
-        const config = await git.publicationPolicy();
-        if (
-          previewOf(prepared, config, prepared.preview?.diff)?.digest !==
-          prepared.preview?.digest
-        )
-          throw person(
-            "The protected files changed after the proposal was prepared",
-          );
-      });
     await carryOut(
       work,
       {
@@ -612,7 +634,11 @@ export function createPublisher(options: PublisherOptions) {
         },
       },
       `Pushing ${branch}`,
-      () => pushed(prepared),
+      async () => {
+        await checkRoundBase(request, prepared);
+        if (publicationDecisionId) await checkApprovedBase(request, prepared);
+        return pushed(prepared);
+      },
       async () => {
         const result = await git.push(branch, from, commit);
         // Git sends a push again when the connection ends before the answer.
@@ -694,7 +720,10 @@ export function createPublisher(options: PublisherOptions) {
         work,
         { effectKind: "forge.write", target },
         action === "reply-thread" ? "Replying to a thread" : "Resolving it",
-        seen,
+        async () => {
+          await checkRoundBase(work.request, prepared);
+          return seen();
+        },
         async () => {
           const before = await seen();
           if (before) return { applied: before };

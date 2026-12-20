@@ -1041,6 +1041,12 @@ test("the governed parser and real publisher bind the same forge snapshot", asyn
     nodes: [],
     pageInfo: { hasNextPage: false, endCursor: null },
   };
+  const policy = {
+    oid: BASE,
+    __typename: "Blob",
+    isTruncated: false,
+    text: "pull_requests:\n  merge:\n    check: none\n",
+  };
   const clean = {
     number: 7,
     state: "OPEN",
@@ -1051,14 +1057,8 @@ test("the governed parser and real publisher bind the same forge snapshot", asyn
     mergeStateStatus: "CLEAN",
     labels: connection,
     reviewThreads: { ...connection, totalCount: 0 },
-    baseRef: { target: { oid: BASE } },
+    baseRef: { target: { oid: BASE, file: { object: policy } } },
     headRef: { target: { oid: HEAD, statusCheckRollup: null } },
-  };
-  const policy = {
-    oid: BASE,
-    __typename: "Blob",
-    isTruncated: false,
-    text: "pull_requests:\n  merge:\n    check: none\n",
   };
   const { headers, signed } = await configuredPublisher(scratch, hub, [
     clean,
@@ -1086,7 +1086,6 @@ test("the governed parser and real publisher bind the same forge snapshot", asyn
           repository: {
             databaseId: 1001,
             nameWithOwner: "sample/widgets",
-            policy,
             pullRequest: { ...clean, labels },
           },
         },

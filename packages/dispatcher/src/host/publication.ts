@@ -44,16 +44,17 @@ function claimOf({ offer, grant }: Finished) {
     repo: offer.repo,
   };
   if (target.targetKind === "pickup")
-    return { ...claim, baseSha: target.baseSha };
+    return { ...claim, baseSha: target.baseSha, baseBranch: target.baseBranch };
   if (target.targetKind === "followup") {
-    const { prNumber, mergeSha } = target;
-    return { ...claim, baseSha: mergeSha, followup: { prNumber } };
+    const { prNumber, mergeSha, baseBranch } = target;
+    return { ...claim, baseSha: mergeSha, baseBranch, followup: { prNumber } };
   }
   const round = roundOf(offer)?.target;
   return (
     round && {
       ...claim,
       baseSha: round.headSha,
+      baseBranch: round.baseBranch,
       round: { prNumber: round.prNumber, branch: round.branch },
     }
   );

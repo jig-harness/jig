@@ -20,13 +20,11 @@ const WRITER = "authorAssociation author { __typename }";
 /** One page of a pull request. Each page repeats the compared commits. */
 export const pullQuery = (
   operation: string,
-  extraRepository = "",
   extraPull = "",
 ) => `query ${operation}($owner: String!, $name: String!, $number: Int!, $threads: String, $history: String) {
   repository(owner: $owner, name: $name) {
     databaseId nameWithOwner
     owner { ... on User { databaseId } ... on Organization { databaseId } }
-    ${extraRepository}
     pullRequest(number: $number) {
       ${extraPull}
       number title url state isDraft updatedAt additions deletions changedFiles
@@ -53,14 +51,15 @@ export const pullQuery = (
 
 export const PULL_READINESS_QUERY = pullQuery(
   "JigPullReadiness",
-  'policy: object(expression: "HEAD:.config/jig.yaml") { __typename ... on Blob { oid text isTruncated } }',
   `mergeable mergeCommit { oid }
     witnessComments: comments(first: 100) {
       nodes { body updatedAt author { __typename login } }
       pageInfo { hasNextPage }
     }
     latestOpinionatedReviews(first: 100) { nodes { id state body commit { oid } ${WRITER} } pageInfo { hasNextPage } }
-    baseRef { target { oid } }
+    baseRef { target { oid ... on Commit {
+      file(path: ".config/jig.yaml") { object { __typename ... on Blob { oid text isTruncated } } }
+    } } }
     headRef { target { oid ... on Commit {
       statusCheckRollup {
         contexts(first: 100) {
@@ -98,12 +97,8 @@ const FIELDS = [
   "headRef",
 ] as const;
 
-export function mergeReadFingerprint(
-  pull: Readonly<Record<string, unknown>>,
-  policy: unknown,
-) {
-  return canonicalDigest([
-    policy ?? null,
-    FIELDS.map((field) => pull[field] ?? null),
-  ]);
+/** `baseRef` carries the merge policy of the base branch, so both sides compare
+ * the rules too. */
+export function mergeReadFingerprint(pull: Readonly<Record<string, unknown>>) {
+  return canonicalDigest(FIELDS.map((field) => pull[field] ?? null));
 }

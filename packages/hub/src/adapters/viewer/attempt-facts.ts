@@ -128,7 +128,7 @@ function idleState(
   if (work.offeredUntilMs !== undefined) return "queued";
   if (work.settled?.settlement.outcome === "merged") return "waiting";
   if (hostVisible && isPublished(work)) return "waiting";
-  return order?.remaining === 0 ? "blocked" : "waiting";
+  return order?.remaining === 0 || order?.baseRefusal ? "blocked" : "waiting";
 }
 
 export function controlText(work: WorkItem, nowMs: number): string[] {
