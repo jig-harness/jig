@@ -58,6 +58,13 @@ export function readConfig(
   return readSecrets(input as Record<string, unknown>, config);
 }
 
+function dashboardHosts(value: unknown): readonly string[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > 64 || !value.every(isId))
+    throw new ConfigurationError("Invalid dashboardApprovalHosts");
+  return value;
+}
+
 /** The fields that only some Hubs have, apart from those every Hub needs. */
 function splitFields(value: unknown) {
   if (!value || typeof value !== "object")
@@ -67,6 +74,7 @@ function splitFields(value: unknown) {
   const {
     sources: sourceFields,
     connectors,
+    dashboardApprovalHosts,
     ...input
   } = value as Record<string, unknown>;
   const sources =
@@ -77,12 +85,14 @@ function splitFields(value: unknown) {
     sources,
     connectors: readConnectors(connectors, readRepositories(sources)),
     input,
+    dashboardApprovalHosts: dashboardHosts(dashboardApprovalHosts),
     trustsFront,
   };
 }
 
 function readBase(value: unknown) {
-  const { sources, connectors, input, trustsFront } = splitFields(value);
+  const { sources, connectors, input, trustsFront, dashboardApprovalHosts } =
+    splitFields(value);
   exact(input, [
     ...(trustsFront ? ["frontSecretFile"] : []),
     "instanceId",
@@ -144,6 +154,7 @@ function readBase(value: unknown) {
     relayPath: path(input.relayPath),
     shutdownMs,
     sources,
+    dashboardApprovalHosts,
     connectors,
     server: {
       instanceId,

@@ -10,6 +10,7 @@ import {
   storedInteger,
   unchanged,
 } from "./connection.ts";
+import { roundHeld, roundOfAttempt, roundRuns } from "./drive-rounds.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import { type CheckedHost, decidedNow, quarantined } from "./records.ts";
 import {
@@ -47,7 +48,7 @@ type LeaseOutcome =
   | {
       readonly leaseId: string;
       readonly status: "work-stopped";
-      readonly stopReason: "stop";
+      readonly stopReason: "stop" | "round-over";
     }
   | {
       readonly leaseId: string;
@@ -110,7 +111,8 @@ function lost(
 }
 
 /** Extend a lease, or say why it must end. A stop is named before anything that
- * could pass by itself, because only a person can end it. A hold keeps the
+ * could pass by itself, because only a person can end it. So does a repair
+ * round that has nothing left to repair, or whose branch moved on. A hold keeps the
  * lease: the attempt waits, and goes on when the hold is released. */
 function renewed(
   tx: Queries,
@@ -125,6 +127,10 @@ function renewed(
   const controls = blockingControls(tx, workId, lease.target, nowMs);
   if (controls.includes("stop"))
     return { leaseId, status: "work-stopped", stopReason: "stop" };
+  const { attempt } = held;
+  const round = roundOfAttempt(tx, workId, attempt);
+  if (round && !roundRuns(tx, { workId, attempt, round }))
+    return { leaseId, status: "work-stopped", stopReason: "round-over" };
   if (
     !checkedGenerationAndGrant(tx, input) ||
     storedInteger(lease.grant_rev, "attempt grant", 1) !== grantRevision
@@ -145,7 +151,7 @@ function renewed(
   tx.run(
     sql`UPDATE attempt SET expires_ms=${leaseExpiresAtMs} WHERE p='work' AND lease_id=${leaseId}`,
   );
-  return controls.includes("hold")
+  return controls.includes("hold") || (round && roundHeld(tx, workId))
     ? { leaseId, status: "work-stopped", stopReason: "hold", leaseExpiresAtMs }
     : { leaseId, status: "renewed", leaseExpiresAtMs };
 }

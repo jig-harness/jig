@@ -1,5 +1,7 @@
 import { afterAll, expect, test } from "bun:test";
 import {
+  appendFileSync,
+  existsSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -8,6 +10,7 @@ import {
 } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
+import { setImmediate } from "node:timers/promises";
 import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
 import { requireUnshimmedGit } from "../lib/test-helpers/unshimmed-git.ts";
 import { withoutLeakyGitEnv } from "../plugin/shared/guarded-git-spawn.ts";
@@ -146,33 +149,47 @@ test.skipIf(availableParallelism() < 2)(
     expect(() => runnerConcurrency(4, 0)).toThrow();
 
     const dir = tempDir("jig-concurrency-");
-    const intervals: { start: number; end: number }[] = [];
+    const eventsPath = join(dir, "slot-events");
+    const commandStarted = join(dir, "command-started");
+    const releaseCommand = join(dir, "release-command");
+    let syncEntered = false;
+    let requestsQueued = false;
+    const waitFor = async (check: () => boolean) => {
+      const deadline = performance.now() + 5_000;
+      while (!check() && performance.now() < deadline) await Bun.sleep(5);
+      return check();
+    };
     const track = async <T>(fn: () => Promise<T>): Promise<T> => {
-      const start = Date.now();
+      appendFileSync(eventsPath, "+\n");
       try {
         return await fn();
       } finally {
-        intervals.push({ start, end: Date.now() });
+        appendFileSync(eventsPath, "-\n");
       }
     };
-    const commandStage = (id: string) => {
-      const record = join(dir, `cmd-${id}.json`);
+    const commandStage = (id: string, rendezvous: boolean) => {
       const script = [
         `const fs = require("node:fs");`,
-        `const path = ${JSON.stringify(record)};`,
-        `const start = Date.now();`,
-        `fs.writeFileSync(path, JSON.stringify({ start, end: null }));`,
-        `await Bun.sleep(40);`,
-        `fs.writeFileSync(path, JSON.stringify({ start, end: Date.now() }));`,
+        rendezvous
+          ? `fs.writeFileSync(${JSON.stringify(commandStarted)}, "");`
+          : "",
+        `const release = ${JSON.stringify(releaseCommand)};`,
+        `const deadline = performance.now() + 5_000;`,
+        `while (!fs.existsSync(release) && performance.now() < deadline) await Bun.sleep(5);`,
+        `if (!fs.existsSync(release)) process.exitCode = 2;`,
+        `fs.appendFileSync(${JSON.stringify(eventsPath)}, "-\\n");`,
       ].join(" ");
       return {
-        id,
-        record,
-        stage: { name: `cmd-${id}`, command: ["-e", script] },
+        name: `cmd-${id}`,
+        command: ["-e", script],
+        get env() {
+          // The runner reads the environment just before the spawn, so a
+          // child that is slow to start cannot hide an extra admission.
+          appendFileSync(eventsPath, "+\n");
+          return process.env;
+        },
       };
     };
-    const cmd1 = commandStage("1");
-    const cmd2 = commandStage("2");
 
     const outcomes = await runStagesConcurrent(
       [
@@ -180,56 +197,57 @@ test.skipIf(availableParallelism() < 2)(
           name: "async-worker-check",
           asyncHeavy: true,
           check: async (_root, ctx) => {
-            if (!ctx) return 2;
-            await Promise.all(
-              [1, 2, 3].map(() =>
-                ctx.withSlot(() => track(() => Bun.sleep(40))),
-              ),
+            if (
+              !ctx ||
+              !(await waitFor(() => syncEntered && existsSync(commandStarted)))
+            )
+              return 2;
+            const workers = [1, 2, 3].map(() =>
+              ctx.withSlot(() => track(() => Promise.resolve())),
             );
+            requestsQueued = true;
+            await Promise.all(workers);
             return 0;
           },
         },
         {
           name: "sync-check",
-          check: async () => {
-            await track(() => Bun.sleep(40));
-            return 0;
-          },
+          check: () =>
+            track(async () => {
+              syncEntered = true;
+              try {
+                const queued = await waitFor(() => requestsQueued);
+                // Give any async callback incorrectly admitted with both
+                // slots occupied a turn to record its entry.
+                await setImmediate();
+                return queued ? 0 : 2;
+              } finally {
+                writeFileSync(releaseCommand, "");
+              }
+            }),
         },
-        cmd1.stage,
-        cmd2.stage,
+        commandStage("1", true),
+        commandStage("2", false),
       ],
       dir,
       { maxConcurrency: 2 },
     );
 
     expect(outcomes.map((o) => o.status)).toEqual([0, 0, 0, 0]);
-    for (const { record } of [cmd1, cmd2]) {
-      const timing = JSON.parse(readFileSync(record, "utf8")) as {
-        start: number;
-        end: number | null;
-      };
-      expect(typeof timing.start).toBe("number");
-      expect(typeof timing.end).toBe("number");
-      intervals.push({ start: timing.start, end: timing.end as number });
-    }
-    // Count every in-process and command-child interval on one timeline:
-    // adjacent intervals never count as overlapping, and the shared slot
-    // budget bounds the combined peak while at least two do overlap.
-    const events = intervals
-      .flatMap(({ start, end }) => [
-        { at: start, delta: 1 },
-        { at: end, delta: -1 },
-      ])
-      .sort((a, b) => a.at - b.at || a.delta - b.delta);
+    // Both processes append each slot event to the same test-local log.
+    const events = readFileSync(eventsPath, "utf8").trimEnd().split("\n");
+    expect(events).toHaveLength(12);
     let active = 0;
     let peak = 0;
     for (const event of events) {
-      active += event.delta;
+      expect(["+", "-"]).toContain(event);
+      active += event === "+" ? 1 : -1;
+      expect(active).toBeGreaterThanOrEqual(0);
+      expect(active).toBeLessThanOrEqual(2);
       if (active > peak) peak = active;
     }
-    expect(peak).toBeGreaterThanOrEqual(2);
-    expect(peak).toBeLessThanOrEqual(2);
+    expect(active).toBe(0);
+    expect(peak).toBe(2);
   },
   20_000,
 );

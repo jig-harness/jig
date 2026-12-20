@@ -1017,12 +1017,13 @@ make, use the entry's term instead.
   candidates: the hub deletes one after a direct read confirms it is gone, or
   when the source has signed a snapshot of the whole scope without it.
   See [inventory and scoped reads](design/hub-storage/README.md#inventory-and-scoped-reads).
-- <a id="contract-input-set"></a>**Contract input set** — the versioned
+- <a id="contract-input-set"></a>**Contract input set** — the
   list of reconciled documents, schemas, examples, storage files and
   regression cases that shared validators and clients are generated from,
-  each with its digest, recorded beside the decisions taken on them:
-  deferrals with the measure each withholds, unsupported measures,
-  required workflows and settled conflicts. See
+  with one recorded digest per source file and a digest for the inventory
+  and decisions. The decisions cover deferrals, unsupported measures,
+  required workflows and settled conflicts. The gate derives a snapshot
+  identifier from the recorded digests. See
   [the hosted hub's input set](design/hub-protocol/contract-inputs.json).
 - <a id="contract-freeze-gate"></a>**Contract freeze gate** — the check that
   blocks generating shared contracts until the *contract input set* is
@@ -3216,6 +3217,21 @@ make, use the entry's term instead.
   job, the `jig` command with its launcher copy, and the Codex turn-budget
   hook. Not the [machine file](plugin/CONFIGURATION.md#the-machines-dispatch-file),
   a person's own configuration.
+
+<a id="attempt-record"></a>
+
+- **Attempt record** — the file the *standalone harness* keeps while one
+  attempt of a managed work order is under way: which harness runs it, the
+  mark its processes carry and its temporary directory. A record whose harness
+  is gone names an attempt that was cut off, so what it left can be ended
+  ([how](packages/README.md#when-the-harness-is-killed)).
+
+<a id="attempt-guard"></a>
+
+- **Guard (of an attempt)** — a second process of the *standalone harness*
+  that waits beside one attempt and ends the agent and what it started when
+  the harness itself is killed
+  ([how](packages/README.md#when-the-harness-is-killed)).
 
 <a id="spki-der"></a>
 

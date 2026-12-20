@@ -16,6 +16,7 @@ import { mcp } from "@jig/protocol/bindings/mcp";
 import { runSteps, worker } from "@jig/protocol/bindings/worker";
 import manifest from "../package.json";
 import { altersRuntime, MANAGED_MARK } from "./agent-env.ts";
+import { GUARD_COMMAND, guardAttempt } from "./guard.ts";
 import { installRequest, REFRESH_COMMAND } from "./install-args.ts";
 import type { InstallPlace } from "./install.ts";
 import { bunProblem, checkCommandPath } from "./path-command.ts";
@@ -226,6 +227,8 @@ const COMMANDS: Readonly<
   },
   // Internal: drive-pr's state reaper, which `jig gc` runs as a child of the harness itself.
   "reap-state": (args) => runHostCommand("reap-state", args),
+  // Internal: stands by one attempt, and ends what is left of it when its harness is killed.
+  [GUARD_COMMAND]: guardAttempt,
   gc: (args) => runHostCommand("gc", args),
   budget: (args) => runHostCommand("budget", args),
   // Internal: what an install or an upgrade has the program it installed do.

@@ -30,6 +30,8 @@ export const initialQuery: ListQuery = {
   sort: withTieBreak(defaultSort),
   limit: 50,
 };
+/** Merge suggests an order, so it reads as much of the queue as one page holds. */
+export const mergeQuery: ListQuery = { ...initialQuery, limit: 200 };
 
 class FilterError extends Error {}
 
@@ -153,13 +155,15 @@ function readTerms(terms: SortTerms): WorkListSortSpec[] {
 
 /** The named orders over the terms they stand for: choosing one fills them in,
  * and terms that match none of them read as an order of one's own. */
-function orderControl(terms: SortTerms) {
+function orderControl(terms: SortTerms, first: string) {
   const own = choice("", "Custom order");
   own.hidden = true;
   const control = h(
     "select",
     "",
-    ...namedOrders.map(([name], index) => choice(String(index), name)),
+    ...namedOrders.map(([name], index) =>
+      choice(String(index), index ? name : first),
+    ),
     own,
   );
   control.setAttribute("aria-label", "Sort order");
@@ -198,10 +202,10 @@ function dateValue(control: HTMLInputElement): number | undefined {
 
 export function makeFacets(
   apply: (query: ListQuery) => void,
-  mergeReadiness: readonly NonNullable<
-    WorkListFilter["mergeReadiness"]
-  >[number][] = readinessStates,
+  section: "work" | "merge" = "work",
 ) {
+  const merging = section === "merge";
+  const start = merging ? mergeQuery : initialQuery;
   const query = input("search", 128);
   query.placeholder = "Find a change or ID";
   const everywhere = choice("", "All repositories");
@@ -232,7 +236,7 @@ export function makeFacets(
   const workflow = multiple(workflowStates);
   const drive = multiple(driveStates);
   const blockers = multiple(blockerKinds);
-  const readiness = multiple(mergeReadiness);
+  const readiness = multiple(readinessStates);
   const draft = h(
     "select",
     "",
@@ -246,12 +250,15 @@ export function makeFacets(
   const issues = labelGroup("Issue labels");
   const pulls = labelGroup("Pull request labels");
   const sort = sortTerms();
-  const order = orderControl(sort);
+  const order = orderControl(
+    sort,
+    merging ? "Suggested order" : namedOrders[0][0],
+  );
   const limit = input("number");
   limit.min = "1";
   limit.max = "200";
   limit.required = true;
-  limit.defaultValue = "50";
+  limit.defaultValue = String(start.limit);
 
   const error = h("p", "form-error");
   error.setAttribute("role", "alert");
@@ -262,6 +269,7 @@ export function makeFacets(
   const count = h("span", "facet-count");
   const toggle = h("button", "button filter-toggle", icon("filters", 16));
   toggle.type = "button";
+  toggle.title = "Filters";
   toggle.append(h("span", "", "Filters"), count);
   toggle.setAttribute("aria-expanded", "false");
   toggle.setAttribute("aria-controls", "relay-filters");
@@ -401,7 +409,7 @@ export function makeFacets(
     const states = selected(workflow, workflowStates);
     const drives = selected(drive, driveStates);
     const kinds = selected(blockers, blockerKinds);
-    const readinesses = selected(readiness, mergeReadiness);
+    const readinesses = selected(readiness, readinessStates);
     if (recentlyDone.control.checked) filter.includeRecentlyDone = true;
     if (states.length) filter.workflowStates = states;
     if (drives.length) filter.driveStates = drives;
@@ -453,10 +461,10 @@ export function makeFacets(
     clearTimeout(typing);
     owed = false;
     form.reset();
-    order.follow(initialQuery.sort);
+    order.follow(start.sort);
     count.textContent = "";
     fail("");
-    apply(initialQuery);
+    apply(start);
   };
   reset.addEventListener("click", clear);
   const offerRepositories = (visible: readonly string[]) => {

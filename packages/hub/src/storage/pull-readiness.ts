@@ -82,25 +82,51 @@ export function recordPullReadiness(
     WHERE p=${partition} AND item=${target}`);
 }
 
+/** The last governed read of a pull, and whether its facts are still what the
+ * item says now. */
+function lastRead(db: Queries, item: SourceItemView, nowMs: number) {
+  const { partition, item: target, evidenceRevision, verification } = item;
+  const event = latestEvent(db, partition, FAMILY, target);
+  if (!event) return undefined;
+  const gap = latestEvent(db, partition, "coverage-gap", target);
+  const { expiresAtMs } = event.body;
+  const isCurrent =
+    event.body.evidenceRevision === evidenceRevision &&
+    verification === "current" &&
+    gap?.body.status !== "open" &&
+    typeof expiresAtMs === "number" &&
+    expiresAtMs > nowMs &&
+    event.occurredAtMs <= nowMs;
+  return { event, isCurrent };
+}
+
+/** What that read found about checks and reviewers. Work that already runs may
+ * rest on one that is no longer fresh. */
+export function readinessFacts(
+  db: Queries,
+  item: SourceItemView,
+  nowMs: number,
+  mayBeOlder = false,
+): PullReadinessFacts | undefined {
+  const last = lastRead(db, item, nowMs);
+  return last && (last.isCurrent || mayBeOlder)
+    ? (last.event.body.facts as PullReadinessFacts)
+    : undefined;
+}
+
 function recordedVerdict(
   db: Queries,
   item: SourceItemView,
   nowMs: number,
 ): (PullJudgment & { readonly checkedAtMs?: number }) | undefined {
-  const { partition, item: target, evidenceRevision, verification } = item;
-  const event = latestEvent(db, partition, FAMILY, target);
-  if (!event) return undefined;
-  const gap = latestEvent(db, partition, "coverage-gap", target);
-  const { expiresAtMs, verdict } = event.body;
+  const last = lastRead(db, item, nowMs);
+  if (!last) return undefined;
+  const { event, isCurrent } = last;
+  const { verdict, expiresAtMs } = event.body;
   if (
+    !isCurrent ||
     event.body.authorityGeneration !== generationOf(db) ||
-    event.body.evidenceRevision !== evidenceRevision ||
-    verification !== "current" ||
     item.readinessExpiresAtMs !== expiresAtMs ||
-    gap?.body.status === "open" ||
-    typeof expiresAtMs !== "number" ||
-    expiresAtMs <= nowMs ||
-    event.occurredAtMs > nowMs ||
     !verdict ||
     typeof verdict !== "object"
   )

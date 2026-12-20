@@ -1,3 +1,4 @@
+import { computerBrowser } from "./computer-browser.ts";
 import { randomUUID } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import {
@@ -397,15 +398,11 @@ async function authenticateRequest(
     path: target.path,
     query: target.query,
     remoteAddress: raw.socket.remoteAddress ?? "",
-    ...deliveryHint(listener, headers),
-    ...(target.path.startsWith("/feed/merge/")
-      ? {
-          browserDevice: {
-            userAgent: headers.get("user-agent"),
-            mobile: headers.get("sec-ch-ua-mobile"),
-          },
-        }
+    ...(target.path.startsWith("/feed/work/publication/") ||
+    target.path.startsWith("/feed/merge/")
+      ? { computerBrowser: computerBrowser(headers) }
       : {}),
+    ...deliveryHint(listener, headers),
     message: undefined,
     rawBody,
   };

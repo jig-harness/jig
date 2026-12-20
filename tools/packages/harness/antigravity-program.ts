@@ -14,6 +14,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { Defect } from "../../../plugin/shared/outcome.ts";
 import { MERGE } from "./session.ts";
 
 /** `object-restored` changes a byte and puts the size, mode and times back. */
@@ -31,6 +32,8 @@ export interface AgyFixturePlan {
   readonly stderr?: string;
   readonly exitCode?: number;
   readonly stays?: "until signalled" | "until killed";
+  /** Take back the parent-death signal this program was started with, so that it outlives a killed harness. */
+  readonly outlivesHarness?: boolean;
 }
 
 const STOP: NodeJS.Signals = "SIGTERM";
@@ -72,15 +75,28 @@ function writeFixtureFiles(outputDir: string, plan: AgyFixturePlan): void {
   }
 }
 
+/** Linux's `prctl(PR_SET_PDEATHSIG, 0)`. */
+async function clearParentDeathSignal(): Promise<void> {
+  const { dlopen, FFIType } = await import("bun:ffi");
+  const { i32, u64 } = FFIType;
+  const libc = dlopen("libc.so.6", {
+    prctl: { args: [i32, u64, u64, u64, u64], returns: i32 },
+  });
+  const failed = libc.symbols.prctl(1, 0n, 0n, 0n, 0n);
+  if (failed !== 0) throw new Defect("the parent-death signal stays");
+}
+
 async function waitUntilSignalled(
   mode: "until signalled" | "until killed",
   withChild = false,
 ): Promise<void> {
   const keepAlive = setInterval(Boolean, 1_000);
-  // A child of its own, in this program's process group: a cancel or a
-  // deadline must end it too.
+  // A child of its own without the attempt's mark, which only this program's
+  // process group leads to: a cancel or a deadline must end it too.
   const child = withChild
-    ? Bun.spawn([process.execPath, "-e", "setInterval(Boolean, 1000)"])
+    ? Bun.spawn([process.execPath, "-e", "setInterval(Boolean, 1000)"], {
+        env: {},
+      })
     : undefined;
   child?.unref();
   await new Promise<void>((resolve) => {
@@ -173,6 +189,7 @@ async function runPrintMode(plan: AgyFixturePlan): Promise<number> {
   writeFixtureFiles(outputDir, plan);
   if (plan.touchGitMetadata !== undefined)
     touchGitMetadata(plan.touchGitMetadata);
+  if (plan.outlivesHarness === true) await clearParentDeathSignal();
   if (plan.stays !== undefined) await waitUntilSignalled(plan.stays, true);
   if (plan.stderr !== undefined) process.stderr.write(plan.stderr);
   if (plan.stdout !== undefined) process.stdout.write(plan.stdout);
