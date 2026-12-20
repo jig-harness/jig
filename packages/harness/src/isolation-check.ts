@@ -3,9 +3,15 @@
 // system as it is there, never from a setting or an earlier answer, and the
 // first one that does not hold is named. The harness says what it meant to
 // build; anything more than that refuses the launch.
-import { lstatSync, readdirSync, readFileSync, readlinkSync } from "node:fs";
+import {
+  lstatSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  statSync,
+} from "node:fs";
 import { join } from "node:path";
-import { isIsolatedName } from "./agent-env.ts";
+import { isolatedEnvProblem } from "./agent-env.ts";
 import { askGateway } from "./model-gateway.ts";
 import { errorName } from "./refusal.ts";
 import { closed, listOf, oneOf, type Read, text } from "./shape.ts";
@@ -34,7 +40,14 @@ const path = text(/^\/[^\0]{0,4095}$/);
 export const EXPECTED = closed({
   tool: oneOf(TOOL_IDS),
   /** Everything that is mounted, and how. */
-  places: listOf(closed({ at: path, access: oneOf(ACCESS) }), 1),
+  places: listOf(
+    closed(
+      { at: path, access: oneOf(ACCESS) },
+      /** Which file of the host it shows, where it shows one. */
+      { shows: text(/^\d+:\d+$/) },
+    ),
+    1,
+  ),
   /** The system's links at the top, such as `/bin`. */
   links: listOf(path),
   /** Places of the person and of the host that must not be there. */
@@ -52,9 +65,33 @@ const NAMESPACES = ["cgroup", "ipc", "mnt", "net", "pid", "user", "uts"];
 export const namespacesHere = (): string[] =>
   NAMESPACES.map((name) => readlinkSync(`/proc/self/ns/${name}`));
 
-/** The devices bubblewrap makes; none leads to a disk, a memory or another process. */
-const DEVICE =
-  /^\/dev\/(?:null|zero|full|random|urandom|tty|pts|console|mqueue)$/;
+/** A file's own identity, the same wherever the file is mounted. */
+export function identityAt(at: string): string {
+  const { dev, ino } = statSync(at, { bigint: true });
+  return `${dev}:${ino}`;
+}
+
+/** The devices bubblewrap makes, by the number that says what each is; none leads to a disk, a memory or another process. */
+const DEVICES: Readonly<Record<string, number>> = {
+  null: 0x103,
+  zero: 0x105,
+  full: 0x107,
+  random: 0x108,
+  urandom: 0x109,
+  tty: 0x500,
+};
+const TERMINALS = "/dev/pts";
+/** What else is in the directory: links to the process's own files, and empty directories. */
+const IN_DEV = [
+  "core",
+  "fd",
+  "ptmx",
+  "pts",
+  "shm",
+  "stderr",
+  "stdin",
+  "stdout",
+];
 const GATEWAY_MS = 5_000;
 
 interface Mounted {
@@ -86,6 +123,18 @@ const TYPES: Partial<Record<Place["access"], string>> = {
   devices: "tmpfs",
 };
 
+/** What is wrong with the mount at `at` below `/dev`, or undefined. */
+function deviceProblem({ at, type }: Mounted): string | undefined {
+  if (at === TERMINALS)
+    return type === "devpts" ? undefined : `${at} is not a new file system`;
+  const number = DEVICES[at.slice("/dev/".length)];
+  if (number === undefined) return `${at} is mounted`;
+  const stat = lstatSync(at);
+  return stat.isCharacterDevice() && stat.rdev === number
+    ? undefined
+    : `${at} is another device`;
+}
+
 function mountProblem(
   mount: Mounted,
   places: readonly Place[],
@@ -93,15 +142,17 @@ function mountProblem(
   const { at, isReadOnly, type } = mount;
   const place = places.find((one) => one.at === at);
   if (place === undefined) {
+    if (isWithin("/dev", at)) return deviceProblem(mount);
     const isExpected =
-      DEVICE.test(at) ||
-      (isReadOnly &&
-        places.some((one) => one.access === "system" && isWithin(one.at, at)));
+      isReadOnly &&
+      places.some((one) => one.access === "system" && isWithin(one.at, at));
     return isExpected ? undefined : `${at} is mounted`;
   }
   const expected = TYPES[place.access];
   if (expected !== undefined)
     return type === expected ? undefined : `${at} is not a new file system`;
+  if (place.shows !== undefined && identityAt(at) !== place.shows)
+    return `${at} is not what the harness put there`;
   return isReadOnly || place.access === "writable"
     ? undefined
     : `${at} can be written`;
@@ -137,6 +188,10 @@ function viewProblem(expected: Expected): string | undefined {
     const count = found.filter((mount) => mount.at === at).length;
     if (count !== 1) return `${at} is mounted ${count} times`;
   }
+  const device = readdirSync("/dev").find(
+    (name) => !IN_DEV.includes(name) && !Object.hasOwn(DEVICES, name),
+  );
+  if (device !== undefined) return `/dev/${device} is there`;
   const stray = strayBelow("/", expected);
   return stray === undefined ? undefined : `${stray} is there`;
 }
@@ -186,12 +241,8 @@ async function networkProblem({
   return undefined;
 }
 
-const environmentProblem = ({ tool }: Expected): string | undefined => {
-  const extra = Object.keys(process.env).find(
-    (name) => !isIsolatedName(name, tool),
-  );
-  return extra === undefined ? undefined : `the variable ${extra} is set`;
-};
+const environmentProblem = ({ tool }: Expected): string | undefined =>
+  isolatedEnvProblem(process.env, tool);
 
 const PROPERTIES = [
   ["process boundary", processProblem],

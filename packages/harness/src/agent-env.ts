@@ -109,6 +109,12 @@ const isKeptIsolated = (name: string, tool: ToolId): boolean =>
   /^LC_[A-Z]+$/.test(name) ||
   TOOLS[tool].account.includes(name);
 
+/** What every isolated agent of `tool` gets, with the values it must have. */
+const isolatedFixed = (tool: ToolId): Readonly<Record<string, string>> => ({
+  ...isolatedTool(tool)?.settings,
+  ...ISOLATED_FIXED,
+});
+
 /** The whole environment of an agent that runs isolated. */
 export const isolatedEnv = (
   from: Environment,
@@ -119,16 +125,25 @@ export const isolatedEnv = (
       value !== undefined && isKeptIsolated(name, tool) ? [[name, value]] : [],
     ),
   ),
-  ...isolatedTool(tool)?.settings,
-  ...ISOLATED_FIXED,
+  ...isolatedFixed(tool),
 });
 
-/** Whether an isolated agent may have a variable named `name`. */
-export const isIsolatedName = (name: string, tool: ToolId): boolean =>
-  isKeptIsolated(name, tool) ||
-  ISOLATED_ADDED.includes(name) ||
-  Object.hasOwn(ISOLATED_FIXED, name) ||
-  Object.hasOwn(isolatedTool(tool)?.settings ?? {}, name);
+/** What is wrong with `env` as the environment of an isolated agent, or undefined. */
+export function isolatedEnvProblem(
+  env: Environment,
+  tool: ToolId,
+): string | undefined {
+  const fixed = isolatedFixed(tool);
+  const extra = Object.keys(env).find(
+    (name) =>
+      !isKeptIsolated(name, tool) &&
+      !ISOLATED_ADDED.includes(name) &&
+      !Object.hasOwn(fixed, name),
+  );
+  if (extra !== undefined) return `the variable ${extra} is set`;
+  const other = Object.keys(fixed).find((name) => env[name] !== fixed[name]);
+  return other && `the variable ${other} has another value`;
+}
 
 /** Variables that load code into, or change, the programs a person's own run starts. */
 const LOADING = /^(?:BUN_.*|NODE_OPTIONS|NODE_PATH|LD_.*|DYLD_.*)$/;

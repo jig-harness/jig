@@ -2,13 +2,14 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import {
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { skipsOnWindows } from "../../lib/test-helpers/windows-skip.ts";
 import {
@@ -434,6 +435,15 @@ describe.skipIf(
       expect(problems(name, listens)).not.toContain("imports node:net");
     for (const name of ["@jig/probe", "@jig/dispatcher"])
       expect(problems(name, listens)).toContain("imports node:net");
+    // In the harness, the one file that is the way to the model.
+    const sources = resolve(import.meta.dir, "../../packages/harness/src");
+    const users = [...new Bun.Glob("**/*.ts").scanSync(sources)].filter(
+      (file) =>
+        /from ["'](?:node:)?net["']/.test(
+          readFileSync(join(sources, file), "utf8"),
+        ),
+    );
+    expect(users).toEqual(["model-gateway.ts"]);
     for (const { modules, reason } of EXTRA_MODULES.values()) {
       expect(modules.length).toBeGreaterThan(0);
       expect(reason).not.toBe("");

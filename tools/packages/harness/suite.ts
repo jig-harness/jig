@@ -94,12 +94,13 @@ function startModel() {
     },
   });
   return Object.assign(model, {
-    url: `http://127.0.0.1:${server.port}`,
+    // The agent of the suite speaks to it without the encryption the address promises.
+    url: `https://127.0.0.1:${server.port}`,
     stop: () => server.stop(true),
   });
 }
 
-/** The sign-in isolated agents are given; no model ever sees it. */
+/** The fake sign-in isolated agents are given; their startup records hold it. */
 export const SIGN_IN = "sign-in-of-the-suite";
 
 const REPOSITORY_PATH = `/repos/${REPOSITORY.owner}/${REPOSITORY.name}`;

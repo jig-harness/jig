@@ -52,7 +52,7 @@ const FINDING = {
 const WORK = {
   pickup: {
     kind: "pickup.execute",
-    own: { itemId: "item-12", baseSha: BASE },
+    own: { itemId: "12", baseSha: BASE },
     files: {
       "a.patch": ["patch", PATCH],
       "pr.json": ["pr-draft", { title: "Add it", body: "Why.", draft: true }],
@@ -229,6 +229,22 @@ describe.skipIf(skipsIsolation("order kinds"))(
         expect(summary).toBe("Done.");
       },
     );
+
+    test("a pickup is refused with the evidence of another item", async () => {
+      const evidence = {
+        ...WORK.pickup.evidence,
+        tracker: { ...WORK.pickup.evidence.tracker, itemId: "13" },
+      };
+      const { answer } = await roundTrip("other-item", {
+        ...WORK.pickup,
+        evidence,
+      });
+      expect(answer).toMatchObject({
+        kind: "worker.refused",
+        payload: { reason: "the snapshot is about other work" },
+      });
+      expect(agentLog(suite)).toEqual([]);
+    });
 
     test("an owner duty has no typed output contract yet, so it is refused", async () => {
       planAgent(suite, planOf(WORK.review));

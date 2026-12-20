@@ -7,10 +7,12 @@
 // through the harness alone. Linux with bubblewrap is the one way there is;
 // anywhere else managed work on such a tool is refused.
 import {
+  chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readlinkSync,
   realpathSync,
   rmSync,
@@ -27,6 +29,7 @@ import {
   type Expected,
   GATEWAY,
   HARNESS,
+  identityAt,
   namespacesHere,
   OBJECTS,
   type Place,
@@ -248,6 +251,71 @@ export function isolationRefusal(
   return unavailable(`${tool} was not started, ${why}`.slice(0, 400));
 }
 
+/** Removes what was made for the attempt, whatever rights the agent left on it. */
+function removeAll(scratch: string): void {
+  const remove = (): void => rmSync(scratch, { recursive: true, force: true });
+  const open = (dir: string): void => {
+    chmodSync(dir, 0o700);
+    for (const entry of readdirSync(dir, { withFileTypes: true }))
+      if (entry.isDirectory()) open(join(dir, entry.name));
+  };
+  try {
+    remove();
+  } catch {
+    try {
+      open(scratch);
+      remove();
+    } catch (error) {
+      // The attempt's result stands; what is left holds no file of the person's.
+      console.error(`jig: ${scratch} was not removed (${errorName(error)})`);
+    }
+  }
+}
+
+/** What is started, and what the check inside is told to expect. */
+function entered(
+  prepared: Prepared,
+  snapshotPath: string,
+  binding: CheckedOut,
+  record: InstallationRecord,
+  env: Environment,
+  scratch: string,
+  end: () => void,
+): Isolation {
+  const { tool, workspace } = prepared;
+  const { links, shown: tops } = systemTops();
+  const shown = [
+    ...tops,
+    ...shownFor(prepared, snapshotPath, binding, record.harness.path, scratch),
+  ];
+  const expected: Expected = {
+    tool: tool.id,
+    places: [
+      { at: "/", access: "read-only" },
+      ...shown.map(({ at, access, from }) => ({
+        ...{ at, access },
+        ...(from === undefined ? {} : { shows: identityAt(from) }),
+      })),
+    ],
+    links,
+    privatePlaces: privatePlacesOf(env),
+    namespaces: namespacesHere(),
+    forges: forgeAddresses(record),
+  };
+  return {
+    env: isolatedEnv(env, tool.id),
+    enter: (program, args) => ({
+      program: BUBBLEWRAP,
+      args: [
+        ...bubblewrapArgs(links, shown, workspace),
+        ...["--", HARNESS, ISOLATED_COMMAND],
+        JSON.stringify({ expected, program, args }),
+      ],
+    }),
+    end,
+  };
+}
+
 /** Builds the isolation of one attempt, or says why this host cannot. */
 export async function isolate(
   prepared: Prepared,
@@ -269,45 +337,32 @@ export async function isolate(
   const scratch = realpathSync.native(
     mkdtempSync(join(tmpdir(), "jig-agent-")),
   );
-  const remove = (): void => rmSync(scratch, { recursive: true, force: true });
-  mkdirSync(join(scratch, "git"));
-  const view = writeGitView(binding, workspace, join(scratch, "git"), OBJECTS);
-  const gateway = view.ok
-    ? await openGateway(join(scratch, "model.sock"), model.value)
-    : view;
-  if (!gateway.ok) {
-    remove();
-    return gateway;
-  }
-  const { links, shown: tops } = systemTops();
-  const shown = [
-    ...tops,
-    ...shownFor(prepared, snapshotPath, binding, record.harness.path, scratch),
-  ];
-  const expected: Expected = {
-    tool: tool.id,
-    places: [
-      { at: "/", access: "read-only" },
-      ...shown.map(({ at, access }) => ({ at, access })),
-    ],
-    links,
-    privatePlaces: privatePlacesOf(from),
-    namespaces: namespacesHere(),
-    forges: forgeAddresses(record),
+  const opened: (() => void)[] = [];
+  const end = (): void => {
+    for (const close of opened) close();
+    removeAll(scratch);
   };
-  return ok({
-    env: isolatedEnv(from, tool.id),
-    enter: (program, args) => ({
-      program: BUBBLEWRAP,
-      args: [
-        ...bubblewrapArgs(links, shown, workspace),
-        ...["--", HARNESS, ISOLATED_COMMAND],
-        JSON.stringify({ expected, program, args }),
-      ],
-    }),
-    end: () => {
-      gateway.value();
-      remove();
-    },
-  });
+  try {
+    mkdirSync(join(scratch, "git"));
+    const view = writeGitView(
+      binding,
+      workspace,
+      join(scratch, "git"),
+      OBJECTS,
+    );
+    const gateway = view.ok
+      ? await openGateway(join(scratch, "model.sock"), model.value)
+      : view;
+    if (!gateway.ok) {
+      end();
+      return gateway;
+    }
+    opened.push(gateway.value);
+    return ok(
+      entered(prepared, snapshotPath, binding, record, from, scratch, end),
+    );
+  } catch (error) {
+    end();
+    return unavailable(`${tool.id} cannot be isolated (${errorName(error)})`);
+  }
 }

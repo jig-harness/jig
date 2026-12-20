@@ -2,6 +2,8 @@
 // from a regular file of its own in the output directory, and computes its
 // digest and size from those bytes; structured files must fit their closed
 // schema, and a kind the order has no use for is refused.
+import { rmSync } from "node:fs";
+import { join } from "node:path";
 import { digestOf } from "./digest.ts";
 import { fileBelow } from "./paths.ts";
 import { errorName, ok, type Outcome, refuse } from "./refusal.ts";
@@ -86,6 +88,17 @@ function contentOf(
   return holds(value) ? { value } : { problem: "does not fit its schema" };
 }
 
+/** Whether the file at `path` held one of `secrets`; such a file is deleted. */
+export function isDiscarded(
+  path: string,
+  bytes: Buffer,
+  secrets: readonly string[],
+): boolean {
+  const isHeld = secrets.some((secret) => bytes.includes(secret));
+  if (isHeld) rmSync(path, { force: true });
+  return isHeld;
+}
+
 export function collectArtifacts(
   outputDir: string,
   listed: readonly ListedArtifact[],
@@ -105,8 +118,8 @@ export function collectArtifacts(
       most: holds === undefined ? ARTIFACT_BYTES : STRUCTURED_BYTES,
     });
     if (!bytes.ok) return unusable(bytes.reason);
-    if (secrets.some((secret) => bytes.value.includes(secret)))
-      return unusable(`the ${kind} file holds the agent's sign-in`);
+    if (isDiscarded(join(outputDir, relativePath), bytes.value, secrets))
+      return unusable(`the ${kind} file held the agent's sign-in`);
     if (holds !== undefined) {
       const content = contentOf(bytes.value, holds);
       if ("problem" in content)

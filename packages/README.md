@@ -204,7 +204,8 @@ One session carries one order:
    verified. A stale, foreign or changed checkout launches nothing; a tool or
    plugin that changed since the handshake also refuses the order, and ends
    the session with exit code 4. The worktree holds no file the commit does
-   not name, except [installed dependencies](#installed-dependencies). The
+   not name, except [installed dependencies](#installed-dependencies), and
+   shares no file of it with another place by a hard link. The
    check does not lock the checkout: the dispatcher keeps every other writer
    out of a worktree it hands over. The snapshot must be read-only and have
    the order's digest, revision, generation and commits.
@@ -283,42 +284,47 @@ Claude Code is refused on macOS and Windows.
 | The snapshot, the plugin and the agent tool, to read | The person's home, and so no SSH key, `~/.config/gh`, agent settings or Git credential |
 | The system's programs in `/usr`, to read | Programs installed in the person's home, such as a runtime manager's |
 | A home and a `/tmp` of its own, in memory and gone afterwards | The sockets of systemd, D-Bus and containers |
-| A git directory of its own, which reads the repository's objects | The repository's configuration, hooks, remotes and other branches |
+| A git directory of its own, which reads all of the repository's objects | The repository's configuration, hooks and remotes, and the names of its other branches |
 | The address of its model | Any other address, a forge or a package registry included |
 | Its own processes | A process outside to see or to signal |
 
-The agent can stage and commit in its git directory, and nothing of that
-reaches the repository: the harness takes the patch from the output directory.
-It reaches its model through the harness, which connects it to that one host
-and port and refuses the rest. Dependencies therefore have to be
+The objects are the repository's whole history: an agent that looks for them
+can read what other branches committed. It can stage and commit in its git
+directory, and nothing of that reaches the repository: the harness takes the
+patch from the output directory. It reaches its model through the harness,
+which connects it to that one host and port and refuses the rest. Dependencies
+therefore have to be
 [installed before the handover](#installed-dependencies).
 
 The first program inside is the harness again. It reads from the running system
 whether the isolation holds: separate processes without privileges, exactly the
-expected mounts, none of the private places, no variable that is not on the
-list, and a way out that refuses every installed forge. It says the result on
+expected mounts and each of them showing the file or directory it should, none
+of the private places, no variable that is not on the list or has another
+value, and a way out that refuses every installed forge. It says the result on
 standard error, as `jig: isolation verified: ...` or
 `jig: isolation refused: <property>: <reason>`, and starts the agent only after
 the first. A refusal ends the order as `dependency-unavailable`. The agent also
-ends when the harness is killed by force; a small folder named `jig-agent-*`
-then stays in the temporary directory, without a credential in it.
+ends when the harness is killed by force; a folder named `jig-agent-*`
+then stays in the temporary directory, with whatever the agent wrote into its
+git directory, and the dispatcher or a person removes it.
 
 **The sign-in.** The operator gives the harness one of these variables, and the
 harness passes it to the agent's environment and nowhere else:
 
 - `CLAUDE_CODE_OAUTH_TOKEN`: a subscription account's token, from
   `claude setup-token`;
-- `ANTHROPIC_API_KEY`, or `ANTHROPIC_AUTH_TOKEN` with `ANTHROPIC_BASE_URL`, for
-  an account billed by use or a gateway.
+- `ANTHROPIC_API_KEY`, or `ANTHROPIC_AUTH_TOKEN` with `ANTHROPIC_BASE_URL`
+  (an `https` address), for an account billed by use or a gateway.
 
 For a dispatcher that runs as a systemd service, put the line
 `CLAUDE_CODE_OAUTH_TOKEN=...` into a file outside every checkout that only the
 service's user can read (mode `0600`), and name the file in the unit's
 `EnvironmentFile=`. The dispatcher must pass the variable on to `jig stdio`.
-Without one the order is refused. The files that `claude` itself signs in with
-are never read, copied or shown to the agent, because they can hold sign-ins for
-other services. The harness blanks the value in what it passes on from standard
-error, and refuses a result or patch that contains it.
+Every process of the service then has it in its environment, which other
+processes of the same user can read. Without one the order is refused. The
+files that `claude` itself signs in with are never read, copied or shown to
+the agent, because they can hold sign-ins for other services. The harness blanks the value in what it passes on from standard
+error, and refuses and deletes a result or patch that contains it.
 
 What this does not close: the agent can read its own model sign-in, as any
 program can that uses one. It can send it only to the model's host, but could

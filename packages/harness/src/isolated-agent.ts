@@ -40,17 +40,20 @@ export async function runIsolated(args: readonly string[]): Promise<number> {
   const { expected, program, args: given } = launch.value;
   const problem = await isolationProblem(expected);
   if (problem !== undefined) return refused(problem);
-  const proxy = await forwardTo(GATEWAY);
+  const way = await forwardTo(GATEWAY);
   say(VERIFIED);
   const child = spawn(program, [...given], {
-    env: { ...process.env, HTTPS_PROXY: proxy },
+    env: { ...process.env, HTTPS_PROXY: way.proxy },
     stdio: "inherit",
   });
-  return new Promise<number>((resolve) => {
+  const status = await new Promise<number>((resolve) => {
     child.once("error", (error) => {
       say(`the agent could not be started (${errorName(error)})`);
       resolve(EXIT.defect);
     });
-    child.once("exit", (status) => resolve(status ?? EXIT.defect));
+    child.once("exit", (code) => resolve(code ?? EXIT.defect));
   });
+  // What the agent left running may still hold a connection.
+  way.end();
+  return status;
 }

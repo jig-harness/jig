@@ -5,8 +5,9 @@
 // own with the commit it works on, the index and the ignore rules, and reads
 // the repository's objects through it. It can stage and commit there; nothing
 // of that reaches the repository.
-import { copyFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, relative } from "node:path";
+import { readRegularSync } from "./bounded.ts";
 import type { CheckedOut } from "./checkout.ts";
 import { ok, type Outcome, refuse } from "./refusal.ts";
 
@@ -15,8 +16,13 @@ const CONFIG = "[core]\n\trepositoryformatversion = 0\n\tbare = false\n";
 const BRANCH = /^refs\/heads\/(?!.*(?:\.\.|\/\/|\/$))[^\s\p{Cc}~^:?*[\\]+$/u;
 const LINKED = /^worktrees\/[^/]+$/;
 
-function copyIfThere(from: string, to: string): void {
-  if (existsSync(from)) copyFileSync(from, to);
+const MOST_BYTES = 64 << 20;
+
+/** Copies a regular file, following no link; gives why it could not, and nothing when there is none. */
+function copyProblem(from: string, to: string): string | undefined {
+  const read = readRegularSync(from, basename(from), MOST_BYTES);
+  if (read.ok) writeFileSync(to, read.bytes);
+  return read.ok || read.missing === true ? undefined : read.problem;
 }
 
 /** Writes the view of `from` into the empty directory `into`; its objects are read at `objects`. */
@@ -44,8 +50,6 @@ export function writeGitView(
     mkdirSync(dirname(join(into, branch)), { recursive: true });
     writeFileSync(join(into, branch), `${commit}\n`);
   }
-  for (const name of ["info/exclude", "shallow"])
-    copyIfThere(join(commonDir, name), join(into, name));
   const ownInto = join(into, own);
   if (own !== "") {
     mkdirSync(ownInto, { recursive: true });
@@ -53,6 +57,11 @@ export function writeGitView(
     writeFileSync(join(ownInto, "commondir"), "../..\n");
     writeFileSync(join(ownInto, "gitdir"), `${join(workspace, ".git")}\n`);
   }
-  copyIfThere(join(gitDir, "index"), join(ownInto, "index"));
-  return ok(undefined);
+  const problem =
+    copyProblem(join(commonDir, "info/exclude"), join(into, "info/exclude")) ??
+    copyProblem(join(commonDir, "shallow"), join(into, "shallow")) ??
+    copyProblem(join(gitDir, "index"), join(ownInto, "index"));
+  return problem === undefined
+    ? ok(undefined)
+    : refuse("stale-revision", `the workspace's repository: ${problem}`);
 }

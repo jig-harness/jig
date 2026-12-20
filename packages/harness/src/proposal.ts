@@ -1,9 +1,10 @@
 // Scope: what an agent that ended left, as the payload of its order's reply:
 // its own report, the files it lists as this harness measured them, and the
 // tokens its tool reported.
+import { join } from "node:path";
 import type { AgentEnd } from "./agent.ts";
 import { classifyAntigravityFailure } from "./antigravity.ts";
-import { collectArtifacts } from "./artifacts.ts";
+import { collectArtifacts, isDiscarded } from "./artifacts.ts";
 import { CONTENT_CHECKS, ORDER_KINDS, proposalPayload } from "./orders.ts";
 import { isolationRefusal, signInsOf } from "./isolation.ts";
 import { fileBelow } from "./paths.ts";
@@ -125,8 +126,8 @@ export function proposalOf(
   );
   if (!body.ok) return refuse("internal-defect", body.reason);
   const secrets = signInsOf(prepared.tool.id, process.env);
-  if (secrets.some((secret) => body.value.includes(secret)))
-    return refuse("internal-defect", "the agent's result holds its sign-in");
+  if (isDiscarded(join(prepared.outputDir, RESULT_FILE), body.value, secrets))
+    return refuse("internal-defect", "the agent's result held its sign-in");
   const proposal = parseResult(
     body.value.toString("utf8"),
     Object.keys(fields) as ResultField[],

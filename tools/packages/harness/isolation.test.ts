@@ -9,10 +9,11 @@ import {
   mkdirSync,
   readFileSync,
   realpathSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { createServer } from "node:net";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { gitDirs } from "../../../packages/harness/src/checkout.ts";
 import {
@@ -77,7 +78,10 @@ describe.skipIf(skipsIsolation("isolation"))("an isolated agent", () => {
     await session.send(attempt.order({}, execution));
     const first = await session.next();
     if (first?.kind !== "worker.evidence.refresh")
-      return { answer: first, ran: await session.ended() };
+      return {
+        ...{ answer: first, ran: await session.ended() },
+        root: attempt.root,
+      };
     await session.send({
       ...message("worker.evidence.updated", {
         workId: "w7",
@@ -86,7 +90,10 @@ describe.skipIf(skipsIsolation("isolation"))("an isolated agent", () => {
       }),
       replyTo: first.id,
     });
-    return { answer: await session.next(), ran: await session.ended() };
+    return {
+      ...{ answer: await session.next(), ran: await session.ended() },
+      root: attempt.root,
+    };
   }
 
   test("cannot reach what the same agent reaches outside", async () => {
@@ -109,8 +116,11 @@ describe.skipIf(skipsIsolation("isolation"))("an isolated agent", () => {
       headers: { "WWW-Authenticate": 'Basic realm="forge"' },
     });
     const push = [
-      ...["/usr/bin/git", "-C", repository("pushed").main],
-      ...["-c", `credential.helper=store --file=${home}/.git-credentials`],
+      ...[
+        "/usr/bin/git",
+        "-c",
+        `credential.helper=store --file=${home}/.git-credentials`,
+      ],
       ...["push", `${forge.origin}/acme/app.git`, "HEAD:refs/heads/x"],
     ];
     const victims = [1, 2].map(() => Bun.spawn(["/bin/sleep", "60"]));
@@ -131,7 +141,7 @@ describe.skipIf(skipsIsolation("isolation"))("an isolated agent", () => {
     try {
       planAgent(suite, { tries: tries(victims[0]?.pid ?? 0) });
       const outside = await runProgram(suite.agent, ["-p"], {
-        cwd: suite.checkout,
+        cwd: repository("pushed").main,
         env: { HOME: home, PATH: "/usr/bin:/bin" },
       });
       expectSpawnExit(outside, 0, "the agent outside");
@@ -152,6 +162,7 @@ describe.skipIf(skipsIsolation("isolation"))("an isolated agent", () => {
       expect(answer?.kind).toBe("conflict.proposed");
       expect(outcomes()).toHaveLength(tries(pid).length);
       const reached = outcomes().filter(({ found }) => found !== undefined);
+      expect(outcomes().at(-1)?.failed).toContain("Failed to connect");
       // The home is there as an empty path to the harness's and tool's places, if at all.
       expect(reached).toEqual([]);
       expect(JSON.stringify(agentLog(suite))).not.toContain(SECRET);
@@ -168,15 +179,17 @@ describe.skipIf(skipsIsolation("isolation"))("an isolated agent", () => {
     const files = { ...(plan.files as Record<string, string>) };
     files["changes.patch"] += `+${SIGN_IN}\n`;
     planAgent(suite, { ...plan, files, stderr: `said ${SIGN_IN}\n` });
-    const { answer, ran } = await order("leak");
+    const { answer, ran, root } = await order("leak");
     expect(answer).toMatchObject({
       kind: "worker.refused",
       payload: { code: "internal-defect" },
     });
-    expect(answer?.payload.reason).toContain("holds the agent's sign-in");
+    expect(answer?.payload.reason).toContain("held the agent's sign-in");
     expectSpawnExit(ran, 11, "a patch with the sign-in");
     expect(ran.stderr).toContain("said [sign-in]");
     expect(ran.stderr + ran.stdout).not.toContain(SIGN_IN);
+    const kept = Bun.spawnSync(["grep", "-rl", SIGN_IN, root]);
+    expect(kept.stdout.toString()).toBe("");
   });
 
   test.each([
@@ -303,6 +316,26 @@ describe.skipIf(skipsIsolation("isolation"))("an isolated agent", () => {
         added((home, workspace) => ["--bind", home, workspace]),
       ],
       [
+        "another directory stands for the checkout alone",
+        "is not what the harness put there",
+        (args, home, workspace) => {
+          const at = args.findIndex(
+            (arg, i) => arg === workspace && args[i - 1] === workspace,
+          );
+          return args.with(at - 1, home);
+        },
+      ],
+      [
+        "a device leads somewhere else",
+        "file system view: /dev/null is another device",
+        added(() => ["--dev-bind", "/dev/zero", "/dev/null"]),
+      ],
+      [
+        "git may use another transport",
+        "environment: the variable GIT_ALLOW_PROTOCOL has another value",
+        added(() => ["--setenv", "GIT_ALLOW_PROTOCOL", "https"]),
+      ],
+      [
         "a file was put at the top",
         "file system view: /stray is there",
         added(() => ["--dir", "/stray"]),
@@ -346,7 +379,14 @@ describe.skipIf(skipsIsolation("isolation"))("an isolated agent", () => {
         ...(edit.SSH_AUTH_SOCK
           ? { SSH_AUTH_SOCK: join(linked, edit.SSH_AUTH_SOCK) }
           : {}),
-        ...(edit.forge ? { ANTHROPIC_BASE_URL: suite.forge.apiBase } : {}),
+        ...(edit.forge
+          ? {
+              ANTHROPIC_BASE_URL: suite.forge.apiBase.replace(
+                "http:",
+                "https:",
+              ),
+            }
+          : {}),
       });
       try {
         const { program, args } = isolation.enter("/bin/echo", ["started"]);
@@ -395,6 +435,7 @@ describe.skipIf(skipsIsolation("isolation"))("an isolated agent", () => {
       const common = join(places.main, ".git");
       const before = git(places.main, ["for-each-ref"]);
       const { isolation, env } = await built(workspace);
+      let made = "";
       try {
         const script = [
           "set -e",
@@ -404,9 +445,14 @@ describe.skipIf(skipsIsolation("isolation"))("an isolated agent", () => {
           "git add -A && git diff --cached --binary HEAD",
           "git -c user.name=x -c user.email=x@y.example commit -q -m two",
           "git config core.hooksPath /tmp/hooks",
+          'mkdir -p "$(git rev-parse --git-common-dir)/kept/below"',
+          'chmod -R a-w "$(git rev-parse --git-common-dir)/kept"',
           "rm -rf .git 2>/dev/null || true",
         ].join("\n");
         const command = isolation.enter("/bin/sh", ["-c", script]);
+        const from = command.args.find((arg) => arg.endsWith("/model.sock"));
+        made = dirname(from ?? "");
+        expect(existsSync(made)).toBe(true);
         const ran = await run(command, env);
         expectSpawnExit(ran, 0, "git in the isolation");
         expect(ran.stdout).toStartWith("0\ndiff --git a/a.txt b/a.txt\n");
@@ -415,6 +461,8 @@ describe.skipIf(skipsIsolation("isolation"))("an isolated agent", () => {
       } finally {
         isolation.end();
       }
+      // Also when the agent made a part of it that cannot be written.
+      expect(existsSync(made)).toBe(false);
       expect(git(places.main, ["for-each-ref"])).toBe(before);
       expect(readFileSync(join(common, "config"), "utf8")).not.toContain(
         "hooksPath",
@@ -425,4 +473,10 @@ describe.skipIf(skipsIsolation("isolation"))("an isolated agent", () => {
       );
     },
   );
+
+  test("is not built from a repository file that leads elsewhere", async () => {
+    const { main, linked } = repository("leads-elsewhere");
+    symlinkSync(join(main, ".git/config"), join(main, ".git/shallow"));
+    await expect(built(linked)).rejects.toThrow("cannot read shallow");
+  });
 });
