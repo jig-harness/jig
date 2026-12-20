@@ -142,6 +142,22 @@ describe.skipIf(process.platform !== "linux")("settling an attempt", () => {
     expect([existsSync(file), isAlive(pid), said]).toEqual([true, true, []]);
   });
 
+  test("reclaims a settling lock whose owner is gone", async () => {
+    const id = randomUUID();
+    const pid = marked(id);
+    const file = recorded(id, RECYCLED);
+    writeFileSync(
+      `${file}.settling`,
+      JSON.stringify({ ...thisProcess(), ...RECYCLED }),
+    );
+    expect(await settle()).toBeUndefined();
+    expect([
+      existsSync(file),
+      existsSync(`${file}.settling`),
+      isAlive(pid),
+    ]).toEqual([false, false, false]);
+  });
+
   test("refuses a harness in another pid namespace", async () => {
     const id = randomUUID();
     const pid = marked(id);

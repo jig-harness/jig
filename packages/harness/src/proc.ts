@@ -2,7 +2,7 @@
 // the identity that tells it from a later process with the same number. A
 // process number is used again, so an identity also holds the boot, the time
 // the process started and the pid namespace its number belongs to.
-import { readdirSync, readFileSync, readlinkSync } from "node:fs";
+import { readFileSync, readlinkSync } from "node:fs";
 import { errorName } from "./refusal.ts";
 import { closed, type Read, text, whole } from "./shape.ts";
 
@@ -38,16 +38,6 @@ const statOf = (pid: number) => ifThere(() => readStat(pid));
 /** When a process started, which tells it from a later one with its number; undefined once it is gone. */
 export const startOf = (pid: number): number | undefined =>
   statOf(pid)?.startTicks;
-
-/** Whether a live process still belongs to process group `leader`. */
-export const groupExists = (leader: number): boolean =>
-  readdirSync("/proc")
-    .filter((name) => /^\d+$/.test(name))
-    .filter((name) => Number(name) !== leader)
-    .some((name) => {
-      const stat = statOf(Number(name));
-      return stat?.group === leader && stat.state !== "Z" && stat.state !== "X";
-    });
 
 /** Whether a process is done: gone, or only waiting for its parent to notice. */
 export function isOver(pid: number): boolean {

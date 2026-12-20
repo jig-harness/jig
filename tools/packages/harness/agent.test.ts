@@ -1,7 +1,9 @@
 // How an agent's end reaches whoever waits for it when ending what it
 // started goes wrong.
 import { expect, spyOn, test } from "bun:test";
+import { existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expectSpawnExitNot } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { requireUnshimmedGit } from "../../../lib/test-helpers/unshimmed-git.ts";
 import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
@@ -34,10 +36,33 @@ test.skipIf(
   }
 });
 
-test("a program that is not there is an end with its reason", async () => {
+test("a program that is not there fails through the launch gate", async () => {
   const end = await launch("/nowhere/agent").ended;
-  expect(end).toMatchObject({ code: null, failure: "ENOENT" });
+  expect(end).toMatchObject({ code: 127 });
+  expect(end.stderr).toContain("/nowhere/agent");
 });
+
+test.skipIf(process.platform !== "linux")(
+  "does not release an agent when guard registration fails",
+  async () => {
+    const marker = join(tmpdir(), `jig-agent-gate-${crypto.randomUUID()}`);
+    try {
+      const end = await startAgent({
+        program: "/bin/sh",
+        args: ["-c", `touch ${JSON.stringify(marker)}`],
+        cwd: tmpdir(),
+        env: {},
+        mark: newMark(),
+        started: () => false,
+        input: "",
+      }).ended;
+      expect(end.code).toBe(125);
+      expect(existsSync(marker)).toBe(false);
+    } finally {
+      rmSync(marker, { force: true });
+    }
+  },
+);
 
 test.each([
   "https://127.0.0.1:9/acme/app.git",

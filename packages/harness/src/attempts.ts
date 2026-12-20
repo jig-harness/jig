@@ -19,7 +19,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { type Mark, MARK_ID, markId } from "./marked.ts";
 import { removeWritten } from "./paths.ts";
-import { processIdentity, thisProcess } from "./proc.ts";
+import { processIdentity, startOf, thisProcess } from "./proc.ts";
 import { errorName, ok, type Outcome, refuse } from "./refusal.ts";
 import {
   closed,
@@ -34,15 +34,18 @@ import { now } from "./time.ts";
 
 const ATTEMPT_SCHEMA = "jig-harness-attempt/v1";
 
-const attemptRecord = closed({
-  schema: literal(ATTEMPT_SCHEMA),
-  mark: text(MARK_ID),
-  workId: text(/^[A-Za-z0-9._:/-]{1,128}$/),
-  attempt: whole(0),
-  startedAtMs: whole(0),
-  harness: processIdentity,
-  directory: that((value): value is string => typeof value === "string"),
-});
+const attemptRecord = closed(
+  {
+    schema: literal(ATTEMPT_SCHEMA),
+    mark: text(MARK_ID),
+    workId: text(/^[A-Za-z0-9._:/-]{1,128}$/),
+    attempt: whole(0),
+    startedAtMs: whole(0),
+    harness: processIdentity,
+    directory: that((value): value is string => typeof value === "string"),
+  },
+  { agent: processIdentity },
+);
 export type AttemptRecord = Read<typeof attemptRecord>;
 
 /** Where the records of attempts are: beside the installation record. */
@@ -122,6 +125,25 @@ export function recordAttempt(
       "dependency-unavailable",
       `the attempt could not be recorded in ${dirname(file)} (${errorName(error)})`,
     );
+  }
+}
+
+/** Records the verified leader of the attempt's process group before its program may run. */
+export function recordAgent(
+  file: string,
+  record: AttemptRecord,
+  pid: number,
+): boolean {
+  const startTicks = startOf(pid);
+  if (startTicks === undefined) return false;
+  try {
+    return writeWhole(
+      file,
+      { ...record, agent: { ...thisProcess(), pid, startTicks } },
+      true,
+    );
+  } catch {
+    return false;
   }
 }
 

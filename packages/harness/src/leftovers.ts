@@ -7,6 +7,7 @@
 import {
   accessSync,
   constants,
+  linkSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -21,7 +22,7 @@ import {
   writeWhole,
 } from "./attempts.ts";
 import { endMarked, MARK_ID, markOf } from "./marked.ts";
-import { ifThere, standingOf } from "./proc.ts";
+import { ifThere, processIdentity, standingOf, thisProcess } from "./proc.ts";
 import {
   errorName,
   ok,
@@ -143,26 +144,58 @@ export async function settleAttempt(
   dying: readonly number[] = [],
 ): Promise<Outcome<Settled>> {
   const lock = `${file}.settling`;
-  while (true) {
-    try {
-      mkdirSync(lock, { mode: 0o700 });
-      break;
-    } catch (error) {
-      if (errorName(error) !== "EEXIST") throw error;
-      if (now() >= until)
-        return refuse(
-          "dependency-unavailable",
-          `attempt ${record.attempt} of ${record.workId} is being settled by another process`,
-        );
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-  }
+  const owner = `${lock}.${process.pid}-${now()}-${Math.random().toString(36).slice(2)}`;
+  let ownsLock = false;
   try {
+    if (!writeWhole(owner, thisProcess(), false))
+      return refuse(
+        "dependency-unavailable",
+        `could not create a settling owner for ${file}`,
+      );
+    while (!ownsLock) {
+      try {
+        linkSync(owner, lock);
+        ownsLock = true;
+      } catch (error) {
+        if (errorName(error) !== "EEXIST") throw error;
+        const written = ifThere(() => readFileSync(lock, "utf8"));
+        const held =
+          written === undefined
+            ? undefined
+            : parseJson(written, processIdentity, "settling lock");
+        if (held === undefined || !held.ok)
+          return refuse(
+            "dependency-unavailable",
+            `attempt ${record.attempt} of ${record.workId} has an unreadable settling lock`,
+          );
+        const standing = standingOf(held.value);
+        if (standing === "hidden")
+          return refuse(
+            "dependency-unavailable",
+            `attempt ${record.attempt} of ${record.workId} has a settling lock in another pid namespace`,
+          );
+        if (standing === "gone") {
+          rmSync(lock, { force: true });
+          continue;
+        }
+        if (now() >= until)
+          return refuse(
+            "dependency-unavailable",
+            `attempt ${record.attempt} of ${record.workId} is being settled by another process`,
+          );
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+    }
     const current = readAttempt(file);
     if (!current.ok) return current;
     if (current.value === undefined) return ok({ pids: [], directory: null });
     record = current.value;
     const { workId, attempt, mark } = record;
+    const leader = record.agent;
+    if (leader !== undefined && standingOf(leader) === "running") {
+      ifThere(() => process.kill(-leader.pid, "SIGKILL"));
+      dying = [...dying, leader.pid];
+    }
     const { ended, left } = await endMarked(markOf(mark), until, dying);
     if (left.length > 0)
       return refuse(
@@ -184,7 +217,8 @@ export async function settleAttempt(
     }
     return ok(what);
   } finally {
-    rmSync(lock, { recursive: true, force: true });
+    if (ownsLock) rmSync(lock, { force: true });
+    rmSync(owner, { force: true });
   }
 }
 

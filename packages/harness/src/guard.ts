@@ -10,6 +10,7 @@ import {
   attemptFile,
   type AttemptRecord,
   idOfFile,
+  recordAgent,
   readAttempt,
   recordAttempt,
   removeDirectory,
@@ -23,7 +24,7 @@ import {
   markOf,
   newMark,
 } from "./marked.ts";
-import { groupExists, ifThere, standingOf, startOf } from "./proc.ts";
+import { ifThere, standingOf, startOf } from "./proc.ts";
 import {
   errorName,
   EXIT,
@@ -61,16 +62,15 @@ async function toldUntilAlone(
 }
 
 /**
- * The agent's group leader, only while it is still that process or a member
- * proves the group remains. A reused number must never select another group.
+ * The agent's group leader while its recorded process identity still proves it.
+ * A reused number must never select another group, even if another group now
+ * happens to use the same numeric process-group id.
  */
 function agentIn(told: string): number | undefined {
   const [, pid, start] = /^(\d+) (\d+)\n/.exec(told) ?? [];
   if (pid === undefined || Number(pid) <= 1) return undefined;
   const since = startOf(Number(pid));
-  return since === Number(start) || groupExists(Number(pid))
-    ? Number(pid)
-    : undefined;
+  return since === Number(start) ? Number(pid) : undefined;
 }
 
 /**
@@ -129,7 +129,7 @@ const KEPT_CHARS = 2_000;
 
 interface Guard {
   /** Tells the guard which process group the agent will lead. */
-  readonly tell: (pid: number, startTicks: number) => void;
+  readonly tell: (pid: number, startTicks: number) => boolean;
   /** Closes the channel: the attempt is settled and the guard may go. */
   readonly release: () => void;
 }
@@ -178,7 +178,14 @@ function startGuard(file: string, say: (line: string) => void): Outcome<Guard> {
     if ("unref" in guard.stderr && typeof guard.stderr.unref === "function")
       guard.stderr.unref();
     return ok({
-      tell: (pid, startTicks) => guard.stdin.write(`${pid} ${startTicks}\n`),
+      tell: (pid, startTicks) => {
+        try {
+          guard.stdin.write(`${pid} ${startTicks}\n`);
+          return true;
+        } catch {
+          return false;
+        }
+      },
       release: () => {
         isReleased = true;
         guard.stdin.end();
@@ -195,7 +202,7 @@ export interface GuardedAttempt {
   /** Where the attempt's temporary files go; whoever needs it makes it. */
   readonly directory: string;
   /** Tells the guard which process group the agent will lead. */
-  readonly registered: (pid: number) => void;
+  readonly registered: (pid: number) => boolean;
   /** Retains the agent's cleanup result before its traces can be removed. */
   readonly started: (agent: Agent) => void;
   /**
@@ -255,10 +262,12 @@ export function guardedAttempt(
   return ok({
     mark,
     directory,
-    registered: (pid) => {
-      const start = startOf(pid);
-      if (start !== undefined) tell(pid, start);
-    },
+    registered: (pid) =>
+      recordAgent(file, recorded.value, pid) &&
+      (() => {
+        const start = startOf(pid);
+        return start !== undefined && tell(pid, start);
+      })(),
     started: (it) => {
       agent = it;
     },
