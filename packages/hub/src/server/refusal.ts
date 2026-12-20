@@ -16,6 +16,10 @@ const REFUSALS = {
   "not-found": [404, "The route is unavailable on this listener"],
   "method-not-allowed": [405, "The route does not accept this method"],
   "stale-recovery-epoch": [409, "The request recovery epoch is not current"],
+  "stale-revision": [
+    409,
+    "The source revision conflicts with existing evidence",
+  ],
   "incarnation-fenced": [409, "The caller incarnation is not active"],
   "lease-expired": [409, "The lease lapsed before reply emission"],
   "already-consumed": [409, "The admission has been consumed"],
@@ -59,9 +63,9 @@ export class RequestRefusal extends Error {
   override name = "RequestRefusal";
   readonly failure: RequestFailure;
 
-  constructor(code: RefusalCode, retryMs?: number) {
-    const failure = requestFailure(code, retryMs);
-    super(failure.reason);
+  constructor(code: RefusalCode, retryMs?: number, cause?: unknown) {
+    const failure = requestFailure(code, retryMs, cause);
+    super(failure.reason, cause === undefined ? undefined : { cause });
     this.failure = failure;
   }
 }
