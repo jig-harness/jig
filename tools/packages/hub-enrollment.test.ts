@@ -73,12 +73,33 @@ test("an approval needs both fingerprints and grants at most what was asked", as
     expect.objectContaining({ failure: refused("outside-scope") }),
   );
   scratch.advance(700_000);
-  // The fifth mismatch denies the join for good.
   for (const field of ["keyFingerprint", "encryptionKeyFingerprint"]) {
     await expect(host.join(request, { [field]: wrong })).rejects.toEqual(
       refused("join-denied"),
     );
   }
+  // Only the fifth mismatch denies the join, and it does so for good.
+  let attempts = 0;
+  const clock = {
+    ...scratch.clock,
+    async sleep() {
+      const pending = hub.admin.joins().at(-1);
+      assert(pending);
+      attempts += 1;
+      expect(
+        await hub.admin.approve({
+          ...pending,
+          keyFingerprint: wrong,
+          ownerEligible: true,
+          actor: "operator",
+        }),
+      ).toMatchObject({ attempts });
+    },
+  };
+  await expect(
+    joinHub(hub.pin, request, host.state, ignore, clock),
+  ).rejects.toEqual(refused("join-denied"));
+  expect(attempts).toBe(5);
   expect(hub.admin.hosts()).toEqual([]);
   const narrow = { repositories: ["sample/widgets"], queues: [] };
   expect(
@@ -527,6 +548,13 @@ test("two Hubs with the same local names never accept each other's proofs", asyn
     expect(JSON.stringify(answer)).not.toContain(inTwo.hostId);
   }
   // A signed reply of one Hub, read by a host that trusts the other.
+  for (const [pin, reason] of [
+    [{ hubKeyFingerprint: two.pin.hubKeyFingerprint }, "another key"],
+    [{ instanceId: "two" }, "another instance"],
+  ] as const)
+    await expect(
+      createHubClient({ ...one.pin, ...pin }, scratch.clock).fetchEpoch(),
+    ).rejects.toThrow(reason);
   const misled = createHubClient(
     { ...two.pin, hubUrl: one.pin.hubUrl },
     scratch.clock,
