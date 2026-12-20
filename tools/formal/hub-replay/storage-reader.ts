@@ -175,11 +175,11 @@ export class StorageReader {
     return this.liveLease(this.db)?.expires;
   }
 
-  /** When the first reservation nobody consumed lapses. */
+  /** When the last reservation nobody consumed lapses. */
   reservationExpiry(): number | undefined {
     const row = this.db
       .query<{ ends: number | null }, []>(
-        "SELECT min(expires_ms) AS ends FROM effect WHERE p='work' AND status='reserved'",
+        "SELECT max(expires_ms) AS ends FROM effect WHERE p='work' AND status='reserved'",
       )
       .get();
     return row?.ends === null || row === null ? undefined : Number(row.ends);

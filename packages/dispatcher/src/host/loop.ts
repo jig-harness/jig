@@ -83,7 +83,7 @@ export async function runHost(
       const outcome = await attempts.take(offer, (renew) => {
         renewNow = renew;
       });
-      if (outcome === "done" || ending.aborted) return false;
+      if (outcome === "done" || ending.aborted) return isRefusedForNow;
       if (outcome === "refused") continue;
       considered.delete(offer.offerId);
       isRefusedForNow = true;

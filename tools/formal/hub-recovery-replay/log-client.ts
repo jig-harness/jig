@@ -105,12 +105,24 @@ export class LogProcess {
         return held === GONE
           ? failure("unavailable")
           : (held as RecoveryResult<T>);
-      const value = emit();
-      await this.send("done");
-      const ended = await this.read();
-      return ended === GONE
-        ? failure("unavailable")
-        : ({ ok: true, value } as const);
+      try {
+        const value = emit();
+        await this.send("done");
+        const ended = await this.read();
+        return ended === GONE
+          ? failure("unavailable")
+          : ({ ok: true, value } as const);
+      } catch (error) {
+        // The helper is waiting for its completion message after it grants the
+        // fence.  Always release that exchange before exposing a callback error.
+        try {
+          await this.send("done");
+          await this.read();
+        } catch {
+          // The original callback failure remains the useful error.
+        }
+        throw error;
+      }
     });
   }
 

@@ -75,13 +75,19 @@ export function readCases(xml: string): Case[] {
 
 /** Each stage and each seeded fault of a check counts as one case. */
 function checkCases(report: unknown): { ok: boolean; cases: Case[] } {
-  if (!isRecord(report)) return { ok: false, cases: [] };
+  if (
+    !isRecord(report) ||
+    !Array.isArray(report.stages) ||
+    !Array.isArray(report.faults)
+  )
+    return { ok: false, cases: [] };
   const listed = (
     name: "stages" | "faults",
     read: (row: Record<string, unknown>) => { name: string; passed: boolean },
   ) => {
     const rows = report[name];
-    return (Array.isArray(rows) ? rows : []).filter(isRecord).map(
+    if (!Array.isArray(rows) || rows.some((row) => !isRecord(row))) return [];
+    return rows.map(
       (row): Case => ({
         name: read(row).name,
         ms: typeof row.ms === "number" ? Math.round(row.ms) : 0,
@@ -89,18 +95,20 @@ function checkCases(report: unknown): { ok: boolean; cases: Case[] } {
       }),
     );
   };
+  const stages = listed("stages", ({ name, failures }) => ({
+    name: String(name),
+    passed: Array.isArray(failures) && failures.length === 0,
+  }));
+  const faults = listed("faults", ({ fault, layer, caught }) => ({
+    name: `${String(fault)} in ${String(layer)}`,
+    passed: caught === true,
+  }));
   return {
-    ok: report.ok === true,
-    cases: [
-      ...listed("stages", ({ name, failures }) => ({
-        name: String(name),
-        passed: Array.isArray(failures) && failures.length === 0,
-      })),
-      ...listed("faults", ({ fault, layer, caught }) => ({
-        name: `${String(fault)} in ${String(layer)}`,
-        passed: caught === true,
-      })),
-    ],
+    ok:
+      report.ok === true &&
+      stages.length === report.stages.length &&
+      faults.length === report.faults.length,
+    cases: [...stages, ...faults],
   };
 }
 

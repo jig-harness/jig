@@ -202,7 +202,25 @@ export async function runGate(
     for (const child of children) {
       const scratch = mkdtempSync(join(tmpdir(), "jig-recovery-gate-"));
       try {
-        const result = await runChild(root, child, scratch, env);
+        let result: ChildResult;
+        try {
+          result = await runChild(root, child, scratch, env);
+        } catch (error) {
+          result = {
+            command:
+              child.kind === "suite"
+                ? `bun test ${child.path}`
+                : `bun ${child.path} --json`,
+            status: "failed",
+            problems: [
+              `child runner failed: ${error instanceof Error ? error.message : String(error)}`,
+            ],
+            wallMs: 0,
+            cases: [],
+            facts: [],
+            output: "",
+          };
+        }
         results.push(result);
         if (result.status === "failed") firstFailureMs ??= elapsed();
       } finally {

@@ -419,7 +419,7 @@ it stands here, warm the run right after it.
 | `model-replay` | 13.7 s | 9.3 s |
 | Total | 157.0 s | 145.3 s |
 
-The slowest chain is `restore`, where the log damage suite takes most of the
+In this baseline, the slowest chain was `restore`, where the log damage suite took most of the
 time. Its slowest case took 5.2 s. A run on a log that accepted a decision over
 a lost entry named its first failure after 87.8 s, because a suite is reported
 when it ends. Run one suite with `bun test` to see a failure sooner.

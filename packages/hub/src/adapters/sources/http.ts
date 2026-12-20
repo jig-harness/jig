@@ -186,18 +186,23 @@ async function repeat(
   options: HttpOptions,
   request: HttpRequest,
 ): Promise<SendResult<HttpAnswer> | undefined> {
-  const { budget, clock, requestId } = options;
+  const { budget, clock, requestId, stopping } = options;
   const { key, deadline } = request;
-  if ((await clock.sleep(RETRY_MS, deadline.signal)) === "aborted")
-    return undefined;
+  const signal = AbortSignal.any(
+    [deadline.signal, stopping].filter(
+      (each): each is AbortSignal => each !== undefined,
+    ),
+  );
+  if ((await clock.sleep(RETRY_MS, signal)) === "aborted")
+    return stopping?.aborted ? refused("cancelled") : undefined;
   if (deadline.expired()) return undefined;
   const reserved = await budget.reserve(
     { key, kind: "call", cost: 1, requestId: requestId() },
-    deadline.signal,
+    signal,
   );
-  if (!reserved.ok) return undefined;
+  if (!reserved.ok) return stopping?.aborted ? refused("cancelled") : undefined;
   const answer = await sendOnce(options, request);
-  await budget.settle(reserved.value.id, { sent: true }, deadline.signal);
+  await budget.settle(reserved.value.id, { sent: true }, signal);
   return answer;
 }
 
