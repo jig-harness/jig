@@ -111,6 +111,7 @@ const PASSING = new Set([
   "quarantine-active",
   "deadline-passed",
   "never-reserved",
+  "stale-revision",
 ]);
 
 /** Whether this is the exit of the very worker that the launch started. */
@@ -459,8 +460,11 @@ export function effectLedger(options: LedgerOptions) {
       journal.drop(closed);
       return undefined;
     }
-    return tries.length >= MAX_TRIES
-      ? { state: "waiting-for-person", tries: tries.length }
+    const charged = [...tries.slice(0, -1), closed].filter(
+      (prior) => prior.code !== "stale-revision",
+    ).length;
+    return charged >= MAX_TRIES
+      ? { state: "waiting-for-person", tries: charged }
       : undefined;
   }
 

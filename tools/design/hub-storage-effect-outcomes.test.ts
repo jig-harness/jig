@@ -1,6 +1,11 @@
 import { expect, test } from "bun:test";
 import { effectDigest } from "../../packages/protocol/src/effect-journal.ts";
-import { accepted, branch, unchanged } from "./hub-storage-fixture.ts";
+import {
+  accepted,
+  assignment,
+  branch,
+  unchanged,
+} from "./hub-storage-fixture.ts";
 import {
   chainLink,
   consumeLink,
@@ -341,4 +346,50 @@ test("an attempt that claimed no branch pushes to none", async () => {
   expect(
     await reserve(hub, consume, { effectKind: "git.push", target: push }),
   ).toMatchObject({ ok: false, code: "effect-forbidden" });
+});
+
+test("settling the last open effect lets the terminal attempt's issue be claimed again", async () => {
+  using f = recoveryFixture();
+  using hub = await open(f);
+  const consume = await reserveLaunch(hub);
+  expect(await hub.consumeEffect(consume)).toMatchObject(accepted);
+  expect(
+    await hub.settleEffect(keyed(consume, "start"), started),
+  ).toMatchObject(accepted);
+  f.db.run("UPDATE attempt SET terminal='failed'");
+  f.db.run("UPDATE work_order SET remaining=1");
+  const row = f.db
+    .query<{ payload: string }, []>("SELECT payload FROM offer")
+    .get();
+  const { inputs } = JSON.parse(row?.payload ?? "{}");
+  const input = {
+    ...consume,
+    offerId: "next",
+    evaluation: 2,
+    evaluationGeneration: 2,
+    target: "target",
+    evidenceRevision: 1,
+    remaining: 1,
+    expiresAtMs: 900,
+    targets: [branch, assignment],
+    inputs,
+  };
+  expect(await hub.recordWorkOffer(input)).toMatchObject(accepted);
+  const claim = {
+    ...input,
+    id: "reclaim",
+    idempotencyKey: "reclaim",
+    leaseId: "next-lease",
+  };
+  expect(await hub.claimWork(claim)).toMatchObject({
+    ok: false,
+    code: "exclusive-target-conflict",
+  });
+  expect(await hub.settleEffect(keyed(consume, "exit"), exited)).toMatchObject(
+    accepted,
+  );
+  expect(await hub.claimWork(claim)).toMatchObject({
+    ok: true,
+    value: { attempt: 2 },
+  });
 });

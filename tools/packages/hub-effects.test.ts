@@ -392,3 +392,39 @@ test("one process holds the journal, and an older copy of it swears to nothing",
     },
   ]);
 });
+
+test("stale evidence at reserve or consume leaves all tries available", async () => {
+  for (const phase of ["reserve", "consume"] as const) {
+    await using on = await attemptOnHub();
+    let stale = true;
+    using ledger = on.open({
+      wrap: (hub) => ({
+        ...hub,
+        reserve: (payload) =>
+          hub.reserve(
+            phase === "reserve" && stale
+              ? { ...payload, expectedEvidenceRevision: 2 }
+              : payload,
+          ),
+        consume: (payload) =>
+          hub.consume(
+            phase === "consume" && stale
+              ? { ...payload, expectedEvidenceRevision: 2 }
+              : payload,
+          ),
+      }),
+    });
+    for (let each = 0; each < MAX_TRIES; each += 1)
+      expect(
+        await ledger.perform(on.lease, push, () => assert.fail()),
+      ).toMatchObject({
+        state: "not-started",
+        code: "stale-revision",
+        reported: true,
+      });
+    stale = false;
+    expect(
+      await ledger.perform(on.lease, push, async () => ({ applied: pushed })),
+    ).toEqual(applied(pushed));
+  }
+});
