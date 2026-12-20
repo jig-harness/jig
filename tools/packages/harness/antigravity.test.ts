@@ -687,9 +687,13 @@ describe.skipIf(
     );
     await dTimeout.send(handshake(installed, true));
     await dTimeout.next();
+    // The installed harness runs real preflight and isolation before spawning.
+    // With four contending copies and a 900 ms preflight stall, even a 3 s
+    // order can expire before launch. Give startup headroom so the deadline
+    // exercises cleanup of a running agent and its child.
     await dTimeout.send(
       reviewOrder(timeoutAttempt, {
-        deadlineAtMs: Temporal.Now.instant().epochMilliseconds + 700,
+        deadlineAtMs: Temporal.Now.instant().epochMilliseconds + 6_000,
       }),
     );
     const timeoutReply = await dTimeout.next();
