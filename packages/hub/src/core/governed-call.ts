@@ -73,7 +73,8 @@ export type SendResult<Value> =
         | "access-missing"
         | "invalid-reply"
         | "cancelled";
-      /** When a spent quota returns, if the dependency says so. */
+      /** When to ask again, if that is known: a spent quota returns then, or
+       * a token that ended may be renewed. */
       readonly resetAtMs?: number;
     };
 

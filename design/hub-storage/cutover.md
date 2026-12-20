@@ -19,7 +19,9 @@ on each repository and tracker.
    managed binding conditionally against that proof, pinning this instance
    and using the first or next generation. Verify it by readback. A missing
    local database cannot prove that a binding is new.
-3. Grant access explicitly. Establish source subscriptions and record
+3. Where a GitHub App gives the tokens, start their
+   [renewal](../../packages/hub/README.md#renewing-the-github-tokens) first.
+   Grant access explicitly. Establish source subscriptions and record
    deliveries while scanning current forge and tracker state. Reconcile
    overlapping revisions, gaps, claims and hold markers. Check completeness
    before granting eligibility. With no hosts enrolled an authorized viewer
