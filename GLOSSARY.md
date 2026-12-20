@@ -2772,7 +2772,7 @@ make, use the entry's term instead.
   is mine to do" (a driver taking over a drive, a run following up a merge,
   a driver announcing a head safe to merge), carrying a *record envelope*
   whose key names what it claims. Every kind is posted, read back and
-  decided by one module (`plugin/shared/records/forge-claims.ts`) under one
+  decided by one module (`packages/harness/src/shared/records/forge-claims.ts`) under one
   rule: of the trusted claims on one key, the earliest comment wins (a
   takeover claim whose owner never acted lapses after the [lease window](#lease-window)), and
   a later claimant stands down. The forge cannot create
