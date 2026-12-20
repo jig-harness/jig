@@ -52,6 +52,9 @@ When the grant is withdrawn, the watch exits with code 3 and discards
 its saved cursor. Consumers can see a repeated batch after interruption
 and can checkpoint the committed cursor with their own result.
 
+One person can hold eight polls at a time across their watches and tokens.
+A watch that finds no free slot retries for a while and then exits with code 6.
+
 | Exit | Meaning |
 | --- | --- |
 | 0 | Read succeeded or the request was durably recorded |

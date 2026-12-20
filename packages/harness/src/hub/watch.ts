@@ -275,17 +275,27 @@ async function publishBatch(
   batch: Extract<CompleteBatch, { kind: "complete" }>,
 ): Promise<void> {
   const first = batch.records[0]?.payload;
+  const last = batch.records.at(-1)?.payload;
   if (
     first === undefined ||
+    last === undefined ||
     !sameGrant(watch, first) ||
-    first.streamSeq < watch.streamSeq ||
     batch.records.some((record) => !allowedRows(watch, record.payload.updates))
   )
     throw problem(
       "grant-changed",
       "The change batch no longer matches the authorized watch.",
     );
-  watch.streamSeq = first.streamSeq;
+  // A new revision starts above the committed sequence. A reply without changes may repeat it.
+  if (
+    first.streamSeq < watch.streamSeq ||
+    (batch.changed && first.streamSeq === watch.streamSeq)
+  )
+    throw problem(
+      "internal-defect",
+      "The Hub returned an inconsistent watch batch.",
+    );
+  watch.streamSeq = last.streamSeq;
   watch.expiresAt = Math.min(watch.expiresAt, batch.expiresAt);
   await emit(watch, batch.records, batch.cursor);
 }
