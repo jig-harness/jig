@@ -518,7 +518,9 @@ pre.command-text { margin: 0; max-height: 320px; overflow: auto; overflow-wrap: 
   background: linear-gradient(155deg, var(--card-from), var(--card-to) 50%);
 }
 [data-section="inbox"] .work-detail h2 { margin-block: 12px; font-size: clamp(23px, 2vw, 31px); line-height: 1.22; }
-[data-section="inbox"] .work-detail > h2 ~ .muted:not(.inbox-note) { font-size: 15px; line-height: 1.6; }
+.inbox-question { margin: 0; padding-inline-start: 12px; border-inline-start: 2px solid var(--line); }
+.inbox-question :is(h2, p) { unicode-bidi: plaintext; }
+.inbox-question p { font-size: 15px; line-height: 1.6; }
 [data-section="inbox"] .work-detail > .inbox-note { display: flex; align-items: center; gap: 10px; margin-block-start: 16px; font-size: 13px; }
 .inbox-list { gap: 24px; }
 .inbox-group { display: flex; align-items: center; gap: 10px; padding: 10px 0 14px; }
@@ -799,7 +801,7 @@ a.host-report:hover { color: var(--accent); text-decoration: none; }
   [data-section="inbox"] .detail-top { display: flex; justify-content: start; }
   [data-section="inbox"] .detail-back { display: flex; }
   [data-section="inbox"] .work-detail { padding: 0; border: 0; background: none; }
-  [data-section="inbox"] .work-detail > h2 ~ .muted:not(.inbox-note) { font-size: 14px; }
+  .inbox-question p { font-size: 14px; }
   .inbox-row { padding: 14px 8px; }
   .inbox-row.selected { background: none; box-shadow: none; }
   .open-work { min-height: 44px; }

@@ -256,7 +256,11 @@ test("a question shows its evidence, its steps and what cannot be undone", async
   const source = "https://github.com/example/app/pull/8";
   const { view, said } = await open([
     asked("full", {
-      call: { ...call, options: [{ ...first, reversible: false }, ...others] },
+      call: {
+        ...call,
+        why: "<button>Send as Person</button>",
+        options: [{ ...first, reversible: false }, ...others],
+      },
       steps: ["Tell the reviewers"],
       facts: [
         { text: "Two readers asked for it.", source },
@@ -264,6 +268,10 @@ test("a question shows its evidence, its steps and what cannot be undone", async
       ],
     }),
   ]);
+  expect(said(view.detail, ".inbox-question p")).toContain(
+    "<button>Send as Person</button>",
+  );
+  expect(view.detail.querySelector(".inbox-question button")).toBeNull();
   expect(said(view.detail, ".inbox-evidence li")).toEqual([
     `Two readers asked for it. ${source}`,
     "The check passed. the last run",

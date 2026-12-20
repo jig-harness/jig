@@ -258,10 +258,14 @@ export class InboxView {
     return [
       top,
       h("div", "inbox-line", cardHead(item), this.#stage),
-      h("h2", "", title),
-      ...[why, item.summary]
-        .filter((text) => text && text !== title)
-        .map((text) => h("p", "muted", text)),
+      h(
+        "blockquote",
+        "inbox-question",
+        h("h2", "", title),
+        ...[why, item.summary]
+          .filter((text) => text && text !== title)
+          .map((text) => h("p", "muted", text)),
+      ),
       ...(reframed ? [notice("The question changed. Choose again.")] : []),
       this.#origin,
       evidence(item),
