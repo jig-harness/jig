@@ -33,16 +33,38 @@ export const tokens = {
   service: "fixture-service",
 };
 
+/** Bearer secret of the nth extra viewer opened with `extraViewers`. */
+export const extraToken = (index: number) => `fixture-extra-${index}`;
+
 async function viewerDirectory(options: {
   cliRepositories?: string[];
   initialRepositories?: string[];
+  extraViewers?: number;
 }) {
   const grants = new Map<string, LiveViewerGrant>();
   const records = new Map<string, ViewerTokenRecord>();
   const subscriptions = new Map<string, Set<() => void>>();
   const spent = new Set<string>();
-  for (const [index, [channel, raw]] of Object.entries(tokens).entries()) {
-    const principalId = channel === "service" ? service : human;
+  const channels: [string, string, string, string][] = [
+    ...Object.entries(tokens).map(
+      ([channel, raw], index): [string, string, string, string] => [
+        channel,
+        raw,
+        channel === "service" ? service : human,
+        String(index + 1).repeat(32),
+      ],
+    ),
+    ...Array.from(
+      { length: options.extraViewers ?? 0 },
+      (_, index): [string, string, string, string] => [
+        "cli",
+        extraToken(index),
+        `viewer-extra-${index}`,
+        `e${index.toString(16).padStart(31, "0")}`,
+      ],
+    ),
+  ];
+  for (const [channel, raw, principalId, tokenId] of channels) {
     const grant: LiveViewerGrant = {
       principalId,
       principalKind: channel === "service" ? "service" : "human",
@@ -57,7 +79,6 @@ async function viewerDirectory(options: {
       expiresAtMs: now + 86_400_000,
     };
     grants.set(principalId, grant);
-    const tokenId = String(index + 1).repeat(32);
     records.set(tokenId, {
       tokenId,
       principalId,
@@ -221,6 +242,7 @@ export async function openFixture(
     dropAppendConfirmation?: boolean;
     cliRepositories?: string[];
     initialRepositories?: string[];
+    extraViewers?: number;
     /** The Hub clock of the recovered storage. */
     hubNow?: () => number;
     /** Runs while a decision waits for the reply to its append. */
