@@ -182,7 +182,6 @@ export function mergeTargetOf(
 export function approvalFacts(
   { approval }: SourceItemView,
   target: ViewerMergeTarget | undefined,
-  review: WorkItem["pullJudgment"],
 ): { approval?: Approval } {
   if (!approval || !target) return {};
   return {
@@ -193,13 +192,9 @@ export function approvalFacts(
       expiresAtMs: approval.expiresAtMs,
       coverage: approval.coverage,
       forgeDecision: approval.decision as Approval["forgeDecision"],
-      jigRequirement: review?.jigReview ?? "unknown",
-      jigReason:
-        review?.jigReview === undefined
-          ? "unknown"
-          : review.jigReview === "none"
-            ? "none"
-            : "review-witness",
+      // Nothing records yet what Jig itself asks for before a merge.
+      jigRequirement: "unknown",
+      jigReason: "unknown",
       humanHeadApproval: "unknown",
       blockersComplete: false,
       approvalWait: "unknown",

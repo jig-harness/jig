@@ -106,7 +106,7 @@ function recordedVerdict(
   const { reasons, checks } = verdict as PullJudgment;
   return {
     checkedAtMs: event.occurredAtMs,
-    ...fileAndReviewFacts(event.body.facts, item),
+    ...fileFacts(event.body.facts, item),
     reasons: Array.isArray(reasons)
       ? MERGE_REASONS.filter((reason) => reasons.includes(reason))
       : ["evidence"],
@@ -117,22 +117,12 @@ function recordedVerdict(
   };
 }
 
-function fileAndReviewFacts(
+function fileFacts(
   value: unknown,
   item: SourceItemView,
-): Pick<PullJudgment, "changedFiles" | "files" | "jigReview"> {
+): Pick<PullJudgment, "changedFiles" | "files"> {
   const facts = value as PullReadinessFacts | undefined;
   const policy = facts?.policy;
-  const review = policy
-    ? {
-        jigReview:
-          policy.reviewWitness === null
-            ? ("none" as const)
-            : facts?.reviewedHead
-              ? ("satisfied" as const)
-              : ("pending" as const),
-      }
-    : {};
   const changed = facts?.changedFiles;
   if (
     !changed ||
@@ -140,10 +130,9 @@ function fileAndReviewFacts(
     changed.baseSha !== item.baseSha ||
     !Array.isArray(changed.paths)
   )
-    return review;
+    return {};
   const dashboard = policy?.dashboardMerge;
   return {
-    ...review,
     changedFiles: changed,
     ...(dashboard ? { files: { ...dashboard, paths: changed.paths } } : {}),
   };

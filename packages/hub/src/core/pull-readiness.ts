@@ -81,7 +81,6 @@ export interface PullReadinessFacts {
 
 export interface PullJudgment {
   readonly changedFiles?: NonNullable<PullReadinessFacts["changedFiles"]>;
-  readonly jigReview?: "satisfied" | "pending" | "none";
   readonly files?: MergeFileEvidence;
   readonly reasons: readonly MergeReason[];
   readonly checks: "queued" | "failed" | "passed" | null;

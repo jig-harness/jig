@@ -126,7 +126,7 @@ function mergeRow(work: WorkItem, repoId: string, nowMs: number): Partial<Row> {
   const readiness = readinessOf(work, nowMs);
   return {
     ...(target ? { mergeTarget: target } : {}),
-    ...approvalFacts(item, target, work.pullJudgment),
+    ...approvalFacts(item, target),
     ...(readiness
       ? {
           mergeReadiness: readiness,
