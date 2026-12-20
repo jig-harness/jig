@@ -21,7 +21,7 @@ function checkCurrent(db: Database) {
   expect(db.query("PRAGMA application_id").get()).toEqual({
     application_id: 0x4a485542,
   });
-  expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 4 });
+  expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 5 });
   expect(db.query("PRAGMA foreign_keys").get()).toEqual({ foreign_keys: 1 });
   expect(db.query("SELECT * FROM source_item").all()).toEqual([]);
   expect(db.query("PRAGMA foreign_key_check").all()).toEqual([]);
@@ -36,6 +36,7 @@ test("preserved migration steps match the current schema inputs", () => {
     "inventory.sql",
     "recovery.sql",
     "origin.sql",
+    "measurement.sql",
   ])
     defined.exec(
       readFileSync(
@@ -99,7 +100,7 @@ test("interruption rolls back inventory and version together before retry", () =
   });
 });
 
-for (const version of [-1, 0, 5]) {
+for (const version of [-1, 0, 6]) {
   test(`reject unsupported Hub version ${version} without writes`, () => {
     using db = new Database(":memory:");
     seedV1(db);

@@ -1,0 +1,180 @@
+// Scope: which repositories a fact tells something about, and which of them a
+// reader may see now. A fact about two repositories is shown to a reader of
+// both. A fact whose repositories are not all known is shown to nobody.
+import { sql } from "drizzle-orm/sql";
+import { first, type Queries, refuse, storedInteger } from "../connection.ts";
+import { canonicalJson, parseStoredJson } from "../records.ts";
+import { type Evidence, fields } from "./model.ts";
+
+/** Sorted repository names. Empty means that they are not known. */
+export type Boundary = readonly string[];
+
+const UNKNOWN: Boundary = [];
+
+/** The whole of several boundaries, unknown as soon as one of them is. */
+function union(parts: readonly Boundary[]): Boundary {
+  if (parts.length === 0 || parts.some((part) => part.length === 0))
+    return UNKNOWN;
+  return [...new Set(parts.flat())].sort((a, b) => (a < b ? -1 : 1));
+}
+
+function ofItem(tx: Queries, partition: string, item: string): Boundary {
+  if (partition.startsWith("repo:")) {
+    const key = parseStoredJson(partition.slice("repo:".length));
+    const repository = Array.isArray(key) ? key[1] : undefined;
+    return typeof repository === "string" ? [repository] : UNKNOWN;
+  }
+  const row = first<{ repo: string | null }>(
+    tx,
+    sql`SELECT repo FROM source_item WHERE p=${partition} AND item=${item}`,
+  );
+  return row?.repo ? [row.repo] : UNKNOWN;
+}
+
+export interface WorkInput {
+  readonly partition: string;
+  readonly target: string;
+}
+
+/** The source items that the newest offer of a work order was made on. */
+export function workInputs(tx: Queries, workId: string): WorkInput[] {
+  const offer = first<{ payload: string }>(
+    tx,
+    sql`SELECT payload FROM offer WHERE p='work' AND work_id=${workId}
+      ORDER BY evaluation DESC,offer_id LIMIT 1`,
+  );
+  const inputs = fields(parseStoredJson(offer?.payload))?.inputs;
+  return Array.isArray(inputs) ? (inputs as WorkInput[]) : [];
+}
+
+export function workBoundary(tx: Queries, workId: string | null): Boundary {
+  if (workId === null) return UNKNOWN;
+  return union(
+    workInputs(tx, workId).map(({ partition, target }) =>
+      ofItem(tx, partition, target),
+    ),
+  );
+}
+
+/** The repositories of the pulls that a scope event names. */
+function requiredRepositories({ details }: Pick<Evidence, "details">) {
+  const pulls = fields(details.event)?.requiredPulls;
+  return Array.isArray(pulls)
+    ? pulls.map((pull): Boundary => {
+        const repo = fields(pull)?.repo;
+        return typeof repo === "string" ? [repo.toLowerCase()] : UNKNOWN;
+      })
+    : [];
+}
+
+export const itemKey = (partition: string, item: string) =>
+  `${partition} ${item}`;
+
+/** The repositories of a fact, remembered for the length of one decision. An
+ * item may be given another boundary than the one it has now. */
+export function boundaryReader(
+  tx: Queries,
+  given: readonly (readonly [itemKey: string, Boundary])[] = [],
+) {
+  const known = new Map<string, Boundary>(given);
+  const remembered = (key: string, read: () => Boundary) => {
+    const found = known.get(key) ?? read();
+    known.set(key, found);
+    return found;
+  };
+  const ofWork = (workId: string | null) =>
+    remembered(`work ${workId}`, () => workBoundary(tx, workId));
+  return {
+    ofWork,
+    of(
+      fact: Pick<Evidence, "partition" | "binding" | "workId" | "details">,
+    ): Boundary {
+      const { partition, binding } = fact;
+      if (partition === "work") return ofWork(fact.workId);
+      const item = remembered(itemKey(partition, binding), () =>
+        ofItem(tx, partition, binding),
+      );
+      return union([item, ...requiredRepositories(fact)]);
+    },
+  };
+}
+
+export type BoundaryReader = ReturnType<typeof boundaryReader>;
+
+export const boundaryKey = (boundary: Boundary) => canonicalJson(boundary);
+export const boundaryOf = (key: string) => parseStoredJson(key) as Boundary;
+
+/** A repository bound to this Hub, by its stable ID and by the `owner/name`
+ * that grants use. */
+export interface BoundRepository {
+  readonly repositoryId: string;
+  readonly repoId: string;
+}
+
+export interface MeasurementReader {
+  /** The subject of the reader's grant, such as `viewer:person`. */
+  readonly subject: string;
+  readonly grantRevision: number;
+  readonly repositories: readonly BoundRepository[];
+}
+
+/** What a current reader may see. */
+export interface Sight {
+  /** The repositories as `owner/name`, for an answer to say what it covers. */
+  readonly covers: readonly string[];
+  /** Whether a fact shows only these, only others, or some of both. */
+  of(boundary: Boundary): "visible" | "hidden" | "mixed" | "unknown";
+}
+
+const GRANTED = "repository:";
+const MAY_READ = "capability:work.read";
+
+/** The reader's repositories under the grant that both the directory and the
+ * work partition hold now. Any other revision reads nothing, and neither does
+ * a grant that does not let its holder read work. */
+export function sightOf(
+  tx: Queries,
+  { subject, grantRevision, repositories }: MeasurementReader,
+  nowMs: number,
+): Sight | ReturnType<typeof refuse<"grant-stale" | "outside-scope">> {
+  const rows = tx.all<{
+    grant_rev: bigint;
+    scope_digest: string;
+    scope_body: string;
+  }>(
+    sql`SELECT grant_rev,scope_digest,scope_body FROM access_revision
+      WHERE p IN ('directory','work') AND subject=${subject} AND enabled=1 AND expires_ms>${nowMs}`,
+  );
+  const [one, other] = rows;
+  if (
+    !one ||
+    one.scope_digest !== other?.scope_digest ||
+    rows.some(
+      ({ grant_rev }) =>
+        storedInteger(grant_rev, "access_revision.grant_rev", 1) !==
+        grantRevision,
+    )
+  )
+    return refuse("grant-stale");
+  const scope = fields(parseStoredJson(one.scope_body))?.scope;
+  const granted = new Set(Array.isArray(scope) ? scope : []);
+  if (!granted.has(MAY_READ)) return refuse("outside-scope");
+  const seen = repositories.filter(({ repoId }) =>
+    granted.has(`${GRANTED}${repoId}`),
+  );
+  const names = new Set(
+    seen.flatMap(({ repositoryId, repoId }) => [
+      repositoryId,
+      repoId.toLowerCase(),
+    ]),
+  );
+  return {
+    covers: seen.map(({ repoId }) => repoId),
+    of(boundary) {
+      if (boundary.length === 0) return "unknown";
+      const shown = boundary.filter((name) => names.has(name)).length;
+      if (shown === boundary.length) return "visible";
+      return shown === 0 ? "hidden" : "mixed";
+    },
+  };
+}

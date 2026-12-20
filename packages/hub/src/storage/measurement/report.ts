@@ -1,0 +1,302 @@
+// Scope: the measurements in one accepted host result: the run, the tokens it
+// used, the context it applied, what it learned, the checks it ran and the
+// charges it names. Free text in the result is not kept.
+import type { WorkResultRequest } from "@jig/protocol/contract";
+import { sql } from "drizzle-orm/sql";
+import { HubStorageError, type Queries, storedInteger } from "../connection.ts";
+import { canonicalJson } from "../records.ts";
+import {
+  type BoundaryReader,
+  boundaryKey,
+  boundaryReader,
+} from "./boundary.ts";
+import {
+  type Fact,
+  insertFact,
+  isErased,
+  keepFact,
+  storedFacts,
+  trimmedFacts,
+} from "./facts.ts";
+import { contentDigest, digestOf, type Fields } from "./model.ts";
+import { type Change, changeOf, evidenceChanged } from "./publish.ts";
+import { claimsOf } from "./samples.ts";
+
+export type WorkResult = WorkResultRequest["payload"];
+type RunEvidence = NonNullable<WorkResult["runEvidence"]>;
+
+/** A result that the caller has accepted for the attempt it names. */
+export interface AcceptedResult {
+  readonly hostId: string;
+  /** What the work order acts on. */
+  readonly target: string;
+  readonly generation: number;
+  readonly result: WorkResult;
+  readonly receivedAtMs: number;
+}
+
+/** Leave out what the host left out. A missing part stays missing. */
+function stated(parts: Fields): Fields {
+  return Object.fromEntries(
+    Object.entries(parts).filter(([, value]) => value !== undefined),
+  );
+}
+
+/** The rows beside a report, so that a change to any of them shows in it. */
+const partsDigest = ({ usage, executionMeta, learningSignals }: WorkResult) =>
+  digestOf([
+    usage?.tokenBreakdown ?? null,
+    executionMeta?.appliedContextBundles ?? null,
+    learningSignals ?? null,
+  ]);
+
+/** The report that a signal names, by signal. Most name none. */
+function signalArtifacts({ learningSignals = [] }: WorkResult) {
+  const named = learningSignals.flatMap(({ signalId, artifactId }) =>
+    artifactId === undefined ? [] : [[signalId, artifactId] as const],
+  );
+  return named.length > 0 ? Object.fromEntries(named) : undefined;
+}
+
+function runDetails(result: WorkResult): Fields {
+  const { runEvidence, executionMeta, usage } = result;
+  const { charges, verification, coverage, ...run } = runEvidence ?? {};
+  const { appliedContextBundles: bundles, ...execution } = executionMeta ?? {};
+  const { tokenBreakdown: _lines, ...usageTotals } = usage ?? {};
+  return stated({
+    version: 1,
+    outcome: result.outcome,
+    resultKind: result.resultKind,
+    evidenceRevision: result.evidenceRevision,
+    patchDigest: result.patchDigest,
+    artifactDigests: result.artifactDigests,
+    run: runEvidence && stated(run),
+    execution: executionMeta && stated(execution),
+    usage: usage && stated(usageTotals),
+    actor: result.actorAttribution,
+    bundles: bundles !== undefined,
+    signalArtifacts: signalArtifacts(result),
+    parts: partsDigest(result),
+  });
+}
+
+/** What every fact of one report has in common. */
+function reportFact({ hostId, target, generation, result }: AcceptedResult) {
+  const { workId, attempt, runEvidence } = result;
+  return {
+    partition: "work",
+    source: canonicalJson(["host", hostId]),
+    binding: target,
+    coverage: runEvidence?.coverage ?? "unknown",
+    workId,
+    attempt,
+    generation,
+    hostId,
+    runId: runEvidence?.runId ?? null,
+    parentRunId: runEvidence?.parentRunId ?? null,
+  };
+}
+
+function insertLines(tx: Queries, fact: Fact, { usage }: WorkResult) {
+  const { partition, source, eventId, revision } = fact;
+  const lines = usage?.tokenBreakdown ?? [];
+  for (const [ordinal, line] of lines.entries())
+    tx.run(sql`INSERT INTO token_line(p,source,event_id,revision,ordinal,provider,model,stage,source_event_id,
+        started_ms,ended_ms,input_tokens,output_tokens,cache_read,cache_write,reasoning)
+      VALUES (${partition},${source},${eventId},${revision},${ordinal},${line.provider},${line.model},
+        ${line.stage ?? null},${line.sourceEventId ?? null},${line.startedAtMs},${line.endedAtMs},
+        ${line.inputTokens},${line.outputTokens},${line.cacheReadTokens ?? null},
+        ${line.cacheWriteTokens ?? null},${line.reasoningTokens ?? null})`);
+}
+
+function insertBundles(
+  tx: Queries,
+  { partition, source, eventId, revision }: Fact,
+  { executionMeta }: WorkResult,
+) {
+  const bundles = executionMeta?.appliedContextBundles ?? [];
+  for (const [ordinal, bundle] of bundles.entries())
+    tx.run(sql`INSERT INTO applied_bundle(p,source,event_id,revision,ordinal,bundle_id,repo,commit_sha,digest)
+      VALUES (${partition},${source},${eventId},${revision},${ordinal},${bundle.bundleId},${bundle.repoId},
+        ${bundle.commitSha},${bundle.digest})`);
+}
+
+function insertSignals(
+  tx: Queries,
+  { partition, source, eventId, revision }: Fact,
+  { learningSignals = [] }: WorkResult,
+) {
+  const signals = new Map(
+    learningSignals.map((signal) => [signal.signalId, signal]),
+  );
+  for (const signal of signals.values())
+    tx.run(sql`INSERT INTO learning_signal(p,source,event_id,revision,signal_id,category,target_ref,summary_digest)
+      VALUES (${partition},${source},${eventId},${revision},${signal.signalId},${signal.category},
+        ${signal.targetRef},${signal.summaryDigest})`);
+}
+
+/** Where everything that was reported of a run, and of the runs below it, is
+ * counted. A parent that includes its children changes what they add. */
+function changesBelow(
+  tx: Queries,
+  boundaries: BoundaryReader,
+  runId: string | null,
+): Change[] {
+  if (runId === null) return [];
+  return tx
+    .all<{ at: bigint; work_id: string | null }>(
+      sql`WITH RECURSIVE below(run) AS (
+          VALUES(${runId})
+          UNION SELECT o.run_id FROM below JOIN observation AS o ON o.parent_id=below.run
+            WHERE o.p='work' AND o.run_id IS NOT NULL)
+        SELECT DISTINCT COALESCE(o.occurred_ms,o.observed_ms) AS at,o.work_id
+        FROM below JOIN observation AS o ON o.run_id=below.run WHERE o.p='work'`,
+    )
+    .map(({ at, work_id }) => ({
+      atMs: storedInteger(at, "counted time"),
+      boundary: boundaryKey(boundaries.ofWork(work_id)),
+    }));
+}
+
+function runFact(accepted: AcceptedResult) {
+  const { result, receivedAtMs } = accepted;
+  const { workId, attempt, resultKind, actorAttribution } = result;
+  return {
+    ...reportFact(accepted),
+    eventId: canonicalJson(["result", workId, attempt, resultKind]),
+    occurredAtMs: result.completedAtMs,
+    observedAtMs: receivedAtMs,
+    externalActorId: actorAttribution?.externalActorId ?? null,
+    details: runDetails(result),
+  };
+}
+
+/** Keep the report of a run once. The contract has no revision for a corrected
+ * run, so a report that says something else leaves the run disputed. */
+function keepRun(tx: Queries, accepted: AcceptedResult) {
+  const { result, receivedAtMs } = accepted;
+  const named = runFact(accepted);
+  if (isErased(tx, { ...named, revision: 1 })) return;
+  const trimmed = trimmedFacts(tx, named);
+  const known = [
+    ...storedFacts(tx, named).map((row) => ({
+      runId: row.runId,
+      revision: row.revision,
+      digest: contentDigest(row),
+    })),
+    // What is left of a trimmed report no longer names its run.
+    ...trimmed.map((row) => ({ ...row, runId: named.runId })),
+  ];
+  const digest = contentDigest(named);
+  if (known.some((report) => report.digest === digest)) return;
+  const other = known.find(({ runId }) => runId === named.runId);
+  const fact: Fact = {
+    ...named,
+    revision: Math.max(0, ...known.map(({ revision }) => revision)) + 1,
+    ...(other && {
+      coverage: "unknown",
+      details: { ...named.details, disputedBy: other.digest },
+    }),
+  };
+  insertFact(tx, fact);
+  for (const insert of [insertLines, insertBundles, insertSignals])
+    insert(tx, fact, result);
+  const boundaries = boundaryReader(tx);
+  evidenceChanged(
+    tx,
+    "work",
+    ["run", "claim"],
+    [
+      changeOf(boundaries, { ...fact, workId: result.workId }),
+      ...trimmed.map(({ countedAtMs: atMs, boundary }) => ({ atMs, boundary })),
+      ...changesBelow(tx, boundaries, named.runId),
+    ],
+    receivedAtMs,
+  );
+}
+
+function keepReceipts(
+  tx: Queries,
+  accepted: AcceptedResult,
+  { runId, verification = [] }: RunEvidence,
+) {
+  const { workId, attempt } = accepted.result;
+  for (const receipt of verification)
+    keepFact(
+      tx,
+      {
+        ...reportFact(accepted),
+        eventId: canonicalJson([
+          "check",
+          workId,
+          attempt,
+          runId,
+          receipt.checkId,
+          receipt.attempt,
+        ]),
+        revision: receipt.revision,
+        occurredAtMs: null,
+        observedAtMs: receipt.observedAtMs,
+        details: { version: 1, receipt: stated({ ...receipt }) },
+      },
+      { nowMs: accepted.receivedAtMs },
+    );
+}
+
+/** A reported charge is a claim. It is never spend until it is confirmed. */
+function keepClaims(
+  tx: Queries,
+  accepted: AcceptedResult,
+  { runId, stage, charges = [] }: RunEvidence,
+) {
+  const { workId, attempt, completedAtMs } = accepted.result;
+  const boundaries = boundaryReader(tx);
+  const changes: Change[] = [];
+  for (const charge of charges) {
+    const { provider, accountId, chargeId } = charge;
+    const kept = keepFact(
+      tx,
+      {
+        ...reportFact(accepted),
+        eventId: canonicalJson([
+          "charge",
+          provider,
+          accountId,
+          chargeId,
+          workId,
+          attempt,
+          runId,
+        ]),
+        revision: charge.revision,
+        occurredAtMs: charge.occurredAtMs,
+        observedAtMs: completedAtMs,
+        details: { version: 1, stage, charge: { ...charge } },
+      },
+      { nowMs: accepted.receivedAtMs },
+    );
+    // Another report of this charge may have stood for it until now.
+    if (kept === "stored" || kept === "disputed")
+      changes.push(
+        ...claimsOf(tx, { ...charge }).map((row) => changeOf(boundaries, row)),
+      );
+  }
+  if (changes.length === 0) return;
+  changes.push(...changesBelow(tx, boundaries, runId));
+  evidenceChanged(tx, "work", ["claim"], changes, accepted.receivedAtMs);
+}
+
+/** Store everything one accepted result measured. The same result again adds
+ * nothing and keeps the source and the times of the first. */
+export function foldWorkResult(tx: Queries, accepted: AcceptedResult) {
+  const { runEvidence, usage } = accepted.result;
+  if (
+    usage?.tokenBreakdown.some(
+      ({ startedAtMs, endedAtMs }) => endedAtMs < startedAtMs,
+    )
+  )
+    throw new HubStorageError("invalid-input", "a token line ends too early");
+  keepRun(tx, accepted);
+  if (!runEvidence) return;
+  keepReceipts(tx, accepted, runEvidence);
+  keepClaims(tx, accepted, runEvidence);
+}

@@ -1,0 +1,21 @@
+-- What is left of measured evidence once its 28 days are over: enough to know
+-- it again, and nothing that could be read from it. It lives as long as the
+-- daily total it was counted in.
+CREATE TABLE trimmed_evidence (
+  p TEXT NOT NULL, source TEXT NOT NULL, event_id TEXT NOT NULL, revision BIGINT NOT NULL CHECK(revision>0),
+  kind TEXT NOT NULL, boundary TEXT NOT NULL, digest TEXT NOT NULL, counted_ms BIGINT NOT NULL,
+  PRIMARY KEY(p,source,event_id,revision)
+);
+CREATE INDEX trimmed_day ON trimmed_evidence(p,kind,counted_ms);
+-- Every day before `day_ms` and month before `month_ms` has its totals stored,
+-- and the rows of every purge up to `erased_ms` are gone.
+CREATE TABLE measurement_progress (
+  p TEXT PRIMARY KEY, day_ms BIGINT NOT NULL, month_ms BIGINT NOT NULL, erased_ms BIGINT NOT NULL
+);
+-- An event is counted when it occurred, or when it was seen if nobody said.
+CREATE INDEX observation_counted ON observation(p,COALESCE(occurred_ms,observed_ms),source,event_id);
+CREATE INDEX observation_event ON observation(p,event_id);
+CREATE INDEX observation_run ON observation(p,run_id) WHERE run_id IS NOT NULL;
+CREATE INDEX observation_parent ON observation(p,parent_id) WHERE parent_id IS NOT NULL;
+CREATE INDEX charge_work ON charge(p,work_id);
+CREATE INDEX summary_period ON period_summary(p,resolution,start_ms);

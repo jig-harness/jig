@@ -4,6 +4,7 @@
 import type { ApprovalEvidence, DeliveryHistory } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
 import { HubStorageError, type Queries } from "./connection.ts";
+import { keepFact } from "./measurement/facts.ts";
 import { canonicalJson, parseStoredJson } from "./records.ts";
 import type { SourceTarget } from "./source-model.ts";
 import type { RecordedObservation, SourceObservation } from "./source.ts";
@@ -80,6 +81,53 @@ function contradicts(kept: HistoryEvent, event: HistoryEvent): boolean {
     );
 }
 
+function keepEvent(
+  tx: Queries,
+  { partition, target, input }: RecordedObservation,
+  source: string,
+  event: HistoryEvent,
+  coverage: string,
+) {
+  return keepFact(
+    tx,
+    {
+      partition,
+      source,
+      eventId: canonicalJson([target, event.eventId]),
+      revision: event.revision,
+      binding: target,
+      occurredAtMs: event.occurredAtMs,
+      observedAtMs: input.observation.observedAtMs,
+      coverage,
+      externalActorId: "actorId" in event ? event.actorId : null,
+      details: { version: 1, event: { ...event } },
+    },
+    { partial: Object.values(event).includes(null) },
+  );
+}
+
+/** Keep the range that a trusted read says a pull landed as, at the time the
+ * forge gives. Without one the merge stays unknown. */
+export function foldLanded(
+  tx: Queries,
+  { partition, target, input }: RecordedObservation,
+) {
+  if (input.kind !== "forge" || input.trust !== "trusted") return;
+  const { landed, observedAtMs } = input.observation;
+  if (!landed) return;
+  keepFact(tx, {
+    partition,
+    source: "forge-landed",
+    eventId: canonicalJson([target, landed.eventId]),
+    revision: landed.revision,
+    binding: target,
+    occurredAtMs: landed.occurredAtMs,
+    observedAtMs,
+    coverage: input.coverage,
+    details: { version: 1, landed: { ...landed } },
+  });
+}
+
 /** Keep the events of a confirmed history, and say whether it is disputed: it
  * contradicts an event kept before, or calls itself complete without one. The
  * kept event stays, so only a read that accounts for it settles the dispute. */
@@ -102,12 +150,15 @@ export function foldHistory(
       continue;
     }
     if (prior?.revision === event.revision) continue;
-    kept.set(event.eventId, event);
-    tx.run(sql`INSERT INTO observation
-        (p,source,event_id,revision,binding,occurred_ms,observed_ms,coverage,external_actor_id,details)
-      VALUES (${partition},${source},${canonicalJson([target, event.eventId])},${event.revision},
-        ${target},${event.occurredAtMs},${input.observation.observedAtMs},${history.coverage},
-        ${"actorId" in event ? event.actorId : null},${canonicalJson({ version: 1, event: { ...event } })})`);
+    const outcome = keepEvent(
+      tx,
+      { partition, target, input },
+      source,
+      event,
+      history.coverage,
+    );
+    if (outcome === "stored") kept.set(event.eventId, event);
+    else if (outcome !== "repeat" && outcome !== "purged") disputed = true;
   }
   return disputed;
 }

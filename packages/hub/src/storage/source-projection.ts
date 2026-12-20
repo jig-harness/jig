@@ -20,8 +20,9 @@ import {
   REPOSITORY_FAMILY,
   trackerFacts,
 } from "./source-facts.ts";
+import { itemMoved } from "./measurement/item-moved.ts";
 import { commitOf, headChecks } from "./source-checks.ts";
-import { foldHistory } from "./source-history.ts";
+import { foldHistory, foldLanded } from "./source-history.ts";
 import { replaceAssertions } from "./source-links.ts";
 import type {
   FamilyRevision,
@@ -338,6 +339,7 @@ function mergeObservation(
     return stated.filter((facts) => mergeFamily(row, facts, next));
   }
   if (input.kind === "ci") return [];
+  foldLanded(tx, recorded);
   if (approvalChanged(tx, recorded)) row.columns.readiness_expires = null;
   const stated = forgeFacts(input.observation, source);
   doubtOmitted(row, stated, source);
@@ -383,6 +385,7 @@ function projectItem(
   if (trusted) row.unverified = false;
   if (trusted || decided.length > 0 || judgmentRetired(before, row.columns))
     writeRow(tx, row, decidingRevision(tx, partition));
+  itemMoved(tx, row, before.repo, input.observation.observedAtMs);
   writeMembers(tx, row, decided, recorded);
 }
 

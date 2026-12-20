@@ -1,0 +1,310 @@
+// Scope: reading measurements under a reader's current grant. Scope is settled
+// before anything is counted. A total that also rests on work the reader may
+// not see is withheld, since a smaller number would look like the whole.
+import { sql } from "drizzle-orm/sql";
+import {
+  HubStorageError,
+  type Queries,
+  safeInteger,
+  storedIdentifier,
+} from "../connection.ts";
+import { parseStoredJson } from "../records.ts";
+import {
+  type Boundary,
+  boundaryOf,
+  boundaryReader,
+  type MeasurementReader,
+  type Sight,
+  sightOf,
+} from "./boundary.ts";
+import { isPurged, purgeOf } from "./erased.ts";
+import { type MeasuredRow, measuredRow } from "./measured-row.ts";
+import {
+  countedAt,
+  countedSql,
+  type Evidence,
+  MEASURES,
+  type Measure,
+  type MeasuredKind,
+  newestSql,
+  readEvidence,
+} from "./model.ts";
+import {
+  addMonths,
+  DAY_MS,
+  dayOf,
+  horizons,
+  monthOf,
+  type Resolution,
+} from "./periods.ts";
+import { progressOf } from "./publish.ts";
+import { add, EMPTY, exact, type Stats } from "./stats.ts";
+import { dayTotals, monthTotals, storedTotals, type Total } from "./totals.ts";
+
+/** A figure, or why there is none. A measured zero, a fact that nobody stated
+ * and a total that was taken back are never the same answer. */
+export type MeasuredValue =
+  | ({ readonly kind: "measured" } & Stats)
+  | { readonly kind: "absent"; readonly missing: number }
+  | { readonly kind: "withdrawn"; readonly atMs: number }
+  | { readonly kind: "withheld" };
+
+export interface MeasuredGroup {
+  readonly dimensions: Readonly<Record<string, string>>;
+  readonly value: MeasuredValue;
+}
+
+export interface PeriodQuery {
+  readonly resolution: Resolution;
+  /** The first millisecond of the UTC day or month. */
+  readonly startMs: number;
+  readonly measure: Measure;
+}
+
+interface PeriodAnswer {
+  readonly ok: true;
+  /** The repositories that these figures are about. */
+  readonly covers: readonly string[];
+  /** Totals of periods before this one are no longer kept. */
+  readonly keptFromMs: number;
+  readonly groups: readonly MeasuredGroup[];
+}
+
+const REPOSITORY_KINDS: readonly MeasuredKind[] = [
+  "review",
+  "merge",
+  "check",
+  "finding",
+  "thread",
+];
+
+/** The partitions that hold the evidence of one kind. */
+function partitionsOf(tx: Queries, kind: MeasuredKind): string[] {
+  const source = REPOSITORY_KINDS.includes(kind) ? "repo" : "work";
+  return tx
+    .all<{ p: string }>(
+      sql`SELECT p FROM partition_head WHERE kind=${kind === "delivery" ? "tracker" : source} ORDER BY p`,
+    )
+    .map(({ p }) => storedIdentifier(p));
+}
+
+function ofDay(tx: Queries, partition: string, startMs: number): Total[] {
+  return startMs < progressOf(tx, partition).dayMs
+    ? storedTotals(tx, partition, sql`resolution='day' AND start_ms=${startMs}`)
+    : [...dayTotals(tx, partition, startMs).values()];
+}
+
+/** A month that is not over yet is the sum of the days it has had. */
+function ofMonth(
+  tx: Queries,
+  partition: string,
+  startMs: number,
+  nowMs: number,
+): Total[] {
+  if (startMs < progressOf(tx, partition).monthMs)
+    return storedTotals(
+      tx,
+      partition,
+      sql`resolution='month' AND start_ms=${startMs}`,
+    );
+  const endMs = Math.min(addMonths(startMs, 1), dayOf(nowMs) + DAY_MS);
+  const days: Total[] = [];
+  for (let day = startMs; day < endMs; day += DAY_MS)
+    days.push(...ofDay(tx, partition, day));
+  const { totals, withdrawn } = monthTotals(days);
+  return [...totals.values()].map((total) => ({
+    ...total,
+    withdrawnAtMs: withdrawn.get(total) ?? null,
+  }));
+}
+
+const NEEDS_A_BILL: readonly Measure[] = ["confirmed-spend", "merged-spend"];
+/** Nobody is told an amount of money that is known to be incomplete. */
+const NEEDS_EVERY_FACT: readonly Measure[] = [
+  "reported-spend",
+  ...NEEDS_A_BILL,
+];
+
+const WITHHELD: MeasuredValue = { kind: "withheld" };
+
+function figureOf(measure: Measure, parts: readonly Total[]): MeasuredValue {
+  const atMs = parts.flatMap(({ withdrawnAtMs }) => withdrawnAtMs ?? []);
+  if (atMs.length > 0) return { kind: "withdrawn", atMs: Math.max(...atMs) };
+  const stats = parts.map((part) => part.stats).reduce(add, EMPTY);
+  if (
+    !exact(stats) ||
+    (stats.missing > 0 && NEEDS_EVERY_FACT.includes(measure))
+  )
+    return WITHHELD;
+  return stats.count === 0
+    ? { kind: "absent", missing: stats.missing }
+    : { kind: "measured", ...stats };
+}
+
+/** Without a bill nobody can say that nothing was spent, and a period the Hub no
+ * longer keeps says nothing at all. Otherwise only the fact is missing. */
+const nothingStored = (measure: Measure, isKept: boolean): MeasuredValue =>
+  !isKept || NEEDS_A_BILL.includes(measure)
+    ? WITHHELD
+    : { kind: "absent", missing: 0 };
+
+/** Groups in the order of their dimensions, the one without any first. */
+const byDimensions = ([a]: [string, unknown], [b]: [string, unknown]) =>
+  a.slice(1, -1) < b.slice(1, -1) ? -1 : 1;
+
+/** Put the totals of one measure together for a reader. Dimensions that only
+ * appear in work the reader may not see are not named. */
+function shownTo(
+  sight: Sight,
+  measure: Measure,
+  totals: readonly Total[],
+): MeasuredGroup[] {
+  const seen = totals.map((total) => ({
+    total,
+    sight: sight.of(boundaryOf(total.boundary)),
+  }));
+  const named = Map.groupBy(
+    seen.filter((part) => part.sight !== "hidden"),
+    ({ total }) => total.dimensions,
+  );
+  const shown: MeasuredGroup[] = [];
+  let unnamed = false;
+  for (const [dimensions, parts] of [...named].sort(byDimensions)) {
+    const visible = parts.filter((part) => part.sight === "visible");
+    if (visible.length === 0) unnamed = true;
+    else
+      shown.push({
+        dimensions: parseStoredJson(dimensions) as MeasuredGroup["dimensions"],
+        value:
+          visible.length === parts.length
+            ? figureOf(
+                measure,
+                visible.map(({ total }) => total),
+              )
+            : WITHHELD,
+      });
+  }
+  if (!unnamed || sight.covers.length === 0) return shown;
+  const others = shown.filter(
+    ({ dimensions }) => Object.keys(dimensions).length > 0,
+  );
+  return [{ dimensions: {}, value: WITHHELD }, ...others];
+}
+
+/** A purge counts at once, also while the rows it covers are still here. */
+function withPurges(tx: Queries, total: Total, startMs: number): Total {
+  const purge = purgeOf(tx, boundaryOf(total.boundary), startMs);
+  return purge === undefined
+    ? total
+    : { ...total, stats: EMPTY, withdrawnAtMs: purge };
+}
+
+/** A stored total stays when its last fact has moved to another group. */
+const holdsAnything = ({ stats, withdrawnAtMs }: Total) =>
+  withdrawnAtMs !== null || stats.count + stats.missing > 0;
+
+/** The totals of one measure in one day or month. */
+export function readTotals(
+  tx: Queries,
+  reader: MeasurementReader,
+  { resolution, startMs, measure }: PeriodQuery,
+  nowMs: number,
+) {
+  const sight = sightOf(tx, reader, nowMs);
+  if ("ok" in sight) return sight;
+  const isDay = resolution === "day";
+  if (startMs !== (isDay ? dayOf(startMs) : monthOf(startMs)))
+    throw new HubStorageError(
+      "invalid-input",
+      "expected the start of a period",
+    );
+  const { dailyMs, monthlyMs } = horizons(nowMs);
+  const keptFromMs = isDay ? dailyMs : monthlyMs;
+  const totals = partitionsOf(tx, MEASURES[measure])
+    .flatMap((partition) =>
+      isDay
+        ? ofDay(tx, partition, startMs)
+        : ofMonth(tx, partition, startMs, nowMs),
+    )
+    .filter((total) => total.measure === measure && holdsAnything(total))
+    .map((total) => withPurges(tx, total, startMs));
+  const shown = shownTo(sight, measure, totals);
+  const nothing = nothingStored(measure, startMs >= keptFromMs);
+  const answer: PeriodAnswer = {
+    ok: true,
+    covers: sight.covers,
+    keptFromMs,
+    groups: shown.length > 0 ? shown : [{ dimensions: {}, value: nothing }],
+  };
+  return answer;
+}
+
+export interface EvidencePosition {
+  readonly atMs: number;
+  readonly source: string;
+  readonly eventId: string;
+  readonly revision: number;
+}
+
+export interface EvidenceQuery {
+  readonly partition: string;
+  readonly fromMs: number;
+  readonly toMs: number;
+  readonly limit: number;
+  readonly after?: EvidencePosition;
+}
+
+const PAGE = 200;
+
+function nextEvidence(
+  tx: Queries,
+  { partition, fromMs, toMs }: EvidenceQuery,
+  after: EvidencePosition | undefined,
+) {
+  const rest = after
+    ? sql`AND (${countedSql},o.source,o.event_id,o.revision)>(${after.atMs},${after.source},${after.eventId},${after.revision})`
+    : sql``;
+  return readEvidence(
+    tx,
+    sql`o.p=${partition} AND ${countedSql}>=${fromMs} AND ${countedSql}<${toMs} AND ${newestSql} ${rest}
+      ORDER BY ${countedSql},o.source,o.event_id,o.revision LIMIT ${PAGE}`,
+  );
+}
+
+const positionOf = (row: Evidence): EvidencePosition => ({
+  atMs: countedAt(row),
+  source: row.source,
+  eventId: row.eventId,
+  revision: row.revision,
+});
+
+/** The measured facts of one partition in a period. Facts about work that the
+ * reader may not see are left out without a trace. */
+export function readRows(
+  tx: Queries,
+  reader: MeasurementReader,
+  query: EvidenceQuery,
+  nowMs: number,
+) {
+  const sight = sightOf(tx, reader, nowMs);
+  if ("ok" in sight) return sight;
+  safeInteger(query.limit, "row limit", 1);
+  const boundaries = boundaryReader(tx);
+  const mayShow = (boundary: Boundary, row: Evidence) =>
+    sight.of(boundary) === "visible" && !isPurged(tx, boundary, countedAt(row));
+  const rows: MeasuredRow[] = [];
+  let after = query.after;
+  for (;;) {
+    const page = nextEvidence(tx, query, after);
+    for (const row of page) {
+      if (!mayShow(boundaries.of(row), row)) continue;
+      if (rows.length === query.limit)
+        return { ok: true, rows, more: true } as const;
+      rows.push(measuredRow(tx, row, sight));
+    }
+    const last = page.at(-1);
+    if (!last || page.length < PAGE)
+      return { ok: true, rows, more: false } as const;
+    after = positionOf(last);
+  }
+}

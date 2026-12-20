@@ -1,0 +1,236 @@
+// Scope: the totals of one day or month, worked out from what is stored. A day
+// is worked out from its evidence, and a month from the totals of its days.
+import { type SQL, sql } from "drizzle-orm/sql";
+import type { Queries } from "../connection.ts";
+import { canonicalJson } from "../records.ts";
+import {
+  type BoundaryReader,
+  boundaryKey,
+  boundaryReader,
+} from "./boundary.ts";
+import { readCharges } from "./charge-row.ts";
+import { isPurged } from "./erased.ts";
+import {
+  countedSql,
+  type Evidence,
+  type MeasuredKind,
+  newestSql,
+  readEvidence,
+} from "./model.ts";
+import { addMonths, DAY_MS } from "./periods.ts";
+import { chargeSample, type Sample, samplesOf } from "./samples.ts";
+import { add, decodeStats, ofValue, type Stats } from "./stats.ts";
+
+export interface Total {
+  readonly kind: MeasuredKind;
+  /** The canonical list of the repositories it tells something about. */
+  readonly boundary: string;
+  readonly measure: string;
+  readonly dimensions: string;
+  readonly stats: Stats;
+  readonly withdrawnAtMs: number | null;
+}
+
+/** The kind and the version of its counting rule. Another rule is another
+ * definition, so totals made by different rules never add up. */
+export const definitionOf = (kind: MeasuredKind) => `${kind}/1`;
+
+export const totalKey = ({
+  boundary,
+  measure,
+  dimensions,
+}: Pick<Total, "boundary" | "measure" | "dimensions">) =>
+  canonicalJson([boundary, measure, dimensions]);
+
+/** Give every group the number of facts its measure had within its boundary, so
+ * that a share can be read from one group. */
+function withDenominators(groups: Map<string, Total>): Map<string, Total> {
+  const facts = new Map<string, number>();
+  const whole = ({ boundary, measure }: Total) =>
+    canonicalJson([boundary, measure]);
+  for (const group of groups.values()) {
+    const { count, missing } = group.stats;
+    const key = whole(group);
+    facts.set(key, (facts.get(key) ?? 0) + count + missing);
+  }
+  for (const [key, group] of groups)
+    groups.set(key, {
+      ...group,
+      stats: { ...group.stats, denominator: facts.get(whole(group)) ?? 0 },
+    });
+  return groups;
+}
+
+/** Add up totals that have the same boundary, measure and dimensions. */
+function summed(parts: readonly Total[]): Map<string, Total> {
+  const groups = new Map<string, Total>();
+  for (const part of parts) {
+    const key = totalKey(part);
+    const held = groups.get(key);
+    groups.set(
+      key,
+      held ? { ...held, stats: add(held.stats, part.stats) } : part,
+    );
+  }
+  return withDenominators(groups);
+}
+
+const DAY = sql.raw("o.source NOT IN ('tracker','forge','ci')");
+
+const within = (at: SQL, startMs: number, endMs: number) =>
+  sql`${at}>=${startMs} AND ${at}<${endMs}`;
+
+/** A check is counted once, on the day a trusted read first saw it, with the
+ * state it has now. Reading it again neither moves nor repeats it. */
+function checksOf(tx: Queries, partition: string, startMs: number) {
+  const first = readEvidence(
+    tx,
+    sql`o.p=${partition} AND o.source='ci' AND ${within(countedSql, startMs, startMs + DAY_MS)}
+      AND substr(o.event_id,1,8)='trusted:'
+      AND NOT EXISTS (SELECT 1 FROM observation AS e WHERE e.p=o.p AND e.source=o.source
+        AND e.event_id=o.event_id AND e.revision<o.revision)
+      AND NOT EXISTS (SELECT 1 FROM trimmed_evidence AS t WHERE t.p=o.p AND t.source=o.source
+        AND t.event_id=o.event_id)`,
+  );
+  return first.flatMap((row) =>
+    readEvidence(
+      tx,
+      sql`o.p=${partition} AND o.source='ci' AND o.event_id=${row.eventId} AND ${newestSql}`,
+    ),
+  );
+}
+
+function evidenceOf(tx: Queries, partition: string, startMs: number) {
+  return [
+    ...readEvidence(
+      tx,
+      sql`o.p=${partition} AND ${DAY} AND ${within(countedSql, startMs, startMs + DAY_MS)} AND ${newestSql}`,
+    ),
+    ...checksOf(tx, partition, startMs),
+  ];
+}
+
+const placed = (
+  kind: MeasuredKind,
+  boundary: string,
+  { measure, dimensions, value }: Sample,
+): Total => ({
+  kind,
+  boundary,
+  measure,
+  dimensions: canonicalJson(dimensions),
+  stats: ofValue(value),
+  withdrawnAtMs: null,
+});
+
+function fromEvidence(
+  tx: Queries,
+  boundaries: BoundaryReader,
+  row: Evidence,
+  startMs: number,
+): Total[] {
+  const { kind } = row;
+  if (kind === "report") return [];
+  const boundary = boundaries.of(row);
+  if (isPurged(tx, boundary, startMs)) return [];
+  const key = boundaryKey(boundary);
+  return samplesOf(tx, row).map((sample) => placed(kind, key, sample));
+}
+
+function fromCharges(
+  tx: Queries,
+  boundaries: BoundaryReader,
+  kind: "charge" | "merged",
+  startMs: number,
+): Total[] {
+  const at = sql.raw(kind === "charge" ? "occurred_ms" : "merge_ms");
+  return readCharges(tx, within(at, startMs, startMs + DAY_MS)).flatMap(
+    (charge) => {
+      const boundary = boundaries.ofWork(charge.workId);
+      return isPurged(tx, boundary, startMs)
+        ? []
+        : [placed(kind, boundaryKey(boundary), chargeSample(kind, charge))];
+    },
+  );
+}
+
+/** Every total of one day, from the evidence that is stored for it now. */
+export function dayTotals(
+  tx: Queries,
+  partition: string,
+  startMs: number,
+): Map<string, Total> {
+  const boundaries = boundaryReader(tx);
+  return summed([
+    ...evidenceOf(tx, partition, startMs).flatMap((row) =>
+      fromEvidence(tx, boundaries, row, startMs),
+    ),
+    ...(partition === "work"
+      ? (["charge", "merged"] as const).flatMap((kind) =>
+          fromCharges(tx, boundaries, kind, startMs),
+        )
+      : []),
+  ]);
+}
+
+/** Published totals that match a condition on the table `period_summary`. */
+export function storedTotals(
+  tx: Queries,
+  partition: string,
+  where: SQL,
+): Total[] {
+  return tx
+    .all<{
+      binding: string;
+      measure: string;
+      definition: string;
+      dimensions: string;
+      stats: string;
+      withdrawn_ms: bigint | null;
+    }>(
+      sql`SELECT binding,measure,definition,dimensions,stats,withdrawn_ms FROM period_summary
+        WHERE p=${partition} AND ${where}`,
+    )
+    .map((row) => ({
+      kind: row.definition.split("/")[0] as MeasuredKind,
+      boundary: row.binding,
+      measure: row.measure,
+      dimensions: row.dimensions,
+      stats: decodeStats(row.stats),
+      withdrawnAtMs:
+        row.withdrawn_ms === null ? null : Number(row.withdrawn_ms),
+    }));
+}
+
+/** Which totals of a period were taken back, and when. A day takes the month
+ * with it for every total of the same kind and boundary. */
+export interface Withdrawals {
+  get(total: Pick<Total, "kind" | "boundary">): number | undefined;
+}
+
+/** The totals of a month, from the totals of its days. */
+export function monthTotals(days: readonly Total[]): {
+  readonly totals: Map<string, Total>;
+  readonly withdrawn: Withdrawals;
+} {
+  const key = ({ kind, boundary }: Pick<Total, "kind" | "boundary">) =>
+    canonicalJson([kind, boundary]);
+  const taken = new Map<string, number>();
+  for (const day of days)
+    if (day.withdrawnAtMs !== null)
+      taken.set(
+        key(day),
+        Math.max(day.withdrawnAtMs, taken.get(key(day)) ?? 0),
+      );
+  return {
+    totals: summed(days.map((day) => ({ ...day, withdrawnAtMs: null }))),
+    withdrawn: { get: (total) => taken.get(key(total)) },
+  };
+}
+
+export const storedDays = (tx: Queries, partition: string, monthMs: number) =>
+  storedTotals(
+    tx,
+    partition,
+    sql`resolution='day' AND start_ms>=${monthMs} AND start_ms<${addMonths(monthMs, 1)}`,
+  );

@@ -33,7 +33,7 @@ import { claimOperations } from "./claim.ts";
 import { controlOperations, storedViewerRequest } from "./control.ts";
 import { directoryOperations } from "./directory.ts";
 import { effectOperations } from "./effects.ts";
-import { evidenceOperations, purgedThrough } from "./evidence.ts";
+import { evidenceOperations } from "./evidence.ts";
 import { grantStale } from "./replay.ts";
 import { requestReasonOperations } from "./request-reason.ts";
 import { propagateGrant, resumeGrants } from "./grant-propagation.ts";
@@ -45,6 +45,8 @@ import {
   type RequestNonce,
 } from "./hosts.ts";
 import { joinOperations } from "./joins.ts";
+import { measurementOperations } from "./measurement/index.ts";
+import { purgedThrough } from "./purged.ts";
 import {
   hostGrantMatches,
   type CheckedHost,
@@ -456,8 +458,14 @@ export async function recoverHubStorage(
       (db, requestId) => storedViewerRequest(db, requestId, now()),
     ),
   );
+  const measured = measurementOperations(
+    writer.mutate,
+    read,
+    writer.purge,
+    now,
+  );
   return success(
-    Object.assign(sources, Object.assign(decisions, effects), hosts, {
+    Object.assign(sources, Object.assign(decisions, effects, measured), hosts, {
       addPartition: writer.addPartition,
       serving: writer.serving,
       partitionHead: (partition: string) => readHead(read, partition),

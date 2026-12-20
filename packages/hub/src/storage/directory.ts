@@ -254,6 +254,22 @@ function releaseOwnerLeases(
     WHERE p='work' AND host_id=${subject} AND grant_rev<${revision} AND released_ms IS NULL`);
 }
 
+/** An answer cached under an earlier revision may show what the new one no
+ * longer covers, so it ends with that revision. A viewer's snapshots go by the
+ * name of its principal, and a host's by its own. */
+function retireSnapshots(
+  tx: Queries,
+  partition: string,
+  subject: string,
+  revision: number,
+) {
+  const principal = subject.replace(/^viewer:/, "");
+  const superseded = sql`p=${partition} AND principal IN (${subject},${principal}) AND grant_rev<${revision}`;
+  tx.run(sql`DELETE FROM query_row WHERE p=${partition}
+    AND watermark IN (SELECT watermark FROM query_snapshot WHERE ${superseded})`);
+  tx.run(sql`DELETE FROM query_snapshot WHERE ${superseded}`);
+}
+
 export function directoryOperations<Result>(
   db: Queries,
   mutate: Mutate<Result>,
@@ -353,6 +369,7 @@ export function directoryOperations<Result>(
             ? unchanged
             : refuse("revision-conflict");
         setAccess(tx, destination, subject, next);
+        retireSnapshots(tx, destination, subject, revision);
         if (destination === "work")
           releaseOwnerLeases(
             tx,

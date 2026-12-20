@@ -15,6 +15,7 @@ import { loadRelay, measurePackage } from "./artifacts.ts";
 import { readConfig, type Config } from "./config.ts";
 import { checked, diagnostic, Refusal } from "./failure.ts";
 import { FAILURE_EVENT } from "./failure-fields.ts";
+import { startMeasurementUpkeep } from "./measurement-upkeep.ts";
 import { reserveListeners } from "./ports.ts";
 import { connectRecovery } from "./recovery.ts";
 import { armShutdownDeadline } from "./shutdown.ts";
@@ -67,18 +68,22 @@ const FAMILY: Readonly<Record<string, string>> = {
   tracker: "tracker",
 };
 
-/** What the log may keep of an intake fault: its step, the kind of partition
- * and the leading codes of its cause, never the prose behind them. */
-function sourceDefect({ stage, partition, cause }: IntakeDefect): LogInput {
+/** The leading codes of a cause, never the prose behind them. */
+function faultFields(cause: string) {
   const [fault = "", detail = ""] = cause.split(/[\s:]+/);
+  return { fault, ...(detail === "" ? {} : { detail }) };
+}
+
+/** What the log may keep of an intake fault: its step, the kind of partition
+ * and the leading codes of its cause. */
+function sourceDefect({ stage, partition, cause }: IntakeDefect): LogInput {
   return {
     level: "error",
     event: "hub.source",
     fields: {
       stage,
       family: FAMILY[partition.split(":")[0] ?? ""] ?? "work",
-      fault,
-      ...(detail === "" ? {} : { detail }),
+      ...faultFields(cause),
     },
   };
 }
@@ -189,8 +194,18 @@ async function serve(
         fields: { phase: "administration" },
       }),
   );
-  // Declared last, so a stop ends the reads before the storage closes.
+  // Declared last, so a stop ends these loops before the storage closes.
   await using _schedule = intake?.start();
+  await using _upkeep = startMeasurementUpkeep({
+    clock,
+    storage: authority,
+    onDefect: (cause) =>
+      logger.log({
+        level: "error",
+        event: "hub.measurement",
+        fields: faultFields(cause),
+      }),
+  });
   for (const [listener, url] of Object.entries(hub.listeners)) {
     logger.log({
       level: "info",
@@ -245,6 +260,7 @@ export async function run(command: "start" | "provision", args: string[]) {
           fault: "identifier",
           detail: "identifier",
         },
+        "hub.measurement": { fault: "identifier", detail: "identifier" },
         "hub.recovery": { kind: { codes: ["deadline", "database-error"] } },
         "hub.recovery-failure": FAILURE_EVENT,
       },

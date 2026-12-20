@@ -582,6 +582,53 @@ trim or mark a gap. Use one resolution per interval. Recompute affected
 periods on late revisions or deletion. Withdraw dependent summaries,
 caches and exports when reconstruction is impossible.
 
+### Counting and trimming
+
+A fact counts on the UTC day it happened, or on the day it was observed when
+its source names no time. Only its newest revision counts, and a disputed one
+adds to the missing count instead of the total. A check counts once, on the
+day a trusted read first saw it, with the state it has now. A confirmed charge
+counts on the day it was made. Once its work has merged, it also counts on the
+day of the merge, under a measure of its own.
+
+Keep totals apart by [measurement boundary](../../GLOSSARY.md#measurement-boundary),
+the repositories a fact tells something about. `period_summary.binding` holds
+them as a sorted list. Show a total only to a reader whose grant covers the
+whole list. Withhold a total that also rests on work outside the grant, since
+a smaller number would look like the whole. An empty list means that the
+repositories are not known, and nobody is shown its total. The history of an
+issue counts for the repository its current report names, also for the days
+before that report. When the repository changes, the totals follow it in the
+same decision. Only what was counted from evidence that has been trimmed since
+stays where it was.
+
+Upkeep takes one kind of step in each decision, in this order:
+
+1. Remove the rows of a purge.
+2. Give the charges of merged work the day of the merge.
+3. Trim evidence that has had its time.
+4. Store the totals of the next finished day, then of the next finished month.
+5. Expire totals that have had their time.
+
+`measurement_progress` says how far days and months are stored, and evidence
+after that point is never trimmed. A total that cannot be stored exactly is
+stored as withdrawn.
+
+Keep [what is left of trimmed evidence](../../GLOSSARY.md#trimmed-evidence) in
+`trimmed_evidence` for as long as its daily total lives, because the next
+complete history of the source names the same events again. The same statement
+adds nothing. Any other statement withdraws the totals of that day and its
+month for the boundary it is about. Three kinds of evidence outlive the 28
+days, because something still needs them: the current report of an item, the
+history of an open item and the charges of work that has not merged.
+
+A purge names one repository and a time. It is a purge marker in the recovery
+log, under `measurement:` and the repository, so a restored copy applies it
+before it serves. From then on nothing of that time is shown or stored again,
+and upkeep removes the rows. Every total with a part in the repository is
+withdrawn, months included. The recovery log keeps the images of the removed
+rows until its own retention ends.
+
 ## Restore and transfer
 
 Fence writers before reading the external tail. Verify instance,

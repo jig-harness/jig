@@ -1,0 +1,297 @@
+// Scope: storing the totals of finished days and months, and keeping them true.
+// Late evidence changes a stored total in the decision that records it. Once
+// the evidence of that day is gone the total cannot be worked out again, so it
+// is withdrawn, and so is the month that it is part of.
+import { sql } from "drizzle-orm/sql";
+import { first, type Queries, storedInteger } from "../connection.ts";
+import { canonicalJson } from "../records.ts";
+import { type BoundaryReader, boundaryKey, boundaryOf } from "./boundary.ts";
+import { isPurged } from "./erased.ts";
+import {
+  countedAt,
+  countedSql,
+  type Evidence,
+  type MeasuredKind,
+} from "./model.ts";
+import {
+  addMonths,
+  DAY_MS,
+  dayOf,
+  horizons,
+  monthOf,
+  type Resolution,
+} from "./periods.ts";
+import { EMPTY, encodeStats, exact } from "./stats.ts";
+import {
+  dayTotals,
+  definitionOf,
+  monthTotals,
+  storedDays,
+  storedTotals,
+  type Total,
+  totalKey,
+} from "./totals.ts";
+
+interface Period {
+  readonly partition: string;
+  readonly resolution: Resolution;
+  readonly startMs: number;
+}
+
+export interface Progress {
+  /** Every day before this one is stored. */
+  readonly dayMs: number;
+  readonly monthMs: number;
+  /** The rows of every purge up to this time are gone. */
+  readonly erasedMs: number;
+}
+
+export function progressOf(tx: Queries, partition: string): Progress {
+  const row = first<{ day_ms: bigint; month_ms: bigint; erased_ms: bigint }>(
+    tx,
+    sql`SELECT day_ms,month_ms,erased_ms FROM measurement_progress WHERE p=${partition}`,
+  );
+  return {
+    dayMs: storedInteger(row?.day_ms ?? 0, "measurement_progress.day_ms"),
+    monthMs: storedInteger(row?.month_ms ?? 0, "measurement_progress.month_ms"),
+    erasedMs: storedInteger(
+      row?.erased_ms ?? 0,
+      "measurement_progress.erased_ms",
+    ),
+  };
+}
+
+export function saveProgress(
+  tx: Queries,
+  partition: string,
+  { dayMs, monthMs, erasedMs }: Progress,
+) {
+  tx.run(sql`INSERT INTO measurement_progress(p,day_ms,month_ms,erased_ms)
+    VALUES (${partition},${dayMs},${monthMs},${erasedMs})
+    ON CONFLICT(p) DO UPDATE SET day_ms=excluded.day_ms,month_ms=excluded.month_ms,erased_ms=excluded.erased_ms`);
+}
+
+/** A place where evidence was added, or now counts as something else. */
+export interface Change {
+  readonly atMs: number;
+  /** The canonical list of the repositories it tells something about. */
+  readonly boundary: string;
+}
+
+export const changeOf = (
+  boundaries: BoundaryReader,
+  row: Pick<
+    Evidence,
+    | "partition"
+    | "binding"
+    | "workId"
+    | "details"
+    | "occurredAtMs"
+    | "observedAtMs"
+  >,
+): Change => ({
+  atMs: countedAt(row),
+  boundary: boundaryKey(boundaries.of(row)),
+});
+
+/** The stored totals that a change can concern. */
+interface Concern {
+  readonly kinds: ReadonlySet<MeasuredKind>;
+  readonly boundaries: ReadonlySet<string>;
+}
+
+/** Whether a total can be worked out, and what becomes of one that cannot: it
+ * is withdrawn if something behind it changed, and stands as it is if not. */
+type Standing = "known" | "withdrawn" | "unchanged";
+
+const unknown = (boundary: string, concern: Concern | undefined): Standing =>
+  concern?.boundaries.has(boundary) === false ? "unchanged" : "withdrawn";
+
+/** Store one total. Without figures it is withdrawn and keeps none. */
+function store(
+  tx: Queries,
+  { partition, resolution, startMs }: Period,
+  { boundary, measure, kind, dimensions }: Total,
+  stats: Total["stats"] | undefined,
+  nowMs: number,
+) {
+  const known = stats !== undefined && exact(stats);
+  tx.run(sql`INSERT INTO period_summary(p,binding,resolution,start_ms,measure,definition,dimensions,revision,stats,withdrawn_ms)
+    VALUES (${partition},${boundary},${resolution},${startMs},${measure},${definitionOf(kind)},${dimensions},1,
+      ${encodeStats(known ? stats : EMPTY)},${known ? null : nowMs})
+    ON CONFLICT(p,binding,resolution,start_ms,measure,definition,dimensions) DO UPDATE SET
+      revision=period_summary.revision+1,stats=excluded.stats,withdrawn_ms=excluded.withdrawn_ms
+    WHERE period_summary.withdrawn_ms IS NULL
+      AND (period_summary.stats<>excluded.stats OR excluded.withdrawn_ms IS NOT NULL)`);
+}
+
+/** Bring the stored totals of a period in line with what it holds now. A total
+ * that was withdrawn stays withdrawn. */
+function reconcile(
+  tx: Queries,
+  period: Period,
+  now: ReadonlyMap<string, Total>,
+  standingOf: (total: Total) => Standing,
+  nowMs: number,
+  concern: Concern | undefined,
+) {
+  const { partition, resolution, startMs } = period;
+  const concerned = ({ kind }: Total) => concern?.kinds.has(kind) ?? true;
+  const held = storedTotals(
+    tx,
+    partition,
+    sql`resolution=${resolution} AND start_ms=${startMs}`,
+  );
+  const groups = new Map(
+    [...held.map((total) => ({ ...total, stats: EMPTY })), ...now.values()]
+      .filter(concerned)
+      .map((total) => [totalKey(total), total]),
+  );
+  for (const total of groups.values()) {
+    const standing = standingOf(total);
+    if (standing === "unchanged") continue;
+    const stats = standing === "known" ? total.stats : undefined;
+    store(tx, period, total, stats, nowMs);
+  }
+}
+
+/** The boundaries of a day whose evidence is at least partly trimmed. */
+function trimmedOf(tx: Queries, partition: string, startMs: number) {
+  return new Set(
+    tx
+      .all<{ kind: string; boundary: string }>(
+        sql`SELECT DISTINCT kind,boundary FROM trimmed_evidence
+          WHERE p=${partition} AND counted_ms>=${startMs} AND counted_ms<${startMs + DAY_MS}`,
+      )
+      .map(({ kind, boundary }) => canonicalJson([kind, boundary])),
+  );
+}
+
+function settleDay(
+  tx: Queries,
+  partition: string,
+  startMs: number,
+  nowMs: number,
+  concern?: Concern,
+) {
+  const trimmed = trimmedOf(tx, partition, startMs);
+  reconcile(
+    tx,
+    { partition, resolution: "day", startMs },
+    dayTotals(tx, partition, startMs),
+    ({ kind, boundary }) => {
+      if (isPurged(tx, boundaryOf(boundary), startMs)) return "withdrawn";
+      return trimmed.has(canonicalJson([kind, boundary]))
+        ? unknown(boundary, concern)
+        : "known";
+    },
+    nowMs,
+    concern,
+  );
+}
+
+function settleMonth(
+  tx: Queries,
+  partition: string,
+  startMs: number,
+  nowMs: number,
+  concern?: Concern,
+) {
+  const { totals, withdrawn } = monthTotals(storedDays(tx, partition, startMs));
+  const whole = startMs >= horizons(nowMs).dailyMs;
+  reconcile(
+    tx,
+    { partition, resolution: "month", startMs },
+    totals,
+    (total) => {
+      if (withdrawn.get(total) !== undefined) return "withdrawn";
+      return whole ? "known" : unknown(total.boundary, concern);
+    },
+    nowMs,
+    concern,
+  );
+}
+
+/** Evidence of these kinds changed in these places. Bring every stored period it
+ * is counted in up to date. A day that is not stored yet needs nothing. */
+export function evidenceChanged(
+  tx: Queries,
+  partition: string,
+  kinds: readonly MeasuredKind[],
+  changes: readonly Change[],
+  nowMs: number,
+) {
+  const { dayMs, monthMs } = progressOf(tx, partition);
+  const { dailyMs } = horizons(nowMs);
+  const days = Map.groupBy(changes, ({ atMs }) => dayOf(atMs));
+  const months = new Map<number, Concern>();
+  for (const [day, changed] of days) {
+    if (day >= dayMs || day < dailyMs) continue;
+    const boundaries = new Set(changed.map(({ boundary }) => boundary));
+    settleDay(tx, partition, day, nowMs, { kinds: new Set(kinds), boundaries });
+    const month = monthOf(day);
+    const held = months.get(month)?.boundaries ?? [];
+    months.set(month, {
+      kinds: new Set(kinds),
+      boundaries: new Set([...held, ...boundaries]),
+    });
+  }
+  for (const [month, concern] of months)
+    if (month < monthMs) settleMonth(tx, partition, month, nowMs, concern);
+}
+
+/** The first time at or after `fromMs` that something is counted at. */
+function nextCounted(
+  tx: Queries,
+  partition: string,
+  fromMs: number,
+): number | undefined {
+  const charged = (column: string) =>
+    sql`SELECT min(${sql.raw(column)}) FROM charge WHERE p=${partition} AND ${sql.raw(column)}>=${fromMs}`;
+  const row = first<{ at: bigint | null }>(
+    tx,
+    sql`SELECT min(at) AS at FROM (
+      SELECT min(${countedSql}) AS at FROM observation AS o WHERE o.p=${partition} AND ${countedSql}>=${fromMs}
+      UNION ALL ${charged("occurred_ms")} UNION ALL ${charged("merge_ms")})`,
+  );
+  return row?.at == null ? undefined : storedInteger(row.at, "counted time");
+}
+
+/** Store the totals of the next finished day. Days without evidence are passed
+ * over, and an empty day stays without totals. */
+export function publishNextDay(tx: Queries, partition: string, nowMs: number) {
+  const through = progressOf(tx, partition);
+  const today = dayOf(nowMs);
+  if (through.dayMs >= today) return;
+  const from = Math.max(through.dayMs, horizons(nowMs).dailyMs);
+  const day = Math.min(dayOf(nextCounted(tx, partition, from) ?? today), today);
+  if (day < today) settleDay(tx, partition, day, nowMs);
+  saveProgress(tx, partition, {
+    ...through,
+    dayMs: Math.min(day + DAY_MS, today),
+  });
+}
+
+/** Store the totals of the next month whose days are all stored. */
+export function publishNextMonth(
+  tx: Queries,
+  partition: string,
+  nowMs: number,
+) {
+  const through = progressOf(tx, partition);
+  const open = monthOf(through.dayMs);
+  if (through.monthMs >= open) return;
+  const row = first<{ start_ms: bigint | null }>(
+    tx,
+    sql`SELECT min(start_ms) AS start_ms FROM period_summary
+      WHERE p=${partition} AND resolution='day' AND start_ms>=${through.monthMs}`,
+  );
+  const next =
+    row?.start_ms == null ? open : storedInteger(row.start_ms, "day");
+  const month = Math.min(monthOf(next), open);
+  if (month < open) settleMonth(tx, partition, month, nowMs);
+  saveProgress(tx, partition, {
+    ...through,
+    monthMs: month < open ? addMonths(month, 1) : open,
+  });
+}
