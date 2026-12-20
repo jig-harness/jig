@@ -635,8 +635,8 @@
       "assumptions": [
         {
           "id": "A-recovery-log",
-          "text": "The recovery log is independent of the database, append-only, and compares the coordinator fence token on every append.",
-          "testedAt": "planned: crash-before and crash-after append tests (#3534)"
+          "text": "The recovery log is independent of the database, append-only, and compares the coordinator fence token on every append. A log in a file meets this against a crash, a power cut and a damaged or restored database. It does not after the loss of the disk that holds both, after a start from a snapshot of the whole disk or virtual machine, or against a process under the Hub's account.",
+          "testedAt": "tools/packages/recovery-log/sqlite-log.test.ts and tools/packages/recovery-log/postgres-integration.test.ts: fences, kills and refused files"
         },
         {
           "id": "A-backup",
@@ -1649,10 +1649,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "3844dfbbef8c0e562a1bfa63eb7f40aac393c2caf9c0fc9e82e5ef16c5d026da",
+      "specSha256": "aa85973c2a0980c890ba4864ecb5fd99aaf3a724a753be995128a96282f44d8c",
       "disposition": "modeled",
       "rules": ["access"],
-      "unchangedReason": "The bounded access model admits a renewal by its grant revision only, and that check is unchanged; it has neither lease times nor holds. The Lean admission model ends a lease at its expiry. The section now lets the same incarnation renew the lease of a recorded proposal later, while its attempt is still open and still holds its targets, so for the model that lease has not expired yet."
+      "unchangedReason": "The bounded access model admits a renewal by its grant revision only, and that check is unchanged; it has neither lease times nor holds. The Lean admission model ends a lease at its expiry. The section now lets the same incarnation renew the lease of a recorded proposal later, while its attempt is still open and still holds its targets, so for the model that lease has not expired yet. A repair round that has nothing left to answer gets no renewal, which the models already allow as the end of a lease."
     },
     {
       "id": "OP-HOST-06",
@@ -1681,9 +1681,10 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "0f7afe27fc583825766c3b495d2839d6ab998e69387fc7a15e247640fd759274",
+      "specSha256": "2a9673019de24944f14887cd54eff209ae1a4f919bcf64afbdb58126285e5acd",
       "disposition": "modeled",
-      "rules": ["instance-boundary"]
+      "rules": ["instance-boundary"],
+      "unchangedReason": "The section now says how a change request with a text of its own is listed among the threads. The models read the answer as one value under its grant and its key, and have no threads."
     },
     {
       "id": "OP-HOST-09",

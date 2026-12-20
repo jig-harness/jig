@@ -48,9 +48,7 @@ test("root test discovery leaves package replay tests to the package gate", () =
 
 test("change-area planning selects packages for package and toolchain edits, not docs", () => {
   const doc = validDocument(ROOT);
-  const tracked = repoFiles(ROOT);
-  const read = fileReader(ROOT);
-  for (const file of [
+  const packageChanges = [
     "packages/app/src/display.ts",
     "packages/protocol/src/index.ts",
     "packages/boundaries.json",
@@ -58,15 +56,27 @@ test("change-area planning selects packages for package and toolchain edits, not
     "package.json",
     "bun.lock",
     "lib/cli.ts",
-  ]) {
-    const planned = planChange([file], doc, tracked, read);
-    expect(planned.areas).toContain("packages");
-  }
-  for (const file of [
+  ];
+  const otherChanges = [
     "design/plan.md",
     "README.md",
     "plugin/skills/audit/SKILL.md",
-  ]) {
+  ];
+  // Use the live catalog with a representative inventory. Each plan walks
+  // its inventory, and each path here needs an independent selection.
+  const tracked = [
+    ...packageChanges,
+    ...otherChanges,
+    "bunfig.toml",
+    "scripts/test.ts",
+    "tools/packages/hub-viewer-cli.test.ts",
+  ];
+  const read = fileReader(ROOT);
+  for (const file of packageChanges) {
+    const planned = planChange([file], doc, tracked, read);
+    expect(planned.areas).toContain("packages");
+  }
+  for (const file of otherChanges) {
     const planned = planChange([file], doc, tracked, read);
     expect(planned.areas).not.toContain("packages");
   }
@@ -403,6 +413,14 @@ test("the packages job starts the PostgreSQL pair before the walkthrough and ref
     [
       "first-run.test.ts",
       "do nothing twice when the Hub, the dispatcher or the harness is killed",
+    ],
+    [
+      "repair-rounds.test.ts",
+      "answer a review and repair the checks, one bounded round after the other",
+    ],
+    [
+      "repair-rounds.test.ts",
+      "repair a pull request once when the Hub or the dispatcher is killed",
     ],
     [
       "hub-merge-readiness.test.ts",

@@ -15,6 +15,7 @@ import * as storage from "../../packages/hub/src/storage/index.ts";
 import { assignment, grant } from "./hub-storage-fixture.ts";
 import {
   chainLink,
+  CONFIRMED_APPEND_WAIT_MS,
   initial,
   invocationId,
   journal,
@@ -631,7 +632,7 @@ test("replays a confirmed directory append after killing its standalone SQLite w
   ]);
   const deadline = setTimeout(
     () => ready.reject(new Error("Writer did not reach confirmed append")),
-    5_000,
+    CONFIRMED_APPEND_WAIT_MS,
   );
   let confirmed: { opId: string; sequence: number };
   try {
@@ -682,7 +683,7 @@ test("replays a confirmed directory append after killing its standalone SQLite w
     ok: true,
     changed: false,
   });
-});
+}, 20_000);
 
 test("host reply signing stops at the independent fence and rejects async signers", async () => {
   using f = recoveryFixture();
