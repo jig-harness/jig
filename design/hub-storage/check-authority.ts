@@ -50,7 +50,10 @@ function effectValid(
   const consumed = state !== "reserved" && state !== "abandoned";
   const launchOnly = ["possibly-started", "running", "settled"].includes(state);
   const publishOnly = ["possibly-sent", "confirmed-applied"].includes(state);
-  if ((invocation !== null) !== consumed) return false;
+  // A revocation can give the owner a reservation that nobody consumed.
+  const unconsumed =
+    !consumed || state === "escalated" || state === "operator-resolved";
+  if (invocation === null ? !unconsumed : !consumed) return false;
   return kind === "launch" ? !publishOnly : !launchOnly;
 }
 

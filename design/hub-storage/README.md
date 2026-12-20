@@ -212,7 +212,9 @@ that names no known kind.
    versioned decided transition at the next sequence and advances the
    head in **one transaction**. Directory entries also serve as the
    authorization ledger. Give each decision a unique internal `op_id`,
-   independent of registry operation and nullable retry key.
+   independent of registry operation and nullable retry key. An entry
+   changes rows of its own partition only, with one exception: a host
+   revocation in the directory escalates that host's open effects.
 5. After durable confirmation apply exactly that decision, including
    replay outcome, local change event and `partition_head`, atomically.
    Commit, then check the token inside the signing boundary and recheck

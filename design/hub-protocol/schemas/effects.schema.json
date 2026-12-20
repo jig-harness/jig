@@ -2065,7 +2065,6 @@
               "required": [
                 "idempotencyKey",
                 "reservationId",
-                "invocationId",
                 "resolution",
                 "operatorId",
                 "decision",

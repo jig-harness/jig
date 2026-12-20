@@ -3,6 +3,7 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { recoveryRows } from "../../packages/hub/src/storage/row-changes.ts";
 import { migrateHub } from "../../packages/hub/src/storage/schema.ts";
+import { HUB_SCHEMA_VERSION } from "../../packages/hub/src/storage/version.ts";
 
 function seedV1(db: Database) {
   db.exec(
@@ -22,7 +23,9 @@ function checkCurrent(db: Database) {
   expect(db.query("PRAGMA application_id").get()).toEqual({
     application_id: 0x4a485542,
   });
-  expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 5 });
+  expect(db.query("PRAGMA user_version").get()).toEqual({
+    user_version: HUB_SCHEMA_VERSION,
+  });
   expect(db.query("PRAGMA foreign_keys").get()).toEqual({ foreign_keys: 1 });
   expect(db.query("SELECT * FROM source_item").all()).toEqual([]);
   expect(db.query("PRAGMA foreign_key_check").all()).toEqual([]);
@@ -156,7 +159,7 @@ test("interruption rolls back inventory and version together before retry", () =
   });
 });
 
-for (const version of [-1, 0, 6]) {
+for (const version of [-1, 0, HUB_SCHEMA_VERSION + 1]) {
   test(`reject unsupported Hub version ${version} without writes`, () => {
     using db = new Database(":memory:");
     seedV1(db);
@@ -202,4 +205,100 @@ test("message uniqueness catches a duplicate even with distinct retry and operat
       .get(),
   ).toEqual({ message_id: "message" });
   expect(() => migrateHub(db)).toThrow(/schema mismatch/i);
+});
+
+function seedV4(db: Database) {
+  for (const name of [
+    "0001_authority.sql",
+    "0002_inventory.sql",
+    "0003_recovery.sql",
+    "0004_origin.sql",
+  ])
+    db.exec(
+      readFileSync(
+        new URL(
+          `../../packages/hub/src/storage/migrations/${name}`,
+          import.meta.url,
+        ),
+        "utf8",
+      ),
+    );
+  db.exec(`PRAGMA application_id = 0x4a485542;
+    PRAGMA user_version = 4;
+    INSERT INTO instance_root VALUES (1,'sample',1,'manifest',0);
+    INSERT INTO partition_head VALUES ('work','work',0,NULL,NULL),('directory','directory',0,NULL,NULL);
+    INSERT INTO work_order VALUES ('work','w','target',1,1,NULL,1,'{}');
+    INSERT INTO attempt VALUES ('work','w',1,'host','boot',1,'lease',1000,NULL,NULL,NULL,1);
+    INSERT INTO effect VALUES ('work','r','w',1,NULL,'launch','{}','digest',1000,'reserved','{}',NULL);
+    INSERT INTO exclusive_target VALUES ('work','branch','ref','w',1,'r');
+    INSERT INTO effect_recovery VALUES ('work','r',1,999,NULL,NULL,NULL);
+    INSERT INTO effect_evidence VALUES ('work','r',1,'digest')`);
+}
+
+test("an upgrade from version 4 keeps effects with their targets, recovery rows and evidence", () => {
+  using db = new Database(":memory:");
+  seedV4(db);
+  const rows = () =>
+    ["effect", "exclusive_target", "effect_recovery", "effect_evidence"].map(
+      (table) => db.query(`SELECT * FROM ${table}`).all(),
+    );
+  const before = rows();
+  expect(before.flat()).toHaveLength(4);
+  const escalate = () =>
+    db.run("UPDATE effect SET status='escalated' WHERE reservation='r'");
+  expect(escalate).toThrow(/CHECK constraint/);
+  migrateHub(db);
+  checkCurrent(db);
+  expect(rows()).toEqual(before);
+  // A reservation that nobody consumed can now wait for the owner.
+  escalate();
+  expect(() => db.run("UPDATE effect SET status='confirmed-absent'")).toThrow(
+    /CHECK constraint/,
+  );
+});
+
+test("a directory entry writes to work only to escalate the open effect of a revoked host", () => {
+  const apply = (
+    enabled: number,
+    changes: Readonly<Record<string, string>>,
+    partition = "directory",
+  ) => {
+    using seeded = new Database(":memory:");
+    seedV4(seeded);
+    migrateHub(seeded);
+    seeded.exec(
+      `INSERT INTO access_revision VALUES ('directory','host',1,'boot','scope','{}',999,${enabled})`,
+    );
+    using db = Database.deserialize(seeded.serialize(), { safeIntegers: true });
+    const columns = db
+      .query<{ name: string }, []>("PRAGMA table_info(effect)")
+      .all()
+      .map(({ name }) => name);
+    const [before] = db
+      .query(`SELECT json_array(${columns.join()}) FROM effect`)
+      .values() as [[string]];
+    const after = (JSON.parse(before[0]) as unknown[]).map(
+      (cell, at) => changes[columns[at] ?? ""] ?? cell,
+    );
+    const change = {
+      after_row: JSON.stringify(after),
+      before_row: before[0],
+      table_name: "effect",
+    };
+    recoveryRows(db).apply(
+      partition,
+      new TextEncoder().encode(JSON.stringify([change])),
+    );
+    return db.query("SELECT status FROM effect").values();
+  };
+  const escalated = {
+    status: "escalated",
+    evidence: '{"reason":"host-revoked"}',
+  };
+  expect(apply(0, escalated)).toEqual([["escalated"]]);
+  const refused = /invalid recovery row change/;
+  expect(() => apply(1, escalated)).toThrow(refused);
+  expect(() => apply(0, { status: "abandoned" })).toThrow(refused);
+  expect(() => apply(0, { ...escalated, digest: "other" })).toThrow(refused);
+  expect(() => apply(0, escalated, "tracker:sample")).toThrow(refused);
 });
