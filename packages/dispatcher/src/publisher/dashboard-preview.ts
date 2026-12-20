@@ -1,0 +1,77 @@
+import type { PublicationPreview } from "@jig/protocol/contract";
+import { publicationPreviewBytes } from "@jig/protocol/publication-preview";
+import { digestOf } from "./proposal.ts";
+import type { Prepared } from "./publications.ts";
+
+const alwaysProtected = [
+  new Bun.Glob(".github/**"),
+  new Bun.Glob(".config/**"),
+  new Bun.Glob("**/CODEOWNERS"),
+  new Bun.Glob("**/hooks/**"),
+];
+
+function configuredProtection(text: string | undefined) {
+  if (text === undefined || text.length > 65_536) return undefined;
+  try {
+    const config = Bun.YAML.parse(text) as {
+      pull_requests?: { merge?: { protected_paths?: unknown } };
+    } | null;
+    const patterns = config?.pull_requests?.merge?.protected_paths;
+    if (
+      !Array.isArray(patterns) ||
+      patterns.length > 128 ||
+      !patterns.every(
+        (pattern) => typeof pattern === "string" && pattern.length <= 512,
+      )
+    )
+      return undefined;
+    return patterns.map((pattern: string) => new Bun.Glob(pattern));
+  } catch (error) {
+    if (error instanceof SyntaxError) return undefined;
+    throw error;
+  }
+}
+
+export function previewOf(
+  {
+    commit,
+    title,
+    body,
+    files,
+  }: Pick<Prepared, "commit" | "title" | "body" | "files">,
+  config: string | undefined,
+  diff: string | undefined,
+): PublicationPreview | undefined {
+  const paths = files.map(({ path }) => path).sort();
+  if (
+    title.length > 256 ||
+    body.length > 8192 ||
+    // Half a surrogate pair has no stable bytes, so the Hub takes no such text.
+    !title.isWellFormed() ||
+    !body.isWellFormed() ||
+    paths.length === 0 ||
+    paths.length > 50 ||
+    paths.some((path) => path.length > 512 || /[\p{C}\uFFFD]/u.test(path))
+  )
+    return undefined;
+  const settings = configuredProtection(config);
+  // If the default branch has no readable policy, ask for a computer for
+  // every file. An unknown policy can never make a file less protected.
+  const protectedFiles =
+    settings === undefined
+      ? paths
+      : paths.filter((path) =>
+          [...alwaysProtected, ...settings].some((glob) => glob.match(path)),
+        );
+  const material = {
+    commit,
+    title,
+    body,
+    files: paths,
+    protectedFiles,
+    ...(diff && diff.length <= 24_576 && !diff.includes("\uFFFD")
+      ? { diff }
+      : {}),
+  };
+  return { ...material, digest: digestOf(publicationPreviewBytes(material)) };
+}
