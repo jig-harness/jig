@@ -67,6 +67,7 @@ import {
   readPosition,
   recoverDatabase,
 } from "./recover.ts";
+import { operatorOperations } from "./operator-resolution.ts";
 import { resultOperations } from "./result.ts";
 import { settlementOperations } from "./settlement.ts";
 import { sourceItemOperations } from "./source-items.ts";
@@ -481,6 +482,7 @@ export async function recoverHubStorage(
     Object.assign(
       settlementOperations(writer.mutate, read, fence.instanceId, now),
       effectOutcomeOperations(writer.mutate, now),
+      operatorOperations(writer.mutate, read, now),
     ),
     evidenceOperations(
       writer.mutate,

@@ -371,13 +371,16 @@ function withinClaim(
   return branch === undefined || refs.includes(`refs/heads/${branch}`);
 }
 
-const opensPullRequest = (target: EffectTarget) =>
+export const opensPullRequest = (
+  target: EffectTarget,
+): target is Extract<EffectTarget, { action: "pr-open" }> =>
   "action" in target && target.action === "pr-open";
 
 /** One attempt launches once and opens one pull request, whatever their
  * content, and never repeats the very effect it already made. One still under
  * way counts, whichever targets it holds. A runtime fence proves the worker
- * can no longer run, so a later launch needs a new attempt. */
+ * can no longer run, so a later launch needs a new attempt. A write that the
+ * owner found was never made may be asked for again. */
 function alreadyAsked(tx: Queries, request: EffectReservation): boolean {
   const { workId, attempt, effectKind, effectDigest, target } = request;
   const single =
@@ -391,8 +394,45 @@ function alreadyAsked(tx: Queries, request: EffectReservation): boolean {
     sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}
       AND status NOT IN ('abandoned','definite-refusal')
       AND (status<>'confirmed-absent' OR json_extract(evidence,'$.absenceEvidence.kind')='runtime-fence')
+      AND (status<>'operator-resolved' OR json_extract(evidence,'$.operatorDecision.decision')<>'absent')
       AND (digest=${effectDigest} OR ${single}) LIMIT 1`,
   );
+}
+
+/** An effect that its proof or its owner says was made. */
+const MADE = sql`(status='confirmed-applied' OR (status='operator-resolved'
+  AND json_extract(evidence,'$.operatorDecision.decision')='applied'))`;
+
+/** What the owner found never made may be asked for again exactly as it was
+ * approved. Until it is made, the attempt may ask for no other of its kind, so
+ * a mistaken owner cannot let the host make something different. */
+function replacesAnother(tx: Queries, request: EffectReservation): boolean {
+  const { workId, attempt, effectKind, effectDigest, target } = request;
+  const action = "action" in target ? target.action : null;
+  return !!first(
+    tx,
+    sql`SELECT 1 FROM effect AS missing WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}
+      AND effect_kind=${effectKind} AND json_extract(target_body,'$.action') IS ${action}
+      AND status='operator-resolved' AND json_extract(evidence,'$.operatorDecision.decision')='absent'
+      AND digest<>${effectDigest} AND NOT EXISTS (
+        SELECT 1 FROM effect WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}
+          AND digest=missing.digest AND ${MADE}) LIMIT 1`,
+  );
+}
+
+/** The commit that this work last pushed to a branch, as far as it is proved. */
+export function pushedHead(
+  tx: Queries,
+  workId: string,
+  { repo, headBranch }: { readonly repo: string; readonly headBranch: string },
+): string | undefined {
+  return first<{ head: string }>(
+    tx,
+    sql`SELECT json_extract(target_body,'$.expectedNewHeadSha') AS head FROM effect
+      WHERE p='work' AND work_id=${workId} AND effect_kind='git.push' AND ${MADE}
+      AND json_extract(target_body,'$.repo')=${repo} AND json_extract(target_body,'$.branch')=${headBranch}
+      ORDER BY consumed_ms DESC LIMIT 1`,
+  )?.head;
 }
 
 type SignUnderFence = <T>(
@@ -502,7 +542,13 @@ export function effectOperations(
             )
           )
             return conflict("exclusive-target-conflict");
-          if (alreadyAsked(tx, request)) return conflict("effect-forbidden");
+          if (
+            alreadyAsked(tx, request) ||
+            replacesAnother(tx, request) ||
+            // Its proof names the pushed commit, so without one it never settles.
+            (opensPullRequest(target) && !pushedHead(tx, workId, target))
+          )
+            return conflict("effect-forbidden");
           tx.run(sql`INSERT INTO effect(p,reservation,work_id,attempt_no,effect_kind,target_body,digest,expires_ms,status,evidence)
           VALUES ('work',${reservationId},${workId},${attempt},${effectKind},${body},${effectDigest},${expiresAtMs},'reserved','{}')`);
           tx.run(sql`INSERT INTO effect_recovery (p,reservation,evidence_rev,evidence_deadline_ms)

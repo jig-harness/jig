@@ -404,3 +404,89 @@ test("settling the last open effect lets the terminal attempt's issue be claimed
     value: { attempt: 2 },
   });
 });
+
+test("an escalated launch leaves only by the fence of its own worker, and by no decision", async () => {
+  using f = recoveryFixture();
+  using hub = await open(f);
+  const consume = await reserveLaunch(hub);
+  expect(await hub.consumeEffect(consume)).toMatchObject(accepted);
+  const { invocationId } = consume;
+  const verified = { externalCheckSummary: "The host shows no worker." };
+  const decision = {
+    reservationId,
+    invocationId,
+    operatorId: "owner",
+    decision: "applied",
+    proof: exited.appliedProof,
+    ...verified,
+  } as const;
+  expect(
+    await hub.escalateEffect({ ...keyed(consume, "up"), reason: "crash" }),
+  ).toMatchObject(accepted);
+  expect(hub.escalatedEffects()).toEqual([reservationId]);
+  for (const [key, weak] of [
+    ["w0", started],
+    ["w1", exited],
+    [
+      "w2",
+      {
+        resolution: "definite-refusal",
+        refusalProof: {
+          kind: "launch-spawn-failed",
+          refusedAtMs: 203,
+          reason: "refused",
+        },
+      },
+    ],
+  ] as const)
+    expect(await hub.settleEffect(keyed(consume, key), weak)).toEqual(unproven);
+  for (const wrong of [
+    decision,
+    { ...decision, proof: started.appliedProof },
+    {
+      ...decision,
+      decision: "absent",
+      senderExclusionProof: "The host is off.",
+      destinationExclusionProof: "Nothing runs.",
+    },
+  ] as const)
+    expect(await hub.resolveEffect(wrong)).toEqual(unproven);
+  expect(hub.effectStatus(reservationId)).toMatchObject({
+    state: "escalated",
+    exclusivityHeld: true,
+  });
+  const fence = {
+    resolution: "confirmed-absent",
+    absenceEvidence: {
+      kind: "runtime-fence",
+      previousIncarnation: consume.boot,
+      currentIncarnation: consume.boot,
+      workerRunId: "run",
+      runtimeHandleId: `boot:1:${invocationId}`,
+      fenceKind: "cgroup-exited",
+      observedProcesses: 0,
+      terminalExitObservedAtMs: 203,
+      checkedAtMs: 203,
+    },
+  } as const;
+  expect(await hub.settleEffect(keyed(consume, "f"), fence)).toMatchObject({
+    ...accepted,
+    state: "confirmed-absent",
+  });
+  expect(hub.escalatedEffects()).toEqual([]);
+  // The attempt goes on without a second launch.
+  expect(
+    await reserve(hub, consume, {
+      effectKind: "launch",
+      target: {
+        workflow: "pickup",
+        model: "other",
+        workspaceDigest: push.patchDigest,
+        bindingAuthorityGeneration: 1,
+      },
+    }),
+  ).toMatchObject({ ok: false, code: "effect-forbidden" });
+  expect(
+    await reserve(hub, consume, { effectKind: "git.push", target: push }),
+  ).toMatchObject(accepted);
+});

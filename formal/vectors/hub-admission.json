@@ -15191,6 +15191,1202 @@
       ]
     },
     {
+      "name": "escalated_then_applied",
+      "initial": {
+        "hosts": [
+          {
+            "host": 1,
+            "enabledRevision": 1,
+            "issuedRevision": 1,
+            "incarnation": 1
+          }
+        ],
+        "quarantine": false,
+        "lease": null,
+        "reservations": []
+      },
+      "steps": [
+        {
+          "event": {
+            "op": "work.claim",
+            "catalogId": "OP-HOST-04",
+            "attempt": 1,
+            "host": 1,
+            "grantRevision": 1
+          },
+          "decision": {
+            "kind": "claimed"
+          },
+          "state": {
+            "hosts": [
+              {
+                "host": 1,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              }
+            ],
+            "quarantine": false,
+            "lease": {
+              "id": 0,
+              "attempt": 1,
+              "host": 1,
+              "incarnation": 1,
+              "grantRevision": 1
+            },
+            "reservations": []
+          }
+        },
+        {
+          "event": {
+            "op": "effect.reserve",
+            "catalogId": "OP-EFF-01",
+            "attempt": 1,
+            "host": 1,
+            "grantRevision": 1,
+            "effectKind": "external-write"
+          },
+          "decision": {
+            "kind": "reserved",
+            "reservation": 0
+          },
+          "state": {
+            "hosts": [
+              {
+                "host": 1,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              }
+            ],
+            "quarantine": false,
+            "lease": {
+              "id": 0,
+              "attempt": 1,
+              "host": 1,
+              "incarnation": 1,
+              "grantRevision": 1
+            },
+            "reservations": [
+              {
+                "id": 0,
+                "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
+                "effectKind": "external-write",
+                "state": "reserved",
+                "evidence": null,
+                "invocation": null,
+                "auditOk": false,
+                "replyRight": false,
+                "ready": false,
+                "dead": false,
+                "receiptsIssued": 0,
+                "receiptInFlight": false,
+                "journal": "undecided",
+                "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
+                "authoritativeAbsent": false,
+                "authoritativeApplied": false,
+                "handoffs": 0,
+                "launches": 0
+              }
+            ]
+          }
+        },
+        {
+          "event": {
+            "op": "effect.consume",
+            "catalogId": "OP-EFF-02",
+            "reservation": 0,
+            "invocation": 7
+          },
+          "decision": {
+            "kind": "admitted",
+            "invocation": 7
+          },
+          "state": {
+            "hosts": [
+              {
+                "host": 1,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              }
+            ],
+            "quarantine": false,
+            "lease": {
+              "id": 0,
+              "attempt": 1,
+              "host": 1,
+              "incarnation": 1,
+              "grantRevision": 1
+            },
+            "reservations": [
+              {
+                "id": 0,
+                "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
+                "effectKind": "external-write",
+                "state": "possibly-sent",
+                "evidence": null,
+                "invocation": 7,
+                "auditOk": true,
+                "replyRight": true,
+                "ready": false,
+                "dead": false,
+                "receiptsIssued": 0,
+                "receiptInFlight": false,
+                "journal": "undecided",
+                "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
+                "authoritativeAbsent": false,
+                "authoritativeApplied": false,
+                "handoffs": 0,
+                "launches": 0
+              }
+            ]
+          }
+        },
+        {
+          "event": {
+            "op": "effect.admitted",
+            "catalogId": "OP-EFF-02",
+            "reservation": 0
+          },
+          "decision": {
+            "kind": "receipt-issued"
+          },
+          "state": {
+            "hosts": [
+              {
+                "host": 1,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              }
+            ],
+            "quarantine": false,
+            "lease": {
+              "id": 0,
+              "attempt": 1,
+              "host": 1,
+              "incarnation": 1,
+              "grantRevision": 1
+            },
+            "reservations": [
+              {
+                "id": 0,
+                "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
+                "effectKind": "external-write",
+                "state": "possibly-sent",
+                "evidence": null,
+                "invocation": 7,
+                "auditOk": true,
+                "replyRight": false,
+                "ready": false,
+                "dead": false,
+                "receiptsIssued": 1,
+                "receiptInFlight": true,
+                "journal": "undecided",
+                "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
+                "authoritativeAbsent": false,
+                "authoritativeApplied": false,
+                "handoffs": 0,
+                "launches": 0
+              }
+            ]
+          }
+        },
+        {
+          "event": {
+            "op": "host.record-handoff",
+            "catalogId": null,
+            "reservation": 0
+          },
+          "decision": {
+            "kind": "handoff-started"
+          },
+          "state": {
+            "hosts": [
+              {
+                "host": 1,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              }
+            ],
+            "quarantine": false,
+            "lease": {
+              "id": 0,
+              "attempt": 1,
+              "host": 1,
+              "incarnation": 1,
+              "grantRevision": 1
+            },
+            "reservations": [
+              {
+                "id": 0,
+                "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
+                "effectKind": "external-write",
+                "state": "possibly-sent",
+                "evidence": null,
+                "invocation": 7,
+                "auditOk": true,
+                "replyRight": false,
+                "ready": true,
+                "dead": false,
+                "receiptsIssued": 1,
+                "receiptInFlight": true,
+                "journal": "handoff-started",
+                "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
+                "authoritativeAbsent": false,
+                "authoritativeApplied": false,
+                "handoffs": 1,
+                "launches": 0
+              }
+            ]
+          }
+        },
+        {
+          "event": {
+            "op": "host.crash",
+            "catalogId": null,
+            "host": 1
+          },
+          "decision": {
+            "kind": "ack"
+          },
+          "state": {
+            "hosts": [
+              {
+                "host": 1,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              }
+            ],
+            "quarantine": false,
+            "lease": {
+              "id": 0,
+              "attempt": 1,
+              "host": 1,
+              "incarnation": 1,
+              "grantRevision": 1
+            },
+            "reservations": [
+              {
+                "id": 0,
+                "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
+                "effectKind": "external-write",
+                "state": "possibly-sent",
+                "evidence": null,
+                "invocation": 7,
+                "auditOk": true,
+                "replyRight": false,
+                "ready": false,
+                "dead": true,
+                "receiptsIssued": 1,
+                "receiptInFlight": false,
+                "journal": "handoff-started",
+                "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
+                "authoritativeAbsent": false,
+                "authoritativeApplied": false,
+                "handoffs": 1,
+                "launches": 0
+              }
+            ]
+          }
+        },
+        {
+          "event": {
+            "op": "effect.escalate",
+            "catalogId": "OP-EFF-09",
+            "reservation": 0,
+            "invocation": 7
+          },
+          "decision": {
+            "kind": "escalated"
+          },
+          "state": {
+            "hosts": [
+              {
+                "host": 1,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              }
+            ],
+            "quarantine": false,
+            "lease": {
+              "id": 0,
+              "attempt": 1,
+              "host": 1,
+              "incarnation": 1,
+              "grantRevision": 1
+            },
+            "reservations": [
+              {
+                "id": 0,
+                "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
+                "effectKind": "external-write",
+                "state": "escalated",
+                "evidence": null,
+                "invocation": 7,
+                "auditOk": true,
+                "replyRight": false,
+                "ready": false,
+                "dead": true,
+                "receiptsIssued": 1,
+                "receiptInFlight": false,
+                "journal": "handoff-started",
+                "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
+                "authoritativeAbsent": false,
+                "authoritativeApplied": false,
+                "handoffs": 1,
+                "launches": 0
+              }
+            ]
+          }
+        },
+        {
+          "event": {
+            "op": "effect.reconcile",
+            "catalogId": "OP-EFF-04",
+            "reservation": 0,
+            "invocation": 7,
+            "attempt": 1,
+            "evidence": "bare-absence-read"
+          },
+          "decision": {
+            "kind": "refused",
+            "code": "reconciliation-proof-invalid",
+            "catalogCode": true
+          },
+          "state": {
+            "hosts": [
+              {
+                "host": 1,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              }
+            ],
+            "quarantine": false,
+            "lease": {
+              "id": 0,
+              "attempt": 1,
+              "host": 1,
+              "incarnation": 1,
+              "grantRevision": 1
+            },
+            "reservations": [
+              {
+                "id": 0,
+                "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
+                "effectKind": "external-write",
+                "state": "escalated",
+                "evidence": null,
+                "invocation": 7,
+                "auditOk": true,
+                "replyRight": false,
+                "ready": false,
+                "dead": true,
+                "receiptsIssued": 1,
+                "receiptInFlight": false,
+                "journal": "handoff-started",
+                "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
+                "authoritativeAbsent": false,
+                "authoritativeApplied": false,
+                "handoffs": 1,
+                "launches": 0
+              }
+            ]
+          }
+        },
+        {
+          "event": {
+            "op": "effect.reconcile",
+            "catalogId": "OP-EFF-04",
+            "reservation": 0,
+            "invocation": 7,
+            "attempt": 1,
+            "evidence": "confirmed-applied"
+          },
+          "decision": {
+            "kind": "settled",
+            "state": "confirmed-applied",
+            "evidence": "confirmed-applied"
+          },
+          "state": {
+            "hosts": [
+              {
+                "host": 1,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              }
+            ],
+            "quarantine": false,
+            "lease": {
+              "id": 0,
+              "attempt": 1,
+              "host": 1,
+              "incarnation": 1,
+              "grantRevision": 1
+            },
+            "reservations": [
+              {
+                "id": 0,
+                "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
+                "effectKind": "external-write",
+                "state": "confirmed-applied",
+                "evidence": "confirmed-applied",
+                "invocation": 7,
+                "auditOk": true,
+                "replyRight": false,
+                "ready": false,
+                "dead": true,
+                "receiptsIssued": 1,
+                "receiptInFlight": false,
+                "journal": "handoff-started",
+                "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
+                "authoritativeAbsent": false,
+                "authoritativeApplied": false,
+                "handoffs": 1,
+                "launches": 0
+              }
+            ]
+          }
+        },
+        {
+          "event": {
+            "op": "lease.release",
+            "catalogId": "OP-HOST-06",
+            "leaseId": 0,
+            "host": 1,
+            "incarnation": 1
+          },
+          "decision": {
+            "kind": "released",
+            "exclusivityStillHeld": false
+          },
+          "state": {
+            "hosts": [
+              {
+                "host": 1,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              }
+            ],
+            "quarantine": false,
+            "lease": null,
+            "reservations": [
+              {
+                "id": 0,
+                "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
+                "effectKind": "external-write",
+                "state": "confirmed-applied",
+                "evidence": "confirmed-applied",
+                "invocation": 7,
+                "auditOk": true,
+                "replyRight": false,
+                "ready": false,
+                "dead": true,
+                "receiptsIssued": 1,
+                "receiptInFlight": false,
+                "journal": "handoff-started",
+                "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
+                "authoritativeAbsent": false,
+                "authoritativeApplied": false,
+                "handoffs": 1,
+                "launches": 0
+              }
+            ]
+          }
+        },
+        {
+          "event": {
+            "op": "work.claim",
+            "catalogId": "OP-HOST-04",
+            "attempt": 2,
+            "host": 1,
+            "grantRevision": 1
+          },
+          "decision": {
+            "kind": "claimed"
+          },
+          "state": {
+            "hosts": [
+              {
+                "host": 1,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              }
+            ],
+            "quarantine": false,
+            "lease": {
+              "id": 1,
+              "attempt": 2,
+              "host": 1,
+              "incarnation": 1,
+              "grantRevision": 1
+            },
+            "reservations": [
+              {
+                "id": 0,
+                "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
+                "effectKind": "external-write",
+                "state": "confirmed-applied",
+                "evidence": "confirmed-applied",
+                "invocation": 7,
+                "auditOk": true,
+                "replyRight": false,
+                "ready": false,
+                "dead": true,
+                "receiptsIssued": 1,
+                "receiptInFlight": false,
+                "journal": "handoff-started",
+                "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
+                "authoritativeAbsent": false,
+                "authoritativeApplied": false,
+                "handoffs": 1,
+                "launches": 0
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "escalated_then_fenced",
+      "initial": {
+        "hosts": [
+          {
+            "host": 1,
+            "enabledRevision": 1,
+            "issuedRevision": 1,
+            "incarnation": 1
+          }
+        ],
+        "quarantine": false,
+        "lease": null,
+        "reservations": []
+      },
+      "steps": [
+        {
+          "event": {
+            "op": "work.claim",
+            "catalogId": "OP-HOST-04",
+            "attempt": 1,
+            "host": 1,
+            "grantRevision": 1
+          },
+          "decision": {
+            "kind": "claimed"
+          },
+          "state": {
+            "hosts": [
+              {
+                "host": 1,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              }
+            ],
+            "quarantine": false,
+            "lease": {
+              "id": 0,
+              "attempt": 1,
+              "host": 1,
+              "incarnation": 1,
+              "grantRevision": 1
+            },
+            "reservations": []
+          }
+        },
+        {
+          "event": {
+            "op": "effect.reserve",
+            "catalogId": "OP-EFF-01",
+            "attempt": 1,
+            "host": 1,
+            "grantRevision": 1,
+            "effectKind": "launch"
+          },
+          "decision": {
+            "kind": "reserved",
+            "reservation": 0
+          },
+          "state": {
+            "hosts": [
+              {
+                "host": 1,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              }
+            ],
+            "quarantine": false,
+            "lease": {
+              "id": 0,
+              "attempt": 1,
+              "host": 1,
+              "incarnation": 1,
+              "grantRevision": 1
+            },
+            "reservations": [
+              {
+                "id": 0,
+                "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
+                "effectKind": "launch",
+                "state": "reserved",
+                "evidence": null,
+                "invocation": null,
+                "auditOk": false,
+                "replyRight": false,
+                "ready": false,
+                "dead": false,
+                "receiptsIssued": 0,
+                "receiptInFlight": false,
+                "journal": "undecided",
+                "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
+                "authoritativeAbsent": false,
+                "authoritativeApplied": false,
+                "handoffs": 0,
+                "launches": 0
+              }
+            ]
+          }
+        },
+        {
+          "event": {
+            "op": "effect.consume",
+            "catalogId": "OP-EFF-02",
+            "reservation": 0,
+            "invocation": 7
+          },
+          "decision": {
+            "kind": "admitted",
+            "invocation": 7
+          },
+          "state": {
+            "hosts": [
+              {
+                "host": 1,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              }
+            ],
+            "quarantine": false,
+            "lease": {
+              "id": 0,
+              "attempt": 1,
+              "host": 1,
+              "incarnation": 1,
+              "grantRevision": 1
+            },
+            "reservations": [
+              {
+                "id": 0,
+                "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
+                "effectKind": "launch",
+                "state": "possibly-started",
+                "evidence": null,
+                "invocation": 7,
+                "auditOk": true,
+                "replyRight": true,
+                "ready": false,
+                "dead": false,
+                "receiptsIssued": 0,
+                "receiptInFlight": false,
+                "journal": "undecided",
+                "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
+                "authoritativeAbsent": false,
+                "authoritativeApplied": false,
+                "handoffs": 0,
+                "launches": 0
+              }
+            ]
+          }
+        },
+        {
+          "event": {
+            "op": "effect.admitted",
+            "catalogId": "OP-EFF-02",
+            "reservation": 0
+          },
+          "decision": {
+            "kind": "receipt-issued"
+          },
+          "state": {
+            "hosts": [
+              {
+                "host": 1,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              }
+            ],
+            "quarantine": false,
+            "lease": {
+              "id": 0,
+              "attempt": 1,
+              "host": 1,
+              "incarnation": 1,
+              "grantRevision": 1
+            },
+            "reservations": [
+              {
+                "id": 0,
+                "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
+                "effectKind": "launch",
+                "state": "possibly-started",
+                "evidence": null,
+                "invocation": 7,
+                "auditOk": true,
+                "replyRight": false,
+                "ready": false,
+                "dead": false,
+                "receiptsIssued": 1,
+                "receiptInFlight": true,
+                "journal": "undecided",
+                "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
+                "authoritativeAbsent": false,
+                "authoritativeApplied": false,
+                "handoffs": 0,
+                "launches": 0
+              }
+            ]
+          }
+        },
+        {
+          "event": {
+            "op": "host.record-handoff",
+            "catalogId": null,
+            "reservation": 0
+          },
+          "decision": {
+            "kind": "handoff-started"
+          },
+          "state": {
+            "hosts": [
+              {
+                "host": 1,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              }
+            ],
+            "quarantine": false,
+            "lease": {
+              "id": 0,
+              "attempt": 1,
+              "host": 1,
+              "incarnation": 1,
+              "grantRevision": 1
+            },
+            "reservations": [
+              {
+                "id": 0,
+                "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
+                "effectKind": "launch",
+                "state": "possibly-started",
+                "evidence": null,
+                "invocation": 7,
+                "auditOk": true,
+                "replyRight": false,
+                "ready": true,
+                "dead": false,
+                "receiptsIssued": 1,
+                "receiptInFlight": true,
+                "journal": "handoff-started",
+                "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
+                "authoritativeAbsent": false,
+                "authoritativeApplied": false,
+                "handoffs": 1,
+                "launches": 0
+              }
+            ]
+          }
+        },
+        {
+          "event": {
+            "op": "host.crash",
+            "catalogId": null,
+            "host": 1
+          },
+          "decision": {
+            "kind": "ack"
+          },
+          "state": {
+            "hosts": [
+              {
+                "host": 1,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              }
+            ],
+            "quarantine": false,
+            "lease": {
+              "id": 0,
+              "attempt": 1,
+              "host": 1,
+              "incarnation": 1,
+              "grantRevision": 1
+            },
+            "reservations": [
+              {
+                "id": 0,
+                "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
+                "effectKind": "launch",
+                "state": "possibly-started",
+                "evidence": null,
+                "invocation": 7,
+                "auditOk": true,
+                "replyRight": false,
+                "ready": false,
+                "dead": true,
+                "receiptsIssued": 1,
+                "receiptInFlight": false,
+                "journal": "handoff-started",
+                "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
+                "authoritativeAbsent": false,
+                "authoritativeApplied": false,
+                "handoffs": 1,
+                "launches": 0
+              }
+            ]
+          }
+        },
+        {
+          "event": {
+            "op": "effect.escalate",
+            "catalogId": "OP-EFF-09",
+            "reservation": 0,
+            "invocation": 7
+          },
+          "decision": {
+            "kind": "escalated"
+          },
+          "state": {
+            "hosts": [
+              {
+                "host": 1,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              }
+            ],
+            "quarantine": false,
+            "lease": {
+              "id": 0,
+              "attempt": 1,
+              "host": 1,
+              "incarnation": 1,
+              "grantRevision": 1
+            },
+            "reservations": [
+              {
+                "id": 0,
+                "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
+                "effectKind": "launch",
+                "state": "escalated",
+                "evidence": null,
+                "invocation": 7,
+                "auditOk": true,
+                "replyRight": false,
+                "ready": false,
+                "dead": true,
+                "receiptsIssued": 1,
+                "receiptInFlight": false,
+                "journal": "handoff-started",
+                "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
+                "authoritativeAbsent": false,
+                "authoritativeApplied": false,
+                "handoffs": 1,
+                "launches": 0
+              }
+            ]
+          }
+        },
+        {
+          "event": {
+            "op": "effect.reconcile",
+            "catalogId": "OP-EFF-04",
+            "reservation": 0,
+            "invocation": 7,
+            "attempt": 1,
+            "evidence": "local-burn-attestation"
+          },
+          "decision": {
+            "kind": "refused",
+            "code": "reconciliation-proof-invalid",
+            "catalogCode": true
+          },
+          "state": {
+            "hosts": [
+              {
+                "host": 1,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              }
+            ],
+            "quarantine": false,
+            "lease": {
+              "id": 0,
+              "attempt": 1,
+              "host": 1,
+              "incarnation": 1,
+              "grantRevision": 1
+            },
+            "reservations": [
+              {
+                "id": 0,
+                "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
+                "effectKind": "launch",
+                "state": "escalated",
+                "evidence": null,
+                "invocation": 7,
+                "auditOk": true,
+                "replyRight": false,
+                "ready": false,
+                "dead": true,
+                "receiptsIssued": 1,
+                "receiptInFlight": false,
+                "journal": "handoff-started",
+                "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
+                "authoritativeAbsent": false,
+                "authoritativeApplied": false,
+                "handoffs": 1,
+                "launches": 0
+              }
+            ]
+          }
+        },
+        {
+          "event": {
+            "op": "host.runtime-fence",
+            "catalogId": null,
+            "reservation": 0,
+            "invocation": 7
+          },
+          "decision": {
+            "kind": "ack"
+          },
+          "state": {
+            "hosts": [
+              {
+                "host": 1,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              }
+            ],
+            "quarantine": false,
+            "lease": {
+              "id": 0,
+              "attempt": 1,
+              "host": 1,
+              "incarnation": 1,
+              "grantRevision": 1
+            },
+            "reservations": [
+              {
+                "id": 0,
+                "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
+                "effectKind": "launch",
+                "state": "escalated",
+                "evidence": null,
+                "invocation": 7,
+                "auditOk": true,
+                "replyRight": false,
+                "ready": false,
+                "dead": true,
+                "receiptsIssued": 1,
+                "receiptInFlight": false,
+                "journal": "handoff-started",
+                "fenced": true,
+                "senderExcluded": false,
+                "destinationExcluded": false,
+                "authoritativeAbsent": false,
+                "authoritativeApplied": false,
+                "handoffs": 1,
+                "launches": 0
+              }
+            ]
+          }
+        },
+        {
+          "event": {
+            "op": "effect.reconcile",
+            "catalogId": "OP-EFF-04",
+            "reservation": 0,
+            "invocation": 7,
+            "attempt": 1,
+            "evidence": "runtime-fence"
+          },
+          "decision": {
+            "kind": "settled",
+            "state": "confirmed-absent",
+            "evidence": "runtime-fence"
+          },
+          "state": {
+            "hosts": [
+              {
+                "host": 1,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              }
+            ],
+            "quarantine": false,
+            "lease": {
+              "id": 0,
+              "attempt": 1,
+              "host": 1,
+              "incarnation": 1,
+              "grantRevision": 1
+            },
+            "reservations": [
+              {
+                "id": 0,
+                "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
+                "effectKind": "launch",
+                "state": "confirmed-absent",
+                "evidence": "runtime-fence",
+                "invocation": 7,
+                "auditOk": true,
+                "replyRight": false,
+                "ready": false,
+                "dead": true,
+                "receiptsIssued": 1,
+                "receiptInFlight": false,
+                "journal": "handoff-started",
+                "fenced": true,
+                "senderExcluded": false,
+                "destinationExcluded": false,
+                "authoritativeAbsent": false,
+                "authoritativeApplied": false,
+                "handoffs": 1,
+                "launches": 0
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
       "name": "interleave_expire_after_reserve",
       "initial": {
         "hosts": [

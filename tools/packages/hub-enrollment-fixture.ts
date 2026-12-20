@@ -28,6 +28,7 @@ import {
   type Enrollment,
   openEnrollmentState,
 } from "../../packages/dispatcher/src/enrollment/state.ts";
+import type { HubIdentityOptions } from "../../packages/hub/src/identity/context.ts";
 import { createHubIdentity } from "../../packages/hub/src/identity/index.ts";
 import {
   EMPTY_RECOVERY_CHECKPOINT,
@@ -112,6 +113,8 @@ export async function openHub(
     readonly wrapLog?: (log: HostedRecoveryLog) => HostedRecoveryLog;
     /** The repositories bound to this Hub. */
     readonly repositories?: WorkReadOptions["repositories"];
+    /** What the Hub reads of GitHub when an owner decides an effect. */
+    readonly forge?: HubIdentityOptions["forge"];
   } = {},
 ) {
   const config = {
@@ -157,6 +160,7 @@ export async function openHub(
       dashboardOrigin: ORIGIN,
       now: scratch.clock.now,
       frontSecret: FRONT_SECRET,
+      ...(options.forge ? { forge: options.forge } : {}),
       random,
       ...(options.repositories ? { repositoryOf } : {}),
       ...(options.offeredTarget
