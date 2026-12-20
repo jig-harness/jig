@@ -24,7 +24,8 @@ import {
   quarantined,
 } from "./records.ts";
 import type { RecoveryMutation } from "./recovered.ts";
-import { offerEvidenceMatches } from "./source-reads.ts";
+import type { SourceTarget } from "./source-model.ts";
+import { offerEvidenceMatches, readUpToDate } from "./source-reads.ts";
 import {
   blockingControls,
   decodeOffer,
@@ -143,18 +144,19 @@ function obstacle(
 }
 
 /** Whether a dependency of the issue is not known to be closed. A delivery
- * that was not read yet can have opened it again. */
+ * since the last read can have opened it again. */
 const blocked = (tx: Queries, { inputs }: OfferTerms) =>
   inputs.some(({ partition, target }) =>
-    first(
-      tx,
-      sql`SELECT 1 FROM item_edge AS e
-        LEFT JOIN source_item AS b ON b.p=e.peer_p AND b.item=e.peer
-        WHERE e.p=${partition} AND e.item=${target} AND e.relation='blocked-by'
-          AND (b.source_state IS NOT 'closed' OR EXISTS (
-            SELECT 1 FROM invalidation AS i
-            WHERE i.p=e.peer_p AND i.target=e.peer AND i.applied_ms IS NULL)) LIMIT 1`,
-    ),
+    tx
+      .all<SourceTarget & { state: string | null }>(
+        sql`SELECT e.peer_p AS partition,e.peer AS target,b.source_state AS state
+          FROM item_edge AS e
+          LEFT JOIN source_item AS b ON b.p=e.peer_p AND b.item=e.peer
+          WHERE e.p=${partition} AND e.item=${target} AND e.relation='blocked-by'`,
+      )
+      .some(
+        ({ state, ...peer }) => state !== "closed" || !readUpToDate(tx, peer),
+      ),
   );
 
 /** The generation of this offer. The evaluator's answer holds only for the

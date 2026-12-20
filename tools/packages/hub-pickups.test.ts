@@ -8,6 +8,7 @@ import {
   createPickups,
   startPickups,
 } from "../../packages/hub/src/program/pickups.ts";
+import { notifyWork } from "../../packages/hub/src/intake/drain.ts";
 import { issueTarget } from "../../packages/hub/src/intake/index.ts";
 import { FORGE, REPO_ID } from "./hub-intake-fixture.ts";
 import {
@@ -329,6 +330,13 @@ test("a dependency with a delivery that was not read yet stops the offer", async
   await pickups.change(8, { state: "CLOSED", labels: list([]) });
   await pickups.change(12, { blockedBy: blockedBy(8) });
   await deliver(pickups, target(8));
+  await pickups.evaluate();
+  expect(await pickups.offered()).toEqual([]);
+  // The work partition hears of the delivery before the read answers.
+  await notifyWork(
+    { storage: pickups.hub.hub, nowMs: pickups.scratch.clock.now },
+    PARTITION,
+  );
   await pickups.evaluate();
   expect(await pickups.offered()).toEqual([]);
   // The read finds it still closed.

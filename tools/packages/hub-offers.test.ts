@@ -15,10 +15,12 @@ import {
   type Offers,
   type Served,
   openOffers,
+  PARTITION,
   REPO,
   refusal,
   SCOPE,
   stop,
+  TARGET,
   WORK_ID,
 } from "./hub-offers-fixture.ts";
 import { openHost, request } from "./hub-enrollment-fixture.ts";

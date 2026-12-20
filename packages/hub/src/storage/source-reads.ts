@@ -378,6 +378,12 @@ export function latestGap(db: Queries, { partition, target }: SourceTarget) {
 export const offerEvidenceMatches = (tx: Queries, input: SourcePosition) =>
   sourceEvidenceMatches(tx, input) && !latestGap(tx, input)?.open;
 
+/** Whether the Hub read this item after everything it heard of it. */
+export function readUpToDate(db: Queries, item: SourceTarget): boolean {
+  const watermark = latestWatermark(db, item);
+  return watermark > 0 && offerEvidenceMatches(db, { ...item, watermark });
+}
+
 function appendGap(
   tx: Queries,
   { partition, target }: SourceTarget,

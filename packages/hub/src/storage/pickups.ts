@@ -27,8 +27,8 @@ import { readPosition } from "./recover.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import { sourceItemOperations } from "./source-items.ts";
 import type { SourceItemRef, SourceItemView } from "./source-model.ts";
-import { latestWatermark } from "./source-reads.ts";
-import { checkSourcePartition, sourceEvidenceMatches } from "./source.ts";
+import { latestWatermark, readUpToDate } from "./source-reads.ts";
+import { checkSourcePartition } from "./source.ts";
 import { controlInForce } from "./work.ts";
 
 export interface PickupQuery {
@@ -274,9 +274,7 @@ export function pickupOperations(
       workId,
       target,
       watermark,
-      current:
-        watermark > 0 &&
-        sourceEvidenceMatches(read, { partition, target: item, watermark }),
+      current: readUpToDate(read, { partition, target: item }),
       blockers: blockersOf(read, { partition, item }),
       ...controlsOf(read, workId, target, nowMs),
       ...evaluationOf(read, workId),
