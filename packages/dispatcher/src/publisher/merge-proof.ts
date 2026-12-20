@@ -15,44 +15,42 @@ export async function proveMergeIsolation(
   tokenFile: string,
   signal: AbortSignal,
 ) {
-  try {
-    const paths = [merge.browserState, merge.frontSecretFile, tokenFile].map(
-      (file) => realpathSync(file),
-    );
-    if (new Set(paths).size !== paths.length) return false;
-    const exposed = [
-      config.attempts,
-      config.unpublished,
-      ...Object.values(config.repositories),
-    ].flatMap((dir) => {
-      try {
-        return [realpathSync(dir)];
-      } catch {
-        return [dir];
-      }
-    });
-    if (paths.some((file) => exposed.some((root) => contains(root, file))))
-      return false;
-    const proc = Bun.spawn(
-      [
-        config.harness.program,
-        "merge-isolation-probe",
-        merge.dashboardOrigin,
-        ...paths,
-      ],
-      {
-        env: {},
-        stdin: "ignore",
-        stdout: "pipe",
-        stderr: "ignore",
-        signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
-      },
-    );
-    const output = await new Response(proc.stdout).text();
-    return (
-      (await proc.exited) === 0 && output.trim() === "merge isolation verified"
-    );
-  } catch {
+  const paths = [merge.browserState, merge.frontSecretFile, tokenFile].map(
+    (file) => realpathSync(file),
+  );
+  if (new Set(paths).size !== paths.length) return false;
+  const exposed = [
+    config.attempts,
+    config.unpublished,
+    ...Object.values(config.repositories),
+  ].flatMap((dir) => {
+    try {
+      return [realpathSync(dir)];
+    } catch {
+      return [dir];
+    }
+  });
+  if (paths.some((file) => exposed.some((root) => contains(root, file))))
     return false;
-  }
+  const proc = Bun.spawn(
+    [
+      config.harness.program,
+      "merge-isolation-probe",
+      merge.dashboardOrigin,
+      ...paths,
+    ],
+    {
+      env: {},
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "pipe",
+      signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+    },
+  );
+  const [status, output] = await Promise.all([
+    proc.exited,
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+  ]);
+  return status === 0 && output.trim() === "merge isolation verified";
 }

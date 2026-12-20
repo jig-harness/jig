@@ -265,11 +265,15 @@ export async function mergeIsolationProbe(
     {
       stdin: "ignore",
       stdout: "ignore",
-      stderr: "ignore",
+      stderr: "pipe",
       signal: AbortSignal.timeout(5_000),
     },
   );
-  return (await probe.exited) === 0;
+  const [status] = await Promise.all([
+    probe.exited,
+    new Response(probe.stderr).text(),
+  ]);
+  return status === 0;
 }
 
 /** Every address of the installed forges, as the way out is asked for it. */

@@ -198,7 +198,7 @@ function candidates(
       SELECT flight, priority, asked, pull_id FROM ordered WHERE request_id=${afterRequestId ?? null}
     )
     SELECT body, request_id FROM ordered
-      WHERE NOT EXISTS (SELECT 1 FROM marker)
+      WHERE flight=0 OR NOT EXISTS (SELECT 1 FROM marker)
         OR (flight, priority, asked, pull_id) > (SELECT flight, priority, asked, pull_id FROM marker)
       ORDER BY flight, priority, asked, pull_id LIMIT ${PAGE_SIZE + 1}`);
 }

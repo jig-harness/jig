@@ -54,8 +54,13 @@ export function publisherMergeCycle(
       const reply = result.payload;
       const repo = payload.step === "poll" ? payload.forRepository : undefined;
       if (repo) {
-        if (reply.step === "idle" && reply.nextRequestId)
-          cursors.set(repo, reply.nextRequestId);
+        const next =
+          reply.step === "prepare"
+            ? reply.target.requestId
+            : reply.step === "idle"
+              ? reply.nextRequestId
+              : undefined;
+        if (next) cursors.set(repo, next);
         else cursors.delete(repo);
       }
       return reply;
@@ -80,13 +85,13 @@ export function publisherMergeCycle(
         throw new SettingsProblem(
           "The merge App must use a separate credential",
         );
+      if (now() - proofAt >= 60_000) {
+        isolated = await proveMergeIsolation(config, merge, tokenFile, signal);
+        proofAt = now();
+      }
     } catch (error) {
       await ask({ ...poll, isolated: false });
       throw error;
-    }
-    if (now() - proofAt >= 60_000) {
-      isolated = await proveMergeIsolation(config, merge, tokenFile, signal);
-      proofAt = now();
     }
     const forge = mergeGithub({
       api: settings.forge.api,

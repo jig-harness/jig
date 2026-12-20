@@ -1051,7 +1051,7 @@ test("a later ready switch gets the next bounded publisher page", async () => {
   using scratch = enrollmentScratch();
   await using hub = await openWork(scratch);
   const { headers, signed } = await configuredPublisher(scratch, hub);
-  for (let number = 7; number <= 57; number++) {
+  for (let number = 7; number <= 58; number++) {
     scratch.advance(1_000);
     await keep(hub, scratch.clock.now(), {
       paths: ["src/widget.ts"],
@@ -1079,14 +1079,26 @@ test("a later ready switch gets the next bounded publisher page", async () => {
     paths: ["src/widget.ts"],
     prNumber: 57,
   });
+  await keep(hub, scratch.clock.now(), {
+    paths: ["src/widget.ts"],
+    prNumber: 58,
+  });
   const first = await signed(publisherPoll);
   expect(first).toMatchObject({
     payload: { step: "idle", nextRequestId: expect.any(String) },
   });
   const { nextRequestId } = first.payload as { nextRequestId: string };
-  expect(
-    await signed({ ...publisherPoll, afterRequestId: nextRequestId }),
-  ).toMatchObject({
+  const offered = await signed({
+    ...publisherPoll,
+    afterRequestId: nextRequestId,
+  });
+  expect(offered).toMatchObject({
     payload: { step: "prepare", target: { prNumber: 57 } },
+  });
+  const { target } = offered.payload as { target: { requestId: string } };
+  expect(
+    await signed({ ...publisherPoll, afterRequestId: target.requestId }),
+  ).toMatchObject({
+    payload: { step: "prepare", target: { prNumber: 58 } },
   });
 });
