@@ -27,11 +27,12 @@ import {
   unchanged,
 } from "./connection.ts";
 import { claimOperations } from "./claim.ts";
-import { controlOperations } from "./control.ts";
+import { controlOperations, storedViewerRequest } from "./control.ts";
 import { directoryOperations } from "./directory.ts";
-import { effectOperations, storedEffect } from "./effects.ts";
+import { effectOperations } from "./effects.ts";
 import { evidenceOperations, purgedThrough } from "./evidence.ts";
 import { grantStale } from "./replay.ts";
+import { requestReasonOperations } from "./request-reason.ts";
 import { hostOperations } from "./host.ts";
 import { hostGrantMatches, type CheckedHost } from "./records.ts";
 import {
@@ -50,7 +51,8 @@ import { workOperations } from "./work.ts";
 
 interface MutationConfig {
   readonly retryKey?: string;
-  readonly evidence?: AppendRecoveryEntry["evidence"];
+  /** Evaluated after a decision that appends, so it can name what that created. */
+  readonly evidence?: () => AppendRecoveryEntry["evidence"];
 }
 
 type Refused = Extract<Decision, { ok: false }>;
@@ -61,6 +63,12 @@ export type RecoveryMutation = <Result extends Decision>(
   decide: (db: Queries, opId: string) => Result,
   config?: MutationConfig,
 ) => Promise<Result | Refused>;
+
+/** Purge one object's evidence unless `settled` already answers the caller. */
+export type RecoveryPurge = (
+  marker: RecoveryPurgeMarker,
+  settled: (db: Queries) => Decision | undefined,
+) => Promise<Decision>;
 
 function coordinatorWriter(
   connection: Extract<
@@ -178,6 +186,7 @@ function coordinatorWriter(
       const outcome = decide(db, opId);
       if (!outcome.ok || !outcome.changed) return outcome;
       const payload = changes();
+      const evidence = config?.evidence?.();
       const request: AppendRecoveryEntry = {
         ...fence,
         partition,
@@ -189,7 +198,7 @@ function coordinatorWriter(
         decidedTransition: encodeDecision({ serial, opId: position.op_id }),
         payload,
         payloadDigest: digestBytes(payload),
-        ...(config?.evidence ? { evidence: config.evidence } : {}),
+        ...(evidence ? { evidence } : {}),
       };
       const expected = entryDigest({ ...request, seq });
       beginDurableWrite();
@@ -239,12 +248,10 @@ function coordinatorWriter(
     });
   }
 
-  function purge(
-    reservationId: string,
-    marker: RecoveryPurgeMarker,
-  ): Promise<Decision> {
-    return write(async (_position, beginDurableWrite) => {
-      if (!storedEffect(db, reservationId)) return refuse("not-found");
+  const purge: RecoveryPurge = (marker, settled) =>
+    write(async (_position, beginDurableWrite) => {
+      const answer = settled(db);
+      if (answer) return answer;
       if (purgedThrough(db, marker.objectId) >= marker.throughRevision)
         return unchanged;
       beginDurableWrite();
@@ -255,7 +262,6 @@ function coordinatorWriter(
       sqlite.run("COMMIT");
       return changed;
     });
-  }
 
   return {
     mutate,
@@ -307,6 +313,14 @@ export async function recoverHubStorage(
       fence,
       writer.purge,
       writer.serving,
+    ),
+    requestReasonOperations(
+      read,
+      options.log,
+      fence,
+      writer.purge,
+      writer.serving,
+      (db, requestId) => storedViewerRequest(db, requestId, now()),
     ),
   );
   return success(

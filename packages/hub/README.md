@@ -160,8 +160,9 @@ for the operator, each with its own connection credentials.
 
 - `append` commits the immutable payload by digest before it references the
   payload. It then locks the coordinator and partition head, verifies the
-  expected fence, epoch, sequence and digest, and commits the decision and new
-  head together.
+  expected fence, epoch, sequence and digest, and commits the decision, its
+  sensitive evidence and the new head together. A refused append keeps none of
+  them, so no evidence stays that no decision names.
 - `advanceFence` compares the current coordinator state and advances its fence.
   A restore also increments the [recovery epoch](../../GLOSSARY.md#recovery-epoch).
   This value is an unsigned integer at rest. The Hub protocol signs the
@@ -256,7 +257,11 @@ SQLite and the replay log retain a digest and the minimum settlement records.
 `purgeEffectEvidence` commits a monotonic deletion marker with the removal of
 covered bytes. Recovery loads those markers before serving and preserves
 unresolved reservations and their locks. Retain the independent markers
-through the lifetime of every recoverable copy.
+through the lifetime of every recoverable copy. If the independent store is
+itself restored from a copy older than a purge, recovery repeats each purge
+that the Hub database remembers and the store does not. Recovery stops when
+that fails. A purge that neither copy remembers is lost, so never restore both
+from before it.
 
 The [storage suite](../../tools/design/hub-storage-recovery.test.ts) forces
 SQLite commit failures, terminates a writer after confirmed append, and
@@ -379,6 +384,39 @@ on the work together. A lost or ambiguous append closes the storage in the same
 turn, so the next decision, signature or request lookup is refused until
 fenced recovery. Recovery replays these requests like any other decision, and
 the receipt and `request.show` answer the same before and after.
+
+The recovery log is permanent, so it does not hold the free text a person
+gives as a request's reason. The log entry and the Hub database keep the
+request's kind, its scope and other arguments, who made it, when, and a SHA-256
+digest of the reason. The text is sensitive evidence in the independent store,
+outside the Hub backup set. The recovered storage reaches it by request ID:
+
+- `readRequestReason` returns the text as `recorded`, or `removed` after a
+  purge. It returns `undefined` when there is no such request or it had no
+  reason. A missing text is `payload-missing` and an altered one is
+  `payload-digest-mismatch`. Storage that is not serving, or a log that cannot
+  be reached, is `unavailable`. None of these affects the request: its hold or
+  stop still blocks, and recovery does not read the text.
+- `purgeRequestReason` removes the text for good and answers `not-found` for an
+  unknown request. It changes nothing when there was no reason or it is already
+  removed. The log entry, the digest and the request's effect stay.
+
+These operations do not check access, so the caller must decide who may read or
+remove a reason. No viewer route serves them.
+
+A digest is not the text, but it can confirm a guess. Someone who holds the log
+or the Hub database can hash a likely short reason and compare. The payload
+digest that detects a reused request key also covers the reason. Both remain
+after a purge.
+
+The Hub refuses a stored viewer request that has no `reasonDigest` field or
+that holds its reason among its arguments. Recreate a Hub database that holds
+such requests, together with its recovery database. Those databases hold test
+data from before the cutover, and there is no migration for them.
+
+A reason has at most 256 characters on a retry or stop and 512 on a hold or
+release. A longer one is refused as `invalid-request` with a message that names
+the limit.
 
 A hold or stop blocks new claims and offers for the work and invalidates its
 pending offers. A hold with `holdUntilAtMs` stops blocking once the Hub clock

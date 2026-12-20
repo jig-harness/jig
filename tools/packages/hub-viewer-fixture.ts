@@ -480,3 +480,32 @@ export const retry = {
   expectedEvidenceRevision: 42,
   idempotencyKey: "retry-work-7",
 };
+
+/** Call one operator request route of a feed handler. */
+export async function send(
+  fetch: (request: Request) => Response | Promise<Response>,
+  route: "retry" | "hold" | "release" | "stop" | "show",
+  payload: object,
+  token = tokens.cli,
+) {
+  const kind = route === "show" ? "request.show" : `work.${route}`;
+  const response = await fetch(
+    new Request(
+      `https://viewer.invalid/feed/requests/${route === "show" ? "show" : route}`,
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(frame(kind, payload)),
+      },
+    ),
+  );
+  return {
+    status: response.status,
+    body: (await response.json()) as {
+      payload: Record<string, unknown> & { requestId: string; code: string };
+    },
+  };
+}

@@ -30,6 +30,7 @@ import {
   type Queries,
   readHead,
   safeInteger,
+  storedInteger,
 } from "./connection.ts";
 import { canonicalJson, parseStoredJson } from "./records.ts";
 import { recoveryRows } from "./row-changes.ts";
@@ -280,6 +281,39 @@ async function collectReplay(
   return missing;
 }
 
+/**
+ * An independent store brought back from a copy older than a purge holds the
+ * evidence again. This database's own markers remove it once more.
+ */
+async function repeatLostPurges(
+  db: Queries,
+  log: HostedRecoveryLog,
+  fence: RecoveryFence,
+  anchored: readonly RecoveryPurgeMarker[],
+) {
+  const covered = new Map(
+    anchored.map(({ objectId, throughRevision }) => [
+      objectId,
+      throughRevision,
+    ]),
+  );
+  const applied = db.all<{ object_id: string; through_rev: bigint }>(
+    sql`SELECT object_id,through_rev FROM applied_purge ORDER BY object_id`,
+  );
+  for (const row of applied) {
+    const marker = {
+      objectId: row.object_id,
+      throughRevision: storedInteger(
+        row.through_rev,
+        "applied_purge.through_rev",
+        1,
+      ),
+    };
+    if ((covered.get(marker.objectId) ?? 0) < marker.throughRevision)
+      required(await log.purgeEvidence(fence, marker));
+  }
+}
+
 async function replay(
   sqlite: Database,
   db: Queries,
@@ -312,7 +346,9 @@ async function replay(
     position.serial = decided.serial;
     position.opId = entry.opId;
   }
-  applyPurgeMarkers(db, required(await log.readPurgeMarkers(fence)));
+  const markers = required(await log.readPurgeMarkers(fence));
+  await repeatLostPurges(db, log, fence, markers);
+  applyPurgeMarkers(db, markers);
   db.run(sql`INSERT INTO recovery_position (singleton,fence,epoch,serial,op_id)
     VALUES (1,${fence.coordinatorFenceToken},${fence.recoveryEpoch},${position.serial},${position.opId})
     ON CONFLICT(singleton) DO UPDATE SET fence=excluded.fence,epoch=excluded.epoch,serial=excluded.serial,op_id=excluded.op_id`);
