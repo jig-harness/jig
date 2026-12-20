@@ -69,25 +69,25 @@ test("the installed dispatcher and administration commands carry one host and on
   const env = installEnv(cwd, join(cwd, "denied.log"));
   const programs = enrollmentPrograms(cwd, env, hub.pin);
   expect(await programs.administer(["hosts"], 1)).toBe("hub-unreachable");
-  {
-    await using _foreign = await openAdministration(
-      databasePath,
-      "other",
+  const open = (fenceToken: number, instanceId: string) =>
+    openAdministration(
+      { databasePath, instanceId, fenceToken },
       hub.admin,
       console.error,
     );
+  {
+    await using _foreign = await open(1, "other");
     expect(await programs.administer(["hosts"], 1)).toStartWith(
       "instance-mismatch:",
     );
   }
-  const open = () =>
-    openAdministration(databasePath, "hub", hub.admin, console.error);
-  // A start that fenced this Hub takes over its socket, and keeps it when the
-  // fenced one stops later.
-  const fenced = await open();
-  await using _administration = await open();
+  // A start that fences this Hub takes over its administration, and keeps it
+  // when the fenced one publishes late or stops late.
+  const fenced = await open(2, "fenced");
+  await using _administration = await open(4, "hub");
+  await using _late = await open(3, "late");
   await fenced[Symbol.asyncDispose]();
-  expect(readdirSync(`${databasePath}.admin`)).toEqual(["socket"]);
+  expect(readdirSync(`${databasePath}.admin`).toSorted()).toEqual(["3", "4"]);
   expect(
     await programs.administer(["revoke", "host", "absent"], 1),
   ).toStartWith("not-found:");

@@ -2,8 +2,7 @@
 // system account that runs the Hub can open its directory, and no listener
 // address reaches it. A second process must not open the storage itself: that
 // would fence the Hub it means to administer.
-import { randomBytes } from "node:crypto";
-import { chmodSync, lstatSync, mkdirSync, renameSync, rmSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { createServer, type IncomingMessage } from "node:http";
 import { join } from "node:path";
 import { type HostScope, isHostScope } from "@jig/protocol/contract";
@@ -14,8 +13,21 @@ import { viewerCommands } from "./viewer-commands.ts";
 
 const MAX_BODY = 1_048_576;
 
-export const administrationSocket = (databasePath: string) =>
-  join(`${databasePath}.admin`, "socket");
+const administrationDirectory = (databasePath: string) =>
+  `${databasePath}.admin`;
+
+// Each Hub names its socket after its fence token, which only rises, so one
+// that was fenced can neither replace nor remove the socket of its successor.
+const socketTokens = (directory: string) =>
+  readdirSync(directory)
+    .filter((name) => /^\d+$/.test(name))
+    .map(Number);
+
+/** The socket of the Hub that took the fence last. */
+export function administrationSocket(databasePath: string): string {
+  const directory = administrationDirectory(databasePath);
+  return join(directory, String(Math.max(0, ...socketTokens(directory))));
+}
 
 function scopeIn(input: Input): HostScope {
   if (!isHostScope(input.scope)) throw new InvalidCommand("invalid scope");
@@ -94,16 +106,23 @@ function refusal(error: unknown, onDefect: (cause: unknown) => void) {
   return { code: "internal-defect", reason: "The Hub could not finish" };
 }
 
-/** The caller holds the coordinator's fence, so a socket left here belongs to
- * a Hub that is gone or can no longer decide. */
+/** The caller took the coordinator's fence with this token, so a socket with a
+ * lower one belongs to a Hub that is gone or can no longer decide. */
 export async function openAdministration(
-  databasePath: string,
-  instanceId: string,
+  {
+    databasePath,
+    instanceId,
+    fenceToken,
+  }: {
+    readonly databasePath: string;
+    readonly instanceId: string;
+    readonly fenceToken: number;
+  },
   operations: Administration,
   onDefect: (cause: unknown) => void,
 ): Promise<AsyncDisposable> {
-  const path = administrationSocket(databasePath);
-  const directory = `${databasePath}.admin`;
+  const directory = administrationDirectory(databasePath);
+  const path = join(directory, String(fenceToken));
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   if (!lstatSync(directory).isDirectory())
     throw new InvalidCommand("the administration path is not a directory");
@@ -126,21 +145,18 @@ export async function openAdministration(
   });
   const listening = Promise.withResolvers<void>();
   server.once("error", listening.reject);
-  // Closing a server removes the path it listened on. Moving the socket into
-  // place leaves the one of a Hub that takes over out of this one's reach.
-  const own = join(directory, randomBytes(3).toString("hex"));
-  server.listen(own, listening.resolve);
+  for (const token of socketTokens(directory))
+    if (token <= fenceToken)
+      rmSync(join(directory, String(token)), { force: true });
+  server.listen(path, listening.resolve);
   await listening.promise;
-  const { ino } = lstatSync(own);
-  renameSync(own, path);
   return {
     async [Symbol.asyncDispose]() {
-      if (lstatSync(path, { throwIfNoEntry: false })?.ino === ino)
-        rmSync(path, { force: true });
       const closed = Promise.withResolvers<void>();
       server.close(() => closed.resolve());
       server.closeAllConnections();
       await closed.promise;
+      rmSync(path, { force: true });
     },
   };
 }

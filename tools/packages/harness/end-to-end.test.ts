@@ -31,6 +31,7 @@ import { digestOf } from "../../../packages/harness/src/digest.ts";
 import type { InstallationRecord } from "../../../packages/harness/src/record.ts";
 import {
   agentEvent,
+  agentPids,
   agentLog,
   type Attempt,
   BASE,
@@ -373,11 +374,15 @@ describe.skipIf(
     };
 
     /** A managed session with its order sent. */
-    const begin = async (attempt: Attempt, order = attempt.order()) => {
+    const begin = async (
+      attempt: Attempt,
+      order: Frame | (() => Frame) = attempt.order(),
+    ) => {
       const session = new Dispatcher(suite, installed, attempt.root, SECRETS);
       await session.send(handshake(installed, true));
       expect((await session.next())?.kind).toBe("harness.handshake");
-      await session.send(order);
+      // Built once the harness answered, for an order whose deadline is a time.
+      await session.send(typeof order === "function" ? order() : order);
       return session;
     };
     /** Answers the harness's question whether the evidence still stands. */
@@ -691,11 +696,19 @@ describe.skipIf(
     test("ends the agent at the deadline and says so", async () => {
       planAgent(suite, { stays: "until signalled" });
       const attempt = newAttempt(suite, "late");
-      const deadlineAtMs = Temporal.Now.instant().epochMilliseconds + 1_500;
-      const session = await begin(attempt, attempt.order({}, { deadlineAtMs }));
+      const session = await begin(attempt, () =>
+        attempt.order(
+          {},
+          { deadlineAtMs: Temporal.Now.instant().epochMilliseconds + 1_500 },
+        ),
+      );
       expect((await session.next())?.payload.code).toBe("deadline-passed");
       expectSpawnExit(await session.ended(), 1, "a late order");
-      expect(isAlive(agentLog(suite)[0]?.pid)).toBe(false);
+      // The agent's wrapper writes its id before its program logs a line, so
+      // an agent stopped while still starting is found all the same.
+      const pids = agentPids(suite);
+      expect(pids).toHaveLength(1);
+      expect(pids.map(isAlive)).toEqual([false]);
     });
 
     /** Every refusal before the agent starts. */

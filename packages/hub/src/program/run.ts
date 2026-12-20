@@ -123,8 +123,11 @@ async function serve(
     },
   };
   await using _administration = await openAdministration(
-    storage.databasePath,
-    storage.instance.instanceId,
+    {
+      databasePath: storage.databasePath,
+      instanceId: storage.instance.instanceId,
+      fenceToken: authority.fence.coordinatorFenceToken,
+    },
     identity.administration,
     () =>
       logger.log({
