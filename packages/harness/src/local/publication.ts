@@ -22,10 +22,10 @@ import { ok, type Outcome, type Refusal, refuse } from "../refusal.ts";
 import { now } from "../time.ts";
 import {
   type Admission,
-  identityOf,
   LAUNCH_PROOF,
   launchProof,
   type Proof,
+  proofEntries,
   provenTargets,
   type VerifierMemory,
 } from "./admission.ts";
@@ -41,9 +41,8 @@ const unverified = (problem: string): Refusal =>
 
 /** The variables a moved script's own caller sets to say which tree and pull request a drive works on; what they name is proven, not refused. */
 const DRIVES = ["DRIVE_PR_WORKTREE", "DRIVE_PR_TARGET"];
-/** The repository gh works on when its arguments name none, which is proven with the act's own. */
+/** The repository a script names for one gh run, which is proven as the act's own. */
 const NAMES_REPOSITORY = "GH_REPO";
-/** The variables that may name public GitHub, the one place anything is proven on. */
 const PUBLIC: Environment = {
   GH_HOST: GITHUB,
   JIG_GITHUB_API_URL: GITHUB_API,
@@ -134,6 +133,10 @@ class Publisher {
       return unverified(
         `nothing ties a ${act.system === "jira" ? "Jira" : "Linear"} namespace to a registry yet, so it cannot be proven unmanaged`,
       );
+    if (act.system === "notion" || act.system === "store")
+      return unverified(
+        "no authority binds the reflection store to this repository",
+      );
     this.#installed ??= this.#at.installed();
     if (!this.#installed.ok) return this.#installed;
     return this.#proven(act, this.#installed.value);
@@ -149,9 +152,12 @@ class Publisher {
     const cwd = resolve(this.#at.place.caller.cwd, act.cwd ?? ".");
     const admission = this.#at.admission(installed, cwd, env);
     if (!admission.ok) return admission;
+    // gh takes its repository from GH_REPO wherever a command names none.
+    const told = env[NAMES_REPOSITORY];
     const named = await this.#namedBy(
-      act,
-      env[NAMES_REPOSITORY],
+      told === undefined || told === ""
+        ? act
+        : { ...act, repositories: [...act.repositories, told] },
       admission.value,
     );
     if (!named.ok) return named;
@@ -172,16 +178,12 @@ class Publisher {
       : unverified("what this writes to changed while it was being proven");
   }
 
-  /** The repositories the act names, the one its environment names for gh, and those its nodes are in. */
+  /** The repositories the act names, and those its nodes are in. */
   async #namedBy(
     act: Publication,
-    byVariable: string | undefined,
     { github }: Admission,
   ): Promise<Outcome<readonly Remote[]>> {
-    const named = each(
-      [...act.repositories, ...(byVariable ? [byVariable] : [])],
-      remoteIn,
-    );
+    const named = each(act.repositories, remoteIn);
     if (!named.ok || act.nodes.length === 0) return named;
     const homes = await github.homesOf(act.nodes, now() + LOOKUP_MS);
     if (!homes.ok) return unverified(homes.reason);
@@ -191,20 +193,28 @@ class Publisher {
     return found.ok ? ok([...named.value, ...found.value]) : found;
   }
 
-  /** Why a repository is not the one proven before, or nothing; what is new is remembered. */
+  /** Local runs can only write to destinations pinned in the proof every child inherits. */
   #changed(proofs: readonly Proof[]): Refusal | undefined {
-    if (this.#known === undefined)
+    const known = this.#known;
+    if (known === undefined)
       return unverified(`${LAUNCH_PROOF} cannot be read`);
+    const fromLaunch = this.#at.env[LAUNCH_PROOF] !== undefined;
     for (const proof of proofs) {
-      const id = String(proof.id);
-      const before = this.#known.get(id);
-      const current = identityOf(proof);
-      if (before !== undefined && before !== current)
+      const entries = proofEntries(proof);
+      const changed = entries.some(
+        ([key, value]) => known.has(key) && known.get(key) !== value,
+      );
+      if (changed)
         return unverified(
-          `${proof.owner}/${proof.name} is not what it was when the run started (its owner, its name or its registry changed); start the run again`,
+          `${proof.owner}/${proof.name} is not what it was when the run started (its identity or registry changed); start the run again`,
         );
-      this.#known.set(id, current);
+      if (fromLaunch && entries.some(([key]) => !known.has(key)))
+        return unverified(
+          `${proof.owner}/${proof.name} was not proven at launch; name the destination when starting the local run`,
+        );
     }
+    for (const [key, value] of proofs.flatMap(proofEntries))
+      known.set(key, value);
     return undefined;
   }
 }

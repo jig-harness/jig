@@ -424,6 +424,11 @@ async function fileEntryProblem(
     return { problem: `has ${path} changed from its checked-out commit` };
   if (((stat.mode & 0o100) !== 0) !== (entry.mode === 0o100755))
     return { problem: `has ${path} changed from its checked-out commit` };
+  // Writing to it would change the file at its other name.
+  if (stat.nlink > 1)
+    return {
+      problem: `shares the file ${path} with another place by a hard link`,
+    };
   const read = await fileSha1(full, `the file ${path}`, checkpoint);
   if (read.digest === undefined)
     return {

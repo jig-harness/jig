@@ -12,12 +12,15 @@ import {
   parseLensConfig,
   requireKnownIds,
 } from "./lens-selection.ts";
+import { seedLenses } from "./seed-lenses.ts";
 
 /** The seed lenses in a plugin's directory. */
-export const seedLensDir = (plugin: string): string =>
-  join(plugin, "skills", "review", "lenses");
-/** The seed lenses of the plugin this module is part of. */
-const SEED_DIR = seedLensDir(join(import.meta.dir, "..", ".."));
+export function seedLensDir(plugin: string): string {
+  const shipped = join(plugin, "shared", "review-lenses", "lenses");
+  return existsSync(shipped)
+    ? shipped
+    : join(plugin, "skills", "review", "lenses");
+}
 
 function escapes(part: string): boolean {
   return part === ".." || part.startsWith(`..${sep}`) || isAbsolute(part);
@@ -41,10 +44,14 @@ function lensDir(root: string, dir: string): string {
 export function allLenses(
   root: string,
   config: LensConfig,
-  seeds: string | null = SEED_DIR,
+  seeds?: string | null,
 ): Lens[] {
   const lenses = [
-    ...(seeds === null ? [] : readLensDir(seeds, "seed")),
+    ...(seeds === undefined
+      ? seedLenses()
+      : seeds === null
+        ? []
+        : readLensDir(seeds, "seed")),
     ...(config.dir === null
       ? []
       : readLensDir(lensDir(root, config.dir), "repository", root)),
@@ -67,7 +74,7 @@ export function allLenses(
 export function checkLensConfig(
   root: string,
   review: unknown,
-  seeds: string | null = SEED_DIR,
+  seeds?: string | null,
 ): string[] {
   const config = parseLensConfig(isRecord(review) ? review.lenses : undefined);
   const unchecked = [...config.off, ...Object.keys(config.triggers)].filter(

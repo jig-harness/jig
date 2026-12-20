@@ -164,7 +164,7 @@ started. Read the identity through the shared configuration reader; never
 invent an identity or start command:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../resolve-review-comments/scripts/jig-config.ts" dispatch.identity --json
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-review-comments jig-config dispatch.identity --json
 ```
 
 `${CLAUDE_SKILL_DIR}` means the directory holding this file. Claude Code

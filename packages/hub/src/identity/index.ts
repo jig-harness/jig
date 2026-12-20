@@ -1,7 +1,12 @@
 // Scope: who may talk to one recovered Hub instance: the proofs its listeners
-// ask of hosts and viewers, the handlers of the identity requests, and the
-// administration that only the server's own account reaches.
+// ask of hosts and viewers, the handlers of the identity and effect requests,
+// and the administration that only the server's own account reaches.
+import { effectAdministration } from "../effects/administration.ts";
+import { effectHandlers } from "../effects/handlers.ts";
 import { administration } from "./administration.ts";
+import type { HubHandler } from "../server/types.ts";
+import { controlHandlers, type RepositoryOfWork } from "../work/controls.ts";
+import { resultHandlers } from "../work/results.ts";
 import { hostAuth } from "./authentication.ts";
 import { type HubIdentityOptions, identityContext } from "./context.ts";
 import { hostHandlers } from "./hosts.ts";
@@ -9,19 +14,45 @@ import { joinHandlers } from "./joins.ts";
 import { viewerAdministration } from "./viewer-administration.ts";
 import { viewerHandlers } from "./viewer-handlers.ts";
 import { viewerSessions } from "./viewer-sessions.ts";
+import { leaseHandlers, type OfferedTarget } from "../work/leases.ts";
 
-export async function createHubIdentity(options: HubIdentityOptions) {
+export interface HubHandlerOptions extends HubIdentityOptions {
+  /** Without it no viewer can see a work item, so none can stop one. */
+  readonly repositoryOf?: RepositoryOfWork;
+  /** What an offer asks for. Without it this Hub grants no claim. */
+  readonly offeredTarget?: (offerId: string) => OfferedTarget | undefined;
+}
+
+export async function createHubIdentity({
+  repositoryOf = () => undefined,
+  offeredTarget = () => undefined,
+  ...options
+}: HubHandlerOptions) {
   const context = identityContext(options);
   const viewers = await viewerSessions(context);
+  const { feed, auth } = viewerHandlers(context, viewers);
+  const controls: Readonly<Record<string, HubHandler>> = controlHandlers(
+    context,
+    viewers,
+    repositoryOf,
+  );
   return {
     auth: { ...hostAuth(context), ...viewers.auth },
     handlers: {
-      host: { ...joinHandlers(context), ...hostHandlers(context) },
-      ...viewerHandlers(context, viewers),
+      host: {
+        ...joinHandlers(context),
+        ...hostHandlers(context),
+        ...leaseHandlers({ ...context, offeredTarget }),
+        ...effectHandlers(context),
+        ...resultHandlers(context),
+      },
+      auth: { ...auth, ...controls },
+      feed: { ...feed, ...controls },
     },
     administration: {
       ...administration(context),
       ...viewerAdministration(context, viewers),
+      ...effectAdministration(context),
     },
     viewers,
     /** What a joining host pins before its first request. */

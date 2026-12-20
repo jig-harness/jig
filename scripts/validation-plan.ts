@@ -12,7 +12,7 @@ import { validDocument, resolveAreas } from "./change-areas.ts";
 import { jigValidation, withoutSuites } from "./area-validation.ts";
 import { skippedSuites } from "./gates.ts";
 import { fileReader, testReach, testStartupFiles } from "./test-reach.ts";
-import { toResolution } from "../plugin/skills/change-areas/scripts/lib/emit.ts";
+import { toResolution } from "../plugin/shared/change-areas/emit.ts";
 
 if (import.meta.main)
   cli(async () => {

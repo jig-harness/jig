@@ -35,6 +35,7 @@ import {
   refuse,
 } from "./refusal.ts";
 import type { HostCommand } from "./host-commands.ts";
+import { ISOLATED_COMMAND, runIsolated } from "./isolated-agent.ts";
 import { stdio } from "./session.ts";
 import { outliveReaders } from "./stdout.ts";
 
@@ -138,6 +139,8 @@ const COMMANDS: Readonly<
   Record<string, (args: readonly string[]) => number | Promise<number>>
 > = {
   stdio: () => stdio(place()),
+  // Internal: the first program inside a managed agent's isolation.
+  [ISOLATED_COMMAND]: runIsolated,
   hub: async (args) => {
     const { runHub } = await import("./hub/main.ts");
     return runHub(args);

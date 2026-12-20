@@ -2,6 +2,7 @@
 // publication, through the transport that sends it, is proven again against
 // the strict fake GitHub, and nothing is sent once the target became managed
 // after the run started.
+
 import {
   afterAll,
   afterEach,
@@ -19,8 +20,10 @@ import {
   provenTargets,
   writtenProof,
 } from "../../../packages/harness/src/local/admission.ts";
+import { recordText } from "../../../packages/hub/src/core/source-bindings/__tests__/fixtures.ts";
 import { unmanagedGuard } from "../../../packages/harness/src/local/publication.ts";
 import { git } from "../../plugin/artifact.ts";
+import { github } from "../../../plugin/shared/changelog/hosting.ts";
 import { githubFetchTransport } from "../../../plugin/shared/outbound/github-fetch.ts";
 import {
   commandPublication,
@@ -220,21 +223,29 @@ const STEPS: Record<string, () => Promise<boolean>> = {
     });
     return sent.length > 0;
   },
-  "a write to a store that is no repository": async () =>
-    (await publicationRefusal({
-      system: "notion",
-      act: "Notion PATCH",
-      repositories: [],
-      nodes: [],
-    })) === null,
+  "a workflow run started again": async () => {
+    const sent: string[][] = [];
+    const gh = (args: string[]) => {
+      sent.push(args);
+      return "";
+    };
+    const reason = await github(dir, gh, undefined, () => ({
+      PATH: process.env.PATH,
+      HOME: join(dir, "home"),
+      JIG_HOME: join(dir, "person"),
+    })).rerun(7);
+    if (said.length === 0) expect(reason).toBeNull();
+    return sent.length > 0;
+  },
 };
 
 describe("a publication is proven again when it is made", () => {
   for (const [name, step] of Object.entries(STEPS))
     test(`${name} is sent while the target is unmanaged, and refused once it is managed`, async () => {
       install();
-      expect(await step()).toBe(true);
+      const sent = await step();
       expect(said).toEqual([]);
+      expect(sent).toBe(true);
       becomesManaged();
       expect(await step()).toBe(false);
       expect(said).toHaveLength(1);
@@ -303,6 +314,18 @@ describe("what the publication writes to is proven, not only the checkout", () =
     ).toMatch(REFUSED);
   });
 
+  test("a literal push URL rewritten to another repository", async () => {
+    await other();
+    install();
+    const literal = "https://github.com/acme/alias.git";
+    git(dir, [
+      "config",
+      "url.https://github.com/acme/other.git.insteadOf",
+      literal,
+    ]);
+    expect(await runs(["git", "push", literal, "HEAD"])).toMatch(REFUSED);
+  });
+
   test("a repository named by an option, a variable, a route or an address", async () => {
     await other();
     install();
@@ -318,47 +341,12 @@ describe("what the publication writes to is proven, not only the checkout", () =
       ).toMatch(REFUSED);
   });
 
-  test("a repository the process's own GH_REPO names for a run that says nothing", async () => {
+  test("the repository gh is told to use in the whole environment", async () => {
     await other();
     install({ GH_REPO: "acme/other" });
-    expect(await runs(["gh", "issue", "create"])).toMatch(REFUSED);
-  });
-
-  test("a repository a subcommand takes as a plain argument", async () => {
-    await other();
-    install();
-    for (const argv of [
-      ["gh", "repo", "edit", "acme/other", "--enable-wiki"],
-      ["gh", "repo", "edit", "https://github.com/acme/other"],
-      ["gh", "issue", "transfer", "3", "acme/other"],
-      ["gh", "issue", "comment", "3", "-R", "acme/app", "-Racme/other"],
-    ])
-      expect(await runs(argv)).toMatch(REFUSED);
-  });
-
-  test("the issue behind an item of a project board", async () => {
-    await other();
-    const board = (slug: string) => (ids: readonly string[]) =>
-      ids.map((id) =>
-        id === "PVT_1"
-          ? { __typename: "ProjectV2" }
-          : {
-              __typename: "ProjectV2Item",
-              content: { repository: { nameWithOwner: slug } },
-            },
-      );
-    const move = () =>
-      runs(["gh", "api", "graphql", "--input", "-"], {
-        stdin: JSON.stringify({
-          query: "mutation($projectId: ID!, $itemId: ID!) { x }",
-          variables: { projectId: "PVT_1", itemId: "PVTI_1" },
-        }),
-      });
-    install();
-    estate.nodes = board("acme/app");
-    expect(await move()).toBe("sent");
-    estate.nodes = board("acme/other");
-    expect(await move()).toMatch(REFUSED);
+    expect(await runs(["gh", "pr", "comment", "3"])).toMatch(REFUSED);
+    const route = "repos/{owner}/{repo}/pulls/3";
+    expect(await runs(["gh", "api", "-XPATCH", route])).toMatch(REFUSED);
   });
 
   test("the tree a drive names", async () => {
@@ -391,8 +379,87 @@ describe("what the publication writes to is proven, not only the checkout", () =
   });
 });
 
+describe("a write is told from a read as gh tells it", () => {
+  for (const argv of [
+    ["gh", "api", "-iXDELETE", "repos/acme/app/issues/1"],
+    ["gh", "api", "-X", "GET", "-X", "POST", "repos/acme/app/issues"],
+    ["gh", "issue", "comment", "5", "--body", "--help"],
+  ])
+    test(argv.join(" "), async () => {
+      install();
+      becomesManaged();
+      expect(await runs(argv)).toMatch(/^authority-unverified: /);
+    });
+});
+
+describe("the guard and the run it lets through", () => {
+  test("the caller's own last check runs after the proof and can stop the start", async () => {
+    install();
+    let proven = 0;
+    const started: string[][] = [];
+    const run = guardedRunner(
+      (argv: string[], _options: { beforeStart?: () => Promise<void> }) => {
+        started.push(argv);
+        return Promise.resolve("sent");
+      },
+      ({ reason }) => reason,
+    );
+    const beforeStart = () => {
+      proven = estate.calls.length;
+      return Promise.reject(new Error("superseded"));
+    };
+    await expect(run(["git", "push"], { beforeStart })).rejects.toThrow(
+      "superseded",
+    );
+    expect(proven).toBeGreaterThan(0);
+    expect(started).toEqual([]);
+  });
+
+  test("the proof's time counts against the run's deadline", async () => {
+    install();
+    const given: (number | undefined)[] = [];
+    const run = guardedRunner(
+      (_argv: string[], { timeoutSec }: { timeoutSec?: number }) => {
+        given.push(timeoutSec);
+        return Promise.resolve("sent");
+      },
+      ({ reason }) => reason,
+    );
+    expect(await run(["git", "push"], { timeoutSec: 20 })).toBe("sent");
+    expect(given[0]).toBeLessThan(20);
+    expect(await run(["git", "push"], { timeoutSec: 0.0001 })).toContain(
+      "took all the time it had",
+    );
+    expect(given).toHaveLength(1);
+  });
+});
+
 describe("what cannot be told is refused", () => {
   const REFUSED = /^authority-unverified: /;
+
+  test("refuses a GraphQL write whose complete targets cannot be read", async () => {
+    install();
+    const query =
+      'mutation { resolveReviewThread(input: {threadId: "T_1"}) { clientMutationId } second: resolveReviewThread(input: {threadId: "T_2"}) { clientMutationId } }';
+    expect(
+      await runs(["gh", "api", "graphql", "-f", `query=${query}`]),
+    ).toMatch(REFUSED);
+  });
+
+  test.each(["notion", "store"] as const)(
+    "refuses an unbound %s write",
+    async (system) => {
+      install();
+      expect(
+        await publicationRefusal({
+          system,
+          act: "append",
+          repositories: [],
+          nodes: [],
+        }),
+      ).toMatchObject({ code: "authority-unverified" });
+    },
+  );
 
   test("a command that cannot be read", async () => {
     install();
@@ -401,10 +468,16 @@ describe("what cannot be told is refused", () => {
       ["gh", "api", "graphql", "--input", "body.json"],
       ["git", "-c", "remote.origin.url=https://x.example/a/b", "push"],
       ["git", "push", "/srv/mirror.git"],
-      ["gh", "api", "-XPOST", "repositories/1002/issues"],
-      ["gh", "api", "-XPOST", "repos/{owner}/other/issues"],
-      ["gh", "repo", "delete", "other"],
-      ["gh", "api", "graphql", "-f", "query=mutation { x }"],
+      ["gh", "api", "repositories/1002/issues/3/comments", "-f", "body=x"],
+      [
+        "gh",
+        "api",
+        "graphql",
+        "-f",
+        `query=${MUTATION.replaceAll("$id", "$t")}`,
+        "-f",
+        "unrelatedId=PRRT_9",
+      ],
     ])
       expect(await runs(argv)).toMatch(REFUSED);
   });
@@ -426,22 +499,6 @@ describe("what cannot be told is refused", () => {
         env: { GH_HOST: "ghe.example" },
       }),
     ).toMatch(REFUSED);
-  });
-
-  test("a variable that names the public API is no detour", async () => {
-    install({
-      GH_HOST: "github.com",
-      JIG_GITHUB_API_URL: "https://api.github.com",
-      JIG_GITHUB_GRAPHQL_URL: "https://api.github.com/graphql",
-    });
-    expect(await runs(["gh", "pr", "comment", "3"])).toBe("sent");
-  });
-
-  test("a guard that fails refuses, and says what failed", async () => {
-    guardPublications(() => Promise.reject(new TypeError("no registry list")));
-    expect(await runs(["git", "push"])).toMatch(
-      /^authority-unverified: git push was not sent.*no registry list$/,
-    );
   });
 
   test("a tracker whose namespace no registry speaks for", async () => {
@@ -478,6 +535,35 @@ describe("a run that jig run started", () => {
   test("publishes to the repository that was proven at its start", async () => {
     install({ [LAUNCH_PROOF]: await launched() });
     expect(await runs(["git", "push"])).toBe("sent");
+  });
+
+  test("refuses a replacement repository at the same address", async () => {
+    const original = await launched();
+    const replaced = original.replaceAll('"1001"', '"9999"');
+    expect(replaced).not.toBe(original);
+    install({ [LAUNCH_PROOF]: replaced });
+    expect(await runs(["git", "push"])).toContain("is not what it was");
+  });
+
+  test("each child of a local run refuses a destination absent from the launch proof", async () => {
+    const initialProof = await launched();
+    estate.repository("archive", 1002);
+    seed(
+      registry,
+      [
+        {
+          ...trees[1],
+          "repos/1002.json": recordText(UNMANAGED),
+        },
+      ],
+      head(),
+    );
+    for (let invocation = 0; invocation < 2; invocation++) {
+      install({ [LAUNCH_PROOF]: initialProof });
+      expect(
+        await runs(["gh", "pr", "comment", "7", "--repo", "acme/archive"]),
+      ).toContain("was not proven at launch");
+    }
   });
 
   test("is refused when that repository is another one by now", async () => {
@@ -518,22 +604,23 @@ describe("which commands publish", () => {
       ]);
   });
 
-  test("an ID that is no thing written to is left out", () => {
+  test("resolves variables used by the mutation, including every label", () => {
     const document =
-      'mutation($i: X!) { set(input: $i, labelId: "LA_1", clientMutationId: "c") { x } }';
+      "mutation($i: AddLabelsToLabelableInput!) { addLabelsToLabelable(input: $i) { clientMutationId } }";
     expect(
       commandPublication(["gh", "api", "graphql", "--input", "-"], {
         stdin: JSON.stringify({
           query: document,
           variables: {
+            unusedId: "I_unused",
             i: {
-              issueId: "I_1",
-              labelIds: ["LA_2"],
-              fields: [{ fieldId: "F_1", singleSelectOptionId: "O_1" }],
+              labelableId: "I_1",
+              labelIds: ["LA_1", "LA_2"],
+              clientMutationId: "not-a-node",
             },
           },
         }),
       })?.nodes,
-    ).toEqual(["I_1", "LA_2", "LA_1"]);
+    ).toEqual(["I_1", "LA_1", "LA_2"]);
   });
 });

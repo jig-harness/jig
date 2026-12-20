@@ -19,6 +19,7 @@ function requestRefusal({ code }: Refused): RequestRefusal {
     case "credential-revoked":
     case "incarnation-fenced":
     case "key-reused":
+    case "reconciliation-proof-invalid":
       return new RequestRefusal(code);
     default:
       return new RequestRefusal("recovery-paused", 2_000);

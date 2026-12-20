@@ -81,7 +81,7 @@ These are the reasoned parts Jig has:
   settles.
 The two kinds meet in one pattern almost everywhere: **a model decides, and
 a script writes the record.** A pass chooses a thread's outcome;
-`skills/resolve-review-comments/scripts/reply-to-thread.ts` posts it, and
+`harness:skills/resolve-review-comments/reply-to-thread.ts` posts it, and
 refuses a reply that does not open with one of the outcome words unless
 the caller passes `--no-outcome`, which is for a reply that is not an
 outcome, such as a clarifying question. `do-item` decides to take an item;
@@ -136,18 +136,18 @@ development and shipped as a version.
 | Part | Deterministic owner | Reasoned users, and when | Failure noticed by | Asked to fix |
 |------|---------------------|--------------------------|--------------------|--------------|
 | [Gates](#gates-and-the-validation-plan) | `gates.command`; CI | implementer before the push; drive pass every round | the session that ran them; CI's required check | the session whose change failed them |
-| [Change areas](#gates-and-the-validation-plan) | `skills/change-areas/scripts/` | review, drive pass, fix-ci, through the plan | the session that read the plan (exit 2) | whoever maintains the catalog |
+| [Change areas](#gates-and-the-validation-plan) | `harness:skills/change-areas/` | review, drive pass, fix-ci, through the plan | the session that read the plan (exit 2) | whoever maintains the catalog |
 | [`jig` command](#the-jig-command) | `jig.ts`, `runtime/verbs.ts`, `runtime/launcher.ts`, `runtime/upgrade.ts`, `runtime/scheduled-upgrade.ts`, `runtime/upgrade-record.ts`, `runtime/doctor.ts` | none | `jig doctor`; a person | a Jig change |
 | [Resource collection](#resource-collection-jig-gc) | the standalone harness's `gc` | none | its receipts (`jig gc receipts`) | a person; a Jig change |
 | [Follow-up marker](#the-follow-up-marker) | `shared/records/forge-claims.ts`, `shared/records/shared-forge.ts` | the follow-up session | the follow-up session (exit 1, 2 or 3) | a person deletes or marks the marker |
 | [The drive](#the-drive-driver-locks-leases-ledger) | `skills/drive-pr/scripts/drive.ts` and its libraries | drive passes; the session that arms it | its exit state | a person, or a re-arm by hand |
 | [Steering a drive](#steering-a-running-drive-the-mailbox-and-the-ci-hold) | `skills/drive-pr/scripts/mailbox.ts`, `skills/drive-pr/scripts/ci-hold.ts` | the session that armed the drive; a person | `guarded-push.ts`'s exit 17; the drive's exit 18, 19 or 1 | the sender resumes the directive; a person removes a leftover label |
-| [Review threads](#review-threads-and-the-arbiter) | `skills/resolve-review-comments/scripts/` | drive pass; the arbiter | the pass (non-zero exit), then `drive.ts` | the next pass, or a person on a park |
-| [Review and lenses](#review-and-lenses) | `skills/review/scripts/` | review's semantic tier and lens reviewers | the reviewing session (exit 2) | the session, or the repository's lens owner |
+| [Review threads](#review-threads-and-the-arbiter) | `harness:skills/resolve-review-comments/` | drive pass; the arbiter | the pass (non-zero exit), then `drive.ts` | the next pass, or a person on a park |
+| [Review and lenses](#review-and-lenses) | `harness:skills/review/` | review's semantic tier and lens reviewers | the reviewing session (exit 2) | the session, or the repository's lens owner |
 | [Tracker and forge](#the-tracker-and-the-forge) | `skills/do-item/scripts/tracker.ts` and its adapters; `gh` under deadlines | every skill that files, reads or claims | the calling session (exit 1 or 2, or the failure class's own, 5 to 11); the tick's report | a person (credentials); a Jig change (an adapter) |
 | [Pickup](#pickup-claim-routing-pull-request-plan-intent-chain) | `do-item`'s claim, routing, pull-request plan and intent chain scripts | the `do-item` session; its implementer | the `do-item` session | the session stops and says why; a person |
-| [Conflicts and CI repair](#conflicts-and-ci-repair) | `skills/resolve-conflicts/scripts/`, `skills/fix-ci/scripts/` | the drive's repair rounds; a person's session | the check before the merge concludes; CI | the pass or session repairing |
-| [Changelog and release](#the-changelog-and-the-release) | `skills/changelog/scripts/`, the release workflow | implementer writes the note; the pass keeps it true | the changelog check; the release run; the follow-up | the session that wrote the note; a person for the release |
+| [Conflicts and CI repair](#conflicts-and-ci-repair) | `harness:skills/resolve-conflicts/`, `harness:skills/fix-ci/` | the drive's repair rounds; a person's session | the check before the merge concludes; CI | the pass or session repairing |
+| [Changelog and release](#the-changelog-and-the-release) | `harness:skills/changelog/`, the release workflow | implementer writes the note; the pass keeps it true | the changelog check; the release run; the follow-up | the session that wrote the note; a person for the release |
 | [Hooks](#hooks) | `hooks/turn-budget-guard.ts` | every session (it acts on them) | the session (a hook error) | a Jig change |
 | [The audit](#the-audit-probes-and-judgement) | `harness:skills/audit/` | the audit session's judgement | `record.ts check`; Jig's audit-fit gate | the audit session |
 | [Decisions, documents, reflection](#decisions-documents-and-reflection) | the `decide`, `adr`, `docs`, `reflect` and `review-reflections` scripts | the skills' sessions | the session (non-zero exit); the docs gates | the session; a person approves |
@@ -164,10 +164,10 @@ development and shipped as a version.
   [validation plan](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md):
   `drive.validation_plan_command` reads the changed files and prints the
   checks they owe, and without one the plan is the gate command alone.
-  `skills/change-areas/scripts/resolve.ts` prints such a plan from the
+  `jig skill change-areas resolve` of the standalone harness prints such a plan from the
   repository's
   [change-area catalog](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md),
-  and `skills/change-areas/scripts/check.ts` checks the catalog itself. No
+  and its `check` checks the catalog itself. No
   state of its own beyond the catalog file. Refuses: a failing check fails
   the run; the catalog check exits 2 on a schema error.
 - **Reasoned.** The implementer runs the gates before the first push; a drive
@@ -447,7 +447,7 @@ its own records (ledger, lease, mailbox), described below.
 ### Review threads and the arbiter
 
 - **Deterministic.** The thread scripts in
-  `skills/resolve-review-comments/scripts/`: `list-unresolved-threads.ts`
+  `harness:skills/resolve-review-comments/`: `list-unresolved-threads.ts`
   reads them; `reply-to-thread.ts` posts a reply in the thread and refuses
   one that does not open with an outcome word, except under
   `--no-outcome`; `resolve-thread.ts` resolves a thread by its id;
@@ -470,7 +470,7 @@ its own records (ledger, lease, mailbox), described below.
 
 ### Review and lenses
 
-- **Deterministic.** `skills/review/scripts/`: `review.ts` sets up the
+- **Deterministic.** `harness:skills/review/`: `review.ts` sets up the
   review from the base branch's snapshot, so the change under review cannot
   rewrite the policy it is judged by; `effective-diff.ts` reads the diff
   with every git setting that could hide an edit fixed on the command line;
@@ -562,11 +562,11 @@ its own records (ledger, lease, mailbox), described below.
 
 ### Conflicts and CI repair
 
-- **Deterministic.** `skills/resolve-conflicts/scripts/check-resolution.ts`
+- **Deterministic.** `harness:skills/resolve-conflicts/check-resolution.ts`
   fails a resolution while a path is unmerged or conflict markers remain;
-  `skills/resolve-conflicts/scripts/conflict-map.ts` names each side;
-  `skills/resolve-conflicts/scripts/record.ts` records the decisions.
-  `skills/fix-ci/scripts/parse-ci-log.ts` fetches a failed run's log, and a
+  `harness:skills/resolve-conflicts/conflict-map.ts` names each side;
+  `harness:skills/resolve-conflicts/record.ts` records the decisions.
+  `harness:skills/fix-ci/parse-ci-log.ts` fetches a failed run's log, and a
   failing commit status's through the repository's `ci.log_command`, and
   sorts their errors in the order to fix them. `shared/ci-infra.ts` reads the
   same log for a failure of the infrastructure rather than the code (a lost
@@ -586,12 +586,12 @@ its own records (ledger, lease, mailbox), described below.
   pull request adds a
   [change note](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) and
   never edits the changelog or the version; the check
-  (`skills/changelog/scripts/check.ts`) refuses a branch that adds to the
+  (`harness:skills/changelog/check.ts`) refuses a branch that adds to the
   changelog's open section or moves the version, and reads its settings from
   the base branch, so a branch cannot switch it off. After the merge, the
-  release step (`skills/changelog/scripts/release.ts`, run by the skill's
+  release step (`harness:skills/changelog/release.ts`, run by the skill's
   action in CI) writes the notes in, moves the version and deletes the
-  notes; `skills/changelog/scripts/tag.ts` plans the tags, which are created
+  notes; `harness:skills/changelog/tag.ts` plans the tags, which are created
   once the release commit's checks pass. In Jig, the release workflow's
   `push` job mints the App token and pushes the release commit, and its
   `tag-push` job mints a token to create the tags: `main`'s ruleset lets
@@ -604,7 +604,7 @@ its own records (ledger, lease, mailbox), described below.
 - **If it fails.** The changelog check fails the branch, and the session
   that wrote the note fixes it. A failed release run is seen by the
   follow-up pass (in Jig, its tagging arm reads
-  `skills/changelog/scripts/status.ts`), which reports it owed; a person
+  `harness:skills/changelog/status.ts`), which reports it owed; a person
   reruns or repairs it.
 
 ### Hooks
@@ -648,8 +648,8 @@ its own records (ledger, lease, mailbox), described below.
   `harness:skills/adr/validate-rules.ts` checks the rules derived from
   decision records; the `docs` skill's gates (`harness:skills/docs/`) check
   frontmatter, the generated index, dates and review scars;
-  `skills/reflect/scripts/reflect.ts` and
-  `skills/review-reflections/scripts/review.ts` read and write the
+  `harness:skills/reflect/reflect.ts` and
+  `harness:skills/review-reflections/review.ts` read and write the
   reflection store.
 - **Reasoned.** `/jig:decide` rules or escalates; `/jig:adr` writes the
   record; `/jig:reflect` names each finding's class;
@@ -755,7 +755,7 @@ stops a model. A team that runs passes unattended should know which:
   cannot create.
 - **Resolving a thread (direct mutation outside the hook and push verification
   are accepted risks).**
-  `skills/resolve-review-comments/scripts/resolve-thread.ts` refuses resolution
+  `shared/review-threads/resolve-thread.ts` refuses resolution
   without a reply from the resolving login after the last substantive reviewer
   comment (and when the owning pull request is closed, merged or unreadable).
   The drive's canonical transparent bot follow-up after that reply requires no

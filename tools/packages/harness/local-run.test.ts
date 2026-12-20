@@ -12,6 +12,14 @@ describe("the arguments of a local run", () => {
     ],
     // A skill that works on the checkout may be told nothing.
     ...[
+      "resolve-review-comments",
+      "resolve-conflicts",
+      "review",
+      "fix-ci",
+      "change-areas",
+      "changelog",
+      "reflect",
+      "review-reflections",
       "file-issue",
       "jig",
       "audit",

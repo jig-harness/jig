@@ -84,7 +84,7 @@ import {
   COLUMN_ID,
 } from "../../../../plugin/shared/orca-board.ts";
 import { DEFAULT_LABELS } from "../../../../plugin/shared/pr-labels/projection.ts";
-import { DEFAULT_SCANNER_APPS } from "../../../../plugin/skills/resolve-review-comments/scripts/lib/scanner-annotations.ts";
+import { DEFAULT_SCANNER_APPS } from "../../../../packages/harness/src/skills/resolve-review-comments/lib/scanner-annotations.ts";
 import { DEFAULT_BLOCK } from "../../../../plugin/shared/pickup/execution-plan.ts";
 import {
   DEFAULT_MAX_PLAN_AGE_DAYS,
@@ -139,7 +139,7 @@ import {
 } from "../../../../plugin/shared/followup/repo-arm-parse.ts";
 import { parseFollowupSettings } from "../../../../plugin/shared/followup/settings.ts";
 import { DEFAULT_TAXONOMY } from "../../../../plugin/shared/taxonomy/config.ts";
-import { SAFE_KEY_COMPONENT_PATTERN } from "../../../../plugin/skills/resolve-review-comments/scripts/lib/batch-description.ts";
+import { SAFE_KEY_COMPONENT_PATTERN } from "../../../../packages/harness/src/skills/resolve-review-comments/lib/batch-description.ts";
 import {
   DEFAULT_AREA as CODE_STATS_DEFAULT_AREA,
   FIELDS as CODE_STATS_FIELDS,

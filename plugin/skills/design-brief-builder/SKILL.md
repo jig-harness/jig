@@ -47,7 +47,7 @@ installed or not verified, and nothing ran: report it, with the remedy it names.
 
 The repository's design sources are read from its Jig configuration
 (every layer, `.config/jig.yaml` among them) with
-`bun "${CLAUDE_SKILL_DIR}/../resolve-review-comments/scripts/jig-config.ts" design_brief --json`;
+`bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-review-comments jig-config design_brief --json`;
 exit 2 means no layer sets the section. The preparation fields below are
 optional; the handback fields under `design_brief.handback` are listed in
 § After the session: handoff back, which names the required fields for the

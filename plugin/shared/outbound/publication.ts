@@ -14,7 +14,9 @@
  * loads it.
  */
 import { failed, type Failure } from "../outcome.ts";
+import { currentMs } from "../time.ts";
 import { apiRoute } from "./gh-route.ts";
+import { githubMutationTargets } from "./github-mutation-targets.ts";
 import { writesOrStreams } from "./graphql-document.ts";
 
 /** What is about to be published, as far as the request itself says. */
@@ -60,10 +62,10 @@ export async function publicationRefusal(
   try {
     return await guard(publication);
   } catch (error) {
-    const why = error instanceof Error ? error.message : String(error);
+    const fault = error instanceof Error ? error.name : typeof error;
     return failed(
       AUTHORITY_UNVERIFIED,
-      `${AUTHORITY_UNVERIFIED}: ${publication.act} was not sent, because whether it may be could not be established: ${why}`,
+      `${AUTHORITY_UNVERIFIED}: ${publication.act} was not sent, because proving its target failed with an unexpected ${fault}`,
       error,
     ).failure;
   }
@@ -156,28 +158,6 @@ function fieldsOf(args: readonly string[]): [string, string][] {
   return found;
 }
 
-/** A name that holds a node ID, and one whose ID is an organization's vocabulary or the caller's own word, not a thing written to. */
-const ID_NAME = /ids?(?:\[\])?$/i;
-const NO_TARGET = /(?:option|field|type|clientMutation)ids?(?:\[\])?$/i;
-const namesNode = (name: string): boolean =>
-  ID_NAME.test(name) && !NO_TARGET.test(name);
-
-/** The node IDs in a mutation's variables: every string under a name that ends in `id` or `ids`. */
-function nodesIn(value: unknown, name = ""): string[] {
-  if (typeof value === "string")
-    return namesNode(name) && value !== "" ? [value] : [];
-  if (Array.isArray(value)) return value.flatMap((item) => nodesIn(item, name));
-  return typeof value === "object" && value !== null
-    ? Object.entries(value).flatMap(([key, held]) => nodesIn(held, key))
-    : [];
-}
-
-/** The string values written inside a document in place of a variable: `threadId: "PRRT_1"`. */
-const inlineNodes = (document: string): string[] =>
-  [...document.matchAll(/\b(\w*ids?)\s*:\s*\[?\s*"([^"\\\n]+)"/gi)].flatMap(
-    ([, name = "", id = ""]) => (namesNode(name) ? [id] : []),
-  );
-
 /** What a GraphQL request publishes: nothing for a query. */
 export function graphqlPublication(
   document: string,
@@ -185,14 +165,12 @@ export function graphqlPublication(
   about: Pick<Publication, "system" | "act" | "repositories">,
 ): Publication | null {
   if (!writesOrStreams(document)) return null;
-  const nodes = [...nodesIn(variables), ...inlineNodes(document)];
+  const nodes = githubMutationTargets(document, variables);
   return {
     ...about,
-    nodes,
-    ...(about.system === "github" &&
-    nodes.length === 0 &&
-    about.repositories.length === 0
-      ? { unreadable: "its document names nothing it writes to" }
+    nodes: nodes ?? [],
+    ...(nodes === undefined
+      ? { unreadable: "its mutation targets cannot all be established" }
       : {}),
   };
 }
@@ -231,6 +209,8 @@ function ghGraphql(
       : unreadable("its input holds no document");
   }
   const fields = fieldsOf(args);
+  if (new Set(fields.map(([name]) => name)).size !== fields.length)
+    return unreadable("it repeats a document field");
   const query = fields.find(([name]) => name === "query")?.[1];
   if (query === undefined) return unreadable("it names no document");
   if (query.startsWith("@")) return unreadable("its document is in a file");
@@ -241,7 +221,7 @@ function ghGraphql(
   );
 }
 
-/** The repositories the addresses in a command line name, where one stands in place of a number. */
+/** The repositories the addresses in `args` are of: an address in place of a number names its own. */
 const addressed = (args: readonly string[]): string[] =>
   args.flatMap(
     (arg) =>
@@ -249,32 +229,43 @@ const addressed = (args: readonly string[]): string[] =>
       [],
   );
 
-/** Whether a subcommand takes a repository as a plain argument: every `gh repo` one, and where an issue is transferred to. */
-const takesRepository = (command: string, sub: string): boolean =>
-  command === "repo" || `${command} ${sub}` === "issue transfer";
-
-/** The repositories among a command line's plain arguments, as names or addresses. */
-const operands = (args: readonly string[]): string[] =>
-  args.filter((arg) => /^(?:https?:\/\/)?(?:[\w.-]+\/){1,2}[\w.-]+$/.test(arg));
-
-/** The method of a `gh api` run: the one it names, else a write when it sends anything. */
-function apiMethod(args: readonly string[]): string {
-  const sends =
-    fieldsOf(args).length > 0 || flagValue(args, ["--input"]) !== undefined;
-  const method = flagValue(args, ["-X", "--method"]);
-  return (method ?? (sends ? "POST" : "GET")).toUpperCase();
+/** What a `gh` subcommand publishes, or `null` for one that only reads. */
+function ghSubcommand(
+  [command, sub]: readonly [string, string],
+  args: readonly string[],
+  repositories: readonly string[],
+): Publication | null {
+  if (READS.has(`${command} ${sub}`) || READS.has(`${command} *`)) return null;
+  const named = /^[a-z-]+$/.test(sub) ? `${command} ${sub}` : command;
+  return {
+    system: "github",
+    act: `gh ${named}`,
+    repositories: [...repositories, ...addressed(args)],
+    nodes: [],
+  };
 }
 
-/** What a `gh api` run publishes. */
-function ghApiPublication(
-  args: readonly string[],
+/** The method a `gh api` run uses: gh takes the last one given. */
+function lastMethod(args: readonly string[]): string | undefined {
+  const at = args.findLastIndex((arg) => /^(?:-X|--method(?:=|$))/.test(arg));
+  return at === -1 ? undefined : flagValue(args.slice(at), ["-X", "--method"]);
+}
+
+/** What a `gh api` run publishes, or `null` for one that only reads. */
+function ghApi(
+  given: readonly string[],
   stdin: string | undefined,
   repositories: readonly string[],
 ): Publication | null {
-  const route = apiRoute(args);
+  const route = apiRoute(given);
+  // `-i` takes no value, so gh reads what follows it as the next short option.
+  const args = given.map((arg) => arg.replace(/^-i(?=.)/, "-"));
   if (route === "graphql") return ghGraphql(args, stdin, repositories);
-  const method = apiMethod(args);
-  return method === "GET" || method === "HEAD"
+  // gh sends a POST when fields or a body are given without a method.
+  const sends =
+    fieldsOf(args).length > 0 || flagValue(args, ["--input"]) !== undefined;
+  const method = (lastMethod(args) ?? (sends ? "POST" : "GET")).toUpperCase();
+  return ["GET", "HEAD"].includes(method)
     ? null
     : restPublication(method, route, repositories, "gh api");
 }
@@ -289,28 +280,13 @@ function ghPublication(
     (arg, at) =>
       !arg.startsWith("-") && !["-R", "--repo"].includes(args[at - 1] ?? ""),
   );
-  if (command === "" || args.includes("--help")) return null;
-  // gh takes the last of several, so each of them is proven.
-  const flagged = args.flatMap(
-    (_, at) => flagValue(args.slice(at, at + 2), ["-R", "--repo"]) || [],
-  );
-  const repositories = [
-    ...new Set(flagged.length > 0 ? flagged : env.GH_REPO ? [env.GH_REPO] : []),
-  ];
-  if (args[0] === "api") return ghApiPublication(args, stdin, repositories);
-  if (READS.has(`${command} ${sub}`) || READS.has(`${command} *`)) return null;
-  const operand = takesRepository(command, sub) ? operands(args) : undefined;
-  return {
-    system: "github",
-    act: `gh ${command}${/^[a-z-]+$/.test(sub) ? ` ${sub}` : ""}`,
-    repositories: [
-      ...new Set([...repositories, ...addressed(args), ...(operand ?? [])]),
-    ],
-    nodes: [],
-    ...(operand?.length === 0
-      ? { unreadable: "it names no repository in full" }
-      : {}),
-  };
+  if (command === "") return null;
+  const repositories = [flagValue(args, ["-R", "--repo"]), env.GH_REPO]
+    .flatMap((named) => named || [])
+    .slice(0, 1);
+  return args[0] === "api"
+    ? ghApi(args, stdin, repositories)
+    : ghSubcommand([command, sub], args, repositories);
 }
 
 /** What a REST write to `route` publishes. */
@@ -322,20 +298,19 @@ export function restPublication(
 ): Publication {
   const [, owner, name] = /^\/?repos\/([^/?]+)\/([^/?]+)/.exec(route) ?? [];
   // gh fills `{owner}/{repo}` from GH_REPO or the checkout.
-  const filled = owner === "{owner}" && name === "{repo}";
-  const isNamed =
-    owner !== undefined &&
-    name !== undefined &&
-    !`${owner}${name}`.includes("{");
-  const named = isNamed ? [`${owner}/${name}`] : [];
+  const filled = owner?.startsWith("{") === true;
+  const named =
+    owner === undefined || name === undefined || filled
+      ? []
+      : [`${owner}/${name}`];
   return {
     system: "github",
     act: `${act} ${method.toUpperCase()}`,
     repositories: [...repositories, ...named],
     nodes: [],
-    ...(!filled && !isNamed
-      ? { unreadable: "its address names no repository" }
-      : {}),
+    ...(filled || named.length > 0
+      ? {}
+      : { unreadable: "its address names no repository" }),
   };
 }
 
@@ -355,57 +330,64 @@ const PUSH_VALUED = new Set([
   "-o",
   "--push-option",
   "--receive-pack",
+  "--repo",
   "--exec",
 ]);
 
-/** git's own options, before its subcommand: where it runs, and whether they say where its remotes are. */
+/** `path` as git reads a further `-C` after `cwd`: an absolute one replaces it. */
+const under = (cwd: string | undefined, path: string): string =>
+  cwd === undefined || /^(?:[\\/]|[a-z]:)/i.test(path)
+    ? path
+    : `${cwd}/${path}`;
+
+/** A setting of one run that can name another address for a remote. */
+const MOVES_REMOTES = /^(?:remote|url|branch)\./i;
+
+/** What git's own options before its subcommand say: where the subcommand is, the directory, and whether they move its remotes. */
 function gitOptions(args: readonly string[]): {
-  readonly at: number;
-  readonly directories: readonly string[];
+  readonly end: number;
+  readonly cwd: string | undefined;
   readonly moved: boolean;
 } {
-  const directories: string[] = [];
-  let at = 0;
+  let end = 0;
+  let cwd: string | undefined;
   let moved = false;
-  for (; args[at]?.startsWith("-"); at += 1) {
-    const option = args[at] ?? "";
-    const value = args[at + 1] ?? "";
-    if (option === "-C") directories.push(value);
-    // A setting given for this run can name another address for a remote.
+  while (args[end]?.startsWith("-")) {
+    const option = args[end] ?? "";
+    const value = args[end + 1] ?? "";
+    if (option === "-C") cwd = under(cwd, value);
     moved ||=
       /^--(?:git-dir|work-tree|namespace)/.test(option) ||
-      (option === "-c" && /^(?:remote|url|branch)\./i.test(value));
-    if (GIT_VALUED.has(option)) at += 1;
+      (option === "-c" && MOVES_REMOTES.test(value));
+    end += GIT_VALUED.has(option) ? 2 : 1;
   }
-  return { at, directories, moved };
+  return { end, cwd, moved };
 }
 
-/** The remote or address a push names: its first operand, else its `--repo`. */
+/** The remote or address a push with `args` names: its first argument that is no option, else `--repo`. */
 function pushDestination(args: readonly string[]): string | undefined {
-  for (let i = 0; i < args.length; i += 1) {
-    const arg = args[i] ?? "";
-    if (arg === "--") return args[i + 1];
-    if (!arg.startsWith("-")) return arg;
-    if (PUSH_VALUED.has(arg)) i += 1;
-  }
-  return flagValue(
-    args.filter((arg) => arg.startsWith("--repo")),
-    ["--repo"],
+  const first = args.findIndex(
+    (arg, at) =>
+      arg === "--" ||
+      (!arg.startsWith("-") && !PUSH_VALUED.has(args[at - 1] ?? "")),
   );
+  return first === -1
+    ? flagValue(args, ["--repo"])
+    : args[args[first] === "--" ? first + 1 : first];
 }
 
 /** What a `git` run with `args` publishes: a push, and nothing else. */
 function gitPublication(args: readonly string[]): Publication | null {
-  const { at, directories, moved } = gitOptions(args);
-  if (!["push", "send-pack"].includes(args[at] ?? "")) return null;
-  const destination = pushDestination(args.slice(at + 1));
+  const { end, cwd, moved } = gitOptions(args);
+  if (!["push", "send-pack"].includes(args[end] ?? "")) return null;
+  const destination = pushDestination(args.slice(end + 1));
   return {
     system: "git",
     act: "git push",
     repositories: [],
     nodes: [],
     ...(destination === undefined ? {} : { destination }),
-    ...(directories.length === 0 ? {} : { cwd: directories.join("/") }),
+    ...(cwd === undefined ? {} : { cwd }),
     ...(moved
       ? { unreadable: "its own options say where its remotes are" }
       : {}),
@@ -447,27 +429,54 @@ function within(outer?: string, inner?: string): string | undefined {
   return /^(?:[\\/]|[a-z]:)/i.test(inner) ? inner : `${outer}/${inner}`;
 }
 
+/** Why a start of `argv` may not publish, or `null`: for a program that is not started through `guardedRunner`. */
+export async function commandRefusal(
+  argv: readonly string[],
+  options: Pick<GuardedOptions, "stdin" | "cwd" | "env">,
+): Promise<PublicationRefusal | null> {
+  const publication = commandPublication(argv, options);
+  return publication === null ? null : publicationRefusal(publication);
+}
+
+/** What the guard needs to know of a run, and what it changes in it. */
+interface GuardedOptions {
+  stdin?: string | undefined;
+  cwd?: string | undefined;
+  env?: Readonly<Record<string, string | undefined>> | undefined;
+  timeoutSec?: number;
+  /** The caller's own last check, made after the guard answered and right before the start; it throws to stop the run. */
+  beforeStart?: () => Promise<void>;
+}
+
 /**
  * A process runner that asks the guard before a start that publishes; `refuse`
- * makes the failed result of one that may not. Without a guard it is `run`.
+ * makes the failed result of one that may not. The time the guard takes counts
+ * against the run's own deadline. Without a guard it is `run`.
  */
-export function guardedRunner<
-  T,
-  O extends {
-    stdin?: string | undefined;
-    cwd?: string | undefined;
-    env?: Readonly<Record<string, string | undefined>> | undefined;
-  },
->(
+export function guardedRunner<T, O extends GuardedOptions>(
   run: (argv: string[], options: O) => Promise<T>,
   refuse: (refusal: PublicationRefusal) => T,
 ): (argv: string[], options: O) => Promise<T> {
-  return (argv, options) => {
-    if (guard === undefined) return run(argv, options);
-    const publication = commandPublication(argv, options);
-    if (publication === null) return run(argv, options);
-    return publicationRefusal(publication).then((refusal) =>
-      refusal === null ? run(argv, options) : refuse(refusal),
-    );
+  const start = (argv: string[], options: O): Promise<T> =>
+    options.beforeStart === undefined
+      ? run(argv, options)
+      : options.beforeStart().then(() => run(argv, options));
+  return async (argv, options) => {
+    const publication =
+      guard === undefined ? null : commandPublication(argv, options);
+    if (publication === null) return start(argv, options);
+    const began = currentMs();
+    const refusal = await publicationRefusal(publication);
+    if (refusal !== null) return refuse(refusal);
+    if (options.timeoutSec === undefined) return start(argv, options);
+    const left = options.timeoutSec - (currentMs() - began) / 1_000;
+    return left > 0
+      ? start(argv, { ...options, timeoutSec: left })
+      : refuse(
+          failed(
+            AUTHORITY_UNVERIFIED,
+            `${AUTHORITY_UNVERIFIED}: ${publication.act} was not sent, because proving its target took all the time it had`,
+          ).failure,
+        );
   };
 }

@@ -79,14 +79,19 @@ export interface FactSource {
   readonly coverage: SourceCoverage;
   /** Its history disagrees with the events kept from earlier reads. */
   readonly disputed?: boolean;
+  /** When the first thing the read rests on expires, if anything does. */
+  readonly evidenceExpiresAtMs?: number;
 }
 
-/** A disputed history says nothing about what it is missing. */
+/** A disputed history says nothing about what it is missing. Neither does one
+ * from a report whose own coverage was withdrawn over a dispute. */
 function historyCoverage(
   history: { readonly coverage: SourceCoverage } | undefined,
-  disputed = false,
+  { coverage, disputed }: FactSource,
 ): SourceCoverage {
-  return disputed || !history ? "unknown" : history.coverage;
+  return disputed || coverage === "unknown" || !history
+    ? "unknown"
+    : history.coverage;
 }
 
 export const APPROVAL_FAMILY = "approvalEvidence";
@@ -96,6 +101,19 @@ export const REPOSITORY_FAMILY = "repository";
 
 /** A confirmed decision is live for at most ten minutes from its observation. */
 const APPROVAL_LIFETIME_MS = 600_000;
+
+/** When a decision observed now stops being evidence, or null when what it
+ * rests on had already expired. */
+function approvalExpiry(
+  observedAtMs: number,
+  evidenceExpiresAtMs = Number.POSITIVE_INFINITY,
+): number | null {
+  const expiresAtMs = Math.min(
+    observedAtMs + APPROVAL_LIFETIME_MS,
+    evidenceExpiresAtMs,
+  );
+  return expiresAtMs > observedAtMs ? expiresAtMs : null;
+}
 
 export function presenceOf(value: unknown): FieldPresence {
   if (value === undefined) return "absent";
@@ -133,8 +151,9 @@ function reported(families: readonly FactFamily[]): readonly FactFamily[] {
 
 export function trackerFacts(
   o: TrackerObservation,
-  { coverage, disputed }: FactSource,
+  source: FactSource,
 ): readonly FactFamily[] {
+  const { coverage } = source;
   return reported([
     {
       family: "state",
@@ -164,7 +183,7 @@ export function trackerFacts(
       })),
     },
     field(
-      historyCoverage(o.deliveryHistory, disputed),
+      historyCoverage(o.deliveryHistory, source),
       HISTORY_FAMILY,
       o.deliveryHistory,
     ),
@@ -176,8 +195,9 @@ export function trackerFacts(
  * kept review contradicts it. */
 function approvalFacts(
   o: ForgeObservation,
-  { trust, coverage, disputed }: FactSource,
+  source: FactSource,
 ): readonly FactFamily[] {
+  const { trust, coverage, disputed, evidenceExpiresAtMs } = source;
   const evidence = o.approvalEvidence;
   if (!evidence) return [];
   const live =
@@ -185,7 +205,7 @@ function approvalFacts(
     coverage === "complete" &&
     !disputed &&
     evidence.forgeDecision !== "unavailable";
-  const known = historyCoverage(evidence, disputed);
+  const known = historyCoverage(evidence, source);
   const column = (name: FactColumn, value: Cell): FactField => ({
     field: APPROVAL_FAMILY,
     value,
@@ -201,7 +221,7 @@ function approvalFacts(
         column("approval_observed_ms", o.observedAtMs),
         column(
           "approval_expires",
-          live ? o.observedAtMs + APPROVAL_LIFETIME_MS : null,
+          live ? approvalExpiry(o.observedAtMs, evidenceExpiresAtMs) : null,
         ),
         column("approval_coverage", known),
         column("forge_decision", evidence.forgeDecision),

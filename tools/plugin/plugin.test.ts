@@ -42,6 +42,7 @@ function json(path: string): Record<string, unknown> {
 }
 
 let scratch: string;
+let harnessSkills: string;
 let scripts: string;
 let shared: string;
 beforeAll(() => {
@@ -51,9 +52,27 @@ beforeAll(() => {
   Object.assign(env, { HOME: home, USERPROFILE: home });
   // Run the release artifact without source tests or agent instructions.
   writeWorkingArtifact(root, join(scratch, "artifact"));
-  renameSync(join(scratch, "artifact", "plugin"), join(scratch, "cache"));
-  scripts = join(scratch, "cache", "skills", skill, "scripts");
-  shared = join(scratch, "cache", "shared");
+  renameSync(join(scratch, "artifact", "plugin"), join(scratch, "plugin"));
+  // The review and delivery skills' scripts are the standalone harness's: its
+  // source beside the plugin's, as the harness is built from them, with no
+  // dependency installed for either.
+  harnessSkills = join(scratch, "packages", "harness", "src", "skills");
+  for (const path of ["skills", "self.ts", "refusal.ts"])
+    cpSync(
+      join(root, "packages", "harness", "src", path),
+      join(harnessSkills, "..", path),
+      { recursive: true },
+    );
+  // Its entry here runs a skill's script and nothing else.
+  writeFileSync(
+    join(harnessSkills, "..", "main.ts"),
+    `import { runScript, scriptCall } from "./skills/run.ts";
+const call = await scriptCall(process.argv.slice(3));
+process.exitCode = call.ok ? await runScript(call.value) : 2;
+`,
+  );
+  scripts = join(harnessSkills, skill);
+  shared = join(scratch, "plugin", "shared");
 });
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 test("artifact default state stays in its scratch home", () => {
@@ -73,7 +92,7 @@ test("change-note commands run from the plugin cache and read the repository's c
     join(consumer, "changes", "entry.md"),
     "---\nrelease: patch\n---\n\n### Fixed\n\n- Repair the example.\n",
   );
-  const commands = join(scratch, "cache", "skills", "changelog", "scripts");
+  const commands = join(harnessSkills, "changelog");
   const run = (command: string, flags: string[]) =>
     spawnSync(process.execPath, [join(commands, command), ...flags], {
       cwd: consumer,
@@ -303,7 +322,7 @@ test("an explicit consumer root and a dangling sibling link are honoured", () =>
   const probe = join(consumer, "sibling-probe.ts");
   writeFileSync(
     probe,
-    `import { siblingSkill } from ${JSON.stringify(join(shared, "consumer.ts"))}; console.log(siblingSkill("drive-pr", ${JSON.stringify(scripts)}));\n`,
+    `import { projectSkill } from ${JSON.stringify(join(shared, "consumer.ts"))}; console.log(projectSkill("drive-pr"));\n`,
   );
   const sibling = spawnSync(process.execPath, [probe], {
     cwd: consumer,
@@ -325,7 +344,7 @@ test("an explicit consumer root and a dangling sibling link are honoured", () =>
     process.execPath,
     [
       "-e",
-      `import { siblingSkill } from ${JSON.stringify(join(shared, "consumer.ts"))}; console.log(siblingSkill("drive-pr", ${JSON.stringify(scripts)}));`,
+      `import { projectSkill } from ${JSON.stringify(join(shared, "consumer.ts"))}; console.log(projectSkill("drive-pr"));`,
     ],
     { cwd: danglingParent, env, encoding: "utf8" },
   );
@@ -339,14 +358,12 @@ test("an explicit consumer root and a dangling sibling link are honoured", () =>
     process.execPath,
     [
       "-e",
-      `import { siblingSkill } from ${JSON.stringify(join(shared, "consumer.ts"))}; console.log(siblingSkill("drive-pr", ${JSON.stringify(scripts)}));`,
+      `import { projectSkill } from ${JSON.stringify(join(shared, "consumer.ts"))}; console.log(projectSkill("drive-pr"));`,
     ],
     { cwd: plain, env, encoding: "utf8" },
   );
   expectSpawnExit({ ...fallback, exitCode: fallback.status }, 0);
-  expect(fallback.stdout.trim()).toBe(
-    join(dirname(dirname(scripts)), "drive-pr"),
-  );
+  expect(fallback.stdout.trim()).toBe("null");
   // An unreadable skills directory is indeterminate, not absence.
   if (process.platform !== "win32" && process.getuid?.() !== 0) {
     const locked = consumerRepo("locked-skills", overlay);
@@ -358,7 +375,7 @@ test("an explicit consumer root and a dangling sibling link are honoured", () =>
         process.execPath,
         [
           "-e",
-          `import { siblingSkill } from ${JSON.stringify(join(shared, "consumer.ts"))}; console.log(siblingSkill("drive-pr", ${JSON.stringify(scripts)}));`,
+          `import { projectSkill } from ${JSON.stringify(join(shared, "consumer.ts"))}; console.log(projectSkill("drive-pr"));`,
         ],
         { cwd: locked, env, encoding: "utf8" },
       );
@@ -442,16 +459,10 @@ test("plugin scripts use consumer policy and the consumer's sibling skill", () =
   const consumer = consumerRepo("policy", overlay);
   const configDir = join(consumer, ".config");
   cpSync(
-    join(
-      root,
-      "plugin",
-      "skills",
-      skill,
-      "__tests__/fixtures/review-triage.yaml",
-    ),
+    join(root, "tools/packages/harness", skill, "fixtures/review-triage.yaml"),
     join(configDir, "review-triage.yaml"),
   );
-  // A consumer sibling provides its CLI; the plugin deliberately lacks it.
+  // The consumer's own copy of drive-pr answers in place of the plugin's.
   const driver = join(consumer, ".claude/skills/drive-pr/scripts");
   mkdirSync(driver, { recursive: true });
   writeFileSync(join(driver, "drive-state.ts"), "console.log('7');\n");
@@ -577,15 +588,14 @@ test("fix-ci reads the consumer's values from a plugin copy", () => {
 `,
   );
   writeFileSync(join(consumer, "bun.lock"), "");
-  const cache = join(scratch, "cache", "skills");
   const run = (script: string) =>
-    spawnSync(process.execPath, [join(cache, script)], {
+    spawnSync(process.execPath, [script], {
       cwd: consumer,
       env,
       encoding: "utf8",
     });
 
-  const fixCi = run("fix-ci/scripts/consumer-config.ts");
+  const fixCi = run(join(harnessSkills, "fix-ci/consumer-config.ts"));
   expectSpawnExit({ ...fixCi, exitCode: fixCi.status }, 0);
   expect(fixCi.stdout).toContain("package_manager: bun (from bun.lock)\n");
   expect(fixCi.stdout).toContain("  - bun run generate\n");
@@ -629,17 +639,16 @@ areas:
   writeFileSync(join(consumer, "src", "main.ts"), "export const x = 1;\n");
   mkdirSync(join(consumer, "docs"));
   writeFileSync(join(consumer, "docs", "guide.md"), "# Guide\n");
-  const scriptsDir = join(
-    scratch,
-    "cache",
-    "skills",
+  const changeAreas = (script: string) => [
+    join(harnessSkills, "..", "main.ts"),
+    "skill",
     "change-areas",
-    "scripts",
-  );
+    script,
+  ];
 
   const resolved = spawnSync(
     process.execPath,
-    [join(scriptsDir, "resolve.ts"), "--files", "-", "--format", "json"],
+    [...changeAreas("resolve"), "--files", "-", "--format", "json"],
     { cwd: consumer, env, encoding: "utf8", input: "docs/guide.md\n" },
   );
   expectSpawnExit({ ...resolved, exitCode: resolved.status }, 0);
@@ -650,7 +659,7 @@ areas:
     validation: { profiles: ["shallow"] },
   });
 
-  const checked = spawnSync(process.execPath, [join(scriptsDir, "check.ts")], {
+  const checked = spawnSync(process.execPath, changeAreas("check"), {
     cwd: consumer,
     env,
     encoding: "utf8",
@@ -682,7 +691,7 @@ drive:
       flags: [security]
 `,
   );
-  const cache = join(scratch, "cache", "skills");
+  const cache = join(scratch, "plugin", "skills");
   const inConsumer = { cwd: consumer, env, encoding: "utf8" } as const;
   const doItem = (script: string, input: string): unknown => {
     const run = spawnSync(
@@ -785,7 +794,13 @@ if (query.includes("viewer { login }")) {
         writeFileSync(log, "");
         const result = spawnSync(
           process.execPath,
-          [join(scripts, script), "PRRT_plugin"],
+          [
+            join(harnessSkills, "..", "main.ts"),
+            "skill",
+            skill,
+            script.replace(/\.ts$/, ""),
+            "PRRT_plugin",
+          ],
           {
             cwd: consumer,
             env: { ...childEnv, TEST_PR_STATE: state },
@@ -849,7 +864,7 @@ console.log("owned");
 });
 
 test("the turn-budget hook runs from the plugin copy, where its registration points", () => {
-  const cache = join(scratch, "cache");
+  const cache = join(scratch, "plugin");
   const registration = JSON.parse(
     readFileSync(join(cache, "hooks", "hooks.json"), "utf8"),
   ) as { hooks: { PreToolUse: { hooks: { command: string }[] }[] } };

@@ -26,7 +26,10 @@ import type { Enrollment, EnrollmentState } from "./state.ts";
 
 const LEAVE_PATIENCE_MS = 60_000;
 
-function signer(enrollment: Enrollment, incarnation?: string): HostSigner {
+export function signer(
+  enrollment: Enrollment,
+  incarnation?: string,
+): HostSigner {
   return {
     credentialId: enrollment.credentialId,
     incarnation: incarnation ?? enrollment.incarnation,

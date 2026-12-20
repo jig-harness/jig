@@ -56,45 +56,10 @@ const HOMES = `query JigNodeHomes($ids: [ID!]!) {
     ... on Milestone { repository { nameWithOwner } }
   }
 }`;
-/**
- * The repository of the issue or pull request behind each item of a project
- * board. It is a read of its own because GitHub answers it only to a token
- * that may read projects, which most runs have no use for.
- */
-const ITEM_HOMES = `query JigItemHomes($ids: [ID!]!) {
-  nodes(ids: $ids) {
-    __typename
-    ... on ProjectV2Item {
-      content { ... on RepositoryNode { repository { nameWithOwner } } }
-    }
-  }
-}`;
 /** The most nodes one read may name. */
 const MOST_NODES = 100;
-/** What a write may name that is in no repository: an account, or an account's project board, whose items are each proven. */
-const ACCOUNTS = new Set([
-  "User",
-  "Bot",
-  "Mannequin",
-  "Organization",
-  "Team",
-  "ProjectV2",
-]);
-
-const ITEM = "ProjectV2Item";
-const UNSHOWN =
-  "GitHub does not show which repository everything it names is in";
-
-const typeOf = (node: unknown): unknown => {
-  const read = fields(node, "node");
-  return read.ok ? read.value.__typename : undefined;
-};
-
-/** The issue or pull request a board's item stands for. */
-const contentOf = (node: unknown): unknown => {
-  const read = fields(node, "node");
-  return read.ok ? read.value.content : undefined;
-};
+/** What a write may name that is in no repository. */
+const ACCOUNTS = new Set(["User", "Bot", "Mannequin", "Organization", "Team"]);
 
 /** The repository a node of the answer is in, null for an account, undefined when it cannot be told. */
 function homeOf(node: unknown): string | null | undefined {
@@ -141,32 +106,6 @@ export function githubAs(
     credential: credentialKey("github", token),
     caller: "harness/local-run",
   });
-  /** What GitHub answers for each of `ids`, in their order. */
-  const nodesOf = async (
-    query: string,
-    ids: readonly string[],
-    deadlineAt: number,
-  ): Promise<
-    | { readonly ok: true; readonly value: readonly unknown[] }
-    | { readonly ok: false; readonly reason: string }
-  > => {
-    const called = await api.graphql({
-      query,
-      variables: { ids },
-      signal,
-      deadlineAt,
-    });
-    if (!called.ok)
-      return {
-        ok: false,
-        reason: `${called.failure.code}: ${called.failure.reason.replace(/\p{Cc}+/gu, " ")}`,
-      };
-    const read = fields(called.value, "data");
-    const found = read.ok ? read.value.nodes : undefined;
-    return Array.isArray(found) && found.length === ids.length
-      ? { ok: true, value: found }
-      : { ok: false, reason: UNSHOWN };
-  };
   return {
     api,
     isInstallation: token.startsWith("ghs_"),
@@ -174,21 +113,27 @@ export function githubAs(
       const ids = [...new Set(nodes)];
       if (ids.length > MOST_NODES)
         return { ok: false, reason: "it names too many things to look up" };
-      const read = await nodesOf(HOMES, ids, deadlineAt);
-      if (!read.ok) return read;
-      const items = ids.filter((_, at) => typeOf(read.value[at]) === ITEM);
-      const behind =
-        items.length === 0
-          ? { ok: true as const, value: [] }
-          : await nodesOf(ITEM_HOMES, items, deadlineAt);
-      if (!behind.ok) return behind;
-      const homes = [
-        ...read.value.filter((node) => typeOf(node) !== ITEM).map(homeOf),
-        ...behind.value.map((node) => homeOf(contentOf(node))),
-      ];
+      const called = await api.graphql({
+        query: HOMES,
+        variables: { ids },
+        signal,
+        deadlineAt,
+      });
+      if (!called.ok)
+        return {
+          ok: false,
+          reason: `${called.failure.code}: ${called.failure.reason.replace(/\p{Cc}+/gu, " ")}`,
+        };
+      const read = fields(called.value, "data");
+      const found = read.ok ? read.value.nodes : undefined;
+      const homes = Array.isArray(found) ? found.map(homeOf) : [];
       return homes.length === ids.length && !homes.includes(undefined)
         ? { ok: true, value: homes.filter((home) => typeof home === "string") }
-        : { ok: false, reason: UNSHOWN };
+        : {
+            ok: false,
+            reason:
+              "GitHub does not show which repository everything it names is in",
+          };
     },
     get: async (path, deadlineAt) => {
       const called = await api.rest({ path, signal, deadlineAt });

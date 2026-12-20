@@ -12,7 +12,10 @@
 // new skill picks its group before it lands.
 //
 // A module used by several groups lives under `plugin/shared/`; a module used
-// by one group lives among that group's own scripts. There is no allow list.
+// by one group lives in that group's own `scripts/`. A skill whose scripts
+// moved into the standalone harness is judged the same at
+// `packages/harness/src/skills/<skill>/`; the files beside those directories
+// join every skill's scripts into one command and belong to no group. There is no allow list.
 // The retiring group (`steward`, `capacity`) neither imports nor is
 // imported by the others, so deleting it later touches nothing else.
 //

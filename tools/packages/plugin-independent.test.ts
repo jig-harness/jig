@@ -68,6 +68,13 @@ test("test support is recognised with either path separator", () => {
   expect(isTestSupport("shared\\fixture.ts")).toBe(false);
 });
 
+/**
+ * Files GitHub reads from Jig's whole repository at a ref, never from an
+ * installed plugin: the composite action runs the changelog commands'
+ * sources beside it there, so it alone may name their place.
+ */
+const REPOSITORY_ONLY = new Set(["skills/changelog/action.yml"]);
+
 /** The plugin's shipped text files, by path under plugin/. */
 function shippedText(): [string, string][] {
   const base = join(root, "plugin");
@@ -76,6 +83,7 @@ function shippedText(): [string, string][] {
       .filter((file) => /\.(ts|mts|js|mjs|json|md|ya?ml|sh|ps1)$/.test(file))
       // Tests and fixtures describe other repositories' layouts.
       .filter((file) => !isTestSupport(file))
+      .filter((file) => !REPOSITORY_ONLY.has(file.replaceAll("\\", "/")))
       .map((file) => [file, readFileSync(join(base, file), "utf8")])
   );
 }

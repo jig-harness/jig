@@ -36,10 +36,8 @@ import { commitPolicyBase } from "../../../../lib/test-helpers/policy-base.ts";
 export const SCRIPTS = join(import.meta.dir, "..", "scripts");
 export const RRC = join(
   SCRIPTS,
-  "..",
-  "..",
-  "resolve-review-comments",
-  "scripts",
+  "../../../..",
+  "packages/harness/src/skills/resolve-review-comments",
 );
 
 const FAKE_GH = `#!/usr/bin/env bun

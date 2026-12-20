@@ -1,3 +1,4 @@
+import movedReviewDeliveryPaths from "./moved-review-delivery-paths.json";
 /**
  * The audit record (`.config/jig-audit.yaml`): what an audit found, committed
  * in the audited repository so the next audit can compare against it.
@@ -1592,11 +1593,15 @@ function listPlugin(): PluginFiles {
 function outsideCommit(p: EvidencePath, tree: CommitTree): string | null {
   const missing = `${p.token} is not in commit ${tree.short}`;
   if (!p.plugin) return missing;
+  if (resolvePath(p.path, harnessScriptPaths) !== undefined) return null;
   pluginList ??= listPlugin();
   if ("unknown" in pluginList)
     return `${missing}, and the Jig plugin's files cannot be listed (${pluginList.unknown})`;
   return resolvePath(p.path, pluginList.files) === undefined ? missing : null;
 }
+
+/** Legacy paths from the captured v0.442.5 release for the skills moved to the harness. */
+const harnessScriptPaths = new Set(movedReviewDeliveryPaths);
 
 /** What is wrong with one cited path at the commit, or null. */
 function pathWarning(p: EvidencePath, tree: CommitTree): string | null {

@@ -35,6 +35,12 @@ const REPLY_LIMIT = 1_048_576;
 const DEADLINE_MS = 10_000;
 const SIGNATURE_SECONDS = 60;
 
+/** How long one request may take, and what else ends it. */
+export interface RequestLimits {
+  readonly deadlineMs?: number;
+  readonly signal?: AbortSignal;
+}
+
 export interface HostClock {
   readonly now: () => number;
   readonly sleep: (ms: number) => Promise<unknown>;
@@ -63,7 +69,7 @@ const unverified = (what: string) =>
   );
 
 /** The expected message of a reply that verified, or the hub's refusal. */
-function answer<T>(status: number, bytes: Buffer, isReply: Guard<T>): T {
+function answer<T>(bytes: Buffer, isReply: Guard<T>): T {
   let message: unknown;
   try {
     message = JSON.parse(bytes.toString("utf8"));
@@ -74,8 +80,7 @@ function answer<T>(status: number, bytes: Buffer, isReply: Guard<T>): T {
     const { code, reason, retryMs } = message.payload;
     throw new HubRefusal(code, reason, retryMs);
   }
-  if (status !== 200 || !isReply(message))
-    throw unverified("it is not the expected answer");
+  if (!isReply(message)) throw unverified("it is not the expected answer");
   return message;
 }
 
@@ -87,14 +92,16 @@ export function createHubClient(pin: HubPin, clock: HostClock, knownEpoch = 0) {
     path: string,
     body: string,
     headers: Readonly<Record<string, string>>,
+    { deadlineMs = DEADLINE_MS, signal }: RequestLimits = {},
   ) {
+    const deadline = AbortSignal.timeout(deadlineMs);
     try {
       const response = await fetch(`${pin.hubUrl}${path}`, {
         method: "POST",
         body,
         headers: { "Content-Type": "application/json", ...headers },
         redirect: "error",
-        signal: AbortSignal.timeout(DEADLINE_MS),
+        signal: signal ? AbortSignal.any([deadline, signal]) : deadline,
       });
       const chunks: Uint8Array[] = [];
       let size = 0;
@@ -157,7 +164,7 @@ export function createHubClient(pin: HubPin, clock: HostClock, knownEpoch = 0) {
       throw unverified("it comes from before the hub's last recovery");
     recoveryEpoch = epoch;
     hubKey = wireKey;
-    return answer(response.status, bytes, isReply);
+    return answer(bytes, isReply);
   }
 
   /** A request the hub answers over a fresh challenge, without a credential. */
@@ -194,6 +201,7 @@ export function createHubClient(pin: HubPin, clock: HostClock, knownEpoch = 0) {
     body: string,
     signer: HostSigner,
     isReply: Guard<T>,
+    limits?: RequestLimits,
   ): Promise<T> {
     const nonce = randomToken();
     const createdSec = Math.floor(clock.now() / 1_000);
@@ -217,10 +225,12 @@ export function createHubClient(pin: HubPin, clock: HostClock, knownEpoch = 0) {
       { createdSec, expiresSec: createdSec + SIGNATURE_SECONDS, nonce },
       signer.key,
     );
-    const { response, bytes } = await post(path, body, {
-      ...identity,
-      ...signature,
-    });
+    const { response, bytes } = await post(
+      path,
+      body,
+      { ...identity, ...signature },
+      limits,
+    );
     return verified(response, bytes, nonce, isReply);
   }
 
@@ -238,10 +248,11 @@ export function createHubClient(pin: HubPin, clock: HostClock, knownEpoch = 0) {
       message: { readonly id: string },
       signer: HostSigner,
       isReply: Guard<T>,
+      limits?: RequestLimits,
     ): Promise<T> {
       const body = JSON.stringify(message);
       try {
-        return await signedOnce(path, body, signer, isReply);
+        return await signedOnce(path, body, signer, isReply, limits);
       } catch (error) {
         if (
           !(error instanceof HubRefusal) ||
@@ -249,7 +260,7 @@ export function createHubClient(pin: HubPin, clock: HostClock, knownEpoch = 0) {
         )
           throw error;
         await fetchEpoch();
-        return await signedOnce(path, body, signer, isReply);
+        return await signedOnce(path, body, signer, isReply, limits);
       }
     },
   };

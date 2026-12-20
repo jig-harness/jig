@@ -312,7 +312,7 @@ export function requestRepository(
 /** One `gh api graphql` run's answer, its body read with the status and headers `--include` prints. */
 async function ghOnce(
   runner: typeof ghCall,
-  payload: { query: string; variables: Record<string, unknown> },
+  payload: Payload,
   repository: string | null,
   bound: AbortSignal,
   signal: AbortSignal | undefined,
@@ -551,11 +551,14 @@ function receivedCutAnswer(
   return cutAnswer(named?.failure ?? status, bound);
 }
 
-/** Why a mutation may not be sent, or `null`; a query publishes nothing. */
-async function refusedMutation(payload: {
-  query: string;
-  variables: Record<string, unknown>;
-}): Promise<GitHubApiError | null> {
+/** What one GraphQL request sends. */
+interface Payload {
+  readonly query: string;
+  readonly variables: Record<string, unknown>;
+}
+
+/** Why the publication guard refuses the payload's mutation, or `null`: a read, or one it lets through. */
+async function refusedMutation(payload: Payload): Promise<Posted | null> {
   const publishes = graphqlPublication(payload.query, payload.variables, {
     system: "github",
     act: "GitHub GraphQL",
@@ -565,17 +568,11 @@ async function refusedMutation(payload: {
     publishes === null ? null : await publicationRefusal(publishes);
   return refusal === null
     ? null
-    : new GitHubApiError(refusal.reason, { code: "unauthorized" });
-}
-
-/** One HTTPS request's answer, or why its mutation was not sent. */
-async function postUnlessRefused(
-  ...request: Parameters<typeof postOnce>
-): Promise<Posted> {
-  const refused = await refusedMutation(request[3]);
-  return refused === null
-    ? await postOnce(...request)
-    : { answer: refused, headers: null, text: "" };
+    : {
+        answer: new GitHubApiError(refusal.reason, { code: "unauthorized" }),
+        headers: null,
+        text: "",
+      };
 }
 
 /** One HTTPS request's answer. */
@@ -583,7 +580,7 @@ async function postOnce(
   fetchImpl: typeof fetch,
   url: string,
   token: string,
-  payload: { query: string; variables: Record<string, unknown> },
+  payload: Payload,
   bound: AbortSignal,
   observation: Attempt,
 ): Promise<Posted> {
@@ -721,8 +718,9 @@ export function httpTransport(
           () =>
             governedPost(
               governance,
-              () =>
-                postUnlessRefused(
+              async () =>
+                (await refusedMutation({ query, variables })) ??
+                postOnce(
                   fetchImpl,
                   url,
                   token,

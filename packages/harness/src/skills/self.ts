@@ -6,6 +6,7 @@
 import pluginManifest from "../../../../plugin/.claude-plugin/plugin.json";
 import { declarePluginVersion } from "../../../../plugin/shared/plugin-version.ts";
 import {
+  runSibling,
   setSkillProgram,
   skillArgv,
 } from "../../../../plugin/shared/skill-program.ts";
@@ -14,4 +15,4 @@ import { selfCommand } from "../self.ts";
 setSkillProgram(selfCommand([]));
 declarePluginVersion(pluginManifest.version);
 
-export { skillArgv };
+export { runSibling, skillArgv };

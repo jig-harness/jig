@@ -26,8 +26,8 @@ const ANSWER_KEY = /^answer:\S+$/;
 
 const DRIVE = "skills/drive-pr/scripts/";
 const STATE = `${DRIVE}lib/state/`;
-const RRC = "skills/resolve-review-comments/scripts/";
-const REFLECT = "skills/reflect/scripts/";
+const RRC = "harness:skills/resolve-review-comments/";
+const REFLECT = "harness:skills/reflect/";
 
 export const FORGE: RecordKind[] = [
   // The ledger mirrors optional ciActions without extending the control-event vocabulary.
@@ -112,7 +112,7 @@ export const FORGE: RecordKind[] = [
   plain(
     "forge",
     "scanner-finding-reply",
-    `${RRC.replace("scripts/", "")}SKILL.md`,
+    "skills/resolve-review-comments/SKILL.md",
     "a comment on the pull request answering a scanner's finding, one `scanner-finding: <fingerprint>` marker line per finding, written by the session the skill instructs",
     0,
     "An answer to a code scanner's finding, one marker line per finding, which a later answer to the same finding reuses rather than posting again.",

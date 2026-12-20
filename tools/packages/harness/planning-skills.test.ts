@@ -689,10 +689,8 @@ docs: {root: docs}
   });
 
   test("the audit reads the skills and lenses a configuration names from the installed plugin", async () => {
-    for (const part of ["skills/fix-ci/SKILL.md", "skills/review/lenses"])
-      cpSync(join(ROOT, "plugin", part), join(suite.pluginRoot, part), {
-        recursive: true,
-      });
+    const skill = "skills/fix-ci/SKILL.md";
+    cpSync(join(ROOT, "plugin", skill), join(suite.pluginRoot, skill));
     const m = machine(`gates: {command: make check}
 ci: {repair_skill: "jig:fix-ci"}
 review: {lenses: {off: [jig.swallowed-failure]}}
@@ -775,6 +773,7 @@ ci: {repair_skill: "jig:nope"}
     writeFileSync(own, JSON.stringify(record));
     const check = async (exe: string, args: readonly string[]) => {
       const ran = await runProgram(exe, args, { cwd: m.repo, env: m.env });
+      expectSpawnExit(ran, 1, "audit config-fit");
       const { findings } = JSON.parse(ran.stdout) as {
         findings: { id: string; severity: string }[];
       };
@@ -811,7 +810,7 @@ ci: {repair_skill: "jig:nope"}
     try {
       writeFileSync(
         schema,
-        previous + "\n# Changed after the harness was built\n",
+        `${previous}\n# Changed after the harness was built\n`,
       );
       const ran = await launchedRun(m, [
         "audit",

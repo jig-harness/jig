@@ -52,7 +52,7 @@ let PLAN: string; // built in beforeAll, after repoBase is known — see plan()
 // Prefix-scrubbed rather than enumerated: a hand-maintained list of location
 // vars is one counterexample behind permanently. `GIT_` covers every location
 // var git has now or adds later, it is what drive-pr.test.ts, drives.test.ts
-// and resolve-review-comments/__tests__/scripts.test.ts already do, and nothing
+// and tools/packages/harness/resolve-review-comments/scripts.test.ts already do, and nothing
 // here needs a GIT_* var preserved (a suite that must SET GIT_AUTHOR_DATE,
 // like defect-escape.test.ts, keeps a narrower list for exactly that reason).
 function scrubbedGitEnv(): Record<string, string> {

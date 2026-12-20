@@ -163,16 +163,14 @@ export function reviewerSelection(
 }
 
 /**
- * A sibling skill's directory. The consumer's own project skill
- * (`.claude/skills/<name>`) wins, so a repository that keeps a sibling such
- * as `drive-pr` locally integrates with it; a dangling link there still
- * counts as present, so a broken integration fails visibly instead of
- * degrading. Otherwise the sibling beside this skill in the same plugin.
+ * The repository's own copy of a skill (`.claude/skills/<name>`), or `null`
+ * when it keeps none. It wins over the one the harness holds, so a repository
+ * that keeps a skill such as `drive-pr` locally integrates with it. A dangling link there still counts as a copy, so a
+ * broken integration fails visibly instead of degrading.
  */
-export function siblingSkill(name: string, scriptDir: string): string {
+export function projectSkill(name: string): string | null {
   const project = join(consumerRoot(), ".claude", "skills", name);
-  if (present(project)) return project;
-  return join(dirname(dirname(scriptDir)), name);
+  return present(project) ? project : null;
 }
 
 /** The repository's configuration file: `JIG_OVERLAY`, else its own. */

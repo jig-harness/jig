@@ -465,7 +465,7 @@ reconciliation trusts whichever qualifying reply is already posted and never
 checks that it answers its own thread, so before treating an inherited held
 reply as settled, re-read the thread's finding against the reply body. On a mismatch, take § 3's
 deliberate-supersession path rather than draining the hold: post a fresh
-reply with `bun "<skill-dir>/../resolve-review-comments/scripts/reply-to-thread.ts"`, then invoke `bun "<skill-dir>/scripts/triage-thread.ts"` on the thread,
+reply with `bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill resolve-review-comments reply-to-thread`, then invoke `bun "<skill-dir>/scripts/triage-thread.ts"` on the thread,
 which finds that reply as the qualifying one, dispatches its outcome and
 replaces the stale hold; confirm a reconciled `accepted`/`moot` hold as § 3
 describes. `--cleanup-only` is only for a human thread deliberately left open.

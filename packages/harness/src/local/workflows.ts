@@ -12,6 +12,8 @@ export interface Workflow {
    * words, files, branches and options.
    */
   readonly target: "pull" | "item" | "checkout";
+  /** How the skill is told its pull request: by its address, or by its number in the checkout's repository. */
+  readonly pullAs?: "address" | "number";
   /** The options it takes, which hold no value; a checkout's workflow reads its own. */
   readonly flags: readonly string[];
   /** The options of an item's workflow whose value is a number, and so no item. */
@@ -57,6 +59,20 @@ export const WORKFLOWS = {
     target: "pull",
     flags: [] as readonly string[],
   },
+  "resolve-review-comments": {
+    skill: "jig:resolve-review-comments",
+    least: 0,
+    target: "pull",
+    pullAs: "number",
+    flags: ["--bots-only", "--dry-run"] as readonly string[],
+  },
+  "resolve-conflicts": inCheckout("jig:resolve-conflicts"),
+  review: inCheckout("jig:review"),
+  "fix-ci": inCheckout("jig:fix-ci"),
+  "change-areas": inCheckout("jig:change-areas"),
+  changelog: inCheckout("jig:changelog"),
+  reflect: inCheckout("jig:reflect"),
+  "review-reflections": inCheckout("jig:review-reflections"),
   "plan-epic": fromItem("jig:plan-epic", 1),
   "accept-epic": fromItem("jig:accept-epic", 1),
   "work-batch": {

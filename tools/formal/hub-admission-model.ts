@@ -179,7 +179,7 @@ const PROOF_OUTCOMES: Record<Evidence, ProofOutcome> = {
   "confirmed-applied": (r) =>
     r.effectKind === "external-write" &&
     r.journal === "handoff-started" &&
-    r.state === "possibly-sent"
+    (r.state === "possibly-sent" || r.state === "escalated")
       ? "confirmedApplied"
       : null,
   "definite-refusal": (r) =>
@@ -556,6 +556,12 @@ function handlerConfirmAuthoritativeApplied(
   return { kind: "ack" };
 }
 
+/** The proofs that still settle an escalated effect. */
+const SETTLES_ESCALATED: ReadonlySet<Evidence> = new Set([
+  "confirmed-applied",
+  "runtime-fence",
+]);
+
 function handlerReconcile(m: ModelState, ev: HubEvent): HubDecision {
   const res = m.reservations[required(ev.reservation)];
   if (ev.evidence === "operator-resolved") return refused("invalid-request");
@@ -563,7 +569,11 @@ function handlerReconcile(m: ModelState, ev: HubEvent): HubDecision {
     res === undefined ||
     (res.state !== "possibly-started" &&
       res.state !== "possibly-sent" &&
-      res.state !== "running")
+      res.state !== "running" &&
+      !(
+        res.state === "escalated" &&
+        SETTLES_ESCALATED.has(required(ev.evidence))
+      ))
   )
     return refused("reconciliation-proof-invalid");
   if (res.invocation !== ev.invocation || res.attempt !== ev.attempt)

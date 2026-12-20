@@ -9,6 +9,7 @@ import { directoryOperations } from "./directory.ts";
 import { hostOperations } from "./host.ts";
 import { inventoryOperations } from "./inventory.ts";
 import { sourceItemOperations } from "./source-items.ts";
+import { sourceListingOperations } from "./source-listing.ts";
 import { sourceReadOperations } from "./source-reads.ts";
 import { sourceOperations } from "./source.ts";
 import { sourceBatchOperations } from "./source-batch.ts";
@@ -52,6 +53,7 @@ export function openHubStorage(config: ListenerStorageConfig) {
     ...sourceOperations(db, mutate),
     ...sourceReadOperations(db, mutate),
     ...sourceItemOperations(db),
+    ...sourceListingOperations(db),
     ...inventoryOperations(db, mutate),
     ...sourceBatchOperations(mutate),
     ...hostOperations(mutate),
@@ -66,6 +68,7 @@ export type HubStorage = ReturnType<typeof openHubStorage>;
 
 export { type HubRecoveryOptions, rehearseRecovery } from "./recover.ts";
 export { recoverHubStorage, type RecoveredHubStorage } from "./recovered.ts";
+export type { OfferedWork, OfferPosition, OfferTerms } from "./offers.ts";
 export type { KeyedWorkClaim, WorkClaimReceipt } from "./claim.ts";
 export type {
   AdmissionReceipt,
@@ -73,14 +76,15 @@ export type {
   EffectAttempt,
   EffectReservation,
 } from "./effects.ts";
-export {
-  burnAttestationBytes,
-  journalGenesis,
-  journalLinkDigest,
-  type BurnTip,
-} from "./burn.ts";
+export { burnAttestationBytes } from "@jig/protocol/effect-journal";
+export type { BurnTip } from "./burn.ts";
 export type { BurnSettlement, EffectSettlement } from "./settlement.ts";
 export type { EffectEvidence } from "./evidence.ts";
+export type {
+  HostWorkResult,
+  WorkResult,
+  WorkResultReceipt,
+} from "./result.ts";
 export type { RequestReason } from "./request-reason.ts";
 export type {
   StoredViewerRequest,
@@ -91,4 +95,19 @@ export type {
   ViewerWorkRows,
   ViewerWorkState,
 } from "./control.ts";
+export type {
+  FeedChanges,
+  FeedPosition,
+  SnapshotKey,
+  SnapshotPage,
+  SnapshotRow,
+} from "./feed.ts";
+export type {
+  LinkedItem,
+  LinkedItems,
+  WorkAttempt,
+  WorkItem,
+  WorkItems,
+} from "./work-items.ts";
+export { sourceItemOf, workIdOf } from "./work-id.ts";
 export type { StoredSession, StoredViewer, ViewerTerms } from "./viewers.ts";

@@ -188,6 +188,49 @@ describe("do-item", () => {
   });
 });
 
+describe("resolve-review-comments", () => {
+  const workflow = "resolve-review-comments";
+
+  test.each(["3", "#3", "acme/app#3", CANONICAL])(
+    "takes %p and is given the number",
+    async (target) => {
+      expect(await outcome(estate, workflow, ["--dry-run", target])).toEqual({
+        reason: "starts",
+        args: ["--dry-run", "3"],
+      });
+    },
+  );
+
+  test("refuses to pass an explicit pull number in an ambiguous checkout", async () => {
+    const dir = checkout("acme/app", "acme/second");
+    estate.repository("second", 1002);
+    expect(
+      (await outcome(estate, workflow, ["acme/app#3"], dir)).reason,
+    ).toContain("more than one");
+  });
+
+  test("works on the branch's own pull request when none is named", async () => {
+    expect(await outcome(estate, workflow, ["--bots-only"])).toEqual({
+      reason: "starts",
+      args: ["--bots-only"],
+    });
+    expect((await outcome(estate, workflow, ["3", "4"])).reason).toContain(
+      "exactly one",
+    );
+  });
+
+  test("refuses a pull request of another repository, and one whose head nothing shows", async () => {
+    estate.repository("app2", 1003);
+    expect((await outcome(estate, workflow, ["acme/app2#3"])).reason).toContain(
+      "not one of acme/app2",
+    );
+    estate.heads.set(3, "acme/secret");
+    expect((await outcome(estate, workflow, ["3"])).reason).toContain(
+      "github.com/acme/secret",
+    );
+  });
+});
+
 describe.each([
   "plan-epic",
   "accept-epic",
@@ -227,6 +270,13 @@ test("the budget and the limit of work-batch are no items", async () => {
 });
 
 describe.each([
+  "resolve-conflicts",
+  "review",
+  "fix-ci",
+  "change-areas",
+  "changelog",
+  "reflect",
+  "review-reflections",
   "audit",
   "priorities",
   "adr",
@@ -252,7 +302,13 @@ describe.each([
   });
 
   test("proves the pull request it names, head included", async () => {
-    for (const args of [["#3"], ["--pr", "3"], ["--pr=3"]]) {
+    for (const args of [
+      ["#3"],
+      ["--pr", "3"],
+      ["--pr=3"],
+      ["acme/app#3"],
+      [CANONICAL],
+    ]) {
       estate.heads.delete(3);
       expect((await outcome(estate, workflow, args)).reason).toBe("starts");
       estate.heads.set(3, "acme/secret");
