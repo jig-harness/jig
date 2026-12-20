@@ -200,6 +200,7 @@ export function startRead(
         // authority generation now that it has arrived, on any page.
         const still = await verified();
         if (!still.ok) return still;
+        if (deadline.expired()) return unread("deadline-passed");
         return ok({ ...outcome.value, authorityGeneration: served.value });
       }
       const { code, held, waitMs } = outcome.failure;
