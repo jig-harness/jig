@@ -119,6 +119,9 @@ async function install(cwd: string) {
     shutdownMs: 2000,
   };
   const signer = generateKeyPairSync("ed25519").privateKey;
+  const hubKeyFingerprint = keyFingerprint(
+    wirePublicKey(createPublicKey(signer)),
+  );
   writeFileSync(
     config.signingKeyFile,
     signer.export({
@@ -179,7 +182,8 @@ async function install(cwd: string) {
         throw new HubFixtureError(await errors);
       }
       const stdout = first;
-      const { listeners } = JSON.parse(stdout);
+      const { listeners, keyFingerprint } = JSON.parse(stdout);
+      expect(keyFingerprint).toBe(hubKeyFingerprint);
       expect(Object.keys(listeners).sort()).toEqual([
         "auth",
         "feed",
@@ -228,7 +232,7 @@ async function install(cwd: string) {
     enrollmentPrograms(cwd, env, {
       instanceId: config.instanceId,
       hubUrl: new URL(hubUrl).origin,
-      hubKeyFingerprint: keyFingerprint(wirePublicKey(createPublicKey(signer))),
+      hubKeyFingerprint,
     });
   return { config, run, serve, enrollment };
 }

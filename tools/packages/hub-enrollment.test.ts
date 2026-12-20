@@ -10,6 +10,7 @@ import type { HostedRecoveryLog } from "../../packages/hub/src/recovery-log/port
 import {
   openHubStorage,
   type RecoveredHubStorage,
+  repoPartition,
   trackerPartition,
 } from "../../packages/hub/src/storage/index.ts";
 import {
@@ -481,6 +482,64 @@ test("the Quint revocation race ends in a refusal, and only a fresh request pass
     "fresh",
   );
   expect(await hub.hub.consumeEffect(fresh)).toMatchObject({ ok: true });
+});
+
+test("a changed or revoked grant reaches every partition it touches", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openHub(scratch, "hub");
+  const tracker = trackerPartition("tracker");
+  const repo = repoPartition("forge", "repository");
+  await hub.hub.addPartition(tracker);
+  await hub.hub.addPartition(repo);
+  const binding = (sourceInstanceId: string) => ({
+    sourceInstanceId,
+    scope: "sample/widgets",
+    factFamilies: ["inventory" as const],
+  });
+  const poller = {
+    repositories: ["sample/widgets"],
+    queues: [],
+    sourceBindings: [binding("tracker"), binding("forge")],
+  };
+  const host = openHost(scratch, hub);
+  const asked = { ...request, role: "integration", scope: poller } as const;
+  // An integration runs no work, so it can never own a repository.
+  await expect(host.join(asked)).rejects.toEqual(
+    expect.objectContaining({ failure: refused("outside-scope") }),
+  );
+  scratch.advance(700_000);
+  const { hostId } = await host.join(asked, { ownerEligible: false });
+  using db = new Database(hub.config.databasePath, { readonly: true });
+  const access = () =>
+    Object.fromEntries(
+      db
+        .query<{ p: string; grant_rev: number; enabled: number }, [string]>(
+          "SELECT p,grant_rev,enabled FROM access_revision WHERE subject=?",
+        )
+        .all(hostId)
+        .map(({ p, grant_rev, enabled }) => [p, [grant_rev, enabled]]),
+    );
+  const all = (revision: number, enabled: number) =>
+    Object.fromEntries(
+      ["directory", "work", `host:${hostId}`, tracker, repo].map((p) => [
+        p,
+        [revision, enabled],
+      ]),
+    );
+  expect(access()).toEqual(all(1, 1));
+  const narrowed = { ...poller, sourceBindings: [binding("tracker")] };
+  expect(
+    await hub.admin.changeGrant({
+      hostId,
+      scope: narrowed,
+      ownerEligible: false,
+      actor: "operator",
+    }),
+  ).toMatchObject({ grantRevision: 2, scope: narrowed });
+  expect(access()).toEqual({ ...all(2, 1), [repo]: [2, 0] });
+  expect(await host.status()).toMatchObject({ scope: narrowed });
+  await hub.admin.revokeHost({ hostId, actor: "operator" });
+  expect(access()).toEqual(all(3, 0));
 });
 
 test("a revocation that stops halfway is not reported, and the next start finishes it", async () => {

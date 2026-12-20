@@ -13,6 +13,8 @@ export function createHostIdentity(options: HostIdentityOptions) {
     auth: hostAuth(context),
     handlers: { ...joinHandlers(context), ...hostHandlers(context) },
     administration: administration(context),
+    /** What a joining host pins before its first request. */
+    keyFingerprint: context.hubKeyFingerprint,
   };
 }
 

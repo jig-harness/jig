@@ -135,7 +135,12 @@ async function serve(
       fields: { listener, port: Number(url.port || 80) },
     });
   }
-  console.log(JSON.stringify({ listeners: hub.listeners }));
+  console.log(
+    JSON.stringify({
+      listeners: hub.listeners,
+      keyFingerprint: identity.keyFingerprint,
+    }),
+  );
   await stop.requested;
 }
 
