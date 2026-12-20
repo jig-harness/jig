@@ -74,15 +74,28 @@ export async function runHost(
   let poll = new AbortController();
   const considered = new Set<string>();
 
+  /** Take the first offer this host can have. True: an offer before it may be
+   * claimed later, so ask for it again. */
+  async function takeFirst(offers: readonly Offer[]): Promise<boolean> {
+    let isRefusedForNow = false;
+    for (const offer of offers) {
+      considered.add(offer.offerId);
+      const outcome = await attempts.take(offer, (renew) => {
+        renewNow = renew;
+      });
+      if (outcome === "done" || ending.aborted) return isRefusedForNow;
+      if (outcome === "refused") continue;
+      considered.delete(offer.offerId);
+      isRefusedForNow = true;
+    }
+    return isRefusedForNow;
+  }
+
   async function takeOne(offers: readonly Offer[]) {
     try {
-      for (const offer of offers) {
-        considered.add(offer.offerId);
-        const taken = await attempts.take(offer, (renew) => {
-          renewNow = renew;
-        });
-        if (taken || ending.aborted) break;
-      }
+      // The feed leaves out an offer that cannot be claimed yet. Should it
+      // serve one all the same, the pause keeps the claims apart.
+      if (await takeFirst(offers)) await pause(RETRY_MS, ending);
     } catch (error) {
       failure ??= { error };
       stopped.abort();
