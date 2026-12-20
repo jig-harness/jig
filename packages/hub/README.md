@@ -793,12 +793,12 @@ reopening never closes admissions again. A backup written under a faster clock
 moves the deadline past its latest outstanding effect or reservation, so
 admissions wait for that time.
 
-Only the host that consumed an effect can settle or escalate it, and only
-while its grant is enabled and unexpired. A restored effect of a host whose
+Only the host that consumed an effect can settle or escalate it over the
+network, and only while its grant is enabled and unexpired. A restored effect of a host whose
 grant was revoked or has expired therefore holds admissions until a newer
 enabled grant is applied and that host settles or escalates it. A restored
-effect of a host that never returns holds them until an administrator can
-resolve it, which this package does not yet offer. Until admissions reopen,
+effect that its host never escalated, because the host never returned, cannot
+be resolved by an administrator yet and goes on holding them. Until admissions reopen,
 the Hub also refuses every other host operation that does not settle, release
 or report, including credential refresh and a leave. Do not edit the
 database to release an effect.
@@ -869,7 +869,8 @@ retained hash chain. The host's current incarnation may settle or escalate an
 effect that an earlier one consumed. After a valid proof is overtaken, the reply includes the
 live tip and the host may re-sign once with a fresh request key. Use
 `escalateEffect` when the proof exceeds the chain limit. An escalated effect
-retains its settlement lock.
+retains its settlement lock until its host proves the exact outcome or
+`resolveEffect` records the owner's decision.
 
 `recordEffectEvidence` stores sensitive bytes in the independent anchor.
 SQLite and the replay log retain a digest and the minimum settlement records.
@@ -922,7 +923,7 @@ for them:
 | `effect.consume` | Spends the reservation once. The grant and the lease are checked again in the same transaction. |
 | `effect.reconcile` | Records what the host can prove: the effect happened, was refused, or never started. |
 | `effect.abandon` | Gives back a reservation that was never consumed. |
-| `effect.escalate` | Says that nobody can prove the outcome. The targets stay held for a person. |
+| `effect.escalate` | Says that the host cannot prove the outcome. The targets stay held until it can, or until the owner decides. |
 | `effect.status` | Returns the state of one of the host's own effects. |
 
 An effect with a proven outcome frees its targets, so one attempt can launch,
@@ -937,15 +938,45 @@ only, so the host must check the claimed repository itself.
 On the host, `effectLedger` in `packages/dispatcher/src/effects/ledger.ts` runs
 an effect. It writes a spent marker to a journal on disk before it hands the
 effect over. After a crash it reports each effect as applied, not started or
-uncertain, and it never repeats an uncertain one. One process holds the journal
+uncertain, and it never repeats an uncertain one. It looks for an uncertain
+effect again at each `recover` and each repeated `perform`. A commit or a pull
+request that it then finds settles the effect, also after the escalation. One
+process holds the journal
 at a time, so everything on a host that performs effects shares one ledger. An
 effect that fails three times in an attempt waits for a person.
 
-A launch that broke off can be tried again once a runtime fence proves that
-none of its processes is left. The Hub accepts the fence only if the name of
-the runtime handle contains the launch's invocation id.
+A launch that broke off is settled once its worker is proved gone, and the
+issue then goes on in a new attempt. The proof is a changed boot ID of the same
+machine, or a systemd service in which no process but the restarted dispatcher
+is left. The dispatcher must therefore run as a service of its own and start
+its workers as its children. Without that proof the launch stays held. The Hub
+accepts a runtime fence only if the name of the runtime handle contains the
+launch's invocation id.
 
-No command releases an escalated effect yet.
+### Decide an effect that nothing settles
+
+When the network or the host failed before a write, nothing at the destination
+proves that the write can no longer arrive. The effect then waits for the
+owner, who decides it on the server:
+
+```sh
+bun --no-env-file --no-install main.js resolve-effect hub.json
+bun --no-env-file --no-install main.js resolve-effect hub.json <id>
+```
+
+The first command lists the effects that wait, and the second shows one: the
+repository, the branch, the commit and the host. Look at the destination, then
+record what you verified in one of two ways:
+
+| Options after `<id>` | When |
+| --- | --- |
+| `--applied <result> --checked <text>` | The effect happened. The result is the reserved commit of a push, the number of a pull request, or how the worker of a launch ended. |
+| `--not-applied --checked <text> --sender <text> --destination <text>` | The write did not happen and no longer can. Say what you looked at, why nothing can still send it, and why it can no longer arrive. |
+
+The command never makes the effect. It frees the targets. After `--not-applied`
+the same attempt may make the write again, and an attempt that has ended no
+longer holds its issue. The Hub keeps a digest of your words in its database
+and the words in the independent evidence store.
 
 ## PostgreSQL setup
 

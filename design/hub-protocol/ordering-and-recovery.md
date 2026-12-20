@@ -408,6 +408,7 @@ stateDiagram-v2
   Uncertain --> Closed : effect.reconcile (confirmed-applied / definite-refusal / confirmed-absent)
   Uncertain --> Escalated : effect.escalate / proof invalid
   Escalated --> Closed : Admin CLI operator-resolved
+  Escalated --> Closed : effect.reconcile (confirmed-applied of a write / runtime-fence of a launch)
 ```
 
 **Successive review launches (`OP-WORK-04`).** Only a paged review may
@@ -561,7 +562,10 @@ Every consequential action (`launch`, `git.push`, `forge.write`, `tracker.write`
        launch exclusivity held); `launch-exited` (`workerRunId`, `exitCode`,
        `zeroLiveProcesses: true`, `exitedAtMs`) moves `running` → `settled`
        (releasing launch exclusivity while leaving the attempt open for
-       publication).
+       publication). A restarted dispatcher that finds the worker gone without
+       having seen it exit reports `exitCode: 255`. Only a changed boot ID of
+       the same machine, or a service control group that holds no process but
+       the dispatcher itself, shows that the worker is gone.
   2. **`definite-refusal` (`POST /v1/effect/reconcile`):** For authoritative
      synchronous rejection after local handoff on the **same `invocationId`**
      with transport retries disabled (e.g., `git push --force-with-lease`
@@ -665,7 +669,18 @@ Every consequential action (`launch`, `git.push`, `forge.write`, `tracker.write`
        deleting a ref before verifying outcome and never relying on token
        revocation plus a point-in-time read alone) alongside
        `externalCheckSummary`, `operatorId`, `reason` and `resolvedAtMs`. When
-       either proof is inconclusive, the operator keeps exclusivity held.
+       either proof is inconclusive, the operator keeps exclusivity held. It
+       applies to an external write only: a launch may have run, so the
+       operator ends it with `decision: "applied"`. The same attempt may then
+       reserve the absent write again, under a new reservation.
+
+An `escalated` effect keeps two ways out besides the operator's decision,
+because each proves the outcome beyond doubt: `confirmed-applied` for the exact
+external write, and `runtime-fence` for a launch. The host therefore keeps
+looking at the destination after it has escalated. The Hub refuses every other
+proof of an escalated effect with `409 reconciliation-proof-invalid`. Finding
+nothing at the destination still proves nothing, so the host never repeats an
+escalated write by itself.
 
 ## Host incarnation restart and fencing
 

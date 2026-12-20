@@ -129,12 +129,13 @@ function burnReply(value: unknown, didChange: boolean) {
  * take its targets. `evidence` is what proved the outcome. */
 export function releaseSettledEffect(
   tx: Queries,
-  input: Omit<EffectSettlement, "invocationId">,
+  input: Pick<EffectSettlement, "workId" | "attempt" | "reservationId">,
   status:
     | "settled"
     | "confirmed-applied"
     | "definite-refusal"
     | "confirmed-absent"
+    | "operator-resolved"
     | "abandoned",
   evidence: unknown = {},
 ) {

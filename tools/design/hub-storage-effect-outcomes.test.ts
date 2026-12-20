@@ -404,3 +404,84 @@ test("settling the last open effect lets the terminal attempt's issue be claimed
     value: { attempt: 2 },
   });
 });
+
+test("an escalated effect leaves only by its own strong proof or the owner's fitting decision", async () => {
+  using f = recoveryFixture();
+  using hub = await open(f);
+  const consume = await reserveLaunch(hub);
+  expect(await hub.consumeEffect(consume)).toMatchObject(accepted);
+  const { invocationId } = consume;
+  const verified = { externalCheckSummary: "The host shows no worker." };
+  const decision = {
+    reservationId,
+    invocationId,
+    operatorId: "owner",
+    decision: "applied",
+    targetRef: "killed",
+    ...verified,
+  } as const;
+  // Only an effect that its host gave up waits for a decision.
+  expect(await hub.resolveEffect(decision)).toEqual(unproven);
+  expect(
+    await hub.escalateEffect({ ...keyed(consume, "up"), reason: "crash" }),
+  ).toMatchObject(accepted);
+  expect(hub.escalatedEffects()).toEqual([reservationId]);
+  for (const [key, weak] of [
+    ["w0", started],
+    ["w1", exited],
+    [
+      "w2",
+      {
+        resolution: "definite-refusal",
+        refusalProof: {
+          kind: "launch-spawn-failed",
+          refusedAtMs: 203,
+          reason: "refused",
+        },
+      },
+    ],
+  ] as const)
+    expect(await hub.settleEffect(keyed(consume, key), weak)).toMatchObject({
+      ok: false,
+      code: "escalation-required",
+    });
+  for (const wrong of [
+    { ...decision, invocationId: second.invocation },
+    { ...decision, externalCheckSummary: " " },
+    {
+      ...decision,
+      decision: "absent",
+      senderExclusionProof: "The host is off.",
+      destinationExclusionProof: "Nothing runs.",
+    },
+  ] as const)
+    expect(await hub.resolveEffect(wrong)).toEqual(unproven);
+  expect(hub.effectStatus(reservationId)).toMatchObject({
+    state: "escalated",
+    exclusivityHeld: true,
+  });
+  expect(await hub.resolveEffect(decision)).toEqual(accepted);
+  expect(hub.escalatedEffects()).toEqual([]);
+  expect(hub.describedEffect(reservationId)).toMatchObject({
+    state: "operator-resolved",
+    reason: "crash",
+    operatorDecision: {
+      appliedEvidence: { proofKind: "runtime-exit", targetRef: "killed" },
+    },
+  });
+  // The attempt goes on without a second launch.
+  expect(
+    await reserve(hub, consume, {
+      effectKind: "launch",
+      target: {
+        workflow: "pickup",
+        model: "other",
+        workspaceDigest: push.patchDigest,
+        bindingAuthorityGeneration: 1,
+      },
+    }),
+  ).toMatchObject({ ok: false, code: "effect-forbidden" });
+  expect(
+    await reserve(hub, consume, { effectKind: "git.push", target: push }),
+  ).toMatchObject(accepted);
+});

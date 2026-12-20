@@ -9,6 +9,7 @@ import { type HostScope, isHostScope } from "@jig/protocol/contract";
 import type { Administration } from "../identity/index.ts";
 import { quarantineEnd } from "../server/quarantine.ts";
 import { RequestRefusal } from "../server/refusal.ts";
+import { effectCommands } from "./effect-commands.ts";
 import { type Input, InvalidCommand, text } from "./administration-input.ts";
 import { viewerCommands } from "./viewer-commands.ts";
 
@@ -37,6 +38,7 @@ function scopeIn(input: Input): HostScope {
 
 const commands: typeof viewerCommands = {
   ...viewerCommands,
+  ...effectCommands,
   joins: (operations) => operations.joins(),
   hosts: (operations) => operations.hosts(),
   approve: async (operations, input) => {

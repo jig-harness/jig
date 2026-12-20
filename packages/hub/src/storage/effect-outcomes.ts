@@ -110,7 +110,8 @@ function appliedState(
       proof.reviewPageResult === undefined
       ? "settled"
       : undefined;
-  return effect.status === "possibly-sent" && provesWrite(effect, proof)
+  return (effect.status === "possibly-sent" || effect.status === "escalated") &&
+    provesWrite(effect, proof)
     ? "confirmed-applied"
     : undefined;
 }
@@ -132,7 +133,8 @@ function provenState(
     case "confirmed-absent":
       // The other destinations need a fence this Hub verified, and it has none.
       // The handle's name ties the fence to this launch and to no other.
-      return effect.status === "possibly-started" &&
+      return (effect.status === "possibly-started" ||
+        (effect.status === "escalated" && effect.effect_kind === "launch")) &&
         reported.absenceEvidence.kind === "runtime-fence" &&
         reported.absenceEvidence.previousIncarnation === effect.boot &&
         effect.invocation &&
@@ -182,10 +184,15 @@ export function effectOutcomeOperations(
           if (replay.kind === "conflict") return conflict("key-reused");
           if (replay.kind === "prior")
             return { ...unchanged, state: replayedState(replay.outcome) };
-          if (effect.status === "escalated")
-            return conflict("escalation-required");
+          // An escalated effect takes the proof that it was made, or that its
+          // worker is gone. Anything weaker leaves it to the owner.
           const state = provenState(effect, reported);
-          if (!state) return conflict("reconciliation-proof-invalid");
+          if (!state)
+            return conflict(
+              effect.status === "escalated"
+                ? "escalation-required"
+                : "reconciliation-proof-invalid",
+            );
           const { resolution: _, ...evidence } = reported;
           if (state === "running")
             tx.run(

@@ -4,7 +4,13 @@
 import { Database } from "bun:sqlite";
 import { strict as assert } from "node:assert";
 import { randomBytes, createPrivateKey } from "node:crypto";
-import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import {
   type EffectHub,
@@ -21,6 +27,7 @@ import {
   effectLedger,
   type Observation,
 } from "../../packages/dispatcher/src/effects/ledger.ts";
+import { linuxRuntime } from "../../packages/dispatcher/src/effects/runtime.ts";
 import {
   createHubClient,
   type HostSigner,
@@ -123,6 +130,36 @@ export function destination(directory: string) {
   };
 }
 
+/** The stand-in for the host's machine: what Linux tells of its boot and of
+ * the processes in the dispatcher's service. It starts with a worker running. */
+export function machine(directory: string) {
+  const at = (name: string) => join(directory, "machine", name);
+  const unit = at("groups/user.slice/jig.service");
+  const write = (path: string, text: string) => writeFileSync(path, text);
+  function start(boot: string) {
+    mkdirSync(join(unit, "worker"), { recursive: true });
+    write(at("id"), "m".repeat(32));
+    write(at("boot"), `${boot}\n`);
+    write(at("group"), "0::/user.slice/jig.service\n");
+    write(at("groups/cgroup.controllers"), "");
+    write(join(unit, "cgroup.procs"), "");
+    write(join(unit, "worker", "cgroup.procs"), "4242\n");
+  }
+  if (!existsSync(unit)) start("boot-1");
+  return {
+    unit,
+    start,
+    processes: (pids: readonly number[], group = "worker") =>
+      write(join(unit, group, "cgroup.procs"), `${pids.join("\n")}\n`),
+    runtime: linuxRuntime({
+      machine: at("id"),
+      boot: at("boot"),
+      group: at("group"),
+      groups: at("groups"),
+    }),
+  };
+}
+
 export interface LedgerParts {
   readonly wrap?: (hub: EffectHub) => EffectHub;
   readonly observe?: (effect: EffectTry) => Observation;
@@ -160,6 +197,7 @@ export function openLedger(
     }),
     now,
     observe: async (effect) => observe(effect),
+    runtime: machine(directory).runtime,
   });
   return {
     ...ledger,
@@ -261,6 +299,7 @@ export async function attemptOnHub({ realTime = false } = {}) {
     lease,
     directory,
     destination: destination(directory),
+    machine: machine(directory),
     open: (parts?: LedgerParts) =>
       openLedger(directory, "hub", scratch.clock.now, parts),
     async [Symbol.asyncDispose]() {
