@@ -21,7 +21,8 @@ definitions. Refuse mismatches without attempting repair or downgrade.
 | 2 | Authority and inventory | Add the [recovery state](recovery.sql) tables |
 | 3 | Authority, inventory and recovery state | Add the [origin](origin.sql) table, which counts the commits of a run |
 | 4 | Authority, inventory, recovery state and origin | Add the [measurement](measurement.sql) tables, which hold what is left of trimmed evidence, how far the totals are stored and how far purges have come. Add the column `boundary` to `observation` and `charge`, which is null in the rows from before |
-| 5 | All of the above | Validate and reopen |
+| 5 | All of the above | Rebuild the `effect` table with its rows, so that a reservation that nobody consumed can be escalated and decided |
+| 6 | The same tables | Validate and reopen |
 
 Apply all missing steps and stamp the current version in one transaction.
 On interruption roll back the definitions, identity and version together.

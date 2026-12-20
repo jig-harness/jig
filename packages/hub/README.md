@@ -103,7 +103,8 @@ from loopback.
 
 A quarantined Hub serves, so `/ready` still answers 200. Its body adds a line:
 `quarantine-active until <time>`, or, when only a restored effect holds
-admissions, that it waits for restored effects to be settled or escalated.
+admissions, that it waits for restored effects to be settled, escalated or, for
+a revoked host, decided by the owner.
 Until then the Hub refuses admissions with `quarantine-active`, including a
 host's join, so enroll hosts after it ends. The server's `approve`, `grant`,
 `allow` and `token` commands are refused too, and so is a viewer who issues or
@@ -128,8 +129,8 @@ To restore it:
 1. Stop the Hub, and keep it from starting again by itself.
 2. Delete the database with its `-wal` and `-shm` files, and copy the backup to
    `databasePath`, owned by the service account.
-3. Open the copy with the `restore` command. It replays every decision the copy
-   misses, advances the [recovery epoch](../../GLOSSARY.md#recovery-epoch),
+3. Open the copy with the `restore` command. It first upgrades a backup that an
+   earlier version of the Hub wrote. It replays every decision the copy misses, advances the [recovery epoch](../../GLOSSARY.md#recovery-epoch),
    starts the quarantine of at least six minutes and exits. It opens no
    listener, and prints the new epoch and the end of the quarantine.
 4. Start the Hub.
@@ -248,7 +249,7 @@ then holds its enrollment in a private file below `~/.jig/dispatcher/`.
 | `approve hub.json <code> ...` | Approves one. `--scope` names a file with less than was asked; `--host` continues a revoked host's identity. |
 | `hosts hub.json` | Lists the enrolled and revoked hosts. |
 | `grant hub.json <host> --scope <file>` | Replaces what a host may do. Repeat `--owner-eligible` to keep it. |
-| `revoke hub.json host <host>` | Ends the enrollment, its credentials and an approval that the host has not used yet. |
+| `revoke hub.json host <host>` | Ends the enrollment, its credentials and an approval that the host has not used yet. The host's open effects then wait for [your decision](#decide-an-effect-that-nothing-settles), also when you revoke it again. |
 
 | On the host, with `--instance <id>` | What it does |
 | --- | --- |
@@ -1207,11 +1208,12 @@ admissions wait for that time.
 
 Only the host that consumed an effect can settle or escalate it over the
 network, and only while its grant is enabled and unexpired. A restored effect of a host whose
-grant was revoked or has expired therefore holds admissions until a newer
-enabled grant is applied and that host settles or escalates it. A restored
-effect that its host never escalated, because the host never returned, cannot
-be resolved by an administrator yet and goes on holding them. Until admissions reopen,
-the Hub also refuses every other host operation that does not settle, release
+grant has expired therefore holds admissions until a newer
+enabled grant is applied and that host settles or escalates it. When the host
+never returns, revoke it, also if it is revoked already. Its open effects are
+then escalated, and those that the Hub had let it begin go on holding
+admissions until you [decide them](#decide-an-effect-that-nothing-settles).
+Until admissions reopen, the Hub also refuses every other host operation that does not settle, release
 or report, including credential refresh and a leave. Do not edit the
 database to release an effect.
 
@@ -1524,6 +1526,16 @@ The command refuses a launch, because the server cannot see the processes of a
 host. Restart the dispatcher's service on the host instead. If the launch is
 still held after that, restart the host's machine. Until the host has proved
 the end of the launch, the launch keeps its issue held.
+
+A host that never returns proves nothing. Make sure that its machine is off or
+that no agent runs on it any more, then `revoke` the host. That gives you every
+effect it left open, with the reason `host-revoked`, and frees nothing by
+itself. Decide each one: a launch with `--not-applied` once nothing of it can
+run any more, and also a reservation without an invocation, which the Hub never
+let the host begin. They stay yours to decide when you approve the same host
+again: it can prove nothing about what it left before. A host that leaves by
+itself keeps its open effects as they are until you revoke it, but one that it
+had escalated before is yours to decide from then on.
 
 ## PostgreSQL setup
 

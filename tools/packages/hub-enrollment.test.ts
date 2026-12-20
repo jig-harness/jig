@@ -9,22 +9,12 @@ import { joinHub } from "../../packages/dispatcher/src/enrollment/join.ts";
 import type { HostedRecoveryLog } from "../../packages/hub/src/recovery-log/port.ts";
 import {
   openHubStorage,
-  type RecoveredHubStorage,
   repoPartition,
   trackerPartition,
 } from "../../packages/hub/src/storage/index.ts";
-import {
-  canonicalDigest,
-  journalGenesis,
-} from "../../packages/protocol/src/effect-journal.ts";
+import { observation } from "../design/hub-storage-fixture.ts";
+import { reserveLaunch } from "./hub-enrollment-effects.ts";
 import { isHostHelloReply } from "../../packages/protocol/src/contract/entry.ts";
-import {
-  assignment,
-  branch,
-  observation,
-  trusted,
-} from "../design/hub-storage-fixture.ts";
-import { chainLink } from "../design/hub-storage-recovery-fixture.ts";
 import traces from "../formal/fixtures/hub-storage-quint-traces.json";
 import {
   enrollmentScratch,
@@ -398,104 +388,6 @@ test("an unused replacement is repeated for its key and leaves the old key worki
   expect(await host.status()).toMatchObject({ grantRevision: 1 });
 });
 
-/** Offer, claim and reserve one launch, and return what would start it. */
-async function reserveLaunch(
-  hub: RecoveredHubStorage,
-  host: { hostId: string; boot: string; grantRevision: number },
-  nowMs: number,
-  id: string,
-) {
-  const runner = { ...host, nowMs };
-  const ok = { ok: true } as const;
-  expect(
-    await hub.recordSourceObservation({
-      ...trusted,
-      kind: "tracker",
-      observation: { ...observation, itemId: id },
-    }),
-  ).toMatchObject(ok);
-  const input = hub.nextSourceInvalidation(
-    trackerPartition(observation.sourceInstanceId),
-  );
-  assert(input);
-  expect(await hub.applySourceInvalidation(input)).toMatchObject(ok);
-  expect(await hub.confirmSourceInvalidation(input, nowMs)).toMatchObject(ok);
-  const target = { ...branch, ref: `refs/heads/${id}` };
-  expect(
-    await hub.recordWorkOffer({
-      ...runner,
-      workId: id,
-      offerId: id,
-      target: id,
-      evidenceRevision: 1,
-      evaluation: 1,
-      remaining: 1,
-      expiresAtMs: nowMs + 500,
-      targets: [target, { ...assignment, itemId: id }],
-      inputs: [input],
-    }),
-  ).toMatchObject(ok);
-  const claim = {
-    ...runner,
-    workId: id,
-    expectedEvidenceRevision: 1,
-    evaluationGeneration: 1,
-    authorityGeneration: 1,
-    id: `claim-${id}`,
-    offerId: id,
-    leaseId: `lease-${id}`,
-    expiresAtMs: nowMs + 900,
-  };
-  expect(await hub.claimWork(claim)).toMatchObject(ok);
-  const journal = {
-    instanceId: "hub",
-    hostId: host.hostId,
-    incarnation: host.boot,
-  };
-  const genesis = journalGenesis(journal);
-  const effect = {
-    effectKind: "launch",
-    workId: id,
-    attempt: 1,
-    target: {
-      workflow: "pickup",
-      model: "local",
-      workspaceDigest: genesis,
-      bindingAuthorityGeneration: 1,
-    },
-  } as const;
-  const reservationId = canonicalDigest(id).slice(-32);
-  expect(
-    await hub.reserveEffect({
-      ...claim,
-      ...effect,
-      id: `reserve-${id}`,
-      reservationId,
-      effectDigest: canonicalDigest(effect),
-      exclusiveTargets: [target],
-      evidenceDeadlineAtMs: nowMs + 890,
-    }),
-  ).toMatchObject(ok);
-  const invocationId = canonicalDigest(reservationId).slice(-32);
-  const pending = chainLink(
-    1,
-    genesis,
-    "consume-pending",
-    reservationId,
-    invocationId,
-  );
-  return {
-    ...claim,
-    id: `consume-${id}`,
-    attempt: 1,
-    reservationId,
-    invocationId,
-    journalTipSeq: pending.seq,
-    journalTipDigest: pending.entryDigest,
-    anchorExtension: [pending],
-  };
-}
-
 test("the Quint revocation race ends in a refusal, and only a fresh request passes", async () => {
   const trace = traces.traces.find(
     ({ fault }) => fault === "fault-enabled-only",
@@ -583,7 +475,7 @@ test("the Quint revocation race ends in a refusal, and only a fresh request pass
           code: "grant-stale",
         });
         expect(hub.hub.effectStatus(prepared.reservationId)?.state).toBe(
-          "reserved",
+          "escalated",
         );
         break;
       default:
