@@ -187,7 +187,10 @@ recognize is a finding to rewrite or excuse, never a pass.
   that case its condition is exactly `!cancelled() &&
   !(github.event.pull_request.state == 'closed' && <the test>)`, with the
   configured hold label in the test. The hold sentinel still runs on open
-  pull requests, and reopening starts a real run on the head.
+  pull requests, and reopening starts a real run on the head. If the required
+  job uses this guard and the sentinel is a direct dependency, the required
+  job needs a step with `if: needs.<job>.result == 'failure'` and
+  `run: exit 1` whose failure fails the job.
 - `ci-hold-sentinel`: some job of a pull-request workflow that holds a
   required check fails while the label is present, and its failure reaches
   that check. The job is the required job, or one the required job needs

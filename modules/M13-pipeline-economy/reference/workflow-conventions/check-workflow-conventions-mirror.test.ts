@@ -117,6 +117,26 @@ test("the closed-mirror guard still lets a directly needed sentinel fail the ver
   );
 });
 
+test("the closed-mirror guard does not count a dependency whose failure the verdict ignores", () => {
+  for (const step of [
+    "",
+    "      - if: needs.e2e.result == 'failure'\n        run: exit 1\n",
+    "      - if: needs.hold.result == 'failure'\n        run: exit 0\n",
+    "      - if: needs.hold.result == 'failure'\n        run: exit 1\n        continue-on-error: true\n",
+  ]) {
+    const result = run([
+      "--root",
+      mirrored({
+        verdictIf: CLOSED_VERDICT_IF,
+        verdictSteps: step + MIRROR_STEP + JUDGE_STEP,
+        separateSentinel: true,
+      }),
+    ]);
+    exits(result, 1, "the verdict ignores the direct hold sentinel");
+    expect(rulesOf(result.err)).toEqual(["ci-hold-sentinel"]);
+  }
+});
+
 test("a workflow that skips on other labels' events needs a step that repeats the real result", () => {
   failsMirror(
     mirrored({ verdictSteps: `${SENTINEL_STEP}      - run: make verdict\n` }),

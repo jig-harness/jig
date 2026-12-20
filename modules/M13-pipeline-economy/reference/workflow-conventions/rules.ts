@@ -13,6 +13,7 @@ import {
   condition,
   conjuncts,
   escapeRegExp,
+  failsOnDependency,
   failsOnError,
   isPullRequest,
   lineOf,
@@ -750,7 +751,8 @@ function missingEvents(
 
 /** The jobs whose failure fails a required check: the required jobs, and
  * the jobs an aggregator needs directly when it judges those results while
- * the pull request is held. A job
+ * the pull request is held. With the closed-mirror guard the aggregator
+ * must explicitly fail on a failed dependency. A job
  * reached only through another can have its failure absorbed there (an
  * intermediary on `!cancelled()` that succeeds anyway), and a required job on
  * any other condition is skipped by a failed need, which counts as passing;
@@ -761,9 +763,11 @@ function gating(wf: Workflow, settings: Settings, label: string): Job[] {
   for (const job of requiredJobs(wf, settings)) {
     reached.add(job);
     if (!runsWhileHeld(job, label) || !failsOnError(job.def)) continue;
+    const skipsClosedMirrors = closedMirrorVerdict(condition(job), label);
     for (const id of needs(job)) {
       const needed = byId.get(id);
-      if (needed) reached.add(needed);
+      if (needed && (!skipsClosedMirrors || failsOnDependency(job, id)))
+        reached.add(needed);
     }
   }
   return [...reached];

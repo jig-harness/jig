@@ -155,3 +155,18 @@ export const failsOnError = (def: Record<string, unknown>) =>
 // inputs.ts has checked the shape: `steps` is a list of maps.
 export const steps = (job: Job) =>
   (job.def.steps as Record<string, unknown>[] | undefined) ?? [];
+
+/** Whether the job explicitly fails on a direct dependency's failure. */
+export function failsOnDependency(job: Job, id: string): boolean {
+  const failed = new RegExp(
+    `^needs\\.${escapeRegExp(id)}\\.result\\s*==\\s*'failure'$`,
+  );
+  return steps(job).some(
+    (step) =>
+      typeof step.if === "string" &&
+      failed.test(bare(step.if)) &&
+      typeof step.run === "string" &&
+      step.run.trim() === "exit 1" &&
+      failsOnError(step),
+  );
+}
