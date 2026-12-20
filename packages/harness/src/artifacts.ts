@@ -40,7 +40,7 @@ const ARTIFACT_BYTES = 64 << 20;
 const STRUCTURED_BYTES = 16 << 20;
 
 const unusable = (problem: string) =>
-  refuse("internal-defect", `the agent's files: ${problem}`);
+  refuse("proposal-mismatch", `the agent's files: ${problem}`);
 
 /** Why the listed kinds and names are not the order's. */
 function listProblem(
@@ -117,7 +117,10 @@ export function collectArtifacts(
     });
     if (!bytes.ok) return unusable(bytes.reason);
     if (isDiscarded(outputDir, bytes.value, secrets))
-      return unusable(`the ${kind} file held the agent's sign-in`);
+      return refuse(
+        "internal-defect",
+        `the agent's files: the ${kind} file held the agent's sign-in`,
+      );
     if (holds !== undefined) {
       const content = contentOf(bytes.value, holds);
       if ("problem" in content)

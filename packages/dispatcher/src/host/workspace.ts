@@ -1,6 +1,7 @@
 // Scope: the directory of one attempt: a worktree of the bound repository at
-// the offered commit, an empty place for what the agent leaves, and the frozen
-// snapshots of the evidence. The harness checks all three again.
+// the offered commit with its dependencies, an empty place for what the agent
+// leaves, and the frozen snapshots of the evidence. The harness checks all
+// three again.
 import { createHash } from "node:crypto";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -8,6 +9,7 @@ import {
   isWorkerSnapshotFile,
   type WorkerSnapshotFile,
 } from "@jig/protocol/worker-files";
+import { installDependencies } from "./dependencies.ts";
 import type { Grant } from "./hub.ts";
 import { ProgramFailed, runTool } from "./process.ts";
 import type { Offer } from "./slot.ts";
@@ -57,6 +59,7 @@ export function attemptWorkspace(git: string, clone: string, root: string) {
       }
       const at = join(root, WORKSPACE);
       await inClone(["worktree", "add", "--detach", at, baseSha], signal);
+      await installDependencies(root, at, signal);
     },
 
     /** Freeze what the evidence says now, and how an order names the file. */

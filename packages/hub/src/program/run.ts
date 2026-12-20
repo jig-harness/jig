@@ -154,7 +154,11 @@ async function serve(
       : undefined;
   const identityOptions = {
     hub: authority,
-    instance: storage.instance,
+    // A restore moved the generation past the one in the configuration.
+    instance: {
+      ...storage.instance,
+      generation: anchor.authorityGeneration,
+    },
     signingKey: config.signingKey,
     dashboardOrigin: server.dashboardOrigin,
     now: clock.wallMs,

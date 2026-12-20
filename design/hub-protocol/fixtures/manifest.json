@@ -1302,6 +1302,12 @@
       "description": "admin.effect.resolve decision applied carrying authoritative appliedEvidence without absence proofs"
     },
     {
+      "path": "accepted/admin-effect-resolve-absent-reservation.json",
+      "schemaRef": "effects.schema.json#/$defs/adminEffectResolveCommand",
+      "expect": "accept",
+      "description": "admin.effect.resolve decision absent for an unconsumed reservation naming no invocation with both exclusion proofs"
+    },
+    {
       "path": "accepted/viewer-token-refresh.json",
       "schemaRef": "identity.schema.json#/$defs/viewerTokenRefreshRequest",
       "expect": "accept",
@@ -1731,6 +1737,104 @@
         "pattern"
       ],
       "expectedInstancePath": "/traceparent"
+    },
+    {
+      "path": "accepted/merge-wish-when-ready.json",
+      "schemaRef": "viewer.schema.json#/$defs/mergeWishRequest",
+      "expect": "accept",
+      "description": "A person switches on Merge when ready at the head they saw"
+    },
+    {
+      "path": "accepted/merge-wish-second-look.json",
+      "schemaRef": "viewer.schema.json#/$defs/mergeWishRequest",
+      "expect": "accept",
+      "description": "A single press that repeats the digest of the protected paths the person looked at"
+    },
+    {
+      "path": "accepted/merge-withdraw.json",
+      "schemaRef": "viewer.schema.json#/$defs/mergeWithdrawRequest",
+      "expect": "accept",
+      "description": "A person withdraws a merge wish without naming a revision"
+    },
+    {
+      "path": "accepted/merge-show.json",
+      "schemaRef": "viewer.schema.json#/$defs/mergeShowRequest",
+      "expect": "accept",
+      "description": "The dashboard reads the merge state of one pull request"
+    },
+    {
+      "path": "accepted/merge-status.json",
+      "schemaRef": "viewer.schema.json#/$defs/mergeStatusReply",
+      "expect": "accept",
+      "description": "A batch: a switch that waits, one that ended and one protected change, with counts in place of lists"
+    },
+    {
+      "path": "accepted/merge-status-single.json",
+      "schemaRef": "viewer.schema.json#/$defs/mergeStatusReply",
+      "expect": "accept",
+      "description": "One pull request, with its findings and protected paths in full"
+    },
+    {
+      "path": "accepted/merge-check-order.json",
+      "schemaRef": "worker.schema.json#/$defs/mergeCheckOrder",
+      "expect": "accept",
+      "description": "A merge check pinned to one head and one base"
+    },
+    {
+      "path": "accepted/merge-check-proposed.json",
+      "schemaRef": "worker.schema.json#/$defs/mergeCheckProposedReply",
+      "expect": "accept",
+      "description": "A pass that names the files it relied on"
+    },
+    {
+      "path": "rejected/merge-wish-without-head.json",
+      "schemaRef": "viewer.schema.json#/$defs/mergeWishRequest",
+      "expect": "reject",
+      "description": "Rejects a merge wish that does not name the head the person saw",
+      "expectedKeywords": [
+        "required"
+      ],
+      "expectedInstancePath": "/payload"
+    },
+    {
+      "path": "rejected/merge-wish-unknown-mode.json",
+      "schemaRef": "viewer.schema.json#/$defs/mergeWishRequest",
+      "expect": "reject",
+      "description": "Rejects a merge wish that asks to bypass the conditions",
+      "expectedKeywords": [
+        "enum"
+      ],
+      "expectedInstancePath": "/payload/mode"
+    },
+    {
+      "path": "rejected/merge-wish-names-actor.json",
+      "schemaRef": "viewer.schema.json#/$defs/mergeWishRequest",
+      "expect": "reject",
+      "description": "Rejects a merge wish that names who asks: the Hub takes that from the session",
+      "expectedKeywords": [
+        "additionalProperties"
+      ],
+      "expectedInstancePath": "/payload"
+    },
+    {
+      "path": "rejected/merge-check-proposed-with-patch.json",
+      "schemaRef": "worker.schema.json#/$defs/mergeCheckProposedReply",
+      "expect": "reject",
+      "description": "Rejects a merge check that hands back a change",
+      "expectedKeywords": [
+        "additionalProperties"
+      ],
+      "expectedInstancePath": "/payload"
+    },
+    {
+      "path": "rejected/merge-status-partial-paths.json",
+      "schemaRef": "viewer.schema.json#/$defs/mergeStatusReply",
+      "expect": "reject",
+      "description": "Rejects one protected path beside a count of two: an answer carries the whole list or only its count",
+      "expectedKeywords": [
+        "oneOf"
+      ],
+      "expectedInstancePath": "/payload/items/0/protectedPaths"
     }
   ]
 }

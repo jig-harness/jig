@@ -138,7 +138,8 @@ bun test ./tools/formal/
 
 With [elan](https://lean-lang.org/install/) installed, compile all proofs and
 verify that [vectors/delegated-merge.json](vectors/delegated-merge.json),
-[vectors/drive-pr-lease.json](vectors/drive-pr-lease.json) and
+[vectors/drive-pr-lease.json](vectors/drive-pr-lease.json),
+[vectors/hub-revocation.json](vectors/hub-revocation.json) and
 [vectors/hub-admission.json](vectors/hub-admission.json) are fresh:
 
 ```sh
@@ -235,11 +236,16 @@ at that step, and stops the case there:
 | Receipt withheld | After a revocation or a lease expiry, the Hub still issues the receipt of an admission it committed before. | Refuses to sign it. The host sees a lost reply. |
 | Settlement refused after revocation | A burn attestation still settles the effect of a host whose grant is revoked, and the effect can still escalate. | Refuses `grant-stale`, since a settlement or an escalation must present the host's enabled grant. The effect keeps its exclusive target, and the host can settle it once it has a new grant. |
 
-The second boundary records a disagreement that is still open. Only a host can
-escalate, and an administrator resolves only an escalated effect, so an effect
-whose host never gets a new grant keeps its target for good. The protocol
-catalog does not list `grant-stale` as an answer to either, so the work
-that builds reconciliation
+The second boundary concerns a grant disabled on its own. The separate
+`host-revocation` stage replays [Lean's revocation trace](vectors/hub-revocation.json)
+against an enrolled host. The [model](JigFormal/HubAdmission/Revocation.lean)
+applies revocation to each independent target. The administrator revokes
+the host with one launch reserved and another possibly started. Both
+escalate together. The replay compares both states and the held targets after
+each administrator resolution, with no further host action.
+
+For a disabled grant alone, the protocol catalog does not list `grant-stale` as
+an answer to host settlement or escalation, so the work that builds reconciliation
 ([#3560](https://github.com/jig-harness/jig/issues/3560)) decides whether the
 model or storage changes. Until then the gate pins what storage does now.
 

@@ -127,7 +127,8 @@ Detailed specifications for Boundaries 1, 2 and 3. See
 - **Permission:** Hub server OS administrator
 - **Preconditions:** Target enrollment, viewer or viewer token exists (or idempotently already revoked)
 - **State transition / Durable decision point:** Under directory writer lock: append to authorization ledger, block new admissions and reject active/staged credentials or viewer tokens, close held polls, disable old `grantRevision` and leases in every affected partition (`OP-EFF-07`), then commit revocation confirmation and durable fence
-- **Allowed effects:** Immediately blocks future admissions and viewer reads; any already-consumed effect retains its exclusivity lock until settled (`OP-EFF-04`)
+  - A host revocation, also a repeated one, moves that host's `reserved`, `possibly-started`, `running` and `possibly-sent` effects to `escalated` in the same transaction and recovery log entry, with the reason `host-revoked`. Each keeps its target. A host's own `host.leave` (`OP-ID-08`) does not
+- **Allowed effects:** Immediately blocks future admissions and viewer reads. Never settles, releases or retries an effect; an administrator resolves each one (`OP-EFF-04`)
 - **Transport / Route & Proof:** Local server admin CLI; audited in `hub_enrollment_audit`
 - **Limits, Timeouts & Retries:** Idempotent; fails closed (`recovery-paused`) if external ledger append is unconfirmed
 - **Coded failure modes:** `invalid-request`, `not-found`, `recovery-paused`, `internal-defect`
@@ -644,7 +645,9 @@ and disables the corresponding action. Never infer permission from a field.
   number and revision must match the row. Require `checking: false`,
   `mergeReadiness: "ready"` and a live `readinessExpiresAtMs`. On any
   change of head, base or readiness, drop the target and confirmation.
-  Treat `mergeCommand` as display text only. Never offer merge on a phone.
+  Treat `mergeCommand` as display text only. Never offer this merge, sent
+  with a token the browser holds, on a phone. A merge the Hub carries out
+  ([merge-from-dashboard.md](../merge-from-dashboard.md)) may be asked for there.
 - **Inbox.** For an actionable `needs-decision` card, project `decision`
   with matching `occurrenceId` and `questionDigest`, the station address
   (`receiver`), decision `key`, typed `destination` (pull in the card's
@@ -893,3 +896,45 @@ Complete CLI exit-code table (`jig hub * --json` / `--jsonl`):
 - **Transport / Route & Proof:** `POST /feed/fleet/hosts` (`feed`/`auth`) & `POST /mcp` (`hub_host_capacity`)
 - **Limits, Timeouts & Retries:** Response max 1 MiB; 2s deadline; safe idempotent retry; grant change between page construction and reply emission fails closed with `403 grant-changed`
 - **Coded failure modes:** `invalid-request`, `cursor-invalid`, `unauthorized`, `token-revoked`, `outside-scope`, `grant-stale`, `grant-changed`, `rate-limited`, `recovery-paused`, `internal-defect`
+
+### `OP-VIEW-16` — `merge.wish` (`v: 1`)
+
+- **Disposition / Scope:** `new` · `later`
+- **Owner:** `hub`
+- **Sender → Recipient / Audience:** Dashboard app → Hub · `feed` or `auth`. The `jig hub` command line and MCP have no such verb
+- **Hub instance / Subject:** Listener-bound `instanceId` · one pull request of one `workId`
+- **Permission:** The `work.merge` viewer capability, which the build adds to `viewerCapability`; `work.operate` does not include it. `principalKind: human` through the person's own dashboard session: a service token, a command-line token and an MCP token get `403 outside-scope`. The Hub refuses every wish (`403 effect-forbidden`) while a host that runs agents has not shown that they can neither read nor use such a session
+- **Preconditions:** Same-origin session with exact `Origin` and `X-Jig-Csrf`; `expectedHeadSha`, `expectedBaseRef` and `expectedEvidenceRevision` still current (`409 stale-revision`); `mode` still offered by the repository's policy (`409 stale-revision`); for a change to protected paths, `mode` is not `when-ready`, the browser's headers show a computer, `protectedPathsDigest` equals the digest shown, and the change has at most 50 protected paths, which is what one answer can show (`403 effect-forbidden`); a merge identity is set up (`403 effect-forbidden`); no live wish and no unresolved merge for this pull request (`409 exclusivity-held`); no hold or stop on the work (`409 work-stopped`); the head has not failed a merge check (`403 effect-forbidden`)
+- **State transition / Durable decision point:** Records one [merge wish](../../GLOSSARY.md#merge-wish) with its mode, head, base, actor, time limit and recovery epoch, and returns `request.recorded`. The [dashboard-authorized effect contract](../merge-from-dashboard.md#how-it-merges) requires `effect.reserve` and `effect.consume` against current wish authority and evidence
+- **Allowed effects:** Offers a merge check (`OP-WORK-11`) and then one dashboard-authorized merge at the wished head. A `when-ready` wish follows new heads that Jig itself pushed
+- **Transport / Route & Proof:** `POST /feed/merge/wish` (`feed`/`auth`)
+- **Limits, Timeouts & Retries:** Body max 8 KiB; 2s deadline; safe retry of an unanswered request with the same `idempotencyKey`. A request sent again after `stale-revision` has another payload and so takes a new key. A `merge` or `check-and-merge` wish ends after 1 hour, a `when-ready` wish after 7 days
+- **Coded failure modes:** `invalid-request`, `unauthorized`, `token-revoked`, `csrf-failed`, `outside-scope`, `grant-stale`, `not-found`, `stale-revision`, `effect-forbidden`, `exclusivity-held`, `work-stopped`, `key-reused`, `rate-limited`, `hub-busy`, `recovery-paused`, `internal-defect`
+
+### `OP-VIEW-17` — `merge.withdraw` (`v: 1`)
+
+- **Disposition / Scope:** `new` · `later`
+- **Owner:** `hub`
+- **Sender → Recipient / Audience:** Dashboard app → Hub · `feed` or `auth`
+- **Hub instance / Subject:** Listener-bound `instanceId` · the `requestId` of one merge wish
+- **Permission:** `work.merge` or `work.operate` on the repository, `principalKind: human`; anyone who may stop the work may withdraw another person's wish
+- **Preconditions:** Same-origin session with exact `Origin` and `X-Jig-Csrf`. No expected revision, so a moving pull request never blocks a withdrawal
+- **State transition / Durable decision point:** Ends the wish with the reason `withdrawn` and returns `request.recorded`. Withdrawal and `effect.consume` commit in the same partition, so one of them comes first: once the merge effect is consumed the answer is `409 already-consumed`. A wish that has already ended returns `request.recorded` again
+- **Allowed effects:** Cancels a running merge check through `OP-WORK-10` and abandons an unconsumed reservation through `OP-EFF-08`
+- **Transport / Route & Proof:** `POST /feed/merge/withdraw` (`feed`/`auth`)
+- **Limits, Timeouts & Retries:** Body max 4 KiB; 2s deadline; safe retry with the same `idempotencyKey`
+- **Coded failure modes:** `invalid-request`, `unauthorized`, `token-revoked`, `csrf-failed`, `outside-scope`, `grant-stale`, `not-found`, `already-consumed`, `key-reused`, `rate-limited`, `hub-busy`, `recovery-paused`, `internal-defect`
+
+### `OP-VIEW-18` — `merge.show` (`v: 1`)
+
+- **Disposition / Scope:** `new` · `later`
+- **Owner:** `hub`
+- **Sender → Recipient / Audience:** Dashboard app → Hub · `feed` or `auth`
+- **Hub instance / Subject:** Listener-bound `instanceId` · up to 50 `workId`s
+- **Permission:** `work.read`. A viewer without `work.merge` gets `button: "none"`, `whenReady: "unavailable"` and `unavailable: "not-permitted"`, with the waiting reasons still shown
+- **Preconditions:** 1 to 50 distinct `workIds`
+- **State transition / Durable decision point:** Read-only answer `merge.status` with one `mergeControl` for each pull request of the requested items: the button and switch on offer, what it waits for, the protected paths it changes, its live or most recent wish and its last merge check with whether that still holds (`current`). Only an answer for a single `workId` carries the check's findings and the protected paths themselves; a longer one carries their counts (`findingCount`, `total`). `protectedPaths` holds the whole list or only its count, never both, and above 50 paths only the count. `digest` is the SHA-256 of the list as canonical JSON, sorted by code point; the app recomputes it and offers no confirmation when it differs
+- **Allowed effects:** Display only. A shown button admits nothing; `merge.wish` evaluates everything again
+- **Transport / Route & Proof:** `POST /feed/merge/show` (`feed`/`auth`). A wish or check changes without a new `evidenceRevision`, so the app asks again after every `viewer.changes` answer for the rows on screen that have a live wish, at most 30 seconds apart, and after each of its own commands. No feed message changes
+- **Limits, Timeouts & Retries:** Response max 1 MiB; 2s deadline; safe idempotent retry. Items the grant does not cover are left out
+- **Coded failure modes:** `invalid-request`, `unauthorized`, `token-revoked`, `outside-scope`, `grant-stale`, `rate-limited`, `recovery-paused`, `internal-defect`

@@ -100,7 +100,7 @@ export const CONTENT_CHECKS: ContentChecks = {
 };
 
 const unusable = (problem: string) =>
-  refuse("internal-defect", `the agent's result: ${problem}`);
+  refuse("proposal-mismatch", `the agent's result: ${problem}`);
 
 type Own = Outcome<Readonly<Record<string, unknown>>>;
 type Payload<K extends OrderName> = Extract<Order, { kind: K }>["payload"];

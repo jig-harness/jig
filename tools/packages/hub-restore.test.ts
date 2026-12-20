@@ -24,7 +24,13 @@ import {
 import type { HostedRecoveryLog } from "../../packages/hub/src/recovery-log/port.ts";
 import { openAlone } from "../../packages/hub/src/storage/alone.ts";
 import { writeBackup } from "../../packages/hub/src/storage/backup.ts";
+import { writeApplicationId } from "../../packages/hub/src/storage/origin.ts";
 import { provision } from "../../packages/hub/src/storage/program.ts";
+import {
+  BACKUP_APPLICATION_ID,
+  HUB_APPLICATION_ID,
+  HUB_SCHEMA_VERSION,
+} from "../../packages/hub/src/storage/version.ts";
 import { grant } from "../design/hub-storage-fixture.ts";
 import { hubFiles, type Step } from "./hub-restore-fixture.ts";
 import { openLocalRecoveryAnchor } from "./recovery-log/local-anchor.ts";
@@ -140,6 +146,82 @@ test("a restore takes a later partition and its rows from the recovery log", () 
   expect(hub.restore()).toMatchObject({ epoch: 1, added: 1 });
   expect(rows()).toEqual(complete);
   expect(hub.start()).toMatchObject({ epoch: 1, added: 1 });
+});
+
+test("a restore upgrades a marked backup from an earlier schema", () => {
+  const dir = mkdtempSync(join(tmpdir(), "jig-hub-restore-"));
+  try {
+    const { storage } = hubFiles(dir);
+    const { databasePath, instance } = storage;
+    {
+      using db = new Database(databasePath);
+      for (const name of [
+        "0001_authority.sql",
+        "0002_inventory.sql",
+        "0003_recovery.sql",
+        "0004_origin.sql",
+      ])
+        db.exec(
+          readFileSync(
+            new URL(
+              `../../packages/hub/src/storage/migrations/${name}`,
+              import.meta.url,
+            ),
+            "utf8",
+          ),
+        );
+      db.exec(`INSERT INTO instance_root VALUES (1,'${instance.instanceId}',1,'${instance.manifestDigest}',1);
+        INSERT INTO partition_head VALUES ('directory','directory',0,NULL,NULL),('work','work',0,NULL,NULL);
+        INSERT INTO work_order VALUES ('work','w','target',1,1,NULL,1,'{}');
+        INSERT INTO attempt VALUES ('work','w',1,'host','boot',1,'lease',1000,NULL,NULL,NULL,1);
+        INSERT INTO effect VALUES ('work','r','w',1,NULL,'launch','{}','digest',1000,'reserved','{}',NULL);
+        INSERT INTO exclusive_target VALUES ('work','branch','ref','w',1,'r');
+        INSERT INTO effect_recovery VALUES ('work','r',1,999,NULL,NULL,NULL);
+        INSERT INTO effect_evidence VALUES ('work','r',1,'digest');
+        PRAGMA user_version = 4`);
+    }
+    writeApplicationId(databasePath, BACKUP_APPLICATION_ID);
+    const restore = Bun.spawnSync(
+      [process.execPath, "--no-env-file", fixture, dir, "restore"],
+      { timeout: 20_000 },
+    );
+    expectSpawnExit(restore, 0, "Hub");
+    expect(JSON.parse(restore.stdout.toString())).toMatchObject({
+      epoch: 1,
+      quarantined: true,
+      decisions: 0,
+    });
+    {
+      using db = new Database(databasePath, { readonly: true });
+      expect(db.query("PRAGMA user_version").get()).toEqual({
+        user_version: HUB_SCHEMA_VERSION,
+      });
+      expect(db.query("PRAGMA application_id").get()).toEqual({
+        application_id: HUB_APPLICATION_ID,
+      });
+      expect(db.query("PRAGMA foreign_key_check").all()).toEqual([]);
+      expect(db.query("SELECT reservation,status FROM effect").all()).toEqual([
+        { reservation: "r", status: "reserved" },
+      ]);
+      expect(
+        db.query("SELECT reservation FROM exclusive_target").all(),
+      ).toEqual([{ reservation: "r" }]);
+      expect(
+        db.query("SELECT reservation,revision FROM effect_evidence").all(),
+      ).toEqual([{ reservation: "r", revision: 1 }]);
+    }
+    const start = Bun.spawnSync(
+      [process.execPath, "--no-env-file", fixture, dir, "reconcile"],
+      { timeout: 20_000 },
+    );
+    expectSpawnExit(start, 0, "Hub");
+    expect(JSON.parse(start.stdout.toString())).toMatchObject({
+      epoch: 1,
+      decisions: 0,
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 const running: [Step[], Step[]][] = [
@@ -380,6 +462,67 @@ test.each(["readPartitions", "readTail", "readPurgeMarkers"] as const)(
     expect(causes).toMatchObject([{ code: "unavailable" }]);
     expect(hub.coordinator()).toEqual(before);
     expect(hub.start()).toMatchObject({ epoch: 0, decisions: 1 });
+  },
+);
+
+const generations = (hub: ReturnType<typeof installation>) => {
+  using db = new Database(hub.storage.databasePath, { readonly: true });
+  using log = new Database(hubFiles(hub.dir).anchor, { readonly: true });
+  return {
+    stored: db.query("SELECT generation FROM instance_root").values().flat(),
+    recorded: log
+      .query("SELECT authority_generation FROM authority_advance ORDER BY 1")
+      .values()
+      .flat(),
+  };
+};
+
+test("a restore that stops before its commit is repeated at a higher authority generation", async () => {
+  using hub = installation();
+  hub.start("decide", "backup");
+  hub.put("new");
+  {
+    using port = openLocalRecoveryAnchor(hubFiles(hub.dir).anchor);
+    const log: HostedRecoveryLog = {
+      ...port,
+      withCurrentFence: async () => ({ ok: false, code: "unavailable" }),
+    };
+    await expect(
+      recoverAuthority(
+        { log, coordinator: port },
+        hub.storage,
+        createSystemClock(),
+        "restore",
+      ),
+    ).rejects.toThrow("recovery-unavailable");
+  }
+  expect(generations(hub)).toEqual({ stored: [1], recorded: [2] });
+  expect(hub.start()).toEqual(refused);
+  expect(hub.restore()).toMatchObject({ epoch: 2 });
+  expect(generations(hub)).toEqual({ stored: [3], recorded: [2, 3] });
+  expect(hub.start()).toMatchObject({ epoch: 2 });
+  expect(generations(hub)).toEqual({ stored: [3], recorded: [2, 3] });
+});
+
+test.each([["before"], ["after"]])(
+  "a database at another authority generation than the log is refused %s a restore",
+  (when) => {
+    using hub = installation();
+    hub.start("decide", "backup");
+    if (when === "after") {
+      hub.put("new");
+      hub.restore();
+      hub.start();
+    }
+    const before = hub.coordinator();
+    {
+      using db = new Database(hub.storage.databasePath);
+      db.run("UPDATE instance_root SET generation=generation+1");
+    }
+    const unsafe = { refused: "recovery-unsafe" };
+    expect(hub.start()).toEqual(unsafe);
+    expect(hub.restore()).toEqual(unsafe);
+    expect(hub.coordinator()).toEqual(before);
   },
 );
 

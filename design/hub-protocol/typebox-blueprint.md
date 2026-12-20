@@ -4847,7 +4847,7 @@ export const AdminEffectResolveCommand = RequestEnvelope(
       {
         idempotencyKey: SubjectId,
         reservationId: Hex128,
-        invocationId: Hex128,
+        invocationId: Type.Optional(Hex128),
         resolution: Type.Literal("operator-resolved"),
         operatorId: SubjectId,
         decision: Type.Literal("absent"),

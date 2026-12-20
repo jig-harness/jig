@@ -123,7 +123,7 @@ test("a result waits for its owner, is published, and links the pull request to 
   expect(waiting).toMatchObject({
     state: "waiting",
     blockerKinds: ["human-decision"],
-    reason: `The result of attempt 1 waits for the owner's approval. In the dispatcher's directory on its host, \`proposals\` shows it and this publishes it: \`bun --no-env-file --no-install main.js approve ${APPROVAL}\``,
+    reason: `Attempt 1 waits for the owner's approval. In its host's dispatcher folder, \`proposals\` shows it and this publishes it: \`bun --no-env-file --no-install main.js approve ${APPROVAL} --state <dir>\`. <dir>: its \`state\`, or ~/.jig/dispatcher.`,
   });
 
   const applied = await ledger.perform(lease, push, branch);

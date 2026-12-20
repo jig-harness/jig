@@ -1,5 +1,6 @@
 // Scope: what the agent of a work order is told. The instructions are fixed
 // text; the order and everything its snapshot holds reach the agent as data.
+import type { ArtifactRules } from "./artifacts.ts";
 import { ORDER_KINDS } from "./orders.ts";
 import type { Order } from "./protocol.ts";
 import { RESULT_FILE, RESULT_SCHEMA } from "./result.ts";
@@ -15,26 +16,51 @@ export interface PromptPlaces {
   readonly isIsolated?: boolean;
 }
 
-const STRUCTURED: Readonly<Record<string, string>> = {
-  "pr-draft": '{ "title", "body", "draft": true }',
+/** What a file of each kind holds; any other is text. */
+const FORMATS: Readonly<Record<string, string>> = {
+  patch:
+    "Stage all intended changes, including new files, then save the output of `git diff --cached --binary <base> --` with <base> set to the order's starting commit.",
+  "pr-draft":
+    'the text of the pull request that another program opens from your patch; JSON, { "title", "body", "draft": true }',
   "review-reply":
-    '{ "replies": [{ "threadId", "threadRevision", "body", "resolve"? }] }',
+    'JSON, { "replies": [{ "threadId", "threadRevision", "body", "resolve"? }] }',
   "followup-verdict":
-    '{ "mergeSha", "settledArms": [{ "armId", "status": "settled" | "skipped" | "blocked", "evidenceDigest"? }], "summary" }, with each owed arm once',
+    'JSON, { "mergeSha", "settledArms": [{ "armId", "status": "settled" | "skipped" | "blocked", "evidenceDigest"? }], "summary" }, with each owed arm once',
   "tracker-update":
-    '{ "updates": [{ "action": "assign" | "state-transition" | "label-set" | "comment" | "create-followup", ... }] }',
+    'JSON, { "updates": [{ "action": "assign" | "state-transition" | "label-set" | "comment" | "create-followup", ... }] }',
 };
 
 const bullets = (lines: readonly string[]): string =>
   lines.map((line) => `- ${line}`).join("\n");
 
+/** The files an order's proposal must hold, apart from those it may hold: a kind that is only listed reads as a choice. */
+function fileRules(artifacts: ArtifactRules): string {
+  const due: string[] = [];
+  const optional: string[] = [];
+  for (const [kind, rule] of Object.entries(artifacts)) {
+    const holds = FORMATS[kind] ?? "text";
+    if (rule === "one") due.push(`${kind}: ${holds}`);
+    else
+      optional.push(
+        `${kind}: ${rule === "any" ? "any number" : rule}; ${holds}`,
+      );
+  }
+  const parts: [string, string[]][] = [
+    [
+      "You must hand over exactly one file of each of these kinds. Without one of them, nothing you did is used:",
+      due,
+    ],
+    ["You may add files of these kinds:", optional],
+  ];
+  return parts
+    .filter(([, lines]) => lines.length > 0)
+    .map(([heading, lines]) => `\n${heading}\n${bullets(lines)}\n`)
+    .join("");
+}
+
 /** The result file's contract for this kind of work. */
 function resultContract(order: Order, outputDir: string): string {
   const { artifacts, fields } = ORDER_KINDS[order.kind];
-  const files = Object.entries(artifacts).map(
-    ([kind, rule]) =>
-      `${kind}: ${rule}${STRUCTURED[kind] === undefined ? "" : `; JSON, ${STRUCTURED[kind]}`}`,
-  );
   return `Write every file of your proposal in ${outputDir}, then write ${outputDir}/${RESULT_FILE} last. It is one JSON object with exactly these keys:
 ${bullets([
   `schema: "${RESULT_SCHEMA}"`,
@@ -42,9 +68,7 @@ ${bullets([
   "artifacts: one entry for each file you hand over: { artifactId, kind, relativePath }, the path relative to that directory",
   ...Object.entries(fields).map(([name, what]) => `${name}: ${what}`),
 ])}
-The kinds of file this order takes:
-${bullets(files)}
-A patch is the output of \`git diff --binary\` against the commit the order names.
+${fileRules(artifacts)}
 If you cannot do the work, write only { "schema", "refused": { "code", "reason" } } instead, where code is stale-revision, effect-forbidden, outside-scope or dependency-unavailable.`;
 }
 

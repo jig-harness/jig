@@ -1336,10 +1336,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
-      "specSha256": "a3d88742312f8fb2cac61759616bf8df87e70c0000aad8e3e05eba2090423f17",
+      "specSha256": "23648b5ad41ea8c26780c7bcd6bb047e82ea7b440c501d8e1da721f3e19f072f",
       "disposition": "modeled",
       "rules": ["publication", "recovery", "review-pages"],
-      "unchangedReason": "The bounded models have no escalated state, and they treat a proof as valid or not: which names a valid one compares is below them. The Lean admission model, which has the state, also lets an administrator end a launch, so it proves more than the Hub now allows."
+      "unchangedReason": "The bounded models have no escalated state, and they treat a proof as valid or not: which names a valid one compares, and whose word ends the effects of a revoked host, also once it is enrolled again, are below them. The Lean admission model, which has the state, lets an administrator end any launch, so it proves more than the Hub allows."
     },
     {
       "id": "OP-EFF-05",
@@ -1387,10 +1387,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
-      "specSha256": "75a7f97695b431413df4ed4a197165231f8e5c30059826ab16887002fd6d1d7e",
+      "specSha256": "03d2439e3f119bcfb93a4055d7b523327380c84f4271a249b726c4b378567cda",
       "disposition": "modeled",
       "rules": ["publication"],
-      "unchangedReason": "The bounded models have no escalated state: their settlement always rests on evidence of the exact outcome, which is what the section now also accepts after an escalation. The Lean admission model, which has the state, changes with it."
+      "unchangedReason": "The bounded models have no escalated state. The escalation that a revocation makes is in the Lean revocation model, which the joined replay runs against the Hub."
     },
     {
       "id": "OP-EXT-01",
@@ -1913,9 +1913,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "e5ea5f3849683053ae8a3d8e180348ed3fae9315ec0539b9558cd5e0a6a8135b",
+      "specSha256": "21c3c170d3dc7cdc83bfa517be71d28f0929844f7ed6b010e4be465f52b36e50",
       "disposition": "modeled",
-      "rules": ["instance-boundary", "access"]
+      "rules": ["instance-boundary", "access"],
+      "unchangedReason": "The models end a revoked host's grant as before. The escalation of its open effects is in the Lean revocation model, which the joined replay runs against the Hub."
     },
     {
       "id": "OP-ID-10",
@@ -2056,10 +2057,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "91afea4d367312e2ecfa570bba9433b999f6d2b795c4d6cf550ecf578398adfe",
+      "specSha256": "4b756442b4785b4c0daae6b877d6610a8c328747c32f1aee3c376240ccc216ac",
       "disposition": "modeled",
       "rules": ["source-intake"],
-      "unchangedReason": "Only the link to the relocated drive readiness implementation changed. The modeled inventory behavior is unchanged."
+      "unchangedReason": "Only the wording about merging from a phone's browser changed; intake and its inventory are unchanged."
     },
     {
       "id": "OP-VIEW-01",
@@ -2217,6 +2218,42 @@
       "issue": "#3690"
     },
     {
+      "id": "OP-VIEW-16",
+      "kind": "merge.wish",
+      "version": 1,
+      "risk": "D",
+      "spec": "design/hub-protocol/catalog-identity-and-sources.md",
+      "specSha256": "113c258afd54d07c5a6ab25f74127d96377785c09590659e85d56d37f2169684",
+      "disposition": "not-modeled",
+      "rules": [],
+      "reason": "Post-cutover extension: the matrix defers its checks until the extension is built.",
+      "unchangedReason": "This deferred operation remains unbound. The build will define an effect contract for dashboard authority."
+    },
+    {
+      "id": "OP-VIEW-17",
+      "kind": "merge.withdraw",
+      "version": 1,
+      "risk": "D",
+      "spec": "design/hub-protocol/catalog-identity-and-sources.md",
+      "specSha256": "945f8c768979916be96ece3a936bc7b31bb18d638a9398bf96af3377d9f92fa2",
+      "disposition": "not-modeled",
+      "rules": [],
+      "reason": "Post-cutover extension: the matrix defers its checks until the extension is built.",
+      "unchangedReason": "Nothing serves these operations yet; the build that adds them decides whether a model covers withdrawal against sending."
+    },
+    {
+      "id": "OP-VIEW-18",
+      "kind": "merge.show",
+      "version": 1,
+      "risk": "D",
+      "spec": "design/hub-protocol/catalog-identity-and-sources.md",
+      "specSha256": "4a35c00bf6c5f85a970a238ebceb69587a1f255d8ccb259d88925ec5ed097bba",
+      "disposition": "not-modeled",
+      "rules": [],
+      "reason": "Post-cutover extension: the matrix defers its checks until the extension is built.",
+      "unchangedReason": "Nothing serves these operations yet; the build that adds them decides whether a model covers withdrawal against sending."
+    },
+    {
       "id": "OP-WORK-01",
       "kind": "harness.handshake",
       "version": 1,
@@ -2318,6 +2355,18 @@
       "disposition": "not-modeled",
       "rules": [],
       "reason": "Local boundary, telemetry or removed route: no multi-step authority; the matrix requires subprocess and hostile-input tests, not a model."
+    },
+    {
+      "id": "OP-WORK-11",
+      "kind": "merge.check",
+      "version": 1,
+      "risk": "D",
+      "spec": "design/hub-protocol/catalog-host-and-worker.md",
+      "specSha256": "6076228dfc7aaccc97104aae9834eee949fd7cfb869d6fd37c656dc6a9b7c58d",
+      "disposition": "not-modeled",
+      "rules": [],
+      "reason": "Post-cutover extension: the matrix defers its checks until the extension is built.",
+      "unchangedReason": "The deferred operation remains unbound. Binding it requires a host action kind and an optional work.result verdict."
     }
   ]
 }

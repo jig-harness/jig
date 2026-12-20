@@ -11,6 +11,7 @@ import {
   matchesFence,
   success,
   synchronousValue,
+  validAdvance,
   validDigest,
   validEvidenceKey,
   validateAppend,
@@ -705,21 +706,28 @@ export function openPostgresRecoveryCoordinator(
         );
       });
     },
-    async advanceFence(input, reason) {
+    async readAuthorityGeneration(instanceId) {
+      return bounded(async (_deadline, db) => {
+        if (!validText(instanceId)) return failure("invalid-input");
+        const active = await coordinator(db, instanceId);
+        if (!active.ok) return active;
+        const [row] = await db<{ latest: bigint | null }[]>`
+          SELECT max(authority_generation) AS latest FROM public.authority_advance WHERE instance_id = ${instanceId}
+        `;
+        return success(row?.latest == null ? undefined : Number(row.latest));
+      });
+    },
+    async advanceFence(input, advance) {
       const expected = { ...input };
       return bounded(async (deadline, db) => {
-        if (
-          !validFence(expected) ||
-          (reason !== "reconcile" && reason !== "restore")
-        ) {
-          return failure("invalid-input");
-        }
+        if (!validAdvance(expected, advance)) return failure("invalid-input");
         const { instanceId, coordinatorFenceToken, recoveryEpoch } = expected;
-        const restoring = reason === "restore";
+        const restoring = advance !== "reconcile";
+        const generation = restoring ? advance.authorityGeneration : null;
         const advanced = await write(db, deadline, async (query) => {
           const [row] = await query<{ result: string }[]>`
             SELECT public.recovery_advance_fence(
-              ${instanceId}, ${coordinatorFenceToken}::bigint, ${recoveryEpoch}::bigint, ${restoring}
+              ${instanceId}, ${coordinatorFenceToken}::bigint, ${recoveryEpoch}::bigint, ${generation}::bigint
             ) AS result
           `;
           return row?.result;

@@ -2,10 +2,10 @@
 title: "ADR-0003: A person merges by default"
 type: adr
 status: amended
-description: "Agents open, review and drive Jig's pull requests; a person merges unless ADR-0030's narrow delegated-merge policy admits the pull request"
+description: "Agents open, review and drive Jig's pull requests; a person decides each merge, at the forge or in the hosted Hub's dashboard, unless ADR-0030's narrow delegated-merge policy admits the pull request"
 lifecycle: permanent
-version: "1.3"
-last_updated: 2026-12-05
+version: "1.4"
+last_updated: 2026-12-20
 owner: maintainers
 decision_date: 2026-10-11
 supersedes: ~
@@ -42,6 +42,10 @@ policy admits its exact certified head for delegated merge. Agents may open a
 pull request, review it, resolve its threads and drive it to convergence, but
 may not merge it through their own credentials. Only the dispatcher may merge
 an eligible pull request through the dedicated identity ADR-0030 defines.
+
+A person decides a merge in one of two places: at the forge, with their own
+account, or in the hosted Hub's dashboard, where a trusted host carries the
+decision out ([v1.4](#2026-12-20--a-person-may-decide-the-merge-in-the-dashboard-v14)).
 Every merge outside that narrow class is a [HITL](../../GLOSSARY.md)
 (human-in-the-loop) decision in the sense of [AGENTS.md](../../AGENTS.md).
 
@@ -110,3 +114,34 @@ Consequences also follow [ADR-0002](ADR-0002-the-plugin-is-its-directory.md) and
 [ADR-0004](ADR-0004-change-notes-released-after-the-merge.md): a merge starts
 the publishing process, while a release commit's gates, its tag and the release
 channels determine when machines receive a version.
+
+### 2026-12-20 — a person may decide the merge in the dashboard (v1.4)
+
+Touches the description and the Decision section. Beside a person merging at
+the forge and the dispatcher merging a delegated class there is a third way: a
+person asks for the merge in the hosted Hub's dashboard
+([design](../../design/merge-from-dashboard.md)).
+
+- **Who decides:** the person, for one named pull request, from their own
+  dashboard session and with a capability granted for merging. Never an agent,
+  a service token or a command-line token. A wish to merge once the pull
+  request is ready survives only Jig's own pushes; anyone else's push, a
+  person's change request, a hold or a protected path ends it. An agent may
+  check the commit first. Its verdict can prevent the merge, never order it.
+- **Which identity carries it out:** the dedicated merge App of
+  [ADR-0030](ADR-0030-delegate-merges-at-the-certified-head.md), with its
+  pinned head, fresh evidence, single send and absence of any bypass. An
+  installation with one host and one owner may choose its publisher's existing
+  GitHub identity instead. That gives up a separate log and a separate off
+  switch, and, where its account may bypass the branch rules, GitHub as a second
+  guard. A second host or a second person who may merge needs the dedicated App.
+  The browser never holds or sends a credential for this.
+- **What is recorded:** who asked, when, the commit they saw, the identity that
+  merged and the result. The merge commit names the person's forge login and
+  the request.
+
+ADR-0030's classes and its exclusions from delegated merging are unchanged. A
+pull request that touches an excluded path can be merged this way only by a
+single press after the person has been shown those paths.
+[ADR-0023](ADR-0023-browser-actions-use-a-local-unlock.md) is amended for the
+write route this needs and for asking from a phone.
