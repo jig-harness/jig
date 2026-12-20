@@ -45,10 +45,11 @@ function toolOf(order: Order, installed: Installed): Outcome<InstalledTool> {
   const tool = installed.record.tools.find((entry) => entry.id === id);
   if (tool === undefined)
     return refuse("dependency-unavailable", `no installed tool runs ${model}`);
-  if (!TOOLS[tool.id].managed)
+  const { managed } = TOOLS[tool.id];
+  if (managed.on === "nothing")
     return refuse(
       "dependency-unavailable",
-      `managed ${tool.id} orders are refused until its isolation is verified`,
+      `managed ${tool.id} launch is not available: ${managed.reason}`,
     );
   return programProblem(tool.program, tool.id) ?? ok(tool);
 }

@@ -20,7 +20,6 @@ import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts"
 import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
 import { APP, Estate, PERSON, records, UNMANAGED } from "./github-estate.ts";
 import { type PublicGitHub, startPublicGitHub } from "./public-github.ts";
-import { lockedTool } from "./release.ts";
 import { agentEvent, agentLog, isAlive, planAgent } from "./session.ts";
 import {
   FORGE_HOST,
@@ -28,7 +27,6 @@ import {
   homeEnv,
   installInto,
   type Ran,
-  releaseWith,
   runProgram,
   startSuite,
   type Suite,
@@ -63,11 +61,7 @@ describe.skipIf(
       estate.fake.fetch(url, init),
     );
     checkout = clone("app");
-    const claude = lockedTool("claude-code", suite.pluginRoot);
-    release = releaseWith(suite, "both-tools", (manifest) => ({
-      ...manifest,
-      tools: [...manifest.tools, claude],
-    }));
+    release = suite.release;
     const made = await installInto(suite, "person", release, {
       tools: ["codex", "claude-code"],
       forge: "github.com=https://api.github.com",
@@ -346,6 +340,7 @@ describe.skipIf(
       );
       expect(estate.fake.requests).toEqual([]);
       const only = await installInto(suite, "codex-only", suite.release, {
+        tools: ["codex"],
         forge: "github.com=https://api.github.com",
       });
       expectSpawnExit(only.ran, 0, "jig install");

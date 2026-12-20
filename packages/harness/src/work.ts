@@ -14,15 +14,16 @@ import {
 import { checkoutRules, verifyCheckout } from "./checkout.ts";
 import { confirm } from "./confirm.ts";
 import { gitMetadataDigest } from "./git-metadata.ts";
+import { type Isolation, isolate, signInsOf, VERDICT } from "./isolation.ts";
 import { ORDER_KINDS } from "./orders.ts";
 import { prepare, type Prepared, type Session } from "./prepare.ts";
 import { orderPrompt } from "./prompt.ts";
 import { proposalOf } from "./proposal.ts";
 import { type Order, readIncoming, replyBody } from "./protocol.ts";
-import { EXIT, exitCodeOf, type Refusal, refuse } from "./refusal.ts";
+import { EXIT, exitCodeOf, ok, type Refusal, refuse } from "./refusal.ts";
 import { now, type Checkpoint, yieldInput } from "./time.ts";
-import { TOOLS } from "./tools.ts";
-import { verifyLaunch } from "./verify.ts";
+import { isolatedTool, TOOLS, type ToolId } from "./tools.ts";
+import { type VerifiedLaunch, verifyLaunch } from "./verify.ts";
 import {
   type Broken,
   type Ending,
@@ -31,11 +32,32 @@ import {
   watch,
 } from "./watch.ts";
 
+/** What is kept out of, and looked for in, what the tool writes on standard error. */
+function stderrRules(tool: ToolId, isolation: Isolation | undefined) {
+  if (isolation !== undefined) {
+    const secrets = signInsOf(tool, process.env);
+    return {
+      stderrWatch: VERDICT,
+      redactStderr: (text: string): string =>
+        secrets.reduce((said, one) => said.replaceAll(one, "[sign-in]"), text),
+    };
+  }
+  return tool === "antigravity"
+    ? { stderrWatch: ANTIGRAVITY_PERMISSION_RE, redactStderr: redactOAuthText }
+    : {};
+}
+
+/** What one launch is made with besides its order. */
+interface LaunchedWith {
+  readonly settingsFile?: string;
+  readonly isolation?: Isolation | undefined;
+}
+
 function launch(
   order: Order,
   prepared: Prepared,
   root: string,
-  settingsFile?: string,
+  { settingsFile, isolation }: LaunchedWith,
 ): Agent {
   const { tool, workspace, outputDir } = prepared;
   const { model, effort, deadlineAtMs } = order.payload.execution;
@@ -45,26 +67,28 @@ function launch(
     outputDir,
     pluginRoot: tool.pluginRoot,
     readOnly: spec.readOnly === true,
+    isIsolated: isolation !== undefined,
   });
   const remainingSec = Math.max(1, Math.ceil((deadlineAtMs - now()) / 1_000));
+  const args = spec.order({
+    model,
+    effort,
+    workspace,
+    outputDir,
+    pluginRoot: tool.pluginRoot,
+    prompt: spec.promptOnStdin === false ? prompt : undefined,
+    settingsFile,
+    timeoutSeconds: remainingSec,
+  });
   return startAgent({
-    program: tool.program,
-    args: spec.order({
-      model,
-      effort,
-      workspace,
-      outputDir,
-      pluginRoot: tool.pluginRoot,
-      prompt: spec.promptOnStdin === false ? prompt : undefined,
-      settingsFile,
-      timeoutSeconds: remainingSec,
+    ...(isolation?.enter(tool.program, args) ?? {
+      program: tool.program,
+      args,
     }),
     cwd: workspace,
-    env: agentEnv(process.env, tool.id),
+    env: isolation?.env ?? agentEnv(process.env, tool.id),
     input: spec.promptOnStdin === false ? "" : prompt,
-    redactStderr: tool.id === "antigravity" ? redactOAuthText : undefined,
-    stderrWatch:
-      tool.id === "antigravity" ? ANTIGRAVITY_PERMISSION_RE : undefined,
+    ...stderrRules(tool.id, isolation),
   });
 }
 
@@ -102,9 +126,12 @@ async function runWatchedAgent(
   order: Order,
   prepared: Prepared,
   session: Session,
+  isolation: Isolation | undefined,
 ): Promise<Awaited<ReturnType<typeof watch>> | Refusal> {
-  if (prepared.tool.id !== "antigravity")
-    return watch(launch(order, prepared, session.root), order, session);
+  if (prepared.tool.id !== "antigravity") {
+    const agent = launch(order, prepared, session.root, { isolation });
+    return watch(agent, order, session);
+  }
   const ephemeral = createAntigravitySettingsFile({
     workspace: prepared.workspace,
     outputDir: prepared.outputDir,
@@ -114,7 +141,9 @@ async function runWatchedAgent(
   });
   if (!ephemeral.ok) return ephemeral;
   try {
-    const agent = launch(order, prepared, session.root, ephemeral.value.file);
+    const agent = launch(order, prepared, session.root, {
+      settingsFile: ephemeral.value.file,
+    });
     return await watch(agent, order, session);
   } finally {
     ephemeral.value.cleanup();
@@ -220,11 +249,45 @@ async function attemptOrder(
   await yieldInput();
   const late = checkpoint();
   if (late !== undefined) return late;
+  const isolation =
+    isolatedTool(prepared.value.tool.id) === undefined
+      ? ok(undefined)
+      : await isolate(
+          prepared.value,
+          join(session.root, order.payload.snapshot.snapshotRef),
+          verified.value.binding,
+          session.installed.record,
+          process.env,
+        );
+  if (!isolation.ok) return isolation;
+  try {
+    return await runVerified(
+      order,
+      prepared.value,
+      verified.value,
+      session,
+      isolation.value,
+      checkpoint,
+    );
+  } finally {
+    isolation.value?.end();
+  }
+}
+
+/** Starts the agent of a verified launch, and returns its reply or how it ended. */
+async function runVerified(
+  order: Order,
+  prepared: Prepared,
+  verified: VerifiedLaunch,
+  session: Session,
+  isolation: Isolation | undefined,
+  checkpoint: Checkpoint,
+): Promise<{ readonly reply: string } | Ending> {
   // A read-only tool's git metadata is fingerprinted before the handoff, so
   // that the run can be compared with it.
   const metadataBefore =
-    TOOLS[prepared.value.tool.id].readOnly === true
-      ? await gitMetadataDigest(prepared.value.workspace, checkpoint)
+    TOOLS[prepared.tool.id].readOnly === true
+      ? await gitMetadataDigest(prepared.workspace, checkpoint)
       : undefined;
   if (
     metadataBefore !== undefined &&
@@ -233,14 +296,14 @@ async function attemptOrder(
     return metadataBefore;
   // The handoff revalidates what the scan captured after the last yield and
   // starts the agent in the same turn, with no await in between.
-  const drift = verified.value.confirm(checkpoint);
+  const drift = verified.confirm(checkpoint);
   if (drift !== undefined) return drift;
   const startedAtMs = now();
-  const end = await runWatchedAgent(order, prepared.value, session);
+  const end = await runWatchedAgent(order, prepared, session, isolation);
   if (!("stdout" in end)) return end;
   const workspaceEnding = await verifyReadOnlyWorkspace(
     order,
-    prepared.value,
+    prepared,
     session,
     checkpoint,
     end.failure !== undefined,
@@ -249,11 +312,11 @@ async function attemptOrder(
         metadataBefore !== undefined && "ok" in metadataBefore
           ? metadataBefore.value
           : undefined,
-      dependencies: verified.value.dependencies,
+      dependencies: verified.dependencies,
     },
   );
   if (workspaceEnding !== undefined) return workspaceEnding;
-  return answerOf(order, prepared.value, session, end, startedAtMs);
+  return answerOf(order, prepared, session, end, startedAtMs);
 }
 
 /** Why this session takes no order at all. */
