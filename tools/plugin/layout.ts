@@ -1,5 +1,5 @@
 import { closeSync, lstatSync, openSync, readSync } from "node:fs";
-import { join } from "node:path";
+import { extname, join } from "node:path";
 
 /** What the artifact must not hold, relative to its `plugin/`. */
 export const RETIRED_PATHS = [
@@ -29,8 +29,17 @@ export const RETIRED_PATHS = [
 ];
 
 const SKILL_CODE_DIR = /^skills\/[^/]+\/(?:scripts|lib)(?:\/|$)/;
-// The shipped skill directories hold instructions, text templates and data.
-const SKILL_ASSET = /\.(?:md|txt|json|ya?ml)$/i;
+const SKILL_ASSET =
+  /\.(?:md|txt|json|ya?ml|toml|ini|csv|tsv|xml|svg|png|jpe?g|gif|webp|pdf)$/i;
+const SKILL_TEMPLATE = /^skills\/[^/]+\/templates\//;
+
+/** Templates may also have an extensionless name in the consumer repository. */
+function skillAsset(path: string): boolean {
+  return (
+    SKILL_ASSET.test(path) ||
+    (SKILL_TEMPLATE.test(path) && extname(path) === "")
+  );
+}
 
 /** Detect executable assets even when the file name suggests documentation. */
 function executable(file: string): boolean {
@@ -61,7 +70,7 @@ export function outsidePluginLayout(artifact: string, path: string): boolean {
   return (
     local.startsWith("skills/") &&
     (SKILL_CODE_DIR.test(local) ||
-      !SKILL_ASSET.test(local) ||
+      !skillAsset(local) ||
       executable(join(artifact, path)))
   );
 }

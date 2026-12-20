@@ -294,6 +294,13 @@ test.skipIf(process.platform === "win32")(
       write(`${skill}/SKILL.md`, "# Future");
       write(`${skill}/references/lib/example.md`, "# An ordinary reference");
       write(`${skill}/templates/notes.txt`, "An ordinary template");
+      write(`${skill}/templates/Containerfile`, "FROM scratch");
+      write(`${skill}/templates/settings.toml`, 'mode = "example"');
+      write(`${skill}/references/example.csv`, "name,value\nexample,1\n");
+      write(
+        `${skill}/references/example.svg`,
+        '<svg xmlns="http://www.w3.org/2000/svg"/>',
+      );
       write(`${skill}/__tests__/run.ts`, "throw 1;");
       const clean = runGate(0, {}, repo);
       expectSpawnExit({ ...clean, exitCode: clean.status }, 0);
