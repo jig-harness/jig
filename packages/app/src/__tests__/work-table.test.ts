@@ -369,8 +369,6 @@ test("the tabs count what waits, and only Work is left without feeds", () => {
   expect(frame.root.querySelector("nav a")?.getAttribute("href")).toBe(
     "#work/w7",
   );
-  const account = frame.root.querySelector("[aria-label='Account']");
-  expect(account?.getAttribute("href")).toBe("#account");
   frame.update({
     ...at,
     section: "account",
@@ -379,7 +377,7 @@ test("the tabs count what waits, and only Work is left without feeds", () => {
     decisions: 0,
   });
   expect(tabs()).toEqual(["Work"]);
-  expect(account?.getAttribute("aria-current")).toBe("page");
+  expect(frame.root.querySelector("nav [aria-current]")).toBeNull();
   expect(frame.find.hidden).toBe(true);
 });
 

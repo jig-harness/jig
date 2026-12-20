@@ -1,4 +1,5 @@
 import { browser } from "@jig/protocol/bindings/browser";
+import { AccountCard, ProfileMenu } from "./account.ts";
 import { Activity } from "./activity.ts";
 import { CommandTokens } from "./command-tokens.ts";
 import { CredentialVault } from "./credential-vault.ts";
@@ -47,7 +48,7 @@ const headings: Record<Section, readonly [title: string, hint: string]> = {
     "Queued in the tracker. Dispatch checks eligibility at pickup.",
   ],
   health: ["Factory health", "Capacity and holds you can see"],
-  account: ["Account", "The accounts Relay acts with from this browser."],
+  account: ["Account", ""],
 };
 
 const nothingToMerge = [
@@ -107,8 +108,9 @@ function mountRelay(
     address: () => location,
   });
   const writes = new PersonalWrites(viewer, vault);
+  const profile = new ProfileMenu(themeControl(signal));
   const apple = /Mac|iPhone|iPad/.test(navigator.platform);
-  const frame = new Frame(themeControl(signal), apple ? "⌘ K" : "Ctrl K");
+  const frame = new Frame(profile.root, apple ? "⌘ K" : "Ctrl K");
   const { find } = frame;
   const letters = new LetterKeys(storage);
   /** A Hub without feeds has Work and no other list. */
@@ -239,7 +241,9 @@ function mountRelay(
         storage,
         globalThis.navigator?.locks,
       );
+      const card = new AccountCard();
       refresh = () => {
+        card.update(state);
         credentials.update();
         tokens.update(state);
       };
@@ -250,6 +254,7 @@ function mountRelay(
         },
       };
       grid.replaceChildren(
+        card.root,
         h("div", "list-column", credentials.root, tokens.root),
       );
     } else mountRecords(route.section);
@@ -294,7 +299,9 @@ function mountRelay(
     quick.root.hidden = section !== "work" || listed || !view;
     quick.update(ready, waiting.total, waiting.at);
     epics.hidden = section !== "work" || listed;
-    allWork.hidden = section !== "epic";
+    profile.update(state, section === "account");
+    allWork.hidden = section !== "epic" && section !== "account";
+    setText(allWork, section === "account" ? "← Back to Work" : "← All work");
     main.dataset.section = section;
     main.toggleAttribute("data-open", workId !== undefined);
     paintHeading(section, ready, pulls.length);
