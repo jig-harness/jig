@@ -27,8 +27,9 @@ See the [adapter trial](../../design/hub-stack/application/README.md#can-the-ser
 and [wire protocol](../../design/hub-protocol/README.md). The host credential
 adapter must use the active enrollment records. Its nonce store must claim
 each nonce atomically and retain it across restarts through the end of the
-accepted time window. Use a separate webhook verifier for source signatures
-over the original bytes.
+accepted time window. Use the separate
+[webhook verifier](#signed-source-intake) for source signatures over the
+original bytes.
 
 The feed listener accepts browser traffic through a trusted front in
 `front` and `both` modes. In `hub` and `both` modes the auth listener
@@ -59,6 +60,113 @@ their service boundaries convert to failure values. The HTTP adapter turns a
 dispatch failure into a coded reply and signs it on the host listener. Supply
 `onDefect` to receive original exceptions for private operator diagnostics.
 Request diagnostics carry the same trace ID as the coded reply.
+
+## Signed source intake
+
+A webhook can arrive twice, late, out of order or forged, and the pull
+request it names may have changed again by then. So the Hub takes no fact
+from a webhook. A verified delivery records only that its item must be read
+again, and work that depends on the item waits until a read of the source
+has confirmed its state.
+
+`@jig/hub/intake` exports the parts. The supervisor connects them to the
+Hub's storage, the [source bindings](src/core/source-bindings/README.md), the
+webhook secrets and a transport that adds the source credentials.
+
+`createBindingScope` tells the parts which repositories and teams this Hub
+serves. Every verification sends several requests to the binding registry. Set
+`reuse` to keep a verified answer for a short time, such as 30 seconds. A
+source that moves to another Hub can then be served that much longer. An
+outage is never kept as an answer.
+
+### Receiving webhooks
+
+`createWebhookVerifier` returns the `webhook` adapter for `startHub`'s `auth`.
+It checks the signature over the exact bytes received, before anything parses
+them. A Linear delivery must also carry a signed `webhookTimestamp` within
+five minutes of the Hub's clock, and no header can stand in for it. To rotate
+a secret without losing a delivery, list the new one beside the old one until
+the source has switched.
+
+`createWebhookHandlers` returns the `github` and `linear` handlers for
+`startHub`'s `handlers.webhooks`. A handler derives the item and the event's
+identity from the signed bytes alone. The delivery ID in the headers is
+unsigned, so it is kept only as a hint for diagnosis. Linear signs a new send
+time when it sends an event again, so the identity leaves that time out. When an issue changes
+teams, the Hub reads it again in the team it left as well. The reply says what
+happened:
+
+| Reply | Meaning |
+| --- | --- |
+| `202 recorded` | The item waits for a read. This is durable before the reply. |
+| `200 duplicate` | The same event was recorded before. |
+| `200 ignored` | The event names no item whose facts the Hub keeps. |
+| `400` | The bytes are signed but do not have the shape the source sends. |
+| `401` | The signature or its time is wrong, or this Hub does not serve the repository or team. |
+| `503` | The source binding or the storage gave no answer. The delivery must be sent again. |
+
+### Reading the sources
+
+`createGithubReader` reads pull requests, issues and the checks of a commit.
+`createLinearReader` reads issues. Every page is a call of its own: the
+[circuit breaker](../../GLOSSARY.md#circuit-breaker), the budget and the
+deadline decide before anything is sent, and the source binding is verified
+again before each page. All pages of one pull request must show the same
+head, base, base branch and update time, or the whole read starts over.
+
+`createSourceRefresher` commits what a reader found. Storage refuses an answer
+when a delivery arrived after the read began, and the refresher then reads
+again. When three reads were overtaken, or a read was refused or failed, the
+known facts stay and a [coverage gap](../../GLOSSARY.md#coverage-gap) records
+the reason and, when it is known, the earliest time to try again.
+
+An answer is kept as the source gave it. A value the source left out or
+failed to give stays absent, which differs from an empty list and from a
+confirmed "none". A list that was cut short or partly hidden is marked partial
+and retracts no link. The forge's review decision is recorded beside the
+reviews, never computed from them, and it holds for ten minutes after the read.
+Linear links a pull request by its web address, so give `createLinearReader`
+the forge and the stable IDs of its repositories. Without them it records no
+such link.
+
+### Finding deleted items
+
+`createInventoryScanner` runs one
+[inventory scan](../../GLOSSARY.md#inventory-scan): it lists every pull
+request of a repository, or every issue of a repository or team. Once all
+pages have arrived it reads each missing item directly, and removes the row
+only if the answer shows the repository or team without the item. A refused,
+hidden, moved or failed read keeps the row and marks it unverified. A scan
+that stops early changes no row.
+
+### What the supervisor schedules
+
+Nothing in the intake starts by itself. For each source partition:
+
+- Call `drainSourceInvalidations` when the Hub starts. It finishes the
+  notices that a crash left between the source and the work that depends on it.
+- Call the refresher's `refreshPending` after deliveries and at an interval.
+  It skips an item until its hold ends. An item whose read would only repeat,
+  such as a deleted one, rests for an hour unless a new delivery names it.
+- Call its `refresh` for an item the Hub has never read, such as the open
+  pull requests of a newly bound repository. Call it as well for a pull request
+  whose approval has expired and is still needed, because an expired approval
+  alone does not ask for a new read.
+- Call the scanner's `scan` for each repository and team at an interval.
+
+A reader never repeats a failed request. Give the transport one retry for a
+transient failure, and have it report whether its attempts are exhausted. A
+source may send a spent rate limit or an unavailable service as an error in an
+HTTP success. The transport must report those as failures, so that the budget
+and the breaker learn of them. Supply `onDefect` to receive faults that no
+caller sees.
+
+The [webhook suite](../../tools/packages/hub-webhook-intake.test.ts) sends raw
+HTTP to a running Hub over real storage. The
+[read](../../tools/packages/hub-source-read.test.ts),
+[fact](../../tools/packages/hub-source-facts.test.ts) and
+[scan](../../tools/packages/hub-inventory-scan.test.ts) suites script what the
+sources answer.
 
 ## Independent Hub recovery log
 

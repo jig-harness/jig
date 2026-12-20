@@ -1,0 +1,75 @@
+// Scope: whether this Hub instance may take in facts about a source, answered
+// from the verified source bindings (OP-ID-11) and nothing else.
+import { isRefusal } from "../core/source-bindings/refusals.ts";
+import type { SourceBindings } from "../core/source-bindings/service.ts";
+import type { SourceSubject } from "../core/source-bindings/subjects.ts";
+
+export type ScopeAnswer =
+  /** This instance holds the source at this authority generation. */
+  | { readonly kind: "served"; readonly authorityGeneration: number }
+  /** A verified answer says it does not. */
+  | { readonly kind: "outside" }
+  /** The binding could not be verified now, so nothing may be concluded. */
+  | { readonly kind: "unavailable" };
+
+export interface SourceScope {
+  check(subject: SourceSubject): Promise<ScopeAnswer>;
+}
+
+const OUTSIDE = { kind: "outside" } as const satisfies ScopeAnswer;
+const UNAVAILABLE = { kind: "unavailable" } as const satisfies ScopeAnswer;
+
+export interface BindingScopeOptions {
+  readonly registries: readonly SourceBindings[];
+  readonly instanceId: string;
+  /** Keep a verified answer for `forMs` instead of asking the registry at every
+   * check. A source that moved away can be served that much longer. */
+  readonly reuse?: { readonly forMs: number; readonly nowMs: () => number };
+}
+
+/** Only a managed binding pinned to this instance serves a source. A source
+ * that no registry covers is outside; one that several registries cover, or
+ * whose verification fails, stays unknown. */
+async function verify(
+  { registries, instanceId }: BindingScopeOptions,
+  subject: SourceSubject,
+): Promise<ScopeAnswer> {
+  const [registry, ...others] = registries.filter((candidate) =>
+    candidate.covers(subject),
+  );
+  if (registry === undefined) return OUTSIDE;
+  if (others.length > 0) return UNAVAILABLE;
+  const binding = await registry.verify(subject);
+  if (isRefusal(binding)) return UNAVAILABLE;
+  return binding.mode === "managed" && binding.pinnedInstanceId === instanceId
+    ? { kind: "served", authorityGeneration: binding.authorityGeneration }
+    : OUTSIDE;
+}
+
+/** The scope the given registries prove. */
+export function createBindingScope(options: BindingScopeOptions): SourceScope {
+  const { reuse } = options;
+  if (!reuse) return { check: (subject) => verify(options, subject) };
+  const { forMs, nowMs } = reuse;
+  const kept = new Map<
+    string,
+    { readonly answer: ScopeAnswer; readonly askedAtMs: number }
+  >();
+  return {
+    async check(subject) {
+      const key = JSON.stringify(Object.entries(subject).sort());
+      const askedAtMs = nowMs();
+      const last = kept.get(key);
+      const age = last ? askedAtMs - last.askedAtMs : -1;
+      if (last && age >= 0 && age < forMs) return last.answer;
+      const answer = await verify(options, subject);
+      // Webhooks can name any number of sources, so answers past their time go.
+      for (const [old, entry] of kept)
+        if (askedAtMs - entry.askedAtMs >= forMs) kept.delete(old);
+      // An outage proves nothing, so the next check asks again.
+      if (answer.kind === "unavailable") kept.delete(key);
+      else kept.set(key, { answer, askedAtMs });
+      return answer;
+    },
+  };
+}

@@ -32,6 +32,7 @@ import { effectOperations, storedEffect } from "./effects.ts";
 import { evidenceOperations, purgedThrough } from "./evidence.ts";
 import { grantStale } from "./replay.ts";
 import { hostOperations } from "./host.ts";
+import { inventoryOperations } from "./inventory.ts";
 import { hostGrantMatches, type CheckedHost } from "./records.ts";
 import {
   advanceHead,
@@ -44,6 +45,8 @@ import {
   recoverDatabase,
 } from "./recover.ts";
 import { settlementOperations } from "./settlement.ts";
+import { sourceItemOperations } from "./source-items.ts";
+import { sourceReadOperations } from "./source-reads.ts";
 import { sourceOperations } from "./source.ts";
 import { workOperations } from "./work.ts";
 
@@ -286,6 +289,9 @@ export async function recoverHubStorage(
       {},
       directoryOperations(read, mutate),
       sourceOperations(read, mutate),
+      sourceReadOperations(read, mutate),
+      sourceItemOperations(read),
+      inventoryOperations(read, mutate),
       hostOperations(mutate, now),
       workOperations(read, mutate, now),
       claimOperations(writer.mutate, now),

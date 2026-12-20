@@ -1,0 +1,270 @@
+// Scope: reads of the projected source items, their facets and their links.
+import { sql } from "drizzle-orm/sql";
+import {
+  first,
+  HubStorageError,
+  identifier,
+  type Queries,
+  readQuery,
+  safeInteger,
+  storedInteger,
+} from "./connection.ts";
+import { parseStoredJson } from "./records.ts";
+import {
+  APPROVAL_FAMILY,
+  FACT_COLUMNS,
+  type FactColumn,
+  HISTORY_FAMILY,
+  type ItemFacet,
+} from "./source-facts.ts";
+import { itemLinks } from "./source-links.ts";
+import type {
+  BoundItems,
+  BoundItemsQuery,
+  SourceCoverage,
+  SourceItemApproval,
+  SourceItemView,
+  SourceLink,
+} from "./source-model.ts";
+import { checkSourcePartition } from "./source.ts";
+import { decodeRow, type ItemRow, type StoredRow } from "./source-row.ts";
+
+const MAX_PAGE = 500;
+
+/** A bounded, caller-supplied page size. */
+export function pageLimit(limit: number): number {
+  const size = safeInteger(limit, "page limit", 1);
+  if (size > MAX_PAGE)
+    throw new HubStorageError("invalid-input", "page limit is too large");
+  return size;
+}
+
+function text(row: ItemRow, column: FactColumn): string | null {
+  const value = row.columns[column];
+  if (value === null || typeof value === "string") return value;
+  throw new HubStorageError(
+    "invalid-database",
+    `invalid stored Hub item ${column}`,
+  );
+}
+
+function whole(row: ItemRow, column: FactColumn): number | null {
+  const value = row.columns[column];
+  if (value === null || typeof value === "number") return value;
+  throw new HubStorageError(
+    "invalid-database",
+    `invalid stored Hub item ${column}`,
+  );
+}
+
+/** A complete history reaches only to the revision that carried it: once the
+ * item moved on, later events are a known gap. */
+function historyCoverage(row: ItemRow): SourceCoverage {
+  const [family, current] =
+    row.kind === "issue"
+      ? [HISTORY_FAMILY, "state"]
+      : [APPROVAL_FAMILY, "comparison"];
+  const history = row.families[family];
+  const latest = row.families[current];
+  if (!history) return "unknown";
+  const reaches =
+    history.revision === latest?.revision && history.trust === latest.trust;
+  return history.coverage === "complete" && !reaches
+    ? "partial"
+    : history.coverage;
+}
+
+function approvalOf(row: ItemRow): SourceItemApproval | null {
+  const decision = text(row, "forge_decision");
+  const baseRef = text(row, "approval_base_ref");
+  const sourceRevision = whole(row, "approval_rev");
+  const observedAtMs = whole(row, "approval_observed_ms");
+  const coverage = row.families[APPROVAL_FAMILY]?.coverage;
+  if (
+    decision === null ||
+    baseRef === null ||
+    sourceRevision === null ||
+    observedAtMs === null ||
+    coverage === undefined
+  )
+    return null;
+  return {
+    decision,
+    baseRef,
+    coverage,
+    sourceRevision,
+    observedAtMs,
+    expiresAtMs: whole(row, "approval_expires"),
+  };
+}
+
+/** The observation fields `presence` covers, by kind of item. */
+const FIELDS = {
+  issue: [
+    "state",
+    "workflowState",
+    "closedAtMs",
+    "issueKey",
+    "title",
+    "priority",
+    "epicId",
+    "parentIssueId",
+    "assignee",
+    "issueLabels",
+    "blockedBy",
+    "deliveryHistory",
+  ],
+  pull: [
+    "headSha",
+    "baseSha",
+    "state",
+    "landed",
+    "mergeableState",
+    "unresolvedThreadCount",
+    "title",
+    "author",
+    "isDraft",
+    "commentCount",
+    "additions",
+    "deletions",
+    "changedFiles",
+    "pullLabels",
+    "requestedReviewers",
+    "approvalEvidence",
+    "checks",
+  ],
+} as const;
+
+function viewOf(
+  row: ItemRow,
+  facets: ReadonlyMap<string, readonly string[]>,
+): SourceItemView {
+  const draft = whole(row, "draft");
+  const facet = (name: ItemFacet) => facets.get(name) ?? [];
+  return {
+    partition: row.partition,
+    item: row.item,
+    kind: row.kind,
+    repositoryId: text(row, "repo"),
+    evidenceRevision: row.evidenceRevision,
+    verification: row.unverified ? "stale-unverified" : "current",
+    historyCoverage: historyCoverage(row),
+    families: row.families,
+    presence: Object.fromEntries(
+      FIELDS[row.kind].map((field) => [field, row.presence[field] ?? "absent"]),
+    ),
+    state: text(row, "source_state"),
+    workflow: text(row, "workflow"),
+    issueKey: text(row, "issue_key"),
+    prNumber: row.prNumber,
+    title: text(row, "title"),
+    closedAtMs: whole(row, "closed_ms"),
+    priority: whole(row, "priority"),
+    epicId: text(row, "epic_id"),
+    parentId: text(row, "parent_id"),
+    assignee: text(row, "assignee"),
+    author: text(row, "author"),
+    isDraft: draft === null ? null : draft === 1,
+    commentCount: whole(row, "comments"),
+    unresolvedThreadCount: whole(row, "unresolved"),
+    mergeableState: text(row, "mergeable_state"),
+    ciStatus: text(row, "ci_status"),
+    additions: whole(row, "additions"),
+    deletions: whole(row, "deletions"),
+    changedFiles: whole(row, "changed_files"),
+    headSha: text(row, "head_sha"),
+    baseSha: text(row, "base_sha"),
+    readinessExpiresAtMs: whole(row, "readiness_expires"),
+    approval: approvalOf(row),
+    labels: facet(row.kind === "issue" ? "issue-label" : "pull-label"),
+    requestedReviewers: facet("requested-reviewer"),
+  };
+}
+
+type FacetedRow = StoredRow & { readonly facets: string };
+
+/** One statement reads the row and its facets, so a writer cannot come between. */
+const facets = sql`(SELECT COALESCE(json_group_array(json_array(facet,value_text)),'[]')
+  FROM (SELECT facet,value_text FROM item_facet AS f
+    WHERE f.p=i.p AND f.item=i.item ORDER BY facet,value_text)) AS facets`;
+const columns = sql.raw(
+  [
+    "p",
+    "item",
+    "source_kind",
+    "pr_number",
+    "evidence_rev",
+    "family_revision",
+    "presence",
+    ...FACT_COLUMNS,
+  ]
+    .map((column) => `i.${column}`)
+    .join(","),
+);
+
+function decodeFacets(body: string): ReadonlyMap<string, readonly string[]> {
+  const values = new Map<string, string[]>();
+  const pairs = parseStoredJson(body);
+  if (!Array.isArray(pairs))
+    throw new HubStorageError("invalid-database", "invalid stored Hub facets");
+  for (const pair of pairs as readonly [string, string][]) {
+    const [name, value] = pair;
+    values.set(name, [...(values.get(name) ?? []), value]);
+  }
+  return values;
+}
+
+function decodeItem(row: FacetedRow): SourceItemView {
+  return viewOf(decodeRow(row), decodeFacets(row.facets));
+}
+
+export function sourceItemOperations(db: Queries) {
+  return {
+    sourceItem(partition: string, item: string): SourceItemView | undefined {
+      const p = checkSourcePartition(partition);
+      const key = identifier(item);
+      return readQuery(() => {
+        const row = first<FacetedRow>(
+          db,
+          sql`SELECT ${columns},${facets} FROM source_item AS i WHERE i.p=${p} AND i.item=${key}`,
+        );
+        return row && decodeItem(row);
+      });
+    },
+
+    /** Items of the named repositories only. An item without a verified
+     * binding is in no page and in no count. */
+    boundSourceItems(partition: string, query: BoundItemsQuery): BoundItems {
+      const p = checkSourcePartition(partition);
+      const repositories = JSON.stringify(query.repositoryIds.map(identifier));
+      const limit = pageLimit(query.limit);
+      const after = query.after === undefined ? "" : identifier(query.after);
+      const bound = sql`i.p=${p} AND i.repo IN (SELECT value FROM json_each(${repositories}))`;
+      return readQuery(() => {
+        // The count joins the page in one statement, so both describe the
+        // same state and an empty page still carries it.
+        const rows = db.all<
+          { readonly total: bigint } & { [Key in keyof FacetedRow]: unknown }
+        >(
+          sql`SELECT counted.total,page.* FROM
+              (SELECT COUNT(*) AS total FROM source_item AS i WHERE ${bound}) AS counted
+            LEFT JOIN (SELECT ${columns},${facets} FROM source_item AS i
+              WHERE ${bound} AND i.item>${after} ORDER BY i.item LIMIT ${limit}) AS page
+            ORDER BY page.item`,
+        );
+        return {
+          items: rows
+            .filter((row) => row.item !== null)
+            .map((row) => decodeItem(row as unknown as FacetedRow)),
+          total: storedInteger(rows[0]?.total ?? 0, "bound item count"),
+        };
+      });
+    },
+
+    sourceLinks(partition: string, item: string): readonly SourceLink[] {
+      const p = checkSourcePartition(partition);
+      const key = identifier(item);
+      return readQuery(() => itemLinks(db, p, key));
+    },
+  };
+}

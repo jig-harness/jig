@@ -106,7 +106,7 @@ interface CallEvidence {
   readonly requests: 0 | 1;
   /** Whether the hold, not the dependency, refused the call. */
   readonly held: boolean;
-  /** The wait in milliseconds when the hold names one. */
+  /** The wait in milliseconds when the hold or the spent budget names one. */
   readonly waitMs: number | null;
   /** A settlement that did not complete; the charge stays until reconciled. */
   readonly reconciliation?: UnsettledBudget;
@@ -464,9 +464,12 @@ async function reserveCall(
     request.deadline,
   );
   if (reserved.ok) return ok(reserved.reservation);
+  const { resetAtMs } = reserved;
+  const waitMs =
+    resetAtMs === null ? null : Math.max(0, resetAtMs - deps.clock.wallMs());
   return failed(
     reserved.code,
-    withReconciliation(UNSENT, reserved.reconciliation),
+    withReconciliation({ ...UNSENT, waitMs }, reserved.reconciliation),
   );
 }
 

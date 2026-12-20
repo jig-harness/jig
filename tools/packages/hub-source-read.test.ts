@@ -1,0 +1,335 @@
+import { describe, expect, test } from "bun:test";
+import { pullTarget } from "../../packages/hub/src/intake/targets.ts";
+import { repoPartition } from "../../packages/hub/src/storage/index.ts";
+import { CLOCK_MS, HubFixtureError } from "./hub-server-data.ts";
+import {
+  FORGE,
+  HEAD,
+  REPO_ID,
+  REPO_PARTITION,
+  repositorySubject,
+} from "./hub-intake-fixture.ts";
+import {
+  absentPull,
+  deliver,
+  forbiddenPull,
+  hiddenRepository,
+  list,
+  openReads,
+  outage,
+  PULL,
+  pullAnswer,
+  pullData,
+  pullRow,
+  REFRESHED,
+  refused,
+  success,
+  type Reads,
+} from "./hub-read-fixture.ts";
+
+const NEW_HEAD = "c".repeat(40);
+const gaps = ({ storage }: Reads) =>
+  storage.openCoverageGaps(REPO_PARTITION, 10);
+
+describe("a read that gives no facts", () => {
+  /** A pull whose facts are known, then a delivery that makes them stale. */
+  async function stalePull(options: Parameters<typeof openReads>[0] = {}) {
+    const reads = await openReads(options);
+    reads.answer("JigPull", () => pullAnswer());
+    expect(await reads.refresher.refresh(PULL)).toEqual(REFRESHED);
+    deliver(reads.storage);
+    return { reads, before: pullRow(reads), sent: reads.requests.length };
+  }
+
+  test("under an exhausted budget records a hold and a gap", async () => {
+    const resetAtMs = CLOCK_MS + 45_000;
+    const { reads, before, sent } = await stalePull({ capacity: 1, resetAtMs });
+    using _ = reads;
+    expect(await reads.refresher.refresh(PULL)).toEqual({
+      kind: "unread",
+      reason: "budget-exhausted",
+      holdUntilAtMs: resetAtMs,
+    });
+    expect(reads.requests).toHaveLength(sent);
+    expect(gaps(reads)).toMatchObject([
+      { ...PULL, reason: "budget-exhausted", holdUntilAtMs: resetAtMs },
+    ]);
+    expect(pullRow(reads)).toEqual(before);
+    // The worker waits for the hold, then one good read closes the gap.
+    expect(
+      await reads.refresher.refreshPending(REPO_PARTITION, { limit: 10 }),
+    ).toEqual({ results: [], held: 1 });
+    await reads.clock.advance(45_000);
+    expect(
+      await reads.refresher.refreshPending(REPO_PARTITION, { limit: 10 }),
+    ).toMatchObject({ results: [{ result: REFRESHED }], held: 0 });
+    expect(gaps(reads)).toEqual([]);
+  });
+
+  test("under an open breaker records a hold and a gap", async () => {
+    const { reads, before } = await stalePull();
+    using _ = reads;
+    reads.answer("JigPull", () => outage);
+    expect(await reads.refresher.refresh(PULL)).toMatchObject({
+      kind: "unread",
+      reason: "unreachable",
+    });
+    const sent = reads.requests.length;
+    const held = await reads.refresher.refresh(PULL);
+    expect(held).toMatchObject({ kind: "unread", reason: "breaker-open" });
+    expect(reads.requests).toHaveLength(sent);
+    const [gap] = gaps(reads);
+    expect(gap).toMatchObject({ ...PULL, reason: "breaker-open" });
+    expect(gap?.holdUntilAtMs).toBeGreaterThan(CLOCK_MS);
+    expect(pullRow(reads)).toEqual(before);
+    // Once the breaker recovers, the waiting target is read and the gap ends.
+    reads.answer("JigPull", () => pullAnswer());
+    await reads.recover();
+    expect(
+      await reads.refresher.refreshPending(REPO_PARTITION, { limit: 10 }),
+    ).toMatchObject({ results: [{ result: REFRESHED }], held: 0 });
+    expect(gaps(reads)).toEqual([]);
+  });
+
+  test.each([
+    ["access refused", refused("access-missing"), "access-missing"],
+    ["a quota wait", refused("quota-wait"), "quota-wait"],
+    ["a hidden repository", hiddenRepository, "not-visible"],
+    ["a forbidden pull", forbiddenPull, "not-visible"],
+    [
+      "another repository under the same name",
+      success({
+        repository: {
+          databaseId: REPO_ID + 1,
+          nameWithOwner: "example-owner/sample",
+          pullRequest: pullData(),
+        },
+      }),
+      "not-visible",
+    ],
+    [
+      "an answer without a head",
+      pullAnswer({ headRefOid: null }),
+      "invalid-reply",
+    ],
+    [
+      "an answer about another pull",
+      pullAnswer({ number: 8 }),
+      "invalid-reply",
+    ],
+    [
+      "a thread list without an end",
+      pullAnswer({ reviewThreads: { nodes: [] } }),
+      "incomplete-read",
+    ],
+  ] as const)("with %s keeps the known facts", async (_, reply, reason) => {
+    const { reads, before } = await stalePull();
+    using _reads = reads;
+    reads.answer("JigPull", () => reply);
+    expect(await reads.refresher.refresh(PULL)).toEqual({
+      kind: "unread",
+      reason,
+      holdUntilAtMs: null,
+    });
+    expect(gaps(reads)).toMatchObject([{ ...PULL, reason }]);
+    expect(pullRow(reads)).toEqual(before);
+  });
+
+  test("because its transport broke is a reported defect", async () => {
+    const { reads, before } = await stalePull();
+    using _ = reads;
+    reads.answer("JigPull", () => {
+      throw new HubFixtureError("the transport broke");
+    });
+    expect(await reads.refresher.refresh(PULL)).toMatchObject({
+      kind: "unread",
+    });
+    expect(gaps(reads)).toHaveLength(1);
+    expect(JSON.stringify(gaps(reads))).not.toContain("transport broke");
+    expect(pullRow(reads)).toEqual(before);
+  });
+
+  test("for a source nothing reads is out of scope", async () => {
+    using reads = await openReads();
+    expect(
+      await reads.refresher.refresh({
+        partition: repoPartition(FORGE, "1002"),
+        target: pullTarget(7),
+      }),
+    ).toMatchObject({ kind: "unread", reason: "outside-scope" });
+    expect(reads.requests).toEqual([]);
+  });
+});
+
+describe("pages of one pull request", () => {
+  const firstPage = { reviewThreads: list([{ isResolved: false }], "page-2") };
+
+  /** Answer page one, then `second` whenever page two is asked for. */
+  const twoPages = (reads: Reads, second: Record<string, unknown>) =>
+    reads.answer("JigPull", ({ variables }) =>
+      pullAnswer(variables.threads === null ? firstPage : second),
+    );
+
+  test("that agree become one set of facts", async () => {
+    using reads = await openReads();
+    twoPages(reads, {});
+    expect(await reads.refresher.refresh(PULL)).toEqual(REFRESHED);
+    expect(reads.requests).toHaveLength(2);
+    expect(pullRow(reads)?.unresolvedThreadCount).toBe(2);
+  });
+
+  test.each([
+    ["head", { headRefOid: NEW_HEAD }],
+    ["base", { baseRefOid: NEW_HEAD }],
+    ["base branch", { baseRefName: "release" }],
+    ["update time", { updatedAt: "2026-12-16T10:00:01Z" }],
+  ])(
+    "that disagree on the %s leave the facts as they were",
+    async (_, second) => {
+      using reads = await openReads();
+      twoPages(reads, second);
+      expect(await reads.refresher.refresh(PULL)).toEqual({
+        kind: "unread",
+        reason: "source-moved",
+        holdUntilAtMs: null,
+      });
+      // Three whole reads, each stopped at its second page.
+      expect(reads.requests).toHaveLength(6);
+      expect(pullRow(reads)).toBe(undefined);
+      expect(gaps(reads)).toMatchObject([{ reason: "source-moved" }]);
+    },
+  );
+
+  test("are read again once the comparison rests", async () => {
+    using reads = await openReads();
+    let asked = 0;
+    reads.answer("JigPull", ({ variables }) => {
+      asked += 1;
+      const head = asked === 1 ? HEAD : NEW_HEAD;
+      return pullAnswer({
+        ...(variables.threads === null ? firstPage : {}),
+        headRefOid: head,
+      });
+    });
+    expect(await reads.refresher.refresh(PULL)).toEqual(REFRESHED);
+    expect(asked).toBe(4);
+    expect(pullRow(reads)?.headSha).toBe(NEW_HEAD);
+  });
+
+  test("stop when the source leaves this Hub between them", async () => {
+    using reads = await openReads();
+    reads.answer("JigPull", async () => {
+      await reads.bindings.transfer(repositorySubject(REPO_ID), {
+        fromInstanceId: "test-hub",
+        toInstanceId: "other-hub",
+        expectedGeneration: 1,
+        unresolvedSends: 0,
+        drained: true,
+      });
+      return pullAnswer(firstPage);
+    });
+    expect(await reads.refresher.refresh(PULL)).toMatchObject({
+      kind: "unread",
+      reason: "outside-scope",
+    });
+    expect(reads.requests).toHaveLength(1);
+    expect(pullRow(reads)).toBe(undefined);
+  });
+
+  test("stop when the binding cannot be verified between them", async () => {
+    using reads = await openReads();
+    reads.answer("JigPull", () => {
+      reads.registry.failNextReads(50);
+      return pullAnswer(firstPage);
+    });
+    expect(await reads.refresher.refresh(PULL)).toMatchObject({
+      kind: "unread",
+      reason: "scope-unverified",
+    });
+    expect(pullRow(reads)).toBe(undefined);
+  });
+});
+
+test("a delivery that lands during a read forces another read", async () => {
+  using reads = await openReads();
+  let asked = 0;
+  reads.answer("JigPull", () => {
+    asked += 1;
+    if (asked > 1) return pullAnswer({ headRefOid: NEW_HEAD });
+    deliver(reads.storage);
+    return pullAnswer();
+  });
+  expect(await reads.refresher.refresh(PULL)).toEqual(REFRESHED);
+  expect(asked).toBe(2);
+  expect(pullRow(reads)?.headSha).toBe(NEW_HEAD);
+  expect(reads.storage.pendingSourceRefreshes(REPO_PARTITION, 10)).toEqual([]);
+});
+
+test("a source that never rests leaves a gap after three reads", async () => {
+  using reads = await openReads();
+  reads.answer("JigPull", () => {
+    deliver(reads.storage);
+    return pullAnswer();
+  });
+  expect(await reads.refresher.refresh(PULL)).toMatchObject({
+    kind: "unread",
+    reason: "stale-evidence",
+  });
+  expect(reads.requests).toHaveLength(3);
+  expect(pullRow(reads)).toBe(undefined);
+  expect(
+    reads.storage.pendingSourceRefreshes(REPO_PARTITION, 10),
+  ).toMatchObject([PULL]);
+});
+
+describe("a pass over the waiting targets", () => {
+  const pass = ({ refresher }: Reads, limit = 10) =>
+    refresher.refreshPending(REPO_PARTITION, { limit });
+
+  test("asks again about an unreadable item only after a change or an hour", async () => {
+    using reads = await openReads();
+    reads.answer("JigPull", () => absentPull);
+    deliver(reads.storage);
+    const unread = { kind: "unread", reason: "not-visible" };
+    expect(await pass(reads)).toMatchObject({ results: [{ result: unread }] });
+    expect(await pass(reads)).toEqual({ results: [], held: 1 });
+    expect(reads.requests).toHaveLength(1);
+    deliver(reads.storage);
+    expect(await pass(reads)).toMatchObject({ results: [{ result: unread }] });
+    expect(await pass(reads)).toEqual({ results: [], held: 1 });
+    await reads.clock.advance(3_600_000);
+    expect(await pass(reads)).toMatchObject({ results: [{ result: unread }] });
+    expect(reads.requests).toHaveLength(3);
+  });
+
+  test("reaches the targets behind those it leaves alone", async () => {
+    using reads = await openReads();
+    reads.answer("JigPull", ({ variables }) =>
+      variables.number === 8 ? refused("quota-wait") : absentPull,
+    );
+    for (const number of [7, 8])
+      deliver(reads.storage, {
+        partition: REPO_PARTITION,
+        target: pullTarget(number),
+      });
+    for (const number of [7, 8, 8])
+      expect(await pass(reads, 1)).toMatchObject({
+        results: [{ target: pullTarget(number) }],
+      });
+  });
+});
+
+test("two refreshes of one target share one read", async () => {
+  using reads = await openReads();
+  const gate = Promise.withResolvers<void>();
+  reads.answer("JigPull", async () => {
+    await gate.promise;
+    return pullAnswer();
+  });
+  const both = [reads.refresher.refresh(PULL), reads.refresher.refresh(PULL)];
+  gate.resolve();
+  expect(await Promise.all(both)).toEqual([REFRESHED, REFRESHED]);
+  expect(reads.requests).toHaveLength(1);
+  expect(await reads.refresher.refresh(PULL)).toEqual(REFRESHED);
+  expect(reads.requests).toHaveLength(2);
+});

@@ -125,6 +125,18 @@ async function authenticate(
   );
 }
 
+function deliveryHint(
+  listener: HubListener,
+  headers: Headers,
+): Pick<HubRequest, "deliveryHint"> {
+  if (listener !== "webhooks") return {};
+  const hint =
+    headers.get("x-github-delivery") ?? headers.get("linear-delivery");
+  return hint !== null && /^[A-Za-z0-9._-]{1,128}$/.test(hint)
+    ? { deliveryHint: hint }
+    : {};
+}
+
 function challengeFrom(
   path: string,
   message: Record<string, unknown> | undefined,
@@ -415,6 +427,7 @@ async function authenticateRequest(
     path: target.path,
     query: target.query,
     remoteAddress: raw.socket.remoteAddress ?? "",
+    ...deliveryHint(listener, headers),
     message: undefined,
     rawBody,
   };

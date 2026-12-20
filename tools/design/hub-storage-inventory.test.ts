@@ -1,0 +1,537 @@
+import { expect, test } from "bun:test";
+import {
+  type HubStorage,
+  type InventoryDeletion,
+  type InventoryPage,
+  type InventoryScope,
+  inventoryTarget,
+  openHubStorage,
+  type StorageRefusal,
+} from "../../packages/hub/src/storage/index.ts";
+import { accepted, fixture, unchanged } from "./hub-storage-fixture.ts";
+import {
+  delivery,
+  issue,
+  issueRead,
+  pull,
+  pullRead,
+  readNow,
+} from "./hub-storage-read-fixture.ts";
+
+const refused = (code: Exclude<StorageRefusal, "busy">) =>
+  ({ ok: false, code }) as const;
+const start = {
+  partition: issue.partition,
+  scope: { kind: "issues", namespace: "team" },
+  scanBoundaryId: "boundary",
+  grantRevision: 3,
+  nowMs: 10_000,
+} as const;
+const expiresAtMs = start.nowMs + 15 * 60_000;
+const key = (itemId: string) => `["team","${itemId}"]`;
+
+function page(
+  pageSeq: number,
+  presentIds: readonly string[],
+  rest: Partial<InventoryPage> = {},
+): InventoryPage {
+  return {
+    partition: start.partition,
+    scanBoundaryId: start.scanBoundaryId,
+    grantRevision: start.grantRevision,
+    pageSeq,
+    complete: false,
+    presentIds,
+    nowMs: 11_000,
+    ...rest,
+  };
+}
+
+const last = (pageSeq: number, presentIds: readonly string[]) =>
+  page(pageSeq, presentIds, { totalPages: pageSeq, complete: true });
+
+function seed(store: HubStorage, ids: readonly string[]) {
+  for (const itemId of ids)
+    readNow(store, { ...issue, target: key(itemId) }, [
+      issueRead({ itemId, issueLabels: ["kept"] }, "repository"),
+    ]);
+}
+
+function deletion(
+  store: HubStorage,
+  itemId: string,
+  rest: Partial<InventoryDeletion> = {},
+): InventoryDeletion {
+  const { partition, scanBoundaryId, grantRevision } = start;
+  return {
+    partition,
+    scanBoundaryId,
+    grantRevision,
+    item: key(itemId),
+    captured: store.captureSourceTarget({ partition, target: key(itemId) }),
+    verifiedAtMs: 12_000,
+    nowMs: 12_500,
+    ...rest,
+  };
+}
+
+const items = (store: HubStorage) =>
+  store.boundSourceItems(start.partition, {
+    repositoryIds: ["repository"],
+    limit: 100,
+  }).items;
+const marks = (store: HubStorage) =>
+  items(store).map((row) => [row.item, row.verification]);
+const candidates = (store: HubStorage, limit = 10, after?: string) =>
+  store
+    .inventoryDeletionCandidates(
+      start.partition,
+      start.scanBoundaryId,
+      limit,
+      after,
+    )
+    .map(({ sourceId }) => sourceId);
+
+test("a complete scan deletes only the rows a direct read confirmed absent", () => {
+  using f = fixture();
+  using store = openHubStorage(f.config);
+  seed(store, ["a", "b", "c", "d"]);
+  // An item outside the namespace is outside the scan.
+  const { namespace: _, ...unscoped } = issueRead({ itemId: "a" }).observation;
+  readNow(store, { ...issue, target: '[null,"a"]' }, [
+    {
+      kind: "tracker",
+      observation: unscoped,
+      verifiedRepositoryId: "repository",
+    },
+  ]);
+  expect(store.startInventoryScan(start)).toEqual(accepted);
+  expect(store.inventoryScan(start.partition, "boundary")).toEqual({
+    partition: start.partition,
+    scope: start.scope,
+    scanBoundaryId: "boundary",
+    grantRevision: 3,
+    baselineEvidenceRevision: 6,
+    issuedAtMs: start.nowMs,
+    expiresAtMs,
+    pagesReceived: 0,
+    totalPages: null,
+    complete: false,
+    completedAtMs: null,
+  });
+  expect(store.recordInventoryPage(page(1, ["a"]))).toEqual(accepted);
+  expect(candidates(store)).toEqual([]);
+  expect(store.recordInventoryPage(last(2, ["b", "unseen-before"]))).toEqual(
+    accepted,
+  );
+  expect(store.inventoryScan(start.partition, "boundary")).toMatchObject({
+    pagesReceived: 2,
+    totalPages: 2,
+    complete: true,
+    completedAtMs: 11_000,
+  });
+  expect(
+    store.inventoryDeletionCandidates(start.partition, "boundary", 10),
+  ).toEqual([
+    {
+      partition: start.partition,
+      item: key("c"),
+      target: key("c"),
+      sourceId: "c",
+      evidenceRevision: 3,
+    },
+    {
+      partition: start.partition,
+      item: key("d"),
+      target: key("d"),
+      sourceId: "d",
+      evidenceRevision: 4,
+    },
+  ]);
+  expect(candidates(store, 1)).toEqual(["c"]);
+  expect(candidates(store, 1, key("c"))).toEqual(["d"]);
+  expect(marks(store)).toEqual([
+    [key("a"), "current"],
+    [key("b"), "current"],
+    [key("c"), "stale-unverified"],
+    [key("d"), "stale-unverified"],
+    ['[null,"a"]', "current"],
+  ]);
+  const confirm = deletion(store, "c");
+  expect(store.confirmInventoryDeletion(confirm)).toEqual(accepted);
+  expect(store.confirmInventoryDeletion(confirm)).toEqual(unchanged);
+  // The candidate nobody confirmed stays, marked.
+  expect(candidates(store)).toEqual(["d"]);
+  expect(marks(store)).toContainEqual([key("d"), "stale-unverified"]);
+  expect(items(store)).toHaveLength(4);
+  expect(
+    f.db.query("SELECT COUNT(*) FROM item_facet WHERE item=?").values(key("c")),
+  ).toEqual([[0]]);
+  // The removal reaches the work partition, and asks for no reread.
+  expect(store.captureSourceTarget(confirm.captured).watermark).toBe(
+    confirm.captured.watermark + 1,
+  );
+  expect(store.pendingSourceRefreshes(start.partition, 10)).toEqual([]);
+  const marker = f.db
+    .query<{ entity: string; body: string }, []>(
+      "SELECT entity,body FROM event_record WHERE family='inventory-deletion'",
+    )
+    .all()
+    .map(({ entity, body }) => ({ entity, ...JSON.parse(body) }));
+  expect(marker).toEqual([
+    {
+      version: 1,
+      entity: key("c"),
+      scanBoundaryId: "boundary",
+      grantRevision: 3,
+      sourceRevision: 900,
+      evidenceRevision: 3,
+      verifiedAtMs: 12_000,
+      hubVerificationDigest: expect.stringMatching(/^sha256:[a-f0-9]{64}$/),
+    },
+  ]);
+});
+
+test("a scan that fails is a gap of its scope until one completes", () => {
+  using f = fixture();
+  using store = openHubStorage(f.config);
+  const failed = (scope: InventoryScope, observedAtMs: number) =>
+    ({
+      partition: start.partition,
+      target: inventoryTarget(scope),
+      reason: "quota-wait",
+      holdUntilAtMs: null,
+      observedAtMs,
+    }) as const;
+  expect(inventoryTarget({ kind: "pulls" })).toBe('["inventory","pulls"]');
+  const other = failed({ kind: "issues", namespace: null }, 9_100);
+  expect(other.target).toBe('["inventory","issues",null]');
+  const gap = failed(start.scope, 9_000);
+  expect(gap.target).toBe('["inventory","issues","team"]');
+  const gaps = () => store.openCoverageGaps(start.partition, 10);
+  expect(store.recordCoverageGap(gap)).toEqual(accepted);
+  expect(store.recordCoverageGap(other)).toEqual(accepted);
+  // A scope is no target a single read could answer.
+  expect(store.pendingSourceRefreshes(start.partition, 10)).toEqual([]);
+  expect(store.startInventoryScan(start)).toEqual(accepted);
+  expect(store.recordInventoryPage(page(1, []))).toEqual(accepted);
+  expect(gaps()).toEqual([gap, other]);
+  expect(store.recordInventoryPage(last(2, []))).toEqual(accepted);
+  expect(gaps()).toEqual([other]);
+  expect(store.recordCoverageGap({ ...gap, observedAtMs: 10_500 })).toEqual(
+    unchanged,
+  );
+  expect(gaps()).toEqual([other]);
+});
+
+const interruptions: [string, (store: HubStorage) => void][] = [
+  [
+    "a missing page",
+    (store) => {
+      expect(store.recordInventoryPage(page(1, ["a"]))).toEqual(accepted);
+      expect(store.recordInventoryPage(last(3, []))).toEqual(
+        refused("stale-revision"),
+      );
+    },
+  ],
+  [
+    "a total that names more pages",
+    (store) => {
+      expect(
+        store.recordInventoryPage(
+          page(1, ["a"], { totalPages: 2, complete: true }),
+        ),
+      ).toEqual(refused("stale-revision"));
+    },
+  ],
+  [
+    "a total that changes between pages",
+    (store) => {
+      expect(
+        store.recordInventoryPage(page(1, ["a"], { totalPages: 3 })),
+      ).toEqual(accepted);
+      expect(store.recordInventoryPage(last(2, []))).toEqual(
+        refused("stale-revision"),
+      );
+    },
+  ],
+  [
+    "an enumeration that never completed",
+    (store) => {
+      expect(
+        store.recordInventoryPage(page(1, ["a"], { totalPages: 1 })),
+      ).toEqual(accepted);
+    },
+  ],
+  [
+    "a boundary that expired before the last page",
+    (store) => {
+      expect(store.recordInventoryPage(page(1, ["a"]))).toEqual(accepted);
+      expect(
+        store.recordInventoryPage({ ...last(2, []), nowMs: expiresAtMs }),
+      ).toEqual(refused("scan-boundary-expired"));
+    },
+  ],
+  [
+    "a grant that changed between pages",
+    (store) => {
+      expect(store.recordInventoryPage(page(1, ["a"]))).toEqual(accepted);
+      expect(
+        store.recordInventoryPage({ ...last(2, []), grantRevision: 4 }),
+      ).toEqual(refused("grant-stale"));
+    },
+  ],
+];
+
+test.each(interruptions)("%s deletes nothing", (_name, interrupt) => {
+  using f = fixture();
+  using store = openHubStorage(f.config);
+  seed(store, ["a", "b"]);
+  const before = items(store);
+  expect(store.startInventoryScan(start)).toEqual(accepted);
+  interrupt(store);
+  expect(candidates(store)).toEqual([]);
+  expect(store.confirmInventoryDeletion(deletion(store, "b"))).toEqual(
+    refused("stale-revision"),
+  );
+  expect(items(store)).toEqual(before);
+});
+
+test("a completed scan still refuses every deletion it cannot prove", () => {
+  using f = fixture();
+  using store = openHubStorage(f.config);
+  seed(store, ["a", "b", "c", "d", "e"]);
+  expect(store.startInventoryScan(start)).toEqual(accepted);
+  expect(store.recordInventoryPage(last(1, ["a"]))).toEqual(accepted);
+  const tries = (itemId: string, rest: Partial<InventoryDeletion> = {}) =>
+    store.confirmInventoryDeletion(deletion(store, itemId, rest));
+  expect(tries("b", { scanBoundaryId: "other" })).toEqual(refused("not-found"));
+  expect(tries("b", { grantRevision: 4 })).toEqual(refused("grant-stale"));
+  expect(tries("b", { nowMs: expiresAtMs })).toEqual(
+    refused("scan-boundary-expired"),
+  );
+  // Read before the scan finished, so it proves nothing about the gap.
+  expect(tries("b", { verifiedAtMs: 10_999 })).toEqual(
+    refused("stale-evidence"),
+  );
+  expect(tries("b", { verifiedAtMs: 12_501 })).toEqual(
+    refused("stale-evidence"),
+  );
+  // The scan saw this one.
+  expect(tries("a")).toEqual(refused("stale-evidence"));
+  // A newer row: something read it after the scan began.
+  readNow(store, { ...issue, target: key("c") }, [
+    issueRead({ itemId: "c" }, "repository"),
+  ]);
+  expect(tries("c")).toEqual(refused("stale-evidence"));
+  // A delivery landed between the direct read and its write.
+  const read = deletion(store, "d");
+  expect(
+    store.recordWebhookDelivery(
+      delivery({ ...issue, target: key("d") }, "touched"),
+    ),
+  ).toEqual(accepted);
+  expect(store.confirmInventoryDeletion(read)).toEqual(
+    refused("stale-evidence"),
+  );
+  expect(() =>
+    tries("b", { captured: store.captureSourceTarget(issue) }),
+  ).toThrow(expect.objectContaining({ code: "invalid-input" }));
+  // An item outside the scope is never this scan's to delete.
+  expect(
+    store.confirmInventoryDeletion({
+      ...deletion(store, "b"),
+      item: '["other","b"]',
+      captured: store.captureSourceTarget({
+        ...issue,
+        target: '["other","b"]',
+      }),
+    }),
+  ).toEqual(refused("stale-evidence"));
+  expect(marks(store)).toEqual([
+    [key("a"), "current"],
+    [key("b"), "stale-unverified"],
+    [key("c"), "current"],
+    [key("d"), "stale-unverified"],
+    [key("e"), "stale-unverified"],
+  ]);
+});
+
+test("pages repeat harmlessly and never extend or rewrite a boundary", () => {
+  using f = fixture();
+  using store = openHubStorage(f.config);
+  expect(store.recordInventoryPage(page(1, []))).toEqual(refused("not-found"));
+  expect(store.startInventoryScan(start)).toEqual(accepted);
+  expect(store.startInventoryScan({ ...start, nowMs: 20_000 })).toEqual(
+    unchanged,
+  );
+  expect(store.inventoryScan(start.partition, "boundary")?.expiresAtMs).toBe(
+    expiresAtMs,
+  );
+  expect(store.startInventoryScan({ ...start, grantRevision: 4 })).toEqual(
+    refused("revision-conflict"),
+  );
+  expect(store.recordInventoryPage(page(2, []))).toEqual(
+    refused("stale-revision"),
+  );
+  expect(store.recordInventoryPage(page(1, ["a", "b"]))).toEqual(accepted);
+  expect(store.recordInventoryPage(page(1, ["a", "b"]))).toEqual(unchanged);
+  expect(store.recordInventoryPage(page(1, ["a"]))).toEqual(
+    refused("revision-conflict"),
+  );
+  expect(store.recordInventoryPage(last(2, ["c"]))).toEqual(accepted);
+  expect(store.recordInventoryPage(last(2, ["c"]))).toEqual(unchanged);
+  expect(store.recordInventoryPage(last(3, ["d"]))).toEqual(
+    refused("stale-revision"),
+  );
+  for (const input of [
+    page(
+      3,
+      Array.from({ length: 501 }, (_, id) => String(id)),
+    ),
+    page(3, [""]),
+    page(3, ["a", "a"]),
+    page(0, []),
+  ])
+    expect(() => store.recordInventoryPage(input)).toThrow(
+      expect.objectContaining({ code: "invalid-input" }),
+    );
+  expect(() =>
+    store.startInventoryScan({ ...start, scope: { kind: "pulls" } }),
+  ).toThrow(expect.objectContaining({ code: "invalid-input" }));
+  expect(store.inventoryScan(start.partition, "unknown")).toBeUndefined();
+});
+
+test("a pull scan compares pull numbers and an item seen again is current", () => {
+  using f = fixture();
+  using store = openHubStorage(f.config);
+  for (const prNumber of [7, 12])
+    readNow(store, { ...pull, target: `["pull",${prNumber}]` }, [
+      pullRead({ prNumber }),
+    ]);
+  const scan = (scanBoundaryId: string, presentIds: string[]) => {
+    const boundary = {
+      partition: pull.partition,
+      scanBoundaryId,
+      grantRevision: 1,
+    };
+    expect(
+      store.startInventoryScan({
+        ...boundary,
+        scope: { kind: "pulls" },
+        nowMs: 10_000,
+      }),
+    ).toEqual(accepted);
+    expect(
+      store.recordInventoryPage({
+        ...boundary,
+        pageSeq: 1,
+        totalPages: 1,
+        complete: true,
+        presentIds,
+        nowMs: 10_100,
+      }),
+    ).toEqual(accepted);
+    return store
+      .inventoryDeletionCandidates(pull.partition, scanBoundaryId, 10)
+      .map(({ sourceId, item }) => [sourceId, item]);
+  };
+  const verification = () =>
+    store.sourceItem(pull.partition, '["pull",12]')?.verification;
+  expect(scan("first", ["7"])).toEqual([["12", '["pull",12]']]);
+  expect(verification()).toBe("stale-unverified");
+  // Only a trusted source settles it: a connector's claim does not.
+  expect(
+    store.recordSourceObservation({
+      kind: "forge",
+      trust: "connector",
+      coverage: "complete",
+      repositoryId: "repository",
+      observation: {
+        ...pullRead({ prNumber: 12, title: "Claim" }).observation,
+        sourceRevision: 1,
+      },
+    }),
+  ).toEqual(accepted);
+  expect(verification()).toBe("stale-unverified");
+  expect(scan("second", ["7", "12"])).toEqual([]);
+  expect(verification()).toBe("current");
+  expect(scan("third", ["7"])).toEqual([["12", '["pull",12]']]);
+  readNow(store, { ...pull, target: '["pull",12]' }, [
+    pullRead({ prNumber: 12 }),
+  ]);
+  expect(verification()).toBe("current");
+});
+
+test("a deletion retracts the item's own links and leaves the others'", () => {
+  using f = fixture();
+  using store = openHubStorage(f.config);
+  for (const [itemId, issueId] of [
+    ["a", "b"],
+    ["b", "a"],
+  ] as const)
+    readNow(store, { ...issue, target: key(itemId) }, [
+      issueRead(
+        {
+          itemId,
+          blockedBy: [
+            {
+              trackerInstanceId: "tracker",
+              namespace: "team",
+              issueId,
+              issueKey: issueId,
+            },
+          ],
+        },
+        "repository",
+      ),
+    ]);
+  const links = () =>
+    store
+      .sourceLinks(start.partition, key("a"))
+      .map(({ direction, peer }) => [direction, peer.item]);
+  expect(links()).toEqual([
+    ["outgoing", key("b")],
+    ["incoming", key("b")],
+  ]);
+  expect(store.startInventoryScan(start)).toEqual(accepted);
+  expect(store.recordInventoryPage(last(1, ["a"]))).toEqual(accepted);
+  expect(store.confirmInventoryDeletion(deletion(store, "b"))).toEqual(
+    accepted,
+  );
+  expect(links()).toEqual([["outgoing", key("b")]]);
+});
+
+test("a late claim cannot bring back an item a read confirmed absent", () => {
+  using f = fixture();
+  using store = openHubStorage(f.config);
+  seed(store, ["a", "b"]);
+  expect(store.startInventoryScan(start)).toEqual(accepted);
+  expect(store.recordInventoryPage(last(1, ["a"]))).toEqual(accepted);
+  expect(store.confirmInventoryDeletion(deletion(store, "b"))).toEqual(
+    accepted,
+  );
+  const claim = (observedAtMs: number, sourceRevision: number) =>
+    store.recordSourceObservation({
+      kind: "tracker",
+      trust: "connector",
+      coverage: "complete",
+      observation: {
+        ...issueRead({ itemId: "b", observedAtMs }).observation,
+        sourceRevision,
+      },
+    });
+  const row = () => store.sourceItem(issue.partition, key("b"));
+  expect(claim(12_000, 1)).toEqual(accepted);
+  expect(row()).toBeUndefined();
+  expect(claim(12_001, 2)).toEqual(accepted);
+  expect(row()).toMatchObject({
+    repositoryId: null,
+    families: { state: { trust: "connector" } },
+  });
+  // A read that finds it again restores the item.
+  readNow(store, { ...issue, target: key("b") }, [
+    issueRead({ itemId: "b" }, "repository"),
+  ]);
+  expect(row()).toMatchObject({ repositoryId: "repository" });
+});
