@@ -589,7 +589,9 @@ describe("an inventory", () => {
     });
     const connector = await enrollConnector(scratch, hub);
     using rows = openRows(hub);
-    const ids = Array.from({ length: 200 }, (_, id) => `i${id}`);
+    // These maximum-sized rows need multiple removal batches. Keep the
+    // fixture small enough to exercise the write cap on a loaded runner.
+    const ids = Array.from({ length: 64 }, (_, id) => `i${id}`);
     // As many labels and links as a read may carry. The log escapes each
     // character of these labels twice.
     await knowIssues(
@@ -634,6 +636,9 @@ describe("an inventory", () => {
       }),
     ).toMatchObject({ kind: "intake.accepted" });
     await until(() => Object.keys(rows.known()).length === 0);
+    expect(
+      logged.filter((bytes) => bytes > 1024 * 1024).length,
+    ).toBeGreaterThan(1);
     const largest = Math.max(...logged);
     expect(largest).toBeGreaterThan(7 * 1024 * 1024);
     expect(largest).toBeLessThan(9 * 1024 * 1024);

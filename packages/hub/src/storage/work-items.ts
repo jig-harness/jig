@@ -3,6 +3,7 @@
 // first; an item outside them is found no more than one that does not exist.
 import { sql } from "drizzle-orm/sql";
 import { first, type Queries, readQuery, storedInteger } from "./connection.ts";
+import { roundState, type RoundView } from "./drive-rounds.ts";
 import { pullJudgment } from "./pull-readiness.ts";
 import { openedPulls, type Publication, publicationOf } from "./publication.ts";
 import { keptEvents } from "./source-history.ts";
@@ -43,6 +44,8 @@ export interface WorkItem {
   readonly offeredUntilMs?: number;
   readonly pullJudgment?: NonNullable<ReturnType<typeof pullJudgment>>;
   readonly controls: readonly ("hold" | "stop")[];
+  /** Only for a pull request that the Hub's own work opened. */
+  readonly repair?: RoundView;
 }
 
 /** A link of an item, to a peer the read may see. */
@@ -163,12 +166,16 @@ export function workItemOperations(db: Queries, now: () => number) {
     const newest = newestAttempt(workId);
     const offeredUntilMs = offeredUntil(workId, nowMs);
     const judgment = pullJudgment(db, item, nowMs);
+    const repair = roundState(db, workId, nowMs);
     return {
       workId,
       item,
       open: sourceOpen || newest?.attempt.terminal === null,
       changedAtMs: Math.max(sourceChangedMs, newest?.grantedAtMs ?? 0),
       ...(judgment ? { pullJudgment: judgment } : {}),
+      ...(repair
+        ? { repair: { rounds: repair.rounds, decision: repair.decision } }
+        : {}),
       ...(ordered ? { order: ordered.order } : {}),
       ...(newest ? { attempt: newest.attempt } : {}),
       ...(offeredUntilMs === undefined ? {} : { offeredUntilMs }),
