@@ -384,6 +384,8 @@ export class MergeActions {
         sameConfirmation(shown, comparable) &&
         (await confirmedWish(comparable));
       if (signal.aborted) return;
+      // Closing the dialog while the read was out means the person said no.
+      if (this.#confirmed !== shown || !this.dialog.open) return;
       if (!request) {
         this.#invalidateDialog();
         return;
