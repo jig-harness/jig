@@ -726,6 +726,13 @@ the new code, so look at the changed files first:
 
 Both commands take the dispatcher's directory as `--state` when it is not the default.
 
+After a restart, the dispatcher checks the remote branch for the exact
+approved commit and finishes the original attempt's draft while its lease is
+valid. It finds an accepted draft by a hidden mark from `publisher/mark-secret`.
+Keep that file with the dispatcher's state. Work shows why recovery stops if
+the branch is missing or points to another commit. A hold pauses publication
+until release, and a stop or a lost lease ends it.
+
 From Work, **Review result** shows the proposed title, body, commit, changed
 files and the diff when it fits. **Approve result** asks the host to publish
 that proposal. The dashboard records who approved and when. **Withdraw

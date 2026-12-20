@@ -129,7 +129,10 @@ export function githubForge(api: string, repo: string, token: () => string) {
     );
   }
 
-  async function find({ branch, baseBranch }: PullRequest) {
+  async function find(
+    { branch, baseBranch, body, title }: PullRequest,
+    mark?: string,
+  ) {
     const query = new URLSearchParams({
       state: "all",
       head: `${repo.split("/")[0]}:${branch}`,
@@ -139,8 +142,31 @@ export function githubForge(api: string, repo: string, token: () => string) {
     const pulls = readable(await ask(`/pulls?${query}`));
     if (!Array.isArray(pulls)) throw new Unanswered("GitHub sent no list");
     return pulls
+      .filter(
+        (pull) =>
+          !mark ||
+          (object(pull).title === title &&
+            object(pull).body === `${body}\n\n${mark}`),
+      )
       .map(shownPull)
       .find((shown) => shown && matches(shown, branch, baseBranch));
+  }
+
+  async function create(pull: PullRequest): Promise<Opened> {
+    const { status, body } = await ask("/pulls", {
+      title: pull.title,
+      body: pull.body,
+      head: pull.branch,
+      base: pull.baseBranch,
+      draft: true,
+      maintainer_can_modify: false,
+    });
+    const shown = status === 201 ? shownPull(body) : undefined;
+    if (shown && matches(shown, pull.branch, pull.baseBranch))
+      return { kind: "open", shown };
+    if (status >= 400 && status < 500 && status !== 408)
+      return { kind: "refused", status };
+    throw new Unanswered(`GitHub answered ${status} to the pull request`);
   }
 
   return {
@@ -174,6 +200,7 @@ export function githubForge(api: string, repo: string, token: () => string) {
 
     /** The pull request of this branch, whatever its state. */
     find,
+    create,
 
     async roundComparison(prNumber: number) {
       const { state, base, head } = object(
@@ -204,22 +231,8 @@ export function githubForge(api: string, repo: string, token: () => string) {
     /** Open the draft, unless the branch already has a pull request. Throws
      * when the outcome is unknown. */
     async open(pull: PullRequest): Promise<Opened> {
-      const existing = await find(pull);
-      if (existing) return { kind: "open", shown: existing };
-      const { status, body } = await ask("/pulls", {
-        title: pull.title,
-        body: pull.body,
-        head: pull.branch,
-        base: pull.baseBranch,
-        draft: true,
-        maintainer_can_modify: false,
-      });
-      const shown = status === 201 ? shownPull(body) : undefined;
-      if (shown && matches(shown, pull.branch, pull.baseBranch))
-        return { kind: "open", shown };
-      if (status >= 400 && status < 500 && status !== 408)
-        return { kind: "refused", status };
-      throw new Unanswered(`GitHub answered ${status} to the pull request`);
+      const shown = await find(pull);
+      return shown ? { kind: "open", shown } : await create(pull);
     },
   };
 }
