@@ -149,8 +149,12 @@ example another installation's backup, and changed nothing in the log.
 
 The [installed walkthrough](../../tools/packages/hub-program.test.ts) exercises
 these steps and restarts the same database. It needs a disposable local
-PostgreSQL cluster with an empty `jig_hub_test` database and an owner
-connection in `JIG_HUB_POSTGRES_TEST_URL`. It creates roles and tables.
+PostgreSQL primary with a synchronous standby and an empty `jig_hub_test`
+database, and the owner connection in `JIG_HUB_POSTGRES_TEST_URL`. It creates
+roles and tables. `tools/packages/start-hub-postgres.sh` starts such a pair in
+Docker and prints the URL; the
+[tools README](../../tools/packages/README.md#installed-hub-walkthrough-on-postgresql)
+shows how to run the test and remove the pair. CI's `packages` job runs it.
 
 ## Starting the server
 

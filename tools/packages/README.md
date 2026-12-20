@@ -240,6 +240,7 @@ still denies and records calls to bind a socket.
 | `harness/release.ts`                                              | Compiles and signs a release of the standalone harness.       |
 | `harness/suite.ts`, `session.ts`, `agent-program.ts`              | Test support: an installed harness, its dispatcher and agent. |
 | `scratch-workspace.ts`, `workspace-run.ts`, `snapshot-fixture.ts` | Test support: scratch copies, runs, fixtures.                 |
+| `start-hub-postgres.sh`                                           | Starts a disposable PostgreSQL primary and synchronous standby. |
 | `hub-server-data.ts`, `hub-server-fixture.ts`, `hub-server-inbox.ts`, `hub-server-install.ts`, `hub-server-wire.ts` | Test support: installed Hub process, its messages, wire requests and fixtures. |
 | `hub-source-intake-fixture.ts`, `integration-restart-fixture.ts` | Test support: a Hub with signed source intake; a poller process to interrupt and restart. |
 
@@ -265,6 +266,39 @@ JIG_RECOVERY_POSTGRES_TEST_URL=postgres://postgres@127.0.0.1:5432/jig_recovery_t
 JIG_RECOVERY_POSTGRES_STANDBY_TEST_URL=postgres://postgres@127.0.0.1:5433/jig_recovery_test \
   bun test tools/packages/recovery-log/postgres-integration.test.ts
 ```
+
+## Installed Hub walkthrough on PostgreSQL
+
+`hub-program.test.ts` provisions and restarts the installed Hub on PostgreSQL.
+The Hub's adapter refuses to start without a connected synchronous standby, so
+the test needs a primary and a standby (a second server that confirms each
+write before it counts as committed), not one server. It skips when
+`JIG_HUB_POSTGRES_TEST_URL` is unset. The `packages` job in CI starts the pair
+and runs the test, and fails if the URL is empty.
+
+`start-hub-postgres.sh` starts the pair in Docker with fresh in-memory data and
+prints the owner URL on stdout. It exits 1, with the container logs on stderr,
+unless the standby shows as synchronous within the deadline. The cluster asks
+for no password and is reachable from this machine only. Locally:
+
+```sh
+JIG_HUB_POSTGRES_TEST_URL=$(tools/packages/start-hub-postgres.sh) &&
+  export JIG_HUB_POSTGRES_TEST_URL &&
+  bun run test ./tools/packages/hub-program.test.ts
+```
+
+The script never removes containers, and the test needs a fresh database, so
+remove the pair after each run:
+
+```sh
+docker rm -f jig-hub-postgres-primary jig-hub-postgres-standby
+docker network rm jig-hub-postgres
+```
+
+`HUB_POSTGRES_NAME` (the `jig-hub-postgres` prefix above), `HUB_POSTGRES_PORT`
+(host port, default 57432), `HUB_POSTGRES_VERSION` (image tag) and
+`HUB_POSTGRES_DEADLINE_SECONDS` change the defaults. The cluster owner is
+`hub_owner`.
 
 ## Source bindings on GitHub
 

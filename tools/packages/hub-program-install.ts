@@ -62,16 +62,14 @@ export async function provisionAnchor(address: string) {
   }
 }
 
-/** The anchor's coordinator fence token, read as its owner. */
-export async function readFenceToken(address: string) {
-  return (await readCoordinator(address)).fence;
+/** The anchor's coordinator fence token, read through the owner's URL. */
+export async function readFenceToken(ownerUrl: string) {
+  return (await readCoordinator(ownerUrl)).fence;
 }
 
-/** The anchor's coordinator row, read as its owner. */
-export async function readCoordinator(address: string) {
-  const url = new URL(address);
-  url.username = "postgres";
-  const owner = new SQL(url, { max: 1 });
+/** The anchor's coordinator row, read through the owner's URL. */
+export async function readCoordinator(ownerUrl: string) {
+  const owner = new SQL(ownerUrl, { max: 1 });
   try {
     const [row] = await owner`SELECT * FROM public.coordinator`;
     return {
