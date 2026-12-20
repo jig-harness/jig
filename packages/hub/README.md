@@ -912,6 +912,43 @@ replies and crashes with the recorded Lean and Quint cases at every step. The
 [Quint replay](../../tools/formal/hub-storage-quint-replay.test.ts) exercises
 access and recovery using generated counterexamples.
 
+## Effects of an attempt
+
+A launch, a push and the opening of a pull request are effects: steps outside
+the Hub that must never happen twice. The host listener answers these operations
+for them:
+
+| Operation | What it does |
+| --- | --- |
+| `effect.reserve` | Holds the effect's targets for the attempt, under its lease and grant. |
+| `effect.consume` | Spends the reservation once. The grant and the lease are checked again in the same transaction. |
+| `effect.reconcile` | Records what the host can prove: the effect happened, was refused, or never started. |
+| `effect.abandon` | Gives back a reservation that was never consumed. |
+| `effect.escalate` | Says that nobody can prove the outcome. The targets stay held for a person. |
+| `effect.status` | Returns the state of one of the host's own effects. |
+
+An effect with a proven outcome frees its targets, so one attempt can launch,
+push and then open its pull request. A reservation that expires unconsumed
+frees them too. The Hub refuses every other kind of effect for now. Each
+attempt gets one launch and one opened pull request, and the same applied
+effect is never reserved again. An attempt pushes to, and opens a pull request
+from, only a branch that it claimed. The Hub does not yet store the repository
+of claimed work. It checks the repository against the host's enrolled scope
+only, so the host must check the claimed repository itself.
+
+On the host, `effectLedger` in `packages/dispatcher/src/effects/ledger.ts` runs
+an effect. It writes a spent marker to a journal on disk before it hands the
+effect over. After a crash it reports each effect as applied, not started or
+uncertain, and it never repeats an uncertain one. One process holds the journal
+at a time, so everything on a host that performs effects shares one ledger. An
+effect that fails three times in an attempt waits for a person.
+
+A launch that broke off can be tried again once a runtime fence proves that
+none of its processes is left. The Hub accepts the fence only if the name of
+the runtime handle contains the launch's invocation id.
+
+No command releases an escalated effect yet.
+
 ## PostgreSQL setup
 
 Use a dedicated database per trust boundary. Keep its credentials, storage

@@ -1,12 +1,12 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { join } from "node:path";
-import { canonicalDigest } from "../../packages/hub/src/storage/burn.ts";
 import type {
   RecoveredHubStorage,
   WorkResult,
 } from "../../packages/hub/src/storage/index.ts";
 import { trackerPartition } from "../../packages/hub/src/storage/index.ts";
+import { effectDigest } from "../../packages/protocol/src/effect-journal.ts";
 import {
   accepted,
   branch,
@@ -110,7 +110,7 @@ function pushOf(claim: Awaited<ReturnType<typeof offerToRunner>>) {
     id: "push",
     idempotencyKey: "push",
     reservationId,
-    effectDigest: canonicalDigest(effect),
+    effectDigest: effectDigest(effect),
     exclusiveTargets: [branch],
     evidenceDeadlineAtMs: 890,
   };

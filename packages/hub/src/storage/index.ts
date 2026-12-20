@@ -73,12 +73,8 @@ export type {
   EffectAttempt,
   EffectReservation,
 } from "./effects.ts";
-export {
-  burnAttestationBytes,
-  journalGenesis,
-  journalLinkDigest,
-  type BurnTip,
-} from "./burn.ts";
+export { burnAttestationBytes } from "@jig/protocol/effect-journal";
+export type { BurnTip } from "./burn.ts";
 export type { BurnSettlement, EffectSettlement } from "./settlement.ts";
 export type { EffectEvidence } from "./evidence.ts";
 export type {

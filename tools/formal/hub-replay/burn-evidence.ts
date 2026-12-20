@@ -2,7 +2,7 @@
 // signed over its journal, or a bare read that proves nothing.
 
 import { generateKeyPairSync, sign } from "node:crypto";
-import { journalGenesis } from "../../../packages/hub/src/storage/burn.ts";
+import { journalGenesis } from "../../../packages/protocol/src/effect-journal.ts";
 import type { LocalBurnAttestation } from "../../../packages/protocol/src/contract/entry.ts";
 import {
   chainLink,
