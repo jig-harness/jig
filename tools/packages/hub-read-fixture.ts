@@ -358,7 +358,7 @@ export const issueAnswer = (
 export const baseAnswer = (oid: string | null = BASE) =>
   success(
     repositoryData({
-      defaultBranchRef: oid === null ? null : { target: { oid } },
+      defaultBranchRef: oid === null ? null : { name: "main", target: { oid } },
     }),
   );
 

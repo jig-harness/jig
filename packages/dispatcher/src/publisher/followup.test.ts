@@ -37,7 +37,7 @@ async function prepare(
     isClosed = false,
     marks = [] as readonly string[],
     text = "Closes #12.",
-    defaultBranch = "stable",
+    managedBase = "stable",
   } = {},
 ) {
   const artifact = (
@@ -89,7 +89,7 @@ async function prepare(
       isReverted: async () => isReverted,
     },
     tracker: shown,
-    defaultBranch,
+    managedBase,
     directory: scratch,
   });
   const { writes, leftOut } = prepared.followup;
@@ -142,7 +142,7 @@ test("an issue that the merge does not finish stays open", async () => {
     expect((await prepare([CLOSE], { text })).actions).toContain(
       "state-transition",
     );
-  const elsewhere = await prepare([CLOSE], { defaultBranch: "main" });
+  const elsewhere = await prepare([CLOSE], { managedBase: "main" });
   expect(elsewhere.actions).toEqual(["comment"]);
   expect(elsewhere.leftOut).toEqual([
     "The merge went into stable and not into main, so the issue is not closed",

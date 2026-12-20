@@ -28,9 +28,16 @@ export interface ReviewedPull {
   /** The commit the branch is at, read anew each time. */
   readonly head: () => string;
   readonly base: string;
+  readonly baseBranch?: string;
 }
 
-export function openReview({ number, repo, head, base }: ReviewedPull) {
+export function openReview({
+  number,
+  repo,
+  head,
+  base,
+  baseBranch = "main",
+}: ReviewedPull) {
   const threads: Thread[] = [];
   const checks = new Map<string, Conclusion>();
   const pull = {
@@ -39,6 +46,8 @@ export function openReview({ number, repo, head, base }: ReviewedPull) {
     repository: { nameWithOwner: repo },
   };
   const state = {
+    baseBranch,
+    state: "OPEN",
     /** What happens after a reply is there and before the forge says so. */
     afterReply: (() => undefined) as () => Promise<void> | void,
   };
@@ -111,6 +120,8 @@ export function openReview({ number, repo, head, base }: ReviewedPull) {
         isDraft: true,
         headRefOid: oid,
         baseRefOid: base,
+        baseRefName: state.baseBranch,
+        state: state.state,
         mergeable: "MERGEABLE",
         reviewDecision: null,
         witnessComments: list([]),
