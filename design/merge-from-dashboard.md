@@ -13,6 +13,15 @@ each at the forge to merge it, wait for the others to catch up, and come back.
 Missing are a button that merges what was shown, and a way to say "merge this
 when it is ready" and walk away.
 
+## Decisions of 2026-12-20
+
+- **D24:** Build the merge button and the **Merge when ready** switch. The
+  switch needs no confirmation on any device and expires after 7 days.
+- **D25:** Merging from a phone works as on a computer. Changes to protected
+  files require a computer until the Hub can verify a device unlock.
+- **D26:** An installation with one host and one owner may opt in to sending
+  merges with the publisher's existing GitHub identity.
+
 ## What the person sees
 
 The [Relay prototype](prototypes/relay-dashboard/README.md#try-a-merge) decides
@@ -24,12 +33,16 @@ the Hub answers to them. This page decides codes, safety and limits.
 | --- | --- | --- |
 | **Merge** | the Hub's evidence says the pull request is ready at its head, and that head has passed a merge check or the repository asks for none | one confirmation, then merges |
 | **Check and merge** | it is ready, but the policy asks for a [merge check](../GLOSSARY.md#merge-check) this head has not passed | one confirmation; an agent checks that head, and a pass merges without asking again |
-| **Merge when ready** | it is not ready yet; once on, it stays until the merge is sent | a switch: merges once everything is in place, through any check the policy asks for |
+| **Merge when ready** | it is not ready yet and the switch is allowed | a switch: merges once everything is in place, through any check the policy asks for, unless the wish ends first |
 
 Ready means: required checks green, review threads resolved, required
 approvals given, no conflict, not a draft, no [hold](../GLOSSARY.md), stop or
-human gate. The three controls record the same thing, a
-[merge wish](../GLOSSARY.md#merge-wish), with a different `mode`. At 1280 px:
+human gate. The controls reuse the Hub's readiness judgment
+([#3983](https://github.com/jig-harness/jig/pull/3983)), including Jig's review
+requirement, at the pull request head and the current tip of its base branch.
+An optional failing check alone does not withhold readiness. The three
+controls record the same thing, a [merge wish](../GLOSSARY.md#merge-wish),
+with a different `mode`. At 1280 px:
 
 ```text
 Suggested order                       │ Recommended first
@@ -64,9 +77,8 @@ At 390 px the right side is a page of its own, with the same controls:
 - **Lift hold** sends `work.release`
   ([`OP-VIEW-11`](hub-protocol/catalog-identity-and-sources.md)), for a hold or
   stop the Hub recorded. Any person with `work.operate` may lift it, whoever
-  placed it; a service token may not, and nothing lifts one by itself. It never
-  merges, and it does not switch an ended switch back on. A hold label on GitHub
-  is removed there.
+  placed it. The Hub records who lifted it. A hold stays until a person
+  lifts it. The merge wish stays ended. A hold label on GitHub is removed there.
 
 **On a phone** a person merges as on a computer: the press is a request, the
 owner's host judges everything again before it merges, and the phone holds no
@@ -159,12 +171,16 @@ the person's forge login on record. Both are checked again before sending.
 2. **Send.** The Hub offers `merge.send`, which starts no agent. The host's
    trusted publisher reads the pull request again, then reserves and consumes
    `pr.merge` ([`OP-EFF-05`](hub-protocol/catalog-effects-and-extensions.md)),
-   pinned to the head. A moved head, conflict or red check refuses and the
-   switch goes back to waiting; a single press ends.
+   pinned to the head the person saw, or a head the Hub has confirmed Jig
+   pushed under a live switch. Before sending, the publisher must still match
+   that head. Each consumed effect is sent at most once. A moved head,
+   conflict or failed required check blocks the send. The wish follows the
+   end rules above.
 3. **Read again.** The publisher confirms the merge commit and settles the
    effect. A lost answer stays `verifying` until GitHub shows what happened;
    it is never sent twice. A result that contradicts the request pauses
-   merging there and asks for a person.
+   merging there and asks for a person. A confirmed forge refusal can return
+   a switch to waiting for a fresh decision, with the three-refusal limit above.
 4. **Follow up.** The usual follow-up runs, as after any merge.
 
 **Several at once.** One merge in flight per base branch: single presses

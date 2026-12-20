@@ -682,6 +682,7 @@ of occurrences does not imply resolution or approval.
 - **Preconditions:** A live [merge wish](../../GLOSSARY.md#merge-wish) whose policy asks for a check that this head has not passed; worktree at the result of merging the head into the base; snapshot frozen at `evidenceRevision`
 - **State transition / Durable decision point:** Worker returns `merge.check.proposed` with a verdict (`pass`, `block` or `unsure`), a summary, up to 20 findings, the unchanged files it relied on (`reliedOn[]`, and `reliedOnComplete: false` when the list was cut) and its usage. `block` and `unsure` carry at least one finding and `pass` carries no `must-fix`; the dispatcher refuses any other answer as no verdict. The Hub stores the verdict with its head and base (`OP-HOST-07`)
 - **Allowed effects:** None beyond the answer. It proposes no patch and never merges
+- **Build dependency:** Extend `work.result` with an optional merge-check verdict before binding this operation. Deploy the Hub reader before a host sends it
 - **Transport / Route & Proof:** Local `stdin`/`stdout` JSON request/reply
 - **Limits, Timeouts & Retries:** 15 minutes; one further run when the first gave no verdict; at most 5 checks for one pull request in 24 hours
 - **Coded failure modes:** `invalid-request`, `outside-scope`, `stale-revision`, `work-stopped`, `budget-exhausted`, `dependency-unavailable`, `deadline-passed`, `internal-defect`

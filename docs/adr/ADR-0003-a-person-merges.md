@@ -126,8 +126,8 @@ person asks for the merge in the hosted Hub's dashboard
   dashboard session and with a capability granted for merging. Never an agent,
   a service token or a command-line token. A wish to merge once the pull
   request is ready survives only Jig's own pushes; anyone else's push, a
-  change request, a hold or a protected path ends it. An agent may check the
-  commit first; its verdict can prevent the merge, never order it.
+  person's change request, a hold or a protected path ends it. An agent may
+  check the commit first. Its verdict can prevent the merge, never order it.
 - **Which identity carries it out:** the dedicated merge App of
   [ADR-0030](ADR-0030-delegate-merges-at-the-certified-head.md), with its
   pinned head, fresh evidence, single send and absence of any bypass. An
