@@ -20,7 +20,7 @@ import {
   readSettings,
 } from "../../packages/dispatcher/src/publisher/settings.ts";
 import { enrollmentScratch, openHub } from "./hub-enrollment-fixture.ts";
-import { claimedWork, repositoryOf } from "./hub-work-fixture.ts";
+import { claimedWork, repositories } from "./hub-work-fixture.ts";
 import {
   BRANCH,
   Killed,
@@ -563,7 +563,7 @@ test("the owner's settings are read whole or not at all", async () => {
 
 test("the hub records the proposal and the end that the publisher reports", async () => {
   using scratch = enrollmentScratch();
-  await using hub = await openHub(scratch, "hub", { repositoryOf });
+  await using hub = await openHub(scratch, "hub", { repositories });
   const { client, signer } = await claimedWork(hub, scratch);
   const toHub = hubResults(client, signer);
   await using host = publisherScratch();

@@ -4,13 +4,18 @@
 import { expect, test } from "bun:test";
 import type { Database } from "bun:sqlite";
 import { chmodSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { buildPackage } from "./build-package.ts";
 import type { Delivery } from "./hub-intake-fixture.ts";
 import { BASE, replied, written } from "./hub-intake-fixture.ts";
+import { expectSpawnExitNot } from "../../lib/test-helpers/expect-spawn-exit.ts";
+import { installEnv } from "./artifact-check.ts";
 import { provisionAnchor, withProgram } from "./hub-program-install.ts";
 import { sendRequest } from "./hub-server-wire.ts";
 import {
   CREDENTIALS,
   foreignDelivery,
+  issueDelivery,
   ISSUE_PARTITION,
   LINEAR_PARTITION,
   openSources,
@@ -405,6 +410,164 @@ test.skipIf(!postgres)(
         expect(logs).not.toContain(credential);
       expect(apis.registry.fake.defects).toEqual([]);
     });
+  },
+  180_000,
+);
+
+test.skipIf(!postgres)(
+  "read the bound repository's work with the installed client and no host",
+  async () => {
+    await withProgram(
+      async ({ cwd, config, run, serve, enrollment, clock }) => {
+        await using apis = await openSources(config.instanceId);
+        const overrides = { sources: sourcesConfig(cwd, apis.registry) };
+        const anchor = await provisionAnchor(postgres ?? "");
+        writeFileSync(config.recoveryUrlFile, anchor.writer);
+        writeFileSync(config.recoveryOperatorUrlFile, anchor.operator);
+        run("provision", overrides);
+        const root = join(import.meta.dirname, "../..");
+        await buildPackage(root, "packages/harness", join(cwd, "harness"));
+        const start = { ...apis.start, overrides };
+        // A new Hub admits no viewer for six minutes, so they pass first.
+        clock.set(-360_000);
+        await serve(() => Promise.resolve(), start);
+        clock.set(0);
+
+        await serve(async ({ feed, host, webhooks }) => {
+          const { administer } = enrollment(host);
+          const viewer = "front:alice@example.com";
+          writeFileSync(
+            join(cwd, "reader.json"),
+            JSON.stringify({
+              capabilities: ["work.read"],
+              repositories: ["example-owner/sample"],
+            }),
+          );
+          await administer(["allow", viewer, "--scope", "reader.json"]);
+          const { token } = await administer([
+            "token",
+            viewer,
+            "--class",
+            "human-cli",
+          ]);
+          const jig = async (...args: string[]) => {
+            const child = Bun.spawn(
+              [
+                process.execPath,
+                "--no-install",
+                "--no-env-file",
+                "harness/main.js",
+                "hub",
+                ...args,
+                "--json",
+              ],
+              {
+                cwd,
+                env: {
+                  ...installEnv(cwd, join(cwd, "denied.log")),
+                  JIG_HUB_URL: new URL(feed).origin,
+                  JIG_HUB_TOKEN: token,
+                },
+                stdout: "pipe",
+                stderr: "pipe",
+                timeout: 20_000,
+              },
+            );
+            const [stdout, stderr, exitCode] = await Promise.all([
+              child.stdout.text(),
+              child.stderr.text(),
+              child.exited,
+            ]);
+            const ended = { exitCode, stdout, stderr };
+            return { ...ended, reply: JSON.parse(stdout || "null") };
+          };
+          const issueId = "issue:github.com:1001:12";
+          const pullId = "pull:github.com:1001:7";
+          await until("the bound partitions", () =>
+            readHub(config.databasePath, (db) =>
+              [REPO_PARTITION, ISSUE_PARTITION].every((p) =>
+                partitions(db).includes(p),
+              ),
+            ),
+          );
+          for (const delivery of [pullDelivery(), issueDelivery()])
+            expect(
+              replied(
+                await sendRequest(new URL(webhooks), {
+                  path: "/webhooks/github",
+                  ...delivery,
+                }),
+              ),
+            ).toEqual({ status: 202, result: "recorded" });
+          await until("both items", () =>
+            readHub(config.databasePath, (db) => {
+              const rows = db
+                .query(
+                  "SELECT 1 FROM source_item WHERE p IN (?,?) AND title IS NOT NULL",
+                )
+                .all(REPO_PARTITION, ISSUE_PARTITION);
+              return rows.length === 2;
+            }),
+          );
+          const revision = (partition: string) =>
+            readHub(config.databasePath, (db) =>
+              db
+                .query("SELECT evidence_rev FROM source_item WHERE p=?")
+                .values(partition),
+            )[0]?.[0];
+
+          expect(await administer(["hosts"])).toEqual([]);
+          const issue = await jig("work", "show", issueId);
+          expect(issue).toMatchObject({
+            exitCode: 0,
+            reply: {
+              kind: "work.show",
+              payload: {
+                row: {
+                  workId: issueId,
+                  repoId: "example-owner/sample",
+                  title: "Sample issue",
+                  state: "waiting",
+                  updatedAtMs: Date.parse("2026-12-16T10:00:00Z"),
+                  evidenceRevision: revision(ISSUE_PARTITION),
+                },
+                activeAttempt: null,
+              },
+            },
+          });
+          expect(await jig("work", "show", pullId)).toMatchObject({
+            exitCode: 0,
+            reply: {
+              payload: {
+                row: {
+                  prNumber: 7,
+                  title: "Add a sample",
+                  additions: 12,
+                  deletions: 3,
+                  pullLabels: ["ready"],
+                  evidenceRevision: revision(REPO_PARTITION),
+                },
+                approvalHistory: {
+                  baseRef: "main",
+                  forgeDecision: "review-required",
+                },
+              },
+            },
+          });
+          const { reply } = await jig("work", "list", "--limit", "10");
+          expect(
+            reply.payload.items.map((row: { workId: string }) => row.workId),
+          ).toEqual([issueId, pullId]);
+
+          const absent = await jig("work", "show", "issue:github.com:1001:99");
+          expect(absent.reply.payload.code).toBe("not-found");
+          await administer(["revoke", "viewer", viewer]);
+          const ended = await jig("work", "show", issueId);
+          expectSpawnExitNot(ended, 0, "jig hub work show");
+          expect(ended.reply.payload.code).toBe("token-revoked");
+        }, start);
+      },
+    );
   },
   180_000,
 );

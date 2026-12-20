@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { createJsonLinesWriter } from "../adapters/json-lines-writer.ts";
 import { createSystemClock } from "../adapters/system-clock.ts";
+import { createRecoveredWorkProjection } from "../adapters/viewer/recovered-work-projection.ts";
 import { createHubIdentity } from "../identity/index.ts";
 import type { IntakeDefect } from "../intake/index.ts";
 import type { LogInput } from "../core/log-record.ts";
@@ -19,8 +20,7 @@ import { reserveListeners } from "./ports.ts";
 import { connectRecovery } from "./recovery.ts";
 import { armShutdownDeadline } from "./shutdown.ts";
 import { connectSources } from "./sources.ts";
-import { GITHUB_FORGE } from "./sources-config.ts";
-import { configuredRepositories } from "../work/repository.ts";
+import { workReadHandlers } from "../viewer/work-reads.ts";
 
 // Starting never creates a database, and it never adopts one that provisioning
 // did not finish: the operator provisions again, which completes it.
@@ -113,6 +113,18 @@ async function serve(
   // A stop between a revocation and its last partition left work to finish.
   const resumed = await authority.resumeGrants();
   if (!resumed.ok) throw new Refusal("recovery-unavailable", resumed);
+  const { sources, sourceSecrets } = config;
+  const repositories = (sources?.github?.repositories ?? []).map(
+    ({ repositoryId, owner, name }) => ({
+      repositoryId,
+      repoId: `${owner}/${name}`.toLowerCase(),
+    }),
+  );
+  const { repositoryOf } = createRecoveredWorkProjection({
+    storage: authority,
+    repositories,
+    now: clock.wallMs,
+  });
   const identity = await createHubIdentity({
     hub: authority,
     instance: storage.instance,
@@ -121,16 +133,8 @@ async function serve(
     now: clock.wallMs,
     ...(config.frontSecret ? { frontSecret: config.frontSecret } : {}),
     random: randomBytes,
-    ...(config.sources?.github
-      ? {
-          repositoryOf: configuredRepositories(
-            GITHUB_FORGE,
-            config.sources.github.repositories,
-          ),
-        }
-      : {}),
+    ...(sources?.github ? { repositoryOf } : {}),
   });
-  const { sources, sourceSecrets } = config;
   const intake =
     sources && sourceSecrets
       ? connectSources({
@@ -143,6 +147,12 @@ async function serve(
           onDefect: (defect) => logger.log(sourceDefect(defect)),
         })
       : undefined;
+  const workReads = workReadHandlers({
+    hub: authority,
+    viewers: identity.viewers,
+    repositories,
+    now: clock.wallMs,
+  });
   using stop = termination(config.shutdownMs);
   const result = await startHub({
     ...server,
@@ -164,6 +174,8 @@ async function serve(
     },
     handlers: {
       ...identity.handlers,
+      feed: { ...identity.handlers.feed, ...workReads },
+      auth: { ...identity.handlers.auth, ...workReads },
       ...(intake ? { webhooks: intake.handlers } : {}),
     },
     recoveryEpoch: anchor.recovery.recoveryEpoch,

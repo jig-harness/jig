@@ -70,6 +70,7 @@ import { sourceReadOperations } from "./source-reads.ts";
 import { sourceOperations } from "./source.ts";
 import { viewerOperations } from "./viewers.ts";
 import { workOperations } from "./work.ts";
+import { workItemOperations } from "./work-items.ts";
 
 interface MutationConfig {
   readonly retryKey?: string;
@@ -433,12 +434,12 @@ export async function recoverHubStorage(
       enrolledHostOperations(writer.mutate, read, fence.recoveryEpoch, now),
       viewerOperations(writer.mutate, read, now),
     ),
-    {
+    Object.assign(workItemOperations(read, now), {
       recordNonce: writer.recordNonce,
       propagateGrant: (subject: string) =>
         propagateGrant(directory, subject, now),
       resumeGrants: () => resumeGrants(directory, now),
-    },
+    }),
   );
   const effects = Object.assign(
     effectOperations(writer.mutate, read, fence.instanceId, writer.sign, now),

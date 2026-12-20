@@ -4,18 +4,12 @@ import { strict as assert } from "node:assert";
 import { expect } from "bun:test";
 import { createPrivateKey } from "node:crypto";
 import { createHubClient } from "../../packages/dispatcher/src/enrollment/hub-client.ts";
-import { trackerPartition } from "../../packages/hub/src/storage/index.ts";
-import { configuredRepositories } from "../../packages/hub/src/work/repository.ts";
+import { sourceItemOf } from "../../packages/hub/src/storage/index.ts";
 import {
   isWorkResultReply,
   type WorkResultRequest,
 } from "../../packages/protocol/src/contract/entry.ts";
-import {
-  assignment,
-  branch,
-  observation,
-  trusted,
-} from "../design/hub-storage-fixture.ts";
+import { assignment, branch } from "../design/hub-storage-fixture.ts";
 import {
   openHost,
   type Scratch,
@@ -24,9 +18,9 @@ import {
 
 export const WORK = "issue:github.com:12345:7";
 export const LEASE = "9".repeat(32);
-export const repositoryOf = configuredRepositories("github.com", [
-  { repositoryId: "12345", ownerId: "1", owner: "Sample", name: "Widgets" },
-]);
+export const repositories = [
+  { repositoryId: "12345", repoId: "sample/widgets" },
+];
 
 /** Enroll a host that holds one claimed work item. */
 export async function claimedWork(hub: TestHub, scratch: Scratch) {
@@ -43,19 +37,33 @@ export async function claimedWork(hub: TestHub, scratch: Scratch) {
     nowMs,
   };
   const ok = { ok: true, changed: true } as const;
+  const ref = sourceItemOf(WORK);
+  assert(ref);
+  expect(await hub.hub.addPartition(ref.partition)).toMatchObject(ok);
   expect(
-    await hub.hub.addPartition(trackerPartition(observation.sourceInstanceId)),
-  ).toMatchObject(ok);
-  expect(
-    await hub.hub.recordSourceObservation({
-      ...trusted,
-      kind: "tracker",
-      observation,
+    await hub.hub.recordTrustedRead({
+      captured: hub.hub.captureSourceTarget({
+        partition: ref.partition,
+        target: ref.item,
+      }),
+      sourceUpdatedAtMs: nowMs,
+      coverage: "complete",
+      reads: [
+        {
+          kind: "tracker",
+          verifiedRepositoryId: "12345",
+          observation: {
+            sourceInstanceId: "github.com",
+            namespace: "12345",
+            itemId: "7",
+            state: "open",
+            observedAtMs: nowMs,
+          },
+        },
+      ],
     }),
   ).toMatchObject(ok);
-  const input = hub.hub.nextSourceInvalidation(
-    trackerPartition(observation.sourceInstanceId),
-  );
+  const input = hub.hub.nextSourceInvalidation(ref.partition);
   assert(input);
   await hub.hub.applySourceInvalidation(input);
   expect(await hub.hub.confirmSourceInvalidation(input, nowMs)).toMatchObject(

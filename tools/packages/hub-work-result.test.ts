@@ -14,13 +14,13 @@ import {
   terms,
   tokens,
 } from "./hub-viewer-requests.ts";
-import { claimedWork, repositoryOf, WORK } from "./hub-work-fixture.ts";
+import { claimedWork, repositories, WORK } from "./hub-work-fixture.ts";
 
 const code = (value: string) => expect.objectContaining({ code: value });
 
 test("a host's result gets one signed answer, however often it is sent", async () => {
   using scratch = enrollmentScratch();
-  await using hub = await openHub(scratch, "hub", { repositoryOf });
+  await using hub = await openHub(scratch, "hub", { repositories });
   const { report } = await claimedWork(hub, scratch);
   await expect(report({ leaseId: "8".repeat(32) })).rejects.toEqual(
     code("lease-lost"),
@@ -58,7 +58,7 @@ test("a host's result gets one signed answer, however often it is sent", async (
 
 test("a viewer who may operate the repository stops, holds and releases its work", async () => {
   using scratch = enrollmentScratch();
-  await using hub = await openHub(scratch, "hub", { repositoryOf });
+  await using hub = await openHub(scratch, "hub", { repositories });
   const { report } = await claimedWork(hub, scratch);
   await hub.admin.allowViewer(terms);
   const alice = await browser(hub);
@@ -131,19 +131,4 @@ test("a viewer who may operate the repository stops, holds and releases its work
     status: 200,
   });
   expect(inForce()).toEqual([{ action: "release" }, { action: "hold" }]);
-});
-
-test("a work ID names a repository only in the form the Hub writes", () => {
-  expect(repositoryOf(WORK)).toBe("sample/widgets");
-  expect(repositoryOf("pull:github.com:12345:9")).toBe("sample/widgets");
-  for (const other of [
-    "issue:github.com:12345",
-    "issue:github.com:12345:7:8",
-    "issue:github.com:54321:7",
-    "issue:linear:12345:7",
-    "issue:github.com:12345:07",
-    "note:github.com:12345:7",
-    "",
-  ])
-    expect(repositoryOf(other)).toBeUndefined();
 });
