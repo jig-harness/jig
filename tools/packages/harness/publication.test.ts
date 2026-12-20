@@ -554,6 +554,12 @@ describe("which commands publish", () => {
     );
   });
 
+  test("an attached checkout option is accounted for before a push", () => {
+    expect(publishes("git", "-C", "first", "-C/second", "push")?.cwd).toBe(
+      "/second",
+    );
+  });
+
   test("a method or a repository given twice hides nothing", () => {
     expect(
       publishes("gh", "api", "-XGET", "-XDELETE", "repos/acme/app/labels/x")

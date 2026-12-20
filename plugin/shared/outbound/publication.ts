@@ -378,7 +378,8 @@ function gitOptions(args: readonly string[]) {
   let at = 0;
   while (args[at]?.startsWith("-")) {
     const [option = "", value = ""] = args.slice(at, at + 2);
-    if (option === "-C") directories.push(value);
+    if (option.startsWith("-C"))
+      directories.push(option === "-C" ? value : option.slice(2));
     const config = gitConfiguration(option, value);
     moved ||= movesRemotes(option, config);
     alias ||= /^alias\./i.test(config);
