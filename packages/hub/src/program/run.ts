@@ -15,6 +15,7 @@ import { isProvisioned, provision } from "../storage/program.ts";
 import { openAdministration } from "./administration-channel.ts";
 import { loadRelay, measurePackage } from "./artifacts.ts";
 import { readConfig, type Config } from "./config.ts";
+import { connectConnectors } from "./connectors.ts";
 import { createDispatch } from "./dispatch.ts";
 import { checked, diagnostic, Refusal } from "./failure.ts";
 import { FAILURE_EVENT } from "./failure-fields.ts";
@@ -140,6 +141,7 @@ async function serve(
     repositories,
     now: clock.wallMs,
   });
+  const onDefect = (defect: IntakeDefect) => logger.log(sourceDefect(defect));
   const intake =
     sources && sourceSecrets
       ? connectSources({
@@ -149,9 +151,16 @@ async function serve(
           storage: authority,
           clock,
           fetch: (url, init) => fetch(url, init),
-          onDefect: (defect) => logger.log(sourceDefect(defect)),
+          onDefect,
         })
       : undefined;
+  const connectors = connectConnectors({
+    config: config.connectors,
+    storage: authority,
+    clock,
+    sources: intake,
+    onDefect,
+  });
   const identityOptions = {
     hub: authority,
     // A restore moved the generation past the one in the configuration.
@@ -199,7 +208,11 @@ async function serve(
     },
     handlers: {
       ...identity.handlers,
-      host: { ...identity.handlers.host, ...hostOffers.handlers },
+      host: {
+        ...identity.handlers.host,
+        ...hostOffers.handlers,
+        ...connectors.handlers,
+      },
       feed: { ...identity.handlers.feed, ...viewReads },
       auth: { ...identity.handlers.auth, ...viewReads },
       ...(intake ? { webhooks: intake.handlers } : {}),
@@ -252,6 +265,7 @@ async function serve(
   );
   // Declared after the Hub, so a stop ends the reads before the storage closes.
   await using _schedule = intake?.start();
+  await using _connectors = connectors.start();
   const offering = (phase: "pickups" | "rounds") => ({
     storage: authority,
     clock,

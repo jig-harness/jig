@@ -385,6 +385,10 @@ test("the packages job starts the PostgreSQL pair before the walkthrough and ref
       "take signed deliveries on the installed Hub, read their items and hold what it cannot read",
     ],
     [
+      "hub-connector-program.test.ts",
+      "take an enrolled connector's reports on the installed Hub, and nothing its grant does not cover",
+    ],
+    [
       "hub-dispatch-program.test.ts",
       "offer one issue to the enrolled host on the installed Hub, also after a restart",
     ],

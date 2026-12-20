@@ -4,11 +4,15 @@
 // and each listing of a repository's open issues has one too, so a busy source holds up no other. No loop runs a pass beside
 // itself, and a stop ends them all between two steps.
 import type { HubClock } from "../core/clock.ts";
-import { trackerPartition } from "../storage/index.ts";
+import { inventoryTarget, trackerPartition } from "../storage/index.ts";
 import type { ConfiguredSource, ScanTarget } from "./bound-scope.ts";
 import { faultKind, type OnDefect } from "./defect.ts";
 import { notifyWork, type WorkNotice } from "./drain.ts";
-import type { ScanRequest, ScanResult } from "./inventory-scan.ts";
+import type {
+  EnumeratedScan,
+  ScanRequest,
+  ScanResult,
+} from "./inventory-scan.ts";
 import type { IssueLister } from "./issue-listing.ts";
 import type { SourceRefresher } from "./refresh.ts";
 import type { SourceScope } from "./scope.ts";
@@ -19,7 +23,10 @@ export interface ScheduleOptions extends WorkNotice {
   readonly sources: readonly ConfiguredSource[];
   readonly scope: SourceScope;
   readonly refresher: SourceRefresher;
-  readonly scanner: { scan(request: ScanRequest): Promise<ScanResult> };
+  readonly scanner: {
+    scan(request: ScanRequest): Promise<ScanResult>;
+    confirmMissing(scan: EnumeratedScan): Promise<void>;
+  };
   /** Lists the open issues of a repository, when a source is one. */
   readonly lister?: IssueLister;
   readonly pulls?: IssueLister;
@@ -29,8 +36,10 @@ export interface ScheduleOptions extends WorkNotice {
 }
 
 export interface SourceSchedule extends AsyncDisposable {
-  /** A delivery was recorded: read what is stale soon. */
+  /** A delivery or a report was recorded: read what is stale soon. */
   wake(): void;
+  /** A connector listed a whole scope: ask about the rows it missed. */
+  confirmMissing(scan: EnumeratedScan): void;
 }
 
 /** Deliveries for one item within this time lead to one more read of it. */
@@ -254,13 +263,41 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
   }
 
   const running = run();
+  /** The last scan a connector completed of each scope, until its turn. */
+  const listed = new Map<string, EnumeratedScan>();
+  let confirming: Promise<void> | undefined;
+
+  /** Ask about one scan at a time, so that many of them share what the source
+   * allows with the deliveries. */
+  async function confirmListed(): Promise<void> {
+    for (const [scope, scan] of listed) {
+      if (signal.aborted) return;
+      listed.delete(scope);
+      await step(scan.partition, () =>
+        scanner.confirmMissing({ ...scan, signal }),
+      );
+    }
+    confirming = undefined;
+  }
+
   return {
+    confirmMissing(scan) {
+      if (signal.aborted) return;
+      // A later scan of the scope asks about the same rows and more.
+      const scope = JSON.stringify([
+        scan.partition,
+        inventoryTarget(scan.scope),
+      ]);
+      listed.delete(scope);
+      listed.set(scope, scan);
+      confirming ??= confirmListed();
+    },
     wake() {
       for (const alarm of alarms.values()) alarm.wake();
     },
     async [Symbol.asyncDispose]() {
       stopping.abort();
-      await running;
+      await Promise.all([running, confirming]);
     },
   };
 }

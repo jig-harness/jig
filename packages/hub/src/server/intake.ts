@@ -1,8 +1,6 @@
-import { randomUUID } from "node:crypto";
 import {
   type CiObservedRequest,
   type ForgeObservedRequest,
-  type HostScope,
   type IntakeAcceptedReply,
   isCiObservedRequest,
   isForgeObservedRequest,
@@ -10,50 +8,35 @@ import {
   type TrackerObservation,
   type TrackerObservedRequest,
 } from "@jig/protocol/contract";
-import type { HubStorage } from "../storage/index.ts";
-import type { SourceObservation } from "../storage/source.ts";
-import { createIntakeQuota } from "./intake-quota.ts";
+import type {
+  RecoveredHubStorage,
+  SourceObservation,
+} from "../storage/index.ts";
+import {
+  bindingFor,
+  bindingScope,
+  type ConnectorOptions,
+  connectorAnswer,
+  type IntegrationIntakeGrant,
+  type IntegrationSourceBinding,
+  sameSourceScope,
+  type SourceBinding,
+  visibleBinding,
+} from "./connector-grant.ts";
 import { RequestRefusal } from "./refusal.ts";
-import { isNonNegativeInteger } from "./startup.ts";
-import type { HubHandler, HubPrincipal, HubRequest } from "./types.ts";
+import type { HubHandler, HubRequest } from "./types.ts";
 
-type SourceBinding = NonNullable<HostScope["sourceBindings"]>[number];
-
-export interface IntegrationSourceBinding extends SourceBinding {
-  /** Repository grants use the canonical slug as scope and pin a stable ID. */
-  readonly repositoryId?: string;
-  /** Other source names the grant resolves to the same canonical scope. */
-  readonly aliases?: readonly string[];
-}
-
-export interface IntegrationIntakeGrant {
-  readonly revision: number;
-  readonly expiresAtMs: number;
-  readonly sourceBindings: readonly IntegrationSourceBinding[];
-}
-
-export type IntegrationIdentity = Extract<HubPrincipal, { kind: "host" }> & {
-  readonly instanceId: string;
-  readonly recoveryEpoch: number;
-};
-
-export interface SourceIntakeOptions {
-  readonly storage: Pick<HubStorage, "recordConnectorBatch">;
-  /** Read the active grant for this authenticated identity, including at commit. */
-  readonly readGrant: (
-    identity: IntegrationIdentity,
-  ) => IntegrationIntakeGrant | undefined;
-  readonly now?: () => number;
+export interface SourceIntakeOptions extends ConnectorOptions {
+  readonly storage: ConnectorOptions["storage"] &
+    Pick<RecoveredHubStorage, "recordConnectorBatch">;
+  /** Called after new observations of a source partition are durable. */
+  readonly onRecorded?: (partition: string) => void;
 }
 
 type IntakeMessage =
   | TrackerObservedRequest
   | ForgeObservedRequest
   | CiObservedRequest;
-type FactFamily = SourceObservation["kind"];
-type StorageResult = ReturnType<HubStorage["recordConnectorBatch"]>;
-type StorageFailure = Extract<StorageResult, { ok: false }>;
-
 function parseMessage(message: unknown): IntakeMessage {
   if (
     isTrackerObservedRequest(message) ||
@@ -62,48 +45,6 @@ function parseMessage(message: unknown): IntakeMessage {
   )
     return message;
   throw new RequestRefusal("invalid-request");
-}
-
-function grantIsActive(
-  grant: IntegrationIntakeGrant | undefined,
-  now: number,
-): grant is IntegrationIntakeGrant {
-  return (
-    grant !== undefined &&
-    isNonNegativeInteger(grant.revision) &&
-    grant.revision > 0 &&
-    isNonNegativeInteger(grant.expiresAtMs) &&
-    grant.expiresAtMs > now
-  );
-}
-
-function bindingFor(
-  grant: IntegrationIntakeGrant,
-  kind: FactFamily,
-  sourceInstanceId: string,
-  scope: string | undefined,
-): IntegrationSourceBinding {
-  const binding = visibleBinding(grant, kind, sourceInstanceId, scope);
-  if (!binding) throw new RequestRefusal("outside-scope");
-  return binding;
-}
-
-function visibleBinding(
-  grant: IntegrationIntakeGrant,
-  kind: FactFamily,
-  sourceInstanceId: string,
-  scope: string | undefined,
-): IntegrationSourceBinding | undefined {
-  const [binding, ...ambiguous] = grant.sourceBindings.filter(
-    (binding) =>
-      binding.sourceInstanceId === sourceInstanceId &&
-      binding.factFamilies.includes(kind) &&
-      (scope === undefined ||
-        scope === binding.scope ||
-        binding.aliases?.includes(scope)),
-  );
-  if (ambiguous.length) throw new RequestRefusal("outside-scope");
-  return binding;
 }
 
 function hasTrackerLinks({
@@ -161,12 +102,6 @@ function checkScopePulls(
 interface BoundObservation {
   readonly source: SourceObservation;
   readonly binding: IntegrationSourceBinding;
-}
-
-interface SourceScope {
-  readonly sourceInstanceId: string;
-  readonly scope: string;
-  readonly repositoryId?: string | undefined;
 }
 
 function bindObservations(
@@ -242,35 +177,23 @@ function bindObservations(
   }
 }
 
-function sameSourceScope(left: SourceScope, right: SourceScope): boolean {
-  return (
-    left.sourceInstanceId === right.sourceInstanceId &&
-    left.scope === right.scope &&
-    left.repositoryId === right.repositoryId
-  );
-}
+const FAMILY = {
+  "tracker.observed": "tracker",
+  "forge.observed": "forge",
+  "ci.observed": "ci",
+} as const;
 
 function bindBatch(message: IntakeMessage, grant: IntegrationIntakeGrant) {
   const members = bindObservations(message, grant);
-  const first = members[0];
+  const [source, ...others] = members.map(({ binding }) =>
+    bindingScope(binding, FAMILY[message.kind]),
+  );
   if (
-    !first ||
-    members.some(({ binding }) => !sameSourceScope(first.binding, binding))
+    !source ||
+    others.some((other) => !other || !sameSourceScope(source, other))
   )
     throw new RequestRefusal("invalid-request");
-  const { sourceInstanceId, scope, repositoryId } = first.binding;
-  return {
-    scope: { sourceInstanceId, scope, repositoryId },
-    observations: members.map(({ source }) => source),
-  };
-}
-
-function intakeTime(request: HubRequest, now: () => number): number {
-  request.signal.throwIfAborted();
-  const time = now();
-  if (!isNonNegativeInteger(time)) throw new RequestRefusal("internal-defect");
-  if (time >= request.deadlineAtMs) throw new RequestRefusal("deadline-passed");
-  return time;
+  return { source, observations: members.map(({ source }) => source) };
 }
 
 function checkObservationTime(source: SourceObservation, now: number): void {
@@ -283,88 +206,40 @@ function checkObservationTime(source: SourceObservation, now: number): void {
   }
 }
 
-function integrationIdentity({
-  principal,
-  instanceId,
-  recoveryEpoch,
-  listener,
-}: HubRequest): IntegrationIdentity {
-  if (
-    listener !== "host" ||
-    principal.kind !== "host" ||
-    principal.audience !== "integration"
-  )
-    throw new RequestRefusal("outside-scope");
-  return { ...principal, instanceId, recoveryEpoch };
-}
-
-function refuseStorageOutcome(failure: StorageFailure): never {
-  switch (failure.code) {
-    case "invalid-input":
-      throw new RequestRefusal("invalid-request", undefined, failure.cause);
-    case "revision-conflict":
-      throw new RequestRefusal("stale-revision");
-    case "busy":
-      throw new RequestRefusal("hub-busy", undefined, failure.cause);
-    default:
-      throw new RequestRefusal("recovery-paused", undefined, failure);
-  }
-}
-
 /**
  * Mount these handlers on the host listener with an integration grant adapter.
- * They share one quota per credential, so create them once for each Hub.
+ * Without a shared `quota` they count on their own, so create them once for
+ * each Hub.
  */
 export function createSourceIntakeHandlers(
   options: SourceIntakeOptions,
 ): Readonly<Record<string, HubHandler>> {
-  const {
-    storage,
-    readGrant,
-    now = () => Temporal.Now.instant().epochMilliseconds,
-  } = options;
-  const spend = createIntakeQuota();
+  const { storage, onRecorded } = options;
+  const answer = connectorAnswer(options);
   function intake(request: HubRequest) {
-    const identity = integrationIdentity(request);
-    let recordedAtMs = intakeTime(request, now);
-    spend(identity.credentialId, request.rawBody.byteLength, recordedAtMs);
-    const message = parseMessage(request.message);
-    const grant = readGrant(identity);
-    recordedAtMs = intakeTime(request, now);
-    if (!grantIsActive(grant, recordedAtMs))
-      throw new RequestRefusal("outside-scope");
-    const revision = grant.revision;
-
-    const batch = bindBatch(message, grant);
-    for (const observation of batch.observations)
-      checkObservationTime(observation, recordedAtMs);
-    request.signal.throwIfAborted();
-    const checkGrant = () => {
-      const current = readGrant(identity);
-      recordedAtMs = intakeTime(request, now);
-      if (
-        !grantIsActive(current, recordedAtMs) ||
-        current.revision !== revision
-      )
-        throw new RequestRefusal("grant-stale");
-      const live = bindBatch(message, current);
-      if (!sameSourceScope(live.scope, batch.scope))
-        throw new RequestRefusal("grant-stale");
-    };
-    const outcome = storage.recordConnectorBatch(
-      batch.observations,
-      checkGrant,
-      { credentialId: identity.credentialId, recordedAtMs },
-    );
-    if (!outcome.ok) refuseStorageOutcome(outcome);
-    const reply: IntakeAcceptedReply = {
-      kind: "intake.accepted",
-      v: 1,
-      id: randomUUID(),
-      replyTo: message.id,
-      payload: { ...outcome.payload, recordedAtMs },
-    };
-    return { status: 200, message: reply };
+    return answer<IntakeAcceptedReply["payload"]>(request, () => {
+      const message = parseMessage(request.message);
+      return (grant, nowMs) => {
+        const { source, observations } = bindBatch(message, grant);
+        for (const observation of observations)
+          checkObservationTime(observation, nowMs);
+        const { kind, id, payload } = message;
+        const { idempotencyKey } = payload;
+        const { hostId } = grant;
+        return {
+          source,
+          record: (checkGrant, credentialId) =>
+            storage.recordConnectorBatch(
+              { hostId, credentialId, kind, id, idempotencyKey, payload },
+              observations,
+              checkGrant,
+            ),
+          recorded({ acceptedCount }) {
+            if (acceptedCount > 0) onRecorded?.(source.partition);
+          },
+        };
+      };
+    });
   }
   return {
     "tracker.observed": intake,

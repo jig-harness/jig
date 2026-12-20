@@ -23,7 +23,10 @@ import {
   readPublicKey,
   wirePublicKey,
 } from "@jig/protocol/host-proof";
-import { EnrollmentFailure, HubRefusal } from "./failure.ts";
+import {
+  EnrollmentFailure,
+  HubRefusal,
+} from "@jig/protocol/enrollment-failure";
 import {
   createHubClient,
   type HostClock,
@@ -31,8 +34,9 @@ import {
   type HubPin,
   randomId,
   randomToken,
-} from "./hub-client.ts";
-import type { Enrollment, EnrollmentState } from "./state.ts";
+} from "@jig/protocol/hub-client";
+import type { Enrollment } from "@jig/protocol/enrollment-file";
+import type { EnrollmentState } from "./state.ts";
 
 export interface JoinRequest {
   readonly role: "dispatcher" | "integration";

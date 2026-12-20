@@ -625,15 +625,21 @@ test("records connector approval decisions and deduplicates retained same-head e
 
 test("exhausted storage sequence cannot be reported as a bad connector request", async () => {
   await withIntake(async ({ db, report }) => {
+    accepted(
+      await report({ kind: "tracker.observed", observations: [tracker] }),
+    );
     db.exec(
       "UPDATE partition_head SET applied_seq=9007199254740991 WHERE p='tracker:tracker'",
     );
+    const next = { ...tracker, sourceRevision: 5 };
     refused(
-      await report({ kind: "tracker.observed", observations: [tracker] }),
+      await report({ kind: "tracker.observed", observations: [next] }),
       500,
       "internal-defect",
     );
-    expect(db.query("SELECT * FROM observation").all()).toEqual([]);
+    expect(db.query("SELECT revision FROM observation").values()).toEqual([
+      [tracker.sourceRevision],
+    ]);
   });
 });
 
@@ -716,16 +722,23 @@ test("a missing source partition keeps its storage refusal as the cause", async 
   const defects: unknown[] = [];
   await withIntake(
     async ({ report, db }) => {
-      db.exec("DELETE FROM partition_head WHERE p='tracker:tracker'");
-      refused(
+      accepted(
         await report({ kind: "tracker.observed", observations: [tracker] }),
+      );
+      db.exec("PRAGMA foreign_keys=OFF");
+      db.exec("DELETE FROM partition_head WHERE p='tracker:tracker'");
+      const next = { ...tracker, sourceRevision: 5 };
+      refused(
+        await report({ kind: "tracker.observed", observations: [next] }),
         503,
         "recovery-paused",
       );
       expect(defects).toEqual([
         expect.objectContaining({ code: "missing-partition" }),
       ]);
-      expect(db.query("SELECT * FROM observation").all()).toEqual([]);
+      expect(db.query("SELECT revision FROM observation").values()).toEqual([
+        [tracker.sourceRevision],
+      ]);
     },
     () => grant,
     () => CLOCK_MS,

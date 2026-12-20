@@ -19,7 +19,7 @@ import {
   type ReviewRespondOrder,
   type WorkerCancelNotice,
 } from "@jig/protocol/contract";
-import { randomId } from "../enrollment/hub-client.ts";
+import { randomId } from "@jig/protocol/hub-client";
 import {
   nameProcess,
   type ProcessName,
