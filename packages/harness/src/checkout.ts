@@ -55,7 +55,7 @@ function isDirectory(path: string): boolean {
   return statSync(path, { throwIfNoEntry: false })?.isDirectory() ?? false;
 }
 
-interface GitDirs {
+export interface GitDirs {
   readonly gitDir: string;
   readonly commonDir: string;
 }
@@ -88,7 +88,10 @@ function gitDirOf(
 }
 
 /** The worktree's git directory and the repository it shares, from `.git`. */
-function gitDirs(workspace: string, checkpoint?: Checkpoint): Outcome<GitDirs> {
+export function gitDirs(
+  workspace: string,
+  checkpoint?: Checkpoint,
+): Outcome<GitDirs> {
   const dotGit = join(workspace, ".git");
   if (!existsSync(dotGit)) return stale("is not a git checkout");
   const gitDir = gitDirOf(workspace, dotGit, checkpoint);

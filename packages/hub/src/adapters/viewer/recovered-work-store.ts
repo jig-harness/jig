@@ -1,0 +1,212 @@
+import { isJsonObject } from "@jig/protocol/bindings/cli";
+import {
+  refuse,
+  succeed,
+  type ViewerAccess,
+  type ViewerFailure,
+  type ViewerResult,
+} from "../../core/viewer/ports.ts";
+import type {
+  AcceptedWorkRequest,
+  RequestKey,
+  RequestReceipt,
+  ViewerWorkStore,
+  WorkRequest,
+  WorkRequestIdentity,
+  WorkRequestTransaction,
+} from "../../core/viewer/work-requests.ts";
+import {
+  HubStorageError,
+  type RecoveredHubStorage,
+  type StorageRefusal,
+  type ViewerWorkAction,
+  type ViewerWorkDecision,
+  type ViewerWorkRows,
+} from "../../storage/index.ts";
+
+export interface RecoveredViewerWorkOptions {
+  /** The Hub's storage after `recoverHubStorage`: one writer, one recovery log. */
+  storage: RecoveredHubStorage;
+  /** Check the live proof and effective grant inside the decision. */
+  verifyAccess(access: ViewerAccess): ViewerResult<undefined>;
+  /** The repository a work item belongs to, or undefined when none is known. */
+  repositoryOf(workId: string): string | undefined;
+}
+
+const verbs = {
+  "work.retry": "retry",
+  "work.hold": "hold",
+  "work.release": "release",
+  "work.stop": "stop",
+} as const satisfies Record<WorkRequest["kind"], ViewerWorkAction>;
+
+function failure(code: StorageRefusal): ViewerFailure {
+  switch (code) {
+    case "busy":
+      return refuse("hub-busy", "The Hub work database is locked.");
+    case "recovery-paused":
+      return refuse(
+        "recovery-paused",
+        "The Hub must reconcile its work request log before serving requests.",
+      );
+    default:
+      return refuse(
+        "internal-defect",
+        "The Hub could not complete its work transaction.",
+      );
+  }
+}
+
+function isRecordedReceipt(value: unknown): value is RequestReceipt {
+  return (
+    isJsonObject(value) &&
+    typeof value.requestId === "string" &&
+    value.state === "recorded" &&
+    value.requestRevision === 1 &&
+    typeof value.recordedAtMs === "number" &&
+    Number.isSafeInteger(value.recordedAtMs) &&
+    value.recordedAtMs >= 0
+  );
+}
+
+function storedReplay(outcome: unknown) {
+  if (
+    !isJsonObject(outcome) ||
+    !isRecordedReceipt(outcome.receipt) ||
+    typeof outcome.repoId !== "string"
+  )
+    throw new HubStorageError("invalid-database", "invalid viewer replay");
+  return { receipt: outcome.receipt, repoId: outcome.repoId };
+}
+
+/**
+ * Record viewer work requests as decisions of the recovered coordinator: the
+ * same log, writer and pause as every other Hub decision. The decision checks
+ * the grant, then the request key, then the work and its evidence.
+ */
+export function createRecoveredViewerWorkStore(
+  options: RecoveredViewerWorkOptions,
+): ViewerWorkStore {
+  const { storage, verifyAccess, repositoryOf } = options;
+  return {
+    async write<T>(
+      access: ViewerAccess,
+      identity: WorkRequestIdentity,
+      signal: AbortSignal,
+      decide: (transaction: WorkRequestTransaction) => ViewerResult<T>,
+    ): Promise<ViewerResult<T>> {
+      const decision = (
+        rows: ViewerWorkRows,
+      ): ViewerWorkDecision<ViewerResult<T>> => {
+        const { nowMs } = rows;
+        const refused = (value: ViewerFailure) => ({ value, keep: false });
+        if (signal.aborted)
+          return refused(
+            refuse(
+              "deadline-passed",
+              "The request expired before the work lock was taken.",
+            ),
+          );
+        if (access.grantExpiresAtMs <= nowMs)
+          return refused(
+            refuse(
+              "grant-stale",
+              "The work request no longer has a current grant.",
+            ),
+          );
+        if (access.instanceId !== storage.fence.instanceId)
+          return refused(
+            refuse(
+              "instance-mismatch",
+              "The viewer access belongs to another Hub instance.",
+            ),
+          );
+        const current = verifyAccess(access);
+        if (!current.ok) return refused(current);
+        const value = decide({
+          nowMs,
+          work(workId: string) {
+            const repoId = repositoryOf(workId);
+            const state =
+              repoId === undefined ? undefined : rows.workState(workId);
+            return repoId === undefined || state === undefined
+              ? refuse("not-found", "No such work is visible to the viewer.")
+              : succeed({
+                  repoId,
+                  evidenceRevision: state.evidenceRevision,
+                  activeAttempt: state.activeAttempt,
+                  held: state.held,
+                  humanStopped: state.stopped,
+                  remainingRetries: state.remaining,
+                });
+          },
+          replay(key: RequestKey) {
+            const found = rows.replay(
+              key.principalId,
+              verbs[key.operation],
+              key.key,
+              identity.payloadDigest,
+            );
+            return succeed(
+              found === undefined
+                ? undefined
+                : {
+                    ...storedReplay(found.outcome),
+                    payloadDigest: found.payloadDigest,
+                  },
+            );
+          },
+          record(decision: AcceptedWorkRequest) {
+            const { request, key, receipt, repoId } = decision;
+            const { idempotencyKey: _key, ...args } = request.payload;
+            const refusal = rows.record({
+              action: verbs[request.kind],
+              principalId: key.principalId,
+              principalKind: access.principalKind,
+              key: key.key,
+              payloadDigest: decision.payloadDigest,
+              requestId: receipt.requestId,
+              requestRevision: receipt.requestRevision,
+              workId: request.payload.workId,
+              repoId,
+              attempt: decision.attempt,
+              arguments: Object.fromEntries(
+                Object.entries(args).filter(([, v]) => v !== undefined),
+              ),
+              outcome: { receipt, repoId },
+            });
+            if (refusal === undefined) return succeed(undefined);
+            return refusal.code === "person-required"
+              ? refuse(
+                  "outside-scope",
+                  "The operator request is outside the viewer's grant.",
+                )
+              : failure(refusal.code);
+          },
+        });
+        return { value, keep: value.ok };
+      };
+      const outcome = await storage.decideViewerWork(identity.key, decision);
+      return outcome.ok ? outcome.value : failure(outcome.code);
+    },
+    findRequest(requestId: string, signal: AbortSignal) {
+      if (signal.aborted)
+        return refuse("deadline-passed", "The receipt lookup expired.");
+      const found = storage.findViewerRequest(requestId);
+      if (!found.ok) return failure(found.code);
+      const stored = found.value;
+      return stored === undefined
+        ? refuse("not-found", "No such request is visible to the viewer.")
+        : succeed({
+            repoId: stored.repoId,
+            requestId: stored.requestId,
+            requestRevision: stored.requestRevision,
+            verb: `work.${stored.action}` as const,
+            targetId: stored.workId,
+            state: stored.state,
+            recordedAtMs: stored.recordedAtMs,
+            updatedAtMs: stored.updatedAtMs,
+          });
+    },
+  };
+}

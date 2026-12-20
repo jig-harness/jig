@@ -142,7 +142,7 @@ function writeAgent(dir: string): string {
 }
 
 const DECOYS =
-  "jig bun node sh bash claude codex git gh curl npx ssh env".split(" ");
+  "jig bun node sh bash claude codex agy git gh curl npx ssh env".split(" ");
 
 /** Programs that write their name down when they are run. */
 function writeDecoys(dir: string): void {

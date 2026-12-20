@@ -254,6 +254,7 @@ still denies and records calls to bind a socket.
 | `harness/github-estate.ts`, `harness/public-github.ts`                 | Test support: what public GitHub shows a local run.           |
 | `scratch-workspace.ts`, `workspace-run.ts`, `snapshot-fixture.ts` | Test support: scratch copies, runs, fixtures.                 |
 | `hub-server-data.ts`, `hub-server-fixture.ts`, `hub-server-inbox.ts`, `hub-server-install.ts`, `hub-server-wire.ts` | Test support: installed Hub process, its messages, wire requests and fixtures. |
+| `hub-source-intake-fixture.ts`, `integration-restart-fixture.ts` | Test support: a Hub with signed source intake; a poller process to interrupt and restart. |
 
 The tests that build copy the workspace to a temporary directory and never
 write to the checkout.

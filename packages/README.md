@@ -26,7 +26,7 @@ describes the complete installations.
 | `hub` | The hub server. | `hub-v` |
 | `app` | The dashboard the hub serves. | `hub-v` |
 | `dispatcher` | The dispatcher on each execution host. | `hub-v` |
-| `integration` | The private integration runtime. | `hub-v` |
+| `integration` | The [private reporting poller](#private-reporting). | `hub-v` |
 
 The plugin keeps its own line (`v`) and lives in `plugin/`. Nothing in
 `plugin/` refers to these packages, and the plugin's artifact is built without
@@ -75,9 +75,15 @@ The plugin keeps its own line (`v`) and lives in `plugin/`. Nothing in
   own framing, and another site could otherwise lay it under a click. The app
   writes the answer record itself, since the app bundles nothing from `plugin/`;
   `tools/packages/relay-answer-record.test.ts` keeps it equal to the plugin's.
-- The dispatcher's `src/handlers/route-work-order.ts` is a pure handler. Its
-  proof mapping is the obligation `dispatcher.route-work-order` in
-  `boundaries.json`, and its replay is `replay/route-work-order.test.ts`.
+- The dispatcher's `src/handlers/route-work-order.ts` and
+  `src/handlers/admit-antigravity-workload.ts` are pure handlers. Their proof
+  mappings are the obligations `dispatcher.route-work-order` and
+  `dispatcher.admit-antigravity-workload` in `boundaries.json`, proved by
+  `replay/route-work-order.test.ts` and `replay/antigravity-workload.test.ts`.
+  The host entry point also supports `--antigravity-fixture <path>` to exercise
+  the native Antigravity admission policy, grant recheck, attempt ledger,
+  receipt and operator diagnostics against controlled fixtures without live
+  model traffic.
 
 Outputs (`dist/`, `generated/`, `.evidence/`, Turborepo's `.turbo/`) are
 ignored by git. They must stay ignored: an output that is tracked becomes an
@@ -189,8 +195,23 @@ One session carries one order:
    without the settings, rules and MCP (Model Context Protocol) servers of
    the person and of the checkout. Its output never reaches the session.
    Managed Claude Code orders are refused until the real CLI's settings and
-   hook boundary is verified; managed work runs on Codex. An owner duty is
-   refused too: no duty has a complete typed output contract yet.
+   hook boundary is verified; managed write orders run on Codex. An opt-in
+   native Antigravity CLI tool (`antigravity`, invoking `agy -p` `>= 1.5.30`
+   inside `--sandbox` with an ephemeral least-privilege read-only `--settings`
+   file, isolated `0700` user profile and verified native login) is disabled by
+   default and accepts only bounded read-only review orders on an isolated
+   Linux host, refusing any workspace mutation or patch artifact. The host
+   passes the dispatcher's admission of that one attempt in
+   `JIG_ANTIGRAVITY_ADMISSION`. The harness compares it with the order's work
+   item, attempt, repository, kind, model and profile, and checks that the
+   user's grant covers the order's deadline, before it runs the native client;
+   without a matching admission nothing starts. The dispatcher ends a running
+   attempt whose grant is revoked with `worker.cancel`. The harness verifies
+   the checkout and its Git metadata after the run. Writes elsewhere in the
+   file system and network access are denied by the native client's settings
+   and must also be closed by the host's isolation, since the harness cannot
+   see them. An owner duty is refused too: no duty has a complete typed output
+   contract yet.
 4. The agent lists its files in `jig-result.json`. The harness measures each
    file itself, reads the structured ones against their schemas, and takes
    every identity from the order, so an agent cannot claim a digest, a commit
@@ -595,6 +616,22 @@ read, and expects each refusal. It fails when a client's artifact holds the
 path or request kind of a route only other bindings hold, when another
 artifact does not hold that string (so the scan could not see it), or when
 an artifact imports anything but the allowed built-in modules.
+
+## Private reporting
+
+The [private reporting poller](integration/README.md) runs where the sources
+are reachable. Its checkpoint can contain source data. Keep it private and
+give one process at a time access to it.
+
+On the Hub, `createSourceIntakeHandlers` supplies the tracker, forge and
+continuous integration handlers for `startHub`. The caller supplies the
+active grant lookup. The handlers check the whole batch and repeat the
+permission check inside the storage transaction. Reports remain unverified
+and cannot authorize work.
+
+This package interface still needs production enrollment, program startup
+wiring, shared reader coordination, inventory storage and replay of the
+original keyed reply. The restart test uses a simulated Hub for that reply.
 
 ## The hub's portable core and adapters
 
