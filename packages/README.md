@@ -452,8 +452,6 @@ serves only once. So the agent never gets it:
   there. Everything else is refused, so the account's connectors and Codex's
   own web search cannot be reached.
 
-`JIG_CODEX_URL` names another address for the model, such as your own gateway.
-
 **A reached limit.** It is an answer of its own and not a failed attempt. The
 session ends with `worker.refused`, and the reason names the time the limit
 resets when the service named one; Claude Code's result names none.

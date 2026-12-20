@@ -27,9 +27,9 @@ import {
 import { type Fields, fields, parseJson } from "./shape.ts";
 import { now } from "./time.ts";
 
-/** Where Codex with a ChatGPT account asks its model. */
+/** Where Codex with a ChatGPT account asks its model. The sign-in goes nowhere else. */
 const CHATGPT = "https://chatgpt.com/backend-api/codex";
-/** Another address for it, for an operator's own gateway. */
+/** A stand-in for it on this machine, for the suites. */
 const CODEX_URL = "JIG_CODEX_URL";
 /** The one request that is passed on. */
 const ANSWERS = "/responses";
@@ -51,19 +51,16 @@ const only = (
 ): IncomingHttpHeaders =>
   Object.fromEntries(Object.entries(headers).filter(([name]) => isKept(name)));
 
-/** The address of the model: encrypted, or on this machine. */
+/** The address of the model, or of its stand-in on this machine. */
 export function codexUrlOf(env: Environment): Outcome<URL> {
-  const written = env[CODEX_URL] || CHATGPT;
-  const url = URL.canParse(written) ? new URL(written) : undefined;
-  const isHere = url?.protocol === "http:" && url.hostname === "127.0.0.1";
-  if (url === undefined || (url.protocol !== "https:" && !isHere))
-    return refuse(
-      "dependency-unavailable",
-      `${CODEX_URL} is not an https address`,
-    );
-  // Set on the address itself: a path that looks like a host stays a path.
-  url.pathname = `${url.pathname.replace(/\/+$/, "")}${ANSWERS}`;
-  return ok(url);
+  const written = env[CODEX_URL];
+  if (!written) return ok(new URL(`${CHATGPT}${ANSWERS}`));
+  return /^http:\/\/127\.0\.0\.1:\d{1,5}\/[a-z]*$/.test(written)
+    ? ok(new URL(`${written}${ANSWERS}`))
+    : refuse(
+        "dependency-unavailable",
+        `${CODEX_URL} may only name an address on this machine`,
+      );
 }
 
 const numberOf = (value: unknown): number | undefined =>

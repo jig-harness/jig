@@ -452,6 +452,11 @@ checks it finds there, so give `minutes` room for your quick checks as well as
 for the change. `claude-opus-5-5` at `medium` effort with 45 minutes is a good
 start; work that only takes a few lines also goes well at `low`.
 
+A model name that begins with `gpt-` runs on Codex: start with `gpt-6.2-sol` at
+`low` effort and 45 minutes. The harness then uses
+[a Codex sign-in of the hub's own](../README.md#the-agents-isolation), whose
+directory the dispatcher's environment names as `CODEX_HOME`.
+
 The program path and the two digests are in the harness's installation record,
 `~/.jig/harness/installation.json`. Each repository
 names a clone that nobody else works in, whose `origin` is the repository on

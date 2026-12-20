@@ -131,14 +131,14 @@ function reached(limits: Fields): Pick<
   const resets = spent.flatMap(
     ({ resetsAt }) => resetAt(numberOf(resetsAt)) ?? [],
   );
-  // Bought credits would carry on past the included usage, and nobody agreed
-  // to spend them here: only the included usage counts.
-  const isReached =
-    typeof limits.ordinaryUsageAllowed === "boolean"
-      ? !limits.ordinaryUsageAllowed
-      : textOf(snapshot.rateLimitReachedType) !== undefined || spent.length > 0;
   return {
-    isReached,
+    // Bought credits would carry on past the included usage, and nobody agreed
+    // to spend them here: only the included usage counts.
+    isReached:
+      limits.ordinaryUsageAllowed === false ||
+      (limits.ordinaryUsageAllowed !== true &&
+        (spent.length > 0 ||
+          textOf(snapshot.rateLimitReachedType) !== undefined)),
     resetsAtMs: resets.length === 0 ? undefined : Math.max(...resets),
   };
 }
@@ -279,14 +279,6 @@ async function looked(
     excludeResetCreditDetails: true,
   });
   const limits = inside(answer?.result, "limits");
-  // Bought credits could be spent unseen, so no answer is not taken for a yes.
-  if (
-    typeof limits.ordinaryUsageAllowed !== "boolean" &&
-    !fields(limits.rateLimits, "limits").ok
-  )
-    return unknown(
-      "Codex could not say whether the account's included usage is spent",
-    );
   const { isReached, resetsAtMs } = reached(limits);
   if (isReached)
     return {
@@ -294,6 +286,11 @@ async function looked(
       resetsAtMs,
       reason: `the Codex account's usage limit is reached; ${resetText(resetsAtMs)}`,
     };
+  // Bought credits could be spent unseen, so no answer is not taken for a yes.
+  if (limits.ordinaryUsageAllowed !== true)
+    return unknown(
+      "Codex could not say whether the account's included usage is spent",
+    );
   const { token, account } = held;
   return { state: "ok", access: { token, account } };
 }

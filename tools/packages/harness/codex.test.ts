@@ -283,7 +283,7 @@ describe.skipIf(skipsIsolation("codex"))("a managed Codex", () => {
   });
 
   test("is not started when the account does not say whether a limit is reached", async () => {
-    const dir = signedInAs("silent", { limits: {} });
+    const dir = signedInAs("silent", { limits: { rateLimits: {} } });
     plan();
     const { answer } = await order("silent", { CODEX_HOME: dir });
     expect(answer?.payload).toMatchObject({ code: "dependency-unavailable" });
@@ -441,12 +441,9 @@ describe.skipIf(skipsIsolation("codex"))("a managed Codex", () => {
 
   test.each([
     [undefined, "https://chatgpt.com/backend-api/codex/responses"],
-    [
-      "https://model.example//evil.example/",
-      "https://model.example//evil.example/responses",
-    ],
-    ["http://127.0.0.1:9", "http://127.0.0.1:9/responses"],
-    ["http://model.example", undefined],
+    ["http://127.0.0.1:9/codex", "http://127.0.0.1:9/codex/responses"],
+    ["https://model.example/codex", undefined],
+    ["http://127.0.0.1:9@model.example/", undefined],
   ])("asks the model at %p as %p", (written, asked) => {
     const url = codexUrlOf({ JIG_CODEX_URL: written });
     expect(url.ok ? url.value.href : undefined).toBe(asked);
