@@ -51,6 +51,7 @@ export function viewerAdministration(
 
     async allowViewer(request: {
       readonly viewer: string;
+      readonly forgeLogin?: string;
       readonly capabilities: readonly ViewerCapability[];
       readonly repositories: readonly string[];
       readonly fleetScope: Extract<FleetScope, "none" | "all">;
@@ -98,7 +99,9 @@ export function viewerAdministration(
             tokenClass: request.tokenClass,
             label: request.label,
             ttlMs: request.lifetimeMs,
-            capabilities: [...grant.capabilities],
+            capabilities: grant.capabilities.filter(
+              (value) => value !== "work.merge",
+            ),
           },
           AbortSignal.timeout(ADMISSION_MS),
         ),
