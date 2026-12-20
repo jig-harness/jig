@@ -8,6 +8,7 @@ import {
   createPrivateKey,
   createPublicKey,
   generateKeyPairSync,
+  type KeyObject,
   randomBytes,
 } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -26,7 +27,7 @@ import {
   type Enrollment,
   openEnrollmentState,
 } from "../../packages/dispatcher/src/enrollment/state.ts";
-import { createHostIdentity } from "../../packages/hub/src/identity/index.ts";
+import { createHubIdentity } from "../../packages/hub/src/identity/index.ts";
 import {
   EMPTY_RECOVERY_CHECKPOINT,
   type HostedRecoveryLog,
@@ -46,6 +47,8 @@ const systemNow = () => Temporal.Now.instant().epochMilliseconds;
 const HOST_PACKAGE = "c".repeat(64);
 const HUB_PACKAGE = "b".repeat(64);
 const MANIFEST = "a".repeat(64);
+export const FRONT_SECRET = "f".repeat(32);
+export const ORIGIN = "https://hub.example.test";
 const listener = { hostname: "127.0.0.1", port: 0 };
 
 /** The same bytes for the same seed, so two Hubs can name everything alike. */
@@ -92,6 +95,7 @@ export async function openHub(
   instanceId: string,
   options: {
     readonly seed?: string;
+    readonly signingKey?: KeyObject;
     readonly hostPackage?: string;
     readonly wrapLog?: (log: HostedRecoveryLog) => HostedRecoveryLog;
   } = {},
@@ -106,7 +110,8 @@ export async function openHub(
     join(scratch.directory, `${instanceId}.anchor`),
     { instanceId, partitions: ["directory", "work"] },
   );
-  const { privateKey: signingKey } = generateKeyPairSync("ed25519");
+  const signingKey =
+    options.signingKey ?? generateKeyPairSync("ed25519").privateKey;
   const random = seededRandom(options.seed ?? instanceId);
 
   async function start(
@@ -125,12 +130,13 @@ export async function openHub(
     assert(recovered.ok);
     const hub = recovered.value;
     assert((await hub.resumeGrants()).ok);
-    const identity = createHostIdentity({
+    const identity = await createHubIdentity({
       hub,
       instance: config.instance,
       signingKey,
-      dashboardOrigin: "https://hub.example.test",
+      dashboardOrigin: ORIGIN,
       now: scratch.clock.now,
+      frontSecret: FRONT_SECRET,
       random,
     });
     const head = EMPTY_RECOVERY_CHECKPOINT;
@@ -154,12 +160,14 @@ export async function openHub(
         host: { ...listener, port },
         webhooks: listener,
         feed: listener,
+        auth: listener,
       },
-      authMode: "front",
+      authMode: "both",
+      dashboardOrigin: ORIGIN,
       signingKey,
       authority: hub,
       auth: identity.auth,
-      handlers: { host: identity.handlers },
+      handlers: identity.handlers,
       onDefect: ({ cause }) => {
         console.error(cause);
       },
@@ -182,6 +190,15 @@ export async function openHub(
     },
     get admin() {
       return running.identity.administration;
+    },
+    get handlers() {
+      return running.identity.handlers;
+    },
+    get viewers() {
+      return running.identity.viewers;
+    },
+    get listeners() {
+      return running.server.listeners;
     },
     get pin(): HubPin {
       return {

@@ -1,6 +1,7 @@
 // Scope: the two installed programs of a host's enrollment, each in its own
 // directory: the dispatcher on the host and the Hub's administration commands
-// on the server. Neither directory holds anything of the other.
+// on the server. Neither directory holds anything of the other. The viewer
+// commands need only the server's.
 import { expect } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -18,6 +19,9 @@ async function* lines(output: ReadableStream<Uint8Array>) {
     yield* parts;
   }
 }
+
+const VIEWER = "front:alice@example.com";
+const LABEL = "runner \u009b31m\u202e\u{e0041}";
 
 export function enrollmentPrograms(
   cwd: string,
@@ -50,6 +54,10 @@ export function enrollmentPrograms(
     ]);
     expectSpawnExit({ exitCode, stdout, stderr }, code, args.join(" "));
     expect(stdout + stderr).not.toMatch(/PRIVATE KEY|credentialSecret/);
+    // What another machine named must not steer the administrator's terminal.
+    expect((stdout + stderr).trimEnd()).not.toMatch(
+      /[\p{Cc}\p{Cf}\u2028\u2029]/u,
+    );
     return code === 0 ? JSON.parse(stdout.trim()) : stderr.trim();
   }
 
@@ -64,7 +72,7 @@ export function enrollmentPrograms(
     "--fingerprint",
     hub.hubKeyFingerprint,
     "--label",
-    "runner",
+    LABEL,
     "--scope",
     "scope.json",
   ];
@@ -72,6 +80,15 @@ export function enrollmentPrograms(
     writeFileSync(
       join(cwd, "scope.json"),
       JSON.stringify({ repositories: ["sample/widgets"], queues: ["default"] }),
+    );
+
+  const writeViewer = () =>
+    writeFileSync(
+      join(cwd, "viewer.json"),
+      JSON.stringify({
+        capabilities: ["work.read"],
+        repositories: ["sample/widgets"],
+      }),
     );
 
   /** Join as a person does it: read the host's screen, approve on the server. */
@@ -89,15 +106,23 @@ export function enrollmentPrograms(
     expect(await administer(["joins"])).toMatchObject([
       { userCode: notice.userCode, status: "pending" },
     ]);
-    const approved = await administer([
-      "approve",
-      notice.userCode,
-      "--key-fingerprint",
-      notice.keyFingerprint,
-      "--encryption-key-fingerprint",
-      notice.encryptionKeyFingerprint,
-      "--owner-eligible",
-    ]);
+    const approve = (keyFingerprint: string, code?: number) =>
+      administer(
+        [
+          "approve",
+          notice.userCode,
+          "--key-fingerprint",
+          keyFingerprint,
+          "--encryption-key-fingerprint",
+          notice.encryptionKeyFingerprint,
+          "--owner-eligible",
+        ],
+        code,
+      );
+    expect(await approve(notice.encryptionKeyFingerprint, 1)).toBe(
+      "invalid-request: the fingerprints do not match (attempt 1)",
+    );
+    const approved = await approve(notice.keyFingerprint);
     expect(approved).toMatchObject({ status: "approved" });
     const joined = JSON.parse(String((await output.next()).value));
     const exitCode = await child.exited;
@@ -115,7 +140,7 @@ export function enrollmentPrograms(
     expect(await host("status")).toMatchObject({ hostId, grantRevision: 1 });
     expect(await host("restart")).toMatchObject({ grantRevision: 2 });
     expect(await administer(["hosts"])).toMatchObject([
-      { hostId, label: "runner", status: "active", grantRevision: 2 },
+      { hostId, label: LABEL, status: "active", grantRevision: 2 },
     ]);
     expect(await administer(["revoke", "host", hostId])).toMatchObject({
       hostId,
@@ -125,10 +150,95 @@ export function enrollmentPrograms(
     expect(await host("leave")).toMatchObject({ hostId, alreadyRevoked: true });
     expect(await host("status", [], 1)).toStartWith("not-enrolled:");
   }
+
+  /** Allow a person, give them a token, and end both through the commands. */
+  async function walkViewer(feedUrl: string) {
+    writeViewer();
+    const allow = ["allow", VIEWER, "--scope"];
+    // A host's scope names no capability, so it grants a viewer nothing.
+    expect(await administer([...allow, "scope.json"], 1)).toStartWith(
+      "invalid-request: invalid scope",
+    );
+    expect(await administer([...allow, "viewer.json"])).toMatchObject({
+      grantRevision: 1,
+      status: "active",
+    });
+    const token = ["token", VIEWER, "--class", "human-cli"];
+    const { token: secret, tokenId } = await administer(token);
+    const hello = async () => {
+      const response = await fetch(`${feedUrl}/feed/hello`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${secret}`,
+        },
+        body: JSON.stringify({
+          kind: "viewer.hello",
+          v: 1,
+          id: "hello",
+          payload: { clientKind: "cli", protocolVersions: [1] },
+        }),
+      });
+      return response.status;
+    };
+    expect(await hello()).toBe(200);
+    expect(await administer(["viewers"])).toMatchObject([
+      { status: "active", tokens: [{ tokenId }] },
+    ]);
+    expect(await administer(["revoke", "token", tokenId])).toMatchObject({
+      alreadyRevoked: false,
+    });
+    expect(await hello()).toBe(401);
+    expect(await administer(["revoke", "viewer", VIEWER])).toMatchObject({
+      grantRevision: 2,
+      status: "revoked",
+    });
+    expect(await administer(token, 1)).toStartWith("outside-scope:");
+  }
   /** The first line a host's join prints when the Hub refuses it. */
   const refusedJoin = () => {
     writeScope();
     return host("join", joinArguments, 1);
   };
-  return { administer, host, join: join_, refusedJoin, walk };
+  /** While the Hub admits nothing new, its administrator reads and revokes. */
+  async function refusedGrants() {
+    writeScope();
+    writeViewer();
+    const digest = `sha256:${"0".repeat(64)}`;
+    for (const command of [
+      [
+        "approve",
+        "ABCD2345",
+        "--key-fingerprint",
+        digest,
+        "--encryption-key-fingerprint",
+        digest,
+      ],
+      ["grant", "absent", "--scope", "scope.json"],
+      ["allow", VIEWER, "--scope", "viewer.json"],
+      ["token", VIEWER, "--class", "human-cli"],
+    ])
+      expect(await administer(command, 1)).toMatch(
+        /^quarantine-active: nothing new is admitted until \d{4}-\d\d-\d\dT/,
+      );
+    for (const command of ["joins", "hosts", "viewers"])
+      expect(await administer([command])).toBeArray();
+    for (const target of [
+      ["host", "absent"],
+      ["viewer", "front:nobody"],
+      ["token", "absent"],
+    ])
+      expect(await administer(["revoke", ...target], 1)).toStartWith(
+        "not-found:",
+      );
+  }
+  return {
+    administer,
+    host,
+    join: join_,
+    refusedJoin,
+    refusedGrants,
+    walk,
+    walkViewer,
+  };
 }
