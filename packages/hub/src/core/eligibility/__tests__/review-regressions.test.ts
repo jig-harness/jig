@@ -416,4 +416,55 @@ describe("review regressions", () => {
     expect(verdict.verdict).toBe("not-ready");
     expect(verdict.why).toContain("head moved");
   });
+
+  test("releasing a target whose holder is no longer listed refreshes its competitor", () => {
+    const shared = {
+      kind: "tracker-assignment" as const,
+      sourceInstanceId: "x",
+      workspaceId: "x",
+      itemId: "shared",
+    };
+    const after = {
+      repos: [repo(), repo({ repo: "zeta/other" })],
+      items: [
+        pickup("rival", { repo: "zeta/other", exclusiveTargets: [shared] }),
+      ],
+      heldTargets: [],
+    };
+    const before = {
+      ...after,
+      heldTargets: [{ target: shared, holderWorkId: "acme/app#gone" }],
+    };
+    expect(
+      affectedWorkIds(
+        after,
+        { kind: "lease-changed", repo: "acme/app", workId: "acme/app#gone" },
+        before,
+      ),
+    ).toContain("zeta/other#rival");
+  });
+
+  test("a patience deadline earned behind a provisional pickup refreshes it", () => {
+    const input = {
+      nowMs: NOW,
+      repos: [repo({ maxOffers: 1, overlap: { maxPerFile: 3 } })],
+      items: [
+        pickup("a", { footprint: fp(["x.ts"]) }),
+        pickup("b", { footprint: fp(["x.ts"]) }),
+      ],
+    };
+    const first = evaluateEligibility(input);
+    const deadline = first.waiting.find(
+      (w) => w.workId === "acme/app#b",
+    )?.nextDeadlineMs;
+    expect(deadline).toBeGreaterThan(NOW);
+    const state = { ...input, overlapWaits: first.nextWaits };
+    expect(
+      affectedWorkIds(
+        state,
+        { kind: "deadline-reached", nowMs: deadline as number },
+        state,
+      ),
+    ).toContain("acme/app#b");
+  });
 });

@@ -1,21 +1,13 @@
 // Scope: incremental refresh and monotonic evaluation-generation fencing for
 // the pure eligibility evaluator. A source event names where something changed,
 // and one expansion rule adds every work item whose offer that change can move.
-import { globProblem } from "./glob.ts";
-import {
-  createOverlapModel,
-  evaluateFootprint,
-  type OverlapModel,
-  patienceKeyOf,
-} from "./overlap.ts";
 import { defaultExclusiveTargets, exclusiveTargetKey } from "./targets.ts";
-import {
-  type EligibilityInput,
-  type Footprint,
-  type OverlapWait,
-  type RepoState,
-  UNKNOWN_FOOTPRINT,
-  type WorkItemState,
+import type {
+  EligibilityInput,
+  Footprint,
+  OverlapWait,
+  RepoState,
+  WorkItemState,
 } from "./types.ts";
 
 /** One discrete source, control or timer event triggering targeted re-evaluation. */
@@ -89,60 +81,17 @@ export function isEvaluationCurrent(input: {
   );
 }
 
-function hasInvalidRepoGlobs(repoState: RepoState | undefined): boolean {
-  if (repoState === undefined) return false;
-  if ((repoState.serializedUndecidedReason ?? null) !== null) return true;
-  for (const globs of Object.values(repoState.areaGlobs ?? {})) {
-    if (globs.some((g) => globProblem(g) !== null)) return true;
-  }
-  return (repoState.overlap?.ignore ?? []).some((g) => globProblem(g) !== null);
-}
-
-function modelForRepo(repoState: RepoState | undefined): OverlapModel {
-  return createOverlapModel({
-    settings: repoState?.overlap,
-    fileRates: repoState?.fileRates,
-    areaGlobs: repoState?.areaGlobs,
-  });
-}
-
-function isEvaluatedOverlapDue(
-  wait: OverlapWait,
-  item: WorkItemState,
-  repoState: RepoState | undefined,
-  nowMs: number,
-): boolean {
-  if (hasInvalidRepoGlobs(repoState)) return true;
-  const model = modelForRepo(repoState);
-  const key = patienceKeyOf(item.priority);
-  if (model.settings.expedite.includes(key)) return false;
-  if (
-    wait.tier3SinceMs !== null &&
-    nowMs - wait.tier3SinceMs > model.settings.boundPatienceMs
-  ) {
-    return true;
-  }
-  const ev = evaluateFootprint(
-    item.footprint ?? UNKNOWN_FOOTPRINT,
-    repoState?.inFlight ?? [],
-    model,
-  );
-  if (ev.bound !== null || ev.cost <= 0) return false;
-  const patienceEnd = Math.ceil(
-    wait.sinceMs + model.settings.patienceMs[key] * ev.cost,
-  );
-  return nowMs >= patienceEnd;
-}
-
+/**
+ * A patience deadline depends on the pickups placed ahead in the same
+ * evaluation, so it is not recalculated here: any waiter may be due.
+ */
 function isOverlapWaitDue(
   wait: OverlapWait | undefined,
   item: WorkItemState,
-  repoState: RepoState | undefined,
-  nowMs: number,
 ): boolean {
-  if (wait === undefined || item.state !== "ready" || wait.promotedMs !== null)
-    return false;
-  return isEvaluatedOverlapDue(wait, item, repoState, nowMs);
+  return (
+    wait !== undefined && item.state === "ready" && wait.promotedMs === null
+  );
 }
 
 function isStallDue(item: WorkItemState, nowMs: number): boolean {
@@ -174,7 +123,6 @@ function isHoldOfferOrLeaseDue(
 
 function isItemDeadlineDue(
   item: WorkItemState,
-  repoState: RepoState | undefined,
   wait: OverlapWait | undefined,
   defaultDrain: number,
   nowMs: number,
@@ -182,7 +130,7 @@ function isItemDeadlineDue(
   return (
     isHoldOfferOrLeaseDue(item, defaultDrain, nowMs) ||
     isStallDue(item, nowMs) ||
-    isOverlapWaitDue(wait, item, repoState, nowMs)
+    isOverlapWaitDue(wait, item)
   );
 }
 
@@ -209,7 +157,6 @@ function dueItemIds(
 ): Set<string> {
   const due = new Set<string>();
   const defaultDrain = state.limits?.defaultDrainMarginMs ?? 60_000;
-  const repoByName = new Map(state.repos.map((r) => [r.repo, r]));
   const expiredRepos = expiredRepoHoldRepos(state.repos, nowMs);
 
   for (const item of state.items) {
@@ -218,7 +165,6 @@ function dueItemIds(
       expiredRepos.has(item.repo) ||
       isItemDeadlineDue(
         item,
-        repoByName.get(item.repo),
         state.overlapWaits?.[item.workId],
         defaultDrain,
         nowMs,
@@ -328,7 +274,14 @@ function linkedRepos(
   const keys = competingKeys(states);
   const keysOf = (item: WorkItemState) => keys.get(item.workId) ?? [];
   const repos = new Set(seeded);
-  const reached = new Set<string>();
+  // A holder no longer listed has no repository to chain from, so whatever it
+  // holds or held counts as contested.
+  const reached = new Set<string>(
+    states
+      .flatMap((s) => s.heldTargets ?? [])
+      .filter((held) => !keys.has(held.holderWorkId))
+      .map((held) => exclusiveTargetKey(held.target)),
+  );
   let size: number;
   do {
     size = repos.size;
