@@ -22,12 +22,14 @@ async function* lines(output: ReadableStream<Uint8Array>) {
 export function enrollmentPrograms(
   cwd: string,
   env: Record<string, string>,
+  preload: readonly string[],
   hub: { instanceId: string; hubUrl: string; hubKeyFingerprint: string },
 ) {
   const command = (program: string, args: string[]) => [
     process.execPath,
     "--no-install",
     "--no-env-file",
+    ...preload,
     `${program}/main.js`,
     ...args,
   ];
@@ -56,25 +58,27 @@ export function enrollmentPrograms(
   const host = (name: string, args: string[] = [], code?: number) =>
     run("dispatcher", [name, ...hostArguments, ...args], code);
 
-  /** Join as a person does it: read the host's screen, approve on the server. */
-  async function join_() {
+  const joinArguments = [
+    "--hub",
+    hub.hubUrl,
+    "--fingerprint",
+    hub.hubKeyFingerprint,
+    "--label",
+    "runner",
+    "--scope",
+    "scope.json",
+  ];
+  const writeScope = () =>
     writeFileSync(
       join(cwd, "scope.json"),
       JSON.stringify({ repositories: ["sample/widgets"], queues: ["default"] }),
     );
+
+  /** Join as a person does it: read the host's screen, approve on the server. */
+  async function join_() {
+    writeScope();
     const child = Bun.spawn(
-      command("dispatcher", [
-        "join",
-        ...hostArguments,
-        "--hub",
-        hub.hubUrl,
-        "--fingerprint",
-        hub.hubKeyFingerprint,
-        "--label",
-        "runner",
-        "--scope",
-        "scope.json",
-      ]),
+      command("dispatcher", ["join", ...hostArguments, ...joinArguments]),
       { cwd, env, stdout: "pipe", stderr: "pipe", timeout: 30_000 },
     );
     const errors = child.stderr.text();
@@ -121,5 +125,10 @@ export function enrollmentPrograms(
     expect(await host("leave")).toMatchObject({ hostId, alreadyRevoked: true });
     expect(await host("status", [], 1)).toStartWith("not-enrolled:");
   }
-  return { administer, host, join: join_, walk };
+  /** The first line a host's join prints when the Hub refuses it. */
+  const refusedJoin = () => {
+    writeScope();
+    return host("join", joinArguments, 1);
+  };
+  return { administer, host, join: join_, refusedJoin, walk };
 }

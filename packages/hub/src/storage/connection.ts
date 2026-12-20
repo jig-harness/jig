@@ -37,6 +37,7 @@ export type StorageRefusal =
   | "stale-revision"
   | "exclusive-target-conflict"
   | "stale-evidence"
+  | "scan-boundary-expired"
   | "grant-unavailable"
   | "work-unavailable"
   | "lease-unavailable"
