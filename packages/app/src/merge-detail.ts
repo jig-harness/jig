@@ -155,11 +155,19 @@ export function mergeImpact(
   row: ViewerRowUpdate,
   rows: ReadonlyMap<string, ViewerRowUpdate>,
   now: number,
+  sourceGaps: boolean,
 ): HTMLElement[] {
   const { recheck, elsewhere } = othersReady(row, rows, now);
   // A list can name a pull request that the live view does not follow. What
   // stands beside that one is then not known either.
   const known = rows.has(row.workId);
+  const gap = !known
+    ? "The live view does not follow this pull request"
+    : sourceGaps
+      ? "Source coverage is partial"
+      : undefined;
+  /** None found is no answer while some may be missing. */
+  const counted = (found: number) => (known && (found || !gap) ? found : "?");
   const branch = row.mergeTarget?.baseRef;
   const others = recheck.map((other) => {
     const [page] = recordLinks(other);
@@ -181,10 +189,10 @@ export function mergeImpact(
         "",
         figure("?", "Pickups waiting"),
         figure(
-          known ? recheck.length : "?",
+          counted(recheck.length),
           known && recheck.length === 1 ? "PR to recheck" : "PRs to recheck",
         ),
-        figure(known ? elsewhere.length : "?", "On other targets"),
+        figure(counted(elsewhere.length), "On other targets"),
       ),
     ),
     h(
@@ -202,15 +210,15 @@ export function mergeImpact(
         : h(
             "p",
             "",
-            known
-              ? `No other ready pull request here merges into ${branch}.`
-              : "Unknown. The live view does not follow this pull request.",
+            gap
+              ? `Unknown. ${gap}.`
+              : `No other ready pull request here merges into ${branch}.`,
           ),
       others.length
         ? h(
             "p",
             "",
-            `Recheck ${branch} of ${row.repoId} after the merge. The Hub does not report which files a change touches yet.`,
+            `${gap ? `${gap}, so there may be more. ` : ""}Recheck ${branch} of ${row.repoId} after the merge. The Hub does not report which files a change touches yet.`,
           )
         : undefined,
     ),
