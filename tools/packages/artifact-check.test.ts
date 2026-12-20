@@ -423,6 +423,9 @@ describe.skipIf(
           `import * as extra from "${module}";\nconsole.log(extra);\n`,
         ),
       ).toContain(`imports ${module}`);
+    expect(EXTRA_MODULES.get("@jig/harness")?.modules).toEqual(
+      expect.arrayContaining(["async_hooks", "bun:sqlite"]),
+    );
     for (const { modules, reason } of EXTRA_MODULES.values()) {
       expect(modules.length).toBeGreaterThan(0);
       expect(reason).not.toBe("");

@@ -1,7 +1,6 @@
 /**
- * `jig upgrade --scheduled`: the upgrade the launcher runs, from the
- * installed plugin copy, before each job a timer starts. It upgrades at most
- * once per `upgrade.every` whichever timer fires first: under a lock it reads
+ * `jig upgrade --scheduled`: the upgrade a timer runs, from the installed
+ * plugin copy. It upgrades at most once per `upgrade.every` whichever timer fires first: under a lock it reads
  * the stamp of the latest attempt (`upgrade-stamp.ts`), withholds the
  * upgrade while that stamp is younger than the interval or its attempt is
  * still running, and otherwise claims the interval by writing a new one
@@ -10,21 +9,17 @@
  * process died before it finished claims nothing.
  *
  * Each harness is upgraded on the channel its marketplace follows, as `jig
- * upgrade` does (`harness.ts`, `upgrade.ts`): the plugin, then the installed
- * jobs' launcher copies and the `jig` command, from the copy now installed.
+ * upgrade` does (`harness.ts`, `upgrade.ts`): the plugin, then the `jig` command, from the copy now installed.
  * A harness pinned to a tag or another ref receives nothing; a plugin loaded
  * in place from a local marketplace folder is skipped, and that folder is
  * never touched. A machine whose user file says `upgrade: off` is withheld
- * before any of it. Rewriting a loaded launchd job would stop the job running
- * this upgrade, so a scheduled refresh leaves that job's file for the next
- * `jig upgrade` a person runs.
+ * before any of it.
  *
  * It prints one line on standard output, the `ScheduledUpgrade` as JSON, and
  * its progress on standard error; it exits 1 only when the upgrade failed.
  */
 import { mkdirSync } from "node:fs";
 import { withFileLock } from "../shared/file-lock.ts";
-import type { Component } from "./component.ts";
 import type { Harness, HarnessResult, Programs, Say } from "./harness.ts";
 import type { RefreshResult } from "./refresh.ts";
 import {
@@ -179,13 +174,8 @@ function summarize(
   };
 }
 
-type ComponentSource =
-  | readonly Component[]
-  | (() => Promise<readonly Component[]>);
-
 interface ScheduledOptions {
   programs: Programs;
-  components: ComponentSource;
   script: string;
   say: Say;
 }
@@ -217,12 +207,7 @@ async function attempt(options: ScheduledOptions): Promise<Result> {
   );
   let refresh: RefreshResult[] = [];
   if (current) {
-    const [{ refreshFromInstalled }, components] = await Promise.all([
-      import("./upgrade.ts"),
-      typeof options.components === "function"
-        ? options.components()
-        : Promise.resolve(options.components),
-    ]);
+    const { refreshFromInstalled } = await import("./upgrade.ts");
     refresh = await refreshFromInstalled(
       {
         request: {
@@ -232,7 +217,6 @@ async function attempt(options: ScheduledOptions): Promise<Result> {
           only: null,
           programs: options.programs,
         },
-        components,
         script: options.script,
         say: options.say,
         scheduled: true,
@@ -356,7 +340,7 @@ async function scheduledUpgrade(
 /** Runs `jig upgrade --scheduled`: one line of JSON on standard output, progress on standard error. */
 export async function scheduledUpgradeVerb(
   programs: Programs,
-  context: { components: ComponentSource; script: string },
+  context: { script: string },
 ): Promise<number> {
   let upgrade: ScheduledUpgrade;
   try {

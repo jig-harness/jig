@@ -36,7 +36,7 @@ import { stdio } from "./session.ts";
 import { outliveReaders } from "./stdout.ts";
 
 const USAGE =
-  "usage: jig stdio | hub <command> ... | install | verify [--managed] | version";
+  "usage: jig stdio | hub <command> ... | gc [options] | budget [options] | install | verify [--managed] | version";
 
 /** Variables that change the runtime: the code or options it reads, or what it prints. */
 const ALTERING = /^(?:BUN_.*|NODE_OPTIONS)$/;
@@ -67,7 +67,7 @@ function place(): Place {
   };
 }
 
-function installCommand(args: readonly string[]): number {
+async function installCommand(args: readonly string[]): Promise<number> {
   if (process.env[MANAGED_MARK] !== undefined)
     return refused(
       refuse("effect-forbidden", "a managed worker installs nothing"),
@@ -81,6 +81,10 @@ function installCommand(args: readonly string[]): number {
   const { harness, sequence } = record.value;
   print(`jig: installed harness ${harness.version}, release ${sequence}`);
   print(harness.path);
+  // The job names a release's program, which a later install prunes.
+  const { refreshGcJob } = await import("./gc/refresh-job.ts");
+  const note = await refreshGcJob(harness.path);
+  if (note !== null) process.stderr.write(note);
   return EXIT.done;
 }
 
@@ -123,6 +127,15 @@ function identity(): number {
   return EXIT.done;
 }
 
+/** Runs a host-local command: it needs no hub, plugin or network, so the installed set is not checked on start. */
+async function runHostCommand(
+  name: "gc" | "budget",
+  args: readonly string[],
+): Promise<number> {
+  const { runHostCommand: run } = await import("./host-commands.ts");
+  return run(name, args, place);
+}
+
 const COMMANDS: Readonly<
   Record<string, (args: readonly string[]) => number | Promise<number>>
 > = {
@@ -131,6 +144,15 @@ const COMMANDS: Readonly<
     const { runHub } = await import("./hub/main.ts");
     return runHub(args);
   },
+  // Internal: drive-pr's state reaper, which `jig gc` runs as a child of the harness itself.
+  "reap-state": async (args) => {
+    const { reapStateMain } = await import(
+      "../../../plugin/skills/drive-pr/scripts/reap-state.ts"
+    );
+    return reapStateMain(args);
+  },
+  gc: (args) => runHostCommand("gc", args),
+  budget: (args) => runHostCommand("budget", args),
   install: installCommand,
   verify: verifyCommand,
   version: () => {

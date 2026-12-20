@@ -1,124 +1,19 @@
 /**
  * The lifecycle verbs of the `jig` command: `install`, `uninstall`,
- * `upgrade`, `doctor`, `status`, `receipts` and `run`. Each acts on the
- * components it names or, with none named, on every registered one, in the
- * order `jig.ts` registers them, and reaches a component only through
- * `Component` (`component.ts`): a third component joins with no change here.
- * `upgrade` acts on the plugin and every installed job (`upgrade.ts`;
- * `--scheduled` is the launcher's, before each job: `scheduled-upgrade.ts`),
- * and `doctor` checks the machine before the components it names
- * (`doctor.ts`).
- * A component's own work stays under its name (`jig gc --collect`).
- *
- * A verb over several components stops at the first that fails, with its
- * exit code, so what follows it is left as it was.
+ * `upgrade` and `doctor`. `install` and `uninstall` write and remove the
+ * `jig` command on `PATH` and the Codex hook, `upgrade` acts on the plugin
+ * and the command (`upgrade.ts`; `--scheduled` is the launcher's:
+ * `scheduled-upgrade.ts`), and `doctor` checks the machine (`doctor.ts`).
  */
 import { ExitError, failureExit, USAGE_EXIT } from "../shared/cli.ts";
 import { userConfigPath } from "../shared/config-layers.ts";
-import type { Component } from "./component.ts";
-import { formatStatus } from "./job-status.ts";
 import type { VerbArguments } from "./verb-commands.ts";
 
 export type { VerbArguments };
 
 export interface VerbContext {
-  /** The registered components, in the order the verbs act on them. */
-  components: readonly Component[];
-  /** Lazy component loader used by `upgrade --scheduled` so withheld ticks avoid loading components. */
-  loadComponents?: () => Promise<readonly Component[]>;
   /** The running `jig.ts`. */
   script: string;
-  /** The platform the verbs run on; Windows has no scheduler for a component's job. */
-  platform?: NodeJS.Platform;
-  /** Runs a `jig` command line in this process: how `run` starts a timer's command. */
-  run(argv: readonly string[]): Promise<number>;
-}
-
-/** The components `names` selects, in registration order; all of them when none is named. */
-function selection(
-  names: readonly string[],
-  components: readonly Component[],
-): readonly Component[] {
-  return names.length === 0
-    ? components
-    : components.filter((component) => names.includes(component.name));
-}
-
-/**
- * Runs `step` for each component `names` selects, in turn, stopping at the
- * first that does not exit 0.
- */
-async function each(
-  names: readonly string[],
-  components: readonly Component[],
-  step: (component: Component) => Promise<number>,
-): Promise<number> {
-  for (const component of selection(names, components)) {
-    const code = await step(component);
-    if (code !== 0) return code;
-  }
-  return 0;
-}
-
-/**
- * The longest the jig command lets one invocation run: every component's
- * budget added, since `jig run` works through the components in turn and
- * `jig gc` is bounded by collection's own default (a lock wait and two hours
- * of work) where its job names none.
- */
-async function commandDeadlineSec(
-  components: readonly Component[],
-): Promise<number> {
-  const { collectionDeadlineMs } = await import("./launcher.ts");
-  // Collection's own default, never the enclosing command's saved deadline:
-  // reinstalling through the installed command would otherwise add it again.
-  const own = Math.ceil(
-    collectionDeadlineMs({
-      ...process.env,
-      JIG_LAUNCHER_DEADLINE_SEC: undefined,
-    }) / 1000,
-  );
-  // A resident job (restarted after it exits) runs until stopped, never
-  // through the command, so its day-long deadline is no command's budget.
-  return components
-    .map((component) => component.job())
-    .filter((job) => !("afterExit" in job.schedule && job.schedule.afterExit))
-    .reduce((total, job) => total + (job.deadlineSec ?? own), 0);
-}
-
-const heading = (component: Component) =>
-  console.log(`== ${component.name} ==`);
-
-/**
- * Whether the verb leaves every component's job alone: jobs run on systemd,
- * launchd or cron, so on Windows only the command is written or removed.
- * Naming a component there is refused as the component refuses it.
- */
-function withoutJobs(
-  args: { components: readonly string[] },
-  context: VerbContext,
-): boolean {
-  return (
-    (context.platform ?? process.platform) === "win32" &&
-    args.components.length === 0
-  );
-}
-
-/** Prints each selected component's status; fails when a scheduler could not be read. */
-async function statusVerb(
-  args: { components: readonly string[]; json: boolean },
-  components: readonly Component[],
-): Promise<number> {
-  const statuses = [];
-  for (const component of selection(args.components, components))
-    statuses.push(await component.status());
-  console.log(
-    args.json
-      ? JSON.stringify(statuses, null, 2)
-      : statuses.map(formatStatus).join("\n"),
-  );
-  // An unreadable scheduler is not an absent job: report the rest, then fail.
-  return statuses.some((status) => status.error !== undefined) ? 1 : 0;
 }
 
 /** `jig install --no-upgrade`: the opt-out's preview, then, with `confirm`, the opt-out written. */
@@ -166,111 +61,69 @@ async function upgradeOf(args: Upgrade, context: VerbContext): Promise<number> {
       "--scheduled upgrades on the channel each harness follows: it takes no --claude, --codex, --channel, --source or --jobs-only",
     );
   const { scheduledUpgradeVerb } = await import("./scheduled-upgrade.ts");
-  return scheduledUpgradeVerb(programs, {
-    components: context.loadComponents ?? context.components,
-    script: context.script,
-  });
+  return scheduledUpgradeVerb(programs, { script: context.script });
 }
 
-/** `jig install`: the opt-out when asked, each component's job, then the `jig` command. */
+/** `jig install`: the opt-out when asked, then the `jig` command. */
 async function installVerb(
   args: Extract<VerbArguments, { verb: "install" }>,
   context: VerbContext,
 ): Promise<number> {
-  const { components, script } = context;
   const { checkCommandPath, installCommand } = await import(
     "./path-command.ts"
   );
   const free = checkCommandPath();
   if (!free.ok) return failureExit(free.failure);
-  const jobless = withoutJobs(args, context);
-  if (jobless) {
-    console.log(
-      "Scheduled jobs need macOS or Linux: writing the jig command only.",
-    );
-    const { checkLauncherResolves } = await import("./scheduler.ts");
+  if (process.platform === "win32") {
+    const { checkLauncherResolves } = await import("./launcher-files.ts");
     const resolves = await checkLauncherResolves();
     if (!resolves.ok) return failureExit(resolves.failure);
   }
-  const code = jobless
-    ? 0
-    : await each(args.components, components, (component) => {
-        heading(component);
-        return component.install({
-          repository: args.repository,
-          confirm: args.confirm,
-          script,
-        });
-      });
-  if (code !== 0) return code;
-  // Do not persist the opt-out until the selected install preflights and jobs
-  // have succeeded: a refused component install must leave user settings alone.
   if (args.noUpgrade) await optOut(args.confirm);
   console.log("== the jig command ==");
-  const deadlineSec = await commandDeadlineSec(components);
-  return installCommand({
-    confirm: args.confirm,
-    script,
-    ...(deadlineSec > 0 ? { deadlineSec } : {}),
-  });
+  return installCommand({ confirm: args.confirm, script: context.script });
+}
+
+/** `jig uninstall`: the jig command and the Codex hook, with `--machine`. */
+async function uninstallVerb(
+  args: Extract<VerbArguments, { verb: "uninstall" }>,
+): Promise<number> {
+  if (!args.machine) {
+    console.log(
+      "Nothing to remove without --machine: jig uninstall --machine --yes removes the jig command and the Codex hook.",
+    );
+    return 0;
+  }
+  const [{ removeCommand }, { exclusiveInstallLock }, { removeCodexHook }] =
+    await Promise.all([
+      import("./path-command.ts"),
+      import("../shared/gc-lock.ts"),
+      import("./codex-hook.ts"),
+    ]);
+  console.log("== the jig command ==");
+  const removed = removeCommand({ confirm: args.confirm });
+  console.log("== the Codex hook ==");
+  const hook = await exclusiveInstallLock(async () =>
+    removeCodexHook({ confirm: args.confirm }),
+  );
+  console.log(hook.message);
+  return removed !== 0 ? removed : hook.failed ? 1 : 0;
 }
 
 export async function runVerb(
   args: VerbArguments,
   context: VerbContext,
 ): Promise<number> {
-  const { components, script } = context;
   switch (args.verb) {
     case "install":
       return installVerb(args, context);
-    case "uninstall": {
-      const code = withoutJobs(args, context)
-        ? 0
-        : await each(args.components, components, (component) => {
-            heading(component);
-            return component.uninstall({
-              repository: args.repository,
-              confirm: args.confirm,
-              machine: args.machine,
-              script,
-            });
-          });
-      if (code !== 0 || !args.machine || args.components.length > 0)
-        return code;
-      const [{ removeCommand }, { exclusiveInstallLock }, { removeCodexHook }] =
-        await Promise.all([
-          import("./path-command.ts"),
-          import("../shared/gc-lock.ts"),
-          import("./codex-hook.ts"),
-        ]);
-      console.log("== the jig command ==");
-      const removed = removeCommand({ confirm: args.confirm });
-      console.log("== the Codex hook ==");
-      const hook = await exclusiveInstallLock(async () =>
-        removeCodexHook({ confirm: args.confirm }),
-      );
-      console.log(hook.message);
-      return removed !== 0 ? removed : hook.failed ? 1 : 0;
-    }
+    case "uninstall":
+      return uninstallVerb(args);
     case "upgrade":
       return upgradeOf(args, context);
     case "doctor": {
       const { doctorVerb } = await import("./doctor.ts");
       return doctorVerb(args, context);
     }
-    case "status":
-      return statusVerb(args, components);
-    case "receipts":
-      return (
-        components.find(
-          (component) => component.name === args.component,
-        ) as Component
-      ).receipts(args.query);
-    case "run":
-      return each(args.components, components, (component) => {
-        const argv = component.job().args;
-        console.error(`${component.name}: running jig ${argv.join(" ")}`);
-        return context.run(argv);
-      });
   }
 }

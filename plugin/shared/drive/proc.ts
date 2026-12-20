@@ -1,3 +1,4 @@
+import { bunChildEnv, runningCompiled } from "../bun-child.ts";
 import { inspectGitOperation } from "./git-operation.ts";
 export { pidAlive } from "./pid-alive.ts";
 import { armProcessDeadline } from "../process-deadline.ts";
@@ -41,7 +42,7 @@ import { processTable } from "../process-table.ts";
 import type { SpawnOptions } from "node:child_process";
 import { traceRunner, traceEnv, traceGhRunner } from "../trace.ts";
 import { readdirSync, readFileSync } from "node:fs";
-import { hostname } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import { resolve } from "node:path";
 import {
   ghCallTimeoutSeconds,
@@ -1035,10 +1036,21 @@ export function git(args: string[], opts: RunOptions = {}): Promise<RunResult> {
   return run(["git", ...args], opts);
 }
 
-const PROBE_FLAGS = [
-  "--no-env-file",
-  `--config=${resolve(import.meta.dir, "probe-bunfig.toml")}`,
-];
+/**
+ * How an inline probe starts: the plugin's empty configuration and its own
+ * directory, or, in a compiled program whose sources are not on disk, an empty
+ * configuration (`/dev/null`) and the temporary directory.
+ */
+function probeStart(): { flags: string[]; cwd: string } {
+  const compiled = runningCompiled();
+  return {
+    flags: [
+      "--no-env-file",
+      `--config=${compiled ? "/dev/null" : resolve(import.meta.dir, "probe-bunfig.toml")}`,
+    ],
+    cwd: compiled ? tmpdir() : import.meta.dir,
+  };
+}
 
 /**
  * Run `script` as an inline `-e` probe of this runtime under the plugin's own
@@ -1051,9 +1063,11 @@ export function runInlineProbe(
   args: string[],
   opts: Omit<RunOptions, "cwd">,
 ): Promise<RunResult> {
-  return run([process.execPath, ...PROBE_FLAGS, "-e", script, ...args], {
+  const start = probeStart();
+  return run([process.execPath, ...start.flags, "-e", script, ...args], {
     ...opts,
-    cwd: import.meta.dir,
+    env: bunChildEnv({ ...process.env, ...opts.env }),
+    cwd: start.cwd,
   });
 }
 

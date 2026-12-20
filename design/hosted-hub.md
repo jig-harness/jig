@@ -138,8 +138,10 @@ Still owed:
 
 - **The commands.** The [older launcher](../plugin/runtime/launcher.ts)
   resolves back into the plugin. It still runs the `jig` command,
-  `jig gc`, `jig doctor`, `jig upgrade` and the dispatcher's jobs. Delete
-  it once they have moved into the harness.
+  `jig doctor`, `jig upgrade` and the dispatcher's jobs. Delete it once
+  they have moved into the harness. `jig gc` and `jig budget` already run
+  from the installed harness, and the plugin cache's launcher no longer
+  runs a collection job.
 - **A release.** No `harness-v` release is published, and no skill starts
   the harness yet.
 - **The dispatcher's check.** Before claiming work, check the same

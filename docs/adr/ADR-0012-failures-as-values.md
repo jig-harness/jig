@@ -38,7 +38,7 @@ is inside. Neither the code nor the reason is parsed from the other.
 
 Under `plugin/` this holds as follows:
 
-- **Resource collection** (`plugin/gc/`) throws nothing but a `Defect`, the
+- **Resource collection** (`packages/harness/src/gc/`) throws nothing but a `Defect`, the
   usage exit (`ExitError(USAGE_EXIT, …)`, exit 2, for a command the running
   copy refuses to run) and a rethrow of what a `catch` caught. Its defect
   boundaries are the runner around each kind's inventory, proof and removal.
@@ -57,7 +57,7 @@ Under `plugin/` this holds as follows:
   carries the same `code` and `cause` an outcome's failure does. The
   launcher keeps its own classes: earlier releases copy it out to run on
   its own, so it imports nothing of the plugin's.
-- **The lifecycle verbs** report a component's failure as an outcome and
+- **The lifecycle verbs** report a failure as an outcome and
   exit with its code; a refused command line stays the usage exit.
 - **The skill scripts** under `plugin/skills/` are not under the rule: they
   keep their own error handling, and bringing them under it is an item of
@@ -97,7 +97,7 @@ Under `plugin/` this holds as follows:
 ## Extraction (decisions-become-checks)
 
 [`scripts/check-throws.ts`](../../scripts/check-throws.ts), which `bun run
-gates` runs, reads the syntax of every TypeScript file under `plugin/gc/`,
+gates` runs, reads the syntax of every TypeScript file under `packages/harness/src/gc/`,
 outside `__tests__` and `vendor`, and fails on any `throw` that is not `throw new Defect(…)`,
 `throw new ExitError(USAGE_EXIT, …)` or a rethrow of the enclosing `catch`
 clause's binding. A defect boundary catches what is thrown; it does not

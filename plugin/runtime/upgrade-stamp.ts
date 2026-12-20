@@ -26,7 +26,7 @@ import {
   type ProcessIdentity,
   relate,
 } from "../shared/liveness.ts";
-import type { DoctorCheck } from "./component.ts";
+import type { DoctorCheck } from "./doctor.ts";
 import {
   bounded,
   isScheduledUpgrade,

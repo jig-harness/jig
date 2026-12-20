@@ -197,7 +197,7 @@ pull request: no run leaves one. Tabs earlier releases left are collected
 with their worktrees by `jig gc`, which removes an Orca worktree with its
 terminals. A tab whose run was killed before anything closed it is closed by
 `jig gc`'s `orca-terminals` kind once it has been idle past its guard
-([plugin/gc/README.md § Run tabs](../plugin/gc/README.md#run-tabs)).
+([packages/harness/src/gc/README.md § Run tabs](../packages/harness/src/gc/README.md#run-tabs)).
 
 The session runtime interface gains one method for this, `endRun(record)`:
 what the runtime does with what a run left once the tick finds the run
@@ -316,7 +316,7 @@ in the tick changes but the new `endRun`. The implementation is
    (`process`), the repository, the branch and the launch record. That makes
    it the first worktree opener to share session admission, which is what
    the collector waits on before it collects a worktree no workspace runtime
-   manages ([`plugin/gc/README.md`](../plugin/gc/README.md)).
+   manages ([`packages/harness/src/gc/README.md`](../packages/harness/src/gc/README.md)).
 3. **The run.** `launch` starts the wrapper as `bun --no-env-file
    --config=<plugin>/dispatch/bunfig.toml <plugin>/dispatch/run.ts <record>
    <token>`, with the installed plugin's absolute paths, as an Orca tab's

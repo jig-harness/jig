@@ -1476,7 +1476,7 @@ or parked drive and a stopped pickup stay on the line's needs; and a
 drive's re-arm or takeover, and a merged pull request's follow-up, becomes
 a person's need that names the workspace: closing the terminals that run
 no agent lets the next tick act on it. A follow-up's need is often held
-only by a [run tab](../plugin/gc/README.md#run-tabs) Jig itself left
+only by a [run tab](../packages/harness/src/gc/README.md#run-tabs) Jig itself left
 there, the tab of the pull request's drive that parked for a person, or of
 its pickup or drive killed before its end. So before it starts or replays
 a follow-up, `--apply` closes, in each joined workspace whose terminals
@@ -1523,7 +1523,7 @@ jig dispatch report <record> <token> <file>       # a pass's closing report (dis
 A tick without `--apply` prints every action it would take, each with the
 record that wants it and the evidence (the item's state and assignee, the
 ledger's class and heartbeat, the session's state), and starts nothing.
-This is the same contract as [resource collection](../plugin/gc/README.md):
+This is the same contract as [resource collection](../packages/harness/src/gc/README.md):
 report first, act only when told, and fail closed: a record that cannot be
 read leaves the actions that depend on it out of the plan and names the
 failure. `--apply` starts only the stages the machine file enables for each
@@ -2993,7 +2993,7 @@ question) is a notification to a person.
 ### Where it lives
 
 The dispatcher is machine tooling in the plugin, beside
-[resource collection](../plugin/gc/README.md): `plugin/dispatch/`, reached
+[resource collection](../packages/harness/src/gc/README.md): `plugin/dispatch/`, reached
 as `jig dispatch` through `plugin/jig.ts`, so it runs wherever the plugin
 is installed rather than from a checkout of Jig. It is never a skill a
 session runs. Its values are split as configuration always is:
@@ -3024,10 +3024,10 @@ section plans nothing for that repository and says why.
 ### The installed timer
 
 On `main`'s release, `jig dispatch install` writes a systemd user timer on Linux and a launchd
-job on macOS, on the same scheduler and launcher code `jig gc install`
-uses (`plugin/gc/scheduler.ts`, `plugin/gc/launcher.ts`): a preview first,
+job on macOS, on the plugin's scheduler and launcher code: a preview first,
 written only with `--yes`, the installed copy of the plugin found at each
-run so an update reaches the timer without a new install. It runs on the
+run so an update reaches the timer without a new install. (`jig gc install`
+schedules the installed harness program instead.) It runs on the
 host that runs the sessions (with Orca, the Orca server's host). An event
 from the tracker or the forge could only start a tick early; the timer
 stays the reconcile, so a missed event would cost one interval, and no

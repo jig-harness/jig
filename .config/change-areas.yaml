@@ -136,13 +136,21 @@ areas:
   gc:
     title: "Resource garbage collection (jig gc)"
     category: skill
-    paths: ["plugin/gc/**"]
-    workspace: []
+    paths:
+      [
+        "packages/harness/src/gc/**",
+        "packages/harness/src/budget/**",
+        "packages/harness/src/host-commands.ts",
+        "packages/harness/src/self.ts",
+        "tools/packages/harness/gc/**",
+        "tools/packages/harness/budget/**",
+      ]
+    workspace: ["packages/harness"]
     impliedBy: [reflect, plugin-shared, shared-lib, toolchain]
     deployTier: plugin
     validation:
       profile: area
-      ownTests: "bun run test ./plugin/gc/"
+      ownTests: "bun run test ./tools/packages/harness/gc/ ./tools/packages/harness/budget/"
 
   # The tracker also imports file-issue's helpers; that edge is left out
   # because file-issue imports the tracker back and the catalog allows no

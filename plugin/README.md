@@ -120,65 +120,50 @@ Contents: [set up from an agent session](#set-up-from-an-agent-session) ·
 
 ## The `jig` command
 
-The plugin also ships `jig`, a command line for the tools that run on the
-machine rather than in a session. Its component is
-[resource collection](#machine-resource-collection) (`jig gc`), and the same
-commands install, remove, report on and run it; `jig upgrade` and
-`jig doctor` keep the plugin itself current and check it, and `jig budget`
-reports what the outbound calls and each provider account spent.
-The dispatcher (`jig dispatch`) is not part of this line; see
-[the dispatcher](#the-dispatcher).
+The plugin ships `jig`, a command line that keeps the plugin itself installed,
+current and checked: `jig install` and `jig uninstall` put the command on
+`PATH` and take it off, `jig upgrade` updates the plugin, and `jig doctor`
+checks the machine. The machine tools `jig gc` (resource collection) and
+`jig budget` (what the outbound calls and each provider account spent) are
+commands of the [standalone harness](#the-standalone-harness), not of this
+line, and so is the dispatcher; see
+[machine resource collection](#machine-resource-collection).
 The first install runs
 from the installed plugin copy, with trusted Bun startup, and puts `jig` on
 `PATH`:
 
 ```sh
-bun --no-env-file --config=<plugin>/gc/bunfig.toml <plugin>/jig.ts install --yes
+bun --no-env-file --config=<plugin>/runtime/bunfig.toml <plugin>/jig.ts install --yes
 ```
 
 Replace `<plugin>` with the absolute installed plugin path (`claude plugin
-list --json` names it). Run it from the repository to register, or add
-`--repo <path>`. After that, from any repository:
+list --json` names it). After that, from any repository:
 
 ```sh
-jig install   [COMPONENT...] [--repo <path>] [--no-upgrade] [--yes]
-jig uninstall [COMPONENT...] [--repo <path>] [--machine] [--yes]
+jig install   [--no-upgrade] [--yes]
+jig uninstall [--machine] [--yes]
 jig upgrade   [--claude | --codex] [--channel latest|stable] [--source <marketplace>] [--jobs-only] [--json]
 jig upgrade   --scheduled [--claude-program=<path>] [--codex-program=<path>]
-jig doctor    [COMPONENT...] [--json]
-jig status    [COMPONENT...] [--json]
-jig receipts  COMPONENT [<date> | <run-id>]
-jig run       [COMPONENT...]
+jig doctor    [--json]
 ```
 
-- **`jig install`** previews each component's scheduled job, and writes it
-  with `--yes`. Without a component named, it installs resource collection,
-  registering this repository (or `--repo`). It also writes the `jig` command, `~/.local/bin/jig`
-  (`jig.cmd` on Windows), and says so when that directory is not on `PATH`.
-  Windows has no scheduler for the jobs, so there `jig install` with no
-  component named writes only `jig.cmd`: it registers no repository and
-  schedules nothing. `--no-upgrade` opts the machine out of the timers'
-  [automatic updates](#automatic-updates), writing `upgrade.enabled: false`
-  to the user file (`~/.jig/jig.yaml`).
-- **`jig uninstall`** removes this repository's entry in resource
-  collection; the jobs stay while they serve other repositories. Resource
-  collection's job goes with its last registration, unless receipts are
-  kept. `--machine` removes each component's job as well, and, with no
-  component named, the `jig` command too.
+- **`jig install`** previews, and with `--yes` writes, the `jig` command,
+  `~/.local/bin/jig` (`jig.cmd` on Windows), and says so when that directory
+  is not on `PATH`. It schedules nothing. `--no-upgrade` opts the machine out
+  of automatic plugin updates, writing `upgrade.enabled: false` to the user
+  file (`~/.jig/jig.yaml`).
+- **`jig uninstall`** previews, and with `--yes` and `--machine` removes, the
+  `jig` command and the Codex hook.
 - **`jig upgrade`** updates the plugin in Claude Code and Codex, whichever
   is on `PATH`, to the newest release of the [channel](#release-channels)
   each follows, and installs it in one that lacks it (following `stable`,
   unless `--channel latest` says otherwise). Then the installed plugin copy,
-  now the new release, refreshes what runs it: each installed job's
-  launcher copy and its job (the systemd units, the launchd job or the
-  crontab line), and the `jig` command's launcher copy and script, so a
-  change to the launcher in a release reaches them. A job keeps the
-  environment, schedule and programs its install recorded; only what the
-  release writes differently changes, nothing is written where nothing
-  differs, and a job that was enabled or running stays so. Every command
+  now the new release, refreshes the `jig` command's launcher copy and
+  script, so a change to the launcher in a release reaches it. Nothing is
+  written where nothing differs. Every command
   that changes state is printed before it runs (read-only queries, such as
   a version or a plugin list, are not), and `--json` prints what became of each
-  harness and job. In Claude Code it also refreshes each project- and
+  harness and the command. In Claude Code it also refreshes each project- and
   local-scope install of the plugin from its directory, once per repository,
   and removes from Claude Code's install record each whose directory no
   longer exists. Claude Code's update reaches one install per repository
@@ -187,24 +172,21 @@ jig run       [COMPONENT...]
   refreshed in the install record itself, pointed at the user-scope
   install's version, and reported as `rewritten`; one it cannot bring there
   safely it leaves as it was, saying why, and the upgrade then exits 1. `--jobs-only`
-  refreshes the jobs and the command without updating the plugin, for after a tool updated it on its own. Each tool
+  refreshes the command without updating the plugin, for after a tool updated it on its own. Each tool
   command is limited to `JIG_SETUP_TIMEOUT_SECONDS` (default 300).
-  `--scheduled` is what the timers run before each job
-  ([automatic updates](#automatic-updates)); it prints one line of JSON.
+  No timer runs an upgrade: run `jig upgrade` by hand. `--scheduled` keeps
+  the form an earlier plugin's timers ran; it prints one line of JSON.
 - **`jig doctor`** checks the machine and the repository it runs in, and
   names the command that fixes each failure: Bun's version against the one
-  Jig tests; `claude` and `codex` resolving outside every git checkout (a
-  job never records an agent tool inside one, so a development shim ahead
-  of the real tool on `PATH` leaves the jobs without it); the plugin in
+  Jig tests; `claude` and `codex` resolving outside every git checkout;
+  the plugin in
   each harness and the channel it follows; every project- and local-scope
   install of it in Claude Code, with its directory and version, failing
   one older than the user-scope install or whose directory is gone; the
   `jig` command's launcher
-  copy; a job's launcher that last refused the installed plugin copy, with the reason;
+  copy; a launcher that last refused the installed plugin copy, with the reason;
   the latest scheduled upgrade, which fails while that upgrade failed,
-  naming it and the agent tool's error; for each component, or those named, its machine file, its job's
-  launcher copy against the installed plugin's, the programs its job names
-  and its last run's receipt; and the audit's
+  naming it and the agent tool's error; and the audit's
   [configuration fit](skills/audit/README.md#what-it-does) of the
   repository, offline (the audit itself also reads the forge and the
   tracker). Outside a repository that check is skipped. It exits 1 when
@@ -212,15 +194,9 @@ jig run       [COMPONENT...]
   configuration, not individual drives. For a stopped driver or stranded CI
   hold, use the
   [drive doctor](skills/drive-pr/README.md#recovering-a-stranded-ci-hold).
-- **`jig status`** says whether each component's job is installed, where,
-  its schedule and next run, and its last run's receipt.
-- **`jig receipts gc`** lists the receipts of earlier runs;
-  a date lists that day's, a run id prints that run. A run a timer started
-  carries an `upgrade` line: what the scheduled upgrade before it came to.
-- **`jig run`** runs now what each component's timer runs:
-  `jig gc --scheduled`.
+  Collection's own checks are the standalone harness's `jig gc doctor`.
 
-The `jig` command runs the launcher the scheduled jobs run, from its own copy
+The `jig` command runs a launcher from its own copy
 under `~/.local/state/jig/launcher/`: at each run it reads the agent tool's
 local plugin registration and cache for the installed copy, falling back to
 `claude plugin list --json` or `codex plugin list --json` when those records
@@ -228,32 +204,11 @@ cannot decide, and runs that copy. A plugin update therefore reaches `jig`
 without a new install. It runs in your shell's environment, recording only
 the paths of Bun and the agent tools, so run `jig install` again after
 moving either. A file at `~/.local/bin/jig` that `jig install` did not
-write is never replaced or removed. The component forms `jig gc install`
-and `jig gc receipts` do
-the same as the commands above and keep working, unlisted in the help.
+write is never replaced or removed.
 
-A scheduled job runs only a plugin copy that is a release: before anything
-from the copy runs, its launcher computes the copy's git tree id (the hash
-git gives a folder's file paths, git modes and bytes) and compares it with the
-`jig` marketplace clone that Claude Code or Codex keeps. The copy must equal
-what the clone's current commit holds (so a marketplace
-[pinned](#update-pin-or-remove) at a tag, or following `main`, keeps working)
-or what a commit in the clone records for the copy's version, unless a
-rollback has withdrawn that version. A copy that was changed after it was
-installed, one whose version the clone no longer records, one that cannot be
-checked, one Claude Code loads in place from a local folder and one whose
-marketplace is registered from a local folder are refused. The launcher checks
-the copy of the first agent tool that names one (Claude Code before Codex)
-and does not fall back to the other tool's copy when it refuses it. A refused
-job runs nothing, prints `jig launcher: refused <reason>` and leaves a record
-that `jig doctor` reports until a later run passes the check. The reason says
-what to do: for a changed copy (`modified-copy`), delete the folder it names
-and reinstall the plugin through the agent tool, since an update keeps a copy
-of the same version; for a copy behind or ahead of its marketplace,
-`jig upgrade`. The `jig` command you run yourself is not checked. A job checks
-from the first run of a launcher copy that has the check: a scheduled upgrade
-refreshes the copies, and a machine with upgrades off or pinned needs
-`jig upgrade --jobs-only` once.
+A host whose collection timer an earlier plugin wrote runs
+`jig gc install --yes` from the installed harness once, which replaces that
+timer with one that runs the harness.
 
 `jig --help` (or `jig help <command>`) lists every command and its options,
 and `jig completion bash`, `zsh`, `fish`, `pwsh` or `nu` prints a completion
@@ -311,21 +266,29 @@ bun --no-env-file --config=<plugin>/runtime/bunfig.toml \
 [The standalone harness installation](RECORDS.md#the-standalone-harness-installation)
 gives the form of the record and the manifest, and each check.
 
-This is not the launcher that the [`jig` command](#the-jig-command) and the
-scheduled jobs run (`runtime/launcher.ts`), which runs the installed plugin's
-own code. That one goes once the `jig` command, `jig gc`, `jig doctor`,
-`jig upgrade` and the dispatcher have moved into the harness.
+This is not the launcher that the [`jig` command](#the-jig-command) runs
+(`runtime/launcher.ts`), which runs the installed plugin's own code. That
+one goes once the `jig` command, `jig doctor`, `jig upgrade` and the
+dispatcher have moved into the harness.
 
 ## Machine resource collection
 
+`jig gc` and `jig budget` are commands of the installed standalone harness,
+not of the plugin. They need no hub, plugin or network, and the harness does
+not check the installed set on each start for them.
+
 `jig gc` reports registered machine-local leftovers and writes a receipt;
 `jig gc --collect` removes what the evidence shows is finished, within the
-bounds confirmed at install, and `jig install gc` registers a repository
-and its daily job. Collecting runs use the install-recorded base
-declaration and stay within the confirmed bounds. See
-[resource collection](gc/README.md) for supported kinds and collection
-limits, and [configuration](CONFIGURATION.md#gc) for both configuration
-layers.
+bounds confirmed at install, and `jig gc install` registers a repository
+and its daily job, which runs the installed harness program. Collecting runs
+use the install-recorded base declaration and stay within the confirmed
+bounds. `jig gc install` needs an installation that verifies;
+`--uninstall` does not. Installing a new harness release moves the installed
+job to the new program. The harness's resource collection README lists the
+supported kinds and collection limits, and
+[configuration](CONFIGURATION.md#gc) describes both configuration layers.
+`jig budget` reports what the outbound calls and each provider account
+spent.
 
 ## The dispatcher
 
@@ -994,7 +957,7 @@ Paths inside the cache change with each release, so never store them.
 ## Update, pin or remove
 
 - **Update** to the newest version of the channel the machine follows:
-  `jig upgrade`, which also refreshes the installed jobs
+  `jig upgrade`, which also refreshes the `jig` command
   ([the `jig` command](#the-jig-command)), or by hand
   `claude plugin marketplace update jig && claude plugin update jig@jig --scope user`
   and `codex plugin marketplace upgrade jig && codex plugin add jig@jig`.
@@ -1093,36 +1056,13 @@ has the plugin; with neither, install with the commands above, or with
 
 ### Automatic updates
 
-- **The timers keep the plugin current.** Before resource collection's
-  daily run, the job's launcher
-  runs the installed plugin copy's `jig upgrade --scheduled`: the update
-  `jig upgrade` makes, on the channel each tool follows, then the launcher
-  copies and the `jig` command refreshed from the new release. It runs at
-  most once per `upgrade.every` (an hour) whichever timer fires first, so
-  two runs within the hour upgrade once, and the job then runs the copy
-  the upgrade installed. A run already started keeps its files: each
-  version is installed in a directory of its own. An upgrade that fails is
-  not tried again inside the interval, and the job still runs on the copy
-  that is there, unless that copy is not a release: then the job is refused,
-  writes no receipt and leaves `refusal.json` beside its launcher for
-  `jig doctor` to report. Each run's receipt carries an `upgrade` line (withheld,
-  skipped, unchanged, `0.114.0 -> 0.115.0`, or failed with the tool's
-  error), `jig doctor`
-  fails while the latest one failed, or while an upgrade's process died
-  before it finished; a `jig upgrade` you run that succeeds clears it. A
-  failing tool's output is shortened in each line, so a flood of it never
-  stops a job. A machine [pinned](#update-pin-or-remove)
-  to a tag receives nothing. A plugin Claude Code loads in place from a
-  local marketplace folder is not a release: the job's launcher refuses it
-  before the upgrade or the job runs, and the folder is left to whoever
-  maintains it. `jig install --no-upgrade`,
-  or `upgrade: off` in the user file, opts the machine out
-  ([CONFIGURATION.md](CONFIGURATION.md#upgrade-user-file-only)). The `jig`
-  command never upgrades first: only collection's run does. Only a launcher copy this release or a later one wrote runs
-  the upgrade: on a machine whose jobs an earlier release installed, run
-  `jig upgrade` (or `jig upgrade --jobs-only`) once, which refreshes each
-  job's launcher copy and turns the upgrades on. A machine with no timer
-  installed stays on the tools' own updates below, `jig upgrade`, or
+- **No timer upgrades the plugin.** `jig upgrade` by hand updates it, on the
+  channel each tool follows, then refreshes the `jig` command's launcher copy
+  and script from the new release. A machine [pinned](#update-pin-or-remove)
+  to a tag receives nothing. `jig install --no-upgrade`, or `upgrade: off` in
+  the user file, records the opt-out
+  ([CONFIGURATION.md](CONFIGURATION.md#upgrade-user-file-only)). A machine
+  stays on the tools' own updates below, `jig upgrade`, or
   `bun tools/plugin/setup.ts` from a checkout.
 - **Claude Code** updates a marketplace added from a Git address only when
   asked, unless auto-update is on for it: `/plugin` → **Marketplaces** →
@@ -1133,13 +1073,10 @@ has the plugin; with neither, install with the commands above, or with
   `codex plugin marketplace upgrade jig`, then installs the new version on
   `codex plugin add jig@jig`. `jig upgrade` runs both; run it on a
   schedule if you want updates without asking.
-- **The installed jobs** run a launcher copied out of the plugin, which an
+- **The `jig` command** runs a launcher copied out of the plugin, which an
   update a tool makes on its own does not refresh. `jig upgrade` refreshes
-  them after its own update, the timers after theirs, and
-  `jig upgrade --jobs-only` after one a tool made; `jig doctor` says when a
-  copy differs from the installed plugin's. A loaded launchd job is
-  rewritten only by a `jig upgrade` a person runs, since rewriting it stops
-  it.
+  it after its own update, and `jig upgrade --jobs-only` after one a tool
+  made; `jig doctor` says when a copy differs from the installed plugin's.
 
 A session keeps the version it started with; a new session uses the update.
 

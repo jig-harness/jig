@@ -122,7 +122,7 @@ The `fixtureStartup` option on `scopeTestTmpdir` is for a runner's initial
 preload, before fixture code can launch work. The caller must ensure that
 it runs before user or global startup hooks and environment changes. It
 asserts a startup order the caller owns. A helper first called later cannot
-claim that coverage. See [test scratch](plugin/gc/README.md#test-scratch)
+claim that coverage. See [test scratch](packages/harness/src/gc/README.md#test-scratch)
 for collection setup and the checks before removal.
 
 ## Pull-request lifecycle
@@ -282,7 +282,7 @@ What a part is held to follows from who writes it and who runs it:
 
 | Kind of code | Written by | Read or run at run time by | Held to |
 |--------------|------------|----------------------------|---------|
-| Loop control and machine tools: `plugin/gc/`, `plugin/skills/drive-pr/scripts/` and the gates | models, during development | scripts only | the test rules in [AGENTS.md](AGENTS.md) (a test seen to fail before its pass is trusted); for `drive-pr`, a deadline on every outbound call ([plugin/AGENTS.md](plugin/AGENTS.md#changing-drive-pr)); and the safety contracts the [mechanism map](plugin/MECHANISMS.md) states for each subsystem, such as keeping a resource whose identity cannot be read |
+| Loop control and machine tools: `packages/harness/src/gc/`, `plugin/skills/drive-pr/scripts/` and the gates | models, during development | scripts only | the test rules in [AGENTS.md](AGENTS.md) (a test seen to fail before its pass is trusted); for `drive-pr`, a deadline on every outbound call ([plugin/AGENTS.md](plugin/AGENTS.md#changing-drive-pr)); and the safety contracts the [mechanism map](plugin/MECHANISMS.md) states for each subsystem, such as keeping a resource whose identity cannot be read |
 | Skill instructions: `SKILL.md`, references, lens files, the arbiter's definition | models and people, during development | models: a skill's description every session, its `SKILL.md` when the skill runs, a reference when `SKILL.md` sends the agent there | the context budget; for skill files, the skill-authoring counts [the ratchet](#the-ratchet) keeps from growing (the arbiter's definition, `plugin/agents/review-arbiter.md`, is not a skill file and is outside them); and, for `drive-pr` alone, tests that its scripts' exit codes and its prose agree (`plugin/skills/drive-pr/__tests__/terminal-states*.test.ts`) |
 | A consuming repository's own code and records | models, at run time | that repository's gates and reviewers | that repository's gates, review rounds, and a person's merge |
 
@@ -1060,17 +1060,17 @@ repository.
 
 ### Plugin runtime and launcher contract
 
-The `jig` command's component (`plugin/gc/`)
-implements `plugin/runtime/component.ts` and is registered in `plugin/jig.ts`,
-beside `budget/`, a command with no job to install (a `CommandComponent`); the
-lifecycle verbs
-(`plugin/runtime/verbs.ts`) reach them only through that interface, and shared
-scheduler and launcher code lives in `plugin/runtime/`.
+The plugin's `jig` command has the verbs `install`, `uninstall`, `upgrade` and
+`doctor` (`plugin/runtime/verbs.ts`), and launcher code lives in
+`plugin/runtime/`. `jig gc` and `jig budget` are commands of the standalone
+harness (`packages/harness/src/gc/`, `packages/harness/src/budget/`), with
+the scheduler code that installs collection's timer in
+`packages/harness/src/gc/scheduler/`.
 
 The folder holds these launchers, and neither imports the other:
 
 - `plugin/runtime/launcher.ts` finds the installed plugin copy and runs that
-  copy's `jig.ts`. The `jig` command, `jig gc`, `jig doctor`, `jig upgrade` and
+  copy's `jig.ts`. The `jig` command, `jig doctor`, `jig upgrade` and
   the dispatcher's jobs all start through it, and it is deleted once they have
   moved into the standalone harness. The contracts below are its.
 - `plugin/runtime/standalone-harness.ts` starts the
@@ -1082,30 +1082,26 @@ The folder holds these launchers, and neither imports the other:
   [the files it reads](plugin/RECORDS.md#the-standalone-harness-installation),
   so a change to their form changes both sides and that page together.
 
-Installed jobs and the `jig` command execute copies of
+The `jig` command, and a timer an earlier plugin wrote, execute copies of
 `plugin/runtime/launcher.ts` (and `plugin/runtime/released-copy.ts`, which
 imports only `node:` modules, listed with the launcher in `LAUNCHER_FILES`)
 that earlier releases wrote, so the following cross-release contracts keep
 their place and meaning:
 
-- `plugin/jig.ts`, `plugin/gc/bunfig.toml`, and the job command lines
-  (`gc --scheduled`).
+- `plugin/jig.ts`, `plugin/runtime/bunfig.toml` and the command lines of
+  `install`, `uninstall`, `upgrade` and `doctor`. A host whose timer an
+  earlier plugin wrote replaces it once with `jig gc install --yes` from the
+  installed harness.
 - `jig upgrade --jobs-only --json` and its `jobs` list (the old release's
-  `jig upgrade` invokes the new release's copy); a job is rewritten only from
-  what `plugin/runtime/installed-job.ts` reads back from the form `jobFiles`
-  writes—change one, change the other.
-- Before `gc --scheduled`, each launcher copy runs the
-  installed copy's
-  `jig upgrade --scheduled [--claude-program=<path>] [--codex-program=<path>]`
-  and passes the last line it prints—one JSON object with `outcome`, `detail`
-  and `at` (`plugin/runtime/upgrade-record.ts`), at most 8 KiB—to the job in
-  `JIG_SCHEDULED_UPGRADE`, replacing a longer or malformed line with a short
-  `failed` line. A failed upgrade never stops the job by itself, whereas a
-  copy that is not a released one does (checked before the upgrade and again
-  before the job).
-- The upgrade is skipped when `JIG_LAUNCHER_ROLE` is set (set by the `jig`
-  command script), and `jig upgrade --jobs-only` reads
-  `JIG_UPGRADE_SCHEDULED=1` as a timer's refresh.
+  `jig upgrade` invokes the new release's copy).
+- `jig upgrade --scheduled [--claude-program=<path>] [--codex-program=<path>]`
+  prints one JSON object with `outcome`, `detail` and `at`
+  (`plugin/runtime/upgrade-record.ts`) as its last line: a launcher copy from
+  an earlier release runs it before its timer's job. This repository's
+  launcher starts no upgrade and runs no job.
+- `jig upgrade --jobs-only` reads `JIG_UPGRADE_SCHEDULED=1` as a timer's
+  refresh, and the launcher drops `JIG_LAUNCHER_ROLE`, which the `jig` command
+  scripts of earlier releases set.
 
 ## Releasing the plugin
 
