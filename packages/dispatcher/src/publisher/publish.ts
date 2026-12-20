@@ -28,6 +28,7 @@ import {
   type Prepared,
   type Publication,
   repositoryDirectory,
+  type Waiting,
 } from "./publications.ts";
 import {
   type PublisherSettings,
@@ -46,7 +47,13 @@ export interface PublisherOptions {
   /** Give the hub a result. It answers a repeated one as it did the first. */
   readonly report: (result: WorkResult) => Promise<void>;
   readonly now: () => number;
-  readonly sleep: (ms: number) => Promise<unknown>;
+  /** Returns at once when `signal` ends. */
+  readonly sleep: (ms: number, signal?: AbortSignal) => Promise<unknown>;
+  /** Told whenever a publication starts to wait for something else. */
+  readonly waits?: (
+    attempt: AttemptRef,
+    waiting: Omit<Waiting, "sinceMs">,
+  ) => void;
 }
 
 export interface PublishRequest {
@@ -56,12 +63,19 @@ export interface PublishRequest {
   readonly files: string;
   /** The lease as the host last renewed it. */
   readonly lease: () => AttemptLease;
+  /** What keeps the attempt from acting now: a hold on its work, or a lease
+   * that the hub has yet to renew. */
+  readonly obstacle: () => "hold" | "hub" | undefined;
+  /** Ask the hub about the lease now: a refusal may mean a new hold. */
+  readonly recheck: () => void;
   /** Aborted when the attempt must stop or this program ends. Nothing is
    * handed over afterwards, and what was handed over runs to its end. */
   readonly signal: AbortSignal;
 }
 
 const RETRY_MS = 5_000;
+/** The longest pause between two tries of something that does not answer. */
+const LONGEST_MS = 300_000;
 /** A new delivery about the issue is read within seconds. Longer than this,
  * its facts have changed, and a person decides. */
 const STALE_TRIES = 24;
@@ -77,13 +91,20 @@ const PASSING = new Set([
   "recovery-paused",
   "quarantine-active",
   "deadline-passed",
+  // The host renews the lease of a proposal after any outage, or stops it.
+  "lease-expired",
+]);
+/** The ledger's own words for a try that the hub never admitted. */
+const UNHEARD = new Set([
+  "never-reserved",
+  "never-consumed",
+  "never-handed-over",
 ]);
 /** The evidence or the grant moved. It may settle as it was. */
 const MOVED = new Set(["stale-revision", "stale-generation", "grant-stale"]);
 /** The attempt is no longer this host's to publish. */
 const OVER = new Set([
   "lease-lost",
-  "lease-expired",
   "attempt-closed",
   "incarnation-fenced",
   "work-stopped",
@@ -100,37 +121,61 @@ class Stopped extends Error {
 const codeOf = (error: unknown) =>
   error instanceof Error && "code" in error ? String(error.code) : "";
 
-const passing = (error: unknown) =>
-  error instanceof Unanswered || PASSING.has(codeOf(error));
+type Cause = Omit<Waiting, "sinceMs">;
+
+/** What a call that failed without changing anything waits for. */
+function causeOf(error: unknown): Cause | undefined {
+  if (error instanceof Unanswered || error instanceof SettingsProblem)
+    return { for: "forge", reason: error.message };
+  const code = codeOf(error);
+  return PASSING.has(code) ? { for: "hub", reason: code } : undefined;
+}
+
+const HELD: Record<"hold" | "hub", Cause> = {
+  hold: { for: "release", reason: "The work is held" },
+  hub: { for: "hub", reason: "The hub has not renewed the lease" },
+};
 
 const person = (reason: string) => new PublicationProblem("person", reason);
 
-/** Whether to ask for an effect again, for want of an answer or because the
- * evidence moved. Throws when it has ended and did not happen. */
-function mayStillSettle(
-  outcome: EffectOutcome,
+/** What an effect waits for that the hub did not admit. */
+function waitsToStart(
+  { code, reported }: { readonly code: string; readonly reported: boolean },
   what: string,
-): "unanswered" | "moved" {
+): Cause {
+  if (OVER.has(code)) throw new Stopped(code);
+  if (MOVED.has(code)) return { for: "evidence", reason: code };
+  if (PASSING.has(code)) return { for: "hub", reason: code };
+  // The hub refused nothing. The ledger allows a new try once it has heard of
+  // this one, and counts those that cost one.
+  if (!reported || UNHEARD.has(code))
+    return { for: "hub", reason: `${what}: the hub has not answered` };
+  throw person(`The hub does not admit it: ${what} (${code})`);
+}
+
+/** What an effect that is not done waits for before it is asked for again.
+ * Throws when it has ended and did not happen. */
+function waitsOn(outcome: EffectOutcome, what: string): Cause {
   switch (outcome.state) {
     case "applied":
     case "running":
-      return "unanswered";
+      return { for: "hub", reason: `${what}: the hub has yet to record it` };
     case "refused": {
       const { reason } = outcome.proof as { reason?: string };
       throw person(`${what} was refused: ${reason ?? "no reason given"}`);
     }
     case "uncertain":
-      throw person(`${what} may have happened, and nothing shows that it did`);
+      // Only the destination or the owner can say. After "not applied" the
+      // ledger hands the same effect over once more.
+      return {
+        for: "decision",
+        reason: `${what} may have happened, and nothing shows that it did`,
+      };
     case "absent":
     case "waiting-for-person":
       throw person(`${what} did not succeed`);
-    case "not-started": {
-      const { code } = outcome;
-      if (OVER.has(code)) throw new Stopped(code);
-      if (MOVED.has(code)) return "moved";
-      if (PASSING.has(code)) return "unanswered";
-      throw person(`The hub does not admit it: ${what} (${code})`);
-    }
+    case "not-started":
+      return waitsToStart(outcome, what);
   }
 }
 
@@ -159,20 +204,50 @@ export function createPublisher(options: PublisherOptions) {
     forge.api === settings.forge.api &&
     forge.git === settings.forge.git;
 
-  /** Repeat what changes nothing until it is answered. */
-  async function answered<T>(
-    signal: AbortSignal,
-    ask: () => Promise<T>,
-  ): Promise<T> {
-    for (;;) {
-      if (signal.aborted) throw new Interrupted();
-      try {
-        return await ask();
-      } catch (error) {
-        if (!passing(error)) throw error;
-      }
-      await sleep(RETRY_MS);
+  /** The pauses of one publication: longer each time while the same thing is
+   * missing, and written down for its owner. */
+  function pauses(
+    { claim, signal }: Pick<PublishRequest, "claim" | "signal">,
+    publication: Publication,
+  ) {
+    let current: Cause | undefined;
+    let nextMs = RETRY_MS;
+    function goOn() {
+      if (current) publication.goOn();
+      current = undefined;
     }
+    /** `steady` is for what costs nothing to look at again. */
+    async function wait(cause: Cause, pace: "steady" | "growing") {
+      if (signal.aborted) throw new Interrupted();
+      if (current?.for !== cause.for || current.reason !== cause.reason) {
+        publication.wait({ ...cause, sinceMs: now() });
+        options.waits?.(claim, cause);
+        current = cause;
+        nextMs = RETRY_MS;
+      }
+      await sleep(nextMs, signal);
+      if (signal.aborted) throw new Interrupted();
+      if (pace === "growing") nextMs = Math.min(nextMs * 2, LONGEST_MS);
+    }
+    return {
+      wait,
+      goOn,
+      /** Repeat what changes nothing until it is answered. */
+      async answered<T>(ask: () => Promise<T>): Promise<T> {
+        for (let hasWaited = false; ; hasWaited = true) {
+          if (signal.aborted) throw new Interrupted();
+          try {
+            const answer = await ask();
+            if (hasWaited) goOn();
+            return answer;
+          } catch (error) {
+            const cause = causeOf(error);
+            if (!cause) throw error;
+            await wait(cause, "growing");
+          }
+        }
+      },
+    };
   }
 
   async function prepare(
@@ -248,39 +323,71 @@ export function createPublisher(options: PublisherOptions) {
         const proof = await seen();
         if (proof) return proof;
       } catch (error) {
-        if (!passing(error)) throw error;
+        if (!causeOf(error)) throw error;
       }
       if (looks === LOOKS) return undefined;
       await sleep(RETRY_MS);
     }
   }
 
-  /** Do one effect to its recorded end, or say why it cannot be done. */
+  /** Wait until no hold and no unrenewed lease is in the way. Says whether one
+   * was. */
+  async function unobstructed({ request, pause }: Work): Promise<boolean> {
+    let waited = false;
+    for (
+      let obstacle = request.obstacle();
+      obstacle;
+      obstacle = request.obstacle()
+    ) {
+      waited = true;
+      await pause.wait(HELD[obstacle], "steady");
+    }
+    if (waited) pause.goOn();
+    return waited;
+  }
+
+  /** Do one effect to its recorded end, or say why it cannot be done. `look`
+   * reads the destination first: a hand-over that only fails to reach it would
+   * leave an outcome that nobody knows. */
   async function carryOut(
-    request: PublishRequest,
+    work: Work,
     effect: PublishEffect,
     what: string,
+    look: () => Promise<unknown>,
     handOver: Parameters<PublisherEffects["perform"]>[2],
   ): Promise<object> {
+    const { request, pause } = work;
+    const { signal } = request;
     for (let moved = 0; moved < STALE_TRIES; ) {
-      if (request.signal.aborted) throw new Interrupted();
+      if (await unobstructed(work)) moved = 0;
+      await pause.answered(look);
+      if (signal.aborted) throw new Interrupted();
       const outcome = await effects.perform(request.lease(), effect, () => {
-        if (request.signal.aborted) throw new Interrupted();
+        if (signal.aborted) throw new Interrupted();
         return handOver();
       });
-      if (request.signal.aborted) throw new Interrupted();
-      if (outcome.state === "applied" && outcome.reported) return outcome.proof;
-      if (mayStillSettle(outcome, what) === "moved") moved += 1;
-      await sleep(RETRY_MS);
+      if (signal.aborted) throw new Interrupted();
+      if (outcome.state === "applied" && outcome.reported) {
+        pause.goOn();
+        return outcome.proof;
+      }
+      const cause = waitsOn(outcome, what);
+      const isMoved = cause.for === "evidence";
+      if (isMoved) {
+        moved += 1;
+        request.recheck();
+      }
+      await pause.wait(cause, isMoved ? "steady" : "growing");
     }
     throw person("The issue changed while the attempt worked on it");
   }
 
-  async function push(request: PublishRequest, prepared: Prepared) {
+  async function push(work: Work, prepared: Prepared) {
+    const { request } = work;
     const { repo, branch, commit, patchDigest } = prepared;
     const { git } = places(repo);
     await carryOut(
-      request,
+      work,
       {
         effectKind: "git.push",
         target: {
@@ -293,8 +400,13 @@ export function createPublisher(options: PublisherOptions) {
         },
       },
       `Pushing ${branch}`,
+      () => pushed(prepared),
       async () => {
         const result = await git.create(branch, commit);
+        // Git sends a push again when the connection ends before the answer.
+        // The second one is refused, because the first made the branch.
+        const proof = await pushed(prepared);
+        if (proof) return { applied: proof };
         if (result.kind === "refused")
           return {
             refused: {
@@ -303,18 +415,17 @@ export function createPublisher(options: PublisherOptions) {
               reason: result.reason || "The remote rejected the branch",
             },
           };
-        const proof = await pushed(prepared);
-        if (!proof) throw new Unanswered("The pushed branch is not there");
-        return { applied: proof };
+        throw new Unanswered("The pushed branch is not there");
       },
     );
   }
 
-  async function openPull(request: PublishRequest, prepared: Prepared) {
+  async function openPull(work: Work, prepared: Prepared) {
+    const { request } = work;
     const { repo, branch, baseBranch, title, body } = prepared;
     const { forge } = places(repo);
     const proof = await carryOut(
-      request,
+      work,
       {
         effectKind: "forge.write",
         target: {
@@ -328,6 +439,7 @@ export function createPublisher(options: PublisherOptions) {
         },
       },
       `Opening the pull request of ${branch}`,
+      () => opened(prepared),
       async () => {
         const result = await forge.open(prepared);
         return result.kind === "open"
@@ -345,7 +457,7 @@ export function createPublisher(options: PublisherOptions) {
     return Number((proof as { forgeRecordId?: string }).forgeRecordId);
   }
 
-  async function propose(request: PublishRequest, prepared: Prepared) {
+  async function propose({ request, pause }: Work, prepared: Prepared) {
     const { claim, proposal } = request;
     const result: WorkResult = {
       // The owner may turn the approval off while a proposal waits for it. That
@@ -374,42 +486,34 @@ export function createPublisher(options: PublisherOptions) {
       summary: proposal.summary,
       completedAtMs: prepared.preparedAtMs,
     };
-    await answered(request.signal, () => options.report(result));
+    await pause.answered(() => options.report(result));
   }
 
-  async function approved(
-    { signal }: PublishRequest,
-    publication: Publication,
-    { id }: Prepared,
-  ) {
-    while (settings.approval && !publication.approved(id)) {
-      if (signal.aborted) throw new Interrupted();
-      await sleep(RETRY_MS);
-    }
+  async function approved({ publication, pause }: Work, { id }: Prepared) {
+    const cause = { for: "approval", reason: `approve ${id}` } as const;
+    while (settings.approval && !publication.approved(id))
+      await pause.wait(cause, "steady");
+    pause.goOn();
   }
 
-  async function work(
-    request: PublishRequest,
-    publication: Publication,
-  ): Promise<Ended> {
+  async function carry(work: Work): Promise<Ended> {
+    const { request, publication, pause } = work;
     try {
       const prepared =
         publication.prepared() ??
-        (await answered(request.signal, () => prepare(request, publication)));
+        (await pause.answered(() => prepare(request, publication)));
       if (!allowed(prepared))
         throw person("The publication's destination is no longer configured");
       if (prepared.patchDigest !== request.proposal.patchDigest)
         throw person("The attempt already proposed another patch");
-      await propose(request, prepared);
-      await approved(request, publication, prepared);
-      await push(request, prepared);
-      const pullRequest = await openPull(request, prepared);
+      await propose(work, prepared);
+      await approved(work, prepared);
+      await push(work, prepared);
+      const pullRequest = await openPull(work, prepared);
       return { state: "published", pullRequest };
     } catch (error) {
       if (error instanceof PublicationProblem)
         return { state: error.ends, reason: error.message };
-      if (error instanceof SettingsProblem)
-        return { state: "person", reason: error.message };
       if (error instanceof Stopped || OVER.has(codeOf(error)))
         return {
           state: "stopped",
@@ -421,7 +525,8 @@ export function createPublisher(options: PublisherOptions) {
 
   /** Close the attempt at the hub. An attempt that is over stays as it is. */
   async function close(
-    { claim, signal }: PublishRequest,
+    { claim }: Pick<PublishRequest, "claim">,
+    pause: Work["pause"],
     { end, endedAtMs }: EndedAt,
   ) {
     const summary =
@@ -429,7 +534,7 @@ export function createPublisher(options: PublisherOptions) {
         ? `Opened the draft pull request ${claim.repo}#${end.pullRequest}`
         : end.reason;
     try {
-      await answered(signal, () =>
+      await pause.answered(() =>
         options.report({
           idempotencyKey: `end:${digestOf(claim.workId).slice(-32)}:${claim.attempt}`,
           workId: claim.workId,
@@ -447,24 +552,58 @@ export function createPublisher(options: PublisherOptions) {
     }
   }
 
+  /** Bring an attempt to its end and tell the hub, unless its signal is first. */
+  async function finish(
+    request: Pick<PublishRequest, "claim" | "signal">,
+    end: (
+      publication: Publication,
+      pause: Work["pause"],
+    ) => Promise<Ended> | Ended,
+  ): Promise<Ended | undefined> {
+    const publication = publications.of(instanceId, request.claim);
+    const pause = pauses(request, publication);
+    try {
+      const ended =
+        publication.ended() ??
+        publication.end(await end(publication, pause), now());
+      await close(request, pause, ended);
+      return ended.end;
+    } catch (error) {
+      if (error instanceof Interrupted) return undefined;
+      throw error;
+    }
+  }
+
   return {
     /**
      * Publish one attempt and close it at the hub. Call it again with the same
      * request after a crash: it goes on where it was and publishes nothing
      * twice. `undefined` means the signal ended it before the attempt did.
      */
-    async publish(request: PublishRequest): Promise<Ended | undefined> {
-      const publication = publications.of(instanceId, request.claim);
+    publish: (request: PublishRequest) =>
+      finish(request, (publication, pause) =>
+        carry({ request, publication, pause }),
+      ),
+
+    /** Close an attempt at the hub that has nothing to publish. */
+    fail: (request: Pick<PublishRequest, "claim" | "signal">, reason: string) =>
+      finish(request, () => ({ state: "failed", reason })),
+
+    /** The attempt is over for this host. What it still proposed waits for
+     * nobody any more, because an approval could not publish it. */
+    over(attempt: AttemptRef) {
+      const publication = publications.of(instanceId, attempt);
       try {
-        const ended =
-          publication.ended() ??
-          publication.end(await work(request, publication), now());
-        await close(request, ended);
-        return ended.end;
+        if (!publication.prepared() || publication.ended()) return;
       } catch (error) {
-        if (error instanceof Interrupted) return undefined;
+        // A damaged record approves nothing either.
+        if (error instanceof PublicationProblem) return;
         throw error;
       }
+      publication.end(
+        { state: "stopped", reason: "The attempt ended before it published" },
+        now(),
+      );
     },
 
     /** What the destination shows of an effect the ledger handed over before
@@ -480,6 +619,17 @@ export function createPublisher(options: PublisherOptions) {
       );
       return proof && { applied: proof };
     },
+  };
+}
+
+/** One publication on its way. */
+interface Work {
+  readonly request: PublishRequest;
+  readonly publication: Publication;
+  readonly pause: {
+    readonly wait: (cause: Cause, pace: "steady" | "growing") => Promise<void>;
+    readonly goOn: () => void;
+    readonly answered: <T>(ask: () => Promise<T>) => Promise<T>;
   };
 }
 

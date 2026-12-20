@@ -97,10 +97,16 @@ async function within<T>(
   }
 }
 
-/** Start the harness in `cwd`. It has no order yet, so it starts nothing. */
-export async function startHarness(release: HarnessRelease, cwd: string) {
+/** Start the harness in `cwd`. It has no order yet, so it starts nothing.
+ * `signIn` is the agent's, which no other program of this host is given. */
+export async function startHarness(
+  release: HarnessRelease,
+  cwd: string,
+  signIn: Readonly<Record<string, string>> = {},
+) {
   const child = spawn(release.program, ["stdio"], {
     cwd,
+    env: { ...process.env, ...signIn },
     stdio: ["pipe", "pipe", "inherit"],
   });
   const { pid } = child;
@@ -236,9 +242,10 @@ export type HarnessSession = Awaited<ReturnType<typeof startHarness>>;
 export async function incompatibility(
   release: HarnessRelease,
   cwd: string,
+  signIn?: Readonly<Record<string, string>>,
 ): Promise<string | undefined> {
   try {
-    const session = await startHarness(release, cwd);
+    const session = await startHarness(release, cwd, signIn);
     const reason = await session.handshake("pickup");
     await session.end();
     return reason;
