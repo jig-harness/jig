@@ -23,7 +23,7 @@ test("Claude limits reuses the recorded subscription windows without running a m
   const short = started + 3_600_000;
   const weekly = started + 345_600_000;
   const fetchImpl = Object.assign(
-    async (url: string, init?: RequestInit) => {
+    async (...[url, init]: Parameters<typeof fetch>) => {
       expect(url).toBe("https://api.anthropic.com/api/oauth/usage");
       expect(init?.method).toBe("GET");
       expect(init?.redirect).toBe("manual");
