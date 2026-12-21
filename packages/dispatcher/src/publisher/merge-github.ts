@@ -48,7 +48,9 @@ type Inspection =
       readonly allowed: AllowedMethods;
       readonly title?: string;
     }
-  | { readonly kind: "access-ended" | "waiting" };
+  | { readonly kind: "access-ended" }
+  /** `reason` says in plain words why no merge method can be used. */
+  | { readonly kind: "waiting"; readonly reason?: string };
 
 const record = (value: unknown): Json =>
   typeof value === "object" && value !== null && !Array.isArray(value)
@@ -247,6 +249,9 @@ function configuredMethod(
   return methodFromYaml(blob.text);
 }
 
+const METHOD =
+  "`pull_requests.merge.method` in .config/jig.yaml on the base branch";
+
 /** Decide the merge method before sending. A method must be allowed by both
  * the repository settings and every applicable branch rule. */
 function chooseMethod(
@@ -255,27 +260,30 @@ function chooseMethod(
   configured: ReturnType<typeof configuredMethod>,
 ):
   | { readonly method: MergeMethod; readonly allowed: AllowedMethods }
-  | undefined {
+  | { readonly reason: string } {
+  if (!configured.ok)
+    return {
+      reason: `Nothing was merged: ${METHOD} is not merge or squash, or the file cannot be read`,
+    };
   if (
-    !configured.ok ||
     typeof repo.mergeCommitAllowed !== "boolean" ||
     typeof repo.squashMergeAllowed !== "boolean"
   )
-    return undefined;
+    return {
+      reason:
+        "Nothing was merged: GitHub did not say which merge methods the repository allows",
+    };
   const allowed: AllowedMethods = {
     merge: repo.mergeCommitAllowed && ruleset.merge,
     squash: repo.squashMergeAllowed && ruleset.squash,
   };
-  const method = configured.method
-    ? allowed[configured.method]
-      ? configured.method
-      : undefined
-    : allowed.merge
-      ? "merge"
-      : allowed.squash
-        ? "squash"
-        : undefined;
-  return method ? { method, allowed } : undefined;
+  const wanted = configured.method ?? (allowed.merge ? "merge" : "squash");
+  if (allowed[wanted]) return { method: wanted, allowed };
+  return {
+    reason: configured.method
+      ? `Nothing was merged: ${METHOD} asks for ${wanted}, which the repository or a branch rule does not allow`
+      : "Nothing was merged: the repository and its branch rules allow neither a merge commit nor a squash",
+  };
 }
 
 function readyInspection(
@@ -297,7 +305,6 @@ function readyInspection(
       : nodes(record(head.statusCheckRollup).contexts);
   const chosen = chooseMethod(repo, ruleset, configuredMethod(baseTarget));
   if (
-    !chosen ||
     head.oid !== target.headSha ||
     !threads ||
     !labels ||
@@ -309,6 +316,7 @@ function readyInspection(
     )
   )
     return { kind: "waiting" };
+  if ("reason" in chosen) return { kind: "waiting", reason: chosen.reason };
   const title =
     typeof pull.title === "string"
       ? pull.title.replace(/\s+/g, " ").trim()

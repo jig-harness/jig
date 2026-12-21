@@ -53,6 +53,8 @@ const TRAILER = (repo: string) =>
  * after it can settle the merge. */
 function standInForge() {
   const seen: { token: string | null; call: string }[] = [];
+  /** What the repositories allow, and their file on the base branch. */
+  const methods = { merge: true, squash: true, file: null as object | null };
   const answer = (path: string, repo: string) => {
     if (path.endsWith("/permission"))
       return Response.json({ permission: "write" });
@@ -107,8 +109,8 @@ function standInForge() {
           repository: {
             databaseId: IDS[repo],
             nameWithOwner: repo,
-            mergeCommitAllowed: true,
-            squashMergeAllowed: true,
+            mergeCommitAllowed: methods.merge,
+            squashMergeAllowed: methods.squash,
             pullRequest: {
               number: 7,
               state: "OPEN",
@@ -117,7 +119,7 @@ function standInForge() {
               mergeStateStatus: "CLEAN",
               headRefOid: HEAD,
               baseRefName: "main",
-              baseRef: { target: { oid: BASE, file: null } },
+              baseRef: { target: { oid: BASE, file: methods.file } },
               headRef: { target: { oid: HEAD, statusCheckRollup: null } },
               labels: empty,
               reviewThreads: { ...empty, totalCount: 0 },
@@ -127,7 +129,7 @@ function standInForge() {
       });
     },
   });
-  return { seen, server };
+  return { seen, methods, server };
 }
 
 type Files = Record<
@@ -143,7 +145,7 @@ function world(
   ) => { merge?: object } & Record<string, unknown> = () => ({}),
 ) {
   const root = mkdtempSync(join(tmpdir(), "jig-merge-owners-"));
-  const { seen, server } = standInForge();
+  const { seen, methods, server } = standInForge();
   const file = (name: string, text = `${name}-token`) => {
     const path = join(root, name);
     writeFileSync(path, `${text}\n`, { mode: 0o600 });
@@ -238,6 +240,7 @@ echo merge isolation verified`,
     files,
     front,
     seen,
+    methods,
     polls,
     settled,
     logged,
@@ -293,6 +296,38 @@ test("an offer in the other owner's repository gets that owner's token", async (
   expect(new Set(host.seen.map(({ token }) => token))).toEqual(
     new Set(["Bearer merge-b-token"]),
   );
+});
+
+test("a merge without a usable method sends nothing and says why once", async () => {
+  await using host = world();
+  host.offers(() => ({ step: "prepare", target: targetIn(A) }));
+  const text = "pull_requests:\n  merge:\n    method: merge\n";
+  const object = { __typename: "Blob", oid: BASE, isTruncated: false, text };
+  Object.assign(host.methods, { merge: false, file: { object } });
+  await host.tick();
+  await host.tick();
+  Object.assign(host.methods, {
+    file: {
+      object: {
+        ...object,
+        text: "pull_requests:\n  merge:\n    method: rebase\n",
+      },
+    },
+  });
+  await host.tick();
+  expect(host.seen.filter(({ call }) => call === "PUT merge")).toEqual([]);
+  expect(
+    host.logged.filter(
+      (line) => "event" in line && line.event === "merge-waiting",
+    ),
+  ).toMatchObject([
+    {
+      requestId: "wish-1001",
+      reason:
+        "Nothing was merged: `pull_requests.merge.method` in .config/jig.yaml on the base branch asks for merge, which the repository or a branch rule does not allow",
+    },
+    { reason: expect.stringContaining("is not merge or squash") },
+  ]);
 });
 
 const OFF: [string, (host: ReturnType<typeof world>) => void, string][] = [

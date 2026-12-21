@@ -383,7 +383,7 @@ test("linear history, malformed rules, unresolved policy objects, and in-process
 
   // Present file entry with unresolved object: null fails closed.
   fileField = { object: null };
-  expect(await pubForge.inspect(target)).toEqual({ kind: "waiting" });
+  expect(await pubForge.inspect(target)).toMatchObject({ kind: "waiting" });
   fileField = null;
 
   // Cross-tick verify (a fresh mergeGithub sharing sentMethods, as in

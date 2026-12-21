@@ -98,6 +98,19 @@ function ownerLog(log: Log) {
   };
 }
 
+/** Logs why a merge waits once, not at every look at it. */
+function waitLog(log: Log): Log {
+  const said = new Map<string, string>();
+  return (event, details) => {
+    if (event === "merge-waiting") {
+      const { requestId, reason } = details as Target & { reason: string };
+      if (said.get(requestId) === reason) return;
+      said.set(requestId, reason);
+    }
+    log(event, details);
+  };
+}
+
 const reasonOf = (error: unknown, otherwise: string) =>
   error instanceof SettingsProblem ? error.message : otherwise;
 
@@ -159,6 +172,7 @@ export function publisherMergeCycle(
   if (!merge) return undefined;
   const readOwners = ownerStates(config, settings, merge, now);
   const say = ownerLog(log);
+  const tell = waitLog(log);
   let nextRepository = 0;
   const cursors = new Map<string, string>();
   const sentMethods = new Map<string, MergeMethod>();
@@ -240,7 +254,7 @@ export function publisherMergeCycle(
         ? { ...poll, repositories: ready, isolated: true, frontSecretDigest }
         : { ...poll, isolated: false, frontSecretDigest },
       signal,
-      log,
+      tell,
       now,
     );
   };
@@ -289,7 +303,11 @@ export async function sendMergeTick(
     await ask({ step: "access-ended", requestId });
     return;
   }
-  if (read.kind !== "ready") return;
+  if (read.kind !== "ready") {
+    if (read.reason)
+      log("merge-waiting", { ...named(target), reason: read.reason });
+    return;
+  }
   const reserved = await ask({
     step: "reserve",
     requestId,

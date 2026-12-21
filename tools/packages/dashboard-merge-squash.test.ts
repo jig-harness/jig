@@ -352,7 +352,10 @@ test("repository allowing both honours pull_requests.merge.method from .config/j
       "pull_requests:\n  merge:\n    check: none\n    method: rebase\n",
     ),
   });
-  expect(await rebase.forge.inspect(makeTarget())).toEqual({ kind: "waiting" });
+  expect(await rebase.forge.inspect(makeTarget())).toMatchObject({
+    kind: "waiting",
+    reason: expect.stringContaining("is not merge or squash"),
+  });
 });
 
 test("neither method allowed sends nothing and leaves the wish waiting", async () => {
@@ -430,7 +433,10 @@ test("a ruleset that allows less than the repository wins in app and publisher m
         },
       ],
     });
-    expect(await rebaseOnly.forge.inspect(target)).toEqual({ kind: "waiting" });
+    expect(await rebaseOnly.forge.inspect(target)).toMatchObject({
+      kind: "waiting",
+      reason: expect.stringContaining("allow neither"),
+    });
 
     // Repo allows merge only while ruleset allows squash only -> empty intersection.
     const disjoint = createStandIn({
@@ -445,7 +451,10 @@ test("a ruleset that allows less than the repository wins in app and publisher m
         },
       ],
     });
-    expect(await disjoint.forge.inspect(target)).toEqual({ kind: "waiting" });
+    expect(await disjoint.forge.inspect(target)).toMatchObject({
+      kind: "waiting",
+      reason: expect.stringContaining("allow neither"),
+    });
   }
 });
 
@@ -675,6 +684,9 @@ test("older Hub and newer dispatcher agree in both upgrade orders (method stays 
   if (readMergeOnly.kind === "ready" && readSquashOnly.kind === "ready") {
     expect(readMergeOnly.evidence).toBe(readSquashOnly.evidence);
   }
+  // The settings are read below `baseRef` alone, never at the head.
+  expect(MERGE_SEND_QUERY.split(".config/jig.yaml")).toHaveLength(2);
+  expect(MERGE_SEND_QUERY).toMatch(/baseRef \{ target \{ oid[^}]*jig\.yaml/);
   expect(MERGE_SEND_QUERY).toContain("mergeCommitAllowed");
   expect(MERGE_SEND_QUERY).toContain("squashMergeAllowed");
   expect(PULL_READINESS_QUERY).not.toContain("mergeCommitAllowed");
