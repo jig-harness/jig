@@ -115,6 +115,8 @@ interface PlotGeom {
   readonly w: number;
   readonly x: (i: number) => number;
   readonly y: (v: number) => number;
+  /** Where the selected round's number stands. */
+  readonly selectedLabelX: number;
 }
 
 function appendCommentBar(
@@ -146,6 +148,11 @@ function appendCommentBar(
 const labelGap = 30;
 const labelSteps = [1, 2, 5, 10, 20, 50, 100];
 
+/** A number at the right edge stays whole inside the plot. */
+function labelX(cx: number, round: number): number {
+  return Math.min(cx, 390 - String(round).length * 4.5);
+}
+
 function appendRoundColumn(
   svg: SVGSVGElement,
   r: WorkRound,
@@ -157,14 +164,14 @@ function appendRoundColumn(
   const cx = geom.x(i);
   const selected = i === selectedIndex;
   const step = labelSteps.find((s) => s * geom.w >= labelGap) ?? 500;
-  const nearSelected = Math.abs(i - selectedIndex) * geom.w < labelGap;
+  const x = labelX(cx, r.round);
+  const nearSelected = Math.abs(x - geom.selectedLabelX) < labelGap;
   if (selected || (r.round % step === 0 && !nearSelected))
     svg.append(
       svgEl(
         "text",
         {
-          // A number at the right edge stays whole inside the plot.
-          x: Math.min(cx, 390 - String(r.round).length * 4.5),
+          x,
           y: 16,
           class: selected ? "wr-round-num wr-selected" : "wr-round-num",
         },
@@ -249,11 +256,13 @@ function buildPlot(
     ),
   );
   const w = 330 / n;
+  const x = (i: number) => 60 + (i + 0.5) * w;
   const geom: PlotGeom = {
     n,
     w,
-    x: (i) => 60 + (i + 0.5) * w,
+    x,
     y: (v) => 121 - (v * 93) / peak,
+    selectedLabelX: labelX(x(selectedIndex), rounds[selectedIndex]?.round ?? 0),
   };
   const svg = svgEl("svg", {
     viewBox: "0 0 390 186",

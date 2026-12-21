@@ -230,43 +230,46 @@ test("WorkRoundsSection names withheld rounds and degrades cleanly on older Hubs
   }
 });
 
-test("WorkRoundsSection keeps round numbers apart and inside the plot with many rounds", async () => {
-  const viewer = new LiveViewer(new ViewerProtocol(browser));
-  const state = liveState();
-  spyOn(viewer, "state", "get").mockReturnValue(state);
-  const measured = { kind: "measured", count: 1 } as const;
-  spyOn(viewer, "workRounds").mockResolvedValue(
-    makePayload(
-      Array.from({ length: 60 }, (_, i) => ({
-        round: 441 + i,
-        headSha: SHA1,
-        startedAtMs: NOW - HOUR,
-        endedAtMs: null,
-        newComments: measured,
-        openThreads: measured,
-        failures: measured,
-        conflicts: measured,
-      })),
-      { totalRounds: 500, truncated: true },
-    ),
-  );
-  const section = new WorkRoundsSection(viewer);
-  try {
-    section.update(state, "pull:github.com:123:7");
-    await until(() => section.root.querySelector("svg.wr-svg") !== null);
-    const labels = [...section.root.querySelectorAll("svg .wr-round-num")].map(
-      (label) => ({
+test.each([60, 500])(
+  "WorkRoundsSection keeps round numbers apart and inside the plot with %d rounds",
+  async (count) => {
+    const viewer = new LiveViewer(new ViewerProtocol(browser));
+    const state = liveState();
+    spyOn(viewer, "state", "get").mockReturnValue(state);
+    const measured = { kind: "measured", count: 1 } as const;
+    spyOn(viewer, "workRounds").mockResolvedValue(
+      makePayload(
+        Array.from({ length: count }, (_, i) => ({
+          round: 501 - count + i,
+          headSha: SHA1,
+          startedAtMs: NOW - HOUR,
+          endedAtMs: null,
+          newComments: measured,
+          openThreads: measured,
+          failures: measured,
+          conflicts: measured,
+        })),
+        { totalRounds: 500, truncated: true },
+      ),
+    );
+    const section = new WorkRoundsSection(viewer);
+    try {
+      section.update(state, "pull:github.com:123:7");
+      await until(() => section.root.querySelector("svg.wr-svg") !== null);
+      const labels = [
+        ...section.root.querySelectorAll("svg .wr-round-num"),
+      ].map((label) => ({
         x: Number(label.getAttribute("x")),
         half: (label.textContent ?? "").length * 4.5,
-      }),
-    );
-    expect(labels.length).toBeGreaterThan(3);
-    for (const [i, label] of labels.entries()) {
-      expect(label.x + label.half).toBeLessThanOrEqual(390);
-      const next = labels[i + 1];
-      if (next) expect(next.x - label.x).toBeGreaterThanOrEqual(30);
+      }));
+      expect(labels.length).toBeGreaterThan(3);
+      for (const [i, label] of labels.entries()) {
+        expect(label.x + label.half).toBeLessThanOrEqual(390);
+        const next = labels[i + 1];
+        if (next) expect(next.x - label.x).toBeGreaterThanOrEqual(30);
+      }
+    } finally {
+      section.dispose();
     }
-  } finally {
-    section.dispose();
-  }
-});
+  },
+);
