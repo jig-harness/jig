@@ -391,3 +391,23 @@ test("a page hidden while a refused page waits stays offline", async () => {
     viewer.dispose();
   }
 });
+
+test("a kept list whose grant ends before the Hub answers goes", async () => {
+  const kept = keptList();
+  const ending = {
+    ...kept,
+    scope: { ...kept.scope, grantExpiresAtMs: NOW + 50 },
+  };
+  const { viewer } = viewerWith(ending, (message, signal) => {
+    if (message.kind === "viewer.hello") return pending(signal);
+    throw new Error("Unexpected read");
+  });
+  try {
+    viewer.setActive(true);
+    await until(viewer, (state) => state.kept === true);
+    const gone = await until(viewer, (state) => state.view === undefined);
+    expect(gone.kept).toBeFalsy();
+  } finally {
+    viewer.dispose();
+  }
+});

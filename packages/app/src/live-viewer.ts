@@ -47,6 +47,7 @@ import {
   checkPage,
   pause,
   replyServerTime,
+  readable,
 } from "./viewer-rules.ts";
 import { deviceNow } from "./wall-time.ts";
 
@@ -118,13 +119,6 @@ export interface LiveState {
   readonly now: number;
   readonly scopeEpoch: number;
   readonly dataVersion: number;
-}
-
-/** Host capacity carries no work rows, so a feed update leaves it usable. */
-function readable(kind: SessionRoute, phase: Phase): boolean {
-  return (
-    phase === "live" || (kind === "host.capacity" && phase === "catching-up")
-  );
 }
 
 export class LiveViewer {
@@ -683,7 +677,12 @@ export class LiveViewer {
   async #restore(): Promise<void> {
     const kept = await this.#start.load();
     if (!kept || this.#view || this.#authority) return;
-    this.#view = this.#start.adopt(kept);
+    this.#view = this.#start.adopt(kept, () => {
+      // With hello answered, the grant the Hub named decides.
+      if (this.#authority) return;
+      this.#forget();
+      this.#emit();
+    });
     this.#healthSeq = kept.view.streamSeq;
     this.#confirmedAtMs = kept.confirmedAtMs;
     this.#current = false;

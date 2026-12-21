@@ -383,3 +383,21 @@ test("a sign-out in one tab stops every other tab keeping", async () => {
   expect(db.head).toBeUndefined();
   expect(await other.load()).toBeUndefined();
 });
+
+test("a list read while another tab signs out is not shown", async () => {
+  const db = memoryRecords();
+  const storage = flags();
+  const page = new ViewStore(db.records, {
+    allowed: keepingHere(storage),
+    writeMs: 60_000,
+    now: () => NOW,
+  });
+  page.keep(keptOf(viewOf(rowsOf(2))));
+  await page.flush();
+  const read = db.records.read;
+  db.records.read = () => {
+    endKeeping(storage);
+    return read();
+  };
+  expect(await page.load()).toBeUndefined();
+});

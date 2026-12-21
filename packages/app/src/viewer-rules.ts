@@ -10,6 +10,13 @@ import type { CommittedView } from "./viewer-state.ts";
 
 type Authority = ViewerHelloReply["payload"];
 
+/** Host capacity carries no work rows, so a feed update leaves it usable. */
+export function readable(kind: string, phase: string): boolean {
+  return (
+    phase === "live" || (kind === "host.capacity" && phase === "catching-up")
+  );
+}
+
 /** The Hub's time a reply was made, from its stamp or its envelope. */
 export function replyServerTime(
   stamp: Partial<Pick<Authority, "serverTimeMs">>,

@@ -26,6 +26,8 @@ export interface Staged {
 const STAGED_MS = 4 * 60_000;
 /** A start waits at most this long for the list kept on this device. */
 const RESTORE_MS = 2_000;
+/** The longest wait a browser timer holds. */
+const TIMER_MAX_MS = 2 ** 31 - 1;
 
 /** Whether `staged` is the same load of the same scope, young enough. */
 export function stillStaged(
@@ -61,6 +63,7 @@ export class KeptStart {
   #leaving = false;
   /** Counts forgets, so a read begun before one shows nothing. */
   #forgets = 0;
+  #expiry: ReturnType<typeof setTimeout> | undefined;
 
   constructor(keep?: ViewKeep) {
     this.#keep = keep;
@@ -90,14 +93,27 @@ export class KeptStart {
     return this.#loading;
   }
 
-  /** The view to show for `kept`: its rows with their readiness spent. */
-  adopt(kept: KeptView): CommittedView {
+  /** The view to show for `kept`: its rows with their readiness spent.
+   * `expired` runs when its grant ends before the Hub has answered. */
+  adopt(kept: KeptView, expired: () => void): CommittedView {
     const shown = new Map(
       [...kept.view.rows].map(([id, row]) => [id, unconfirmed(row)]),
     );
     this.#kept = kept;
     this.#shown = shown;
+    this.#expireAt(kept.scope.grantExpiresAtMs, expired);
     return { ...kept.view, rows: shown };
+  }
+
+  #expireAt(atMs: number, expired: () => void): void {
+    const waitMs = Math.max(0, atMs - this.now());
+    this.#expiry = setTimeout(
+      () => {
+        if (this.now() >= atMs) expired();
+        else this.#expireAt(atMs, expired);
+      },
+      Math.min(waitMs, TIMER_MAX_MS),
+    );
   }
 
   /** Whether hello names the person, Hub and grant the kept list is for. */
@@ -114,6 +130,8 @@ export class KeptStart {
 
   /** A new snapshot took the kept rows' place. */
   replaced(): void {
+    clearTimeout(this.#expiry);
+    this.#expiry = undefined;
     this.#kept = undefined;
     this.#shown = undefined;
   }

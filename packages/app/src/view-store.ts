@@ -322,7 +322,8 @@ export class ViewStore {
     if (!records || !this.#allowed()) return undefined;
     try {
       const read = await records.read();
-      if (!read) return undefined;
+      // Another tab may have signed out while this one read.
+      if (!read || !this.#allowed()) return undefined;
       const kept = keptView(read.head, read.rows, this.#now());
       if (!kept) await this.clear().catch(() => undefined);
       return kept;
