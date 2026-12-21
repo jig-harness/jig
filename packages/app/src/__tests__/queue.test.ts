@@ -35,6 +35,19 @@ const issue = (
   ...facts,
 });
 
+type PullState = "open" | "draft" | "closed";
+const linked = (...states: PullState[]) =>
+  ({
+    linkedPulls: states.map((state, index) => ({
+      forgeId: "github.com",
+      repoId: "example/app",
+      pullId: String(9 + index),
+      prNumber: 9 + index,
+      state,
+      linkSource: "dispatcher",
+    })),
+  }) as Partial<ViewerRowUpdate>;
+
 function stateOf(
   rows: readonly ViewerRowUpdate[],
   label: string | undefined = LABEL,
@@ -89,19 +102,7 @@ test("the pickup label queues a GitHub issue until its work has begun", () => {
   expect(queued(unlabelled)).toBe(false);
   expect(queued(issue(1, { state: "running" }))).toBe(false);
   expect(queued(issue(1, { blockerKinds: ["human-decision"] }))).toBe(false);
-  const opened = (state: "open" | "draft" | "closed") =>
-    issue(1, {
-      linkedPulls: [
-        {
-          forgeId: "github.com",
-          repoId: "example/app",
-          pullId: "9",
-          prNumber: 9,
-          state,
-          linkSource: "dispatcher",
-        },
-      ],
-    } as Partial<ViewerRowUpdate>);
+  const opened = (state: PullState) => issue(1, linked(state));
   expect(queued(opened("open"))).toBe(false);
   expect(queued(opened("draft"))).toBe(false);
   expect(queued(opened("closed"))).toBe(true);
@@ -129,6 +130,13 @@ test("another tracker says itself which issues are queued", () => {
   expect(queued({ workflowState: "backlogged" })).toBe(0);
   // A pull request may carry its issue's facts, and is not in the queue.
   expect(queued({ workflowState: "queued", prNumber: 4 })).toBe(0);
+  // A claim may set only an assignee, and its pull request still shows it began.
+  expect(queued({ workflowState: "queued", ...linked("open") })).toBe(0);
+  expect(queued({ workflowState: "queued", ...linked("draft") })).toBe(0);
+  expect(queued({ workflowState: "queued", ...linked("closed") })).toBe(1);
+  expect(
+    queued({ workflowState: "queued", ...linked("closed", "draft") }),
+  ).toBe(0);
 });
 
 test("the list is ordered by rank, then by number, or by its last update", () => {

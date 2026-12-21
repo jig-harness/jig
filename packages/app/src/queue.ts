@@ -27,6 +27,11 @@ export interface QueueQuery {
   readonly order: QueueOrder;
 }
 
+/** An open or draft pull request means the work has begun, in any tracker. A
+ * claim may leave the tracker's own state as it was. */
+const pullOpen = (row: ViewerRowUpdate) =>
+  !!row.linkedPulls?.some(({ state }) => state === "open" || state === "draft");
+
 /** GitHub has no state for this. Its queue is what the Hub has offered, with or
  * without the label, and what carries the pickup label and has not begun; an
  * attempt that ended or opened a pull request has. */
@@ -36,9 +41,6 @@ function queuedOnGitHub(row: ViewerRowUpdate, label: string | undefined) {
       (label !== undefined &&
         !!row.issueLabels?.includes(label) &&
         ["waiting", "blocked", "stopped"].includes(row.state))) &&
-    !row.linkedPulls?.some(
-      ({ state }) => state === "open" || state === "draft",
-    ) &&
     !row.blockerKinds?.includes("human-decision")
   );
 }
@@ -76,6 +78,7 @@ export function queueItems(state: LiveState): QueueItem[] {
       (row) =>
         row.issueKey !== undefined &&
         row.prNumber === undefined &&
+        !pullOpen(row) &&
         (hostedIssue(row)
           ? queuedOnGitHub(row, label)
           : row.workflowState === "queued"),
