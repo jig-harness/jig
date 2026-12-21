@@ -1,17 +1,21 @@
 // Scope: one Fleet Health host card. Workload counts appear exactly as the Hub
 // returned them for this grant. Nothing here subtracts one from another, so a
 // shared host never shows how much work the viewer cannot see.
-import type { HostCapacityEntry } from "@jig/protocol/contract";
-import { h, link, words } from "./dom.ts";
+import type {
+  HostCapacityEntry,
+  ViewerRowUpdate,
+} from "@jig/protocol/contract";
+import { h, link, timestamp, words } from "./dom.ts";
 import {
   age,
   duration,
+  isSilent,
   loadKnown,
   reported,
   tokenFields,
   wait,
 } from "./health-model.ts";
-import { hostHref } from "./routes.ts";
+import { hostHref, relayHref } from "./routes.ts";
 
 export interface HostCardContext {
   readonly now: number;
@@ -20,6 +24,8 @@ export interface HostCardContext {
   readonly wholeFleet: boolean;
   readonly filterable: boolean;
   readonly selected: boolean;
+  /** The results waiting for approval on this host, of those the viewer sees. */
+  readonly held?: readonly ViewerRowUpdate[];
 }
 
 export type Fact = readonly [
@@ -199,6 +205,38 @@ function rollingResults(host: HostCapacityEntry): (HTMLElement | false)[] {
   ];
 }
 
+/** Since when a silent host has not called, and what waits for it. */
+function silence(
+  host: HostCapacityEntry,
+  { now, held = [] }: HostCardContext,
+): HTMLElement {
+  const list = h("ul", "health-list");
+  for (const row of held)
+    list.append(
+      h(
+        "li",
+        "",
+        link(row.title ?? row.workId, relayHref("work", row.workId)),
+        " can't be published until the host is back",
+      ),
+    );
+  return h(
+    "section",
+    "host-section",
+    h("h4", "", "Silent"),
+    h(
+      "p",
+      "checking-text",
+      "No contact since ",
+      timestamp(host.lastSeenAtMs),
+      ` (${age(host.lastSeenAtMs, now)} ago)`,
+    ),
+    list.childElementCount
+      ? list
+      : h("p", "muted", "It holds no result that waits for approval"),
+  );
+}
+
 export function hostCard(
   host: HostCapacityEntry,
   context: HostCardContext,
@@ -235,6 +273,7 @@ export function hostCard(
         : `Last report ${lastReport} · `,
       h("span", "mono", host.incarnation),
     ),
+    live && isSilent(host) && silence(host, context),
     h(
       "section",
       "host-section",
