@@ -13,7 +13,7 @@
 
 import { accessSync, constants, existsSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import nodePath, { delimiter, join, type PlatformPath } from "node:path";
+import nodePath, { delimiter, join } from "node:path";
 import { swallow } from "../errors.ts";
 import { currentMs } from "../time.ts";
 import {
@@ -76,7 +76,7 @@ export function resetDirectFetchAuthCache(): void {
 export function isWithinDir(
   filePath: string,
   root: string,
-  path: PlatformPath = nodePath,
+  path: typeof nodePath = nodePath,
 ): boolean {
   const rel = path.relative(path.resolve(root), path.resolve(filePath));
   return (
