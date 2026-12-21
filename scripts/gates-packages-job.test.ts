@@ -21,6 +21,10 @@ import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
 import { repoFiles } from "../lib/files.ts";
 import { isRecord } from "../lib/record.ts";
 import { load } from "../lib/vendor/js-yaml.mjs";
+import {
+  PACKAGE_SHARDS,
+  validateWorkflowShards,
+} from "../tools/packages/ci-shards.ts";
 import { requiredRetryCases } from "../tools/packages/hub-retry-cases.ts";
 import { planChange, validDocument } from "./change-areas.ts";
 import { gateRun, SKIP_PACKAGES_ENV } from "./gates.ts";
@@ -342,9 +346,9 @@ test("JIG_GATES_SKIP_PACKAGES omits only the packages stage when set to 1", () =
   expect(kept.stages.map((s) => s.name)).toContain("bun run packages");
 });
 
-// The installed Hub walkthrough needs a PostgreSQL primary with a synchronous
-// standby; the packages job starts the pair and refuses to run the test
-// without its URL.
+// The PostgreSQL shards each start a disposable primary with a synchronous
+// standby and refuse to run without its URL; the boundary shard skips
+// PostgreSQL and runs only package boundary checks.
 test("the packages job starts the PostgreSQL pair before the walkthrough and refuses an empty URL", () => {
   const wf = load(
     readFileSync(join(ROOT, ".github/workflows/gates.yml"), "utf8"),
@@ -355,159 +359,31 @@ test("the packages job starts the PostgreSQL pair before the walkthrough and ref
       step.id === "hub-postgres" &&
       String(step.run).includes("tools/packages/start-hub-postgres.sh"),
   );
-  const walkthrough = steps.findIndex((step) =>
-    String(step.run ?? "").includes("./tools/packages/hub-program.test.ts"),
+  const shardRun = steps.findIndex((step) =>
+    String(step.run ?? "").includes("tools/packages/ci-shards.ts --run"),
   );
   expect(setup).toBeGreaterThan(-1);
-  expect(walkthrough).toBeGreaterThan(setup);
-  // A failing setup or walkthrough must fail the job.
-  for (const index of [setup, walkthrough])
+  expect(shardRun).toBeGreaterThan(setup);
+  // A failing setup or shard run must fail the job.
+  for (const index of [setup, shardRun])
     expect(steps[index]?.["continue-on-error"]).toBeUndefined();
   expect(steps.some((step) => step.id === "install")).toBe(true);
   expect(steps[setup]?.if).toBe(
-    "$" + "{{ !cancelled() && steps.install.outcome == 'success' }}",
+    "$" +
+      "{{ !cancelled() && matrix.shard != 'boundary' && steps.install.outcome == 'success' }}",
   );
-  expect(steps[walkthrough]?.if).toBe(
+  expect(steps[shardRun]?.if).toBe(
     "$" + "{{ !cancelled() && steps.hub-postgres.outcome == 'success' }}",
   );
-  const env = steps[walkthrough]?.env as Record<string, string>;
+  const env = steps[shardRun]?.env as Record<string, string>;
   expect(env.JIG_HUB_POSTGRES_TEST_URL).toBe(
     "$" + "{{ steps.hub-postgres.outputs.url }}",
   );
-  expect(String(steps[walkthrough]?.run)).toContain(
+  expect(env.PACKAGE_SHARD).toBe("$" + "{{ matrix.shard }}");
+  expect(String(steps[shardRun]?.run)).toContain(
     '"${JIG_HUB_POSTGRES_TEST_URL:?',
   );
-  // The other cases need no database, so the step also proves that each
-  // PostgreSQL case ran and passed rather than being skipped.
-  const script = String(steps[walkthrough]?.run);
-  expect(script).toContain("pipefail");
-  // The files share one database.
-  expect(script).toContain("bun run test --parallel=1 ");
-  // The whole line, so a longer name does not stand in for one that is gone.
-  expect(script).toContain('grep -qE "^\\(pass\\) $walk \\[[0-9.]+ms\\]$"');
-  for (const [file, name] of [
-    [
-      "hub-program.test.ts",
-      "open Relay, try login and work, stop during a held request and restart",
-    ],
-    [
-      "hub-sources-program.test.ts",
-      "take signed deliveries on the installed Hub, read their items and hold what it cannot read",
-    ],
-    [
-      "hub-connector-program.test.ts",
-      "take an enrolled connector's reports on the installed Hub, and nothing its grant does not cover",
-    ],
-    [
-      "hub-dispatch-program.test.ts",
-      "offer one issue to the enrolled host on the installed Hub, also after a restart",
-    ],
-    [
-      "hub-sources-program.test.ts",
-      "read the bound repository's work with the installed client and no host",
-    ],
-    [
-      "first-run.test.ts",
-      "take an issue from dispatch to one draft pull request, and then the next issue",
-    ],
-    [
-      "first-run.test.ts",
-      "do nothing twice when the Hub, the dispatcher or the harness is killed",
-    ],
-    [
-      "after-merge.test.ts",
-      "settle a merge once and follow it up, also when nobody told the Hub",
-    ],
-    [
-      "after-merge.test.ts",
-      "write nothing twice when the host dies, and nothing after a stop or a revert",
-    ],
-    [
-      "after-merge.test.ts",
-      "leave the issue of a pull request closed without a merge to a person",
-    ],
-    [
-      "repair-rounds.test.ts",
-      "answer a review and repair the checks, one bounded round after the other",
-    ],
-    [
-      "repair-rounds.test.ts",
-      "repair a pull request once when the Hub or the dispatcher is killed",
-    ],
-    [
-      "repair-rounds.test.ts",
-      "resolve a conflict with the base in one merge commit, and never an outdated one",
-    ],
-    [
-      "repair-rounds.test.ts",
-      "resolve a conflict once when the Hub or the dispatcher is killed",
-    ],
-    [
-      "repair-rounds.test.ts",
-      "end a round when its pull request is merged, and follow the merge up",
-    ],
-    [
-      "hub-merge-readiness.test.ts",
-      "a Hub restart keeps the comparison and original readiness expiry",
-    ],
-  ] as const) {
-    expect(script).toContain(`./tools/packages/${file}`);
-    expect(script).toContain(`"${name}"`);
-    expect(readFileSync(join(ROOT, "tools/packages", file), "utf8")).toContain(
-      `"${name}"`,
-    );
-  }
-  const checkpoint = steps.findIndex((step) =>
-    String(step.run ?? "").includes(
-      "./tools/packages/recovery-log/postgres-checkpoint.test.ts",
-    ),
-  );
-  expect(checkpoint).toBeGreaterThan(walkthrough);
-  // A failed walkthrough must not skip the start from a checkpoint.
-  expect(steps[checkpoint]?.["continue-on-error"]).toBeUndefined();
-  expect(steps[checkpoint]?.if).toBe(steps[walkthrough]?.if);
-  const checkpointEnv = steps[checkpoint]?.env as Record<string, string>;
-  expect(checkpointEnv.JIG_HUB_POSTGRES_TEST_URL).toBe(
-    "$" + "{{ steps.hub-postgres.outputs.url }}",
-  );
-  expect(String(steps[checkpoint]?.run)).toContain(
-    '"${JIG_HUB_POSTGRES_TEST_URL:?',
-  );
-  expect(String(steps[checkpoint]?.run)).toContain("pipefail");
-  expect(String(steps[checkpoint]?.run)).toContain(
-    "./tools/packages/recovery-log/hub-start.test.ts",
-  );
-  const run = String(steps[checkpoint]?.run);
-  // Every case of both files is named, so none can be skipped unnoticed.
-  const cases = ["postgres-checkpoint", "hub-start"].flatMap((name) =>
-    [
-      ...readFileSync(
-        join(ROOT, `tools/packages/recovery-log/${name}.test.ts`),
-        "utf8",
-      ).matchAll(/^test[^"]*"([^"]+)"/gm),
-    ].map((match) => String(match[1])),
-  );
-  expect(cases.length).toBeGreaterThan(0);
-  expect(run.split("<<'CASES'\n")[1]?.split("\nCASES")[0]?.split("\n")).toEqual(
-    cases,
-  );
-  const passed = cases.map((name) => `(pass) ${name} [12.34ms]`);
-  expect(checkpointCases(run, passed)).toBe(0);
-  for (const index of cases.keys()) {
-    expect(checkpointCases(run, passed.toSpliced(index, 1))).toBe(1);
-    expect(
-      checkpointCases(run, passed.with(index, `(skip) ${cases[index]}`)),
-    ).toBe(1);
-    expect(
-      checkpointCases(
-        run,
-        passed.with(index, `(pass) ${cases[index]} again [1.00ms]`),
-      ),
-    ).toBe(1);
-  }
-  expect(String(steps[walkthrough]?.run)).not.toContain(
-    "postgres-checkpoint.test.ts",
-  );
+  expect(validateWorkflowShards(ROOT)).toEqual([]);
   // The image is pinned by digest, as the actions are by commit.
   const image = (steps[setup]?.env as Record<string, string> | undefined)
     ?.HUB_POSTGRES_VERSION;
@@ -515,25 +391,12 @@ test("the packages job starts the PostgreSQL pair before the walkthrough and ref
 });
 
 test("the retry PostgreSQL gate rejects a missing, skipped or failed case", () => {
-  const workflow = load(
-    readFileSync(join(ROOT, ".github/workflows/gates.yml"), "utf8"),
-  ) as {
-    jobs: {
-      packages: { steps: { run?: string; "continue-on-error"?: boolean }[] };
-    };
-  };
-  const retry = workflow.jobs.packages.steps.find(({ run }) =>
-    run?.includes("hub-retry.out"),
+  const retryPhases = PACKAGE_SHARDS.flatMap((s) => s.phases).filter(
+    (p) => p.kind === "retry",
   );
-  expect(retry).toBeDefined();
-  expect(retry?.["continue-on-error"]).toBeUndefined();
-  const run = retry?.run ?? "";
-  expect(run).toContain('"${JIG_HUB_POSTGRES_TEST_URL:?');
-  expect(run).toContain("bun run test ./tools/packages/hub-retry.test.ts");
-  expect(run).toContain("pipefail");
-  const command = 'bun tools/packages/hub-retry-cases.ts "$report"';
-  expect(run.split("\n")).toContain(command);
-  const check = run.slice(run.indexOf(command));
+  expect(retryPhases.map((p) => p.files)).toEqual([
+    ["tools/packages/hub-retry.test.ts"],
+  ]);
   const passed = requiredRetryCases.map((name) => `(pass) ${name} [1.25ms]`);
   for (const [cases, status] of [
     [passed, 0],
@@ -546,10 +409,14 @@ test("the retry PostgreSQL gate rejects a missing, skipped or failed case", () =
     try {
       const report = join(dir, "hub-retry.out");
       writeFileSync(report, `${cases.join("\n")}\n`);
-      const result = Bun.spawnSync(["bash", "-e", "-c", check], {
-        cwd: ROOT,
-        env: { ...process.env, report },
-      });
+      const result = Bun.spawnSync(
+        [
+          process.execPath,
+          join(ROOT, "tools/packages/hub-retry-cases.ts"),
+          report,
+        ],
+        { cwd: ROOT },
+      );
       expectSpawnExit(
         {
           exitCode: result.exitCode,
@@ -564,20 +431,6 @@ test("the retry PostgreSQL gate rejects a missing, skipped or failed case", () =
     }
   }
 });
-
-/** Runs the step's check of its own output, without the tests themselves. */
-function checkpointCases(run: string, output: string[]) {
-  const dir = mkdtempSync(join(tmpdir(), "jig-hub-checkpoint-"));
-  try {
-    writeFileSync(join(dir, "hub-checkpoint.out"), `${output.join("\n")}\n`);
-    return Bun.spawnSync(
-      ["bash", "-e", "-c", run.slice(run.indexOf("while IFS="))],
-      { env: { ...process.env, RUNNER_TEMP: dir } },
-    ).exitCode;
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-}
 
 function runPostgresScript(replication: string) {
   const dir = mkdtempSync(join(tmpdir(), "jig-hub-postgres-"));
