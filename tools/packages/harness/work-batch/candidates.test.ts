@@ -296,11 +296,11 @@ describe("area and path anchors", () => {
   });
 
   it.skipIf(process.platform === "win32")(
-    "keeps a backslash in an absolute path's name as part of that name",
+    "keeps a backslash in the same path's absolute and relative spellings",
     () => {
-      expect(normalizeRepoPath("/repo/..src\\search/x", "/repo")).toBe(
-        "..src\\search/x",
-      );
+      const path = "..src\\search/x";
+      expect(normalizeRepoPath(`/repo/${path}`, "/repo")).toBe(path);
+      expect(normalizeRepoPath(path, "/repo")).toBe(path);
     },
   );
 

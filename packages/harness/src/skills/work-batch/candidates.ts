@@ -331,7 +331,7 @@ function sharedAreaLabels(
  * is left as given, so it matches nothing rather than another path.
  */
 export function normalizeRepoPath(input: string, root: string): string {
-  let path = input.replace(/\\/g, "/");
+  let path = input.split(sep).join("/");
   if (isAbsolute(input)) {
     // Containment is decided on the native path, and only the platform's own
     // separator becomes `/`: on POSIX a backslash is part of a name.
