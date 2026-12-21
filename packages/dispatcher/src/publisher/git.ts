@@ -480,6 +480,37 @@ export function gitRepository(
       return changes(parent ?? EMPTY_TREE, sha);
     },
 
+    /** Paths among `paths` that are symbolic links or submodules at `sha`. */
+    async linkPaths(
+      sha: string,
+      paths: readonly string[],
+    ): Promise<ReadonlySet<string>> {
+      const links = new Set<string>();
+      for (let at = 0; at < paths.length; at += 100) {
+        const chunk = paths.slice(at, at + 100);
+        const { code, stdout } = await git([
+          "ls-tree",
+          "-z",
+          sha,
+          "--",
+          ...chunk,
+        ]);
+        if (code !== 0)
+          throw new PublicationProblem(
+            "person",
+            "This host's git could not inspect the merged files",
+          );
+        for (const entry of stdout.split("\0").filter(Boolean)) {
+          const tab = entry.indexOf("\t");
+          if (tab < 0) continue;
+          const mode = entry.slice(0, entry.indexOf(" "));
+          if (mode === "120000" || mode === "160000")
+            links.add(entry.slice(tab + 1));
+        }
+      }
+      return links;
+    },
+
     /** Read policy from the fetched base or a round's verified comparison. */
     async publicationPolicy(at = BASE) {
       const config = await git(["show", `${at}:.config/jig.yaml`]);

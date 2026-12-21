@@ -195,6 +195,7 @@ export async function prepareFollowup(
 ): Promise<
   Pick<Prepared, "title" | "body" | "baseBranch" | "branch"> & {
     followup: PreparedFollowup;
+    commits?: number;
   }
 > {
   const { repo, baseSha: mergeSha } = claim;
@@ -225,6 +226,7 @@ export async function prepareFollowup(
     body: comment.text,
     baseBranch,
     branch: baseBranch,
+    ...(shown.commits !== undefined ? { commits: shown.commits } : {}),
     followup: {
       prNumber,
       issue,

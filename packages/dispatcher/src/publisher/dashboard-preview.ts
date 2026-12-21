@@ -74,17 +74,12 @@ export function combineFiles(
  * base that cannot be fetched is asked again. */
 export async function requireUnguarded(
   git: ReturnType<typeof gitRepository>,
-  { baseBranch, baseSha, commit, files, round, followup }: Prepared,
-  policyBranch?: string,
+  { baseBranch, baseSha, commit, files, round }: Prepared,
 ): Promise<void> {
   if (round) {
     if (round.comparisonBaseSha)
       await git.prepare(baseBranch, round.comparisonBaseSha);
     else await git.fetchBase(baseBranch);
-  } else if (followup) {
-    const branch = policyBranch ?? baseBranch;
-    if (branch === baseBranch) await git.prepare(branch, baseSha);
-    else await git.fetchBase(branch);
   } else {
     await git.prepare(baseBranch, baseSha);
   }

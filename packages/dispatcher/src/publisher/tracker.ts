@@ -92,7 +92,32 @@ export function githubTracker(api: string, repo: string, token: () => string) {
         baseBranch,
         text: typeof pull.body === "string" ? pull.body : "",
         mergedAtMs: momentOf(pull.merged_at),
+        commits:
+          typeof pull.commits === "number" &&
+          Number.isSafeInteger(pull.commits) &&
+          pull.commits >= 0
+            ? pull.commits
+            : undefined,
       };
+    },
+
+    /** Every path changed by a pull request, or undefined if incomplete. */
+    async pullFiles(prNumber: number): Promise<readonly string[] | undefined> {
+      const files: string[] = [];
+      for (let page = 1; page <= 30; page += 1) {
+        const shown = readable(
+          await ask(`/pulls/${prNumber}/files?per_page=${PAGE}&page=${page}`),
+        );
+        if (!Array.isArray(shown)) return undefined;
+        for (const entry of shown) {
+          const { filename } = object(entry);
+          if (typeof filename !== "string" || !filename) return undefined;
+          files.push(filename);
+        }
+        if (shown.length < PAGE) return files;
+      }
+      // GitHub caps the list at 3,000 files; fail closed when truncated.
+      return undefined;
     },
 
     issue,

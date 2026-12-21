@@ -672,3 +672,124 @@ test.each([
     expect(host.effects.slots).toHaveLength(3);
   },
 );
+
+test("a rebase-merged follow-up checks every commit of the pull request, not only the last", async () => {
+  await using host = publisherScratch();
+  host.remote.commit(POLICY, protecting(""));
+  host.remote.commit(".github/workflows/ci.yml", "on: push\n");
+  const mergeSha = host.remote.commit("README.md", "final rebased commit\n");
+  host.remote.git("push", "--quiet", "origin", "main");
+  host.forge.issues.push({
+    number: 7,
+    title: "Original issue",
+    body: "",
+    state: "open",
+    created_at: "2026-12-19T00:00:00Z",
+    updated_at: "2026-12-19T00:00:00Z",
+  });
+  host.forge.pulls.push({
+    number: 41,
+    title: "Rebased PR",
+    body: "Closes #7.",
+    draft: false,
+    head: BRANCH,
+    base: "main",
+    merged: true,
+    mergeCommitSha: mergeSha,
+    mergedAt: "2026-12-20T00:00:00Z",
+    commits: 2,
+    files: [".github/workflows/ci.yml", "README.md"],
+  });
+  const item = { sourceInstanceId: REPO, itemId: "7" };
+  const verdict = JSON.stringify({
+    mergeSha,
+    settledArms: [{ armId: "tracker", status: "settled" }],
+    summary: "Settled.",
+  });
+  const updates = JSON.stringify({
+    updates: [{ ...item, action: "comment", comment: "Merged in #41." }],
+  });
+  const proposal = {
+    workId: PULL_WORK,
+    attempt: 1,
+    evidenceRevision: 1,
+    mergeSha,
+    settledArms: ["tracker"],
+    artifacts: [
+      measure(host, "followup-verdict", "verdict.json", verdict),
+      measure(host, "tracker-update", "updates.json", updates),
+    ],
+    usage: { inputTokens: 10, outputTokens: 20 },
+    summary: "Followed up.",
+  } as unknown as Proposal;
+  const req = host.request(proposal, {
+    workId: PULL_WORK,
+    baseSha: mergeSha,
+    followup: { prNumber: 41 },
+  });
+  let waited = false;
+  host.onWait(() => {
+    waited = true;
+    host.stop.abort();
+  });
+  expect(
+    await host.start({ settings: { dashboardApproval: true } }).publish(req),
+  ).toBeUndefined();
+  expect(waited).toBe(true);
+  expect(host.forge.issueComments).toEqual([]);
+  expect(host.reports[0]).toMatchObject({
+    approvalId: expect.any(String),
+    publicationPreview: {
+      protectedFiles: [".github/workflows/ci.yml"],
+    },
+  });
+});
+
+test("a follow-up reads protection from the actual merge target, even when the claim names a more permissive branch", async () => {
+  // Protected on actual merge target ("release"), permissive on claim's managed base ("main")
+  await using host = publisherScratch();
+  const { request } = followupRequest(host, {
+    base: "release",
+    mainPolicy: protecting(""),
+    policy: protecting("README.md"),
+  });
+  const mismatched = {
+    ...request,
+    claim: { ...request.claim, baseBranch: "main" },
+  };
+  let waited = false;
+  host.onWait(() => {
+    waited = true;
+    host.stop.abort();
+  });
+  expect(
+    await host
+      .start({ settings: { dashboardApproval: true } })
+      .publish(mismatched),
+  ).toBeUndefined();
+  expect(waited).toBe(true);
+  expect(host.forge.issueComments).toEqual([]);
+
+  // Actual merge target starts protecting the file right before the write
+  await using recheckHost = publisherScratch();
+  const { request: req2 } = followupRequest(recheckHost, {
+    base: "release",
+    mainPolicy: protecting(""),
+    policy: protecting("docs/**"),
+  });
+  const mismatched2 = {
+    ...req2,
+    claim: { ...req2.claim, baseBranch: "main" },
+  };
+  recheckHost.effects.beforeHandOver = () => {
+    recheckHost.effects.beforeHandOver = undefined;
+    recheckHost.remote.git("checkout", "--quiet", "release");
+    recheckHost.remote.commit(POLICY, protecting("README.md"));
+    recheckHost.remote.git("push", "--quiet", "origin", "release");
+  };
+  expect(await recheckHost.start().publish(mismatched2)).toMatchObject({
+    state: "person",
+    reason: expect.stringContaining("protects a changed file"),
+  });
+  expect(recheckHost.forge.issueComments).toEqual([]);
+});

@@ -102,6 +102,8 @@ interface Pull {
   readonly merged?: boolean;
   readonly mergeCommitSha?: string;
   readonly mergedAt?: string;
+  readonly commits?: number;
+  readonly files?: readonly string[];
 }
 
 interface TrackerIssue {
@@ -147,6 +149,7 @@ function scriptedForge(headOf: (branch: string) => string) {
           merged: true,
           merge_commit_sha: pull.mergeCommitSha,
           merged_at: pull.mergedAt ?? "2026-12-20T00:00:00Z",
+          commits: pull.commits ?? 1,
         }
       : {}),
     head: {
@@ -253,6 +256,25 @@ function scriptedForge(headOf: (branch: string) => string) {
     return Response.json(found);
   }
 
+  function handlePullFiles(
+    request: Request,
+    pathname: string,
+    searchParams: URLSearchParams,
+  ): Response | undefined {
+    const pullFiles = /^\/repos\/[^/]+\/[^/]+\/pulls\/(\d+)\/files$/.exec(
+      pathname,
+    );
+    if (!pullFiles || request.method !== "GET") return undefined;
+    const found = script.pulls.find(
+      ({ number }) => number === Number(pullFiles[1]),
+    );
+    if (!found) return Response.json({}, { status: 404 });
+    const page = Number(searchParams.get("page") ?? "1");
+    const items =
+      page === 1 ? (found.files ?? []).map((filename) => ({ filename })) : [];
+    return Response.json(items);
+  }
+
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -269,8 +291,10 @@ function scriptedForge(headOf: (branch: string) => string) {
           full_name: script.name,
           default_branch: script.defaultBranch,
         });
-      const issueResponse = await handleIssues(request, pathname);
-      if (issueResponse) return issueResponse;
+      const handled =
+        (await handleIssues(request, pathname)) ??
+        handlePullFiles(request, pathname, searchParams);
+      if (handled) return handled;
       const individual = script.pulls.find(
         ({ number }) => pathname === `/repos/${REPO}/pulls/${number}`,
       );

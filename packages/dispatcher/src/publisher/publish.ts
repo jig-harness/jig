@@ -20,6 +20,7 @@ import type {
 } from "./effects.ts";
 import { attemptBranch } from "@jig/protocol/attempt-branch";
 import {
+  combineFiles,
   previewOf,
   protectedPaths,
   requireUnguarded,
@@ -224,6 +225,29 @@ export function createPublisher(options: PublisherOptions) {
     return publication.prepare({ ...guarded, ...(preview ? { preview } : {}) });
   }
 
+  async function followupFiles(
+    { git, tracker }: Pick<ReturnType<typeof places>, "git" | "tracker">,
+    prNumber: number,
+    mergeSha: string,
+    commits: number | undefined,
+  ) {
+    const [parents, files] = await Promise.all([
+      git.parents(mergeSha),
+      git.commitFiles(mergeSha),
+    ]);
+    if (parents.length !== 1 || commits === 1) return files;
+    if (commits === undefined) return undefined;
+    const listed = await tracker.pullFiles(prNumber);
+    if (!listed) return undefined;
+    const links = await git.linkPaths(mergeSha, listed);
+    const extra = listed.map((path) => ({
+      change: "M",
+      path,
+      ...(links.has(path) ? { link: true as const } : {}),
+    }));
+    return combineFiles(files, extra);
+  }
+
   async function prepareFollowupResult(
     { claim, proposal, files }: PublishRequest,
     publication: Publication,
@@ -234,12 +258,18 @@ export function createPublisher(options: PublisherOptions) {
     const { git, tracker } = placesInRepo;
     const { workId, attempt, repo, baseSha } = claim;
     const place = { git, tracker, directory, managedBase: baseBranch };
-    const prepared = await prepareFollowup(
+    const { commits, ...prepared } = await prepareFollowup(
       claim,
       prNumber,
       proposal,
       files,
       place,
+    );
+    const mergedFiles = await followupFiles(
+      placesInRepo,
+      prNumber,
+      baseSha,
+      commits,
     );
     const content = {
       workId,
@@ -249,11 +279,11 @@ export function createPublisher(options: PublisherOptions) {
       baseSha,
       commit: baseSha,
       ...prepared,
-      files: await git.commitFiles(baseSha),
+      files: mergedFiles ?? [],
       preparedAtMs: now(),
     };
-    if (!settings.approval) return publication.prepare(content);
-    if (prepared.baseBranch !== baseBranch) await git.fetchBase(baseBranch);
+    if (!settings.approval || mergedFiles === undefined)
+      return publication.prepare(content);
     return prepareGuarded(publication, content, await git.publicationPolicy());
   }
 
@@ -787,7 +817,7 @@ export function createPublisher(options: PublisherOptions) {
             };
       },
       settings.approval && !asks(prepared)
-        ? () => requireUnguarded(git, prepared, work.request.claim.baseBranch)
+        ? () => requireUnguarded(git, prepared)
         : undefined,
     );
   }
