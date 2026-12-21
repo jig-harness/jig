@@ -444,6 +444,8 @@ That host finds the offer in its feed. A refusal stores no offer and names the r
 | `quarantine-active` | The Hub is in its first six minutes, or recovers from a restore. |
 | `not-bound` | The configuration does not name the repository, nobody [bound it](#binding-a-source), or its registry gives it to another Hub. |
 | `restore-unconfirmed` | The Hub was restored, and [nobody confirmed the owner](#source-bindings-at-a-restore) yet. |
+| `another-hub` | Another Hub [opened a pull request there](#binding-a-source), so the two may be working on the same issues. |
+| `registry-required` | The owner's bindings are [in a registry](#tighten-security-later) that the configuration no longer names. |
 | `binding-unverified` | The registry of the owner could not be read, or cannot be trusted now. |
 | `no-host`, `outside-scope` | No host is enrolled, or no host's grant names the repository. |
 | `grant-unavailable` | No host whose grant names the repository has connected with its current grant, or, with several hosts, asked for its feed in the last two minutes. |
@@ -1751,8 +1753,9 @@ bun main.js bind-source hub.json list
 The Hub reads the source within half a minute, without a restart. A second
 `bind` changes nothing. A team that `teamRepositories` maps to a repository is
 bound for that repository. When you map it to another one, the Hub stops working
-the team until you `remove` the binding and `bind` it again. `list` shows each configured source: `served`,
-`not-bound`, `restore-unconfirmed` or why a registry gave no answer, and whether
+the team until you `remove` the binding and `bind` it again. `list` shows each
+configured source: `served`, `not-bound`, `restore-unconfirmed`, `another-hub`,
+`registry-required` or why a registry gave no answer, and whether
 the binding is in the `hub` or in a `registry`.
 
 `bind-source hub.json remove example-owner/sample` ends a binding. It is refused
@@ -1760,10 +1763,27 @@ as `work-open` while an offer, an attempt, an unsettled effect or a dashboard
 merge of the source is open. No offer is made after it.
 
 **What this does not protect against.** The record is inside the Hub, so nothing
-outside stops a second Hub that somebody also binds to the repository. The two
-would not know of each other, and could work on the same issue. Run one Hub for
-an owner. After a restore, [confirm that](#source-bindings-at-a-restore). To have
-it enforced from outside, use a registry.
+outside stops a second Hub that somebody also binds to the repository, and the two
+could work on the same issue. Run one Hub for an owner. After a restore,
+[confirm that](#source-bindings-at-a-restore). To have it enforced from outside,
+use a registry.
+
+**What the Hub notices.** Each pull request that Jig opens ends with a hidden
+comment that names its Hub. When this Hub reads one that another Hub opened in a
+repository bound here, it stops that repository: it offers no work, refuses a
+claim of an offer made before, and sends no merge. Work that a host has already
+claimed goes on. `list` shows `another-hub` with that Hub's `instanceId`, and the
+log has the same word. Only a pull request opened after the binding, and after
+you last confirmed the owner, counts. Stop one of the two Hubs. If this one stays:
+
+```sh
+bun main.js bind-source hub.json confirm example-owner
+```
+
+This is a detection and no guarantee. It comes after the other Hub's first pull
+request, so both may have worked on an issue by then. It does not see a Hub that
+has opened none, one restored from a copy of this Hub, which has the same name, or
+a mark that somebody removed.
 
 Before the first `bind` for a GitHub owner, the Hub asks GitHub once whether the
 owner keeps a registry named `.jig-hub-authority`. If so, or if GitHub gives no
@@ -1780,8 +1800,32 @@ backup are shut out: they read there that the source is not theirs. It costs a
 repository, a [ruleset](../../GLOSSARY.md#ruleset) and a token that reads both.
 It is optional, and can be added at any time.
 
-The [registry guide](src/core/source-bindings/README.md#the-github-registry)
-shows how to make one. Then name it in `sources` and restart the Hub:
+A source that this Hub works moves with its history and its generation. The
+Hub makes the registry decide first and then writes to it, so at every moment one
+place decides, also when a step fails:
+
+1. Make the registry as the
+   [registry guide](src/core/source-bindings/README.md#the-github-registry) shows,
+   with a token that reads it for the Hub and one that writes it for you.
+2. Let the owner's open work end. [Pause](#run-work-on-a-host) its hosts if
+   needed.
+3. Name the registry in `sources`, as below, and restart the Hub. From now on
+   the registry decides, and the Hub starts nothing that it does not bind.
+4. Bring the bindings over. The file with your writing token has mode `0600`.
+   Only this command reads it, never the running Hub:
+
+   ```sh
+   bun main.js bind-source hub.json to-registry example-owner --registry-token writer-token
+   ```
+
+   The Hub works the sources again a few seconds later. Every version arrives in one
+   update of the registry's branch, or none does. If the command
+   stops or is refused on the way, correct the cause and run it again: it adds
+   only what is missing. While work is open it is refused as `work-open`. After a
+   restore it is refused as `restore-unconfirmed` until you
+   [confirm the owner](#source-bindings-at-a-restore). A
+   registry with another history of a source is refused as `registry-disagrees`
+   and left as it is.
 
 ```json
 "registries": [
@@ -1801,12 +1845,27 @@ shows how to make one. Then name it in `sources` and restart the Hub:
 "registryTokenFile": "/run/secrets/hub-registry-token"
 ```
 
-From then on the registry alone decides for that owner. If it is missing, cannot
-be read or does not bind a source here, the Hub does not work the source. It
-never falls back to a record in its own store, and it refuses to bind or remove
-a repository of that owner. So write the bindings into the registry before you
-name it. No command moves them from the store yet. For Linear teams, `bind-source`
-can [write them there anew](#binding-and-checking-linear-teams-in-a-registry).
+If the registry is missing, cannot be read or does not bind a source here, the
+Hub does not work the source. It never falls back to a record in its own store,
+and `bind-source` refuses to change one. After `to-registry`, or once the
+registry has said something of a source that the Hub's store does not know, that
+stays so when somebody removes the entry from `registries`: the owner's sources then wait as
+`registry-required` until the entry is back.
+
+**Back to the Hub's store.** This lifts the protection against a second Hub, so
+the command says so and is refused until you add `--without-outside-check`:
+
+```sh
+bun main.js bind-source hub.json from-registry example-owner --without-outside-check
+```
+
+It copies the registry's later versions into the store. The registry goes on
+deciding until you remove its entry from `registries` and restart the Hub, so do
+that next, and change nothing in the registry meanwhile: what the Hub has not
+read before it stops, it cannot know afterwards. The records in the registry stay as they are.
+
+While the Hub is stopped, `bind-source` can also change the bindings of Linear
+teams [in the registry itself](#binding-and-checking-linear-teams-in-a-registry).
 
 - **`registries`** takes the entries of the
   [registry configuration](src/core/source-bindings/README.md#the-github-registry).
@@ -1849,7 +1908,8 @@ this Hub is reused for five seconds. An outage is never kept as an answer.
 #### Binding and checking Linear teams in a registry
 
 Without a registry, [one command](#binding-a-source) binds a team in the running
-Hub, and the commands below do not apply. When a named registry holds the Linear
+Hub. Of the commands below only `check` applies then: it asks the running Hub for
+the binding, and changes nothing. When a named registry holds the Linear
 organization, `bind-source` inspects and manages its team bindings in that
 registry, using the Linear read token alone (it never
 reads a Linear write key and never sends Linear mutations):
@@ -1872,8 +1932,8 @@ bun --no-env-file --no-install main.js bind-source hub.json list
 bun --no-env-file --no-install main.js bind-source hub.json remove "$team" --registry-token "$registry_token_file" --drained
 ```
 
-With `--publisher`, `--registry-token`, `--dry-run` or `--drained`, and for
-`check`, the command only ever works on the registry. `list` shows the
+With `--registry-token`, `--dry-run` or `--drained`, `bind` and `remove` only ever
+work on the registry, and so does `bind` with `--publisher`. `list` shows the
 registry's records when a named registry holds every configured source, and
 otherwise asks the running Hub.
 
