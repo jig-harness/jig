@@ -15,6 +15,8 @@ import {
 } from "../publisher/linear.ts";
 import { publisherMergeCycle } from "../publisher/merge-send.ts";
 import { createPublisher } from "../publisher/publish.ts";
+import { Unanswered } from "../publisher/problem.ts";
+import type { PublicationClaim } from "../publisher/proposal.ts";
 import { publisherDirectory } from "../publisher/publications.ts";
 import { hubResults } from "../publisher/results.ts";
 import {
@@ -42,6 +44,7 @@ type Effects = Pick<
   | "ledger"
   | "finish"
   | "refuses"
+  | "conflictRefusal"
   | "over"
   | "linear"
   | "mergeTick"
@@ -50,7 +53,7 @@ type Effects = Pick<
 > & { readonly resume: ResumePublication };
 
 /** What the publisher needs to know of a claim. */
-function claimOf({ offer, grant }: Held) {
+function claimOf({ offer, grant }: Held): PublicationClaim | undefined {
   const { target } = offer;
   const { workId, attempt, leaseId, evidenceRevision, authorityGeneration } =
     grant;
@@ -245,6 +248,27 @@ export function hostEffects(
       };
     },
     ledger: { ...ledger, recover },
+    async conflictRefusal(offer, grant, signal, afterAdmission) {
+      const claim = claimOf({ offer, grant });
+      if (!claim?.round?.merges) return undefined;
+      const record = await publisher
+        .conflictRefusal({ claim, signal }, afterAdmission)
+        .catch((error: unknown) => {
+          if (error instanceof Unanswered)
+            throw new ProgramFailed(error.message);
+          throw error;
+        });
+      if (!record) return undefined;
+      return async () => {
+        const ended = await record();
+        if (ended)
+          log("finished", {
+            workId: claim.workId,
+            attempt: claim.attempt,
+            ...ended,
+          });
+      };
+    },
     refuses(offer) {
       if (!settings.repositories.includes(offer.repo))
         return "The publisher's settings do not name the repository";

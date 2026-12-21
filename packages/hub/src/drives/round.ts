@@ -57,7 +57,8 @@ export type RoundWait =
   | "unsettled"
   | "evidence"
   | "checks"
-  | "reviewer";
+  | "reviewer"
+  | "comparison-refused";
 export type RoundDecision =
   /** Nothing asks for a round, or nobody may start one. */
   | { readonly kind: "none" }

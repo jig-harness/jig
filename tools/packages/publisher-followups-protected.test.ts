@@ -4,6 +4,7 @@
 import { expect, test } from "bun:test";
 import { renameSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
+import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import type { Proposal } from "../../packages/dispatcher/src/publisher/proposal.ts";
 import {
   BRANCH,
@@ -91,7 +92,7 @@ test("a follow-up writes without approval when no merged file is protected, and 
   expect(linkHost.forge.issueComments).toEqual([]);
 });
 
-test("a base branch that starts protecting a file between preparation and push stops an unasked round and follow-up", async () => {
+test("new base protection asks again for a round and stops an unasked follow-up", async () => {
   // Review/check round
   await using roundHost = publisherScratch();
   const pr = openPull(roundHost, protecting(""), { keepsBase: true });
@@ -106,21 +107,30 @@ test("a base branch that starts protecting a file between preparation and push s
     roundHost.remote.commit(POLICY, protecting("README.md"));
     roundHost.remote.git("push", "--quiet", "origin", "main");
   };
-  expect(await roundHost.start().publish(req)).toMatchObject({
-    state: "failed",
-    reason: expect.stringContaining("protects a changed file"),
+  roundHost.onWait(() => {
+    expect(roundHost.remote.show("rev-parse", BRANCH)).toBe(pr.headSha);
+    expect(roundHost.forge.threadReplies).toEqual([]);
+    const { id } = JSON.parse(roundHost.cli("proposals").stdout);
+    expectSpawnExit(roundHost.cli("approve", id), 0);
   });
-  expect(roundHost.remote.show("rev-parse", BRANCH)).toBe(pr.headSha);
-  expect(roundHost.forge.threadReplies).toEqual([]);
+  expect(await roundHost.start().publish(req)).toEqual(published);
+  expect(roundHost.reports).toMatchObject([
+    { resultKind: "proposal" },
+    { resultKind: "proposal", approvalId: expect.any(String) },
+    { resultKind: "terminal", outcome: "completed" },
+  ]);
 
   // Unreadable base right before push retries instead of failing
   await using retryHost = publisherScratch();
-  const retryPr = openPull(retryHost, protecting(""));
+  const retryPr = openPull(retryHost, protecting(""), { keepsBase: true });
   const retryReq = roundRequest(retryHost, {
     ...retryPr,
     patch: patchFor(retryHost, "README.md", "retried\n"),
   });
   const { bare } = retryHost.remote;
+  Object.assign(retryHost.forge.pulls[0] ?? {}, {
+    recordedHeadSha: retryPr.headSha,
+  });
   retryHost.effects.beforeHandOver = () => {
     retryHost.effects.beforeHandOver = undefined;
     renameSync(bare, `${bare}.away`);

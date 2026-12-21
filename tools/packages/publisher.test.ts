@@ -406,6 +406,7 @@ function dashboardRound(
     { ...proposal, workId },
     {
       workId,
+      baseBranch: base,
       round: {
         prNumber: 41,
         branch: BRANCH,
@@ -444,18 +445,15 @@ test("a dashboard round recognizes its own push after a lost reply", async () =>
   expect(host.effects.handOvers).toEqual(["git.push"]);
 });
 
-test("a dashboard round refuses when the base moves before the push is handed over", async () => {
+test("a dashboard round publishes when the base advances during effect admission", async () => {
   await using host = publisherScratch();
   const request = dashboardRound(host);
   host.effects.beforeHandOver = () => {
     host.remote.commit("MORE.md", "The base moved.\n");
     host.remote.git("push", "--quiet", "origin", "main");
   };
-  expect(await host.start(dashboard).publish(request)).toMatchObject({
-    state: "failed",
-  });
-  expect(host.remote.show("rev-parse", BRANCH)).toBe(host.remote.baseSha);
-  expect(host.reports.at(-1)).toMatchObject({ roundComparisonMoved: true });
+  expect(await host.start(dashboard).publish(request)).toEqual(published);
+  expect(host.effects.handOvers).toEqual(["git.push"]);
 });
 
 test("a reply-only approval refuses a head that moves after consumption", async () => {
@@ -514,11 +512,13 @@ test("a dashboard round reads protection from its own comparison base", async ()
   );
 });
 
-test("a dashboard round reports that its base moved before it prepared a preview", async () => {
+test("a dashboard round refuses a base rewrite before preparing its preview", async () => {
   await using host = publisherScratch();
-  const request = dashboardRound(host);
-  host.remote.commit("MORE.md", "The base moved.\n");
+  host.remote.commit("MORE.md", "The base before the rewrite.\n");
   host.remote.git("push", "--quiet", "origin", "main");
+  host.remote.git("checkout", "--quiet", "--detach", host.remote.baseSha);
+  const request = dashboardRound(host);
+  host.remote.git("push", "--quiet", "--force", "origin", "HEAD:main");
   expect(await host.start(dashboard).publish(request)).toMatchObject({
     state: "failed",
   });
