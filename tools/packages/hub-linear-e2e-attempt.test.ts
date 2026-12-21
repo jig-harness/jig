@@ -11,6 +11,7 @@ import { hostAttempts } from "../../packages/dispatcher/src/host/attempt.ts";
 import { readHostConfig } from "../../packages/dispatcher/src/host/config.ts";
 import { hostHub } from "../../packages/dispatcher/src/host/hub.ts";
 import { hostEffects } from "../../packages/dispatcher/src/host/publication.ts";
+import { pauseForSwitch } from "../../packages/dispatcher/src/host/pause.ts";
 import { openSeats } from "../../packages/dispatcher/src/host/seats.ts";
 import { openSlots } from "../../packages/dispatcher/src/host/slot.ts";
 import { mergeMountExposes } from "../../packages/harness/src/merge-isolation-inside.ts";
@@ -348,6 +349,22 @@ describe("Linear production hostAttempts integration", () => {
       expect(world.linear.mutations.assignUpdates).toBe(0);
     }
 
+    Object.assign(issue, offered);
+    let refusedWrites = 0;
+    world.linear.answerEarly((query) => {
+      if (!query.includes("issueUpdate")) return;
+      refusedWrites += 1;
+      issue.assignee = person;
+      return new Response(null, {
+        status: 429,
+        headers: { "Retry-After": "0" },
+      });
+    });
+    await expect(claim()).rejects.toThrow("assigned to someone else");
+    expect(refusedWrites).toBe(1);
+    expect(world.linear.mutations.stateUpdates).toBe(0);
+    world.linear.answerEarly(undefined);
+
     // The person is faster than the second write of the claim.
     Object.assign(issue, offered);
     world.linear.setOnAfterMutation((kind) => {
@@ -364,81 +381,142 @@ describe("Linear production hostAttempts integration", () => {
     expect(world.linear.mutations.assignUpdates).toBe(1);
   }, 60_000);
 
-  test("bad Linear claim state is contained as not-started and does not crash hostAttempts.take", async () => {
-    await using world = await openE2eWorld(false);
-    const issue = makeLinearIssue("lin-bad-state", {
-      identifier: "ENG-101",
-      title: "Bad claim state containment",
-    });
-    world.linear.issues.set(issue.id, issue);
+  test.each(["bad claim state", "expired claim window", "draining host"])(
+    "a Linear %s ends before launch",
+    async (mode) => {
+      await using world = await openE2eWorld(false);
+      const issue = makeLinearIssue("lin-bad-state", {
+        identifier: "ENG-101",
+        title: "Bad claim state containment",
+      });
+      world.linear.issues.set(issue.id, issue);
 
-    // Point publisher.json at a nonexistent claim state and install stub harness.
-    const rawConfig = JSON.parse(readFileSync(world.hostConfigFile, "utf8"));
-    rawConfig.harness.program = makeStubHarness(
-      world.dir,
-      rawConfig.harness.packageDigest,
-      join(world.dir, "unused-capture.json"),
-    );
-    writeFileSync(world.hostConfigFile, JSON.stringify(rawConfig));
-    const pubPath = join(world.stateDir, "publisher.json");
-    const pub = JSON.parse(readFileSync(pubPath, "utf8"));
-    pub.linear[ORG_A].teams[TEAM_A].claim.state = "NonExistentState";
-    writeFileSync(pubPath, JSON.stringify(pub), { mode: 0o600 });
+      // Point publisher.json at a nonexistent claim state and install stub harness.
+      const rawConfig = JSON.parse(readFileSync(world.hostConfigFile, "utf8"));
+      rawConfig.harness.program = makeStubHarness(
+        world.dir,
+        rawConfig.harness.packageDigest,
+        join(world.dir, "unused-capture.json"),
+      );
+      writeFileSync(world.hostConfigFile, JSON.stringify(rawConfig));
+      const pubPath = join(world.stateDir, "publisher.json");
+      const pub = JSON.parse(readFileSync(pubPath, "utf8"));
+      if (mode === "bad claim state")
+        pub.linear[ORG_A].teams[TEAM_A].claim.state = "NonExistentState";
+      writeFileSync(pubPath, JSON.stringify(pub), { mode: 0o600 });
 
-    await world.offerPickup("lin-bad-state");
-    const config = readHostConfig(world.hostConfigFile);
-    const state = openEnrollmentState(config.state, config.instance);
-    const hub = hostHub(state, clock);
-    const events: { event: string; details?: object }[] = [];
-    const log = (event: string, details?: object) => {
-      events.push({ event, ...(details ? { details } : {}) });
-    };
-    const signal = new AbortController().signal;
-    const effects = hostEffects(
-      config,
-      state.current().hostId,
-      hub,
-      clock,
-      log,
-    );
-    const feed = await hub.feed(null, signal);
-    const offer = feed.events.find(
-      (e): e is Extract<typeof e, { kind: "work.offered" }> =>
-        e.kind === "work.offered",
-    )?.payload;
-    expect(offer).toBeDefined();
-    if (!offer) return;
-
-    const attempts = hostAttempts(
-      {
-        ...effects,
+      await world.offerPickup("lin-bad-state");
+      const config = readHostConfig(world.hostConfigFile);
+      const state = openEnrollmentState(config.state, config.instance);
+      const hub = hostHub(state, clock);
+      const events: { event: string; details?: object }[] = [];
+      const log = (event: string, details?: object) => {
+        events.push({ event, ...(details ? { details } : {}) });
+      };
+      const signal = new AbortController().signal;
+      const effects = hostEffects(
         config,
+        state.current().hostId,
         hub,
-        slots: openSlots(
-          join(config.state, `${config.instance}.attempts`),
-          join(config.state, `${config.instance}.attempt.json`),
-        ),
         clock,
         log,
-      },
-      openSeats(
-        config,
-        () => true,
-        () => undefined,
-      ),
-      {
-        isUsable: () => true,
-        canLaunch: () => true,
-        ready: async () => ({}),
-        learn: () => undefined,
-      } as never,
-      new AbortController().signal,
-    );
-    const taken = await attempts.take(offer);
-    if (typeof taken === "string") throw new Error(taken);
-    await taken.ended;
-    expect(events).toContainEqual(
-      expect.objectContaining({ event: "not-started" }),
-    );
-  }, 60_000);
+      );
+      const feed = await hub.feed(null, signal);
+      const offer = feed.events.find(
+        (e): e is Extract<typeof e, { kind: "work.offered" }> =>
+          e.kind === "work.offered",
+      )?.payload;
+      expect(offer).toBeDefined();
+      if (!offer) return;
+
+      const linear = effects.linear;
+      if (!linear) throw new Error("Linear is missing");
+      const throttled = Promise.withResolvers<void>();
+      const attempts = hostAttempts(
+        {
+          ...effects,
+          linear: {
+            ...linear,
+            claim(next, grant, signal) {
+              if (mode === "bad claim state")
+                return linear.claim(next, grant, signal);
+              world.linear.answerEarly((query) => {
+                if (!query.includes("JigHostLinearIssue")) return undefined;
+                throttled.resolve();
+                return new Response(null, {
+                  status: 429,
+                  headers: { "Retry-After": "30" },
+                });
+              });
+              const bounded =
+                mode === "expired claim window"
+                  ? { ...grant, endsAtMs: clock.now() + 100 }
+                  : grant;
+              return linear.claim(next, bounded, signal);
+            },
+          },
+          config,
+          hub,
+          slots: openSlots(
+            join(config.state, `${config.instance}.attempts`),
+            join(config.state, `${config.instance}.attempt.json`),
+          ),
+          clock,
+          log,
+        },
+        openSeats(
+          config,
+          () => true,
+          () => undefined,
+        ),
+        {
+          isUsable: () => true,
+          canLaunch: () => true,
+          ready: async () => ({}),
+          learn: () => undefined,
+        } as never,
+        new AbortController().signal,
+      );
+      const taken = await attempts.take(offer);
+      if (typeof taken === "string") throw new Error(taken);
+      if (mode === "draining host") {
+        await throttled.promise;
+        // The switch marker must wake the claim long before Retry-After.
+        const resume = pauseForSwitch(config.pauseFile);
+        try {
+          await taken.ended;
+        } finally {
+          resume();
+        }
+      } else {
+        await taken.ended;
+      }
+      expect(events).toContainEqual(
+        expect.objectContaining({ event: "not-started" }),
+      );
+      if (mode !== "bad claim state") {
+        expect(events).toContainEqual(
+          expect.objectContaining({
+            event: "released",
+            details: expect.objectContaining({
+              reason: "tracker-rate-limited",
+            }),
+          }),
+        );
+        world.linear.answerEarly(undefined);
+        await world.offerPickup(issue.id);
+        const { events: next } = await hub.feed(null, signal);
+        expect(next).toContainEqual(
+          expect.objectContaining({
+            kind: "work.offered",
+            payload: expect.objectContaining({
+              workId: offer.workId,
+              offerId: expect.not.stringMatching(offer.offerId),
+            }),
+          }),
+        );
+      }
+    },
+    60_000,
+  );
 });

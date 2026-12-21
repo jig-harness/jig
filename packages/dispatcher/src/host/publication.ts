@@ -206,7 +206,15 @@ export function hostEffects(
           }
         },
         claim: (offer, grant, signal) =>
-          claimLinearIssue({ settings, offer, grant, ledger, now, signal }),
+          claimLinearIssue({
+            settings,
+            offer,
+            grant,
+            ledger,
+            now,
+            signal,
+            pauseFile: config.pauseFile,
+          }),
       }
     : undefined;
 

@@ -143,9 +143,21 @@ const isIsolated = ({ target }: Effect, extra?: ReadonlySet<string>): boolean =>
   (extra?.has(target.model) === true ||
     ISOLATED_MODELS.some((pattern) => pattern.test(target.model)));
 
-/** A try that never reached the hand-over, for a reason that passes. */
-const costsNothing = ({ step, code }: EffectTry): boolean =>
-  step === "not-started" && PASSING.has(code ?? "");
+export const LINEAR_RATE_LIMIT = "Linear rate limit";
+
+export const linearRateRefusal = (proof: object | null): boolean =>
+  proof !== null &&
+  "kind" in proof &&
+  proof.kind === "tracker-http-rejected" &&
+  "httpStatus" in proof &&
+  proof.httpStatus === 429 &&
+  "reason" in proof &&
+  proof.reason === LINEAR_RATE_LIMIT;
+
+/** A transient refusal does not spend the effect's retry budget. */
+const costsNothing = ({ step, code, proof }: EffectTry): boolean =>
+  (step === "not-started" && PASSING.has(code ?? "")) ||
+  (step === "refused" && linearRateRefusal(proof));
 
 /** Whether this is the exit of the very worker that the launch started. */
 const endsRun = (effect: EffectTry, proof: AppliedProof): boolean =>

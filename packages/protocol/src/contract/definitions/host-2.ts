@@ -337,6 +337,7 @@ export const hostPart2 = {
                 "stopped",
                 "host-shutdown",
                 "refused-before-launch",
+                "tracker-rate-limited",
               ],
               { type: "string" },
             ),

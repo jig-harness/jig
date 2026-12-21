@@ -3,6 +3,7 @@
 // comment on the issue of the merge, and closing it. The rest is named to the
 // owner, who approves the exact texts. Every write carries a hidden mark of the
 // merge, so none is made twice, not even by another try.
+import { LINEAR_RATE_LIMIT } from "../effects/ledger.ts";
 import { combineFiles } from "./dashboard-preview.ts";
 import { carryOut, type Work } from "./work.ts";
 import type { AppliedProof, TrackerTarget } from "./effects.ts";
@@ -10,7 +11,11 @@ import type { ChangedFile, gitRepository } from "./git.ts";
 import { parseLinearWorkId } from "./linear.ts";
 import type { FollowupTracker } from "./linear-tracker.ts";
 import { type Marks, marksOf } from "./marks.ts";
-import { PublicationProblem, StateStays } from "./problem.ts";
+import {
+  LinearRateLimited,
+  PublicationProblem,
+  StateStays,
+} from "./problem.ts";
 import {
   digestOf,
   type Proposal,
@@ -453,15 +458,17 @@ export async function carryFollowup(
           return await seen();
         },
         async () => {
-          const before = await seen();
-          if (before) return { applied: before };
-          const result = await makeWrite(tracker, followup, write).catch(
-            (error: unknown) => {
-              if (!(error instanceof StateStays)) throw error;
-              stays = error;
-              return { refused: 409 };
-            },
-          );
+          const result = await (async () => {
+            const before = await shownWrite(tracker, followup, write);
+            return before === undefined
+              ? await makeWrite(tracker, followup, write)
+              : { revision: before };
+          })().catch((error: unknown) => {
+            if (error instanceof LinearRateLimited) return { refused: 429 };
+            if (!(error instanceof StateStays)) throw error;
+            stays = error;
+            return { refused: 409 };
+          });
           return "revision" in result
             ? { applied: wroteAt(result.revision) }
             : {
@@ -469,7 +476,10 @@ export async function carryFollowup(
                   kind: "tracker-http-rejected",
                   httpStatus: result.refused,
                   refusedAtMs: now(),
-                  reason: `${label} answered ${result.refused}`,
+                  reason:
+                    label === "Linear" && result.refused === 429
+                      ? LINEAR_RATE_LIMIT
+                      : `${label} answered ${result.refused}`,
                 },
               };
         },

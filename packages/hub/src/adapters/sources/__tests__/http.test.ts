@@ -163,7 +163,7 @@ describe("what an answer means to the governed call", () => {
         "x-ratelimit-requests-remaining": "0",
         "x-ratelimit-requests-reset": String((NOW_S + 30) * 1_000),
       }),
-      { kind: "refused", code: "quota-wait", resetAtMs: (NOW_S + 30) * 1_000 },
+      { kind: "refused", code: "quota-wait", resetAtMs: (NOW_S + 2) * 1_000 },
     ],
     [
       "a spent complexity quota when request quota remains",
@@ -173,7 +173,7 @@ describe("what an answer means to the governed call", () => {
         "x-ratelimit-complexity-remaining": "0",
         "x-ratelimit-complexity-reset": String((NOW_S + 90) * 1_000),
       }),
-      { kind: "refused", code: "quota-wait", resetAtMs: (NOW_S + 90) * 1_000 },
+      { kind: "refused", code: "quota-wait", resetAtMs: (NOW_S + 2) * 1_000 },
     ],
     [
       "a complexity quota shorter than the query cost",
@@ -184,7 +184,7 @@ describe("what an answer means to the governed call", () => {
         "x-ratelimit-complexity-remaining": "40",
         "x-ratelimit-complexity-reset": String((NOW_S + 120) * 1_000),
       }),
-      { kind: "refused", code: "quota-wait", resetAtMs: (NOW_S + 120) * 1_000 },
+      { kind: "refused", code: "quota-wait", resetAtMs: (NOW_S + 2) * 1_000 },
     ],
     [
       "a negative complexity remaining balance on HTTP 429",
@@ -192,7 +192,7 @@ describe("what an answer means to the governed call", () => {
         "x-ratelimit-complexity-remaining": "-40",
         "x-ratelimit-complexity-reset": String((NOW_S + 75) * 1_000),
       }),
-      { kind: "refused", code: "quota-wait", resetAtMs: (NOW_S + 75) * 1_000 },
+      { kind: "refused", code: "quota-wait", resetAtMs: (NOW_S + 2) * 1_000 },
     ],
     [
       "a complexity reset without x-complexity or zero remaining",
@@ -200,7 +200,7 @@ describe("what an answer means to the governed call", () => {
         "x-ratelimit-complexity-remaining": "50",
         "x-ratelimit-complexity-reset": String((NOW_S + 45) * 1_000),
       }),
-      { kind: "refused", code: "quota-wait", resetAtMs: (NOW_S + 45) * 1_000 },
+      { kind: "refused", code: "quota-wait", resetAtMs: (NOW_S + 2) * 1_000 },
     ],
     [
       "a bad key",

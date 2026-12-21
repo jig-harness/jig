@@ -42,7 +42,8 @@ import {
   readOpenIssue,
   readOpenIssueWithLabels,
 } from "./issue.ts";
-import { keepLease, type KeptLease, pause } from "./lease.ts";
+import { LinearClaimDeferred } from "./linear-claim.ts";
+import { keepLease, type KeptLease, pause, untilAnswered } from "./lease.ts";
 import { type Group, openGroup, ProgramFailed, ToolFailed } from "./process.ts";
 import { PROCEDURES, roundOf, roundReader } from "./round.ts";
 import { tierOf } from "./pickup-tier.ts";
@@ -222,20 +223,6 @@ export interface Taken {
   readonly renewNow: () => void;
   /** Settles once its lease is given back. */
   readonly ended: Promise<void>;
-}
-
-/** Ask until the hub answers or `signal` ends. */
-async function untilAnswered<T>(
-  ask: () => Promise<T>,
-  signal: AbortSignal,
-): Promise<T> {
-  for (;;)
-    try {
-      return await ask();
-    } catch (error) {
-      if (!mayAnswerLater(error) || signal.aborted) throw error;
-      await pause(RETRY_MS, signal);
-    }
 }
 
 /** Whether the work is an issue of Linear and not of GitHub. */
@@ -960,6 +947,11 @@ export function hostAttempts(
           reason = await work(claimed, ledger, { signal, stop }, lease);
         } catch (error) {
           if (!(error instanceof ProgramFailed)) throw error;
+          if (error instanceof LinearClaimDeferred)
+            reason =
+              signal.reason === "work-stopped"
+                ? "stopped"
+                : "tracker-rate-limited";
           log("not-started", { workId: grant.workId, reason: error.message });
         } finally {
           shutdown.removeEventListener("abort", onShutdown);

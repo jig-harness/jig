@@ -1,19 +1,26 @@
 // Scope: idempotent Linear pickup claim (state move and/or assignee) through
 // the host's shared effect ledger, plus recovery observation without a prepared
 // publication record.
-import type { EffectLedger } from "../effects/ledger.ts";
+import {
+  type EffectLedger,
+  LINEAR_RATE_LIMIT,
+  linearRateRefusal,
+} from "../effects/ledger.ts";
 import type { AppliedProof, TrackerTarget } from "../publisher/effects.ts";
 import {
   claimRefusal,
   linearClient,
   linearRoute,
+  type LinearWritten,
   parseLinearWorkId,
   resolveLinearState,
 } from "../publisher/linear.ts";
+import { LinearRateLimited } from "../publisher/problem.ts";
 import { digestOf } from "../publisher/proposal.ts";
 import { type PublisherSettings, tokenUse } from "../publisher/settings.ts";
 import type { Grant } from "./hub.ts";
 import { pause } from "./lease.ts";
+import { watchPause } from "./pause.ts";
 import { ProgramFailed } from "./process.ts";
 import type { Offer } from "./slot.ts";
 
@@ -103,9 +110,7 @@ export async function observeLinearClaim(
 
 /** Make a claim write and say how it ended. */
 async function handedOver(
-  write: () => Promise<
-    { readonly revision: number } | { readonly refused: number }
-  >,
+  write: () => Promise<LinearWritten>,
   now: () => number,
 ) {
   // Thrown only before the write is sent: the issue may not be claimed.
@@ -127,7 +132,12 @@ async function handedOver(
       kind: "tracker-http-rejected" as const,
       httpStatus: refused,
       refusedAtMs: now(),
-      reason: "reason" in result ? result.reason : `Linear answered ${refused}`,
+      reason:
+        refused === 429
+          ? LINEAR_RATE_LIMIT
+          : "reason" in result
+            ? result.reason
+            : `Linear answered ${refused}`,
     },
   };
 }
@@ -154,9 +164,7 @@ async function performClaimWrite(
   grant: Grant,
   effect: ClaimEffect,
   token: ReturnType<typeof tokenUse.of>,
-  handOver: () => Promise<
-    { readonly revision: number } | { readonly refused: number }
-  >,
+  handOver: () => Promise<LinearWritten>,
   now: () => number,
   signal: AbortSignal,
 ): Promise<void> {
@@ -171,31 +179,75 @@ async function performClaimWrite(
     if (signal.aborted)
       throw new ProgramFailed("Stopped while claiming the Linear issue");
     token.lasts();
+    let retryAfterMs: number | undefined;
     const outcome = await ledger.perform(
       lease,
       effect,
-      () => handedOver(handOver, now),
+      () =>
+        handedOver(async () => {
+          try {
+            const result = await handOver();
+            if ("refused" in result) retryAfterMs = result.retryAfterMs;
+            return result;
+          } catch (error) {
+            if (!(error instanceof LinearRateLimited)) throw error;
+            retryAfterMs = error.retryAfterMs;
+            return { refused: 429 };
+          }
+        }, now),
       async () => {
         token.lasts();
         if (signal.aborted)
           throw new ProgramFailed("Stopped while claiming the Linear issue");
       },
     );
+    if (outcome.state === "refused" && linearRateRefusal(outcome.proof))
+      throw new LinearRateLimited(retryAfterMs);
     if (isClaimed(outcome, effect.target.action)) return;
     await pause(RETRY_MS, signal);
   }
 }
 
-/** Run the configured Linear claim write(s) idempotently before launching. */
-export async function claimLinearIssue(options: {
+export class LinearClaimDeferred extends ProgramFailed {}
+
+/** A throttled pickup spends at most its original lease window waiting. */
+export async function claimLinearIssue(options: ClaimOptions): Promise<void> {
+  const { grant, now, signal, pauseFile } = options;
+  for (;;) {
+    try {
+      return await tryClaim(options);
+    } catch (error) {
+      if (!(error instanceof LinearRateLimited)) throw error;
+      const left = Math.max(0, grant.endsAtMs - now());
+      const wait = error.retryAfterMs ?? RETRY_MS;
+      const drain = new AbortController();
+      const waiting = AbortSignal.any([signal, drain.signal]);
+      const unwatch = pauseFile && watchPause(pauseFile, () => drain.abort());
+      try {
+        await pause(Math.min(wait, left), waiting);
+      } finally {
+        if (unwatch) unwatch();
+      }
+      if (waiting.aborted || wait >= left || now() >= grant.endsAtMs)
+        throw new LinearClaimDeferred(error.message);
+    }
+  }
+}
+
+interface ClaimOptions {
   readonly settings: PublisherSettings;
   readonly offer: Offer;
   readonly grant: Grant;
   readonly ledger: Pick<EffectLedger, "perform">;
   readonly now: () => number;
   readonly signal: AbortSignal;
-}): Promise<void> {
+  readonly pauseFile?: string;
+}
+
+async function tryClaim(options: ClaimOptions): Promise<void> {
   const { settings, offer, grant, ledger, now, signal } = options;
+  if (signal.aborted)
+    throw new ProgramFailed("Stopped while claiming the Linear issue");
   const checked = linearRoute(settings.linear, grant.workId, offer.repo);
   if ("refusal" in checked) throw new ProgramFailed(checked.refusal);
   const { work, org, team } = checked.route;
@@ -212,7 +264,12 @@ export async function claimLinearIssue(options: {
       claim?.state && resolveLinearState(read.teamStates, claim.state);
     const assignee =
       claim?.assignee &&
-      (await client.resolveAssignee(work.teamId, work.itemId, claim.assignee));
+      (await client.resolveAssignee(
+        work.teamId,
+        work.itemId,
+        claim.assignee,
+        signal,
+      ));
     const refusal = (shown: typeof read) =>
       claimRefusal(shown, {
         ...(resolved ? { stateId: resolved.id } : {}),
@@ -237,7 +294,13 @@ export async function claimLinearIssue(options: {
         },
         token,
         () =>
-          client.applyState(work.teamId, work.itemId, resolved.name, refusal),
+          client.applyState(
+            work.teamId,
+            work.itemId,
+            resolved.name,
+            refusal,
+            signal,
+          ),
         now,
         signal,
       );
@@ -259,13 +322,20 @@ export async function claimLinearIssue(options: {
         },
         token,
         () =>
-          client.applyAssign(work.teamId, work.itemId, assignee.id, refusal),
+          client.applyAssign(
+            work.teamId,
+            work.itemId,
+            assignee.id,
+            refusal,
+            signal,
+          ),
         now,
         signal,
       );
     }
   } catch (error) {
-    if (error instanceof ProgramFailed) throw error;
+    if (error instanceof ProgramFailed || error instanceof LinearRateLimited)
+      throw error;
     throw new ProgramFailed(
       error instanceof Error ? error.message : String(error),
     );
