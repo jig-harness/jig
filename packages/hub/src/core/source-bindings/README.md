@@ -220,7 +220,9 @@ trusted authority keys are configured). Each returns a refusal as a value,
 `403 authority-unverified` or `409 stale-generation`, and its `reason` names
 the class first (`history-disputed: …`). Every verification bounds each read to
 5,000 ms and the whole pass to 15,000 ms, checked on the injected clock; a read
-that fails transiently is tried once more, and a write never is.
+that fails transiently is tried once more, and a write never is. A
+verification given a stop signal is refused (`stopped: …`) as soon as the
+signal aborts, also while a read has not settled; it reads nothing more.
 
 | Operation | What it does | Refuses |
 | --- | --- | --- |

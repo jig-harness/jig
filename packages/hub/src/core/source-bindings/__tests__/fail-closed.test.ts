@@ -215,6 +215,20 @@ describe("missing history and denied lookups fail closed (403 authority-unverifi
     expect(reads).toBe(1);
   });
 
+  test("a stop ends a verification whose read never settles", async () => {
+    const store = await withHistory([recordText()]);
+    const stop = new AbortController();
+    const hung = delegate(store, {
+      readRef: () => {
+        queueMicrotask(() => stop.abort());
+        return new Promise<never>(() => {});
+      },
+    });
+    expect(await service(hung).verify(REPO, stop.signal)).toMatchObject(
+      refused("stopped"),
+    );
+  });
+
   test("a pass of a dozen reads at 500 ms each verifies within its pass deadline", async () => {
     const first = recordText();
     const second = await next(first, {

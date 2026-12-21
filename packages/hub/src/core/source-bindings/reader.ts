@@ -69,11 +69,15 @@ export function startPass(
   };
 }
 
-function checkDeadline(pass: Pass): void {
-  if (pass.signal?.aborted)
+function checkStopped(signal: AbortSignal | undefined): void {
+  if (signal?.aborted)
     throw new Refused(
       authorityUnverified("stopped: the verification was stopped"),
     );
+}
+
+function checkDeadline(pass: Pass): void {
+  checkStopped(pass.signal);
   if (pass.nowMs() > pass.deadlineAtMs)
     throw new Refused(
       authorityUnverified(
@@ -91,10 +95,23 @@ function checkReadDeadline(pass: Pass, startedAtMs: number): void {
     );
 }
 
-async function attempt<T>(call: () => Promise<T>): Promise<Attempt<T>> {
+async function attempt<T>(
+  call: () => Promise<T>,
+  signal?: AbortSignal,
+): Promise<Attempt<T>> {
   try {
-    return { ok: true, value: await call() };
+    if (signal === undefined) return { ok: true, value: await call() };
+    // A stop ends the wait even for a call that never settles.
+    const stopped = Promise.withResolvers<never>();
+    const onAbort = () => stopped.reject(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+    try {
+      return { ok: true, value: await Promise.race([call(), stopped.promise]) };
+    } finally {
+      signal.removeEventListener("abort", onAbort);
+    }
   } catch (error) {
+    checkStopped(signal);
     return { ok: false, error };
   }
 }
@@ -129,12 +146,12 @@ export async function read<T>(
 ): Promise<T> {
   checkDeadline(pass);
   let startedAtMs = pass.nowMs();
-  let result = await attempt(call);
+  let result = await attempt(call, pass.signal);
   if (!result.ok && result.error instanceof TransientRegistryError) {
     checkReadDeadline(pass, startedAtMs);
     checkDeadline(pass);
     startedAtMs = pass.nowMs();
-    result = await attempt(call);
+    result = await attempt(call, pass.signal);
   }
   if (!result.ok) {
     if (!(result.error instanceof RegistryDeniedError)) {
