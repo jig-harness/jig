@@ -782,6 +782,9 @@
           },
           "maxItems": 16
         },
+        "autoMergeUntilMs": {
+          "$ref": "common.schema.json#/$defs/epochMs"
+        },
         "mergeReadiness": {
           "$ref": "common.schema.json#/$defs/mergeReadiness"
         },
@@ -2993,6 +2996,8 @@
         "made-draft",
         "protected-paths",
         "check-blocked",
+        "check-failed",
+        "conflict",
         "check-unfinished",
         "policy-changed",
         "access-ended",

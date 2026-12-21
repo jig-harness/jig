@@ -1,18 +1,21 @@
 // Scope: offers made without a command. After a decision that could matter, and
 // when a stored deadline passes, the Hub evaluates every open issue with the
-// pickup label (GitHub and Linear), offers the eligible ones to its host, and
-// keeps why each of the others waits. Nothing else starts an evaluation.
+// pickup label (GitHub and Linear), offers each eligible one to a host that may
+// take it, and keeps why each of the others waits. Nothing else starts an
+// evaluation.
 import type { HubClock } from "../core/clock.ts";
-import { evaluateEligibility } from "../core/eligibility/index.ts";
+import {
+  type EligibilityResult,
+  evaluateEligibility,
+} from "../core/eligibility/index.ts";
 import type { GithubRepository, ManagedBase } from "../intake/index.ts";
-import type { StoredEnrollment } from "../storage/enrollment-records.ts";
 import type {
   PickupIssue,
   PickupWork,
   RecoveredHubStorage,
 } from "../storage/index.ts";
+import { type HostChoices, hostChoice, offerToHost } from "./host-choice.ts";
 import {
-  grantedHosts,
   type InTurn,
   type IssueSource,
   pickupTerms,
@@ -31,6 +34,7 @@ import {
   unboundTeam,
   UNREAD_BASE,
   withoutBase,
+  withoutHost,
 } from "./pickup-input.ts";
 
 export interface PickupOptions {
@@ -58,8 +62,21 @@ interface Looked {
   readonly linearIssues: readonly PickupIssue[];
 }
 
+/** What to keep of a waiting candidate, or nothing when it is gone. A base
+ * that could not be read is named by why. */
+function keptOf(
+  candidate: PickupCandidate | undefined,
+  item: Parameters<typeof keptPickup>[1],
+  wait: Parameters<typeof keptPickup>[2],
+  base: ManagedBase | string | undefined,
+) {
+  if (!candidate) return [];
+  const refusal = typeof base === "string" ? base : undefined;
+  return [keptPickup(candidate.issue, item, wait, refusal)];
+}
+
 export function createPickups(options: PickupOptions) {
-  const { storage, clock, random, source, inTurn } = options;
+  const { storage, clock, random, source } = options;
   const { repositories, linear } = source;
   const githubLabel = options.label;
   const linearLabel =
@@ -69,13 +86,8 @@ export function createPickups(options: PickupOptions) {
     ? linearIssueNames(source.forgeId, linear)
     : undefined;
 
-  /** The only host. With none or several there is nobody to offer to. */
-  function soleHost(): StoredEnrollment | undefined {
-    const hosts = grantedHosts(storage.enrollments(), clock.wallMs());
-    return hosts.length === 1 ? hosts[0] : undefined;
-  }
-
-  function look(host: StoredEnrollment | undefined): Looked {
+  /** The marked issues, and whether any host may be offered work now. */
+  function look(choice: HostChoices): Looked {
     const github =
       githubLabel === undefined
         ? undefined
@@ -84,7 +96,6 @@ export function createPickups(options: PickupOptions) {
             repositoryIds: repositories.map(({ repositoryId }) => repositoryId),
             label: githubLabel,
             workIdOf: githubNames.workIdOf,
-            ...(host ? { host } : {}),
           });
     const linearWork =
       linear && linearNames && linearLabel !== undefined
@@ -93,14 +104,12 @@ export function createPickups(options: PickupOptions) {
             repositoryIds: linear.teams.map(({ teamId }) => teamId),
             label: linearLabel,
             workIdOf: linearNames.workIdOf,
-            ...(host ? { host } : {}),
           })
         : undefined;
     const base = github ??
       linearWork ?? {
         nowMs: clock.wallMs(),
         quarantine: storage.quarantine(),
-        hostReady: false,
       };
     const githubIssues = github?.issues ?? [];
     const linearIssues = linearWork?.issues ?? [];
@@ -118,7 +127,7 @@ export function createPickups(options: PickupOptions) {
       meta: {
         nowMs: base.nowMs,
         quarantine: base.quarantine,
-        hostReady: base.hostReady,
+        hostReady: choice.servedRepositories().size > 0,
       },
       candidates,
       githubIssues,
@@ -261,13 +270,39 @@ export function createPickups(options: PickupOptions) {
     return { evaluable, unbound };
   }
 
+  /** Offer one eligible issue to a host. Answers undefined when no host may
+   * take it now, else whether the offer was recorded. */
+  function offerIssue(
+    { issue, names }: PickupCandidate,
+    base: ManagedBase,
+    wait: EligibilityResult["nextWaits"][string] | undefined,
+  ): Promise<boolean | undefined> {
+    const { repository, number, ...own } = names.resolve(issue.item.item);
+    const repo = repoName(repository);
+    return offerToHost(options, { repo }, (host) =>
+      storage.offerWork({
+        ...pickupTerms(own, host, {
+          offerId: random(16).toString("hex"),
+          watermark: issue.watermark,
+          repo,
+          number,
+          ...base,
+        }),
+        evaluated: {
+          generation: issue.evaluation,
+          ...(wait ? { wait } : {}),
+        },
+      }),
+    );
+  }
+
   /** Look again, evaluate, and record what came of it. Answers when stored
    * time alone can change the outcome, and whether a step failed. */
   async function decide(
-    host: StoredEnrollment | undefined,
+    choice: HostChoices,
     answers: Answers,
   ): Promise<{ dueAtMs: number | null; failed: boolean }> {
-    const looked = look(host);
+    const looked = look(choice);
     const servedTeams = answers.servedTeams ?? new Set<string>();
     const { evaluable, unbound } = partitionByTeam(
       looked.candidates,
@@ -286,53 +321,34 @@ export function createPickups(options: PickupOptions) {
         unboundTeam(candidate.issue.workId, repo),
       ),
     ];
-    const baseRefusals = new Map<string, string>();
+    const unusable = new Map<string, ManagedBase | string | undefined>();
     let failed = false;
     for (const offer of result.offers) {
       const { workId, target } = offer;
       const candidate = byWorkId.get(workId);
-      if (!host || !candidate || target.targetKind !== "pickup") continue;
-      const { issue, names } = candidate;
-      const { repository, number, ...own } = names.resolve(issue.item.item);
+      if (!candidate || target.targetKind !== "pickup") continue;
+      const { repository } = candidate.names.resolve(candidate.issue.item.item);
       const base = answers.bases.get(repository);
       if (typeof base !== "object" || target.baseSha === UNREAD_BASE) {
         waiting.push(withoutBase(offer));
-        if (typeof base === "string") baseRefusals.set(workId, base);
+        unusable.set(workId, base);
         failed = true;
         continue;
       }
-      const wait = result.nextWaits[workId];
-      const { ok } = await inTurn(() =>
-        storage.offerWork({
-          ...pickupTerms(own, host, {
-            offerId: random(16).toString("hex"),
-            watermark: issue.watermark,
-            repo: repoName(repository),
-            number,
-            ...base,
-          }),
-          evaluated: {
-            generation: issue.evaluation,
-            ...(wait ? { wait } : {}),
-          },
-        }),
-      );
-      offered.push(workId);
+      const ok = await offerIssue(candidate, base, result.nextWaits[workId]);
+      // A slot frees without a decision of the Hub, so this looks again.
+      if (ok === undefined) waiting.push(withoutHost(offer));
+      else offered.push(workId);
       failed ||= !ok;
     }
-    const kept = waiting.flatMap((item) => {
-      const candidate = byWorkId.get(item.workId);
-      return candidate
-        ? [
-            keptPickup(
-              candidate.issue,
-              item,
-              result.nextWaits[item.workId],
-              baseRefusals.get(item.workId),
-            ),
-          ]
-        : [];
-    });
+    const kept = waiting.flatMap((item) =>
+      keptOf(
+        byWorkId.get(item.workId),
+        item,
+        result.nextWaits[item.workId],
+        unusable.get(item.workId),
+      ),
+    );
     const stored = await storage.keepPickups(kept, offered);
     const { active, endsAtMs } = looked.meta.quarantine;
     return {
@@ -344,13 +360,13 @@ export function createPickups(options: PickupOptions) {
   /** Evaluate every marked issue once. Answers when to do it again if nothing
    * is decided until then. */
   async function evaluate(signal: AbortSignal): Promise<number | null> {
-    const host = soleHost();
-    await readBlockers(look(host), signal);
-    const looked = look(host);
+    const choice = hostChoice(storage, clock.wallMs());
+    await readBlockers(look(choice), signal);
+    const looked = look(choice);
     const { served, servedTeams, unsure } = await bindings(looked);
-    const scope = host?.scope.repositories ?? [];
+    const scope = choice.servedRepositories();
     const granted = new Set(
-      repositories.filter((repository) => scope.includes(repoName(repository))),
+      repositories.filter((repository) => scope.has(repoName(repository))),
     );
     const before: Answers = { served, servedTeams, granted, bases: new Map() };
     const { evaluable } = partitionByTeam(looked.candidates, servedTeams);
@@ -362,8 +378,9 @@ export function createPickups(options: PickupOptions) {
       signal,
     );
     if (signal.aborted) return null;
-    const { dueAtMs, failed } = await decide(host, { ...before, bases });
-    const again = unsure || failed ? clock.wallMs() + RETRY_MS : null;
+    const { dueAtMs, failed } = await decide(choice, { ...before, bases });
+    const again =
+      unsure || failed || choice.awaited ? clock.wallMs() + RETRY_MS : null;
     return dueAtMs === null || again === null
       ? (dueAtMs ?? again)
       : Math.min(dueAtMs, again);

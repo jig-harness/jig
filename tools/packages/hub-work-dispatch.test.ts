@@ -562,6 +562,8 @@ test("direct dispatch selects the single host scoped to the issue's repository w
     scope: { ...SCOPE, repositories: ["acme/other"] },
   });
   const rev = await env.seedIssue(12);
+  // With several hosts, one that has not asked for its feed gets no offer.
+  await env.feed.poll(null);
 
   const ok = await env.dispatchRequest({ expectedEvidenceRevision: rev });
   expect(ok.status).toBe(200);
@@ -656,4 +658,25 @@ test("a base known from an earlier offer is used only for the configured branch"
   expect(known("main")).toEqual({ baseBranch: "main", baseSha: BASE });
   expect(known("release")).toBeUndefined();
   expect(known()).toBeUndefined();
+});
+
+test("with two hosts serving the repository, a dispatch goes to one that is connected", async () => {
+  await using env = await openDirectDispatch();
+  const second = openHost(env.scratch, env.hub, "second-host");
+  await second.join({ ...request, scope: SCOPE });
+  const rev = await env.seedIssue(12);
+  const away = await env.dispatchRequest({ expectedEvidenceRevision: rev });
+  expect(away.status).toBe(503);
+  expect(await away.json()).toMatchObject({
+    payload: { code: "dependency-unavailable" },
+  });
+
+  await env.feed.poll(null);
+  const sent = await env.dispatchRequest({ expectedEvidenceRevision: rev });
+  expect(sent.status).toBe(200);
+  expect((await env.feed.poll(null)).events).toHaveLength(1);
+  const other = feedOf(second, env.hub, env.scratch);
+  expect((await other.poll(null)).events).toEqual([]);
+  const again = await env.dispatchRequest({ expectedEvidenceRevision: rev });
+  expect(again.status).toBe(409);
 });

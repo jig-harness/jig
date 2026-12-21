@@ -16,6 +16,7 @@ import { pullJudgment } from "./pull-readiness.ts";
 import { type Settlement, settlementOf } from "./pull-settlement.ts";
 import { keptEvents } from "./source-history.ts";
 import { sourceItemOperations } from "./source-items.ts";
+import { standingUntil } from "./standing-merge.ts";
 import { itemLinks } from "./source-links.ts";
 import type {
   SourceItemRef,
@@ -55,6 +56,7 @@ export interface WorkItem {
   readonly baseChanged?: true;
   readonly pullJudgment?: NonNullable<ReturnType<typeof pullJudgment>>;
   readonly controls: readonly ("hold" | "stop")[];
+  readonly autoMergeUntilMs?: number;
   /** The newest pull request that an attempt opened, once it has ended: this
    * item itself, or the one this issue led to. */
   readonly settled?: SettledPull;
@@ -212,6 +214,22 @@ export function workItemOperations(db: Queries, now: () => number) {
     };
   }
 
+  /** What only a pull request has: a base that moved, and a switch in force. */
+  function pullState(
+    workId: string,
+    ref: SourceItemRef,
+    { approval }: SourceItemView,
+    nowMs: number,
+  ): Pick<WorkItem, "autoMergeUntilMs" | "baseChanged"> {
+    const autoMergeUntilMs = standingUntil(db, workId, nowMs);
+    const baseChanged =
+      approval && !matchesOpeningBase(db, ref, approval.baseRef);
+    return {
+      ...(autoMergeUntilMs === undefined ? {} : { autoMergeUntilMs }),
+      ...(baseChanged ? { baseChanged: true } : {}),
+    };
+  }
+
   function load(
     workId: string,
     ref: SourceItemRef,
@@ -227,17 +245,13 @@ export function workItemOperations(db: Queries, now: () => number) {
     const judgment = pullJudgment(db, item, nowMs);
     const settled = settledPull(ref, nowMs);
     const repair = roundState(db, workId, nowMs);
-    const baseChanged =
-      item.kind === "pull" &&
-      item.approval &&
-      !matchesOpeningBase(db, ref, item.approval.baseRef);
     return {
       workId,
       item,
       open: sourceOpen || newest?.attempt.terminal === null,
       changedAtMs: Math.max(sourceChangedMs, newest?.grantedAtMs ?? 0),
       ...(judgment ? { pullJudgment: judgment } : {}),
-      ...(baseChanged ? { baseChanged: true as const } : {}),
+      ...(item.kind === "pull" ? pullState(workId, ref, item, nowMs) : {}),
       ...(settled ? { settled } : {}),
       ...(repair
         ? {

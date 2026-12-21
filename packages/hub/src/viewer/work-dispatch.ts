@@ -9,8 +9,8 @@ import { viewerValue } from "../identity/refusals.ts";
 import { sessionOf } from "../identity/viewer-handlers.ts";
 import type { ViewerSessions } from "../identity/viewer-sessions.ts";
 import type { GithubRepository, ManagedBase } from "../intake/index.ts";
+import { hostChoice } from "../program/host-choice.ts";
 import {
-  grantedHosts,
   type InTurn,
   type IssueSource,
   issueWork,
@@ -20,7 +20,6 @@ import {
 } from "../program/issue-offers.ts";
 import { type RefusalCode, RequestRefusal } from "../server/refusal.ts";
 import type { HubHandler, HubRequest } from "../server/types.ts";
-import type { StoredEnrollment } from "../storage/enrollment-records.ts";
 import type { RecoveredHubStorage } from "../storage/recovered.ts";
 import { checkAuthority } from "./recovery-authority.ts";
 
@@ -75,19 +74,6 @@ function mapDispatchRefusal(code: string): RequestRefusal {
   return new RequestRefusal(
     DISPATCH_REFUSALS[code] ?? "dependency-unavailable",
   );
-}
-
-function onlyHost(
-  enrollments: readonly StoredEnrollment[],
-  repo: string,
-  nowMs: number,
-): StoredEnrollment {
-  const [host, ...others] = grantedHosts(enrollments, nowMs).filter((item) =>
-    item.scope.repositories.includes(repo),
-  );
-  if (!host || others.length > 0)
-    throw new RequestRefusal("dependency-unavailable");
-  return host;
 }
 
 function accessFor(request: HubRequest) {
@@ -219,7 +205,6 @@ export function workDispatchActions(
         if (bound.kind === "outside") throw new RequestRefusal("not-found");
         if (bound.kind === "unavailable")
           throw new RequestRefusal("dependency-unavailable");
-        const host = onlyHost(hub.enrollments(), repo, clock.wallMs());
         const issue = issueWork(
           source.forgeId,
           repository.repositoryId,
@@ -227,6 +212,8 @@ export function workDispatchActions(
         );
         const free = hub.offerObstacle(issue.work);
         if (!free.ok) throw mapDispatchRefusal(free.code);
+        const { host } = hostChoice(hub, clock.wallMs()).pick(repo);
+        if (!host) throw new RequestRefusal("dependency-unavailable");
         const signal = AbortSignal.any([
           request.signal,
           AbortSignal.timeout(READ_MS),
