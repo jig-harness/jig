@@ -98,6 +98,8 @@ function holdLabels(
   const labels = object(dispatch?.labels);
   if (root.dispatch !== undefined && !dispatch) return undefined;
   if (dispatch?.labels !== undefined && !labels) return undefined;
+  const enabled = labels?.enabled === undefined ? false : labels.enabled;
+  if (typeof enabled !== "boolean") return undefined;
   const prefix =
     labels?.prefix === undefined ? "jig:" : text(labels.prefix, 35);
   const ciHold =
@@ -109,7 +111,7 @@ function holdLabels(
     !ciHold?.trim()
   )
     return undefined;
-  const dispatchHold = labels?.enabled === true ? [`${prefix}hold`] : [];
+  const dispatchHold = enabled ? [`${prefix}hold`] : [];
   return [...new Set(["jig:hold", ...dispatchHold, ciHold])];
 }
 
