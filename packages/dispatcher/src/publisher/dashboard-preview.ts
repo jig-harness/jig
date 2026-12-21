@@ -3,7 +3,8 @@ import { publicationPreviewBytes } from "@jig/protocol/publication-preview";
 import { digestOf } from "./proposal.ts";
 import type { ChangedFile, gitRepository } from "./git.ts";
 import { PublicationProblem } from "./problem.ts";
-import type { Prepared } from "./publications.ts";
+import type { Prepared, Publication } from "./publications.ts";
+import type { PublisherSettings } from "./settings.ts";
 
 const alwaysProtected = [
   new Bun.Glob(".github/**"),
@@ -136,4 +137,21 @@ export function previewOf(
   if (round && Buffer.byteLength(JSON.stringify(material)) > 128 * 1024)
     return undefined;
   return { ...material, digest: digestOf(publicationPreviewBytes(material)) };
+}
+
+/** Record a prepared result with its protected paths and, when waiting on the
+ * dashboard, its diff-less preview. */
+export function prepareGuarded(
+  publication: Publication,
+  settings: Pick<PublisherSettings, "approval" | "dashboardApproval">,
+  content: Omit<Prepared, "id" | "version">,
+  config: string | undefined,
+): Prepared {
+  if (!settings.approval) return publication.prepare(content);
+  const protectedFiles = protectedPaths(content.files, config).sort();
+  const guarded = { ...content, protectedFiles };
+  if (!settings.dashboardApproval || protectedFiles.length === 0)
+    return publication.prepare(guarded);
+  const preview = previewOf(content, config, undefined);
+  return publication.prepare({ ...guarded, ...(preview ? { preview } : {}) });
 }

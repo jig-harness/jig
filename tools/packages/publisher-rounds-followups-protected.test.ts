@@ -932,4 +932,57 @@ test("a rebase-merged follow-up catches a protected rename and a deleted symlink
       protectedFiles: ["tools"],
     },
   });
+
+  // Case 3: earlier rebased commits add and remove a protected workflow before the final commit
+  await using transientHost = publisherScratch();
+  transientHost.remote.commit(POLICY, protecting(""));
+  transientHost.remote.commit(".github/workflows/temp.yml", "on: push\n");
+  transientHost.remote.git("rm", "--quiet", ".github/workflows/temp.yml");
+  transientHost.remote.git("commit", "--quiet", "-m", "Remove temp workflow");
+  const merge3 = transientHost.remote.commit("README.md", "restored\n");
+  transientHost.remote.git("push", "--quiet", "origin", "main");
+  transientHost.forge.issues.push({
+    number: 7,
+    title: "Issue",
+    body: "",
+    state: "open",
+    created_at: "2026-12-19T00:00:00Z",
+    updated_at: "2026-12-19T00:00:00Z",
+  });
+  transientHost.forge.pulls.push({
+    number: 41,
+    title: "Transient workflow PR",
+    body: "Closes #7.",
+    draft: false,
+    head: BRANCH,
+    base: "main",
+    merged: true,
+    mergeCommitSha: merge3,
+    mergedAt: "2026-12-20T00:00:00Z",
+    commits: 3,
+    files: ["README.md"],
+  });
+  let transientWaited = false;
+  transientHost.onWait(() => {
+    transientWaited = true;
+    transientHost.stop.abort();
+  });
+  expect(
+    await transientHost
+      .start({ settings: { dashboardApproval: true } })
+      .publish(
+        transientHost.request(makeProposal(transientHost, merge3), {
+          workId: PULL_WORK,
+          baseSha: merge3,
+          followup: { prNumber: 41 },
+        }),
+      ),
+  ).toBeUndefined();
+  expect(transientWaited).toBe(true);
+  expect(transientHost.reports[0]).toMatchObject({
+    approvalId: expect.any(String),
+    publicationPreview: {
+      protectedFiles: [".github/workflows/temp.yml"],
+    },
+  });
 });

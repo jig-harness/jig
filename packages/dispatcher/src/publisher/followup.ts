@@ -3,8 +3,9 @@
 // comment on the issue of the merge, and closing it. The rest is named to the
 // owner, who approves the exact texts. Every write carries a hidden mark of the
 // merge, so none is made twice, not even by another try.
+import { combineFiles } from "./dashboard-preview.ts";
 import type { TrackerTarget } from "./effects.ts";
-import type { gitRepository } from "./git.ts";
+import type { ChangedFile, gitRepository } from "./git.ts";
 import { type Marks, marksOf } from "./marks.ts";
 import { PublicationProblem } from "./problem.ts";
 import {
@@ -327,6 +328,37 @@ export function makeWrite(
     case "state-transition":
       return tracker.close(issue);
   }
+}
+
+/** All files changed across the merged pull request's commits, or undefined
+ * when a multi-commit single-parent merge cannot be bounded safely. */
+export async function followupFiles(
+  {
+    git,
+    tracker,
+  }: {
+    readonly git: Pick<
+      ReturnType<typeof gitRepository>,
+      "parents" | "commitFiles" | "recentCommitFiles"
+    >;
+    readonly tracker: Pick<Tracker, "pullFiles">;
+  },
+  prNumber: number,
+  mergeSha: string,
+  commits: number | undefined,
+): Promise<ChangedFile[] | undefined> {
+  const [parents, files] = await Promise.all([
+    git.parents(mergeSha),
+    git.commitFiles(mergeSha),
+  ]);
+  if (parents.length !== 1 || commits === 1) return files;
+  if (commits === undefined || commits < 1 || commits > 20) return undefined;
+  const listed = await tracker.pullFiles(prNumber);
+  if (!listed) return undefined;
+  const recent = await git.recentCommitFiles(mergeSha, commits);
+  const seen = new Set(recent.map(({ path }) => path));
+  if (listed.some((path) => !seen.has(path))) return undefined;
+  return combineFiles(files, recent);
 }
 
 export const WHAT: Readonly<Record<TrackerWrite["action"], string>> = {

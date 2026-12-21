@@ -20,12 +20,12 @@ import type {
 } from "./effects.ts";
 import { attemptBranch } from "@jig/protocol/attempt-branch";
 import {
-  combineFiles,
+  prepareGuarded,
   previewOf,
-  protectedPaths,
   requireUnguarded,
 } from "./dashboard-preview.ts";
 import {
+  followupFiles,
   makeWrite,
   prepareFollowup,
   shownWrite,
@@ -212,80 +212,6 @@ export function createPublisher(options: PublisherOptions) {
     };
   }
 
-  function prepareGuarded(
-    publication: Publication,
-    content: Omit<Prepared, "id" | "version">,
-    config: string | undefined,
-  ) {
-    const protectedFiles = protectedPaths(content.files, config).sort();
-    const guarded = { ...content, protectedFiles };
-    if (!settings.dashboardApproval || protectedFiles.length === 0)
-      return publication.prepare(guarded);
-    const preview = previewOf(content, config, undefined);
-    return publication.prepare({ ...guarded, ...(preview ? { preview } : {}) });
-  }
-
-  async function followupFiles(
-    { git, tracker }: Pick<ReturnType<typeof places>, "git" | "tracker">,
-    prNumber: number,
-    mergeSha: string,
-    commits: number | undefined,
-  ) {
-    const [parents, files] = await Promise.all([
-      git.parents(mergeSha),
-      git.commitFiles(mergeSha),
-    ]);
-    if (parents.length !== 1 || commits === 1) return files;
-    if (commits === undefined || commits < 1 || commits > 20) return undefined;
-    const listed = await tracker.pullFiles(prNumber);
-    if (!listed) return undefined;
-    const recent = await git.recentCommitFiles(mergeSha, commits);
-    const wanted = new Set(listed);
-    const matched = recent.filter(({ path }) => wanted.has(path));
-    const seen = new Set(matched.map(({ path }) => path));
-    if (listed.some((path) => !seen.has(path))) return undefined;
-    return combineFiles(files, matched);
-  }
-
-  async function prepareFollowupResult(
-    { claim, proposal, files }: PublishRequest,
-    publication: Publication,
-    placesInRepo: ReturnType<typeof places>,
-    baseBranch: string,
-    prNumber: number,
-  ): Promise<Prepared> {
-    const { git, tracker } = placesInRepo;
-    const { workId, attempt, repo, baseSha } = claim;
-    const place = { git, tracker, directory, managedBase: baseBranch };
-    const { commits, ...prepared } = await prepareFollowup(
-      claim,
-      prNumber,
-      proposal,
-      files,
-      place,
-    );
-    const mergedFiles = await followupFiles(
-      placesInRepo,
-      prNumber,
-      baseSha,
-      commits,
-    );
-    const content = {
-      workId,
-      attempt,
-      repo,
-      forge: settings.forge,
-      baseSha,
-      commit: baseSha,
-      ...prepared,
-      files: mergedFiles ?? [],
-      preparedAtMs: now(),
-    };
-    if (!settings.approval || mergedFiles === undefined)
-      return publication.prepare(content);
-    return prepareGuarded(publication, content, await git.publicationPolicy());
-  }
-
   async function prepare(
     request: PublishRequest,
     publication: Publication,
@@ -301,19 +227,45 @@ export function createPublisher(options: PublisherOptions) {
         settings,
         now,
       });
-    const { git, forge } = placesInRepo;
+    const { git, forge, tracker } = placesInRepo;
     const defaultBranch = await forge.defaultBranch();
     const baseBranch = claim.baseBranch ?? defaultBranch;
     const { workId, attempt, followup } = claim;
-    if (followup)
-      return prepareFollowupResult(
-        request,
-        publication,
-        placesInRepo,
-        baseBranch,
-        followup.prNumber,
-      );
     const common = { workId, attempt, repo, forge: settings.forge, baseBranch };
+    if (followup) {
+      const place = { git, tracker, directory, managedBase: baseBranch };
+      const { commits, ...prepared } = await prepareFollowup(
+        claim,
+        followup.prNumber,
+        proposal,
+        files,
+        place,
+      );
+      const merged = await followupFiles(
+        placesInRepo,
+        followup.prNumber,
+        baseSha,
+        commits,
+      );
+      const content = {
+        workId,
+        attempt,
+        repo,
+        forge: settings.forge,
+        baseSha,
+        commit: baseSha,
+        ...prepared,
+        files: merged ?? [],
+        preparedAtMs: now(),
+      };
+      if (merged === undefined) return publication.prepare(content);
+      return prepareGuarded(
+        publication,
+        settings,
+        content,
+        settings.approval ? await git.publicationPolicy() : undefined,
+      );
+    }
     const draft = readProposal(claim, proposal, files);
     const { patch, patchDigest, title, body } = draft;
     const branch = attemptBranch(workId, attempt);
@@ -338,8 +290,12 @@ export function createPublisher(options: PublisherOptions) {
       files: made.files,
       preparedAtMs,
     };
-    if (!settings.approval) return publication.prepare(content);
-    return prepareGuarded(publication, content, await git.publicationPolicy());
+    return prepareGuarded(
+      publication,
+      settings,
+      content,
+      settings.approval ? await git.publicationPolicy() : undefined,
+    );
   }
 
   /** Whether the owner approves it first: only when a protected file changed. */
