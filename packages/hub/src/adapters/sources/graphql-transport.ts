@@ -35,7 +35,8 @@ const PROBE_QUERY = {
 } as const satisfies Record<SourceName, string>;
 
 const LINEAR_QUOTA_WINDOW_MS = 3_600_000;
-const DEFAULT_LINEAR_QUOTA_WAIT_MS = 300_000;
+const FIRST_LINEAR_WAIT_MS = 2_000;
+const MAX_LINEAR_WAIT_MS = 60_000;
 
 export interface GraphqlTransportOptions extends HttpOptions {
   readonly source: SourceName;
@@ -93,6 +94,7 @@ export function createGraphqlTransport(options: GraphqlTransportOptions): {
 } {
   const { source, key, token, clock } = options;
   let resetAtMs = 0;
+  let linearBackoffMs = FIRST_LINEAR_WAIT_MS;
   const quotaResetAtMs = () =>
     resetAtMs > 0 && resetAtMs > clock.wallMs() ? resetAtMs : undefined;
 
@@ -103,20 +105,20 @@ export function createGraphqlTransport(options: GraphqlTransportOptions): {
     const reset = quotaResetAtMs();
     if (reset !== undefined)
       return { kind: "refused", code: "quota-wait", resetAtMs: reset };
+    if (source !== "linear") return await send(options, request);
     const answer = await send(options, request);
-    if (
-      source !== "linear" ||
-      answer.kind !== "refused" ||
-      answer.code !== "quota-wait"
-    )
+    if (answer.kind === "success") linearBackoffMs = FIRST_LINEAR_WAIT_MS;
+    if (answer.kind !== "refused" || answer.code !== "quota-wait")
       return answer;
     const now = clock.wallMs();
-    const named = answer.resetAtMs ?? 0;
-    const nextReset =
-      named > now && named <= now + LINEAR_QUOTA_WINDOW_MS
-        ? named
-        : now + DEFAULT_LINEAR_QUOTA_WAIT_MS;
-    resetAtMs = Math.max(resetAtMs, nextReset);
+    const nextReset = answer.resetAtMs ?? now + linearBackoffMs;
+    // Readers that were under way together met one refusal, not several.
+    if (quotaResetAtMs() === undefined)
+      linearBackoffMs = Math.min(linearBackoffMs * 2, MAX_LINEAR_WAIT_MS);
+    resetAtMs = Math.max(
+      resetAtMs,
+      Math.min(nextReset, now + LINEAR_QUOTA_WINDOW_MS),
+    );
     return { ...answer, resetAtMs };
   }
 
@@ -132,6 +134,7 @@ export function createGraphqlTransport(options: GraphqlTransportOptions): {
       key,
       url: GRAPHQL_URL[source],
       ...admission,
+      ...(source === "linear" && { linearBackoffMs }),
       get authorization() {
         return source === "linear" ? authorization(source, token()) : initial;
       },
