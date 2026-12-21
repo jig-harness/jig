@@ -25,7 +25,9 @@ import {
   producerEvidenceGaps,
 } from "./records.ts";
 import {
+  type ArtifactSummary,
   githubFullRunFetcher,
+  type FullRunOutcome,
   producerJobsAtRevision,
   replayCommits,
 } from "./replay.ts";
@@ -427,13 +429,17 @@ describe("a completed full run's conclusion", () => {
         return { ok: false, stdout: "", stderr: "unexpected API request" };
       return { ok: true, stdout: JSON.stringify(body), stderr: "" };
     };
+    const downloads: Array<readonly ArtifactSummary[]> = [];
     const fetcher = githubFullRunFetcher(
       "example/repo",
       api,
       "token",
       undefined,
       {
-        download: () => ({ failures: recorded(LEG), gaps: [] }),
+        download: (_repository, artifacts) => {
+          downloads.push(artifacts);
+          return { failures: recorded(LEG), gaps: [] };
+        },
       },
     );
     return {
@@ -444,21 +450,49 @@ describe("a completed full run's conclusion", () => {
         new Map([[candidate.sha, emptySelection]]),
       ),
       calls,
+      downloads,
     };
   }
 
   test.each(["some_new_value", "neutral", "skipped"])(
     "a completed run with conclusion %s leaves the replay unverified",
     (conclusion) => {
-      const { result, calls } = replayConclusion(conclusion);
+      const { result, calls, downloads } = replayConclusion(conclusion);
       expect(result.entries[0]?.fullRun.status).toBe("unknown");
       expect(result.unverified).toHaveLength(1);
-      expect(result.unverified[0]?.reason).toContain("run 5");
-      expect(result.unverified[0]?.reason).toContain(conclusion);
+      expect(result.unverified[0]?.reason).toBe(
+        `full run 5 has an unrecognised conclusion \`"${conclusion}"\``,
+      );
       expect(result.entries[0]?.comparison).toBeUndefined();
       expect(calls).toHaveLength(1);
+      expect(downloads).toEqual([]);
     },
   );
+
+  test("a conclusion is shown as bounded literal text", () => {
+    const long = `**bold** ${"x".repeat(400)}`;
+    const { result } = replayConclusion(long);
+    const reason = result.unverified[0]?.reason ?? "";
+    expect(reason).toStartWith(
+      'full run 5 has an unrecognised conclusion `"**bold** xxx',
+    );
+    expect(reason).toEndWith("...`");
+    expect(reason.length).toBeLessThan(400);
+  });
+
+  test("an unknown outcome without a gap still leaves the replay unverified", () => {
+    const unknown: FullRunOutcome = { status: "unknown" };
+    const result = replayCommits(
+      ".",
+      [candidate],
+      () => unknown,
+      new Map([[candidate.sha, emptySelection]]),
+    );
+    expect(result.unverified).toHaveLength(1);
+    expect(result.unverified[0]?.reason).toBe(
+      "the full run's conclusion could not be classified",
+    );
+  });
 
   test.each([
     "failure",
@@ -468,17 +502,21 @@ describe("a completed full run's conclusion", () => {
     "startup_failure",
     "stale",
   ])("a completed run with conclusion %s is compared", (conclusion) => {
-    const { result } = replayConclusion(conclusion);
+    const { result, downloads } = replayConclusion(conclusion);
     expect(result.entries[0]?.fullRun.status).toBe("failed");
     expect(result.entries[0]?.comparison?.missedTests).toHaveLength(1);
+    expect(downloads).toEqual([
+      [{ id: 7, name: "selection-audit-results-linux" }],
+    ]);
   });
 
   test("a successful run passes without comparing failure records", () => {
-    const { result, calls } = replayConclusion("success");
+    const { result, calls, downloads } = replayConclusion("success");
     expect(result.entries[0]?.fullRun.status).toBe("passed");
     expect(result.unverified).toEqual([]);
     expect(result.entries[0]?.comparison).toBeUndefined();
     expect(calls).toHaveLength(1);
+    expect(downloads).toEqual([]);
   });
 });
 

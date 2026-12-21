@@ -10,6 +10,7 @@ import type { GhTransport } from "../../modules/M10-environments-deploy/referenc
 import { swallow } from "../../plugin/shared/errors.ts";
 import { git } from "../../tools/plugin/artifact.ts";
 import { RUN_STATUSES } from "../nightly/results.ts";
+import { code } from "../report-format.ts";
 import {
   type AuditComparison,
   batchReadAtRev,
@@ -115,6 +116,8 @@ function statusReason(fullRun: FullRunOutcome): string | undefined {
     return "no completed gates.yml push run on main was found";
   if (fullRun.status === "error")
     return `the full run could not be looked up: ${fullRun.error ?? "no detail"}`;
+  if (fullRun.status === "unknown" && !fullRun.evidenceGaps?.length)
+    return "the full run's conclusion could not be classified";
   if (fullRun.status === "failed" && !fullRun.failures)
     return "the full run failed with no failure records (artifacts missing or expired after 7 days)";
   return undefined;
@@ -228,7 +231,7 @@ export function replayCommits(
 
 const API_DEADLINE_MS = 30_000;
 
-const FULL_RUN_CONCLUSIONS = new Map<string | null, "passed" | "failed">([
+const FULL_RUN_CONCLUSIONS = new Map<string, "passed" | "failed">([
   ["success", "passed"],
   ["failure", "failed"],
   ["cancelled", "failed"],
@@ -245,6 +248,12 @@ interface WorkflowRunSummary {
   html_url?: string;
   run_attempt?: number;
 }
+
+/** A completed run, whose conclusion `isRunSummary` has already required to be a string. */
+type CompletedRunSummary = WorkflowRunSummary & { conclusion: string };
+
+const isCompletedRun = (r: WorkflowRunSummary): r is CompletedRunSummary =>
+  r.status === "completed";
 
 export interface ArtifactSummary {
   id: number;
@@ -328,7 +337,7 @@ function latestCompletedRun(
   repository: string,
   sha: string,
   api: GhTransport,
-): Lookup<WorkflowRunSummary | undefined> {
+): Lookup<CompletedRunSummary | undefined> {
   const what = `listing the gates.yml push runs for ${sha.slice(0, 12)}`;
   const res = api(
     [
@@ -340,9 +349,7 @@ function latestCompletedRun(
   if (!list.ok) return list;
   return {
     ok: true,
-    value: list.value
-      .filter((r) => r.status === "completed")
-      .sort((a, b) => b.id - a.id)[0],
+    value: list.value.filter(isCompletedRun).sort((a, b) => b.id - a.id)[0],
   };
 }
 
@@ -466,7 +473,7 @@ export function githubFullRunFetcher(
         status: "unknown",
         ...urlPart,
         evidenceGaps: [
-          `full run ${completed.id} has an unrecognised conclusion ${JSON.stringify(completed.conclusion)}`,
+          `full run ${completed.id} has an unrecognised conclusion ${code(JSON.stringify(completed.conclusion))}`,
         ],
       };
     if (status === "passed") return { status, ...urlPart };
