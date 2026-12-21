@@ -24,6 +24,7 @@ import {
   onlyTokenFile,
   readSettings,
   tokenUse,
+  SettingsProblem,
 } from "../publisher/settings.ts";
 import type { Finished, HostPorts } from "./attempt.ts";
 import type { HostConfig } from "./config.ts";
@@ -254,7 +255,8 @@ export function hostEffects(
       const record = await publisher
         .conflictRefusal({ claim, signal }, afterAdmission)
         .catch((error: unknown) => {
-          if (error instanceof Unanswered)
+          // Another owner's work goes on when this one's token cannot be used.
+          if (error instanceof Unanswered || error instanceof SettingsProblem)
             throw new ProgramFailed(error.message);
           throw error;
         });

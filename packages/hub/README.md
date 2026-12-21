@@ -823,7 +823,8 @@ To enable Merge when ready, set `pull_requests.merge.when_ready: true` in
 `.config/jig.yaml` on the pull request's base branch. The switch expires after
 seven days and follows repair pushes the Hub can prove for that pull request.
 
-Add a `merge` object to the private `publisher.json`. Set `dashboardOrigin`
+Add a `merge` object to the private `publisher.json`, whose repositories must
+then all belong to one owner. Set `dashboardOrigin`
 to the dashboard's HTTPS origin, `browserState` to the absolute path holding
 its browser authentication state, and `frontSecretFile` to the absolute path
 of the front's shared secret. Keep these paths and the merge token outside
