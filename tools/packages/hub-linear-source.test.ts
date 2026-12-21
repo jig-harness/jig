@@ -777,7 +777,14 @@ describe("Linear pickup offer rules (same rules as GitHub)", () => {
     async (_name, readIssue, outcome, reason) => {
       let claimed = 0;
       const events: { event: string; details?: object }[] = [];
-      const runner = { name: "claude", kind: "claude", slots: 1 } as Runner;
+      const runner: Runner = {
+        name: "claude",
+        kind: "claude",
+        model: "claude-sonnet-5-5",
+        procedure: "do-item",
+        minutes: 45,
+        slots: 1,
+      };
       const seats = openSeats(
         { runners: [runner], limit: 1 },
         () => true,

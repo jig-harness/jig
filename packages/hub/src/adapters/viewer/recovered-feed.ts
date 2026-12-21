@@ -32,6 +32,7 @@ import {
   type SnapshotRow,
   type WorkItem,
 } from "../../storage/index.ts";
+import { accountHealth } from "./account-budgets.ts";
 import { createHostCapacity, type FleetOptions } from "./host-capacity.ts";
 import { inConflict, isOpenPull } from "./merge-facts.ts";
 import { type BoundRepository, workRows } from "./work-rows.ts";
@@ -58,6 +59,10 @@ export interface RecoveredFeedOptions {
     | "snapshotPage"
     | "escalatedWork"
     | "quarantine"
+    | "accountReports"
+    | "pendingOfferHosts"
+    | "enrollments"
+    | "evaluatedCapacityWaits"
   > &
     FleetOptions["storage"];
   readonly repositories: readonly BoundRepository[];
@@ -73,11 +78,15 @@ export interface RecoveredFeedOptions {
 
 const healthStampOf = (health: ViewerHealthSummary) =>
   createHash("sha256").update(JSON.stringify(health)).digest("base64url");
-const watchesHealth = (views: readonly View[]) => views.includes("health");
+const watchesHealth = (views: readonly View[]) =>
+  views.includes("health") || views.includes("work");
 
 const PAGE = 50;
 /** Rows one snapshot may have. The Hub refuses more, and never cuts a list. */
-const MAX_ROWS = 2_000;
+const MAX_ROWS = 10_000;
+/** Changes one cursor may reach over. More end it, and a new snapshot is less
+ * to send. */
+const MAX_CHANGES = 2_000;
 /** Updates and removals in one part of a batch, as the contract allows. */
 const MAX_DELTAS = 200;
 const BATCH_LIFETIME_MS = 60_000;
@@ -183,6 +192,19 @@ export function createRecoveredFeed({
       degradedSources: [],
       escalatedEffects: 0,
     };
+    if (watchesHealth(views))
+      Object.assign(
+        summary,
+        accountHealth(
+          storage,
+          access,
+          repositories.filter(({ repoId }) =>
+            access.repositories.includes(repoId),
+          ),
+          views.includes("health"),
+          now(),
+        ),
+      );
     if (!canSeeHealth(access, views)) return summary;
     const repositoryIds = visible(access);
     const sourceBudgetWaits = budgetHealth?.(repositoryIds);
@@ -441,7 +463,7 @@ export function createRecoveredFeed({
     const deltas = [...changes.work]
       .map((entry) => deltaOf(access, query, repositoryIds, entry, nowMs))
       .filter((delta) => delta !== undefined);
-    return deltas.length > MAX_ROWS
+    return deltas.length > MAX_CHANGES
       ? undefined
       : { nowMs, position: changes.position, deltas };
   }

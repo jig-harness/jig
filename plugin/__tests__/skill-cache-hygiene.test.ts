@@ -1,7 +1,9 @@
 /**
  * Prompt-cache and discovery-budget hygiene for shipped plugin skills:
  * - No SKILL.md contains literal `$ARGUMENTS`, which triggers mid-body
- *   substitution and invalidates the KV-cache prefix for every byte after it.
+ *   substitution and invalidates the
+ *   [prompt-cache prefix](../../GLOSSARY.md#prompt-cache-prefix) for every
+ *   byte after it.
  * - Explicit-only heavy workflows declare
  *   `disable-model-invocation: true` so they do not consume the always-loaded
  *   discovery listing.

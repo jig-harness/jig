@@ -26,6 +26,7 @@ import {
   compareKeys,
   matches,
   orderOf,
+  searchFilter,
   type SortKey,
   sortKey,
 } from "./work-query.ts";
@@ -55,7 +56,7 @@ interface ListCursor {
 const PAGE = 50;
 /** Items one filter or order may read. The Hub refuses more, and never judges
  * a part of them as if it were all. */
-const MAX_ITEMS = 2_000;
+const MAX_ITEMS = 10_000;
 /** How long the contract keeps ended work in the list. */
 const RECENTLY_DONE_MS = 14 * 24 * 60 * 60 * 1_000;
 
@@ -66,7 +67,7 @@ export function createRecoveredWorkList({
   recoveryEpoch,
   now,
 }: RecoveredWorkListOptions) {
-  const { visible, rowOf } = workRows({ storage, repositories });
+  const { names, visible, rowOf } = workRows({ storage, repositories });
   const cursors = viewerCursors(cursorKey);
 
   function opened(
@@ -99,10 +100,20 @@ export function createRecoveredWorkList({
     const { repoIds, ...others } = filter;
     const nowMs = now();
     const whole = sort || pageCursor || Object.keys(others).length;
+    const search = searchFilter(others);
     const found = storage.openWorkItems(
       visible(access, repoIds),
       whole ? MAX_ITEMS : limit,
       filter.includeRecentlyDone ? nowMs - RECENTLY_DONE_MS : undefined,
+      search && {
+        linkedIssueRepositories:
+          others.issueKeys || others.epicIds ? visible(access) : undefined,
+        matches: ({ repositoryId, ...fields }, mayHaveLinkedIssues) =>
+          search(
+            { ...fields, repoId: names.get(repositoryId) ?? "" },
+            mayHaveLinkedIssues,
+          ),
+      },
     );
     if (whole && found.total > MAX_ITEMS) return undefined;
     const rows = found.items.flatMap((work) => {
