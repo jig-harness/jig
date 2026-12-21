@@ -19,6 +19,7 @@ import {
   openSlots,
   type Slot,
 } from "../../packages/dispatcher/src/host/slot.ts";
+import { measuredIn } from "../../packages/dispatcher/src/host/usage.ts";
 import {
   attemptWorkspace,
   OUTPUT,
@@ -160,6 +161,19 @@ async function runPickup(
     }),
   );
   writeFileSync(join(files, "a.patch"), patchBytes);
+  // As the harness leaves it.
+  writeFileSync(
+    join(root, "usage.json"),
+    JSON.stringify({
+      schema: "jig-attempt-usage/v1",
+      workId: grant.workId,
+      attempt: grant.attempt,
+      stage: "pickup.execute",
+      coverage: "complete",
+      includesChildren: true,
+      usage: usage(),
+    }),
+  );
   writeFileSync(join(files, "pr.json"), draftBytes);
   await effects.finish({
     offer,
@@ -192,6 +206,7 @@ async function runPickup(
         usage: usage(),
       },
     },
+    measured: measuredIn(root, grant),
     files,
     signal,
     obstacle: () => undefined,

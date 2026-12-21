@@ -27,7 +27,6 @@ import { driveOrder } from "../drives/order.ts";
 import {
   type Grant,
   type HostHub,
-  isDisowned,
   mayAnswerLater,
   type ReleaseReason,
 } from "./hub.ts";
@@ -45,6 +44,8 @@ import {
   pause,
   untilAnswered,
   untilRead,
+  fewTimes,
+  untilSettled,
 } from "./lease.ts";
 import { type Group, openGroup, ProgramFailed } from "./process.ts";
 import { LinearRateLimited } from "../publisher/problem.ts";
@@ -61,6 +62,8 @@ import { outsideRoute, type Route, stageOf } from "./runner-choice.ts";
 import type { Runners } from "./runners.ts";
 import type { Seat, Seats } from "./seats.ts";
 import { launchedHeld, type Offer, type Slot, type Slots } from "./slot.ts";
+import type { Measured } from "./usage.ts";
+import { measuredIn, unreported, usageRequest } from "./usage.ts";
 import {
   attemptWorkspace,
   type Evidence,
@@ -170,6 +173,8 @@ export interface HostPorts {
   /** Publish what an attempt proposed and tell the hub its result. Returns
    * early when the attempt's signal ends. */
   readonly finish: (finished: Finished) => Promise<void>;
+  /** Tell the hub what an attempt used that ended without a report. */
+  readonly measure?: (grant: Grant, measured: Measured) => Promise<void>;
   /** Why this host could not publish the work of an offer, or undefined. */
   readonly refuses?: (offer: Offer) => string | undefined;
   /** Whether the next process of this host can publish a result that this one
@@ -425,7 +430,9 @@ export function hostAttempts(
     grant: Grant,
     reason: ReleaseReason,
   ) {
-    slot.write({ phase: "ending", offer, grant, reason });
+    // Read before the attempt's directory goes.
+    const measured = unreported(slot.read(), rootOf(grant), grant, reason);
+    slot.write({ phase: "ending", offer, grant, reason, measured });
     ports.over?.(grant);
     try {
       await workspaceOf(offer, grant).remove();
@@ -434,25 +441,27 @@ export function hostAttempts(
       log("cleanup-failed", { workId: grant.workId, reason: String(error) });
     }
     const { workId, attempt } = grant;
-    try {
-      await untilAnswered(async () => {
+    const refused = (event: string) => (code: string) =>
+      log(event, { workId, attempt, code });
+    // After a refusal the hub ended the lease already: nothing to give back.
+    const isBack = await untilSettled(
+      async () => {
         // The worker may have exited while the Hub was unreachable. Replay its
         // journaled proof before releasing the lease and its targets.
         await ports.ledger?.recover();
         await hub.release(grant, reason);
-      }, shutdown);
-      log("released", { workId, attempt, reason });
-    } catch (error) {
-      // A fenced process leaves the lease to the one that comes after it.
-      if (
-        !(error instanceof HubRefusal) ||
-        mayAnswerLater(error) ||
-        isDisowned(error)
-      )
-        throw error;
-      // The hub ended the lease already, so there is nothing to give back.
-      log("release-refused", { workId, attempt, code: error.code });
-    }
+      },
+      shutdown,
+      refused("release-refused"),
+    );
+    if (isBack) log("released", { workId, attempt, reason });
+    // The lease is back by now, so this report ends nothing.
+    if (measured)
+      await untilSettled(
+        fewTimes(async () => ports.measure?.(grant, measured)),
+        shutdown,
+        refused("usage-refused"),
+      );
     slot.clear();
   }
 
@@ -690,7 +699,7 @@ export function hostAttempts(
             session = await startHarness(
               config.harness,
               rootOf(grant),
-              signIn,
+              { ...signIn, ...usageRequest(rootOf(grant)) },
               group && { group, clock },
               config.git,
               workflowPushMissingFromFile(config.publisherFile, offer.repo)
@@ -874,6 +883,7 @@ export function hostAttempts(
     if (mismatch) throw new ProgramFailed(mismatch);
     lease.workerEnded();
     const { obstacle, renewNow: recheck } = lease;
+    const measured = measuredIn(rootOf(grant), grant);
     const files = join(config.unpublished, grant.leaseId);
     // The attempt's directory goes with the attempt, whatever ends it.
     if (answer.kind === "proposed") {
@@ -886,6 +896,7 @@ export function hostAttempts(
         grant,
         answer,
         ...executionDetails(hub, order.payload.execution, exitCode, elapsedMs),
+        measured,
         files,
         signal,
         obstacle,

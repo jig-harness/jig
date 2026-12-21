@@ -9,6 +9,11 @@ import { parseHostConfig } from "../../packages/dispatcher/src/host/config.ts";
 import type { HostHub } from "../../packages/dispatcher/src/host/hub.ts";
 import { hostEffects } from "../../packages/dispatcher/src/host/publication.ts";
 import type { PublishRequest } from "../../packages/dispatcher/src/publisher/publish.ts";
+import {
+  hubResults,
+  proposalResult,
+  terminalResult,
+} from "../../packages/dispatcher/src/publisher/results.ts";
 import { HubRefusal } from "../../packages/protocol/src/enrollment-failure.ts";
 import {
   BRANCH,
@@ -267,4 +272,26 @@ test("a kept result that the Hub refuses ends its lease and not its host", async
   // The Hub no longer takes this host for its own, so its process ends.
   code = "credential-revoked";
   await expect(resumed()).rejects.toThrow("No");
+});
+
+test("a proposal that the Hub holds in the words of an earlier release counts as told", async () => {
+  await using host = publisherScratch();
+  const request = roundOf(host);
+  await expect(host.start({ report: kill }).publish(request)).rejects.toThrow(
+    Killed,
+  );
+  const [record] = new Bun.Glob(
+    "publisher/publications/*/prepared.json",
+  ).scanSync(host.state);
+  assert(record);
+  const prepared = JSON.parse(readFileSync(join(host.state, record), "utf8"));
+  const report = hubResults(
+    {
+      signed: () => Promise.reject(new HubRefusal("key-reused", "No")),
+    } as unknown as Parameters<typeof hubResults>[0],
+    () => ({}) as ReturnType<Parameters<typeof hubResults>[1]>,
+  );
+  await report(proposalResult(request, prepared, false, false));
+  const end = { end: { state: "failed", reason: "No" }, endedAtMs: 1 } as const;
+  await expect(report(terminalResult(request, end))).rejects.toThrow("No");
 });
