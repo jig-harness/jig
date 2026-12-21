@@ -1,9 +1,11 @@
 // Scope: whether a signed file of a rolling upgrade is believed: its shape, its
 // signature by a pinned key, and what its contents must prove.
 import { canonicalDigest } from "../effect-journal.ts";
+import { sameKind } from "./combination.ts";
 import {
   type ComponentName,
   FRESHNESS_SCHEMA,
+  type HostSet,
   RELEASE_MANIFEST_SCHEMA,
   type ReleaseManifest,
   type Revocation,
@@ -14,6 +16,7 @@ import {
   SIGNED_TRANSITION,
   type Transition,
   TRANSITION_SCHEMA,
+  type TransitionEdge,
   type TransitionStep,
 } from "./schemas.ts";
 import { signatureProblem, type TrustRoot } from "./signature.ts";
@@ -99,24 +102,48 @@ const REQUIRED_EVIDENCE = [
   "expiredSessionRejected",
 ] as const;
 
-function edgeProblem(
-  { edges, evidence }: Transition,
-  names: ReadonlySet<string>,
+const dispatchersOf = ({ hosts }: TransitionStep) =>
+  [...new Set(hosts.map(({ dispatcher }) => dispatcher))].toSorted().join();
+
+/** Whether an edge asks for what it changes: another Hub takes a handover, with
+ * the hosts left as they are, and another dispatcher takes a drained host. */
+function moveProblem(
+  { requiresDrain, requiresHubHandover }: TransitionEdge,
+  from: TransitionStep,
+  to: TransitionStep,
 ): string | undefined {
-  for (const {
-    fromStep,
-    toStep,
-    direction,
-    exercised,
-    readableBothWays,
-  } of edges) {
+  if ((from.hub !== to.hub) !== requiresHubHandover)
+    return requiresHubHandover
+      ? "asks for a Hub handover and changes no Hub"
+      : "changes the Hub without a handover";
+  if (
+    requiresHubHandover &&
+    canonicalDigest(from.hosts) !== canonicalDigest(to.hosts)
+  )
+    return "changes the Hub and its hosts at once";
+  return dispatchersOf(from) !== dispatchersOf(to) && !requiresDrain
+    ? "changes the dispatcher of a host that is not drained"
+    : undefined;
+}
+
+function edgeProblem({
+  steps,
+  edges,
+  evidence,
+}: Transition): string | undefined {
+  const named = new Map(steps.map((step) => [step.step, step]));
+  for (const move of edges) {
+    const { fromStep, toStep, direction, exercised, readableBothWays } = move;
     const edge = `${fromStep} to ${toStep}`;
-    if (!names.has(fromStep) || !names.has(toStep) || fromStep === toStep)
+    const [from, to] = [named.get(fromStep), named.get(toStep)];
+    if (!from || !to || from === to)
       return `${edge} is not between two of its steps`;
     if (!exercised) return `${edge} was not exercised`;
     if (direction === "reverse" && !evidence.reverseAgainstTargetState)
       return `${edge} was not tested against what the newer release wrote`;
     if (!readableBothWays) return `${edge} is not readable in both directions`;
+    const problem = moveProblem(move, from, to);
+    if (problem) return `${edge} ${problem}`;
   }
   return undefined;
 }
@@ -146,7 +173,13 @@ function evidenceProblem(transition: Transition): string | undefined {
   if (platform) return `it was not tested on ${platform}`;
   const cut = unreachable(transition);
   if (cut) return `no forward edges lead to step ${cut}`;
-  return edgeProblem(transition, names);
+  // A host moves to the one set of its kind.
+  const unclear = steps.find(({ hosts }) =>
+    hosts.some((host, at) => hosts.slice(0, at).some((o) => sameKind(o, host))),
+  );
+  if (unclear)
+    return `step ${unclear.step} lists two sets for one kind of host`;
+  return edgeProblem(transition);
 }
 
 export interface VerifiedTransition {
@@ -187,40 +220,36 @@ interface Named {
   readonly toolId?: string;
 }
 
-type StepHost = Pick<
-  TransitionStep,
-  "dispatcher" | "harness" | "integration" | "plugin" | "toolPlugins"
->;
+/** The packages of a host, each plugin with the tool it is for. */
+const hostPackages = (host: HostSet): readonly Named[] => [
+  { component: "dispatcher", digest: host.dispatcher },
+  { component: "harness", digest: host.harness },
+  ...(host.integration
+    ? [{ component: "integration", digest: host.integration } as const]
+    : []),
+  ...Object.entries(host.plugins).map(([toolId, digest]) => ({
+    component: "plugin" as const,
+    digest,
+    toolId,
+  })),
+];
 
-/** The packages of a host, a plugin with the tool it is for. */
-const hostPackages = (host: StepHost): readonly Named[] =>
-  [
-    { component: "dispatcher", digest: host.dispatcher } as const,
-    { component: "harness", digest: host.harness } as const,
-    { component: "integration", digest: host.integration } as const,
-    { component: "plugin", digest: host.plugin } as const,
-    ...Object.entries(host.toolPlugins ?? {}).map(([toolId, digest]) => ({
-      component: "plugin" as const,
-      digest,
-      toolId,
-    })),
-  ].filter(({ digest }) => digest !== "absent-optional");
+const stepPackages = (step: TransitionStep): readonly Named[] => [
+  { component: "hub", digest: step.hub },
+  { component: "app", digest: step.app },
+  ...(step.front ? [{ component: "front", digest: step.front } as const] : []),
+  ...step.hosts.flatMap(hostPackages),
+];
 
-const ownPackages = (step: TransitionStep): readonly Named[] =>
-  [
-    { component: "hub", digest: step.hub } as const,
-    { component: "app", digest: step.app } as const,
-    { component: "front", digest: step.front } as const,
-    ...hostPackages(step),
-  ].filter(({ digest }) => digest !== "absent-optional");
-
-const lists = ({ components }: ReleaseManifest, named: Named): boolean =>
-  components.some(
-    ({ component, digest, toolId }) =>
-      component === named.component &&
-      digest === named.digest &&
-      (toolId ?? named.toolId) === named.toolId,
-  );
+/** A plugin that a release lists for one tool is not that of another tool. One
+ * that it lists for no tool is the same for each. */
+const isListed = (
+  { component, digest, toolId }: ReleaseManifest["components"][number],
+  named: Named,
+): boolean =>
+  component === named.component &&
+  digest === named.digest &&
+  (toolId ?? named.toolId) === named.toolId;
 
 /** A package that a release lists and the step of that release leaves out. */
 const leftOut = (
@@ -228,15 +257,7 @@ const leftOut = (
   { components }: ReleaseManifest,
 ): string | undefined =>
   components.find(
-    ({ component, digest, toolId }) =>
-      !ownPackages(step).some(
-        (named) =>
-          named.component === component &&
-          named.digest === digest &&
-          (toolId === undefined ||
-            named.toolId === undefined ||
-            named.toolId === toolId),
-      ),
+    (listed) => !stepPackages(step).some((named) => isListed(listed, named)),
   )?.component;
 
 /** Why a transition does not lead from one of these releases to the other. Its
@@ -265,9 +286,11 @@ export function releaseProblem(
     const both = [source.manifest, target.manifest];
     const own = both.slice(at === steps.length - 1 ? 1 : 0, at === 0 ? 1 : 2);
     const from = (releases: readonly ReleaseManifest[]) => (named: Named) =>
-      !releases.some((release) => lists(release, named));
+      !releases.some(({ components }) =>
+        components.some((listed) => isListed(listed, named)),
+      );
     const foreign =
-      ownPackages(step).find(from(own)) ??
+      stepPackages(step).find(from(own)) ??
       (step.otherHosts ?? []).flatMap(hostPackages).find(from(both));
     if (foreign)
       return `${foreign.component} ${foreign.digest} of step ${step.step} is not in the release it should come from`;

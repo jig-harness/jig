@@ -14,12 +14,11 @@ import {
   literal,
   nullable,
   type ReadShape,
-  recordOf,
   safeInt,
   type ShapeReader,
   text,
-  unionOf,
 } from "./shape.ts";
+import { HOST_OPTIONS, HOST_PACKAGES } from "./schemas.ts";
 
 export const HELLO_V2_PATH = "/v1/hello";
 export const SWITCH_PATH = "/v1/rollout/switch";
@@ -27,17 +26,11 @@ export const SWITCH_PATH = "/v1/rollout/switch";
 const digest = text(DIGEST_PATTERN);
 const id = text(IDENTIFIER_PATTERN);
 const step = text(/^[a-z][a-z0-9-]{0,63}$/);
-const TOOL = /^[a-z][a-z0-9-]{0,31}$/;
 
 /** What the host measured of its own installation when it started. */
 const INSTALLED = closed(
-  {
-    platform: text(/^[a-z][a-z0-9-]{1,31}$/),
-    dispatcher: digest,
-    harness: digest,
-    plugins: recordOf(TOOL, digest, 16),
-  },
-  { integration: digest },
+  { platform: text(/^[a-z][a-z0-9-]{1,31}$/), ...HOST_PACKAGES },
+  HOST_OPTIONS,
 );
 export type InstalledPackages = ReadShape<typeof INSTALLED>;
 
@@ -101,8 +94,6 @@ const SWITCH_REQUEST = closed({
 });
 export type SwitchRequest = ReadShape<typeof SWITCH_REQUEST>;
 
-const TESTED = unionOf(literal("absent-optional"), digest);
-
 /** One permission for one switch: exactly these packages, until it ends. */
 const SWITCH_REPLY = closed({
   kind: literal("rollout.switch"),
@@ -114,15 +105,7 @@ const SWITCH_REPLY = closed({
     permissionId: id,
     generation: safeInt(1),
     targetManifestDigest: digest,
-    packages: closed(
-      {
-        dispatcher: digest,
-        harness: digest,
-        plugin: TESTED,
-        integration: TESTED,
-      },
-      { toolPlugins: recordOf(TOOL, TESTED, 16) },
-    ),
+    packages: closed(HOST_PACKAGES, HOST_OPTIONS),
     serverTimeMs: safeInt(1),
   }),
 });

@@ -21,6 +21,7 @@ import {
 } from "../../../packages/protocol/src/rolling-upgrade/host-messages.ts";
 import {
   DAY,
+  hostSet,
   manifestOf,
   NOW,
   packageSet,
@@ -111,7 +112,7 @@ test("a transition needs its dates, a new sequence and complete evidence", () =>
     { edges: edges.map((edge) => ({ ...edge, readableBothWays: false })) },
     { edges: edges.map((edge) => ({ ...edge, toStep: "elsewhere" })) },
     // The way back was not tested against what the newer release wrote.
-    { edges: [...edges, { ...edges[0], ...back }] as Transition["edges"] },
+    { edges: [...edges, { ...edges.at(-1), ...back }] as Transition["edges"] },
     { edges: edges.map((edge) => ({ ...edge, exercised: false })) },
     // The last step stands alone.
     { edges: edges.slice(0, -1) },
@@ -145,9 +146,17 @@ test("a transition leads from its first release to its second one", () => {
     "leaves out the plugin",
   );
   // Its ends run every package of their release, and one of the other as well.
-  const extra = (at: number, plugin: string) =>
+  const extra = (at: number, codex: string) =>
     steps.map((step, index) =>
-      index === at ? { ...step, toolPlugins: { codex: plugin } } : step,
+      index === at
+        ? {
+            ...step,
+            hosts: step.hosts.map((host) => ({
+              ...host,
+              plugins: { ...host.plugins, codex },
+            })),
+          }
+        : step,
     );
   expect(problemOf({ steps: extra(0, next.plugin) })).toContain(next.plugin);
   expect(problemOf({ steps: extra(steps.length - 1, old.plugin) })).toContain(
@@ -156,14 +165,7 @@ test("a transition leads from its first release to its second one", () => {
   const other = packageSet("C");
   const smuggled = steps.map((step) => ({
     ...step,
-    otherHosts: [
-      {
-        dispatcher: old.dispatcher,
-        harness: other.harness,
-        plugin: old.plugin,
-        integration: "absent-optional" as const,
-      },
-    ],
+    otherHosts: [hostSet({ ...old, harness: other.harness })],
   }));
   expect(problemOf({ steps: smuggled })).toContain(other.harness);
 });
@@ -171,9 +173,10 @@ test("a transition leads from its first release to its second one", () => {
 test("a step cannot leave out a package that its release lists", () => {
   const { steps } = transition;
   const without = (at: number) =>
-    steps.map((step, index) =>
-      index === at ? { ...step, front: "absent-optional" as const } : step,
-    );
+    steps.map((step, index) => {
+      const { front: _front, ...rest } = step;
+      return index === at ? rest : step;
+    });
   expect(problemOf({ steps: without(steps.length - 1) })).toContain("front");
   expect(problemOf({ steps: without(0) })).toContain("front");
   expect(problemOf({ steps: without(3) })).toBeUndefined();
@@ -197,13 +200,16 @@ test("a plugin listed for one tool is not listed for others", () => {
       },
     ],
   });
-  const lastWith = (toolPlugins: Record<string, string>) =>
+  const lastWith = (tools: Record<string, string>) =>
     problemOf(
       {
         targetManifestDigest: to.digest,
         steps: transition.steps.map((step, at, all) =>
           at === all.length - 1
-            ? { ...step, plugin: "absent-optional", toolPlugins }
+            ? {
+                ...step,
+                hosts: step.hosts.map((host) => ({ ...host, plugins: tools })),
+              }
             : step,
         ),
       },
@@ -248,48 +254,64 @@ test("only a listed combination is allowed, never one inferred from pairs", () =
   ).toEqual([]);
 });
 
-test("a tool with a plugin of its own is held to that plugin", () => {
+test("a host with other tools, or without the poller, is another set", () => {
   const codex = packageSet("codex").plugin;
-  const steps = transition.steps.map((step) => ({
-    ...step,
-    toolPlugins: { codex },
-    otherHosts: [],
-  }));
-  const own = { ...transition, steps };
-  const set = running({ plugins: { "claude-code": old.plugin, codex } });
-  expect(testedAt(own, set)).not.toEqual([]);
-  expect(testedAt(own, { ...set, plugins: { codex: old.plugin } })).toEqual([]);
+  const both = { "claude-code": old.plugin, codex };
+  const only = (...hosts: Transition["steps"][number]["hosts"]) => ({
+    ...transition,
+    steps: transition.steps.map((step) => ({
+      ...step,
+      hosts,
+      otherHosts: [],
+    })),
+  });
+  const { integration } = old;
+  const listed = only({ ...hostSet(old, integration), plugins: both });
+  const set = running({ plugins: both, integration });
+  expect(testedAt(listed, set)).not.toEqual([]);
+  // Each tool alone, the poller missing, or the plugins the other way round.
+  const { integration: _poller, ...unpolled } = set;
+  for (const other of [
+    { ...set, plugins: { codex } },
+    { ...set, plugins: { "claude-code": old.plugin } },
+    { ...set, plugins: {} },
+    { ...set, plugins: { "claude-code": codex, codex: old.plugin } },
+    { ...set, integration: next.integration },
+    unpolled,
+  ])
+    expect(testedAt(listed, other)).toEqual([]);
+  expect(testedAt(only(hostSet(old, integration)), running())).toEqual([]);
 });
 
-test("a package that a host lacks passes only where that set lacked it", () => {
-  const steps = transition.steps.map((step) => ({
-    ...step,
-    testedWithout: [],
-    // Another set without a poller says nothing about this one.
-    otherHosts: [
-      {
-        dispatcher: next.dispatcher,
-        harness: old.harness,
-        plugin: old.plugin,
-        integration: old.integration,
-        testedWithout: ["integration" as const],
-      },
-    ],
-  }));
-  const present = { ...transition, steps };
-  expect(testedAt(present, running())).toEqual([]);
+test("an edge asks for the drain or the handover that it needs", () => {
+  const { edges, steps } = transition;
+  const edited = (toStep: string, change: Partial<(typeof edges)[number]>) =>
+    checked({
+      edges: edges.map((edge) =>
+        edge.toStep === toStep ? { ...edge, ...change } : edge,
+      ),
+    });
+  const none = "incomplete-evidence";
+  expect(edited("dispatcher", { requiresDrain: false })).toBe(none);
+  expect(edited("harness", { requiresDrain: true })).toBe("ok");
+  expect(edited("writer", { requiresHubHandover: false })).toBe(none);
+  expect(edited("harness", { requiresHubHandover: true })).toBe(none);
+  // From the baseline to the dispatcher of the next release in one move.
+  const [first] = steps;
+  const jump = { ...edges[0], toStep: "dispatcher" } as (typeof edges)[number];
+  expect(first?.step).toBe("baseline");
+  expect(checked({ edges: [...edges, { ...jump, requiresDrain: true }] })).toBe(
+    none,
+  );
+  // Two sets for a host with the same tools leave open which one it installs.
   expect(
-    testedAt(present, running({ integration: old.integration })),
-  ).not.toEqual([]);
-  expect(testedAt(transition, running({ plugins: {} }))).toEqual([]);
-  const none = steps.map((step) => ({
-    ...step,
-    plugin: "absent-optional" as const,
-    integration: "absent-optional" as const,
-  }));
-  expect(
-    testedAt({ ...transition, steps: none }, running({ plugins: {} })),
-  ).not.toEqual([]);
+    checked({
+      steps: steps.map((step) => ({
+        ...step,
+        hosts: [...step.hosts, ...step.hosts.slice(0, 1)],
+      })),
+    }),
+  ).toBe(none);
 });
 
 test("a host stands only at the steps whose own packages it runs", () => {
@@ -388,8 +410,7 @@ test("a switch reply names every package to install", () => {
       packages: {
         dispatcher: next.dispatcher,
         harness: old.harness,
-        plugin: old.plugin,
-        integration: "absent-optional",
+        plugins: { "claude-code": old.plugin },
       },
       serverTimeMs: NOW,
     },

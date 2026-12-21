@@ -29,6 +29,17 @@ export const packageSet = (release: string): PackageSet =>
     COMPONENT_NAMES.map((name) => [name, canonicalDigest([name, release])]),
   ) as PackageSet;
 
+/** A host with one tool, and with the poller or without it. */
+export const hostSet = (
+  { dispatcher, harness, plugin }: PackageSet,
+  integration?: string,
+) => ({
+  dispatcher,
+  harness,
+  plugins: { "claude-code": plugin },
+  ...(integration ? { integration } : {}),
+});
+
 /** The design's rows: which packages are new at each step. */
 const ROWS: readonly (readonly [string, readonly ComponentName[]])[] = [
   ["baseline", []],
@@ -70,24 +81,20 @@ export function stepsBetween(
   const running = { ...source };
   return ROWS.map(([step, moved]) => {
     for (const name of moved) running[name] = target[name];
-    const { hub, app, front, dispatcher, harness, plugin, integration } =
-      running;
-    const before = {
-      dispatcher: source.dispatcher,
-      harness: source.harness,
-      plugin: source.plugin,
-      integration: source.integration,
-      testedWithout: ["integration" as const],
-    };
+    const { hub, app, front, integration } = running;
     return {
-      ...{ step, hub, app, front, dispatcher, harness, plugin, integration },
+      ...{ step, hub, app, front },
+      // Only one host of a fleet runs the poller.
+      hosts: [hostSet(running, integration), hostSet(running)],
       hostExchangeVersions: [1, 2],
       viewerExchangeVersions: [1],
       schemaVersions,
-      // Only one host of a fleet runs the poller.
-      testedWithout: ["integration" as const],
       // Old hosts were tested beside each later step.
-      otherHosts: [before, { ...before, integration: target.integration }],
+      otherHosts: [
+        hostSet(source, source.integration),
+        hostSet(source, target.integration),
+        hostSet(source),
+      ],
     };
   });
 }

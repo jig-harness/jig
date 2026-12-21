@@ -2,20 +2,15 @@
 // together. Only a listed step answers that: two pairs that each work prove
 // nothing about the three.
 import type {
+  HostSet,
   Revocation,
-  TestedDigest,
   Transition,
   TransitionStep,
 } from "./schemas.ts";
 
 /** What a host reported, with the Hub's own package and schema. */
-export interface RunningSet {
+export interface RunningSet extends HostSet {
   readonly hub: string;
-  readonly dispatcher: string;
-  readonly harness: string;
-  /** Each installed tool's plugin. */
-  readonly plugins: Readonly<Record<string, string>>;
-  readonly integration?: string;
   readonly platform: string;
   readonly exchangeVersion: number;
   readonly schemaVersion: number;
@@ -54,52 +49,21 @@ export const packagesOf = (set: RunningSet): readonly string[] => [
   ...(set.integration ? [set.integration] : []),
 ];
 
-type HostSet = Pick<
-  TransitionStep,
-  | "dispatcher"
-  | "harness"
-  | "plugin"
-  | "integration"
-  | "toolPlugins"
-  | "testedWithout"
->;
 type Tested = Pick<Transition, "steps" | "platforms">;
 
-function isTestedHost(
-  host: HostSet,
-  { dispatcher, harness, integration, plugins }: RunningSet,
-): boolean {
-  const { plugin, toolPlugins = {}, testedWithout = [] } = host;
-  /** A package that the host lacks passes only where this set was tested
-   * without it. */
-  const isTested = (
-    component: "integration" | "plugin",
-    tested: TestedDigest,
-    installed: string | undefined,
-  ) =>
-    installed === undefined
-      ? tested === "absent-optional" || testedWithout.includes(component)
-      : tested === installed;
-  const tools = [
-    ...new Set([...Object.keys(plugins), ...Object.keys(toolPlugins)]),
-  ];
-  return (
-    host.dispatcher === dispatcher &&
-    host.harness === harness &&
-    isTested("integration", host.integration, integration) &&
-    (tools.length > 0
-      ? tools.every((tool) =>
-          isTested(
-            "plugin",
-            Object.hasOwn(toolPlugins, tool)
-              ? (toolPlugins[tool] ?? plugin)
-              : plugin,
-            Object.hasOwn(plugins, tool) ? plugins[tool] : undefined,
-          ),
-        )
-      : isTested("plugin", plugin, undefined))
-  );
-}
+const toolsOf = ({ plugins }: HostSet) => Object.keys(plugins).toSorted();
+
+/** Whether two hosts have the same tools, and both a poller or neither. */
+export const sameKind = (one: HostSet, other: HostSet): boolean =>
+  toolsOf(one).join() === toolsOf(other).join() &&
+  (one.integration === undefined) === (other.integration === undefined);
+
+const sameSet = (one: HostSet, other: HostSet): boolean =>
+  sameKind(one, other) &&
+  one.dispatcher === other.dispatcher &&
+  one.harness === other.harness &&
+  one.integration === other.integration &&
+  toolsOf(one).every((tool) => one.plugins[tool] === other.plugins[tool]);
 
 const matching = (
   { steps, platforms }: Tested,
@@ -112,15 +76,22 @@ const matching = (
       step.hub === set.hub &&
       step.hostExchangeVersions.includes(set.exchangeVersion) &&
       step.schemaVersions.includes(set.schemaVersion) &&
-      hostsOf(step).some((host) => isTestedHost(host, set)),
+      hostsOf(step).some((host) => sameSet(host, set)),
   );
 
-/** The steps at which this set was tested, as the step's own or beside it. None
- * means that the set may not run. */
+/** The steps at which this set was tested, as a host of the step or beside them.
+ * None means that the set may not run. */
 export const testedAt = (transition: Tested, set: RunningSet) =>
-  matching(transition, set, (step) => [step, ...(step.otherHosts ?? [])]);
+  matching(transition, set, (step) => [
+    ...step.hosts,
+    ...(step.otherHosts ?? []),
+  ]);
 
-/** The steps whose own set this is: how far the host itself has come. It can be
- * several, when a step between them changed a package that no host runs. */
+/** The steps whose host this is: how far the host itself has come. It can be
+ * several, when a step between them changed a package that this host lacks. */
 export const standsAt = (transition: Tested, set: RunningSet) =>
-  matching(transition, set, (step) => [step]);
+  matching(transition, set, ({ hosts }) => hosts);
+
+/** What a host of this kind runs once it is at `step`. */
+export const hostAt = ({ hosts }: TransitionStep, of: HostSet) =>
+  hosts.find((host) => sameKind(host, of));

@@ -15,7 +15,6 @@ import {
   safeInt,
   SIGNATURE_PATTERN,
   text,
-  unionOf,
   VERSION_PATTERN,
 } from "./shape.ts";
 
@@ -83,40 +82,34 @@ export const SIGNED_MANIFEST = closed({
 });
 export type SignedReleaseManifest = ReadShape<typeof SIGNED_MANIFEST>;
 
-/** The exact digest that was tested, or that the package was absent. */
-const TESTED = unionOf(literal("absent-optional"), digest);
-export type TestedDigest = ReadShape<typeof TESTED>;
-
-const hostSet = {
+/** What one host runs: each tool's plugin by the name of the tool, and the
+ * poller only where the host has one. */
+export const HOST_PACKAGES = {
   dispatcher: digest,
   harness: digest,
-  plugin: TESTED,
-  integration: TESTED,
+  plugins: recordOf(TOOL, digest, 16),
 };
-const hostVariants = {
-  /** The plugin of a tool, where it differs from `plugin`. */
-  toolPlugins: recordOf(TOOL, TESTED, 16),
-  /** What a host may lack here, because this very set was tested without it: the
-   * poller runs on one host of a fleet, and the others have none. */
-  testedWithout: listOf(oneOf(["integration", "plugin"]), 0, 2),
-};
+export const HOST_OPTIONS = { integration: digest };
+const HOST_SET = closed(HOST_PACKAGES, HOST_OPTIONS);
+export type HostSet = ReadShape<typeof HOST_SET>;
 
-/** One row of the design's table: what ran together when it was tested. */
+/** One row of the design's table: what ran together when it was tested. Each set
+ * is exact. A host with one tool less or without the poller is another set. */
 const STEP = closed(
   {
     step: stepName,
     hub: digest,
-    front: TESTED,
     app: digest,
-    ...hostSet,
+    /** The hosts of this step. */
+    hosts: listOf(HOST_SET, 1, 32),
     hostExchangeVersions: exchangeVersions,
     viewerExchangeVersions: exchangeVersions,
     schemaVersions: listOf(schemaVersion, 1, 16),
   },
   {
-    ...hostVariants,
-    /** Hosts of another set that were tested beside this one. */
-    otherHosts: listOf(closed(hostSet, hostVariants), 0, 32),
+    front: digest,
+    /** Hosts that have not come this far, tested beside this Hub. */
+    otherHosts: listOf(HOST_SET, 0, 64),
   },
 );
 export type TransitionStep = ReadShape<typeof STEP>;
