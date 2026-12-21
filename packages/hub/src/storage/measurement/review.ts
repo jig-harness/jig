@@ -83,6 +83,7 @@ export function foldReviewPage(tx: Queries, page: ReviewPage) {
         headSha: page.headSha ?? null,
         offset: page.reviewPage.offset,
         total: page.reviewPage.total,
+        threadIds: (page.threads ?? []).map((t) => t.threadId),
       },
     });
     tx.run(

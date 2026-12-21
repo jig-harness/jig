@@ -35,12 +35,17 @@ function liveState(): LiveState {
   };
 }
 
-function makePayload(rounds: WorkRoundsPayload["rounds"]): WorkRoundsPayload {
+function makePayload(
+  rounds: WorkRoundsPayload["rounds"],
+  extra: Partial<Pick<WorkRoundsPayload, "totalRounds" | "truncated">> = {},
+): WorkRoundsPayload {
   return {
     ...scope,
     workId: "pull:github.com:123:7",
     prNumber: 7,
     covers: ["example/app"],
+    totalRounds: extra.totalRounds ?? rounds.length,
+    truncated: extra.truncated ?? false,
     rounds,
   };
 }
@@ -115,6 +120,48 @@ test("WorkRoundsSection renders rounds plot, distinguishes measured zero from un
     expect(section.root.textContent).toContain("2 open threads");
     expect(section.root.textContent).toContain("1 failed check");
     expect(section.root.textContent).toContain("Merge conflict");
+    // Reaching round 1 disables Previous and hands focus to Next.
+    const nextBtn = section.root.querySelector<HTMLButtonElement>(
+      "button[aria-label='Next round']",
+    );
+    expect(prevBtn()?.disabled).toBe(true);
+    expect(nextBtn?.disabled).toBe(false);
+  } finally {
+    section.dispose();
+  }
+});
+
+test("WorkRoundsSection names withdrawn failures/conflicts and truncation", async () => {
+  const viewer = new LiveViewer(new ViewerProtocol(browser));
+  const state = liveState();
+  spyOn(viewer, "state", "get").mockReturnValue(state);
+  spyOn(viewer, "workRounds").mockResolvedValue(
+    makePayload(
+      [
+        {
+          round: 501,
+          headSha: SHA1,
+          startedAtMs: NOW - HOUR,
+          endedAtMs: null,
+          newComments: { kind: "measured", count: 1 },
+          openThreads: { kind: "measured", count: 0 },
+          failures: { kind: "withdrawn", atMs: NOW - 10_000 },
+          conflicts: { kind: "measured", count: 0 },
+        },
+      ],
+      { totalRounds: 501, truncated: true },
+    ),
+  );
+  const section = new WorkRoundsSection(viewer);
+  try {
+    section.update(state, "pull:github.com:123:7");
+    await until(() => section.root.querySelector("svg.wr-svg") !== null);
+    expect(section.root.textContent).toContain(
+      "Showing latest 1 of 501 rounds.",
+    );
+    expect(section.root.textContent).toContain(
+      "Some rounds were withdrawn after evidence retention or purge.",
+    );
   } finally {
     section.dispose();
   }

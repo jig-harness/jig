@@ -316,6 +316,7 @@ export class WorkRoundsSection {
     this.#viewer = viewer;
     this.#scopeEpoch = viewer.state.scopeEpoch;
     this.#reading.setAttribute("aria-live", "polite");
+    this.root.tabIndex = -1;
     this.root.hidden = true;
   }
 
@@ -380,11 +381,23 @@ export class WorkRoundsSection {
     this.#render(state);
   }
 
-  #step(index: number): void {
+  #step(index: number, from?: "prev" | "next"): void {
     const rounds = this.#payload?.rounds;
     if (!rounds || index < 0 || index >= rounds.length) return;
     this.#selectedIndex = index;
     this.#render(this.#viewer.state);
+    if (rounds.length > 1) {
+      const handoff =
+        from === "prev" && index === 0
+          ? "wr-next"
+          : from === "next" && index === rounds.length - 1
+            ? "wr-prev"
+            : undefined;
+      if (handoff)
+        this.root
+          .querySelector<HTMLElement>(`button[data-focus='${handoff}']`)
+          ?.focus({ preventScroll: true });
+    }
   }
 
   #renderEmpty(phase: LiveState["phase"]): void {
@@ -429,32 +442,35 @@ export class WorkRoundsSection {
     prevBtn.dataset.focus = "wr-prev";
     prevBtn.setAttribute("aria-label", "Previous round");
     prevBtn.disabled = at === 0;
-    prevBtn.addEventListener("click", () => this.#step(at - 1));
+    prevBtn.addEventListener("click", () => this.#step(at - 1, "prev"));
 
     const nextBtn = h("button", "wr-step-btn", "→");
     nextBtn.type = "button";
     nextBtn.dataset.focus = "wr-next";
     nextBtn.setAttribute("aria-label", "Next round");
     nextBtn.disabled = at === n - 1;
-    nextBtn.addEventListener("click", () => this.#step(at + 1));
+    nextBtn.addEventListener("click", () => this.#step(at + 1, "next"));
 
-    const hasWithheld = rounds.some(
-      (r) =>
-        r.newComments.kind === "withheld" ||
-        r.openThreads.kind === "withheld" ||
-        r.failures.kind === "withheld" ||
-        r.conflicts.kind === "withheld",
-    );
-    const hasWithdrawn = rounds.some(
-      (r) =>
-        r.newComments.kind === "withdrawn" ||
-        r.openThreads.kind === "withdrawn",
-    );
-    const note = hasWithheld
-      ? "Some rounds rest on work outside your grant and are withheld."
-      : hasWithdrawn
+    const hasKind = (kind: RoundMeasuredCount["kind"]) =>
+      rounds.some(
+        (r) =>
+          r.newComments.kind === kind ||
+          r.openThreads.kind === kind ||
+          r.failures.kind === kind ||
+          r.conflicts.kind === kind,
+      );
+    const notes = [
+      payload.truncated
+        ? `Showing latest ${n} of ${payload.totalRounds} rounds.`
+        : undefined,
+      hasKind("withheld")
+        ? "Some rounds rest on work outside your grant and are withheld."
+        : undefined,
+      hasKind("withdrawn")
         ? "Some rounds were withdrawn after evidence retention or purge."
-        : undefined;
+        : undefined,
+    ].filter((line): line is string => line !== undefined);
+    const note = notes.length > 0 ? notes.join(" ") : undefined;
 
     this.#reading.replaceChildren(...readingNodes(current));
 

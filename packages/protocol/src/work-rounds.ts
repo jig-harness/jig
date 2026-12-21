@@ -8,8 +8,11 @@
 // reads in chronological order. Consecutive observations of the same `headSha`
 // belong to the same round; observing a different `headSha` ends the active
 // round (`endedAtMs = nextRound.startedAtMs`) and starts the next round.
-// The final round ends at `landed.occurredAtMs` or `closedAtMs` once the pull
-// request merges or closes, or stays open (`endedAtMs: null`) while active.
+// The final round ends at `landed.occurredAtMs` once merged, at `closedAtMs`
+// (or the earliest trusted `state === "closed"` observation time when absent)
+// once closed without merging, or stays open (`endedAtMs: null`) while active.
+// At most `MAX_WORK_ROUNDS` (500) newest rounds are returned; `totalRounds` and
+// `truncated` report when older rounds were omitted.
 //
 // Per-round measurement states:
 // - `measured`: a known non-negative integer count (measured 0 included).
@@ -18,6 +21,7 @@
 // - `withdrawn`: evidence for this round was purged/withdrawn at `atMs`.
 import type { RouteBinding } from "./contract/binding-runtime.ts";
 import {
+  bool,
   boundedString,
   closed,
   DIGEST_PATTERN,
@@ -31,6 +35,7 @@ import {
 } from "./rolling-upgrade/shape.ts";
 
 export const WORK_ROUNDS_PATH = "/feed/work/rounds";
+export const MAX_WORK_ROUNDS = 500;
 
 const id = text(IDENTIFIER_PATTERN);
 const digest = text(DIGEST_PATTERN);
@@ -113,7 +118,9 @@ const WORK_ROUNDS_PAYLOAD = closed({
   workId: boundedString(1, 256),
   prNumber: nullable(safeInt(1)),
   covers: listOf(repoSlug, 0, 500),
-  rounds: listOf(WORK_ROUND, 0, 500),
+  totalRounds: safeInt(0),
+  truncated: bool,
+  rounds: listOf(WORK_ROUND, 0, MAX_WORK_ROUNDS),
 });
 export type WorkRoundsPayload = ReadShape<typeof WORK_ROUNDS_PAYLOAD>;
 

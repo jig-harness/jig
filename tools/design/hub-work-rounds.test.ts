@@ -413,3 +413,141 @@ test("narrowed grant withholds affected rounds at once and refuses unauthorized 
   );
   expect(deniedRes.status).toBe(403);
 });
+
+test("closed unmerged PR ends at close observation, force-pushed SHA stays isolated, pending CI stays absent, and deleted threads clear", async () => {
+  using scratch = enrollmentScratch();
+  const base = scratch.clock.now();
+  await using hub = await openHub(scratch, "work-rounds-edge", {
+    repositories: REPOSITORIES,
+  });
+  await hub.hub.addPartition(repoPartition("github.com", REPO_A.repositoryId));
+  await hub.admin.allowViewer({
+    viewer: ALICE,
+    capabilities: ["work.read"],
+    repositories: [REPO_A.repoId],
+    fleetScope: "all",
+    lifetimeMs: 90 * DAY_MS,
+    actor: "operator",
+  });
+
+  const sha1 = sha("a");
+  const sha2 = sha("b");
+
+  // Round 1 (sha1): 1 open thread + pending CI (must stay absent, never 0).
+  await commitForge(hub, REPO_A, 33, base + HOUR, {
+    headSha: sha1,
+    mergeableState: "clean",
+  });
+  expect(
+    await hub.hub.recordReviewPage({
+      sourceInstanceId: "github.com",
+      repositoryId: REPO_A.repositoryId,
+      prNumber: 33,
+      headSha: sha1,
+      observedAtMs: base + 2 * HOUR,
+      reviewPage: {
+        inventoryDigest: `sha256:${"d".repeat(64)}`,
+        offset: 0,
+        total: 1,
+      },
+      summaryFindings: [],
+      threads: [
+        {
+          threadId: "t-del",
+          threadRevision: 1,
+          path: "src/x.ts",
+          line: 1,
+          resolved: false,
+          comments: [
+            { author: "rev", createdAtMs: base + HOUR + 500, body: "Note" },
+          ],
+        },
+      ],
+    }),
+  ).toMatchObject({ ok: true });
+  const partitionA = repoPartition("github.com", REPO_A.repositoryId);
+  const capCi = hub.hub.captureSourceTarget({
+    partition: partitionA,
+    target: JSON.stringify(["commit", sha1]),
+  });
+  expect(
+    await hub.hub.recordTrustedRead(
+      readCommit(
+        capCi,
+        [
+          {
+            kind: "ci",
+            repositoryId: REPO_A.repositoryId,
+            observation: {
+              sourceInstanceId: "github.com",
+              repo: REPO_A.repoId,
+              provider: "github-actions",
+              runId: "run-pending-1",
+              runAttempt: 1,
+              headSha: sha1,
+              checkName: "gates",
+              observedAtMs: base + 2 * HOUR,
+              status: "running",
+            },
+          },
+        ],
+        { sourceUpdatedAtMs: base + 2 * HOUR },
+      ),
+    ),
+  ).toMatchObject({ ok: true });
+
+  // Round 2 (sha2): complete empty review page (deleted t-del => 0 open threads).
+  await commitForge(hub, REPO_A, 33, base + 3 * HOUR, {
+    headSha: sha2,
+    mergeableState: "clean",
+  });
+  expect(
+    await hub.hub.recordReviewPage({
+      sourceInstanceId: "github.com",
+      repositoryId: REPO_A.repositoryId,
+      prNumber: 33,
+      headSha: sha2,
+      observedAtMs: base + 4 * HOUR,
+      reviewPage: {
+        inventoryDigest: `sha256:${"e".repeat(64)}`,
+        offset: 0,
+        total: 0,
+      },
+      summaryFindings: [],
+      threads: [],
+    }),
+  ).toMatchObject({ ok: true });
+
+  // Round 3: force-pushed back to sha1 with NO review page in Round 3, then
+  // closed without merging at base + 6h.
+  await commitForge(hub, REPO_A, 33, base + 5 * HOUR, {
+    headSha: sha1,
+    mergeableState: "unknown",
+  });
+  await commitForge(hub, REPO_A, 33, base + 6 * HOUR, {
+    headSha: sha1,
+    state: "closed",
+    mergeableState: "unknown",
+  });
+
+  const workId = `pull:github.com:${REPO_A.repositoryId}:33`;
+  const res = await ask(
+    hub,
+    "feed",
+    WORK_ROUNDS_PATH,
+    asAlice,
+    frame("work.rounds", { workId }),
+  );
+  expect(res.status).toBe(200);
+  const payload = res.payload as unknown as WorkRoundsReply["payload"];
+  expect(payload.totalRounds).toBe(3);
+  expect(payload.truncated).toBe(false);
+  expect(payload.rounds[0]?.failures).toEqual({ kind: "absent" });
+  expect(payload.rounds[1]?.openThreads).toEqual({
+    kind: "measured",
+    count: 0,
+  });
+  // Force-pushed sha1 in round 3 must NOT inherit round 1's review page.
+  expect(payload.rounds[2]?.newComments).toEqual({ kind: "absent" });
+  expect(payload.rounds[2]?.endedAtMs).toBe(base + 6 * HOUR);
+});

@@ -2,7 +2,11 @@
 // forge, review-page, thread, finding, CI, and work-scope evidence under the
 // viewer's current grant. Never guesses zero for unread rounds; withholds any
 // round resting on work outside the viewer's grant at once.
-import type { RoundMeasuredCount, WorkRound } from "@jig/protocol/work-rounds";
+import {
+  MAX_WORK_ROUNDS,
+  type RoundMeasuredCount,
+  type WorkRound,
+} from "@jig/protocol/work-rounds";
 import { sql } from "drizzle-orm/sql";
 import { type Queries, refuse } from "../connection.ts";
 import { openedPulls } from "../publication.ts";
@@ -37,6 +41,7 @@ interface ReviewPageFact {
   readonly headSha: string | null;
   readonly observedAtMs: number;
   readonly complete: boolean;
+  readonly threadIds: ReadonlySet<string> | null;
 }
 
 interface ThreadFact {
@@ -51,6 +56,8 @@ interface WorkRoundsAnswer {
   readonly workId: string;
   readonly prNumber: number | null;
   readonly covers: readonly string[];
+  readonly totalRounds: number;
+  readonly truncated: boolean;
   readonly rounds: readonly WorkRound[];
 }
 
@@ -132,10 +139,16 @@ interface ForgeStep {
   readonly closedAtMs: number | null;
 }
 
-function closedTimeOf(obs: Readonly<Record<string, unknown>>): number | null {
+function closedTimeOf(
+  obs: Readonly<Record<string, unknown>>,
+  observedAtMs: number,
+): number | null {
   const { state, closedAtMs } = obs;
-  if (state !== "closed" && state !== "merged") return null;
-  return typeof closedAtMs === "number" ? closedAtMs : null;
+  if (state === "closed")
+    return typeof closedAtMs === "number" ? closedAtMs : observedAtMs;
+  if (state === "merged")
+    return typeof closedAtMs === "number" ? closedAtMs : null;
+  return null;
 }
 
 function parseForgeStep(row: {
@@ -152,7 +165,7 @@ function parseForgeStep(row: {
     headSha: obs.headSha,
     observedAtMs: row.observedAtMs,
     mergeable,
-    closedAtMs: closedTimeOf(obs),
+    closedAtMs: closedTimeOf(obs, row.observedAtMs),
   };
 }
 
@@ -205,13 +218,20 @@ function readReviewPages(
 ): readonly ReviewPageFact[] {
   return readEvidence(
     tx,
-    sql`o.p=${ref.partition} AND o.source='forge-review-page' AND o.binding=${ref.item} AND ${newestSql}`,
+    sql`o.p=${ref.partition} AND o.source='forge-review-page' AND o.binding=${ref.item} AND ${newestSql}
+      ORDER BY o.observed_ms ASC`,
   ).map((row) => {
     const page = fields(row.details.page);
+    const ids = Array.isArray(page?.threadIds)
+      ? new Set(
+          page.threadIds.filter((x): x is string => typeof x === "string"),
+        )
+      : null;
     return {
       headSha: typeof page?.headSha === "string" ? page.headSha : null,
       observedAtMs: row.observedAtMs,
       complete: row.coverage === "complete",
+      threadIds: ids,
     };
   });
 }
@@ -269,7 +289,14 @@ function failedChecksForSha(
     const status = typeof obs?.status === "string" ? obs.status : undefined;
     if (name && status) checks.set(name, status);
   }
-  return [...checks.values()].filter((status) => status === "failed").length;
+  const statuses = [...checks.values()];
+  const failed = statuses.filter((status) => status === "failed").length;
+  if (failed > 0) return failed;
+  const complete = rows.some((row) => row.coverage === "complete");
+  const allTerminal =
+    statuses.length > 0 &&
+    statuses.every((status) => status === "passed" || status === "failed");
+  return complete && allTerminal ? 0 : undefined;
 }
 
 function readCheckFailures(
@@ -314,28 +341,34 @@ function hiddenRunTimes(
   return { allHidden, times };
 }
 
-function reviewCovered(
+function coveringReviewPage(
   pages: readonly ReviewPageFact[],
   span: RoundSpan,
-): boolean {
-  return pages.some(
-    (page) =>
-      page.complete &&
-      (page.headSha === span.headSha ||
-        (page.headSha === null && inSpan(page.observedAtMs, span))),
-  );
+): ReviewPageFact | undefined {
+  let matched: ReviewPageFact | undefined;
+  for (const page of pages) {
+    if (!page.complete) continue;
+    if (page.headSha !== null && page.headSha !== span.headSha) continue;
+    const within =
+      page.observedAtMs >= span.startedAtMs &&
+      (span.endedAtMs === null || page.observedAtMs <= span.endedAtMs);
+    if (within) matched = page;
+  }
+  return matched;
 }
 
 function latestThreadsInSpan(
   threads: readonly ThreadFact[],
   span: RoundSpan,
+  memberIds: ReadonlySet<string> | null,
 ): readonly ThreadFact[] {
   const latest = new Map<string, ThreadFact>();
   for (const thread of threads) {
     if (span.endedAtMs === null || thread.observedAtMs <= span.endedAtMs)
       latest.set(thread.threadId, thread);
   }
-  return [...latest.values()];
+  const all = [...latest.values()];
+  return memberIds ? all.filter((t) => memberIds.has(t.threadId)) : all;
 }
 
 function reviewMeasures(
@@ -347,9 +380,9 @@ function reviewMeasures(
   readonly newComments: RoundMeasuredCount;
   readonly openThreads: RoundMeasuredCount;
 } {
-  if (!reviewCovered(pages, span))
-    return { newComments: ABSENT, openThreads: ABSENT };
-  const active = latestThreadsInSpan(threads, span);
+  const page = coveringReviewPage(pages, span);
+  if (!page) return { newComments: ABSENT, openThreads: ABSENT };
+  const active = latestThreadsInSpan(threads, span, page.threadIds);
   const commentCount = active.reduce(
     (sum, t) => sum + t.commentTimes.filter((ms) => inSpan(ms, span)).length,
     0,
@@ -443,13 +476,18 @@ export function readWorkRounds(
       workId,
       prNumber: null,
       covers: sight.covers,
+      totalRounds: 0,
+      truncated: false,
       rounds: [],
     };
     return empty;
   }
   const repoBoundary = repoOfPartition(pullRef.partition);
   if (sight.of(repoBoundary) !== "visible") return refuse("outside-scope");
-  const spans = buildSpans(tx, pullRef);
+  const allSpans = buildSpans(tx, pullRef);
+  const totalRounds = allSpans.length;
+  const truncated = totalRounds > MAX_WORK_ROUNDS;
+  const spans = truncated ? allSpans.slice(-MAX_WORK_ROUNDS) : allSpans;
   const hidden = hiddenRunTimes(tx, sight, workIds);
   const pages = readReviewPages(tx, pullRef);
   const threads = readThreads(tx, pullRef);
@@ -464,6 +502,8 @@ export function readWorkRounds(
     workId,
     prNumber,
     covers: sight.covers,
+    totalRounds,
+    truncated,
     rounds: spans.map((span) =>
       toWorkRound(
         tx,

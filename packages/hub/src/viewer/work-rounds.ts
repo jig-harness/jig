@@ -64,6 +64,8 @@ export function workRoundsHandler({
             workId: answer.workId,
             prNumber: answer.prNumber,
             covers: [...answer.covers],
+            totalRounds: answer.totalRounds,
+            truncated: answer.truncated,
             rounds: [...answer.rounds],
           },
         },
