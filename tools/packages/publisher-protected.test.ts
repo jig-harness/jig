@@ -4,7 +4,7 @@
 import { expect, test } from "bun:test";
 import { strict as assert } from "node:assert";
 import { mkdirSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { effectDigest } from "../../packages/protocol/src/effect-journal.ts";
 import {
@@ -16,7 +16,7 @@ import {
 
 const POLICY = ".config/jig.yaml";
 const protecting = (paths: string) =>
-  `pull_requests: { merge: { protected_paths: [${paths}] } }\n`;
+  `pull_requests: { publish: { protected_paths: [${paths}] } }\n`;
 
 /** `main` holds this policy, and the attempt starts from it. */
 function withPolicy(host: PublisherScratch, policy: string) {
@@ -83,6 +83,84 @@ async function publishesAtOnce(
 test("a change to no protected file is published without approval", async () => {
   await using host = publisherScratch();
   await publishesAtOnce(host, withPolicy(host, protecting("docs/**")));
+});
+
+test("merge.protected_paths does not hold back publishing when publish.protected_paths is absent", async () => {
+  await using host = publisherScratch();
+  const mergeOnly =
+    "pull_requests: { merge: { protected_paths: [README.md, 'packages/hub/**'] } }\n";
+  await publishesAtOnce(host, withPolicy(host, mergeOnly));
+});
+
+function patchFile(
+  host: PublisherScratch,
+  path: string,
+  content: string,
+  baseSha: string,
+) {
+  const top = host.remote.git("rev-parse", "--show-toplevel").trim();
+  const full = join(top, path);
+  mkdirSync(dirname(full), { recursive: true });
+  writeFileSync(full, content);
+  host.remote.git("add", path);
+  const patch = host.remote.git("diff", "--cached", "--binary");
+  host.remote.git("reset", "--quiet", "--hard", baseSha);
+  host.remote.git("clean", "-dfq");
+  return patch;
+}
+
+test("a base branch with a readable config and no publish.protected_paths protects only the fixed list", async () => {
+  await using open = publisherScratch();
+  await publishesAtOnce(open, withPolicy(open, "gates: { command: test }\n"));
+
+  for (const path of [
+    "plugin/skills/changelog/action.yml",
+    "tools/local/action.yaml",
+    ".githooks/pre-push",
+    ".husky/pre-commit",
+    ".gitmodules",
+    "CODEOWNERS",
+  ]) {
+    await using guarded = publisherScratch();
+    const baseSha = guarded.remote.commit(POLICY, "gates: { command: test }\n");
+    guarded.remote.git("push", "--quiet", "origin", "main");
+    const patch = patchFile(guarded, path, "name: run\n", baseSha);
+    await waitsForApproval(
+      guarded,
+      guarded.request(guarded.propose(patch), { baseSha }),
+    );
+  }
+});
+
+test.each([
+  ["deleted", ["rm"]],
+  ["moved out", ["mv"]],
+  ["made executable", ["update-index", "--chmod=+x"]],
+])("a protected file that is %s waits for approval", async (_, change) => {
+  await using host = publisherScratch();
+  host.remote.commit(POLICY, "gates: { command: test }\n");
+  const from = ".github/workflows/run.yml";
+  const baseSha = host.remote.commit(from, "on: push\n");
+  host.remote.git("push", "--quiet", "origin", "main");
+  host.remote.git(...change, from, ...(change[0] === "mv" ? ["run.yml"] : []));
+  const patch = host.remote.git("diff", "--cached", "--binary", "-M");
+  host.remote.git("reset", "--quiet", "--hard", baseSha);
+  await waitsForApproval(host, host.request(host.propose(patch), { baseSha }));
+});
+
+test("a submodule entry waits for approval even when publish.protected_paths is absent", async () => {
+  await using host = publisherScratch();
+  const baseSha = host.remote.commit(POLICY, "gates: { command: test }\n");
+  host.remote.git("push", "--quiet", "origin", "main");
+  host.remote.git(
+    "update-index",
+    "--add",
+    "--cacheinfo",
+    `160000,${baseSha},vendor/sub`,
+  );
+  const patch = host.remote.git("diff", "--cached", "--binary");
+  host.remote.git("reset", "--quiet", "--hard", baseSha);
+  await waitsForApproval(host, host.request(host.propose(patch), { baseSha }));
 });
 
 test.each([
@@ -168,11 +246,39 @@ test.each([
   ["an unreadable policy", "pull_requests: [\n"],
   [
     "a policy of the wrong shape",
-    "pull_requests: { merge: { protected_paths: README.md } }\n",
+    "pull_requests: { publish: { protected_paths: README.md } }\n",
+  ],
+  ["a null publish section", "pull_requests: { publish: null }\n"],
+  [
+    "an unknown key under publish",
+    "pull_requests: { publish: { protected_path: [README.md] } }\n",
+  ],
+  [
+    "an unknown key under pull_requests",
+    "pull_requests: { pubish: { protected_paths: [README.md] } }\n",
+  ],
+  [
+    "a malformed glob in publish.protected_paths",
+    'pull_requests: { publish: { protected_paths: ["{a,b"] } }\n',
   ],
 ])("%s protects every file", async (_name, policy) => {
   await using host = publisherScratch();
   await waitsForApproval(host, withPolicy(host, policy));
+});
+
+test("a symlink at .config/jig.yaml protects every file even if its target parses as YAML", async () => {
+  await using host = publisherScratch();
+  const top = host.remote.git("rev-parse", "--show-toplevel").trim();
+  mkdirSync(join(top, ".config"), { recursive: true });
+  symlinkSync("a: b", join(top, POLICY));
+  host.remote.git("add", POLICY);
+  host.remote.git("commit", "--quiet", "-m", "symlink policy");
+  const baseSha = host.remote.git("rev-parse", "HEAD").trim();
+  host.remote.git("push", "--quiet", "origin", "main");
+  await waitsForApproval(
+    host,
+    host.request(host.propose(host.patch()), { baseSha }),
+  );
 });
 
 test("a base branch without a policy protects every file", async () => {
