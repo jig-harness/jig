@@ -6,6 +6,7 @@ export const destinations = {
   w: "work",
   m: "merge",
   i: "inbox",
+  q: "queue",
   h: "health",
   a: "account",
 } as const satisfies Record<string, Section>;
