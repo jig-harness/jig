@@ -876,6 +876,9 @@ work retry`.
 
 Work shows each attempt and repair round with its agent and model, such as
 `Attempt 1 (Codex, gpt-6.2-sol) is running`, to whoever may see the host.
+They also see how long the agent has been running, how long a result has waited
+for approval and how long finished work took. A pull request shows the time of
+its newest repair round, or of the attempt that opened it.
 
 An agent keeps its slot until nothing of it runs any more. An attempt whose
 proposal [waits for your approval](#publish-what-an-attempt-made) therefore
