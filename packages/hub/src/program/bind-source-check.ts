@@ -1,7 +1,7 @@
 // Scope: pre-write verification and read-only eligibility classification for
 // Linear team bindings. Checks organization, team (by key or UUID), repository
 // mapping, optional publisher.json claim/settle settings (never reading the
-// write key), and classifies workspace issues into offered vs not-offered.
+// write key).
 import { readFileSync } from "node:fs";
 import type { VerifiedBinding } from "../core/source-bindings/binding.ts";
 import {

@@ -532,7 +532,20 @@ test("pre-write errors name the setting to change and never leak keys", async ()
   world.linear.teams = originalTeams;
 });
 
-test("read-only check lists offered issues and classifies every exclusion reason (label, state, assignee, team, blocked)", async () => {
+test("check help describes a live Linear read without opening the Hub configuration", async () => {
+  world = startStandInWorld();
+  const help = await runBindSourceCli(hub.main, world.url, [
+    "missing-hub.json",
+    "check",
+    "--help",
+  ]);
+  expectSpawnExit(help, 0);
+  expect(help.stdout).toContain("matches in Linear right now");
+  expect(help.stdout).toContain("may offer fewer");
+  expect(world.linear.requests).toEqual([]);
+});
+
+test("read-only check lists Linear matches, exclusions, and possible claim refusals", async () => {
   world = startStandInWorld();
   files = writeTestWorkspace(world);
   const initialHead = headOf(world);
@@ -542,7 +555,7 @@ test("read-only check lists offered issues and classifies every exclusion reason
     throw new Error("missing default states");
 
   world.linear.issues = [
-    // Offered: open, pickup label, unassigned, in ENG.
+    // Linear match: open, pickup label, unassigned, in ENG.
     {
       id: "iss-1",
       teamId: TEAM_ENG_ID,
@@ -552,7 +565,7 @@ test("read-only check lists offered issues and classifies every exclusion reason
       assignee: null,
       labels: ["ready-for-hub"],
     },
-    // Not offered (assignee): assigned to read-key viewer, but under claim.assignee "viewer" read-only check cannot confirm the write token's user.
+    // Possible claim refusal (assignee): assigned to read-key viewer, but under claim.assignee "viewer" read-only check cannot confirm the write token's user.
     {
       id: "iss-2",
       teamId: TEAM_ENG_ID,
@@ -562,7 +575,7 @@ test("read-only check lists offered issues and classifies every exclusion reason
       assignee: VIEWER,
       labels: ["ready-for-hub"],
     },
-    // Not offered (label): missing pickup label.
+    // Excluded (label): missing pickup label.
     {
       id: "iss-3",
       teamId: TEAM_ENG_ID,
@@ -572,7 +585,7 @@ test("read-only check lists offered issues and classifies every exclusion reason
       assignee: null,
       labels: ["bug"],
     },
-    // Not offered (label): carries jig:hold.
+    // Excluded (label): carries jig:hold.
     {
       id: "iss-4",
       teamId: TEAM_ENG_ID,
@@ -582,7 +595,7 @@ test("read-only check lists offered issues and classifies every exclusion reason
       assignee: null,
       labels: ["ready-for-hub", "jig:hold"],
     },
-    // Not offered (state): closed (completed).
+    // Excluded (state): closed (completed).
     {
       id: "iss-5",
       teamId: TEAM_ENG_ID,
@@ -592,7 +605,7 @@ test("read-only check lists offered issues and classifies every exclusion reason
       assignee: null,
       labels: ["ready-for-hub"],
     },
-    // Not offered (state): already in another started state (In Review != In Progress).
+    // Possible claim refusal (state): already in another started state (In Review != In Progress).
     {
       id: "iss-6",
       teamId: TEAM_ENG_ID,
@@ -602,7 +615,7 @@ test("read-only check lists offered issues and classifies every exclusion reason
       assignee: null,
       labels: ["ready-for-hub"],
     },
-    // Not offered (assignee): assigned to Alice instead of unassigned or viewer.
+    // Possible claim refusal (assignee): assigned to Alice instead of unassigned or viewer.
     {
       id: "iss-7",
       teamId: TEAM_ENG_ID,
@@ -612,7 +625,7 @@ test("read-only check lists offered issues and classifies every exclusion reason
       assignee: OTHER_USER,
       labels: ["ready-for-hub"],
     },
-    // Not offered (team): carries pickup label in OPS (not checked/configured team ENG).
+    // Excluded (team): carries pickup label in OPS (not checked/configured team ENG).
     {
       id: "iss-8",
       teamId: TEAM_OPS_ID,
@@ -622,7 +635,7 @@ test("read-only check lists offered issues and classifies every exclusion reason
       assignee: null,
       labels: ["ready-for-hub"],
     },
-    // Not offered (blocked): open blocker.
+    // Excluded (blocked): open blocker.
     {
       id: "iss-9",
       teamId: TEAM_ENG_ID,
@@ -663,37 +676,42 @@ test("read-only check lists offered issues and classifies every exclusion reason
   expect(report.team.id).toBe(TEAM_ENG_ID);
   expect(report.publisherChecked).toBe(true);
   expect(report.binding.team.mode).toBe("unmanaged");
+  expect(report).not.toHaveProperty("offered");
+  expect(report).not.toHaveProperty("notOffered");
+  expect(report.hubOfferLimitations).toContain("may offer fewer");
   expect(
-    report.offered.map((i: { identifier: string }) => i.identifier).sort(),
+    report.linearMatches
+      .map((i: { identifier: string }) => i.identifier)
+      .sort(),
   ).toEqual(["ENG-1", "ENG-2", "ENG-6", "ENG-7"]);
 
-  const offeredByKey = new Map<
+  const matchByKey = new Map<
     string,
     { claimRefusals?: { kind: string; detail: string }[] }
   >(
-    report.offered.map(
+    report.linearMatches.map(
       (i: {
         identifier: string;
         claimRefusals?: { kind: string; detail: string }[];
       }) => [i.identifier, i],
     ),
   );
-  expect(offeredByKey.get("ENG-1")?.claimRefusals).toEqual([]);
-  expect(
-    offeredByKey.get("ENG-2")?.claimRefusals?.map((r) => r.kind),
-  ).toContain("assignee");
-  expect(
-    offeredByKey.get("ENG-6")?.claimRefusals?.map((r) => r.kind),
-  ).toContain("state");
-  expect(
-    offeredByKey.get("ENG-7")?.claimRefusals?.map((r) => r.kind),
-  ).toContain("assignee");
+  expect(matchByKey.get("ENG-1")?.claimRefusals).toEqual([]);
+  expect(matchByKey.get("ENG-2")?.claimRefusals?.map((r) => r.kind)).toContain(
+    "assignee",
+  );
+  expect(matchByKey.get("ENG-6")?.claimRefusals?.map((r) => r.kind)).toContain(
+    "state",
+  );
+  expect(matchByKey.get("ENG-7")?.claimRefusals?.map((r) => r.kind)).toContain(
+    "assignee",
+  );
 
   const byKey = new Map<
     string,
     { reasons: { kind: string; detail: string }[] }
   >(
-    report.notOffered.map(
+    report.linearExclusions.map(
       (i: {
         identifier: string;
         reasons: { kind: string; detail: string }[];
@@ -706,7 +724,7 @@ test("read-only check lists offered issues and classifies every exclusion reason
   expect(byKey.get("OPS-8")?.reasons.map((r) => r.kind)).toContain("team");
   expect(byKey.get("ENG-9")?.reasons.map((r) => r.kind)).toContain("blocked");
 
-  // Human-readable output also succeeds and prints offered + skipped reasons.
+  // Human-readable output also succeeds and prints Linear matches and exclusions.
   const human = await runBindSourceCli(hub.main, world.url, [
     files.hubConfig,
     "check",
@@ -717,6 +735,12 @@ test("read-only check lists offered issues and classifies every exclusion reason
   ]);
   expectSpawnExit(human, 0);
   expectNoSecrets(human);
+  expect(human.stdout).toContain("Matches in Linear (4)");
+  expect(human.stdout).toContain("Excluded by Linear checks (5)");
+  expect(human.stdout).toContain(
+    "stops, holds, running work, limits, and host readiness",
+  );
+  expect(human.stdout).not.toContain("Would be offered");
   expect(human.stdout).toContain("ENG-1");
   expect(human.stdout).toContain("OPS-8");
   expect(human.stdout).toContain("assignee");
@@ -825,7 +849,7 @@ test("another Hub holding the binding, renewed/expired registry tokens, insecure
   expect(headOf(world)).toBe(headHeld);
   files.cleanup();
 
-  // 4. check with no team arg (auto-selects sole team), closed blocker is offered, trashed is excluded (state), and --claim-assignee user ID works.
+  // 4. check with no team arg (auto-selects sole team), closed blocker permits a Linear match, trashed is excluded (state), and --claim-assignee user ID works.
   const [, stTodo] = DEFAULT_TEAM_STATES;
   if (!stTodo) throw new Error("missing default state");
   world.linear.issues = [
@@ -872,11 +896,11 @@ test("another Hub holding the binding, renewed/expired registry tokens, insecure
   const parsed = JSON.parse(autoChecked.stdout);
   expect(parsed.binding.team.boundToThisHub).toBe(true);
   expect(
-    parsed.offered.map((i: { identifier: string }) => i.identifier),
+    parsed.linearMatches.map((i: { identifier: string }) => i.identifier),
   ).toEqual(["ENG-10"]);
-  expect(parsed.notOffered[0].identifier).toBe("ENG-11");
+  expect(parsed.linearExclusions[0].identifier).toBe("ENG-11");
   expect(
-    parsed.notOffered[0].reasons.map((r: { kind: string }) => r.kind),
+    parsed.linearExclusions[0].reasons.map((r: { kind: string }) => r.kind),
   ).toContain("state");
   files.cleanup();
 
@@ -889,9 +913,9 @@ test("another Hub holding the binding, renewed/expired registry tokens, insecure
   ]);
   expectSpawnExit(noLabel, 0);
   const noLabelJson = JSON.parse(noLabel.stdout);
-  expect(noLabelJson.offered).toEqual([]);
+  expect(noLabelJson.linearMatches).toEqual([]);
   expect(
-    noLabelJson.notOffered.find(
+    noLabelJson.linearExclusions.find(
       (i: { identifier: string }) => i.identifier === "ENG-10",
     )?.reasons,
   ).toEqual([

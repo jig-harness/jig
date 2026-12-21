@@ -1534,32 +1534,34 @@ bindings in the authority registry using the Linear read token alone (it never
 reads a Linear write key and never sends Linear mutations):
 
 ```sh
-# Check a workspace read-only: verify org, team, states, repo mapping, and list
-# which issues would be offered and why others would not (label, state, assignee, team, blocked).
-bun --no-env-file --no-install main.js bind-source hub.json check <TEAM-KEY-OR-UUID> <owner/repo> --publisher publisher.json
+# Set these to the team key or UUID, target repository, and registry token file.
+team=ENG
+repository=example-owner/example-repository
+registry_token_file=/run/secrets/registry-writer.token
 
-# Preview a binding change without writing anything.
-bun --no-env-file --no-install main.js bind-source hub.json bind <TEAM-KEY-OR-UUID> <owner/repo> --publisher publisher.json --registry-token <write-token-file> --dry-run
+# Check the current Linear workspace without writing.
+bun --no-env-file --no-install main.js bind-source hub.json check "$team" "$repository" --publisher publisher.json
 
-# Activate or remove a Linear team binding (stop the Hub and dispatcher first).
-bun --no-env-file --no-install main.js bind-source hub.json bind <TEAM-KEY-OR-UUID> <owner/repo> --publisher publisher.json --registry-token <write-token-file> --drained
+# Preview the binding change.
+bun --no-env-file --no-install main.js bind-source hub.json bind "$team" "$repository" --publisher publisher.json --registry-token "$registry_token_file" --dry-run
+
+# Drain work and stop the Hub and dispatcher before activating or removing a binding.
+bun --no-env-file --no-install main.js bind-source hub.json bind "$team" "$repository" --publisher publisher.json --registry-token "$registry_token_file" --drained
 bun --no-env-file --no-install main.js bind-source hub.json list
-bun --no-env-file --no-install main.js bind-source hub.json remove <TEAM-KEY-OR-UUID> --registry-token <write-token-file> --drained
+bun --no-env-file --no-install main.js bind-source hub.json remove "$team" --registry-token "$registry_token_file" --drained
 ```
 
-`bind` records the target repository's stable IDs and the Linear team's key and
-name in the registry binding; both `bind`/`check` and the Hub's pickup poller
-refuse a binding whose repository mapping changed (or a legacy managed tracker
-record lacking `trackerBinding`—drain and rebind with `remove --drained` then
-`bind --drained`), and `bind`/`check` refuse a renamed or archived team with
-the reason and repair command. `check` calls the
-poller's own offer decision and distinguishes later dispatcher claim refusals
-(`claim.state`, `claim.assignee`) on offered issues. `bind` and `remove` are
-idempotent when nothing drifted, select the registry credential for each
-subject's owner (both `sources.registryTokenFile` and `sources.github.owners`),
-and update the registry branch with a conditional ref swap so a mid-flight kill
-leaves either the old or the new binding intact. Add `--json` on any subcommand
-for machine-readable output.
+`check` lists current Linear matches, exclusions, and possible dispatcher
+claim refusals. The running Hub also checks stops, holds, running work, limits,
+and host readiness, so it may offer fewer issues. With `--json`, see
+`linearMatches`, `linearExclusions`, and `hubOfferLimitations`.
+
+`bind` pins the target repository by stable ID and records the Linear team's key
+and name. The Hub refuses a binding whose repository mapping changed, and
+`bind` and `check` report renamed or archived teams. `bind` and `remove` are
+idempotent when nothing drifted. They select each registry owner's credential
+and use a conditional ref swap. A mid-flight kill leaves either the old or the
+new binding intact.
 
 ### Recovering GitHub deliveries
 

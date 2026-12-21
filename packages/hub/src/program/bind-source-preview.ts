@@ -1,7 +1,5 @@
-// Scope: read-only workspace issue preview for `bind-source check`. Calls the
-// Hub poller's own `decidePickups` decision directly so offered issues match
-// production pickup evaluation, while reporting later dispatcher claim refusals
-// separately.
+// Scope: classify current Linear issues with the pickup evaluator and report possible
+// dispatcher claim refusals. The preview has no running Hub state.
 import type { WaitReason } from "../core/eligibility/index.ts";
 import type { VerifiedBinding } from "../core/source-bindings/binding.ts";
 import type { GithubRepository } from "../intake/github-reader.ts";
@@ -35,7 +33,7 @@ export interface IssueExclusionReason {
   readonly detail: string;
 }
 
-export interface OfferedIssueSummary {
+export interface LinearMatch {
   readonly id: string;
   readonly identifier: string;
   readonly title: string;
@@ -47,7 +45,7 @@ export interface OfferedIssueSummary {
 }
 
 export interface SkippedIssueSummary
-  extends Omit<OfferedIssueSummary, "claimRefusals"> {
+  extends Omit<LinearMatch, "claimRefusals"> {
   readonly reasons: readonly IssueExclusionReason[];
 }
 
@@ -281,7 +279,7 @@ function translateWaitReason(
 
 const summaryOf = (
   issue: LinearCheckIssue,
-): Omit<OfferedIssueSummary, "claimRefusals"> => ({
+): Omit<LinearMatch, "claimRefusals"> => ({
   id: issue.id,
   identifier: issue.identifier,
   title: issue.title,
@@ -323,8 +321,8 @@ export function classifyCheckIssues(options: {
   readonly claimAssignee: ResolvedClaimAssignee | undefined;
   readonly nowMs: number;
 }): {
-  readonly offered: readonly OfferedIssueSummary[];
-  readonly notOffered: readonly SkippedIssueSummary[];
+  readonly linearMatches: readonly LinearMatch[];
+  readonly linearExclusions: readonly SkippedIssueSummary[];
 } {
   const names = linearIssueNames(GITHUB_FORGE, {
     organizationId: options.organizationId,
@@ -336,12 +334,12 @@ export function classifyCheckIssues(options: {
   const candidates: PickupCandidate[] = [];
   const byWorkId = new Map<string, LinearCheckIssue>();
   const blockerByWorkId = new Map<string, string>();
-  const notOffered: SkippedIssueSummary[] = [];
+  const linearExclusions: SkippedIssueSummary[] = [];
 
   for (const issue of dedupeIssues(options.issues)) {
     const intakeReasons = intakeExclusionReasons(issue, options);
     if (intakeReasons.length > 0) {
-      notOffered.push({ ...summaryOf(issue), reasons: intakeReasons });
+      linearExclusions.push({ ...summaryOf(issue), reasons: intakeReasons });
       continue;
     }
     const candidate = toPickupCandidate(
@@ -379,7 +377,7 @@ export function classifyCheckIssues(options: {
     answers,
   );
 
-  const offered: OfferedIssueSummary[] = decision.result.offers.flatMap(
+  const linearMatches: LinearMatch[] = decision.result.offers.flatMap(
     (offer) => {
       const issue = byWorkId.get(offer.workId);
       return issue
@@ -399,14 +397,14 @@ export function classifyCheckIssues(options: {
   for (const wait of decision.waiting) {
     const issue = byWorkId.get(wait.workId);
     if (!issue) continue;
-    notOffered.push({
+    linearExclusions.push({
       ...summaryOf(issue),
       reasons: wait.reasons.flatMap((r) =>
         translateWaitReason(r, issue, blockerByWorkId),
       ),
     });
   }
-  return { offered, notOffered };
+  return { linearMatches, linearExclusions };
 }
 
 export const bindingSummary = (

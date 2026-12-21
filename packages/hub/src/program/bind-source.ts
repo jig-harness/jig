@@ -50,8 +50,13 @@ import {
 const ACTIONS = ["bind", "list", "check", "remove"] as const;
 type Action = (typeof ACTIONS)[number];
 
-const USAGE =
-  "Usage: bind-source <hub.json> <bind|list|check|remove> [args...] [--publisher <file>] [--registry-token <file>] [--claim-state <state>] [--settle-state <state>] [--claim-assignee <viewer|id>] [--dry-run] [--drained] [--json]";
+const HUB_OFFER_LIMITATIONS =
+  "The running Hub also checks stops, holds, running work, limits, and host readiness, so it may offer fewer issues.";
+
+const USAGE = `Usage: bind-source <hub.json> <bind|list|check|remove> [args...] [--publisher <file>] [--registry-token <file>] [--claim-state <state>] [--settle-state <state>] [--claim-assignee <viewer|id>] [--dry-run] [--drained] [--json] [--help]
+
+check reports matches in Linear right now using read-only queries.
+${HUB_OFFER_LIMITATIONS}`;
 
 interface ParsedCli {
   readonly configFile: string;
@@ -65,7 +70,7 @@ interface ParsedCli {
   readonly json: boolean;
 }
 
-function parseCli(args: readonly string[]): ParsedCli {
+function parseCli(args: readonly string[]): ParsedCli | undefined {
   let parsed: ReturnType<typeof parseArgs>;
   try {
     parsed = parseArgs({
@@ -80,10 +85,15 @@ function parseCli(args: readonly string[]): ParsedCli {
         "dry-run": { type: "boolean", default: false },
         drained: { type: "boolean", default: false },
         json: { type: "boolean", default: false },
+        help: { type: "boolean" },
       },
     });
   } catch {
     throw new BindSourceError("usage", USAGE, 2);
+  }
+  if (parsed.values.help) {
+    console.log(USAGE);
+    return undefined;
   }
   const [configFile, rawAction, ...rest] = parsed.positionals;
   if (!configFile || !rawAction || !ACTIONS.includes(rawAction as Action))
@@ -752,7 +762,8 @@ function printCheckReport(
       readonly repository: ReturnType<typeof bindingSummary>;
     };
     readonly truncated: boolean;
-    readonly offered: readonly {
+    readonly hubOfferLimitations: string;
+    readonly linearMatches: readonly {
       readonly identifier: string;
       readonly state: string;
       readonly title: string;
@@ -761,7 +772,7 @@ function printCheckReport(
         readonly detail: string;
       }[];
     }[];
-    readonly notOffered: readonly {
+    readonly linearExclusions: readonly {
       readonly identifier: string;
       readonly teamKey: string;
       readonly state: string;
@@ -780,7 +791,7 @@ function printCheckReport(
   );
   if (!report.binding.team.boundToThisHub)
     console.log(
-      `  note: team ${report.team.key} is not yet bound to ${instanceId}; bind it before the Hub will offer these issues.`,
+      `  note: team ${report.team.key} is not yet bound to ${instanceId}; a binding is required for Hub offers.`,
     );
   if (!report.binding.repository.boundToThisHub)
     console.log(
@@ -794,8 +805,9 @@ function printCheckReport(
     console.log(
       "  warning: issue listing hit the page limit; results are partial and some workspace issues were not inspected.",
     );
-  console.log(`Would be offered (${report.offered.length}):`);
-  for (const item of report.offered) {
+  console.log(report.hubOfferLimitations);
+  console.log(`Matches in Linear (${report.linearMatches.length}):`);
+  for (const item of report.linearMatches) {
     const claimNote =
       item.claimRefusals && item.claimRefusals.length > 0
         ? ` [claim refusal: ${item.claimRefusals.map((r) => `${r.kind}: ${r.detail}`).join("; ")}]`
@@ -804,8 +816,8 @@ function printCheckReport(
       `  + ${item.identifier} [${item.state}] ${item.title}${claimNote}`,
     );
   }
-  console.log(`Would not be offered (${report.notOffered.length}):`);
-  for (const item of report.notOffered) {
+  console.log(`Excluded by Linear checks (${report.linearExclusions.length}):`);
+  for (const item of report.linearExclusions) {
     const why = item.reasons.map((r) => `${r.kind}: ${r.detail}`).join("; ");
     console.log(
       `  - ${item.identifier} (${item.teamKey}) [${item.state}] ${why}`,
@@ -907,8 +919,8 @@ async function handleCheck(
       repository: bindingSummary(repoBinding, instanceId),
     },
     truncated: teamIssues.truncated || labeledIssues.truncated,
-    offered: classified.offered,
-    notOffered: classified.notOffered,
+    hubOfferLimitations: HUB_OFFER_LIMITATIONS,
+    ...classified,
   };
 
   if (cli.json) {
@@ -922,6 +934,7 @@ export async function runBindSource(args: readonly string[]): Promise<void> {
   const nowMs = createSystemClock().wallMs;
   try {
     const cli = parseCli(args);
+    if (!cli) return;
     const { config, sources } = loadHubConfig(cli.configFile);
     if (cli.action === "bind") await handleBind(cli, config, sources, nowMs);
     else if (cli.action === "remove")

@@ -302,7 +302,7 @@ async function runPollerOnIssues(options: {
   return { offeredIds: offeredIds.sort(), waitingReasonsById };
 }
 
-test("check calls the poller's own decision so offered issues match createPickups exactly and claim refusals are distinct", async () => {
+test("Linear preview and pickup evaluation agree for the ready fixture and report claim refusals separately", async () => {
   world = startStandInWorld();
   files = writeTestWorkspace(world);
   await bindRepo(world, REPO_ID);
@@ -469,21 +469,21 @@ test("check calls the poller's own decision so offered issues match createPickup
   ]);
   expectSpawnExit(checked, 0);
   const report = JSON.parse(checked.stdout) as {
-    offered: {
+    linearMatches: {
       id: string;
       identifier: string;
       claimRefusals?: { kind: string; detail: string }[];
     }[];
-    notOffered: {
+    linearExclusions: {
       id: string;
       identifier: string;
       reasons: { kind: string; detail: string }[];
     }[];
   };
 
-  const checkOfferedIds = report.offered.map((i) => i.id).sort();
-  expect(checkOfferedIds).toEqual([...poller.offeredIds]);
-  expect(checkOfferedIds).toEqual([
+  const linearMatchIds = report.linearMatches.map((i) => i.id).sort();
+  expect(linearMatchIds).toEqual([...poller.offeredIds]);
+  expect(linearMatchIds).toEqual([
     "iss-1",
     "iss-10",
     "iss-2",
@@ -491,16 +491,16 @@ test("check calls the poller's own decision so offered issues match createPickup
     "iss-7",
   ]);
 
-  // Later claim refusals are distinguished on offered items without removing them from offered.
-  const offeredById = new Map(report.offered.map((i) => [i.id, i]));
-  expect(offeredById.get("iss-1")?.claimRefusals).toEqual([]);
-  expect(offeredById.get("iss-2")?.claimRefusals?.map((r) => r.kind)).toContain(
+  // Later claim refusals are distinguished on current Linear matches.
+  const matchById = new Map(report.linearMatches.map((i) => [i.id, i]));
+  expect(matchById.get("iss-1")?.claimRefusals).toEqual([]);
+  expect(matchById.get("iss-2")?.claimRefusals?.map((r) => r.kind)).toContain(
     "assignee",
   );
-  expect(offeredById.get("iss-6")?.claimRefusals?.map((r) => r.kind)).toContain(
+  expect(matchById.get("iss-6")?.claimRefusals?.map((r) => r.kind)).toContain(
     "state",
   );
-  expect(offeredById.get("iss-7")?.claimRefusals?.map((r) => r.kind)).toContain(
+  expect(matchById.get("iss-7")?.claimRefusals?.map((r) => r.kind)).toContain(
     "assignee",
   );
 });
