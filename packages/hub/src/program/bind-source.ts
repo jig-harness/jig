@@ -55,6 +55,7 @@ import {
   emitJsonPlan,
   formatStates,
   printBindPlan,
+  printCheckReport,
   printRemovePlan,
 } from "./bind-source-preview.ts";
 
@@ -811,80 +812,6 @@ function resolveCheckTeam(
       2,
     );
   return resolveLinearTeam(teams, configuredIds[0], opts);
-}
-
-function printCheckReport(
-  instanceId: string,
-  report: {
-    readonly team: LinearTeamInfo;
-    readonly repository: { readonly name: string };
-    readonly publisherChecked: boolean;
-    readonly binding: {
-      readonly team: ReturnType<typeof bindingSummary>;
-      readonly repository: ReturnType<typeof bindingSummary>;
-    };
-    readonly truncated: boolean;
-    readonly hubOfferLimitations: string;
-    readonly linearMatches: readonly {
-      readonly identifier: string;
-      readonly state: string;
-      readonly title: string;
-      readonly claimRefusals?: readonly {
-        readonly kind: string;
-        readonly detail: string;
-      }[];
-    }[];
-    readonly linearExclusions: readonly {
-      readonly identifier: string;
-      readonly teamKey: string;
-      readonly state: string;
-      readonly reasons: readonly {
-        readonly kind: string;
-        readonly detail: string;
-      }[];
-    }[];
-  },
-) {
-  console.log(
-    `Check Linear team ${report.team.key} (${report.team.id}) -> ${report.repository.name} (read-only)`,
-  );
-  console.log(
-    `  binding: team=${report.binding.team.mode}@${report.binding.team.authorityGeneration}, repository=${report.binding.repository.mode}@${report.binding.repository.authorityGeneration}`,
-  );
-  if (!report.binding.team.boundToThisHub)
-    console.log(
-      `  note: team ${report.team.key} is not yet bound to ${instanceId}; a binding is required for Hub offers.`,
-    );
-  if (!report.binding.repository.boundToThisHub)
-    console.log(
-      `  note: repository ${report.repository.name} is not yet bound to ${instanceId}.`,
-    );
-  if (!report.publisherChecked)
-    console.log(
-      "  note: publisher.json was not checked (pass --publisher <file> to check claim.state, claim.assignee, and settleState).",
-    );
-  if (report.truncated)
-    console.log(
-      "  warning: issue listing hit the page limit; results are partial and some workspace issues were not inspected.",
-    );
-  console.log(report.hubOfferLimitations);
-  console.log(`Matches in Linear (${report.linearMatches.length}):`);
-  for (const item of report.linearMatches) {
-    const claimNote =
-      item.claimRefusals && item.claimRefusals.length > 0
-        ? ` [claim refusal: ${item.claimRefusals.map((r) => `${r.kind}: ${r.detail}`).join("; ")}]`
-        : "";
-    console.log(
-      `  + ${item.identifier} [${item.state}] ${item.title}${claimNote}`,
-    );
-  }
-  console.log(`Excluded by Linear checks (${report.linearExclusions.length}):`);
-  for (const item of report.linearExclusions) {
-    const why = item.reasons.map((r) => `${r.kind}: ${r.detail}`).join("; ");
-    console.log(
-      `  - ${item.identifier} (${item.teamKey}) [${item.state}] ${why}`,
-    );
-  }
 }
 
 async function handleCheck(

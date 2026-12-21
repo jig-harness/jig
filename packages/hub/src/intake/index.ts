@@ -51,7 +51,6 @@ export {
   createGithubReader,
   type GithubReader,
   type GithubReaderOptions,
-  type HubMark,
   type GithubRepository,
   type ManagedBase,
 } from "./github-reader.ts";
@@ -86,3 +85,4 @@ export {
   type ScanResult,
   type ScanStorage,
 } from "./inventory-scan.ts";
+export type { HubMark } from "./github-hub-mark.ts";

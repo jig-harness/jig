@@ -1,6 +1,5 @@
 // Scope: the trusted GitHub reader (OP-SRC-03): pull requests, issues and the
 // checks of a commit, each bound to the repository's stable ID.
-import { hubOfPull } from "@jig/protocol/hub-mark";
 import {
   changedFiles,
   COMPARE_OPERATION,
@@ -10,7 +9,6 @@ import {
   TREE_OPERATION,
 } from "./github-changed-files.ts";
 import { ok } from "../core/outcome.ts";
-import type { SourceSubject } from "../core/source-bindings/subjects.ts";
 import type { PullReadinessFacts } from "../core/pull-readiness.ts";
 import {
   PULL_BATCH_SIZE,
@@ -31,7 +29,14 @@ import {
   issueLabels,
   pullFacts,
 } from "./github-facts.ts";
-import { issuePriority } from "./github-priority.ts";
+import { type HubMark, hubMarkOf } from "./github-hub-mark.ts";
+import {
+  failedListedPriority,
+  issuePriority,
+  issuePriorityError,
+  priorityPolicyError,
+  readIssuePriority,
+} from "./github-priority.ts";
 import {
   BASE_QUERY,
   COMMIT_QUERY,
@@ -103,12 +108,6 @@ export interface GithubReaderOptions extends GovernedSource {
   readonly tracksReadiness?: (repo: string, number: number) => boolean;
   /** A pull request that carries the mark of a Hub, this one or another. */
   readonly onHubMark?: (mark: HubMark) => Promise<void>;
-}
-
-export interface HubMark {
-  readonly subject: SourceSubject;
-  readonly instanceId: string;
-  readonly openedAtMs: number;
 }
 
 /** The most pages one item may take before its read counts as incomplete. */
@@ -753,41 +752,6 @@ export interface GithubReader extends SourceReader {
   knownBase?(repository: GithubRepository): ManagedBase | undefined;
 }
 
-type GraphqlError = ReturnType<typeof answerErrors>[number];
-
-const priorityPolicyError = ({ path }: GraphqlError) =>
-  path[0] === "repository" && path[1] === "priorityPolicy";
-
-function issuePriorityError(error: GraphqlError) {
-  const [root, key, field] = error.path;
-  return (
-    priorityPolicyError(error) ||
-    (root === "repository" && key === "issue" && field === "issueFieldValues")
-  );
-}
-
-function readIssuePriority(
-  repository: Json,
-  issue: Json,
-  errors: readonly GraphqlError[],
-) {
-  const rank = issuePriority(
-    errors.some(priorityPolicyError) ? null : repository.priorityPolicy,
-  );
-  return errors.some(({ path }) => path[1] === "issue") ? null : rank(issue);
-}
-
-function failedListedPriority({ path }: GraphqlError) {
-  const [root, key, field, index, listField] = path;
-  return root === "repository" &&
-    key === "issues" &&
-    field === "nodes" &&
-    typeof index === "number" &&
-    listField === "issueFieldValues"
-    ? index
-    : undefined;
-}
-
 function listedIssue(
   node: unknown,
   rank: ReturnType<typeof issuePriority>,
@@ -942,24 +906,6 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
   const subject = ({ ownerId, repositoryId }: GithubRepository) =>
     ({ kind: "repository", forgeId, ownerId, repoId: repositoryId }) as const;
 
-  /** Pass on the mark of a pull request from a branch of the repository itself.
-   * A fork's branch shows only what a stranger wrote. */
-  async function markOf(repository: GithubRepository, pull: Json) {
-    const instanceId = hubOfPull(pull.headRefName, pull.body);
-    const openedAtMs = instantMs(pull.createdAt);
-    if (
-      instanceId !== undefined &&
-      openedAtMs !== undefined &&
-      stableId(object(pull.headRepository)?.databaseId) ===
-        repository.repositoryId
-    )
-      await options.onHubMark?.({
-        subject: subject(repository),
-        instanceId,
-        openedAtMs,
-      });
-  }
-
   const comparisons: Session["comparisons"] = new Map();
   const open = (
     repository: GithubRepository,
@@ -970,7 +916,10 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
     repository,
     pages: startRead(options, subject(repository), signal, origin),
     comparisonFiles: options.comparisonFiles === true,
-    markOf: (pull: Json) => markOf(repository, pull),
+    async markOf(pull: Json) {
+      const mark = hubMarkOf(subject(repository), pull);
+      if (mark) await options.onHubMark?.(mark);
+    },
     comparisons,
   });
 
