@@ -12,13 +12,19 @@ import {
 import { SendPanel } from "./send-panel.ts";
 
 /** Whether dispatch belongs on this row at all: an issue nobody has started. */
-function isDispatchable(row: ViewerRowUpdate): boolean {
+function isDispatchable(row: ViewerRowUpdate, state: LiveState): boolean {
+  if (row.issueKey === undefined || row.prNumber !== undefined) return false;
+  if (!hostedIssue(row))
+    return row.workflowState === "queued" || row.workflowState === "backlogged";
+  const { authority } = state;
   return (
-    row.issueKey !== undefined &&
-    row.prNumber === undefined &&
-    (hostedIssue(row)
-      ? row.state === "waiting"
-      : row.workflowState === "queued" || row.workflowState === "backlogged")
+    authority?.principalKind === "human" &&
+    authority.capabilities.includes("work.operate") &&
+    row.state === "waiting" &&
+    row.driveState === undefined &&
+    !row.linkedPulls?.some(({ state: pull }) => pull === "open") &&
+    (!row.hostId || !row.linkedPulls?.length) &&
+    !row.blockerKinds?.includes("human-decision")
   );
 }
 
@@ -41,11 +47,13 @@ export class WorkActions {
     this.#hub.update(state, row);
     this.#writes.lapse();
     const subject = row && this.#writes.dispatchSubject(row);
+    const hosted = row !== undefined && hostedIssue(row);
     const offered =
       row !== undefined &&
       subject !== undefined &&
       state.view?.listed === undefined &&
-      (isDispatchable(row) || this.#writes.outcome(subject) !== undefined);
+      (isDispatchable(row, state) ||
+        this.#writes.outcome(subject) !== undefined);
     this.#dispatch.update(
       offered
         ? {
@@ -54,15 +62,16 @@ export class WorkActions {
               row.evidenceRevision,
               state.scopeEpoch,
               state.authority?.githubPickupLabel,
+              state.view?.health.quarantineActive,
             ]),
-            repo: hostedIssue(row)
-              ? row.repoId
-              : (row.issueRef?.namespace ?? row.repoId),
+            repo: hosted ? row.repoId : (row.issueRef?.namespace ?? row.repoId),
             fault: dispatchFault(row, state),
             action: "Dispatch",
+            hideWhenBlocked: true,
+            needsToken: !hosted,
             prepare: (signal) => this.#writes.prepareDispatch(row, signal),
-            pending: hostedIssue(row)
-              ? "GitHub has the pickup label. The Hub still needs to evaluate it."
+            pending: hosted
+              ? "The Hub offered this issue to its host."
               : "The tracker has the assignment. No host has reported starting it.",
           }
         : undefined,
