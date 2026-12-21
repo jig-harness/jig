@@ -13,8 +13,9 @@ with no runtime replay of their own. The hosted-hub admission model emits
 typed examples that Bun checks by rebuilding the authority facts and
 reservations from the recorded events, comparing each decision and state
 summary with the transition they imply and checking the same safety rules,
-and the joined replay gate runs the same cases through the test-only contract
-subject and the real SQLite storage (see
+and the [joined replay gate](../GLOSSARY.md#joined-gate) runs the same cases
+through the test-only [contract subject](../GLOSSARY.md#contract-subject) and
+the real SQLite storage (see
 [Replaying the same cases through every layer](#replaying-the-same-cases-through-every-layer)).
 Working rules
 for sessions editing this tree live in [AGENTS.md](AGENTS.md).
@@ -240,12 +241,12 @@ consumption while admissions are closed, but it has no restore of its own: the
 gate gives it the model's state for those steps and reports them as not observed.
 
 Where storage must refuse a step the model accepts, the gate declares a
-boundary. It requires storage's exact refusal, no effect and unchanged records
-at that step, and stops the case there:
+[boundary](../GLOSSARY.md#declared-boundary). It requires storage's exact
+refusal, no effect and unchanged records at that step, and stops the case there:
 
 | Boundary | The model | Storage |
 |---|---|---|
-| Receipt withheld | After a revocation or a lease expiry, the Hub still issues the receipt of an admission it committed before. | Refuses to sign it. The host sees a lost reply. |
+| Receipt withheld | After the reservation's grant revision stops being the host's enabled one (revoked or superseded), or its lease stops being the current lease (expired, released or replaced), the Hub still issues the receipt of an admission it committed before. | Refuses to sign it. The host sees a lost reply. |
 | Settlement refused after revocation | A burn attestation still settles the effect of a host whose grant is revoked, and the effect can still escalate. | Refuses `grant-stale`, since a settlement or an escalation must present the host's enabled grant. The effect keeps its exclusive target, and the host can settle it once it has a new grant. |
 
 The second boundary concerns a grant disabled on its own. The separate

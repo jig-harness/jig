@@ -183,7 +183,7 @@ describe("ci_repair role policy", () => {
       "resolve-role ci_repair from the base",
     );
     expect((result.stdout ?? "").toString().trim()).toBe(
-      JSON.stringify({ model: "gpt-5.6-terra" }),
+      JSON.stringify({ model: "gpt-6.1-terra" }),
     );
   });
 

@@ -961,7 +961,7 @@ them together.
   a drive armed from a Codex session runs
   ([start command](skills/drive-pr/README.md#how-to-start-it)). A Codex
   pass runs on the standard tier of `routing.models.codex`, by default
-  `terra` (given as `gpt-5.6-terra`); `--pass-model` overrides it with a
+  `terra` (given as `gpt-6.1-terra`); `--pass-model` overrides it with a
   model, a family alias or a tier from `routing.models.codex`. `drive.pass_model` is Claude Code's. Both
   skills arm Codex through a terminal tab or its managed background command
   tool; where the host ends children with the session, keep it alive until

@@ -124,6 +124,7 @@ of it is published yet.
 | `jig verify [--managed]` | Checks the installed set again; `--managed` checks the agent plugins as managed work does. |
 | `jig gc` | Resource collection: reports what agent sessions leave behind and, with `--collect`, removes what is finished. `jig gc install` schedules the daily job. |
 | `jig budget` | What the outbound calls and each provider account spent. |
+| `jig models [<model>] [--json]` | Shows the [model profiles](#model-profiles): what each language model takes, costs and is good at. |
 | `jig clients <update, rollback, prune, status, install-timer, uninstall-timer>` | [Keeps the agent clients current](#agent-clients-update-themselves), each one checked before it is used. Nothing runs by itself until `install-timer --yes`. |
 | `jig version` | Its version and protocol. |
 
@@ -562,6 +563,57 @@ load code are not on it, and git and gh are pointed away from the person's
 configuration. Git may use no transport but local files
 (`GIT_ALLOW_PROTOCOL=file`). These variables are inherited, not enforced, so
 for such a tool the boundary is still the dispatcher's to set.
+
+### Model profiles
+
+`jig models` lists what Jig knows about each language model, and `jig models
+<model>` shows one [model profile](../GLOSSARY.md#model-profile), found by its
+name or by an identifier a supplier uses: the limits, the effort levels with
+advice, the speed, the public scores, the strength and the caution, and the
+price and plan at each supplier. `--json` prints the same as one line. The
+command reads two files and asks nothing of the network.
+
+The shipped facts are in `harness/src/models/catalog.yaml`. An installation
+puts its own in `<jig home>/models.yaml` (`~/.jig/models.yaml`), in the same
+form. It replaces single fields, adds suppliers and adds models:
+
+```yaml
+version: 1
+models:
+  gpt-6.2-sol:
+    sources:
+      contract: { url: "https://example.com/prices", read_on: 2026-12-21 }
+    suppliers:
+      openai:
+        price:
+          value: { currency: USD, input: 1.5, output: 8 }
+          from: contract
+    measured:
+      - stage: pickup
+        effort: low
+        runs: 42
+        from: 2026-12-01
+        to: 2026-12-21
+        first_go: 0.9
+        minutes: 9
+```
+
+- Every fact names one of the model's `sources` in the same file: an address
+  and the day somebody read it. A list, such as `scores`, is replaced whole.
+- Each value is shown with the layer it came from, `jig` or `installation`,
+  its source and its day. A fact older than 30 days is marked `OLD`. Names,
+  identifiers and harnesses need no source; those the installation set are
+  listed.
+- `measured` holds what the installation measured in its own work and is
+  shown before what anybody claims, marked `PRELIMINARY` below 30 runs. The
+  shipped file may not hold any.
+- A file with an unknown field, a fact without a source or an identifier used
+  twice is refused, and the message names the field.
+- The tier comes from the model's family in `plugin/shared/model-families.ts`.
+  A model without a family is `not classified`.
+
+A profile changes no route and no runner: a person reads it and changes the
+configuration ([design](../design/agent-routing.md#model-profiles)).
 
 ### Agent clients update themselves
 
