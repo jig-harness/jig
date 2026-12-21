@@ -116,18 +116,20 @@ export function openSeats(
   }
 
   return {
-    /** Total slots under the local account limits, including slots in use. */
+    /** Total slots under the local account limits, including slots in use. An
+     * agent on a runner that cannot take another one still counts: the Hub
+     * takes every running agent off. */
     capacity() {
-      const usableSlots = Math.min(
-        limit,
-        enabled.reduce(
-          (sum, runner) => sum + (isUsable(runner) ? runner.slots : 0),
-          0,
-        ),
-      );
+      const able = enabled.filter(isUsable);
+      const usable = able.reduce((sum, { slots }) => sum + slots, 0);
+      const inUse = runners
+        .filter((runner) => !able.includes(runner))
+        .reduce((sum, runner) => sum + (running.get(runner) ?? 0), 0);
       return {
-        usableSlots,
-        ...(usableSlots < localSlots ? { limitedBy: "accounts" } : {}),
+        usableSlots: Math.min(limit, usable + inUse),
+        ...(Math.min(limit, usable) < localSlots
+          ? { limitedBy: "accounts" }
+          : {}),
       };
     },
     /** The names of the runners a new attempt could take now. */

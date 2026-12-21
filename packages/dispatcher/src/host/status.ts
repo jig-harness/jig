@@ -42,8 +42,9 @@ export function statusReport(
   const waits = new Map<string, number>();
   let hasNews = false;
   let seq = 0;
+  /** What the Hub holds, or nothing while that is not known. */
   let reported: string | undefined;
-  let checkedAtMs = 0;
+  let sentAtMs = 0;
   let legacyReported = false;
   let sending: Promise<void> | undefined;
 
@@ -90,16 +91,18 @@ export function statusReport(
   async function send() {
     while (hasNews && !ending.aborted) {
       hasNews = false;
-      checkedAtMs = clock.now();
       const current = facts();
       const content = JSON.stringify(current);
       if (content === reported) continue;
+      // The Hub may take a sample whose answer is lost.
+      reported = undefined;
+      sentAtMs = clock.now();
       try {
         await hub.status(
           {
             ...current,
             hostSampleSeq: ++seq,
-            sampledAtMs: clock.now(),
+            sampledAtMs: sentAtMs,
           },
           () => {
             if (legacyReported) return;
@@ -132,8 +135,13 @@ export function statusReport(
 
   return {
     say,
+    /** Repeat the last word now and then. The Hub believes a wait for an
+     * account only while it is fresh, and another release of the Hub may have
+     * started meanwhile that takes more fields, or fewer. */
     refresh() {
-      if (clock.now() - checkedAtMs >= REPORT_MS) say(skipped);
+      if (clock.now() - sentAtMs < REPORT_MS) return;
+      reported = undefined;
+      say(skipped);
     },
     checkPause() {
       const current = config.isPaused();

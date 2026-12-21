@@ -1,5 +1,6 @@
 // Scope: give the hub one result of an attempt (OP-HOST-07) through the host's
 // one signed client. A lost answer is asked for again under the same key.
+import { HubRefusal } from "@jig/protocol/enrollment-failure";
 import {
   isWorkResultReply,
   type WorkResultRequest,
@@ -55,7 +56,7 @@ export function proposalResult(
 
 /** `signer` is asked for each request, because a rotation replaces the key. */
 export function hubResults(client: HubClient, signer: () => HostSigner) {
-  return async (payload: WorkResultRequest["payload"]): Promise<void> => {
+  async function send(payload: WorkResultRequest["payload"]) {
     const message: WorkResultRequest = {
       kind: "work.result",
       v: 1,
@@ -68,5 +69,24 @@ export function hubResults(client: HubClient, signer: () => HostSigner) {
       signer(),
       isWorkResultReply,
     );
+  }
+  const refusedAs = (error: unknown, code: string) =>
+    error instanceof HubRefusal && error.code === code;
+
+  return async (payload: WorkResultRequest["payload"]): Promise<void> => {
+    try {
+      await send(payload);
+    } catch (error) {
+      const { executionMeta, ...legacy } = payload;
+      if (!executionMeta || !refusedAs(error, "invalid-request")) throw error;
+      // The Hub went back to a release that does not know where a run took
+      // place. The result counts more than its details.
+      try {
+        await send(legacy);
+      } catch (again) {
+        // The key stands for this one report, so the Hub held it already.
+        if (!refusedAs(again, "key-reused")) throw again;
+      }
+    }
   };
 }
