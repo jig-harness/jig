@@ -458,7 +458,7 @@ serves only once. So the agent never gets it:
 **The sign-in of Antigravity.** Google's terms let another program run the
 official client headless on a person's own seat, and forbid passing its model
 on to others or sharing the seat. So the native client keeps and renews its
-sign-in itself, and the harness never opens it:
+sign-in itself, and the harness never opens the file:
 
 - **A directory of the hub's own.** `JIG_ANTIGRAVITY_HOME` in the harness's
   environment names a directory with mode `0700`, outside every checkout,
@@ -477,7 +477,24 @@ sign-in itself, and the harness never opens it:
 - **Google's hosts alone.** The way out takes `cloudcode-pa.googleapis.com`,
   `daily-cloudcode-pa.googleapis.com` and `oauth2.googleapis.com` on port 443
   and refuses the rest, the client's telemetry and its updater included. `JIG_ANTIGRAVITY_HOSTS` lists others as
-  `host:port` separated by commas.
+  `host:port` separated by commas. When a run ends for want of an address the
+  isolation refused, its reason names the address, and standard error lists
+  every address that was refused.
+  The gateway sees which host is asked for, not what is said to it. Google
+  answers for its other services at these hosts too, when a request inside the
+  connection names one, so the list does not keep an agent from them.
+- **One question at `www.googleapis.com`.** The client asks there whose account
+  it is signed in with, and ends without an answer. The same host takes uploads
+  to Cloud Storage and Drive, so no run is connected to it, not even when
+  `JIG_ANTIGRAVITY_HOSTS` lists it. The harness answers there itself, with a
+  certificate made for the run that is valid for this one name and that only
+  the native client is told to trust (`AGY_CA_CERT`). It passes on
+  `GET /oauth2/v2/userinfo` with the sign-in and nothing else of the request,
+  keeps nothing of it, and refuses every other request.
+- **A network that is away for a moment.** A client that could not reach its
+  sign-in, before the account was looked up, has done no work. The harness asks
+  it again for up to three minutes within the same attempt, so the item does not
+  lose its attempt. A sign-in that Google refused ends the run at once.
 
 The agent can read its sign-in, as with Claude Code. A result or file of its
 that holds a Google access or renewal token is refused, and the tokens are
