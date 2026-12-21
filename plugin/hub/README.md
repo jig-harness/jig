@@ -4,7 +4,10 @@
 repositories each read the forge and the tracker for themselves, and none
 sees what the others are doing. The [hub](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) is an optional
 service they [enroll in](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#hub-enrollment). It receives each host's reports for a shared view
-of their work. Each host can dispatch directly when its hub is unavailable.
+of their work. During an outage, pickups and drives can continue directly.
+[Leased owner duties](#repository-owners) wait for verified permission.
+The [hosted design](https://github.com/jig-harness/jig/blob/main/docs/architecture/hub.md#hosted-design)
+would require the Hub for new automated launches and writes.
 The design is
 [design/control-plane.md](https://github.com/jig-harness/jig/blob/main/design/control-plane.md).
 
