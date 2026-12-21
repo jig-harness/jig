@@ -801,36 +801,45 @@ describe("Linear end-to-end host lifecycle", () => {
     expect(settlementComment).toContain("<!-- jig:followup ");
   }, 60_000);
 
-  test("a person who closes the issue in another state during the settlement keeps that state", async () => {
-    await using world = await openE2eWorld(false);
-    const issue = makeLinearIssue("lin-42", { identifier: "ENG-42" });
-    world.linear.issues.set(issue.id, issue);
-    await world.offerPickup("lin-42");
-    const common = {
-      configFile: world.hostConfigFile,
-      hostPackage: HOST_PACKAGE,
-    };
-    const pickup = await runChildHost({
-      ...common,
-      mode: "pickup",
-      patchFile: world.patchFile,
-    });
-    expectSpawnExit(pickup, 0, "pickup child");
-    const [pull] = world.forge.pulls;
-    if (!pull) throw new Error("No pull request was opened");
-    world.tracker.merge(pull.number, "squash");
-    await world.recordMergedPr(pull.number);
-    await world.offerFollowup(pull.number);
-    world.linear.setOnAfterMutation((kind) => {
-      const canceled = DEFAULT_STATES[3];
-      if (kind === "settle-comment" && canceled) issue.state = canceled;
-    });
-    const followup = await runChildHost({ ...common, mode: "followup" });
-    expectSpawnExit(followup, 0, "followup child");
-    expect(world.linear.mutations.commentCreates).toBe(1);
-    expect(world.linear.mutations.settleStateUpdates).toBe(0);
-    expect(issue.state.name).toBe("Canceled");
-  }, 60_000);
+  // The settlement reads the issue this often between its comment and its move.
+  test.each([1, 2, 3])(
+    "a person who closes the issue in another state before read %i of the settlement's move keeps that state",
+    async (last) => {
+      await using world = await openE2eWorld(false);
+      const issue = makeLinearIssue("lin-42", { identifier: "ENG-42" });
+      world.linear.issues.set(issue.id, issue);
+      await world.offerPickup("lin-42");
+      const common = {
+        configFile: world.hostConfigFile,
+        hostPackage: HOST_PACKAGE,
+      };
+      const pickup = await runChildHost({
+        ...common,
+        mode: "pickup",
+        patchFile: world.patchFile,
+      });
+      expectSpawnExit(pickup, 0, "pickup child");
+      const [pull] = world.forge.pulls;
+      if (!pull) throw new Error("No pull request was opened");
+      world.tracker.merge(pull.number, "squash");
+      await world.recordMergedPr(pull.number);
+      await world.offerFollowup(pull.number);
+      let reads = 0;
+      world.linear.setOnBeforeRead(() => {
+        const canceled = DEFAULT_STATES[3];
+        if (world.linear.mutations.commentCreates !== 1 || !canceled) return;
+        reads += 1;
+        if (reads === last) issue.state = canceled;
+      });
+      const followup = await runChildHost({ ...common, mode: "followup" });
+      expectSpawnExit(followup, 0, "followup child");
+      expect(world.linear.mutations.commentCreates).toBe(1);
+      expect(world.linear.mutations.settleStateUpdates).toBe(0);
+      expect(reads).toBe(3);
+      expect(issue.state.name).toBe("Canceled");
+    },
+    60_000,
+  );
 
   test("a SIGKILL at each write (claim state, claim assign, push, PR open, settle comment, settle state) executes every write once", async () => {
     await using world = await openE2eWorld(true);

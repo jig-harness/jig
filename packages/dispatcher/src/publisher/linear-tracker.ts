@@ -8,9 +8,10 @@ import {
   type LinearRoute,
   linearRoute,
   parseLinearWorkId,
+  resolveLinearState,
   withIssueKey,
 } from "./linear.ts";
-import { PublicationProblem, Unanswered } from "./problem.ts";
+import { PublicationProblem, StateStays, Unanswered } from "./problem.ts";
 import { type PublisherSettings, tokenUse } from "./settings.ts";
 import { githubTracker, type Tracker, type Written } from "./tracker.ts";
 
@@ -124,12 +125,19 @@ function linearFollowupTracker(
 
     file: async (): Promise<Written> => ({ refused: 400 }),
 
-    close: (number: string, targetState?: string): Promise<Written> =>
-      client.applyState(
-        teamId,
-        number,
-        targetState ?? route.team.settleState ?? "Done",
-      ),
+    close(number: string, targetState?: string): Promise<Written> {
+      const target = targetState ?? route.team.settleState ?? "Done";
+      return client.applyState(teamId, number, target, (read) => {
+        if (
+          read.isClosed &&
+          read.stateId !== resolveLinearState(read.teamStates, target).id
+        )
+          throw new StateStays(
+            "The issue was closed in another state, so that state stays",
+          );
+        return undefined;
+      });
+    },
   };
 }
 

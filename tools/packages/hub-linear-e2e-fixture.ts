@@ -168,6 +168,7 @@ export function startStandInLinearServer(
   };
   let onAfterMutation = options.onAfterMutation;
   let keepsHiddenText = true;
+  let onBeforeRead: (() => void) | undefined;
 
   function pagedComments(
     comments: readonly StandInLinearComment[],
@@ -507,6 +508,7 @@ export function startStandInLinearServer(
     if (query.includes("JigLinearIssues"))
       return allIssuesReply(org, teamId, states);
     const issueId = typeof variables.issue === "string" ? variables.issue : "";
+    if (query.includes("JigHostLinearIssue")) onBeforeRead?.();
     const commentAfter =
       typeof variables.after === "string" ? variables.after : undefined;
     return singleIssueReply(org, teamId, states, issueId, commentAfter);
@@ -543,6 +545,10 @@ export function startStandInLinearServer(
     /** Drop HTML comments from what is posted from now on. */
     dropHiddenText() {
       keepsHiddenText = false;
+    },
+    /** Called before each read that a host makes of one issue. */
+    setOnBeforeRead(fn: () => void) {
+      onBeforeRead = fn;
     },
     setOnAfterMutation(fn: typeof onAfterMutation) {
       onAfterMutation = fn;

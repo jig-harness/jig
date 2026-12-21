@@ -13,3 +13,8 @@ export class PublicationProblem extends Error {
 export class Unanswered extends Error {
   override name = "Unanswered";
 }
+
+/** Why an issue keeps the state it has. Thrown before a write is sent. */
+export class StateStays extends Error {
+  override name = "StateStays";
+}

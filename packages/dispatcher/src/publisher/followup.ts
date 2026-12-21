@@ -9,7 +9,7 @@ import type { gitRepository } from "./git.ts";
 import { parseLinearWorkId } from "./linear.ts";
 import type { FollowupTracker } from "./linear-tracker.ts";
 import { type Marks, marksOf } from "./marks.ts";
-import { PublicationProblem } from "./problem.ts";
+import { PublicationProblem, StateStays } from "./problem.ts";
 import {
   digestOf,
   type Proposal,
@@ -376,11 +376,6 @@ const WHAT: Readonly<Record<TrackerWrite["action"], string>> = {
   "state-transition": "Closing the issue",
 };
 
-/** Why the issue keeps the state it has. */
-class StateStays extends Error {
-  override name = "StateStays";
-}
-
 /** Make the writes of a follow-up in order. A reverted merge closes nothing. */
 export async function carryFollowup(
   work: Work,
@@ -408,6 +403,7 @@ export async function carryFollowup(
     state: "published",
     pullRequest: followup.prNumber,
   } as const;
+  let stays: StateStays | undefined;
   for (const write of followup.writes)
     try {
       const seen = async () => {
@@ -426,20 +422,18 @@ export async function carryFollowup(
             throw new StateStays(
               "The merge was reverted, so the issue stays open",
             );
-          const { isClosed, inTargetState } = await tracker.issue(
-            followup.issue,
-            write.state,
-          );
-          if (isClosed && inTargetState === false)
-            throw new StateStays(
-              "The issue was closed in another state, so that state stays",
-            );
           return await seen();
         },
         async () => {
           const before = await seen();
           if (before) return { applied: before };
-          const result = await makeWrite(tracker, followup, write);
+          const result = await makeWrite(tracker, followup, write).catch(
+            (error: unknown) => {
+              if (!(error instanceof StateStays)) throw error;
+              stays = error;
+              return { refused: 409 };
+            },
+          );
           return "revision" in result
             ? { applied: wroteAt(result.revision) }
             : {
@@ -453,8 +447,9 @@ export async function carryFollowup(
         },
       );
     } catch (error) {
-      if (!(error instanceof StateStays)) throw error;
-      return { ...ended, undone: error.message };
+      const why = stays ?? error;
+      if (!(why instanceof StateStays)) throw error;
+      return { ...ended, undone: why.message };
     }
   return ended;
 }
