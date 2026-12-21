@@ -299,8 +299,9 @@ function mapMutations(
       ? node.maxProperties - Object.keys(value).length
       : 2;
   if (typeof pattern === "string" && room > 0) {
-    const keys = ["aB", "zz9Q", "workId"]
-      .filter((k) => !(k in value))
+    const matcher = new RegExp(pattern);
+    const keys = ["aB", "zz9Q", "workId", "org/app", "team-1/repo.2"]
+      .filter((k) => !(k in value) && matcher.test(k))
       .slice(0, room);
     c.opaque.push({
       label: `${where}: opaque keys ${keys.join(", ")}`,
