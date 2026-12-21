@@ -195,9 +195,17 @@ describe.skipIf(skipsIsolation("dependencies"))("an attempt's worktree", () => {
       const { root, workspace } = await worktree("elsewhere", {
         left: "1.0.0",
       });
-      await expect(
-        prepareWorkspace(root, workspace, DERIVED, never, { programs }),
-      ).rejects.toThrow("The dependencies were not installed");
+      const failure = await prepareWorkspace(root, workspace, DERIVED, never, {
+        programs,
+      }).then(
+        () => "",
+        (error: unknown) =>
+          error instanceof Error ? error.message : String(error),
+      );
+      expect(failure).toContain("The dependencies were not installed");
+      expect(failure).toContain(`127.0.0.1:${registry.port}`);
+      expect(failure).toContain("registries");
+      expect(failure).toContain("host.json");
       expect(asked).toEqual([]);
     },
     SLOW,
