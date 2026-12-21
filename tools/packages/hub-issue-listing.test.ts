@@ -22,7 +22,7 @@ const LATE = "2026-12-16T11:00:00Z";
 const target = (number: number) => issueTarget(NAMESPACE, String(number));
 
 /** A repository whose issues a test changes, as both queries answer them. */
-async function openListing(issues: Record<string, string>) {
+async function openListing(issues: Record<string, string>, maxPages = 10) {
   const reads = await openReads({ capacity: 1_000 });
   const labels: Record<string, readonly string[]> = {};
   const state = { issues, labels, closed: new Set<string>() };
@@ -45,6 +45,7 @@ async function openListing(issues: Record<string, string>) {
     reader: reads.github,
     refresher: reads.refresher,
     nowMs,
+    maxPages,
     onDefect: (defect) => reads.defects.push(defect),
   });
   return {
@@ -242,4 +243,21 @@ test("a spent quota ends the pass, and a held issue waits", async () => {
   stop.abort();
   expect((await list(stop.signal)).issues).toEqual([]);
   expect(reads.defects).toEqual([]);
+});
+
+test("a capped listing resumes from its next page without treating skipped pages as closed", async () => {
+  using listing = await openListing({ 12: EARLY, 13: EARLY }, 1);
+  const { reads, list } = listing;
+  await reads.refresher.refresh({
+    partition: ISSUE_PARTITION,
+    target: target(12),
+  });
+  reads.answer("JigOpenIssues", ({ variables }) =>
+    variables.cursor === null
+      ? openIssuesAnswer({ 12: EARLY }, "page-2")
+      : openIssuesAnswer({ 13: EARLY }),
+  );
+  expect(await list()).toMatchObject({ pages: 1, issues: [] });
+  expect(await list()).toMatchObject({ pages: 1, issues: [13] });
+  expect(stateOf(reads, 12)).toBe("open");
 });

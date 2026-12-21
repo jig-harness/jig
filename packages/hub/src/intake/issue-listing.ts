@@ -96,6 +96,9 @@ export function createIssueLister(options: IssueListerOptions): IssueLister {
     "sourceInstanceId" in options ? options.sourceInstanceId : options.forgeId,
   );
 
+  // Large repositories continue on the next pass under the same page limit.
+  const nextByNamespace = new Map<string, string>();
+
   /** What the pages that arrived hold, and when a failed one may be asked for
    * again. Only a listing with its last page is complete. */
   async function listOpen(namespace: string, signal: AbortSignal) {
@@ -106,7 +109,9 @@ export function createIssueLister(options: IssueListerOptions): IssueLister {
       issues,
       complete,
     });
-    let cursor: string | null = null;
+    const start = nextByNamespace.get(namespace) ?? null;
+    nextByNamespace.delete(namespace);
+    let cursor = start;
     for (let page = 1; page <= maxPages; page += 1) {
       const answer: ReadOutcome<ListedIssues> = await reader.openIssues(
         namespace,
@@ -123,7 +128,11 @@ export function createIssueLister(options: IssueListerOptions): IssueLister {
       cursor = answer.value.next;
       if (cursor === null) break;
     }
-    return { listing: listing(cursor === null), holdUntilAtMs: null };
+    if (cursor !== null) nextByNamespace.set(namespace, cursor);
+    return {
+      listing: listing(start === null && cursor === null),
+      holdUntilAtMs: null,
+    };
   }
 
   return {
