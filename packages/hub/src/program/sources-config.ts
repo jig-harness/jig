@@ -20,6 +20,7 @@ import {
   parseToken,
   type StoredToken,
 } from "@jig/protocol/token-file";
+import { subjectId } from "../storage/index.ts";
 import { contractId, exact, fail, forgeName, list, path } from "./fields.ts";
 import { HOLD_LABEL } from "./issue-offers.ts";
 import { readSecretFile } from "./secret-file.ts";
@@ -415,13 +416,7 @@ export const registrySources = (
   config: SourcesConfig | undefined,
 ): readonly string[] =>
   (config ? configuredSubjects(config) : []).flatMap((subject) =>
-    config && inNamedRegistry(config, subject)
-      ? [
-          subject.kind === "repository"
-            ? subject.repoId
-            : subject.trackerNamespace,
-        ]
-      : [],
+    config && inNamedRegistry(config, subject) ? [subjectId(subject)] : [],
   );
 
 /** The repositories the Hub reads itself, as a connector's grant names them. */
