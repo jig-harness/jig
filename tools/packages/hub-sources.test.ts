@@ -529,7 +529,12 @@ test("a store that never bound the owner is not written for a registry's answer"
     code: "recovery-paused",
   });
   await using _running = hub.intake.start();
-  await hub.pass(() => hasRow(hub.db), 60_000);
+  // As above, without moving the clock that sets the registry's deadline.
+  await until(
+    "the initial source binding",
+    () => hub.added.length >= 3 || hub.defects.length > 0,
+    3_000,
+  );
   expect(hub.defects).toEqual([]);
 });
 
