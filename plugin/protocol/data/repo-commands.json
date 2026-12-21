@@ -74,7 +74,7 @@
       "required": true,
       "identifies": false,
       "comparedAs": "exact",
-      "description": "For a command, whether it runs under the command store's rules: read from the default branch alone, run without the tracker and forge tokens, and failed past 65536 bytes of standard output; null for an exit."
+      "description": "For a command, whether it runs under the command store's rules: read from the branch the work merges into alone, run without the tracker and forge tokens, and failed past 65536 bytes of standard output; null for an exit."
     },
     "deadlineSec": {
       "type": "integer",
@@ -193,7 +193,7 @@
       "exit": null,
       "runBy": "fix-ci",
       "shell": true,
-      "given": "One JSON object, `{\"context\", \"target_url\"}`, the failing commit status's context and the page it links to (null when it links to none), on standard input. It runs in a temporary copy of the default branch's files, not in the pull request's working tree.",
+      "given": "One JSON object, `{\"context\", \"target_url\"}`, the failing commit status's context and the page it links to (null when it links to none), on standard input. It runs in a temporary copy of the files of the branch the work merges into, not in the pull request's working tree.",
       "answers": "Exit 0 and the status's failed log on standard output, at most 64 KiB of it.",
       "commandStore": true,
       "deadlineSec": 300,

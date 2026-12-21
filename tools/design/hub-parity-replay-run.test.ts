@@ -66,9 +66,10 @@ async function expectGone(
     try {
       if (stat().split(" ")[2] === "Z") return;
     } catch (error) {
-      // A missing stat is a race on a host with procfs and the normal error
-      // on a host without it; only the next kill probe says it is gone.
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      // ENOENT (missing stat or no procfs) and ESRCH (process exited between
+      // open and read) do not prove exit on their own; the next kill probe does.
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "ENOENT" && code !== "ESRCH") throw error;
     }
     if (Date.now() >= deadline)
       throw new Error(`process ${pid} is still alive`);
@@ -83,16 +84,19 @@ function errorWithCode(code: string): NodeJS.ErrnoException {
 }
 
 describe("a bounded replay command", () => {
-  test("a stat read that cannot be made does not prove a live process is gone", async () => {
-    await expect(
-      expectGone(process.pid, {
-        ms: 100,
-        stat: () => {
-          throw errorWithCode("ENOENT");
-        },
-      }),
-    ).rejects.toThrow(`process ${process.pid} is still alive`);
-  });
+  test.each(["ENOENT", "ESRCH"])(
+    "a stat read that fails with %s does not prove a live process is gone",
+    async (code) => {
+      await expect(
+        expectGone(process.pid, {
+          ms: 100,
+          stat: () => {
+            throw errorWithCode(code);
+          },
+        }),
+      ).rejects.toThrow(`process ${process.pid} is still alive`);
+    },
+  );
 
   test("a stat read that fails for another reason is not swallowed", async () => {
     await expect(
