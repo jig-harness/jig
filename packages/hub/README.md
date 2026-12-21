@@ -1337,7 +1337,7 @@ weight 0 starts nothing, and its issues wait with `lane-paused`. Each attempt
 and each open offer of this week counts as one start. What a start earned the
 `peripheral` lane stays as the weights of its time gave it. What the
 `peripheral` lane was owed and did not get last week goes to it first this week,
-for one week, counted under the records as last read. A lane that had
+for one week, counted under the records and issues as last read. A lane that had
 nothing to start, not even an offer that no host took yet, does not catch up for
 that time.
 

@@ -450,6 +450,21 @@ test("a record read after the week opened recounts what it owes", async () => {
   expect(hub.overall()?.week.d0).toBeCloseTo(0.2);
 });
 
+test("a parent read after the week opened recounts what it owes", async () => {
+  await using hub = await openPriorities(file(REPOSITORY_RECORD));
+  await hub.put(200, { labels: [] });
+  for (const number of [31, 32]) {
+    await hub.put(number, { parent: 100 });
+    await hub.offered();
+    await claim(hub, await hub.feed.poll(null), `lease-${number}`);
+  }
+  hub.scratch.advance(7 * 86_400_000);
+  // Their parent was not read, so they were in no objective.
+  expect(hub.overall()?.week.d0).toBe(0);
+  await hub.put(100, { labels: [] });
+  expect(hub.overall()?.week.d0).toBeCloseTo(0.2);
+});
+
 test("a week opens with what the last one owed the peripheral lane", async () => {
   await using hub = await openPriorities(file(REPOSITORY_RECORD));
   await hub.put(100, { labels: [] });

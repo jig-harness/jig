@@ -39,18 +39,20 @@ export function openingDebt(
   charges: readonly WeekCharge[],
   weekStartMs: number,
 ): number {
-  const first = charges.reduce(
-    (earliest, { atMs }) => Math.min(earliest, weekStart(atMs)),
-    weekStartMs,
-  );
+  const weeks = new Map<number, { floor: number; peripheral: number }>();
+  let first = weekStartMs;
+  for (const { atMs, lane, peripheralShare } of charges) {
+    if (atMs >= weekStartMs || !isWeightedLane(lane)) continue;
+    const fromMs = weekStart(atMs);
+    const week = weeks.get(fromMs) ?? { floor: 0, peripheral: 0 };
+    week.floor += peripheralShare;
+    if (lane === "peripheral") week.peripheral += 1;
+    weeks.set(fromMs, week);
+    first = Math.min(first, fromMs);
+  }
   let debt = 0;
   for (let fromMs = first; fromMs < weekStartMs; fromMs += WEEK_MS) {
-    const week = charges.filter(
-      ({ atMs, lane }) =>
-        atMs >= fromMs && atMs < fromMs + WEEK_MS && isWeightedLane(lane),
-    );
-    const floor = week.reduce((sum, c) => sum + c.peripheralShare, 0);
-    const peripheral = week.filter(({ lane }) => lane === "peripheral").length;
+    const { floor = 0, peripheral = 0 } = weeks.get(fromMs) ?? {};
     debt = Math.max(0, floor - Math.max(0, peripheral - debt));
   }
   return debt;
@@ -95,28 +97,17 @@ export function createPriorities({ storage, clock, source }: PriorityOptions) {
   ];
   let turns: Turns | undefined;
   let withoutParent = new Set<string>();
-  /** The debt is fixed when a week opens, so it is worked out once a week
-   * and again when a record read later places the past starts anew. */
-  let opening:
-    | { readonly week: number; readonly records: string; readonly debt: number }
-    | undefined;
 
-  /** The records as read now, and what was read, to tell when it changes. */
-  const readNow = () => {
-    const owner = storage.ownerPriorities();
-    const files = source.repositories.map(
-      (repository) =>
-        [
+  const recordsNow = () =>
+    priorityRecords(
+      storage.ownerPriorities(),
+      new Map(
+        source.repositories.map((repository) => [
           repoName(repository),
           source.reader.knownPriorities?.(repository),
-        ] as const,
+        ]),
+      ),
     );
-    return {
-      records: priorityRecords(owner, new Map(files)),
-      read: JSON.stringify([owner ?? null, files]),
-    };
-  };
-  const recordsNow = () => readNow().records;
 
   function placeIssue(
     records: PriorityRecords,
@@ -132,13 +123,14 @@ export function createPriorities({ storage, clock, source }: PriorityOptions) {
     return place;
   }
 
-  /** This week's starts as the records place them now, so a corrected record
-   * also corrects what was counted. A start earned the peripheral lane its share
+  /** The starts since then as the records place them now, so a corrected
+   * record also corrects what was counted; those from `notedFrom` on note a
+   * parent that was not read. A start earned the peripheral lane its share
    * under the weights of that time, which later ones do not change. */
   function chargesOf(
     records: PriorityRecords,
     since: number,
-    now = true,
+    notedFrom = since,
   ): Charge[] {
     const past = storage.ownerWeights().map(({ fromMs, weights }) => ({
       fromMs,
@@ -153,7 +145,7 @@ export function createPriorities({ storage, clock, source }: PriorityOptions) {
         .find(({ partition }) => partition === issue.partition)
         ?.find(issue.item);
       const { lane, objectiveId = null } = repository
-        ? placeIssue(records, issue, repoName(repository), now)
+        ? placeIssue(records, issue, repoName(repository), atMs >= notedFrom)
         : { lane: "unallocated" as const };
       return {
         claimId: workId,
@@ -183,23 +175,18 @@ export function createPriorities({ storage, clock, source }: PriorityOptions) {
      * tracker's priority decides. */
     order(): PriorityOrder | undefined {
       withoutParent = new Set();
-      const { records, read } = readNow();
+      const records = recordsNow();
       if (records.governing.size === 0) return undefined;
       const weekStartMs = weekStart(clock.wallMs());
-      const charges = chargesOf(records, weekStartMs);
-      if (opening?.week !== weekStartMs || opening.records !== read) {
-        const before = chargesOf(records, 0, false);
-        const debt = openingDebt(
-          before.filter(({ atMs }) => atMs < weekStartMs),
-          weekStartMs,
-        );
-        opening = { week: weekStartMs, records: read, debt };
-      }
+      // Every start as the records and issues place it now, so what was read
+      // late also corrects the debt the week opened with.
+      const all = chargesOf(records, 0, weekStartMs);
+      const charges = all.filter(({ atMs }) => atMs >= weekStartMs);
       const { startN = {} } = turns?.week === weekStartMs ? turns : {};
       const common = {
         enforce: true,
         weights: records.lanes,
-        week: { d0: opening.debt, charges },
+        week: { d0: openingDebt(all, weekStartMs), charges },
         epochs: { startN },
       };
       return {

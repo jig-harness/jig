@@ -30,20 +30,27 @@ type AnswerErrors = ReturnType<typeof answerErrors>;
 export type KeepPriorities = (
   repository: Json,
   errors: AnswerErrors,
+  read: { readonly startedAtMs: number },
 ) => AnswerErrors;
 
-/** The last record that an answer with the base carried, per repository. */
+/** The record that the latest started read carried, per repository: a read
+ * that finishes late does not replace what a later one kept. */
 export function createPrioritiesCache() {
-  const last = new Map<string, PrioritiesFile>();
+  const last = new Map<
+    string,
+    { readonly file: PrioritiesFile; readonly atMs: number }
+  >();
   return {
     keep:
       (key: string): KeepPriorities =>
-      (repository, errors) => {
+      (repository, errors, { startedAtMs }) => {
         const file = prioritiesFile(repository, errors);
-        if (file) last.set(key, file);
+        const kept = last.get(key);
+        if (file && !(kept && kept.atMs > startedAtMs))
+          last.set(key, { file, atMs: startedAtMs });
         return errors.filter((error) => !prioritiesRecordError(error));
       },
-    get: (key: string) => last.get(key),
+    get: (key: string) => last.get(key)?.file,
   };
 }
 

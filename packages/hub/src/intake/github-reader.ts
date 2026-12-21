@@ -759,7 +759,7 @@ async function listOpenIssues(
   if (!answer.ok) return answer;
   const enclosing = visible(answer.value, repository);
   if (!enclosing) return unread("not-visible");
-  const errors = keepPriorities(enclosing, answerErrors(answer.value));
+  const errors = keepPriorities(enclosing, answerErrors(answer.value), pages);
   const holdLabels = locateHoldLabels(enclosing, errors);
   const observedAtMs = pages.startedAtMs;
   const base = baseAt(enclosing, repository.baseBranch);
