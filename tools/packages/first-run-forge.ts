@@ -96,6 +96,8 @@ export function openForge(root: string, repo: string, token: string) {
     pushes: 0,
     /** Lose the next push before anything of it is done. */
     losesPush: false,
+    /** Whether a token is the publisher's. */
+    isKnown: (given: string) => given === token,
     /** Refuse the publisher's token. */
     refusesToken: false,
     hidePulls: false,
@@ -158,16 +160,21 @@ export function openForge(root: string, repo: string, token: string) {
     return Response.json(shown(opened), { status: 201 });
   }
 
-  const basic = Buffer.from(`x-access-token:${token}`).toString("base64");
+  /** The token of a request, which git sends as a password. */
+  function tokenOf(authorization: string | null): string {
+    const [scheme, value = ""] = (authorization ?? "").split(" ");
+    return scheme === "Basic"
+      ? Buffer.from(value, "base64").toString().replace("x-access-token:", "")
+      : value;
+  }
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
     idleTimeout: 120,
     async fetch(request) {
       const { pathname, search } = new URL(request.url);
-      const given = request.headers.get("authorization");
-      const isKnown = given === `Bearer ${token}` || given === `Basic ${basic}`;
-      if (!isKnown || state.refusesToken)
+      const given = tokenOf(request.headers.get("authorization"));
+      if (!state.isKnown(given) || state.refusesToken)
         return Response.json({}, { status: 401 });
       if (pathname.startsWith("/api/v3/"))
         return await rest(request, pathname.slice("/api/v3".length), search);

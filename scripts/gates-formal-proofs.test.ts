@@ -10,6 +10,8 @@ import { runnableTests, testStartupFiles } from "./test-reach.ts";
 const root = resolve(import.meta.dir, "..");
 
 type WorkflowStep = {
+  id?: string;
+  if?: string;
   env?: Record<string, string>;
   run?: string;
   name?: string;
@@ -131,6 +133,52 @@ test("a selected formal proof job runs the bounded Hub models and cannot skip th
     expect(`tools/formal/hub-models/${suite}`.startsWith(filter)).toBe(true);
 });
 
+test("the Quint and Apalache cache keys on pinned tool versions with restore-keys and pre-fetches the evaluator", async () => {
+  const formal = (await gatesJobs())["formal-proofs"];
+  const steps = formal?.steps ?? [];
+  const versionsIdx = steps.findIndex(
+    (step) => step.name === "Read pinned Quint and Apalache versions",
+  );
+  const cacheIdx = steps.findIndex(
+    (step) => step.name === "Restore the pinned Quint and Apalache tools",
+  );
+  const fetchIdx = steps.findIndex(
+    (step) => step.name === "Fetch the pinned Quint Rust evaluator",
+  );
+  const modelsIdx = steps.findIndex((step) =>
+    step.run?.includes("bun tools/formal/check-hub-models.ts"),
+  );
+  expect(versionsIdx).toBeGreaterThanOrEqual(0);
+  expect(cacheIdx).toBeGreaterThan(versionsIdx);
+  expect(fetchIdx).toBeGreaterThan(cacheIdx);
+  expect(modelsIdx).toBeGreaterThan(fetchIdx);
+
+  const versions = steps[versionsIdx];
+  expect(versions?.id).toBe("quint-tools");
+  expect(versions?.if).toBeUndefined();
+  expect(versions?.run).toBe(
+    "bun tools/formal/fetch-quint-evaluator.ts --github-outputs",
+  );
+
+  const cache = steps[cacheIdx];
+  expect(cache?.id).toBe("quint-cache");
+  expect(cache?.if).toBeUndefined();
+  expect(cache?.with?.path).toBe("~/.quint");
+  expect(cache?.with?.key).toBe(
+    `quint-\${{ runner.os }}-\${{ runner.arch }}-\${{ steps.quint-tools.outputs.quint }}-\${{ steps.quint-tools.outputs.apalache }}`,
+  );
+  expect(String(cache?.with?.["restore-keys"] ?? "").trim()).toBe(
+    `quint-\${{ runner.os }}-\${{ runner.arch }}-`,
+  );
+
+  const fetcher = steps[fetchIdx];
+  expect(fetcher?.if).toBeUndefined();
+  expect(fetcher?.run).toBe("bun tools/formal/fetch-quint-evaluator.ts");
+  expect(fetcher?.env?.QUINT_CACHE_HIT).toBe(
+    `\${{ steps.quint-cache.outputs.cache-hit }}`,
+  );
+});
+
 test("the model run record is uploaded from its hidden directory", async () => {
   const upload = ((await gatesJobs())["formal-proofs"]?.steps ?? []).find(
     (step) => step.with?.name === "hub-model-run-record",
@@ -245,6 +293,7 @@ test("the formal-proofs area holds every file the job's checks import, and nothi
     "biome.json",
     ".github/workflows/gates.yml",
     "formal/hub/index.json",
+    "formal/quint-evaluator.json",
     "formal/lean-toolchain",
     "design/hub-verification.md",
     "design/hub-protocol/verification-matrix.md",
