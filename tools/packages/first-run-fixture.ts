@@ -14,6 +14,7 @@ import {
 import { join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { eventually } from "./dispatcher-host-fixture.ts";
+import { writeSignIn } from "./harness/codex-account.ts";
 import { openForge } from "./first-run-forge.ts";
 import {
   FORGE_HOST,
@@ -75,6 +76,7 @@ export async function openFirstRun(
   suite: Suite,
   program: Program,
   publisher: object = {},
+  limitedCodex = false,
 ) {
   const { cwd, config, enrollment } = program;
   const at = (...parts: string[]) => join(cwd, ...parts);
@@ -85,7 +87,27 @@ export async function openFirstRun(
   forge.originIs(`https://${FORGE_HOST}/${REPO}.git`);
   apis.state.base = forge.baseSha;
   const issues = new Map<number, Record<string, unknown>>();
-  const home = await installInto(suite, `first-run-${crypto.randomUUID()}`);
+  const home = await installInto(
+    suite,
+    `first-run-${crypto.randomUUID()}`,
+    suite.release,
+    { tools: limitedCodex ? ["claude-code", "codex"] : ["claude-code"] },
+  );
+  const codexSignIn = at("limited-codex");
+  if (limitedCodex) {
+    mkdirSync(codexSignIn, { mode: 0o700 });
+    writeSignIn(codexSignIn, {
+      limits: {
+        ordinaryUsageAllowed: false,
+        rateLimits: {
+          secondary: {
+            usedPercent: 100,
+            resetsAt: Math.ceil(Date.now() / 1_000) + 3600,
+          },
+        },
+      },
+    });
+  }
   expectSpawnExit(home.ran, 0, "jig install");
   const { harness, manifest } = home.record();
 
@@ -141,14 +163,18 @@ exec /bin/cat "${cwd}/issue-\${last##*/}.json"
       },
       repositories: { [REPO]: forge.clone },
       // The first has no sign-in yet, so the second does the work.
-      runners: ["unsigned", "claude"].map((name) => ({
+      runners: (limitedCodex
+        ? ["unsigned", "limited", "claude"]
+        : ["unsigned", "claude"]
+      ).map((name) => ({
         name,
-        kind: "claude",
-        model: "claude-sonnet-5-5",
+        kind: name === "limited" ? "codex" : "claude",
+        model: name === "limited" ? "gpt-6.2-sol" : "claude-sonnet-5-5",
         procedure: "do-item",
         minutes: 5,
         slots: 1,
         ...(name === "unsigned" ? { signIn: at("no-sign-in.env") } : {}),
+        ...(name === "limited" ? { signIn: codexSignIn } : {}),
       })),
       limit: 1,
       git: suite.git,
@@ -233,6 +259,8 @@ globalThis.setTimeout = Object.assign(
       [
         "[Service]",
         ...variables,
+        // Model the user manager's default cwd using the disposable home.
+        ...(limitedCodex ? [`WorkingDirectory=${home.home}`] : []),
         "RestartSec=1",
         `StandardOutput=append:${output}`,
         `StandardError=append:${at("dispatcher.err")}`,

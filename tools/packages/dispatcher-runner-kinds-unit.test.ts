@@ -79,6 +79,46 @@ describe("runner kinds sign-in isolation and skip recovery", () => {
   };
   const claude: Runner = { ...RUNNER, name: "claude", kind: "claude" };
 
+  test.each([
+    [
+      "echo 'jig: version-incompatible: the installation record is inside the current working directory' >&2; exit 4",
+      "version-incompatible",
+    ],
+    [
+      "echo 'Usage: jig --help' >&2; echo 'Error: Unexpected option or subcommand: `limits`.' >&2; exit 2",
+      null,
+    ],
+    ["echo '{'", "invalid JSON"],
+  ])(
+    "logs a failed limits look once per runner and leaves it usable (%s)",
+    async (said, reason) => {
+      const events: { event: string; details: object | undefined }[] = [];
+      const runners = openRunners({
+        config: { harness: harness(said), runners: [codex, claude] },
+        unitSignIn: {},
+        clock,
+        log: (event, details) => events.push({ event, details }),
+        changed: () => undefined,
+      });
+      expect(await runners.ready(codex, signal)).toEqual({
+        CODEX_HOME: codexHome,
+      });
+      expect(await runners.ready(codex, signal)).toBeDefined();
+      expect(await runners.ready(claude, signal)).toBeDefined();
+      expect(
+        events.map(({ event, details }) => ({ event, ...details })),
+      ).toEqual(
+        reason === null
+          ? []
+          : ["codex", "claude"].map((runner) => ({
+              event: "runner-limits-unavailable",
+              runner,
+              reason: expect.stringContaining(reason),
+            })),
+      );
+    },
+  );
+
   test("isolates Antigravity sign-in, accepts unknown limits, and recovers when its token file changes", async () => {
     const agyHome = join(scratch, "agy-home");
     const tokenDir = join(agyHome, ".gemini", "antigravity-cli");

@@ -1,12 +1,13 @@
 // Scope: whether a runner can work now. One whose account has reached its limit
 // or whose sign-in failed is passed over until it may work again, so that no
 // attempt is spent on it. The reason goes to the log and to the Hub.
-import { readFileSync, statSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { HostClock } from "@jig/protocol/hub-client";
 import type { HostConfig, Runner } from "./config.ts";
 import type { Answer } from "./harness.ts";
-import { ProgramFailed, runTool } from "./process.ts";
+import { ProgramFailed, runTool, ToolFailed } from "./process.ts";
 import {
   DEFAULT_LIMIT_MS,
   type Look,
@@ -230,25 +231,52 @@ export function openRunners(options: RunnersOptions) {
     return false;
   }
 
-  /** What the harness can tell of the account without an agent. An older one
-   * has no such command, and no answer stands in no attempt's way. */
+  const limitsFailures = new Set<Runner>();
+  function limitsUnavailable(runner: Runner, reason: string) {
+    if (limitsFailures.has(runner)) return;
+    limitsFailures.add(runner);
+    log("runner-limits-unavailable", { runner: runner.name, reason });
+  }
+
+  /** Ask the harness without an agent, from a directory outside its installation. */
   async function look(
     runner: Runner,
     env: Env,
     signal: AbortSignal,
   ): Promise<Look | undefined> {
+    const cwd = mkdtempSync(join(tmpdir(), "jig-limits-"));
     try {
       const { program } = config.harness;
-      const limits = { signal, timeoutMs: LOOK_MS, env };
+      const limits = { cwd, signal, timeoutMs: LOOK_MS, env };
       const said: unknown = JSON.parse(
         await runTool(program, ["limits", runner.kind], limits),
       );
-      return isLook(said) ? said : undefined;
+      if (isLook(said)) return said;
+      limitsUnavailable(
+        runner,
+        "The harness returned an invalid limits answer",
+      );
     } catch (error) {
-      if (error instanceof ProgramFailed || error instanceof SyntaxError)
-        return undefined;
-      throw error;
+      if (error instanceof ToolFailed) {
+        const lacksCommand =
+          error.exit?.code === 2 &&
+          error.exit.stderr.endsWith(
+            "Error: Unexpected option or subcommand: `limits`.",
+          );
+        if (!lacksCommand && !signal.aborted)
+          limitsUnavailable(runner, error.message);
+      } else if (error instanceof SyntaxError) {
+        limitsUnavailable(
+          runner,
+          "The harness returned invalid JSON for limits",
+        );
+      } else {
+        throw error;
+      }
+    } finally {
+      rmSync(cwd, { force: true, recursive: true });
     }
+    return undefined;
   }
 
   const singleVar = (name: string, value: string | undefined): Env =>

@@ -78,10 +78,11 @@ async function withFirstRun(
     program: Program,
   ) => Promise<void>,
   baseBranch?: string,
+  limitedCodex = false,
 ) {
   await withProgram(async (program: Program) => {
     const { config, clock } = program;
-    await using world = await openFirstRun(suite, program);
+    await using world = await openFirstRun(suite, program, {}, limitedCodex);
     const { sources } = world;
     if (baseBranch !== undefined)
       for (const repo of sources.github.repositories)
@@ -107,10 +108,13 @@ async function withFirstRun(
   });
 }
 
+const withLimitedCodex = (run: Parameters<typeof withFirstRun>[0]) =>
+  withFirstRun(run, undefined, true);
+
 test.skipIf(isSkipped)(
   "take an issue from dispatch to one draft pull request, and then the next issue",
   async () => {
-    await withFirstRun(async (world, serve) => {
+    await withLimitedCodex(async (world, serve) => {
       const { forge } = world;
       const waits = (issue: number) =>
         world
@@ -136,7 +140,16 @@ test.skipIf(isSkipped)(
         expect(await world.event("started", 12)).toMatchObject({
           runner: "claude",
         });
-        expect(world.passedOver()).toEqual(["unsigned"]);
+        const events = world.events();
+        const claim = events.findIndex(({ event }) => event === "claimed");
+        expect(events.slice(0, claim)).toContainEqual(
+          expect.objectContaining({
+            event: "runner-skipped",
+            runner: "limited",
+            why: "limit",
+          }),
+        );
+        expect(world.passedOver()).toEqual(["unsigned", "limited"]);
         expect(world.ghEnvironment()).not.toContain(SIGN_IN);
         await world.control("hold", 12);
         world.approve(proposal);
