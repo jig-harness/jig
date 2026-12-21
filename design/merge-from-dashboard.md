@@ -126,17 +126,10 @@ exclusions. The Hub takes them from one list, the repository's
 `pull_requests.merge.protected_paths` on the pull request's base branch, which for Jig names
 the workflows, hooks, credential and provider files, merge code and
 `plugin/hub/**` that ADR-0030 lists. Dashboard merges and the publisher share
-one case-insensitive fixed list: `.github/**`, `.config/**`, `CODEOWNERS` and
-`action.{yml,yaml}` at any depth, `.gitmodules`, `.mcp.json`, `hooks.json`,
-git hook and hook-manager paths (`.git/**`, `.githooks/**`, `.husky/**`,
-`.lefthook/**`, Lefthook and `pre-commit` files), agent and editor folders
-(`.claude/**`, `.codex/**`, `.cursor/**`, `.gemini/**`, `.agents/**`,
-`.opencode/**`, and peers), and any `hooks/` directory except proven regular
-files in ordinary source folders below `src/` or `app/` (keeping standard git
-hook names, shell/batch scripts, symlinks, submodules, hidden folders,
-and `plugin/`/`scripts/` ancestors protected; dashboard merge also keeps
-renamed paths and unverified truncated-tree entries protected, while the
-publisher checks old and new rename paths separately with each path's mode). A check verifies that Jig's own
+one fixed list (`packages/protocol/src/protected-paths.ts`, described in
+`plugin/CONFIGURATION.md` § Publishing): `.github/**`, `.config/**`, hook and
+agent paths, and every `hooks/` folder except regular web source files below
+`src/` or `app/`, proven regular from both trees and never renamed. A check verifies that Jig's own
 list contains the exclusions named in ADR-0030. While the list cannot be read,
 nothing merges.
 

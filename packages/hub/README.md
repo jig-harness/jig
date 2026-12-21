@@ -1208,35 +1208,13 @@ GitHub.
 A finished pickup or repair round publishes at once: the pull
 request is where the change is checked, reviewed and gated by its merge. The
 publisher waits for the owner of the host only when the change touches a
-protected path. Protected paths for publishing and dashboard merges share one
-case-insensitive fixed approval list — automation and forge files that can act
-or alter gates on a push or checkout (`.github/`, `.config/`, any `CODEOWNERS`
-file, any `action.yml` or `action.yaml`, `.gitmodules`, and any symbolic link
-or submodule), git hooks and hook-manager files (`.git/`, `.githooks/`,
-`git-hooks/`, `.husky/`, `.huskyrc*`, `.lefthook/`, `.lefthook-local/`,
-Lefthook, `pre-commit`, Overcommit, `rusty-hook`, `cargo-husky`, and
-`simple-git-hooks` files, plus any `hooks/` directory outside ordinary source
-folders below `src/` or `app/`, any bare `hooks` entry, standard git hook
-filenames or shell/batch scripts inside `hooks/`, and any `hooks/` directory
-under `plugin/`, `plugins/`, `scripts/`, or a hidden folder), and agent or
-editor folders and manifests that can run commands (`.claude/`,
-`.claude-plugin/`, `.codex/`, `.codex-plugin/`, `.cursor/`, `.gemini/`,
-`.agents/`, `.agent/`, `.opencode/`, `opencode.json*`, `.windsurf/`, `.cline/`,
-`.clinerules/`, `.roo/`, `.kilocode/`, `.kiro/`, `.continue/`, `.copilot/`,
-`.amazonq/`, `.aider/`, `.amp/`, `.factory/`, `.goose/`, `.junie/`, `.trae/`,
-`.augment/`, `.antigravity/`, `.vscode/`, `.mcp.json`, and `hooks.json`, in any
-directory) — plus `pull_requests.publish.protected_paths` in the committed
-`.config/jig.yaml` on the branch the pull request goes into (the merge target,
-or the default branch when none is recorded). Ordinary regular files inside
-`hooks/` folders below `src/` or `app/` (such as `src/hooks/useAuth.ts`) do not
-wait for approval unless matched by another rule; symbolic links and submodules
-there stay protected (the publisher checks modes for every changed file, while
-dashboard merge verifies git tree modes on both sides for exemption candidates
-and keeps renamed paths protected). Neither list can read a developer's local
-`core.hooksPath`, so list any custom `core.hooksPath` under `src/` or `app/`,
-and any scripts or action helpers that branch-push workflows execute, in
-`pull_requests.publish.protected_paths` and
-`pull_requests.merge.protected_paths`. What a conflict round only takes over from the base
+protected path: one in the fixed approval list that dashboard merges share
+(`plugin/CONFIGURATION.md` § Publishing names it, including the `hooks/`
+folders below `src/` or `app/` that it leaves out), or one matched by
+`pull_requests.publish.protected_paths` in the committed `.config/jig.yaml` on
+the branch the pull request goes into (the merge target, or the default branch
+when none is recorded). List any scripts or action helpers that branch-push
+workflows execute there too, and in `pull_requests.merge.protected_paths`. What a conflict round only takes over from the base
 branch counts as none of its changes. When that key is absent from a readable
 file, only the fixed list applies; when `.config/jig.yaml` is missing, a
 symlink, unreadable or malformed, every changed file is protected. The policy is

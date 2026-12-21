@@ -67,13 +67,12 @@ const PROTECTED_FILENAME_PATTERNS: readonly RegExp[] = [
 ];
 
 const SOURCE_HOOK_ANCESTORS = new Set(["src", "app"]);
-const NON_SOURCE_HOOK_CONTAINERS = new Set([
-  "plugin",
-  "plugins",
-  "scripts",
-  "script",
-]);
-const HOOK_SCRIPT_EXTENSION = /\.(?:sh|bash|zsh|fish|ksh|ps1|bat|cmd)$/;
+// Folders whose hooks an agent, a package manager or CI may run.
+const HOOK_RUNNER_DIR =
+  /^\.|plugin|extension|claude|codex|cursor|gemini|opencode|^(?:scripts?|tools?|git|ci|bin)$/;
+// Git runs a hook by its exact name (Git for Windows also `<name>.exe`), so only
+// web source modules are exempt. `.mjs` and `.cjs` name scripts for Node itself.
+const SOURCE_MODULE = /\.(?:[jt]sx?|vue|svelte)$/;
 const GIT_HOOK_NAMES = new Set([
   "applypatch-msg",
   "pre-applypatch",
@@ -134,24 +133,19 @@ function isExemptSourceHook(parts: readonly string[]): boolean {
   const firstHooks = dirs.indexOf("hooks");
   if (firstHooks < 0) return false;
   if (
-    base === "hooks" ||
-    GIT_HOOK_NAMES.has(base) ||
-    HOOK_SCRIPT_EXTENSION.test(base)
+    !SOURCE_MODULE.test(base) ||
+    parts.some((part) => GIT_HOOK_NAMES.has(part.replace(/\..*$/, "")))
   )
     return false;
-  if (
-    dirs.some(
-      (dir) => dir.startsWith(".") || NON_SOURCE_HOOK_CONTAINERS.has(dir),
-    )
-  )
-    return false;
+  if (dirs.some((dir) => HOOK_RUNNER_DIR.test(dir))) return false;
   return dirs
     .slice(0, firstHooks)
     .some((dir) => SOURCE_HOOK_ANCESTORS.has(dir));
 }
 
 /** Whether `path` lies in an ordinary `hooks/` folder below `src/` or `app/`
- * that is exempt from fixed protection once proven to be a regular file. */
+ * that is exempt from fixed protection once proven to be a regular file
+ * without the executable bit. */
 export function isSourceHookExemption(path: string): boolean {
   const parts = normalizedSegments(path);
   if (!parts || matchesUnconditionalFixed(parts)) return false;

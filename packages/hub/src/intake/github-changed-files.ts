@@ -156,8 +156,11 @@ export function comparisonTree(answer: unknown, treeId: string) {
   return modes;
 }
 
-function regularMode(mode: string | undefined) {
-  return mode === "100644" || mode === "100755";
+/** An executable below a source `hooks/` folder is a script, not a module. */
+function regularMode(path: string, mode: string | undefined) {
+  return (
+    mode === "100644" || (mode === "100755" && !isSourceHookExemption(path))
+  );
 }
 
 export function regularPaths(
@@ -170,8 +173,12 @@ export function regularPaths(
       const oldMode = before.get(path);
       const newMode = after.get(path);
       return (
-        (status === "added" ? oldMode === undefined : regularMode(oldMode)) &&
-        (status === "removed" ? newMode === undefined : regularMode(newMode))
+        (status === "added"
+          ? oldMode === undefined
+          : regularMode(path, oldMode)) &&
+        (status === "removed"
+          ? newMode === undefined
+          : regularMode(path, newMode))
       );
     })
     .map(({ path }) => path);

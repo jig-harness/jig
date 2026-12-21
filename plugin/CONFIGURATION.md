@@ -365,35 +365,25 @@ know, and an older dispatcher then waits for approval before it publishes.
 ### Publishing
 
 A finished pickup on the hosted Hub opens its draft pull request at once,
-unless it changes a file in the shared fixed approval list — matched
-case-insensitively across automation and forge files that can act or alter
-gates on a push or checkout (`.github/**`, `.config/**`, any `CODEOWNERS` file,
-any `action.yml` or `action.yaml`, `.gitmodules`, and any symbolic link or
-submodule), git hooks and hook-manager files (`.git/**`, `.githooks/**`,
-`git-hooks/**`, `.husky/**`, `.huskyrc*`, `.lefthook/**`, `.lefthook-local/**`,
-Lefthook, `pre-commit`, Overcommit, `rusty-hook`, `cargo-husky`, and
-`simple-git-hooks` configuration files, plus any `hooks/` directory outside
-ordinary source folders below `src/` or `app/`, any bare `hooks` entry, any
-standard git hook filename or shell/batch script inside `hooks/`, and any
-`hooks/` directory under `plugin/`, `plugins/`, `scripts/`, or a hidden folder),
-and agent or editor folders and manifests that can run commands (`.claude/**`,
-`.claude-plugin/**`, `.codex/**`, `.codex-plugin/**`, `.cursor/**`,
-`.gemini/**`, `.agents/**`, `.agent/**`, `.opencode/**`, `opencode.json*`,
-`.windsurf/**`, `.cline/**`, `.clinerules/**`, `.roo/**`, `.kilocode/**`,
-`.kiro/**`, `.continue/**`, `.copilot/**`, `.amazonq/**`, `.aider/**`,
-`.amp/**`, `.factory/**`, `.goose/**`, `.junie/**`, `.trae/**`, `.augment/**`,
-`.antigravity/**`, `.vscode/**`, `.mcp.json`, and `hooks.json`, at any depth) —
-or a path matched by `pull_requests.publish.protected_paths` in
-`.config/jig.yaml` on the branch the pull request goes into. Ordinary regular
-files inside `hooks/` folders below `src/` or `app/` (such as
-`src/hooks/useAuth.ts` or `apps/web/app/hooks/useSession.tsx`) are not
-protected by the fixed list; symbolic links, submodules, and malformed paths
-there stay protected (the publisher checks modes for every changed file, while
-dashboard merge verifies git tree modes on both sides for exemption candidates
-and keeps renamed paths protected). Because neither the Hub nor the publisher reads a
-developer's local `core.hooksPath`, repositories that point `core.hooksPath`
-into `src/` or `app/`, or whose branch-push workflows invoke additional scripts
-or local action helper files outside the fixed list, should list them in
+unless it changes a path in the fixed approval list or one matched by
+`pull_requests.publish.protected_paths` in `.config/jig.yaml` on the branch the
+pull request goes into. Dashboard merges use the same fixed list
+(`packages/protocol/src/protected-paths.ts`), matched without regard to letter
+case: `.github/**`, `.config/**`, any `CODEOWNERS`, `action.yml`,
+`action.yaml`, `.gitmodules`, `.mcp.json` or `hooks.json`, any symbolic link or
+submodule, git hook and hook-manager paths (`.githooks/`, `.husky/`,
+`.lefthook/`, Lefthook, `pre-commit`, Overcommit, `rusty-hook` and
+`simple-git-hooks` files), agent and editor folders at any depth (`.claude/`,
+`.codex/`, `.cursor/`, `.gemini/`, `.agents/`, `.opencode/`, `.vscode/` and
+their peers), and every `hooks/` folder. The one exception: a regular
+JavaScript, TypeScript, Vue or Svelte file in a `hooks/` folder below `src/` or
+`app/` (such as `apps/web/src/hooks/use-auth.ts`; not `.mjs`, `.cjs`, `.mts` or
+`.cts`) without the executable bit, unless its path has a git hook name, a
+hidden folder, a `script`, `scripts`, `tool`, `tools`, `git`, `ci` or `bin`
+folder, or a folder whose name contains `plugin`, `extension` or an agent's name
+(`claude`, `codex`, `cursor`, `gemini`, `opencode`). Neither list sees what a
+hook, an agent setting or a package script calls, or a local `core.hooksPath`:
+list such files, and scripts that branch-push workflows run, in
 `pull_requests.publish.protected_paths` and
 `pull_requests.merge.protected_paths`.
 

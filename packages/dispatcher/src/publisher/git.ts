@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { isSourceHookExemption } from "@jig/protocol/protected-paths";
 import { PublicationProblem, Unanswered } from "./problem.ts";
 import type { PublisherSettings } from "./settings.ts";
 
@@ -51,7 +52,8 @@ export interface CommitInput {
 export interface ChangedFile {
   readonly change: string;
   readonly path: string;
-  /** A symbolic link or a submodule, on either side of the change. */
+  /** A symbolic link, a submodule, or an executable below a source `hooks/`
+   * folder, on either side of the change: always protected. */
   readonly link?: true;
   /** Of a merge: whether Git left a conflict in the file, or merged it by
    * itself and the agent changed the outcome. */
@@ -187,12 +189,14 @@ export function gitRepository(
     for (let at = 0; at + 1 < fields.length; at += 2) {
       // `:<old mode> <new mode> <old id> <new id> <status>`
       const [before, after, , , change] = (fields[at] ?? "").split(" ");
-      const link = [before, after].some((mode) =>
-        /^:?(120000|160000)$/.test(mode ?? ""),
-      );
+      const path = fields[at + 1] ?? "";
+      const guarded = isSourceHookExemption(path)
+        ? /^:?(120000|160000|100755)$/
+        : /^:?(120000|160000)$/;
+      const link = [before, after].some((mode) => guarded.test(mode ?? ""));
       files.push({
         change: change ?? "",
-        path: fields[at + 1] ?? "",
+        path,
         ...(link ? { link: true as const } : {}),
       });
     }

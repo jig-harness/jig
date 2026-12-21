@@ -181,6 +181,22 @@ test("ordinary src/hooks and app/hooks source files publish without approval, wh
     );
   }
 
+  // A module marked executable is a script that something can start.
+  await using script = publisherScratch();
+  const scriptBase = script.remote.commit(POLICY, "gates: { command: test }\n");
+  script.remote.git("push", "--quiet", "origin", "main");
+  const executable = patchFile(
+    script,
+    "src/hooks/guard.ts",
+    "#!/usr/bin/env bun\n",
+    scriptBase,
+  ).replace("new file mode 100644", "new file mode 100755");
+  expect(executable).toContain("100755");
+  await waitsForApproval(
+    script,
+    script.request(script.propose(executable), { baseSha: scriptBase }),
+  );
+
   // Moving a protected hook into src/hooks/ still changes the protected old path.
   await using movedHook = publisherScratch();
   movedHook.remote.commit(POLICY, "gates: { command: test }\n");

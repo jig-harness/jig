@@ -11,457 +11,183 @@ import { protectedPaths as mergeProtectedPaths } from "../../packages/hub/src/wo
 
 const OPEN_PUBLISH_CONFIG = "gates: {}\n";
 
-interface PathCase {
-  readonly path: string;
-  readonly expected: boolean;
-  readonly why: string;
-}
-
-const PATH_TABLE: readonly PathCase[] = [
+/** [path, protected] for a regular file; both evaluators must agree. */
+const PATH_TABLE: readonly (readonly [string, boolean])[] = [
   // Forge, repo config, and automation files (including letter case)
-  { path: ".github/workflows/ci.yml", expected: true, why: "GitHub workflow" },
-  {
-    path: ".GITHUB/Workflows/CI.yml",
-    expected: true,
-    why: "GitHub workflow uppercase",
-  },
-  { path: ".github", expected: true, why: "root .github entry" },
-  { path: ".config/jig.yaml", expected: true, why: "repo config" },
-  { path: ".CONFIG/Jig.YAML", expected: true, why: "repo config uppercase" },
-  { path: "CODEOWNERS", expected: true, why: "root CODEOWNERS" },
-  {
-    path: "docs/codeowners",
-    expected: true,
-    why: "nested lowercase CODEOWNERS",
-  },
-  { path: "action.yml", expected: true, why: "root GitHub action" },
-  {
-    path: "tools/local/ACTION.YAML",
-    expected: true,
-    why: "nested uppercase action",
-  },
-  { path: ".gitmodules", expected: true, why: "root gitmodules" },
-  {
-    path: "sub/.GitModules",
-    expected: true,
-    why: "nested mixed-case gitmodules",
-  },
-  { path: ".mcp.json", expected: true, why: "root MCP config" },
-  {
-    path: "apps/web/.MCP.JSON",
-    expected: true,
-    why: "nested uppercase MCP config",
-  },
-
+  [".github/workflows/ci.yml", true],
+  [".GITHUB/Workflows/CI.yml", true],
+  [".github", true],
+  [".config/jig.yaml", true],
+  [".CONFIG/Jig.YAML", true],
+  ["CODEOWNERS", true],
+  ["docs/codeowners", true],
+  ["action.yml", true],
+  ["tools/local/ACTION.YAML", true],
+  [".gitmodules", true],
+  ["sub/.GitModules", true],
+  [".mcp.json", true],
+  ["apps/web/.MCP.JSON", true],
   // Git hooks and hook managers (including letter case)
-  { path: ".git/hooks/pre-commit", expected: true, why: ".git/hooks" },
-  {
-    path: ".GIT/HOOKS/pre-commit",
-    expected: true,
-    why: ".git/hooks uppercase",
-  },
-  {
-    path: "sub/.git/hooks/post-checkout",
-    expected: true,
-    why: "nested .git/hooks",
-  },
-  { path: ".githooks/pre-push", expected: true, why: ".githooks" },
-  { path: ".GitHooks/pre-commit", expected: true, why: ".githooks mixed case" },
-  { path: "sub/.githooks/run.sh", expected: true, why: "nested .githooks" },
-  { path: "git-hooks/pre-commit", expected: true, why: "git-hooks folder" },
-  { path: "githooks/pre-push", expected: true, why: "githooks folder" },
-  { path: ".husky/pre-commit", expected: true, why: ".husky" },
-  { path: ".HUSKY/pre-push", expected: true, why: ".husky uppercase" },
-  { path: "apps/web/.husky/commit-msg", expected: true, why: "nested .husky" },
-  { path: ".huskyrc.json", expected: true, why: "husky v4 config" },
-  { path: ".huskyrc-local", expected: true, why: "husky v4 local config" },
-  { path: ".HUSKYRC", expected: true, why: "husky v4 config uppercase" },
-  {
-    path: ".lefthook/pre-commit/check.sh",
-    expected: true,
-    why: ".lefthook dir",
-  },
-  {
-    path: ".lefthook-local/pre-push/check.sh",
-    expected: true,
-    why: ".lefthook-local dir",
-  },
-  { path: "lefthook.yml", expected: true, why: "lefthook config" },
-  { path: ".LEFTHOOK.YAML", expected: true, why: "lefthook config uppercase" },
-  {
-    path: "apps/web/lefthook-local.toml",
-    expected: true,
-    why: "nested lefthook local",
-  },
-  { path: ".lefthook.jsonc", expected: true, why: "lefthook jsonc" },
-  {
-    path: ".pre-commit-config.yaml",
-    expected: true,
-    why: "pre-commit config yaml",
-  },
-  {
-    path: ".PRE-COMMIT-CONFIG.YML",
-    expected: true,
-    why: "pre-commit config yml uppercase",
-  },
-  {
-    path: ".pre-commit-hooks.yaml",
-    expected: true,
-    why: "pre-commit hooks manifest",
-  },
-  {
-    path: "sub/.pre-commit-config.yml",
-    expected: true,
-    why: "nested pre-commit config",
-  },
-  { path: ".overcommit.yml", expected: true, why: "overcommit config" },
-  { path: ".rusty-hook.toml", expected: true, why: "rusty-hook config" },
-  {
-    path: ".cargo-husky/hooks/pre-commit",
-    expected: true,
-    why: "cargo-husky hooks",
-  },
-  {
-    path: ".simple-git-hooks.json",
-    expected: true,
-    why: "simple-git-hooks config",
-  },
-
+  [".git/hooks/pre-commit", true],
+  [".GIT/HOOKS/pre-commit", true],
+  ["sub/.git/hooks/post-checkout", true],
+  [".githooks/pre-push", true],
+  [".GitHooks/pre-commit", true],
+  ["sub/.githooks/run.sh", true],
+  ["git-hooks/pre-commit", true],
+  ["githooks/pre-push", true],
+  [".husky/pre-commit", true],
+  [".HUSKY/pre-push", true],
+  ["apps/web/.husky/commit-msg", true],
+  [".huskyrc.json", true],
+  [".huskyrc-local", true],
+  [".HUSKYRC", true],
+  [".lefthook/pre-commit/check.sh", true],
+  [".lefthook-local/pre-push/check.sh", true],
+  ["lefthook.yml", true],
+  [".LEFTHOOK.YAML", true],
+  ["apps/web/lefthook-local.toml", true],
+  [".lefthook.jsonc", true],
+  [".pre-commit-config.yaml", true],
+  [".PRE-COMMIT-CONFIG.YML", true],
+  [".pre-commit-hooks.yaml", true],
+  ["sub/.pre-commit-config.yml", true],
+  [".overcommit.yml", true],
+  [".rusty-hook.toml", true],
+  [".cargo-husky/hooks/pre-commit", true],
+  [".simple-git-hooks.json", true],
   // Agent and editor folders and hook manifests (including letter case)
-  { path: ".claude/settings.json", expected: true, why: ".claude settings" },
-  {
-    path: ".claude/settings.local.json",
-    expected: true,
-    why: ".claude local settings",
-  },
-  { path: ".claude/hooks/run.sh", expected: true, why: ".claude hooks" },
-  {
-    path: ".claude/skills/a/SKILL.md",
-    expected: true,
-    why: "any file under .claude/**",
-  },
-  {
-    path: "apps/web/.CLAUDE/settings.json",
-    expected: true,
-    why: "nested uppercase .claude",
-  },
-  {
-    path: ".claude-plugin/plugin.json",
-    expected: true,
-    why: "Claude plugin manifest",
-  },
-  { path: ".codex/config.toml", expected: true, why: ".codex config" },
-  { path: ".codex/hooks.json", expected: true, why: ".codex hooks.json" },
-  { path: ".codex/hooks/run.sh", expected: true, why: ".codex hooks" },
-  {
-    path: ".CODEX/skills/a/SKILL.md",
-    expected: true,
-    why: "any file under .codex/**",
-  },
-  {
-    path: ".codex-plugin/plugin.json",
-    expected: true,
-    why: "Codex plugin manifest",
-  },
-  { path: ".cursor/hooks.json", expected: true, why: ".cursor hooks.json" },
-  { path: ".cursor/hooks/run.sh", expected: true, why: ".cursor hooks" },
-  { path: ".Cursor/mcp.json", expected: true, why: ".cursor mixed case" },
-  { path: ".gemini/settings.json", expected: true, why: ".gemini settings" },
-  { path: ".gemini/hooks/check.sh", expected: true, why: ".gemini hooks" },
-  { path: ".agents/hooks/run.sh", expected: true, why: ".agents hooks" },
-  { path: ".agent/workflows/run.md", expected: true, why: ".agent folder" },
-  { path: ".opencode/plugin/hook.ts", expected: true, why: ".opencode folder" },
-  { path: "opencode.json", expected: true, why: "opencode config" },
-  {
-    path: "apps/web/OpenCode.jsonc",
-    expected: true,
-    why: "nested mixed-case opencode config",
-  },
-  { path: ".windsurf/hooks.json", expected: true, why: ".windsurf folder" },
-  { path: ".cline/hooks/run.sh", expected: true, why: ".cline folder" },
-  {
-    path: ".clinerules/hooks/run.sh",
-    expected: true,
-    why: ".clinerules folder",
-  },
-  { path: ".kiro/hooks/lint.json", expected: true, why: ".kiro folder" },
-  { path: ".roo/mcp.json", expected: true, why: ".roo folder" },
-  { path: ".kilocode/rules.md", expected: true, why: ".kilocode folder" },
-  { path: ".continue/config.yaml", expected: true, why: ".continue folder" },
-  { path: ".copilot/hooks/run.sh", expected: true, why: ".copilot folder" },
-  { path: ".amazonq/rules/a.md", expected: true, why: ".amazonq folder" },
-  { path: ".aider/config.yml", expected: true, why: ".aider folder" },
-  { path: ".amp/settings.json", expected: true, why: ".amp folder" },
-  { path: ".factory/hooks/run.sh", expected: true, why: ".factory folder" },
-  { path: ".goose/config.yaml", expected: true, why: ".goose folder" },
-  { path: ".junie/guidelines.md", expected: true, why: ".junie folder" },
-  { path: ".trae/rules.md", expected: true, why: ".trae folder" },
-  { path: ".augment/settings.json", expected: true, why: ".augment folder" },
-  { path: ".antigravity/rules.md", expected: true, why: ".antigravity folder" },
-  { path: ".vscode/tasks.json", expected: true, why: ".vscode tasks" },
-  { path: ".vscode/mcp.json", expected: true, why: ".vscode mcp" },
-  { path: "plugin/hooks.json", expected: true, why: "plugin hooks.json" },
-
+  [".claude/settings.json", true],
+  [".claude/settings.local.json", true],
+  [".claude/hooks/run.sh", true],
+  [".claude/skills/a/SKILL.md", true],
+  ["apps/web/.CLAUDE/settings.json", true],
+  [".claude-plugin/plugin.json", true],
+  [".codex/config.toml", true],
+  [".codex/hooks.json", true],
+  [".codex/hooks/run.sh", true],
+  [".CODEX/skills/a/SKILL.md", true],
+  [".codex-plugin/plugin.json", true],
+  [".cursor/hooks.json", true],
+  [".cursor/hooks/run.sh", true],
+  [".Cursor/mcp.json", true],
+  [".gemini/settings.json", true],
+  [".gemini/hooks/check.sh", true],
+  [".agents/hooks/run.sh", true],
+  [".agent/workflows/run.md", true],
+  [".opencode/plugin/hook.ts", true],
+  ["opencode.json", true],
+  ["apps/web/OpenCode.jsonc", true],
+  [".windsurf/hooks.json", true],
+  [".cline/hooks/run.sh", true],
+  [".clinerules/hooks/run.sh", true],
+  [".kiro/hooks/lint.json", true],
+  [".roo/mcp.json", true],
+  [".kilocode/rules.md", true],
+  [".continue/config.yaml", true],
+  [".copilot/hooks/run.sh", true],
+  [".amazonq/rules/a.md", true],
+  [".aider/config.yml", true],
+  [".amp/settings.json", true],
+  [".factory/hooks/run.sh", true],
+  [".goose/config.yaml", true],
+  [".junie/guidelines.md", true],
+  [".trae/rules.md", true],
+  [".augment/settings.json", true],
+  [".antigravity/rules.md", true],
+  [".vscode/tasks.json", true],
+  [".vscode/mcp.json", true],
+  ["plugin/hooks.json", true],
   // Root, plugin, scripts, and non-source hooks/ directories
-  { path: "hooks/pre-commit", expected: true, why: "root hooks/" },
-  { path: "HOOKS/run.ts", expected: true, why: "root HOOKS/ uppercase" },
-  { path: "plugin/hooks/post-tool.ts", expected: true, why: "plugin hooks/" },
-  {
-    path: "PLUGIN/HOOKS/post-tool.ts",
-    expected: true,
-    why: "plugin hooks/ uppercase",
-  },
-  {
-    path: "plugins/my-plugin/hooks/run.sh",
-    expected: true,
-    why: "plugins/*/hooks/",
-  },
-  {
-    path: "plugin/src/hooks/pre-tool.ts",
-    expected: true,
-    why: "hooks under plugin/src/",
-  },
-  {
-    path: "plugins/foo/src/hooks/useTool.ts",
-    expected: true,
-    why: "hooks under plugins/*/src/",
-  },
-  { path: "scripts/hooks/pre-push", expected: true, why: "scripts/hooks/" },
-  {
-    path: "SCRIPTS/HOOKS/check.sh",
-    expected: true,
-    why: "scripts/hooks/ uppercase",
-  },
-  {
-    path: "tools/scripts/hooks/run.sh",
-    expected: true,
-    why: "nested scripts/hooks/",
-  },
-  {
-    path: "scripts/src/hooks/check.ts",
-    expected: true,
-    why: "hooks under scripts/src/",
-  },
-  {
-    path: "src/scripts/hooks/check.ts",
-    expected: true,
-    why: "src/scripts/hooks/",
-  },
-  {
-    path: "packages/dispatcher/hooks/guide.md",
-    expected: true,
-    why: "package root hooks/ outside src/",
-  },
-  {
-    path: "packages/hub/hooks/guide.md",
-    expected: true,
-    why: "hub package root hooks/",
-  },
-  { path: "tools/hooks/check.ts", expected: true, why: "tools/hooks/" },
-  { path: "ci/hooks/lint.sh", expected: true, why: "ci/hooks/" },
-  {
-    path: "lib/hooks/check.ts",
-    expected: true,
-    why: "lib/hooks/ outside src/ or app/",
-  },
-  {
-    path: "hooks/src/hooks/useAuth.ts",
-    expected: true,
-    why: "root hooks/ above src/hooks/",
-  },
-
+  ["hooks/pre-commit", true],
+  ["HOOKS/run.ts", true],
+  ["plugin/hooks/post-tool.ts", true],
+  ["PLUGIN/HOOKS/post-tool.ts", true],
+  ["plugins/my-plugin/hooks/run.sh", true],
+  ["plugin/src/hooks/pre-tool.ts", true],
+  ["plugins/foo/src/hooks/useTool.ts", true],
+  ["scripts/hooks/pre-push", true],
+  ["SCRIPTS/HOOKS/check.sh", true],
+  ["tools/scripts/hooks/run.sh", true],
+  ["scripts/src/hooks/check.ts", true],
+  ["src/scripts/hooks/check.ts", true],
+  ["packages/dispatcher/hooks/guide.md", true],
+  ["packages/hub/hooks/guide.md", true],
+  ["tools/hooks/check.ts", true],
+  ["ci/hooks/lint.sh", true],
+  ["lib/hooks/check.ts", true],
+  ["hooks/src/hooks/useAuth.ts", true],
   // Dangerous entries inside src/hooks/ or app/hooks/ stay protected
-  {
-    path: "src/hooks",
-    expected: true,
-    why: "bare leaf named hooks under src/",
-  },
-  {
-    path: "app/hooks",
-    expected: true,
-    why: "bare leaf named hooks under app/",
-  },
-  { path: "hooks", expected: true, why: "bare leaf named hooks at root" },
-  {
-    path: "src/hooks/pre-commit",
-    expected: true,
-    why: "git hook filename in src/hooks/",
-  },
-  {
-    path: "app/hooks/post-checkout",
-    expected: true,
-    why: "git hook filename in app/hooks/",
-  },
-  {
-    path: "apps/web/src/hooks/PRE-PUSH",
-    expected: true,
-    why: "uppercase git hook filename in src/hooks/",
-  },
-  {
-    path: "src/hooks/check.sh",
-    expected: true,
-    why: "shell script in src/hooks/",
-  },
-  {
-    path: "app/hooks/install.ps1",
-    expected: true,
-    why: "PowerShell script in app/hooks/",
-  },
-  {
-    path: "packages/app/hooks/run.sh",
-    expected: true,
-    why: "shell script in packages/app/hooks/",
-  },
-  {
-    path: "src/hooks/hooks.json",
-    expected: true,
-    why: "hooks.json inside src/hooks/",
-  },
-  {
-    path: "src/hooks/action.yml",
-    expected: true,
-    why: "action.yml inside src/hooks/",
-  },
-  {
-    path: "src/hooks/CODEOWNERS",
-    expected: true,
-    why: "CODEOWNERS inside src/hooks/",
-  },
-  {
-    path: "src/hooks/lefthook.yml",
-    expected: true,
-    why: "lefthook.yml inside src/hooks/",
-  },
-  {
-    path: "src/hooks/.pre-commit-config.yaml",
-    expected: true,
-    why: "pre-commit config inside src/hooks/",
-  },
-  {
-    path: "src/hooks/.mcp.json",
-    expected: true,
-    why: ".mcp.json inside src/hooks/",
-  },
-  {
-    path: "src/hooks/.claude/settings.json",
-    expected: true,
-    why: ".claude inside src/hooks/",
-  },
-  {
-    path: "src/.hidden/hooks/useAuth.ts",
-    expected: true,
-    why: "hidden dir between src/ and hooks/",
-  },
-  {
-    path: ".hidden/src/hooks/useAuth.ts",
-    expected: true,
-    why: "hidden dir above src/hooks/",
-  },
-  {
-    path: "src/hooks/.hidden/useAuth.ts",
-    expected: true,
-    why: "hidden dir inside src/hooks/",
-  },
-
+  ["src/hooks", true],
+  ["app/hooks", true],
+  ["hooks", true],
+  ["src/hooks/pre-commit", true],
+  ["app/hooks/post-checkout", true],
+  ["apps/web/src/hooks/PRE-PUSH", true],
+  ["src/hooks/check.sh", true],
+  ["app/hooks/install.ps1", true],
+  ["packages/app/hooks/run.sh", true],
+  ["src/hooks/hooks.json", true],
+  ["src/hooks/action.yml", true],
+  ["src/hooks/CODEOWNERS", true],
+  ["src/hooks/lefthook.yml", true],
+  ["src/hooks/.pre-commit-config.yaml", true],
+  ["src/hooks/.mcp.json", true],
+  ["src/hooks/.claude/settings.json", true],
+  ["src/.hidden/hooks/useAuth.ts", true],
+  [".hidden/src/hooks/useAuth.ts", true],
+  ["src/hooks/.hidden/useAuth.ts", true],
   // Ordinary source folders below src/ or app/ are NOT protected
-  {
-    path: "src/hooks/useAuth.ts",
-    expected: false,
-    why: "React hook under src/hooks/",
-  },
-  {
-    path: "src/hooks/auth/useSession.tsx",
-    expected: false,
-    why: "nested React hook under src/hooks/",
-  },
-  {
-    path: "src/features/billing/hooks/useInvoice.ts",
-    expected: false,
-    why: "feature hook under src/",
-  },
-  {
-    path: "app/hooks/useUser.ts",
-    expected: false,
-    why: "hook under app/hooks/",
-  },
-  {
-    path: "app/(dashboard)/hooks/useTable.ts",
-    expected: false,
-    why: "Next.js route group under app/",
-  },
-  {
-    path: "app/[id]/hooks/useItem.ts",
-    expected: false,
-    why: "Next.js dynamic segment under app/",
-  },
-  {
-    path: "apps/web/src/hooks/useAuth.ts",
-    expected: false,
-    why: "monorepo app src/hooks/",
-  },
-  {
-    path: "apps/web/app/hooks/useAuth.ts",
-    expected: false,
-    why: "monorepo app app/hooks/",
-  },
-  {
-    path: "packages/ui/src/hooks/useDebounce.ts",
-    expected: false,
-    why: "monorepo package src/hooks/",
-  },
-  {
-    path: "packages/web/app/hooks/useRoute.ts",
-    expected: false,
-    why: "monorepo package app/hooks/",
-  },
-  {
-    path: "frontend/src/hooks/useTheme.ts",
-    expected: false,
-    why: "frontend src/hooks/",
-  },
-  {
-    path: "Src/Hooks/useAuth.ts",
-    expected: false,
-    why: "PascalCase Src/Hooks/",
-  },
-  {
-    path: "src/Hooks/useAuth.ts",
-    expected: false,
-    why: "mixed-case src/Hooks/",
-  },
-  {
-    path: "APP/HOOKS/useUser.ts",
-    expected: false,
-    why: "uppercase APP/HOOKS/",
-  },
-
+  ["src/hooks/useAuth.ts", false],
+  ["src/hooks/auth/useSession.tsx", false],
+  ["src/features/billing/hooks/useInvoice.ts", false],
+  ["app/hooks/useUser.ts", false],
+  ["app/(dashboard)/hooks/useTable.ts", false],
+  ["app/[id]/hooks/useItem.ts", false],
+  ["apps/web/src/hooks/useAuth.ts", false],
+  ["apps/web/app/hooks/useAuth.ts", false],
+  ["packages/ui/src/hooks/useDebounce.ts", false],
+  ["packages/web/app/hooks/useRoute.ts", false],
+  ["frontend/src/hooks/useTheme.ts", false],
+  ["Src/Hooks/useAuth.ts", false],
+  ["src/Hooks/useAuth.ts", false],
+  ["APP/HOOKS/useUser.ts", false],
   // Ordinary non-hook files
-  { path: "src/hooks.ts", expected: false, why: "regular file named hooks.ts" },
-  { path: "src/my-hooks/useAuth.ts", expected: false, why: "non-hooks folder" },
-  {
-    path: "docs/lefthook.md",
-    expected: false,
-    why: "documentation about lefthook",
-  },
-  { path: "settings.json", expected: false, why: "ordinary settings.json" },
-  { path: "README.md", expected: false, why: "ordinary README" },
+  ["src/hooks.ts", false],
+  ["src/my-hooks/useAuth.ts", false],
+  ["docs/lefthook.md", false],
+  ["settings.json", false],
+  ["README.md", false],
+  // Files git or a hook manager can run from a hooks folder named by core.hooksPath
+  ["src/hooks/pre-commit.exe", true],
+  ["src/hooks/pre-commit.", true],
+  ["src/hooks/run", true],
+  ["src/hooks/check.py", true],
+  ["src/hooks/pre-commit/check.ts", true],
+  ["app/hooks/post-merge/sync.mjs", true],
+  ["src/hooks/postinstall.mjs", true],
+  ["src/hooks/setup.cts", true],
+  // Folders of plugins and agents, whatever their full name
+  ["src/my-plugin/hooks/run.ts", true],
+  ["packages/Jig-Plugins/src/hooks/run.ts", true],
+  ["src/extensions/x/hooks/run.js", true],
+  ["src/claude/hooks/guard.ts", true],
+  ["src/hooks/use-upcoming-disposals.tsx", false],
+  ["src/hooks/__tests__/useAuth.test.ts", false],
 ];
 
-test.each(PATH_TABLE)(
-  "$path -> protected=$expected ($why)",
-  ({ path, expected }) => {
-    const pub = publisherProtectedPaths([{ path }], OPEN_PUBLISH_CONFIG);
-    const merge = mergeProtectedPaths({
-      paths: [path],
-      regularPaths: [path],
-      protectedGlobs: [],
-      checkRequired: false,
-    });
-    expect(pub).toEqual(expected ? [path] : []);
-    expect(merge?.paths).toEqual(expected ? [path] : []);
-    expect(merge?.paths).toEqual(pub);
-  },
-);
+test.each(PATH_TABLE)("%s -> protected=%p", (path, expected) => {
+  const pub = publisherProtectedPaths([{ path }], OPEN_PUBLISH_CONFIG);
+  const merge = mergeProtectedPaths({
+    paths: [path],
+    regularPaths: [path],
+    protectedGlobs: [],
+    checkRequired: false,
+  });
+  expect(pub).toEqual(expected ? [path] : []);
+  expect(merge?.paths).toEqual(expected ? [path] : []);
+  expect(merge?.paths).toEqual(pub);
+});
 
 test("symlinks and submodules inside src/hooks and app/hooks stay protected in both publisher and merge controls", () => {
   const sourceHooks = [
@@ -499,6 +225,7 @@ test("GitHub file-mode checks select ordinary src/hooks and app/hooks paths and 
   const appHook = "app/(dashboard)/hooks/useTable.ts";
   const symlinkHook = "src/hooks/useLink.ts";
   const submoduleHook = "app/hooks/useSub.ts";
+  const executableHook = "src/hooks/guard.ts";
   const rootHook = "hooks/pre-commit";
   const normal = "src/widget.ts";
   const compared = [
@@ -506,6 +233,7 @@ test("GitHub file-mode checks select ordinary src/hooks and app/hooks paths and 
     appHook,
     symlinkHook,
     submoduleHook,
+    executableHook,
     rootHook,
     normal,
   ].map((path) => ({
@@ -520,12 +248,14 @@ test("GitHub file-mode checks select ordinary src/hooks and app/hooks paths and 
     appHook,
     symlinkHook,
     submoduleHook,
+    executableHook,
   ]);
   const after = new Map<string, string>([
     [regularHook, "100644"],
     [appHook, "100644"],
     [symlinkHook, "120000"],
     [submoduleHook, "160000"],
+    [executableHook, "100755"],
     [rootHook, "100644"],
     [normal, "100644"],
   ]);
@@ -538,5 +268,5 @@ test("GitHub file-mode checks select ordinary src/hooks and app/hooks paths and 
       protectedGlobs: [],
       checkRequired: false,
     })?.paths,
-  ).toEqual([submoduleHook, rootHook, symlinkHook].sort());
+  ).toEqual([submoduleHook, executableHook, rootHook, symlinkHook].sort());
 });
