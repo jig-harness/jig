@@ -6,6 +6,7 @@ import type { gitRepository } from "./git.ts";
 import { requireRoundPush } from "./prepare-round.ts";
 import { isDriven } from "@jig/protocol/earlier-line";
 import { PublicationProblem, Unanswered } from "./problem.ts";
+import { MOVED as BRANCH_MOVED } from "./git.ts";
 import type { PublicationClaim } from "./proposal.ts";
 import type { Prepared } from "./publications.ts";
 import { pushEffect } from "./recovery.ts";
@@ -157,4 +158,16 @@ export async function pushPrepared(
         ? () => options.alone(() => requireUnguarded(git, prepared))
         : undefined,
   );
+}
+
+/** Whoever moved the branch while this host was away keeps it as it is. The
+ * round then says why it ends, before the Hub stops it without a reason. */
+export async function requireRoundHead(
+  git: Git,
+  prepared: Prepared,
+  now: () => number,
+) {
+  if ((await git.head(prepared.branch)) === prepared.baseSha) return;
+  if (prepared.patchDigest && (await observePush(git, prepared, now))) return;
+  throw new PublicationProblem("failed", BRANCH_MOVED);
 }

@@ -185,7 +185,7 @@ export function workItemOperations(db: Queries, now: () => number) {
       execution_place: string | null;
       runner_choice: string | null;
       refusal: string | null;
-      checkout_refusal: string | null;
+      host_refusal: string | null;
       followup_summary: string | null;
     }>(
       db,
@@ -202,7 +202,7 @@ export function workItemOperations(db: Queries, now: () => number) {
           (SELECT json_extract(e.target_body,'$.runnerChoice') FROM effect AS e
             WHERE e.p=a.p AND e.work_id=a.work_id AND e.attempt_no=a.attempt_no
               AND e.effect_kind='launch' AND e.consumed_ms IS NOT NULL ORDER BY e.consumed_ms DESC LIMIT 1) AS runner_choice,
-          json_extract(a.proposal,'$.checkoutRefusal') AS checkout_refusal,
+          coalesce(json_extract(a.proposal,'$.checkoutRefusal'),json_extract(a.proposal,'$.roundRefusal')) AS host_refusal,
           json_extract(a.proposal,'$.followupSummary') AS followup_summary,
           (SELECT json_extract(c.arguments,'$.refusal') FROM control_request AS c
             WHERE c.p=a.p AND c.target=a.work_id AND c.action='hold' AND c.actor='hub'
@@ -223,7 +223,7 @@ export function workItemOperations(db: Queries, now: () => number) {
     );
     const agentRun = agentRunOf(db, workId, number);
     const refusal =
-      row.checkout_refusal ??
+      row.host_refusal ??
       Object.entries(publicationRefusals).find(
         ([code]) => code === row.refusal,
       )?.[1];

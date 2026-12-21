@@ -792,7 +792,15 @@ manual administrator re-approval:
   push, the successor waits for the approval and may reserve that one push. After
   the push it confirms the approved commit at the destination and uses the
   publication mark to find a draft the forge already accepted. To reserve a
-  new draft, it needs the same attempt's proven push. Neither is admitted while
+  new draft, it needs the same attempt's proven push.
+- The same holds for a repair round or a follow-up whose agent had ended: the
+  dispatcher keeps the agent's result on disk before it writes anything. The
+  successor first reports that result (`work.result (proposed)`, under the same
+  key) and renews the lease only once the Hub holds it. It may then reserve the
+  round's one push, its replies and resolutions, or the follow-up's tracker
+  writes, each of which the effect journal and the destination show as made or
+  not. A round whose branch moved meanwhile pushes nothing and ends `failed`
+  with the reason. Neither is admitted while
   an effect of the attempt is unresolved. The reservation binds the lease to the
   new incarnation for publication only, never for a worker. The Hub checks the
   grant, evidence and active controls at admission as usual.

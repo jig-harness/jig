@@ -56,6 +56,10 @@ export function openReview({
     state: "OPEN",
     /** What happens after a reply is there and before the forge says so. */
     afterReply: (() => undefined) as () => Promise<void> | void,
+    /** The same for a thread that was resolved. */
+    afterResolve: (() => undefined) as () => Promise<void> | void,
+    /** How many requests resolved a thread. */
+    resolutions: 0,
   };
   const commentsOf = ({ comments }: Thread) =>
     comments.map(({ id, body, isJigs }) => ({
@@ -202,6 +206,8 @@ export function openReview({
           data: { made: await reply(thread, String(body)) },
         });
       thread.isResolved = true;
+      state.resolutions += 1;
+      await state.afterResolve();
       return Response.json({
         data: { made: { thread: { id, isResolved: true } } },
       });

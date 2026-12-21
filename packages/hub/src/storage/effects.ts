@@ -66,6 +66,7 @@ import {
   type ExclusiveTarget,
   targetKey,
 } from "./work.ts";
+import { keepsResult } from "./work-id.ts";
 
 export interface EffectAttempt extends CheckedHost {
   readonly workId: string;
@@ -155,8 +156,9 @@ export function enrollmentEnded(
 function readyAttempt(
   db: Queries,
   input: EffectAttempt,
-  publishing?: PickupWrite,
+  target?: EffectTarget,
 ) {
+  const publishing = target && publishes(input.workId, target);
   const attempt = first<{
     expires_ms: bigint;
     grant_rev: bigint;
@@ -177,7 +179,9 @@ function readyAttempt(
   if (
     !attempt ||
     (attempt.boot !== input.boot &&
-      (!publishing || !canTakeOver(db, input, publishing, attempt.proposal)))
+      (!target ||
+        !publishing ||
+        !canTakeOver(db, input, target, attempt.proposal)))
   )
     return conflict("lease-lost");
   // A successor holds publication authority only. It cannot run the worker,
@@ -204,29 +208,31 @@ function readyAttempt(
   return { ok: true, attempt } as const;
 }
 
-/** What publishes the result of an issue: its one push, then its draft. */
-type PickupWrite =
-  | Extract<EffectTarget, { action: "pr-open" }>
-  | Extract<EffectTarget, { expectedNewHeadSha: string }>;
-
-const pickupWrite = (target: EffectTarget): PickupWrite | undefined =>
-  opensPullRequest(target) || isGitPushTarget(target) ? target : undefined;
+/** What publishes a recorded result: the one push and the draft of an issue, or
+ * the push, the answers to the review and the tracker writes of a pull request.
+ * The tracker writes of an issue belong to its claim instead. */
+const publishes = (workId: string, target: EffectTarget) =>
+  opensPullRequest(target) ||
+  isGitPushTarget(target) ||
+  (workId.startsWith("pull:") &&
+    (!!threadWrite(target) || isTrackerWrite(target)));
 
 /** Keep the admitting incarnation on each unresolved effect until it
  * settles. A successor can take the lease only to publish the recorded result:
- * for a push while the attempt has made none, and for the draft of that push. */
+ * for a push while the attempt has made none, for the draft of that push, and
+ * for what a pull request's result writes besides. */
 function canTakeOver(
   db: Queries,
   { workId, attempt }: EffectAttempt,
-  target: PickupWrite,
+  target: EffectTarget,
   proposal: string | null,
 ) {
   return (
-    workId.startsWith("issue:") &&
+    keepsResult(workId) &&
     proposal !== null &&
-    (opensPullRequest(target)
-      ? pushedHead(db, workId, target, attempt) !== undefined
-      : !hasPushed(db, workId, attempt)) &&
+    (!opensPullRequest(target) ||
+      pushedHead(db, workId, target, attempt) !== undefined) &&
+    (!isGitPushTarget(target) || !hasPushed(db, workId, attempt)) &&
     !first(
       db,
       sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}
@@ -763,7 +769,7 @@ export function effectOperations(
           if (!checked.ok) return checked;
           if (checked.replay.kind === "prior")
             return replayReservation(checked.replay.outcome);
-          const current = readyAttempt(tx, input, pickupWrite(target));
+          const current = readyAttempt(tx, input, target);
           if (!current.ok) return current;
           if (
             !publicationMatches(
@@ -868,7 +874,7 @@ export function effectOperations(
         if (!checked.ok) return checked;
         const { effect } = checked;
         const target = parseStoredJson(effect.target_body) as EffectTarget;
-        const current = readyAttempt(tx, input, pickupWrite(target));
+        const current = readyAttempt(tx, input, target);
         if (!current.ok) return current;
         const targetRefusal = checkAdmissionTarget(
           tx,

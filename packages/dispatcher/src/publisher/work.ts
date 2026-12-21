@@ -1,5 +1,7 @@
 // Scope: waiting on the Hub and handing the publisher's effects to the ledger.
+import { HubRefusal } from "@jig/protocol/enrollment-failure";
 import type {
+  AppliedProof,
   EffectOutcome,
   PublishEffect,
   PublisherEffects,
@@ -8,11 +10,13 @@ import { comparisonMoved } from "./prepare-round.ts";
 import { linearRateRefusal } from "../effects/ledger.ts";
 import { PublicationProblem, Unanswered } from "./problem.ts";
 import type { PublicationClaim } from "./proposal.ts";
-import type { Publication, Waiting } from "./publications.ts";
+import type { Ended, Publication, Waiting } from "./publications.ts";
 import type { ResumeRequest } from "./publish.ts";
 import { SettingsProblem, tokenUse } from "./settings.ts";
 
 const RETRY_MS = 5_000;
+/** How often to look for an effect whose answer was lost. */
+const LOOKS = 5;
 /** The longest pause between two tries of something that does not answer. */
 const LONGEST_MS = 300_000;
 
@@ -305,4 +309,38 @@ export async function carryOut(
   if (request.claim.round)
     throw new PublicationProblem("failed", "The pull request keeps changing");
   throw person("The issue changed while the attempt worked on it");
+}
+
+/** Look for an effect whose answer was lost. It may still be on its way, so
+ * finding nothing proves nothing. */
+export async function look(
+  sleep: (ms: number) => Promise<unknown>,
+  seen: () => Promise<AppliedProof | undefined>,
+): Promise<AppliedProof | undefined> {
+  for (let looks = 1; ; looks += 1) {
+    try {
+      const proof = await seen();
+      if (proof) return proof;
+    } catch (error) {
+      if (!causeOf(error)) throw error;
+    }
+    if (looks === LOOKS) return undefined;
+    await sleep(RETRY_MS);
+  }
+}
+
+/** How a publication ends that a problem or the Hub ended. */
+export async function outcome(run: () => Promise<Ended>): Promise<Ended> {
+  try {
+    return await run();
+  } catch (error) {
+    if (error instanceof PublicationProblem)
+      return { state: error.ends, reason: error.message };
+    if (error instanceof Stopped || OVER.has(codeOf(error)))
+      return {
+        state: "stopped",
+        reason: error instanceof HubRefusal ? error.code : String(error),
+      };
+    throw error;
+  }
 }

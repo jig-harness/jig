@@ -953,7 +953,7 @@ describe("Linear end-to-end host lifecycle", () => {
     if (!pull) return;
     expect(pull.title).toContain("ENG-42");
 
-    // Kill 5: merge PR -> follow-up try 1 killed right after settlement comment.
+    // Kill 5: merge PR -> follow-up killed right after settlement comment.
     world.tracker.merge(pull.number, "squash");
     await world.recordMergedPr(pull.number);
     await world.offerFollowup(pull.number);
@@ -967,20 +967,17 @@ describe("Linear end-to-end host lifecycle", () => {
     expect(f1.killed).toBe(true);
     expect(killed.has("settle-comment")).toBe(true);
     expect(world.linear.mutations.commentCreates).toBe(1);
-    expectSpawnExit(await spawnAndTrack(recoverInput), 0, "f1Rec");
 
-    // Kill 6: follow-up try 2 skips comment (HMAC mark found), killed after state move.
-    await world.offerFollowup(pull.number);
-    const f2 = await spawnAndTrack(followupInput);
-    expect(f2.killed).toBe(true);
+    // Kill 6: the resumed follow-up skips the comment (HMAC mark found), killed
+    // after the state move.
+    const f1Resume = await spawnAndTrack(recoverInput);
+    expect(f1Resume.killed).toBe(true);
     expect(killed.has("settle-state")).toBe(true);
     expect(world.linear.mutations.commentCreates).toBe(1);
     expect(world.linear.mutations.settleStateUpdates).toBe(1);
-    expectSpawnExit(await spawnAndTrack(recoverInput), 0, "f2Rec");
 
-    // Follow-up try 3 sees comment + Done already applied, finishes with zero extra writes.
-    await world.offerFollowup(pull.number);
-    expectSpawnExit(await spawnAndTrack(followupInput), 0, "f3");
+    // Resumed again, it finds the comment and Done, and writes nothing more.
+    expectSpawnExit(await spawnAndTrack(recoverInput), 0, "f1Resume2");
 
     expect([...killed].sort()).toEqual([
       "claim-assign",

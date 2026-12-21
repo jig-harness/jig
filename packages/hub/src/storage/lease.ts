@@ -27,6 +27,7 @@ import {
 } from "./replay.ts";
 import { combinationProblem } from "./rollout-gate.ts";
 import { blockingControls } from "./work.ts";
+import { keepsResult } from "./work-id.ts";
 
 /** How long a granted or renewed work lease lasts without another renewal. */
 export const WORK_LEASE_MS = 300_000;
@@ -152,7 +153,7 @@ function renewed(
   if (lease?.host_id !== input.hostId) return { leaseId, status: "lease-lost" };
   if (lease.terminal !== null) return { leaseId, status: "attempt-closed" };
   const recovering = lease.boot !== input.boot;
-  if (recovering && !(workId.startsWith("issue:") && lease.proposal !== null))
+  if (recovering && !(keepsResult(workId) && lease.proposal !== null))
     return { leaseId, status: "incarnation-fenced" };
   const controls = leaseControls(tx, held, lease, nowMs);
   if (controls.includes("stop"))
@@ -176,7 +177,7 @@ function renewed(
     "renewed lease expiry",
   );
   // A successor can wait on controls and report observations. It takes over
-  // writing only when the Hub admits a draft for this attempt's settled push.
+  // writing only when the Hub admits a write of the recorded result.
   tx.run(
     sql`UPDATE attempt SET expires_ms=${leaseExpiresAtMs} WHERE p='work' AND lease_id=${leaseId}`,
   );

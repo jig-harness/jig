@@ -5,6 +5,7 @@
 import type { WorkPublicationApprovedEvent } from "@jig/protocol/contract";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
+import { HubRefusal } from "@jig/protocol/enrollment-failure";
 import { hubEffects } from "../effects/hub.ts";
 import { openEffectJournal } from "../effects/journal.ts";
 import { effectLedger } from "../effects/ledger.ts";
@@ -32,7 +33,12 @@ import {
 import type { HostPorts } from "./attempt.ts";
 import type { Finished } from "./finished.ts";
 import type { HostConfig } from "./config.ts";
-import type { HostHub } from "./hub.ts";
+import {
+  type HostHub,
+  isDisowned,
+  mayAnswerLater,
+  type ReleaseReason,
+} from "./hub.ts";
 import { pause } from "./lease.ts";
 import {
   claimLinearIssue,
@@ -44,9 +50,16 @@ import { roundOf } from "./round.ts";
 
 type Recovery = Omit<Finished, "answer" | "files" | "executionMeta">;
 type Held = Pick<Recovery, "offer" | "grant">;
+/** Publishes what an earlier process left, and says how the lease ends when
+ * that is not possible. `proposed` is told once the Hub holds the result, for
+ * it renews no lease of an earlier process before. */
 export type ResumePublication = (
   held: Held,
-) => ((lease: Omit<Recovery, keyof Held>) => Promise<void>) | undefined;
+) =>
+  | ((
+      lease: Omit<Recovery, keyof Held> & { readonly proposed: () => void },
+    ) => Promise<ReleaseReason | undefined>)
+  | undefined;
 
 type Effects = Pick<
   HostPorts,
@@ -294,29 +307,42 @@ export function hostEffects(
     ...Object.values(settings.linear ?? {}).map(({ tokenFile }) => tokenFile),
   ];
   const resume: ResumePublication = (held) => {
-    const { offer, grant } = held;
-    if (offer.target.targetKind !== "pickup") return undefined;
+    const { grant } = held;
     const claim = claimOf(held);
     if (!claim) return undefined;
     const { workId, attempt, leaseId } = claim;
     const history = () => ledger.history(workId, attempt);
     if (!publisher.canResume({ claim }, history())) return undefined;
     return async (lease) => {
-      const ended = await publisher.resume(
-        {
-          claim,
-          ...lease,
-          lease: () => ({ ...grant, grantRevision: hub.grantRevision() }),
-        },
-        history,
-        recover,
-      );
+      const ended = await publisher
+        .resume(
+          {
+            claim,
+            ...lease,
+            lease: () => ({ ...grant, grantRevision: hub.grantRevision() }),
+          },
+          history,
+          recover,
+        )
+        .catch((error: unknown) => {
+          // Thrown on, it would end every process that finds the slot.
+          if (
+            !(error instanceof HubRefusal) ||
+            isDisowned(error) ||
+            mayAnswerLater(error)
+          )
+            throw error;
+          log("unpublished", { workId, attempt, reason: error.code });
+          return "refused" as const;
+        });
+      if (ended === "refused") return "host-shutdown";
       if (ended?.state === "published")
         rmSync(join(config.unpublished, leaseId), {
           recursive: true,
           force: true,
         });
       if (ended) log("finished", { workId, attempt, ...ended });
+      return undefined;
     };
   };
 

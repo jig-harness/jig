@@ -1,6 +1,6 @@
 // Scope: publisher pauses end early only where the event resolves the wait.
 import { strict as assert } from "node:assert";
-import { expect, test } from "bun:test";
+import { expect, jest, test } from "bun:test";
 import { keepLease, pause } from "../../packages/dispatcher/src/host/lease.ts";
 import type { Grant, Renewal } from "../../packages/dispatcher/src/host/hub.ts";
 import { createPublisher } from "../../packages/dispatcher/src/publisher/publish.ts";
@@ -49,6 +49,36 @@ test("a renewal wakes publication when it clears a lease obstacle", async () => 
   lease.renewNow();
   await eventually("unchanged lease renewed", () => calls >= 4);
   expect(steady.aborted).toBe(false);
+});
+
+test("the lease of an earlier process is not asked for before its result is there", async () => {
+  const grant = { leaseId: "l", endsAtMs: clock.now() + 90_000 } as Grant;
+  let calls = 0;
+  const renew = async (): Promise<Renewal> => {
+    calls += 1;
+    return { ...grant, status: "renewed" };
+  };
+  jest.useFakeTimers();
+  try {
+    await using lease = keepLease(
+      { renew },
+      clock,
+      grant,
+      () => undefined,
+      true,
+    );
+    const settle = async () => {
+      for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+    };
+    jest.advanceTimersByTime(3_600_000);
+    await settle();
+    expect(calls).toBe(0);
+    lease.renewNow();
+    await settle();
+    expect(calls).toBe(1);
+  } finally {
+    jest.useRealTimers();
+  }
 });
 
 test("lease notifications leave the stale-evidence retry window intact", async () => {
