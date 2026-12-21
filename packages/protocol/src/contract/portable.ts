@@ -14,6 +14,13 @@ export function OneOf(schemas: TSchema[]): TSchema {
   return Type.Unsafe({ oneOf: schemas });
 }
 
+/** An extensible lower-case code shared by the host and viewer contracts. */
+export const BoundedCode = Type.String({
+  minLength: 2,
+  maxLength: 64,
+  pattern: "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+});
+
 /** Bounds an opaque map may carry besides its value schema. */
 export interface OpaqueMapOptions {
   maxProperties?: number;

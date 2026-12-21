@@ -1,7 +1,7 @@
 // Scope: the host definitions of the hosted hub contract, part 1 of
 // 2 of the TypeBox declaration of design/hub-protocol/schemas/host.schema.json.
 import { Type } from "typebox";
-import { OneOf } from "../portable.ts";
+import { BoundedCode, OneOf } from "../portable.ts";
 
 export const hostPart1 = {
   workOfferTarget: OneOf([
@@ -858,6 +858,10 @@ export const hostPart1 = {
           hostSampleSeq: Type.Ref("common.schema.json#/$defs/posSeq"),
           sampledAtMs: Type.Ref("common.schema.json#/$defs/epochMs"),
           availableSlots: Type.Integer({ minimum: 0, maximum: 200 }),
+          usableSlots: Type.Optional(
+            Type.Integer({ minimum: 0, maximum: 200 }),
+          ),
+          limitedBy: Type.Optional(BoundedCode),
           totalSlots: Type.Optional(Type.Integer({ minimum: 0, maximum: 200 })),
           hostKind: Type.Optional(
             Type.Enum(["personal", "shared"], { type: "string" }),

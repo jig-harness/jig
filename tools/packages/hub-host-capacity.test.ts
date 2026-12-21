@@ -228,3 +228,56 @@ test("a host that reports only changes stays online while it asks for its feed",
     payload: { items: [{ status: "offline" }] },
   });
 });
+
+test("fleet viewers opt in to capacity reasons while older viewers keep their reply shape", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openHub(scratch, "capacity-reasons");
+  const host = await openHost(scratch, hub).join();
+  expect(
+    (
+      await signedBy(
+        host,
+        hub.pin,
+        scratch.clock,
+        "/v1/status",
+        frame("host.status", {
+          hostSampleSeq: 1,
+          sampledAtMs: scratch.clock.now(),
+          totalSlots: 3,
+          usableSlots: 1,
+          availableSlots: 1,
+          activeAttempts: 0,
+          degraded: true,
+          limitedBy: "accounts",
+        }),
+      )()
+    ).status,
+  ).toBe(200);
+  await hub.admin.allowViewer({
+    ...terms,
+    capabilities: ["work.read", "health.read"],
+    fleetScope: "all",
+  });
+  const read = (headers: Record<string, string>) =>
+    ask(hub, "feed", "/feed/fleet/hosts", headers, frame("host.capacity", {}));
+  const modern = { ...asAlice, "x-jig-host-capacity-reason": "1" };
+  expect(await read(modern)).toMatchObject({
+    payload: { items: [{ limitedBy: "accounts" }] },
+  });
+  expect(await read(asAlice)).toMatchObject({
+    payload: {
+      items: [expect.not.objectContaining({ limitedBy: expect.anything() })],
+    },
+  });
+  expect(
+    await ask(
+      hub,
+      "feed",
+      "/feed/snapshot",
+      modern,
+      frame("viewer.snapshot", { views: ["health"] }),
+    ),
+  ).toMatchObject({
+    payload: { health: { hosts: [{ limitedBy: "accounts" }] } },
+  });
+});

@@ -45,17 +45,22 @@ export function hostChoice(storage: Storage, nowMs: number) {
     loads.get(hostId) ?? {
       ready: false,
       held: 0,
+      running: 0,
       waiting: 0,
       capacity: undefined,
     };
   const free = (host: StoredEnrollment) => {
-    const { capacity, held, waiting } = loadOf(host.hostId);
+    const { capacity, held, running, waiting } = loadOf(host.hostId);
     const enrolledFree = host.totalSlots - held;
     // Claims since the sample also use the reported room. A pause or a
     // completely exhausted host reports zero until its next update.
-    const reportedFree = capacity
-      ? capacity.availableSlots - Math.max(0, held - capacity.activeAttempts)
-      : Infinity;
+    const reportedFree =
+      capacity?.usableSlots !== undefined
+        ? capacity.usableSlots - running
+        : capacity
+          ? capacity.availableSlots -
+            Math.max(0, held - capacity.activeAttempts)
+          : Infinity;
     return Math.min(enrolledFree, reportedFree) - waiting;
   };
   const servingRepo = (repo: string) =>

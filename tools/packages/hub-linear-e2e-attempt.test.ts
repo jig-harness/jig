@@ -6,6 +6,7 @@ import { describe, expect, test } from "bun:test";
 import { chmodSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { openEnrollmentState } from "../../packages/dispatcher/src/enrollment/state.ts";
 import { hostAttempts } from "../../packages/dispatcher/src/host/attempt.ts";
 import { readHostConfig } from "../../packages/dispatcher/src/host/config.ts";
@@ -391,7 +392,7 @@ describe("Linear production hostAttempts integration", () => {
       hostPackage: HOST_PACKAGE,
       patchFile: world.patchFile,
     });
-    expect(pickup.exitCode).toBe(0);
+    expectSpawnExit(pickup, 0, "pickup child");
     const [pull] = world.forge.pulls;
     if (!pull) throw new Error("No pull request was opened");
     world.tracker.merge(pull.number, "squash");

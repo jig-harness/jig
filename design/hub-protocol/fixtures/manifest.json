@@ -1883,6 +1883,118 @@
       "schemaRef": "viewer.schema.json#/$defs/workDispatchRequest",
       "expect": "accept",
       "description": "A dashboard dispatch names the issue work ID, expected revision and idempotency key"
+    },
+    {
+      "path": "accepted/host-status-usable-slots.json",
+      "schemaRef": "host.schema.json#/$defs/hostStatusRequest",
+      "expect": "accept",
+      "description": "A host reports zero usable slots independently of other fields"
+    },
+    {
+      "path": "rejected/host-status-usable-slots-invalid.json",
+      "schemaRef": "host.schema.json#/$defs/hostStatusRequest",
+      "expect": "reject",
+      "description": "Rejects a usable slot count above 200",
+      "expectedKeywords": [
+        "maximum"
+      ],
+      "expectedInstancePath": "/payload/usableSlots"
+    },
+    {
+      "path": "accepted/host-status-limit-reason.json",
+      "schemaRef": "host.schema.json#/$defs/hostStatusRequest",
+      "expect": "accept",
+      "description": "A host reports a syntactically valid new limit code"
+    },
+    {
+      "path": "rejected/host-status-limit-reason-invalid.json",
+      "schemaRef": "host.schema.json#/$defs/hostStatusRequest",
+      "expect": "reject",
+      "description": "Rejects capital letters and spaces in a limit code",
+      "expectedKeywords": [
+        "pattern"
+      ],
+      "expectedInstancePath": "/payload/limitedBy"
+    },
+    {
+      "path": "accepted/work-result-place.json",
+      "schemaRef": "host.schema.json#/$defs/workResultRequest",
+      "expect": "accept",
+      "description": "A result reports an execution place"
+    },
+    {
+      "path": "rejected/work-result-place-invalid.json",
+      "schemaRef": "host.schema.json#/$defs/workResultRequest",
+      "expect": "reject",
+      "description": "Rejects capital letters in an execution place code",
+      "expectedKeywords": [
+        "pattern"
+      ],
+      "expectedInstancePath": "/payload/executionMeta/place"
+    },
+    {
+      "path": "accepted/work-show-ran-on.json",
+      "schemaRef": "viewer.schema.json#/$defs/workShowReply",
+      "expect": "accept",
+      "description": "A private host has a null name and a valid new place code"
+    },
+    {
+      "path": "rejected/work-show-ran-on-invalid.json",
+      "schemaRef": "viewer.schema.json#/$defs/workShowReply",
+      "expect": "reject",
+      "description": "Rejects disclosure of a host ID in the execution place",
+      "expectedKeywords": [
+        "additionalProperties"
+      ],
+      "expectedInstancePath": "/payload/ranOn"
+    },
+    {
+      "path": "accepted/work-show-ran-on-name.json",
+      "schemaRef": "viewer.schema.json#/$defs/workShowReply",
+      "expect": "accept",
+      "description": "A shared host has a name even when its execution place is unknown"
+    },
+    {
+      "path": "rejected/work-show-ran-on-name-invalid.json",
+      "schemaRef": "viewer.schema.json#/$defs/workShowReply",
+      "expect": "reject",
+      "description": "Rejects a numeric host name",
+      "expectedKeywords": [
+        "type"
+      ],
+      "expectedInstancePath": "/payload/ranOn/name"
+    },
+    {
+      "path": "accepted/work-show-ran-on-place.json",
+      "schemaRef": "viewer.schema.json#/$defs/workShowReply",
+      "expect": "accept",
+      "description": "A shared host has a name and a known execution place"
+    },
+    {
+      "path": "rejected/work-show-ran-on-place-invalid.json",
+      "schemaRef": "viewer.schema.json#/$defs/workShowReply",
+      "expect": "reject",
+      "description": "Rejects a slash in a place code",
+      "expectedKeywords": [
+        "pattern"
+      ],
+      "expectedInstancePath": "/payload/ranOn/place"
+    },
+    {
+      "path": "accepted/host-capacity-limit-reason.json",
+      "schemaRef": "viewer.schema.json#/$defs/hostCapacityReply",
+      "expect": "accept",
+      "description": "A capacity entry carries the limit reason"
+    },
+    {
+      "path": "rejected/host-capacity-limit-reason-invalid.json",
+      "schemaRef": "viewer.schema.json#/$defs/hostCapacityReply",
+      "expect": "reject",
+      "description": "Rejects a trailing hyphen in a capacity limit reason",
+      "expectedKeywords": [
+        "pattern"
+      ],
+      "expectedInstancePath": "/payload/items/0/limitedBy"
     }
   ]
 }
