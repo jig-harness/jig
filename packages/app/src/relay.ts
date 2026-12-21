@@ -9,6 +9,7 @@ import { isPhone, PHONE_QUERY } from "./device.ts";
 import { h, link, timestamp } from "./dom.ts";
 import { EpicView } from "./epic-view.ts";
 import { FleetHealth } from "./fleet-health.ts";
+import { isSilent } from "./health-model.ts";
 import { Frame, QuickLinks, themeControl } from "./frame.ts";
 import { InboxView, unasked } from "./inbox-view.ts";
 import { Keyboard, LetterKeys } from "./keyboard.ts";
@@ -358,6 +359,7 @@ function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
       decisions: waiting.open,
       capacityWaiting:
         phase === "live" && (view?.health.capacityWaitUntilMs ?? 0) > state.now,
+      hostSilent: phase === "live" && !!view?.health.hosts?.some(isSilent),
     });
     quick.root.hidden = section !== "work" || listed || !view;
     quick.update(ready, waiting.total, waiting.at);

@@ -810,6 +810,13 @@ systemctl --user enable --now jig-dispatcher
 | `resume` | Claims again. |
 | `run` | The loop itself, as the unit starts it. Its events are JSON lines in the unit's journal: `journalctl --user -u jig-dispatcher`. |
 
+A host that reported and then made no contact for two minutes is silent. For a
+person who may see it, Fleet Health then carries a sign on its tab, and the
+host's card says since when and which results waiting for approval only that
+host can publish. The sign goes when the host calls again. A paused host still
+calls, and a removed one shows as removed, so neither is silent. After a Hub
+restart its hosts get the same two minutes to call before any is silent.
+
 The unit is the last guard against an agent that cannot be stopped. `systemctl
 --user stop` asks the dispatcher to end its attempts in order, and after that,
 or after a minute, systemd kills every process that is left in the unit,
@@ -942,6 +949,23 @@ slots, or a few waiting proposals keep the host from starting new work.
 Two attempts may change the same files. Each works in a worktree of its own at
 its own base commit, and their pull requests can conflict. Every agent needs
 memory, disk and processor time of its own, so raise the slots step by step.
+
+**To keep memory free**, say what one agent needs and what must stay free, in
+MiB:
+
+```json
+"memory": { "perAgentMiB": 4096, "keepFreeMiB": 2048 }
+```
+
+Before each claim the host compares them with the machine's available memory
+and with what is left of its service's own limit (`MemoryMax`) and of every
+control group above it, such as a slice or a container, whichever is least. From its claim until it has run for two minutes, an agent counts as if
+it used its share already. When the memory holds fewer agents than the slots, the host
+claims nothing more, Fleet Health shows it as limited by load and the Hub
+offers the work to another host. The host lowers the number at once and raises it only
+after three minutes of room. Running agents are never ended for it. While a
+figure cannot be read the host keeps its last number, and the journal says
+`memory-unreadable`. Without `memory` the host's memory limits nothing.
 
 ### The workspace of an attempt
 
@@ -1838,6 +1862,18 @@ the Hub reads only the other.
   closed, has the label `jig:hold`, is assigned to someone other than the
   configured `assignee`, or is in another started state than the configured
   `state`. A state in which a person closed the issue is kept after the merge.
+  Linear announces the claim's own writes to the Hub as well. Until the Hub has
+  read an announced change, it answers the next write or the launch with
+  `hub-busy`, and the host asks again for up to two minutes. The attempt's own
+  change then lets it go on. A person's ends it if it changes the state, the
+  assignee, a label, the title, the priority, the parent or a blocker. A new
+  description or comment does not, and the agent gets it. A claim that ends
+  before an agent starts gives the issue its earlier state and assignee back,
+  unless it was changed since. The host logs `claim-undone`, or `claim-left`
+  with the state it left. Such an end costs no attempt, but the third in a row
+  does, and the issue then waits for a person. A host that is killed during a
+  claim leaves the issue as it is: the attempt is not spent either, and the next
+  offer goes on with that claim.
 - **IDs** are the sources' stable IDs, of at most 128 characters. The Hub takes
   up to 50 repositories and 50 teams.
 

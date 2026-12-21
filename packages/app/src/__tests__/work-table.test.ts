@@ -6,7 +6,8 @@ import { createHash } from "node:crypto";
 import type { ViewerRowUpdate, WorkListRequest } from "@jig/protocol/contract";
 import { Frame, QuickLinks } from "../frame.ts";
 import type { LiveState } from "../live-viewer.ts";
-import { WorkDetail } from "../work-detail.ts";
+import { ViewerError } from "../protocol.ts";
+import { passingMs, WorkDetail } from "../work-detail.ts";
 import { WorkList } from "../work-list.ts";
 import { tableRow } from "../work-table.ts";
 import { h } from "../dom.ts";
@@ -600,6 +601,86 @@ test("the details keep what they showed while a change is read again", async () 
   expect(said()).not.toContain("Active attempt");
   view.dispose();
 });
+
+test("an item that the Hub was too busy to read is asked for again", async () => {
+  const { view, show, fixture, said } = await delayedDetails();
+  let reads = 0;
+  fixture.viewer.show = async () => {
+    reads += 1;
+    if (reads === 1) throw new DOMException("late", "TimeoutError");
+    return { ...scope, row: issue, activeAttempt: 2 };
+  };
+  // A direct link to an item that the feed does not carry.
+  show({ ...fixture.rows({ ...issue, workId: "issue:2" }), scopeEpoch: 9 });
+  await until(() => said()?.includes("Request timed out.") ?? false);
+  await until(() => said()?.includes("Active attempt 2") ?? false, 6_000);
+  expect(said()).not.toContain("unavailable");
+  expect(reads).toBe(2);
+  view.dispose();
+}, 10_000);
+
+test("only a failure that may pass is asked about again, ever later", () => {
+  const lost = new TypeError("Connection dropped");
+  expect([0, 1, 2, 3, 4, 5, 6].map((tries) => passingMs(lost, tries))).toEqual([
+    3_000,
+    6_000,
+    12_000,
+    24_000,
+    48_000,
+    60_000,
+    undefined,
+  ]);
+  const limited = new ViewerError("rate-limited", undefined, 9_000);
+  expect(passingMs(limited, 0)).toBe(9_000);
+  for (const code of ["not-found", "outside-scope", "unauthorized"])
+    expect(passingMs(new ViewerError(code), 0)).toBeUndefined();
+});
+
+test("a Hub that never answers is asked seven times, and only for the item open", async () => {
+  const { view, show, fixture } = await delayedDetails();
+  const asked: string[] = [];
+  fixture.viewer.show = async (id: string) => {
+    asked.push(id);
+    throw new DOMException("late", "TimeoutError");
+  };
+  const later = globalThis.setTimeout;
+  // A minute passes in a fifth of a second.
+  const sped = (run: () => void, ms = 0) => later(run, ms / 300);
+  globalThis.setTimeout = Object.assign(sped, later);
+  try {
+    show(fixture.set({ dataVersion: 8 }));
+    await until(() => asked.length === 7, 3_000);
+    await new Promise((resolve) => later(resolve, 400));
+    expect(asked).toHaveLength(7);
+    // An item left behind is not asked for again, and closing asks nothing.
+    show(fixture.set({ dataVersion: 9 }));
+    await until(() => asked.length === 8);
+    view.update(fixture.state, { section: "work" });
+    await new Promise((resolve) => later(resolve, 200));
+    expect(asked).toHaveLength(8);
+  } finally {
+    globalThis.setTimeout = later;
+    view.dispose();
+  }
+});
+
+test("a feed change does not ask before the time the Hub named", async () => {
+  const { view, show, fixture, said } = await delayedDetails();
+  const asked: number[] = [];
+  fixture.viewer.show = async () => {
+    asked.push(performance.now());
+    if (asked.length === 1) throw new ViewerError("hub-busy", undefined, 1_000);
+    return { ...scope, row: issue, activeAttempt: 2 };
+  };
+  show(fixture.set({ dataVersion: 8 }));
+  await until(() => asked.length === 1);
+  await Bun.sleep(0);
+  show(fixture.set({ dataVersion: 9 }));
+  await until(() => said()?.includes("Active attempt 2") ?? false, 3_000);
+  expect(asked).toHaveLength(2);
+  expect((asked[1] ?? 0) - (asked[0] ?? 0)).toBeGreaterThanOrEqual(990);
+  view.dispose();
+}, 10_000);
 
 test("a removed item stays hidden through later feed changes", async () => {
   const { view, show, fixture, reads, said } = await delayedDetails();

@@ -44,6 +44,8 @@ export type StorageRefusal =
   | "stale-revision"
   | "exclusive-target-conflict"
   | "stale-evidence"
+  /** A change of the source was announced, and nobody has read yet what it is. */
+  | "evidence-unread"
   | "scan-boundary-expired"
   | "grant-unavailable"
   | "work-completed"

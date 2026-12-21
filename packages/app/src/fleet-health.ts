@@ -4,7 +4,11 @@ import type {
 } from "@jig/protocol/contract";
 import { paintAccountBudgets } from "./account-budgets.ts";
 import { button, choice, h, notice, paint } from "./dom.ts";
-import { holdRefreshDue, nextHoldDeadline } from "./health-model.ts";
+import {
+  heldResults,
+  holdRefreshDue,
+  nextHoldDeadline,
+} from "./health-model.ts";
 import {
   capacityNow,
   healthFacts,
@@ -601,6 +605,7 @@ export class FleetHealth {
         wholeFleet: authority?.fleetScope === "all",
         filterable: hostFilterable(host, authority?.fleetScope),
         selected: host.hostId === this.#hostId,
+        held: heldResults(this.#state.view?.rows.values() ?? [], host.hostId),
       }),
     );
     // A page that has no hosts to list has nothing to choose between either.
