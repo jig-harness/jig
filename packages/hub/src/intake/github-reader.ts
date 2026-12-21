@@ -61,8 +61,10 @@ import {
   againstBaseTip,
   comparisonMoved,
   readReadiness,
+  reviewEvidence,
   reviewPoints,
 } from "./github-readiness.ts";
+import { createReviewPermissionCache } from "./github-review-permission.ts";
 import {
   answerErrors,
   below,
@@ -219,6 +221,7 @@ interface Session {
   readonly forgeId: string;
   readonly repository: GithubRepository;
   readonly pages: PageReader;
+  readonly permissions: ReturnType<typeof createReviewPermissionCache>;
   readonly comparisonFiles: boolean;
   readonly markOf: (pull: Json) => Promise<void>;
   readonly comparisons: Map<string, ChangedFiles>;
@@ -482,13 +485,21 @@ async function finishPull(
   number: number,
   found: Found,
   read: PullRead,
-  managed: boolean,
 ) {
   await session.markOf(found.item);
-  const answer = read.finish(session, found);
-  return managed && session.comparisonFiles
-    ? withChangedFiles(session, number, found, answer)
-    : answer;
+  let answer = read.finish(session, found);
+  if (session.comparisonFiles)
+    answer = await withChangedFiles(session, number, found, answer);
+  if (!answer.ok || answer.value.kind !== "found") return answer;
+  const readiness = answer.value.pullReadiness;
+  if (!readiness?.points || found.item.state !== "OPEN") return answer;
+  const permission = session.permissions(
+    session.repository.repositoryId,
+    session.pages,
+    number,
+  );
+  const evidence = await reviewEvidence(read.threads.nodes, permission);
+  return ok({ ...answer.value, pullReadiness: { ...readiness, ...evidence } });
 }
 
 async function readPull(
@@ -524,7 +535,7 @@ async function readPull(
     const found = read.compared(located.value);
     const broken = read.take(found);
     if (broken) return pullReadFailure(broken, managed);
-    if (read.done) return finishPull(session, number, found, read, managed);
+    if (read.done) return finishPull(session, number, found, read);
   }
   return unread("incomplete-read");
 }
@@ -804,7 +815,7 @@ async function readBase({
 }
 
 export function createGithubReader(options: GithubReaderOptions): GithubReader {
-  const { forgeId, repositories } = options;
+  const { forgeId, repositories, governed } = options;
   const issues = trackerPartition(forgeId);
   const byId = new Map(
     repositories.map((known) => [known.repositoryId, known]),
@@ -828,6 +839,7 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
     ({ kind: "repository", forgeId, ownerId, repoId: repositoryId }) as const;
 
   const comparisons: Session["comparisons"] = new Map();
+  const permissions = createReviewPermissionCache(governed.clock.wallMs);
   const open = (
     repository: GithubRepository,
     signal?: AbortSignal,
@@ -840,6 +852,10 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
       {
         ...options,
         budgetKey: options.budgetFor?.(repository.repositoryId, priority),
+        backgroundBudgetKey: options.budgetFor?.(
+          repository.repositoryId,
+          false,
+        ),
         priority,
       },
       subject(repository),
@@ -852,6 +868,7 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
       if (mark) await options.onHubMark?.(mark);
     },
     comparisons,
+    permissions,
   });
 
   const lastBase = new Map<string, ManagedBase>();

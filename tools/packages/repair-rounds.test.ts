@@ -8,7 +8,8 @@ import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
-import { readHub } from "./hub-sources-fixture.ts";
+import { readHub, until } from "./hub-sources-fixture.ts";
+import { REPO_ID } from "./hub-intake-fixture.ts";
 import { type FirstRun, REPO } from "./first-run-fixture.ts";
 import {
   agentEvent,
@@ -279,6 +280,53 @@ test.skipIf(isSkipped || !existsSync(chromiumPath))(
       { dashboardApproval: true },
       "integration",
     );
+  },
+  SLOW,
+);
+
+test.skipIf(isSkipped)(
+  "an existing private member comment starts one repair after the Hub restarts",
+  async () => {
+    await withPull(async (world, serve) => {
+      const { review, apis } = world;
+      const thread = "PRRT_private_member";
+      await serve(async () => {
+        review.check("SUCCESS");
+        review.open(thread, "Please clarify the example.", true);
+        await world.tell();
+        await world.says(
+          "its author’s repository write access could not be verified",
+        );
+        expect(world.attempts(PULL)).toEqual([]);
+      });
+
+      apis.state.rest = (path) =>
+        path === `repositories/${REPO_ID}/collaborators/reviewer/permission`
+          ? Response.json({
+              permission: "write",
+              user: { type: "User", login: "reviewer", id: 42 },
+            })
+          : undefined;
+      planAnswer(world, thread, "Clarified it.");
+      await serve(async () => {
+        // The pull and the comment are unchanged, with no new delivery.
+        await world.event("released", PULL);
+        expect(review.replies()).toEqual([replyOf(thread, "Clarified it.")]);
+        await world.tell();
+        await until("the Hub records the reply", () =>
+          readHub(
+            world.program.config.databasePath,
+            (db) =>
+              db
+                .query(`SELECT json_extract(body, '$.facts.points[0].revision') FROM event_record
+                WHERE family='pull-readiness' AND entity=json_array('pull', 41)
+                ORDER BY revision DESC LIMIT 1`)
+                .values()[0]?.[0] === 2,
+          ),
+        );
+        expect(world.attempts(PULL)).toEqual(["completed"]);
+      });
+    });
   },
   SLOW,
 );

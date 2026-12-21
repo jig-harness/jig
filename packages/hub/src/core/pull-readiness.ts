@@ -90,6 +90,10 @@ export interface PullReadinessFacts {
   } | null;
   /** Null when the read could not see all of them. */
   readonly points: readonly ReviewPoint[] | null;
+  readonly reviewPermissionPoints?: readonly (ReviewPoint & {
+    readonly expiresAtMs: number;
+  })[];
+  readonly reviewPermissionSkipped?: true;
   readonly policy: MergePolicy | null;
   readonly checks: readonly PullCheck[] | null;
   readonly mergeable: "MERGEABLE" | "CONFLICTING" | "UNKNOWN" | null;

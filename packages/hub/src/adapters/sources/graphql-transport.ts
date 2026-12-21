@@ -8,6 +8,10 @@ import {
   TREE_OPERATION,
 } from "../../intake/github-changed-files.ts";
 import { BLOB_OPERATION } from "../../intake/github-repo-icon.ts";
+import {
+  GITHUB_LOGIN,
+  PERMISSION_OPERATION,
+} from "../../intake/github-review-permission.ts";
 import type { SourceAnswer, SourceTransport } from "../../intake/index.ts";
 import { type Fields, fieldsOf } from "../source-bindings/answer-fields.ts";
 import {
@@ -47,46 +51,43 @@ const authorization = (source: SourceName, token: string | undefined) =>
     ? token
     : `Bearer ${token}`;
 
-const SHA_40 = /^[a-f0-9]{40}$/;
-
-function validGithubRepo(
-  source: SourceName,
-  owner: unknown,
-  name: unknown,
-): boolean {
-  return (
-    source === "github" &&
-    typeof owner === "string" &&
-    typeof name === "string" &&
-    /^[a-z0-9][a-z0-9-]*$/i.test(owner) &&
-    /^[a-z0-9._-]+$/i.test(name) &&
-    name !== "." &&
-    name !== ".."
-  );
-}
-
-function githubFileRoute(
-  source: SourceName,
-  operation: string,
-  variables: Fields,
-): string | undefined {
-  const { owner, name, base, head, oid } = variables;
-  if (!validGithubRepo(source, owner, name)) return undefined;
-  if (operation === BLOB_OPERATION) {
-    return typeof oid === "string" && SHA_40.test(oid)
-      ? `git/blobs/${oid}`
+function restPath({
+  operation,
+  variables,
+}: Pick<Parameters<SourceTransport>[0], "operation" | "variables">) {
+  const { owner, name, repositoryId, login, base, head, oid } = variables;
+  // Use GitHub's numeric route so a name change cannot retarget the lookup.
+  if (operation === PERMISSION_OPERATION)
+    return typeof repositoryId === "string" &&
+      /^[1-9]\d{0,127}$/.test(repositoryId) &&
+      typeof login === "string" &&
+      GITHUB_LOGIN.test(login)
+      ? `/repositories/${repositoryId}/collaborators/${login}/permission`
       : undefined;
-  }
+  if (
+    typeof owner !== "string" ||
+    typeof name !== "string" ||
+    !/^[a-z0-9][a-z0-9-]*$/i.test(owner) ||
+    !/^[a-z0-9._-]+$/i.test(name) ||
+    name === "." ||
+    name === ".."
+  )
+    return undefined;
+  const repo = `/repos/${owner}/${name}`;
+  if (operation === BLOB_OPERATION)
+    return typeof oid === "string" && /^[a-f0-9]{40}$/.test(oid)
+      ? `${repo}/git/blobs/${oid}`
+      : undefined;
   if (
     typeof base !== "string" ||
     typeof head !== "string" ||
-    !SHA_40.test(base) ||
-    !SHA_40.test(head)
+    !/^[a-f0-9]{40}$/.test(base) ||
+    !/^[a-f0-9]{40}$/.test(head)
   )
     return undefined;
   return operation === TREE_OPERATION
-    ? `git/trees/${head}?recursive=1`
-    : `compare/${base}...${head}?per_page=1`;
+    ? `${repo}/git/trees/${head}?recursive=1`
+    : `${repo}/compare/${base}...${head}?per_page=1`;
 }
 
 export function createGraphqlTransport(options: GraphqlTransportOptions): {
@@ -145,25 +146,38 @@ export function createGraphqlTransport(options: GraphqlTransportOptions): {
     };
   };
 
-  const githubFiles: SourceTransport = async ({
-    operation,
-    variables,
-    deadline,
-    budgetKey,
-    priority,
-  }) => {
-    const route = githubFileRoute(source, operation, variables);
-    if (route === undefined) return { kind: "refused", code: "invalid-reply" };
-    const { owner, name } = variables;
-    const answer = await sendRead(options, {
+  const githubRest: SourceTransport = async (call) => {
+    const { operation, deadline, budgetKey, priority } = call;
+    const path = restPath(call);
+    if (source !== "github" || path === undefined)
+      return { kind: "refused", code: "invalid-reply" };
+    const permission = operation === PERMISSION_OPERATION;
+    const request = {
       key,
       budgetKey,
-      priority,
-      url: `https://api.github.com/repos/${String(owner)}/${String(name)}/${route}`,
+      priority: permission ? false : priority,
+      url: `https://api.github.com${path}`,
       authorization: authorization(source, token()),
       headers: {},
       deadline,
-    });
+    };
+    // Permission lookups are optional background work, even during a
+    // priority read of a pull. Neither GitHub resource's reserve admits one.
+    const wait = permission
+      ? options.githubBudget?.wait("graphql", false)
+      : undefined;
+    if (wait !== undefined) {
+      options.onGithubWait?.(request, "graphql", wait);
+      return {
+        kind: "refused",
+        code: "quota-wait",
+        resetAtMs: wait,
+        unsent: true,
+      };
+    }
+    const answer = permission
+      ? await sendOnce(options, { ...request, exactNumbers: true })
+      : await sendRead(options, request);
     return answer.kind === "success"
       ? { kind: "success", value: { data: answer.value.body } }
       : answer;
@@ -180,9 +194,10 @@ export function createGraphqlTransport(options: GraphqlTransportOptions): {
     if (
       operation === COMPARE_OPERATION ||
       operation === TREE_OPERATION ||
-      operation === BLOB_OPERATION
+      operation === BLOB_OPERATION ||
+      operation === PERMISSION_OPERATION
     )
-      return githubFiles({
+      return githubRest({
         operation,
         query,
         variables,
