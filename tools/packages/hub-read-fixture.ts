@@ -75,6 +75,7 @@ export const PULL = { partition: REPO_PARTITION, target: '["pull",7]' };
 export async function openReads(
   options: {
     capacity?: number;
+    forgeId?: string;
     resetAtMs?: number;
     nowMs?: () => number;
     /** The repository each Linear team's issues belong to. */
@@ -84,7 +85,8 @@ export async function openReads(
   } = {},
 ) {
   const opened = openIntakeStorage();
-  const { registry, bindings, scope } = await openBindings();
+  const forgeId = options.forgeId ?? FORGE;
+  const { registry, bindings, scope } = await openBindings(forgeId);
   const harness = createHarness(options);
   const governed = options.nowMs
     ? { ...harness, clock: { ...harness.clock, wallMs: options.nowMs } }
@@ -107,7 +109,7 @@ export async function openReads(
   };
   const github = createGithubReader({
     ...source,
-    forgeId: FORGE,
+    forgeId,
     repositories: [REPOSITORY],
     onHubMark: async (mark) => void marks.push(mark),
     ...(options.storage
@@ -126,7 +128,7 @@ export async function openReads(
         ? { teamRepositories: options.teamRepositories }
         : {}),
       forge: {
-        forgeId: FORGE,
+        forgeId,
         webOrigin: "https://forge.example",
         repositories: [REPOSITORY],
       },

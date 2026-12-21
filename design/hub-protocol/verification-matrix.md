@@ -182,7 +182,7 @@ and model-check the following cross-operation invariants before cutover:
 | `OP-HOST-18` `legacy.retired` | C | Catalog retirement entry | At cutover, verify retired routes, discovery ticks and offline `OwnerReleaseProof` are absent |
 | `OP-HOST-19` `host.resync` | B | Schema + fixtures | Paged `host.resync` returns `completionCursor` only on `complete: true`; replaces expired feed cursor |
 | `OP-HOST-20` `host.held-state` | A | Schema + fixtures + Trace 2 validated | Crash-recovery listing of active leases, pending reservations, and uncertain effects across prior incarnations |
-| `OP-HOST-21` `work.decline` | B | Schema + accepted fixtures (`connector-unapproved`) | Explicit offer decline (including `bundle-unavailable` and `connector-unapproved`) releases offer immediately for re-offer without waiting for 45s expiry |
+| `OP-HOST-21` `work.decline` | B | Schema + accepted fixtures (`connector-unapproved`) | Explicit decline makes the offer unclaimable and re-offers work before expiry. A single host that declines for policy leaves the work waiting with the reason across repeated status samples and Hub restart (see `tools/packages/hub-decline.test.ts`). |
 
 ### Boundary 5: Plugin, Harness and Worker (`OP-WORK-01`..`OP-WORK-11`)
 

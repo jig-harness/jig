@@ -1,0 +1,142 @@
+import { existsSync } from "node:fs";
+import type { HostPorts } from "./attempt.ts";
+import type { DeclineReason } from "./hub.ts";
+import { clip } from "./issue.ts";
+import { ProgramFailed, ToolFailed } from "./process.ts";
+import { outsideRoute, REASON_LIMIT, type Route } from "./runner-choice.ts";
+import type { Runners } from "./runners.ts";
+import type { Seats } from "./seats.ts";
+import type { Offer } from "./slot.ts";
+
+export type Decline = {
+  readonly reason: DeclineReason;
+  readonly legacy: "refused" | "no-runner";
+};
+
+export class OfferMismatch extends ProgramFailed {}
+
+export function offerRefusals(
+  { config, refuses, log, linear, ledger }: HostPorts,
+  seats: Seats,
+  runners: Runners,
+  place: (
+    workId: string,
+    reason?: string,
+    untilMs?: number,
+    eligible?: readonly string[],
+  ) => boolean,
+) {
+  function unfit(offer: Offer, hasWorkflow: boolean): Decline | undefined {
+    if (!ledger)
+      return refuse(
+        offer,
+        "tool-mismatch",
+        "This build cannot reserve a launch",
+      );
+    if (!hasWorkflow)
+      return refuse(
+        offer,
+        "tool-mismatch",
+        `This host does not take ${offer.actionKind} work`,
+      );
+    if (
+      offer.workId.startsWith("issue:") &&
+      !offer.workId.startsWith("issue:github.com:") &&
+      offer.target.targetKind === "pickup" &&
+      !linear
+    )
+      return refuse(
+        offer,
+        "tool-mismatch",
+        "This host reads only GitHub issues for pickup",
+      );
+    if (offer.contextBundles?.length)
+      return refuse(
+        offer,
+        "bundle-unavailable",
+        "This host has no context bundles",
+      );
+    if (offer.requiredConnectors?.length)
+      return refuse(
+        offer,
+        "connector-unapproved",
+        "This host has no approved connectors",
+      );
+    const checkout = config.repositories[offer.repo];
+    if (!checkout || !existsSync(checkout))
+      return refuse(
+        offer,
+        "workspace-unavailable",
+        "No checkout of the repository is set up on this host",
+      );
+    const policy = refuses?.(offer);
+    if (policy !== undefined) return refuse(offer, "policy-refused", policy);
+    if (config.isPaused())
+      return refuse(offer, "draining", "The host is paused", "no-runner");
+    return undefined;
+  }
+
+  function refuse(
+    { workId }: Offer,
+    reason: DeclineReason,
+    detail: string,
+    legacy: Decline["legacy"] = "refused",
+  ): Decline {
+    log("not-claimed", { workId, reason: detail });
+    return { reason, legacy };
+  }
+
+  function unroutable(offer: Offer, error: ProgramFailed) {
+    if (error instanceof ToolFailed) {
+      log("not-claimed", { workId: offer.workId, reason: error.message });
+      return "refused-for-now" as const;
+    }
+    place(offer.workId, clip(error.message, REASON_LIMIT));
+    return refuse(
+      offer,
+      error instanceof OfferMismatch ? "tool-mismatch" : "policy-refused",
+      error.message,
+    );
+  }
+
+  function unavailableRunner(
+    offer: Offer,
+    wish: string | undefined,
+    route: Route,
+  ): Decline {
+    const { workId } = offer;
+    const detail = seats.explain(wish, route);
+    const candidates = config.runners.filter(
+      (runner) =>
+        runner.weight !== 0 &&
+        (wish === undefined || runner.name === wish) &&
+        !outsideRoute(runner, route),
+    );
+    const untilMs = runners.capacityUntil(candidates);
+    // Account failures are remembered per runner even when another runner has room.
+    const reason =
+      candidates.length === 0
+        ? "policy-refused"
+        : candidates.every((runner) => !runners.isUsable(runner))
+          ? "account-wall"
+          : "no-capacity";
+    const accounts =
+      reason === "account-wall"
+        ? candidates.map(({ name }) => name)
+        : undefined;
+    if (
+      place(
+        workId,
+        detail ??
+          (accounts ? "An eligible account is unavailable." : undefined),
+        untilMs,
+        accounts,
+      ) &&
+      detail
+    )
+      log("runner-unavailable", { workId, reason: detail });
+    return { reason, legacy: "no-runner" };
+  }
+
+  return { refuse, unfit, unroutable, unavailableRunner };
+}

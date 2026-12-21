@@ -18,6 +18,7 @@ import {
 import { pullJudgment } from "./pull-readiness.ts";
 import { type Settlement, settlementOf } from "./pull-settlement.ts";
 import { keptEvents } from "./source-history.ts";
+import { type DeclineReason, lastDecline } from "./offer-declines.ts";
 import { sourceItemOperations } from "./source-items.ts";
 import { standingUntil } from "./standing-merge.ts";
 import { itemLinks } from "./source-links.ts";
@@ -64,6 +65,7 @@ export interface WorkItem {
   readonly attempt?: WorkAttempt;
   /** When the offer that a host may still claim ends. */
   readonly offeredUntilMs?: number;
+  readonly lastDecline?: DeclineReason;
   /** The host of that offer, and the runners it passes over now. */
   readonly offeredTo?: {
     readonly hostId: string;
@@ -264,6 +266,19 @@ export function workItemOperations(db: Queries, now: () => number) {
     );
   }
 
+  function placement(
+    workId: string,
+    nowMs: number,
+    hasOrder: boolean,
+    running: boolean,
+  ) {
+    const offer = openOffer(workId, nowMs);
+    if (offer) return offer;
+    if (!hasOrder || running) return {};
+    const decline = lastDecline(db, workId, nowMs);
+    return decline ? { lastDecline: decline } : {};
+  }
+
   function orderOf(workId: string) {
     const row = first<{
       target: string;
@@ -359,7 +374,12 @@ export function workItemOperations(db: Queries, now: () => number) {
         : {}),
       ...(ordered ? { order: ordered.order } : {}),
       ...(newest ? { attempt: newest.attempt } : {}),
-      ...openOffer(workId, nowMs),
+      ...placement(
+        workId,
+        nowMs,
+        ordered !== undefined,
+        newest?.attempt.terminal === null,
+      ),
       controls: blockingControls(db, workId, ordered?.target ?? workId, nowMs),
     };
   }

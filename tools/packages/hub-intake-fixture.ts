@@ -51,9 +51,12 @@ export const REPO_PARTITION = repoPartition(FORGE, String(REPO_ID));
 export const ISSUE_PARTITION = trackerPartition(FORGE);
 export const LINEAR_PARTITION = trackerPartition(WORKSPACE);
 
-export const repositorySubject = (repoId: number): SourceSubject => ({
+export const repositorySubject = (
+  repoId: number,
+  forgeId = FORGE,
+): SourceSubject => ({
   kind: "repository",
-  forgeId: FORGE,
+  forgeId,
   ownerId: String(OWNER_ID),
   repoId: String(repoId),
 });
@@ -90,11 +93,11 @@ function addPartitions(db: Database): void {
 
 /** Real bindings over an in-memory registry: one repository and one team are
  * pinned to this Hub, the foreign repository to another. */
-export async function openBindings() {
+export async function openBindings(forgeId = FORGE) {
   const registry = await seededStore();
   const bindings = createSourceBindings({
     store: registry,
-    location: LOCATION,
+    location: { ...LOCATION, forgeId },
     nowMs: () => CLOCK_MS,
   });
   const pin = async (subject: SourceSubject, instanceId: string) => {
@@ -104,8 +107,8 @@ export async function openBindings() {
     });
     if (isRefusal(bound)) throw new HubFixtureError(bound.reason);
   };
-  await pin(repositorySubject(REPO_ID), INSTANCE_ID);
-  await pin(repositorySubject(FOREIGN_REPO_ID), "other-hub");
+  await pin(repositorySubject(REPO_ID, forgeId), INSTANCE_ID);
+  await pin(repositorySubject(FOREIGN_REPO_ID, forgeId), "other-hub");
   await pin(TEAM_SUBJECT, INSTANCE_ID);
   return {
     registry,
