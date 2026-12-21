@@ -124,7 +124,8 @@ export function hostHub(state: EnrollmentState, clock: HostClock) {
 
     async status(
       sample: HostStatusRequest["payload"],
-    ): Promise<void | "legacy"> {
+      onLegacy?: () => void,
+    ): Promise<void> {
       if (
         !isHostStatusRequest({
           kind: "host.status",
@@ -151,7 +152,7 @@ export function hostHub(state: EnrollmentState, clock: HostClock) {
         )
           throw error;
         await ask("/v1/status", "host.status", prior, isHostStatusReply);
-        return "legacy";
+        onLegacy?.();
       }
     },
 

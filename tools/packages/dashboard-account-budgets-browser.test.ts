@@ -2,8 +2,8 @@ import { expect, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
-import type { AccountBudget } from "@jig/protocol/contract";
 import { loadRelay } from "../../packages/hub/src/program/artifacts.ts";
+import type { AccountBudget } from "../../packages/protocol/src/contract/entry.ts";
 import { buildPackage } from "./build-package.ts";
 import {
   enrollmentScratch,

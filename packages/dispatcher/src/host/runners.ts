@@ -60,6 +60,7 @@ export const SIGN_IN_VARS = [
 ] as const;
 
 type Env = Readonly<Record<string, string>>;
+const isCodexRunner = (kind: Runner["kind"]) => kind === "codex";
 
 /** Why a runner is passed over: its account's limit, or its sign-in. */
 export interface Skip {
@@ -82,7 +83,7 @@ function signInFile(
   { kind, signIn }: Runner,
   unitSignIn: Env,
 ): string | undefined {
-  if (kind === "codex") {
+  if (isCodexRunner(kind)) {
     const home = signIn ?? unitSignIn[CODEX_HOME] ?? process.env[CODEX_HOME];
     return home && join(home, "auth.json");
   }
@@ -304,7 +305,7 @@ export function openRunners(options: RunnersOptions) {
 
   function envOf(runner: Runner): Env | undefined {
     const { kind, signIn, baseUrl } = runner;
-    if (kind === "codex")
+    if (isCodexRunner(kind))
       return singleVar(CODEX_HOME, signIn ?? unitSignIn[CODEX_HOME]);
     if (kind === "antigravity")
       return singleVar(
@@ -417,15 +418,20 @@ export function openRunners(options: RunnersOptions) {
     },
 
     async refreshBudgets(signal: AbortSignal) {
+      let read = false;
       for (const runner of config.runners) {
-        if (signal.aborted) return;
+        if (signal.aborted) break;
         // Only a full Claude sign-in or a harness with a quota endpoint can
         // supply idle readings. Setup tokens and gateways learn from attempts.
-        if (!runner.account || (!runner.quotaSource && runner.kind !== "codex"))
+        if (
+          !runner.account ||
+          (!runner.quotaSource && !isCodexRunner(runner.kind))
+        )
           continue;
         const env = envOf(runner);
-        if (env) await measure(runner, env, signal);
+        if (env && (await measure(runner, env, signal))) read = true;
       }
+      return read;
     },
     isUsable,
     isUnread,

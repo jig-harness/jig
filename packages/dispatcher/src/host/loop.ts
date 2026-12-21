@@ -289,10 +289,13 @@ export async function runHost(
   let nextBudgetRead = 0;
   function refreshBudgets() {
     if (reading || clock.now() < nextBudgetRead) return;
+    const first = nextBudgetRead === 0;
     nextBudgetRead = clock.now() + 60_000;
     reading = runners
       .refreshBudgets(ending)
-      .then(() => status.say(runners.skippedRunners()))
+      .then((read) => {
+        if (!first || read) status.say(runners.skippedRunners());
+      })
       .catch(() => {
         if (!ending.aborted) log("budget-read-unavailable");
       })

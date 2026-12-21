@@ -70,10 +70,11 @@ export function statusReport(
     while (hasNews && !ending.aborted) {
       hasNews = false;
       try {
-        if ((await hub.status(sample())) === "legacy" && !legacyReported) {
+        await hub.status(sample(), () => {
+          if (legacyReported) return;
           legacyReported = true;
           log("account-budgets-refused");
-        }
+        });
       } catch (error) {
         if (!mayAnswerLater(error)) {
           // The work goes on without it. The feed says if this host may not.
