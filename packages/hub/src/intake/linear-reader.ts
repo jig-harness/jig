@@ -30,6 +30,9 @@ export interface LinearReaderOptions extends GovernedSource {
   readonly forge?: LinkedForge;
   /** Target repository ID per team ID, when configured for Work and offers. */
   readonly teamRepositories?: ReadonlyMap<string, string>;
+  /** Pays for a listing and the reads it asks for. `budgetKey` pays for the
+   * issues that a delivery named, and without this for every read. */
+  readonly backgroundBudgetKey?: string;
 }
 
 export interface LinearReader extends SourceReader {
@@ -261,10 +264,20 @@ export function createLinearReader(options: LinearReaderOptions): LinearReader {
       trackerNamespace: teamId,
     }) as const;
 
-  const open = (teamId: string, signal?: AbortSignal): Session => ({
+  const background = {
+    ...options,
+    budgetKey: options.backgroundBudgetKey ?? options.budgetKey,
+  };
+  const urgent = { ...options, priority: true };
+
+  const open = (
+    teamId: string,
+    signal?: AbortSignal,
+    source: GovernedSource = background,
+  ): Session => ({
     organizationId,
     teamId,
-    pages: startRead(options, subject(teamId), signal),
+    pages: startRead(source, subject(teamId), signal),
   });
 
   return {
@@ -273,12 +286,19 @@ export function createLinearReader(options: LinearReaderOptions): LinearReader {
         ? subject(namespace)
         : undefined;
     },
-    async read(target, signal) {
+    // A listing reads what it found itself, so a due target is one that a
+    // delivery or a report named.
+    isManaged: () => true,
+    async read(target, signal, priority) {
       const parsed =
         target.partition === partition ? parseTarget(target) : undefined;
       return parsed?.kind === "issue" && parsed.namespace !== null
         ? await readIssue(
-            open(parsed.namespace, signal),
+            open(
+              parsed.namespace,
+              signal,
+              priority === undefined ? background : urgent,
+            ),
             parsed.itemId,
             forge,
             teamRepositories?.get(parsed.namespace),

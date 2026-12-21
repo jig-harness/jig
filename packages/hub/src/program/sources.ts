@@ -142,7 +142,12 @@ export const KEYS = {
   github: GITHUB_READS,
   deliveries: "github-deliveries",
   linear: "linear-reads",
+  linearBackground: "linear-reads.background",
 } as const;
+
+/** What a listing may take of Linear's allowance. The rest is left for issues
+ * that a delivery named, and for the checks before an offer. */
+const linearBackground = (limit: number) => limit - Math.floor(limit / 5);
 
 const HOUR_MS = 3_600_000;
 /** GitHub takes 5,000 requests an hour from one token. */
@@ -195,6 +200,11 @@ export function governance({
   const trust = createTimeTrust(clock, TIME_TRUST);
   const outbound = kept && { ...kept, clock, registry: registry.value };
   const github = githubBudgetLimits(config);
+  const linear = config.linear?.callsPerHour ?? 0;
+  const parents = new Map(github.parents).set(KEYS.linearBackground, {
+    key: KEYS.linear,
+    limit: linear,
+  });
   return {
     clock,
     trust,
@@ -203,7 +213,7 @@ export function governance({
       ? createRecoveredBreakerStore(outbound)
       : createMemoryBreakerStore({ recoveryEpoch: 0 }),
     budget: createWindowBudget({
-      ...(outbound ? { grant: recoveredBlocks(outbound, github.parents) } : {}),
+      ...(outbound ? { grant: recoveredBlocks(outbound, parents) } : {}),
       ...(onBudgetExhausted ? { onExhausted: onBudgetExhausted } : {}),
       clock,
       trust,
@@ -216,7 +226,8 @@ export function governance({
         ),
         ...github.limits,
         [KEYS.deliveries]: 600,
-        [KEYS.linear]: config.linear?.callsPerHour ?? 0,
+        [KEYS.linear]: linear,
+        [KEYS.linearBackground]: linearBackground(linear),
       },
     }),
   };
@@ -362,6 +373,7 @@ function buildLinearSource(
   );
   const reader = createLinearReader({
     ...source,
+    backgroundBudgetKey: KEYS.linearBackground,
     organizationId: linear.organizationId,
     ...(teamRepositories.size > 0 ? { teamRepositories } : {}),
     ...(github
