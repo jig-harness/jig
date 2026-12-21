@@ -60,6 +60,7 @@ const VALID_DIGEST = `18.7-alpine@sha256:${"a".repeat(64)}`;
 const URL_GUARD = `: "\${JIG_HUB_POSTGRES_TEST_URL:?missing}"`;
 
 function minimalValidWorkflow(overrides: Partial<Record<string, string>> = {}) {
+  const wfHeader = overrides.wfHeader ?? "";
   const matrix = overrides.matrix ?? "        shard: [boundary, one]";
   const timeout = overrides.timeout ?? "15";
   const pgIf =
@@ -72,8 +73,24 @@ function minimalValidWorkflow(overrides: Partial<Record<string, string>> = {}) {
       '          bun tools/packages/ci-shards.ts --run "$PACKAGE_SHARD" --phase walkthrough',
     ].join("\n");
   const walkExtra = overrides.walkExtra ?? "";
+  const extraStep = overrides.extraStep ?? "";
   const gatesNeeds = overrides.gatesNeeds ?? "[areas, gate-set, packages]";
+  const gatesRun =
+    overrides.gatesRun ??
+    [
+      '          failed=""',
+      '          if [ "$PACKAGES_SELECTED" = true ]; then',
+      '            [ "$PACKAGES" = success ] || failed="$failed packages($PACKAGES)"',
+      "          else",
+      '            [ "$PACKAGES" = skipped ] || failed="$failed packages($PACKAGES)"',
+      "          fi",
+      '          if [ -n "$failed" ]; then',
+      '            echo "::error::required jobs did not pass:$failed"',
+      "            exit 1",
+      "          fi",
+    ].join("\n");
   return [
+    ...(wfHeader ? [wfHeader] : []),
     "jobs:",
     "  packages:",
     `    timeout-minutes: ${timeout}`,
@@ -99,6 +116,7 @@ function minimalValidWorkflow(overrides: Partial<Record<string, string>> = {}) {
     `          JIG_HUB_POSTGRES_TEST_URL: ${EXPR} steps.hub-postgres.outputs.url }}`,
     "        run: |",
     walkRun,
+    ...(extraStep ? [extraStep] : []),
     "  gates:",
     `    needs: ${gatesNeeds}`,
     `    if: ${EXPR} !cancelled() }}`,
@@ -109,7 +127,7 @@ function minimalValidWorkflow(overrides: Partial<Record<string, string>> = {}) {
     `          PACKAGES: ${EXPR} needs.packages.result }}`,
     `          PACKAGES_SELECTED: ${EXPR} contains(needs.areas.outputs.areas, '"packages"') }}`,
     "        run: |",
-    '          if [ "$PACKAGES_SELECTED" = true ]; then [ "$PACKAGES" = success ] || exit 1; else [ "$PACKAGES" = skipped ] || exit 1; fi',
+    gatesRun,
     "",
   ].join("\n");
 }
@@ -168,10 +186,15 @@ test("discovery catches alternate test extensions, destructuring, namespace impo
       'export const pgUrl = process["env"].JIG_HUB_POSTGRES_TEST_URL;\n',
     "tools/packages/reexport-pg-fixture.ts":
       'export { postgresAddress } from "./recovery-log/postgres-fixture";\n',
+    "tools/packages/cycle-a.ts":
+      'import "./cycle-b.ts"; import { isSkipped } from "./local-pg-fixture"; export const a = isSkipped;\n',
+    "tools/packages/cycle-b.ts": 'import "./cycle-a.ts"; export const b = 1;\n',
     "tools/packages/destructured.spec.ts":
       'const { "JIG_HUB_POSTGRES_TEST_URL": u } = process.env; void u;\n',
     "tools/packages/alias-env.test.ts":
       "const env = process.env; void env.JIG_HUB_POSTGRES_TEST_URL;\n",
+    "tools/packages/shadowed-alias.test.ts":
+      "const env = process.env; void env.HOME; function f(env: Record<string, string>) { return env.JIG_HUB_POSTGRES_TEST_URL; } let m: Record<string, string | undefined> = process.env; m = {}; void m.JIG_HUB_POSTGRES_TEST_URL; void f;\n",
     "tools/packages/namespace_test.ts":
       'import * as pg from "./recovery-log/postgres-fixture.ts"; const { postgresAddress } = pg; void postgresAddress;\n',
     "tools/packages/via-fixture.test.tsx":
@@ -182,8 +205,18 @@ test("discovery catches alternate test extensions, destructuring, namespace impo
       'import { pgUrl } from "./js-fixture"; void pgUrl;\n',
     "tools/packages/via-reexport.test.ts":
       'import { postgresAddress } from "./reexport-pg-fixture"; void postgresAddress;\n',
+    "tools/packages/via-remapped-query.test.ts":
+      'import { isSkipped } from "./local-pg-fixture.js?v=1"; void isSkipped;\n',
+    "tools/packages/via-dynamic-fixture.test.ts":
+      "export async function run() { return import(`./recovery-log/postgres-fixture`); }\n",
+    "tools/packages/via-require.test.ts":
+      'const mod = require("./local-pg-fixture"); void mod;\n',
+    "tools/packages/via-cycle-b.test.ts":
+      'import { b } from "./cycle-b"; void b;\n',
     "tools/packages/type-only.test.ts":
       'import type { provisionAnchor } from "./hub-program-install.ts"; export type T = typeof provisionAnchor;\n',
+    "tools/packages/inline-type-only.test.ts":
+      'import { type isSkipped } from "./local-pg-fixture.ts"; export type S = typeof isSkipped;\n',
     "tools/packages/unrelated-import.test.ts":
       'import { provisionAnchor } from "./other.ts"; void provisionAnchor;\n',
     "tools/packages/other.ts": "export const provisionAnchor = 1;\n",
@@ -195,10 +228,14 @@ test("discovery catches alternate test extensions, destructuring, namespace impo
     "tools/packages/alias-env.test.ts",
     "tools/packages/destructured.spec.ts",
     "tools/packages/namespace_test.ts",
+    "tools/packages/via-cycle-b.test.ts",
     "tools/packages/via-dir-index.test.ts",
+    "tools/packages/via-dynamic-fixture.test.ts",
     "tools/packages/via-fixture.test.tsx",
     "tools/packages/via-js-helper.test.ts",
     "tools/packages/via-reexport.test.ts",
+    "tools/packages/via-remapped-query.test.ts",
+    "tools/packages/via-require.test.ts",
   ]);
 
   // Syntax errors in test files are reported rather than silently skipped.
@@ -343,12 +380,66 @@ test("workflow validation rejects matrix exclusions, bad timeouts, commented or 
       {
         walkRun: `          ${URL_GUARD}\n          bun tools/packages/ci-shards.ts --run one --phase walkthrough`,
       },
+      "must guard JIG_HUB_POSTGRES_TEST_URL and run only",
+    ],
+    [
+      "duplicate quoted phase step",
+      {
+        extraStep: [
+          "      - name: Duplicate walkthroughs",
+          `        if: ${EXPR} !cancelled() && steps.hub-postgres.outcome == 'success' }}`,
+          "        run: |",
+          `          ${URL_GUARD}`,
+          '          bun tools/packages/ci-shards.ts --run "$PACKAGE_SHARD" --phase "walkthrough"',
+        ].join("\n"),
+      },
       "must have exactly one step executing",
+    ],
+    [
+      "unowned phase invocation",
+      {
+        extraStep: [
+          "      - name: Stale retry step",
+          "        run: |",
+          `          ${URL_GUARD}`,
+          '          bun tools/packages/ci-shards.ts --run "$PACKAGE_SHARD" --phase retry',
+        ].join("\n"),
+      },
+      "invokes unowned phase 'retry'",
+    ],
+    [
+      "custom workflow default shell",
+      { wfHeader: "defaults:\n  run:\n    shell: sh" },
+      "shell must be omitted or 'bash'",
+    ],
+    [
+      "custom step shell",
+      { walkExtra: "        shell: sh" },
+      "shell must be omitted or 'bash'",
     ],
     [
       "continue-on-error",
       { walkExtra: "        continue-on-error: true" },
       "must not set continue-on-error",
+    ],
+    [
+      "gates early exit 0",
+      {
+        gatesRun: [
+          '          failed=""',
+          "          exit 0",
+          '          if [ "$PACKAGES_SELECTED" = true ]; then',
+          '            [ "$PACKAGES" = success ] || failed="$failed packages($PACKAGES)"',
+          "          else",
+          '            [ "$PACKAGES" = skipped ] || failed="$failed packages($PACKAGES)"',
+          "          fi",
+          '          if [ -n "$failed" ]; then',
+          '            echo "::error::required jobs did not pass:$failed"',
+          "            exit 1",
+          "          fi",
+        ].join("\n"),
+      },
+      "must verify PACKAGES is success when selected",
     ],
     [
       "gates missing packages",
