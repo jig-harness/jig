@@ -619,15 +619,40 @@ test("an item that the Hub was too busy to read is asked for again", async () =>
   view.dispose();
 }, 10_000);
 
-test("only a failure that may pass is asked about again", () => {
-  expect(passingMs(new TypeError("Connection dropped"))).toBe(3_000);
-  expect(passingMs(new ViewerError("rate-limited", undefined, 9_000))).toBe(
-    9_000,
-  );
-  expect(passingMs(new ViewerError("hub-busy"))).toBe(3_000);
+test("only a failure that may pass is asked about again, ever later", () => {
+  const lost = new TypeError("Connection dropped");
+  expect([0, 1, 2, 3, 4, 5, 6].map((tries) => passingMs(lost, tries))).toEqual([
+    3_000,
+    6_000,
+    12_000,
+    24_000,
+    48_000,
+    60_000,
+    undefined,
+  ]);
+  const limited = new ViewerError("rate-limited", undefined, 9_000);
+  expect(passingMs(limited, 0)).toBe(9_000);
   for (const code of ["not-found", "outside-scope", "unauthorized"])
-    expect(passingMs(new ViewerError(code))).toBeUndefined();
+    expect(passingMs(new ViewerError(code), 0)).toBeUndefined();
 });
+
+test("a feed change does not ask before the time the Hub named", async () => {
+  const { view, show, fixture, said } = await delayedDetails();
+  const asked: number[] = [];
+  fixture.viewer.show = async () => {
+    asked.push(performance.now());
+    if (asked.length === 1) throw new ViewerError("hub-busy", undefined, 1_000);
+    return { ...scope, row: issue, activeAttempt: 2 };
+  };
+  show(fixture.set({ dataVersion: 8 }));
+  await until(() => asked.length === 1);
+  await Bun.sleep(0);
+  show(fixture.set({ dataVersion: 9 }));
+  await until(() => said()?.includes("Active attempt 2") ?? false, 3_000);
+  expect(asked).toHaveLength(2);
+  expect((asked[1] ?? 0) - (asked[0] ?? 0)).toBeGreaterThanOrEqual(990);
+  view.dispose();
+}, 10_000);
 
 test("a removed item stays hidden through later feed changes", async () => {
   const { view, show, fixture, reads, said } = await delayedDetails();
