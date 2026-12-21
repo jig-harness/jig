@@ -151,6 +151,43 @@ export function createStoreScope({
   };
 }
 
+interface KeptAnswer {
+  readonly answer: ScopeAnswer;
+  readonly askedAtMs: number;
+}
+
+const isSlowPass = (answer: ScopeAnswer): boolean =>
+  answer.kind === "unavailable" &&
+  answer.cause.startsWith("authority-unverified: deadline-passed:");
+
+const isValidAt = (
+  entry: KeptAnswer | undefined,
+  atMs: number,
+  forMs: number,
+): entry is KeptAnswer => {
+  if (entry === undefined) return false;
+  const age = atMs - entry.askedAtMs;
+  return (
+    age >= 0 &&
+    age < (entry.answer.kind === "outside" ? OUTSIDE_REUSE_MS : forMs)
+  );
+};
+
+function supersedesKept(
+  answer: Extract<ScopeAnswer, { kind: "served" }>,
+  startedAtMs: number,
+  current: KeptAnswer | undefined,
+): boolean {
+  if (current === undefined) return true;
+  if (current.answer.kind !== "served") return startedAtMs >= current.askedAtMs;
+  if (answer.authorityGeneration > current.answer.authorityGeneration)
+    return true;
+  return (
+    answer.authorityGeneration === current.answer.authorityGeneration &&
+    startedAtMs >= current.askedAtMs
+  );
+}
+
 /** The scope the given registries prove. */
 export function createBindingScope(options: BindingScopeOptions): SourceScope {
   const { reuse } = options;
@@ -159,26 +196,87 @@ export function createBindingScope(options: BindingScopeOptions): SourceScope {
       check: (subject, priority = false) => verify(options, subject, priority),
     };
   const { forMs, nowMs } = reuse;
-  const kept = new Map<
+  const kept = new Map<string, KeptAnswer>();
+  const asking = new Map<
     string,
-    { readonly answer: ScopeAnswer; readonly askedAtMs: number }
+    Promise<{ readonly answer: ScopeAnswer; readonly startedAtMs: number }>
   >();
-  const asking = new Map<string, Promise<ScopeAnswer>>();
 
   /** A priority check can proceed while a background check waits on its budget. */
   function ask(
     key: string,
     subject: SourceSubject,
     priority: boolean,
-  ): Promise<ScopeAnswer> {
+    startedAtMs: number,
+  ): Promise<{ readonly answer: ScopeAnswer; readonly startedAtMs: number }> {
     const lane = `${key} ${priority}`;
     const running = asking.get(lane);
     if (running !== undefined) return running;
-    const started = verify(options, subject, priority).finally(() =>
-      asking.delete(lane),
-    );
+    const started = verify(options, subject, priority)
+      .then((answer) => ({ answer, startedAtMs }))
+      .finally(() => asking.delete(lane));
     asking.set(lane, started);
     return started;
+  }
+
+  function settleUnavailable(
+    key: string,
+    answer: Extract<ScopeAnswer, { kind: "unavailable" }>,
+    current: KeptAnswer | undefined,
+  ): ScopeAnswer {
+    // A single slow pass must not take away an authority verified a moment
+    // ago that is still within its stated validity; a real refusal ends it.
+    if (isSlowPass(answer))
+      return current?.answer.kind === "served" ? current.answer : answer;
+    kept.delete(key);
+    return answer;
+  }
+
+  function settleOutside(
+    key: string,
+    answer: Extract<ScopeAnswer, { kind: "outside" }>,
+    startedAtMs: number,
+    elapsed: number,
+    current: KeptAnswer | undefined,
+  ): ScopeAnswer {
+    const fresher = current === undefined || startedAtMs >= current.askedAtMs;
+    if (fresher && elapsed >= 0 && elapsed < OUTSIDE_REUSE_MS)
+      kept.set(key, { answer, askedAtMs: startedAtMs });
+    else kept.delete(key);
+    return answer;
+  }
+
+  function settleServed(
+    key: string,
+    answer: Extract<ScopeAnswer, { kind: "served" }>,
+    startedAtMs: number,
+    elapsed: number,
+    current: KeptAnswer | undefined,
+  ): ScopeAnswer {
+    if (current?.answer.kind === "outside" && startedAtMs < current.askedAtMs)
+      return current.answer;
+    if (
+      supersedesKept(answer, startedAtMs, current) &&
+      elapsed >= 0 &&
+      elapsed < forMs
+    )
+      kept.set(key, { answer, askedAtMs: startedAtMs });
+    return answer;
+  }
+
+  function settle(
+    key: string,
+    answer: ScopeAnswer,
+    startedAtMs: number,
+    finishedAtMs: number,
+  ): ScopeAnswer {
+    const current = kept.get(key);
+    if (answer.kind === "unavailable")
+      return settleUnavailable(key, answer, current);
+    const elapsed = finishedAtMs - startedAtMs;
+    return answer.kind === "outside"
+      ? settleOutside(key, answer, startedAtMs, elapsed, current)
+      : settleServed(key, answer, startedAtMs, elapsed, current);
   }
 
   return {
@@ -186,24 +284,18 @@ export function createBindingScope(options: BindingScopeOptions): SourceScope {
       const key = subjectKey(subject);
       const askedAtMs = nowMs();
       const last = kept.get(key);
-      const age = last ? askedAtMs - last.askedAtMs : -1;
-      if (
-        last &&
-        age >= 0 &&
-        age < (last.answer.kind === "outside" ? OUTSIDE_REUSE_MS : forMs)
-      )
-        return last.answer;
-      const answer = await ask(key, subject, priority);
+      if (isValidAt(last, askedAtMs, forMs)) return last.answer;
+      const { answer, startedAtMs } = await ask(
+        key,
+        subject,
+        priority,
+        askedAtMs,
+      );
+      const finishedAtMs = nowMs();
       // Webhooks can name any number of sources, so answers past their time go.
       for (const [old, entry] of kept)
-        if (askedAtMs - entry.askedAtMs >= forMs) kept.delete(old);
-      // An outage proves nothing, so the next check asks again.
-      if (
-        answer.kind !== "unavailable" &&
-        askedAtMs >= (kept.get(key)?.askedAtMs ?? 0)
-      )
-        kept.set(key, { answer, askedAtMs });
-      return answer;
+        if (!isValidAt(entry, finishedAtMs, forMs)) kept.delete(old);
+      return settle(key, answer, startedAtMs, finishedAtMs);
     },
   };
 }

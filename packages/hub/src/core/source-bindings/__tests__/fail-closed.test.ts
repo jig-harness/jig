@@ -118,12 +118,12 @@ describe("missing history and denied lookups fail closed (403 authority-unverifi
     );
   });
 
-  test("the deadline bounds a verification", async () => {
+  test("the pass deadline bounds a verification", async () => {
     const store = await withHistory([recordText()]);
     const clock = manualClock();
     const slow = delegate(store, {
       readFile: (oid, path) => {
-        clock.advance(2_000);
+        clock.advance(3_000);
         return store.readFile(oid, path);
       },
     });
@@ -133,6 +133,58 @@ describe("missing history and denied lookups fail closed (403 authority-unverifi
     expect(await service(store, clock).verify(REPO)).toMatchObject({
       mode: "managed",
     });
+  });
+
+  test("a single slow read is refused at the per-read deadline even within the pass budget", async () => {
+    const store = await withHistory([recordText()]);
+    const clock = manualClock();
+    const slowRead = delegate(store, {
+      readRef: (branch) => {
+        clock.advance(5_001);
+        return store.readRef(branch);
+      },
+    });
+    expect(await service(slowRead, clock).verify(REPO)).toMatchObject(
+      refused("deadline-passed"),
+    );
+  });
+
+  test("a pass of a dozen reads at 500 ms each verifies within its pass deadline", async () => {
+    const first = recordText();
+    const second = await next(first, {
+      authorityGeneration: 2,
+      updatedAtMs: START_MS + 1,
+    });
+    const store = await withHistory([first, second]);
+    const clock = manualClock();
+    let reads = 0;
+    const metered = delegate(store, {
+      protection: (branch) => {
+        reads += 1;
+        clock.advance(500);
+        return store.protection(branch);
+      },
+      readRef: (branch) => {
+        reads += 1;
+        clock.advance(500);
+        return store.readRef(branch);
+      },
+      readCommit: (oid) => {
+        reads += 1;
+        clock.advance(500);
+        return store.readCommit(oid);
+      },
+      readFile: (oid, path) => {
+        reads += 1;
+        clock.advance(500);
+        return store.readFile(oid, path);
+      },
+    });
+    expect(await service(metered, clock).verify(REPO)).toMatchObject({
+      mode: "managed",
+      authorityGeneration: 2,
+    });
+    expect(reads).toBeGreaterThanOrEqual(12);
   });
 });
 

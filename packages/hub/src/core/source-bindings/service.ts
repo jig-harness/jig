@@ -67,8 +67,10 @@ export interface SourceBindings {
   ): Promise<PublicationAllowed | Refusal>;
 }
 
-/** The `OP-ID-11` deadline for one verification. */
-const DEFAULT_DEADLINE_MS = 5_000;
+/** The `OP-ID-11` deadline for one read of the registry. */
+const DEFAULT_READ_DEADLINE_MS = 5_000;
+/** The total deadline for one verification pass across its reads. */
+const DEFAULT_DEADLINE_MS = 15_000;
 
 function requireNoUnresolvedSends(count: number): void {
   if (!isCount(count))
@@ -180,14 +182,21 @@ export function createSourceBindings(options: {
   location: RegistryLocation;
   nowMs: () => number;
   deadlineMs?: number;
+  readDeadlineMs?: number;
   /** Out-of-band trusted Ed25519 public keys authorized to sign registry checkpoints. */
   checkpointKeys?: readonly CheckpointPublicKey[];
 }): SourceBindings {
+  const deadlineMs = options.deadlineMs ?? DEFAULT_DEADLINE_MS;
+  const readDeadlineMs = Math.min(
+    options.readDeadlineMs ?? options.deadlineMs ?? DEFAULT_READ_DEADLINE_MS,
+    deadlineMs,
+  );
   const registry: Registry = {
     store: options.store,
     location: options.location,
     nowMs: options.nowMs,
-    deadlineMs: options.deadlineMs ?? DEFAULT_DEADLINE_MS,
+    deadlineMs,
+    readDeadlineMs,
     checkpointKeys: copyCheckpointKeys(options.checkpointKeys),
     continuity: new Continuity(),
   };

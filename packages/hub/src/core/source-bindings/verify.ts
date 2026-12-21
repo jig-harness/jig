@@ -59,6 +59,7 @@ export interface Registry {
   location: RegistryLocation;
   nowMs: () => number;
   deadlineMs: number;
+  readDeadlineMs: number;
   checkpointKeys: readonly CheckpointPublicKey[];
   continuity: Continuity;
 }
@@ -102,11 +103,14 @@ export interface SubjectState {
 }
 
 export function newPass(registry: Registry, deadlineMs?: number): Pass {
+  const total = deadlineMs ?? registry.deadlineMs;
+  const perRead = deadlineMs === undefined ? registry.readDeadlineMs : total;
   return startPass(
     registry.store,
     registry.location.branch,
     registry.nowMs,
-    deadlineMs ?? registry.deadlineMs,
+    total,
+    perRead,
   );
 }
 

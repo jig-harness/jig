@@ -218,9 +218,9 @@ root:
 operations (`checkpointKeys` defaults to `[]`, refusing any checkpoint until
 trusted authority keys are configured). Each returns a refusal as a value,
 `403 authority-unverified` or `409 stale-generation`, and its `reason` names
-the class first (`history-disputed: …`). Every verification has a 5,000 ms
-deadline, checked on the injected clock; a read that fails transiently is tried
-once more, and a write never is.
+the class first (`history-disputed: …`). Every verification bounds each read to
+5,000 ms and the whole pass to 15,000 ms, checked on the injected clock; a read
+that fails transiently is tried once more, and a write never is.
 
 | Operation | What it does | Refuses |
 | --- | --- | --- |
@@ -401,8 +401,8 @@ therefore asks only for those and for the commits that are new.
 
 Each operation takes at most 4 s unless the caller sets another `timeoutMs`.
 The pages of a history come one after the other, each in somewhat less than a
-second, so the first verification of more than a few hundred commits since the
-latest checkpoint can pass the core's 5 s deadline and be refused. The next one
+second, so the first verification of a very long segment since the latest
+checkpoint can pass the core's 15 s pass deadline and be refused. The next one
 by the same adapter goes on from what the first one read. `checkpoint` takes a
 `deadlineMs` of its own, because it reads every record of the segment.
 
