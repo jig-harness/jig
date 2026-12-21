@@ -330,3 +330,35 @@ export async function incompatibility(
     throw error;
   }
 }
+
+/** What ends an attempt before its answer, and the first reason it was given. */
+export interface Halt {
+  readonly signal: AbortSignal;
+  readonly stop: (reason: CancelReason) => void;
+}
+
+/** Run the order to its answer, or cancel it when the attempt must stop. */
+export async function answerOrHalt(
+  session: HarnessSession,
+  order: Order,
+  refresh: () => Promise<Delivery>,
+  { signal, stop }: Halt,
+  now: () => number,
+): Promise<Answer> {
+  const { promise: halted, resolve } = Promise.withResolvers<Answer>();
+  const cancel = () => {
+    session.cancel(order.payload, signal.reason as CancelReason, now());
+    // A cancelled harness answers nothing more. Its end is waited for.
+    resolve({ kind: "ended" });
+  };
+  signal.addEventListener("abort", cancel, { once: true });
+  // The harness keeps the deadline itself. This is for one that does not.
+  const leftMs = order.payload.execution.deadlineAtMs - now() + CLEANUP_MS;
+  const late = setTimeout(() => stop("deadline"), leftMs);
+  try {
+    return await Promise.race([session.run(order, refresh), halted]);
+  } finally {
+    clearTimeout(late);
+    signal.removeEventListener("abort", cancel);
+  }
+}

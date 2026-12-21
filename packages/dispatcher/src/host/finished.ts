@@ -21,6 +21,8 @@ export interface Finished {
   readonly obstacle: KeptLease["obstacle"];
   /** Ask the hub about the lease now. */
   readonly recheck: KeptLease["renewNow"];
+  /** Aborts when a lease state change may unblock publication. */
+  readonly leaseWake?: KeptLease["wakeSignal"];
 }
 
 export function executionDetails(
