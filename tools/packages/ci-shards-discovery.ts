@@ -372,6 +372,20 @@ const BRANCH_NODES = new Set([
   "ForOfStatement",
 ]);
 
+/** Child properties of branch/loop nodes that execute unconditionally in the enclosing flow. */
+const UNCONDITIONAL_CHILD_KEYS: Readonly<Record<string, ReadonlySet<string>>> =
+  {
+    IfStatement: new Set(["test"]),
+    ConditionalExpression: new Set(["test"]),
+    SwitchStatement: new Set(["discriminant"]),
+    LogicalExpression: new Set(["left"]),
+    WhileStatement: new Set(["test"]),
+    ForStatement: new Set(["init", "test"]),
+    ForInStatement: new Set(["right"]),
+    ForOfStatement: new Set(["right"]),
+    TryStatement: new Set(["finalizer"]),
+  };
+
 function updateDeclaratorScope(
   node: Record<string, unknown>,
   scope: EnvScope,
@@ -405,6 +419,25 @@ function updateAssignmentScope(
   else if (isEnv) cell.isEnv = true;
 }
 
+function walkChildren(
+  node: Record<string, unknown>,
+  namespaces: ReadonlyMap<string, ReadonlySet<string>>,
+  scope: EnvScope,
+  inBranch: boolean,
+  fnDepth: number,
+  type: string,
+): boolean {
+  const isBranch = BRANCH_NODES.has(type);
+  const uncond = UNCONDITIONAL_CHILD_KEYS[type];
+  const entries = Object.entries(node);
+  if (type === "ForInStatement" || type === "ForOfStatement")
+    entries.sort(([a], [b]) => (a === "right" ? -1 : b === "right" ? 1 : 0));
+  return entries.some(([key, val]) => {
+    const childBranch = isBranch && !uncond?.has(key) ? true : inBranch;
+    return hasEnvOrNamespaceUsage(val, namespaces, scope, childBranch, fnDepth);
+  });
+}
+
 /** Whether `node` reads `JIG_HUB_POSTGRES_TEST_URL` or accesses a tracked namespace fixture in lexical scope. */
 function hasEnvOrNamespaceUsage(
   node: unknown,
@@ -421,12 +454,10 @@ function hasEnvOrNamespaceUsage(
   const type = String(node.type);
   const entersFn = FUNCTION_NODES.has(type);
   const nextFnDepth = entersFn ? fnDepth + 1 : fnDepth;
-  const nextBranch = entersFn ? false : inBranch || BRANCH_NODES.has(type);
+  const baseBranch = entersFn ? false : inBranch;
   if (SCOPE_NODES.has(type)) {
     const child = enterScope(node, scope, nextFnDepth);
-    return Object.values(node).some((v) =>
-      hasEnvOrNamespaceUsage(v, namespaces, child, nextBranch, nextFnDepth),
-    );
+    return walkChildren(node, namespaces, child, baseBranch, nextFnDepth, type);
   }
   if (node.type === "VariableDeclarator") {
     const hit =
@@ -436,7 +467,7 @@ function hasEnvOrNamespaceUsage(
         node.init,
         namespaces,
         scope,
-        nextBranch,
+        baseBranch,
         nextFnDepth,
       );
     updateDeclaratorScope(node, scope, nextFnDepth);
@@ -447,7 +478,7 @@ function hasEnvOrNamespaceUsage(
       node.right,
       namespaces,
       scope,
-      nextBranch,
+      baseBranch,
       nextFnDepth,
     );
     if (
@@ -459,7 +490,7 @@ function hasEnvOrNamespaceUsage(
         node.left.name,
         node.operator === "=" && isEnvObject(node.right, scope),
         scope,
-        nextBranch,
+        baseBranch,
         nextFnDepth,
       );
     else if (
@@ -467,7 +498,7 @@ function hasEnvOrNamespaceUsage(
         node.left,
         namespaces,
         scope,
-        nextBranch,
+        baseBranch,
         nextFnDepth,
       )
     )
@@ -477,9 +508,7 @@ function hasEnvOrNamespaceUsage(
   return (
     isPostgresEnvRead(node, scope) ||
     isNamespaceAccess(node, namespaces, scope) ||
-    Object.values(node).some((v) =>
-      hasEnvOrNamespaceUsage(v, namespaces, scope, nextBranch, nextFnDepth),
-    )
+    walkChildren(node, namespaces, scope, baseBranch, nextFnDepth, type)
   );
 }
 

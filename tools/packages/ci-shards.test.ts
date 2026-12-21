@@ -199,6 +199,8 @@ test("discovery catches alternate test extensions, destructuring, namespace impo
       "let env: Record<string, string | undefined> = process.env; while (false) { env = {}; } void env.JIG_HUB_POSTGRES_TEST_URL;\n",
     "tools/packages/fn-local-clear.test.ts":
       "export function f() { let env: Record<string, string | undefined> = process.env; env = {}; return env.JIG_HUB_POSTGRES_TEST_URL; }\n",
+    "tools/packages/for-init-clear.test.ts":
+      "let env: Record<string, string | undefined> = process.env; for (env = {}; false; ) {} void env.JIG_HUB_POSTGRES_TEST_URL;\n",
     "tools/packages/tsx-beats-ts.tsx":
       "export const flag = Boolean(process.env.JIG_HUB_POSTGRES_TEST_URL);\n",
     "tools/packages/tsx-beats-ts.ts": "export const flag = false;\n",
