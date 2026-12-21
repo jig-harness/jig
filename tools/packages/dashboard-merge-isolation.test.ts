@@ -6,7 +6,7 @@ import { skipsIsolation } from "./harness/isolated-host.ts";
 import { enrollmentScratch } from "./hub-enrollment-fixture.ts";
 
 test.skipIf(skipsIsolation("dashboard merge isolation"))(
-  "the compiled harness proves isolation of the three private paths and dashboard network",
+  "the compiled harness proves isolation of the host's private paths and dashboard network",
   async () => {
     using scratch = enrollmentScratch();
     const harness = join(scratch.directory, "jig");
@@ -56,7 +56,18 @@ test.skipIf(skipsIsolation("dashboard merge isolation"))(
         1,
         "refuse an exposed path",
       );
-    expectSpawnExit(probe(paths.slice(1)), 1, "refuse missing path");
+    // A host proves only the private paths it has, and always the network.
+    for (const some of [[browser], []]) {
+      const fewer = probe(some);
+      expectSpawnExit(fewer, 0, "prove the paths this host has");
+      expect(fewer.stdout.toString().trim()).toBe("merge isolation verified");
+    }
+    expectSpawnExit(probe([...paths, front]), 1, "refuse a fourth path");
+    expectSpawnExit(
+      probe([join(scratch.directory, "absent")]),
+      1,
+      "refuse a missing path",
+    );
   },
   30_000,
 );

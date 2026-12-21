@@ -6,18 +6,26 @@ import { sep } from "node:path";
 import type { HostConfig } from "../host/config.ts";
 import type { MergeSettings } from "./merge-settings.ts";
 
+/** What this host has that no agent may see: the browser's state, and on a
+ * host that sends, the front's secret. Merge token files are added by the
+ * caller, one owner at a time. */
+export const privateFiles = (merge: MergeSettings): string[] => [
+  ...(merge.browserState === undefined ? [] : [merge.browserState]),
+  ...(merge.send ? [merge.frontSecretFile] : []),
+];
+
 const contains = (root: string, file: string) =>
   file === root || file.startsWith(root.endsWith(sep) ? root : root + sep);
 
+/** Only the paths this host has are proved: a missing one throws. The
+ * dashboard's origin is proved unreachable in every case. */
 export async function proveMergeIsolation(
   config: HostConfig,
   merge: MergeSettings,
-  tokenFile: string,
+  files: readonly string[],
   signal: AbortSignal,
 ) {
-  const paths = [merge.browserState, merge.frontSecretFile, tokenFile].map(
-    (file) => realpathSync(file),
-  );
+  const paths = files.map((file) => realpathSync(file));
   if (new Set(paths).size !== paths.length) return false;
   const exposed = [
     config.attempts,

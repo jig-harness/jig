@@ -49,6 +49,19 @@ export const effectsMergeSend = {
           },
           closed,
         ),
+        // A host that sends no merges reports only whether its agents are
+        // kept from the dashboard. It names no repository and no secret.
+        Type.Object(
+          {
+            step: Type.Literal("report"),
+            isolated: Type.Boolean(),
+            dashboardOrigin: Type.String({
+              pattern: "^https://[^/]+$",
+              maxLength: 255,
+            }),
+          },
+          closed,
+        ),
         Type.Object(
           { step: Type.Literal("reserve"), requestId, evidence },
           closed,

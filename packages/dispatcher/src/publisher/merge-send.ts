@@ -9,8 +9,8 @@ import { randomId } from "@jig/protocol/hub-client";
 import type { HostHub } from "../host/hub.ts";
 import type { HostConfig } from "../host/config.ts";
 import { mergeGithub, type Target } from "./merge-github.ts";
-import { proveMergeIsolation } from "./merge-proof.ts";
-import type { MergeSettings } from "./merge-settings.ts";
+import { privateFiles, proveMergeIsolation } from "./merge-proof.ts";
+import type { ReportingMerge, SendingMerge } from "./merge-settings.ts";
 import { ownerOf, SettingsProblem } from "./owner-files.ts";
 import { type PublisherSettings, readToken } from "./settings.ts";
 
@@ -32,7 +32,7 @@ const named = ({ requestId, repo, prNumber, headSha }: Target) => ({
 /** An owner's merge token, which no other owner and no publisher has. */
 async function mergeToken(
   settings: PublisherSettings,
-  merge: MergeSettings,
+  merge: SendingMerge,
   owner: string,
 ): Promise<string> {
   const token = readToken(merge.tokenFiles[owner] ?? "");
@@ -69,14 +69,19 @@ interface OwnerState {
  * proved for each file once a minute. */
 function isolationOf(
   config: HostConfig,
-  merge: MergeSettings,
+  merge: SendingMerge,
   now: () => number,
 ) {
   const proofs = new Map<string, { at: number; isolated: boolean }>();
   return async (file: string, signal: AbortSignal): Promise<boolean> => {
     const last = proofs.get(file);
     if (last && now() - last.at < 60_000) return last.isolated;
-    const isolated = await proveMergeIsolation(config, merge, file, signal);
+    const isolated = await proveMergeIsolation(
+      config,
+      merge,
+      [...privateFiles(merge), file],
+      signal,
+    );
     proofs.set(file, { at: now(), isolated });
     return isolated;
   };
@@ -101,7 +106,7 @@ const reasonOf = (error: unknown, otherwise: string) =>
 function ownerStates(
   config: HostConfig,
   settings: PublisherSettings,
-  merge: MergeSettings,
+  merge: SendingMerge,
   now: () => number,
 ) {
   const isIsolated = isolationOf(config, merge, now);
@@ -141,6 +146,73 @@ function ownerStates(
   };
 }
 
+function askHub(hub: HostHub, signal: AbortSignal): Ask {
+  return async (payload, requestSignal = signal) =>
+    (
+      await hub.client.signed(
+        "/v1/merge/send",
+        {
+          kind: "merge.send",
+          v: 1,
+          id: randomId(),
+          payload,
+        } as PublisherMergeRequest,
+        hub.self(),
+        isPublisherMergeReply,
+        { signal: requestSignal },
+      )
+    ).payload;
+}
+
+/** A host that sends no merges proves once a minute that no agent can reach
+ * the dashboard or its browser's state, and tells the Hub so. It is never
+ * offered a merge. */
+function reportingCycle(
+  config: HostConfig,
+  merge: ReportingMerge,
+  hub: HostHub,
+  now: () => number,
+  log: Log,
+) {
+  let last: { at: number; problem: string } | undefined;
+  let said: string | undefined;
+  return async (signal: AbortSignal) => {
+    if (!last || now() - last.at >= 60_000) {
+      let problem = "";
+      try {
+        if (
+          !(await proveMergeIsolation(
+            config,
+            merge,
+            privateFiles(merge),
+            signal,
+          ))
+        )
+          problem = "An agent could reach the dashboard or its browser's state";
+      } catch {
+        problem = "The browser's state cannot be read";
+      }
+      last = { at: now(), problem };
+    }
+    const { problem } = last;
+    if (!signal.aborted && said !== problem) {
+      said = problem;
+      log(problem ? "merge-off" : "merge-isolated", {
+        ...(problem ? { reason: problem } : {}),
+        send: false,
+      });
+    }
+    await askHub(
+      hub,
+      signal,
+    )({
+      step: "report",
+      isolated: !problem,
+      dashboardOrigin: merge.dashboardOrigin,
+    });
+  };
+}
+
 /** Called by the host while its attempt slot is idle. No agent or attempt
  * lease is used. A consumed but unanswered send comes back only as verify. */
 export function publisherMergeCycle(
@@ -152,26 +224,16 @@ export function publisherMergeCycle(
 ) {
   const merge = settings.merge;
   if (!merge) return undefined;
+  if (!merge.send) return reportingCycle(config, merge, hub, now, log);
   const readOwners = ownerStates(config, settings, merge, now);
   const say = ownerLog(log);
   let nextRepository = 0;
   const cursors = new Map<string, string>();
   const repositories = [...new Set(settings.repositories)];
   return async (signal: AbortSignal) => {
+    const toHub = askHub(hub, signal);
     const ask: Ask = async (payload, requestSignal = signal) => {
-      const result = await hub.client.signed(
-        "/v1/merge/send",
-        {
-          kind: "merge.send",
-          v: 1,
-          id: randomId(),
-          payload,
-        } as PublisherMergeRequest,
-        hub.self(),
-        isPublisherMergeReply,
-        { signal: requestSignal },
-      );
-      const reply = result.payload;
+      const reply = await toHub(payload, requestSignal);
       const repo = payload.step === "poll" ? payload.forRepository : undefined;
       if (repo) {
         const next =

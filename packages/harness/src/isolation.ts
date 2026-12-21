@@ -292,7 +292,7 @@ export async function mergeIsolationProbe(
 ) {
   if (
     bubblewrapProblem() ||
-    paths.length !== 3 ||
+    paths.length > 3 ||
     paths.some((path) => !path.startsWith("/") || !existsSync(path))
   )
     return false;

@@ -213,13 +213,22 @@ function candidates(
       ORDER BY flight, priority, asked, pull_id LIMIT ${PAGE_SIZE + 1}`);
 }
 
+/** A host that sends no merges only records its proof: it is offered
+ * nothing. */
 function poll(
   db: Queries,
-  request: Extract<Request, { step: "poll" }>,
+  request: Extract<Request, { step: "poll" | "report" }>,
   context: Context,
 ): Result {
   const { caller, epoch } = context;
   const { nowMs } = caller;
+  if (request.step === "report")
+    return {
+      ...(recordPublisherProof(db, caller, request, epoch, nowMs)
+        ? changed
+        : unchanged),
+      payload: { step: "idle" },
+    };
   const allowed = request.repositories.filter((repo) =>
     caller.repositories.includes(repo),
   );
@@ -605,7 +614,7 @@ export function mergePublisherOperations(
         const caller = decidedNow(context.caller, now);
         if (!checkedGenerationAndGrant(db, caller))
           return refuse("grant-stale");
-        if (request.step === "poll")
+        if (request.step === "poll" || request.step === "report")
           return poll(db, request, { ...context, caller, epoch });
         const stored = wishByRequest(db, request.requestId);
         if (!stored || !caller.repositories.includes(stored.repoId))

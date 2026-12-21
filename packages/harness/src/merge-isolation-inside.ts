@@ -12,7 +12,7 @@ export function mergeReachable(args: readonly string[]) {
   if (
     !outside ||
     !address ||
-    paths.length !== 3 ||
+    paths.length > 3 ||
     readlinkSync("/proc/self/ns/net") === outside ||
     paths.some(existsSync)
   )
