@@ -28,7 +28,8 @@ export const pullQuery = (
     owner { ... on User { databaseId } ... on Organization { databaseId } }
     pullRequest(number: $number) {
       ${extraPull}
-      number title url state isDraft updatedAt additions deletions changedFiles
+      number title url state isDraft updatedAt mergedAt additions deletions changedFiles
+      mergeCommit { oid parents(first: 2) { nodes { oid } } }
       headRefOid baseRefOid baseRefName mergeStateStatus reviewDecision
       author { ${ACTOR} }
       comments { totalCount }
@@ -53,7 +54,7 @@ export const pullQuery = (
 export const pullReadinessQuery = (extraThreadComment = "") =>
   pullQuery(
     "JigPullReadiness",
-    `mergeable mergeCommit { oid } headRefName headRepository { databaseId }
+    `mergeable headRefName headRepository { databaseId }
     witnessComments: comments(first: 100) {
       nodes { body updatedAt author { __typename login } }
       pageInfo { hasNextPage }

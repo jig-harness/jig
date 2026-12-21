@@ -375,7 +375,14 @@ export function hostEffects(
               ...(leaseWake ? { leaseWake } : {}),
               signal,
             })
-          : await publisher.fail({ claim, signal }, whyNothing(answer));
+          : await publisher.fail(
+              {
+                claim,
+                signal,
+                ...(executionMeta ? { executionMeta } : {}),
+              },
+              whyNothing(answer),
+            );
       if (ended?.state === "published")
         rmSync(files, { recursive: true, force: true });
       else if (answer.kind === "proposed")

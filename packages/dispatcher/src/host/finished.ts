@@ -27,17 +27,11 @@ export interface Finished {
 
 export function executionDetails(
   hub: HostHub,
-  answer: Answer,
   { procedure, model, effort }: Order["payload"]["execution"],
   exitCode: number | null,
   elapsedMs: number,
 ): Pick<Finished, "executionMeta"> {
-  if (
-    answer.kind !== "proposed" ||
-    exitCode === null ||
-    !hub.acceptsExecutionPlace()
-  )
-    return {};
+  if (exitCode === null) return {};
   return {
     executionMeta: {
       procedure,
@@ -45,7 +39,7 @@ export function executionDetails(
       ...(effort ? { effort } : {}),
       exitCode,
       durationMs: Math.min(86_400_000, Math.max(0, elapsedMs)),
-      place: "process",
+      ...(hub.acceptsExecutionPlace() ? { place: "process" as const } : {}),
     },
   };
 }

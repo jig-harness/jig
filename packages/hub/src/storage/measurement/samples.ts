@@ -2,8 +2,10 @@
 // states no value adds a missing count and never a zero. What two reports say
 // about the same run or the same charge is counted once.
 import { sql } from "drizzle-orm/sql";
-import type { Queries } from "../connection.ts";
+import { first, type Queries, storedInteger } from "../connection.ts";
+import { agentRunOf, openedPulls } from "../publication.ts";
 import { canonicalJson } from "../records.ts";
+import { workIdOf } from "../work-id.ts";
 import type { StoredCharge } from "./charge-row.ts";
 import {
   contentDigest,
@@ -35,6 +37,11 @@ const sample = (
 
 const whole = (value: unknown) =>
   typeof value === "number" && Number.isSafeInteger(value) ? value : null;
+
+const nonNeg = (value: unknown) => {
+  const n = whole(value);
+  return n !== null && n >= 0 ? n : null;
+};
 
 const text = (value: unknown) =>
   typeof value === "string" ? value : "unknown";
@@ -158,17 +165,74 @@ function signalSamples(tx: Queries, row: Evidence): readonly Sample[] {
   );
 }
 
+function proposalDurationMs(tx: Queries, row: Evidence): number | null {
+  if (row.workId === null || row.attempt === null) return null;
+  const eventId = otherReport(row.workId, row.attempt, "terminal");
+  const proposals = readEvidence(
+    tx,
+    sql`o.p='work' AND o.source=${row.source} AND o.event_id=${eventId} AND ${newestSql}`,
+  );
+  const proposal =
+    proposals.find((each) => each.runId === row.runId) ??
+    (proposals.length === 1 ? proposals[0] : undefined);
+  if (!proposal || isDisputed(proposal)) return null;
+  return nonNeg(fields(proposal.details.execution)?.durationMs);
+}
+
+function launchDurationMs(tx: Queries, row: Evidence): number | null {
+  if (row.workId === null || row.attempt === null) return null;
+  const run = agentRunOf(tx, row.workId, row.attempt);
+  if (run?.endedAtMs === undefined || run.endedAtMs < run.startedAtMs)
+    return null;
+  return run.endedAtMs - run.startedAtMs;
+}
+
+function durationMsOf(tx: Queries, row: Evidence): number | null {
+  if (isDisputed(row)) return null;
+  return (
+    nonNeg(fields(row.details.execution)?.durationMs) ??
+    proposalDurationMs(tx, row) ??
+    launchDurationMs(tx, row)
+  );
+}
+
+function firstLaunchMs(tx: Queries, workIds: readonly string[]): number | null {
+  let earliest: number | null = null;
+  for (const workId of workIds) {
+    const found = first<{ started: bigint | null }>(
+      tx,
+      sql`SELECT min(json_extract(evidence,'$.startedAtMs')) AS started
+        FROM effect
+        WHERE p='work' AND work_id=${workId} AND effect_kind='launch'
+          AND json_extract(evidence,'$.startedAtMs') IS NOT NULL
+          AND json_extract(target_body,'$.workflow') IN ('pickup','conflict.resolve','review.respond','ci.repair')`,
+    );
+    if (found?.started == null) continue;
+    const ms = storedInteger(found.started, "launch start");
+    earliest = earliest === null ? ms : Math.min(earliest, ms);
+  }
+  return earliest;
+}
+
+function cycleTimeMs(tx: Queries, row: Evidence): number | null {
+  if (isDisputed(row) || row.occurredAtMs === null) return null;
+  const ref = { partition: row.partition, item: row.binding };
+  const pullId = workIdOf(ref);
+  if (!pullId) return null;
+  const workIds = [
+    ...new Set([pullId, ...openedPulls(tx, ref).map(({ workId }) => workId)]),
+  ];
+  const startedAtMs = firstLaunchMs(tx, workIds);
+  if (startedAtMs === null || row.occurredAtMs < startedAtMs) return null;
+  return row.occurredAtMs - startedAtMs;
+}
+
 function runSamples(tx: Queries, row: Evidence): Sample[] {
-  const { outcome, resultKind, execution } = row.details;
+  const { outcome, resultKind } = row.details;
   return [
     counted(row, "reports", { outcome: text(outcome) }),
     ...(resultKind === "terminal"
-      ? [
-          sample(
-            "attempt-duration-ms",
-            isDisputed(row) ? null : whole(fields(execution)?.durationMs),
-          ),
-        ]
+      ? [sample("attempt-duration-ms", durationMsOf(tx, row))]
       : []),
     ...tokenSamples(tx, row),
     ...bundleSamples(tx, row),
@@ -268,7 +332,10 @@ export function samplesOf(tx: Queries, row: Evidence): readonly Sample[] {
     case "review":
       return eventSamples(row);
     case "merge":
-      return [counted(row, "merges")];
+      return [
+        counted(row, "merges"),
+        sample("cycle-time-ms", cycleTimeMs(tx, row)),
+      ];
     case "check":
       return [
         counted(row, "check-runs", outcome(row, "observation", "status")),
