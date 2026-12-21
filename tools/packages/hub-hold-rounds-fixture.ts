@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { expect } from "bun:test";
+import { parseHoldLabels } from "../../packages/protocol/src/hold-labels.ts";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { unshimmedGit } from "../../lib/test-helpers/unshimmed-git.ts";
 import {
@@ -389,6 +390,12 @@ export async function openPullWorld(
         ],
       }),
     ).toMatchObject({ ok: true });
+    // A real issue read carries the base branch's `.config/jig.yaml` too.
+    await store.recordRepoHoldLabels(
+      String(REPO_ID),
+      parseHoldLabels(options.jigYaml ?? JIG_YAML) ?? null,
+      nowMs,
+    );
   };
 
   const events: { event: string; details?: object }[] = [];

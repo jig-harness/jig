@@ -183,15 +183,7 @@ export function createSourceRefresher(
   async function keepHoldLabels(
     found: Extract<TargetAnswer, { readonly kind: "found" }>,
   ): Promise<void> {
-    const holds =
-      found.repoHoldLabels ??
-      (found.pullReadiness && found.reads[0]?.kind === "forge"
-        ? {
-            repositoryId: found.reads[0].repositoryId,
-            holdLabels: found.pullReadiness.policy?.holdLabels ?? null,
-            observedAtMs: nowMs(),
-          }
-        : undefined);
+    const holds = found.repoHoldLabels;
     if (holds)
       await storage.recordRepoHoldLabels?.(
         holds.repositoryId,

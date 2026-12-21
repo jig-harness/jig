@@ -480,24 +480,6 @@ async function withChangedFiles(
   });
 }
 
-function withPullHolds(
-  session: Session,
-  found: Extract<TargetAnswer, { readonly kind: "found" }>,
-) {
-  if (!found.pullReadiness) return found;
-  const holdLabels = found.pullReadiness.policy?.holdLabels ?? null;
-  const observedAtMs = session.pages.startedAtMs;
-  session.rememberHoldLabels(holdLabels, observedAtMs);
-  return {
-    ...found,
-    repoHoldLabels: {
-      repositoryId: session.repository.repositoryId,
-      holdLabels,
-      observedAtMs,
-    },
-  };
-}
-
 async function finishPull(
   session: Session,
   number: number,
@@ -509,16 +491,17 @@ async function finishPull(
   if (session.comparisonFiles)
     answer = await withChangedFiles(session, number, found, answer);
   if (!answer.ok || answer.value.kind !== "found") return answer;
-  const noted = withPullHolds(session, answer.value);
-  const readiness = noted.pullReadiness;
-  if (!readiness?.points || found.item.state !== "OPEN") return ok(noted);
+  // A pull's policy is its own base branch's merge policy: the repository's
+  // hold labels come only from reads of the managed base branch.
+  const readiness = answer.value.pullReadiness;
+  if (!readiness?.points || found.item.state !== "OPEN") return answer;
   const permission = session.permissions(
     session.repository.repositoryId,
     session.pages,
     number,
   );
   const evidence = await reviewEvidence(read.threads.nodes, permission);
-  return ok({ ...noted, pullReadiness: { ...readiness, ...evidence } });
+  return ok({ ...answer.value, pullReadiness: { ...readiness, ...evidence } });
 }
 
 async function readPull(

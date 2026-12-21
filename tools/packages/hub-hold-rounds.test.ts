@@ -407,3 +407,28 @@ test("a running follow-up agent can still refresh its issue if a hold label arri
     "worker.evidence.updated",
   );
 });
+
+test("a pull request's own base branch policy never replaces the repository's hold labels", async () => {
+  await using world = await openPullWorld();
+  const { store, repo } = world;
+  const before = store.repoHoldLabels(String(REPO_ID));
+  // A pull into another branch whose .config/jig.yaml is no valid merge policy
+  // (its hold labels are fine) must not hold every issue of the repository.
+  await world.readPull({
+    baseRefName: "release",
+    baseRef: {
+      target: {
+        oid: repo.baseSha,
+        file: {
+          object: {
+            __typename: "Blob",
+            oid: "f".repeat(40),
+            text: "ci:\n  required_checks: 5\n",
+            isTruncated: false,
+          },
+        },
+      },
+    },
+  });
+  expect(store.repoHoldLabels(String(REPO_ID))).toEqual(before);
+});
