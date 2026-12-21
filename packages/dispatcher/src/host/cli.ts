@@ -1,6 +1,6 @@
 // Scope: the commands of the host's loop. `run` is what the unit starts, and
 // its events go to standard output as one JSON line each.
-import { realpathSync, rmSync } from "node:fs";
+import { realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
@@ -19,6 +19,7 @@ import { type HostConfig, readHostConfig } from "./config.ts";
 import { hostHub } from "./hub.ts";
 import { keepReport, measureInstalled } from "./installed.ts";
 import { runHost } from "./loop.ts";
+import { endPauses } from "./pause.ts";
 import { holdAlone, isInUnit, openGroup, StillRunning } from "./process.ts";
 import { hostEffects, type ResumePublication } from "./publication.ts";
 import { reportLimit } from "./quotas.ts";
@@ -170,7 +171,7 @@ function perform(
       writePrivate(config.pauseFile, "");
       return log("paused");
     case "resume":
-      rmSync(config.pauseFile, { force: true });
+      endPauses(config.pauseFile);
       return log("resumed");
     case "unit": {
       const program = realpathSync(process.argv[1] ?? "");

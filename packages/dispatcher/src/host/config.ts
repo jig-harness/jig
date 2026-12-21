@@ -1,12 +1,13 @@
 // Scope: what a person sets up on a host before it takes work: the harness it
 // expects, the checkouts it works from, and how a worker runs. Every program
 // is named by its absolute path.
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { EnrollmentFailure } from "@jig/protocol/enrollment-failure";
 import { defaultStateDirectory } from "../enrollment/state.ts";
 import type { HarnessRelease } from "./harness.ts";
+import { isPausedBy } from "./pause.ts";
 
 const EFFORTS = ["low", "medium", "high", "max"] as const;
 type Effort = (typeof EFFORTS)[number];
@@ -482,7 +483,7 @@ export function parseHostConfig(value: unknown): HostConfig {
     unpublished: join(state, "unpublished"),
     publisherFile: join(state, "publisher.json"),
     pauseFile,
-    isPaused: () => existsSync(pauseFile),
+    isPaused: () => isPausedBy(pauseFile),
   };
 }
 

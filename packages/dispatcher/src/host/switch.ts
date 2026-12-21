@@ -2,7 +2,6 @@
 // replaced. It stops new claims, waits until nothing is under way and asks the
 // Hub for the one permission of the reserved step. It installs nothing. The next
 // start of the dispatcher reports what it runs, and that settles the switch.
-import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
@@ -21,10 +20,10 @@ import {
   type EnrollmentState,
   openEnrollmentState,
 } from "../enrollment/state.ts";
-import { readPrivate, writePrivate } from "../private-file.ts";
 import { type HostConfig, readHostConfig } from "./config.ts";
 import { hostHub, mayAnswerLater } from "./hub.ts";
 import { readReport } from "./installed.ts";
+import { pauseForSwitch } from "./pause.ts";
 import { openSlots } from "./slot.ts";
 
 const RETRY_MS = 5_000;
@@ -151,23 +150,13 @@ export async function prepareSwitch(
 ): Promise<Permission> {
   const state = openEnrollmentState(config.state, config.instance);
   const reserved = await reservedStep(config, state, clock);
-  // An operator's pause is empty. One of a `switch` names it, so that whoever
-  // gives up ends only the pause that is still its own. With the permission it
-  // names none, so that no other `switch` ends it while packages are replaced.
-  const before = readPrivate(config.pauseFile);
-  const mine = `switch ${randomId()}`;
-  if (before === undefined || before.startsWith("switch "))
-    writePrivate(config.pauseFile, mine);
+  const resume = pauseForSwitch(config.pauseFile);
   try {
     log("switch-paused", { toStep: reserved.toStep });
     const ask = asking(config, state, reserved, clock);
-    const permission = await permitted(ask, reserved, clock, stop, log);
-    if (readPrivate(config.pauseFile) !== "")
-      writePrivate(config.pauseFile, "permitted");
-    return permission;
+    return await permitted(ask, reserved, clock, stop, log);
   } catch (error) {
-    if (readPrivate(config.pauseFile) === mine)
-      rmSync(config.pauseFile, { force: true });
+    resume();
     throw error;
   }
 }

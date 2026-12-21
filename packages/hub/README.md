@@ -663,7 +663,8 @@ For each host, after the Hub's administrator has reserved its step:
 4. `main.js resume --config host.json`.
 
 The host stays paused between the first step and the last. When the command was
-killed, run it again: it gets the same permission. A host that restarts with its
+killed, the host stays paused too. Run it again, which gives the same permission,
+or `resume`. A host that restarts with its
 old packages gets new work once the permission has ended and you ran `resume`.
 
 ## Run work on a host
