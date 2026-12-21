@@ -1666,8 +1666,11 @@ the Hub reads only the other.
 - **Choosing the GitHub allowance.** Start with `github.callsPerHour: 1200`
   for a Hub serving 40 managed pulls. The Hub gives one fifth of each owner's
   allowance to reads needed for publication, pickup and repairs. Each configured
-  repository gets an equal share of the remaining requests. Unused shares last
-  until the next clock hour. Size the allowance for the busiest repository and
+  repository gets an equal share of the background requests. A small allowance
+  pays for recovery checks even when one repository has used its share. Grants
+  also count against the owner's total, including any requests charged before
+  an upgrade. Unused shares last until the next clock hour. Choose an allowance
+  large enough for every repository to receive a share, size it for the busiest, and
   leave room for traffic outside these shares, including registry reads.
   GitHub also supplies its own limit, remaining balance and reset time for the
   credential on REST and GraphQL responses. The Hub stops background reads

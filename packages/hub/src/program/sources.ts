@@ -91,6 +91,7 @@ import {
   githubBudgetLimits,
   githubSourceBudget,
   repositoryBudgetKey,
+  reserveBudgetKey,
 } from "./github-source-budget.ts";
 
 export interface SourceIntakeOptions {
@@ -262,6 +263,7 @@ export function registriesOf(
 export function sourceScope({
   config,
   registries: { named, conventional },
+  priorityRegistries,
   instanceId,
   stored,
   nowMs,
@@ -269,6 +271,7 @@ export function sourceScope({
 }: {
   readonly config: SourcesConfig;
   readonly registries: ReturnType<typeof registriesOf>;
+  readonly priorityRegistries?: ReturnType<typeof registriesOf>;
   readonly instanceId: string;
   readonly stored: StoredScope;
   readonly nowMs: () => number;
@@ -280,6 +283,14 @@ export function sourceScope({
     instanceId,
     registry: createBindingScope({
       registries: [...named, ...conventional.values()],
+      ...(priorityRegistries
+        ? {
+            priorityRegistries: [
+              ...priorityRegistries.named,
+              ...priorityRegistries.conventional.values(),
+            ],
+          }
+        : {}),
       instanceId,
       ...(reuseMs === undefined ? {} : { reuse: { forMs: reuseMs, nowMs } }),
     }),
@@ -370,17 +381,29 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
     store: governed.store,
     requestId: randomUUID,
   };
-  const registry = registryApis(config, KEYS.registry, (owner) => {
-    const ownerId = owner.key.slice(KEYS.registry.length + 1);
-    return createRegistryApi({
-      ...http,
-      ...githubBudget.http(ownerId),
-      governed,
-      ...owner,
+  const registryFor = (priority: boolean) =>
+    registryApis(config, KEYS.registry, (owner) => {
+      const ownerId = owner.key.slice(KEYS.registry.length + 1);
+      return createRegistryApi({
+        ...http,
+        ...githubBudget.http(ownerId),
+        governed,
+        ...owner,
+        priority,
+      });
     });
-  });
-  const apiOf: ApiOf = (ownerId) => registry(ownerId).api;
-  const registries = registriesOf(config, apiOf, nowMs);
+  const registry = registryFor(false);
+  const priorityRegistry = registryFor(true);
+  const registries = registriesOf(
+    config,
+    (ownerId) => registry(ownerId).api,
+    nowMs,
+  );
+  const priorityRegistries = registriesOf(
+    config,
+    (ownerId) => priorityRegistry(ownerId).api,
+    nowMs,
+  );
   const sources = configuredSubjects(config).map((subject) =>
     configuredSource(subject, targetRepositoryOf(config, subject)),
   );
@@ -388,6 +411,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
     scope: sourceScope({
       config,
       registries,
+      priorityRegistries,
       instanceId,
       stored: (subject) =>
         storage.storedSource(subject, storage.fence.recoveryEpoch),
@@ -439,7 +463,9 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
             ),
             budgetFor(repositoryId, priority) {
               const key = ownerKey(config, KEYS.github, ownerId);
-              return priority ? key : repositoryBudgetKey(key, repositoryId);
+              return priority
+                ? reserveBudgetKey(key)
+                : repositoryBudgetKey(key, repositoryId);
             },
             forgeId: GITHUB_FORGE,
             repositories: github.repositories.filter(
@@ -625,6 +651,9 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
                 governed,
                 priority: true,
                 key: ownerKey(config, KEYS.github, ownerId),
+                budgetKey: reserveBudgetKey(
+                  ownerKey(config, KEYS.github, ownerId),
+                ),
                 token: readsOf(config, ownerId),
               }).api,
           ),

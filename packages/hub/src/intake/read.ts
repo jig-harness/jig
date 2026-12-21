@@ -183,7 +183,7 @@ export function startRead(
     // The registry keeps its own limits, and they can outlast this read.
     const checked = await bounded(clock, deadline, async () => {
       try {
-        return await source.scope.check(subject);
+        return await source.scope.check(subject, source.priority);
       } catch (error) {
         thrown = faultKind(error);
         throw error;

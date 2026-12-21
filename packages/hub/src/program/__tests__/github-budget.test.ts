@@ -12,7 +12,7 @@ test("a busy repository leaves requests for a quiet repository and the reserve",
       registries: [],
       checkpointKeys: [],
       github: {
-        callsPerHour: 10,
+        callsPerHour: 12,
         webhookSecretFiles: [],
         owners: [{ ownerId: "7", tokenFile: "/token" }],
         repositories: ["11", "12"].map((repositoryId) => ({
@@ -46,7 +46,8 @@ test("a busy repository leaves requests for a quiet repository and the reserve",
     failure: { code: "budget-exhausted" },
   });
   expect(await read(`${key}.repo.12`)).toMatchObject({ ok: true });
-  expect(await read(key)).toMatchObject({ ok: true });
-  expect(await read(key)).toMatchObject({ ok: true });
-  expect(sent).toHaveLength(7);
+  expect(await read(`${key}.reserve`)).toMatchObject({ ok: true });
+  expect(await read(`${key}.reserve`)).toMatchObject({ ok: true });
+  expect(await read(`${key}.probe`)).toMatchObject({ ok: true });
+  expect(sent).toHaveLength(8);
 });

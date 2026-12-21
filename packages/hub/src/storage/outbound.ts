@@ -181,7 +181,11 @@ export interface OutboundGrant extends OutboundKey {
   /** What to grant when that much is left. */
   readonly block: number;
   readonly nowMs: number;
+  /** A shared ceiling debited in the same decision as this share. */
+  readonly parent?: Pick<OutboundGrantFields, "key" | "limit">;
 }
+
+type OutboundGrantFields = Pick<OutboundGrant, "key" | "destination" | "limit">;
 
 export type OutboundGrantAnswer =
   | { readonly kind: "granted"; readonly units: number }
@@ -189,32 +193,57 @@ export type OutboundGrantAnswer =
   /** The next hour was already opened, before the clock went back. */
   | { readonly kind: "ahead"; readonly windowStartAtMs: number };
 
+function grantBalance(
+  db: Queries,
+  target: OutboundGrantFields,
+  windowStartAtMs: number,
+) {
+  const limit = safeInteger(target.limit, "outbound limit");
+  const event = latest(db, "outbound-budget", target);
+  if (!event) return { event, granted: 0, left: limit, ahead: 0 };
+  const stored = storedInteger(event.body.windowStartAtMs, "budget window");
+  const units = storedInteger(event.body.grantedUnits, "granted requests");
+  const granted = stored === windowStartAtMs ? units : 0;
+  const ahead =
+    stored > windowStartAtMs && stored < windowStartAtMs + FAR_AHEAD_MS
+      ? stored
+      : 0;
+  return { event, granted, left: limit - granted, ahead };
+}
+
 function grantUnits(db: Queries, request: OutboundGrant): OutboundGrantAnswer {
   const windowStartAtMs = safeInteger(request.windowStartAtMs, "window start");
-  const limit = safeInteger(request.limit, "outbound limit");
   const atLeast = safeInteger(request.atLeast, "outbound need", 1);
   const block = safeInteger(request.block, "outbound block", 1);
-  const event = latest(db, "outbound-budget", request);
-  let granted = 0;
-  if (event) {
-    const stored = storedInteger(event.body.windowStartAtMs, "budget window");
-    const units = storedInteger(event.body.grantedUnits, "granted requests");
-    if (stored > windowStartAtMs && stored < windowStartAtMs + FAR_AHEAD_MS)
-      return { kind: "ahead", windowStartAtMs: stored };
-    if (stored === windowStartAtMs) granted = units;
+  const { parent, destination } = request;
+  if (parent?.key === request.key)
+    throw new HubStorageError(
+      "invalid-input",
+      "an outbound share must have a different key from its parent",
+    );
+  const targets = parent ? [request, { ...parent, destination }] : [request];
+  const balances = targets.map((target) => ({
+    target,
+    ...grantBalance(db, target, windowStartAtMs),
+  }));
+  const ahead = Math.max(...balances.map(({ ahead }) => ahead));
+  if (ahead) return { kind: "ahead", windowStartAtMs: ahead };
+  const units = Math.min(
+    Math.max(atLeast, block),
+    ...balances.map(({ left }) => left),
+  );
+  if (units < atLeast) return { kind: "spent" };
+  for (const { target, event, granted } of balances) {
+    append(db, "outbound-budget", target, request.nowMs, {
+      windowStartAtMs,
+      grantedUnits: granted + units,
+    });
+    // The log keeps each grant, but only the latest count decides admission.
+    if (event)
+      db.run(sql`DELETE FROM event_record WHERE p=${WORK}
+        AND family='outbound-budget' AND entity=${target.key}
+        AND revision<=${event.revision}`);
   }
-  const left = limit - granted;
-  if (left < atLeast) return { kind: "spent" };
-  const units = Math.min(left, Math.max(atLeast, block));
-  append(db, "outbound-budget", request, request.nowMs, {
-    windowStartAtMs,
-    grantedUnits: granted + units,
-  });
-  // Only the current count decides anything, and the log keeps every grant.
-  if (event)
-    db.run(sql`DELETE FROM event_record WHERE p=${WORK}
-      AND family='outbound-budget' AND entity=${request.key}
-      AND revision<=${event.revision}`);
   return { kind: "granted", units };
 }
 

@@ -272,6 +272,7 @@ export function createPickups(options: PickupOptions) {
     for (const repository of wantedRepos) {
       const answer = await source.scope.check(
         repositorySubject(source, repository),
+        true,
       );
       if (answer.kind === "served") served.add(repository);
       unsure ||= answer.kind === "unavailable";
@@ -289,6 +290,7 @@ export function createPickups(options: PickupOptions) {
       for (const teamId of wantedTeams) {
         const answer = await source.scope.check(
           trackerSubject(linear.organizationId, teamId),
+          true,
         );
         const targetRepo = targetByTeam.get(teamId);
         if (

@@ -282,7 +282,10 @@ async function sendAs(
   const { fetch, clock, stopping, githubBudget, onGithubWait } = options;
   const { url, headers, graphql, acceptedPost, deadline } = request;
   const resource = graphql === undefined ? "core" : "graphql";
-  const wait = githubBudget?.wait(resource, request.priority === true);
+  // The eight-pull batch uses about nine points. Keep room for ten for a
+  // background GraphQL operation until GitHub reports the actual balance.
+  const cost = resource === "graphql" && !request.priority ? 10 : 1;
+  const wait = githubBudget?.wait(resource, request.priority === true, cost);
   if (wait !== undefined) {
     onGithubWait?.(request, resource, wait);
     return {
@@ -295,6 +298,7 @@ async function sendAs(
   const timeout = AbortSignal.timeout(
     Math.max(1, Math.ceil(deadline.remainingMs())),
   );
+  const finish = githubBudget?.begin(resource, cost);
   try {
     const response = await fetch(url, {
       method: graphql === undefined && !acceptedPost ? "GET" : "POST",
@@ -324,6 +328,8 @@ async function sendAs(
     return deadline.expired() || stopping?.aborted
       ? refused("cancelled")
       : outage("unreachable");
+  } finally {
+    finish?.();
   }
 }
 

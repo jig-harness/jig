@@ -23,15 +23,12 @@ export function ownerKey(
   base: string,
   ownerId: string,
 ): string {
-  return config.registryTokenFile !== undefined && base === "source-registry"
-    ? base
-    : `${base}.${ownerId}`;
+  return config.registryTokenFile === undefined ? `${base}.${ownerId}` : base;
 }
 
 /** Every key that one kind of read takes, one per credential. */
 export function ownerKeys(config: SourcesConfig, base: string): string[] {
-  if (config.registryTokenFile !== undefined && base === "source-registry")
-    return [base];
+  if (config.registryTokenFile !== undefined) return [base];
   return (config.github?.owners ?? []).map(({ ownerId }) =>
     ownerKey(config, base, ownerId),
   );

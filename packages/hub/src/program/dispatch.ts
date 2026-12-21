@@ -114,6 +114,7 @@ async function boundRepository(
     );
   const answer = await source.scope.check(
     repositorySubject(source, repository),
+    true,
   );
   if (answer.kind === "outside")
     throw new RefusedCommand(

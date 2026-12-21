@@ -2,8 +2,9 @@ import { expect, test } from "bun:test";
 import { createGithubBudget, githubShares } from "../github-budget.ts";
 
 test("a busy repository cannot spend the quiet repository's share or the reserve", () => {
-  expect(githubShares(10, ["11", "12"])).toEqual({
-    reserve: 2,
+  expect(githubShares(12, ["11", "12"])).toEqual({
+    reserve: 3,
+    probes: 1,
     repositories: { "11": 4, "12": 4 },
   });
 });
@@ -26,4 +27,23 @@ test("installation REST headers protect publishing headroom without stopping cla
   expect(createGithubBudget(() => time).wait("core", false)).toBeUndefined();
   time = reset;
   expect(budget.wait("core", false)).toBeUndefined();
+});
+
+test("admission accounts for GraphQL points already in flight", () => {
+  const budget = createGithubBudget(() => now);
+  budget.observe(
+    "graphql",
+    new Headers({
+      "x-ratelimit-limit": "100",
+      "x-ratelimit-remaining": "30",
+      "x-ratelimit-reset": String(reset / 1000),
+    }),
+  );
+  expect(budget.wait("graphql", false, 11)).toBe(reset);
+  expect(budget.wait("graphql", false, 9)).toBeUndefined();
+  const finish = budget.begin("graphql", 9);
+  expect(budget.wait("graphql", false, 9)).toBe(now + 1000);
+  expect(budget.wait("graphql", true, 9)).toBeUndefined();
+  finish();
+  expect(budget.wait("graphql", false, 9)).toBeUndefined();
 });

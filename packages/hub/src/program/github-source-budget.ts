@@ -12,9 +12,12 @@ export const GITHUB_READS = "github-reads";
 export const repositoryBudgetKey = (key: string, id: string) =>
   `${key}.repo.${id}`;
 
+export const reserveBudgetKey = (key: string) => `${key}.reserve`;
+const probeBudgetKey = (key: string) => `${key}.probe`;
+
 export function githubBudgetLimits(config: SourcesConfig) {
   const limits: Record<string, number> = {};
-  const parents = new Map<string, string>();
+  const parents = new Map<string, { key: string; limit: number }>();
   const probes = new Map<string, string>();
   const { github } = config;
   for (const { ownerId } of github?.owners ?? []) {
@@ -23,19 +26,21 @@ export function githubBudgetLimits(config: SourcesConfig) {
       github?.repositories
         .filter((repository) => repository.ownerId === ownerId)
         .map((repository) => repository.repositoryId) ?? [];
-    const shares = githubShares(github?.callsPerHour ?? 0, ids);
-    limits[key] = shares.reserve;
-    for (const [id, limit] of Object.entries(shares.repositories)) {
-      const repositoryKey = repositoryBudgetKey(key, id);
-      limits[repositoryKey] = limit;
-      parents.set(repositoryKey, key);
-      if (limit > 0 && !probes.has(key)) probes.set(key, repositoryKey);
-    }
-    if (!probes.has(key)) {
-      const probe = `${key}.probe`;
-      limits[probe] = 0;
-      parents.set(probe, key);
-      probes.set(key, probe);
+    const limit = github?.callsPerHour ?? 0;
+    const shares = githubShares(limit, ids);
+    const reserve = reserveBudgetKey(key);
+    const probe = probeBudgetKey(key);
+    probes.set(key, probe);
+    const entries = [
+      [reserve, shares.reserve],
+      [probe, shares.probes],
+      ...Object.entries(shares.repositories).map(
+        ([id, units]) => [repositoryBudgetKey(key, id), units] as const,
+      ),
+    ] as const;
+    for (const [child, units] of entries) {
+      limits[child] = units;
+      parents.set(child, { key, limit });
     }
   }
   return { limits, parents, probes };
@@ -77,7 +82,7 @@ export function githubSourceBudget(config: SourcesConfig, now: () => number) {
     exhausted({ source, retryAtMs }: BudgetWait) {
       for (const ownerId of budgets.keys()) {
         const key = ownerKey(config, GITHUB_READS, ownerId);
-        if (source === key)
+        if (source === reserveBudgetKey(key))
           record({
             ownerId,
             repositoryId: null,
@@ -142,7 +147,7 @@ export function githubSourceBudget(config: SourcesConfig, now: () => number) {
         const limit =
           limits[
             wait.repositoryId === null
-              ? ownerBudget
+              ? reserveBudgetKey(ownerBudget)
               : repositoryBudgetKey(ownerBudget, wait.repositoryId)
           ];
         const usage =

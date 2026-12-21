@@ -5,9 +5,14 @@ const RESERVE_SHARE = 5;
 
 export function githubShares(limit: number, ids: readonly string[]) {
   const reserve = Math.ceil(limit / RESERVE_SHARE);
-  const background = limit - reserve;
+  const probes = Math.min(
+    Math.max(0, limit - reserve - 1),
+    Math.max(1, Math.floor(limit / 100)),
+  );
+  const background = limit - reserve - probes;
   return {
     reserve,
+    probes,
     repositories: Object.fromEntries(
       [...ids]
         .sort()
@@ -51,6 +56,7 @@ export function createGithubBudget(now: () => number) {
   const windows = new Map<GithubResource, Window>();
   const holds = new Map<GithubResource, number>();
   let secondaryUntil = 0;
+  const inFlight = { core: 0, graphql: 0 };
   return {
     observe(resource: GithubResource, headers: Headers) {
       const namedResource = headers.get("x-ratelimit-resource");
@@ -69,13 +75,21 @@ export function createGithubBudget(now: () => number) {
     hold(resource: GithubResource, until: number) {
       holds.set(resource, Math.max(holds.get(resource) ?? 0, until));
     },
-    wait(resource: GithubResource, priority: boolean) {
+    begin(resource: GithubResource, cost: number) {
+      inFlight[resource] += cost;
+      return () => {
+        inFlight[resource] -= cost;
+      };
+    },
+    wait(resource: GithubResource, priority: boolean, cost = 1) {
       const held = Math.max(secondaryUntil, holds.get(resource) ?? 0);
       if (held > now()) return held;
       const window = windows.get(resource);
       if (!window || window.resetAtMs <= now()) return undefined;
       const reserve = priority ? 0 : Math.ceil(window.limit / RESERVE_SHARE);
-      return window.remaining <= reserve ? window.resetAtMs : undefined;
+      const available = window.remaining - cost - reserve;
+      if (available < 0) return window.resetAtMs;
+      return available < inFlight[resource] ? now() + 1_000 : undefined;
     },
     usage(resource: GithubResource) {
       const window = windows.get(resource);
