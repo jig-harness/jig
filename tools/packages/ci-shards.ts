@@ -55,20 +55,19 @@ export {
   type ShardPhase,
 };
 
-const DIRECT_FIXTURE_SOURCES: Readonly<Record<string, ReadonlySet<string>>> = {
-  "tools/packages/hub-program-install.ts": new Set(["provisionAnchor"]),
-  "tools/packages/recovery-log/postgres-fixture.ts": new Set([
-    "postgresAddress",
-    "recoveryDatabase",
-  ]),
-};
+const POSTGRES_FIXTURE_SOURCES: Readonly<Record<string, ReadonlySet<string>>> =
+  {
+    "tools/packages/hub-program-install.ts": new Set(["provisionAnchor"]),
+    "tools/packages/recovery-log/postgres-fixture.ts": new Set([
+      "postgresAddress",
+      "recoveryDatabase",
+    ]),
+  };
 
-/** Fixture-only imports that always require PostgreSQL (excludes optional postgresAddress fallbacks). */
-const TRANSITIVE_FIXTURE_SOURCES: Readonly<
-  Record<string, ReadonlySet<string>>
-> = {
-  "tools/packages/hub-program-install.ts": new Set(["provisionAnchor"]),
-};
+/** Dual-backend helpers that fall back to SQLite when JIG_HUB_POSTGRES_TEST_URL is unset. */
+const DUAL_BACKEND_FIXTURES = new Set(["tools/packages/hub-offers-fixture.ts"]);
+
+const IMPLIED_EXTENSIONS = ["", ".ts", ".tsx", ".mts", "/index.ts"];
 
 const PG_URL_ENV = "JIG_HUB_POSTGRES_TEST_URL";
 const RECOVERY_GATE_PREFIX = "tools/packages/hub-recovery-gate/";
@@ -118,11 +117,35 @@ function isPostgresEnvRead(node: Record<string, unknown>): boolean {
   return false;
 }
 
-/** Resolve a relative import specifier from `rel` to a repo-relative posix path. */
-function resolveRelative(rel: string, spec: string): string | undefined {
+/** Resolve a relative specifier (including extensionless imports) to a repo-relative posix path. */
+function resolveRelative(
+  root: string,
+  rel: string,
+  spec: string,
+): string | undefined {
   if (!spec.startsWith(".")) return undefined;
   const base = dirname(rel).replaceAll("\\", "/");
-  return posix.normalize(`${base}/${spec}`);
+  const joined = posix.normalize(`${base}/${spec}`);
+  for (const ext of IMPLIED_EXTENSIONS) {
+    const candidate = `${joined}${ext}`;
+    if (existsSync(join(root, candidate))) return candidate;
+  }
+  return joined;
+}
+
+const isModuleLink = (stmt: Record<string, unknown>): boolean =>
+  (stmt.type === "ImportDeclaration" && stmt.importKind !== "type") ||
+  (stmt.type === "ExportNamedDeclaration" && stmt.exportKind !== "type") ||
+  (stmt.type === "ExportAllDeclaration" && stmt.exportKind !== "type");
+
+function specifierSourceName(s: Record<string, unknown>): string | undefined {
+  const ref =
+    s.type === "ImportSpecifier"
+      ? s.imported
+      : s.type === "ExportSpecifier"
+        ? s.local
+        : undefined;
+  return isRecord(ref) && typeof ref.name === "string" ? ref.name : undefined;
 }
 
 function inspectSpecifiers(
@@ -132,14 +155,10 @@ function inspectSpecifiers(
 ): boolean {
   let hit = false;
   for (const s of specifiers) {
-    if (!isRecord(s) || s.importKind === "type") continue;
-    if (
-      s.type === "ImportSpecifier" &&
-      isRecord(s.imported) &&
-      typeof s.imported.name === "string" &&
-      wanted.has(s.imported.name)
-    )
-      hit = true;
+    if (!isRecord(s) || s.importKind === "type" || s.exportKind === "type")
+      continue;
+    const sourceName = specifierSourceName(s);
+    if (sourceName && wanted.has(sourceName)) hit = true;
     if (
       s.type === "ImportNamespaceSpecifier" &&
       isRecord(s.local) &&
@@ -150,30 +169,41 @@ function inspectSpecifiers(
   return hit;
 }
 
-/** Collect namespace-import aliases (`import * as ns from "<fixture>"`) and detect direct named imports. */
-function inspectImports(
+/** Every non-type relative import/re-export statement in `program` paired with its resolved repo path. */
+function moduleLinks(
+  root: string,
   rel: string,
   program: Record<string, unknown>,
-  sources: Readonly<Record<string, ReadonlySet<string>>>,
-): { directHit: boolean; namespaces: Map<string, ReadonlySet<string>> } {
-  const namespaces = new Map<string, ReadonlySet<string>>();
+): Array<{ stmt: Record<string, unknown>; target: string }> {
   const body = Array.isArray(program.body) ? program.body : [];
-  let directHit = false;
+  const out: Array<{ stmt: Record<string, unknown>; target: string }> = [];
   for (const stmt of body) {
-    if (
-      !isRecord(stmt) ||
-      stmt.type !== "ImportDeclaration" ||
-      stmt.importKind === "type"
-    )
-      continue;
+    if (!isRecord(stmt) || !isModuleLink(stmt)) continue;
     const spec =
       isRecord(stmt.source) && typeof stmt.source.value === "string"
         ? stmt.source.value
         : "";
-    const resolved = resolveRelative(rel, spec);
-    const wanted = resolved ? sources[resolved] : undefined;
-    if (!wanted || !Array.isArray(stmt.specifiers)) continue;
-    if (inspectSpecifiers(stmt.specifiers, wanted, namespaces))
+    const target = resolveRelative(root, rel, spec);
+    if (target) out.push({ stmt, target });
+  }
+  return out;
+}
+
+/** Collect namespace-import aliases (`import * as ns from "<fixture>"`) and detect direct named imports. */
+function inspectImports(
+  links: ReadonlyArray<{ stmt: Record<string, unknown>; target: string }>,
+  sources: Readonly<Record<string, ReadonlySet<string>>>,
+): { directHit: boolean; namespaces: Map<string, ReadonlySet<string>> } {
+  const namespaces = new Map<string, ReadonlySet<string>>();
+  let directHit = false;
+  for (const { stmt, target } of links) {
+    const wanted = sources[target];
+    if (!wanted) continue;
+    if (
+      stmt.type === "ExportAllDeclaration" ||
+      (Array.isArray(stmt.specifiers) &&
+        inspectSpecifiers(stmt.specifiers, wanted, namespaces))
+    )
       directHit = true;
   }
   return { directHit, namespaces };
@@ -214,30 +244,20 @@ function hasEnvOrNamespaceUsage(
   );
 }
 
-/** Non-type local relative `.ts` imports under `tools/packages/` excluding the root PG fixture definitions. */
+/** Non-type local relative imports/re-exports under `tools/packages/` excluding root/dual-backend fixtures. */
 function localPackageImports(
   root: string,
-  rel: string,
-  program: Record<string, unknown>,
+  links: ReadonlyArray<{ stmt: Record<string, unknown>; target: string }>,
 ): string[] {
-  const body = Array.isArray(program.body) ? program.body : [];
-  const out: string[] = [];
-  for (const stmt of body) {
-    if (!isRecord(stmt) || stmt.type !== "ImportDeclaration") continue;
-    if (stmt.importKind === "type") continue;
-    const spec =
-      isRecord(stmt.source) && typeof stmt.source.value === "string"
-        ? stmt.source.value
-        : "";
-    const target = resolveRelative(rel, spec);
-    if (
-      target?.startsWith(PACKAGES_TOOLS_PREFIX) &&
-      !(target in DIRECT_FIXTURE_SOURCES) &&
-      existsSync(join(root, target))
-    )
-      out.push(target);
-  }
-  return out;
+  return links
+    .map(({ target }) => target)
+    .filter(
+      (target) =>
+        target.startsWith(PACKAGES_TOOLS_PREFIX) &&
+        !(target in POSTGRES_FIXTURE_SOURCES) &&
+        !DUAL_BACKEND_FIXTURES.has(target) &&
+        existsSync(join(root, target)),
+    );
 }
 
 /** Parse a TypeScript/JavaScript source file, recording syntax errors into `parseErrors`. */
@@ -270,12 +290,15 @@ function requiresPostgres(
   visiting.add(rel);
   const program = parseFile(root, rel, parseErrors);
   if (!program) return false;
-  const sources = direct ? DIRECT_FIXTURE_SOURCES : TRANSITIVE_FIXTURE_SOURCES;
-  const { directHit, namespaces } = inspectImports(rel, program, sources);
+  const links = moduleLinks(root, rel, program);
+  const { directHit, namespaces } = inspectImports(
+    links,
+    POSTGRES_FIXTURE_SOURCES,
+  );
   const hit =
     directHit ||
     hasEnvOrNamespaceUsage(program, namespaces) ||
-    localPackageImports(root, rel, program).some((dep) =>
+    localPackageImports(root, links).some((dep) =>
       requiresPostgres(root, dep, memo, parseErrors, false, visiting),
     );
   if (!direct) memo.set(rel, hit);

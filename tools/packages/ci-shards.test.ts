@@ -157,12 +157,16 @@ test("discovery catches alternate test extensions, destructuring, namespace impo
       "export const postgresAddress = ''; export function recoveryDatabase() {}\n",
     "tools/packages/local-pg-fixture.ts":
       'import { provisionAnchor } from "./hub-program-install.ts"; export const isSkipped = !provisionAnchor;\n',
+    "tools/packages/reexport-pg-fixture.ts":
+      'export { postgresAddress } from "./recovery-log/postgres-fixture";\n',
     "tools/packages/destructured.spec.ts":
       "const { JIG_HUB_POSTGRES_TEST_URL } = process.env; void JIG_HUB_POSTGRES_TEST_URL;\n",
     "tools/packages/namespace_test.ts":
       'import * as pg from "./recovery-log/postgres-fixture.ts"; void pg.postgresAddress;\n',
     "tools/packages/via-fixture.test.tsx":
-      'import { isSkipped } from "./local-pg-fixture.ts"; void isSkipped;\n',
+      'import { isSkipped } from "./local-pg-fixture"; void isSkipped;\n',
+    "tools/packages/via-reexport.test.ts":
+      'import { postgresAddress } from "./reexport-pg-fixture"; void postgresAddress;\n',
     "tools/packages/type-only.test.ts":
       'import type { provisionAnchor } from "./hub-program-install.ts"; export type T = typeof provisionAnchor;\n',
     "tools/packages/unrelated-import.test.ts":
@@ -176,6 +180,7 @@ test("discovery catches alternate test extensions, destructuring, namespace impo
     "tools/packages/destructured.spec.ts",
     "tools/packages/namespace_test.ts",
     "tools/packages/via-fixture.test.tsx",
+    "tools/packages/via-reexport.test.ts",
   ]);
 
   // Syntax errors in test files are reported rather than silently skipped.
