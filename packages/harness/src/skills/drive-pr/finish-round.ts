@@ -180,6 +180,7 @@ import {
 } from "../../shared/drive/outcome.ts";
 import { threadAwaitsAlert } from "./lib/scanner-sweep-guard.ts";
 import {
+  gitOperationAdvice,
   ciHoldTimeoutSeconds,
   ghCall,
   git,
@@ -1218,11 +1219,10 @@ export async function main(): Promise<number> {
   }
   report.head = headRes.stdout.trim();
 
-  // A `git status --porcelain` predicate answers "is anything uncommitted",
-  // not "is a git operation still open": resolving a conflict back to a tree
-  // that matches what was already committed leaves MERGE_HEAD behind while
-  // porcelain status reports empty. Checked first, the same order and for the
-  // same reason as drive.ts's convergence certification.
+  // `git status --porcelain` answers "is anything uncommitted", not "is a git
+  // operation still open": a conflict resolved back to the committed tree
+  // leaves MERGE_HEAD behind with an empty porcelain status. Checked first,
+  // as drive.ts's convergence certification does, and for the same reason.
   const op = await unconcludedGitOpMarker(gitTimeoutSec);
   if (!op.ok) {
     return done(
@@ -1235,7 +1235,7 @@ export async function main(): Promise<number> {
     return done(
       3,
       "REFUSED_UNCLEAN",
-      `an unconcluded git operation is present (${op.marker}) — resolve or abort it (git merge/cherry-pick/revert --abort), then re-run`,
+      `an unconcluded git operation is present (${op.marker}) — conclude or abort it (${gitOperationAdvice(op.marker)}), then re-run`,
     );
   }
 

@@ -1,4 +1,5 @@
 import {
+  gitOperationAdvice,
   git,
   gitCallTimeoutSeconds,
   unconcludedGitOpMarker,
@@ -73,7 +74,7 @@ export async function checkWorktreeClean(
       `announce-merge-ready: an unconcluded git operation is present (${op.marker}) —`,
     );
     console.error(
-      "refusing to announce. Resolve or abort it (git merge/cherry-pick/revert --abort),",
+      `refusing to announce. Conclude or abort it (${gitOperationAdvice(op.marker)}),`,
     );
     console.error("then re-run.");
     return 1;
