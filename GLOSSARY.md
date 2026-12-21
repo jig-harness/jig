@@ -2186,13 +2186,17 @@ make, use the entry's term instead.
   admissible because the merge stays a person's
   ([drive-pr](plugin/skills/drive-pr/SKILL.md)).
 - **Transparent follow-up** — a review bot's comment after a reply the drive
-  is holding open until its fix is pushed, which carries no new finding: a
-  confirmation marked with the bot's confirmation marker, or a chat
-  acknowledgement from a bot the effective reviewer-bot list names, carrying
-  its chat marker, with no outcome token and no severity line of the bot's
-  finding shape, and whose severity format is known to be its own (one
-  `review.severity_formats` declares, or a built-in one; not Jig's format
-  assumed for the configured reviewer). The effective list is `review.bots`
+  is holding open until its fix is pushed, which carries no new finding: if
+  no unquoted line of it opens with an outcome token, either a confirmation
+  marked with the bot's confirmation marker, or a chat acknowledgement from
+  a bot the effective reviewer-bot list names, carrying its chat marker,
+  with no severity line of the bot's finding shape, whose severity format
+  is known to be its own (one `review.severity_formats` declares, or a
+  built-in one; not Jig's format assumed for the configured reviewer),
+  and, for a built-in bot (CodeRabbit), whose prose passes its bounded
+  acknowledgement recognizer (only acknowledgement clauses, no question,
+  mentions and quoted echoes of the author's reply aside, within 400
+  characters). The effective list is `review.bots`
   when set, an explicit list replacing the known reviewer app's default,
   including an empty list, and otherwise the known reviewer app's bot login,
   when `review.reviewer_app` names an app Jig knows. A bot outside the list,
