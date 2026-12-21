@@ -1841,11 +1841,15 @@ the Hub reads only the other.
   Linear announces the claim's own writes to the Hub as well. Until the Hub has
   read an announced change, it answers the next write or the launch with
   `hub-busy`, and the host asks again for up to two minutes. The attempt's own
-  change then lets it go on, and a person's ends it. A claim that ends before
-  an agent starts gives the issue its earlier state and assignee back, unless
-  it was changed since. The host logs `claim-undone`, or `claim-left` with the
-  state it left. Such an end costs no attempt, but the third in a row does, and
-  the issue then waits for a person.
+  change then lets it go on. A person's ends it if it changes the state, the
+  assignee, a label, the title, the priority, the parent or a blocker. A new
+  description or comment does not, and the agent gets it. A claim that ends
+  before an agent starts gives the issue its earlier state and assignee back,
+  unless it was changed since. The host logs `claim-undone`, or `claim-left`
+  with the state it left. Such an end costs no attempt, but the third in a row
+  does, and the issue then waits for a person. A host that is killed during a
+  claim leaves the issue as it is: the attempt is not spent either, and the next
+  offer goes on with that claim.
 - **IDs** are the sources' stable IDs, of at most 128 characters. The Hub takes
   up to 50 repositories and 50 teams.
 
