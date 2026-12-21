@@ -1,7 +1,25 @@
 // Scope: the viewer definitions of the hosted hub contract, part 1 of
 // 2 of the TypeBox declaration of design/hub-protocol/schemas/viewer.schema.json.
-import { Type } from "typebox";
+import { type TProperties, Type } from "typebox";
 import { OneOf } from "../portable.ts";
+
+/** A host reports the three slot counts together. */
+function capacityEntry(properties: TProperties) {
+  const count = Type.Integer({ minimum: 0, maximum: 200 });
+  return OneOf(
+    [count, Type.Null()].map((slots) =>
+      Type.Object(
+        {
+          ...properties,
+          totalSlots: slots,
+          usedSlots: slots,
+          availableSlots: slots,
+        },
+        { additionalProperties: false },
+      ),
+    ),
+  );
+}
 
 export const viewerPart1 = {
   viewerMergeTarget: Type.Object(
@@ -468,86 +486,74 @@ export const viewerPart1 = {
     },
     { additionalProperties: false },
   ),
-  sharedHostCapacityEntry: Type.Object(
-    {
-      hostId: Type.Ref("common.schema.json#/$defs/hex128"),
-      displayName: Type.String({ minLength: 1, maxLength: 128 }),
-      hostKind: Type.Literal("shared"),
-      ownership: Type.Enum(["team", "fleet"], { type: "string" }),
-      ownerPrincipalId: Type.Null(),
-      status: Type.Enum(
-        ["online", "degraded", "draining", "offline", "quarantined", "revoked"],
-        { type: "string" },
-      ),
-      lastSeenAtMs: Type.Ref("common.schema.json#/$defs/epochMs"),
-      incarnation: Type.Ref("common.schema.json#/$defs/idToken"),
-      packageSetStatus: Type.Enum(["compatible", "mismatch"], {
-        type: "string",
-      }),
-      ownerLeaseRepos: Type.Array(
-        Type.Ref("common.schema.json#/$defs/repoSlug"),
-        { maxItems: 200 },
-      ),
-      totalSlots: Type.Integer({ minimum: 0, maximum: 200 }),
-      usedSlots: Type.Integer({ minimum: 0, maximum: 200 }),
-      availableSlots: Type.Integer({ minimum: 0, maximum: 200 }),
-      activeAttemptCount: Type.Integer({ minimum: 0, maximum: 200 }),
-      accountWalls: Type.Array(Type.Ref("#/$defs/hostAccountWall"), {
-        maxItems: 32,
-      }),
-      circuitBreakerStates: Type.Array(
-        Type.Ref("#/$defs/hostCircuitBreakerState"),
-        { maxItems: 32 },
-      ),
-      unresolvedEffectCount: Type.Integer({ minimum: 0, maximum: 1000 }),
-      metrics24h: Type.Optional(
-        OneOf([Type.Ref("#/$defs/hostMetrics24h"), Type.Null()]),
-      ),
-    },
-    { additionalProperties: false },
-  ),
-  personalHostCapacityEntry: Type.Object(
-    {
-      hostId: Type.Ref("common.schema.json#/$defs/hex128"),
-      displayName: Type.String({ minLength: 1, maxLength: 128 }),
-      hostKind: Type.Literal("personal"),
-      ownership: Type.Enum(["mine", "team", "fleet", "peer"], {
-        type: "string",
-      }),
-      ownerPrincipalId: Type.Optional(
-        Type.Ref("common.schema.json#/$defs/nullableSubjectId"),
-      ),
-      status: Type.Enum(
-        ["online", "degraded", "draining", "offline", "quarantined", "revoked"],
-        { type: "string" },
-      ),
-      lastSeenAtMs: Type.Ref("common.schema.json#/$defs/epochMs"),
-      incarnation: Type.Ref("common.schema.json#/$defs/idToken"),
-      packageSetStatus: Type.Enum(["compatible", "mismatch"], {
-        type: "string",
-      }),
-      ownerLeaseRepos: Type.Array(
-        Type.Ref("common.schema.json#/$defs/repoSlug"),
-        { maxItems: 200 },
-      ),
-      totalSlots: Type.Integer({ minimum: 0, maximum: 200 }),
-      usedSlots: Type.Integer({ minimum: 0, maximum: 200 }),
-      availableSlots: Type.Integer({ minimum: 0, maximum: 200 }),
-      activeAttemptCount: Type.Integer({ minimum: 0, maximum: 200 }),
-      accountWalls: Type.Array(Type.Ref("#/$defs/hostAccountWall"), {
-        maxItems: 32,
-      }),
-      circuitBreakerStates: Type.Array(
-        Type.Ref("#/$defs/hostCircuitBreakerState"),
-        { maxItems: 32 },
-      ),
-      unresolvedEffectCount: Type.Integer({ minimum: 0, maximum: 1000 }),
-      metrics24h: Type.Optional(
-        OneOf([Type.Ref("#/$defs/hostMetrics24h"), Type.Null()]),
-      ),
-    },
-    { additionalProperties: false },
-  ),
+  sharedHostCapacityEntry: capacityEntry({
+    hostId: Type.Ref("common.schema.json#/$defs/hex128"),
+    displayName: Type.String({ minLength: 1, maxLength: 128 }),
+    hostKind: Type.Literal("shared"),
+    ownership: Type.Enum(["team", "fleet"], { type: "string" }),
+    ownerPrincipalId: Type.Null(),
+    status: Type.Enum(
+      ["online", "degraded", "draining", "offline", "quarantined", "revoked"],
+      { type: "string" },
+    ),
+    lastSeenAtMs: Type.Ref("common.schema.json#/$defs/epochMs"),
+    incarnation: Type.Ref("common.schema.json#/$defs/idToken"),
+    packageSetStatus: Type.Enum(["compatible", "mismatch"], {
+      type: "string",
+    }),
+    ownerLeaseRepos: Type.Array(
+      Type.Ref("common.schema.json#/$defs/repoSlug"),
+      { maxItems: 200 },
+    ),
+    activeAttemptCount: Type.Integer({ minimum: 0, maximum: 200 }),
+    accountWalls: Type.Array(Type.Ref("#/$defs/hostAccountWall"), {
+      maxItems: 32,
+    }),
+    circuitBreakerStates: Type.Array(
+      Type.Ref("#/$defs/hostCircuitBreakerState"),
+      { maxItems: 32 },
+    ),
+    unresolvedEffectCount: Type.Integer({ minimum: 0, maximum: 1000 }),
+    metrics24h: Type.Optional(
+      OneOf([Type.Ref("#/$defs/hostMetrics24h"), Type.Null()]),
+    ),
+  }),
+  personalHostCapacityEntry: capacityEntry({
+    hostId: Type.Ref("common.schema.json#/$defs/hex128"),
+    displayName: Type.String({ minLength: 1, maxLength: 128 }),
+    hostKind: Type.Literal("personal"),
+    ownership: Type.Enum(["mine", "team", "fleet", "peer"], {
+      type: "string",
+    }),
+    ownerPrincipalId: Type.Optional(
+      Type.Ref("common.schema.json#/$defs/nullableSubjectId"),
+    ),
+    status: Type.Enum(
+      ["online", "degraded", "draining", "offline", "quarantined", "revoked"],
+      { type: "string" },
+    ),
+    lastSeenAtMs: Type.Ref("common.schema.json#/$defs/epochMs"),
+    incarnation: Type.Ref("common.schema.json#/$defs/idToken"),
+    packageSetStatus: Type.Enum(["compatible", "mismatch"], {
+      type: "string",
+    }),
+    ownerLeaseRepos: Type.Array(
+      Type.Ref("common.schema.json#/$defs/repoSlug"),
+      { maxItems: 200 },
+    ),
+    activeAttemptCount: Type.Integer({ minimum: 0, maximum: 200 }),
+    accountWalls: Type.Array(Type.Ref("#/$defs/hostAccountWall"), {
+      maxItems: 32,
+    }),
+    circuitBreakerStates: Type.Array(
+      Type.Ref("#/$defs/hostCircuitBreakerState"),
+      { maxItems: 32 },
+    ),
+    unresolvedEffectCount: Type.Integer({ minimum: 0, maximum: 1000 }),
+    metrics24h: Type.Optional(
+      OneOf([Type.Ref("#/$defs/hostMetrics24h"), Type.Null()]),
+    ),
+  }),
   hostCapacityEntry: OneOf([
     Type.Ref("#/$defs/sharedHostCapacityEntry"),
     Type.Ref("#/$defs/personalHostCapacityEntry"),

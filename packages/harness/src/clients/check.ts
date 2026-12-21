@@ -41,6 +41,7 @@ import {
   VERIFIED,
 } from "../isolation-check.ts";
 import { signInsOf } from "../isolation.ts";
+import { openGoogleGateway } from "../google-account.ts";
 import { modelHostOf, openGateway } from "../model-gateway.ts";
 import type { Forge } from "../record.ts";
 import { ok, type Outcome, refuse } from "../refusal.ts";
@@ -498,11 +499,8 @@ async function openCheckGateway(
           return one.ok ? ok([one.value]) : one;
         })();
   if (!hosts.ok) return hosts;
-  const opened = await openGateway(
-    socketPath,
-    hosts.value,
-    tracker.recordDenied,
-  );
+  const open = req.tool === "antigravity" ? openGoogleGateway : openGateway;
+  const opened = await open(socketPath, hosts.value, tracker.recordDenied);
   if (!opened.ok) return opened;
   return ok({
     markAgentStarted: tracker.markStarted,

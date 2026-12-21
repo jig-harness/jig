@@ -14,7 +14,10 @@ import {
   request as plain,
   type ServerResponse,
 } from "node:http";
-import { request as encrypted } from "node:https";
+import {
+  createServer as createEncrypted,
+  request as encrypted,
+} from "node:https";
 import type { Duplex } from "node:stream";
 import type { Environment } from "./agent-env.ts";
 import { swallow } from "../../../plugin/shared/errors.ts";
@@ -189,7 +192,7 @@ export function sendUpstreamHttp(
   headers: IncomingHttpHeaders,
   body: Buffer | string | undefined,
   reply: ServerResponse,
-  onResponse: (answer: IncomingMessage) => void,
+  onResponse?: (answer: IncomingMessage) => void,
 ): void {
   const ask = (target.protocol === "https:" ? encrypted : plain)(target, {
     method,
@@ -211,21 +214,28 @@ export function sendUpstreamHttp(
       answer.statusCode ?? 502,
       only(answer.headers, (name) => !NOT_PASSED_BACK.includes(name)),
     );
-    onResponse(answer);
+    onResponse?.(answer);
     answer.pipe(reply);
   });
   if (body !== undefined) ask.end(body);
   else ask.end();
 }
 
-/** Opens a local Unix-socket HTTP server with bounded connections and custom CONNECT handling. */
+/** Opens a local Unix-socket HTTP server, or HTTPS when a certificate is given, with bounded connections and custom CONNECT handling. */
 export async function openUnixHttpServer(
   path: string,
   onRequest: (client: IncomingMessage, reply: ServerResponse) => void,
   onConnect: (request: IncomingMessage, socket: Duplex, head: Buffer) => void,
-  options?: { readonly maxHeaderSize?: number },
+  options?: {
+    readonly maxHeaderSize?: number;
+    readonly tls?: { readonly key: string; readonly cert: string };
+  },
 ): Promise<Outcome<() => void>> {
-  const server = createServer(options ?? {}, onRequest);
+  const { tls, ...limits } = options ?? {};
+  const server =
+    tls === undefined
+      ? createServer(limits, onRequest)
+      : createEncrypted({ ...limits, ...tls }, onRequest);
   server.on("connect", onConnect);
   server.maxConnections = MOST_CLIENTS;
   server.listen(path);

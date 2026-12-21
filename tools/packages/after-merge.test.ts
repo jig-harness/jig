@@ -148,7 +148,7 @@ async function withMerges(
       for (const repo of sources.github.repositories)
         Object.assign(repo, { baseBranch });
     }
-    const anchor = await provisionAnchor(postgres ?? "");
+    await using anchor = await provisionAnchor(postgres ?? "");
     writeFileSync(config.recoveryUrlFile, anchor.writer);
     writeFileSync(config.recoveryOperatorUrlFile, anchor.operator);
     program.run("provision", { sources });

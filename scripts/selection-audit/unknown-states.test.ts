@@ -1,9 +1,9 @@
 // Scope: states of a workflow run the selection audit does not recognise or
-// cannot read leave the evidence incomplete, never clean: a job status GitHub
-// does not report, a step whose outcome is unknown, a producer still running,
-// a job whose steps are not listed, a producer a workflow names differently
-// from its display name, and a producer the replayed revision's own workflow
-// names differently from the current one.
+// cannot read leave the evidence incomplete, never clean: an unrecognised
+// run conclusion or job status, a step whose outcome is unknown, a producer
+// still running, a job whose steps are not listed, a producer a workflow names
+// differently from its display name, and a producer the replayed revision's
+// own workflow names differently from the current one.
 import { afterAll, describe, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -25,7 +25,9 @@ import {
   producerEvidenceGaps,
 } from "./records.ts";
 import {
+  type ArtifactSummary,
   githubFullRunFetcher,
+  type FullRunOutcome,
   producerJobsAtRevision,
   replayCommits,
 } from "./replay.ts";
@@ -378,6 +380,146 @@ describe("a producer a workflow does not give a display name", () => {
   });
 });
 
+const emptySelection: ComputedSelection = {
+  changedFiles: [],
+  areas: [],
+  wholeTestSuite: false,
+  testDirs: [],
+  testFiles: [],
+  separateSuiteDirs: [],
+  selectedSeparateSuiteDirs: [],
+  allPackages: false,
+  packages: [],
+  packageTasks: [],
+};
+
+describe("a completed full run's conclusion", () => {
+  const candidate = {
+    sha: "a".repeat(40),
+    parent: "b".repeat(40),
+    subject: "feat: x",
+  };
+
+  function replayConclusion(conclusion: string) {
+    const responses = new Map([
+      [
+        `repos/example/repo/actions/workflows/gates.yml/runs?head_sha=${candidate.sha}&event=push&branch=main&per_page=100`,
+        {
+          total_count: 1,
+          workflow_runs: [{ id: 5, status: "completed", conclusion }],
+        },
+      ],
+      [
+        "repos/example/repo/actions/runs/5/artifacts?per_page=100",
+        {
+          total_count: 1,
+          artifacts: [{ id: 7, name: "selection-audit-results-linux" }],
+        },
+      ],
+      [
+        "repos/example/repo/actions/runs/5/attempts/1/jobs?per_page=100",
+        { total_count: 0, jobs: [] },
+      ],
+    ]);
+    const calls: string[] = [];
+    const api: GhTransport = ([path = ""]) => {
+      calls.push(path);
+      const body = responses.get(path);
+      if (!body)
+        return { ok: false, stdout: "", stderr: "unexpected API request" };
+      return { ok: true, stdout: JSON.stringify(body), stderr: "" };
+    };
+    const downloads: Array<readonly ArtifactSummary[]> = [];
+    const fetcher = githubFullRunFetcher(
+      "example/repo",
+      api,
+      "token",
+      undefined,
+      {
+        download: (_repository, artifacts) => {
+          downloads.push(artifacts);
+          return { failures: recorded(LEG), gaps: [] };
+        },
+      },
+    );
+    return {
+      result: replayCommits(
+        ".",
+        [candidate],
+        fetcher,
+        new Map([[candidate.sha, emptySelection]]),
+      ),
+      calls,
+      downloads,
+    };
+  }
+
+  test.each(["some_new_value", "neutral", "skipped"])(
+    "a completed run with conclusion %s leaves the replay unverified",
+    (conclusion) => {
+      const { result, calls, downloads } = replayConclusion(conclusion);
+      expect(result.entries[0]?.fullRun.status).toBe("unknown");
+      expect(result.unverified).toHaveLength(1);
+      expect(result.unverified[0]?.reason).toBe(
+        `full run 5 has an unrecognised conclusion \`"${conclusion}"\``,
+      );
+      expect(result.entries[0]?.comparison).toBeUndefined();
+      expect(calls).toHaveLength(1);
+      expect(downloads).toEqual([]);
+    },
+  );
+
+  test("a conclusion is shown as bounded literal text", () => {
+    const long = `**bold** ${"x".repeat(400)}`;
+    const { result } = replayConclusion(long);
+    const reason = result.unverified[0]?.reason ?? "";
+    expect(reason).toStartWith(
+      'full run 5 has an unrecognised conclusion `"**bold** xxx',
+    );
+    expect(reason).toEndWith("...`");
+    expect(reason.length).toBeLessThan(400);
+  });
+
+  test("an unknown outcome without a gap still leaves the replay unverified", () => {
+    const unknown: FullRunOutcome = { status: "unknown" };
+    const result = replayCommits(
+      ".",
+      [candidate],
+      () => unknown,
+      new Map([[candidate.sha, emptySelection]]),
+    );
+    expect(result.unverified).toHaveLength(1);
+    expect(result.unverified[0]?.reason).toBe(
+      "the full run's conclusion could not be classified",
+    );
+  });
+
+  test.each([
+    "failure",
+    "cancelled",
+    "timed_out",
+    "action_required",
+    "startup_failure",
+    "stale",
+  ])("a completed run with conclusion %s is compared", (conclusion) => {
+    const { result, downloads } = replayConclusion(conclusion);
+    expect(result.entries[0]?.fullRun.status).toBe("failed");
+    expect(result.entries[0]?.comparison?.missedTests).toHaveLength(1);
+    expect(downloads).toEqual([
+      [{ id: 7, name: "selection-audit-results-linux" }],
+    ]);
+  });
+
+  test("a successful run passes without comparing failure records", () => {
+    const { result, calls, downloads } = replayConclusion("success");
+    expect(result.entries[0]?.fullRun.status).toBe("passed");
+    expect(result.unverified).toEqual([]);
+    expect(result.entries[0]?.comparison).toBeUndefined();
+    expect(calls).toHaveLength(1);
+    expect(downloads).toEqual([]);
+  });
+});
+
 describe("a replay reads each commit's own workflow definition", () => {
   const WORKFLOW = "  gates:\n    name: %NAME%\n    steps:\n";
   const workflow = (name: string): string =>
@@ -385,19 +527,6 @@ describe("a replay reads each commit's own workflow definition", () => {
   const OLD = "gates (linux, tests 1)";
   const RENAMED = "checks (linux, tests 1)";
   const OTHER = "gates (linux, checks)";
-  const emptySelection: ComputedSelection = {
-    changedFiles: [],
-    areas: [],
-    wholeTestSuite: false,
-    testDirs: [],
-    testFiles: [],
-    separateSuiteDirs: [],
-    selectedSeparateSuiteDirs: [],
-    allPackages: false,
-    packages: [],
-    packageTasks: [],
-  };
-
   /** A repository whose replayed commit names its producer OLD and whose head renames it. */
   function repoWith(replayedWorkflow: string | undefined) {
     const repo = createFixtureRepo();

@@ -992,6 +992,22 @@
       "description": "host.capacity reply carrying a shared multi-contributor host with null ownerPrincipalId, unresolvedEffectCount and rolling metrics24h"
     },
     {
+      "path": "accepted/host-capacity-unreported.json",
+      "schemaRef": "viewer.schema.json#/$defs/hostCapacityReply",
+      "expect": "accept",
+      "description": "Shared and personal hosts with no slot report carry three null counts"
+    },
+    {
+      "path": "rejected/host-capacity-mixed-counts.json",
+      "schemaRef": "viewer.schema.json#/$defs/hostCapacityReply",
+      "expect": "reject",
+      "description": "A slot report cannot mix a numeric count and unknown counts",
+      "expectedKeywords": [
+        "oneOf"
+      ],
+      "expectedInstancePath": "/payload/items/0"
+    },
+    {
       "path": "rejected/work-list-host-ids-exceeds-20.json",
       "schemaRef": "viewer.schema.json#/$defs/workListRequest",
       "expect": "reject",
