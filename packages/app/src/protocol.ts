@@ -12,6 +12,7 @@ type Route =
   | "viewer.changes"
   | "work.list"
   | "work.show"
+  | "merge.show"
   | "work.publication.show"
   | "host.capacity"
   | "receipt.get"
@@ -22,6 +23,8 @@ type Route =
 
 /** Calls that change Hub state, which carry the session's synchronizer token. */
 export type Mutation =
+  | "merge.wish"
+  | "merge.withdraw"
   | "work.publication.decide"
   | "work.retry"
   | "work.hold"
@@ -41,6 +44,9 @@ const limits: Record<
   "viewer.changes": [40_000, 4_194_304],
   "work.list": [5_000, 1_048_576],
   "work.show": [5_000, 1_048_576],
+  "merge.show": [5_000, 1_048_576],
+  "merge.wish": [5_000, 16_384],
+  "merge.withdraw": [5_000, 16_384],
   "work.publication.show": [2_000, 1_048_576],
   "work.publication.decide": [5_000, 16_384],
   "host.capacity": [2_000, 1_048_576],

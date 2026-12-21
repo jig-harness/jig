@@ -32,7 +32,8 @@ function matchesPush(
 }
 
 /** The approval is for this immutable record. Dashboard approval went
- * through the Hub when the push was consumed, so use its journaled decision. */
+ * through the Hub when the push was consumed, so use its journaled decision.
+ * A pickup with no protected file is published without one. */
 export function savedApproval(
   claim: PublicationClaim,
   publication: Publication,
@@ -50,7 +51,9 @@ export function savedApproval(
     push.request.target.publicationDecisionId ===
       publication.dashboardApproval(prepared.id) &&
     ["handed-over", "applied", "uncertain"].includes(push.step);
-  return publication.approved(prepared.id) || dashboard
+  // A pickup that changes no protected file needs nobody's approval.
+  const unasked = prepared.protectedFiles?.length === 0;
+  return publication.approved(prepared.id) || dashboard || unasked
     ? { prepared, push }
     : undefined;
 }
