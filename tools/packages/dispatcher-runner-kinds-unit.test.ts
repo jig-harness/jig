@@ -230,15 +230,25 @@ describe("runner kinds sign-in isolation and skip recovery", () => {
     // A claude runner without signIn preserves unit ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN + ANTHROPIC_BASE_URL.
     const claudeFile = join(scratch, "claude-sign-in.env");
     writeFileSync(claudeFile, `${CLAUDE_SIGN_IN}=of-its-own\n`);
+    const boundClaudeFile = join(scratch, "claude-bound.env");
+    writeFileSync(
+      boundClaudeFile,
+      `${CLAUDE_SIGN_IN}=bound-token\nANTHROPIC_BASE_URL=https://bound.example/anthropic\n`,
+    );
     const signedClaude: Runner = {
       ...claude,
       name: "claude-own",
       signIn: claudeFile,
     };
+    const boundClaude: Runner = {
+      ...claude,
+      name: "claude-bound",
+      signIn: boundClaudeFile,
+    };
     const unitApiRunners = openRunners({
       config: {
         harness: harness(limits("unknown", null)),
-        runners: [claude, signedClaude, custom, codex],
+        runners: [claude, signedClaude, boundClaude, custom, codex],
       },
       unitSignIn: {
         [CLAUDE_SIGN_IN]: "of-the-unit",
@@ -256,10 +266,14 @@ describe("runner kinds sign-in isolation and skip recovery", () => {
       ANTHROPIC_AUTH_TOKEN: "unit-auth",
       ANTHROPIC_BASE_URL: "https://unit-gateway.example/anthropic",
     });
-    // A claude runner with signIn and no baseUrl keeps only its own token plus any unit ANTHROPIC_BASE_URL.
+    // A claude runner with its own signIn file NEVER inherits unit ANTHROPIC_BASE_URL.
     expect(await unitApiRunners.ready(signedClaude, signal)).toEqual({
       [CLAUDE_SIGN_IN]: "of-its-own",
-      ANTHROPIC_BASE_URL: "https://unit-gateway.example/anthropic",
+    });
+    // A claude signIn file may explicitly bind an https ANTHROPIC_BASE_URL to that runner alone.
+    expect(await unitApiRunners.ready(boundClaude, signal)).toEqual({
+      [CLAUDE_SIGN_IN]: "bound-token",
+      ANTHROPIC_BASE_URL: "https://bound.example/anthropic",
     });
     // A claude runner with baseUrl overrides unit ANTHROPIC_BASE_URL with its own.
     expect(await unitApiRunners.ready(custom, signal)).toEqual({
