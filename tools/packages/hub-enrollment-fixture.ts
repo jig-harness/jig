@@ -143,6 +143,7 @@ export async function openHub(
     >[0]["offeredTarget"];
     /** Overrides the live feed when a test scripts offer delivery. */
     readonly feed?: HubHandler;
+    readonly withoutDeclines?: boolean;
     readonly status?: (handle: HubHandler) => HubHandler;
     readonly wrapLog?: (log: HostedRecoveryLog) => HostedRecoveryLog;
     /** What the configuration says about connectors, and the Hub's readers. */
@@ -197,6 +198,11 @@ export async function openHub(
         ? { "host.status": options.status(status) }
         : {}),
     };
+  }
+
+  function hostHandlers(handlers: Readonly<Record<string, HubHandler>> = {}) {
+    const { "work.decline": _, ...earlierHost } = handlers;
+    return options.withoutDeclines ? earlierHost : handlers;
   }
 
   async function start(
@@ -320,7 +326,7 @@ export async function openHub(
       handlers: {
         ...identity.handlers,
         host: {
-          ...identity.handlers.host,
+          ...hostHandlers(identity.handlers.host),
           ...hostOffers.handlers,
           ...connectors.handlers,
           ...hostOverrides(identity.handlers.host),

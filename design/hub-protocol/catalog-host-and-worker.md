@@ -444,12 +444,12 @@ authority after any binding change.
 - **Allowed effects:** Eliminates offer-expiry wait latency when a host cannot accept work
 - **Transport / Route & Proof:** `POST /v1/work/decline` on `host` · Layer 1 `RFC 9421`; hub-signed reply (`work.declined`)
 - **Limits, Timeouts & Retries:** Body max 16 KiB; 2s deadline; safe idempotent retry
-- **Coded failure modes:** `invalid-request`, `signature-invalid`, `credential-revoked`, `outside-scope`, `stale-recovery-epoch`, `incarnation-fenced`, `not-found`, `recovery-paused`, `internal-defect`
+- **Coded failure modes:** `invalid-request`, `signature-invalid`, `credential-revoked`, `outside-scope`, `stale-recovery-epoch`, `incarnation-fenced`, `not-found`, `key-reused`, `grant-stale`, `stale-revision`, `quarantine-active`, `recovery-paused`, `hub-busy`, `internal-defect`
 
 The waiting work keeps the latest decline reason visible. Re-offering does
 not spend a try. An eligible host has a current grant for the repository,
 has polled its feed as required, has room, and has no decline that still
-stands for this work. The Hub considers the next eligible host as soon as the
+stands since the latest claim. The Hub considers the next eligible host as soon as the
 decline is recorded, including for explicit dispatch, repair and follow-up.
 
 | Decline reason | When the host can receive the work again |
@@ -463,6 +463,13 @@ A status sample that merely repeats the earlier facts leaves the decline in
 force. A single host can leave work waiting too. A duplicate decline returns
 its original recorded time. A late decline for a claimed, expired or
 superseded offer leaves the work as it is.
+
+A dispatcher reporting an account wall first sends the status for that work.
+The work's `unplacedWork.reason` may end with ` [account-walls:hhhhhhhh]`,
+where the eight lowercase hexadecimal digits select the eligible runners from
+the same sample's `accountWalls` array. The lowest bit selects the first
+entry. The Hub keeps those walls for the decline. A single eligible account
+recovering can release the work. The displayed reason omits the suffix.
 
 ## Boundary 5: Plugin, harness and worker
 

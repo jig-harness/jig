@@ -15,6 +15,7 @@ import type {
   PickupWork,
   RecoveredHubStorage,
 } from "../storage/index.ts";
+import { reofferDispatches } from "./dispatch.ts";
 import { type HostChoices, hostChoice, offerToHost } from "./host-choice.ts";
 import {
   type InTurn,
@@ -450,8 +451,7 @@ export function createPickups(options: PickupOptions) {
 }
 
 /** Evaluate after every decision of the Hub and at each stored deadline, until
- * the program stops. Without a pickup label on either source there is nothing
- * to evaluate. */
+ * the program stops. Explicit dispatches can wait without a pickup label. */
 export function startPickups(
   options: Omit<PickupOptions, "source" | "label"> & {
     readonly source: IssueSource | undefined;
@@ -473,33 +473,6 @@ export function startPickups(
   const stopping = new AbortController();
   const { signal } = stopping;
 
-  async function reofferDispatches(from: IssueSource) {
-    for (const previous of storage.declinedDispatches()) {
-      const { repo, workId } = previous;
-      const repository = from.repositories.find(
-        (candidate) => repoName(candidate) === repo,
-      );
-      if (
-        !repository ||
-        !hostChoice(storage, clock.wallMs()).pick(repo, undefined, workId).host
-      )
-        continue;
-      const bound = await from.scope.check(
-        repositorySubject(from, repository),
-        true,
-      );
-      if (bound.kind !== "served") continue;
-      await offerToHost(options, { repo, workId }, (host, lifetimeMs) =>
-        storage.reofferDispatch({
-          ...host,
-          previous,
-          offerId: options.random(16).toString("hex"),
-          lifetimeMs,
-        }),
-      );
-    }
-  }
-
   async function run(from: IssueSource): Promise<void> {
     let seen: number | undefined;
     let dueAtMs: number | null = null;
@@ -512,7 +485,7 @@ export function startPickups(
         ) {
           // Read before the evaluation, so one made during it counts as new.
           seen = decisions;
-          await reofferDispatches(from);
+          await reofferDispatches(options, from, signal);
           const due =
             githubLabel === undefined && linearLabel === undefined
               ? null

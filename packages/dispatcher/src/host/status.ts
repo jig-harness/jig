@@ -1,7 +1,10 @@
 // Scope: what this host tells the Hub of itself between attempts (OP-HOST-03):
 // its slots, and the runners it passes over. The newest sample replaces the
 // ones before it, so only that one is sent until it arrives.
-import type { HostStatusRequest } from "@jig/protocol/contract";
+import {
+  accountWallReason,
+  type HostStatusRequest,
+} from "@jig/protocol/contract";
 import { HubRefusal } from "@jig/protocol/enrollment-failure";
 import type { HostPorts } from "./attempt.ts";
 import { mayAnswerLater } from "./hub.ts";
@@ -38,7 +41,10 @@ export function statusReport(
   let paused = config.isPaused();
   let skipped: readonly Skip[] = [];
   /** Why no runner takes an offer, by its work, the newest last. */
-  const unplaced = new Map<string, string>();
+  const unplaced = new Map<
+    string,
+    { reason: string; accounts?: readonly string[] }
+  >();
   const waits = new Map<string, number>();
   let hasNews = false;
   let seq = 0;
@@ -51,6 +57,14 @@ export function statusReport(
   function facts(): Omit<Sample, "hostSampleSeq" | "sampledAtMs"> {
     const counts = seats.counts();
     const quotaBlockedUntilMs = budgets?.blockedUntil();
+    const accountWalls = skipped
+      .slice(0, 32)
+      .map(({ runner, why, untilMs }) => ({
+        provider: runner,
+        state: "exhausted" as const,
+        // No time ends a failed sign-in. Its owner does.
+        resetsAtMs: why === "limit" ? untilMs : null,
+      }));
     return {
       ...counts,
       ...(paused
@@ -71,18 +85,17 @@ export function statusReport(
             })),
           }
         : {}),
-      accountWalls: skipped.slice(0, 32).map(({ runner, why, untilMs }) => ({
-        provider: runner,
-        state: "exhausted",
-        // No time ends a failed sign-in. Its owner does.
-        resetsAtMs: why === "limit" ? untilMs : null,
-      })),
+      accountWalls,
       ...(unplaced.size
         ? {
-            unplacedWork: [...unplaced].map(([workId, reason]) => ({
-              workId,
-              reason,
-            })),
+            unplacedWork: [...unplaced].map(
+              ([workId, { reason, accounts }]) => ({
+                workId,
+                reason: accounts
+                  ? accountWallReason(reason, accountWalls, accounts)
+                  : reason,
+              }),
+            ),
           }
         : {}),
     };
@@ -151,16 +164,28 @@ export function statusReport(
     },
     /** Tell the Hub why no runner takes the work, or that one does now. False
      * when it heard the same before. */
-    place(workId: string, reason?: string, untilMs?: number): boolean {
+    place(
+      workId: string,
+      reason?: string,
+      untilMs?: number,
+      accounts?: readonly string[],
+    ): boolean {
       const sameWait = waits.get(workId) === untilMs;
       waits.delete(workId);
       if (untilMs !== undefined) waits.set(workId, untilMs);
       const [oldWait] = waits.keys();
       if (oldWait !== undefined && waits.size > MOST_UNPLACED)
         waits.delete(oldWait);
-      if (unplaced.get(workId) === reason && sameWait) return false;
+      const prior = unplaced.get(workId);
+      if (
+        prior?.reason === reason &&
+        prior?.accounts?.join(" ") === accounts?.join(" ") &&
+        sameWait
+      )
+        return false;
       unplaced.delete(workId);
-      if (reason) unplaced.set(workId, reason);
+      if (reason)
+        unplaced.set(workId, { reason, ...(accounts ? { accounts } : {}) });
       const [oldest] = unplaced.keys();
       if (oldest !== undefined && unplaced.size > MOST_UNPLACED)
         unplaced.delete(oldest);
@@ -171,6 +196,7 @@ export function statusReport(
     freed() {
       if (paused || skipped.length > 0) say(skipped);
     },
+    hasCurrentReport: () => reported === JSON.stringify(facts()),
     ended: () => sending,
   };
 }

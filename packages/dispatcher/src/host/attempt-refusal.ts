@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import type { HostPorts } from "./attempt.ts";
 import type { DeclineReason } from "./hub.ts";
 import { clip } from "./issue.ts";
@@ -18,7 +19,12 @@ export function offerRefusals(
   { config, refuses, log, linear, ledger }: HostPorts,
   seats: Seats,
   runners: Runners,
-  place: (workId: string, reason?: string, untilMs?: number) => boolean,
+  place: (
+    workId: string,
+    reason?: string,
+    untilMs?: number,
+    eligible?: readonly string[],
+  ) => boolean,
 ) {
   function unfit(offer: Offer, hasWorkflow: boolean): Decline | undefined {
     if (!ledger)
@@ -56,7 +62,8 @@ export function offerRefusals(
         "connector-unapproved",
         "This host has no approved connectors",
       );
-    if (!config.repositories[offer.repo])
+    const checkout = config.repositories[offer.repo];
+    if (!checkout || !existsSync(checkout))
       return refuse(
         offer,
         "workspace-unavailable",
@@ -106,8 +113,6 @@ export function offerRefusals(
         !outsideRoute(runner, route),
     );
     const untilMs = runners.capacityUntil(candidates);
-    if (place(workId, detail, untilMs) && detail)
-      log("runner-unavailable", { workId, reason: detail });
     // Account failures are remembered per runner even when another runner has room.
     const reason =
       candidates.length === 0
@@ -115,6 +120,21 @@ export function offerRefusals(
         : candidates.every((runner) => !runners.isUsable(runner))
           ? "account-wall"
           : "no-capacity";
+    const accounts =
+      reason === "account-wall"
+        ? candidates.map(({ name }) => name)
+        : undefined;
+    if (
+      place(
+        workId,
+        detail ??
+          (accounts ? "An eligible account is unavailable." : undefined),
+        untilMs,
+        accounts,
+      ) &&
+      detail
+    )
+      log("runner-unavailable", { workId, reason: detail });
     return { reason, legacy: "no-runner" };
   }
 

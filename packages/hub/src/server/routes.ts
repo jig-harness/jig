@@ -219,6 +219,7 @@ export function bodyLimit(listener: HubListener, path: string): number {
     case "/v1/join-status":
       return 4 * 1024;
     case "/v1/ack":
+    case "/v1/work/decline":
     case "/v1/join-redeem":
       return 16 * 1024;
     case "/v1/join":

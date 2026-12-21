@@ -116,7 +116,7 @@ export function hostLoadOperations(read: Queries, now: () => number) {
         declinedHosts(read, workId, hosts, safeInteger(now(), "Hub clock")),
       ),
 
-    /** How recently each host let an offer go unclaimed since the last claim. */
+    /** Expiry turns count pending or invalidated offers since the last claim. */
     expiredOfferTurns(workId: string): ReadonlyMap<string, number> {
       return readQuery(() => {
         const nowMs = safeInteger(now(), "Hub clock");

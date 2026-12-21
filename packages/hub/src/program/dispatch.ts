@@ -12,7 +12,7 @@ import {
 import type { StoredEnrollment } from "../storage/enrollment-records.ts";
 import type { RecoveredHubStorage } from "../storage/index.ts";
 import { RefusedCommand } from "./administration-input.ts";
-import { hostChoice, type NoHost } from "./host-choice.ts";
+import { hostChoice, type NoHost, offerToHost } from "./host-choice.ts";
 import {
   HOLD_LABEL,
   type InTurn,
@@ -21,6 +21,8 @@ import {
   pickupTerms,
   repoName,
   repositorySubject,
+  trackerBindingMatchesRepository,
+  trackerSubject,
 } from "./issue-offers.ts";
 import {
   bindHint,
@@ -172,7 +174,10 @@ export function createDispatch(options: DispatchOptions) {
     return { title: item.title, watermark };
   }
 
-  async function offer({ repo, number }: IssueName) {
+  async function offer(
+    { repo, number }: IssueName,
+    sourceAlreadyRead: boolean,
+  ) {
     const { source, repository } = await boundRepository(options.source, repo);
     const issue = issueWork(source.forgeId, repository.repositoryId, number);
     const { partition, target } = issue.source;
@@ -191,9 +196,14 @@ export function createDispatch(options: DispatchOptions) {
 
     for (let tries = 1; ; tries += 1) {
       checkFree();
-      checkRead(
-        await source.refresher.refresh({ partition, target }, signal, "pickup"),
-      );
+      if (!sourceAlreadyRead)
+        checkRead(
+          await source.refresher.refresh(
+            { partition, target },
+            signal,
+            "pickup",
+          ),
+        );
       const { title, watermark } = startable(partition, target);
       if (!base.ok) {
         const reason =
@@ -235,7 +245,97 @@ export function createDispatch(options: DispatchOptions) {
     }
   }
 
-  return (issue: IssueName) => inTurn(() => offer(issue));
+  return (issue: IssueName, sourceAlreadyRead = false) =>
+    inTurn(() => offer(issue, sourceAlreadyRead));
 }
 
 export type Dispatch = ReturnType<typeof createDispatch>;
+
+/** An explicit dispatch goes on waiting even without a pickup label. */
+export async function reofferDispatches(
+  options: DispatchOptions,
+  source: IssueSource,
+  signal: AbortSignal,
+): Promise<void> {
+  const { storage, clock, random } = options;
+  const dispatch = createDispatch({ ...options, source });
+  for (const previous of storage.declinedDispatches()) {
+    if (signal.aborted) return;
+    const { repo, workId, target } = previous;
+    if (target.targetKind !== "pickup") continue;
+    const repository = source.repositories.find(
+      (candidate) => repoName(candidate) === repo,
+    );
+    if (
+      !repository ||
+      !hostChoice(storage, clock.wallMs()).pick(repo, undefined, workId).host
+    )
+      continue;
+    if (!(await stillBound(source, repository, workId))) continue;
+    let stale = false;
+    await offerToHost(options, { repo, workId }, async (host, lifetimeMs) => {
+      const result = await storage.reofferDispatch({
+        ...host,
+        previous,
+        offerId: random(16).toString("hex"),
+        lifetimeMs,
+      });
+      stale = !result.ok && result.code === "stale-evidence";
+      return result;
+    });
+    const sourceTarget = issueWork(
+      source.forgeId,
+      repository.repositoryId,
+      target.itemId,
+    ).source;
+    if (
+      stale &&
+      workId.startsWith(`issue:${source.forgeId}:`) &&
+      storage.readUpToDate(sourceTarget)
+    ) {
+      // A newer source item needs the usual startability and managed base checks.
+      try {
+        await dispatch({ repo, number: target.itemId }, true);
+      } catch (error) {
+        if (!(error instanceof RefusedCommand)) throw error;
+      }
+    }
+  }
+}
+
+async function stillBound(
+  source: IssueSource,
+  repository: GithubRepository,
+  workId: string,
+): Promise<boolean> {
+  const repo = await source.scope.check(
+    repositorySubject(source, repository),
+    true,
+  );
+  if (repo.kind !== "served") return false;
+  const [, tracker, namespace] = workId.split(":");
+  if (tracker === source.forgeId) return namespace === repository.repositoryId;
+  const linear = source.linear;
+  if (
+    !linear ||
+    tracker !== linear.organizationId ||
+    !namespace ||
+    !linear.teams.some(
+      ({ teamId, repository: target }) =>
+        teamId === namespace && target.repositoryId === repository.repositoryId,
+    )
+  )
+    return false;
+  const bound = await source.scope.check(
+    trackerSubject(tracker, namespace),
+    true,
+  );
+  return (
+    bound.kind === "served" &&
+    trackerBindingMatchesRepository(
+      bound.trackerBinding,
+      source.forgeId,
+      repository,
+    )
+  );
+}

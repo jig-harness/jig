@@ -1,11 +1,15 @@
 import { expect, test } from "bun:test";
 import { REPO_ID } from "./hub-intake-fixture.ts";
 import { issueAnswer, list } from "./hub-read-fixture.ts";
-import type {
-  HostStatusRequest,
-  WorkDeclineRequest,
+import {
+  accountWallReason,
+  type HostStatusRequest,
+  type WorkDeclineRequest,
 } from "../../packages/protocol/src/contract/entry.ts";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
+import { hostHub } from "../../packages/dispatcher/src/host/hub.ts";
+import { createRecoveredWorkProjection } from "../../packages/hub/src/adapters/viewer/recovered-work-projection.ts";
+import type { ViewerReadContext } from "../../packages/hub/src/core/viewer/ports.ts";
 import { hostChoice } from "../../packages/hub/src/program/host-choice.ts";
 import { startPickups } from "../../packages/hub/src/program/pickups.ts";
 import { eventually } from "./dispatcher-host-fixture.ts";
@@ -16,6 +20,8 @@ import {
   ISSUE,
   type Offers,
   openOffers,
+  PARTITION,
+  TARGET,
   refusal,
   SCOPE,
   WORK_ID,
@@ -36,7 +42,7 @@ function decline(
     {
       kind: "work.decline",
       v: 1,
-      id: "declining",
+      id: randomUUID(),
       payload: {
         offerId,
         workId: WORK_ID,
@@ -71,13 +77,16 @@ test("a single policy decline survives retry, status and Hub restart", async () 
   const { hub, host, feed, scratch } = offers;
   await offers.join();
   const { offerId } = await offers.dispatch(ISSUE);
+  const first = await decline(offers, offerId);
+  expect(first).toMatchObject({ status: 200, kind: "work.declined" });
+  scratch.advance(1);
   expect(await decline(offers, offerId)).toMatchObject({
     status: 200,
-    kind: "work.declined",
+    payload: first.payload,
   });
-  expect(await decline(offers, offerId)).toMatchObject({
-    status: 200,
-    kind: "work.declined",
+  expect(await decline(offers, offerId, "draining")).toMatchObject({
+    status: 409,
+    payload: { code: "key-reused" },
   });
   await expect(offers.dispatch(ISSUE)).rejects.toEqual(
     refusal("policy-refused"),
@@ -111,6 +120,24 @@ test("a single policy decline survives retry, status and Hub restart", async () 
   expect(hub.hub.workItem(WORK_ID, [String(REPO_ID)])).toMatchObject({
     lastDecline: "policy-refused",
     order: { remaining: 1 },
+  });
+  const reads = createRecoveredWorkProjection({
+    storage: hub.hub,
+    repositories: [{ repositoryId: String(REPO_ID), repoId: ISSUE.repo }],
+    now: scratch.clock.now,
+  });
+  const result = await reads["work.show"]({ workId: WORK_ID }, {
+    access: { repositories: [ISSUE.repo], visibleHostIds: [] },
+    signal: new AbortController().signal,
+  } as unknown as ViewerReadContext);
+  expect(result).toMatchObject({
+    ok: true,
+    value: {
+      row: {
+        state: "waiting",
+        reason: expect.stringContaining("policy-refused"),
+      },
+    },
   });
 });
 
@@ -167,6 +194,7 @@ function status(
   hostSampleSeq: number,
   usableSlots: number,
   accountWalls: NonNullable<HostStatusRequest["payload"]["accountWalls"]> = [],
+  accounts?: readonly string[],
 ) {
   return signedBy(host.state.current(), hub.pin, scratch.clock, "/v1/status", {
     kind: "host.status",
@@ -180,6 +208,20 @@ function status(
       activeAttempts: 0,
       degraded: accountWalls.length !== 0,
       accountWalls,
+      ...(accounts
+        ? {
+            unplacedWork: [
+              {
+                workId: WORK_ID,
+                reason: accountWallReason(
+                  "Account wall.",
+                  accountWalls,
+                  accounts,
+                ),
+              },
+            ],
+          }
+        : {}),
     },
   })();
 }
@@ -243,4 +285,105 @@ test("a decline racing a claim changes only the offer or consumes exactly one tr
   const order = offers.hub.hub.workItem(WORK_ID, [String(REPO_ID)]);
   expect(order?.order?.remaining).toBe(claimed.ok ? 0 : 1);
   expect(order?.lastDecline).toBe(claimed.ok ? undefined : "policy-refused");
+});
+
+test("a new host process with room releases an earlier capacity decline", async () => {
+  await using offers = await openOffers();
+  await offers.join();
+  const id = offers.host.state.current().hostId;
+  expect(await status(offers, 1, 1)).toMatchObject({ status: 200 });
+  const { offerId } = await offers.dispatch(ISSUE);
+  expect(await decline(offers, offerId, "no-capacity")).toMatchObject({
+    status: 200,
+  });
+  expect(await status(offers, 2, 1)).toMatchObject({ status: 200 });
+  await expect(offers.dispatch(ISSUE)).rejects.toEqual(refusal("no-capacity"));
+  await offers.host.restart();
+  expect(await status(offers, 1, 1)).toMatchObject({ status: 200 });
+  expect(await offers.dispatch(ISSUE)).toMatchObject({ hostId: id });
+});
+
+test("one eligible account can clear the wall while another remains exhausted", async () => {
+  await using offers = await openOffers();
+  await offers.join();
+  const { offerId } = await offers.dispatch(ISSUE);
+  const wall = (provider: string) =>
+    ({ provider, state: "exhausted", resetsAtMs: null }) as const;
+  const accounts = ["codex", "claude"];
+  expect(
+    await status(
+      offers,
+      1,
+      1,
+      [wall("other"), ...accounts.map(wall)],
+      accounts,
+    ),
+  ).toMatchObject({ status: 200 });
+  expect(await decline(offers, offerId, "account-wall")).toMatchObject({
+    status: 200,
+  });
+  expect(
+    await status(offers, 2, 1, accounts.map(wall), accounts),
+  ).toMatchObject({ status: 200 });
+  await expect(offers.dispatch(ISSUE)).rejects.toEqual(refusal("account-wall"));
+  expect(await status(offers, 3, 1, [wall("claude")], accounts)).toMatchObject({
+    status: 200,
+  });
+  expect(await offers.dispatch(ISSUE)).toMatchObject({
+    hostId: offers.host.state.current().hostId,
+  });
+});
+
+test("an account decline without a reported wall leaves the offer claimable", async () => {
+  await using offers = await openOffers();
+  await offers.join();
+  const { offerId } = await offers.dispatch(ISSUE);
+  expect(await decline(offers, offerId, "account-wall")).toMatchObject({
+    payload: { code: "stale-revision" },
+  });
+  const served = await offers.feed.poll(null);
+  expect(await claim(offers, served)).toMatchObject({ ok: true });
+});
+
+test("an explicit dispatch is offered again when its issue changes", async () => {
+  await using offers = await openOffers();
+  await offers.join();
+  const { offerId } = await offers.dispatch(ISSUE);
+  expect(await decline(offers, offerId)).toMatchObject({ status: 200 });
+  offers.reads.answer("JigIssue", () =>
+    issueAnswer({ labels: list([{ name: "runner:codex" }]) }),
+  );
+  await offers.reads.refresher.refresh({
+    partition: PARTITION,
+    target: TARGET,
+  });
+  await using _scheduler = schedule(offers);
+  const next = await eventually(
+    "a re-offer for the changed issue",
+    async () => {
+      const served = await offers.feed.poll(null);
+      return served.events.length ? served : undefined;
+    },
+  );
+  expect(next.events[0]?.payload).toMatchObject({
+    workId: WORK_ID,
+    offerId: expect.not.stringMatching(offerId),
+  });
+});
+
+test("a dispatcher speaking to a Hub without the route can leave work to expire", async () => {
+  await using offers = await openOffers({ withoutDeclines: true });
+  await offers.join();
+  const { offerId, workId } = await offers.dispatch(ISSUE);
+  const host = hostHub(offers.host.state, offers.scratch.clock);
+  expect(
+    await host.decline(
+      { offerId, workId },
+      "policy-refused",
+      new AbortController().signal,
+    ),
+  ).toBe(false);
+  expect((await offers.feed.poll(null)).events).toHaveLength(1);
+  offers.scratch.advance(600_001);
+  expect((await offers.feed.poll(null)).events).toEqual([]);
 });

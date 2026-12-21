@@ -193,7 +193,7 @@ export async function runHost(
         Promise.resolve(status.ended()).then(() => true),
         pause(2_000, ending).then(() => false),
       ]);
-      if (!sent) return "refused-for-now";
+      if (!sent || !status.hasCurrentReport()) return "refused-for-now";
     }
     try {
       return (await hub.decline(offer, refusal.reason, ending))
@@ -202,6 +202,8 @@ export async function runHost(
     } catch (error) {
       if (ending.aborted) return "refused";
       if (mayAnswerLater(error)) return "refused-for-now";
+      if (error instanceof HubRefusal && error.code === "stale-revision")
+        return refusal.legacy;
       if (isDisowned(error)) throw error;
       log("decline-refused", { workId: offer.workId, reason: String(error) });
       return refusal.legacy;
@@ -214,12 +216,18 @@ export async function runHost(
       for (const offer of offers) {
         if (ending.aborted) break;
         const answer = await attempts.take(offer);
+        const free = seats.open();
+        const retryWithRoom =
+          free === "" ||
+          (typeof answer === "object" &&
+            "reason" in answer &&
+            answer.reason === "draining");
         const taken =
           typeof answer === "object" && "reason" in answer
             ? await decline(offer, answer)
             : answer;
         if (taken === "no-runner")
-          missed ??= config.isPaused() ? {} : { unless: seats.open() };
+          missed ??= retryWithRoom ? {} : { unless: free };
         else if (taken === "refused-for-now") isRefusedForNow = true;
         else {
           considered.add(offer.offerId);

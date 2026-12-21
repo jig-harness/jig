@@ -459,6 +459,7 @@ async function authenticateRequest(
 /** The paths whose own deadline is shorter than their lane's. */
 const PATH_DEADLINE_MS: Readonly<Record<string, number>> = {
   "/v1/join-redeem": 5_000,
+  "/v1/work/decline": 2_000,
   "/v1/intake/tracker": 5_000,
   "/v1/intake/forge": 5_000,
   "/v1/intake/ci": 5_000,

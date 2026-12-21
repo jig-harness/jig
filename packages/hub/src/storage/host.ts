@@ -3,6 +3,7 @@ import {
   type HostStatusRequest,
   isHostAckRequest,
   isHostStatusRequest,
+  unplacedReason,
 } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
 import {
@@ -121,7 +122,10 @@ export function hostWord(
   const unplaced = payload.unplacedWork?.find(
     ({ workId }) => workId === offered,
   )?.reason;
-  return { skipped, ...(unplaced ? { unplaced } : {}) };
+  return {
+    skipped,
+    ...(unplaced ? { unplaced: unplacedReason(unplaced) } : {}),
+  };
 }
 
 export function hostOperations<Result>(

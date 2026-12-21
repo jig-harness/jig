@@ -752,18 +752,23 @@ describe("Linear pickup offer rules (same rules as GitHub)", () => {
   });
 
   test.each<
-    [string, (() => Promise<{ labels: string[] }>) | undefined, string, string]
+    [
+      string,
+      (() => Promise<{ labels: string[] }>) | undefined,
+      "tool-mismatch" | "refused-for-now",
+      string,
+    ]
   >([
     [
       "on a host that reads no Linear issue",
       undefined,
-      "refused",
+      "tool-mismatch",
       "This host reads only GitHub issues for pickup",
     ],
     [
       "whose label names a runner the host does not have",
       async () => ({ labels: ["runner:other"] }),
-      "refused",
+      "tool-mismatch",
       "This host has no runner named other",
     ],
     [
@@ -795,7 +800,7 @@ describe("Linear pickup offer rules (same rules as GitHub)", () => {
           ...(readIssue ? { linear: { readIssue } as never } : {}),
           config: {
             runners: [runner],
-            repositories: { [REPO]: "/tmp/unused" },
+            repositories: { [REPO]: process.cwd() },
             registries: {},
             attempts: "/tmp/unused-attempts",
             unpublished: "/tmp/unused-unpublished",
@@ -840,7 +845,12 @@ describe("Linear pickup offer rules (same rules as GitHub)", () => {
         grantRevision: 1,
         offerExpiresAtMs: 1_765_900_600_000,
       });
-      expect(result).toBe(outcome as typeof result);
+      expect(result).toEqual(
+        outcome === "refused-for-now"
+          ? outcome
+          : { reason: outcome, legacy: "refused" },
+      );
+
       expect(claimed).toBe(0);
       expect(events).toContainEqual({
         event: "not-claimed",

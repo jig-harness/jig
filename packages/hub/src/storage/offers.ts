@@ -31,6 +31,7 @@ import {
   declinedHosts,
   recordDecline,
 } from "./offer-declines.ts";
+import { replayIdentity } from "./replay.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import {
   type HeldSources,
@@ -413,6 +414,14 @@ function replaceDeclined(
   return stored;
 }
 
+function offerSources(terms: OfferTerms): string[] {
+  const { workId, target, offerId, hostId, boot } = terms;
+  [workId, target, offerId, hostId, boot].forEach(identifier);
+  safeInteger(terms.evidenceRevision, "work evidence revision", 1);
+  safeInteger(terms.lifetimeMs, "offer lifetime", 1);
+  return offerBody(terms).inputs.map(({ partition }) => partition);
+}
+
 export function offerOperations(
   mutate: RecoveryMutation,
   read: Queries,
@@ -422,6 +431,7 @@ export function offerOperations(
   const viewerDispatch = viewerDispatchOperations(mutate, read, now, {
     held,
     heldTargets,
+    offerSources,
     obstacle,
     recordOffer,
   });
@@ -438,10 +448,19 @@ export function offerOperations(
       const sources = row
         ? decodeOffer(row.payload).inputs.map(({ partition }) => partition)
         : [];
+      const { offerId, workId, reason, hostId, nowMs } = input;
+      const identity = replayIdentity(
+        hostId,
+        "OP-HOST-21",
+        input,
+        { offerId, workId, reason },
+        nowMs,
+      );
       return mutate(
         "work",
         ["directory", hostPartition(input.hostId), ...sources],
-        (tx) => recordDecline(tx, decidedNow(input, now)),
+        (tx, opId) => recordDecline(tx, decidedNow(input, now), identity, opId),
+        { retryKey: identity.key },
       );
     },
 
@@ -485,11 +504,7 @@ export function offerOperations(
 
     /** Record one offer and its place in the host's feed in one decision. */
     offerWork(terms: OfferTerms) {
-      const { workId, target, offerId, hostId, boot } = terms;
-      [workId, target, offerId, hostId, boot].forEach(identifier);
-      safeInteger(terms.evidenceRevision, "work evidence revision", 1);
-      safeInteger(terms.lifetimeMs, "offer lifetime", 1);
-      const sources = offerBody(terms).inputs.map((input) => input.partition);
+      const sources = offerSources(terms);
       return mutate("work", ["directory", ...sources], (tx) =>
         decide(tx, terms, safeInteger(now(), "Hub clock"), held),
       );

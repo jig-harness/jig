@@ -83,7 +83,7 @@ export function leaseHandlers(
         throw new RequestRefusal("invalid-request");
       const host = callingHost(request);
       const { value: recordedAtMs } = granted(
-        await hub.declineOffer({ ...host, ...message.payload }),
+        await hub.declineOffer({ ...host, ...message.payload, id: message.id }),
       );
       return reply(context, message, "work.declined", {
         offerId: message.payload.offerId,

@@ -235,8 +235,12 @@ export function hostAttempts(
   shutdown: AbortSignal,
   /** Tells the Hub why no runner takes a work, or that one does. False when it
    * knew that. */
-  place: (workId: string, reason?: string, untilMs?: number) => boolean = () =>
-    true,
+  place: (
+    workId: string,
+    reason?: string,
+    untilMs?: number,
+    eligible?: readonly string[],
+  ) => boolean = () => true,
 ) {
   const { config, hub, slots, clock, log } = ports;
   const { refuse, unfit, unroutable, unavailableRunner } = offerRefusals(
