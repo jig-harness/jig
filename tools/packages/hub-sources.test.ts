@@ -44,6 +44,38 @@ function unanswered(signal: AbortSignal | null | undefined) {
   return promise;
 }
 
+const NULL_BODY_STATUSES = new Set([101, 204, 205, 304]);
+
+/** A response body stream that keeps the loopback flight counter held until the
+ * caller finishes reading or cancels it, so `settle` never lets scripted time
+ * outrun an in-progress stream read. */
+function trackedBody(
+  bytes: Uint8Array,
+  onDone: () => void,
+): ReadableStream<Uint8Array> {
+  let sent = false;
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    onDone();
+  };
+  return new ReadableStream({
+    pull(controller) {
+      if (!sent) {
+        sent = true;
+        if (bytes.byteLength > 0) controller.enqueue(bytes);
+        return;
+      }
+      controller.close();
+      release();
+    },
+    cancel() {
+      release();
+    },
+  });
+}
+
 type Changes = (
   sources: ReturnType<typeof sourcesConfig>,
 ) => Record<string, unknown>;
@@ -83,6 +115,14 @@ async function open(
   let inFlight = 0;
   let idle = Promise.withResolvers<void>();
   idle.resolve();
+  const trackStart = () => {
+    if (inFlight === 0) idle = Promise.withResolvers<void>();
+    inFlight += 1;
+  };
+  const trackDone = () => {
+    inFlight -= 1;
+    if (inFlight === 0) idle.resolve();
+  };
   const intake = connectSources({
     config: readSources(change(sources)),
     secrets: SECRETS,
@@ -96,8 +136,8 @@ async function open(
         credential: new Headers(init.headers).get("authorization"),
       });
       if (options.silent) return unanswered(init.signal);
-      if (inFlight === 0) idle = Promise.withResolvers<void>();
-      inFlight += 1;
+      trackStart();
+      let bodyTracked = false;
       const { host, pathname, search } = new URL(url);
       return fetch(
         new URL(
@@ -107,7 +147,14 @@ async function open(
         init,
       )
         .then(async (response) => {
-          const body = await response.arrayBuffer();
+          const bytes = new Uint8Array(await response.arrayBuffer());
+          const hasBody =
+            response.body !== null && !NULL_BODY_STATUSES.has(response.status);
+          let body: ReadableStream<Uint8Array> | null = null;
+          if (hasBody) {
+            bodyTracked = true;
+            body = trackedBody(bytes, trackDone);
+          }
           return new Response(body, {
             status: response.status,
             statusText: response.statusText,
@@ -115,8 +162,7 @@ async function open(
           });
         })
         .finally(() => {
-          inFlight -= 1;
-          if (inFlight === 0) idle.resolve();
+          if (!bodyTracked) trackDone();
         });
     },
     onDefect: (defect) => defects.push(defect),
@@ -169,6 +215,7 @@ async function open(
     },
     /** Let the Hub's time pass until `check` holds. */
     async pass(check: () => boolean, limitMs: number) {
+      await settle();
       for (let passed = 0; passed < limitMs; passed += 1_000) {
         if (check()) return passed;
         await clock.advance(1_000);

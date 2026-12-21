@@ -27,6 +27,9 @@ import {
 
 const root = new URL("../..", import.meta.url).pathname;
 const STORAGE = "packages/hub/src/storage";
+/** Full replay gates run every recorded case against on-disk SQLite and
+ * recovery-log files; the 30 s default expires under CI disk contention. */
+const GATE_TIMEOUT_MS = 90_000;
 let cases: ReplayCase[];
 
 beforeAll(async () => {
@@ -87,28 +90,32 @@ test.each([
   },
 );
 
-test("storage that keeps the exclusive target after a burn settlement fails the gate", async () => {
-  const report = await withMutation(
-    [
-      {
-        file: `${STORAGE}/settlement.ts`,
-        find: "UPDATE exclusive_target SET reservation=NULL",
-        replace: "UPDATE exclusive_target SET reservation=reservation",
-      },
-    ],
-    (module) =>
-      runGate({
-        root,
-        storage: module,
-        skip: ["evidence", "contract-cases", "faults", "archive"],
-      }),
-  );
-  expect(report.ok).toBe(false);
-  const failures = report.stages.flatMap((s) => s.failures);
-  expect(failures.join("\n")).toMatch(
-    /lost_reply_crash_recover step 11 .*durable.*"targetHeldBy":null.*observed.*"targetHeldBy":0/,
-  );
-});
+test(
+  "storage that keeps the exclusive target after a burn settlement fails the gate",
+  async () => {
+    const report = await withMutation(
+      [
+        {
+          file: `${STORAGE}/settlement.ts`,
+          find: "UPDATE exclusive_target SET reservation=NULL",
+          replace: "UPDATE exclusive_target SET reservation=reservation",
+        },
+      ],
+      (module) =>
+        runGate({
+          root,
+          storage: module,
+          skip: ["evidence", "contract-cases", "faults", "archive"],
+        }),
+    );
+    expect(report.ok).toBe(false);
+    const failures = report.stages.flatMap((s) => s.failures);
+    expect(failures.join("\n")).toMatch(
+      /lost_reply_crash_recover step 11 .*durable.*"targetHeldBy":null.*observed.*"targetHeldBy":0/,
+    );
+  },
+  GATE_TIMEOUT_MS,
+);
 
 test("storage that refuses every reservation catches no seeded fault", async () => {
   const refuseAll: Replacement[] = [
@@ -357,18 +364,22 @@ test("an escalation after the revocation stops at the declared boundary", async 
   expect(run.steps.flatMap((s) => s.differences)).toEqual([]);
 });
 
-test("cases without the faulty controls fail the gate", async () => {
-  const report = await runGate({
-    root,
-    cases: cases.filter((c) => c.fault === "none"),
-    writing: true,
-    skip: ["evidence", "contract-cases"],
-  });
-  expect(report.ok).toBe(false);
-  expect(formatReport(report)).toContain(
-    "the cases hold no control that shows bareReadSettles",
-  );
-});
+test(
+  "cases without the faulty controls fail the gate",
+  async () => {
+    const report = await runGate({
+      root,
+      cases: cases.filter((c) => c.fault === "none"),
+      writing: true,
+      skip: ["evidence", "contract-cases"],
+    });
+    expect(report.ok).toBe(false);
+    expect(formatReport(report)).toContain(
+      "the cases hold no control that shows bareReadSettles",
+    );
+  },
+  GATE_TIMEOUT_MS,
+);
 
 const throwing = () =>
   answering("consumeEffect", async () => {
@@ -387,27 +398,31 @@ test("a throw inside a step names the layer, case, step and operation", async ()
   expect(error.cause).toMatchObject({ message: "the disk is gone" });
 });
 
-test("a stage that throws fails with its message and the report still prints", async () => {
-  const report = await runGate({
-    root,
-    storage: throwing(),
-    skip: ["evidence", "contract-cases"],
-  });
-  expect(report.ok).toBe(false);
-  expect(report.stages.map((s) => s.name)).toEqual([
-    "cases",
-    "contract-replay",
-    "storage-replay",
-    "host-revocation",
-    "faults",
-    "archive",
-  ]);
-  const text = formatReport(report);
-  expect(text).toContain(
-    "FAIL [storage-replay] storage successful_launch step 2 (effect.consume): the disk is gone",
-  );
-  expect(text).toEndWith("FAILED");
-});
+test(
+  "a stage that throws fails with its message and the report still prints",
+  async () => {
+    const report = await runGate({
+      root,
+      storage: throwing(),
+      skip: ["evidence", "contract-cases"],
+    });
+    expect(report.ok).toBe(false);
+    expect(report.stages.map((s) => s.name)).toEqual([
+      "cases",
+      "contract-replay",
+      "storage-replay",
+      "host-revocation",
+      "faults",
+      "archive",
+    ]);
+    const text = formatReport(report);
+    expect(text).toContain(
+      "FAIL [storage-replay] storage successful_launch step 2 (effect.consume): the disk is gone",
+    );
+    expect(text).toEndWith("FAILED");
+  },
+  GATE_TIMEOUT_MS,
+);
 
 test("a field neither observed nor declared is a failure, and so is a stale declaration", async () => {
   const subject = storageSubject(storage);
