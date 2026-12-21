@@ -17,6 +17,7 @@ import {
   issueLabels,
   pullFacts,
 } from "./github-facts.ts";
+import { issuePriority } from "./github-priority.ts";
 import {
   BASE_QUERY,
   COMMIT_QUERY,
@@ -105,6 +106,7 @@ type Found = {
   readonly repo: string;
   readonly partial: boolean;
   readonly policy: unknown;
+  readonly priority: number | null | undefined;
 };
 type Located = Found | Extract<TargetAnswer, { readonly kind: "absent" }>;
 
@@ -147,8 +149,11 @@ function locate(
   if (!enclosing) return unread("not-visible");
   // GitHub reports a file that the commit does not hold as an error. That is a
   // whole answer: the base has no policy of its own.
-  const errors = answerErrors(answer).filter(
-    (error) => !missing(error, POLICY_FILE),
+  const allErrors = answerErrors(answer);
+  const optional =
+    field === "issue" ? allErrors.filter(issuePriorityError) : [];
+  const errors = allErrors.filter(
+    (error) => !missing(error, POLICY_FILE) && !optional.includes(error),
   );
   const path = ["repository", field];
   const found = object(enclosing[field]);
@@ -162,6 +167,10 @@ function locate(
           item,
           repo,
           partial: errors.length > 0,
+          priority:
+            field === "issue"
+              ? readIssuePriority(enclosing, item, optional)
+              : undefined,
           policy: policyFile === null ? null : object(policyFile)?.object,
         })
       : unread("invalid-reply");
@@ -202,6 +211,8 @@ interface Session {
 }
 
 const address = ({ owner, name }: GithubRepository) => ({ owner, name });
+const issuePolicyRef = ({ baseBranch }: GithubRepository) =>
+  `${baseBranch === undefined ? "HEAD" : `refs/heads/${baseBranch}`}:.config/jig.yaml`;
 
 /** Ask for one item and find it in the answer. */
 async function seek(
@@ -452,13 +463,17 @@ async function readIssue(
 ): Promise<ReadOutcome<TargetAnswer>> {
   const located = await seek(
     session,
-    { operation: "JigIssue", query: ISSUE_QUERY, variables: { number } },
+    {
+      operation: "JigIssue",
+      query: ISSUE_QUERY,
+      variables: { number, policy: issuePolicyRef(session.repository) },
+    },
     { field: "issue", id: "number", value: number },
   );
   if (!located.ok) return located;
   if (located.value.kind === "absent") return ok(located.value);
-  const { item } = located.value;
-  const facts = issueFacts(item, factContext(session, located.value));
+  const { item, priority } = located.value;
+  const facts = issueFacts(item, factContext(session, located.value), priority);
   return facts ? ok(facts) : unread("invalid-reply");
 }
 
@@ -566,6 +581,7 @@ export interface ListedIssues {
     readonly updatedAtMs: number;
     /** All its labels, or null when the source did not list them all. */
     readonly labels: readonly string[] | null;
+    readonly priority?: number | null;
   }[];
   readonly next: string | null;
 }
@@ -590,19 +606,59 @@ export interface GithubReader extends SourceReader {
   knownBase?(repository: GithubRepository): ManagedBase | undefined;
 }
 
-function listedIssue(node: unknown) {
+type GraphqlError = ReturnType<typeof answerErrors>[number];
+
+const priorityPolicyError = ({ path }: GraphqlError) =>
+  path[0] === "repository" && path[1] === "priorityPolicy";
+
+function issuePriorityError(error: GraphqlError) {
+  const [root, key, field] = error.path;
+  return (
+    priorityPolicyError(error) ||
+    (root === "repository" && key === "issue" && field === "issueFieldValues")
+  );
+}
+
+function readIssuePriority(
+  repository: Json,
+  issue: Json,
+  errors: readonly GraphqlError[],
+) {
+  const rank = issuePriority(
+    errors.some(priorityPolicyError) ? null : repository.priorityPolicy,
+  );
+  return errors.some(({ path }) => path[1] === "issue") ? null : rank(issue);
+}
+
+function failedListedPriority({ path }: GraphqlError) {
+  const [root, key, field, index, listField] = path;
+  return root === "repository" &&
+    key === "issues" &&
+    field === "nodes" &&
+    typeof index === "number" &&
+    listField === "issueFieldValues"
+    ? index
+    : undefined;
+}
+
+function listedIssue(
+  node: unknown,
+  rank: ReturnType<typeof issuePriority>,
+  denied: boolean,
+) {
   const issue = object(node);
   const number = itemNumber(issue?.number);
   const updatedAtMs = instantMs(issue?.updatedAt);
-  return !issue || number === undefined || updatedAtMs === undefined
-    ? []
-    : [
-        {
-          itemId: String(number),
-          updatedAtMs,
-          labels: issueLabels(issue) ?? null,
-        },
-      ];
+  if (!issue || number === undefined || updatedAtMs === undefined) return [];
+  const priority = denied ? null : rank(issue);
+  return [
+    {
+      itemId: String(number),
+      updatedAtMs,
+      labels: issueLabels(issue) ?? null,
+      ...(priority === undefined ? {} : { priority }),
+    },
+  ];
 }
 
 async function listOpenIssues(
@@ -616,6 +672,7 @@ async function listOpenIssues(
     variables: {
       ...address(repository),
       cursor,
+      policy: issuePolicyRef(repository),
       ref: `refs/heads/${repository.baseBranch ?? "HEAD"}`,
     },
   });
@@ -626,12 +683,22 @@ async function listOpenIssues(
   if (base.ok) onBase?.(base.value);
   const nodes = nodesOf(enclosing.issues);
   const next = nextCursor(enclosing.issues);
-  const issues = nodes?.flatMap(listedIssue);
-  // An issue this answer hides would look closed.
+  const errors = answerErrors(answer.value);
+  const failed = new Set(errors.map(failedListedPriority));
+  const rank = issuePriority(
+    errors.some(priorityPolicyError) ? null : enclosing.priorityPolicy,
+  );
+  const issues = nodes?.flatMap((node, index) =>
+    listedIssue(node, rank, failed.has(index)),
+  );
+  // A missing issue can look closed, but a missing priority leaves it visible.
   return issues &&
     issues.length === nodes?.length &&
     next !== undefined &&
-    answerErrors(answer.value).length === 0
+    errors.every(
+      (error) =>
+        priorityPolicyError(error) || failedListedPriority(error) !== undefined,
+    )
     ? ok({ issues, next })
     : unread("incomplete-read");
 }
