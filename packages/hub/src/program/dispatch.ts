@@ -142,7 +142,6 @@ export function createDispatch(options: DispatchOptions) {
 
   async function offer({ repo, number }: IssueName) {
     const { source, repository } = await boundRepository(options.source, repo);
-    const host = chosenHost(storage, repo, clock.wallMs());
     const issue = issueWork(source.forgeId, repository.repositoryId, number);
     const { partition, target } = issue.source;
     const { workId } = issue.work;
@@ -154,6 +153,7 @@ export function createDispatch(options: DispatchOptions) {
     }
 
     checkFree();
+    const host = chosenHost(storage, repo, clock.wallMs());
     const signal = AbortSignal.timeout(READ_MS);
     const base = await source.reader.base(repository, signal);
 

@@ -1,12 +1,12 @@
 ### Added
 
 - A hosted Hub offers work to more than one enrolled host. Each issue, repair
-  round and follow-up goes to one host whose grant names its repository, that
-  has connected with that grant and has a free slot among those approved at its
-  enrollment; a round or follow-up prefers the host of the work's last attempt.
-  With several hosts, one that has not asked for its feed in two minutes gets
-  nothing new. `dispatch` refuses with `hosts-busy` when no such host has a
-  free slot, and no longer with `several-hosts`.
+  round and follow-up goes to one host whose grant names its repository and
+  that has connected with that grant; a round or follow-up prefers the host of
+  the work's last attempt. With several hosts, a host also needs a free slot
+  among those approved at its enrollment, and one that has not asked for its
+  feed in two minutes gets nothing new. `dispatch` refuses with `hosts-busy`
+  when no such host may take the issue, and no longer with `several-hosts`.
 
 ### Fixed
 

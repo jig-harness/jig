@@ -394,7 +394,7 @@ That host finds the offer in its feed. A refusal stores no offer and names the r
 | `not-bound`, `binding-unverified` | The configuration does not name the repository, its source binding gives it to another Hub, or the binding could not be verified now. |
 | `no-host`, `outside-scope` | No host is enrolled, or no host's grant names the repository. |
 | `grant-unavailable` | No host whose grant names the repository has connected with its current grant, or, with several hosts, asked for its feed in the last two minutes. |
-| `hosts-busy` | Each host that may serve the repository has no free slot. |
+| `hosts-busy` | With several hosts, each host that may serve the repository has no free slot; or each one reported that none of its runners can start an agent. |
 | `not-found`, `closed`, `held`, `work-held` | The issue does not exist or is not open, has the label `jig:hold`, or was held or stopped in the Hub. |
 | `already-offered`, `already-claimed` | A host can still claim an earlier offer, or works on the issue. |
 | `work-completed`, `already-published`, `attempts-exhausted` | An attempt completed or published the work, or the issue has spent its attempt budget. |
@@ -444,8 +444,9 @@ host ([Several hosts](#several-hosts)) unless one of these holds it:
   starts an issue once;
 - the recovery quarantine, a binding that is not verified, or no connected host
   with a grant for the repository;
-- no such host with a free slot (`capacity-limit`). The Hub looks again within
-  a minute, since a slot frees or a host returns without a decision of its own.
+- with several hosts, no such host with a free slot (`capacity-limit`). The
+  Hub looks again within a minute, since a slot frees or a host returns without
+  a decision of its own.
 
 The Hub stores each offer with its generation, and for each issue that waits,
 the reasons. An answer about an earlier generation records nothing. Both
@@ -471,14 +472,15 @@ A Hub offers work to every enrolled dispatcher host. Each offer names one
 host, and the Hub keeps one offer a host may claim and one running attempt per
 issue or pull request, so two hosts never work on the same one. The Hub
 chooses, for each offer, among the hosts whose grant has not ended and names the
-repository, that have connected with that grant, and that have a free slot:
-the slots approved at their enrollment, less the attempts they hold (one whose
-result waits for its owner too) and the offers they may still claim. These
-slots are the most attempts the Hub gives a host at once; a host that should
-take more joins again with more. A host whose process reported that none of
-its runners can start an agent gets nothing until it reports otherwise. With
-more than one host, a host that has not asked for its feed in the last two
-minutes is passed over, so work does not wait on a host that went away. Among
+repository and that have connected with that grant. A host whose process
+reported that none of its runners can start an agent gets nothing until it
+reports otherwise. With more than one host, a host must also have a free slot:
+the slots approved at its enrollment, less the attempts it holds (one whose
+result waits for its owner too) and the offers it may still claim. These slots
+are the most attempts the Hub gives such a host at once; a host that should
+take more joins again with more. A host that has not asked for its feed in the
+last two minutes is passed over too, so work does not wait on a host that went
+away. A single host is offered every issue and claims each as it can. Among
 the rest the Hub prefers, for a repair round or a follow-up, the host of the
 work's last attempt, and otherwise the host with the most free slots.
 

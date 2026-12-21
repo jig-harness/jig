@@ -1,12 +1,13 @@
 // Scope: which enrolled host an offer goes to. Each offer names one host, and
 // the storage keeps one claimable offer and one open attempt per work, so two
 // hosts never hold one work. A host is chosen only while its grant names the
-// repository, it has connected with that grant, and it has a free slot: its
-// enrolled slots less the attempts it holds and the offers it may still claim.
-// A host whose process said that none of its runners can start an agent gets
-// nothing until it says otherwise. With several hosts, one that has not asked
-// for its feed lately is passed over, so work does not wait on a host that went
-// away; a single host is offered work as it always was.
+// repository and it has connected with that grant. A host whose process said
+// that none of its runners can start an agent gets nothing until it says
+// otherwise. With several hosts, a host also needs a free slot (its enrolled
+// slots less the attempts it holds and the offers it may still claim), and one
+// that has not asked for its feed lately is passed over, so work does not wait
+// on a busy host or one that went away. A single host is offered every work, as
+// it always was, and claims each as a slot frees.
 import type { StoredEnrollment } from "../storage/enrollment-records.ts";
 import type { HostLoad } from "../storage/host-load.ts";
 import type { RecoveredHubStorage } from "../storage/index.ts";
@@ -23,7 +24,7 @@ export type NoHost =
   | "outside-scope"
   /** Each host that may serve it has not connected with its present grant. */
   | "grant-unavailable"
-  /** Each host that may serve it has no free slot now. */
+  /** Each host that may serve it has no free slot now, or no runner. */
   | "hosts-busy";
 
 export type HostChoice =
@@ -72,7 +73,7 @@ export function hostChoice(storage: Storage, nowMs: number) {
     );
     if (!ready.length) return { why: "grant-unavailable" };
     const open = ready.filter(
-      (host) => !loadOf(host.hostId).runnersOut && free(host) > 0,
+      (host) => !loadOf(host.hostId).runnersOut && (!several || free(host) > 0),
     );
     const [host] = open.toSorted(
       (a, b) =>

@@ -73,6 +73,25 @@ test("with two hosts each issue is offered to one host with a free slot", async 
   );
 });
 
+test("a single host is offered each issue, also beyond its slots, and once", async () => {
+  await using offers = await openOffers();
+  const { reads, host, feed } = offers;
+  reads.answer("JigIssue", ({ variables }) =>
+    issueAnswer({
+      number: Number(variables.number),
+      url: `https://forge.example/${REPO}/issues/${variables.number}`,
+    }),
+  );
+  await host.join({ ...request, scope: SCOPE, totalSlots: 1 });
+  await feed.poll(null);
+  await offers.dispatch({ repo: REPO, number: "12" });
+  await offers.dispatch({ repo: REPO, number: "13" });
+  expect((await feed.poll(null)).events).toHaveLength(2);
+  await expect(offers.dispatch({ repo: REPO, number: "12" })).rejects.toEqual(
+    refusal("already-offered"),
+  );
+});
+
 test("an issue goes only to a host whose grant names its repository", async () => {
   const { offers, hosts, idOf } = await twoHosts({
     repositories: ["example-owner/other"],
