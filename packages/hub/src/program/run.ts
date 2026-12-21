@@ -205,6 +205,7 @@ async function serve(
   const {
     issues: issueSource,
     budgetHealth,
+    sourceHealth,
     followupThreads,
     repoIcons,
   } = intake ?? {};
@@ -254,6 +255,7 @@ async function serve(
   const feed = feedReads({
     ...views,
     budgetHealth,
+    sourceHealth,
     repoIcons,
   });
   const viewReads = {
