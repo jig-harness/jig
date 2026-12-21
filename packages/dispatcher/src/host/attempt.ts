@@ -212,6 +212,12 @@ export function hostAttempts(
     if (!ports.ledger) return "This build cannot reserve a launch";
     const workflow = WORKFLOWS[offer.target.targetKind] ?? roundOf(offer)?.kind;
     if (!workflow) return `This host does not take ${offer.actionKind} work`;
+    if (
+      offer.target.targetKind === "pickup" &&
+      offer.workId.startsWith("issue:") &&
+      !offer.workId.startsWith("issue:github.com:")
+    )
+      return "This host reads only GitHub issues for pickup";
     if (offer.contextBundles?.length || offer.requiredConnectors?.length)
       return "This host has no context bundles or connectors";
     if (!config.repositories[offer.repo])

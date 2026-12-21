@@ -27,6 +27,9 @@ const PROBE_QUERY = {
   linear: "query JigProbe { organization { id } }",
 } as const satisfies Record<SourceName, string>;
 
+const LINEAR_QUOTA_WINDOW_MS = 3_600_000;
+const DEFAULT_LINEAR_QUOTA_WAIT_MS = 300_000;
+
 export interface GraphqlTransportOptions extends HttpOptions {
   readonly source: SourceName;
   readonly key: string;
@@ -43,21 +46,55 @@ const authorization = (source: SourceName, token: string | undefined) =>
 export function createGraphqlTransport(options: GraphqlTransportOptions): {
   readonly send: SourceTransport;
   readonly probe: (input: { deadline: Deadline }) => Promise<ProbeSend>;
+  readonly quotaResetAtMs: () => number | undefined;
 } {
-  const { source, key, token } = options;
+  const { source, key, token, clock } = options;
+  let resetAtMs = 0;
+  const quotaResetAtMs = () =>
+    resetAtMs > 0 && resetAtMs > clock.wallMs() ? resetAtMs : undefined;
+
+  async function sendGraphql(
+    send: typeof sendRead,
+    request: HttpRequest,
+  ): Promise<SendResult<HttpAnswer>> {
+    const reset = quotaResetAtMs();
+    if (reset !== undefined)
+      return { kind: "refused", code: "quota-wait", resetAtMs: reset };
+    const answer = await send(options, request);
+    if (
+      source !== "linear" ||
+      answer.kind !== "refused" ||
+      answer.code !== "quota-wait"
+    )
+      return answer;
+    const now = clock.wallMs();
+    const named = answer.resetAtMs ?? 0;
+    const nextReset =
+      named > now && named <= now + LINEAR_QUOTA_WINDOW_MS
+        ? named
+        : now + DEFAULT_LINEAR_QUOTA_WAIT_MS;
+    resetAtMs = Math.max(resetAtMs, nextReset);
+    return { ...answer, resetAtMs };
+  }
 
   const request = (
     query: string,
     variables: Fields,
     deadline: Deadline,
-  ): HttpRequest => ({
-    key,
-    url: GRAPHQL_URL[source],
-    authorization: authorization(source, token()),
-    headers: {},
-    graphql: { query, variables },
-    deadline,
-  });
+  ): HttpRequest => {
+    const initial =
+      source === "github" ? authorization(source, token()) : undefined;
+    return {
+      key,
+      url: GRAPHQL_URL[source],
+      get authorization() {
+        return source === "linear" ? authorization(source, token()) : initial;
+      },
+      headers: {},
+      graphql: { query, variables },
+      deadline,
+    };
+  };
 
   const compare: SourceTransport = async ({ variables, deadline }) => {
     const { owner, name, base, head } = variables;
@@ -101,8 +138,8 @@ export function createGraphqlTransport(options: GraphqlTransportOptions): {
         deadline,
         destination: GRAPHQL_URL[source],
       });
-    const answer: SendResult<HttpAnswer> = await sendRead(
-      options,
+    const answer = await sendGraphql(
+      sendRead,
       request(query, variables, deadline),
     );
     if (answer.kind !== "success") return answer;
@@ -114,10 +151,11 @@ export function createGraphqlTransport(options: GraphqlTransportOptions): {
 
   return {
     send,
+    quotaResetAtMs,
     async probe({ deadline }) {
       // A recovery check is one request, and is never repeated.
       return probeResult(
-        await sendOnce(options, request(PROBE_QUERY[source], {}, deadline)),
+        await sendGraphql(sendOnce, request(PROBE_QUERY[source], {}, deadline)),
       );
     },
   };
