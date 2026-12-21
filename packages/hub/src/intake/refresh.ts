@@ -305,21 +305,31 @@ export function createSourceRefresher(
     settle,
     async refreshPending(partition, { limit, signal }) {
       const results: RefreshPass[number][] = [];
-      const due = await storage.pendingSourceRefreshes(
-        partition,
-        Math.min(limit, MAX_PENDING),
-        nowMs(),
-      );
+      const passed = new Set<string>();
       const spent = new Set<string>();
-      for (const { target } of due) {
-        if (signal?.aborted) break;
-        const pending = { partition, target };
-        const quota = quotaOf(pending);
-        // It would only meet the same spent quota as the one before it.
-        if (spent.has(quota)) continue;
-        const result = await refresh(pending, signal);
-        results.push({ ...pending, result });
-        if (isSpent(result)) spent.add(quota);
+      /** Those that are due and that this pass has not come to yet. */
+      async function due(size: number) {
+        const page = await storage.pendingSourceRefreshes(
+          partition,
+          Math.min(size, MAX_PENDING),
+          nowMs(),
+        );
+        return page.filter(({ target }) => !passed.has(target));
+      }
+      for (let page = await due(limit); page.length > 0; ) {
+        for (const { target } of page) {
+          if (signal?.aborted || results.length === limit) return results;
+          passed.add(target);
+          const pending = { partition, target };
+          const quota = quotaOf(pending);
+          // It would only meet the same spent quota as the one before it.
+          if (spent.has(quota)) continue;
+          const result = await refresh(pending, signal);
+          results.push({ ...pending, result });
+          if (isSpent(result)) spent.add(quota);
+        }
+        // Another owner's may stand behind those of a spent quota.
+        page = spent.size > 0 ? await due(limit + passed.size) : [];
       }
       return results;
     },

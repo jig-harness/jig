@@ -1459,11 +1459,21 @@ the Hub reads only the other.
 - **`teamRepositories`** is optional in `linear` (required when `linear.pickupLabel`
   is set). It maps each Linear team ID in `teamIds` to the stable `repositoryId`
   of a configured GitHub repository so that team's issues appear in Work and
-  target that repository when offered. Claiming and settling a Linear issue on
-  Linear itself stay manual in this step: a later step adds host Linear reads
-  (`world.read` or a read-only Linear snapshot), `tracker.write` effect
-  admission, and a Linear write credential for assignment, comments, and
-  closing after merge.
+  target that repository when offered. On the host, add a `linear` section to
+  `publisher.json` keyed by `organizationId`, each with its own `0600`
+  `tokenFile` (never exposed to the agent) and a `teams` map binding each
+  `teamId` to its `repository`, optional `claim` (`state` and/or `assignee`,
+  where `"viewer"` assigns to the token's user), and optional `settleState`
+  (defaults to the team's sole `completed` state). The host reads issue text,
+  comments, links, and attachments into the frozen snapshot as untrusted data,
+  claims idempotently through the effect ledger, opens the draft pull request
+  in the team's mapped repository with the issue key in the title and commit,
+  and settles Linear after merge with one comment containing the pull request
+  link and one state move. Issues of another team, another organization, or an
+  unmapped repository are refused, and so is a claim on an issue that by then is
+  closed, has the label `jig:hold`, is assigned to someone other than the
+  configured `assignee`, or is in another started state than the configured
+  `state`. A state in which a person closed the issue is kept after the merge.
 - **IDs** are the sources' stable IDs, of at most 128 characters. The Hub takes
   up to 50 repositories and 50 teams.
 

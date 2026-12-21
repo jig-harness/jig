@@ -15,6 +15,7 @@ import {
   type StoredToken,
 } from "@jig/protocol/token-file";
 
+import { type LinearSettings, linearSettings } from "./linear-settings.ts";
 import {
   mergeSettings,
   type MergeSettings,
@@ -38,6 +39,7 @@ export interface PublisherSettings {
    * file, and of each round and follow-up. On unless turned off. */
   readonly approval: boolean;
   readonly merge?: MergeSettings;
+  readonly linear?: LinearSettings;
   /** The owner may give that approval in the dashboard. */
   readonly dashboardApproval?: boolean;
   /** Both addresses of one GitHub server, so that the repository it describes
@@ -56,6 +58,7 @@ const FIELDS = [
   "dashboardApproval",
   "server",
   "merge",
+  "linear",
 ];
 const SLUG = /^[a-z0-9-]{1,39}\/(?!\.{1,2}$)[a-z0-9._-]{1,100}$/;
 const PERSON = /^[^\p{Cc}<>]{1,128}$/u;
@@ -115,6 +118,18 @@ function forgeOf(server: unknown): PublisherSettings["forge"] {
   };
 }
 
+function committerOf(value: unknown): PublisherSettings["committer"] {
+  const { name, email } = record(value, "committer");
+  if (
+    typeof name !== "string" ||
+    typeof email !== "string" ||
+    !PERSON.test(name) ||
+    !PERSON.test(email)
+  )
+    return fail("committer");
+  return { name, email };
+}
+
 export function parseSettings(text: string): PublisherSettings {
   let value: unknown;
   try {
@@ -147,33 +162,30 @@ export function parseSettings(text: string): PublisherSettings {
   if (typeof approval !== "boolean") return fail("approval");
   if (dashboardApproval !== undefined && typeof dashboardApproval !== "boolean")
     return fail("dashboardApproval");
-  const { name, email } = record(settings.committer, "committer");
-  if (
-    typeof name !== "string" ||
-    typeof email !== "string" ||
-    !PERSON.test(name) ||
-    !PERSON.test(email)
-  )
-    return fail("committer");
   const merge = mergeSettings(settings.merge);
   // One merge credential would answer for every owner.
   if (merge && Object.keys(tokenFiles).length !== 1)
     return fail("merge: dashboard merges serve the repositories of one owner");
+  const linear = linearSettings(settings.linear, repositories);
   return {
     ...(merge ? { merge } : {}),
+    ...(linear ? { linear } : {}),
+    ...(dashboardApproval === true ? { dashboardApproval } : {}),
     repositories,
     resolveThreads,
     tokenFiles,
     approval,
-    ...(dashboardApproval === true ? { dashboardApproval } : {}),
-    committer: { name, email },
+    committer: committerOf(settings.committer),
     forge: forgeOf(server),
   };
 }
 
 /** A file of this account that no one else can read, as the token and the
- * settings must be. */
-function readPrivate(path: string): string {
+ * settings must be. Returns contents plus canonical `(dev, ino)` identity. */
+function readPrivateWithIdentity(path: string): {
+  readonly text: string;
+  readonly identity: string;
+} {
   let file: number;
   try {
     file = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
@@ -181,19 +193,41 @@ function readPrivate(path: string): string {
     throw new SettingsProblem("A private file of the publisher cannot be read");
   }
   try {
-    const { mode, uid } = fstatSync(file);
+    const { mode, uid, dev, ino } = fstatSync(file);
     if ((mode & 0o077) !== 0 || uid !== process.getuid?.())
       throw new SettingsProblem(
         "Only its owner may have access to the publisher's private files: chmod 600 them",
       );
-    return readFileSync(file, "utf8");
+    return {
+      text: readFileSync(file, "utf8"),
+      identity: `${dev}:${ino}`,
+    };
   } finally {
     closeSync(file);
   }
 }
 
-export const readSettings = (path: string): PublisherSettings =>
-  parseSettings(readPrivate(path));
+const readPrivate = (path: string): string =>
+  readPrivateWithIdentity(path).text;
+
+export function readSettings(path: string): PublisherSettings {
+  const settings = parseSettings(readPrivate(path));
+  const seenFiles = new Set<string>();
+  const seenTokens = new Set<string>();
+  for (const org of Object.values(settings.linear ?? {})) {
+    const { text, identity } = readPrivateWithIdentity(org.tokenFile);
+    const stored = parseToken(text);
+    if (!stored)
+      throw new SettingsProblem("The token file does not hold one forge token");
+    if (seenFiles.has(identity) || seenTokens.has(stored.token))
+      throw new SettingsProblem(
+        "Each Linear organization must use its own distinct token file and credential",
+      );
+    seenFiles.add(identity);
+    seenTokens.add(stored.token);
+  }
+  return settings;
+}
 
 /** The token as its file holds it now, also when it has ended. */
 function storedToken(path: string): StoredToken {

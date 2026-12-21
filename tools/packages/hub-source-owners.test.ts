@@ -365,9 +365,11 @@ test("one owner's spent quota ends no pass over the other's issues", async () =>
   });
   const spentFirst = issueTarget("11", "1");
   const others = issueTarget(OTHER.repositoryId, "3");
-  for (const target of [spentFirst, issueTarget("11", "2"), others])
+  // More of the first owner's than one page holds stand before the other's.
+  const more = [2, 3, 4, 5].map((id) => issueTarget("11", String(id)));
+  for (const target of [spentFirst, ...more, others])
     deliver(opened.storage, { partition, target });
-  await refresher.refreshPending(partition, { limit: 10 });
+  await refresher.refreshPending(partition, { limit: 2 });
   // The first owner is asked once, and the other one all the same.
   expect(asked).toEqual([spentFirst, others]);
 });
