@@ -572,20 +572,30 @@ While a rollout is active:
 
 - A host takes work, renews a lease and writes only with packages that a step
   lists beside this Hub. A host that has not said what it runs gets no new work,
-  so `start` is refused until each host that is there has said it.
+  so `start` is refused until each host that is there has said it. What a host
+  says counts from the first `add` on.
 - One host goes to a step first. The Hub watches it for 15 minutes and waits for
   one job that it completed, and only then lets others follow. Another host must
   still serve each repository, unless you announce the pause with
   `--announced-pause`.
 - A reserved host gets its permission once it holds no attempt and no write with
-  an open outcome. What it reports after its next start settles the move. A host
+  an open outcome. For at most 15 minutes it then gets no new work, and
+  `release-host` is refused. What it reports after its next start settles the
+  move. A host
   that changed its packages without a permission halts the rollout.
 - A Hub that starts with the prepared package, within ten minutes and after a
   clean stop, goes on at once. Any other start with that package waits out the
   [quarantine](#opening-recovered-storage). Starts blocked for more than 30
   seconds halt the rollout.
 - A revocation stops the packages it names with their next request, and halts a
-  rollout that leads to them.
+  rollout that leads to them. A revoked release stops the hosts that run all of
+  it. A revoked transition, or a revoked release at either end of it, stops the
+  hosts that run packages of both.
+- When the transition expires or the last freshness statement gets too old, no
+  new work begins, and hosts that run packages of both releases stop. A newer
+  statement lets them go on at once. After a transition has expired or was
+  revoked, `finish --leave <host>` for each host that stays behind ends the
+  rollout, and work goes on with what runs then.
 
 Afterwards `compatiblePackageDigests` alone says which dispatchers may sign in,
 so `finish` is refused until it names the new ones.

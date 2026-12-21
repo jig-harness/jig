@@ -69,7 +69,17 @@ function rowOf(host: FleetHost, snapshot: RolloutSnapshot): Row {
   };
 }
 
-function nextOf({ state, handover, transition }: RolloutSnapshot): string {
+function nextOf({
+  state,
+  handover,
+  transition,
+  nowMs,
+}: RolloutSnapshot): string {
+  // Until then no host gets new work, whatever else the rollout waits for.
+  if (transition && transition.expiresAtMs <= nowMs)
+    return "The transition has expired. Finish the rollout, with --leave for each host that stays behind";
+  if (transition && (state.revocationsDueMs ?? 0) <= nowMs)
+    return "The last check of the revocations is too old. Add a newer freshness statement";
   switch (state.state) {
     case "idle":
       return "Add a transition and start it when a release is ready";

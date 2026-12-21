@@ -61,6 +61,7 @@ const firstState = (hubDigest: string): RolloutState => ({
   approvedUntilMs: null,
   maxUnavailable: 1,
   revocationsCheckedMs: null,
+  revocationsDueMs: null,
   revocationFloor: 0,
 });
 
@@ -154,6 +155,7 @@ const record: Readonly<
       ...state,
       revocationFloor: read.highestSequence,
       revocationsCheckedMs: read.checkedAtMs,
+      revocationsDueMs: read.checkedAtMs + trust.revocationMaxAgeMs,
     };
     return `revocations complete to ${read.highestSequence}`;
   },

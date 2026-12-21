@@ -496,11 +496,16 @@ export function rolloutOperations(
       }),
 
     /** Give up a host's reservation without saying what became of its switch. The
-     * host's own report says that when it comes back. */
+     * host's own report says that when it comes back. While a permission lasts
+     * the host may still use it, so nobody gets its place before that. */
     releaseSwitch: ({ actor, hostId }: { actor: string; hostId: string }) =>
       decide((tx, opId, nowMs) => {
         const held = readSwitches(tx, "open").find((s) => s.hostId === hostId);
         if (!held) return refused(`${hostId} is not reserved`);
+        if (held.status === "permitted" && held.expiresAtMs > nowMs)
+          return refused(
+            `${hostId} may still switch until ${Temporal.Instant.fromEpochMilliseconds(held.expiresAtMs)}`,
+          );
         settleSwitch(tx, held, "released", nowMs);
         recordAudit(tx, opId, nowMs, {
           action: "release-host",

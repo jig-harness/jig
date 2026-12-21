@@ -7,7 +7,7 @@ CREATE TABLE rollout_state (
   state TEXT NOT NULL CHECK(state IN ('idle','active','paused','halted')),
   transition_id TEXT, because TEXT, hub_digest TEXT NOT NULL,
   approved_by TEXT, approved_until_ms BIGINT, max_unavailable BIGINT NOT NULL CHECK(max_unavailable>=1),
-  revocations_checked_ms BIGINT, revocation_floor BIGINT NOT NULL CHECK(revocation_floor>=0),
+  revocations_checked_ms BIGINT, revocations_due_ms BIGINT, revocation_floor BIGINT NOT NULL CHECK(revocation_floor>=0),
   PRIMARY KEY(p,singleton), CHECK((state='idle') = (transition_id IS NULL))
 );
 CREATE TABLE rollout_manifest (

@@ -2,10 +2,8 @@
 // runs, whether it is there, the work it holds and the switch that holds it.
 // The status and every decision read the fleet here, so both see the same.
 import {
-  packagesOf,
   type RunningSet,
   type Revocation,
-  revokedBy,
   standsAt,
   testedAt,
   type Transition,
@@ -19,6 +17,7 @@ import {
   type StoredEnrollment,
 } from "./enrollment-records.ts";
 import { outstandingEffect } from "./records.ts";
+import { isWithdrawn } from "./rollout-gate.ts";
 import {
   holdsHost,
   readInventory,
@@ -80,9 +79,7 @@ function hostOf(
     set,
     tested: Boolean(set && transition && testedAt(transition, set).length > 0),
     steps: set && transition ? standsAt(transition, set) : [],
-    revoked: Boolean(
-      set && revokedBy(revocations, { components: packagesOf(set) }),
-    ),
+    revoked: Boolean(set && isWithdrawn(db, revocations, transition, set)),
     present: (lastContactAtMs ?? -Infinity) > nowMs - PRESENT_MS,
     lastContactAtMs,
     open: openWork(db, hostId),

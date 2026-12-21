@@ -604,7 +604,8 @@ export function mergePublisherOperations(
         if (request.step === "settle")
           return settle(db, stored, request, caller, epoch);
         if (quarantined(db, caller.nowMs)) return refuse("quarantine-active");
-        if (combinationProblem(db, caller, "continue"))
+        const act = request.step === "reserve" ? "start" : "continue";
+        if (combinationProblem(db, caller, act))
           return refuse("combination-refused");
         if (request.step === "access-ended") {
           const wish = currentMergeWish(stored, epoch, caller.nowMs);

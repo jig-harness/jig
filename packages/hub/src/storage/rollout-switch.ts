@@ -175,9 +175,12 @@ function report(tx: Queries, opId: string, input: Reporting, nowMs: number) {
   const rollout = "code" in running ? undefined : running;
   if (!knownDispatcher(input, rollout?.transition))
     return { ok: false, code: "combination-refused" } as const;
-  const news = keepInventory(tx, input, nowMs);
+  const state = readState(tx);
+  // Before the first signed file nothing is recorded, so the release before
+  // this one can still take the database back.
+  const news = state ? keepInventory(tx, input, nowMs) : false;
   if (!rollout) {
-    const generation = readState(tx)?.generation ?? 0;
+    const generation = state?.generation ?? 0;
     const standing: HostStanding = {
       generation,
       step: null,

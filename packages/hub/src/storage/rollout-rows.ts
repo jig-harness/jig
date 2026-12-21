@@ -33,6 +33,8 @@ export interface RolloutState {
   readonly approvedUntilMs: number | null;
   readonly maxUnavailable: number;
   readonly revocationsCheckedMs: number | null;
+  /** When that check gets too old for work on tested combinations to go on. */
+  readonly revocationsDueMs: number | null;
   readonly revocationFloor: number;
 }
 
@@ -50,6 +52,7 @@ export function readState(db: Queries): RolloutState | undefined {
     approved_until_ms: bigint | null;
     max_unavailable: bigint;
     revocations_checked_ms: bigint | null;
+    revocations_due_ms: bigint | null;
     revocation_floor: bigint;
   }>(db, sql`SELECT * FROM rollout_state WHERE p='directory'`);
   return (
@@ -66,6 +69,10 @@ export function readState(db: Queries): RolloutState | undefined {
         row.revocations_checked_ms,
         "revocation check",
       ),
+      revocationsDueMs: maybeInteger(
+        row.revocations_due_ms,
+        "revocation bound",
+      ),
       revocationFloor: storedInteger(row.revocation_floor, "revocation floor"),
     }
   );
@@ -73,15 +80,15 @@ export function readState(db: Queries): RolloutState | undefined {
 
 export function writeState(db: Queries, state: RolloutState) {
   db.run(sql`INSERT INTO rollout_state(p,singleton,generation,state,transition_id,because,hub_digest,
-      approved_by,approved_until_ms,max_unavailable,revocations_checked_ms,revocation_floor)
+      approved_by,approved_until_ms,max_unavailable,revocations_checked_ms,revocations_due_ms,revocation_floor)
     VALUES ('directory',1,${state.generation},${state.state},${state.transitionId},${state.because},
       ${state.hubDigest},${state.approvedBy},${state.approvedUntilMs},${state.maxUnavailable},
-      ${state.revocationsCheckedMs},${state.revocationFloor})
+      ${state.revocationsCheckedMs},${state.revocationsDueMs},${state.revocationFloor})
     ON CONFLICT(p,singleton) DO UPDATE SET generation=excluded.generation,state=excluded.state,
       transition_id=excluded.transition_id,because=excluded.because,hub_digest=excluded.hub_digest,
       approved_by=excluded.approved_by,approved_until_ms=excluded.approved_until_ms,
       max_unavailable=excluded.max_unavailable,revocations_checked_ms=excluded.revocations_checked_ms,
-      revocation_floor=excluded.revocation_floor`);
+      revocations_due_ms=excluded.revocations_due_ms,revocation_floor=excluded.revocation_floor`);
 }
 
 export interface Audit {
