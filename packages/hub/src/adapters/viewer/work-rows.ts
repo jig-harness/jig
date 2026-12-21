@@ -258,12 +258,16 @@ function timesOf(
 
 function runFactsOf(
   { attempt, repairRounds }: WorkItem,
+  repoId: string,
   hostVisible: boolean,
 ): Partial<Row> {
   const agentModel = hostVisible ? attempt?.agentRun?.model : undefined;
   return {
     ...(agentModel ? { agentModel } : {}),
-    ...(repairRounds === undefined ? {} : { repairRounds }),
+    // A pull request of another repository may have the same number.
+    ...(repairRounds?.repoIds.includes(repoId)
+      ? { repairRounds: repairRounds.count }
+      : {}),
   };
 }
 
@@ -331,7 +335,7 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
       ...linkTo(work.workId, repoId),
       ...linkFacts(item, linked, nameOf, visibleHostIds),
       ...timesOf(work, linked, repoId, visibleHostIds, nowMs),
-      ...runFactsOf(work, hostVisible),
+      ...runFactsOf(work, repoId, hostVisible),
       ...mergeRow(work, repoId, nowMs),
       state: stateOf(work, nowMs, hostVisible),
       evidenceRevision,

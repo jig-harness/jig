@@ -14,7 +14,6 @@ import {
   managedPulls,
   openedPullEffect,
   openedPullNumber,
-  opensPull,
   type PublicationWithApproval,
   publicationOf,
   startedRepairRounds,
@@ -87,8 +86,12 @@ export interface WorkItem {
   readonly settled?: SettledPull;
   /** Only for a pull request that the Hub's own work opened. */
   readonly repair?: RoundView;
-  /** Started repair rounds, measured only for a pull request opened here. */
-  readonly repairRounds?: number;
+  /** Started repair rounds, measured only for a pull request opened here, and
+   * the repositories that the hosts named. */
+  readonly repairRounds?: {
+    readonly count: number;
+    readonly repoIds: readonly string[];
+  };
 }
 
 export interface SettledPull {
@@ -341,15 +344,19 @@ export function workItemOperations(db: Queries, now: () => number) {
     const autoMergeUntilMs = standingUntil(db, workId, nowMs);
     const baseChanged =
       approval && !matchesOpeningBase(db, ref, approval.baseRef);
-    const opened = first(
-      db,
-      sql`SELECT 1 FROM effect AS e WHERE ${opensPull(workId)} LIMIT 1`,
+    const repoIds = managedPulls(db, ref).flatMap(({ attempt, repoId }) =>
+      attempt === undefined ? [] : [repoId],
     );
     return {
       ...(autoMergeUntilMs === undefined ? {} : { autoMergeUntilMs }),
       ...(baseChanged ? { baseChanged: true } : {}),
-      ...(opened
-        ? { repairRounds: startedRepairRounds(db, workId).count }
+      ...(repoIds.length
+        ? {
+            repairRounds: {
+              count: startedRepairRounds(db, workId).count,
+              repoIds,
+            },
+          }
         : {}),
     };
   }

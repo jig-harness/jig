@@ -497,8 +497,9 @@ test("a pull request of another repository is not taken for one of this", async 
   await keepPull(hub, scratch.clock.now(), undefined, { repository: WIDGETS });
   await ledger.perform(lease, push, branch);
   await ledger.perform(lease, pullRequest, seven);
-  const linked = await follow(hub, modern);
+  const linked = await follow(hub, withRunFacts);
   expect(linked.row()).toHaveProperty("linkedPulls");
+  expect(linked.row(PULL)).toMatchObject({ repairRounds: 0 });
   expect(linked.row(PULL)).toMatchObject({ agentStartedAtMs: startedAtMs });
   // As if the host's scope held a second repository, with a number 7 too.
   storeWork(hub, (db) => {
@@ -506,8 +507,9 @@ test("a pull request of another repository is not taken for one of this", async 
       "UPDATE effect SET target_body=json_set(target_body,'$.repo','sample/other')",
     );
   });
-  const after = await follow(hub, modern);
+  const after = await follow(hub, withRunFacts);
   expect(after.row()).not.toHaveProperty("linkedPulls");
+  expect(after.row(PULL)).not.toHaveProperty("repairRounds");
   expect(after.row(PULL)).not.toHaveProperty("linkedIssues");
   expect(after.row(PULL)).not.toHaveProperty("agentStartedAtMs");
 });
