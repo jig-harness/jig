@@ -8,13 +8,18 @@
  * Each runtime is given the model the alias names here, not the alias:
  * Claude Code resolves `sonnet` to whatever its own release calls the latest
  * Sonnet, so an alias would let a client update move a route. Claude Code's
- * environment still decides where it maps an alias itself (a provider's
- * `ANTHROPIC_DEFAULT_<FAMILY>_MODEL`, or a third-party provider switch, under
- * which an Anthropic model id may not exist). A name outside the list passes
- * as written. A family's newer models are classified with it
+ * launch environment, its settings layers included, still decides where it
+ * maps an alias itself (a provider's `ANTHROPIC_DEFAULT_<FAMILY>_MODEL`, or a
+ * third-party provider switch, under which an Anthropic model id may not
+ * exist). A name outside the list passes as written. A family's newer models are classified with it
  * before its alias names them, so a configuration may pin one to compare it
  * with the model in use.
  */
+
+import {
+  claudeLaunchEnvironment,
+  type ModelEnvironment,
+} from "./claude-launch-environment.ts";
 
 /** M0's model tiers, cheapest first. */
 export const M0_TIERS = [
@@ -142,8 +147,14 @@ export const CLAUDE_PROVIDER_SWITCHES: ReadonlySet<string> = new Set([
   "CLAUDE_CODE_USE_VERTEX",
 ]);
 
-/** The environment a launched runtime inherits. */
-export type ModelEnvironment = Readonly<Record<string, string | undefined>>;
+/** The launch environment this process sees, read once per working directory. */
+let launch: { dir: string; env: ModelEnvironment | null } | undefined;
+
+function defaultEnvironment(): ModelEnvironment | null {
+  const dir = process.cwd();
+  if (launch?.dir !== dir) launch = { dir, env: claudeLaunchEnvironment(dir) };
+  return launch.env;
+}
 
 /**
  * The model the environment names for `alias`: its
@@ -165,24 +176,25 @@ function environmentModel(
 /**
  * The model `runtime` is given for `alias`: the alias itself where the
  * runtime takes aliases or has no list; where the runtime's environment
- * maps aliases (`aliasesFromEnvironment`), what `env` names for it; else
- * the model the alias names today. A name outside the list passes as
- * written.
+ * maps aliases (`aliasesFromEnvironment`), what the launch environment
+ * names for it, and the alias itself when that environment cannot be read;
+ * else the model the alias names today. A name outside the list passes as
+ * written. `env` is the launch environment, by default this process's with
+ * Claude Code's settings layers applied (`claudeLaunchEnvironment`).
  */
 export function runtimeModel(
   runtime: string,
   alias: string,
-  env: ModelEnvironment = process.env,
+  env?: ModelEnvironment | null,
 ): string {
   const known = familiesOf(runtime);
   if (known === undefined || known.takesAlias) return alias;
   const family = familyOf(runtime, alias);
   if (family === undefined) return alias;
-  return (
-    (known.aliasesFromEnvironment === true
-      ? environmentModel(alias, env)
-      : undefined) ?? family.model
-  );
+  if (known.aliasesFromEnvironment !== true) return family.model;
+  const seen = env === undefined ? defaultEnvironment() : env;
+  if (seen === null) return alias;
+  return environmentModel(alias, seen) ?? family.model;
 }
 
 /** A model id's date (`-20241022`) or `-latest` suffix, which names the same model. */
@@ -197,7 +209,7 @@ export function sameModel(
   runtime: string,
   a: string,
   b: string,
-  env: ModelEnvironment = process.env,
+  env?: ModelEnvironment | null,
 ): boolean {
   const id = (name: string) =>
     runtimeModel(runtime, name, env).replace(VERSION_SUFFIX, "");

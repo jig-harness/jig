@@ -194,7 +194,7 @@ describe("drive.pass_args on each side", () => {
     );
     expectSpawnExit(run, 0);
     expect(report(run)).toMatchObject({
-      model: "claude-opus-5-5",
+      model: "opus",
       permissionMode: "bypassPermissions",
     });
   });

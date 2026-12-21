@@ -488,9 +488,10 @@ checked 2026-10; re-check after a CLI upgrade.
   uses) to the intended releases. That is environment configuration, outside
   what a repository's roster check can see. Jig's own launches follow it: a
   family alias goes to the CLI as the id Jig's list names, unless the
-  launching environment sets that family's override (its value is given) or a
-  provider switch such as `CLAUDE_CODE_USE_BEDROCK` (the alias is given, for
-  the provider to resolve).
+  launch environment (the process's, with the `env` blocks of the settings
+  layers Claude Code loads over it) sets that family's override (its value is
+  given) or a provider switch such as `CLAUDE_CODE_USE_BEDROCK` (the alias is
+  given, for the provider to resolve).
 - **Session model and pinned model.** The model chosen for a session
   (`/model`) runs the session and every skill that neither declares its own
   `model:` nor hands off to a pinned agent. The two ways to pin differ in how

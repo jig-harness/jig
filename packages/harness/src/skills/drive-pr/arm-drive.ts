@@ -100,7 +100,6 @@ import {
   tabTitle,
 } from "./lib/arm.ts";
 import { drives } from "./lib/driver/paths.ts";
-import { runtimeModel } from "../../../../../plugin/shared/model-families.ts";
 import type { HarnessName } from "../../../../../plugin/shared/agent-harness/index.ts";
 import {
   defaultHarness,
@@ -126,6 +125,7 @@ import {
 import {
   configuredCodexModel,
   configuredPassModel,
+  type PassModel,
   PassModelUsageError,
   PASS_RUNTIME,
   resolveModelValue,
@@ -281,7 +281,7 @@ const PASS_FLAGS = new Set(["--pass-model", "--pass-args"]);
 function fallbackModel(vendor: HarnessName): ArmModel {
   return vendor === "claude"
     ? {
-        model: runtimeModel(PASS_RUNTIME, DEFAULT_PASS_MODEL),
+        model: DEFAULT_PASS_MODEL,
         source: "the default, since the configured model could not be read",
       }
     : {
@@ -395,9 +395,25 @@ function passModel(flag: string | undefined, vendor: HarnessName): ArmModel {
       ? { model: null, source: `${harness.label}'s own choice` }
       : resolveModelValue(flag, "--pass-model", undefined, harness.runtime);
   }
-  return flag === undefined
-    ? configuredPassModel()
-    : resolveModelValue(flag, "--pass-model");
+  return asLaunched(
+    flag === undefined
+      ? configuredPassModel()
+      : resolveModelValue(flag, "--pass-model"),
+  );
+}
+
+/**
+ * A Claude Code pass model as the arm command carries it: a family alias as
+ * written, which the pass resolves in the environment it starts in (a tab's
+ * login shell need not match this session's), else the model itself.
+ */
+function asLaunched(chosen: PassModel): ArmModel {
+  return chosen.alias === undefined
+    ? chosen
+    : {
+        model: chosen.alias,
+        source: `${chosen.source}, resolved where the pass starts`,
+      };
 }
 
 /**

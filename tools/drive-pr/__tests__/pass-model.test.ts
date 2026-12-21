@@ -28,6 +28,7 @@ const noRouting = () => ({});
 describe("resolveModelValue", () => {
   it("takes a model id as written and an alias as the model id it names", () => {
     expect(resolveModelValue("sonnet", "--pass-model", noRouting)).toEqual({
+      alias: "sonnet",
       model: "claude-sonnet-5-5",
       source: "--pass-model: the model sonnet names",
     });
@@ -44,6 +45,7 @@ describe("resolveModelValue", () => {
     expect(
       resolveModelValue("standard", "drive.pass_model", noRouting),
     ).toEqual({
+      alias: "sonnet",
       model: "claude-sonnet-5-5",
       source:
         "drive.pass_model: the standard tier, routing.models.claude-code.standard (sonnet)",
@@ -57,6 +59,7 @@ describe("resolveModelValue", () => {
     expect(
       resolveModelValue("execution", "drive.pass_model", noRouting),
     ).toEqual({
+      alias: "sonnet",
       model: "claude-sonnet-5-5",
       source:
         "drive.pass_model: the standard tier (execution), routing.models.claude-code.standard (sonnet)",
@@ -108,6 +111,7 @@ describe("resolveModelValue", () => {
     expect(
       resolveModelValue("complex", "--pass-model", noRouting, "codex"),
     ).toEqual({
+      alias: "sol",
       model: "gpt-6.2-sol",
       source:
         "--pass-model: the complex tier, routing.models.codex.complex (sol)",
@@ -115,6 +119,7 @@ describe("resolveModelValue", () => {
     expect(
       resolveModelValue("terra", "--pass-model", noRouting, "codex"),
     ).toEqual({
+      alias: "terra",
       model: "gpt-6.1-terra",
       source: "--pass-model: the model terra names",
     });

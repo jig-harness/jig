@@ -127,6 +127,19 @@ export function passStage(
 export interface PassModel {
   model: string;
   source: string;
+  /**
+   * The family alias `model` was resolved from, when it was one: a command
+   * that starts somewhere else (a drive's tab) carries it, so the alias is
+   * resolved again in the environment the pass starts in.
+   */
+  alias?: string;
+}
+
+/** `model` resolved from `written`, carrying the alias when the two differ. */
+function fromAlias(model: string, written: string, source: string): PassModel {
+  return model === written
+    ? { model, source }
+    : { model, source, alias: written };
 }
 
 /** A `--pass-model` value the driver cannot use: a usage error (exit 2). */
@@ -152,10 +165,11 @@ export function resolveModelValue(
   const tier = tierNamed(value);
   if (tier === undefined) {
     const model = runtimeModel(runtime, value);
-    return {
+    return fromAlias(
       model,
-      source: model === value ? where : `${where}: the model ${value} names`,
-    };
+      value,
+      model === value ? where : `${where}: the model ${value} names`,
+    );
   }
   const cell = routingModelCell(overlay(), runtime, tier, stage);
   if (cell === undefined)
@@ -165,10 +179,11 @@ export function resolveModelValue(
   const named =
     value === tier ? `the ${tier} tier` : `the ${tier} tier (${value})`;
   const model = runtimeModel(runtime, cell.model);
-  return {
+  return fromAlias(
     model,
-    source: `${where}: ${named}, ${cell.field}${model === cell.model ? "" : ` (${cell.model})`}`,
-  };
+    cell.model,
+    `${where}: ${named}, ${cell.field}${model === cell.model ? "" : ` (${cell.model})`}`,
+  );
 }
 
 /**
@@ -193,16 +208,18 @@ export function configuredPassModel(
   const own = stageCell(overlay, PASS_RUNTIME, stage);
   if (own !== undefined) {
     const model = runtimeModel(PASS_RUNTIME, own.model);
-    return {
+    return fromAlias(
       model,
-      source: `${own.field}; drive.pass_model is not set${model === own.model ? "" : ` (${own.model})`}`,
-    };
+      own.model,
+      `${own.field}; drive.pass_model is not set${model === own.model ? "" : ` (${own.model})`}`,
+    );
   }
   const model = runtimeModel(PASS_RUNTIME, DEFAULT_PASS_MODEL);
-  return {
+  return fromAlias(
     model,
-    source: `the default; drive.pass_model is not set${model === DEFAULT_PASS_MODEL ? "" : ` (${DEFAULT_PASS_MODEL})`}`,
-  };
+    DEFAULT_PASS_MODEL,
+    `the default; drive.pass_model is not set${model === DEFAULT_PASS_MODEL ? "" : ` (${DEFAULT_PASS_MODEL})`}`,
+  );
 }
 
 /** The standard tier's cell of `stage`'s own row for `runtime`, `undefined` where the row sets none. */

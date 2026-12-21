@@ -63,6 +63,7 @@ describe("a Codex pass at the rearm stage", () => {
 describe("a Claude Code pass at the rearm stage", () => {
   it("runs on the stage's standard cell when drive.pass_model is not set", () => {
     expect(configuredPassModel("rearm", rearm, unset)).toEqual({
+      alias: "opus",
       model: "claude-opus-5-5",
       source:
         "routing.stages.rearm.models.claude-code.standard; drive.pass_model is not set (opus)",
@@ -76,6 +77,7 @@ describe("a Claude Code pass at the rearm stage", () => {
       },
     });
     expect(configuredPassModel("rearm", drive, unset)).toEqual({
+      alias: "opus",
       model: "claude-opus-5-5",
       source:
         "routing.stages.rearm.models.claude-code.standard; drive.pass_model is not set (opus)",
@@ -99,6 +101,7 @@ describe("a Claude Code pass at the rearm stage", () => {
 
   it("keeps the sonnet default outside a stage and at a stage whose row sets no standard cell", () => {
     expect(configuredPassModel(undefined, rearm, unset)).toEqual({
+      alias: "sonnet",
       model: "claude-sonnet-5-5",
       source: "the default; drive.pass_model is not set (sonnet)",
     });
@@ -126,6 +129,7 @@ describe("a Claude Code pass at the rearm stage", () => {
 
   it("resolves drive.pass_model's tier through the stage's row", () => {
     expect(configuredPassModel("rearm", rearm, () => "complex")).toEqual({
+      alias: "opus",
       model: "claude-opus-5-5",
       source:
         "drive.pass_model: the complex tier, routing.stages.rearm.models.claude-code.complex (opus)",
@@ -139,6 +143,7 @@ describe("a Claude Code pass at the rearm stage", () => {
     expect(
       resolveModelValue("standard", "--pass-model", rearm, "codex", "rearm"),
     ).toEqual({
+      alias: "sol",
       model: SOL,
       source:
         "--pass-model: the standard tier, routing.stages.rearm.models.codex.standard (sol)",

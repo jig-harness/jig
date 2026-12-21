@@ -1336,11 +1336,15 @@ for each runtime (`routing.subagents`).
   runtime with a list, a family alias is given to the program as the model id
   the family names in Jig's list, never as the alias, so a client update that
   moves the alias does not move a route. Claude Code is the exception where its
-  environment maps the alias itself: an `ANTHROPIC_DEFAULT_<FAMILY>_MODEL`
-  set in the environment Jig launches it from is given instead of the id, and
-  with a third-party provider switch set (`CLAUDE_CODE_USE_BEDROCK`,
-  `CLAUDE_CODE_USE_VERTEX` and the others) the alias is passed as written, for
-  the provider to resolve. A cataloged release ID (the pinned
+  environment maps the alias itself. Jig reads that environment as the launch
+  will see it, the launching process's environment with the `env` blocks of
+  Claude Code's user, project, local and managed settings over it: a
+  family's `ANTHROPIC_DEFAULT_<FAMILY>_MODEL` there is given instead of the
+  id, and with a third-party provider switch set (`CLAUDE_CODE_USE_BEDROCK`,
+  `CLAUDE_CODE_USE_VERTEX` and the others) or a settings file it cannot read,
+  the alias is passed as written, for Claude Code to resolve. A drive's arm
+  command carries the alias, so the pass resolves it in the tab or
+  background shell it starts in. A cataloged release ID (the pinned
   spelling of a known family, or a newer one the list classifies with it)
   is accepted for its compatible CLI launch without `model_tiers`. A
   delegated Agent-tool invocation is stricter: its open `model` field accepts
