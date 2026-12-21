@@ -52,12 +52,15 @@ export const requestedTool = closed({
   program: path,
 });
 /** A tool as the record pins it: its program's bytes too, as they were at the install. */
-const toolEntry = closed({
-  id: oneOf(TOOL_IDS),
-  pluginRoot: path,
-  program: path,
-  programDigest: digest,
-});
+const toolEntry = closed(
+  {
+    id: oneOf(TOOL_IDS),
+    pluginRoot: path,
+    program: path,
+    programDigest: digest,
+  },
+  { clientVersion: text(/^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$/) },
+);
 export const forgeEntry = closed({
   host: text(/^[a-z0-9.-]{1,253}(?::\d{1,5})?$/),
   apiBase: that(isApiBase),

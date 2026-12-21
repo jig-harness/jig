@@ -245,6 +245,11 @@ const COMMANDS: Readonly<
   [ISOLATED_COMMAND]: runIsolated,
   // For the dispatcher: whether a tool's account can take work now.
   limits: limitsCommand,
+  // Host-managed agent client updates, verification, rollback, pruning and timer units.
+  clients: async (args) => {
+    const { runClientsCommand } = await import("./clients/command.ts");
+    return runClientsCommand(args, place());
+  },
   hub: async (args) => {
     const { runHub } = await import("./hub/main.ts");
     return runHub(args);

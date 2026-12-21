@@ -97,6 +97,7 @@ describe.skipIf(
       Object.fromEntries(report.jobs.map((j) => [j.target, j.outcome])),
     ).toEqual({
       "jig-gc job": "refreshed",
+      "jig-clients job": "skipped",
       "jig command": "refreshed",
       "codex turn-budget hook": "refreshed",
     });
@@ -123,7 +124,7 @@ describe.skipIf(
     expectSpawnExit(again, 0, "repairing with the same release");
     expect(
       JSON.parse(again.stdout).jobs.map((j: { outcome: string }) => j.outcome),
-    ).toEqual(["unchanged", "unchanged", "unchanged"]);
+    ).toEqual(["unchanged", "skipped", "unchanged", "unchanged"]);
   });
 
   test("a successor whose launcher differs brings its own launcher and leaves one copy in use", async () => {
