@@ -5,6 +5,7 @@ import {
   chmodSync,
   mkdirSync,
   mkdtempSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -157,6 +158,7 @@ echo merge isolation verified`,
     merge: { sample: file("merge-a"), other: file("merge-b") },
   };
   const { merge, ...changed } = patch(files);
+  const front = file("front");
   const text = JSON.stringify({
     repositories: [A, B],
     tokenFiles: files.publish,
@@ -167,7 +169,7 @@ echo merge isolation verified`,
       tokenFiles: files.merge,
       dashboardOrigin: "https://dashboard.example",
       browserState,
-      frontSecretFile: file("front"),
+      frontSecretFile: front,
       ...merge,
     },
   });
@@ -228,6 +230,7 @@ echo merge isolation verified`,
     config,
     hub,
     files,
+    front,
     seen,
     polls,
     settled,
@@ -287,9 +290,9 @@ test("an offer in the other owner's repository gets that owner's token", async (
 
 const OFF: [string, (host: ReturnType<typeof world>) => void, string][] = [
   [
-    "whose token file an agent can read",
-    ({ expose, files }) => expose(files.merge.sample),
-    "An agent could reach the merge credential or the dashboard",
+    "without a token file",
+    ({ files }) => rmSync(files.merge.sample),
+    "A private file of the publisher cannot be read",
   ],
   [
     "whose token has ended",
@@ -345,13 +348,68 @@ test("two owners with one merge token are both off", async () => {
   expect(host.seen).toEqual([]);
 });
 
-test("a host whose browser session an agent can read reports no owner ready", async () => {
-  await using host = world(() => ({
+test("one merge token that an agent can read leaves the whole host without isolation", async () => {
+  await using host = world();
+  await host.tick();
+  host.seen.length = 0;
+  host.expose(host.files.merge.other);
+  host.later(60_000);
+  await host.tick();
+  expect(host.polls.at(-1)).toMatchObject({
+    isolated: false,
+    repositories: [A, B],
+  });
+  expect(host.seen).toEqual([]);
+  // The token it can read need not be usable now.
+  writeFileSync(
+    host.files.merge.other,
+    "merge-b-token\n2026-01-01T00:00:00Z\n",
+  );
+  await host.tick();
+  expect(host.polls.at(-1)).toMatchObject({ isolated: false });
+  const reason =
+    "An agent could reach the dashboard's session or the merge token of other";
+  expect(host.logged).toContainEqual({
+    event: "merge-off",
+    owner: "sample",
+    reason,
+  });
+  expect(host.logged).toContainEqual({
+    event: "merge-off",
+    owner: "other",
+    reason,
+  });
+});
+
+test("a host without the dashboard's private files reports no owner ready, and says so", async () => {
+  await using lost = world(() => ({
     merge: { browserState: "/no/such/browser" },
   }));
+  await expect(lost.tick()).rejects.toThrow();
+  expect(lost.polls).toMatchObject([{ isolated: false }]);
+  expect(lost.seen).toEqual([]);
+
+  await using host = world();
+  const eventsOf = (owner: string) =>
+    host.logged.flatMap((entry) =>
+      Reflect.get(entry, "owner") === owner
+        ? [Reflect.get(entry, "event")]
+        : [],
+    );
   await host.tick();
-  expect(host.polls).toMatchObject([{ isolated: false, repositories: [A, B] }]);
-  expect(host.seen).toEqual([]);
+  const secret = `${host.front}-away`;
+  renameSync(host.front, secret);
+  await expect(host.tick()).rejects.toThrow("private file");
+  await expect(host.tick()).rejects.toThrow("private file");
+  expect(host.polls.at(-1)).toMatchObject({ isolated: false });
+  renameSync(secret, host.front);
+  await host.tick();
+  for (const owner of ["sample", "other"])
+    expect(eventsOf(owner)).toEqual([
+      "merge-ready",
+      "merge-off",
+      "merge-ready",
+    ]);
 });
 
 const ONE_OWNER = [

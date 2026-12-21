@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import {
   isPublisherMergeReply,
   type PublisherMergeReply,
@@ -55,65 +56,87 @@ async function mergeToken(
 }
 
 interface OwnerState {
+  readonly owner: string;
   /** Undefined while the owner's token cannot be used. */
   readonly token?: string;
   /** Why the owner gets no merge. */
   readonly problem?: string;
+  /** An agent may reach this owner's token file or the dashboard's session. */
+  readonly exposed: boolean;
 }
 
-/** Reads each owner's merge token and proves once a minute that no agent can
- * reach it. One owner's problem leaves the others as they are. */
+/** Whether no agent can reach a merge token file or the dashboard's session,
+ * proved for each file once a minute. */
+function isolationOf(
+  config: HostConfig,
+  merge: MergeSettings,
+  now: () => number,
+) {
+  const proofs = new Map<string, { at: number; isolated: boolean }>();
+  return async (file: string, signal: AbortSignal): Promise<boolean> => {
+    const last = proofs.get(file);
+    if (last && now() - last.at < 60_000) return last.isolated;
+    const isolated = await proveMergeIsolation(config, merge, file, signal);
+    proofs.set(file, { at: now(), isolated });
+    return isolated;
+  };
+}
+
+/** Logs each owner's state when it changes. */
+function ownerLog(log: Log) {
+  const said = new Map<string, string>();
+  return (owner: string, problem = "") => {
+    if (said.get(owner) === problem) return;
+    said.set(owner, problem);
+    if (problem) log("merge-off", { owner, reason: problem });
+    else log("merge-ready", { owner });
+  };
+}
+
+const reasonOf = (error: unknown, otherwise: string) =>
+  error instanceof SettingsProblem ? error.message : otherwise;
+
+/** Reads each owner's merge token. One that cannot be used turns off only its
+ * owner. One that an agent may reach leaves the whole host without isolation. */
 function ownerStates(
   config: HostConfig,
   settings: PublisherSettings,
   merge: MergeSettings,
   now: () => number,
-  log: Log,
 ) {
-  const proofs = new Map<string, { at: number; isolated: boolean }>();
-  const said = new Map<string, string>();
+  const isIsolated = isolationOf(config, merge, now);
   async function stateOf(
     owner: string,
     file: string,
     signal: AbortSignal,
   ): Promise<OwnerState> {
     let token: string | undefined;
+    let problem: string | undefined;
     try {
       token = await mergeToken(settings, merge, owner);
-      let proof = proofs.get(owner);
-      if (!proof || now() - proof.at >= 60_000) {
-        const isolated = await proveMergeIsolation(config, merge, file, signal);
-        proof = { at: now(), isolated };
-        proofs.set(owner, proof);
-      }
-      if (proof.isolated) return { token };
-      return {
-        token,
-        problem: "An agent could reach the merge credential or the dashboard",
-      };
     } catch (error) {
-      const problem =
-        error instanceof SettingsProblem
-          ? error.message
-          : "The proof of isolation could not run";
-      return { ...(token === undefined ? {} : { token }), problem };
+      problem = reasonOf(error, "The merge token cannot be read");
     }
+    // A file that is not there holds nothing that an agent could reach.
+    const exposed = existsSync(file) && !(await isIsolated(file, signal));
+    return {
+      owner,
+      exposed,
+      ...(token === undefined ? {} : { token }),
+      ...(problem === undefined ? {} : { problem }),
+    };
   }
-  return async (signal: AbortSignal) =>
-    new Map(
-      await Promise.all(
-        Object.entries(merge.tokenFiles).map(async ([owner, file]) => {
-          const state = await stateOf(owner, file, signal);
-          const { problem = "" } = state;
-          if (said.get(owner) !== problem && !signal.aborted) {
-            said.set(owner, problem);
-            if (problem) log("merge-off", { owner, reason: problem });
-            else log("merge-ready", { owner });
-          }
-          return [owner, state] as const;
-        }),
+  return async (signal: AbortSignal): Promise<readonly OwnerState[]> => {
+    const states = await Promise.all(
+      Object.entries(merge.tokenFiles).map(([owner, file]) =>
+        stateOf(owner, file, signal),
       ),
     );
+    const exposed = states.filter((state) => state.exposed);
+    if (!exposed.length) return states;
+    const problem = `An agent could reach the dashboard's session or the merge token of ${exposed.map(({ owner }) => owner).join(" and ")}`;
+    return states.map((state) => ({ ...state, problem }));
+  };
 }
 
 /** Called by the host while its attempt slot is idle. No agent or attempt
@@ -127,7 +150,8 @@ export function publisherMergeCycle(
 ) {
   const merge = settings.merge;
   if (!merge) return undefined;
-  const readOwners = ownerStates(config, settings, merge, now, log);
+  const readOwners = ownerStates(config, settings, merge, now);
+  const say = ownerLog(log);
   let nextRepository = 0;
   const cursors = new Map<string, string>();
   const repositories = [...new Set(settings.repositories)];
@@ -171,17 +195,24 @@ export function publisherMergeCycle(
     } as const;
     nextRepository = (nextRepository + 1) % repositories.length;
     let frontSecretDigest: string;
+    let states: readonly OwnerState[];
     try {
       frontSecretDigest = `sha256:${createHash("sha256").update(readToken(merge.frontSecretFile)).digest("hex")}`;
+      states = await readOwners(signal);
     } catch (error) {
+      const problem = `The dashboard's private files or the proof of isolation: ${reasonOf(error, "unusable")}`;
+      if (!signal.aborted)
+        for (const owner of Object.keys(merge.tokenFiles)) say(owner, problem);
       await ask({ ...poll, isolated: false });
       throw error;
     }
-    const owners = await readOwners(signal);
+    if (!signal.aborted)
+      for (const { owner, problem } of states) say(owner, problem);
+    const owners = new Map(states.map((state) => [state.owner, state]));
     // The hub offers merges only in the repositories it is told of here.
     const ready = repositories.filter((repo) => {
-      const owner = owners.get(ownerOf(repo));
-      return owner !== undefined && owner.problem === undefined;
+      const state = owners.get(ownerOf(repo));
+      return state !== undefined && state.problem === undefined;
     });
     const forge = mergeGithub({
       api: settings.forge.api,

@@ -237,8 +237,9 @@ nothing.
 one token for each owner whose repositories the host serves, and an owner may
 have an App of its own, as for publishing ([ADR-0016](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md)).
 Every request of a merge, the read after it included, carries the token of its
-repository's owner and no other. An owner whose token is unusable or fails the
-isolation proof gets no merge from that host; the other owners go on.
+repository's owner and no other. An owner whose token is unusable gets no merge
+from that host, and the other owners go on. The isolation proof covers every
+merge token file: when an agent could reach one, the host sends no merge at all.
 
 **Whose decision.** The Hub keeps who asked, when, the commit they saw, which
 identity merged and the result. The merge commit carries

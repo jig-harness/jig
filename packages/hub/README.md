@@ -1109,10 +1109,11 @@ same one or one each, and name one file for each in `merge.tokenFiles`, in place
 Every request of a merge uses the token of its repository's owner. An owner
 without a file, two owners with one file, and a file that `tokenFile` or
 `tokenFiles` already names for publishing are refused, and the dispatcher does
-not start. While an owner's token is unusable, equals another token, or fails
-the isolation test, that owner gets no merge and the others go on. The
-dispatcher's log says `merge-ready` or `merge-off` with the owner and the
-reason, at the start and at each change.
+not start. While an owner's token is unusable or equals another token, that
+owner gets no merge and the others go on. A merge token file that an agent
+could reach turns merging off for the whole host. The dispatcher's log says
+`merge-ready` or `merge-off` with the owner and the reason, at the start and at
+each change.
 
 For one dispatcher, one owner of repositories and one person with `work.merge`, the owner may set
 `"identity": "publisher"` and omit `merge.tokenFile` to reuse the existing
