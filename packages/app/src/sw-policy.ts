@@ -158,20 +158,14 @@ export function canRegisterServiceWorker(env: {
   return !new URLSearchParams(env.search).has("token");
 }
 
-/**
- * Resolves a push notification click target to a strictly same-origin URL
- * under `sameOrigin`, falling back to `/` for any invalid or cross-origin path.
- */
+/** Push notices can open the dashboard shell and its notification views. */
 export function resolvePushClickUrl(
   rawPath: unknown,
   sameOrigin: string,
 ): string {
   const fallback = new URL("/", sameOrigin).href;
   if (!isSafePushTargetPath(rawPath)) return fallback;
-  try {
-    const resolved = new URL(rawPath, sameOrigin);
-    return resolved.origin === sameOrigin ? resolved.href : fallback;
-  } catch {
+  if (!/^\/#(?:inbox|merge|work)(?:\/[A-Za-z0-9._%:-]+)?$/.test(rawPath))
     return fallback;
-  }
+  return new URL(rawPath, fallback).href;
 }

@@ -95,8 +95,8 @@ describe("service worker push handler", () => {
         json: () => ({
           v: 1,
           kind: "pr-ready",
-          title: "Ready to merge",
-          body: "A pull request is ready to merge.",
+          title: "Private repository title",
+          body: "Private pull request comment",
           tag: "pr-ready:abc123",
           path: "/#merge/work_1",
           readyCount: 4,
@@ -107,7 +107,7 @@ describe("service worker push handler", () => {
       {
         title: "Ready to merge",
         options: {
-          body: "A pull request is ready to merge.",
+          body: "Open Relay to review.",
           tag: "pr-ready:abc123",
           icon: "/icon-192.png",
           badge: "/icon-192.png",
@@ -288,6 +288,13 @@ describe("service worker notificationclick handler", () => {
   test("rejects external origins, protocol-relative URLs, backslashes, scripts, and control characters", async () => {
     const hostileTargets = [
       "https://evil.example/steal",
+      `${ORIGIN}/#work`,
+      "/%2fother.example",
+      "/%5cother.example",
+      "/./#work",
+      "/?token=untrusted",
+      "/feed/work",
+      {},
       "http://127.0.0.1/admin",
       "//evil.example/steal",
       "/\\evil.example/steal",

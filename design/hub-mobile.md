@@ -224,11 +224,12 @@ acknowledging.
   tag, a relative target path (for example `/#merge/<id>` or `/#work/<id>`),
   and an optional ready-to-merge count. Never place repository names, issue or
   PR titles, tokens, code diffs, secret values, or comment bodies on the lock
-  screen.
+  screen. The worker renders its own fixed text from the event kind.
 - **Safe click routing.** `isSafePushTargetPath` (in `@jig/protocol/web-push`)
   validates that click target paths are strictly same-origin relative paths
   starting with `/` (rejecting `//`, `/\`, backslashes, control characters,
   and external origins). The service worker's `notificationclick` handler
+  permits only root-page notification views in the URL fragment. It
   falls back to `/` for any rejected path and navigates only; no push payload
   can authorize or submit a write.
 - **Incremental inspection, deduplication, burst summary, and backlog suppression.**

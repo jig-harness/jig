@@ -7,8 +7,8 @@
 // `JIG_SW_CLEAR_CACHE`; and handles Web Push notices and read-only click
 // navigation strictly within this dashboard's origin.
 import {
-  isSafePushTargetPath,
   parsePushNotificationPayload,
+  type PushEventKind,
 } from "@jig/protocol/web-push";
 import { applyAppBadge, type AppBadgeHost } from "./ready-badge.ts";
 import {
@@ -245,23 +245,35 @@ function readPushPayload(data: PushMessageDataLike | null | undefined) {
   return raw === undefined ? undefined : parsePushNotificationPayload(raw);
 }
 
+const PUSH_TITLES: Record<PushEventKind, string> = {
+  "need-parked": "Decision waits for you",
+  "pr-ready": "Ready to merge",
+  "followup-failed": "Follow-up failed",
+  "publication-waiting": "Result waits for approval",
+};
+
 async function handlePushEvent(
   worker: WorkerGlobalLike,
   event: PushEventLike,
 ): Promise<void> {
   const payload = readPushPayload(event.data);
   if (!payload) return;
-  const safePath = isSafePushTargetPath(payload.path) ? payload.path : "/";
+  const target = new URL(
+    resolvePushClickUrl(payload.path, worker.location.origin),
+  );
+  const title = target.hash.includes("/")
+    ? PUSH_TITLES[payload.kind]
+    : "Work needs your attention";
   const tasks: Promise<unknown>[] = [];
   if (worker.registration) {
     tasks.push(
       worker.registration
-        .showNotification(payload.title, {
-          body: payload.body,
+        .showNotification(title, {
+          body: "Open Relay to review.",
           tag: payload.tag,
           icon: "/icon-192.png",
           badge: "/icon-192.png",
-          data: { path: safePath },
+          data: { path: `/${target.hash}` },
         })
         .catch(() => undefined),
     );
