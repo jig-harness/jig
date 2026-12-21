@@ -228,8 +228,9 @@ export async function openHub(
     const starting = rolloutStart(options.rollout?.());
     const fence = await coordinator.readCoordinator(instanceId);
     assert(fence.ok);
+    const log = options.recovery?.log ?? anchor;
     const recovered = await recoverHubStorage(config, {
-      log: options.recovery?.log ?? options.wrapLog?.(anchor) ?? anchor,
+      log: options.wrapLog?.(log) ?? log,
       coordinator,
       expectedFence: fence.value,
       reason,
