@@ -486,7 +486,10 @@ test("only a decision or a deadline starts an evaluation", async () => {
   expect(looks).toBe(ended);
   // Without a label nothing is offered unasked.
   const onDefect = () => defects.push("defect");
-  expect(startPickups({ ...options(), onDefect })).toBeUndefined();
+  const withoutLabel = startPickups({ ...options(), onDefect });
+  expect(withoutLabel).toBeDefined();
+  await withoutLabel?.[Symbol.asyncDispose]();
+  expect(looks).toBe(ended);
   expect(defects).toEqual([]);
 });
 

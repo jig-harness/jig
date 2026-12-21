@@ -14,11 +14,9 @@ import {
   type Decision,
   first,
   HubStorageError,
-  identifier,
   type Queries,
   readQuery,
   refuse,
-  safeInteger,
   storedInteger,
   unchanged,
 } from "./connection.ts";
@@ -40,7 +38,7 @@ import {
   pickupBlocked,
   readUpToDate,
 } from "./source-reads.ts";
-import { offerBody, type WorkOffer } from "./work.ts";
+import type { WorkOffer } from "./work.ts";
 import type { OfferTerms } from "./offers.ts";
 
 type DispatchReceipt = Omit<
@@ -64,6 +62,7 @@ export interface ViewerDispatchCaller {
 }
 
 interface OfferHelpers {
+  readonly offerSources: (terms: OfferTerms) => readonly string[];
   readonly held: HeldSources;
   readonly heldTargets: (
     tx: Queries,
@@ -151,10 +150,10 @@ function checkTrackerQueue({ workflow, assignee, presence }: SourceItemView) {
   return undefined;
 }
 
-function checkIssueReady(
+export function checkIssueReady(
   tx: Queries,
   terms: OfferTerms,
-  expectedEvidenceRevision: number,
+  expectedEvidenceRevision?: number,
 ): Extract<Decision, { ok: false }> | undefined {
   const [input] = terms.inputs;
   if (!input) return refuse("stale-evidence");
@@ -164,10 +163,12 @@ function checkIssueReady(
   );
   if (!item || item.repositoryId !== terms.publishTo.repositoryId)
     return refuse("not-found");
-  if (
-    currentEvidenceRevision(tx, terms.workId, item.evidenceRevision) !==
-    expectedEvidenceRevision
-  )
+  const evidence = currentEvidenceRevision(
+    tx,
+    terms.workId,
+    item.evidenceRevision,
+  );
+  if ((expectedEvidenceRevision ?? evidence) !== evidence)
     return refuse("stale-revision");
   const tracked =
     input.partition !== trackerPartition(terms.publishTo.sourceInstanceId);
@@ -185,12 +186,13 @@ function checkIssueReady(
   if (!blockedBy || blockedBy.coverage === "unknown")
     return refuse("work-unavailable");
   if (pickupBlocked(tx, terms.inputs)) return refuse("effect-forbidden");
-  if (tracked) {
-    const unavailable = checkTrackerQueue(item);
-    if (unavailable) return unavailable;
-  }
-  if (!offerEvidenceMatches(tx, input, true)) return refuse("stale-evidence");
-  return undefined;
+  const queueProblem = tracked ? checkTrackerQueue(item) : undefined;
+  return (
+    queueProblem ??
+    (offerEvidenceMatches(tx, input, true)
+      ? undefined
+      : refuse("stale-evidence"))
+  );
 }
 
 function knownBaseFromOffers(
@@ -285,11 +287,8 @@ export function viewerDispatchOperations(
     /** Atomically validate viewer grant, replay, quarantine, obstacles,
      * revision, labels and blockers, then record one offer and replay receipt. */
     dispatchViewerWork(terms: OfferTerms, caller: ViewerDispatchCaller) {
-      const { workId, target, offerId, hostId, boot } = terms;
-      [workId, target, offerId, hostId, boot].forEach(identifier);
-      safeInteger(terms.evidenceRevision, "work evidence revision", 1);
-      safeInteger(terms.lifetimeMs, "offer lifetime", 1);
-      const sources = offerBody(terms).inputs.map((input) => input.partition);
+      const { offerId } = terms;
+      const sources = helpers.offerSources(terms);
       const { message, access } = caller;
       return mutate(
         "work",
