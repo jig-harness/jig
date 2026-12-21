@@ -3,8 +3,10 @@
 // once GitHub no longer accepts the sign-in.
 import { expect, test } from "bun:test";
 import { CredentialVault, type VaultHost } from "../credential-vault.ts";
+import { CredentialsView } from "../credentials-view.ts";
 import { GitHubError, gitHubReason } from "../github.ts";
 import type { FrontFetch } from "../github-sign-in.ts";
+import { openDocument, until } from "./dom.ts";
 import { hello } from "./fixtures.ts";
 import {
   newCredential,
@@ -131,6 +133,20 @@ const bearers = (calls: { init: RequestInit }[]) =>
 
 const renewals = (front: FakeFront) =>
   front.asked.filter(({ body }) => body.grant_type === "refresh_token").length;
+
+/** The settings as a page shows them, painted again with each change. */
+function shown(vault: CredentialVault) {
+  const view = new CredentialsView(vault, () => false);
+  vault.subscribe(() => view.update());
+  const button = (words: string) => {
+    const found = [...view.root.querySelectorAll("button")].find(
+      ({ textContent }) => textContent === words,
+    );
+    if (!found) throw new Error(`No button "${words}"`);
+    return found;
+  };
+  return { root: view.root, button };
+}
 
 async function signedIn(host: Partial<VaultHost> = {}, unlock = true) {
   const fixture = signInFixture(host);
@@ -375,5 +391,52 @@ test("the sign-in is offered only when the front knows the App", async () => {
   ] as const) {
     const { vault } = signInFixture({ front: async () => answer });
     expect(await vault.signInOffered()).toBe(offered);
+  }
+});
+
+test("the form takes what a sign-in is for first, then shows its code apart", async () => {
+  const close = openDocument();
+  try {
+    const { promise: entered, resolve: enter } = Promise.withResolvers<void>();
+    const front = new FakeFront();
+    const { vault } = signInFixture({
+      front: async (path, init) =>
+        path === "/github/app"
+          ? Response.json({ signIn: true })
+          : front.fetch(path, init),
+      sleep: () => entered,
+    });
+    vault.bind(hello);
+    const { root, button } = shown(vault);
+    const signIn = button("Sign in with GitHub");
+    await until(() => !signIn.hidden);
+    const page = root.textContent ?? "";
+    const places = [
+      "Act for these owners",
+      "Assign dispatched issues to",
+      "Sign in with GitHub",
+      "GitHub token",
+      "Test and keep",
+    ].map((words) => page.lastIndexOf(words));
+    expect(places).toEqual(places.toSorted((a, b) => a - b));
+    expect(places).not.toContain(-1);
+
+    signIn.click();
+    await until(() => root.querySelector(".sign-in-code strong") !== null);
+    expect(root.querySelector(".sign-in-code strong")?.textContent).toBe(
+      "WDJB-MJHT",
+    );
+    expect(root.textContent).toContain("Signing in with GitHub…");
+    expect(root.textContent).not.toContain("your device's prompts");
+
+    enter();
+    await until(() => vault.state.accounts.length === 1);
+    await until(() => !root.querySelector(".sign-in-code")?.hasChildNodes());
+    // The next thing that asks the device is not a sign-in.
+    const asked = vault.setUnlock(true);
+    expect(root.textContent).toContain("Follow your device's prompts…");
+    await asked;
+  } finally {
+    await close();
   }
 });
