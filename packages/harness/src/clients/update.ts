@@ -22,6 +22,7 @@ import { fetchClientCandidate, type PublisherSources } from "./fetch.ts";
 import { cleanStagingDirs, withClientLock } from "./lock.ts";
 import {
   activeAttemptPins,
+  type DiscardCandidateTarget,
   discardUnkeptCandidate,
   isManagedVersionDir,
   readAttemptClientVersions,
@@ -160,6 +161,7 @@ async function recordFailedCandidate(
   state: ClientState,
   check: ClientCheckName | "fetch" | "verify",
   reason: string,
+  expected?: DiscardCandidateTarget,
 ): Promise<
   Outcome<{
     readonly result: ToolUpdateResult;
@@ -175,6 +177,7 @@ async function recordFailedCandidate(
       activeDir,
       reconciled.kept,
       options.installLockRoot,
+      expected,
     );
   }
   const refused: RefusedUpdate = {
@@ -441,6 +444,11 @@ async function updateOneTool(
       reconciled.active?.dir,
       reconciled.kept,
       options.installLockRoot,
+      {
+        version: cand.version,
+        program: cand.program,
+        programDigest: cand.programDigest,
+      },
     );
     return ok({
       result: {
@@ -477,6 +485,11 @@ async function updateOneTool(
       nextState,
       checked.check,
       checked.reason,
+      {
+        version: cand.version,
+        program: cand.program,
+        programDigest: cand.programDigest,
+      },
     );
   }
   return commitVerifiedCandidate(

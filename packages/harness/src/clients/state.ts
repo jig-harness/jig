@@ -639,15 +639,62 @@ function isReferencedByRecord(
   return false;
 }
 
-/** Whether `dir`'s metadata is missing/corrupt or referenced by an active attempt/session pin. */
+export interface DiscardCandidateTarget {
+  readonly version: string;
+  readonly program: string;
+  readonly programDigest: string;
+}
+
+/** Validates that `meta` matches `toolId`, `realDir`, on-disk executable bytes, and optional `expected` candidate fields. */
+function metadataMatchesCandidate(
+  meta: VersionMetadata,
+  toolId: ToolId,
+  realDir: string,
+  expected?: DiscardCandidateTarget,
+): boolean {
+  if (meta.tool !== toolId) return false;
+  try {
+    if (realpathSync.native(meta.dir) !== realDir) return false;
+    const realProg = realpathSync.native(meta.program);
+    if (!realProg.startsWith(`${realDir}${sep}`)) return false;
+  } catch (error) {
+    swallow(
+      error,
+      "unresolvable candidate metadata path fails closed against cleanup",
+    );
+    return false;
+  }
+  const actualDigest = programDigest(meta.program, toolId);
+  if (!actualDigest.ok || actualDigest.value !== meta.programDigest)
+    return false;
+  if (expected !== undefined) {
+    if (
+      meta.version !== expected.version ||
+      meta.program !== expected.program ||
+      meta.programDigest !== expected.programDigest
+    )
+      return false;
+  }
+  return true;
+}
+
+/** Whether `dir`'s metadata is missing/corrupt/stale or referenced by an active attempt/session pin. */
 function isCandidatePinned(
   home: string,
   recordPath: string,
   toolId: ToolId,
   dir: string,
+  realDir: string,
+  expected?: DiscardCandidateTarget,
 ): boolean {
   const pins = activeAttemptPins(home, recordPath);
   if (!pins.ok) return true;
+  if (
+    expected !== undefined &&
+    (pins.value.digests.has(expected.programDigest) ||
+      pins.value.versions.has(`${toolId}:${expected.version}`))
+  )
+    return true;
   const metaPath = join(dir, METADATA_FILE);
   if (!existsSync(metaPath)) return true;
   let body: string;
@@ -666,6 +713,8 @@ function isCandidatePinned(
     "client version metadata",
   );
   if (!meta.ok) return true;
+  if (!metadataMatchesCandidate(meta.value, toolId, realDir, expected))
+    return true;
   return (
     pins.value.digests.has(meta.value.programDigest) ||
     pins.value.versions.has(`${toolId}:${meta.value.version}`)
@@ -681,6 +730,7 @@ export async function discardUnkeptCandidate(
   activeDir: string | undefined,
   kept: readonly KeptVersion[],
   installLockRoot?: string,
+  expected?: DiscardCandidateTarget,
 ): Promise<void> {
   if (
     dir === activeDir ||
@@ -693,9 +743,19 @@ export async function discardUnkeptCandidate(
       if (!isManagedVersionDir(home, toolId, dir)) return;
       const latest = readInstalled(place);
       if (!latest.ok) return;
-      if (isReferencedByRecord(latest.value.record, realpathSync.native(dir)))
+      const realDir = realpathSync.native(dir);
+      if (isReferencedByRecord(latest.value.record, realDir)) return;
+      if (
+        isCandidatePinned(
+          home,
+          place.recordPath,
+          toolId,
+          dir,
+          realDir,
+          expected,
+        )
+      )
         return;
-      if (isCandidatePinned(home, place.recordPath, toolId, dir)) return;
       rmSync(dir, { recursive: true, force: true });
     }, installLockRoot);
   } catch (error) {

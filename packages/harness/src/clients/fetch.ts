@@ -12,12 +12,14 @@ import {
   mkdirSync,
   mkdtempSync,
   openSync,
+  readFileSync,
   renameSync,
   rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import { swallow } from "../../../../plugin/shared/errors.ts";
 import { antigravityVersionProblem } from "../antigravity.ts";
 import { hexOf } from "../digest.ts";
 import { programDigest } from "../installed.ts";
@@ -38,6 +40,7 @@ import {
   toolVersionsDir,
   type VerificationRecord,
   type VersionMetadata,
+  versionMetadataRecord,
 } from "./types.ts";
 import {
   safeExtractTarGz,
@@ -150,6 +153,38 @@ function matchesStagedExecutables(
   return true;
 }
 
+/** Confirms `existingDir/metadata.json` is valid and matches the candidate being published. */
+function matchesExistingMetadata(
+  existingDir: string,
+  tool: ToolId,
+  version: string,
+  relativeProgram: string,
+  expectedDigest: string,
+): boolean {
+  const metaPath = join(existingDir, METADATA_FILE);
+  if (!existsSync(metaPath) || !lstatSync(metaPath).isFile()) return false;
+  let body: string;
+  try {
+    body = readFileSync(metaPath, "utf8");
+  } catch (error) {
+    swallow(error, "unreadable existing metadata prevents directory reuse");
+    return false;
+  }
+  const parsed = parseJson(
+    body,
+    versionMetadataRecord,
+    "client version metadata",
+  );
+  if (!parsed.ok) return false;
+  return (
+    parsed.value.tool === tool &&
+    parsed.value.version === version &&
+    parsed.value.dir === existingDir &&
+    parsed.value.program === join(existingDir, relativeProgram) &&
+    parsed.value.programDigest === expectedDigest
+  );
+}
+
 function buildCandidateResult(
   tool: ToolId,
   version: string,
@@ -210,7 +245,19 @@ function publishVersionDir(
     );
   if (
     existsSync(canonical) &&
-    matchesStagedExecutables(canonical, stagedContentDir, relativeProgram, tool)
+    matchesStagedExecutables(
+      canonical,
+      stagedContentDir,
+      relativeProgram,
+      tool,
+    ) &&
+    matchesExistingMetadata(
+      canonical,
+      tool,
+      version,
+      relativeProgram,
+      digest.value,
+    )
   )
     return ok(makeCandidate(canonical));
   const shortHex = hexOf(digest.value).slice(0, 12);
@@ -223,11 +270,18 @@ function publishVersionDir(
       stagedContentDir,
       relativeProgram,
       tool,
-    )
+    ) &&
+      matchesExistingMetadata(
+        targetDir,
+        tool,
+        version,
+        relativeProgram,
+        digest.value,
+      )
       ? ok(makeCandidate(targetDir))
       : refuse(
           "dependency-unavailable",
-          `versioned directory ${targetDir} already exists with different bytes`,
+          `versioned directory ${targetDir} already exists with different bytes or metadata`,
         );
   }
   const candidate = makeCandidate(targetDir);

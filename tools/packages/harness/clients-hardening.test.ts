@@ -35,7 +35,10 @@ import {
   rollbackClient,
   updateClients,
 } from "../../../packages/harness/src/clients/update.ts";
-import { readRecord } from "../../../packages/harness/src/installed.ts";
+import {
+  programDigest,
+  readRecord,
+} from "../../../packages/harness/src/installed.ts";
 import { newMark } from "../../../packages/harness/src/marked.ts";
 import { exclusiveInstallLock } from "../../../packages/harness/src/shared/gc-lock.ts";
 import { now } from "../../../packages/harness/src/time.ts";
@@ -432,14 +435,51 @@ describe.skipIf(skipsIsolation("client-hardening"))(
       );
       expect(existsSync(unreferencedDir)).toBe(true);
 
-      // Write valid metadata.json matching a live session pin -> must NOT delete while pinned
+      // Stale metadata.json (digest mismatch vs on-disk binary) also fails closed
       const unreferencedProgram = join(unreferencedDir, "agy");
       writeFileSync(unreferencedProgram, "#!/bin/sh\nexit 0\n", {
         mode: 0o755,
       });
-      const unreferencedHex =
+      const staleHex =
         "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
-      const unreferencedDigest = `sha256:${unreferencedHex}`;
+      const staleDigest = `sha256:${staleHex}`;
+      writeFileSync(
+        join(unreferencedDir, METADATA_FILE),
+        JSON.stringify({
+          schema: CLIENT_METADATA_SCHEMA,
+          tool: "antigravity",
+          version: "1.9.7",
+          dir: unreferencedDir,
+          program: unreferencedProgram,
+          programDigest: staleDigest,
+          installedAtMs: now(),
+          verification: {
+            algorithm: "sha512",
+            checksum: `${staleHex}${staleHex}`,
+            source: "https://example.invalid/manifest",
+            signatureVerified: false,
+            signatureKind: "none",
+          },
+        }),
+      );
+      await discardUnkeptCandidate(
+        home,
+        place,
+        "antigravity",
+        unreferencedDir,
+        undefined,
+        [],
+        lockRoot,
+      );
+      expect(existsSync(unreferencedDir)).toBe(true);
+
+      // Write valid metadata.json matching on-disk binary + live session pin -> must NOT delete while pinned
+      const computedDigest = programDigest(unreferencedProgram, "antigravity");
+      expect(computedDigest.ok).toBe(true);
+      const unreferencedDigest = computedDigest.ok
+        ? computedDigest.value
+        : staleDigest;
+      const unreferencedHex = unreferencedDigest.slice("sha256:".length);
       writeFileSync(
         join(unreferencedDir, METADATA_FILE),
         JSON.stringify({
