@@ -10,8 +10,13 @@ import { spawn } from "node:child_process";
 import { chmodSync, lstatSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
+import { isRegistry } from "./config.ts";
 import { ProgramFailed } from "./process.ts";
-import { openRegistryGateway, RELAY } from "./registry-gateway.ts";
+import {
+  MALFORMED_REQUEST,
+  openRegistryGateway,
+  RELAY,
+} from "./registry-gateway.ts";
 import { registriesOf, type Setup } from "./setup.ts";
 
 const HOME = "setup-home";
@@ -172,6 +177,44 @@ async function openWay(registries: readonly string[]) {
   }
 }
 
+/** Note any hosts the registry gateway refused, for a failed setup step. */
+function refusedRegistriesNote(refused: readonly string[]): string {
+  if (refused.length === 0) return "";
+  const hosts = refused.filter((entry) => entry !== MALFORMED_REQUEST);
+  const unnamable = hosts.filter((host) => !isRegistry(host));
+  const notes = [];
+  if (unnamable.length < hosts.length)
+    notes.push("allowed hosts can be added under registries in host.json");
+  if (unnamable.length > 0)
+    notes.push(
+      `registries in host.json are host names in lower case, so they cannot allow ${unnamable.join(", ")}`,
+    );
+  const hint = notes.length > 0 ? ` (${notes.join("; ")})` : "";
+  return `; the registry gateway refused ${refused.join(", ")}${hint}`;
+}
+
+/** Format the diagnostic for a setup step that did not succeed. */
+export function setupFailureMessage(failure: {
+  readonly name: string;
+  readonly code: number | null;
+  readonly said: string;
+  readonly programs: readonly string[];
+  readonly refused: readonly string[];
+  readonly timedOutMinutes?: number;
+}): string {
+  const { name, code, said, programs, refused, timedOutMinutes } = failure;
+  const lines = said && `\n${said}`;
+  const blocked = refusedRegistriesNote(refused);
+  if (timedOutMinutes !== undefined)
+    return `${name} still ran when the ${timedOutMinutes} minutes for the setup were over${blocked}${lines}`;
+  const missing = code === SHELL_NOT_FOUND && missingProgram(said);
+  // A path is the repository's own, not a program of this host.
+  const where = missing && !missing.includes("/");
+  return where
+    ? `${name} failed: ${missing}: not found on this host, in ${programs.join(" or ")}${blocked}${lines}`
+    : `${name} failed with exit code ${code}${blocked}${lines}`;
+}
+
 /** Prepare `workspace` as `setup` says. Throws ProgramFailed, with the last
  * lines of the command, when that fails. `root` is the attempt's. */
 export async function prepareWorkspace(
@@ -195,20 +238,29 @@ export async function prepareWorkspace(
         isolated(command, workspace, home, gateway.path, programs),
         ended,
       );
-      const lines = said && `\n${said}`;
+      // Only what this step asked for: an earlier one may have got past a 403.
+      const refused = gateway.takeRefused();
       if (signal.aborted) throw new ProgramFailed(`${name} was stopped`);
       if (late.aborted)
         throw new ProgramFailed(
-          `${name} still ran when the ${setup.minutes} minutes for the setup were over${lines}`,
+          setupFailureMessage({
+            name,
+            code,
+            said,
+            programs,
+            refused,
+            timedOutMinutes: setup.minutes,
+          }),
         );
       if (code === 0) continue;
-      const missing = code === SHELL_NOT_FOUND && missingProgram(said);
-      // A path is the repository's own, not a program of this host.
-      const where = missing && !missing.includes("/");
       throw new ProgramFailed(
-        where
-          ? `${name} failed: ${missing}: not found on this host, in ${programs.join(" or ")}${lines}`
-          : `${name} failed with exit code ${code}${lines}`,
+        setupFailureMessage({
+          name,
+          code,
+          said,
+          programs,
+          refused,
+        }),
       );
     }
   } finally {

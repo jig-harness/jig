@@ -41,19 +41,20 @@ function readArguments(args: string[]) {
 function perform(command: Command, args: string[]): object[] {
   const { values, positionals } = readArguments(args);
   const directory = publisherDirectory(values.state ?? defaultStateDirectory());
-  const waiting = openPublications(directory).waiting();
+  const waiting = () =>
+    openPublications(directory).waiting((message) => console.error(message));
   if (command === "proposals") {
     if (positionals.length > 0) throw invalid("proposals takes no name");
-    return waiting.map(({ publication, prepared }) => ({
+    return waiting().map(({ prepared, approved, waiting }) => ({
       ...prepared,
-      approved: publication.approved(prepared.id),
-      waiting: publication.waitsFor(),
+      approved,
+      waiting,
       inspect: `git --git-dir=${repositoryDirectory(directory, prepared.repo)} show ${prepared.round?.merges ? "--remerge-diff " : ""}${prepared.commit}`,
     }));
   }
   const [id, ...more] = positionals;
   if (!id || more.length > 0) throw invalid("Name the one proposal to approve");
-  const found = waiting.find(({ prepared }) => prepared.id === id);
+  const found = waiting().find(({ prepared }) => prepared.id === id);
   if (!found)
     throw new Refused("not-found", "No proposal with this ID waits for you");
   found.publication.approve(id, Temporal.Now.instant().epochMilliseconds);

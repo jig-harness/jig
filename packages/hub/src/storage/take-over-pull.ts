@@ -8,19 +8,26 @@ import {
   first,
   identifier,
   type Queries,
+  readQuery,
   refuse,
   safeInteger,
   unchanged,
 } from "./connection.ts";
+import { blockingControls } from "./controls-in-force.ts";
+import { roundState } from "./drive-rounds.ts";
 import { holdsWork } from "./lapse.ts";
 import { opensPull } from "./publication.ts";
 import { readinessFacts } from "./pull-readiness.ts";
 import {
   type EarlierLineHold,
+  authoredNumbers,
   earlierLineHold,
+  isAuthor,
   recordTakeover,
+  takenNumbers,
   type Takeover,
   takeoverOf,
+  takeoverOfWork,
 } from "./pull-takeover.ts";
 import { quarantined, repoPartition } from "./records.ts";
 import type { RecoveryMutation } from "./recovered.ts";
@@ -44,6 +51,8 @@ export interface TakeoverTerms {
   /** The issue behind it as a person named it: a number here, or a key. */
   readonly issue?: string;
   readonly actor: string;
+  /** Only a pull request of one of these, and only once it needs work. */
+  readonly authors?: readonly string[];
 }
 
 /** Why a pull request stays with whoever has it. */
@@ -53,6 +62,9 @@ export type TakeoverRefusal =
   | "base-branch"
   | "other-base"
   | "own-pull"
+  | "other-author"
+  | "no-work"
+  | "held"
   | "issue-unknown"
   | "several-issues"
   | "issues-unread"
@@ -206,6 +218,34 @@ function unowned(
     : refuse("stale-evidence");
 }
 
+/** Why the pull request stays where it is although its branch would do. */
+function refusedNow(
+  tx: Queries,
+  work: {
+    readonly workId: string;
+    readonly issue: string;
+    readonly branch: string;
+  },
+  taken: Takeover | undefined,
+  item: SourceItemView,
+  facts: PullReadinessFacts,
+  terms: TakeoverTerms,
+  nowMs: number,
+): TakeoverRefusal | undefined {
+  const unasked = taken ? undefined : unwanted(tx, work, facts, terms, nowMs);
+  if (unasked) return unasked;
+  const line = earlierLineHold(facts, item.labels, nowMs);
+  if (line) return `earlier-line-${line}`;
+  // Work on an issue that it states counts too when a person names another.
+  const works = [
+    work.workId,
+    work.issue,
+    ...(taken ? [taken.issue] : []),
+    ...issuesStated(tx, item, work.branch, terms),
+  ];
+  return busy(tx, works, work.branch, terms);
+}
+
 function decide(
   tx: Queries,
   ref: SourceItemRef,
@@ -232,17 +272,9 @@ function decide(
   // A cut list of what it closes may leave out an issue that is worked on.
   if (item.families.comparison?.coverage !== "complete")
     return answer({ refused: "issues-unread" });
-  const line = earlierLineHold(facts, item.labels, nowMs);
-  if (line) return answer({ refused: `earlier-line-${line}` });
-  // Work on an issue that it states counts too when a person names another.
-  const works = [
-    workId,
-    issue,
-    ...(taken ? [taken.issue] : []),
-    ...issuesStated(tx, item, branch, terms),
-  ];
-  const working = busy(tx, works, branch, terms);
-  if (working) return answer({ refused: working });
+  const work = { workId, issue, branch };
+  const refused = refusedNow(tx, work, taken, item, facts, terms, nowMs);
+  if (refused) return answer({ refused });
   const takeover: Takeover = taken
     ? { ...taken, issue, actor }
     : { repo, branch, baseBranch, issue, actor };
@@ -250,12 +282,96 @@ function decide(
   return { ...changed, value: { taken: takeover } };
 }
 
+/** Why a pull request that nobody named is left to its author. */
+function unwanted(
+  tx: Queries,
+  { workId, issue }: { readonly workId: string; readonly issue: string },
+  { author, headBranch }: PullReadinessFacts,
+  {
+    authors,
+    repo,
+    baseBranch,
+  }: Pick<TakeoverTerms, "authors" | "repo" | "baseBranch">,
+  nowMs: number,
+): TakeoverRefusal | undefined {
+  if (!authors) return undefined;
+  if (!isAuthor(authors, author)) return "other-author";
+  const branch = headBranch?.name ?? "";
+  const assumed = { repo, branch, baseBranch, issue, actor: "" };
+  if (blockingControls(tx, issue, issue, nowMs).length) return "held";
+  return roundState(tx, workId, nowMs, assumed)?.decision.kind === "round"
+    ? undefined
+    : "no-work";
+}
+
 export function takeOverOperations(
   mutate: RecoveryMutation,
+  read: Queries,
   now: () => number,
   held: HeldSources,
 ) {
   return {
+    /** The open pull requests of these authors that would get a round, if the
+     * Hub looked after them, the oldest first. */
+    pullsToAdopt(
+      forgeId: string,
+      repositoryId: string,
+      repo: string,
+      authors: readonly string[],
+    ): readonly number[] {
+      return readQuery(() => {
+        const nowMs = now();
+        const partition = repoPartition(forgeId, repositoryId);
+        return read
+          .all<{ number: string }>(authoredNumbers(partition, authors))
+          .map(({ number }) => Number(number))
+          .sort((one, other) => one - other)
+          .filter((number) => {
+            const workId = `pull:${forgeId}:${repositoryId}:${number}`;
+            const found = unowned(
+              read,
+              { partition, item: pullItem(number) },
+              workId,
+              nowMs,
+            );
+            if (!("item" in found) || takeoverOfWork(read, workId))
+              return false;
+            const { facts, item } = found;
+            const baseBranch = item.approval?.baseRef ?? "";
+            return !unwanted(
+              read,
+              { workId, issue: workId },
+              facts,
+              { authors, repo, baseBranch },
+              nowMs,
+            );
+          });
+      });
+    },
+
+    /** How many pull requests of a repository that were taken over may still get
+     * work by themselves. A round that waits for a person counts too, since it
+     * keeps its slot. */
+    pullsInRepair(forgeId: string, repositoryId: string): number {
+      return readQuery(() => {
+        const nowMs = now();
+        const partition = repoPartition(forgeId, repositoryId);
+        return read
+          .all<{ number: string }>(takenNumbers(partition))
+          .filter(({ number }) => {
+            const workId = `pull:${forgeId}:${repositoryId}:${number}`;
+            // An attempt also counts while nothing can be said of rounds.
+            return (
+              !!first(
+                read,
+                sql`SELECT 1 FROM attempt WHERE p='work' AND work_id=${workId}
+                  AND terminal IS NULL`,
+              ) || roundState(read, workId, nowMs)?.inRepair
+            );
+          }).length;
+      });
+    },
+
     /** Hand a pull request over, as it was read right before. Another issue
      * than the recorded one corrects that. The same call again changes nothing. */
     takeOverPull(terms: TakeoverTerms) {

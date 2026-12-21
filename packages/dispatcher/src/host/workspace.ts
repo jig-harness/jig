@@ -106,22 +106,23 @@ export async function readBaseHoldLabels(
   return await readHoldLabels(inClone, base, signal);
 }
 
-/** Reads open GitHub issues against the hold labels configured at the offer's
- * base commit. Those cannot change, so git is asked once: again, after the
- * claim, it would wait behind whatever another attempt does in the clone. */
-export function issueReads(
-  config: Pick<HostConfig, "gh" | "git" | "repositories">,
+/** Reads `.config/jig.yaml` hold labels at `baseSha` once per repository and
+ * base commit, then runs `read` within the remaining deadline. */
+export function holdLabelReads(
+  config: Pick<HostConfig, "git" | "repositories">,
 ) {
   const known = new Map<string, readonly string[]>();
-  return async (
+  return async <T>(
     repo: string,
-    { itemId, baseSha }: { readonly itemId: string; readonly baseSha: string },
-    limits: { signal: AbortSignal; timeoutMs: number },
-    /** The Hub acts on a hold that comes while the agent runs. */
+    baseSha: string,
+    limits: { readonly signal: AbortSignal; readonly timeoutMs: number },
+    read: (
+      holdLabels: readonly string[],
+      remaining: { readonly signal: AbortSignal; readonly timeoutMs: number },
+    ) => Promise<T>,
     isRunning = false,
-  ) => {
-    if (isRunning)
-      return await readOpenIssueWithLabels(config.gh, repo, itemId, limits, []);
+  ): Promise<T> => {
+    if (isRunning) return await read([], limits);
     const deadline = AbortSignal.any([
       limits.signal,
       AbortSignal.timeout(limits.timeoutMs),
@@ -138,16 +139,36 @@ export function issueReads(
         limits.timeoutMs,
       ));
     known.set(base, holdLabels);
-    const spentMs = performance.now() - started;
-    const timeoutMs = Math.max(1, Math.ceil(limits.timeoutMs - spentMs));
-    return await readOpenIssueWithLabels(
-      config.gh,
-      repo,
-      itemId,
-      { signal: deadline, timeoutMs },
-      holdLabels,
+    const timeoutMs = Math.max(
+      1,
+      Math.ceil(limits.timeoutMs - (performance.now() - started)),
     );
+    return await read(holdLabels, { signal: deadline, timeoutMs });
   };
+}
+
+/** Reads open GitHub issues against the hold labels configured at the offer's
+ * base commit. Those cannot change, so git is asked once: again, after the
+ * claim, it would wait behind whatever another attempt does in the clone. */
+export function issueReads(
+  config: Pick<HostConfig, "gh" | "git" | "repositories">,
+  withHolds = holdLabelReads(config),
+) {
+  return (
+    repo: string,
+    { itemId, baseSha }: { readonly itemId: string; readonly baseSha: string },
+    limits: { signal: AbortSignal; timeoutMs: number },
+    /** The Hub acts on a hold that comes while the agent runs. */
+    isRunning = false,
+  ) =>
+    withHolds(
+      repo,
+      baseSha,
+      limits,
+      (holdLabels, remaining) =>
+        readOpenIssueWithLabels(config.gh, repo, itemId, remaining, holdLabels),
+      isRunning,
+    );
 }
 
 /** `registries` are those the host's owner added for the repository. */

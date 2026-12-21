@@ -4,12 +4,16 @@
 // in the attempt's snapshot, as data that other people wrote.
 import { issueItemOfBranch, issueOfBranch } from "@jig/protocol/attempt-branch";
 import { HubRefusal } from "@jig/protocol/enrollment-failure";
+import {
+  DEFAULT_HOLD_LABELS,
+  matchedHoldLabel,
+} from "@jig/protocol/hold-labels";
 import type { HostHub } from "./hub.ts";
 import { parseLinearWorkId } from "../publisher/linear.ts";
 import { marksOf } from "../publisher/marks.ts";
 import { publisherDirectory } from "../publisher/publications.ts";
 import type { HostConfig } from "./config.ts";
-import { clip, CUT, type Issue, readIssue } from "./issue.ts";
+import { clip, CUT, type Issue, IssueIneligible, readIssue } from "./issue.ts";
 import { ProgramFailed, runTool } from "./process.ts";
 import type { Offer } from "./slot.ts";
 import type { Evidence } from "./workspace.ts";
@@ -44,6 +48,19 @@ function commentOf({ user, body, created_at: at }: Json): Comment {
   };
 }
 
+/** Throw `IssueIneligible` when `labels` carry a configured hold label. The
+ * labels of a merged pull request that stands for its own issue are left alone,
+ * as on every merged pull request. */
+function requireUnheld(
+  labels: readonly string[],
+  holdLabels: readonly string[],
+  isMergedPull = false,
+) {
+  if (isMergedPull) return;
+  const hold = matchedHoldLabel(labels, holdLabels);
+  if (hold) throw new IssueIneligible(`The issue has the label ${hold}`);
+}
+
 /** What the follow-up works from, or an error that says why it cannot start. */
 export async function readMerge(
   ...asked: Parameters<typeof read>
@@ -69,6 +86,7 @@ async function read(
     limits: { readonly signal: AbortSignal; readonly timeoutMs: number },
     options: { readonly openOnly: boolean },
   ) => Promise<Issue>,
+  holdLabels: readonly string[] = DEFAULT_HOLD_LABELS,
 ): Promise<Evidence> {
   const ask = async (path: string): Promise<unknown> =>
     JSON.parse(
@@ -78,6 +96,9 @@ async function read(
         limits,
       ),
     );
+  // A hold label on a merged pull request is left alone: some repositories set
+  // `jig:hold` after merge to keep an older dispatcher from repeating work, so
+  // only holds on the issue (or Hub controls) keep a follow-up from launching.
   const pull = object(await ask(`pulls/${prNumber}`));
   const { head, base, merged, merge_commit_sha: merge, title, body } = pull;
   const { ref, sha: headSha } = object(head);
@@ -97,6 +118,7 @@ async function read(
     const issue = await readLinear(issueWorkId as string, repo, limits, {
       openOnly: false,
     });
+    requireUnheld(issue.labels, holdLabels);
     return {
       pr: {
         prNumber,
@@ -118,13 +140,14 @@ async function read(
     : issueOfBranch(branch);
   if (merged !== true || merge !== mergeSha || !itemId)
     throw new ProgramFailed("The forge does not show the merge of the offer");
-  const { issue, comments: counted } = await readIssue(
-    gh,
-    repo,
-    itemId,
-    limits,
-    takenOver && itemId === String(prNumber),
-  );
+  // A pull request taken over without an issue is its own issue.
+  const itself = takenOver && itemId === String(prNumber);
+  const {
+    issue,
+    labels,
+    comments: counted,
+  } = await readIssue(gh, repo, itemId, limits, itself);
+  requireUnheld(labels, holdLabels, itself);
   const mergedAt = Temporal.Instant.from(text(pull.merged_at));
   // The last page may hold only a few of them, so the one before it counts too.
   const last = Math.max(1, Math.ceil(counted / COMMENTS));
@@ -182,12 +205,21 @@ async function read(
 }
 
 /** The host reads review evidence through the Hub's budgeted GitHub reader. */
-export async function readMergeWithThreads(
+async function readMergeWithThreads(
   world: () => ReturnType<HostHub["world"]>,
   evidenceRevision: number,
-  ...[config, repo, target, limits, readLinear]: Parameters<typeof readMerge>
+  ...[config, repo, target, limits, readLinear, holdLabels]: Parameters<
+    typeof readMerge
+  >
 ): Promise<Evidence> {
-  const merged = await readMerge(config, repo, target, limits, readLinear);
+  const merged = await readMerge(
+    config,
+    repo,
+    target,
+    limits,
+    readLinear,
+    holdLabels,
+  );
   const review = await world().catch((error: unknown) => {
     // Older Hubs can still serve the tracker arm.
     if (error instanceof HubRefusal && error.code === "not-found")
@@ -202,4 +234,48 @@ export async function readMergeWithThreads(
       "The Hub's review evidence does not match the follow-up",
     );
   return { ...merged, ...(review?.threads ? { threads: review.threads } : {}) };
+}
+
+/** Read a follow-up's evidence against the hold labels at `target.mergeSha`. */
+export function readFollowupEvidence(
+  config: Pick<HostConfig, "gh" | "state">,
+  hub: Pick<HostHub, "world">,
+  workId: string,
+  evidenceRevision: number,
+  repo: string,
+  target: FollowupTarget,
+  readLinear: Parameters<typeof readMerge>[4],
+  withHolds: <T>(
+    repo: string,
+    baseSha: string,
+    limits: { readonly signal: AbortSignal; readonly timeoutMs: number },
+    read: (
+      holdLabels: readonly string[],
+      remaining: { readonly signal: AbortSignal; readonly timeoutMs: number },
+    ) => Promise<T>,
+    isRunning?: boolean,
+  ) => Promise<T>,
+) {
+  return (signal: AbortSignal, timeoutMs: number, isRunning: boolean) =>
+    withHolds(
+      repo,
+      target.mergeSha,
+      { signal, timeoutMs },
+      (holdLabels, remaining) =>
+        readMergeWithThreads(
+          () =>
+            hub.world(workId, true, {
+              signal: remaining.signal,
+              deadlineMs: remaining.timeoutMs,
+            }),
+          evidenceRevision,
+          config,
+          repo,
+          target,
+          remaining,
+          readLinear,
+          holdLabels,
+        ),
+      isRunning,
+    );
 }
