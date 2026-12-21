@@ -62,7 +62,6 @@ EOF
 AST
 SQL
 HTTP
-DNS
 ID
 OS
 IaC

@@ -2995,6 +2995,12 @@ make, use the entry's term instead.
   asymmetric key pair (ECDSA P-256) used to sign *Web Push* requests so each
   self-hosted hub authenticates directly to browser push services without
   shared publisher credentials.
+- <a id="dns-pinning"></a>**DNS pinning** — resolving a remote host name once,
+  checking every returned IP address against egress rules (blocking loopback,
+  private, link-local, carrier-grade NAT and cloud metadata ranges), and
+  opening the TLS socket directly to that checked IP with Server Name
+  Indication (SNI) verification so a second lookup cannot rebind the connection
+  to an internal address.
 - <a id="content-security-policy-csp"></a>**Content Security Policy (CSP)** — a browser response header telling the
   page which scripts, workers, connections, frames and manifests it is
   allowed to load, so injected content cannot run code or leak credentials.

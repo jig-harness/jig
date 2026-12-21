@@ -59,6 +59,14 @@ import {
   feedReads,
 } from "../../packages/hub/src/viewer/feed-reads.ts";
 import { rolloutStatusHandler } from "../../packages/hub/src/viewer/rollout-status.ts";
+import type { PushDeliveryHandle } from "../../packages/hub/src/push/delivery.ts";
+import {
+  openOptionalPushStore,
+  optionalPushHandlers,
+  pushCleanupHooks,
+  type PushRuntimeConfig,
+  startOptionalPushDelivery,
+} from "../../packages/hub/src/push/runtime.ts";
 import {
   workReadHandlers,
   type WorkReadOptions,
@@ -175,6 +183,8 @@ export async function openHub(
     readonly rollout?: () => Rollout;
     /** Leave the Hub's initial recovery quarantine active. */
     readonly quarantine?: boolean;
+    /** Optional Web Push configuration (enabled when VAPID key is provided). */
+    readonly push?: PushRuntimeConfig;
     /** Optional repository icon store for browser viewer feeds. */
     readonly repoIcons?: FeedReadOptions["repoIcons"];
   } = {},
@@ -230,6 +240,13 @@ export async function openHub(
       repositories,
       now: scratch.clock.now,
     });
+    const pushStore = openOptionalPushStore(
+      config.databasePath,
+      instanceId,
+      options.push,
+    );
+    let pushDelivery: PushDeliveryHandle | undefined;
+    const getPushDelivery = () => pushDelivery;
     const identityOptions = {
       hub,
       instance: config.instance,
@@ -250,6 +267,7 @@ export async function openHub(
         ...options.merge,
       },
       githubPickupLabel: options.githubPickupLabel,
+      ...pushCleanupHooks(pushStore, getPushDelivery),
     };
     const identity = await createHubIdentity(identityOptions);
     const hostOffers = hostFeed(identityOptions);
@@ -275,6 +293,12 @@ export async function openHub(
     const viewReads = {
       ...workReadHandlers(views),
       ...rolloutStatusHandler({ ...views, rollout: starting.rollout }),
+      ...optionalPushHandlers({
+        ...views,
+        config: options.push,
+        store: pushStore,
+        getDelivery: getPushDelivery,
+      }),
       ...feed.handlers,
       ...(options.dashboardApprovalHosts
         ? publicationActions({
@@ -343,6 +367,18 @@ export async function openHub(
     });
     assert(started.ok, JSON.stringify(started));
     const notices = connectors.start();
+    const pushClock = { ...createSystemClock(), wallMs: scratch.clock.now };
+    pushDelivery = startOptionalPushDelivery({
+      instanceId,
+      dashboardOrigin,
+      recoveryEpoch: hub.fence.recoveryEpoch,
+      storage: hub,
+      repositories,
+      clock: pushClock,
+      config: options.push,
+      defaultCoalesceMs: 20,
+      store: pushStore,
+    });
     return {
       hub,
       identity,
@@ -351,11 +387,15 @@ export async function openHub(
       server: started.value,
       notices,
       defects,
+      pushStore,
+      pushDelivery,
     };
   }
 
   let running = await start();
   async function stop() {
+    if (running.pushDelivery) await running.pushDelivery.stop();
+    running.pushStore?.close();
     running.hostOffers.stop();
     running.feed[Symbol.dispose]();
     await running.server.stop(1_000);
@@ -369,6 +409,16 @@ export async function openHub(
     anchor,
     get hub(): RecoveredHubStorage {
       return running.hub;
+    },
+    get push() {
+      const store = running.pushStore;
+      const delivery = running.pushDelivery;
+      return store && delivery
+        ? {
+            store,
+            flush: () => delivery.flush(),
+          }
+        : undefined;
     },
     get admin() {
       return running.identity.administration;

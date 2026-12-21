@@ -170,8 +170,11 @@ export function createRecoveredViewerDirectory(hub: RecoveredHubStorage) {
 
 /** There is no personal-host owner or team directory on this Hub. */
 export function visibleHosts(
-  hub: RecoveredHubStorage,
-  { fleetScope, repositories }: LiveViewerGrant,
+  hub: Pick<RecoveredHubStorage, "enrollments">,
+  {
+    fleetScope,
+    repositories,
+  }: Pick<LiveViewerGrant, "fleetScope" | "repositories">,
 ): string[] {
   if (fleetScope === "none" || fleetScope === "team-scoped") return [];
   return hub
