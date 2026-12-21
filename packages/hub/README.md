@@ -3101,8 +3101,9 @@ restart the Hub:
 bun --no-env-file --no-install main.js push-init hub.json
 ```
 
-The command writes `<signingKeyFile>.vapid` (mode `0600`, outside SQLite and
-backups) and prints only its path and public key—never the private key.
+The command writes `<signingKeyFile>.vapid` (mode `0600`, atomically via
+private staging file, outside SQLite and backups) and prints a JSON object
+with `path`, `publicKey`, and `created`—never the private key.
 Device subscriptions (capped at 10 per viewer) and delivery deduplication
 state live in `<databasePath>.push` (mode `0600`, excluded from backups so
 restores never resurrect revoked devices). Outbound deliveries run off the

@@ -1,9 +1,11 @@
 // Scope: non-blocking background Web Push delivery worker.
 // Wakes on Hub decisions, reads only incrementally changed work IDs from
-// `stream_delta` (never scanning all items), coalesces bursts into a single
-// summary notification, re-verifies each viewer's live grant, session,
-// repository access and host visibility immediately before encrypting and
-// sending, and cleans up revoked or gone (404/410) subscriptions.
+// `stream_delta` (never scanning all items per send), persists bounded pending
+// deliveries atomically with its cursor, coalesces bursts into a single summary
+// notification, re-verifies live Hub readiness, subscription version, viewer
+// grant (`work.read` + repos + host visibility), and live work state right
+// before the outbound socket write, and cancels in-flight unsent sends on
+// revocation, logout, or unsubscribe.
 import { visibleHosts } from "../adapters/viewer/recovered-directory.ts";
 import type { BoundRepository } from "../adapters/viewer/work-rows.ts";
 import type { HubClock } from "../core/clock.ts";
@@ -15,7 +17,11 @@ import {
   inspectChangedWork,
   type PushCandidateEvent,
 } from "./events.ts";
-import type { PushStore, StoredPushSubscription } from "./store.ts";
+import type {
+  PushStore,
+  StoredPendingPush,
+  StoredPushSubscription,
+} from "./store.ts";
 import type { PushSendOutcome, PushTransport } from "./transport.ts";
 import { signVapidAuthorization, type VapidKeyPair } from "./vapid.ts";
 
@@ -25,12 +31,14 @@ const MAX_CONCURRENCY = 4;
 const DELTA_BATCH_LIMIT = 500;
 const MAX_DELTA_BATCHES_PER_DRAIN = 20;
 const DEFAULT_TRANSIENT_RETRY_MS = 60_000;
+const YIELD_EVERY_ITEMS = 32;
 
 export interface PushDeliveryStorage
   extends Pick<
     RecoveredHubStorage,
     | "feedPosition"
     | "changedWorkSince"
+    | "openPullIds"
     | "workItem"
     | "escalatedEffectsOf"
     | "mergeWishOf"
@@ -40,6 +48,7 @@ export interface PushDeliveryStorage
     | "enrollments"
     | "onDecision"
     | "serving"
+    | "ready"
   > {}
 
 export interface PushDeliveryOptions {
@@ -58,44 +67,63 @@ export interface PushDeliveryOptions {
 export interface PushDeliveryHandle extends AsyncDisposable {
   /** Triggers an immediate coalesced drain (used in tests and on wake). */
   flush(): Promise<void>;
+  /** Aborts any in-flight unsent sends for `viewer` immediately. */
+  cancelViewer(viewer: string): void;
+  /** Aborts any in-flight unsent sends for one `subscriptionId` immediately. */
+  cancelSubscription(subscriptionId: string): void;
   /** Stops the worker and aborts in-flight outbound sends. */
   stop(): Promise<void>;
 }
 
-type PendingMap = Map<string, Map<string, PushCandidateEvent>>;
+type ViewerEligibility =
+  | { readonly kind: "ok"; readonly viewer: StoredViewer }
+  | { readonly kind: "defer" }
+  | { readonly kind: "invalid" };
 
-function liveGrantFor(
+function checkViewerEligibility(
   storage: PushDeliveryStorage,
   sub: StoredPushSubscription,
   nowMs: number,
-): StoredViewer | undefined {
+): ViewerEligibility {
   const viewer = storage.findViewer(sub.viewer);
   if (
     viewer?.status !== "active" ||
     viewer.expiresAtMs <= nowMs ||
-    viewer.repositories.length === 0
-  )
-    return undefined;
-  if (!storage.admitsViewer(sub.viewer, viewer.grantRevision)) return undefined;
-  if (sub.sessionHash !== null && !storage.findSession(sub.sessionHash))
-    return undefined;
-  return viewer;
+    viewer.repositories.length === 0 ||
+    !viewer.capabilities.includes("work.read")
+  ) {
+    return { kind: "invalid" };
+  }
+  if (sub.sessionHash !== null && !storage.findSession(sub.sessionHash)) {
+    return { kind: "invalid" };
+  }
+  // If directory grant is active and valid but work snapshot revision lags
+  // behind (`grantViewer` before `propagateGrant`), defer instead of deleting.
+  if (!storage.admitsViewer(sub.viewer, viewer.grantRevision)) {
+    return { kind: "defer" };
+  }
+  return { kind: "ok", viewer };
 }
 
 function canSeeEvent(
   storage: PushDeliveryStorage,
   viewer: StoredViewer,
-  event: PushCandidateEvent,
+  event: Pick<PushCandidateEvent, "repoId" | "requiresHostId">,
 ): boolean {
   if (!viewer.repositories.includes(event.repoId)) return false;
   if (event.requiresHostId === undefined) return true;
   return visibleHosts(storage, viewer).includes(event.requiresHostId);
 }
 
+function yieldTurn(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
 async function runBounded<T>(
   items: readonly T[],
   limit: number,
   worker: (item: T) => Promise<void>,
+  onError?: () => void,
 ): Promise<void> {
   if (items.length === 0) return;
   let next = 0;
@@ -104,7 +132,12 @@ async function runBounded<T>(
     Array.from({ length: count }, async () => {
       while (next < items.length) {
         const item = items[next++];
-        if (item !== undefined) await worker(item);
+        if (item === undefined) continue;
+        try {
+          await worker(item);
+        } catch {
+          onError?.();
+        }
       }
     }),
   );
@@ -113,6 +146,8 @@ async function runBounded<T>(
 function drainChangedWork(
   storage: PushDeliveryStorage,
   startSerial: number,
+  sinceAtMs: number,
+  nowMs: number,
 ):
   | {
       readonly work: ReadonlyMap<string, number>;
@@ -124,7 +159,12 @@ function drainChangedWork(
   let cursor = startSerial;
   let truncated = false;
   for (let i = 0; i < MAX_DELTA_BATCHES_PER_DRAIN; i += 1) {
-    const batch = storage.changedWorkSince(cursor, DELTA_BATCH_LIMIT);
+    const batch = storage.changedWorkSince(
+      cursor,
+      DELTA_BATCH_LIMIT,
+      i === 0 ? sinceAtMs : undefined,
+      i === 0 ? nowMs : undefined,
+    );
     if (!batch) return undefined;
     for (const [workId, serial] of batch.work) changedWork.set(workId, serial);
     cursor = batch.serial;
@@ -134,25 +174,30 @@ function drainChangedWork(
   return { work: changedWork, cursor, truncated };
 }
 
+interface InspectionEnv {
+  readonly storage: PushDeliveryStorage;
+  readonly store: PushStore;
+  readonly repoNames: ReadonlyMap<string, string>;
+  readonly allRepositoryIds: readonly string[];
+}
+
 function inspectOneWork(
-  input: {
-    readonly storage: PushDeliveryStorage;
-    readonly store: PushStore;
-    readonly repoNames: ReadonlyMap<string, string>;
-    readonly allRepositoryIds: readonly string[];
-    readonly nowMs: number;
-  },
+  env: InspectionEnv,
   workId: string,
   serial: number,
+  nowMs: number,
 ): readonly PushCandidateEvent[] {
-  const { storage, store, repoNames, allRepositoryIds, nowMs } = input;
+  const { storage, store, repoNames, allRepositoryIds } = env;
   const work = storage.workItem(workId, allRepositoryIds);
   if (!work) {
     if (workId.startsWith("pull:")) store.clearReadyPull(workId);
     return [];
   }
   const repoId = repoNames.get(work.item.repositoryId ?? "");
-  if (!repoId) return [];
+  if (!repoId) {
+    if (workId.startsWith("pull:")) store.clearReadyPull(workId);
+    return [];
+  }
   const mergeWish = workId.startsWith("pull:")
     ? storage.mergeWishOf(workId)
     : undefined;
@@ -172,99 +217,130 @@ function inspectOneWork(
   return inspected.events;
 }
 
-function inspectChangedBatch(input: {
-  readonly storage: PushDeliveryStorage;
-  readonly store: PushStore;
-  readonly repoNames: ReadonlyMap<string, string>;
-  readonly allRepositoryIds: readonly string[];
-  readonly changedWork: ReadonlyMap<string, number>;
-  readonly nowMs: number;
-}): PushCandidateEvent[] {
-  const events: PushCandidateEvent[] = [];
-  for (const [workId, serial] of input.changedWork) {
-    events.push(...inspectOneWork(input, workId, serial));
-  }
-  return events;
-}
-
-function enqueueEvents(
-  pendingBySub: PendingMap,
-  subs: readonly StoredPushSubscription[],
-  events: readonly PushCandidateEvent[],
+/** One-time startup / delta-gap seeding of ready-PR index and existing
+ * transition baselines so pre-existing ready PRs appear in badge counts
+ * without firing false notices on later unrelated edits. */
+function seedOpenPullBaselines(
+  env: InspectionEnv,
+  currentSerial: number,
+  nowMs: number,
 ): void {
-  if (events.length === 0 || subs.length === 0) return;
-  for (const sub of subs) {
-    let bucket = pendingBySub.get(sub.subscriptionId);
-    for (const event of events) {
-      if (
-        event.serial <= sub.subscribedSerial ||
-        !sub.eventKinds.includes(event.kind)
-      )
-        continue;
-      if (!bucket) {
-        bucket = new Map();
-        pendingBySub.set(sub.subscriptionId, bucket);
-      }
-      bucket.set(event.dedupKey, event);
+  const { storage, store, repoNames, allRepositoryIds } = env;
+  const pullIds = storage.openPullIds(allRepositoryIds);
+  const readyEntries: {
+    workId: string;
+    repoId: string;
+    expiresAtMs: number;
+  }[] = [];
+  const baselineKeys: { dedupKey: string; serial: number }[] = [];
+  for (const workId of pullIds) {
+    const work = storage.workItem(workId, allRepositoryIds);
+    if (!work) continue;
+    const repoId = repoNames.get(work.item.repositoryId ?? "");
+    if (!repoId) continue;
+    const mergeWish = storage.mergeWishOf(workId);
+    const inspected = inspectChangedWork({
+      work,
+      repoId,
+      serial: currentSerial,
+      nowMs,
+      escalatedReservations: storage.escalatedEffectsOf(workId),
+      ...(mergeWish ? { mergeWish } : {}),
+    });
+    if (inspected.readyPull?.expiresAtMs) {
+      readyEntries.push({
+        workId,
+        repoId,
+        expiresAtMs: inspected.readyPull.expiresAtMs,
+      });
+    }
+    for (const event of inspected.events) {
+      baselineKeys.push({ dedupKey: event.dedupKey, serial: currentSerial });
     }
   }
+  store.replaceReadyPulls(readyEntries);
+  store.recordTransitionSerials(baselineKeys, nowMs);
 }
 
-function selectUndelivered(
-  storage: PushDeliveryStorage,
-  store: PushStore,
+/** Re-verifies every pending candidate against CURRENT Hub work ownership and
+ * live state, dropping stale, moved, deleted, or already-delivered candidates. */
+function revalidatePending(
+  env: InspectionEnv,
   sub: StoredPushSubscription,
   viewer: StoredViewer,
-  bucket: Map<string, PushCandidateEvent>,
-): readonly PushCandidateEvent[] {
-  const eligible: PushCandidateEvent[] = [];
-  for (const [dedupKey, event] of bucket) {
-    const allowed =
-      event.serial > sub.subscribedSerial &&
-      sub.eventKinds.includes(event.kind) &&
-      canSeeEvent(storage, viewer, event);
-    if (allowed) eligible.push(event);
-    else bucket.delete(dedupKey);
+  pending: readonly StoredPendingPush[],
+  nowMs: number,
+): {
+  readonly live: readonly PushCandidateEvent[];
+  readonly dropKeys: readonly string[];
+} {
+  const { storage, store } = env;
+  const liveByWork = new Map<string, readonly PushCandidateEvent[]>();
+  const valid: PushCandidateEvent[] = [];
+  const dropKeys: string[] = [];
+
+  for (const item of pending) {
+    if (
+      !sub.eventKinds.includes(item.kind) ||
+      item.serial <= sub.subscribedSerial
+    ) {
+      dropKeys.push(item.dedupKey);
+      continue;
+    }
+    let currentEvents = liveByWork.get(item.workId);
+    if (currentEvents === undefined) {
+      currentEvents = inspectOneWork(env, item.workId, item.serial, nowMs);
+      liveByWork.set(item.workId, currentEvents);
+    }
+    const matched = currentEvents.find(
+      (candidate) => candidate.dedupKey === item.dedupKey,
+    );
+    if (!matched || !canSeeEvent(storage, viewer, matched)) {
+      dropKeys.push(item.dedupKey);
+      continue;
+    }
+    valid.push(matched);
   }
-  if (eligible.length === 0) return [];
+
+  if (valid.length === 0) return { live: [], dropKeys };
   const undelivered = new Set(
     store.filterUndelivered(
       sub.subscriptionId,
-      eligible.map((event) => event.dedupKey),
+      valid.map((event) => event.dedupKey),
     ),
   );
-  const ready: PushCandidateEvent[] = [];
-  for (const event of eligible) {
-    if (undelivered.has(event.dedupKey)) ready.push(event);
-    else bucket.delete(event.dedupKey);
+  const live: PushCandidateEvent[] = [];
+  for (const event of valid) {
+    if (undelivered.has(event.dedupKey)) live.push(event);
+    else dropKeys.push(event.dedupKey);
   }
-  return ready;
+  return { live, dropKeys };
 }
 
 function settleOutcome(input: {
   readonly outcome: PushSendOutcome;
-  readonly subId: string;
+  readonly sub: StoredPushSubscription;
   readonly events: readonly PushCandidateEvent[];
-  readonly bucket: Map<string, PushCandidateEvent>;
-  readonly pendingBySub: PendingMap;
   readonly store: PushStore;
   readonly nowMs: number;
 }): void {
-  const { outcome, subId, events, bucket, pendingBySub, store, nowMs } = input;
+  const { outcome, sub, events, store, nowMs } = input;
+  const keys = events.map((event) => event.dedupKey);
   switch (outcome.kind) {
-    case "delivered": {
-      const keys = events.map((event) => event.dedupKey);
-      store.recordSuccess(subId, keys, nowMs);
-      for (const key of keys) bucket.delete(key);
-      if (bucket.size === 0) pendingBySub.delete(subId);
+    case "delivered":
+    case "uncertain":
+      // At-most-once guarantee: if the POST was already written when a timeout
+      // occurred (`uncertain`), record receipts so we never duplicate notices.
+      store.recordSuccess(sub.subscriptionId, sub.version, keys, nowMs);
       return;
-    }
     case "gone":
-      pendingBySub.delete(subId);
-      store.deleteById(subId);
+      store.deleteById(sub.subscriptionId);
       return;
+    case "aborted":
+      return;
+    case "held":
     case "rate-limited":
-      store.recordRateLimit(subId, outcome.retryAtMs);
+      store.recordRateLimit(sub.subscriptionId, sub.version, outcome.retryAtMs);
       return;
     case "refused":
     case "transient": {
@@ -272,8 +348,7 @@ function settleOutcome(input: {
         outcome.kind === "transient" && outcome.retryAtMs !== null
           ? outcome.retryAtMs
           : nowMs + DEFAULT_TRANSIENT_RETRY_MS;
-      if (store.recordFailure(subId, retryAtMs).deleted)
-        pendingBySub.delete(subId);
+      store.recordFailure(sub.subscriptionId, sub.version, retryAtMs);
     }
   }
 }
@@ -287,7 +362,13 @@ function buildEncryptedPush(input: {
   readonly viewer: StoredViewer;
   readonly events: readonly PushCandidateEvent[];
   readonly nowMs: number;
-}): { readonly body: Buffer; readonly authorization: string } | undefined {
+}):
+  | {
+      readonly body: Buffer;
+      readonly authorization: string;
+      readonly topic: string;
+    }
+  | undefined {
   const {
     instanceId,
     dashboardOrigin,
@@ -317,7 +398,128 @@ function buildEncryptedPush(input: {
       dashboardOrigin,
       nowMs,
     ),
+    topic: payload.tag,
   };
+}
+
+class InFlightTracker {
+  readonly #bySub = new Map<string, Set<AbortController>>();
+  readonly #byViewer = new Map<string, Set<AbortController>>();
+
+  track(
+    viewer: string,
+    subId: string,
+    parentSignal: AbortSignal,
+  ): { readonly signal: AbortSignal; readonly release: () => void } {
+    const controller = new AbortController();
+    const add = (map: Map<string, Set<AbortController>>, key: string) => {
+      let set = map.get(key);
+      if (!set) {
+        set = new Set();
+        map.set(key, set);
+      }
+      set.add(controller);
+    };
+    add(this.#bySub, subId);
+    add(this.#byViewer, viewer);
+    return {
+      signal: AbortSignal.any([parentSignal, controller.signal]),
+      release: () => {
+        this.#bySub.get(subId)?.delete(controller);
+        if (this.#bySub.get(subId)?.size === 0) this.#bySub.delete(subId);
+        this.#byViewer.get(viewer)?.delete(controller);
+        if (this.#byViewer.get(viewer)?.size === 0)
+          this.#byViewer.delete(viewer);
+      },
+    };
+  }
+
+  abortSub(subId: string): void {
+    const set = this.#bySub.get(subId);
+    if (!set) return;
+    for (const controller of set) controller.abort();
+  }
+
+  abortViewer(viewer: string): void {
+    const set = this.#byViewer.get(viewer);
+    if (!set) return;
+    for (const controller of set) controller.abort();
+  }
+}
+
+function groupByKey<T>(
+  items: readonly T[],
+  keyOf: (item: T) => string,
+): Map<string, T[]> {
+  const groups = new Map<string, T[]>();
+  for (const item of items) {
+    const key = keyOf(item);
+    const list = groups.get(key);
+    if (list) list.push(item);
+    else groups.set(key, [item]);
+  }
+  return groups;
+}
+
+function visibleEventsForViewer(
+  storage: PushDeliveryStorage,
+  viewer: StoredViewer,
+  byRepo: ReadonlyMap<string, readonly PushCandidateEvent[]>,
+): PushCandidateEvent[] {
+  const result: PushCandidateEvent[] = [];
+  for (const repoId of viewer.repositories) {
+    const repoEvents = byRepo.get(repoId);
+    if (!repoEvents) continue;
+    for (const event of repoEvents) {
+      if (canSeeEvent(storage, viewer, event)) result.push(event);
+    }
+  }
+  return result;
+}
+
+function pendingRowsForViewer(
+  viewerSubs: readonly StoredPushSubscription[],
+  events: readonly PushCandidateEvent[],
+  nowMs: number,
+): StoredPendingPush[] {
+  const rows: StoredPendingPush[] = [];
+  for (const sub of viewerSubs) {
+    for (const event of events) {
+      if (
+        event.serial <= sub.subscribedSerial ||
+        !sub.eventKinds.includes(event.kind)
+      )
+        continue;
+      rows.push({
+        subscriptionId: sub.subscriptionId,
+        dedupKey: event.dedupKey,
+        workId: event.workId,
+        repoId: event.repoId,
+        kind: event.kind,
+        path: event.path,
+        serial: event.serial,
+        ...(event.requiresHostId !== undefined
+          ? { requiresHostId: event.requiresHostId }
+          : {}),
+        enqueuedAtMs: nowMs,
+      });
+    }
+  }
+  return rows;
+}
+
+function activePushViewer(
+  storage: PushDeliveryStorage,
+  viewerId: string,
+  nowMs: number,
+): StoredViewer | undefined {
+  const viewer = storage.findViewer(viewerId);
+  const valid =
+    viewer?.status === "active" &&
+    viewer.expiresAtMs > nowMs &&
+    viewer.repositories.length > 0 &&
+    viewer.capabilities.includes("work.read");
+  return valid ? viewer : undefined;
 }
 
 /** Starts the non-blocking Web Push delivery loop. Callers never await push
@@ -336,79 +538,113 @@ export function startPushDelivery(
     clock,
   } = options;
   const coalesceMs = options.coalesceMs ?? DEFAULT_COALESCE_MS;
-  const repoNames = new Map(
-    repositories.map(({ repositoryId, repoId }) => [repositoryId, repoId]),
-  );
-  const allRepositoryIds = repositories.map(({ repositoryId }) => repositoryId);
+  const env: InspectionEnv = {
+    storage,
+    store,
+    repoNames: new Map(
+      repositories.map(({ repositoryId, repoId }) => [repositoryId, repoId]),
+    ),
+    allRepositoryIds: repositories.map(({ repositoryId }) => repositoryId),
+  };
 
   const stopping = new AbortController();
-  const pendingBySub: PendingMap = new Map();
+  const inFlight = new InFlightTracker();
   let timer: ReturnType<typeof setTimeout> | undefined;
   let retryTimer: ReturnType<typeof setInterval> | undefined;
   let running: Promise<void> | undefined;
   let dirty = false;
+  let lastSweepAtMs = clock.wallMs();
 
-  // Initialize watermark on first switch-on so pre-existing backlog sends NOTHING.
-  store.getOrInitSerial(
-    storage.feedPosition(clock.wallMs()).serial,
-    clock.wallMs(),
-  );
+  // Initialize watermark and seed ready-PR baselines once on startup so
+  // pre-existing backlog sends NOTHING while ready counts start accurate.
+  const initPos = storage.feedPosition(lastSweepAtMs);
+  store.getOrInitSerial(initPos.serial, lastSweepAtMs);
+  seedOpenPullBaselines(env, initPos.serial, lastSweepAtMs);
 
-  function collectNewEvents(): readonly PushCandidateEvent[] {
-    if (!storage.serving()) return [];
-    const nowMs = clock.wallMs();
+  async function buildPendingEntries(
+    subs: readonly StoredPushSubscription[],
+    events: readonly PushCandidateEvent[],
+    nowMs: number,
+  ): Promise<StoredPendingPush[]> {
+    if (events.length === 0 || subs.length === 0) return [];
+    const byRepo = groupByKey(events, (event) => event.repoId);
+    const byViewer = groupByKey(subs, (sub) => sub.viewer);
+    const entries: StoredPendingPush[] = [];
+    let processed = 0;
+    for (const [viewerId, viewerSubs] of byViewer) {
+      processed += 1;
+      if (processed % YIELD_EVERY_ITEMS === 0) await yieldTurn();
+      if (stopping.signal.aborted) break;
+      const viewer = activePushViewer(storage, viewerId, nowMs);
+      if (!viewer) continue;
+      const viewerEvents = visibleEventsForViewer(storage, viewer, byRepo);
+      if (viewerEvents.length === 0) continue;
+      entries.push(...pendingRowsForViewer(viewerSubs, viewerEvents, nowMs));
+    }
+    return entries;
+  }
+
+  async function ingestDeltaChanges(
+    subs: readonly StoredPushSubscription[],
+    nowMs: number,
+  ): Promise<void> {
     const currentSerial = storage.feedPosition(nowMs).serial;
     const { lastSerial } = store.getOrInitSerial(currentSerial, nowMs);
-    if (currentSerial <= lastSerial) return [];
-    if (!store.hasSubscriptions()) {
-      store.setLastSerial(currentSerial);
-      return [];
-    }
-    const drained = drainChangedWork(storage, lastSerial);
+    const prevSweepAtMs = lastSweepAtMs;
+    lastSweepAtMs = nowMs;
+    if (currentSerial <= lastSerial && nowMs <= prevSweepAtMs) return;
+
+    const drained = drainChangedWork(storage, lastSerial, prevSweepAtMs, nowMs);
     if (!drained) {
+      seedOpenPullBaselines(env, currentSerial, nowMs);
       store.setLastSerial(currentSerial);
-      return [];
-    }
-    const events = inspectChangedBatch({
-      storage,
-      store,
-      repoNames,
-      allRepositoryIds,
-      changedWork: drained.work,
-      nowMs,
-    });
-    store.setLastSerial(drained.cursor);
-    if (drained.truncated) dirty = true;
-    return events;
-  }
-
-  function dropInvalid(subId: string): void {
-    pendingBySub.delete(subId);
-    store.deleteById(subId);
-  }
-
-  async function deliverOne(sub: StoredPushSubscription): Promise<void> {
-    if (stopping.signal.aborted || !storage.serving()) return;
-    const nowMs = clock.wallMs();
-    const viewer = liveGrantFor(storage, sub, nowMs);
-    if (!viewer) return dropInvalid(sub.subscriptionId);
-
-    const bucket = pendingBySub.get(sub.subscriptionId);
-    if (!bucket?.size) return;
-    if (sub.nextRetryAtMs !== null && sub.nextRetryAtMs > nowMs) return;
-
-    const toSend = selectUndelivered(storage, store, sub, viewer, bucket);
-    if (toSend.length === 0) return;
-
-    const verified = liveGrantFor(storage, sub, clock.wallMs());
-    if (!verified) return dropInvalid(sub.subscriptionId);
-    const finalEvents = toSend.filter((event) =>
-      canSeeEvent(storage, verified, event),
-    );
-    if (finalEvents.length === 0) {
-      for (const event of toSend) bucket.delete(event.dedupKey);
       return;
     }
+
+    const rawEvents: PushCandidateEvent[] = [];
+    for (const [workId, serial] of drained.work) {
+      rawEvents.push(...inspectOneWork(env, workId, serial, nowMs));
+    }
+    const firstSerials = store.recordTransitionSerials(
+      rawEvents.map(({ dedupKey, serial }) => ({ dedupKey, serial })),
+      nowMs,
+    );
+    const stamped = rawEvents.map((event) => ({
+      ...event,
+      serial: firstSerials.get(event.dedupKey) ?? event.serial,
+    }));
+    const pendingEntries = await buildPendingEntries(subs, stamped, nowMs);
+    store.commitPendingAndCursor(drained.cursor, pendingEntries, nowMs);
+    if (drained.truncated) dirty = true;
+  }
+
+  async function deliverOne(subId: string): Promise<void> {
+    if (stopping.signal.aborted || !(await storage.ready())) return;
+    const sub = store.findById(subId);
+    if (!sub) return;
+
+    const nowMs = clock.wallMs();
+    const eligibility = checkViewerEligibility(storage, sub, nowMs);
+    if (eligibility.kind === "invalid") {
+      store.deleteById(sub.subscriptionId);
+      return;
+    }
+    if (eligibility.kind === "defer") return;
+    if (sub.nextRetryAtMs !== null && sub.nextRetryAtMs > nowMs) return;
+
+    const pending = store.listPendingForSubscription(sub.subscriptionId, nowMs);
+    if (pending.length === 0) return;
+
+    const { live: finalEvents, dropKeys } = revalidatePending(
+      env,
+      sub,
+      eligibility.viewer,
+      pending,
+      nowMs,
+    );
+    if (dropKeys.length > 0)
+      store.deletePendingKeys(sub.subscriptionId, dropKeys);
+    if (finalEvents.length === 0) return;
 
     const built = buildEncryptedPush({
       instanceId,
@@ -416,43 +652,113 @@ export function startPushDelivery(
       vapid,
       store,
       sub,
-      viewer: verified,
+      viewer: eligibility.viewer,
       events: finalEvents,
       nowMs: clock.wallMs(),
     });
-    if (!built) return dropInvalid(sub.subscriptionId);
+    if (!built) {
+      store.deleteById(sub.subscriptionId);
+      return;
+    }
 
-    const outcome = await transport.send({
-      endpoint: sub.endpoint,
-      body: built.body,
-      authorization: built.authorization,
-      signal: stopping.signal,
-    });
-    if (stopping.signal.aborted) return;
-    settleOutcome({
-      outcome,
-      subId: sub.subscriptionId,
-      events: finalEvents,
-      bucket,
-      pendingBySub,
-      store,
-      nowMs: clock.wallMs(),
-    });
+    const tracked = inFlight.track(
+      sub.viewer,
+      sub.subscriptionId,
+      stopping.signal,
+    );
+    try {
+      const outcome = await transport.send({
+        endpoint: sub.endpoint,
+        body: built.body,
+        authorization: built.authorization,
+        topic: built.topic,
+        signal: tracked.signal,
+        authorizeBeforeWrite: async () => {
+          if (tracked.signal.aborted || !(await storage.ready())) return false;
+          const freshSub = store.findById(sub.subscriptionId);
+          if (!freshSub || freshSub.version !== sub.version) return false;
+          const freshNow = clock.wallMs();
+          const freshCheck = checkViewerEligibility(
+            storage,
+            freshSub,
+            freshNow,
+          );
+          if (freshCheck.kind !== "ok") return false;
+          for (const event of finalEvents) {
+            const currentWork = storage.workItem(
+              event.workId,
+              env.allRepositoryIds,
+            );
+            if (!currentWork) return false;
+            const currentRepo = env.repoNames.get(
+              currentWork.item.repositoryId ?? "",
+            );
+            if (
+              !currentRepo ||
+              !canSeeEvent(storage, freshCheck.viewer, {
+                repoId: currentRepo,
+                ...(event.requiresHostId !== undefined
+                  ? { requiresHostId: event.requiresHostId }
+                  : {}),
+              })
+            ) {
+              return false;
+            }
+          }
+          return true;
+        },
+      });
+      if (stopping.signal.aborted) return;
+      settleOutcome({
+        outcome,
+        sub,
+        events: finalEvents,
+        store,
+        nowMs: clock.wallMs(),
+      });
+    } finally {
+      tracked.release();
+    }
+  }
+
+  async function collectDueSubscriptions(
+    subs: readonly StoredPushSubscription[],
+    nowMs: number,
+  ): Promise<string[]> {
+    const dueIds: string[] = [];
+    let checked = 0;
+    for (const sub of subs) {
+      checked += 1;
+      if (checked % YIELD_EVERY_ITEMS === 0) await yieldTurn();
+      if (stopping.signal.aborted) return [];
+      const eligibility = checkViewerEligibility(storage, sub, nowMs);
+      if (eligibility.kind === "invalid") {
+        store.deleteById(sub.subscriptionId);
+        continue;
+      }
+      const waitingRetry =
+        sub.nextRetryAtMs !== null && sub.nextRetryAtMs > nowMs;
+      if (eligibility.kind === "defer" || waitingRetry) continue;
+      if (
+        store.listPendingForSubscription(sub.subscriptionId, nowMs).length > 0
+      ) {
+        dueIds.push(sub.subscriptionId);
+      }
+    }
+    return dueIds;
   }
 
   async function drain(): Promise<void> {
-    if (stopping.signal.aborted) return;
+    if (stopping.signal.aborted || !(await storage.ready())) return;
     try {
-      const events = collectNewEvents();
+      const nowMs = clock.wallMs();
       const subs = store.listSubscriptions();
-      enqueueEvents(pendingBySub, subs, events);
-      const due = subs.filter((sub) => {
-        if ((pendingBySub.get(sub.subscriptionId)?.size ?? 0) > 0) return true;
-        if (!liveGrantFor(storage, sub, clock.wallMs()))
-          store.deleteById(sub.subscriptionId);
-        return false;
-      });
-      await runBounded(due, MAX_CONCURRENCY, deliverOne);
+      await ingestDeltaChanges(subs, nowMs);
+      store.pruneExpired(nowMs);
+      const dueIds = await collectDueSubscriptions(subs, nowMs);
+      await runBounded(dueIds, MAX_CONCURRENCY, deliverOne, () =>
+        options.onDefect?.("push"),
+      );
     } catch {
       options.onDefect?.("push");
     }
@@ -484,8 +790,11 @@ export function startPushDelivery(
   }
 
   const unsubscribeDecision = storage.onDecision(() => schedule());
+  // Run initial catch-up after startup and periodic maintenance independently
+  // of whether pending deliveries exist.
+  schedule();
   retryTimer = setInterval(() => {
-    if (!stopping.signal.aborted && pendingBySub.size > 0) void runLoop();
+    if (!stopping.signal.aborted) void runLoop();
   }, RETRY_SWEEP_MS);
   retryTimer.unref?.();
 
@@ -512,6 +821,12 @@ export function startPushDelivery(
       }
       dirty = true;
       await runLoop();
+    },
+    cancelViewer(viewer: string) {
+      inFlight.abortViewer(viewer);
+    },
+    cancelSubscription(subscriptionId: string) {
+      inFlight.abortSub(subscriptionId);
     },
     stop,
     [Symbol.asyncDispose]: stop,

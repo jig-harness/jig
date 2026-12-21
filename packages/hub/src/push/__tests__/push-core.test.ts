@@ -301,13 +301,13 @@ describe("egress policy, DNS pinning, and redirect rejection", () => {
     for (const ip of badIps) {
       expect(isBlockedIp(ip)).toBe(true);
     }
-    expect(isBlockedIp("93.184.216.34")).toBe(false);
+    expect(isBlockedIp("198.51.100.42")).toBe(false);
     expect(isBlockedIp("2606:2800:220:1:248:1893:25c8:1946")).toBe(false);
 
     const badUrls = [
-      "http://push.example.com/send",
-      "https://user:pass@push.example.com/send",
-      "https://push.example.com:8443/send",
+      "http://fcm.googleapis.com/send",
+      "https://user:pass@fcm.googleapis.com/send",
+      "https://fcm.googleapis.com:8443/send",
       "https://localhost/send",
       "https://sub.localhost/send",
       "https://metadata.google.internal/computeMetadata/v1/",
@@ -317,7 +317,9 @@ describe("egress policy, DNS pinning, and redirect rejection", () => {
       "https://100.64.0.10/send",
       "https://[::1]/send",
       "https://[fd00::1]/send",
-      "https://push.example.com/send\r\nX-Injected: 1",
+      "https://198.51.100.42/send",
+      "https://evil.example.com/ssrf",
+      "https://fcm.googleapis.com/send\r\nX-Injected: 1",
     ];
     for (const url of badUrls) {
       expect(parsePushEndpoint(url)).toBeUndefined();
@@ -325,15 +327,27 @@ describe("egress policy, DNS pinning, and redirect rejection", () => {
     expect(
       parsePushEndpoint("https://fcm.googleapis.com/fcm/send/abc123"),
     ).toBeDefined();
+    expect(
+      parsePushEndpoint("https://web.push.apple.com/QAbc123"),
+    ).toBeDefined();
+    expect(
+      parsePushEndpoint("https://updates.push.services.mozilla.com/wpush/v2/x"),
+    ).toBeDefined();
+    // Operator-configured custom host allowlist works when explicitly supplied.
+    expect(
+      parsePushEndpoint("https://push.custom.example/sub/1", false, [
+        "push.custom.example",
+      ]),
+    ).toBeDefined();
   });
 
   test("re-checks DNS right before send and blocks DNS rebinding to metadata/loopback/private IPs", async () => {
-    let resolvedIp = "93.184.216.34";
+    let resolvedIp = "198.51.100.42";
     let sentCount = 0;
     const lookup = async () => [{ address: resolvedIp, family: 4 as const }];
 
     const okAtSubscribe = await resolveAndPinPushEndpoint(
-      "https://rebind.example.com/push/1",
+      "https://fcm.googleapis.com/push/1",
       { lookup },
     );
     expect(okAtSubscribe.ok).toBe(true);
@@ -352,7 +366,7 @@ describe("egress policy, DNS pinning, and redirect rejection", () => {
     // DNS rebinds to AWS/GCP metadata address right before delivery.
     resolvedIp = "169.254.169.254";
     const blocked = await transport.send({
-      endpoint: "https://rebind.example.com/push/1",
+      endpoint: "https://fcm.googleapis.com/push/1",
       body: Buffer.from("cipher"),
       authorization: "vapid t=a.b.c, k=d",
     });
@@ -365,7 +379,7 @@ describe("egress policy, DNS pinning, and redirect rejection", () => {
       recoveryEpoch: 1,
       instanceId: "inst-1",
       lookup: async () => [
-        { address: "93.184.216.34", family: 4 },
+        { address: "198.51.100.42", family: 4 },
         { address: "127.0.0.1", family: 4 },
       ],
       sendRaw: async () => {
@@ -374,7 +388,7 @@ describe("egress policy, DNS pinning, and redirect rejection", () => {
       },
     });
     const mixed = await mixedTransport.send({
-      endpoint: "https://dual.example.com/push/1",
+      endpoint: "https://web.push.apple.com/push/1",
       body: Buffer.from("cipher"),
       authorization: "vapid t=a.b.c, k=d",
     });
@@ -464,14 +478,14 @@ describe("egress policy, DNS pinning, and redirect rejection", () => {
 });
 
 describe("governed transport status handling and breaker isolation", () => {
-  test("404 and 410 report gone without tripping the origin circuit breaker, while 500 trips it", async () => {
+  test("404 and 410 report gone without tripping the origin circuit breaker, while 500 trips it and pre-write abort writes zero bytes", async () => {
     let calls = 0;
     let nextStatus = 410;
     const transport = createPushTransport({
       clock: createSystemClock(),
       recoveryEpoch: 1,
       instanceId: "inst-1",
-      lookup: async () => [{ address: "93.184.216.34", family: 4 }],
+      lookup: async () => [{ address: "198.51.100.42", family: 4 }],
       sendRaw: async () => {
         calls += 1;
         return {
@@ -481,9 +495,19 @@ describe("governed transport status handling and breaker isolation", () => {
       },
     });
 
+    // Pre-write authorization refusal aborts with zero outbound bytes.
+    const aborted = await transport.send({
+      endpoint: "https://fcm.googleapis.com/revoked",
+      body: Buffer.from("x"),
+      authorization: "vapid t=1, k=2",
+      authorizeBeforeWrite: () => false,
+    });
+    expect(aborted).toEqual({ kind: "aborted" });
+    expect(calls).toBe(0);
+
     // 410 -> gone, breaker stays closed.
     const gone410 = await transport.send({
-      endpoint: "https://push.example.com/dead1",
+      endpoint: "https://fcm.googleapis.com/dead1",
       body: Buffer.from("x"),
       authorization: "vapid t=1, k=2",
     });
@@ -492,7 +516,7 @@ describe("governed transport status handling and breaker isolation", () => {
     // 404 -> gone, breaker stays closed.
     nextStatus = 404;
     const gone404 = await transport.send({
-      endpoint: "https://push.example.com/dead2",
+      endpoint: "https://fcm.googleapis.com/dead2",
       body: Buffer.from("x"),
       authorization: "vapid t=1, k=2",
     });
@@ -501,7 +525,7 @@ describe("governed transport status handling and breaker isolation", () => {
     // 429 -> rate-limited with retryAtMs, breaker stays closed.
     nextStatus = 429;
     const limited = await transport.send({
-      endpoint: "https://push.example.com/busy",
+      endpoint: "https://fcm.googleapis.com/busy",
       body: Buffer.from("x"),
       authorization: "vapid t=1, k=2",
     });
@@ -510,7 +534,7 @@ describe("governed transport status handling and breaker isolation", () => {
     // Healthy device on same origin still delivers!
     nextStatus = 201;
     const ok = await transport.send({
-      endpoint: "https://push.example.com/alive",
+      endpoint: "https://fcm.googleapis.com/alive",
       body: Buffer.from("x"),
       authorization: "vapid t=1, k=2",
     });
@@ -520,7 +544,7 @@ describe("governed transport status handling and breaker isolation", () => {
     // 500 opens the circuit breaker for this origin so the next send is held locally (0 outbound requests).
     nextStatus = 500;
     const fail500 = await transport.send({
-      endpoint: "https://push.example.com/alive",
+      endpoint: "https://fcm.googleapis.com/alive",
       body: Buffer.from("x"),
       authorization: "vapid t=1, k=2",
     });
@@ -528,11 +552,11 @@ describe("governed transport status handling and breaker isolation", () => {
     expect(calls).toBe(5);
 
     const held = await transport.send({
-      endpoint: "https://push.example.com/alive",
+      endpoint: "https://fcm.googleapis.com/alive",
       body: Buffer.from("x"),
       authorization: "vapid t=1, k=2",
     });
-    expect(held.kind).toBe("transient");
+    expect(held.kind).toBe("held");
     expect(calls).toBe(5); // Breaker held without calling push service!
   });
 });
@@ -610,6 +634,7 @@ describe("PushStore cap, viewer isolation, and lock-screen payload privacy", () 
 
   test("lock-screen payloads contain no repository name, secrets, code, or comments, and validate target paths strictly", () => {
     const event: PushCandidateEvent = {
+      workId: "issue:github.com:999:7",
       kind: "need-parked",
       dedupKey: "need-parked:effect:res-1",
       repoId: "secret-org/classified-repo",
@@ -633,6 +658,23 @@ describe("PushStore cap, viewer isolation, and lock-screen payload privacy", () 
     expect(summary?.title).toBe("200 decisions wait for you");
     expect(summary?.path).toBe("/#inbox");
     expect(parsePushNotificationPayload(summary)).toEqual(summary);
+
+    const oversizedBadge = buildPushPayload(
+      "inst-1",
+      [
+        {
+          workId: "pull:github.com:1:1",
+          repoId: "acme/widgets",
+          kind: "pr-ready",
+          dedupKey: "pr-ready:pull:github.com:1:1:abc",
+          path: "/#merge/pull%3Agithub.com%3A1%3A1",
+          serial: 1,
+        },
+      ],
+      100_001,
+    );
+    expect(oversizedBadge?.readyCount).toBeUndefined();
+    expect(parsePushNotificationPayload(oversizedBadge)).toBeDefined();
 
     // Path validator rejects external origins, protocol-relative URLs, backslashes, and control chars.
     expect(isSafePushTargetPath("/#merge/pull%3Agithub.com%3A1%3A2")).toBe(

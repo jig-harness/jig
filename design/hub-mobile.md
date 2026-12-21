@@ -207,7 +207,9 @@ acknowledging.
   destination via [DNS pinning](../GLOSSARY.md#dns-pinning) immediately before
   each send; reject loopback, link-local, metadata, carrier-grade NAT/Tailscale, and
   private network address ranges, connect TLS directly to the pinned IP with
-  SNI verification, and forbid redirects.
+  SNI verification, enforce a browser push-service destination allowlist
+  (Safari, Chrome/Chromium, Firefox, Edge, extensible per operator), and
+  forbid redirects.
 - **Terminal cleanup.** Delete a subscription immediately on `404` or `410`
   from the push service (without tripping the origin circuit breaker), or
   after 5 consecutive delivery failures. Honor `429` `Retry-After` without
@@ -223,19 +225,22 @@ acknowledging.
   and an optional ready-to-merge count. Never place repository names, issue or
   PR titles, tokens, code diffs, secret values, or comment bodies on the lock
   screen.
-- **Safe click routing.** `isSafePushTargetPath` validates that click target
-  paths are strictly same-origin relative paths starting with `/` (rejecting
-  `//`, `/\`, backslashes, control characters, and external origins), falling
-  back to `/` in the service worker. Clicking a notification navigates only;
-  no push payload can authorize or submit a write.
+- **Safe click routing.** `isSafePushTargetPath` (shipped in `@jig/protocol/web-push`)
+  validates that click target paths are strictly same-origin relative paths
+  starting with `/` (rejecting `//`, `/\`, backslashes, control characters,
+  and external origins). The service worker's `notificationclick` handler
+  (in the Dashboard follow-up PR) will fall back to `/` for any rejected path
+  and navigate only; no push payload can authorize or submit a write.
 - **Incremental inspection, deduplication, burst summary, and backlog suppression.**
-  The delivery worker reads only changed work IDs from `stream_delta` after
-  its persisted cursor (never scanning all items per send). On first
-  switch-on, the cursor initializes to the current serial and each new
-  subscription records its starting serial so pre-existing backlog sends
-  nothing. Delivered transition keys persist in `<databasePath>.push` so
-  repeated webhooks, second sweeps, and Hub restarts send at most one notice
-  per device per transition (for `pr-ready`, once per verified `headSha`).
+  The delivery worker reads only changed work IDs from `stream_delta` (never
+  scanning all items per send) and persists bounded pending work atomically
+  with its cursor in `<databasePath>.push`. On first switch-on, the cursor and
+  existing open-pull transition baselines initialize to the current serial so
+  pre-existing backlog sends nothing. Delivered transition receipts persist in
+  `<databasePath>.push` (retained for 30 days, capped at 50,000 rows and pruned
+  periodically) so repeated webhooks, second sweeps, and Hub restarts send at
+  most one notice per device per transition (for `pr-ready`, once per verified
+  `headSha`, and at-most-once if a timeout occurs after the send started).
   Multiple undelivered transitions for a device in one coalesced pass (for
   example 200 parked decisions) collapse into one summary notification.
 

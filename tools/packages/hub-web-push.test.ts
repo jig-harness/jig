@@ -88,7 +88,7 @@ describe("Hub Web Push end-to-end", () => {
       "/feed/push/subscribe",
       alice,
       frame("push.subscribe", {
-        endpoint: "https://push.example.com/dev/1",
+        endpoint: "https://fcm.googleapis.com/dev/1",
         keys: device.keys,
         eventKinds: ["pr-ready"],
       }),
@@ -179,14 +179,16 @@ describe("Hub Web Push end-to-end", () => {
       [
         "/feed/push/subscribe",
         frame("push.subscribe", {
-          endpoint: "https://push.example.com/a/0",
+          endpoint: "https://fcm.googleapis.com/a/0",
           keys: device.keys,
           eventKinds: ["pr-ready"],
         }),
       ],
       [
         "/feed/push/unsubscribe",
-        frame("push.unsubscribe", { endpoint: "https://push.example.com/a/0" }),
+        frame("push.unsubscribe", {
+          endpoint: "https://fcm.googleapis.com/a/0",
+        }),
       ],
     ] as const) {
       expect(await ask(hub, "feed", path, asAlice, body)).toEqual(
@@ -203,6 +205,21 @@ describe("Hub Web Push end-to-end", () => {
       ).toEqual(refused(403, "csrf-failed"));
     }
 
+    // Arbitrary non-push public HTTPS destinations are refused at registration.
+    expect(
+      await ask(
+        hub,
+        "feed",
+        "/feed/push/subscribe",
+        alice,
+        frame("push.subscribe", {
+          endpoint: "https://evil.example.com/ssrf",
+          keys: device.keys,
+          eventKinds: ["pr-ready"],
+        }),
+      ),
+    ).toEqual(refused(400, "invalid-request"));
+
     let firstSubId = "";
     for (let i = 0; i < 10; i += 1) {
       const res = await ask(
@@ -211,7 +228,7 @@ describe("Hub Web Push end-to-end", () => {
         "/feed/push/subscribe",
         alice,
         frame("push.subscribe", {
-          endpoint: `https://push.example.com/a/${i}`,
+          endpoint: `https://fcm.googleapis.com/a/${i}`,
           keys: device.keys,
           eventKinds: ["pr-ready"],
         }),
@@ -227,7 +244,7 @@ describe("Hub Web Push end-to-end", () => {
       "/feed/push/subscribe",
       alice,
       frame("push.subscribe", {
-        endpoint: "https://push.example.com/a/10",
+        endpoint: "https://fcm.googleapis.com/a/10",
         keys: device.keys,
         eventKinds: ["pr-ready"],
       }),
@@ -239,7 +256,7 @@ describe("Hub Web Push end-to-end", () => {
       "feed",
       "/feed/push/config",
       bob,
-      frame("push.config", { endpoint: "https://push.example.com/a/0" }),
+      frame("push.config", { endpoint: "https://fcm.googleapis.com/a/0" }),
     );
     expect(bobCfg.status).toBe(200);
     expect(bobCfg.payload).toMatchObject({
@@ -262,7 +279,7 @@ describe("Hub Web Push end-to-end", () => {
       "feed",
       "/feed/push/config",
       alice,
-      frame("push.config", { endpoint: "https://push.example.com/a/0" }),
+      frame("push.config", { endpoint: "https://fcm.googleapis.com/a/0" }),
     );
     expect(aliceCfg.payload).toMatchObject({
       enabled: true,
@@ -274,7 +291,7 @@ describe("Hub Web Push end-to-end", () => {
     const backupFile = join(scratch.directory, "backup.sqlite");
     await writeBackup(hub.config, backupFile, async () => undefined);
     const backupBytes = readFileSync(backupFile);
-    expect(backupBytes.includes(Buffer.from("push.example.com"))).toBe(false);
+    expect(backupBytes.includes(Buffer.from("fcm.googleapis.com"))).toBe(false);
     expect(backupBytes.includes(Buffer.from("PRIVATE KEY"))).toBe(false);
     using backupDb = new Database(backupFile, { readonly: true });
     const tables = backupDb
@@ -323,7 +340,7 @@ describe("Hub Web Push end-to-end", () => {
       "/feed/push/subscribe",
       alice,
       frame("push.subscribe", {
-        endpoint: "https://push.example.com/alice/phone",
+        endpoint: "https://fcm.googleapis.com/alice/phone",
         keys: device.keys,
         eventKinds: [
           "pr-ready",
@@ -412,7 +429,7 @@ describe("Hub Web Push end-to-end", () => {
       "/feed/push/subscribe",
       alice,
       frame("push.subscribe", {
-        endpoint: "https://push.example.com/alice/front",
+        endpoint: "https://fcm.googleapis.com/alice/front",
         keys: device.keys,
         eventKinds: ["pr-ready"],
       }),
@@ -444,7 +461,7 @@ describe("Hub Web Push end-to-end", () => {
       "/feed/push/subscribe",
       session.write,
       frame("push.subscribe", {
-        endpoint: "https://push.example.com/alice/session-phone",
+        endpoint: "https://fcm.googleapis.com/alice/session-phone",
         keys: device.keys,
         eventKinds: ["pr-ready"],
       }),
@@ -477,7 +494,7 @@ describe("Hub Web Push end-to-end", () => {
       "/feed/push/subscribe",
       bob,
       frame("push.subscribe", {
-        endpoint: "https://push.example.com/bob/narrowed",
+        endpoint: "https://fcm.googleapis.com/bob/narrowed",
         keys: device.keys,
         eventKinds: ["pr-ready"],
       }),
@@ -486,6 +503,30 @@ describe("Hub Web Push end-to-end", () => {
     await hub.admin.allowViewer({ ...terms, viewer: BOB, repositories: [] });
     expect(pushOf(hub).store.countForViewer("front:bob:40example.com")).toBe(0);
 
+    // Dropping `work.read` capability while keeping repositories also stops delivery.
+    await hub.admin.allowViewer({
+      ...terms,
+      viewer: BOB,
+      repositories: [WIDGETS.repoId],
+    });
+    const bobCap = await browser(hub, asBob);
+    await ask(
+      hub,
+      "feed",
+      "/feed/push/subscribe",
+      bobCap,
+      frame("push.subscribe", {
+        endpoint: "https://fcm.googleapis.com/bob/no-read-cap",
+        keys: device.keys,
+        eventKinds: ["pr-ready"],
+      }),
+    );
+    await hub.admin.allowViewer({
+      ...terms,
+      viewer: BOB,
+      repositories: [WIDGETS.repoId],
+      capabilities: ["health.read"],
+    });
     scratch.advance(1_000);
     await keepReadyPull(hub, scratch.clock.now(), {
       prNumber: 11,
@@ -493,6 +534,7 @@ describe("Hub Web Push end-to-end", () => {
       repository: WIDGETS,
     });
     await pushOf(hub).flush();
+    expect(pushOf(hub).store.countForViewer("front:bob:40example.com")).toBe(0);
     expect(sent).toHaveLength(1);
   });
 
@@ -527,7 +569,7 @@ describe("Hub Web Push end-to-end", () => {
       "/feed/push/subscribe",
       alice,
       frame("push.subscribe", {
-        endpoint: "https://push.example.com/alice/burst",
+        endpoint: "https://fcm.googleapis.com/alice/burst",
         keys: device.keys,
         eventKinds: ["need-parked", "pr-ready"],
       }),
@@ -588,7 +630,8 @@ describe("Hub Web Push end-to-end", () => {
     });
     await pushOf(hub).flush();
     expect(openScans).toBe(0);
-    expect(lookedUp).toEqual([`pull:${FORGE}:1001:77`]);
+    // Only the single changed PR is ever looked up (ingest + revalidate + pre-write check).
+    expect([...new Set(lookedUp)]).toEqual([`pull:${FORGE}:1001:77`]);
     expect(sent).toHaveLength(2);
     expect(sent[1]?.kind).toBe("pr-ready");
   });
@@ -597,7 +640,8 @@ describe("Hub Web Push end-to-end", () => {
     using scratch = enrollmentScratch();
     const vapid = makeVapid(scratch.directory);
     const device = makeDevice();
-    let mode: "slow" | "410" | "404" | "429" | "500" = "slow";
+    let mode: "slow" | "410" | "404" | "429" | "500" | "201" = "slow";
+    let sendCalls = 0;
     const slowStarted = Promise.withResolvers<void>();
     const releaseSlow = Promise.withResolvers<void>();
 
@@ -608,6 +652,7 @@ describe("Hub Web Push end-to-end", () => {
         coalesceMs: 5,
         deadlineMs: 2_000,
         sendRaw: async ({ signal }) => {
+          sendCalls += 1;
           if (mode === "slow") {
             slowStarted.resolve();
             await new Promise<void>((resolve) => {
@@ -616,6 +661,7 @@ describe("Hub Web Push end-to-end", () => {
             });
             return { status: 201, retryAfterHeader: null };
           }
+          if (mode === "201") return { status: 201, retryAfterHeader: null };
           if (mode === "410") return { status: 410, retryAfterHeader: null };
           if (mode === "404") return { status: 404, retryAfterHeader: null };
           if (mode === "429") return { status: 429, retryAfterHeader: "120" };
@@ -631,7 +677,7 @@ describe("Hub Web Push end-to-end", () => {
       "/feed/push/subscribe",
       alice,
       frame("push.subscribe", {
-        endpoint: "https://push.example.com/alice/slow-test",
+        endpoint: "https://fcm.googleapis.com/alice/slow-test",
         keys: device.keys,
         eventKinds: ["pr-ready"],
       }),
@@ -673,7 +719,7 @@ describe("Hub Web Push end-to-end", () => {
       "/feed/push/subscribe",
       alice,
       frame("push.subscribe", {
-        endpoint: "https://push.example.com/alice/gone-404",
+        endpoint: "https://fcm.googleapis.com/alice/gone-404",
         keys: device.keys,
         eventKinds: ["pr-ready"],
       }),
@@ -695,14 +741,15 @@ describe("Hub Web Push end-to-end", () => {
       "/feed/push/subscribe",
       alice,
       frame("push.subscribe", {
-        endpoint: "https://push.example.com/alice/rate-429",
+        endpoint: "https://fcm.googleapis.com/alice/rate-429",
         keys: device.keys,
         eventKinds: ["pr-ready"],
       }),
     );
     mode = "429";
     scratch.advance(1_000);
-    await keepReadyPull(hub, scratch.clock.now(), {
+    const rate429AtMs = scratch.clock.now();
+    await keepReadyPull(hub, rate429AtMs, {
       prNumber: 53,
       headSha: "8".repeat(40),
     });
@@ -711,7 +758,40 @@ describe("Hub Web Push end-to-end", () => {
       .store.listSubscriptions()
       .filter((s) => s.viewer === "front:alice:40example.com");
     expect(after429).toHaveLength(1);
-    expect(after429[0]?.nextRetryAtMs).not.toBeNull();
+    expect(after429[0]?.nextRetryAtMs).toBe(rate429AtMs + 120_000);
+
+    // Proves zero sends happen before the Retry-After: 120 deadline.
+    const callsAfter429 = sendCalls;
+    scratch.advance(60_000);
+    await pushOf(hub).flush();
+    expect(sendCalls).toBe(callsAfter429);
+
+    // Once past Retry-After, the expired PR #53 is dropped on revalidation,
+    // and a fresh ready PR hitting a 500 server fault records failure without
+    // delaying Hub work.
+    mode = "500";
+    scratch.advance(65_000);
+    await pushOf(hub).flush();
+    expect(sendCalls).toBe(callsAfter429);
+    await keepReadyPull(hub, scratch.clock.now(), {
+      prNumber: 54,
+      headSha: "9".repeat(40),
+    });
+    await pushOf(hub).flush();
+    expect(sendCalls).toBe(callsAfter429 + 1);
+    const after500 = pushOf(hub)
+      .store.listSubscriptions()
+      .filter((s) => s.viewer === "front:alice:40example.com");
+    expect(after500).toHaveLength(1);
+    expect(after500[0]?.failureCount).toBe(1);
+    const cfgAfter500 = await ask(
+      hub,
+      "feed",
+      "/feed/push/config",
+      alice,
+      frame("push.config", {}),
+    );
+    expect(cfgAfter500.status).toBe(200);
   });
 
   test("delivers publication-waiting only to viewers who may see the host", async () => {
@@ -749,7 +829,7 @@ describe("Hub Web Push end-to-end", () => {
       "/feed/push/subscribe",
       alice,
       frame("push.subscribe", {
-        endpoint: "https://push.example.com/alice/pub",
+        endpoint: "https://fcm.googleapis.com/alice/pub",
         keys: device.keys,
         eventKinds: ["publication-waiting"],
       }),
@@ -760,7 +840,7 @@ describe("Hub Web Push end-to-end", () => {
       "/feed/push/subscribe",
       bob,
       frame("push.subscribe", {
-        endpoint: "https://push.example.com/bob/pub",
+        endpoint: "https://fcm.googleapis.com/bob/pub",
         keys: device.keys,
         eventKinds: ["publication-waiting"],
       }),
@@ -821,7 +901,7 @@ describe("Hub Web Push end-to-end", () => {
 
     await pushOf(hub).flush();
     expect(sent).toHaveLength(1);
-    expect(sent[0]?.endpoint).toBe("https://push.example.com/alice/pub");
+    expect(sent[0]?.endpoint).toBe("https://fcm.googleapis.com/alice/pub");
     expect(sent[0]?.payload.kind).toBe("publication-waiting");
     expect(sent[0]?.payload.title).toBe("Result waits for approval");
   });

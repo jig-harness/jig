@@ -38,6 +38,7 @@ import { publicationActions } from "../viewer/publication-actions.ts";
 import { rolloutStatusHandler } from "../viewer/rollout-status.ts";
 import { workDispatchActions } from "../viewer/work-dispatch.ts";
 import { workReadHandlers } from "../viewer/work-reads.ts";
+import type { PushDeliveryHandle } from "../push/delivery.ts";
 import {
   openOptionalPushStore,
   optionalPushHandlers,
@@ -200,6 +201,8 @@ async function serve(
     storage.instance.instanceId,
     pushConfig,
   );
+  let pushDelivery: PushDeliveryHandle | undefined;
+  const getPushDelivery = () => pushDelivery;
   const identityOptions = {
     hub: authority,
     rollout,
@@ -220,7 +223,7 @@ async function serve(
     githubPickupLabel: issueSource?.pickupLabel,
     offeredTarget: authority.offeredTarget,
     merge: { repositories },
-    ...pushCleanupHooks(pushStore),
+    ...pushCleanupHooks(pushStore, getPushDelivery),
   };
   const identity = await createHubIdentity(identityOptions);
   const hostOffers = hostFeed(identityOptions);
@@ -239,6 +242,7 @@ async function serve(
       ...views,
       config: pushConfig,
       store: pushStore,
+      getDelivery: getPushDelivery,
     }),
     ...feed.handlers,
     ...publicationActions({
@@ -385,7 +389,7 @@ async function serve(
         },
       }),
   });
-  await using _push = startOptionalPushDelivery({
+  pushDelivery = startOptionalPushDelivery({
     instanceId: storage.instance.instanceId,
     dashboardOrigin: server.dashboardOrigin,
     recoveryEpoch: anchor.recovery.recoveryEpoch,
@@ -401,6 +405,7 @@ async function serve(
         fields: { phase: "push" },
       }),
   });
+  await using _push = pushDelivery;
   for (const [listener, url] of Object.entries(hub.listeners)) {
     logger.log({
       level: "info",

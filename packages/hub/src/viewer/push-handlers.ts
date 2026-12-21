@@ -28,6 +28,8 @@ export interface PushHandlerOptions {
     readonly vapidPublicKey: string;
     readonly store: PushStore;
     readonly lookup?: DnsLookup;
+    readonly allowedHosts?: readonly string[];
+    readonly onUnsubscribed?: (viewer: string, subscriptionId?: string) => void;
     readonly allowUnsafeLocalForTest?: boolean;
   };
 }
@@ -124,6 +126,8 @@ export function pushHandlers({
       }
       const checked = await resolveAndPinPushEndpoint(endpoint, {
         ...(push.lookup ? { lookup: push.lookup } : {}),
+        ...(push.allowedHosts ? { allowedHosts: push.allowedHosts } : {}),
+        signal: request.signal,
         ...(push.allowUnsafeLocalForTest
           ? { allowUnsafeLocalForTest: true }
           : {}),
@@ -136,7 +140,8 @@ export function pushHandlers({
           "The push endpoint is not allowed",
         );
       }
-      // Re-verify grant after async DNS lookup before storing.
+      // Re-verify cancellation, recovery authority, and grant after async DNS lookup.
+      await checkAuthority(hub, request.signal);
       viewerValue(viewers.verifyAccess(access));
       const nowMs = now();
       const stored = push.store.upsertSubscription({
@@ -199,6 +204,12 @@ export function pushHandlers({
           ? { subscriptionId: message.payload.subscriptionId }
           : {}),
       });
+      if (removed.removed) {
+        push.onUnsubscribed?.(
+          access.principalId,
+          message.payload.subscriptionId,
+        );
+      }
       return {
         status: 200,
         message: {

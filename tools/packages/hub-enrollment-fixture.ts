@@ -56,6 +56,7 @@ import { publicationActions } from "../../packages/hub/src/viewer/publication-ac
 import { workDispatchActions } from "../../packages/hub/src/viewer/work-dispatch.ts";
 import { feedReads } from "../../packages/hub/src/viewer/feed-reads.ts";
 import { rolloutStatusHandler } from "../../packages/hub/src/viewer/rollout-status.ts";
+import type { PushDeliveryHandle } from "../../packages/hub/src/push/delivery.ts";
 import {
   openOptionalPushStore,
   optionalPushHandlers,
@@ -228,6 +229,8 @@ export async function openHub(
       instanceId,
       options.push,
     );
+    let pushDelivery: PushDeliveryHandle | undefined;
+    const getPushDelivery = () => pushDelivery;
     const identityOptions = {
       hub,
       instance: config.instance,
@@ -248,7 +251,7 @@ export async function openHub(
         ...options.merge,
       },
       githubPickupLabel: options.githubPickupLabel,
-      ...pushCleanupHooks(pushStore),
+      ...pushCleanupHooks(pushStore, getPushDelivery),
     };
     const identity = await createHubIdentity(identityOptions);
     const hostOffers = hostFeed(identityOptions);
@@ -275,6 +278,7 @@ export async function openHub(
         ...views,
         config: options.push,
         store: pushStore,
+        getDelivery: getPushDelivery,
       }),
       ...feed.handlers,
       ...(options.dashboardApprovalHosts
@@ -345,7 +349,7 @@ export async function openHub(
     assert(started.ok, JSON.stringify(started));
     const notices = connectors.start();
     const pushClock = { ...createSystemClock(), wallMs: scratch.clock.now };
-    const pushDelivery = startOptionalPushDelivery({
+    pushDelivery = startOptionalPushDelivery({
       instanceId,
       dashboardOrigin,
       recoveryEpoch: hub.fence.recoveryEpoch,

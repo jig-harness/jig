@@ -6,13 +6,16 @@ import {
   createPublicKey,
   generateKeyPairSync,
   type KeyObject,
+  randomBytes,
   sign,
 } from "node:crypto";
 import {
   closeSync,
   existsSync,
   fsyncSync,
+  linkSync,
   openSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { dirname } from "node:path";
@@ -92,20 +95,28 @@ export function initVapidKeyFile(signingKeyFile: string): {
   });
   const pem = privateKey.export({ type: "pkcs8", format: "pem" }).toString();
   const publicKey = uncompressedP256PublicKey(privateKey);
+  const staging = `${file}.tmp.${randomBytes(8).toString("hex")}`;
   try {
-    const fd = openSync(file, "wx", 0o600);
+    const fd = openSync(staging, "wx", 0o600);
     try {
       writeFileSync(fd, pem, "utf8");
       fsyncSync(fd);
     } finally {
       closeSync(fd);
     }
+    linkSync(staging, file);
     syncDir(dirname(file));
     return { path: file, publicKey, created: true };
   } catch (error) {
     if ((error as NodeJS.ErrnoException)?.code !== "EEXIST") throw error;
     const existing = parseVapidPem(readSecretFile(file, 0o600));
     return { path: file, publicKey: existing.publicKey, created: false };
+  } finally {
+    try {
+      unlinkSync(staging);
+    } catch {
+      // Staging file may not exist if openSync failed.
+    }
   }
 }
 

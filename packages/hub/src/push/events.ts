@@ -3,9 +3,10 @@
 // and never places repository names, titles, comments, code, diffs, or secrets
 // into notification text.
 import { createHash } from "node:crypto";
-import type {
-  PushEventKind,
-  PushNotificationPayload,
+import {
+  MAX_PUSH_READY_COUNT,
+  type PushEventKind,
+  type PushNotificationPayload,
 } from "@jig/protocol/web-push";
 import { awaitsApproval } from "../adapters/viewer/attempt-facts.ts";
 import { readinessOf } from "../adapters/viewer/merge-facts.ts";
@@ -13,6 +14,7 @@ import type { StoredMergeWish } from "../storage/merge-wish-rows.ts";
 import type { WorkItem } from "../storage/work-items.ts";
 
 export interface PushCandidateEvent {
+  readonly workId: string;
   readonly kind: PushEventKind;
   /** Stable transition key used for deduplication across restarts and sweeps. */
   readonly dedupKey: string;
@@ -61,6 +63,7 @@ function readyPullResult(ctx: InspectContext): {
   return {
     readyPull,
     event: {
+      workId: work.workId,
       kind: "pr-ready",
       dedupKey: `pr-ready:${work.workId}:${work.item.headSha}`,
       repoId,
@@ -76,6 +79,7 @@ function approvalEvent(ctx: InspectContext): PushCandidateEvent | undefined {
   if (!awaitsApproval(work, nowMs) || attempt?.publication?.state !== "waiting")
     return undefined;
   return {
+    workId: work.workId,
     kind: "publication-waiting",
     dedupKey: `publication-waiting:${work.workId}:${attempt.number}:${attempt.publication.approvalId}`,
     repoId,
@@ -90,6 +94,7 @@ function followupEvent(ctx: InspectContext): PushCandidateEvent | undefined {
   if (work.settled?.followup !== "person") return undefined;
   const attemptNo = work.attempt?.number ?? 0;
   return {
+    workId: work.workId,
     kind: "followup-failed",
     dedupKey: `followup-failed:${work.workId}:${attemptNo}`,
     repoId,
@@ -106,6 +111,7 @@ function parkedEvents(
   const { work, repoId, serial, encodedId } = ctx;
   const events: PushCandidateEvent[] = escalatedReservations.map(
     (reservation) => ({
+      workId: work.workId,
       kind: "need-parked",
       dedupKey: `need-parked:effect:${reservation}`,
       repoId,
@@ -118,6 +124,7 @@ function parkedEvents(
     !mergeWish.send?.acknowledged
   ) {
     events.push({
+      workId: work.workId,
       kind: "need-parked",
       dedupKey: `need-parked:merge:${mergeWish.wish.requestId}`,
       repoId,
@@ -128,6 +135,7 @@ function parkedEvents(
   if (work.repair?.decision.kind === "person") {
     const attemptNo = work.attempt?.number ?? 0;
     events.push({
+      workId: work.workId,
       kind: "need-parked",
       dedupKey: `need-parked:repair:${work.workId}:${attemptNo}:${work.repair.decision.reason}`,
       repoId,
@@ -230,7 +238,8 @@ export function buildPushPayload(
   const badge =
     readyCount !== undefined &&
     Number.isSafeInteger(readyCount) &&
-    readyCount >= 0
+    readyCount >= 0 &&
+    readyCount <= MAX_PUSH_READY_COUNT
       ? { readyCount }
       : {};
   if (events.length === 1) {
@@ -253,7 +262,7 @@ export function buildPushPayload(
   const path = sameKind ? BURST_PATH[kind] : "/#work";
   const summaryKey = `summary:${sameKind ? kind : "mixed"}:${events
     .map((e) => e.dedupKey)
-    .sort()
+    .sort((a, b) => a.localeCompare(b))
     .join("\n")}`;
   return {
     v: 1,

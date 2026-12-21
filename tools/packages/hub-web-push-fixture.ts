@@ -44,7 +44,7 @@ export const asBob = {
   "x-jig-viewer": "Bob@Example.com",
 };
 export const PUBLIC_DNS = async () => [
-  { address: "93.184.216.34", family: 4 as const },
+  { address: "198.51.100.42", family: 4 as const },
 ];
 
 export function makeDevice() {

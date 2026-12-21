@@ -157,6 +157,42 @@ function gathered(
   return found;
 }
 
+function collectLapsedWork(
+  db: Queries,
+  work: Map<string, number>,
+  targets: Map<string, number>,
+  seq: number,
+  sinceAtMs: number | undefined,
+  nowMs: number | undefined,
+): void {
+  if (sinceAtMs === undefined || nowMs === undefined || nowMs <= sinceAtMs)
+    return;
+  const ended = lapsed(db, sinceAtMs, nowMs);
+  for (const workId of ended.work) work.set(workId, seq);
+  for (const target of ended.targets) {
+    work.set(target, seq);
+    targets.set(target, seq);
+  }
+}
+
+function expandTargetOrders(
+  db: Queries,
+  work: Map<string, number>,
+  targets: ReadonlyMap<string, number>,
+  fallbackSerial: number,
+): void {
+  if (targets.size === 0) return;
+  const held = db.all<{ work_id: string; target: string }>(
+    sql`SELECT work_id, target FROM work_order
+        WHERE p='work'
+          AND target IN (SELECT value FROM json_each(${list(targets.keys())}))`,
+  );
+  for (const row of held) {
+    const seq = targets.get(row.target) ?? fallbackSerial;
+    work.set(row.work_id, Math.max(work.get(row.work_id) ?? 0, seq));
+  }
+}
+
 export function feedOperations(db: Queries, keepDerived: KeepDerived) {
   const serialNow = () =>
     storedInteger(readPosition(db)?.serial ?? 0, "recovery serial");
@@ -340,7 +376,7 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
           .map(({ work_id }) => work_id),
       ),
 
-    /** Escalated effect reservations for one work item (indexed O(1) lookup). */
+    /** Escalated effect reservations for one work item, using the work-item index prefix. */
     escalatedEffectsOf: (workId: string): readonly string[] =>
       readQuery(() =>
         db
@@ -356,12 +392,30 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
     mergeWishOf: (pullId: string): StoredMergeWish | undefined =>
       readQuery(() => readMergeWish(db, pullId)),
 
+    /** Open pull request work IDs across `repositoryIds`, used only for
+     * startup/gap seeding of the Web Push ready-count index (never per send). */
+    openPullIds: (repositoryIds: readonly string[]): readonly string[] =>
+      readQuery(() => {
+        if (repositoryIds.length === 0) return [];
+        return db
+          .all<{ partition: string; item: string }>(
+            sql`SELECT p AS partition, item FROM source_item
+                WHERE p='pull' AND source_kind='pull' AND closed_ms IS NULL
+                  AND repo IN (SELECT value FROM json_each(${list(repositoryIds)}))`,
+          )
+          .map(workIdOf)
+          .filter((id): id is string => id !== undefined);
+      }),
+
     /** Incrementally changed work IDs from `stream_delta` after `afterSerial`
-     * without scanning all items. Returns `undefined` if `afterSerial` fell
-     * behind the retained delta window. */
+     * without scanning all items. Expands control targets via `work_order.target`
+     * and includes controls that lapsed between `sinceAtMs` and `nowMs`. Returns
+     * `undefined` if `afterSerial` fell behind the retained delta window. */
     changedWorkSince: (
       afterSerial: number,
       limit: number,
+      sinceAtMs?: number,
+      nowMs?: number,
     ):
       | {
           readonly serial: number;
@@ -380,19 +434,28 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
         const truncated = rows.length > limit;
         const slice = truncated ? rows.slice(0, limit) : rows;
         const work = new Map<string, number>();
+        const targets = new Map<string, number>();
         let lastSerial = afterSerial;
         for (const row of slice) {
           const seq = storedInteger(row.stream_seq, "stream_delta.stream_seq");
           lastSerial = Math.max(lastSerial, seq);
           const change = parseStoredJson(row.delta) as unknown as FeedChange;
-          for (const workId of [
-            ...change.items,
-            ...change.work,
-            ...change.targets,
-          ]) {
+          for (const workId of [...change.items, ...change.work])
             work.set(workId, seq);
+          for (const target of change.targets) {
+            work.set(target, seq);
+            targets.set(target, seq);
           }
         }
+        collectLapsedWork(
+          db,
+          work,
+          targets,
+          Math.max(lastSerial, current),
+          sinceAtMs,
+          nowMs,
+        );
+        expandTargetOrders(db, work, targets, lastSerial);
         return {
           serial: truncated ? lastSerial : current,
           work,

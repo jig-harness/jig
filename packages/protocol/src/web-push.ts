@@ -23,6 +23,7 @@ export const PUSH_SUBSCRIBE_PATH = "/feed/push/subscribe";
 export const PUSH_UNSUBSCRIBE_PATH = "/feed/push/unsubscribe";
 
 export const MAX_PUSH_DEVICES_PER_VIEWER = 10;
+export const MAX_PUSH_READY_COUNT = 100_000;
 
 export const PUSH_EVENT_KINDS = [
   "need-parked",
@@ -138,7 +139,7 @@ const PUSH_NOTIFICATION_PAYLOAD = closed(
     path: boundedString(1, 256),
   },
   {
-    readyCount: safeInt(0, 100_000),
+    readyCount: safeInt(0, MAX_PUSH_READY_COUNT),
   },
 );
 export type PushNotificationPayload = ReadShape<

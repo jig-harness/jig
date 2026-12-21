@@ -7,6 +7,19 @@ import { lookup as dnsLookup } from "node:dns/promises";
 import { isIP } from "node:net";
 
 const MAX_ENDPOINT_LENGTH = 2048;
+const DEFAULT_DNS_TIMEOUT_MS = 5_000;
+
+/** Built-in push service destinations used by Safari, Chrome/Chromium, Firefox,
+ * and Edge. Additional operator-authorized hosts may be supplied via
+ * `allowedHosts` (exact host or `*.suffix`). */
+const DEFAULT_ALLOWED_PUSH_HOSTS: readonly string[] = [
+  "fcm.googleapis.com",
+  "android.googleapis.com",
+  "*.push.apple.com",
+  "*.push.services.mozilla.com",
+  "*.notify.windows.com",
+  "*.push.microsoft.com",
+];
 
 export interface ResolvedAddress {
   readonly address: string;
@@ -161,8 +174,14 @@ function hasControlChars(text: string): boolean {
   return false;
 }
 
+function stripTrailingDots(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 0x2e) end -= 1;
+  return end === value.length ? value : value.slice(0, end);
+}
+
 function isBlockedHostname(hostname: string): boolean {
-  const normalized = hostname.toLowerCase().replace(/\.+$/, "");
+  const normalized = stripTrailingDots(hostname.toLowerCase());
   if (!normalized || normalized === "localhost") return true;
   return BLOCKED_HOST_SUFFIXES.some((suffix) => normalized.endsWith(suffix));
 }
@@ -173,11 +192,45 @@ function stripBrackets(hostname: string): string {
     : hostname;
 }
 
-function isHostPermitted(bareHost: string, allowUnsafe: boolean): boolean {
+function matchesHostRule(hostname: string, rule: string): boolean {
+  const normalized = stripTrailingDots(rule.trim().toLowerCase());
+  if (!normalized) return false;
+  if (normalized.startsWith("*.")) {
+    const suffix = normalized.slice(1); // includes leading "."
+    return hostname.endsWith(suffix) && hostname.length > suffix.length;
+  }
+  return hostname === normalized;
+}
+
+/** Whether `hostname` matches the built-in browser push service allowlist or an
+ * operator-configured `allowedHosts` rule. */
+function isAllowedPushHost(
+  hostname: string,
+  extraAllowedHosts: readonly string[] = [],
+): boolean {
+  const normalized = stripTrailingDots(hostname.toLowerCase());
+  if (!normalized || isIP(normalized) !== 0 || isBlockedHostname(normalized))
+    return false;
+  const rules =
+    extraAllowedHosts.length > 0
+      ? [...DEFAULT_ALLOWED_PUSH_HOSTS, ...extraAllowedHosts]
+      : DEFAULT_ALLOWED_PUSH_HOSTS;
+  return rules.some((rule) => matchesHostRule(normalized, rule));
+}
+
+function isHostPermitted(
+  bareHost: string,
+  allowUnsafe: boolean,
+  allowedHosts?: readonly string[],
+): boolean {
   if (allowUnsafe) return true;
-  return isIP(bareHost) !== 0
-    ? !isBlockedIp(bareHost)
-    : !isBlockedHostname(bareHost);
+  if (isIP(bareHost) !== 0) return false;
+  return isAllowedPushHost(bareHost, allowedHosts);
+}
+
+/** Canonical outbound endpoint key (scheme + host + port + path + query, no fragment). */
+export function canonicalPushEndpoint(parsed: ParsedPushEndpoint): string {
+  return `${parsed.origin}${parsed.url.pathname}${parsed.url.search}`;
 }
 
 function validPort(portText: string, allowUnsafe: boolean): number | undefined {
@@ -190,6 +243,7 @@ function validPort(portText: string, allowUnsafe: boolean): number | undefined {
 export function parsePushEndpoint(
   raw: string,
   allowUnsafeLocalForTest = false,
+  allowedHosts?: readonly string[],
 ): ParsedPushEndpoint | undefined {
   const wellFormed =
     typeof raw === "string" &&
@@ -205,7 +259,8 @@ export function parsePushEndpoint(
   const port = validPort(url.port, allowUnsafeLocalForTest);
   if (!url.hostname || port === undefined) return undefined;
   const hostname = stripBrackets(url.hostname);
-  if (!isHostPermitted(hostname, allowUnsafeLocalForTest)) return undefined;
+  if (!isHostPermitted(hostname, allowUnsafeLocalForTest, allowedHosts))
+    return undefined;
   return { url, origin: url.origin, hostname, port };
 }
 
@@ -219,18 +274,61 @@ const systemDnsLookup: DnsLookup = async (hostname) => {
     .map(({ address, family }) => ({ address, family }));
 };
 
+function raceWithTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  signal: AbortSignal | undefined,
+): Promise<T> {
+  if (signal?.aborted) {
+    return Promise.reject(new DOMException("Aborted", "AbortError"));
+  }
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(
+      () => {
+        signal?.removeEventListener("abort", onAbort);
+        reject(new DOMException("DNS timeout", "TimeoutError"));
+      },
+      Math.max(1, timeoutMs),
+    );
+    timer.unref?.();
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new DOMException("Aborted", "AbortError"));
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error) => {
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
+}
+
 async function lookupSafeAddress(
   hostname: string,
   lookup: DnsLookup,
   allowUnsafe: boolean,
+  timeoutMs: number,
+  signal: AbortSignal | undefined,
 ): Promise<
   | { readonly ok: true; readonly address: string; readonly family: 4 | 6 }
   | { readonly ok: false; readonly reason: string }
 > {
   let resolved: readonly ResolvedAddress[];
   try {
-    resolved = await lookup(hostname);
-  } catch {
+    resolved = await raceWithTimeout(lookup(hostname), timeoutMs, signal);
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError")
+      return { ok: false, reason: "dns-aborted" };
+    if (error instanceof DOMException && error.name === "TimeoutError")
+      return { ok: false, reason: "dns-timeout" };
     return { ok: false, reason: "dns-failed" };
   }
   const chosen = resolved[0];
@@ -240,17 +338,21 @@ async function lookupSafeAddress(
   return { ok: true, address: chosen.address, family: chosen.family };
 }
 
-/** Validates syntax, resolves DNS, verifies EVERY resolved IP against the
- * egress blocklist, and returns one pinned IP address for the outbound socket. */
+/** Validates syntax, enforces the push-service host allowlist, resolves DNS
+ * under a strict timeout/cancellation bound, verifies EVERY resolved IP against
+ * the egress blocklist, and returns one pinned IP address for the socket. */
 export async function resolveAndPinPushEndpoint(
   raw: string,
   options: {
     readonly lookup?: DnsLookup;
+    readonly allowedHosts?: readonly string[];
+    readonly timeoutMs?: number;
+    readonly signal?: AbortSignal;
     readonly allowUnsafeLocalForTest?: boolean;
   } = {},
 ): Promise<PinEndpointResult> {
   const allowUnsafe = options.allowUnsafeLocalForTest === true;
-  const parsed = parsePushEndpoint(raw, allowUnsafe);
+  const parsed = parsePushEndpoint(raw, allowUnsafe, options.allowedHosts);
   if (!parsed) return { ok: false, reason: "invalid-endpoint" };
 
   const ipVersion = isIP(parsed.hostname);
@@ -264,6 +366,8 @@ export async function resolveAndPinPushEndpoint(
     parsed.hostname,
     options.lookup ?? systemDnsLookup,
     allowUnsafe,
+    options.timeoutMs ?? DEFAULT_DNS_TIMEOUT_MS,
+    options.signal,
   );
   return pinned.ok ? { ...pinned, ...parsed } : pinned;
 }

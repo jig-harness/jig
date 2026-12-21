@@ -31,6 +31,7 @@ export interface PushCleanupHooks {
 export interface PushRuntimeConfig {
   readonly vapid: VapidKeyPair;
   readonly lookup?: DnsLookup;
+  readonly allowedHosts?: readonly string[];
   readonly sendRaw?: RawPushSender;
   readonly coalesceMs?: number;
   readonly deadlineMs?: number;
@@ -56,17 +57,23 @@ export function openOptionalPushStore(
 
 export function pushCleanupHooks(
   store: PushStore | undefined,
+  getDelivery?: () => PushDeliveryHandle | undefined,
 ): PushCleanupHooks {
   if (!store) return {};
   return {
     onViewerRevoked(principalId) {
       store.deleteViewer(principalId);
+      getDelivery?.()?.cancelViewer(principalId);
     },
     onViewerGrantNarrowed(principalId, repos) {
-      if (repos.length === 0) store.deleteViewer(principalId);
+      if (repos.length === 0) {
+        store.deleteViewer(principalId);
+        getDelivery?.()?.cancelViewer(principalId);
+      }
     },
     onSessionsEnded(principalId, sessionHash, all) {
       store.deleteSessions(principalId, sessionHash, all);
+      getDelivery?.()?.cancelViewer(principalId);
     },
   };
 }
@@ -79,6 +86,7 @@ export function optionalPushHandlers(input: {
   readonly now: () => number;
   readonly config: PushRuntimeConfig | undefined;
   readonly store: PushStore | undefined;
+  readonly getDelivery?: () => PushDeliveryHandle | undefined;
 }) {
   const { config, store } = input;
   return pushHandlers({
@@ -91,6 +99,15 @@ export function optionalPushHandlers(input: {
             vapidPublicKey: config.vapid.publicKey,
             store,
             ...(config.lookup ? { lookup: config.lookup } : {}),
+            ...(config.allowedHosts
+              ? { allowedHosts: config.allowedHosts }
+              : {}),
+            onUnsubscribed(viewer, subscriptionId) {
+              const delivery = input.getDelivery?.();
+              if (!delivery) return;
+              if (subscriptionId) delivery.cancelSubscription(subscriptionId);
+              else delivery.cancelViewer(viewer);
+            },
             ...(config.allowUnsafeLocalForTest
               ? { allowUnsafeLocalForTest: true }
               : {}),
@@ -119,7 +136,9 @@ export function startOptionalPushDelivery(input: {
     clock: input.clock,
     recoveryEpoch: input.recoveryEpoch,
     instanceId: input.instanceId,
+    isReady: () => input.storage.ready(),
     ...(config.lookup ? { lookup: config.lookup } : {}),
+    ...(config.allowedHosts ? { allowedHosts: config.allowedHosts } : {}),
     ...(config.sendRaw ? { sendRaw: config.sendRaw } : {}),
     ...(config.deadlineMs !== undefined
       ? { deadlineMs: config.deadlineMs }
