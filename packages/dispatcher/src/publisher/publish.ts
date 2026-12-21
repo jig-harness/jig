@@ -61,7 +61,7 @@ import {
 } from "./publications.ts";
 import { type PublisherSettings, tokenUse } from "./settings.ts";
 import { githubThreads, type ThreadPlace, type Written } from "./threads.ts";
-import { savedApproval } from "./recovery.ts";
+import { neverPushed, savedApproval } from "./recovery.ts";
 import { checkRoundBase, observePush, pushPrepared } from "./push.ts";
 import {
   ApprovalEnded,
@@ -830,6 +830,7 @@ export function createPublisher(options: PublisherOptions) {
       const { round, followup, patchDigest } = prepared;
       if (round) return await carryRound(work, request, prepared, round);
       await propose(request, pause, prepared);
+      publication.propose(prepared.id);
       if (followup) {
         await approved(work, prepared);
         return await publishFollowup(work, prepared, followup);
@@ -911,11 +912,10 @@ export function createPublisher(options: PublisherOptions) {
       request,
       (publication, pause) =>
         outcome(async () => {
-          const prepared = savedApproval(
-            claim,
-            publication,
-            history(),
-          )?.prepared;
+          const unsent = neverPushed(claim, publication, history());
+          const prepared =
+            unsent?.prepared ??
+            savedApproval(claim, publication, history())?.prepared;
           if (
             !prepared ||
             !allowed(prepared) ||
@@ -928,6 +928,15 @@ export function createPublisher(options: PublisherOptions) {
             throw person(publicationRefusals["destination-changed"]);
           const token = tokenOf(claim.repo);
           const work = { request, publication, pause, effects, token };
+          if (unsent) {
+            await afterApproval(work, prepared, (decision) =>
+              push(work, prepared, unsent.patchDigest, decision),
+            );
+            return {
+              state: "published",
+              pullRequest: await openPull(work, prepared),
+            };
+          }
           await pause.answered(() => approvedHead(claim, prepared));
           for (;;) {
             const push = savedApproval(claim, publication, history())?.push;
@@ -984,15 +993,14 @@ export function createPublisher(options: PublisherOptions) {
       request: Pick<ResumeRequest, "claim">,
       history: readonly EffectTry[],
     ) {
+      const publication = publications.of(instanceId, request.claim);
       try {
-        return !!savedApproval(
-          request.claim,
-          publications.of(instanceId, request.claim),
-          history,
+        return !!(
+          neverPushed(request.claim, publication, history) ??
+          savedApproval(request.claim, publication, history)
         );
       } catch (error) {
-        if (error instanceof PublicationProblem || error instanceof SyntaxError)
-          return false;
+        if (error instanceof PublicationProblem) return false;
         throw error;
       }
     },

@@ -154,7 +154,7 @@ export function enrollmentEnded(
 function readyAttempt(
   db: Queries,
   input: EffectAttempt,
-  opening?: Extract<EffectTarget, { action: "pr-open" }>,
+  publishing?: PickupWrite,
 ) {
   const attempt = first<{
     expires_ms: bigint;
@@ -173,11 +173,15 @@ function readyAttempt(
       AND a.lease_id=${input.leaseId} AND a.host_id=${input.hostId}
       AND a.generation=${input.authorityGeneration} AND a.expires_ms>${input.nowMs} AND a.terminal IS NULL`,
   );
-  if (!attempt || (!opening && attempt.boot !== input.boot))
+  if (
+    !attempt ||
+    (attempt.boot !== input.boot &&
+      (!publishing || !canTakeOver(db, input, publishing, attempt.proposal)))
+  )
     return conflict("lease-lost");
-  // A successor holds publication authority only. It cannot run the worker
-  // or push again, even after it takes over the lease for a new reservation.
-  if (!opening && attempt.offer_boot !== input.boot)
+  // A successor holds publication authority only. It cannot run the worker,
+  // even after it takes over the lease for a new reservation.
+  if (!publishing && attempt.offer_boot !== input.boot)
     return conflict("effect-forbidden");
   if (
     attempt.boot === input.boot
@@ -195,26 +199,32 @@ function readyAttempt(
     )
   )
     return conflict("stale-evidence");
-  if (
-    attempt.boot !== input.boot &&
-    (!opening || !canTakeOverDraft(db, input, opening, attempt.proposal))
-  )
-    return conflict("lease-lost");
   return { ok: true, attempt } as const;
 }
 
+/** What publishes the result of an issue: its one push, then its draft. */
+type PickupWrite =
+  | Extract<EffectTarget, { action: "pr-open" }>
+  | Extract<EffectTarget, { expectedNewHeadSha: string }>;
+
+const pickupWrite = (target: EffectTarget): PickupWrite | undefined =>
+  opensPullRequest(target) || isGitPushTarget(target) ? target : undefined;
+
 /** Keep the admitting incarnation on each unresolved effect until it
- * settles. A successor can take the lease only for the draft of this push. */
-function canTakeOverDraft(
+ * settles. A successor can take the lease only to publish the recorded result:
+ * for a push while the attempt has made none, and for the draft of that push. */
+function canTakeOver(
   db: Queries,
   { workId, attempt }: EffectAttempt,
-  opening: Extract<EffectTarget, { action: "pr-open" }>,
+  target: PickupWrite,
   proposal: string | null,
 ) {
   return (
     workId.startsWith("issue:") &&
     proposal !== null &&
-    pushedHead(db, workId, opening, attempt) !== undefined &&
+    (opensPullRequest(target)
+      ? pushedHead(db, workId, target, attempt) !== undefined
+      : !hasPushed(db, workId, attempt)) &&
     !first(
       db,
       sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}
@@ -223,7 +233,14 @@ function canTakeOverDraft(
   );
 }
 
-function bindDraftLease(
+const hasPushed = (db: Queries, workId: string, attempt: number) =>
+  !!first(
+    db,
+    sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}
+      AND effect_kind='git.push' AND ${madeEffect} LIMIT 1`,
+  );
+
+function bindPublisherLease(
   tx: Queries,
   { workId, attempt, boot, grantRevision }: EffectAttempt,
   priorBoot: string,
@@ -598,16 +615,24 @@ function sameEffect(
  * it already made. One still under way counts, whichever targets it holds. A
  * runtime fence proves the worker can no longer run, so a later launch needs a
  * new attempt. A write that the owner found was never made may be asked for
- * again. */
-function alreadyAsked(tx: Queries, request: EffectReservation): boolean {
+ * again. A successor pushes once, whatever the branch. */
+function alreadyAsked(
+  tx: Queries,
+  request: EffectReservation,
+  successor: boolean,
+): boolean {
   const { workId, attempt, effectKind, effectDigest, target } = request;
+  const same =
+    successor && isGitPushTarget(target)
+      ? sql`effect_kind='git.push'`
+      : sameEffect(effectKind, target);
   return !!first(
     tx,
     sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}
       AND status NOT IN ('abandoned','definite-refusal')
       AND (status<>'confirmed-absent' OR json_extract(evidence,'$.absenceEvidence.kind')='runtime-fence')
       AND (status<>'operator-resolved' OR json_extract(evidence,'$.operatorDecision.decision')<>'absent')
-      AND (digest=${effectDigest} OR ${sameEffect(effectKind, target)}) LIMIT 1`,
+      AND (digest=${effectDigest} OR ${same}) LIMIT 1`,
   );
 }
 
@@ -735,8 +760,7 @@ export function effectOperations(
           if (!checked.ok) return checked;
           if (checked.replay.kind === "prior")
             return replayReservation(checked.replay.outcome);
-          const opening = opensPullRequest(target) ? target : undefined;
-          const current = readyAttempt(tx, input, opening);
+          const current = readyAttempt(tx, input, pickupWrite(target));
           if (!current.ok) return current;
           if (
             !publicationMatches(
@@ -781,13 +805,17 @@ export function effectOperations(
           )
             return conflict("exclusive-target-conflict");
           if (
-            alreadyAsked(tx, request) ||
+            alreadyAsked(
+              tx,
+              request,
+              current.attempt.offer_boot !== input.boot,
+            ) ||
             replacesAnother(tx, request) ||
             // Its proof names the pushed commit, so without one it never settles.
             !hasDraftPush(tx, request)
           )
             return conflict("effect-forbidden");
-          bindDraftLease(tx, input, current.attempt.boot);
+          bindPublisherLease(tx, input, current.attempt.boot);
           tx.run(sql`INSERT INTO effect(p,reservation,work_id,attempt_no,effect_kind,target_body,digest,expires_ms,status,evidence)
           VALUES ('work',${reservationId},${workId},${attempt},${effectKind},${body},${effectDigest},${expiresAtMs},'reserved','{}')`);
           tx.run(sql`INSERT INTO effect_recovery (p,reservation,evidence_rev,evidence_deadline_ms)
@@ -837,11 +865,7 @@ export function effectOperations(
         if (!checked.ok) return checked;
         const { effect } = checked;
         const target = parseStoredJson(effect.target_body) as EffectTarget;
-        const current = readyAttempt(
-          tx,
-          input,
-          opensPullRequest(target) ? target : undefined,
-        );
+        const current = readyAttempt(tx, input, pickupWrite(target));
         if (!current.ok) return current;
         const targetRefusal = checkAdmissionTarget(
           tx,

@@ -59,7 +59,9 @@ The plugin keeps its own line (`v`) and lives in `plugin/`. Nothing in
 - Each consumer builds a self-contained artifact in `dist/`: one bundle
   (`main.js`, with the protocol inlined) and a manifest (`package.json`) with
   no scripts and no dependencies. The app also builds `favicon.svg`,
-  `relay.html`, `relay.js`, `styles.css`, its font (`manrope.ttf`) and the
+  `apple-touch-icon.png`, `icon-192.png`, `icon-512.png`,
+  `icon-maskable-512.png`, `manifest.webmanifest`, `relay.html`, `relay.js`,
+  `styles.css`, `sw.js`, its font (`manrope.ttf`) and the
   licences of the font and icons (`license.third-party.txt`) for the Hub to serve together on the viewer origin. Run
   `bun run --cwd packages/app build` from the repository root to produce
   them. Only those browser files belong on the viewer origin. Keep `main.js`

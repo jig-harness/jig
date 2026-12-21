@@ -340,6 +340,106 @@ test("the details say what the Hub does not report, and stay as opened", async (
   view.dispose();
 });
 
+const MINUTE = 60_000;
+const started = { ...issue, agentStartedAtMs: NOW - 72 * MINUTE };
+const timeOf = (row: ViewerRowUpdate) =>
+  line(row).querySelector(".record-time")?.textContent;
+
+test("a line says how long the work runs, waits for approval or took", () => {
+  expect(timeOf(started)).toBe("Running 1 h 12 min");
+  const done = { ...started, agentEndedAtMs: NOW - 49 * MINUTE };
+  expect(timeOf(done)).toBe("Took 23 min");
+  expect(
+    timeOf({
+      ...done,
+      state: "waiting",
+      approvalAskedAtMs: NOW - 8 * MINUTE,
+    }),
+  ).toBe("Waiting 8 min");
+  // A pull request says it as well.
+  expect(timeOf({ ...ready, agentStartedAtMs: NOW, agentEndedAtMs: NOW })).toBe(
+    "Took <1 min",
+  );
+  // Nobody knows whether an agent that was lost still runs.
+  expect(timeOf({ ...started, state: "checking" })).toBe("End unknown");
+  expect(timeOf(issue)).toBe("Start unknown");
+  // So does work that ended before the Hub kept its start.
+  expect(timeOf({ ...issue, state: "blocked" })).toBe("Start unknown");
+  expect(timeOf({ ...issue, state: "queued", hostId: null })).toBeUndefined();
+});
+
+test("the list and details show unknown for a visible older run that opened a pull request", async () => {
+  const linkedIssue = {
+    trackerInstanceId: "github.com",
+    namespace: "12345",
+    issueId: "12",
+    issueKey: "12",
+  };
+  const opening = {
+    ...ready,
+    hostId: null,
+    linkedIssues: [{ ...linkedIssue, linkSource: "dispatcher" }],
+  } satisfies ViewerRowUpdate;
+  expect(timeOf(opening)).toBe("Start unknown");
+  const { view } = await details(opening);
+  expect(view.root.querySelector(".detail-fold summary")?.textContent).toBe(
+    "Time since pickup · Unknown",
+  );
+  view.dispose();
+  expect(
+    timeOf({
+      ...opening,
+      linkedIssues: [
+        {
+          ...linkedIssue,
+          linkSource: "pr-body",
+        },
+      ],
+    }),
+  ).toBeUndefined();
+});
+
+test("the clock of a line and of the details goes on in place", async () => {
+  const { fixture, list } = await openList();
+  const half = { ...started, agentStartedAtMs: NOW - 72.5 * MINUTE };
+  fixture.rows(half, ready);
+  list.update(fixture.state, undefined, true);
+  await until(() => !!list.root.querySelector(".record-time"));
+  const clock = () => list.root.querySelector("[data-since]");
+  // Its line is written anew only when the age of its last change moves on.
+  const first = clock();
+  expect(first?.textContent).toBe("1 h 12 min");
+  list.update({ ...fixture.state, now: NOW + MINUTE / 2 }, undefined, true);
+  expect(clock()?.textContent).toBe("1 h 13 min");
+  expect(clock()).toBe(first);
+  list.dispose();
+
+  const { view, show, fixture: other } = await details(started);
+  await Bun.sleep(0);
+  show();
+  const summary = view.root.querySelector(".detail-fold summary");
+  expect(summary?.textContent).toBe("Time since pickup · 1 h 12 min");
+  show({ ...other.state, now: NOW + MINUTE });
+  expect(view.root.querySelector(".detail-fold summary")).toBe(summary);
+  expect(summary?.textContent).toBe("Time since pickup · 1 h 13 min");
+  view.dispose();
+});
+
+test("the details keep the wait for approval apart from the agent's time", async () => {
+  const { view } = await details({
+    ...started,
+    state: "waiting",
+    agentEndedAtMs: NOW - 49 * MINUTE,
+    approvalAskedAtMs: NOW - 8 * MINUTE,
+  });
+  expect(
+    [...view.root.querySelectorAll(".detail-fold summary")].map(
+      ({ textContent }) => textContent,
+    ),
+  ).toEqual(["Waiting for approval · 8 min", "Time taken · 23 min"]);
+  view.dispose();
+});
+
 test("the tabs count what waits, and only Work is left without feeds", () => {
   const frame = new Frame(h("label"), "Ctrl K");
   const at = {

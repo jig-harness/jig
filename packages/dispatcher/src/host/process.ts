@@ -27,7 +27,15 @@ export class StillRunning extends Error {}
 export class ProgramFailed extends Error {}
 
 /** A tool gave no answer. It may the next time. */
-export class ToolFailed extends ProgramFailed {}
+export class ToolFailed extends ProgramFailed {
+  readonly exit:
+    | { code: number | string | null | undefined; stderr: string }
+    | undefined;
+  constructor(message: string, exit?: ToolFailed["exit"]) {
+    super(message);
+    this.exit = exit;
+  }
+}
 
 function startOf(pid: number): string | undefined {
   let stat: string;
@@ -161,10 +169,12 @@ export function runTool(
     timeoutMs,
     maxBytes = OUTPUT_LIMIT,
     env,
+    cwd,
   }: {
     signal: AbortSignal;
     timeoutMs: number;
     maxBytes?: number;
+    cwd?: string;
     env?: Readonly<Record<string, string>>;
   },
 ): Promise<string> {
@@ -173,6 +183,7 @@ export function runTool(
     program,
     args,
     {
+      cwd,
       signal,
       timeout: timeoutMs,
       killSignal: "SIGKILL",
@@ -185,13 +196,14 @@ export function runTool(
       },
     },
     (error, stdout, stderr) => {
-      if (error)
-        reject(
-          new ToolFailed(
-            `${program.split("/").at(-1)} failed: ${stderr.trim().slice(-400) || error.message}`,
-          ),
-        );
-      else resolve(stdout);
+      if (!error) return resolve(stdout);
+      const note = stderr.trim().slice(-400);
+      reject(
+        new ToolFailed(
+          `${program.split("/").at(-1)} failed: ${note || error.message}`,
+          { code: error.code, stderr: note },
+        ),
+      );
     },
   );
   return promise;

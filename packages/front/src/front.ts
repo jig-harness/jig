@@ -66,12 +66,18 @@ const DEVICE_HEADERS = ["sec-ch-ua-mobile", "user-agent"];
 const DEVICE_PATHS = ["/feed/work/publication/", "/feed/merge/"];
 const PAGE = new Set([
   "/",
+  "/apple-touch-icon.png",
   "/favicon.svg",
+  "/icon-192.png",
+  "/icon-512.png",
+  "/icon-maskable-512.png",
   "/license.third-party.txt",
+  "/manifest.webmanifest",
   "/manrope.ttf",
   "/relay.html",
   "/relay.js",
   "/styles.css",
+  "/sw.js",
 ]);
 /** They describe one connection, and the front has its own with the browser. */
 const CONNECTION = new Set(["connection", "keep-alive", "transfer-encoding"]);

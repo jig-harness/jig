@@ -382,6 +382,7 @@ function startupContext(options: HubOptions, accepting: () => boolean) {
     expectedManifestDigest,
     lanes: createLanes(options.lanes),
     challengeQuota: createChallengeQuota(),
+    serviceWorker: options.serviceWorker !== false,
     quarantine: quarantineSource(options, now),
     signer: createHubReplySigner(options.signingKey),
     authority: options.authority,
