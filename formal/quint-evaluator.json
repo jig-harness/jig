@@ -1,0 +1,23 @@
+{
+  "$comment": "Pinned Quint Rust evaluator version and SHA-256 digests for formal/hub/index.json's tools.quint. Update alongside tools.quint.",
+  "quint": "0.35.0",
+  "evaluator": "v0.8.0",
+  "targets": {
+    "x86_64-unknown-linux-gnu": {
+      "archiveSha256": "774020b648a887f511d040fd564a8223c62a996b80f8dc50ea24d8630235be51",
+      "binarySha256": "e9ddf0b63e9275b8684fb5b3a12f1f3e960851610260853ece9ffdea6c0857c0"
+    },
+    "aarch64-unknown-linux-gnu": {
+      "archiveSha256": "bba4edec6fc51a0491cc54add445b7204819cbcb013bd32222f5e97c00f126ef",
+      "binarySha256": "5482f85645f6cd9dfc19cdba8e2fe2592ff7f6a246074e96d3c770ab68cc91c7"
+    },
+    "x86_64-apple-darwin": {
+      "archiveSha256": "7d0bf5d2955ec1644025c9ff0fa97f4b50c158bf3167c55d0a882a3dee51efbb",
+      "binarySha256": "84eb4e3fa0d0b5794b81b62f4ccf6de23ed9dd9b29432c35559935b4bce63843"
+    },
+    "aarch64-apple-darwin": {
+      "archiveSha256": "cc016a73031f8717f7c7b9f2a54eb21b15d58b2a1f1ee7f1750a225e00a76672",
+      "binarySha256": "c11e59471b5759354943f675824f03522649fd798a9357677d8a31bf5d5c8cde"
+    }
+  }
+}
