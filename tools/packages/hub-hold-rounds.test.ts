@@ -158,7 +158,10 @@ test.each<
       world.gh.clearCalls();
       setGh(world.gh, true);
       const taken = await world.attempts.take(offer);
-      assert(typeof taken === "object", `expected Taken, got ${String(taken)}`);
+      assert(
+        typeof taken === "object" && "ended" in taken,
+        `expected Taken, got ${JSON.stringify(taken)}`,
+      );
       await taken.ended;
 
       expect(world.launches()).toBe(0);
@@ -189,7 +192,10 @@ test.each<
     world.gh.clearCalls();
     setGh(world.gh, false);
     const taken = await world.attempts.take(await world.nextOffer());
-    assert(typeof taken === "object", `expected Taken, got ${String(taken)}`);
+    assert(
+      typeof taken === "object" && "ended" in taken,
+      `expected Taken, got ${JSON.stringify(taken)}`,
+    );
     await taken.ended;
     expect(world.launches()).toBe(1);
     expect(world.finished()).toBe(1);
@@ -237,7 +243,10 @@ test("a follow-up still runs when only the merged pull request carries jig:hold"
     },
   });
   const taken = await world.attempts.take(await world.nextOffer());
-  assert(typeof taken === "object", `expected Taken, got ${String(taken)}`);
+  assert(
+    typeof taken === "object" && "ended" in taken,
+    `expected Taken, got ${JSON.stringify(taken)}`,
+  );
   await taken.ended;
   expect(world.launches()).toBe(1);
   expect(world.finished()).toBe(1);
@@ -288,7 +297,10 @@ test("a follow-up refuses a held issue when webhook was lost, spends no try, coo
       },
     });
     const taken = await world.attempts.take(await world.nextOffer());
-    assert(typeof taken === "object", `expected Taken, got ${String(taken)}`);
+    assert(
+      typeof taken === "object" && "ended" in taken,
+      `expected Taken, got ${JSON.stringify(taken)}`,
+    );
     await taken.ended;
 
     expect(world.launches()).toBe(0);
@@ -323,7 +335,10 @@ test("a follow-up refuses a held issue when webhook was lost, spends no try, coo
     },
   });
   const taken = await world.attempts.take(await world.nextOffer());
-  assert(typeof taken === "object", `expected Taken, got ${String(taken)}`);
+  assert(
+    typeof taken === "object" && "ended" in taken,
+    `expected Taken, got ${JSON.stringify(taken)}`,
+  );
   await taken.ended;
   expect(world.launches()).toBe(1);
   expect(world.finished()).toBe(1);
@@ -381,7 +396,10 @@ test("a running follow-up agent can still refresh its issue if a hold label arri
     },
   });
   const taken = await world.attempts.take(await world.nextOffer());
-  assert(typeof taken === "object", `expected Taken, got ${String(taken)}`);
+  assert(
+    typeof taken === "object" && "ended" in taken,
+    `expected Taken, got ${JSON.stringify(taken)}`,
+  );
   await taken.ended;
   expect(world.launches()).toBe(1);
   expect(world.finished()).toBe(1);
