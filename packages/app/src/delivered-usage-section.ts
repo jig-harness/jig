@@ -46,7 +46,14 @@ function stageRow(figures: DeliveryStageFigures): HTMLTableRowElement {
     h("td", "", `${figures.complete} of ${figures.deliveries}`),
     h("td", "", spreadText(figures.totalTokens)),
     h("td", "", spreadText(figures.outputTokens)),
-    h("td", "", spreadText(figures.modelCalls)),
+    h(
+      "td",
+      "",
+      spreadText(figures.modelCalls),
+      figures.modelCalls !== null && figures.calledChanges < figures.complete
+        ? ` · ${figures.calledChanges} of ${figures.complete}`
+        : "",
+    ),
   );
 }
 
@@ -81,6 +88,15 @@ function notes(payload: HealthDeliveriesPayload): HTMLElement[] {
             "p",
             "muted",
             `${all.deliveries - all.complete} of ${all.deliveries} changes had an attempt without complete counts; they are left out of the figures.`,
+          ),
+        ]
+      : []),
+    ...(payload.beyondKept > 0
+      ? [
+          h(
+            "p",
+            "muted",
+            `${payload.beyondKept} left out: an attempt began before the 28 days of evidence the Hub keeps.`,
           ),
         ]
       : []),

@@ -57,6 +57,7 @@ export function deliveredUsageHandler({
             days,
             covers: [...answer.covers],
             withheld: answer.withheld,
+            beyondKept: answer.beyondKept,
             stages: [...answer.stages],
             recent: [...answer.recent],
           },

@@ -59,8 +59,10 @@ const STAGE_FIGURES = closed({
   outputTokens: SPREAD,
   /** All four token counts together. */
   totalTokens: SPREAD,
-  /** Only from attempts that stated their calls. */
+  /** Only from the changes whose every attempt stated its calls. */
   modelCalls: SPREAD,
+  /** How many of the complete changes `modelCalls` covers. */
+  calledChanges: safeInt(0),
 });
 export type DeliveryStageFigures = ReadShape<typeof STAGE_FIGURES>;
 
@@ -92,6 +94,9 @@ const HEALTH_DELIVERIES_PAYLOAD = closed({
   covers: listOf(repoSlug, 0, 500),
   /** Delivered changes left out because they rest on work the reader may not see. */
   withheld: safeInt(0),
+  /** Delivered changes left out because an attempt began before the evidence
+   * that the Hub keeps, so its counts may be gone. */
+  beyondKept: safeInt(0),
   stages: listOf(STAGE_FIGURES, DELIVERY_STAGES.length, DELIVERY_STAGES.length),
   recent: listOf(RECENT, 0, MAX_RECENT_DELIVERIES),
 });
@@ -122,7 +127,8 @@ export const isHealthDeliveriesReply = (
     parsed.value.payload.stages.every(
       (figures, index) =>
         figures.stage === DELIVERY_STAGES[index] &&
-        figures.complete <= figures.deliveries,
+        figures.complete <= figures.deliveries &&
+        figures.calledChanges <= figures.complete,
     )
   );
 };

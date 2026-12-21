@@ -18,6 +18,7 @@ const none = {
   outputTokens: null,
   totalTokens: null,
   modelCalls: null,
+  calledChanges: 0,
 };
 
 const stage = (
@@ -38,11 +39,13 @@ const payload: HealthDeliveriesPayload = {
   days: 14,
   covers: ["example/app"],
   withheld: 1,
+  beyondKept: 2,
   stages: [
     stage("pickup", 3, 2, {
       totalTokens: { median: 1_160_000, min: 900_000, max: 2_400_000 },
       outputTokens: { median: 12_000, min: 12_000, max: 12_000 },
       modelCalls: { median: 40, min: 31, max: 52 },
+      calledChanges: 1,
     }),
     stage("repair", 1, 1, {
       totalTokens: { median: 525_000, min: 525_000, max: 525_000 },
@@ -85,7 +88,7 @@ test("Health shows tokens per delivered change by stage, with how many were comp
     "1.7M tokens per delivered change",
   );
   expect(rowsOf(view.fleet.root)).toEqual([
-    ["Pickup", "2 of 3", "1.2M (900K–2.4M)", "12K", "40 (31–52)"],
+    ["Pickup", "2 of 3", "1.2M (900K–2.4M)", "12K", "40 (31–52) · 1 of 2"],
     ["Repair rounds", "1 of 1", "525K", "–", "–"],
     ["Follow-ups", "0 of 0", "–", "–", "–"],
     ["Whole change", "1 of 3", "1.7M", "–", "–"],
@@ -95,6 +98,9 @@ test("Health shows tokens per delivered change by stage, with how many were comp
   );
   expect(view.text()).toContain(
     "1 withheld: they rest on repositories outside your access.",
+  );
+  expect(view.text()).toContain(
+    "2 left out: an attempt began before the 28 days of evidence the Hub keeps.",
   );
   view.fleet.dispose();
 });

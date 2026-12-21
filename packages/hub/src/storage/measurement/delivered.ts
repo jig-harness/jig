@@ -13,20 +13,21 @@ import {
 } from "@jig/protocol/delivered-usage";
 import { sql } from "drizzle-orm/sql";
 import { type Queries, type refuse, storedInteger } from "../connection.ts";
-import { allOpenedPulls, type OpenedPull } from "../publication.ts";
+import { agentRunOf, allOpenedPulls, type OpenedPull } from "../publication.ts";
 import { canonicalJson } from "../records.ts";
 import { workIdOf } from "../work-id.ts";
 import {
   type Boundary,
   boundaryReader,
   type MeasurementReader,
+  type Sight,
   sightOf,
   TOTALS_CAPABILITIES,
   union,
 } from "./boundary.ts";
 import { isPurged } from "./erased.ts";
 import { type Evidence, fields, newestSql, readEvidence } from "./model.ts";
-import { DAY_MS } from "./periods.ts";
+import { DAY_MS, horizons } from "./periods.ts";
 import { tokenLines } from "./run-parts.ts";
 import { isDisputed } from "./samples.ts";
 
@@ -63,6 +64,7 @@ interface DeliveredAnswer {
   readonly ok: true;
   readonly covers: readonly string[];
   readonly withheld: number;
+  readonly beyondKept: number;
   readonly stages: readonly DeliveryStageFigures[];
   readonly recent: readonly {
     readonly repo: string;
@@ -214,6 +216,7 @@ function figuresOf(
   const whole = parts.filter((uses) => uses.every((use) => use.complete));
   const of = (pick: (use: AttemptUse) => number) =>
     spread(whole.map((uses) => sumOf(uses, pick)));
+  // Calls are not part of completeness: a program may state no calls at all.
   const called = whole.filter((uses) =>
     uses.every((use) => use.modelCalls !== null),
   );
@@ -221,7 +224,7 @@ function figuresOf(
     stage,
     deliveries: parts.length,
     complete: whole.length,
-    attempts: spread(parts.map((uses) => uses.length)),
+    attempts: spread(whole.map((uses) => uses.length)),
     inputTokens: of((use) => use.inputTokens),
     cacheReadTokens: of((use) => use.cacheReadTokens),
     cacheWriteTokens: of((use) => use.cacheWriteTokens),
@@ -230,8 +233,21 @@ function figuresOf(
     modelCalls: spread(
       called.map((uses) => sumOf(uses, (use) => use.modelCalls ?? 0)),
     ),
+    calledChanges: called.length,
   };
 }
+
+/** Whether an attempt began before the evidence that upkeep keeps: its report
+ * may be gone, and the change would look as if it had stated less. */
+const startedBefore = (
+  tx: Queries,
+  attempts: readonly (readonly [string, number])[],
+  keptFromMs: number,
+) =>
+  attempts.some(
+    ([workId, attempt]) =>
+      (agentRunOf(tx, workId, attempt)?.startedAtMs ?? keptFromMs) < keptFromMs,
+  );
 
 /** The first merge of each pull request in the window, as the forge said it. */
 function mergesSince(tx: Queries, sinceMs: number): Evidence[] {
@@ -251,6 +267,45 @@ function mergesSince(tx: Queries, sinceMs: number): Evidence[] {
   );
 }
 
+interface Joined {
+  readonly openings: ReadonlyMap<string, readonly OpenedPull[]>;
+  readonly openedBy: ReadonlyMap<string, readonly number[]>;
+  readonly boundaries: ReturnType<typeof boundaryReader>;
+  readonly sight: Sight;
+  readonly keptFromMs: number;
+}
+
+/** One merge as a delivered change, or why it is not shown as one. */
+function deliveryOf(
+  tx: Queries,
+  merge: Evidence,
+  { openings, openedBy, boundaries, sight, keptFromMs }: Joined,
+): Delivery | "none" | "withheld" | "beyond-kept" {
+  const pullId = workIdOf({ partition: merge.partition, item: merge.binding });
+  const opening = pullId ? openings.get(pullId)?.at(-1) : undefined;
+  if (!pullId || !opening) return "none";
+  const attempts = deliveringAttempts(tx, pullId, opening, openedBy);
+  const works = [...new Set(attempts.map(([workId]) => workId))];
+  const boundary: Boundary = union([
+    boundaries.of(merge),
+    ...works.map((workId) => boundaries.ofInputs(workId)),
+  ]);
+  const seen = sight.of(boundary);
+  if (seen === "hidden") return "none";
+  if (seen !== "visible") return "withheld";
+  const mergedAtMs = merge.occurredAtMs as number;
+  if (isPurged(tx, boundary, mergedAtMs)) return "none";
+  if (startedBefore(tx, attempts, keptFromMs)) return "beyond-kept";
+  return {
+    repo: opening.repoId,
+    prNumber: Number(pullId.split(":").at(-1)),
+    mergedAtMs,
+    attempts: attempts.map(([workId, attempt]) =>
+      attemptUse(tx, workId, attempt),
+    ),
+  };
+}
+
 export function readDeliveredUsage(
   tx: Queries,
   reader: MeasurementReader,
@@ -262,46 +317,28 @@ export function readDeliveredUsage(
   const sight = sightOf(tx, reader, nowMs, TOTALS_CAPABILITIES);
   if (!("covers" in sight)) return sight;
   const opened = allOpenedPulls(tx);
-  const openings = Map.groupBy(opened, ({ pullId }) => pullId);
   const openedBy = new Map<string, number[]>();
   for (const { workId, attempt } of opened)
     openedBy.set(workId, [...(openedBy.get(workId) ?? []), attempt]);
-  const boundaries = boundaryReader(tx);
+  const joined: Joined = {
+    openings: Map.groupBy(opened, ({ pullId }) => pullId),
+    openedBy,
+    boundaries: boundaryReader(tx),
+    sight,
+    keptFromMs: horizons(nowMs).evidenceMs,
+  };
   const deliveries: Delivery[] = [];
-  let withheld = 0;
+  const left = { withheld: 0, "beyond-kept": 0, none: 0 };
   for (const merge of mergesSince(tx, nowMs - days * DAY_MS)) {
-    const pullId = workIdOf({
-      partition: merge.partition,
-      item: merge.binding,
-    });
-    const opening = pullId ? openings.get(pullId)?.at(-1) : undefined;
-    if (!pullId || !opening) continue;
-    const attempts = deliveringAttempts(tx, pullId, opening, openedBy);
-    const works = [...new Set(attempts.map(([workId]) => workId))];
-    const boundary: Boundary = union([
-      boundaries.of(merge),
-      ...works.map((workId) => boundaries.ofInputs(workId)),
-    ]);
-    const seen = sight.of(boundary);
-    if (seen === "hidden") continue;
-    if (seen !== "visible") {
-      withheld += 1;
-      continue;
-    }
-    if (isPurged(tx, boundary, merge.occurredAtMs as number)) continue;
-    deliveries.push({
-      repo: opening.repoId,
-      prNumber: Number(pullId.split(":").at(-1)),
-      mergedAtMs: merge.occurredAtMs as number,
-      attempts: attempts.map(([workId, attempt]) =>
-        attemptUse(tx, workId, attempt),
-      ),
-    });
+    const delivery = deliveryOf(tx, merge, joined);
+    if (typeof delivery === "string") left[delivery] += 1;
+    else deliveries.push(delivery);
   }
   return {
     ok: true,
     covers: sight.covers,
-    withheld,
+    withheld: left.withheld,
+    beyondKept: left["beyond-kept"],
     stages: DELIVERY_STAGES.map((stage) => figuresOf(stage, deliveries)),
     recent: deliveries.slice(0, MAX_RECENT_DELIVERIES).map((delivery) => {
       const complete =

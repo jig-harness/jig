@@ -60,8 +60,9 @@ async function pickUp(
   on: Delivery,
   digit: string,
   report: Readonly<Record<string, unknown>>,
+  { number = 7, startMs = NOON - 4 * HOUR } = {},
 ) {
-  m.clock.ms = NOON - 4 * HOUR;
+  m.clock.ms = startMs;
   await m.startAttempt(issue, 1, [on.issue]);
   await settleLaunch(m, nextLink, {
     workId: issue.workId,
@@ -70,10 +71,10 @@ async function pickUp(
     reservationId: digit.repeat(32),
     invocationId: `${digit.repeat(31)}0`,
     workflow: "pickup",
-    startedAtMs: NOON - 4 * HOUR,
-    exitedAtMs: NOON - 3 * HOUR,
+    startedAtMs: startMs,
+    exitedAtMs: startMs + HOUR,
   });
-  m.clock.ms = NOON - 3 * HOUR;
+  m.clock.ms = startMs + HOUR;
   expect(
     await m.report(
       issue,
@@ -87,8 +88,8 @@ async function pickUp(
   ).toMatchObject({ ok: true });
   await openPull(m, nextLink, issue, {
     attempt: 1,
-    number: 7,
-    atMs: NOON - 3 * HOUR,
+    number,
+    atMs: startMs + HOUR,
     digit,
   });
   expect(await m.report(issue, asResult(report))).toMatchObject({ ok: true });
@@ -105,6 +106,8 @@ test("a delivered change is the sum of its attempts by stage, a run counted once
   const nextLink = journalTracker();
   await m.readPull(ALPHA);
   await m.readPull(BETA);
+  const longAgo = { ...ALPHA, pull: { ...ALPHA.pull, target: '["pull",9]' } };
+  await m.readPull(longAgo, { prNumber: 9 });
 
   // A pickup whose one run its proposal and its end both state.
   const issue = deliveryOf("issue:forge:repository:10", "repository", "c");
@@ -118,6 +121,24 @@ test("a delivered change is the sum of its attempts by stage, a run counted once
     runEvidence: undefined,
     usage: used(1, 1, 1, 1),
   });
+
+  // A pickup whose pull request is merged only a month later.
+  const late = deliveryOf("issue:forge:repository:12", "repository", "f");
+  const lateIssue = {
+    ...ALPHA,
+    workId: "late",
+    issue: { ...ALPHA.issue, target: JSON.stringify(["team", "late"]) },
+  };
+  await m.readIssue(lateIssue);
+  await pickUp(
+    m,
+    nextLink,
+    late,
+    lateIssue,
+    "6",
+    { runEvidence: runOf("run:late"), usage: used(1, 1, 1, 1) },
+    { number: 9 },
+  );
 
   // A repair round on the first pull request's own work.
   const pull = deliveryOf("pull:forge:repository:7", "repository", "d");
@@ -159,12 +180,14 @@ test("a delivered change is the sum of its attempts by stage, a run counted once
     stage: "pickup",
     deliveries: 2,
     complete: 1,
+    attempts: { median: 1, min: 1, max: 1 },
     inputTokens: { median: 100, min: 100, max: 100 },
     cacheReadTokens: { median: 1_000, min: 1_000, max: 1_000 },
     cacheWriteTokens: { median: 50, min: 50, max: 50 },
     outputTokens: { median: 10, min: 10, max: 10 },
     totalTokens: { median: 1_160, min: 1_160, max: 1_160 },
     modelCalls: { median: 4, min: 4, max: 4 },
+    calledChanges: 1,
   });
   expect(repair).toMatchObject({
     stage: "repair",
@@ -184,12 +207,13 @@ test("a delivered change is the sum of its attempts by stage, a run counted once
     outputTokens: null,
     totalTokens: null,
     modelCalls: null,
+    calledChanges: 0,
   });
   expect(all).toMatchObject({
     stage: "all",
     deliveries: 2,
     complete: 1,
-    attempts: { median: 2, min: 1, max: 2 },
+    attempts: { median: 2, min: 2, max: 2 },
     totalTokens: { median: 1_685, min: 1_685, max: 1_685 },
     modelCalls: { median: 6, min: 6, max: 6 },
   });
@@ -212,6 +236,7 @@ test("a delivered change is the sum of its attempts by stage, a run counted once
     },
   ]);
   expect(answer.withheld).toBe(0);
+  expect(answer.beyondKept).toBe(0);
 
   // A reader of the other repository sees only its change.
   const other = await m.grantReader(["owner/other"], ["health.read"]);
@@ -231,4 +256,14 @@ test("a delivered change is the sum of its attempts by stage, a run counted once
   const fortnight = m.hub.deliveredUsage(again, 14);
   assert(fortnight.ok, "expected the 14-day read to answer");
   expect(fortnight.recent).toHaveLength(1);
+
+  // Merged a month after its pickup, whose counts upkeep may have removed.
+  m.clock.ms = NOON + 30 * 24 * HOUR;
+  await m.readPull(longAgo, { ...merged(m.clock.ms, "a"), prNumber: 9 });
+  const month = await m.grantReader(["owner/repository"], ["health.read"]);
+  const aged = m.hub.deliveredUsage(month, 7);
+  assert(aged.ok, "expected the read a month later to answer");
+  expect(aged.beyondKept).toBe(1);
+  expect(aged.recent).toEqual([]);
+  expect(aged.stages.map(({ deliveries }) => deliveries)).toEqual([0, 0, 0, 0]);
 });
