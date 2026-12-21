@@ -430,7 +430,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
     const noted = await storage.noteOtherHub(mark);
     // The read fails with it. Nothing of the pull request is stored, and the
     // next delivery or hourly reading asks for it again.
-    if (!noted.ok) throw new Error(`a Hub's mark is not kept: ${noted.code}`);
+    if (!noted.ok) throw new Refusal("storage-unavailable", noted);
     if (!noted.changed) return;
     onDefect({
       stage: "scope",
