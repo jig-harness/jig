@@ -69,6 +69,7 @@ function budgets(nowMs: number): AccountBudget[] {
       readAtMs: null,
       windows: [],
       limitUntilMs: null,
+      noReading: "no-limit-published",
     },
   ];
 }
@@ -147,7 +148,7 @@ test("Relay shows account budgets at desktop and phone widths, with keyboard dis
     // Its last figure is old, and its limit is not.
     expect(await rows.first().textContent()).toContain("Limit reached");
     expect(await rows.nth(2).textContent()).toContain("53% left");
-    expect(await rows.last().textContent()).toContain("Not reported");
+    expect(await rows.last().textContent()).toContain("No limit to show");
     const sign = page
       .getByRole("navigation", { name: "Relay" })
       .locator(".count.health");

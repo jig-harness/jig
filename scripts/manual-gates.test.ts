@@ -57,6 +57,33 @@ function firstProfile(root: string, name: string) {
   );
 }
 
+/**
+ * Add a generator to `area` whose `source` globs match `source`, so a change
+ * there seeds the area without matching any of its `paths`.
+ */
+function addGeneratedSource(
+  root: string,
+  area: string,
+  source: string,
+  output: string,
+) {
+  const path = join(root, CATALOG);
+  const text = readFileSync(path, "utf8");
+  const block = new RegExp(
+    `^( {2}${area}:\\n(?:(?! {2}\\S).*\\n)*?)(?= {4}validation:\\n)`,
+    "m",
+  );
+  expect(text).toMatch(block);
+  writeFileSync(
+    path,
+    text.replace(
+      block,
+      `$1    generated:\n      - outputs: ["${output}"]\n` +
+        `        source: ["${source}"]\n        command: "true"\n        check: "true"\n`,
+    ),
+  );
+}
+
 function fixture(deepest?: string, firstProfileName?: string) {
   const root = mkdtempSync(join(tmpdir(), "manual-gates-"));
   roots.push(root);
@@ -294,6 +321,62 @@ test("an executable path with only docs coverage runs the full set", () => {
   const root = fixture();
   put(root, "design/prototype.ts");
   full(gateRun(false, undefined, root, {}));
+});
+
+test("a generator's source does not make a docs-only executable tested", () => {
+  const root = fixture();
+  addGeneratedSource(
+    root,
+    "tools-design",
+    "design/prototype.ts",
+    "tools/design/generated.txt",
+  );
+  git(root, "commit", "-qam", "declare the generator");
+  git(root, "update-ref", "refs/remotes/origin/main", "HEAD");
+  put(root, "design/prototype.ts");
+  const run = gateRun(false, undefined, root, {});
+  full(run);
+  expect(run.notes).toContain(
+    "manual gates: full run (an executable file has only documentation coverage)",
+  );
+});
+
+test("an executable matched only as a generator source runs the full manual gates", () => {
+  const root = fixture();
+  addGeneratedSource(
+    root,
+    "modules",
+    "generate-docs.ts",
+    "modules/generated.md",
+  );
+  git(root, "commit", "-qam", "declare the generator");
+  git(root, "update-ref", "refs/remotes/origin/main", "HEAD");
+  put(root, "generate-docs.ts");
+  const run = gateRun(false, undefined, root, {});
+  full(run);
+  expect(run.notes).toContain(
+    "manual gates: full run (an executable file has only documentation coverage)",
+  );
+});
+
+test("a catalog with no declared validation profile runs the full manual gates", () => {
+  const root = fixture();
+  const path = join(root, CATALOG);
+  writeFileSync(
+    path,
+    readFileSync(path, "utf8").replace(
+      /^profiles:\n(?:.*\n)*?(?=^areas:)/m,
+      "",
+    ),
+  );
+  git(root, "commit", "-qam", "drop the profiles");
+  git(root, "update-ref", "refs/remotes/origin/main", "HEAD");
+  put(root, "README.md", "new");
+  const run = gateRun(false, undefined, root, {});
+  full(run);
+  expect(run.notes).toContain(
+    "manual gates: full run (the catalog declares no validation profile)",
+  );
 });
 
 test("an untracked workflow file runs the full manual gates for the deepest profile", () => {

@@ -195,10 +195,13 @@ export interface HubAuth {
 export interface HubRequest extends HubRateLimitRequest {
   readonly computerBrowser?: boolean;
   readonly workTiming?: boolean;
+  readonly workRunFacts?: boolean;
   readonly repoIcons?: boolean;
   readonly hostCapacityReason?: boolean;
+  readonly accountReasons?: boolean;
   readonly workRanOn?: boolean;
   readonly tokenRenewals?: boolean;
+  readonly mergeWaitReason?: boolean;
   readonly query: string;
   readonly recoveryEpoch: number;
   /** The delivery ID a webhook source put in a header. No signature covers it,

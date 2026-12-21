@@ -28,6 +28,7 @@ import type { Try } from "./agent-program.ts";
 import { git } from "./git-fixture.ts";
 import { skipsIsolation } from "./isolated-host.ts";
 import {
+  agentEvent,
   agentLog,
   conflictPlan,
   Dispatcher,
@@ -35,6 +36,7 @@ import {
   message,
   newAttempt,
   planAgent,
+  USAGE_LINE,
 } from "./session.ts";
 import {
   type Home,
@@ -238,6 +240,97 @@ describe.skipIf(skipsIsolation("isolation"))("an isolated agent", () => {
     });
     expectSpawnExit(ran, 11, "usage containing the sign-in");
     expect(ran.stdout + ran.stderr).not.toContain(SIGN_IN);
+  });
+
+  test("leaves what it used in the file the dispatcher names, also when it is stopped", async () => {
+    const answered = JSON.stringify({
+      type: "assistant",
+      message: {
+        id: "one",
+        model: "claude-real-model",
+        usage: {
+          input_tokens: 4,
+          cache_read_input_tokens: 300,
+          output_tokens: 2,
+        },
+      },
+    });
+    const usageOf = (root: string) => {
+      const file = join(root, "usage.json");
+      return existsSync(file)
+        ? (JSON.parse(readFileSync(file, "utf8")) as unknown)
+        : undefined;
+    };
+    for (const how of ["cancel", "kill"] as const) {
+      planAgent(suite, {
+        ...conflictPlan(),
+        saysFirst: `${answered}\n`,
+        stays: "until signalled",
+      });
+      const attempt = newAttempt(suite, `usage-${how}`);
+      const session = new Dispatcher(suite, installed, attempt.root, {
+        JIG_ATTEMPT_USAGE: join(attempt.root, "usage.json"),
+      });
+      await session.send(handshake(installed, true));
+      await session.next();
+      await session.send(attempt.order());
+      await agentEvent(suite, "staying");
+      while (usageOf(attempt.root) === undefined) await Bun.sleep(20);
+      const env = JSON.stringify(agentLog(suite)[0]?.env);
+      expect(env).not.toContain("JIG_ATTEMPT_USAGE");
+      if (how === "kill") await session.killed();
+      else {
+        await session.send(
+          message("worker.cancel", {
+            workId: "w7",
+            attempt: 3,
+            reason: "stopped",
+            cleanupDeadlineAtMs: Date.now() + 5_000,
+          }),
+        );
+        await session.ended();
+      }
+      expect(usageOf(attempt.root)).toMatchObject({
+        schema: "jig-attempt-usage/v1",
+        workId: "w7",
+        attempt: 3,
+        stage: "conflict.resolve",
+        coverage: "partial",
+        includesChildren: true,
+        usage: {
+          inputTokens: 4,
+          outputTokens: 2,
+          cachedInputTokens: 300,
+          modelCalls: 1,
+          tokenBreakdown: [
+            { provider: "anthropic", model: "claude-real-model" },
+          ],
+        },
+      });
+    }
+  }, 30_000);
+
+  test("leaves what it used when its order is refused, both runs of a correction added", async () => {
+    planAgent(suite, {
+      files: { "jig-result.json": "{}" },
+      stdout: USAGE_LINE,
+    });
+    const attempt = newAttempt(suite, "usage-refused");
+    const file = join(attempt.root, "usage.json");
+    const { answer } = await order("usage-refused-order", {
+      JIG_ATTEMPT_USAGE: file,
+    });
+    expect(answer).toMatchObject({ kind: "worker.refused" });
+    const runs = agentLog(suite).filter(({ event }) => event === "started");
+    expect(runs.length).toBeGreaterThan(0);
+    expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({
+      coverage: "complete",
+      usage: {
+        inputTokens: 120 * runs.length,
+        outputTokens: 30 * runs.length,
+        cachedInputTokens: 7 * runs.length,
+      },
+    });
   });
 
   test("is not started without a sign-in", async () => {

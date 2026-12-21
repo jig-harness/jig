@@ -2977,6 +2977,12 @@ make, use the entry's term instead.
   the browser replaces a page's colours with a few system colours the
   person chose. A page that tells things apart only by colour loses the
   difference there, so it keeps shapes and borders that still show.
+- <a id="indexeddb"></a>**IndexedDB** — the database a browser gives each
+  site for its own pages, written in transactions that either finish or leave
+  nothing. Relay keeps its last confirmed list of work there so that a page
+  started again shows it at once; the browser may remove it under storage
+  pressure, and Safari removes it after 7 days of browsing without a visit
+  unless the page is installed.
 - <a id="service-worker"></a>**Service worker** — a script a browser starts on demand, apart from the
   page itself, to handle events such as network requests when offline or
   incoming push messages; the browser stops it whenever it has nothing to
@@ -3736,7 +3742,7 @@ make, use the entry's term instead.
   encryption scheme that also detects changed ciphertext. Each encryption
   under a key needs a fresh nonce, a value used only once.
   See [the unlock design](design/priorities-and-overview.md#phone-unlock-and-browser-evidence).
-- **Hub** — Jig's *shared control plane*. It reconciles source facts,
+- <a id="hub"></a>**Hub** — Jig's *shared control plane*. It reconciles source facts,
   schedules managed work and records authority for launches and writes.
   Outside managed scope the local harness runs independently. See
   [Hub architecture and access](docs/architecture/hub.md).
@@ -3940,8 +3946,9 @@ make, use the entry's term instead.
   misordered. A change it finds that no webhook brought is counted as
   drift, the measure of whether webhooks can stay the main feed.
 - <a id="recovery-epoch"></a>**Recovery epoch** — a monotonically increasing
-  integer maintained by a *hub* outside its database backup and restore set and
-  advanced on every restore before opening any listener. Every enrolled host or
+  integer the proposed hosted *hub* keeps outside its database backup and
+  restore set. The hub advances it on every restore before opening any
+  listener. Every enrolled host or
   *integration runtime* fetches it through the hub-signed `POST /v1/epoch`
   challenge-response route and signs it into `X-Jig-Recovery-Epoch` on every
   enrolled `/v1/*` request, so any pre-restore signed proof fails closed even if
@@ -4224,8 +4231,8 @@ make, use the entry's term instead.
   leases in front of the forge and tracker claims, notices a host that
   stopped, serves the *source feed* of every host's work and may offer work
   to a host with free slots, in the order an *offer policy* gives. Each host's *dispatcher* is Jig's first
-  *control plane*; Jig's shared one is the *hub*. The rules it keeps: no
-  level of use requires it, a host keeps authority over what it did and
+  *control plane*; Jig's shared one is the *hub*. In the released plugin,
+  use is optional, a host keeps authority over what it did and
   its own credentials, the forge and tracker claims stay the fences, no server timer rewrites a
   host's work, hosts call it and it calls no host, and a person's act
   carries that person's credential. See

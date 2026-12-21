@@ -209,8 +209,11 @@ test("only the page, the viewer calls and the listed headers reach the Hub", asy
     "X-Jig-Viewer": "bob",
     "X-Forwarded-For": "192.0.2.1",
     "Tailscale-User-Name": "Alice",
+    "X-Jig-Account-Reasons": "1",
     "X-Jig-Host-Capacity-Reason": "1",
     "X-Jig-Token-Renewals": "1",
+    "X-Jig-Work-Run-Facts": "1",
+    "X-Jig-Merge-Wait-Reason": "1",
   });
   expect([page.status, await page.text()]).toEqual([200, "page"]);
   expect(page.headers.get("content-security-policy")).toBe(
@@ -224,9 +227,12 @@ test("only the page, the viewer calls and the listed headers reach the Hub", asy
   } = seen[0]?.headers ?? {};
   expect(headers).toEqual({
     host: "hub.example.test",
+    "x-jig-account-reasons": "1",
     "x-jig-front-secret": FRONT_SECRET,
     "x-jig-host-capacity-reason": "1",
     "x-jig-token-renewals": "1",
+    "x-jig-work-run-facts": "1",
+    "x-jig-merge-wait-reason": "1",
     "x-jig-viewer": "alice@example.com",
   });
 });
@@ -299,6 +305,46 @@ test("a reply streams through, and a closed page ends its call in the Hub", asyn
   expect(new TextDecoder().decode(first?.value)).toBe("first");
   page.abort();
   expect(await within(ended.promise, 2_000)).toBe("closed");
+});
+
+test("the page and the lists come compressed, and a reply with a token never does", async () => {
+  using scratch = enrollmentScratch();
+  const text = JSON.stringify({ rows: Array(400).fill("a title of work") });
+  using hub = await scriptedHub((_, reply) => {
+    reply.setHeader("Content-Type", "application/json");
+    reply.setHeader("Content-Length", Buffer.byteLength(text));
+    reply.end(text);
+  });
+  using front = await openFront(scratch, hub.origin);
+  const read = async (path: string, accept: string) => {
+    const headers = { ...asAlice, "Accept-Encoding": accept };
+    const answer = await fetch(`${SERVE}${path}`, {
+      unix: front.unix,
+      method: path.startsWith("/feed/") ? "POST" : "GET",
+      headers,
+      body: path.startsWith("/feed/") ? "{}" : undefined,
+      decompress: false,
+    });
+    const body = Buffer.from(await answer.arrayBuffer());
+    return [answer.headers.get("content-encoding"), body.length < text.length];
+  };
+  expect(await read("/relay.js", "gzip, deflate, br")).toEqual(["br", true]);
+  expect(await read("/feed/snapshot", "gzip")).toEqual(["gzip", true]);
+  expect(await read("/feed/changes", "br;q=0, gzip")).toEqual(["gzip", true]);
+  expect(await read("/feed/snapshot", "identity")).toEqual([null, false]);
+  // A session's token answers stay as the Hub wrote them.
+  expect(await read("/feed/hello", "gzip, br")).toEqual([null, false]);
+  expect(await read("/feed/viewer/token/issue", "gzip, br")).toEqual([
+    null,
+    false,
+  ]);
+  const plain = await fetch(`${SERVE}/feed/snapshot`, {
+    unix: front.unix,
+    method: "POST",
+    headers: { ...asAlice, "Accept-Encoding": "br" },
+    body: "{}",
+  });
+  expect(await plain.text()).toBe(text);
 });
 
 test("a Hub that is down gives a short answer", async () => {

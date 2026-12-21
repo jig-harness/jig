@@ -72,6 +72,20 @@ describe("a model outside the families", () => {
     );
   });
 
+  it("routes a family's newer model pinned by id without a tier entry", () => {
+    const route = deriveRoute(
+      facts({ runtime: "claude-code" }),
+      rules({
+        routing: {
+          models: { "claude-code": { complex: "claude-opus-5-6" } },
+        },
+      }),
+    );
+    expect(route.tier).toBe("complex");
+    expect(route.model).toBe("claude-opus-5-6");
+    expect(route.runtime_model).toBe("claude-opus-5-6");
+  });
+
   it("is refused for a runtime that takes aliases, with the same key named", () => {
     expect(() =>
       rules({

@@ -44,6 +44,7 @@ import {
   withinFollowup,
 } from "./followup.ts";
 import { grantContinues } from "./enrollment-records.ts";
+import { editedIssueAdmits, startWithdrawn } from "./edited-issue.ts";
 import { madeEffect } from "./publication.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import {
@@ -155,7 +156,8 @@ export function enrollmentEnded(
 function readyAttempt(
   db: Queries,
   input: EffectAttempt,
-  publishing?: PickupWrite,
+  publishing: PickupWrite | undefined,
+  pickupLabels: readonly string[],
 ) {
   const attempt = first<{
     expires_ms: bigint;
@@ -190,13 +192,33 @@ function readyAttempt(
       : !grantContinues(db, input, attempt.grant_rev)
   )
     return grantStale;
-  const evidence = currentAttemptEvidence(
+  const { workId, attempt: number, expectedEvidenceRevision, nowMs } = input;
+  /** An edit of the issue after the agent finished leaves its result standing,
+   * a withdrawn start does not. */
+  const resultEvidence = (found: ReturnType<typeof currentAttemptEvidence>) => {
+    if (found === "unread") return found;
+    if (startWithdrawn(db, workId, number)) return "stale";
+    if (found === "current") return found;
+    return editedIssueAdmits(
+      db,
+      workId,
+      number,
+      expectedEvidenceRevision,
+      nowMs,
+      pickupLabels,
+    )
+      ? "current"
+      : "stale";
+  };
+  const strict = currentAttemptEvidence(
     db,
-    input.workId,
-    input.attempt,
-    input.expectedEvidenceRevision,
-    input.nowMs,
+    workId,
+    number,
+    expectedEvidenceRevision,
+    nowMs,
   );
+  const finished = publishing !== undefined && attempt.proposal !== null;
+  const evidence = finished ? resultEvidence(strict) : strict;
   if (evidence !== "current")
     return conflict(
       evidence === "unread" ? "evidence-unread" : "stale-evidence",
@@ -693,7 +715,10 @@ export function effectOperations(
   instanceId: string,
   sign: SignUnderFence,
   now: () => number,
+  pickupLabels: readonly string[] = [],
 ) {
+  const ready = (tx: Queries, input: EffectAttempt, target: EffectTarget) =>
+    readyAttempt(tx, input, pickupWrite(target), pickupLabels);
   const issuable = new WeakSet<AdmissionReceipt>();
   return {
     reserveEffect(
@@ -763,7 +788,7 @@ export function effectOperations(
           if (!checked.ok) return checked;
           if (checked.replay.kind === "prior")
             return replayReservation(checked.replay.outcome);
-          const current = readyAttempt(tx, input, pickupWrite(target));
+          const current = ready(tx, input, target);
           if (!current.ok) return current;
           if (
             !publicationMatches(
@@ -868,7 +893,7 @@ export function effectOperations(
         if (!checked.ok) return checked;
         const { effect } = checked;
         const target = parseStoredJson(effect.target_body) as EffectTarget;
-        const current = readyAttempt(tx, input, pickupWrite(target));
+        const current = ready(tx, input, target);
         if (!current.ok) return current;
         const targetRefusal = checkAdmissionTarget(
           tx,

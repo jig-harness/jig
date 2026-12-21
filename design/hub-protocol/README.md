@@ -445,7 +445,10 @@ scope:
    `endedAtMs >= startedAtMs`. Tri-state reporting holds strictly: `0` means
    confirmed zero tokens, while omitting `cacheReadTokens`, `cacheWriteTokens`
    or `reasoningTokens` means the provider or harness did not report that
-   sub-bucket (never fabricate `0`). Pairing `tokenBreakdown[]` with
+   sub-bucket (never fabricate `0`). A result with `runEvidence` counts input
+   without cached tokens and output with its reasoning, whichever program ran,
+   and reports a failed or stopped attempt too: `coverage: "partial"` then
+   means at least these counts. Pairing `tokenBreakdown[]` with
    `appliedContextBundles[]` enables token economics and prompt-cache hit-rate
    analysis across models, procedures and scaffolding pins from day one.
 3. **Day-one advisory learning signals (`OP-EXT-17`).** `work.result` and

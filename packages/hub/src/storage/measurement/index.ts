@@ -23,6 +23,7 @@ import {
   type ConfirmedCharge,
   foldCharge,
 } from "./charges.ts";
+import { readDeliveredUsage } from "./delivered.ts";
 import { purgeObject } from "./erased.ts";
 import { readHostMetrics } from "./host-metrics.ts";
 import { reconcileCycleTimes } from "./cycle-upkeep.ts";
@@ -185,6 +186,8 @@ function reading(read: Queries, clock: () => number) {
       readQuery(() => readHostMetrics(read, reader, hostId, clock())),
     workRounds: (reader: MeasurementReader, workId: string) =>
       readQuery(() => readWorkRounds(read, reader, workId, clock())),
+    deliveredUsage: (reader: MeasurementReader, days: 7 | 14) =>
+      readQuery(() => readDeliveredUsage(read, reader, days, clock())),
   };
 }
 

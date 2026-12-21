@@ -1,6 +1,10 @@
 // The comparison is addressed by two immutable commits. The response is
 // useful only beside the pull and repository verification that enclosed it.
-import { canExceptPath, protectionGlob } from "@jig/protocol/protected-paths";
+import {
+  canExceptPath,
+  isSourceHookExemption,
+  protectionGlob,
+} from "@jig/protocol/protected-paths";
 import { matchesGlob } from "../core/eligibility/glob.ts";
 import type { PullReadinessFacts } from "../core/pull-readiness.ts";
 import { object } from "../server/wire.ts";
@@ -108,19 +112,26 @@ export function exceptionCandidates(
   const excludes = globs
     .filter((glob) => glob.startsWith("!"))
     .map((glob) => protectionGlob(glob));
-  if (!excludes.length) return [];
   const renamed = new Set(
     files.flatMap(({ path, previousPath }) =>
       previousPath ? [path, previousPath] : [],
     ),
   );
-  return files.filter(
-    ({ path }) =>
-      !renamed.has(path) &&
+  return files.filter(({ path }) => {
+    if (renamed.has(path)) return false;
+    if (isSourceHookExemption(path)) return true;
+    return (
+      excludes.length > 0 &&
       canExceptPath(path) &&
       excludes.some((glob) => matchesGlob(path, glob)) &&
-      includes.some((glob) => matchesGlob(path, glob)),
-  );
+      includes.some((glob) => matchesGlob(path, glob))
+    );
+  });
+}
+
+export function isTruncatedTree(answer: unknown, treeId: string): boolean {
+  const tree = object(answer);
+  return tree?.sha === treeId && tree.truncated === true;
 }
 
 export function comparisonTree(answer: unknown, treeId: string) {
@@ -145,8 +156,11 @@ export function comparisonTree(answer: unknown, treeId: string) {
   return modes;
 }
 
-function regularMode(mode: string | undefined) {
-  return mode === "100644" || mode === "100755";
+/** An executable below a source `hooks/` folder is a script, not a module. */
+function regularMode(path: string, mode: string | undefined) {
+  return (
+    mode === "100644" || (mode === "100755" && !isSourceHookExemption(path))
+  );
 }
 
 export function regularPaths(
@@ -159,8 +173,12 @@ export function regularPaths(
       const oldMode = before.get(path);
       const newMode = after.get(path);
       return (
-        (status === "added" ? oldMode === undefined : regularMode(oldMode)) &&
-        (status === "removed" ? newMode === undefined : regularMode(newMode))
+        (status === "added"
+          ? oldMode === undefined
+          : regularMode(path, oldMode)) &&
+        (status === "removed"
+          ? newMode === undefined
+          : regularMode(path, newMode))
       );
     })
     .map(({ path }) => path);

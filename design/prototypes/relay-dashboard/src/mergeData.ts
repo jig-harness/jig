@@ -40,7 +40,8 @@ export const ready: WorkItem[] = [
     pr: 201,
     repo: "core",
     host: "Cedar",
-    title: "Migrate permissions",
+    title:
+      "Migrate project permissions without dropping custom roles or changing inherited access for existing team members",
     revision: "b3af109",
     priority: "Urgent",
     areas: ["Access control", "API schema", "Storage", "Tests"],
@@ -48,20 +49,6 @@ export const ready: WorkItem[] = [
     plus: 512,
     minus: 134,
     comments: [8, 5, 4, 1, 1, 0],
-  }),
-  item({
-    issue: 87,
-    pr: 202,
-    repo: "studio",
-    host: "Elm",
-    title: "Scope team invites",
-    revision: "ea60b74",
-    priority: "Urgent",
-    areas: ["Identity", "Teams", "Tests"],
-    high: ["Identity"],
-    plus: 105,
-    minus: 42,
-    comments: [4, 2, 1],
   }),
   item({
     issue: 88,
@@ -84,7 +71,8 @@ export const ready: WorkItem[] = [
     pr: 168,
     repo: "core",
     host: "Cedar",
-    title: "Export as CSV",
+    title:
+      "Export filtered results as CSV with stable column headers across all supported languages",
     revision: "5ce81a4",
     priority: "Medium",
     areas: ["Contacts", "Export", "Tests"],
@@ -94,14 +82,28 @@ export const ready: WorkItem[] = [
     comments: [3, 2, 1, 0],
   }),
   item({
+    issue: 87,
+    pr: 202,
+    repo: "studio",
+    host: "Elm",
+    title: "Scope team invites",
+    revision: "ea60b74",
+    priority: "Unknown",
+    areas: [],
+    high: [],
+    plus: 105,
+    minus: 42,
+    comments: [4, 2, 1],
+  }),
+  item({
     issue: 89,
     pr: 204,
     repo: "studio",
     host: "Cedar",
     title: "Refresh welcome copy",
     revision: "77c91e0",
-    priority: "Low",
-    areas: ["Teams"],
+    priority: "Unset",
+    areas: [],
     high: [],
     plus: 12,
     minus: 4,
@@ -151,8 +153,8 @@ const proofs: Record<number, Proof> = {
     tests: 21,
     minutes: 19,
     files: [
-      file("identity.ts", 83, "Identity"),
-      file("invite.ts", 22, "Teams"),
+      file("identity.ts", 83),
+      file("invite.ts", 22),
       file("invite.test.ts", 42, "Tests"),
     ],
   },
@@ -183,7 +185,7 @@ const proofs: Record<number, Proof> = {
     target: "main",
     tests: 9,
     minutes: 29,
-    files: [file("invite.ts", 16, "Teams")],
+    files: [file("invite.ts", 16)],
   },
 };
 export function sensitiveLines(files: FileChange[] | null, high: string[]) {
@@ -209,7 +211,9 @@ export function candidates(items: WorkItem[]) {
       {
         ...item,
         ...proof,
-        sensitive: sensitiveLines(proof.files, item.high),
+        sensitive: item.areas.length
+          ? sensitiveLines(proof.files, item.high)
+          : null,
         churn: item.plus + item.minus,
         blocked: holds.filter(
           (h) => h.after === item.issue && h.repo === item.repo,
@@ -225,7 +229,7 @@ const priorities = {
   Medium: 2,
   Low: 1,
   Unset: 0,
-  Unknown: -1,
+  Unknown: 0,
 };
 export function rank(a: Candidate, b: Candidate) {
   return (

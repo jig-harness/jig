@@ -48,8 +48,8 @@ choose one log configuration in the installed Hub's settings.
   backup at the configured database location, or run `provision` to rebuild
   the lost database when there is no backup. Run `restore` before `start`.
   Check the new epoch, authority generation, source bindings and quarantine.
-  Once the Hub is serving, confirm waiting owners and restart dispatchers
-  so they learn the new generation. A healthy readiness probe can coexist
+  Once the Hub is serving, confirm waiting owners; running dispatchers greet
+  the Hub again by themselves and learn the new generation without a restart. A healthy readiness probe can coexist
   with quarantine and closed admissions.
 - **Recovery log irrecoverable.** Follow
   [the lost-log procedure](../../packages/hub/README.md#after-the-recovery-log-is-lost).

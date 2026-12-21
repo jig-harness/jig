@@ -1,13 +1,15 @@
 // From any Jig checkout with revision 760af669d available, run
 // bun design/prototypes/relay-website/builder/build-catalog.mjs
-// The generator reads versioned files via git show. The release snapshot is independent of later edits to the live manual.
+// The generator reads versioned files via git show, with replacement objects
+// off so a replace ref cannot change them, and `--` so git does not look for
+// a working-tree file of the same name. The release snapshot is independent of later edits to the live manual.
 // All line references are pinned to this revision. Review the tables, fields, reader
 // exceptions, scope rules and descriptions before changing revision.
 import {execFileSync} from "node:child_process"
 import {readFileSync,writeFileSync,mkdirSync} from "node:fs"
 import {join} from "node:path"
 const revision="760af669d64643a486cc4315aa521cc6b83f3087"
-const load=(p)=>execFileSync("git",["show",revision+":plugin/"+p],{encoding:"utf8",maxBuffer:10e6})
+const load=(p)=>execFileSync("git",["--no-replace-objects","show",revision+":plugin/"+p,"--"],{encoding:"utf8",maxBuffer:10e6})
 const doc=load('CONFIGURATION.md').split('\n')
 const schema=Bun.YAML.parse(load('skills/audit/config-schema.yaml'))
 const base='https://github.com/jig-harness/jig/blob/'+revision+'/plugin/'

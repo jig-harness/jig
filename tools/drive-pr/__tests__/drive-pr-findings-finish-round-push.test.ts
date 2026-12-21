@@ -490,24 +490,34 @@ describe("finish-round.ts", () => {
   });
 
   it("stops with the named listing stop and its page count when the hold's check-runs listing is cut short", async () => {
+    // Every non-hanging `gh` call ahead of check-runs (base resolution, thread
+    // listing, PR state and timeline) shares `GH_CALL_TIMEOUT`; 3 s clears the
+    // bash+jq stub under heavy CPU contention (measured up to 0.97 s) while
+    // keeping the 4× whole-listing deadline (12 s) well under the 60 s hang.
     const r = await finishRound({
       fixture: { threads: [], checkRunsHang: true },
-      env: { GH_CALL_TIMEOUT: "1" },
+      env: { GH_CALL_TIMEOUT: "3" },
     });
     expectSpawnExit(r, 25);
     expect(r.report.state).toBe("CHECK_RUNS_UNREADABLE");
     expect(r.report).toHaveProperty("listingPagesRead");
     expect(r.pushed).toBe("");
-  });
+  }, 60_000);
 
   it("carries the page count the hold's listing read before it was cut short into the report", async () => {
-    // The page-by-page walk, which counts the pages it read, runs only with the forge budget and a read cache.
+    // The page-by-page walk, which counts the pages it read, runs only with
+    // the forge budget and a read cache. With the budget enabled, the first
+    // `gh` call (`pr view` for the round base) opens and migrates the budget
+    // store, resolves the quota owner (`gh api user`), paces and then runs
+    // `gh` inside one `GH_CALL_TIMEOUT` deadline (measured up to 1.70 s under
+    // heavy CPU contention); 5 s gives that path headroom while still killing
+    // the hanging second page (60 s) at the per-page deadline.
     const cacheDir = mkdtempSync(join(tmpdir(), "finish-round-gh-cache-"));
     try {
       const r = await finishRound({
         fixture: { threads: [], checkRunsSecondPageHangs: true },
         env: {
-          GH_CALL_TIMEOUT: "1",
+          GH_CALL_TIMEOUT: "5",
           JIG_FORGE_BUDGET: "on",
           JIG_GH_CACHE_DIR: cacheDir,
         },
@@ -519,7 +529,7 @@ describe("finish-round.ts", () => {
     } finally {
       rmSync(cacheDir, { recursive: true, force: true });
     }
-  });
+  }, 60_000);
 
   it("pushes a PR that has conflicted since it opened, before any CI ran on it, without taking the hold", async () => {
     const r = await finishRound({

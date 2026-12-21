@@ -274,13 +274,21 @@ export function liveMergeWish(
       return { ...wish, headSha: standing.head };
     return wish;
   }
+  // A press stays valid while its base branch moves on: it is pinned to the
+  // new base and judged again before it is sent. A live reservation keeps the
+  // old base, so it sends nothing there. A new head, another base branch or a
+  // hold end the press.
+  const waits = wish.mode === "merge";
+  const { evidenceRevision, baseRef, baseSha } = stored;
   const endReason = comparisonEnd(db, item, {
-    ...stored,
+    evidenceRevision,
     headSha: wish.headSha,
+    baseRef,
+    ...(waits ? {} : { baseSha }),
   });
   const reason =
     endReason ??
-    (item.baseSha && item.baseSha !== stored.baseSha
+    (!waits && item.baseSha && item.baseSha !== baseSha
       ? "base-changed"
       : undefined);
   return reason
@@ -441,36 +449,38 @@ export function describeMergePull(
 }
 
 /** A switch follows the latest proved head and re-enters the queue against the
- * current base tip. An existing reservation always keeps its pinned target. */
+ * current base tip; a single press keeps its head and takes the new tip at its
+ * turn. An existing reservation always keeps its pinned target. */
 export function standingComparison(
   db: Queries,
   stored: StoredMergeWish,
   scope: MergeDecisionScope,
 ): StoredMergeWish {
-  if (stored.wish.mode !== "when-ready") return stored;
-  for (const target of mergePulls(db, stored.pullId, scope)) {
-    const { item } = target.pull;
-    const wish = liveMergeWish(db, stored, item, scope);
-    if (wish.stage === "ended") return { ...stored, wish };
-    if (
-      stored.wish.stage === "sending" &&
-      (stored.send?.until ?? 0) > scope.nowMs
-    )
-      return stored;
-    if (
-      wish.headSha !== item.headSha ||
-      !item.baseSha ||
-      stored.baseRef !== item.approval?.baseRef
-    )
-      return stored;
-    if (stored.baseSha === item.baseSha && stored.wish.headSha === wish.headSha)
-      return stored;
-    return {
-      ...stored,
-      wish,
-      baseSha: item.baseSha,
-      evidenceRevision: item.evidenceRevision,
-    };
-  }
-  return stored;
+  if (stored.wish.mode === "check-and-merge") return stored;
+  const target = mergePulls(db, stored.pullId, scope).next().value;
+  if (!target) return stored;
+  const { item } = target.pull;
+  const wish = liveMergeWish(db, stored, item, scope);
+  // A single press ends where it is read, as it always has.
+  if (wish.stage === "ended")
+    return stored.wish.mode === "when-ready" ? { ...stored, wish } : stored;
+  if (
+    stored.wish.stage === "sending" &&
+    (stored.send?.until ?? 0) > scope.nowMs
+  )
+    return stored;
+  if (
+    wish.headSha !== item.headSha ||
+    !item.baseSha ||
+    stored.baseRef !== item.approval?.baseRef
+  )
+    return stored;
+  if (stored.baseSha === item.baseSha && stored.wish.headSha === wish.headSha)
+    return stored;
+  return {
+    ...stored,
+    wish,
+    baseSha: item.baseSha,
+    evidenceRevision: item.evidenceRevision,
+  };
 }

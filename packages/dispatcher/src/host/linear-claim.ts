@@ -1,6 +1,7 @@
 // Scope: idempotent Linear pickup claim (state move and/or assignee) through
 // the host's shared effect ledger, taking a claim back that ends before an agent
 // starts, plus recovery observation without a prepared publication record.
+import type { EffectTry, Step } from "../effects/journal.ts";
 import { type EffectLedger, linearRateRefusal } from "../effects/ledger.ts";
 import type { AppliedProof, TrackerTarget } from "../publisher/effects.ts";
 import {
@@ -231,6 +232,48 @@ export interface ClaimRecord {
   revision?: number;
 }
 
+/** What the claim is known to have written. The journal keeps it too, also of
+ * a write whose answer a killed host never saved: recovery observes such a
+ * write on Linear and records the issue's update time then, which may be that
+ * of a person's change. So a field that no write set is not the claim's. */
+export function writtenClaim(
+  record: ClaimRecord,
+  tries: readonly EffectTry[],
+): ClaimRecord {
+  const written = tries.flatMap(({ request, proof }) =>
+    request.effectKind === "tracker.write" &&
+    proof?.kind === "tracker-write-applied"
+      ? [{ action: request.target.action, revision: proof.trackerRevision }]
+      : [],
+  );
+  if (written.length === 0) return record;
+  const { stateId, assigneeId } = record.claimed ?? {};
+  const has = (action: string) =>
+    written.some((made) => made.action === action);
+  return {
+    ...record,
+    claimed: {
+      ...(stateId && has("state-transition") ? { stateId } : {}),
+      ...(assigneeId && has("assign") ? { assigneeId } : {}),
+    },
+    revision: Math.max(
+      record.revision ?? 0,
+      ...written.map(({ revision }) => revision),
+    ),
+  };
+}
+
+/** How a launch ends that started no worker. */
+const NO_WORKER = new Set<Step>(["refused", "absent", "not-started"]);
+
+/** Whether a worker of the attempt may have started, so that its claim stays:
+ * a launch that a killed host left is settled by the ledger's recovery. */
+export const workerMayHaveStarted = (tries: readonly EffectTry[]) =>
+  tries.some(
+    ({ request, step }) =>
+      request.effectKind === "launch" && !NO_WORKER.has(step),
+  );
+
 /** Claim the issue, or say why no agent may start on it. */
 export async function claimLinearIssue(options: ClaimOptions): Promise<void> {
   try {
@@ -258,7 +301,7 @@ export async function undoLinearClaim(
   { workId }: Pick<Grant, "workId">,
   { before, claimed = {}, state, revision }: ClaimRecord,
   ended: AbortSignal,
-  why?: unknown,
+  _why?: unknown,
 ): Promise<{ readonly state: string; readonly reason: string } | undefined> {
   const work = parseLinearWorkId(workId);
   const org = work && settings.linear?.[work.organizationId];
@@ -267,8 +310,6 @@ export async function undoLinearClaim(
     state: shown ?? "assigned",
     reason,
   });
-  if (why instanceof LinearClaimDeferred)
-    return left("The claim goes on with the next offer");
   try {
     const client = linearClient(
       work.organizationId,
@@ -336,14 +377,17 @@ interface ClaimOptions {
   readonly pauseFile?: string;
   /** Filled in as the claim writes. */
   readonly record?: ClaimRecord;
+  /** Called after each change to `record`, so that it survives a killed host. */
+  readonly save?: () => void;
 }
 
 async function tryClaim(options: ClaimOptions): Promise<void> {
   const { settings, offer, grant, ledger, now, signal } = options;
-  const { record = {} } = options;
+  const { record = {}, save = () => undefined } = options;
   const recorded = async (write: Promise<Written>) => {
     const written = await write;
     if ("revision" in written) record.revision = written.revision;
+    save();
     return written;
   };
   if (signal.aborted)
@@ -378,8 +422,10 @@ async function tryClaim(options: ClaimOptions): Promise<void> {
       });
       // The last read before the first write shows what there is to give back.
       const { stateId, assigneeId } = shown;
-      if (!reason && record.revision === undefined)
+      if (!reason && record.revision === undefined) {
         record.before = { stateId, assigneeId };
+        save();
+      }
       return reason;
     };
     const reason = refusal(read);
@@ -388,8 +434,10 @@ async function tryClaim(options: ClaimOptions): Promise<void> {
       ...(resolved ? { stateId: resolved.id } : {}),
       ...(assignee ? { assigneeId: assignee.id } : {}),
     };
+    save();
     if (resolved) {
       record.state = resolved.name;
+      save();
       await performClaimWrite(
         ledger,
         grant,

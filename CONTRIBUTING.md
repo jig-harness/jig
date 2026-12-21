@@ -234,10 +234,35 @@ what it lacks. An issue filed with `gh issue create` by hand skips that
 check: the `issue-opened` workflow reads it again for two minutes once its
 run has started, and moves one still lacking a facet or a required label to
 triage with a comment naming what it lacks, unless it is started, closed or
-already in triage. The weekly `issue-fields` workflow
-(`/jig:file-issue`'s sweep) catches one that loses a facet later. That
-workflow reads the stores with
-its own token, which a maintainer's local run does not stand for: after a
+already in triage.
+
+When a hub manages a target, as it does for this repository, Jig refuses
+the write with `authority-unverified` and a reason identifying the hub's
+involvement. The agent stops and gives the person filing the remaining
+drafts, already-filed issue keys, outstanding relations and the checks
+printed by `tracker create`.
+
+From the same checkout, the person filing runs the read-only commands below.
+Use `jig skill` or replace `jig` with the installed plugin launcher invocation
+shown below, through its `--` separator.
+
+- Run `jig skill file-issue validate-labels --check-tracker --input "<draft.json>"`
+  for each draft, with the parent context from the [validation step](plugin/skills/file-issue/SKILL.md#8-validate-every-label-set).
+- Run `jig skill do-item tracker search -- "<text>"` to find duplicate
+  candidates. Try alternative phrasings and review plausible hits. Add
+  `--include-closed` before `--` when the work may have been closed.
+- Run `jig skill do-item tracker facet-stores` to find where to set each
+  applicable facet.
+
+The person files with `gh issue create --repo "<configured-issue-repository>"`
+using the GitHub repository named in the handoff. Attach the validated labels
+at creation with `--label` and set each applicable facet in its store. File
+the parent before any remaining children, then record the outstanding relations.
+Run `jig skill file-issue check-fields check --issue "<key>"` to report
+missing fields or labels without writing.
+
+The weekly `issue-fields` workflow (`/jig:file-issue`'s sweep) catches one
+that loses a facet later. That workflow reads the stores with its own token, which a maintainer's local run does not stand for: after a
 change of where Jig keeps a facet, run it from main
 (`gh workflow run issue-fields.yml --ref main`) and read its log. A maintainer picks
 work up with `/jig:do-item #<n>`. A contributor opens an issue with the bug
@@ -806,7 +831,12 @@ inputs files cannot bound (git's revision state, io_uring), run on every
 change with their reason. In CI, the checks leg runs each other check it
 runs under strace (`scripts/trace-reads.ts`), and fails one that reads a file
 outside its inputs or whose inputs the model cannot bound: declare the file
-in the entry's `source`, or list the check in `ALWAYS_RUN` with its reason.
+in the entry's `source`; for files read at one pinned commit, declare the
+full commit id and the paths in `GIT_READ_MODELS` and read each with
+`git --no-replace-objects show <commit>:<path> --`; otherwise list the check in
+`ALWAYS_RUN` with its reason. A `GIT_READ_MODELS` check runs on every change
+in a checkout that cannot read one of its objects without fetching, such as a
+shallow or partial clone.
 Checks listed in `ALWAYS_RUN` are not audited.
 
 The same planner, on the same base, decides which of the gate stages in
@@ -1121,7 +1151,12 @@ A release goes like this:
    `plugin/` without a note that asks for a release). A `since:` the change
    adds names `next`.
 2. Merge it with green gates.
-3. The release workflow (`.github/workflows/release.yml`) then runs the
+3. Releases are paused: the workflow has no push trigger, so the note waits.
+   The next release is the smaller plugin, which
+   [ADR-0004](docs/adr/ADR-0004-change-notes-released-after-the-merge.md) keeps
+   off the release channels, while the `latest` job (step 5) moves the channel
+   to any tagged version; settle that before the trigger comes back. The
+   release workflow (`.github/workflows/release.yml`) then runs the
    `changelog` skill's release step on main, through the skill's action from
    this checkout (`./plugin/skills/changelog`), so Jig releases with the
    version being changed: it moves `version` in both manifests to the next
@@ -1173,8 +1208,8 @@ uses that environment, loads its code from current main and mints a separate
 read-only token of the same App; it changes no host settings. When the
 workflow cannot push (the App was uninstalled, its key revoked, or the ruleset
 no longer names it), the notes wait on `main` and nothing is lost: restore it,
-then run the workflow by hand (`gh workflow run release.yml`, or Run
-workflow on its Actions page). It writes every waiting note as one release.
+and the next push to `main` writes every waiting note as one release. While
+releases are paused (step 3), nothing does.
 `bun scripts/release.ts --dry-run` shows locally what the next run writes. A release cannot go through a pull request instead: the gates refuse a
 branch that moves the version or writes a release section, which only the
 release step may.

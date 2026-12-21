@@ -90,6 +90,71 @@ describe("checkNotes", () => {
     expect(check(root).findings.join("\n")).toContain("1.4.0");
   });
 
+  describe("a program branch that merges the default branch", () => {
+    /** `program` left `main` before 1.3.0; `work` merges it into the program. */
+    function programMerge(): string {
+      const root = repository(files());
+      git(root, "checkout", "-qb", "program");
+      commit(root, { "other.txt": "program work\n" }, "program work");
+      git(root, "checkout", "main");
+      commit(
+        root,
+        {
+          "a/plugin.json": MANIFEST("1.3.0"),
+          "b/plugin.json": MANIFEST("1.3.0"),
+          "src/x.ts": "released\n",
+          "CHANGELOG.md": KEEP_CHANGELOG.replace(
+            "## [1.2.0]",
+            "## [1.3.0]\n\n### Changed\n\n- Release.\n\n## [1.2.0]",
+          ),
+        },
+        "release",
+      );
+      git(root, "checkout", "-qb", "work", "program");
+      git(root, "merge", "--no-commit", "--no-ff", "main");
+      return root;
+    }
+    const against = (root: string) =>
+      check(root, { base: "program", releases: "main" });
+
+    test("does not answer for the releases it brings, open or committed", () => {
+      const root = programMerge();
+      expect(against(root).findings).toEqual([]);
+      git(root, "commit", "-qm", "merge main");
+      expect(against(root).findings).toEqual([]);
+      // Without the default branch the import reads as the branch's own work.
+      expect(check(root, { base: "program" }).findings).toHaveLength(4);
+    });
+
+    test("still answers for what it writes itself", () => {
+      const root = programMerge();
+      git(root, "commit", "-qm", "merge main");
+      commit(
+        root,
+        {
+          "a/plugin.json": MANIFEST("1.4.0"),
+          "src/x.ts": "own\n",
+          "CHANGELOG.md": KEEP_CHANGELOG,
+        },
+        "own work",
+      );
+      const findings = against(root).findings.join("\n");
+      expect(findings).toContain("moves the version from 1.3.0 to 1.4.0");
+      expect(findings).toContain("adds or removes a release section");
+      expect(findings).toContain("src/x.ts changed, which ships only in");
+    });
+
+    test("holds a branch that merged nothing to its base", () => {
+      const root = programMerge();
+      git(root, "commit", "-qm", "merge main");
+      git(root, "checkout", "-qb", "next");
+      commit(root, { "a/plugin.json": MANIFEST("1.4.0") }, "own version");
+      expect(
+        check(root, { base: "work", releases: "main" }).findings.join("\n"),
+      ).toContain("moves the version from 1.3.0 to 1.4.0");
+    });
+  });
+
   test("a base git cannot compare against is a finding, not a skip", () => {
     const root = branch();
     const result = check(root, { base: "origin/nowhere" });
