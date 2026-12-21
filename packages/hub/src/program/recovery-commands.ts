@@ -55,15 +55,17 @@ async function restore(config: Config) {
     clock,
     logger,
     "restore",
-    async () => {
-      if (!sources) return;
-      refusedSources = await verifyBindings({
-        config: sources,
-        instanceId: storage.instance.instanceId,
-        clock,
-        fetch: (url, init) => fetch(url, init),
-        log: logger.log,
-      });
+    {
+      async beforeFence() {
+        if (!sources) return;
+        refusedSources = await verifyBindings({
+          config: sources,
+          instanceId: storage.instance.instanceId,
+          clock,
+          fetch: (url, init) => fetch(url, init),
+          log: logger.log,
+        });
+      },
     },
   );
   const { recoveryEpoch, quarantineEndsAtMs } = restored.recovery;

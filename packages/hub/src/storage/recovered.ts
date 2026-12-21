@@ -75,6 +75,10 @@ import {
   readPosition,
   recoverDatabase,
 } from "./recover.ts";
+import { rolloutFileOperations } from "./rollout-files.ts";
+import { rolloutHandoverOperations } from "./rollout-handover.ts";
+import { rolloutHostOperations } from "./rollout-switch.ts";
+import { rolloutOperations } from "./rollout.ts";
 import { followupOfferOperations } from "./followup-offers.ts";
 import { offerOperations } from "./offers.ts";
 import { outboundOperations } from "./outbound.ts";
@@ -509,6 +513,16 @@ export async function recoverHubStorage(
       diagnose(options.onFailure, failure, appliedEntry(read, "work")),
     ),
   );
+  const load = hostLoadOperations(read, now);
+  const { feedAskedAt } = load;
+  const rollouts = Object.assign(
+    rolloutFileOperations(writer.mutate, now),
+    rolloutOperations(writer.mutate, read, feedAskedAt, now),
+    Object.assign(
+      rolloutHostOperations(writer.mutate, read, now),
+      rolloutHandoverOperations(writer.mutate, feedAskedAt, now),
+    ),
+  );
   const hosts = Object.assign(
     joinOperations(writer.mutate, read, fence.recoveryEpoch, now),
     Object.assign(
@@ -518,7 +532,7 @@ export async function recoverHubStorage(
     Object.assign(
       workItemOperations(read, now),
       feedOperations(read, writer.keepDerived),
-      hostLoadOperations(read, now),
+      Object.assign(load, rollouts),
     ),
     {
       onDecision: writer.onDecision,
