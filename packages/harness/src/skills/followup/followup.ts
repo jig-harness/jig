@@ -50,10 +50,10 @@
  *   by itself (JSON): `finished`, `moving`, or `stuck` behind a held
  *   concurrency group (`lib/deploy.ts`).
  *
- * Every command reads the settings from the freshly fetched policy branch,
- * at one commit, and never from the working tree.
+ * A command that needs the follow-up's settings reads them from the freshly
+ * fetched policy branch, at one commit, and never from the working tree.
  *
- * Exit codes: 0 done; 1 the policy branch could not be read, `facts`: the
+ * Exit codes: 0 done; 1 the settings could not be read, `facts`: the
  * forge or the clone could not be read or the pull request was retargeted,
  * `settle`: an arm has no verdict, `instructions`: the integration branch's
  * file could not be read; 2 usage, a refused verdict or an invalid

@@ -481,8 +481,10 @@ function itemTarget(
       if (first === undefined || !first.ok) return null;
       const now = await read();
       if (!now.ok) return now.failure.reason;
-      return [...first.value].sort().join("\n") ===
-        [...now.value].sort().join("\n")
+      const before = new Set(first.value);
+      const after = new Set(now.value);
+      return before.size === after.size &&
+        [...before].every((label) => after.has(label))
         ? null
         : `${key}'s labels, which choose its base, changed while the claim was checked: claim it again`;
     },

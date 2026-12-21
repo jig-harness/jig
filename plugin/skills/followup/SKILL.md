@@ -70,7 +70,7 @@ pull request starts over):
 | `scaffolding` | Added lines that look like temporary scaffolding, as candidates |
 | `notes` | What a reader should know about how the facts were read |
 
-Exit `1` means the forge, the clone or the settings' branch could not be read, or the pull request was retargeted meanwhile: stop and say so. Every command exits `1`, recording nothing, when that branch cannot be read.
+Exit `1` means the forge, the clone or the settings' branch could not be read, or the pull request was retargeted meanwhile: stop and say so. Every command that reads the settings exits `1`, recording nothing, when that branch cannot be read.
 Exit `5` (`RATE-LIMITED until <time>`) is a rate limit: see
 [Questions, waits and rate limits](#questions-waits-and-rate-limits).
 
