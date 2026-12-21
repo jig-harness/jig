@@ -372,6 +372,8 @@ export function verifyFreshness(
   const missing = revocations.find(
     ({ revocationId, digest }) => held.get(revocationId) !== digest,
   );
+  const named = new Set(revocations.map(({ revocationId }) => revocationId));
+  const unnamed = known.find(({ revocationId }) => !named.has(revocationId));
   const highest = Math.max(0, ...known.map(({ sequence }) => sequence));
   if (missing || highest !== highestSequence)
     return refuse(
@@ -379,6 +381,13 @@ export function verifyFreshness(
       missing
         ? `revocation ${missing.revocationId} is missing or another one`
         : `the revocations end at ${highest}, the check at ${highestSequence}`,
+    );
+  if (unnamed || named.size !== revocations.length)
+    return refuse(
+      "incomplete-evidence",
+      unnamed
+        ? `the check leaves out revocation ${unnamed.revocationId}`
+        : "the check names a revocation twice",
     );
   return ok({ checkedAtMs, highestSequence });
 }

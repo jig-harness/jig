@@ -23,24 +23,35 @@ import {
   safeInteger,
   unchanged,
 } from "./connection.ts";
+import { readEnrollment } from "./enrollment-records.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import { canonicalJson } from "./records.ts";
 import { refused, revokedAmong, type RolloutTrust } from "./rollout-files.ts";
-import { openWork } from "./rollout-fleet.ts";
+import { openWork, readFleet } from "./rollout-fleet.ts";
 import {
+  announcedPause,
   holdsHost,
-  readHandover,
+  lastReported,
+  pendingHandover,
   readInventory,
   readState,
   readSwitches,
   readTransition,
   recordAudit,
+  type RolloutState,
   runningSet,
   settleSwitch,
   type Switch,
   writeState,
 } from "./rollout-rows.ts";
-import { edgeTo, type Running, standstill, underWay } from "./rollout.ts";
+import {
+  type AskedAt,
+  capacityProblem,
+  edgeTo,
+  type Running,
+  standstill,
+  underWay,
+} from "./rollout.ts";
 
 /** How long an installation may take once it is permitted. */
 const PERMISSION_MS = 15 * 60_000;
@@ -82,8 +93,11 @@ function outcomeOf(
   nowMs: number,
 ): Settled {
   if (!held) return undefined;
+  // Packages change with the process, never under it.
   if (steps.some(({ step }) => step === held.toStep))
-    return held.status === "permitted" ? "switched" : "unpermitted";
+    return held.status === "permitted" && held.boot !== boot
+      ? "switched"
+      : "unpermitted";
   // Until the permission ends, the installation may still be on its way.
   return held.boot !== boot &&
     held.expiresAtMs <= nowMs &&
@@ -119,6 +133,37 @@ function keepInventory(
   return true;
 }
 
+/** Whether a host that nobody reserved runs other packages than it last said. A
+ * permission that the operator gave up may have been used before that. */
+function changedAlone(
+  tx: Queries,
+  { hostId, installed }: Reporting,
+  { state }: Running,
+  steps: readonly TransitionStep[],
+): boolean {
+  const before = lastReported(tx, hostId);
+  const packages = ({ platform: _, ...rest }: InstalledPackages) =>
+    canonicalJson(rest);
+  return (
+    state.state === "active" &&
+    before !== undefined &&
+    packages(before) !== packages(installed) &&
+    !readSwitches(tx, { generation: state.generation }).some(
+      (given) =>
+        given.hostId === hostId &&
+        given.permissionId !== null &&
+        given.status === "released" &&
+        steps.some(({ step }) => step === given.toStep),
+    )
+  );
+}
+
+const halted = (state: RolloutState, hostId: string): RolloutState => ({
+  ...state,
+  state: "halted",
+  because: `${hostId} changed its packages without a permission`,
+});
+
 function settleReported(
   tx: Queries,
   opId: string,
@@ -130,12 +175,7 @@ function settleReported(
 ) {
   const status = outcome === "unchanged" ? "unchanged" : "switched";
   settleSwitch(tx, held, status, nowMs);
-  if (outcome === "unpermitted")
-    writeState(tx, {
-      ...state,
-      state: "halted",
-      because: `${hostId} changed its packages without a permission`,
-    });
+  if (outcome === "unpermitted") writeState(tx, halted(state, hostId));
   const { reservationId, toStep } = held;
   recordAudit(tx, opId, nowMs, {
     action: "settle",
@@ -175,7 +215,13 @@ function report(tx: Queries, opId: string, input: Reporting, nowMs: number) {
   const rollout = "code" in running ? undefined : running;
   if (!knownDispatcher(input, rollout?.transition))
     return { ok: false, code: "combination-refused" } as const;
+  // A late report of a process that was replaced says nothing about this one.
+  if (readEnrollment(tx, hostId)?.boot !== boot)
+    return { ok: false, code: "incarnation-fenced" } as const;
   const state = readState(tx);
+  const set = rollout && runningSet(installed, rollout.state.hubDigest);
+  const steps = set ? standsAt(rollout.transition, set) : [];
+  const alone = rollout && changedAlone(tx, input, rollout, steps);
   // Before the first signed file nothing is recorded, so the release before
   // this one can still take the database back.
   const news = state ? keepInventory(tx, input, nowMs) : false;
@@ -189,12 +235,19 @@ function report(tx: Queries, opId: string, input: Reporting, nowMs: number) {
     };
     return { ...(news ? changed : unchanged), standing };
   }
-  const set = runningSet(installed, rollout.state.hubDigest);
   const held = readSwitches(tx, "open").find((s) => s.hostId === hostId);
-  const steps = standsAt(rollout.transition, set);
   const outcome = outcomeOf(held, steps, boot, nowMs);
   if (held && outcome)
     settleReported(tx, opId, input, rollout, held, outcome, nowMs);
+  if (alone && !held) {
+    writeState(tx, halted(rollout.state, hostId));
+    recordAudit(tx, opId, nowMs, {
+      action: "settle",
+      actor: hostId,
+      result: "unpermitted",
+      evidence: { installed },
+    });
+  }
   const open = held && !outcome && holdsHost(held, nowMs) ? held : undefined;
   return {
     ...(news || outcome ? changed : unchanged),
@@ -215,7 +268,13 @@ interface Asking {
 
 /** Permit one switch. The same process may ask again after a lost reply and is
  * told the same; nobody else can use the permission, and it ends. */
-function permit(tx: Queries, opId: string, input: Asking, nowMs: number) {
+function permit(
+  tx: Queries,
+  opId: string,
+  input: Asking,
+  askedAt: AskedAt,
+  nowMs: number,
+) {
   const { hostId, boot, reservationId, generation } = input;
   const running = underWay(tx);
   if ("code" in running) return running;
@@ -237,11 +296,11 @@ function permit(tx: Queries, opId: string, input: Asking, nowMs: number) {
   const packages = set && target && hostAt(target, set);
   if (!edge || !packages || target.hub !== state.hubDigest)
     return refused(`${held.toStep} does not follow from what this host runs`);
-  if (readHandover(tx))
+  if (pendingHandover(tx, nowMs))
     return { ...refused("a Hub handover is prepared"), retry: true };
   const revoked = revokedAmong(tx, packagesOf(packages));
   if (revoked) return refused(revoked);
-  const open = edge.requiresDrain ? openWork(tx, hostId) : 0;
+  const open = edge.requiresDrain ? openWork(tx, hostId, nowMs) : 0;
   if (open)
     return {
       ...refused(`${open} attempts or effects of this host are still open`),
@@ -265,7 +324,23 @@ function permit(tx: Queries, opId: string, input: Asking, nowMs: number) {
       ...unchanged,
       permission: permission(held.permissionId, held.expiresAtMs),
     };
-  const expiresAtMs = Math.min(nowMs + PERMISSION_MS, transition.expiresAtMs);
+  // Hosts can have gone since the reservation, so who is left counts again.
+  const fleet = readFleet(tx, state, transition, askedAt, nowMs);
+  const missed = capacityProblem(
+    fleet,
+    fleet.filter(({ enrollment }) => enrollment.hostId === hostId),
+    state,
+    announcedPause(tx, reservationId),
+    nowMs,
+  );
+  if (missed) return { ...refused(missed), retry: true };
+  // Nothing may be installed on an approval or a check that has ended.
+  const expiresAtMs = Math.min(
+    nowMs + PERMISSION_MS,
+    transition.expiresAtMs,
+    state.approvedUntilMs ?? 0,
+    state.revocationsDueMs ?? 0,
+  );
   tx.run(sql`UPDATE rollout_switch SET status='permitted',permission_id=${input.permissionId},
     expires_ms=${expiresAtMs} WHERE p='directory' AND reservation_id=${reservationId} AND host_id=${hostId}`);
   recordAudit(tx, opId, nowMs, {
@@ -283,6 +358,7 @@ function permit(tx: Queries, opId: string, input: Asking, nowMs: number) {
 export function rolloutHostOperations(
   mutate: RecoveryMutation,
   read: Queries,
+  askedAt: AskedAt,
   now: () => number,
 ) {
   const clock = () => safeInteger(now(), "Hub clock");
@@ -296,6 +372,10 @@ export function rolloutHostOperations(
         ),
       ),
 
+    /** Whether a signed revocation names this package. */
+    revokesPackage: (digest: string) =>
+      readQuery(() => revokedAmong(read, [digest]) !== undefined),
+
     /** Keep what a host's present process runs, and settle its switch by it. */
     reportPackages: (input: Reporting) =>
       mutate("directory", ["work"], (tx, opId) =>
@@ -304,7 +384,7 @@ export function rolloutHostOperations(
 
     permitSwitch: (input: Asking) =>
       mutate("directory", ["work"], (tx, opId) =>
-        permit(tx, opId, input, clock()),
+        permit(tx, opId, input, askedAt, clock()),
       ),
   };
 }

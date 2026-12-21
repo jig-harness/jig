@@ -174,6 +174,46 @@ test("a host that gets no permission goes on as it was", async () => {
   expect(other.config.isPaused()).toBe(true);
 });
 
+test("a switch that is stopped shows no permission and ends no other pause", async () => {
+  const { world, job, host } = await reserved();
+  await using _world = world;
+  const paused = () => host.config.isPaused();
+  // An operator pauses the host while the command waits.
+  host.turns.push(() => {
+    writeFileSync(host.config.pauseFile, "");
+    host.stop.abort();
+  });
+  expect(await host.ask().catch(String)).toContain("given up");
+  expect(paused()).toBe(true);
+
+  // A second command takes over from the first, which then gives up.
+  rmSync(host.config.pauseFile);
+  const [one, two] = [hostOf(world), hostOf(world)];
+  const gaveUp = Promise.withResolvers<void>();
+  one.turns.push(async () => {
+    const waiting = two.ask().catch(String);
+    await gaveUp.promise;
+    one.stop.abort();
+    setTimeout(() => two.stop.abort(), 0);
+    return waiting;
+  });
+  two.turns.push(
+    () => gaveUp.resolve(),
+    () => expect(paused()).toBe(true),
+  );
+  expect(await one.ask().catch(String)).toContain("given up");
+
+  // It is stopped while the Hub permits the switch.
+  const last = hostOf(world);
+  expect(await job.complete()).toEqual(ok);
+  last.requests.push(
+    () => undefined,
+    () => last.stop.abort(),
+  );
+  expect(await last.ask().catch(String)).toContain("had permitted it");
+  expect(paused()).toBe(false);
+});
+
 test("switch asks for nothing without a report, a rollout or a reservation", async () => {
   await using world = await openRollout();
   const host = hostOf(world);

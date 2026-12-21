@@ -21,7 +21,7 @@ import {
   type EnrollmentState,
   openEnrollmentState,
 } from "../enrollment/state.ts";
-import { writePrivate } from "../private-file.ts";
+import { readPrivate, writePrivate } from "../private-file.ts";
 import { type HostConfig, readHostConfig } from "./config.ts";
 import { hostHub, mayAnswerLater } from "./hub.ts";
 import { readReport } from "./installed.ts";
@@ -121,16 +121,23 @@ async function permitted(
 ): Promise<Permission> {
   let said = "";
   for (;;) {
-    const answer = await ask();
-    if (typeof answer !== "string") return answer;
-    if (clock.now() >= expiresAtMs)
+    if (stop.aborted) throw failure("The switch was given up");
+    if (said && clock.now() >= expiresAtMs)
       throw failure(
-        `The reservation ran out while this host waited for ${answer}`,
+        `The reservation ran out while this host waited for ${said}`,
       );
+    const answer = await ask();
+    if (typeof answer !== "string") {
+      if (!stop.aborted) return answer;
+      throw failure(
+        "The switch was given up. The Hub had permitted it, and gives this host no new work until the permission ends",
+      );
+    }
     if (answer !== said) log("switch-waiting", { for: answer });
     said = answer;
-    await clock.sleep(RETRY_MS);
-    if (stop.aborted) throw failure("The switch was given up");
+    await clock.sleep(
+      Math.max(0, Math.min(RETRY_MS, expiresAtMs - clock.now())),
+    );
   }
 }
 
@@ -144,14 +151,19 @@ export async function prepareSwitch(
 ): Promise<Permission> {
   const state = openEnrollmentState(config.state, config.instance);
   const reserved = await reservedStep(config, state, clock);
-  const wasPaused = config.isPaused();
-  if (!wasPaused) writePrivate(config.pauseFile, "");
+  // An operator's pause is empty. One of a `switch` names it, so that whoever
+  // gives up ends only the pause that is still its own.
+  const before = readPrivate(config.pauseFile);
+  const mine = `switch ${randomId()}`;
+  if (before === undefined || before.startsWith("switch "))
+    writePrivate(config.pauseFile, mine);
   try {
     log("switch-paused", { toStep: reserved.toStep });
     const ask = asking(config, state, reserved, clock);
     return await permitted(ask, reserved, clock, stop, log);
   } catch (error) {
-    if (!wasPaused) rmSync(config.pauseFile, { force: true });
+    if (readPrivate(config.pauseFile) === mine)
+      rmSync(config.pauseFile, { force: true });
     throw error;
   }
 }

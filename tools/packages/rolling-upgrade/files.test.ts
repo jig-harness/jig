@@ -418,6 +418,11 @@ test("a list of revocations that lost one, or an older one, is refused", () => {
   expect(
     check([first, second], { ...at, last: none }, release.freshness([first])),
   ).toBe("incomplete-evidence");
+  // It names every revocation, and each of them once.
+  for (const named of [[second], [first, second, second]])
+    expect(check([first, second], at, release.freshness(named))).toBe(
+      "incomplete-evidence",
+    );
   expect(
     revokedBy([first, second], { components: [old.harness, next.harness] }),
   ).toEqual({ what: next.harness, revocationId: first.revocationId });
