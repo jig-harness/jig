@@ -10,7 +10,7 @@ import type {
 import { trackerPartition } from "../storage/index.ts";
 import type { OnDefect } from "./defect.ts";
 import type { ListedIssues } from "./github-reader.ts";
-import type { ReadOutcome } from "./read.ts";
+import type { ReadHold, ReadOutcome } from "./read.ts";
 import type { SourceRefresher } from "./refresh.ts";
 import type { StoragePort } from "./storage-port.ts";
 
@@ -56,6 +56,14 @@ export const ENDS_PASS: readonly CoverageGapReason[] = [
   "budget-exhausted",
   "breaker-open",
   "cancelled",
+];
+
+const RETRY_PAGE: readonly CoverageGapReason[] = [
+  ...ENDS_PASS,
+  "unreachable",
+  "server-fault",
+  "deadline-passed",
+  "budget-unavailable",
 ];
 
 /** Refresh the pulls opened by this Hub through the same intake as a delivery. */
@@ -111,14 +119,28 @@ export function createIssueLister(options: IssueListerOptions): IssueLister {
     const earlier = continued.get(namespace);
     continued.delete(namespace);
     const all = earlier?.issues ?? new Map<string, Issue>();
+    const started = earlier?.since ?? since;
+    const resumeAt = (cursor: string | null) => {
+      if (cursor !== null)
+        continued.set(namespace, { cursor, since: started, issues: all });
+    };
     const segment: Issue[] = [];
     const listing = (complete: boolean): Listing => ({
       partition,
       namespace,
       issues: complete ? [...all.values()] : segment,
       complete,
-      since: complete ? (earlier?.since ?? since) : since,
+      since: complete ? started : since,
     });
+    function failedPage(
+      { cause, code, holdUntilAtMs }: ReadHold & { code: CoverageGapReason },
+      cursor: string | null,
+    ) {
+      if (RETRY_PAGE.includes(code)) resumeAt(cursor);
+      if (cause !== undefined)
+        options.onDefect({ stage: "read", partition, cause });
+      return { listing: listing(false), holdUntilAtMs };
+    }
     let cursor = earlier?.cursor ?? null;
     for (let page = 1; page <= maxPages; page += 1) {
       const answer: ReadOutcome<ListedIssues> = await reader.openIssues(
@@ -126,23 +148,13 @@ export function createIssueLister(options: IssueListerOptions): IssueLister {
         cursor,
         signal,
       );
-      if (!answer.ok) {
-        const { cause, holdUntilAtMs } = answer.failure;
-        if (cause !== undefined)
-          options.onDefect({ stage: "read", partition, cause });
-        return { listing: listing(false), holdUntilAtMs };
-      }
+      if (!answer.ok) return failedPage(answer.failure, cursor);
       segment.push(...answer.value.issues);
       for (const issue of answer.value.issues) all.set(issue.itemId, issue);
       cursor = answer.value.next;
       if (cursor === null) break;
     }
-    if (cursor !== null && cursor !== earlier?.cursor)
-      continued.set(namespace, {
-        cursor,
-        since: earlier?.since ?? since,
-        issues: all,
-      });
+    if (cursor !== earlier?.cursor) resumeAt(cursor);
     return { listing: listing(cursor === null), holdUntilAtMs: null };
   }
 

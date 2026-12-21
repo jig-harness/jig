@@ -15,6 +15,7 @@ import {
   type Reads,
   refused,
 } from "./hub-read-fixture.ts";
+import { CLOCK_MS } from "./hub-server-data.ts";
 
 const NAMESPACE = String(REPO_ID);
 const EARLY = "2026-12-16T10:00:00Z";
@@ -22,8 +23,12 @@ const LATE = "2026-12-16T11:00:00Z";
 const target = (number: number) => issueTarget(NAMESPACE, String(number));
 
 /** A repository whose issues a test changes, as both queries answer them. */
-async function openListing(issues: Record<string, string>, maxPages = 10) {
-  const reads = await openReads({ capacity: 1_000 });
+async function openListing(
+  issues: Record<string, string>,
+  maxPages = 10,
+  budget: Parameters<typeof openReads>[0] = { capacity: 1_000 },
+) {
+  const reads = await openReads(budget);
   const labels: Record<string, readonly string[]> = {};
   const state = { issues, labels, closed: new Set<string>() };
   reads.answer("JigOpenIssues", () =>
@@ -296,4 +301,31 @@ test("issues due beyond a pass's read cap are serviced before another segment", 
   expect((await list()).issues).toHaveLength(100);
   expect((await list()).issues).toEqual([101, 102]);
   expect((await list()).issues).toEqual([103]);
+});
+
+test("a quota hold preserves the failed page and earlier inventory", async () => {
+  using listing = await openListing({ 12: EARLY, 13: EARLY, 14: EARLY }, 2, {
+    capacity: 3,
+    resetAtMs: CLOCK_MS + 60_000,
+  });
+  const { reads, state, list } = listing;
+  for (const number of [12, 14])
+    await reads.refresher.refresh({
+      partition: ISSUE_PARTITION,
+      target: target(number),
+    });
+  delete state.issues[14];
+  state.closed.add("14");
+  reads.answer("JigOpenIssues", ({ variables }) =>
+    variables.cursor === null
+      ? openIssuesAnswer({ 12: EARLY }, "page-2")
+      : openIssuesAnswer({ 13: EARLY }),
+  );
+  const held = await list();
+  expect(held).toMatchObject({ pages: 1, issues: [] });
+  expect(held.holdUntilAtMs).toBeGreaterThan(reads.clock.wallMs());
+  await reads.clock.advance(60_000);
+  expect(await list()).toMatchObject({ pages: 1, issues: [13, 14] });
+  expect(stateOf(reads, 12)).toBe("open");
+  expect(stateOf(reads, 14)).toBe("closed");
 });
