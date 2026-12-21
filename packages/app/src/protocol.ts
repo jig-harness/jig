@@ -286,6 +286,8 @@ export class ViewerProtocol {
       "x-jig-account-reasons": "1",
       "x-jig-host-capacity-reason": "1",
       "x-jig-work-ran-on": "1",
+      "x-jig-work-run-facts": "1",
+      "x-jig-merge-wait-reason": "1",
       "content-type": "application/json",
       traceparent: `00-${randomHex(16)}-${randomHex(8)}-01`,
     });

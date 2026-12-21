@@ -8,6 +8,7 @@
  * - Dynamic fixture entry modules clear `require.cache` before loading so
  *   tests that rewrite that module at a temporary path observe fresh exports.
  */
+import { AsyncLocalStorage } from "node:async_hooks";
 import { basename } from "node:path";
 import * as ts from "typescript/unstable/ast";
 import {
@@ -100,24 +101,46 @@ const VIRTUAL_ROOT = "/terminal-states-consistency";
 
 let service: TypeScriptService | undefined;
 let programCount = 0;
-const PROGRAM_BUILD_TIMEOUT_MS = 120_000;
+/** A healthy build normally finishes in tens of milliseconds. */
+const PROGRAM_BUILD_TIMEOUT_MS = 12_000;
+/** Attempts per program: the first, then one on a fresh server. */
+const PROGRAM_BUILD_ATTEMPTS = 2;
+/** The whole check's compiler budget, leaving time for scans and assertions. */
+export const PROGRAM_BUILD_BUDGET_MS = 24_000;
+const BUDGET_EXHAUSTED = "TypeScript program build budget exhausted";
+const programBuildDeadline = new AsyncLocalStorage<number>();
+
+/** Gives all builds performed by one check the same absolute deadline. */
+export function withProgramBuildBudget<T>(
+  check: () => Promise<T>,
+  timeoutMs = PROGRAM_BUILD_BUDGET_MS,
+): () => Promise<T> {
+  return () => programBuildDeadline.run(performance.now() + timeoutMs, check);
+}
 /** Programs are built one at a time: each one opens and then closes its own
  * project on the shared server, and an overlapping build would read a
  * snapshot another build is still changing. */
 let programQueue: Promise<unknown> = Promise.resolve();
+
+/** A compiler-service request that outlived its deadline. */
+export class ProgramBuildTimeout extends Error {}
+
+function remainingBuildTime(deadline: number): number {
+  const remaining = Math.ceil(deadline - performance.now());
+  if (remaining <= 0) throw new ProgramBuildTimeout(BUDGET_EXHAUSTED);
+  return remaining;
+}
 
 /** Bounds one compiler-service request so a wedged server cannot hold the
  * serialized queue and its cache entry forever. */
 export function withinProgramBuildDeadline<T>(
   build: Promise<T>,
   timeoutMs = PROGRAM_BUILD_TIMEOUT_MS,
+  message = `TypeScript program build timed out after ${timeoutMs}ms`,
 ): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const timeout = setTimeout(
-      () =>
-        reject(
-          new Error(`TypeScript program build timed out after ${timeoutMs}ms`),
-        ),
+      () => reject(new ProgramBuildTimeout(message)),
       timeoutMs,
     );
     void build.then(
@@ -131,6 +154,40 @@ export function withinProgramBuildDeadline<T>(
       },
     );
   });
+}
+
+/** Runs `build` within the deadline; when an attempt times out, `abandon`
+ * drops the server it was waiting on and the next attempt starts over, up
+ * to `attempts` in all. Any other failure is final. */
+export async function buildWithinDeadlineRetrying<T>(
+  build: () => Promise<T>,
+  abandon: () => void,
+  timeoutMs = PROGRAM_BUILD_TIMEOUT_MS,
+  attempts = PROGRAM_BUILD_ATTEMPTS,
+  deadline = Infinity,
+): Promise<T> {
+  for (let attempt = 1; ; attempt += 1) {
+    // Expired queue entries must never touch the shared server.
+    const remaining = remainingBuildTime(deadline);
+    try {
+      return await withinProgramBuildDeadline(
+        build(),
+        Math.min(timeoutMs, remaining),
+      );
+    } catch (error) {
+      if (!(error instanceof ProgramBuildTimeout)) throw error;
+      abandon();
+      if (attempt >= attempts) throw error;
+    }
+  }
+}
+
+/** Drops the current server and stops its process, so a wedged one neither
+ * serves the next build nor keeps spending the shard's CPU. */
+function abandonTypeScriptService(): void {
+  const wedged = service;
+  service = undefined;
+  void wedged?.api.close().catch(() => undefined);
 }
 
 function typeScriptService(): TypeScriptService {
@@ -181,23 +238,33 @@ export async function closeTypeScriptService(): Promise<void> {
  * node objects a walk of that tree visits, so a declaration found through a
  * symbol and the same node reached by walking compare equal with `===`.
  */
-export function createSingleFileProgram(
+export async function createSingleFileProgram(
   fileName: string,
   source: string,
 ): Promise<{ checker: FileChecker; sourceFile: ts.SourceFile }> {
-  return cachedSingleFileProgram(fileName, source, () => {
-    const queued = programQueue.then(() =>
-      buildSingleFileProgram(fileName, source),
+  const deadline =
+    programBuildDeadline.getStore() ??
+    performance.now() + PROGRAM_BUILD_BUDGET_MS;
+  const remaining = remainingBuildTime(deadline);
+  const program = cachedSingleFileProgram(fileName, source, () => {
+    const build = programQueue.then(() =>
+      buildWithinDeadlineRetrying(
+        () => buildSingleFileProgram(fileName, source),
+        abandonTypeScriptService,
+        PROGRAM_BUILD_TIMEOUT_MS,
+        PROGRAM_BUILD_ATTEMPTS,
+        deadline,
+      ).catch((error: unknown) => {
+        // Timeouts either never started a request or already stopped its server.
+        if (!(error instanceof ProgramBuildTimeout)) abandonTypeScriptService();
+        throw error;
+      }),
     );
-    const build = withinProgramBuildDeadline(queued);
     programQueue = build.catch(() => undefined);
-    void build.catch(() => {
-      // A timed-out request may still be alive in its old virtual filesystem.
-      // Drop that service reference so the next queued build gets a fresh one.
-      if (service !== undefined) service = undefined;
-    });
     return build;
   });
+  // Even a cache hit on another caller's pending build has its own wait limit.
+  return withinProgramBuildDeadline(program, remaining, BUDGET_EXHAUSTED);
 }
 
 async function buildSingleFileProgram(

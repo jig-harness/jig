@@ -177,7 +177,11 @@ const has = <K extends string>(
 function isPrepared(value: unknown): value is Prepared {
   if (
     !has(value, "version", "id", "files", "forge") ||
-    !has(value.forge, "api", "git")
+    !has(value.forge, "api", "git") ||
+    !Array.isArray(value.files) ||
+    !value.files.every(
+      (file: unknown) => has(file, "path") && typeof file.path === "string",
+    )
   )
     return false;
   const prepared = value as unknown as Prepared;
@@ -242,9 +246,10 @@ export function openPublications(root: string) {
     name: string,
     valid: (value: unknown) => value is T,
   ): T | undefined {
+    const path = join(directory, folder, `${name}.json`);
     let text: string;
     try {
-      text = readFileSync(join(directory, folder, `${name}.json`), "utf8");
+      text = readFileSync(path, "utf8");
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
       throw error;
@@ -258,7 +263,7 @@ export function openPublications(root: string) {
     if (!valid(value))
       throw new PublicationProblem(
         "person",
-        `This host's record of the publication is damaged: ${name}`,
+        `This host's record of the publication is damaged at ${path}`,
       );
     return value;
   }
@@ -322,13 +327,28 @@ export function openPublications(root: string) {
     };
   }
 
+  function preparedForListing(publication: ReturnType<typeof open>) {
+    const prepared = publication.prepared();
+    if (prepared) return prepared;
+    // The first write may have created the directory and its temporary file.
+    // Once any final record exists, the preparation should also be readable.
+    if (!readdirSync(publication.folder).some((file) => file.endsWith(".json")))
+      return undefined;
+    const finished = publication.prepared();
+    if (finished) return finished;
+    throw new PublicationProblem(
+      "person",
+      `This host's record of the publication is missing at ${join(publication.folder, "prepared.json")}`,
+    );
+  }
+
   return {
     of: (
       instanceId: string,
       { workId, attempt }: Pick<PublicationClaim, "workId" | "attempt">,
     ) => open(nameOf([instanceId, workId, attempt])),
-    /** Every publication that has not ended, oldest first. */
-    waiting() {
+    /** Read pending publications in order and report damaged entries by path. */
+    waiting(report?: (message: string) => void) {
       let folders: string[];
       try {
         folders = readdirSync(directory);
@@ -339,10 +359,21 @@ export function openPublications(root: string) {
       return folders
         .flatMap((folder) => {
           const publication = open(folder);
-          const prepared = publication.prepared();
-          return prepared && !publication.ended()
-            ? [{ publication, prepared }]
-            : [];
+          try {
+            const prepared = preparedForListing(publication);
+            if (!prepared || publication.ended()) return [];
+            const approved = publication.approved(prepared.id);
+            const waiting = publication.waitsFor();
+            return [{ publication, prepared, approved, waiting }];
+          } catch (error) {
+            if (report === undefined) throw error;
+            report(
+              error instanceof PublicationProblem
+                ? error.message
+                : `This host could not read the publication at ${publication.folder}`,
+            );
+            return [];
+          }
         })
         .sort((a, b) => a.prepared.preparedAtMs - b.prepared.preparedAtMs);
     },

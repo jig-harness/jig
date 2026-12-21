@@ -34,7 +34,7 @@ import {
 import {
   FOLLOWUP_PROCEDURE,
   type FollowupTarget,
-  readMergeWithThreads,
+  readFollowupEvidence,
 } from "./followup.ts";
 import { type Issue, IssueIneligible, readIssueFields } from "./issue.ts";
 import { type ClaimRecord, freeEnd, retryLinearClaim } from "./linear-claim.ts";
@@ -48,7 +48,8 @@ import {
 } from "./lease.ts";
 import { type Group, openGroup, ProgramFailed } from "./process.ts";
 import { LinearRateLimited } from "../publisher/problem.ts";
-import { PROCEDURES, roundOf, roundReader } from "./round.ts";
+import { workflowPushMissingFromFile } from "../publisher/workflow-right.ts";
+import { PROCEDURES, readRoundEvidence, roundOf } from "./round.ts";
 import { tierOf } from "./pickup-tier.ts";
 import { launchSelection, routedLaunch } from "./attempt-route.ts";
 import {
@@ -59,12 +60,13 @@ import {
 import { outsideRoute, type Route, stageOf } from "./runner-choice.ts";
 import type { Runners } from "./runners.ts";
 import type { Seat, Seats } from "./seats.ts";
-import type { Offer, Slot, Slots } from "./slot.ts";
+import { launchedHeld, type Offer, type Slot, type Slots } from "./slot.ts";
 import {
   attemptWorkspace,
   type Evidence,
-  OUTPUT,
+  holdLabelReads,
   issueReads,
+  OUTPUT,
   type Workspace,
   workspaceDigest,
   WORKSPACE,
@@ -119,6 +121,7 @@ interface Assignment {
   readonly beforeRead?: (signal: AbortSignal) => Promise<void>;
   /** Take that claim back, because no agent starts. */
   readonly undoClaim?: (ended: AbortSignal, why?: unknown) => Promise<void>;
+  readonly claim?: ClaimRecord;
   /** Its time starts when this is called. */
   readonly order: (
     frozen: ReturnType<Workspace["freeze"]>,
@@ -194,6 +197,7 @@ export interface HostPorts {
       grant: Grant,
       signal: AbortSignal,
       record?: ClaimRecord,
+      save?: () => void,
     ) => Promise<void>;
     /** Take the claim back, and log what it leaves on the issue. */
     readonly undoClaim: (
@@ -248,7 +252,8 @@ export function hostAttempts(
     runners,
     place,
   );
-  const readGithubIssue = issueReads(config);
+  const withHolds = holdLabelReads(config);
+  const readGithubIssue = issueReads(config, withHolds);
   /** The runner each offered issue names. A changed issue is a new offer. */
   const wishes = new Map<string, { wish: string | undefined; route: Route }>();
 
@@ -467,10 +472,13 @@ export function hostAttempts(
     offer: Offer,
     grant: Grant,
     target: Extract<Offer["target"], { targetKind: "pickup" }>,
+    slot: Slot,
   ): Assignment {
     const { itemId, baseSha } = target;
     const linear = isLinear(grant.workId) ? ports.linear : undefined;
     const record: ClaimRecord = {};
+    const save = () =>
+      slot.write({ phase: "granted", offer, grant, claim: record });
     return {
       workflow: "pickup",
       commit: baseSha,
@@ -478,9 +486,10 @@ export function hostAttempts(
       ...(linear
         ? {
             beforeRead: (signal: AbortSignal) =>
-              linear.claim(offer, grant, signal, record),
+              linear.claim(offer, grant, signal, record, save),
             undoClaim: (ended: AbortSignal, why?: unknown) =>
               linear.undoClaim(grant, record, ended, why),
+            claim: record,
           }
         : {}),
       async read(signal, timeoutMs, isRunning) {
@@ -523,18 +532,16 @@ export function hostAttempts(
       commit: mergeSha,
       // The base branch has it already.
       base: mergeSha,
-      async read(signal, timeoutMs) {
-        const limits = { signal, timeoutMs };
-        return await readMergeWithThreads(
-          () => hub.world(workId, true, { signal, deadlineMs: timeoutMs }),
-          grant.evidenceRevision,
-          config,
-          offer.repo,
-          target,
-          limits,
-          ports.linear?.readIssue,
-        );
-      },
+      read: readFollowupEvidence(
+        config,
+        hub,
+        workId,
+        grant.evidenceRevision,
+        offer.repo,
+        target,
+        ports.linear?.readIssue,
+        withHolds,
+      ),
       order: ({ delivery }, runner) => ({
         kind: "followup.execute",
         payload: {
@@ -558,29 +565,21 @@ export function hostAttempts(
     { workId, attempt, authorityGeneration }: Grant,
     { kind, target }: NonNullable<ReturnType<typeof roundOf>>,
   ): Assignment {
-    let found: Evidence | undefined;
     return {
       workflow: kind,
       commit: target.headSha,
       // The pull request's own files do not say how its workspace is made.
       base: target.baseSha,
       /** A round answers what it was given, so it is read once. */
-      async read(signal, timeoutMs) {
-        const limits = { signal, timeoutMs };
-        const read = roundReader(config, offer.repo, limits);
-        for (let tries = 1; !found; tries += 1)
-          try {
-            found = await read(await hub.world(workId), target);
-          } catch (error) {
-            // The lease is given back, so nothing is lost but this round.
-            if (signal.aborted || tries === READ_TRIES)
-              throw new ProgramFailed(
-                `The round could not be read: ${String(error)}`,
-              );
-            await pause(RETRY_MS, signal);
-          }
-        return found;
-      },
+      read: readRoundEvidence(
+        config,
+        offer.repo,
+        () => hub.world(workId),
+        target,
+        withHolds,
+        READ_TRIES,
+        RETRY_MS,
+      ),
       order({ snapshot, delivery }, runner) {
         const order = driveOrder(
           randomId(),
@@ -601,13 +600,14 @@ export function hostAttempts(
   }
 
   /** The hub may grant only what it offered. */
-  function assign(offer: Offer, grant: Grant): Assignment {
+  function assign(offer: Offer, grant: Grant, slot: Slot): Assignment {
     const { target } = grant;
     if (
       "targetKind" in target &&
       target.targetKind === offer.target.targetKind
     ) {
-      if (target.targetKind === "pickup") return pickup(offer, grant, target);
+      if (target.targetKind === "pickup")
+        return pickup(offer, grant, target, slot);
       if (target.targetKind === "followup")
         return followup(offer, grant, target);
       const round = roundOf({ ...offer, target });
@@ -621,7 +621,7 @@ export function hostAttempts(
   async function launch(
     { slot, offer, grant, seat }: Claimed,
     ledger: LaunchLedger,
-    { workflow, commit, order: orderOf }: Assignment,
+    { workflow, commit, order: orderOf, claim }: Assignment,
     given: Parameters<Assignment["order"]>[0],
     {
       signIn,
@@ -679,7 +679,7 @@ export function hostAttempts(
         async () => {
           // The ledger may have been busy with another attempt meanwhile.
           if (signal.aborted) return notLaunched("The attempt ended first");
-          slot.write({ phase: "launched", offer, grant });
+          slot.write(launchedHeld(offer, grant, claim));
           let group: Group | undefined;
           try {
             order = orderOf(frozen, seat.runner());
@@ -693,6 +693,9 @@ export function hostAttempts(
               signIn,
               group && { group, clock },
               config.git,
+              workflowPushMissingFromFile(config.publisherFile, offer.repo)
+                ? { JIG_NO_WORKFLOW_PUSH: "1" }
+                : undefined,
             );
           } catch (error) {
             if (!(error instanceof ProgramFailed)) throw error;
@@ -794,10 +797,10 @@ export function hostAttempts(
     halt: Halt,
     lease: KeptLease,
   ): Promise<ReleaseReason | undefined> {
-    const { offer, grant, seat } = claimed;
+    const { slot, offer, grant, seat } = claimed;
     const { signal } = halt;
     const { workId, attempt } = grant;
-    const assignment = assign(offer, grant);
+    const assignment = assign(offer, grant, slot);
     const staleConflict = (afterAdmission: boolean) =>
       ports.conflictRefusal?.(offer, grant, signal, afterAdmission);
     const beforeSetup = await staleConflict(false);

@@ -18,9 +18,10 @@ This design extends [plan items 33, 42 and 49](plan.md). Its chapters cover
 [reliability](hub-reliability.md) and [verification](hub-verification.md).
 The [technology studies](hub-stack/README.md) distinguish the contracts
 to carry into implementation from the libraries still under evaluation.
-The [hub guide](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/hub/README.md) describes the released service.
+The [hub guide](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/hub/README.md) describes the earlier plugin's service.
 For current behavior, see [Hub architecture and access](../docs/architecture/hub.md)
-and [Operating the Hub](../docs/runbooks/hub.md).
+and [Operating the Hub](../docs/runbooks/hub.md). [Later expansion](post-hub.md)
+is a proposal of its own.
 
 ## What a team chooses
 

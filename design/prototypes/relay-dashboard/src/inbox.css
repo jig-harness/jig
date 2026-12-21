@@ -172,12 +172,59 @@
 	margin-left: 10px;
 	display: inline-block;
 }
-.ib-choice input {
-	accent-color: var(--mint);
-	margin: 0;
-	flex-shrink: 0;
+.ib-choice {
+	align-items: flex-start;
+	color: var(--text);
+	background: color-mix(in srgb, var(--panel2) 32%, transparent);
 }
-.ib-choice:has(:checked),
+.ib-choice input[type="radio"] {
+	appearance: none;
+	display: grid;
+	place-items: center;
+	width: 19px;
+	height: 19px;
+	padding: 0;
+	margin: 2px 0 0;
+	flex-shrink: 0;
+	border-radius: 50%;
+	border: 1.5px solid var(--muted);
+	background: transparent;
+	cursor: pointer;
+}
+.ib-choice input:checked {
+	border-color: var(--mint);
+}
+.ib-choice input:checked::after {
+	content: "";
+	width: 11px;
+	height: 11px;
+	border-radius: 50%;
+	background: var(--mint);
+}
+@media (hover: hover) {
+	.ib-choice:hover {
+		background: var(--panel2);
+		border-color: var(--muted);
+	}
+}
+.ib-choice:has(:checked) {
+	background: color-mix(in srgb, var(--mint) 9%, var(--panel));
+	border-color: var(--mint);
+}
+.ib-choice:has(:focus-visible) {
+	outline: 2px solid var(--blue);
+	outline-offset: 3px;
+}
+.ib-choice input:focus-visible {
+	outline: none;
+}
+@media (forced-colors: active) {
+	.ib-choice input[type="radio"] {
+		appearance: auto;
+	}
+	.ib-choice input:checked::after { content: none; }
+	.ib-choice:has(:focus-visible) { outline-color: Highlight; }
+}
 .ib-preview {
 	background: #113232;
 	border-color: #368a7a;
@@ -268,7 +315,6 @@ html[data-theme="light"] .ib-list a:hover {
 html[data-theme="light"] .ib-list [aria-current] {
 	background: linear-gradient(90deg, #d9f4ed, #ebf7fa);
 }
-html[data-theme="light"] .ib-choice:has(:checked),
 html[data-theme="light"] .ib-preview {
 	background: #e5f7f3;
 	border-color: var(--mint);

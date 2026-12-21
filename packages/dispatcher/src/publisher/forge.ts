@@ -9,6 +9,7 @@ import {
   isVouched,
 } from "@jig/protocol/earlier-line";
 import { PublicationProblem, Unanswered } from "./problem.ts";
+import { rememberOAuthScopes } from "./workflow-right.ts";
 
 const ANSWER_BYTES = 4 << 20;
 const DEADLINE_MS = 20_000;
@@ -81,7 +82,8 @@ export function githubApi(api: string, repo: string, token: () => string) {
     signal?: AbortSignal,
   ): Promise<Answer> {
     // A token that cannot be read is the owner's to mend, not a lost answer.
-    const bearer = `Bearer ${token()}`;
+    const rawToken = token();
+    const bearer = `Bearer ${rawToken}`;
     try {
       const response = await fetch(`${api}/repos/${repo}${path}`, {
         method,
@@ -98,6 +100,7 @@ export function githubApi(api: string, repo: string, token: () => string) {
           ? AbortSignal.any([signal, AbortSignal.timeout(DEADLINE_MS)])
           : AbortSignal.timeout(DEADLINE_MS),
       });
+      rememberOAuthScopes(rawToken, response.headers.get("x-oauth-scopes"));
       const chunks: Uint8Array[] = [];
       let size = 0;
       for await (const chunk of response.body ?? []) {

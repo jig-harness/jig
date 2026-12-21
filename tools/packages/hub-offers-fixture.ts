@@ -94,7 +94,10 @@ export async function openOffers({
   rollout,
   wrapLog,
   teamRepositories,
+  takeOverAuthors,
 }: {
+  /** The authors whose pull requests the Hub takes over. */
+  takeOverAuthors?: readonly string[];
   teamRepositories?: ReadonlyMap<string, string>;
   partition?: boolean;
   withoutDeclines?: boolean;
@@ -116,6 +119,7 @@ export async function openOffers({
     ...(recovery ? { recovery } : {}),
     ...(rollout ? { rollout } : {}),
     withoutDeclines,
+    pickupLabels: ["ready"],
     ...(wrapLog ? { wrapLog } : {}),
     repositories: [{ repositoryId: String(REPO_ID), repoId: REPO }],
   });
@@ -129,13 +133,16 @@ export async function openOffers({
     }),
     nowMs: scratch.clock.now,
     ...(teamRepositories ? { teamRepositories } : {}),
+    ...(takeOverAuthors ? { takeOverAuthors } : {}),
   });
   reads.answer("JigBase", () => baseAnswer());
   reads.answer("JigIssue", () => issueAnswer());
   const inTurn = takeTurns();
   const source: IssueSource = {
     forgeId: FORGE,
-    repositories: [REPOSITORY],
+    repositories: [
+      { ...REPOSITORY, ...(takeOverAuthors ? { takeOverAuthors } : {}) },
+    ],
     scope: reads.scope,
     refresher: reads.refresher,
     reader: reads.github,

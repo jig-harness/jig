@@ -10,6 +10,8 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { IssueIneligible } from "./issue.ts";
+import { ToolFailed } from "./process.ts";
 import { roundReader, type World } from "./round.ts";
 
 const REPO = "sample/widgets";
@@ -42,7 +44,12 @@ const comment = (body: string) => ({
 });
 const thread = (bodies: readonly string[], more: object = {}) => ({
   id: "thread-1",
-  pullRequest: { number: 7, repository: { nameWithOwner: "Sample/Widgets" } },
+  pullRequest: {
+    number: 7,
+    state: "OPEN",
+    labels: { nodes: [], pageInfo: { hasNextPage: false } },
+    repository: { nameWithOwner: "Sample/Widgets" },
+  },
   path: "src/a.ts",
   line: 3,
   comments: { nodes: bodies.map(comment) },
@@ -57,7 +64,7 @@ function read(asked: World, nodes: readonly object[] = [], log?: string) {
   const gh = join(root, "gh");
   writeFileSync(
     gh,
-    `#!/bin/sh\n[ "$2" = graphql ] && exec cat '${root}/nodes'\ncase "$*" in */logs) exec cat '${root}/log';; esac\nexit 1\n`,
+    `#!/bin/sh\n[ "$2" = graphql ] && exec cat '${root}/nodes'\ncase "$*" in */pulls/*) echo '{"state":"open","labels":[]}'; exit;; */logs) exec cat '${root}/log';; esac\nexit 1\n`,
   );
   chmodSync(gh, 0o755);
   const limits = { signal: new AbortController().signal, timeoutMs: 5_000 };
@@ -137,7 +144,7 @@ function readWith(cases: string, asked = failed) {
   writeFileSync(join(root, "requests"), "");
   writeFileSync(
     gh,
-    `#!/bin/sh\nfor last; do :; done\nprintf '%s\\n' "$last" >> '${root}/requests'\ncase "$*" in\n${cases}\nesac\nexit 1\n`,
+    `#!/bin/sh\nfor last; do :; done\nprintf '%s\\n' "$last" >> '${root}/requests'\ncase "$*" in\n*/pulls/*) echo '{"state":"open","labels":[]}'; exit;;\n${cases}\nesac\nexit 1\n`,
   );
   chmodSync(gh, 0o755);
   const limits = { signal: new AbortController().signal, timeoutMs: 5_000 };
@@ -182,6 +189,7 @@ test("a required check that only sums up brings the logs of the jobs that failed
     readFileSync(join(root, "requests"), "utf8").trim().split("\n"),
   ).toEqual(
     [
+      "pulls/7",
       "actions/jobs/12/logs",
       "actions/jobs/12",
       "actions/runs/5/attempts/2/jobs?per_page=100",
@@ -478,4 +486,83 @@ test("a masked credential takes no other line with it", async () => {
   expect(excerpt).toBe(
     "error: ***\n  expected 12 to be 15\nnpm_config_cache=/tmp/cache",
   );
+});
+
+test("review.respond refuses a held or closed pull request using the thread query alone", async () => {
+  const readReview = async (
+    pullRequest: object,
+    holdLabels?: readonly string[],
+  ) => {
+    writeFileSync(join(root, "requests"), "");
+    writeFileSync(
+      join(root, "nodes"),
+      JSON.stringify({
+        data: { nodes: [thread(["fix this"], { pullRequest })] },
+      }),
+    );
+    const gh = join(root, "gh");
+    writeFileSync(
+      gh,
+      `#!/bin/sh\nprintf '%s\\n' "$2" >> '${root}/requests'\n[ "$2" = graphql ] && exec cat '${root}/nodes'\nexit 1\n`,
+    );
+    chmodSync(gh, 0o755);
+    const limits = { signal: new AbortController().signal, timeoutMs: 5_000 };
+    return await roundReader({ gh }, REPO, limits, holdLabels)(asks(1), target);
+  };
+  const openPull = (labels: readonly string[], hasNextPage = false) => ({
+    number: 7,
+    state: "OPEN",
+    labels: {
+      nodes: labels.map((name) => ({ name })),
+      pageInfo: { hasNextPage },
+    },
+    repository: { nameWithOwner: "Sample/Widgets" },
+  });
+  await expect(
+    readReview(openPull(["ops:hold"]), ["jig:hold", "ops:hold"]),
+  ).rejects.toBeInstanceOf(IssueIneligible);
+  // Zero extra requests: only the single GraphQL thread read ran.
+  expect(
+    readFileSync(join(root, "requests"), "utf8").trim().split("\n"),
+  ).toEqual(["graphql"]);
+
+  await expect(
+    readReview({ ...openPull([]), state: "CLOSED" }),
+  ).rejects.toBeInstanceOf(IssueIneligible);
+  await expect(readReview(openPull(["other"], true))).rejects.toBeInstanceOf(
+    ToolFailed,
+  );
+  await expect(
+    readReview({
+      number: 7,
+      repository: { nameWithOwner: "Sample/Widgets" },
+    }),
+  ).rejects.toBeInstanceOf(ToolFailed);
+});
+
+test("ci.repair and conflict.resolve refuse held or closed pulls in one GitHub request without reading logs", async () => {
+  for (const [name, asked] of [
+    ["ci.repair", failed],
+    ["conflict.resolve", world()],
+  ] as const) {
+    const gh = join(root, "gh");
+    writeFileSync(join(root, "requests"), "");
+    writeFileSync(
+      gh,
+      `#!/bin/sh\nfor last; do :; done\nprintf '%s\\n' "$last" >> '${root}/requests'\ncase "$*" in\n*/pulls/7) echo '{"state":"open","labels":[{"name":"checks:held"}]}'; exit;;\nesac\nexit 1\n`,
+    );
+    chmodSync(gh, 0o755);
+    const limits = { signal: new AbortController().signal, timeoutMs: 5_000 };
+    await expect(
+      roundReader({ gh }, REPO, limits, ["jig:hold", "checks:held"])(
+        asked,
+        target,
+      ),
+    ).rejects.toThrow("checks:held");
+    // Exactly one GitHub request (pulls/7), and zero check log requests.
+    expect(
+      readFileSync(join(root, "requests"), "utf8").trim().split("\n"),
+      name,
+    ).toEqual([`repos/${REPO}/pulls/7`]);
+  }
 });

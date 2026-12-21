@@ -17,6 +17,8 @@ export interface GithubRepository {
   readonly owner: string;
   readonly name: string;
   readonly baseBranch?: string;
+  /** The logins whose pull requests the Hub takes over once they need work. */
+  readonly takeOverAuthors?: readonly string[];
 }
 
 export interface GithubReaderOptions extends GovernedSource {
@@ -26,7 +28,8 @@ export interface GithubReaderOptions extends GovernedSource {
   readonly budgetFor?: (repositoryId: string, priority: boolean) => string;
   readonly deliveryBudgetKey?: string;
   readonly tracksReadiness?: (repo: string, number: number) => boolean;
-  /** Whether an owner handed the pull request of this work over to the Hub. */
+  /** Whether the Hub looks after the pull request of this work, or may do so,
+   * although none of its attempts opened it. */
   readonly isTakenOver?: (workId: string) => boolean;
   /** Whether a delivery said that this target's pickup or hold label changed. */
   readonly relabelled?: (target: SourceTarget) => boolean;
@@ -44,11 +47,19 @@ export interface ListedIssues {
     readonly priority?: number | null;
   }[];
   readonly next: string | null;
+  /** Hold labels parsed from `.config/jig.yaml` on the base branch, or `null` when invalid. */
+  readonly holdLabels?: readonly string[] | null;
+  /** Start time of the read that observed `holdLabels`, for staleness fencing. */
+  readonly holdLabelsObservedAtMs?: number;
 }
 
 export interface ManagedBase {
   readonly baseBranch: string;
   readonly baseSha: string;
+  /** Hold labels parsed from `.config/jig.yaml` on the base branch, or `null` when invalid. */
+  readonly holdLabels?: readonly string[] | null;
+  /** Start time of the read that observed `holdLabels`, for staleness fencing. */
+  readonly holdLabelsObservedAtMs?: number;
 }
 
 export interface GithubReader extends SourceReader {
@@ -75,6 +86,10 @@ export interface GithubReader extends SourceReader {
   ): Promise<ReadOutcome<ManagedBase>>;
   /** The last verified managed or default branch observed for `repository`. */
   knownBase?(repository: GithubRepository): ManagedBase | undefined;
+  /** The last verified hold labels observed for `repositoryId`, or `null` when invalid. */
+  holdLabels?(repositoryId: string): readonly string[] | null | undefined;
+  /** Start time of the read that populated `holdLabels(repositoryId)`. */
+  holdLabelsObservedAtMs?(repositoryId: string): number | undefined;
   /** Read the repository's visual icon (`repository.icon` or conventional path). */
   repoIcon?(
     repositoryId: string,

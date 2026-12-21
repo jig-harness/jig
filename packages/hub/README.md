@@ -208,7 +208,9 @@ Take a backup with the `backup` command. The Hub may keep serving. The command
 writes the committed state to a new file that only the service account can
 read, and refuses a file that exists. First it rehearses the restore of that
 file, which reads every entry of the recovery log: a log that lost or changed
-an entry is found now, not when you need the backup. Encrypt the file and
+an entry is found now, not when you need the backup. If the Hub is too busy
+writing or restarts during the backup, `backup` refuses as `hub-busy` without
+writing the file; try again. Encrypt the file and
 store it away from the Hub machine.
 The backup does not contain the recovery log, and cannot be restored without it.
 
@@ -319,12 +321,12 @@ once the registry binds it to this Hub.
 The new authority generation ends every attempt from before the restore: the
 Hub admits no further effect of it. The restore also ends every offer that still
 waited for a host in the backup. Issues with the pickup label are offered again
-after the quarantine; repeat `dispatch` for any other. A host
-learns the new generation when it greets the Hub again, and can then settle the
-effects it had already started. A running dispatcher does not greet again by
-itself, and its claims are refused as `grant-stale`: restart it once the Hub has
-started. The restore does not write to a registry, so the
-generation in a source's own record stays as its owner left it.
+after the quarantine; repeat `dispatch` for any other. A running dispatcher
+greets the Hub again by itself as soon as it sees the new recovery epoch, learns
+the new generation, settles any effects it had already started, and claims new
+work once the quarantine ends; no dispatcher restart is needed. The restore
+does not write to a registry, so the generation in a source's own record stays
+as its owner left it.
 
 ### Go back to the release before schema 8
 
@@ -1178,6 +1180,17 @@ because the setting has another value or names one that GitHub does not allow,
 nothing is sent, the request keeps waiting until it expires, and the
 dispatcher's log says `merge-waiting` with the reason.
 
+A dispatcher that leaves an offered merge waiting tells the Hub why with the
+`waiting` step, once for each new reason, and the Merge page names the reason
+and what a person can do. The reason stays until the merge goes on. The Hub,
+the page and the dispatchers can be updated in any order: until all have it,
+the page says In line.
+
+Each press stays valid until its turn. When an earlier merge moves the base
+branch, a waiting press is pinned to the new base and judged again there: its
+head unchanged, checks green, review current and no hold. Until then it is not
+offered. A new head, another base branch or a hold still end it.
+
 GitHub's write pins the head. The publisher checks the base just before the
 write and checks the parents on read-back: the base and the head of a merge
 commit, the base alone of a squash. If the base moves between the read
@@ -1208,19 +1221,13 @@ GitHub.
 A finished pickup or repair round publishes at once: the pull
 request is where the change is checked, reviewed and gated by its merge. The
 publisher waits for the owner of the host only when the change touches a
-protected path. Protected paths for publishing are a fixed approval list —
-automation and forge files that can act or alter gates on a push or checkout
-(`.github/`, `.config/`, any `CODEOWNERS` file, any `action.yml` or
-`action.yaml`, `.gitmodules`, and any symbolic link or submodule) plus
-checked-in hook paths (any `hooks/`, `.githooks/`, `.husky/` or `.lefthook/`
-directory, Lefthook's configuration files and `.pre-commit-config.yaml`) and the
-settings from which an agent runs commands when it opens the checkout
-(`.claude/settings.json`, `.claude/settings.local.json`, `.codex/config.toml`,
-`.codex/hooks.json` and `.mcp.json`, in any directory) — plus
+protected path: one in the fixed approval list that dashboard merges share
+(`plugin/CONFIGURATION.md` § Publishing names it, including the `hooks/`
+folders below `src/` or `app/` that it leaves out), or one matched by
 `pull_requests.publish.protected_paths` in the committed `.config/jig.yaml` on
 the branch the pull request goes into (the merge target, or the default branch
 when none is recorded). List any scripts or action helpers that branch-push
-workflows execute there too. What a conflict round only takes over from the base
+workflows execute there too, and in `pull_requests.merge.protected_paths`. What a conflict round only takes over from the base
 branch counts as none of its changes. When that key is absent from a readable
 file, only the fixed list applies; when `.config/jig.yaml` is missing, a
 symlink, unreadable or malformed, every changed file is protected. The policy is
@@ -1291,13 +1298,18 @@ changes nothing about the work. An attempt that a person must look at ends as
 
 A comment on the issue while the attempt runs does not stop it. A change to the
 facts the Hub keeps about the issue, such as its state, labels or assignee,
-does. The pickup label that follows a dispatch from the dashboard does not.
+does until the agent has finished. The pickup label that follows a dispatch from
+the dashboard does not. Once the result is proposed, another title, priority,
+parent, label or assignee no longer keeps it from its draft pull request.
+Closing the issue, a hold label, taking the pickup label off and taking a Linear
+issue back from the assignee that the claim gave it still do.
 
 ## Take over a pull request
 
 The Hub looks after the pull requests that its attempts opened, and leaves every
-other one alone. To hand it one more, for example one that a person or a
-dependency bot opened, name it:
+other one alone unless you hand it over. You can name one, for example one that a
+person or a dependency bot opened, or
+[list authors](#take-over-what-listed-authors-open):
 
 ```sh
 bun main.js take-over hub.json example-owner/sample#12
@@ -1364,9 +1376,54 @@ A Hub of the release before ignores the takeovers. When you go back to one, it
 leaves those pull requests alone, and it can offer their issues again. The
 takeovers count again once you return.
 
-The [takeover suite](../../tools/packages/hub-takeover.test.ts) covers each
-refusal, repeated and simultaneous commands, and a Hub that dies on either side of
-the record.
+### Take over what listed authors open
+
+To have the Hub take over pull requests without a command, list the logins of
+their authors in the configuration, for each repository:
+
+```json
+{
+  "owner": "example-owner",
+  "ownerId": "501",
+  "name": "sample",
+  "repositoryId": "1001",
+  "takeOverAuthors": ["octocat", "dependabot[bot]", "renovate[bot]"]
+}
+```
+
+Nobody is listed until you do that. An app's login ends in `[bot]`; a person
+with the same name does not count as the app. The Hub reads the open pull
+requests of these authors as it reads its own, and takes one over once a repair
+round would be due: a conflict, a failed required check, a change request or an
+open review thread. Until then it records nothing, and a person merges it
+without a follow-up. From then on it stays with the Hub, also after you remove
+the login.
+
+The Hub reads the pull request once more before it takes it over, and the checks
+are those of the command. The log says `hub.pull-taken-over`, or
+`hub.pull-not-taken-over` with the reason as `code` when that changes. The codes are
+those of the table above, `held` when the issue behind it is held or stopped, and
+`no-work` or `other-author` when the last read shows that it needs nothing or
+that somebody else opened it. The Hub tries a refused one again after ten
+minutes. For `several-issues`, run the command with `--issue`. The Hub leaves a
+held pull request alone.
+
+At most three are repaired at once, the oldest first. While three pull requests
+that were taken over, in all repositories together, are under repair, the Hub
+adds none of these authors. One is under repair from its first round until the
+checks of its head are over and nothing asks for another round. It keeps its
+place while a round waits for your approval, and while the Hub has no recent
+read of it. A held one gives up its place once its attempt has ended, and so
+does one that used up its rounds. Those you name with the command are taken over
+at any time.
+
+A Hub of a release that does not know `takeOverAuthors` refuses to start with
+it. Remove the field before you go back.
+
+The [takeover suite](../../tools/packages/hub-takeover.test.ts) covers the
+refusals, repeated and simultaneous commands, and a Hub that dies on either side
+of the record. The [program suite](../../tools/packages/hub-takeover-program.test.ts)
+runs the installed Hub and host from the takeover to the follow-up.
 
 ## Repair the pull request
 
@@ -1941,6 +1998,9 @@ the Hub reads only the other.
   offered keeps its recorded base through publication, repair and settlement.
   The branch must exist and must be outside the namespace used for attempt
   branches.
+- **`takeOverAuthors`** is optional on each entry in `github.repositories`. It
+  lists up to 50 logins whose open pull requests the Hub
+  [takes over once they need work](#take-over-what-listed-authors-open).
 - **`pickupLabel`** is optional in `github` and in `linear`. An open issue with
   this label is [offered without a command](#offers-without-the-command). It is
   compared exactly, has at most 64 characters, and cannot be `jig:hold`.
@@ -1969,12 +2029,14 @@ the Hub reads only the other.
   change then lets it go on. A person's ends it if it changes the state, the
   assignee, a label, the title, the priority, the parent or a blocker. A new
   description or comment does not, and the agent gets it. A claim that ends
-  before an agent starts gives the issue its earlier state and assignee back,
-  unless it was changed since. The host logs `claim-undone`, or `claim-left`
-  with the state it left. Such an end costs no attempt, but the third in a row
-  does, and the issue then waits for a person. A host that is killed during a
-  claim leaves the issue as it is: the attempt is not spent either, and the next
-  offer goes on with that claim.
+  before an agent starts—whether it was deferred, cut short by a rate limit,
+  or left by a killed host—gives the issue its earlier state and assignee
+  back, unless it was changed since. The host logs `claim-undone`, or
+  `claim-left` with the state it left. Such an end costs no attempt, but the
+  third in a row does, and the issue then waits for a person. A host that is
+  killed during a claim keeps what the claim wrote on disk, so the next host
+  puts it back too; the attempt is not spent either, and the next offer
+  claims the issue again.
 - **IDs** are the sources' stable IDs, of at most 128 characters. The Hub takes
   up to 50 repositories and 50 teams.
 
@@ -2285,6 +2347,24 @@ Set it up as root, on the machine that runs the Hub and the dispatcher:
      ]
    }
    ```
+
+   **Workflow files (`workflows` permission):** The publisher token omits
+   `"workflows": "write"` by default, so an installation token cannot alter
+   `.github/workflows/`. Beside each renewed token file, `renew-tokens` writes
+   `<file>.permissions` (mode `0600`, holding only the token's end time, a
+   non-secret SHA-256 digest of the token, and the granted permissions, with no
+   secret). The host reads that file locally
+   without extra GitHub requests: when `"workflows": "write"` is absent, each
+   work order tells the agent it cannot deliver workflow changes, and the
+   publisher refuses any proposal that touches `.github/workflows/` before
+   trying a push—naming the file, the missing right, and how a person takes the
+   kept patch from `unpublished/<lease>` and pushes it by hand. A conflict round
+   may still take the base branch's own workflow files over unchanged. Granting
+   **Workflows: Read and write** on the GitHub App and adding
+   `"workflows": "write"` to the publisher entry in `github-tokens.json` opens
+   pushing changes under `.github/workflows/` (still gated by protected-path
+   approval when approval is enabled); because workflows run on GitHub Actions
+   with access to repository secrets, granting it is an explicit owner choice.
 
    Each file gets the owner of its directory, and only that account can read it.
    So make one directory for each reader first, owned by the account that the

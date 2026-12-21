@@ -227,6 +227,7 @@ export function connectHub(
         ...(body ? { body } : {}),
         headers: {
           accept: WORK_TIMING_ACCEPT,
+          "x-jig-work-run-facts": "1",
           authorization: `Bearer ${token}`,
           ...(body ? { "content-type": "application/json" } : {}),
           ...(instance === undefined ? {} : { "x-jig-instance-id": instance }),
