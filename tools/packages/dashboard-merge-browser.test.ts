@@ -313,6 +313,31 @@ test("Chromium confirms the shown comparison and waits for GitHub proof", async 
         .isVisible(),
     );
     expect(writes).toHaveLength(1);
+    // GitHub's own read of the merged pull request takes it out of the feed.
+    // The page keeps showing the confirmed merge.
+    await keepPull(
+      hub,
+      scratch.clock.now(),
+      { coverage: "complete", events: [] },
+      {
+        facts: {
+          title: "Ship the widget",
+          state: "merged",
+          approvalEvidence: {
+            baseRef: "main",
+            coverage: "complete",
+            events: [],
+            forgeDecision: "none",
+          },
+        },
+      },
+    );
+    await Bun.sleep(3_000);
+    expect(
+      await page
+        .getByText(`GitHub confirmed ${MERGED.slice(0, 7)}.`, { exact: false })
+        .isVisible(),
+    ).toBe(true);
   } finally {
     await browser.close();
   }
