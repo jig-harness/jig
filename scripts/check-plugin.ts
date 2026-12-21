@@ -20,11 +20,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { cli } from "../lib/cli.ts";
-import {
-  decode,
-  markdownLinks,
-  markdownLinkTargets,
-} from "../lib/markdown-links.ts";
+import { decode, markdownLinks } from "../lib/markdown-links.ts";
 import {
   couldNotCheck,
   type Finding,
@@ -164,34 +160,20 @@ const UNCHECKED_DIRS = ["templates", "fixtures", "fixture", "seeds"];
  * installed.
  */
 export function linkFindings(out: string, written: string[]): Finding[] {
-  const pluginDir = join(out, PLUGIN_DIR);
-  const pluginRoot = existsSync(pluginDir)
-    ? realpathSync(pluginDir)
-    : undefined;
   return written
     .filter(
       (path) =>
         path.endsWith(".md") &&
         !path.split("/").some((part) => UNCHECKED_DIRS.includes(part)),
     )
-    .flatMap((path) => brokenLinks(out, path, pluginRoot));
+    .flatMap((path) => brokenLinks(out, path));
 }
 
 /** The relative links in one artifact file that leave the plugin or miss. */
-function brokenLinks(
-  out: string,
-  path: string,
-  pluginRoot: string | undefined,
-): Finding[] {
+function brokenLinks(out: string, path: string): Finding[] {
   const content = readFileSync(join(out, path), "utf8");
-  if (
-    markdownLinkTargets(content).every((target) =>
-      resolvesInside(out, path, target, pluginRoot),
-    )
-  )
-    return [];
   return markdownLinks(content)
-    .filter(({ target }) => !resolvesInside(out, path, target, pluginRoot))
+    .filter(({ target }) => !resolvesInside(out, path, target))
     .map(({ target, line }) => ({
       rule: RULE,
       file: path,
@@ -208,18 +190,14 @@ function brokenLinks(
  * artifact also holds is outside it. Symbolic links are followed, so one that
  * points out of the plugin is outside it too.
  */
-function resolvesInside(
-  out: string,
-  path: string,
-  target: string,
-  pluginRoot: string | undefined,
-): boolean {
+function resolvesInside(out: string, path: string, target: string): boolean {
   if (/^([a-z][a-z0-9+.-]*:|#)/i.test(target)) return true;
   const bare = decode(target.split(/[?#]/)[0] ?? "");
   if (!bare) return true;
   const resolved = join(out, dirname(path), bare);
-  if (!existsSync(resolved) || pluginRoot === undefined) return false;
-  const inside = relative(pluginRoot, realpathSync(resolved));
+  if (!existsSync(resolved)) return false;
+  const root = realpathSync(join(out, PLUGIN_DIR));
+  const inside = relative(root, realpathSync(resolved));
   return (
     inside !== ".." && !inside.startsWith(`..${sep}`) && !isAbsolute(inside)
   );

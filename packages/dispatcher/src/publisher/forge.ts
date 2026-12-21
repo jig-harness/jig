@@ -68,6 +68,7 @@ export function githubApi(api: string, repo: string, token: () => string) {
     path: string,
     body?: object,
     method = body ? "POST" : "GET",
+    signal?: AbortSignal,
   ): Promise<Answer> {
     // A token that cannot be read is the owner's to mend, not a lost answer.
     const bearer = `Bearer ${token()}`;
@@ -83,7 +84,9 @@ export function githubApi(api: string, repo: string, token: () => string) {
         },
         ...(body ? { body: JSON.stringify(body) } : {}),
         redirect: "manual",
-        signal: AbortSignal.timeout(DEADLINE_MS),
+        signal: signal
+          ? AbortSignal.any([signal, AbortSignal.timeout(DEADLINE_MS)])
+          : AbortSignal.timeout(DEADLINE_MS),
       });
       const chunks: Uint8Array[] = [];
       let size = 0;
@@ -171,8 +174,8 @@ export function githubForge(api: string, repo: string, token: () => string) {
 
   return {
     /** The branch a pull request of this repository goes to. */
-    async defaultBranch(): Promise<string> {
-      const found = object(readable(await ask("")));
+    async defaultBranch(signal?: AbortSignal): Promise<string> {
+      const found = object(readable(await ask("", undefined, "GET", signal)));
       const { full_name: name, default_branch: branch } = found;
       if (typeof name !== "string" || typeof branch !== "string" || !branch)
         throw new Unanswered("GitHub did not describe the repository");
@@ -202,9 +205,9 @@ export function githubForge(api: string, repo: string, token: () => string) {
     find,
     create,
 
-    async roundComparison(prNumber: number) {
+    async roundComparison(prNumber: number, signal?: AbortSignal) {
       const { state, base, head } = object(
-        readable(await ask(`/pulls/${prNumber}`)),
+        readable(await ask(`/pulls/${prNumber}`, undefined, "GET", signal)),
       );
       const { ref: baseBranch, sha: baseSha } = object(base);
       const { ref: branch, sha: headSha, repo: source } = object(head);

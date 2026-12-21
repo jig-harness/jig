@@ -203,35 +203,59 @@ test("audit compares a pull_request event against its base branch instead of ori
     writeFileSync(join(cwd, "other.ts"), "console.log('updated');\n");
     git("commit", "-am", "Clean PR edit");
 
+    const topic = git("rev-parse", "HEAD");
+    git("switch", "program-base");
+    writeFileSync(join(cwd, "third.ts"), "console.log('later base');\n");
+    git("add", "third.ts");
+    git("commit", "-m", "Advance the program base");
+    const mergeParent = git("rev-parse", "HEAD");
+    git(
+      "-c",
+      "rerere.enabled=false",
+      "merge",
+      "--no-ff",
+      "pr-topic",
+      "-m",
+      "Synthesize the PR merge",
+    );
+    // On a rerun the remote ref can already contain the synthetic merge.
+    git("update-ref", "refs/remotes/origin/program-base", "HEAD");
+
     const eventPath = join(scratch, "event.json");
     writeFileSync(
       eventPath,
-      JSON.stringify({ pull_request: { base: { ref: "program-base" } } }),
+      JSON.stringify({
+        pull_request: { base: { sha: programBase }, head: { sha: topic } },
+      }),
     );
-    const prRun = Bun.spawnSync([process.execPath, "run", "audit"], {
-      cwd,
-      env: {
-        ...Bun.env,
-        GITHUB_EVENT_NAME: "pull_request",
-        GITHUB_EVENT_PATH: eventPath,
-      },
-    });
-    expectSpawnExit(prRun, 0, "PR targeting program-base");
-    expect(prRun.stdout.toString()).toContain(programBase);
-    expect(prRun.stdout.toString()).toContain(
-      "refs/remotes/origin/program-base",
-    );
+    const runForEvent = (path: string) =>
+      Bun.spawnSync([process.execPath, "run", "audit"], {
+        cwd,
+        env: {
+          ...Bun.env,
+          GITHUB_EVENT_NAME: "pull_request",
+          GITHUB_EVENT_PATH: path,
+          GITHUB_WORKSPACE: cwd,
+        },
+      });
+    const clean = runForEvent(eventPath);
+    expectSpawnExit(clean, 0, "PR targeting program-base");
+    expect(clean.stdout.toString()).toContain(`audit: base ${mergeParent} `);
 
-    // A pull_request event with an unreadable payload fails closed.
-    const broken = Bun.spawnSync([process.execPath, "run", "audit"], {
-      cwd,
-      env: {
-        ...Bun.env,
-        GITHUB_EVENT_NAME: "pull_request",
-        GITHUB_EVENT_PATH: join(scratch, "missing-event.json"),
-      },
-    });
-    expectSpawnExit(broken, 2, "unreadable PR event");
+    writeFileSync(
+      join(cwd, "other.ts"),
+      `function auditFinding(value: number) {\n${branches.join("\n")}\nreturn "";\n}\nconsole.log(auditFinding(0));\n`,
+    );
+    const finding = runForEvent(eventPath);
+    expectSpawnExit(finding, 1, "PR audit still checks local changes");
+    expect(finding.stderr.toString() + finding.stdout.toString()).toContain(
+      "auditFinding",
+    );
+    expectSpawnExit(
+      runForEvent(join(scratch, "missing-event.json")),
+      2,
+      "unreadable PR event",
+    );
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }

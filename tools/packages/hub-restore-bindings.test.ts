@@ -70,7 +70,7 @@ test.skipIf(!postgres)(
       const { databasePath } = config;
       const overrides = { sources: sourcesConfig(cwd, apis.registry) };
       const start = { ...apis.start, overrides };
-      const anchor = await provisionAnchor(postgres ?? "");
+      await using anchor = await provisionAnchor(postgres ?? "");
       const { owner } = anchor;
       writeFileSync(config.recoveryUrlFile, anchor.writer);
       writeFileSync(config.recoveryOperatorUrlFile, anchor.operator);

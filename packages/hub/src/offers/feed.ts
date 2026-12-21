@@ -129,6 +129,8 @@ export function hostFeed(options: HubIdentityOptions) {
     const { cursor, maxEvents = MAX_EVENTS } = message.payload;
     const enrollment = enrolled(request);
     const { hostId, boot, grantRevision, grantExpiresAtMs } = enrollment;
+    // Who asks is there, and may be chosen for the next offer.
+    hub.feedAsked(hostId);
     const {
       after,
       publicationAfter = 0,

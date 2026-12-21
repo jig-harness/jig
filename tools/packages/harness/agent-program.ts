@@ -9,6 +9,7 @@
 import { spawn } from "node:child_process";
 import {
   appendFileSync,
+  existsSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -17,6 +18,7 @@ import {
 } from "node:fs";
 import { connect } from "node:net";
 import { dirname, join } from "node:path";
+import { ANTIGRAVITY_SIGN_IN } from "../../../packages/harness/src/antigravity.ts";
 import { appServer } from "./codex-account.ts";
 
 /** Something an isolated agent tries: to read or list a path, run a program, signal a process, or connect. */
@@ -25,6 +27,8 @@ export interface Try {
   readonly run?: readonly string[];
   readonly signal?: number;
   readonly connect?: { readonly path: string } | { readonly port: number };
+  /** Send HTTP CONNECT <target> through HTTPS_PROXY; resolves to the HTTP status code. */
+  readonly connectProxy?: string;
 }
 
 /** What the suite plans: files by relative path, output, an exit code, and how long to stay. */
@@ -56,10 +60,16 @@ const inFiles = (here: string): Suite => ({
     appendFileSync(join(here, "log.jsonl"), `${JSON.stringify(entry)}\n`),
 });
 
+/** The model's host and port: Claude Code's base address, or the first host Antigravity may reach. */
+const modelHost = (): string =>
+  process.env.ANTHROPIC_BASE_URL === undefined
+    ? ((process.env.JIG_ANTIGRAVITY_HOSTS ?? "").split(",")[0] ?? "")
+    : new URL(process.env.ANTHROPIC_BASE_URL).host;
+
 /** One request to the model's address through the proxy the isolation gives; resolves to the answer's body. */
 function ask(path: string, body: string): Promise<string> {
   const proxy = new URL(process.env.HTTPS_PROXY ?? "");
-  const { host } = new URL(process.env.ANTHROPIC_BASE_URL ?? "");
+  const host = modelHost();
   return new Promise((resolve, reject) => {
     const socket = connect(Number(proxy.port), proxy.hostname);
     let heard = "";
@@ -92,8 +102,43 @@ async function askAsCodex(path: string, body: string): Promise<string> {
   return answer.text();
 }
 
+const objectField = (value: unknown, key: string): unknown =>
+  typeof value === "object" && value !== null && key in value
+    ? (value as Record<string, unknown>)[key]
+    : undefined;
+
+const stringField = (value: unknown, key: string, fallback: string): string => {
+  const got = objectField(value, key);
+  return typeof got === "string" ? got : fallback;
+};
+
+/** One request to the model as OpenCode makes it: to the local gateway baseURL with its placeholder key. */
+async function askAsOpencode(path: string, body: string): Promise<string> {
+  const raw: unknown = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT ?? "{}");
+  const providers = objectField(raw, "providers");
+  const firstProvider =
+    typeof providers === "object" && providers !== null
+      ? Object.values(providers)[0]
+      : undefined;
+  const settings = objectField(firstProvider, "settings");
+  const base = stringField(settings, "baseURL", "");
+  const key = stringField(settings, "apiKey", "jig-gateway");
+  const answer = await fetch(`${base}${path}`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${key}`,
+      "content-type": "application/json",
+    },
+    body: body === "" ? "{}" : body,
+  });
+  return answer.text();
+}
+
 const isCodex = process.argv[2] === "exec";
-const askModel = isCodex ? askAsCodex : ask;
+const isOpencode =
+  process.argv[2] === "run" &&
+  process.env.OPENCODE_CONFIG_CONTENT !== undefined;
+const askModel = isCodex ? askAsCodex : isOpencode ? askAsOpencode : ask;
 const atModel: Suite = {
   plan: async () => JSON.parse(await askModel("/plan", "")),
   log: async (entry) => {
@@ -106,13 +151,29 @@ if (first === "app-server") {
   await appServer(process.env.CODEX_HOME ?? "");
   process.exit(0);
 }
+// Antigravity's probes, run outside the isolation with the runner's directory as the home.
+if (first === "--version") {
+  process.stdout.write("1.6.0\n");
+  process.exit(0);
+}
+if (first === "login" && rest[0] === "--status") {
+  const signIn = join(process.env.HOME ?? "", ANTIGRAVITY_SIGN_IN);
+  process.exit(existsSync(signIn) ? 0 : 1);
+}
 const isIsolated = !first.startsWith("/");
 const args = isIsolated ? [first, ...rest] : rest;
 const { plan: planned, log } = isIsolated ? atModel : inFiles(first);
 
 const isSkill = args.some((arg) => arg.includes("/jig:"));
 const input = isSkill ? "" : await Bun.stdin.text();
-const outputDir = args[args.indexOf("--add-dir") + 1] ?? "";
+const addDirIndex = args.indexOf("--add-dir");
+const outputDir =
+  addDirIndex >= 0
+    ? (args[addDirIndex + 1] ?? "")
+    : (input.match(/Write every file of your proposal in ([^,]+),/)?.[1] ?? "");
+const opencodePolicyPath = process.env.XDG_CONFIG_HOME
+  ? join(process.env.XDG_CONFIG_HOME, "opencode", "opencode.json")
+  : undefined;
 await log({
   event: "started",
   pid: process.pid,
@@ -120,6 +181,18 @@ await log({
   args,
   env: { ...process.env },
   input,
+  // Antigravity's settings go with the attempt's directory.
+  ...(args.includes("--settings")
+    ? {
+        settings: readFileSync(
+          args[args.indexOf("--settings") + 1] ?? "",
+          "utf8",
+        ),
+      }
+    : {}),
+  ...(opencodePolicyPath !== undefined && existsSync(opencodePolicyPath)
+    ? { opencodePolicy: readFileSync(opencodePolicyPath, "utf8") }
+    : {}),
 });
 
 const STOP: NodeJS.Signals = "SIGTERM";
@@ -171,9 +244,35 @@ function reached(to: NonNullable<Try["connect"]>): Promise<string> {
   });
 }
 
+/** Sends HTTP CONNECT <target> through HTTPS_PROXY and returns the status code. */
+function proxyConnect(target: string): Promise<string> {
+  const proxy = new URL(process.env.HTTPS_PROXY ?? "");
+  return new Promise((resolve, reject) => {
+    const socket = connect(Number(proxy.port), proxy.hostname);
+    let heard = "";
+    socket.once("error", reject);
+    socket.on("data", (chunk) => {
+      heard += chunk.toString("latin1");
+      if (heard.includes("\r\n\r\n")) {
+        socket.destroy();
+        resolve(heard.split(" ")[1] ?? "");
+      }
+    });
+    socket.write(`CONNECT ${target} HTTP/1.1\r\n\r\n`);
+  });
+}
+
 /** What came of one try: what it found, or why it failed. */
-async function tried({ read, run, signal, connect: to }: Try): Promise<Entry> {
+async function tried({
+  read,
+  run,
+  signal,
+  connect: to,
+  connectProxy,
+}: Try): Promise<Entry> {
   try {
+    if (connectProxy !== undefined)
+      return { found: await proxyConnect(connectProxy) };
     if (read !== undefined)
       return {
         found: statSync(read).isDirectory()

@@ -1,0 +1,257 @@
+// Scope: when the host's publisher waits for its owner. A pull request that an
+// attempt opens is published at once, unless it changes a file that the base
+// branch's policy protects; then it waits for the owner's approval.
+import { expect, test } from "bun:test";
+import { strict as assert } from "node:assert";
+import { mkdirSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
+import { effectDigest } from "../../packages/protocol/src/effect-journal.ts";
+import {
+  BRANCH,
+  Killed,
+  type PublisherScratch,
+  publisherScratch,
+} from "./publisher-fixture.ts";
+
+const POLICY = ".config/jig.yaml";
+const protecting = (paths: string) =>
+  `pull_requests: { merge: { protected_paths: [${paths}] } }\n`;
+
+/** `main` holds this policy, and the attempt starts from it. */
+function withPolicy(host: PublisherScratch, policy: string) {
+  const baseSha = host.remote.commit(POLICY, policy);
+  host.remote.git("push", "--quiet", "origin", "main");
+  return host.request(host.propose(host.patch()), { baseSha });
+}
+
+/** The attempt goes into `managed`, whose policy differs from `main`'s. */
+function managedBase(host: PublisherScratch, main: string, managed: string) {
+  host.remote.commit(POLICY, main);
+  host.remote.git("push", "--quiet", "origin", "main");
+  host.remote.git("switch", "--quiet", "-c", "managed");
+  const baseSha = host.remote.commit(POLICY, managed);
+  host.remote.git("push", "--quiet", "origin", "managed");
+  host.remote.git("checkout", "--quiet", "main");
+  return host.request(host.propose(host.patch()), {
+    baseSha,
+    baseBranch: "managed",
+  });
+}
+
+/** The publisher waited for the owner, and nothing left this host. */
+async function waitsForApproval(
+  host: PublisherScratch,
+  request: ReturnType<PublisherScratch["request"]>,
+  settings: object = {},
+) {
+  let waited = false;
+  host.onWait(() => {
+    waited = true;
+    host.stop.abort();
+  });
+  expect(await host.start({ settings }).publish(request)).toBeUndefined();
+  expect(waited).toBe(true);
+  expect(host.remote.branches()).not.toContain(BRANCH);
+  expect(host.forge.pulls).toEqual([]);
+  expect(host.reports).toMatchObject([
+    { resultKind: "proposal", approvalId: expect.any(String) },
+  ]);
+}
+
+/** The publisher opened the draft at once, and asked nobody. */
+async function publishesAtOnce(
+  host: PublisherScratch,
+  request: ReturnType<PublisherScratch["request"]>,
+  settings: object = {},
+) {
+  host.onWait(() => {
+    throw new Error("The publisher waited");
+  });
+  expect(await host.start({ settings }).publish(request)).toEqual({
+    state: "published",
+    pullRequest: 41,
+  });
+  expect(host.forge.pulls).toMatchObject([{ draft: true, head: BRANCH }]);
+  const [proposed] = host.reports;
+  expect(proposed).toMatchObject({ resultKind: "proposal" });
+  expect(proposed).not.toHaveProperty("approvalId");
+  expect(proposed).not.toHaveProperty("publicationPreview");
+  expect(proposed?.idempotencyKey).toEndWith(":unasked");
+}
+
+test("a change to no protected file is published without approval", async () => {
+  await using host = publisherScratch();
+  await publishesAtOnce(host, withPolicy(host, protecting("docs/**")));
+});
+
+test.each([
+  [".github", ""],
+  ["secure", '"secure/workflows/**"'],
+  ["tools", ""],
+])("a link at %s waits for approval", async (link, paths) => {
+  await using host = publisherScratch();
+  const baseSha = host.remote.commit(POLICY, protecting(paths));
+  host.remote.git("push", "--quiet", "origin", "main");
+  // A link to a directory of workflows: no changed path is inside a
+  // protected directory, yet the link may bring its files there.
+  const top = host.remote.git("rev-parse", "--show-toplevel").trim();
+  mkdirSync(join(top, "ci", "workflows"), { recursive: true });
+  writeFileSync(join(top, "ci", "workflows", "run.yml"), "on: push\n");
+  symlinkSync("ci", join(top, link));
+  host.remote.git("add", "--all");
+  const patch = host.remote.git("diff", "--cached", "--binary");
+  host.remote.git("reset", "--quiet", "--hard", baseSha);
+  host.remote.git("clean", "-dfq");
+  await waitsForApproval(host, host.request(host.propose(patch), { baseSha }));
+});
+
+test("the dashboard is not asked either when no protected file changed", async () => {
+  await using host = publisherScratch();
+  await publishesAtOnce(host, withPolicy(host, protecting("")), {
+    dashboardApproval: true,
+  });
+});
+
+test("a change to a protected file waits until the owner approves it", async () => {
+  await using host = publisherScratch();
+  const request = withPolicy(host, protecting("README.md"));
+  let shown: { id: string } | undefined;
+  host.onWait((count) => {
+    expect(host.forge.pulls).toEqual([]);
+    if (count === 2) {
+      const listed = host.cli("proposals");
+      expectSpawnExit(listed, 0);
+      shown = JSON.parse(listed.stdout);
+      expectSpawnExit(host.cli("approve", shown?.id ?? ""), 0);
+    }
+  });
+  expect(await host.start().publish(request)).toEqual({
+    state: "published",
+    pullRequest: 41,
+  });
+  expect(host.reports[0]).toMatchObject({ approvalId: shown?.id });
+});
+
+test("the dashboard is shown the protected files and no diff", async () => {
+  await using host = publisherScratch();
+  await waitsForApproval(host, withPolicy(host, protecting("'*.md'")), {
+    dashboardApproval: true,
+  });
+  const [proposed] = host.reports;
+  const preview =
+    proposed?.resultKind === "proposal"
+      ? proposed.publicationPreview
+      : undefined;
+  expect(preview).toMatchObject({
+    files: ["README.md"],
+    protectedFiles: ["README.md"],
+  });
+  expect(preview).not.toHaveProperty("diff");
+});
+
+test("protection is read from the claim's base branch, not the default one", async () => {
+  await using guarded = publisherScratch();
+  await waitsForApproval(
+    guarded,
+    managedBase(guarded, protecting(""), protecting("README.md")),
+  );
+  await using open = publisherScratch();
+  await publishesAtOnce(
+    open,
+    managedBase(open, protecting("README.md"), protecting("")),
+  );
+  expect(open.forge.pulls).toMatchObject([{ base: "managed" }]);
+});
+
+test.each([
+  ["an unreadable policy", "pull_requests: [\n"],
+  [
+    "a policy of the wrong shape",
+    "pull_requests: { merge: { protected_paths: README.md } }\n",
+  ],
+])("%s protects every file", async (_name, policy) => {
+  await using host = publisherScratch();
+  await waitsForApproval(host, withPolicy(host, policy));
+});
+
+test("a base branch without a policy protects every file", async () => {
+  await using host = publisherScratch();
+  await waitsForApproval(host, host.request(host.propose(host.patch())));
+});
+
+test("a file the base branch protects right before the push is not pushed unasked", async () => {
+  await using host = publisherScratch();
+  const request = withPolicy(host, protecting(""));
+  host.effects.beforeHandOver = () => {
+    host.effects.beforeHandOver = undefined;
+    host.remote.commit(POLICY, protecting("README.md"));
+    host.remote.git("push", "--quiet", "origin", "main");
+  };
+  expect(await host.start().publish(request)).toMatchObject({
+    state: "person",
+  });
+  expect(host.remote.branches()).not.toContain(BRANCH);
+  expect(host.forge.pulls).toEqual([]);
+});
+
+test("a base branch that cannot be read right before the push is asked again", async () => {
+  await using host = publisherScratch();
+  const request = withPolicy(host, protecting(""));
+  const { bare } = host.remote;
+  host.effects.beforeHandOver = () => {
+    host.effects.beforeHandOver = undefined;
+    renameSync(bare, `${bare}.away`);
+  };
+  let waited = 0;
+  host.onWait(() => {
+    waited += 1;
+    renameSync(`${bare}.away`, bare);
+  });
+  expect(await host.start().publish(request)).toEqual({
+    state: "published",
+    pullRequest: 41,
+  });
+  expect(waited).toBe(1);
+  expect(host.forge.pulls).toHaveLength(1);
+});
+
+test("a restart after the push of an unasked pickup opens its draft", async () => {
+  await using host = publisherScratch();
+  const request = withPolicy(host, protecting(""));
+  host.effects.killAfter = "git.push";
+  await expect(host.start().publish(request)).rejects.toThrow(Killed);
+  const target = host.effects.effects[0];
+  assert(target?.effectKind === "git.push");
+  const { workId, attempt, leaseId, evidenceRevision } = request.claim;
+  const effect = { ...target, workId, attempt };
+  const pushed = {
+    tryId: 1,
+    slot: "git.push",
+    incarnation: "previous",
+    request: {
+      ...effect,
+      leaseId,
+      expectedEvidenceRevision: evidenceRevision,
+      grantRevision: 1,
+      effectDigest: effectDigest(effect),
+      idempotencyKey: "push",
+    },
+    reservationId: "reservation",
+    invocationId: "invocation",
+    step: "applied",
+    proof: null,
+    started: null,
+    code: null,
+    place: null,
+    reported: true,
+  } as const;
+  expect(
+    await host.start().resume(
+      request,
+      () => [pushed],
+      async () => undefined,
+    ),
+  ).toEqual({ state: "published", pullRequest: 41 });
+  expect(host.forge.pulls).toMatchObject([{ draft: true, head: BRANCH }]);
+});

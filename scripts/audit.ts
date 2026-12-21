@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, isAbsolute, join, relative, resolve } from "node:path";
 import { cli } from "../lib/cli.ts";
@@ -71,17 +71,54 @@ function readEventPayload(
   }
 }
 
-function eventBaseBranch(payload: unknown): string | undefined {
-  if (!isRecord(payload) || !isRecord(payload.pull_request)) return undefined;
-  const { base } = payload.pull_request;
-  return isRecord(base) && typeof base.ref === "string" ? base.ref : undefined;
+const COMMIT_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
+function eventComparison(
+  payload: unknown,
+): { ref: string } | { error: string } {
+  const request = isRecord(payload) ? payload.pull_request : undefined;
+  const base = isRecord(request) ? request.base : undefined;
+  const head = isRecord(request) ? request.head : undefined;
+  const sha = isRecord(base) ? base.sha : undefined;
+  if (typeof sha !== "string" || !COMMIT_SHA.test(sha))
+    return { error: "the pull_request event payload has no base commit SHA" };
+
+  const parents = git("rev-list", "--parents", "-n", "1", "HEAD");
+  if (parents.status !== 0)
+    return { error: `cannot read HEAD's parents: ${gitError(parents)}` };
+  const [, first, second, ...more] = parents.stdout.trim().split(" ");
+  if (
+    !isRecord(head) ||
+    first === undefined ||
+    second !== head.sha ||
+    more.length
+  )
+    return { ref: sha };
+
+  // GitHub may build the merge against a later base than the event recorded.
+  // Use that exact parent when it descends from the event base.
+  const descendant = git("merge-base", "--is-ancestor", sha, first);
+  switch (descendant.status) {
+    case 0:
+      return { ref: first };
+    case 1:
+      return { ref: sha };
+    default:
+      return {
+        error: `cannot verify HEAD's base parent: ${gitError(descendant)}`,
+      };
+  }
 }
 
-/** Trusted pull-request target branch from GitHub Actions' event payload, or null outside a PR event. */
+/** PR metadata only belongs to the CI checkout, never to a nested audit. */
 function pullRequestBaseRef(
   env: Readonly<Record<string, string | undefined>>,
 ): { ref: string } | { error: string } | null {
   if (env.GITHUB_EVENT_NAME !== "pull_request") return null;
+  const workspace = env.GITHUB_WORKSPACE;
+  if (!workspace)
+    return { error: "the pull_request event has no GitHub workspace" };
+  if (realpathSync(workspace) !== realpathSync(process.cwd())) return null;
   const path = env.GITHUB_EVENT_PATH;
   if (!path)
     return {
@@ -89,13 +126,7 @@ function pullRequestBaseRef(
         "could not read the pull_request event payload: $GITHUB_EVENT_PATH is not set",
     };
   const read = readEventPayload(path);
-  if ("error" in read) return read;
-  const baseRef = eventBaseBranch(read.payload);
-  if (!baseRef || !/^[^\s~^:?*[\]\\]+$/.test(baseRef))
-    return {
-      error: `the pull_request event payload has no valid base branch name (found ${JSON.stringify(baseRef) ?? "nothing"})`,
-    };
-  return { ref: `refs/remotes/origin/${baseRef}` };
+  return "error" in read ? read : eventComparison(read.payload);
 }
 
 function defaultRemoteRef(): { ref: string } | { error: string } {
@@ -117,7 +148,7 @@ function mergeBase(): { ref: string; commit: string } | string {
   if ("error" in target) return target.error;
   const base = git("merge-base", "HEAD", target.ref);
   if (base.status !== 0)
-    return `cannot find a merge base with ${target.ref}. Fetch the default branch and check that it shares history with HEAD.`;
+    return `cannot find a merge base with ${target.ref}. Fetch the comparison commit and check that it shares history with HEAD.`;
   return { ref: target.ref, commit: base.stdout.trim() };
 }
 

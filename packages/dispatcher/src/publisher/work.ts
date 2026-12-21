@@ -136,6 +136,8 @@ export interface Work {
   readonly request: ResumeRequest;
   readonly effects: PublisherEffects;
   readonly publication: Publication;
+  /** Throws while the token would end before a write begins. */
+  readonly token: { readonly lasts: () => void };
   readonly pause: {
     readonly wait: (cause: Cause, pace: "steady" | "growing") => Promise<void>;
     readonly goOn: () => void;
@@ -163,7 +165,7 @@ export async function unobstructed({
 }
 
 async function handOff(
-  { request, pause, effects }: Work,
+  { request, pause, effects, token }: Work,
   effect: PublishEffect,
   write: Parameters<PublisherEffects["perform"]>[2],
   check?: () => Promise<void>,
@@ -171,6 +173,13 @@ async function handOff(
   const { signal } = request;
   const before = async () => {
     if (check) await check();
+    // Admission can take a while. A token too short now is waited for in
+    // `carryOut`, which then looks at the destination again.
+    try {
+      token.lasts();
+    } catch {
+      throw new Obstructed();
+    }
     if (signal.aborted) throw new Interrupted();
     if (request.obstacle()) throw new Obstructed();
   };
@@ -183,8 +192,10 @@ async function handOff(
 }
 
 /** Do one effect to its recorded end, or say why it cannot be done. `look`
- * reads the destination first: a hand-over that only fails to reach it would
- * leave an outcome that nobody knows. */
+ * reads the destination first: a hand-over that only fails to reach it, or
+ * whose token ends on the way, would leave an outcome that nobody knows. A
+ * token too short to start a write is waited for, and then `look` reads again,
+ * so that no admission is asked for in vain. */
 export async function carryOut(
   work: Work,
   effect: PublishEffect,
@@ -197,7 +208,10 @@ export async function carryOut(
   const { signal } = request;
   for (let moved = 0; moved < STALE_TRIES; ) {
     if (await unobstructed(work)) moved = 0;
-    await pause.answered(look);
+    await pause.answered(async () => {
+      await look();
+      work.token.lasts();
+    });
     const outcome = await handOff(work, effect, handOver, check);
     if (!outcome) continue;
     if (signal.aborted) throw new Interrupted();

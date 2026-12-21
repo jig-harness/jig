@@ -11,6 +11,7 @@ import { effectHandlers } from "../effects/handlers.ts";
 import { administration } from "./administration.ts";
 import type { HubHandler } from "../server/types.ts";
 import { controlHandlers, type RepositoryOfWork } from "../work/controls.ts";
+import { hostStatusHandlers } from "../work/host-status.ts";
 import { mergeHandlers, type MergeOptions } from "../work/merge-handlers.ts";
 import { resultHandlers } from "../work/results.ts";
 import { hostAuth } from "./authentication.ts";
@@ -69,6 +70,7 @@ export async function createHubIdentity({
         ...effectHandlers(context),
         "merge.send": mergePublisherHandler(context, mergeOptions),
         ...resultHandlers(context),
+        ...hostStatusHandlers(context),
         ...worldHandlers(context),
       },
       auth: { ...auth, ...controls, ...merges },

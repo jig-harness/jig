@@ -5,19 +5,15 @@ import { strict as assert } from "node:assert";
 import { createHash } from "node:crypto";
 import {
   chmodSync,
-  cpSync,
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readdirSync,
   readFileSync,
-  rmSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
-import type { Offer } from "../../packages/dispatcher/src/host/slot.ts";
+import type { Held, Offer } from "../../packages/dispatcher/src/host/slot.ts";
 import { hostUnit } from "../../packages/dispatcher/src/host/unit.ts";
 import type { HubHandler } from "../../packages/hub/src/server/types.ts";
 import { measureProgram } from "../../packages/protocol/src/package-digest.ts";
@@ -33,7 +29,7 @@ import {
   openHost,
   openHub,
 } from "./hub-enrollment-fixture.ts";
-import { OFFER, workOffers } from "./hub-offer-fixture.ts";
+import { OFFER, workIdOf, workOffers } from "./hub-offer-fixture.ts";
 
 const REPO = "acme/app";
 const ITEM = 12;
@@ -87,38 +83,22 @@ function scriptedFeed() {
     polls: () => polls,
     push: (kind: string, payload: Record<string, unknown>) =>
       events.push({ kind, payload }),
+    /** Serve the last event with these changes, at the position it has. */
+    amend: (changes: Record<string, unknown>) =>
+      Object.assign(events.at(-1)?.payload ?? {}, changes),
   };
 }
 
-let cachedProgramDir: Promise<string> | undefined;
-
-/** The loop's program as one bundle, built once per process and copied into
- * each test's scratch directory so mutations stay isolated. */
+/** The loop's program as one bundle, whose digest the Hub admits. */
 async function buildProgram(directory: string) {
-  if (!cachedProgramDir) {
-    cachedProgramDir = (async () => {
-      const cache = mkdtempSync(join(tmpdir(), "jig-dispatcher-host-program-"));
-      try {
-        const built = await Bun.build({
-          entrypoints: [join(import.meta.dir, "dispatcher-host-program.ts")],
-          outdir: cache,
-          naming: "main.js",
-          target: "bun",
-        });
-        assert(built.success, built.logs.join("\n"));
-        writeFileSync(join(cache, "package.json"), '{"type":"module"}');
-        return cache;
-      } catch (error) {
-        rmSync(cache, { recursive: true, force: true });
-        throw error;
-      }
-    })().catch((error) => {
-      cachedProgramDir = undefined;
-      throw error;
-    });
-  }
-  const cache = await cachedProgramDir;
-  cpSync(cache, directory, { recursive: true });
+  const built = await Bun.build({
+    entrypoints: [join(import.meta.dir, "dispatcher-host-program.ts")],
+    outdir: directory,
+    naming: "main.js",
+    target: "bun",
+  });
+  assert(built.success, built.logs.join("\n"));
+  writeFileSync(join(directory, "package.json"), '{"type":"module"}');
 }
 
 function createClone(at: string, files: Readonly<Record<string, string>>) {
@@ -175,15 +155,18 @@ export function unitProperties(): string[] {
   return unit
     .slice(unit.indexOf("[Service]"), unit.indexOf("[Install]"))
     .split("\n")
-    .filter((line) => /^(Environment|KillMode|Timeout|Restart)/.test(line));
+    .filter((line) =>
+      /^(Environment|Delegate|KillMode|Timeout|Restart)/.test(line),
+    );
 }
 
 /** Poll until `read` finds something. */
 export async function eventually<T>(
   what: string,
   read: () => T | undefined | false | Promise<T | undefined | false>,
+  waitMs = WAIT_MS,
 ): Promise<T> {
-  const until = performance.now() + WAIT_MS;
+  const until = performance.now() + waitMs;
   for (;;) {
     const found = await read();
     if (found !== undefined && found !== false) return found;
@@ -206,61 +189,87 @@ export async function openExecutionHost(
   await buildProgram(program);
   const baseSha = createClone(at("clone"), files);
 
-  const target = {
+  const targetOf = (item: number) => ({
     targetKind: "pickup" as const,
-    itemId: String(ITEM),
+    itemId: String(item),
     baseSha,
-  };
+  });
+  const targets = new Map<string, ReturnType<typeof targetOf>>();
   const feed = scriptedFeed();
   const hostPackage = measureProgram(program);
   const hub = await openHub(scratch, "hub", {
     hostPackage,
-    offeredTarget: () => target,
+    offeredTarget: (offerId) => targets.get(offerId),
     feed: feed.handler,
   });
   const host = openHost(scratch, hub, "host", hostPackage);
   await host.join();
   const offerWork = await workOffers(hub, scratch);
 
-  const issueFile = at("issue.json");
   const issue = {
-    number: ITEM,
     state: "open",
     title: "Add it",
     body: "Why.",
     repository_url: `https://api.${FORGE_HOST}/repos/${REPO}`,
     labels: [{ name: "small" }],
   };
-  const setIssue = (edit: object = {}) =>
-    writeFileSync(issueFile, JSON.stringify({ ...issue, ...edit }));
+  const setIssue = (edit: object = {}, number = ITEM) =>
+    writeFileSync(
+      at(`issue-${number}.json`),
+      JSON.stringify({ number, ...issue, ...edit }),
+    );
   setIssue();
   const gh = at("gh");
   writeFileSync(
     gh,
-    `#!/bin/sh\necho "$*" >> '${at("gh.log")}'\nexec /bin/cat '${issueFile}'\n`,
+    `#!/bin/sh\necho "$*" >> '${at("gh.log")}'\nfor last; do :; done\n[ ! -e '${at("gh.sh")}' ] || . '${at("gh.sh")}'\nexec /bin/cat "${scratch.directory}/issue-\${last##*/}.json"\n`,
   );
   chmodSync(gh, 0o755);
 
   const state = at("host");
   const configFile = at("host.json");
   const { harness, manifest } = home.record();
-  function configure(edit: { manifestDigest?: string } = {}) {
+  /** Let a stand-in answer for Codex, and the installed harness for the rest. */
+  function planCodex(plan: object) {
+    writeFileSync(at("codex.json"), JSON.stringify(plan));
+    mkdirSync(at("codex-home"), { recursive: true });
+    const stand = join(import.meta.dir, "codex-harness-program.ts");
+    writeFileSync(
+      at("harness"),
+      `#!/bin/sh\n[ "$CODEX_HOME" = '${at("codex-home")}' ] && exec '${process.execPath}' --no-env-file '${stand}' '${scratch.directory}' "$@"\nexec '${harness.path}' "$@"\n`,
+    );
+    chmodSync(at("harness"), 0o755);
+  }
+  function configure(
+    edit: { manifestDigest?: string } = {},
+    runners?: { runners: readonly object[]; limit?: number },
+  ) {
+    const execution = {
+      model: "claude-sonnet-5-5",
+      effort: "high",
+      procedure: "do-item",
+      minutes: 5,
+    };
     const config = {
       instance: "hub",
       state,
       harness: {
-        program: harness.path,
+        program: existsSync(at("harness")) ? at("harness") : harness.path,
         manifestDigest: manifest.digest,
         packageDigest: harness.digest,
         ...edit,
       },
       repositories: { [REPO]: at("clone") },
-      execution: {
-        model: "claude-sonnet-5-5",
-        effort: "high",
-        procedure: "do-item",
-        minutes: 5,
-      },
+      ...(runners
+        ? {
+            ...runners,
+            runners: runners.runners.map((each) => ({
+              kind: "claude",
+              ...execution,
+              ...each,
+            })),
+          }
+        : { execution }),
       git: suite.git,
       gh,
     };
@@ -343,12 +352,23 @@ export async function openExecutionHost(
     baseSha,
     setIssue,
     configure,
+    planCodex,
+    /** What the stand-in for Codex was asked. */
+    codexCalls: () => readLines<Call>(at("codex.jsonl"), names("call")),
     start,
     startUnit,
     feed,
     clock: scratch.clock,
     path: at,
+    /** Where a dispatcher of one attempt at a time kept it. */
     slotFile: join(state, "hub.attempt.json"),
+    /** The attempts on disk. */
+    slots: (): Held[] =>
+      existsSync(join(state, "hub.attempts"))
+        ? readdirSync(join(state, "hub.attempts")).map((name) =>
+            JSON.parse(readFileSync(join(state, "hub.attempts", name), "utf8")),
+          )
+        : [],
     pauseFile: join(state, "hub.paused"),
     /** An event that asks nothing of the host but to look again. */
     branchMoved: () => ({
@@ -371,14 +391,24 @@ export async function openExecutionHost(
     /** Offer the work in storage and on the feed. An `evidence` other than 1
      * reaches the feed alone, so the Hub refuses a claim that names it. */
     async offer(
-      edit: { offerId?: string; evaluation?: number; evidence?: number } = {},
+      edit: {
+        item?: number;
+        offerId?: string;
+        evaluation?: number;
+        labels?: readonly string[];
+        evidence?: number;
+      } = {},
     ) {
       const { evidence = 1, ...stored } = edit;
       await offerWork(host, stored);
-      const { offerId = OFFER, evaluation = 1 } = edit;
+      const { item = ITEM, offerId = OFFER, evaluation = 1 } = edit;
+      const target = targetOf(item);
+      targets.set(offerId, target);
+      const labels = edit.labels?.map((name) => ({ name }));
+      if (item !== ITEM) setIssue(labels && { labels }, item);
       const offer: Omit<Offer, "streamSeq"> = {
         offerId,
-        workId: "work",
+        workId: workIdOf(item),
         repo: REPO,
         actionKind: "pickup",
         target,

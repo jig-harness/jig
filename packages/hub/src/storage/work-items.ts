@@ -4,6 +4,7 @@
 import { publicationRefusals } from "@jig/protocol/publication-preview";
 import { sql } from "drizzle-orm/sql";
 import { first, type Queries, readQuery, storedInteger } from "./connection.ts";
+import { type SkippedRunner, skippedRunners } from "./host.ts";
 import { roundState, type RoundView } from "./drive-rounds.ts";
 import { type FollowupState, followupState } from "./followup.ts";
 import {
@@ -16,6 +17,7 @@ import { pullJudgment } from "./pull-readiness.ts";
 import { type Settlement, settlementOf } from "./pull-settlement.ts";
 import { keptEvents } from "./source-history.ts";
 import { sourceItemOperations } from "./source-items.ts";
+import { standingUntil } from "./standing-merge.ts";
 import { itemLinks } from "./source-links.ts";
 import type {
   SourceItemRef,
@@ -31,6 +33,8 @@ export interface WorkAttempt {
   readonly leaseExpiresAtMs: number;
   /** How it ended, or null while it is open. */
   readonly terminal: string | null;
+  /** The model its agent runs. Absent until the agent was started. */
+  readonly model?: string;
   readonly refusal?: string;
   /** Absent until it has a result. */
   readonly publication?: PublicationWithApproval;
@@ -52,9 +56,15 @@ export interface WorkItem {
   readonly attempt?: WorkAttempt;
   /** When the offer that a host may still claim ends. */
   readonly offeredUntilMs?: number;
+  /** The host of that offer, and the runners it passes over now. */
+  readonly offeredTo?: {
+    readonly hostId: string;
+    readonly skipped: readonly SkippedRunner[];
+  };
   readonly baseChanged?: true;
   readonly pullJudgment?: NonNullable<ReturnType<typeof pullJudgment>>;
   readonly controls: readonly ("hold" | "stop")[];
+  readonly autoMergeUntilMs?: number;
   /** The newest pull request that an attempt opened, once it has ended: this
    * item itself, or the one this issue led to. */
   readonly settled?: SettledPull;
@@ -123,16 +133,21 @@ export function workItemOperations(db: Queries, now: () => number) {
       terminal: string | null;
       proposal: string | null;
       generation: bigint;
+      model: string | null;
       refusal: string | null;
     }>(
       db,
       sql`SELECT attempt_no,host_id,expires_ms,granted_ms,terminal,proposal,
-        (SELECT generation FROM instance_root WHERE singleton=1) AS generation,
-        (SELECT json_extract(c.arguments,'$.refusal') FROM control_request AS c
-          WHERE c.p=a.p AND c.target=a.work_id AND c.action='hold' AND c.actor='hub'
-          AND c.request_id LIKE 'refused:%' AND json_extract(c.arguments,'$.attempt')=a.attempt_no
-          LIMIT 1) AS refusal
-        FROM attempt AS a WHERE p='work' AND work_id=${workId} ORDER BY attempt_no DESC LIMIT 1`,
+          (SELECT generation FROM instance_root WHERE singleton=1) AS generation,
+          (SELECT json_extract(e.target_body,'$.model') FROM effect AS e
+            WHERE e.p=a.p AND e.work_id=a.work_id AND e.attempt_no=a.attempt_no
+              AND e.effect_kind='launch' AND e.consumed_ms IS NOT NULL LIMIT 1) AS model,
+          (SELECT json_extract(c.arguments,'$.refusal') FROM control_request AS c
+            WHERE c.p=a.p AND c.target=a.work_id AND c.action='hold' AND c.actor='hub'
+            AND c.request_id LIKE 'refused:%' AND json_extract(c.arguments,'$.attempt')=a.attempt_no
+            LIMIT 1) AS refusal
+        FROM attempt AS a
+        WHERE p='work' AND work_id=${workId} ORDER BY attempt_no DESC LIMIT 1`,
     );
     if (!row) return undefined;
     const number = storedInteger(row.attempt_no, "attempt.attempt_no", 1);
@@ -154,19 +169,28 @@ export function workItemOperations(db: Queries, now: () => number) {
         hostId: row.host_id,
         leaseExpiresAtMs: storedInteger(row.expires_ms, "attempt.expires_ms"),
         terminal: row.terminal,
+        ...(row.model === null ? {} : { model: row.model }),
         ...(refusal ? { refusal } : {}),
         ...(publication ? { publication } : {}),
       },
     };
   }
 
-  function offeredUntil(workId: string, nowMs: number): number | undefined {
-    const row = first<{ expires_ms: bigint }>(
+  function openOffer(workId: string, nowMs: number) {
+    const row = first<{ expires_ms: bigint; host_id: string }>(
       db,
-      sql`SELECT expires_ms FROM offer WHERE p='work' AND work_id=${workId}
+      sql`SELECT expires_ms,host_id FROM offer WHERE p='work' AND work_id=${workId}
         AND status='pending' AND expires_ms>${nowMs} ORDER BY expires_ms DESC LIMIT 1`,
     );
-    return row && storedInteger(row.expires_ms, "offer.expires_ms");
+    return (
+      row && {
+        offeredUntilMs: storedInteger(row.expires_ms, "offer.expires_ms"),
+        offeredTo: {
+          hostId: row.host_id,
+          skipped: skippedRunners(db, row.host_id, nowMs),
+        },
+      }
+    );
   }
 
   function orderOf(workId: string) {
@@ -212,6 +236,22 @@ export function workItemOperations(db: Queries, now: () => number) {
     };
   }
 
+  /** What only a pull request has: a base that moved, and a switch in force. */
+  function pullState(
+    workId: string,
+    ref: SourceItemRef,
+    { approval }: SourceItemView,
+    nowMs: number,
+  ): Pick<WorkItem, "autoMergeUntilMs" | "baseChanged"> {
+    const autoMergeUntilMs = standingUntil(db, workId, nowMs);
+    const baseChanged =
+      approval && !matchesOpeningBase(db, ref, approval.baseRef);
+    return {
+      ...(autoMergeUntilMs === undefined ? {} : { autoMergeUntilMs }),
+      ...(baseChanged ? { baseChanged: true } : {}),
+    };
+  }
+
   function load(
     workId: string,
     ref: SourceItemRef,
@@ -223,21 +263,16 @@ export function workItemOperations(db: Queries, now: () => number) {
     const nowMs = now();
     const ordered = orderOf(workId);
     const newest = newestAttempt(workId);
-    const offeredUntilMs = offeredUntil(workId, nowMs);
     const judgment = pullJudgment(db, item, nowMs);
     const settled = settledPull(ref, nowMs);
     const repair = roundState(db, workId, nowMs);
-    const baseChanged =
-      item.kind === "pull" &&
-      item.approval &&
-      !matchesOpeningBase(db, ref, item.approval.baseRef);
     return {
       workId,
       item,
       open: sourceOpen || newest?.attempt.terminal === null,
       changedAtMs: Math.max(sourceChangedMs, newest?.grantedAtMs ?? 0),
       ...(judgment ? { pullJudgment: judgment } : {}),
-      ...(baseChanged ? { baseChanged: true as const } : {}),
+      ...(item.kind === "pull" ? pullState(workId, ref, item, nowMs) : {}),
       ...(settled ? { settled } : {}),
       ...(repair
         ? {
@@ -250,7 +285,7 @@ export function workItemOperations(db: Queries, now: () => number) {
         : {}),
       ...(ordered ? { order: ordered.order } : {}),
       ...(newest ? { attempt: newest.attempt } : {}),
-      ...(offeredUntilMs === undefined ? {} : { offeredUntilMs }),
+      ...openOffer(workId, nowMs),
       controls: blockingControls(db, workId, ordered?.target ?? workId, nowMs),
     };
   }

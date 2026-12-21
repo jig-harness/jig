@@ -32,10 +32,13 @@ export interface PreparedReply {
 
 /** What a repair round changes instead of opening a pull request. */
 export interface PreparedRound {
+  readonly protectionChanged?: true;
   readonly prNumber: number;
   readonly replies: readonly PreparedReply[];
   /** The second parent that the commit must have. */
   readonly merges?: string;
+  /** The base commit the round was compared against. */
+  readonly comparisonBaseSha?: string;
   /** The full first-parent comparison shown in a dashboard conflict preview. */
   readonly comparisonFiles?: readonly string[];
 }
@@ -54,13 +57,15 @@ export type TrackerWrite =
       readonly body: string;
       readonly mark: string;
     }
-  | { readonly action: "state-transition"; readonly state: "closed" };
+  | { readonly action: "state-transition"; readonly state: string };
 
 /** What the follow-up of a merge writes instead of opening a pull request. */
 export interface PreparedFollowup {
   readonly prNumber: number;
-  /** The number of the issue whose change was merged. */
+  /** The number or tracker item ID of the issue whose change was merged. */
   readonly issue: string;
+  /** Opening tracker work ID for non-GitHub trackers (e.g. Linear). */
+  readonly issueWorkId?: string;
   readonly mergedAtMs: number;
   /** In this order. Closing the issue is the last. */
   readonly writes: readonly TrackerWrite[];
@@ -93,6 +98,10 @@ export interface Prepared {
   readonly round?: PreparedRound;
   readonly followup?: PreparedFollowup;
   readonly preparedAtMs: number;
+  /** Its files that the merge target's policy protects. The publication waits
+   * for the owner's approval only when there is one. Without this list, as for
+   * an older dispatcher or a round with no comparison base, it always waits. */
+  readonly protectedFiles?: readonly string[];
   readonly preview?: PublicationPreview;
 }
 
@@ -143,6 +152,7 @@ const contentId = (content: Omit<Prepared, "id" | "version">) =>
     content.body,
     ...(content.round ? [content.round] : []),
     ...(content.followup ? [content.followup] : []),
+    ...(content.protectedFiles ? [content.protectedFiles] : []),
   ]);
 
 const has = <K extends string>(

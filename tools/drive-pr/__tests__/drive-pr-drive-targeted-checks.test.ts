@@ -158,7 +158,7 @@ function gateRepository(config: string): string {
  */
 function gateEnv(pass: Record<string, string>) {
   const excluded =
-    /^(?:CI|GITHUB_ACTIONS|JIG_OVERLAY|JIG__.*|JIG_REVIEW_TRIAGE_CONFIG|JIG_TARGETED_CHECKS|JIG_LAUNCH|JIG_DISPATCHED_FROM)$/;
+    /^(?:CI|GITHUB_ACTIONS|JIG_OVERLAY|JIG__.*|JIG_GATES_.*|JIG_REVIEW_TRIAGE_CONFIG|JIG_TARGETED_CHECKS|JIG_LAUNCH|JIG_DISPATCHED_FROM)$/;
   const base = Object.fromEntries(
     Object.entries(gitCleanEnv()).filter(([name]) => !excluded.test(name)),
   );

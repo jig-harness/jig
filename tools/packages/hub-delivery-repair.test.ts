@@ -56,6 +56,7 @@ function repairOver(entries: () => readonly Entry[]) {
     clock,
     governed,
     budget: governed.budget,
+    store: governed.store,
     key: KEYS.deliveries,
     requestId: () => crypto.randomUUID(),
     token: () => "app-token",

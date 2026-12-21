@@ -399,9 +399,11 @@ export const offerEvidenceMatches = (
   tx: Queries,
   input: SourcePosition,
   feedOffer = false,
+  addedLabel?: string,
 ) =>
-  (feedOffer ? startedEvidenceMatches : sourceEvidenceMatches)(tx, input) &&
-  !latestGap(tx, input)?.open;
+  (feedOffer
+    ? startedEvidenceMatches(tx, input, { addedLabel })
+    : sourceEvidenceMatches(tx, input)) && !latestGap(tx, input)?.open;
 
 /** Whether the Hub read this item after everything it heard of it. */
 export function readUpToDate(db: Queries, item: SourceTarget): boolean {
@@ -414,14 +416,26 @@ export function readUpToDate(db: Queries, item: SourceTarget): boolean {
 export const pickupBlocked = (tx: Queries, inputs: readonly SourceTarget[]) =>
   inputs.some(({ partition, target }) =>
     tx
-      .all<SourceTarget & { state: string | null }>(
-        sql`SELECT e.peer_p AS partition,e.peer AS target,b.source_state AS state
+      .all<
+        SourceTarget & {
+          state: string | null;
+          workflow: string | null;
+          closedMs: bigint | null;
+        }
+      >(
+        sql`SELECT e.peer_p AS partition,e.peer AS target,b.source_state AS state,
+            b.workflow AS workflow,b.closed_ms AS closedMs
           FROM item_edge AS e
           LEFT JOIN source_item AS b ON b.p=e.peer_p AND b.item=e.peer
           WHERE e.p=${partition} AND e.item=${target} AND e.relation='blocked-by'`,
       )
       .some(
-        ({ state, ...peer }) => state !== "closed" || !readUpToDate(tx, peer),
+        ({ state, workflow, closedMs, ...peer }) =>
+          (state !== "closed" &&
+            closedMs === null &&
+            workflow !== "done" &&
+            workflow !== "cancelled") ||
+          !readUpToDate(tx, peer),
       ),
   );
 
@@ -526,14 +540,18 @@ export function sourceReadOperations<Result>(
         safeInteger(read.evidenceExpiresAtMs, "evidence expiry");
       const entities = checkAnswers(read);
       checkLinks(read.reads, read.links ?? []);
-      return mutate(read.captured.partition, [], (tx) => {
-        if (latestWatermark(tx, read.captured) !== read.captured.watermark)
-          return refuse("stale-evidence");
-        if (answeredBefore(tx, read) || overtakenReadiness(tx, read))
-          return refuse("stale-evidence");
-        commitRead(tx, read, entities, now);
-        return changed;
-      });
+      return mutate(
+        read.captured.partition,
+        read.pullReadiness ? ["work"] : [],
+        (tx) => {
+          if (latestWatermark(tx, read.captured) !== read.captured.watermark)
+            return refuse("stale-evidence");
+          if (answeredBefore(tx, read) || overtakenReadiness(tx, read))
+            return refuse("stale-evidence");
+          commitRead(tx, read, entities, now);
+          return changed;
+        },
+      );
     },
 
     /** Commit that a direct read proved an item absent of which no row is kept,

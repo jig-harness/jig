@@ -30,7 +30,8 @@ const MAX_PAGES = 20;
 export interface RegistryApiOptions extends HttpOptions {
   readonly governed: GovernedDependencies;
   readonly key: string;
-  readonly token: () => string;
+  /** Undefined while the token has ended and is not renewed. */
+  readonly token: () => string | undefined;
 }
 
 type Bounds =
@@ -73,17 +74,20 @@ export function createRegistryApi(options: RegistryApiOptions): {
     url: string,
     deadline: Deadline,
     graphql?: Fields,
-  ): HttpRequest => ({
-    key,
-    url,
-    headers: {
-      Accept: "application/vnd.github+json",
-      Authorization: `Bearer ${token()}`,
-      "X-GitHub-Api-Version": "2022-11-28",
-    },
-    ...(graphql === undefined ? {} : { graphql }),
-    deadline,
-  });
+  ): HttpRequest => {
+    const bearer = token();
+    return {
+      key,
+      url,
+      authorization: bearer && `Bearer ${bearer}`,
+      headers: {
+        Accept: "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+      },
+      ...(graphql === undefined ? {} : { graphql }),
+      deadline,
+    };
+  };
 
   async function call(
     url: string,

@@ -71,7 +71,6 @@ const isShipped = (path: string): boolean =>
 
 interface Tree {
   readonly root: string;
-  readonly realRoot: string;
   readonly files: ReadonlySet<string>;
   /** Each workspace package's directory and `exports`, by package name. */
   readonly workspaces: ReadonlyMap<string, readonly [string, unknown]>;
@@ -82,18 +81,15 @@ const isFile = (path: string): boolean =>
   statSync(path, { throwIfNoEntry: false })?.isFile() ?? false;
 
 /** A file's text; one reached through a link is refused, because its imports resolve elsewhere. */
-function readSource(realRoot: string, path: string): string {
-  const full = join(realRoot, path);
+function readSource(root: string, path: string): string {
+  const full = join(realpathSync(root), path);
   if (!isFile(full) || realpathSync(full) !== full)
     throw new UnreadableSource("a link, or not a regular file");
   return readFileSync(full, "utf8");
 }
 
-const readRecord = (
-  realRoot: string,
-  path: string,
-): Record<string, unknown> => {
-  const doc: unknown = Bun.JSONC.parse(readSource(realRoot, path));
+const readRecord = (root: string, path: string): Record<string, unknown> => {
+  const doc: unknown = Bun.JSONC.parse(readSource(root, path));
   if (!isRecord(doc))
     throw new UnreadableSource(`${path} does not hold an object`);
   return doc;
@@ -107,21 +103,19 @@ const packageName = (specifier: string): string =>
     .join("/");
 
 function treeOf(root: string): Tree {
-  const realRoot = realpathSync(root);
   const files = new Set(repoFiles(root));
   const workspaces = new Map<string, readonly [string, unknown]>();
   for (const file of files) {
     if (!/^packages\/[^/]+\/package\.json$/u.test(file)) continue;
-    const { name, exports } = readRecord(realRoot, file);
+    const { name, exports } = readRecord(root, file);
     if (typeof name === "string") workspaces.set(name, [file, exports]);
   }
   const { packages } = files.has("bun.lock")
-    ? readRecord(realRoot, "bun.lock")
+    ? readRecord(root, "bun.lock")
     : {};
   const installed = isRecord(packages) ? Object.keys(packages) : [];
   return {
     root,
-    realRoot,
     files,
     workspaces,
     installed: new Set(installed.map(packageName)),
@@ -218,7 +212,11 @@ function refusedForm(
   return cannotInspect("uses require or createRequire");
 }
 
-const NEEDS_FULL_WALK = /require|Require|Worker|\\|import\s*\(|\bdeclare\b/u;
+const childNodes = (node: AstNode): AstNode[] =>
+  Object.entries(node)
+    .flatMap(([key, value]): unknown[] => (key === "parent" ? [] : [value]))
+    .flat()
+    .filter(isNode);
 
 const textOf = (node: AstNode): string =>
   node.type === "TemplateElement"
@@ -242,30 +240,11 @@ const readsAsText = ({ attributes }: AstNode): boolean =>
       literalText(attribute.value) === "text",
   );
 
-const SKIP_KEYS = new Set(["parent", "type", "start", "end"]);
-
-function visitChildNodes(
-  node: AstNode,
-  visit: (child: AstNode, parent: AstNode) => void,
-): void {
-  for (const key in node) {
-    if (SKIP_KEYS.has(key)) continue;
-    const value = node[key];
-    if (Array.isArray(value)) {
-      for (const item of value) if (isNode(item)) visit(item, node);
-    } else if (isNode(value)) visit(value, node);
-  }
-}
-
 /** What one parsed file loads, and the first thing in it the check refuses. */
-function sourceOf(
-  tree: Tree,
-  from: string,
-  program: AstNode,
-  text: string,
-): Source {
+function sourceOf(tree: Tree, from: string, program: AstNode): Source {
   const loads: string[] = [];
   let problem: string | undefined;
+  const ownRequire = declaresRequire(program);
   const load = (node: AstNode): void => {
     if (!isNode(node.source)) return;
     const specifier = literalText(node.source);
@@ -279,22 +258,13 @@ function sourceOf(
         `imports ${specifier ?? "a computed module specifier"}`,
       );
   };
-  // When no text can trigger a dynamic/nested load, worker, loader name,
-  // unicode-escaped identifier, or test-only mention, every import/export
-  // declaration sits directly in `program.body`.
-  if (!NEEDS_FULL_WALK.test(text) && !NAMES_TEST_ONLY.test(text)) {
-    for (const statement of program.body as AstNode[])
-      if (SOURCED.has(statement.type)) load(statement);
-    return { loads, ...(problem === undefined ? {} : { problem }) };
-  }
-  const ownRequire = declaresRequire(program);
   const visit = (node: AstNode, parent?: AstNode): void => {
     if (SOURCED.has(node.type)) load(node);
     else {
       problem ??= refusedForm(node, parent, ownRequire);
       if (NAMES_TEST_ONLY.test(textOf(node))) problem ??= NAMED;
     }
-    visitChildNodes(node, visit);
+    for (const child of childNodes(node)) visit(child, node);
   };
   visit(program);
   return { loads, ...(problem === undefined ? {} : { problem }) };
@@ -302,11 +272,11 @@ function sourceOf(
 
 function readNode(tree: Tree, path: string): Source {
   try {
-    const text = readSource(tree.realRoot, path);
+    const text = readSource(tree.root, path);
     const parsed = parseSync(path, text, { sourceType: "unambiguous" });
     if (parsed.errors.length > 0)
       throw new UnreadableSource("it does not parse");
-    return sourceOf(tree, path, parsed.program as unknown as AstNode, text);
+    return sourceOf(tree, path, parsed.program as unknown as AstNode);
   } catch (error) {
     return { loads: [], problem: unreadable(error) };
   }
@@ -354,14 +324,12 @@ function issueOf(
   path: string,
   sourceAt: (path: string) => Source,
 ): string | undefined {
-  if (/^tsconfig[^/]*\.json$/u.test(path))
-    return aliasIssue(tree.realRoot, path);
+  if (/^tsconfig[^/]*\.json$/u.test(path)) return aliasIssue(tree.root, path);
   if (!isShipped(path) || path.endsWith(".md")) return undefined;
-  if (/\/tsconfig[^/]*\.json$/u.test(path))
-    return aliasIssue(tree.realRoot, path);
+  if (/\/tsconfig[^/]*\.json$/u.test(path)) return aliasIssue(tree.root, path);
   return CODE.test(path)
     ? issueFrom(path, sourceAt)
-    : textIssue(tree.realRoot, path);
+    : textIssue(tree.root, path);
 }
 
 /**

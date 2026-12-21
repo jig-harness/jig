@@ -44,7 +44,7 @@ test.skipIf(!postgres)(
       async ({ cwd, config, clock, run, serve, enrollment }) => {
         await using apis = await openSources(config.instanceId);
         const sources = sourcesConfig(cwd, apis.registry);
-        const anchor = await provisionAnchor(postgres ?? "");
+        await using anchor = await provisionAnchor(postgres ?? "");
         writeFileSync(config.recoveryUrlFile, anchor.writer);
         writeFileSync(config.recoveryOperatorUrlFile, anchor.operator);
         run("provision", { sources });

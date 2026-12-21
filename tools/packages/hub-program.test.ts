@@ -152,7 +152,7 @@ test.skipIf(!postgres)(
     await withProgram(async (program) => {
       const { config, run, serve, enrollment, clock, signIn } = program;
       run("provision");
-      const anchor = await provisionAnchor(postgres ?? "");
+      await using anchor = await provisionAnchor(postgres ?? "");
       writeFileSync(config.recoveryUrlFile, anchor.writer);
       writeFileSync(config.recoveryOperatorUrlFile, anchor.operator);
       run(
@@ -458,7 +458,7 @@ test.skipIf(!postgres)(
   async () => {
     await withProgram(async ({ config, run, serve, enrollment, clock }) => {
       const { databasePath } = config;
-      const anchor = await provisionAnchor(postgres ?? "");
+      await using anchor = await provisionAnchor(postgres ?? "");
       const { owner } = anchor;
       writeFileSync(config.recoveryUrlFile, anchor.writer);
       writeFileSync(config.recoveryOperatorUrlFile, anchor.operator);

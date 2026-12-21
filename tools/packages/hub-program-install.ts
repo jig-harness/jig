@@ -1,14 +1,7 @@
 import { expect } from "bun:test";
 import { SQL } from "bun";
-import { AsyncLocalStorage } from "node:async_hooks";
 import { createPublicKey, generateKeyPairSync } from "node:crypto";
-import {
-  cpSync,
-  mkdtempSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
@@ -18,12 +11,13 @@ import {
   wirePublicKey,
 } from "../../packages/protocol/src/host-proof.ts";
 import { installEnv } from "./artifact-check.ts";
-import { buildPackage, type BuildResult } from "./build-package.ts";
+import { buildPackage } from "./build-package.ts";
 import { enrollmentPrograms } from "./hub-enrollment-programs.ts";
 import { signInInside } from "./hub-program-sign-in.ts";
 import { HubFixtureError } from "./hub-server-data.ts";
 import { prepareProtocol } from "./hub-server-install.ts";
 import { within } from "./hub-server-inbox.ts";
+import { disposableDatabase } from "./postgres-test-database.ts";
 
 const root = join(import.meta.dirname, "../..");
 const loopback = { hostname: "127.0.0.1", port: 0 };
@@ -35,150 +29,31 @@ const SQL_FILES = [
   "packages/hub/src/recovery-log/postgres.sql",
 ];
 
-const programCleanups = new AsyncLocalStorage<(() => Promise<void>)[]>();
-
-interface AnchorScripts {
-  readonly schema: readonly string[];
-  readonly grants: string;
-}
-
-let cachedScripts: Promise<AnchorScripts> | undefined;
-
-function anchorScripts(): Promise<AnchorScripts> {
-  if (!cachedScripts) {
-    cachedScripts = (async () => {
-      const schema = await Promise.all(
-        SQL_FILES.map((file) => Bun.file(join(root, file)).text()),
-      );
-      const readme = await Bun.file(
-        join(root, "packages/hub/README.md"),
-      ).text();
-      const grants = readme.match(/```sql\n([\s\S]*?)\n```/)?.[1];
-      if (!grants)
-        throw new HubFixtureError("Missing documented PostgreSQL grants");
-      return { schema, grants };
-    })().catch((error) => {
-      cachedScripts = undefined;
-      throw error;
-    });
-  }
-  return cachedScripts;
-}
-
-interface BuiltArtifacts {
-  readonly dir: string;
-  readonly relay: BuildResult;
-  readonly hub: BuildResult;
-  readonly dispatcher: BuildResult;
-}
-
-let cachedArtifacts: Promise<BuiltArtifacts> | undefined;
-
-/** Build the three Hub walkthrough packages once per process; each test copies
- * them into its own scratch directory so mutations stay isolated. */
-function buildArtifacts(): Promise<BuiltArtifacts> {
-  if (!cachedArtifacts) {
-    cachedArtifacts = (async () => {
-      await prepareProtocol();
-      const dir = mkdtempSync(join(tmpdir(), "jig-hub-artifacts-"));
-      try {
-        const [relay, hub, dispatcher] = await Promise.all([
-          buildPackage(root, "packages/app", join(dir, "relay")),
-          buildPackage(root, "packages/hub", join(dir, "hub")),
-          buildPackage(root, "packages/dispatcher", join(dir, "dispatcher")),
-        ]);
-        return { dir, relay, hub, dispatcher };
-      } catch (error) {
-        rmSync(dir, { recursive: true, force: true });
-        throw error;
-      }
-    })().catch((error) => {
-      cachedArtifacts = undefined;
-      throw error;
-    });
-  }
-  return cachedArtifacts;
-}
-
-/** Provision an isolated PostgreSQL database on the disposable local server so
- * walkthrough suites can run side by side. Drops the database when `withProgram`
- * ends or when disposed explicitly. */
+/** Provision a private recovery anchor on the disposable local server. */
 export async function provisionAnchor(address: string) {
-  const adminUrl = new URL(address);
-  if (
-    adminUrl.hostname !== "127.0.0.1" ||
-    adminUrl.pathname !== "/jig_hub_test" ||
-    adminUrl.search
-  )
-    throw new HubFixtureError(
-      "The walkthrough requires a disposable local jig_hub_test database",
-    );
-  const database = `jig_walk_${crypto.randomUUID().replaceAll("-", "")}`;
-  const admin = new SQL(adminUrl, { max: 1 });
-  let created = false;
+  const database = await disposableDatabase(address, "walk", ROLES);
   try {
-    // Serialize role creation and template1 cloning across parallel suites.
-    await admin`SELECT pg_advisory_lock(hashtext('jig_create_database'))`;
-    try {
-      for (const role of ROLES) {
-        const [known] =
-          await admin`SELECT 1 FROM pg_roles WHERE rolname=${role}`;
-        if (!known) await admin.unsafe(`CREATE ROLE ${role} LOGIN`).simple();
-      }
-      await admin.unsafe(`CREATE DATABASE ${database}`).simple();
-      created = true;
-    } finally {
-      await admin`SELECT pg_advisory_unlock(hashtext('jig_create_database'))`;
-    }
-  } finally {
-    await admin.close();
-  }
-
-  let dropped = false;
-  const drop = async () => {
-    if (!created || dropped) return;
-    dropped = true;
-    const cleaner = new SQL(adminUrl, { max: 1 });
-    try {
-      await cleaner
-        .unsafe(`DROP DATABASE IF EXISTS ${database} WITH (FORCE)`)
-        .simple();
-    } finally {
-      await cleaner.close();
-    }
-  };
-
-  const ownerUrl = new URL(adminUrl);
-  ownerUrl.pathname = `/${database}`;
-  const owner = new SQL(ownerUrl, { max: 1 });
-  try {
-    const { schema, grants } = await anchorScripts();
-    await owner`SET search_path TO public`;
-    for (const sql of schema) await owner.unsafe(sql).simple();
+    const { owner } = database;
+    for (const file of SQL_FILES)
+      await owner.unsafe(await Bun.file(join(root, file)).text()).simple();
+    const readme = await Bun.file(join(root, "packages/hub/README.md")).text();
+    const grants = readme.match(/```sql\n([\s\S]*?)\n```/)?.[1];
+    if (!grants)
+      throw new HubFixtureError("Missing documented PostgreSQL grants");
     await owner.unsafe(grants).simple();
     await owner`INSERT INTO public.coordinator VALUES ('hub', 1, 0)`;
     for (const partition of ["directory", "work"])
       await owner`INSERT INTO public.anchor_head VALUES ('hub', ${partition}, 0, ${EMPTY_RECOVERY_CHECKPOINT.digest})`;
+    return {
+      writer: database.login("hub_writer").href,
+      operator: database.login("recovery_operator").href,
+      owner: database.url.href,
+      [Symbol.asyncDispose]: database[Symbol.asyncDispose],
+    };
   } catch (error) {
-    await owner.close();
-    await drop();
+    await database[Symbol.asyncDispose]();
     throw error;
   }
-  await owner.close();
-
-  const loginUrl = new URL(ownerUrl);
-  loginUrl.password = "";
-  loginUrl.username = "hub_writer";
-  const writer = loginUrl.href;
-  loginUrl.username = "recovery_operator";
-  const operator = loginUrl.href;
-  programCleanups.getStore()?.push(drop);
-  return {
-    writer,
-    operator,
-    owner: ownerUrl.href,
-    [Symbol.asyncDispose]: drop,
-  };
 }
 
 /** Moves the coordinator fence as another hub's start would. */
@@ -222,29 +97,11 @@ export async function readCoordinator(ownerUrl: string) {
 
 export async function withProgram(check: (hub: Program) => Promise<void>) {
   const cwd = mkdtempSync(join(tmpdir(), "jig-hub-program-"));
-  const cleanups: (() => Promise<void>)[] = [];
-  let failure: unknown;
-  let hasFailure = false;
   try {
-    await programCleanups.run(cleanups, async () => {
-      await check(await install(cwd));
-    });
-  } catch (error) {
-    failure = error;
-    hasFailure = true;
+    await check(await install(cwd));
   } finally {
-    for (const cleanup of cleanups.splice(0).reverse())
-      try {
-        await cleanup();
-      } catch (error) {
-        if (!hasFailure) {
-          failure = error;
-          hasFailure = true;
-        }
-      }
     rmSync(cwd, { recursive: true, force: true });
   }
-  if (hasFailure) throw failure;
 }
 
 interface ServeOptions {
@@ -275,15 +132,21 @@ function logRows(stderr: string): LogRow[] {
 export type Program = Awaited<ReturnType<typeof install>>;
 
 async function install(cwd: string) {
-  const artifacts = await buildArtifacts();
   const relayPath = join(cwd, "relay");
   const installed = join(cwd, "hub");
-  const { relay, hub, dispatcher } = artifacts;
-  cpSync(join(artifacts.dir, "relay"), relayPath, { recursive: true });
-  cpSync(join(artifacts.dir, "hub"), installed, { recursive: true });
-  cpSync(join(artifacts.dir, "dispatcher"), join(cwd, "dispatcher"), {
-    recursive: true,
-  });
+  await prepareProtocol();
+  const builds = [
+    buildPackage(root, "packages/app", relayPath),
+    buildPackage(root, "packages/hub", installed),
+    buildPackage(root, "packages/dispatcher", join(cwd, "dispatcher")),
+  ] as const;
+  const [relay, hub, dispatcher] = await Promise.all(builds).catch(
+    async (error) => {
+      // The scratch tree belongs to this test until every writer has stopped.
+      await Promise.allSettled(builds);
+      throw error;
+    },
+  );
   const config = {
     instanceId: "hub",
     generation: 1,
@@ -509,13 +372,6 @@ const read = () => {
 };
 Temporal.Now.instant = () => Temporal.Instant.fromEpochMilliseconds(read());
 Date.now = read;
-// Compress the Hub's 500 ms feed poll and 1 s decision polls without changing
-// any shutdown, request, or database deadline.
-const wait = globalThis.setTimeout;
-globalThis.setTimeout = Object.assign(
-  (run, ms, ...rest) => wait(run, ms === 500 || ms === 1_000 ? 50 : ms, ...rest),
-  wait,
-);
 `,
   );
   return {

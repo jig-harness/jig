@@ -2,12 +2,17 @@
 // select it, the CLI versions it accepts, the environment it strips of keys,
 // the redaction of sign-in values, and how a failed run is classified.
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, realpathSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   ANTIGRAVITY_MIN_VERSION,
   ANTIGRAVITY_PROFILE_ENV,
   antigravityVersionProblem,
   classifyAntigravityFailure,
+  NO_KEYRING,
   redactOAuthText,
+  validateProfileDir,
 } from "../../../packages/harness/src/antigravity.ts";
 import { agentEnv } from "../../../packages/harness/src/agent-env.ts";
 import { toolFor } from "../../../packages/harness/src/tools.ts";
@@ -23,6 +28,20 @@ describe("Antigravity standalone harness unit checks", () => {
     expect(antigravityVersionProblem("1.5.19")).toContain("below");
     expect(antigravityVersionProblem("2.0.0")).toContain("1.x");
     expect(antigravityVersionProblem("garbage")).toContain("could not read");
+  });
+
+  test("refuses the person's own home as the runner's sign-in directory", () => {
+    const person = realpathSync(mkdtempSync(join(tmpdir(), "agy-person-")));
+    const before = process.env.HOME;
+    process.env.HOME = person;
+    try {
+      expect(validateProfileDir(person)).toMatchObject({
+        code: "effect-forbidden",
+      });
+    } finally {
+      process.env.HOME = before;
+    }
+    expect(validateProfileDir(person)).toBeUndefined();
   });
 
   test("isolates personal profile env and strips API keys, ADC, and forge secrets", () => {
@@ -41,6 +60,8 @@ describe("Antigravity standalone harness unit checks", () => {
       "antigravity",
     );
     expect(env.HOME).toBe("/var/lib/jig/profiles/alice");
+    // The person's keyring is out of reach, so the sign-in stays in the file.
+    expect(env.DBUS_SESSION_BUS_ADDRESS).toBe(NO_KEYRING);
     expect(env.XDG_CONFIG_HOME).toBe("/var/lib/jig/profiles/alice/config");
     expect(env.GEMINI_API_KEY).toBeUndefined();
     expect(env.GOOGLE_API_KEY).toBeUndefined();
@@ -77,7 +98,7 @@ describe("Antigravity standalone harness unit checks", () => {
       }),
       stderr: "",
     });
-    expect(auth?.code).toBe("authority-unverified");
+    expect(auth?.code).toBe("unauthorized");
     expect(auth?.reason).not.toContain("ya29.");
     expect(auth?.reason).not.toContain("1//0gSECRET");
     // Assistant prose mentioning permission phrases inside JSON response does NOT trigger false refusal.

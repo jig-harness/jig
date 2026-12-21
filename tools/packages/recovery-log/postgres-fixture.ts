@@ -1,6 +1,7 @@
-import { SQL, type Socket } from "bun";
+import type { SQL, Socket } from "bun";
 import { EMPTY_RECOVERY_CHECKPOINT } from "../../../packages/hub/src/recovery-log/port.ts";
 import { HubFixtureError } from "../hub-server-data.ts";
+import { disposableDatabase } from "../postgres-test-database.ts";
 import { digestBytes } from "../../../packages/hub/src/recovery-log/integrity.ts";
 
 /** The owner's URL of a disposable server with a synchronous standby. */
@@ -78,18 +79,15 @@ export async function recoveryDatabase(
   instanceId: string,
   partitions: readonly string[],
 ) {
-  const admin = new URL(postgresAddress ?? "");
-  if (admin.hostname !== "127.0.0.1" || admin.pathname !== "/jig_hub_test")
-    throw new HubFixtureError(
-      "The test requires the disposable local jig_hub_test database's server",
-    );
-  const database = `jig_recovery_${crypto.randomUUID().replaceAll("-", "")}`;
-  const url = new URL(admin);
-  url.pathname = `/${database}`;
-  const cleanups: (() => unknown)[] = [];
+  const database = await disposableDatabase(
+    postgresAddress ?? "",
+    "recovery",
+    Object.values(roles),
+  );
+  const { owner, url } = database;
+  const cleanups: (() => unknown)[] = [database[Symbol.asyncDispose]];
   const dispose = async () => {
     const errors: unknown[] = [];
-    // A cleanup that fails does not keep the database or a connection.
     for (const cleanup of cleanups.splice(0).reverse())
       try {
         await cleanup();
@@ -99,24 +97,6 @@ export async function recoveryDatabase(
     if (errors.length > 0) throw errors[0];
   };
   try {
-    const creator = new SQL(admin, { max: 1 });
-    cleanups.push(() => creator.close());
-    await creator`SELECT pg_advisory_lock(hashtext('jig_create_database'))`;
-    try {
-      for (const role of Object.values(roles)) {
-        const [known] =
-          await creator`SELECT 1 FROM pg_roles WHERE rolname=${role}`;
-        if (!known) await creator.unsafe(`CREATE ROLE ${role} LOGIN`).simple();
-      }
-      await creator.unsafe(`CREATE DATABASE ${database}`).simple();
-    } finally {
-      await creator`SELECT pg_advisory_unlock(hashtext('jig_create_database'))`;
-    }
-    cleanups.push(() =>
-      creator.unsafe(`DROP DATABASE ${database} WITH (FORCE)`).simple(),
-    );
-    const owner = new SQL(url, { max: 1 });
-    cleanups.push(() => owner.close());
     await owner`SET search_path TO public`;
     for (const file of sqlFiles)
       await owner.unsafe(await Bun.file(new URL(file, root)).text()).simple();
@@ -133,9 +113,7 @@ export async function recoveryDatabase(
     return {
       owner,
       login(role: keyof typeof roles, port: string | number = url.port) {
-        const next = new URL(url);
-        next.username = roles[role];
-        next.password = "";
+        const next = database.login(roles[role]);
         next.port = String(port);
         return next;
       },
@@ -183,7 +161,6 @@ export async function fillLog(
       body bytea; body_digest text; transition text; made text;
       si text; sp text; op text;
     BEGIN
-      SET LOCAL synchronous_commit = off;
       FOR i IN 1..${length} LOOP
         si := i::text;
         sp := (i - 1)::text;

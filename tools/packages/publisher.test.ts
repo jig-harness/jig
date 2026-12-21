@@ -28,6 +28,7 @@ import {
   Killed,
   type PublisherScratch,
   publisherScratch,
+  replyingRound,
   REPO,
   TOKEN,
 } from "./publisher-fixture.ts";
@@ -367,30 +368,6 @@ test("a branch that exists is never moved", async () => {
 });
 
 /** A round that only answers a review thread. */
-function replyingRound(host: ReturnType<typeof publisherScratch>) {
-  host.remote.git("push", "--quiet", "origin", `HEAD:refs/heads/${BRANCH}`);
-  const replies = [{ threadId: "thread-1", threadRevision: 1, body: "Done." }];
-  const text = JSON.stringify({ replies });
-  writeFileSync(join(host.files, "replies.json"), text);
-  const answer = {
-    ...host.propose(""),
-    patchDigest: undefined,
-    artifacts: [
-      {
-        artifactId: "replies",
-        kind: "review-reply",
-        relativePath: "replies.json",
-        digest: digestOf(text),
-        sizeBytes: Buffer.byteLength(text),
-      },
-    ],
-    threadOutcomes: [
-      { threadId: "thread-1", threadRevision: 1, disposition: "replied" },
-    ],
-  } as Proposal;
-  return host.request(answer, { round: { prNumber: 41, branch: BRANCH } });
-}
-
 test("a round whose reply is refused has not done its work", async () => {
   await using host = publisherScratch();
   const round = replyingRound(host);
@@ -433,6 +410,7 @@ function dashboardRound(
     { ...proposal, workId },
     {
       workId,
+      baseBranch: base,
       round: {
         prNumber: 41,
         branch: BRANCH,
@@ -471,18 +449,15 @@ test("a dashboard round recognizes its own push after a lost reply", async () =>
   expect(host.effects.handOvers).toEqual(["git.push"]);
 });
 
-test("a dashboard round refuses when the base moves before the push is handed over", async () => {
+test("a dashboard round publishes when the base advances during effect admission", async () => {
   await using host = publisherScratch();
   const request = dashboardRound(host);
   host.effects.beforeHandOver = () => {
     host.remote.commit("MORE.md", "The base moved.\n");
     host.remote.git("push", "--quiet", "origin", "main");
   };
-  expect(await host.start(dashboard).publish(request)).toMatchObject({
-    state: "failed",
-  });
-  expect(host.remote.show("rev-parse", BRANCH)).toBe(host.remote.baseSha);
-  expect(host.reports.at(-1)).toMatchObject({ roundComparisonMoved: true });
+  expect(await host.start(dashboard).publish(request)).toEqual(published);
+  expect(host.effects.handOvers).toEqual(["git.push"]);
 });
 
 test("a reply-only approval refuses a head that moves after consumption", async () => {
@@ -541,11 +516,13 @@ test("a dashboard round reads protection from its own comparison base", async ()
   );
 });
 
-test("a dashboard round reports that its base moved before it prepared a preview", async () => {
+test("a dashboard round refuses a base rewrite before preparing its preview", async () => {
   await using host = publisherScratch();
-  const request = dashboardRound(host);
-  host.remote.commit("MORE.md", "The base moved.\n");
+  host.remote.commit("MORE.md", "The base before the rewrite.\n");
   host.remote.git("push", "--quiet", "origin", "main");
+  host.remote.git("checkout", "--quiet", "--detach", host.remote.baseSha);
+  const request = dashboardRound(host);
+  host.remote.git("push", "--quiet", "--force", "origin", "HEAD:main");
   expect(await host.start(dashboard).publish(request)).toMatchObject({
     state: "failed",
   });
@@ -781,6 +758,86 @@ test("a token that cannot be used is waited for until its owner mends it", async
       .start(trusting)
       .publish(host.request(host.propose(host.patch()))),
   ).toEqual(published);
+});
+
+test("a token about to end starts no effect, and the renewed one goes on by itself", async () => {
+  await using host = publisherScratch();
+  const request = host.request(host.propose(host.patch()));
+  const endsIn = (seconds: number) =>
+    writeFileSync(
+      host.tokenFile,
+      `${TOKEN}\n${Temporal.Now.instant().add({ seconds })}\n`,
+    );
+  // One that has ended asks GitHub nothing. One that could end on the way to
+  // the remote may still read, and hands nothing over.
+  endsIn(-1);
+  let waits = 0;
+  host.onWait((count) => {
+    waits = count;
+    nothingPublished(host);
+    if (count <= 20) expect(host.forge.requests).toEqual([]);
+    else
+      expect(waitsFor(host)).toMatchObject({
+        for: "forge",
+        reason: expect.stringMatching(
+          /^The forge token ends at 20.*renewed it$/,
+        ),
+      });
+    if (count === 20) endsIn(50);
+    if (count === 40) endsIn(3_600);
+  });
+  expect(await host.start(trusting).publish(request)).toEqual(published);
+  expect(waits).toBe(40);
+  expect(host.effects.handOvers).toEqual(["git.push", "forge.write"]);
+});
+
+test("a wait for a renewed token looks at the destination again", async () => {
+  await using host = publisherScratch();
+  const request = host.request(host.propose(host.patch()));
+  const reads = () =>
+    host.forge.requests.filter(
+      ({ method, path }) => method === "GET" && path.endsWith("/pulls"),
+    ).length;
+  // The pull request's first look meets an outage, and then the token is short.
+  host.forge.unread.push(502);
+  const seen: number[] = [];
+  host.onWait((count) => {
+    seen.push(reads());
+    if (count === 1)
+      writeFileSync(
+        host.tokenFile,
+        `${TOKEN}\n${Temporal.Now.instant().add({ seconds: 50 })}\n`,
+      );
+    if (count === 4) writeFileSync(host.tokenFile, `${TOKEN}\n`);
+  });
+  expect(await host.start(trusting).publish(request)).toEqual(published);
+  const [first = 0] = seen;
+  expect(seen.slice(1, 4)).toEqual([first + 1, first + 2, first + 3]);
+});
+
+test("a token that runs short while the ledger admits a write is waited for, and the destination read again", async () => {
+  await using host = publisherScratch();
+  const request = host.request(host.propose(host.patch()));
+  let readsWhenShort: number | undefined;
+  host.effects.beforeHandOver = () => {
+    if (host.effects.handOvers.length !== 1 || readsWhenShort !== undefined)
+      return;
+    readsWhenShort = host.forge.requests.length;
+    const end = Temporal.Now.instant().add({ seconds: 50 });
+    writeFileSync(host.tokenFile, `${TOKEN}\n${end}\n`);
+  };
+  host.onWait((count) => {
+    expect(host.effects.handOvers).toEqual(["git.push"]);
+    if (count === 2) writeFileSync(host.tokenFile, `${TOKEN}\n`);
+  });
+  expect(await host.start(trusting).publish(request)).toEqual(published);
+  expect(host.effects.handOvers).toEqual(["git.push", "forge.write"]);
+  const after = host.forge.requests
+    .slice(readsWhenShort)
+    .map(({ method, path }) => `${method} ${path.split("/").at(-1)}`);
+  const looks = after.slice(0, after.indexOf("POST pulls"));
+  // The hand-over reads once itself; each wait for the token read before it.
+  expect(looks.filter((one) => one === "GET pulls").length).toBeGreaterThan(1);
 });
 
 test("an attempt that ended for its host leaves no proposal to approve", async () => {

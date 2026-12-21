@@ -325,28 +325,23 @@ export async function storageFaults(
   clean: ReplaySubject,
   faults: Record<string, StorageFault> = STORAGE_FAULTS,
 ): Promise<FaultResult[]> {
-  const work = cases
-    .filter((c) => c.fault !== "none")
-    .flatMap((control) => {
-      const spec = faults[control.fault];
-      if (spec === undefined) return [];
-      const safe = safeCaseFor(control, cases);
-      const expected = controlCatch(control, safe) ?? NOWHERE;
-      return [{ control, spec, safe, expected }];
-    });
-  return await Promise.all(
-    work.map(async ({ control, spec, safe, expected }) => {
-      const result = await guarded(
-        control.fault,
-        "storage",
-        safe,
-        expected,
-        clean.fieldGaps,
-        () => throughMutation(root, spec.replacements, safe, clean),
-      );
-      return { ...result, mutation: spec.replacements };
-    }),
-  );
+  const out: FaultResult[] = [];
+  for (const control of cases.filter((c) => c.fault !== "none")) {
+    const spec = faults[control.fault];
+    const safe = safeCaseFor(control, cases);
+    const expected = controlCatch(control, safe) ?? NOWHERE;
+    if (spec === undefined) continue;
+    const result = await guarded(
+      control.fault,
+      "storage",
+      safe,
+      expected,
+      clean.fieldGaps,
+      () => throughMutation(root, spec.replacements, safe, clean),
+    );
+    out.push({ ...result, mutation: spec.replacements });
+  }
+  return out;
 }
 
 const uncaught = (fault: string, layer: FaultLayer, spec: FaultSpec) => ({
@@ -372,21 +367,24 @@ export async function restoreFaults(
   clean: ReplaySubject,
   faults: Record<string, StorageFault & FaultSpec> = RESTORE_FAULTS,
 ): Promise<FaultResult[]> {
-  return await Promise.all(
-    Object.entries(faults).map(async ([fault, spec]) => {
-      const safe = cases.find((c) => c.name === spec.case);
-      if (!safe) return uncaught(fault, "storage", spec);
-      const result = await guarded(
-        fault,
-        "storage",
-        safe,
-        expectedFrom(spec),
-        clean.fieldGaps,
-        () => throughMutation(root, spec.replacements, safe, clean),
-      );
-      return { ...result, mutation: spec.replacements };
-    }),
-  );
+  const out: FaultResult[] = [];
+  for (const [fault, spec] of Object.entries(faults)) {
+    const safe = cases.find((c) => c.name === spec.case);
+    if (!safe) {
+      out.push(uncaught(fault, "storage", spec));
+      continue;
+    }
+    const result = await guarded(
+      fault,
+      "storage",
+      safe,
+      expectedFrom(spec),
+      clean.fieldGaps,
+      () => throughMutation(root, spec.replacements, safe, clean),
+    );
+    out.push({ ...result, mutation: spec.replacements });
+  }
+  return out;
 }
 
 /** Replay the named case through the contract stand-in with a fault. */

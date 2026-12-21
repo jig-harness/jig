@@ -96,9 +96,12 @@ export function openForge(root: string, repo: string, token: string) {
     pushes: 0,
     /** Lose the next push before anything of it is done. */
     losesPush: false,
+    /** Whether a token is the publisher's. */
+    isKnown: (given: string) => given === token,
     /** Refuse the publisher's token. */
     refusesToken: false,
     hidePulls: false,
+    recordedBase: undefined as string | undefined,
     beforePush: (() => undefined) as () =>
       | boolean
       | undefined
@@ -106,6 +109,7 @@ export function openForge(root: string, repo: string, token: string) {
     afterPush: (() => undefined) as Hook,
     afterPull: (() => undefined) as Hook,
     beforePullRead: (() => undefined) as Hook,
+    beforeRoundRead: (() => undefined) as Hook,
     /** What answers about the review of a pull request. */
     graphql: undefined as ((request: Request) => Promise<Response>) | undefined,
     /** What answers about issues and about one pull request. */
@@ -123,7 +127,10 @@ export function openForge(root: string, repo: string, token: string) {
       sha: git(bare, "rev-parse", pull.head),
       repo: { full_name: repo },
     },
-    base: { ref: pull.base, sha: git(bare, "rev-parse", pull.base) },
+    base: {
+      ref: pull.base,
+      sha: state.recordedBase ?? git(bare, "rev-parse", pull.base),
+    },
   });
 
   async function rest(request: Request, path: string, search: string) {
@@ -137,7 +144,10 @@ export function openForge(root: string, repo: string, token: string) {
     const pull = state.pulls.find(
       ({ number }) => path === `/repos/${repo}/pulls/${number}`,
     );
-    if (pull && request.method === "GET") return Response.json(shown(pull));
+    if (pull && request.method === "GET") {
+      await state.beforeRoundRead();
+      return Response.json(shown(pull));
+    }
     if (path !== `/repos/${repo}/pulls`)
       return Response.json({}, { status: 404 });
     if (request.method === "GET") {
@@ -158,16 +168,21 @@ export function openForge(root: string, repo: string, token: string) {
     return Response.json(shown(opened), { status: 201 });
   }
 
-  const basic = Buffer.from(`x-access-token:${token}`).toString("base64");
+  /** The token of a request, which git sends as a password. */
+  function tokenOf(authorization: string | null): string {
+    const [scheme, value = ""] = (authorization ?? "").split(" ");
+    return scheme === "Basic"
+      ? Buffer.from(value, "base64").toString().replace("x-access-token:", "")
+      : value;
+  }
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
     idleTimeout: 120,
     async fetch(request) {
       const { pathname, search } = new URL(request.url);
-      const given = request.headers.get("authorization");
-      const isKnown = given === `Bearer ${token}` || given === `Basic ${basic}`;
-      if (!isKnown || state.refusesToken)
+      const given = tokenOf(request.headers.get("authorization"));
+      if (!state.isKnown(given) || state.refusesToken)
         return Response.json({}, { status: 401 });
       if (pathname.startsWith("/api/v3/"))
         return await rest(request, pathname.slice("/api/v3".length), search);

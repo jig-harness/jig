@@ -150,9 +150,10 @@ followup:
       check_command: bun scripts/ledger-check.ts
 ```
 
-The follow-up reads them from the integration branch's committed file when
-the clone has it, so a pull request's own change to them does not decide
-its preview. It also reads `changelog.file` (the release arm),
+The follow-up fetches the integration branch and reads them from its
+committed file, so a pull request's own change to them does not decide its
+follow-up or preview. When the branch cannot be read, the follow-up stops
+and changes nothing. It also reads `changelog.file` (the release arm),
 `repository.base_branch`, `pull_requests.branch_name` and
 `pull_requests.base_rules` (the facts), `issue_tracker` (the item's key),
 `drive.validation_plan_command` or `drive.change_areas_catalog` (the change

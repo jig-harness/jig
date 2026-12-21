@@ -29,6 +29,7 @@ export interface MergeFileEvidence {
   /** From the governed read of policy on the default branch. */
   readonly protectedGlobs: readonly string[];
   readonly checkRequired: boolean;
+  readonly whenReady?: boolean;
 }
 
 export interface MergePolicy {
@@ -67,6 +68,10 @@ export interface ReviewPoint {
 }
 
 export interface PullReadinessFacts {
+  readonly headBranch?: {
+    readonly name: string;
+    readonly repositoryId: string;
+  };
   readonly fingerprint?: string;
   /** Null when the governed comparison could not be read in full. */
   readonly changedFiles?: {
@@ -93,6 +98,11 @@ export interface PullReadinessFacts {
 }
 
 export interface PullJudgment {
+  readonly headBranch?: PullReadinessFacts["headBranch"];
+  readonly checkDetails?: readonly Pick<
+    PullCheck,
+    "name" | "required" | "status"
+  >[];
   readonly fingerprint?: string;
   readonly changedFiles?: NonNullable<PullReadinessFacts["changedFiles"]>;
   readonly files?: MergeFileEvidence;
@@ -100,7 +110,7 @@ export interface PullJudgment {
   readonly checks: "queued" | "failed" | "passed" | null;
 }
 
-function activeReviews(events: readonly Review[]) {
+export function activeReviews(events: readonly Review[]) {
   const active = new Map<string, Review>();
   for (const event of events) {
     if (event.action === "approved" || event.action === "changes-requested")

@@ -22,7 +22,7 @@ import { verifyBindings } from "../../../packages/hub/src/program/restore-bindin
 import { readSources } from "../../../packages/hub/src/program/sources-config.ts";
 import { git } from "../../plugin/artifact.ts";
 import { APP, OWNER, PERSON, REGISTRY } from "../harness/github-estate.ts";
-import { Desk, MERGED, SLUG } from "../harness/local-scripts.ts";
+import { Desk, MERGED, servesOrigin, SLUG } from "../harness/local-scripts.ts";
 import { agentLog, planAgent } from "../harness/session.ts";
 import {
   type Home,
@@ -132,6 +132,7 @@ describe.skipIf(
     const dir = join(suite.scratch, "clones", `c${made++}`);
     git(suite.scratch, ["clone", "-q", upstream, dir]);
     git(dir, ["remote", "set-url", "origin", ORIGIN]);
+    servesOrigin(dir, upstream);
     return { dir, home: at };
   }
 

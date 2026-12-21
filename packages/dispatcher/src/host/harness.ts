@@ -21,12 +21,15 @@ import {
   isWorkerRefusedReply,
   type PickupExecuteOrder,
   type PickupProposedReply,
+  type ErrorEnvelope,
   type ReviewProposedReply,
   type ReviewRespondOrder,
   type WorkerCancelNotice,
+  type WorkerRefusedReply,
 } from "@jig/protocol/contract";
-import { randomId } from "@jig/protocol/hub-client";
+import { type HostClock, randomId } from "@jig/protocol/hub-client";
 import {
+  type Group,
   nameProcess,
   type ProcessName,
   ProgramFailed,
@@ -39,6 +42,8 @@ export const CLEANUP_MS = 15_000;
 const SIGNAL_MS = 5_000;
 const HANDSHAKE_MS = 10_000;
 const FRAME_LIMIT = 1 << 20;
+/** The exit code of a harness that was killed, as a shell gives it. */
+const KILLED = 137;
 
 export interface HarnessRelease {
   readonly program: string;
@@ -78,9 +83,26 @@ export type Answer =
       readonly kind: "proposed";
       readonly proposal: Proposal;
     }
-  | { readonly kind: "refused"; readonly code: string; readonly reason: string }
+  | {
+      readonly kind: "refused";
+      readonly code: string;
+      readonly reason: string;
+      /** When to try again, if the harness said so. */
+      readonly retryAtMs?: number;
+    }
   /** The session ended without a word. */
   | { readonly kind: "ended" };
+
+function refusalOf({ payload, meta }: WorkerRefusedReply | ErrorEnvelope) {
+  const { code, reason } = payload;
+  const { serverTimeMs = 0, retryMs = null } = meta ?? {};
+  return {
+    kind: "refused" as const,
+    code,
+    reason,
+    ...(retryMs === null ? {} : { retryAtMs: serverTimeMs + retryMs }),
+  };
+}
 
 /** The frames of a program's output, one at a time. */
 function frameReader(output: NodeJS.ReadableStream) {
@@ -137,8 +159,13 @@ export async function startHarness(
   release: HarnessRelease,
   cwd: string,
   signIn: Readonly<Record<string, string>> = {},
+  apart?: { readonly group: Group; readonly clock: HostClock },
 ) {
-  const child = spawn(release.program, ["stdio"], {
+  const { program } = release;
+  const [command = program, ...args] = apart?.group.within(program, [
+    "stdio",
+  ]) ?? [program, "stdio"];
+  const child = spawn(command, args, {
     cwd,
     env: { ...process.env, ...signIn },
     stdio: ["pipe", "pipe", "inherit"],
@@ -207,8 +234,7 @@ export async function startHarness(
         if (payload.workId === workId && payload.attempt === attempt)
           return { kind: "proposed", proposal: payload };
       } else if (isWorkerRefusedReply(frame) || isErrorEnvelope(frame)) {
-        const { code, reason } = frame.payload;
-        return { kind: "refused", code, reason };
+        return refusalOf(frame);
       }
     }
   }
@@ -259,8 +285,8 @@ export async function startHarness(
     },
 
     /** Wait for the session's end, by force if it must be, and return its exit
-     * code. The harness exits only after it ended what it started, so without
-     * an exit code nobody knows what still runs. */
+     * code. The harness exits only after it ended what it started. One that was
+     * killed did not, and then only its group can say that nothing still runs. */
     async end(): Promise<number> {
       child.stdin.end();
       let code = await within(exited, CLEANUP_MS + 1_000);
@@ -272,6 +298,8 @@ export async function startHarness(
         child.kill("SIGKILL");
         code = await exited;
       }
+      await apart?.group.clear(apart.clock);
+      if (code === null && apart) return KILLED;
       if (code === null)
         throw new StillRunning(
           "The harness was killed, so its agent may still run",

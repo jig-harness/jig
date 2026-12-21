@@ -61,12 +61,8 @@ export class CommandTokens {
     choice("human-cli", "Command line"),
     choice("human-mcp", "Private tools (MCP)"),
   );
-  readonly #access = h(
-    "select",
-    "",
-    choice("read", "Read only"),
-    choice("operate", "Read and operate"),
-  );
+  readonly #access = h("select", "", choice("read", "Read only"));
+  readonly #operate = choice("operate", "Read and operate");
   readonly #hours = h(
     "select",
     "",
@@ -129,6 +125,14 @@ export class CommandTokens {
       this.#tokens = undefined;
     }
     const { authority } = state;
+    const canOperate =
+      authority?.capabilities.includes("work.operate") ?? false;
+    if (canOperate && !this.#operate.parentElement)
+      this.#access.append(this.#operate);
+    if (!canOperate && this.#operate.parentElement) {
+      this.#access.value = "read";
+      this.#operate.remove();
+    }
     this.root.hidden = authority?.principalKind !== "human";
     const live = state.phase === "live" && !this.root.hidden;
     if (live === this.#live && this.#tokens) return;

@@ -1,49 +1,6 @@
-// Scope: what the Antigravity harness tests share: the fake `agy` wrapper, its
-// plan and log, the files and envelope of a good read-only review, and the
-// host admission that matches the suite's order.
-import {
-  chmodSync,
-  existsSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { join } from "node:path";
-import { isRecord } from "../../../plugin/shared/guards.ts";
-import { Defect } from "../../../plugin/shared/outcome.ts";
-import type { AgyFixturePlan } from "./antigravity-program.ts";
-
-const AGY_FIXTURE = join(import.meta.dir, "antigravity-program.ts");
+// Scope: what the Antigravity harness tests share: the files and envelope of
+// a good read-only review.
 export const THREAD = { threadId: "t1", threadRevision: 2 };
-
-export function writeAgyWrapper(dir: string): string {
-  const program = join(dir, "agy");
-  writeFileSync(
-    program,
-    `#!/bin/sh\nexec '${process.execPath}' --no-env-file --config=/dev/null '${AGY_FIXTURE}' '${dir}' "$@"\n`,
-  );
-  chmodSync(program, 0o755);
-  return program;
-}
-
-export function planAgy(dir: string, plan: AgyFixturePlan): void {
-  writeFileSync(join(dir, "plan.json"), JSON.stringify(plan));
-  rmSync(join(dir, "log.jsonl"), { force: true });
-}
-
-export function readAgyLog(dir: string): Record<string, unknown>[] {
-  const path = join(dir, "log.jsonl");
-  if (!existsSync(path)) return [];
-  return readFileSync(path, "utf8")
-    .trimEnd()
-    .split("\n")
-    .filter((line) => line !== "")
-    .map((line) => {
-      const entry: unknown = JSON.parse(line);
-      if (!isRecord(entry)) throw new Defect(`not a log entry: ${line}`);
-      return entry;
-    });
-}
 
 export function reviewFiles(withPatch = false): Record<string, string> {
   const artifacts = [
@@ -85,24 +42,3 @@ export const SUCCESS_STDOUT = JSON.stringify({
     total_tokens: 505,
   },
 });
-
-/** The admission a host hands over for the suite's order (session.ts). */
-export function hostAdmission(
-  profileDir: string,
-  edit: Readonly<Record<string, unknown>> = {},
-): string {
-  return JSON.stringify({
-    schema: "jig-antigravity-admission/v1",
-    workId: "w7",
-    attempt: 3,
-    repo: "acme/app",
-    stage: "review.respond",
-    model: "gemini-4-neon-high",
-    billingRoute: "personal-seat",
-    opaqueSeatHandle: "seat-sha256:aaaaaaaaaaaaaaaa",
-    profileDir,
-    seatGrantRevision: 4,
-    grantExpiresAtMs: Temporal.Now.instant().epochMilliseconds + 600_000,
-    ...edit,
-  });
-}
