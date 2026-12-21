@@ -1471,7 +1471,12 @@ acceptance bar.
   listener and its tunnel remain dedicated exclusively to `/webhooks/<source>`.
 - **Multi-tenant hubs across unrelated organizations.** One hub continues to
   serve one person or one organization, per
-  [control-plane.md](control-plane.md#what-the-hub-is).
+  [control-plane.md](control-plane.md#what-the-hub-is). One person's several
+  organizations and GitHub accounts are one hub's scope, not tenants: the hub
+  holds one credential per GitHub owner (an installation of its GitHub App,
+  or a token of that owner), reads and publishes for each repository with its
+  owner's credential only, and refuses a repository whose owner has none
+  ([ADR-0016 v1.14](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-21--one-persons-several-github-owners-are-one-hubs-scope-v114)).
 
 ## Review
 

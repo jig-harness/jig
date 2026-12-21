@@ -19,7 +19,13 @@ import { Unanswered } from "../publisher/problem.ts";
 import type { PublicationClaim } from "../publisher/proposal.ts";
 import { publisherDirectory } from "../publisher/publications.ts";
 import { hubResults } from "../publisher/results.ts";
-import { readSettings, storedToken, tokenUse } from "../publisher/settings.ts";
+import {
+  checkTokens,
+  onlyTokenFile,
+  readSettings,
+  tokenUse,
+  SettingsProblem,
+} from "../publisher/settings.ts";
 import type { Finished, HostPorts } from "./attempt.ts";
 import type { HostConfig } from "./config.ts";
 import type { HostHub } from "./hub.ts";
@@ -106,7 +112,7 @@ export function hostEffects(
 ): Effects {
   const { instance: instanceId, state } = config;
   const settings = readSettings(config.publisherFile);
-  storedToken(settings.tokenFile);
+  checkTokens(settings);
   if (settings.dashboardApproval) hub.enablePublicationEvents();
   const decisions = new Map<string, WorkPublicationApprovedEvent>();
   const keyOf = ({ workId, attempt }: { workId: string; attempt: number }) =>
@@ -207,7 +213,7 @@ export function hostEffects(
       ? [
           settings.merge.browserState,
           settings.merge.frontSecretFile,
-          settings.merge.tokenFile ?? settings.tokenFile,
+          settings.merge.tokenFile ?? onlyTokenFile(settings),
         ]
       : []),
     ...Object.values(settings.linear ?? {}).map(({ tokenFile }) => tokenFile),
@@ -249,7 +255,8 @@ export function hostEffects(
       const record = await publisher
         .conflictRefusal({ claim, signal }, afterAdmission)
         .catch((error: unknown) => {
-          if (error instanceof Unanswered)
+          // Another owner's work goes on when this one's token cannot be used.
+          if (error instanceof Unanswered || error instanceof SettingsProblem)
             throw new ProgramFailed(error.message);
           throw error;
         });

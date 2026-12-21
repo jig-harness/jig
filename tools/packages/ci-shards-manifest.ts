@@ -83,8 +83,14 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
       {
         kind: "walkthrough",
         parallel: 1,
-        files: ["tools/packages/repair-base.test.ts"],
+        files: [
+          "tools/packages/first-run-owners.test.ts",
+          "tools/packages/repair-base.test.ts",
+        ],
         requiredCases: {
+          "tools/packages/first-run-owners.test.ts": [
+            "take an issue of each owner to a draft with that owner's tokens alone",
+          ],
           "tools/packages/repair-base.test.ts": [
             "review repair with a recorded base SHA: advance",
             "review repair with a recorded base SHA: rewrite",
@@ -92,6 +98,7 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
             "a conflict never launches an agent for a stale offer",
             "a conflict never launches an agent for a base advance during admission",
             "a conflict never launches an agent for a retarget during admission",
+            "a token that is lost during admission ends its own attempt and not the host",
             "a round waits when the live policy newly protects its file during the agent run",
             "a round waits when the live policy newly protects its file after push admission",
             "a repair against an advancing base pushes at most once when killed before reservation",
