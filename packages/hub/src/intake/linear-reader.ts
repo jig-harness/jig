@@ -30,6 +30,8 @@ export interface LinearReaderOptions extends GovernedSource {
   readonly forge?: LinkedForge;
   /** Target repository ID per team ID, when configured for Work and offers. */
   readonly teamRepositories?: ReadonlyMap<string, string>;
+  /** Pays for due issue reads when the hour has a share for deliveries. */
+  readonly deliveryBudgetKey?: string;
 }
 
 export interface LinearReader extends SourceReader {
@@ -261,10 +263,21 @@ export function createLinearReader(options: LinearReaderOptions): LinearReader {
       trackerNamespace: teamId,
     }) as const;
 
-  const open = (teamId: string, signal?: AbortSignal): Session => ({
+  const background = {
+    ...options,
+    budgetKey: options.backgroundBudgetKey ?? options.budgetKey,
+  };
+  const urgent = { ...options, priority: true };
+  const delivery = { ...urgent, budgetKey: options.deliveryBudgetKey };
+
+  const open = (
+    teamId: string,
+    signal?: AbortSignal,
+    source: GovernedSource = background,
+  ): Session => ({
     organizationId,
     teamId,
-    pages: startRead(options, subject(teamId), signal),
+    pages: startRead(source, subject(teamId), signal),
   });
 
   return {
@@ -273,17 +286,28 @@ export function createLinearReader(options: LinearReaderOptions): LinearReader {
         ? subject(namespace)
         : undefined;
     },
-    async read(target, signal) {
+    // A listing reads what it found itself, so a due target is one that a
+    // delivery or a report named.
+    isManaged: () => options.deliveryBudgetKey !== undefined,
+    async read(target, signal, priority) {
       const parsed =
         target.partition === partition ? parseTarget(target) : undefined;
-      return parsed?.kind === "issue" && parsed.namespace !== null
-        ? await readIssue(
-            open(parsed.namespace, signal),
-            parsed.itemId,
-            forge,
-            teamRepositories?.get(parsed.namespace),
-          )
-        : unread("outside-scope");
+      if (parsed?.kind !== "issue" || parsed.namespace === null)
+        return unread("outside-scope");
+      const { itemId, namespace } = parsed;
+      const readFrom = (source: GovernedSource) =>
+        readIssue(
+          open(namespace, signal, source),
+          itemId,
+          forge,
+          teamRepositories?.get(namespace),
+        );
+      if (priority !== "repair")
+        return await readFrom(priority === "pickup" ? urgent : background);
+      const answer = await readFrom(delivery);
+      return !answer.ok && answer.failure.code === "budget-exhausted"
+        ? await readFrom({ ...background, priority: true })
+        : answer;
     },
     async openIssues(teamId, cursor, signal) {
       return await listOpenIssues(open(teamId, signal), cursor);

@@ -20,7 +20,6 @@ import { repoPartition, trackerPartition } from "../storage/records.ts";
 import type {
   CoverageGapReason,
   InventoryScope,
-  SourceTarget,
 } from "../storage/source-model.ts";
 import {
   commitFacts,
@@ -29,8 +28,8 @@ import {
   pullFacts,
 } from "./github-facts.ts";
 import { baseAt, baseProblem } from "./github-base.ts";
-import { type HubMark, hubMarkOf } from "./github-hub-mark.ts";
-import { readRepositoryIcon, type RepoIconResult } from "./github-repo-icon.ts";
+import { hubMarkOf } from "./github-hub-mark.ts";
+import { readRepositoryIcon } from "./github-repo-icon.ts";
 import {
   failedListedPriority,
   issuePriority,
@@ -41,7 +40,6 @@ import {
 } from "./github-priority.ts";
 import {
   FOLLOWUP_THREADS_QUERY,
-  type FollowupThreads,
   followupThreadsOf,
 } from "./github-followup-threads.ts";
 import {
@@ -65,6 +63,13 @@ import {
   reviewPoints,
 } from "./github-readiness.ts";
 import { createReviewPermissionCache } from "./github-review-permission.ts";
+import type {
+  GithubReader,
+  GithubReaderOptions,
+  GithubRepository,
+  ListedIssues,
+  ManagedBase,
+} from "./github-reader-types.ts";
 import {
   answerErrors,
   below,
@@ -76,14 +81,12 @@ import {
   withoutFailed,
 } from "./graphql.ts";
 import {
-  type GovernedSource,
   type InventoryAnswer,
   type PageReader,
   type PageRequest,
   type ReadOutcome,
   type SourceAnswer,
   type SourcePage,
-  type SourceReader,
   startRead,
   type TargetAnswer,
   unread,
@@ -96,25 +99,13 @@ import {
 } from "./targets.ts";
 import { commitSha, itemNumber, type Json, stableId } from "./values.ts";
 
-/** One repository this reader may ask about. Its IDs decide; its name only
- * addresses the query and may go out of date. */
-export interface GithubRepository {
-  readonly repositoryId: string;
-  readonly ownerId: string;
-  readonly owner: string;
-  readonly name: string;
-  readonly baseBranch?: string;
-}
-
-export interface GithubReaderOptions extends GovernedSource {
-  readonly forgeId: string;
-  readonly repositories: readonly GithubRepository[];
-  readonly comparisonFiles?: boolean;
-  readonly budgetFor?: (repositoryId: string, priority: boolean) => string;
-  readonly tracksReadiness?: (repo: string, number: number) => boolean;
-  /** A pull request that carries the mark of a Hub, this one or another. */
-  readonly onHubMark?: (mark: HubMark) => Promise<void>;
-}
+export type {
+  GithubReader,
+  GithubReaderOptions,
+  GithubRepository,
+  ListedIssues,
+  ManagedBase,
+} from "./github-reader-types.ts";
 
 /** The most pages one item may take before its read counts as incomplete. */
 const MAX_PAGES = 20;
@@ -701,54 +692,6 @@ async function listItems(
     : unread("incomplete-read");
 }
 
-/** One page of the open issues of a repository, newest change first. */
-export interface ListedIssues {
-  readonly issues: readonly {
-    readonly itemId: string;
-    readonly updatedAtMs: number;
-    /** All its labels, or null when the source did not list them all. */
-    readonly labels: readonly string[] | null;
-    readonly priority?: number | null;
-  }[];
-  readonly next: string | null;
-}
-
-export interface ManagedBase {
-  readonly baseBranch: string;
-  readonly baseSha: string;
-}
-
-export interface GithubReader extends SourceReader {
-  followupThreads(
-    repositoryId: string,
-    number: number,
-    mergeSha: string,
-    signal: AbortSignal,
-  ): Promise<FollowupThreads | undefined>;
-  readPulls(
-    repositoryId: string,
-    targets: readonly SourceTarget[],
-    signal?: AbortSignal,
-  ): Promise<readonly ReadOutcome<TargetAnswer>[]>;
-  openIssues(
-    repositoryId: string,
-    cursor: string | null,
-    signal?: AbortSignal,
-  ): Promise<ReadOutcome<ListedIssues>>;
-  /** The name and tip of the managed or default branch. */
-  base(
-    repository: GithubRepository,
-    signal?: AbortSignal,
-  ): Promise<ReadOutcome<ManagedBase>>;
-  /** The last verified managed or default branch observed for `repository`. */
-  knownBase?(repository: GithubRepository): ManagedBase | undefined;
-  /** Read the repository's visual icon (`repository.icon` or conventional path). */
-  repoIcon?(
-    repositoryId: string,
-    signal?: AbortSignal,
-  ): Promise<ReadOutcome<RepoIconResult>>;
-}
-
 async function listOpenIssues(
   { pages, repository }: Session,
   cursor: string | null,
@@ -845,17 +788,23 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
     signal?: AbortSignal,
     origin?: Parameters<typeof startRead>[3],
     priority = false,
+    delivery = false,
   ) => ({
     forgeId,
     repository,
     pages: startRead(
       {
         ...options,
-        budgetKey: options.budgetFor?.(repository.repositoryId, priority),
+        budgetKey: delivery
+          ? options.deliveryBudgetKey
+          : options.budgetFor?.(repository.repositoryId, priority),
         backgroundBudgetKey: options.budgetFor?.(
           repository.repositoryId,
           false,
         ),
+        transport: delivery
+          ? (request) => options.transport({ ...request, priority: false })
+          : options.transport,
         priority,
       },
       subject(repository),
@@ -901,6 +850,10 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
     },
     isManaged(target) {
       const parsed = parseTarget(target);
+      if (parsed?.kind === "issue")
+        return Boolean(
+          options.deliveryBudgetKey && options.relabelled?.(target),
+        );
       const repository = repositoryOf(
         target.partition,
         targetNamespace(target),
@@ -922,7 +875,13 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
       );
       if (!parsed || !repository) return unread("outside-scope");
       return await readTarget(
-        open(repository, signal, undefined, priority !== undefined),
+        open(
+          repository,
+          signal,
+          undefined,
+          priority !== undefined,
+          priority === "repair" && parsed.kind === "issue",
+        ),
         parsed,
         options.tracksReadiness,
       );

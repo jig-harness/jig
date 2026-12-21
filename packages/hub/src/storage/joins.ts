@@ -16,6 +16,7 @@ import {
   insertEvent,
   type JoinApproval,
   keyIsEnrolled,
+  latestEvent,
   openJoins,
   readEnrollment,
   readEnrollments,
@@ -24,6 +25,7 @@ import {
   type StoredJoin,
   writeEnrollment,
 } from "./enrollment-records.ts";
+import { settleApprovedHostName } from "./host-names.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import { canonicalJson } from "./records.ts";
 
@@ -56,6 +58,7 @@ export interface ApproveJoin {
   readonly rejoinHostId?: string;
   readonly newHostId: string;
   readonly redeemChallenge: string;
+  readonly generateLabel?: () => string;
   readonly actor: string;
 }
 
@@ -118,6 +121,7 @@ function approvalOf(
   tx: Queries,
   join: StoredJoin,
   input: ApproveJoin,
+  recoveryEpoch: number,
   nowMs: number,
 ) {
   const { ownerEligible, actor, redeemChallenge, rejoinHostId } = input;
@@ -141,12 +145,21 @@ function approvalOf(
     )
   )
     return refuse("host-conflict");
+  const label = settleApprovedHostName(tx, {
+    join,
+    rejoinHostId,
+    recoveryEpoch,
+    nowMs,
+    generateLabel: input.generateLabel,
+  });
+  if (!label) return refuse("host-conflict");
   return {
     ...changed,
     approval: {
       hostId,
       generation,
       scope,
+      label,
       actor,
       redeemChallenge,
       ownerEligible,
@@ -307,7 +320,7 @@ export function joinOperations(
             status: attempts >= MAX_FAILURES ? "denied" : "pending",
           });
         }
-        const granted = approvalOf(tx, join, input, nowMs);
+        const granted = approvalOf(tx, join, input, recoveryEpoch, nowMs);
         return granted.ok
           ? save({ ...join, status: "approved", approval: granted.approval })
           : granted;
@@ -328,8 +341,8 @@ export function joinOperations(
         if (!open) return refuse("not-found");
         const { join, approval } = open;
         const { hostId, generation, ownerEligible, scope } = approval;
-        const { keyFingerprint, publicKey, role, hostKind, totalSlots, label } =
-          join;
+        const { keyFingerprint, publicKey, role, hostKind, totalSlots } = join;
+        const label = approval.label ?? join.label;
         if (enrollmentConflict(tx, approval, keyFingerprint, nowMs))
           return refuse("host-conflict");
         if (
@@ -389,6 +402,22 @@ export function joinOperations(
           VALUES ('directory',${hostId},${hostKind},${totalSlots},${enrollment.grantRevision},1,${profile})
           ON CONFLICT(p,host_id) DO UPDATE SET host_kind=excluded.host_kind,slots=excluded.slots,
             revision=excluded.revision,config_rev=config_rev+1,profile=excluded.profile`);
+        const priorLabel = latestEvent<{ version: 1; label: string }>(
+          tx,
+          "host-label",
+          hostId,
+        );
+        if (priorLabel && priorLabel.record.label !== label) {
+          insertEvent(
+            tx,
+            "host-label",
+            hostId,
+            priorLabel.revision + 1,
+            hostId,
+            nowMs,
+            { version: 1, label },
+          );
+        }
         return { ...changed, enrollment };
       });
     },

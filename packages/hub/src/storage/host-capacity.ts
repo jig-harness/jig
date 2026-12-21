@@ -14,6 +14,11 @@ import {
   latestEvent,
   readEnrollment,
 } from "./enrollment-records.ts";
+import {
+  cleanHostName,
+  currentHostLabel,
+  takenHostNames,
+} from "./host-names.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import {
   decidedNow,
@@ -58,6 +63,7 @@ function workload(read: Queries, hostId: string, nowMs: number) {
 export function hostCapacityStorage(
   read: Queries,
   mutate: RecoveryMutation,
+  recoveryEpoch: number,
   now: () => number,
 ) {
   return {
@@ -72,11 +78,33 @@ export function hostCapacityStorage(
         ...workload(read, hostId, nowMs),
       }));
     },
+    hostRecord(hostId: string) {
+      return readQuery(() => {
+        const enrollment = readEnrollment(read, hostId);
+        if (!enrollment) return undefined;
+        return {
+          hostId: enrollment.hostId,
+          hostKind: enrollment.hostKind,
+          status: enrollment.status,
+          label: currentHostLabel(read, enrollment),
+        };
+      });
+    },
     renameHost(input: { hostId: string; label: string; nowMs: number }) {
       return mutate("directory", [], (tx) => {
         if (readEnrollment(tx, input.hostId)?.status !== "active")
           return refuse("not-found");
         const decision = decidedNow(input, now);
+        const label = cleanHostName(decision.label);
+        if (!label || Array.from(label).length > 128)
+          return refuse("host-conflict");
+        const taken = takenHostNames(
+          tx,
+          recoveryEpoch,
+          decision.nowMs,
+          decision.hostId,
+        );
+        if (taken.has(label.toLowerCase())) return refuse("host-conflict");
         const prior = latestEvent(tx, "host-label", decision.hostId);
         insertEvent(
           tx,
@@ -85,7 +113,7 @@ export function hostCapacityStorage(
           (prior?.revision ?? 0) + 1,
           decision.hostId,
           decision.nowMs,
-          { version: 1, label: decision.label },
+          { version: 1, label },
         );
         return changed;
       });

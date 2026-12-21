@@ -206,12 +206,12 @@ test("a line tells what an issue waits for and who has it", () => {
     "No dependencies",
   ]);
   expect(said(view, ".rq-host")).toEqual([
-    "UnclaimedOffered",
-    "UnclaimedOn hold",
-    "UnclaimedStopped",
-    "Unclaimed",
-    "Unknown",
-    "On a host",
+    "Offered",
+    "WaitingOn hold",
+    "WaitingStopped",
+    "Waiting",
+    "Waiting",
+    "Waiting",
   ]);
   expect(said(view, ".rq-priority")).toEqual(["Urgent priority"]);
   // The column names the time, or the line itself where there is no column.

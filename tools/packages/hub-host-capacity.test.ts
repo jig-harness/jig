@@ -86,7 +86,7 @@ test("the Hub pages named hosts, keeps an unreported host distinct from zero, an
       }),
       expect.objectContaining({
         hostId: unreported.hostId,
-        displayName: `Host ${unreported.hostId.slice(0, 8)}`,
+        displayName: expect.stringMatching(/^host-[a-z0-9]{4}$/),
         usedSlots: null,
         availableSlots: null,
         totalSlots: null,

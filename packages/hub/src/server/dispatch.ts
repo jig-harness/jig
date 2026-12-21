@@ -35,6 +35,7 @@ import {
   replyTraceId,
   withoutHostCapacityReason,
   withoutViewerTiming,
+  withoutWorkRanOn,
 } from "./reply.ts";
 import {
   bodyLimit,
@@ -323,9 +324,10 @@ async function dispatchMessage(
   const answer =
     local ?? (await replyForRoute(context, request, route.name, correlation));
   const timed = request.workTiming ? answer : withoutViewerTiming(answer);
-  const reply = request.hostCapacityReason
+  const withReason = request.hostCapacityReason
     ? timed
     : withoutHostCapacityReason(timed);
+  const reply = request.workRanOn ? withReason : withoutWorkRanOn(withReason);
   checkReply(reply, route, correlation.replyTo);
   return tool
     ? {
@@ -417,6 +419,7 @@ async function authenticateRequest(
       headers.get("accept") === VIEWER_ICONS_ACCEPT,
     repoIcons: headers.get("accept") === VIEWER_ICONS_ACCEPT,
     hostCapacityReason: headers.get("x-jig-host-capacity-reason") === "1",
+    workRanOn: headers.get("x-jig-work-ran-on") === "1",
     ...deliveryHint(listener, headers),
     message: undefined,
     rawBody,

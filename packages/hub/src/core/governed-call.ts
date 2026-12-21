@@ -337,12 +337,15 @@ async function sendOnce<Value>(
   deps: GovernedDependencies,
   request: CallRequest<Value>,
   registration: KeyRegistration,
+  reservation: Reservation,
 ): Promise<SendAttempt<Value>> {
-  const sent = await bounded(deps.clock, request.deadline, (signal) =>
-    request.send({
-      destination: registration.destination,
-      deadline: boundDeadline(request.deadline, signal),
-    }),
+  const sent = await bounded(deps.clock, request.deadline, async (signal) =>
+    reservation.canSend?.() === false
+      ? ({ kind: "refused", code: "local-contention", unsent: true } as const)
+      : request.send({
+          destination: registration.destination,
+          deadline: boundDeadline(request.deadline, signal),
+        }),
   );
   if (sent.kind === "cancelled" || sent.kind === "deadline")
     return { end: sent.kind };
@@ -496,7 +499,7 @@ async function completeCall<Value>(
   admitted: BreakerRecord,
   reservation: Reservation,
 ): Promise<CallOutcome<Value>> {
-  const sent = await sendOnce(deps, request, registration);
+  const sent = await sendOnce(deps, request, registration, reservation);
   const result = sent.end === "done" ? sent.result : "thrown";
   const sentRequest =
     result === "thrown" || result.kind !== "refused" || !result.unsent;
@@ -522,14 +525,7 @@ async function completeCall<Value>(
   return outcome;
 }
 
-/**
- * One ordinary attempt. A held key refuses at once with zero requests, charging
- * nothing and counting nothing. A closed key reserves the budget, checks again
- * that it may send (another call may have opened the hold meanwhile, and a refusal
- * then refunds the reservation), sends once, settles the reservation as sent and,
- * on an exhausted remote failure, opens the hold if the key is still the closed
- * revision the call was admitted under.
- */
+/** Reserve, recheck admission, send once and settle the charge. */
 export async function governedCall<Value>(
   deps: GovernedDependencies,
   request: CallRequest<Value>,
@@ -796,9 +792,13 @@ async function sendProbe(
   registration: KeyRegistration,
   grant: GrantedPermit,
   probeDeadline: Deadline,
+  reservation: Reservation,
 ): Promise<{ sent: boolean; result: ProbeResult }> {
   const remaining = probeDeadline.remainingMs();
-  if (!maySendProbe(deps, request, grant, probeDeadline, remaining))
+  if (
+    !maySendProbe(deps, request, grant, probeDeadline, remaining) ||
+    reservation.canSend?.() === false
+  )
     return { sent: false, result: { kind: "cancelled" } };
   const deadline = startDeadline(deps.clock, {
     allowancesMs: [remaining],
@@ -820,12 +820,7 @@ async function sendProbe(
   return { sent: true, result: stale ? { kind: "cancelled" } : result };
 }
 
-/**
- * One recovery probe for a held key, with exactly one send and no retry. Refusals
- * (untrusted time, no safe check, a spent budget, not due) keep the hold intact and
- * are charged nothing. A granted probe reserves the same budget as any attempt and
- * settles it once, even when its own settlement turns out stale.
- */
+/** Run one recovery probe and settle it without retrying its send. */
 export async function runProbe(
   deps: GovernedDependencies,
   request: ProbeRequest,
@@ -855,6 +850,7 @@ export async function runProbe(
     admitted.value,
     granted.value,
     deadline,
+    reserved.value,
   );
   const reconciliation = await settleReservation(
     deps,

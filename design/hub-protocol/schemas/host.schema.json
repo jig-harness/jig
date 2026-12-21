@@ -2435,7 +2435,8 @@
                     "stopped",
                     "host-shutdown",
                     "refused-before-launch",
-                    "tracker-rate-limited"
+                    "tracker-rate-limited",
+                    "source-ineligible"
                   ]
                 }
               }

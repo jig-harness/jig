@@ -5,16 +5,28 @@ const RESERVE_SHARE = 5;
 /** GitHub's windows last an hour, so no answer may pause reads for longer. */
 const LONGEST_MS = 3_600_000;
 
-export function githubShares(limit: number, ids: readonly string[]) {
+export function githubShares(
+  limit: number,
+  ids: readonly string[],
+  webhooks = false,
+) {
   const reserve = Math.ceil(limit / RESERVE_SHARE);
   const probes = Math.min(
     Math.max(0, limit - reserve - 1),
     Math.max(1, Math.floor(limit / 100)),
   );
-  const background = limit - reserve - probes;
+  const available = limit - reserve - probes;
+  const delivery = webhooks
+    ? Math.min(
+        Math.max(0, available - ids.length),
+        Math.max(1, Math.floor(limit / 10)),
+      )
+    : 0;
+  const background = available - delivery;
   return {
     reserve,
     probes,
+    delivery,
     repositories: Object.fromEntries(
       [...ids]
         .sort()

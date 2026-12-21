@@ -97,6 +97,7 @@ export function viewerHandlers(
     if (!sessionHash) throw new RequestRefusal("unauthorized");
     const ended = await hub.endSessions(access.principalId, sessionHash, all);
     if (!ended.ok) throw viewerRefusal(viewerDecisionFailure(ended));
+    context.onSessionsEnded?.(access.principalId, sessionHash, all);
     return { status: 200, message: { signedOut: true }, clearSession: true };
   }
 
