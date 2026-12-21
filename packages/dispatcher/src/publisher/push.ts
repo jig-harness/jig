@@ -128,8 +128,11 @@ export async function workflowPushProblem(
   git: Git,
 ): Promise<string | undefined> {
   if (!settings || !prepared.patchDigest) return undefined;
-  const changed = prepared.round?.merges
-    ? await git.publicationFiles(prepared.baseSha, prepared.commit)
+  // GitHub takes a workflow file without the right when another branch holds
+  // the same one, so a merge needs it only for a version of its own.
+  const { merges } = prepared.round ?? {};
+  const changed = merges
+    ? await git.joinedFiles(prepared.baseSha, merges, prepared.commit)
     : prepared.files;
   const workflows = workflowPaths(changed);
   if (workflows.length === 0) return undefined;

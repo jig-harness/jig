@@ -84,6 +84,10 @@ describe("order text names the patch commit and workflow right", () => {
     const granted = promptFor("pickup.execute", { noWorkflowPush: false });
     expect(granted).not.toContain(".github/workflows/");
 
+    // A merge has to take the base's own workflow files over.
+    const merging = promptFor("conflict.resolve", { noWorkflowPush: true });
+    expect(merging).toContain("take the base's version whole");
+
     const readOnly = promptFor("review.respond", {
       readOnly: true,
       noWorkflowPush: true,

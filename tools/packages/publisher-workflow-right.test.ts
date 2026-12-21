@@ -208,35 +208,44 @@ test("repair round changing .github/workflows without the right is refused witho
   ).toEqual([]);
 });
 
-test("conflict round bringing in a .github/workflows change without the right is refused before push", async () => {
-  await using host = publisherScratch();
-  writeAppToken(host.tokenFile, {
-    contents: "write",
-    pull_requests: "write",
-  });
-  const conflict = host.conflict({
-    theirs: () => {
-      host.remote.commit(WORKFLOW, "name: from-base\non: push\n");
-    },
-  });
-  const patch = conflict.resolved({
-    "README.md": "two and three\n",
-    [WORKFLOW]: "name: from-base\non: push\n",
-  });
-  const request = host.request(host.propose(patch), conflict.claim);
-  const ended = await host
-    .start({ settings: { approval: false } })
-    .publish(request);
+test.each([
+  ["takes over the base's own", "name: from-base\non: push\n", true],
+  ["writes its own version of a", "name: mine\non: push\n", false],
+])(
+  "conflict round that %s workflow file without the right",
+  async (_what, workflow, isPushed) => {
+    await using host = publisherScratch();
+    writeAppToken(host.tokenFile, {
+      contents: "write",
+      pull_requests: "write",
+    });
+    const conflict = host.conflict({
+      theirs: () => {
+        host.remote.commit(WORKFLOW, "name: from-base\non: push\n");
+      },
+    });
+    const patch = conflict.resolved({
+      "README.md": "two and three\n",
+      [WORKFLOW]: workflow,
+    });
+    const request = host.request(host.propose(patch), conflict.claim);
+    const ended = await host
+      .start({ settings: { approval: false } })
+      .publish(request);
 
-  expect(ended).toEqual({
-    state: "person",
-    reason: expect.stringContaining(WORKFLOW),
-  });
-  expect(host.remote.show("rev-parse", BRANCH)).toBe(conflict.head);
-  expect(
-    host.effects.effects.filter((e) => e.effectKind === "git.push"),
-  ).toEqual([]);
-});
+    expect(ended).toEqual(
+      isPushed
+        ? { state: "published", pullRequest: 41 }
+        : { state: "person", reason: expect.stringContaining(WORKFLOW) },
+    );
+    expect(host.remote.show("rev-parse", BRANCH) === conflict.head).toBe(
+      !isPushed,
+    );
+    expect(
+      host.effects.effects.filter((e) => e.effectKind === "git.push"),
+    ).toHaveLength(isPushed ? 1 : 0);
+  },
+);
 
 test("local right checks support OAuth scope cache and publisher.json without network calls", async () => {
   await using host = publisherScratch();

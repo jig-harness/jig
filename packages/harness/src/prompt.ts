@@ -144,7 +144,9 @@ ${bullets([
   "Do not push, and do not open, change or comment on a pull request or an issue. You hold no credential for it, and another program publishes what you propose after checking it.",
   ...(warnWorkflows
     ? [
-        "This installation lacks the `workflows` right and cannot push `.github/workflows/` changes; if required, refuse with `outside-scope`.",
+        order.kind === "conflict.resolve"
+          ? "This installation lacks the `workflows` right: for a `.github/workflows/` file, keep the branch's version or take the base's version whole; if neither will do, refuse with `outside-scope`."
+          : "This installation lacks the `workflows` right and cannot push `.github/workflows/` changes; if required, refuse with `outside-scope`.",
       ]
     : []),
   ...(order.kind === "conflict.resolve" && places.isIsolated === true

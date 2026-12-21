@@ -2345,7 +2345,8 @@ Set it up as root, on the machine that runs the Hub and the dispatcher:
    work order tells the agent it cannot deliver workflow changes, and the
    publisher refuses any proposal that touches `.github/workflows/` before
    trying a push—naming the file, the missing right, and how a person takes the
-   kept patch from `unpublished/<lease>` and pushes it by hand. Granting
+   kept patch from `unpublished/<lease>` and pushes it by hand. A conflict round
+   may still take the base branch's own workflow files over unchanged. Granting
    **Workflows: Read and write** on the GitHub App and adding
    `"workflows": "write"` to the publisher entry in `github-tokens.json` opens
    pushing changes under `.github/workflows/` (still gated by protected-path
