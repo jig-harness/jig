@@ -27,13 +27,15 @@ export interface QueueQuery {
   readonly order: QueueOrder;
 }
 
-/** GitHub has no state for this. Its queue is what carries the pickup label and
- * has not begun; an attempt that ended or opened a pull request has. */
+/** GitHub has no state for this. Its queue is what the Hub has offered, with or
+ * without the label, and what carries the pickup label and has not begun; an
+ * attempt that ended or opened a pull request has. */
 function queuedOnGitHub(row: ViewerRowUpdate, label: string | undefined) {
   return (
-    label !== undefined &&
-    !!row.issueLabels?.includes(label) &&
-    ["waiting", "queued", "blocked", "stopped"].includes(row.state) &&
+    (row.state === "queued" ||
+      (label !== undefined &&
+        !!row.issueLabels?.includes(label) &&
+        ["waiting", "blocked", "stopped"].includes(row.state))) &&
     !row.linkedPulls?.some(
       ({ state }) => state === "open" || state === "draft",
     ) &&
