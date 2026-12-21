@@ -52,6 +52,7 @@ import {
 import { feedChangeOf, recordFeedChange } from "./feed-changes.ts";
 import { handoverUnproven } from "./rollout-handover.ts";
 import { recoveryRows } from "./row-changes.ts";
+import { keepStatements } from "./statements.ts";
 
 export interface HubRecoveryOptions {
   readonly log: HostedRecoveryLog;
@@ -709,24 +710,6 @@ export async function rehearseRecovery(
     diagnose(options.onFailure, error, place.of(error));
     return stopped(error);
   }
-}
-
-const MAX_STATEMENTS = 500;
-
-/** Prepare each SQL text once for this connection. A list of thousands of rows
- * runs the same few statements for each of them, and preparing them again took
- * half of its time. Values are bound, so the texts are few; the bound guards
- * against one that isn't. */
-function keepStatements(reader: Database): void {
-  const prepare = reader.prepare.bind(reader);
-  const kept = new Map<string, ReturnType<typeof prepare>>();
-  reader.prepare = ((text: string) => {
-    const known = kept.get(text);
-    if (known) return known;
-    const statement = prepare(text);
-    if (kept.size < MAX_STATEMENTS) kept.set(text, statement);
-    return statement;
-  }) as typeof reader.prepare;
 }
 
 /** Fence the old coordinator before locking or consulting the local store. */
