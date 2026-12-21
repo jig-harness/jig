@@ -363,6 +363,8 @@ test("a line says how long the work runs, waits for approval or took", () => {
   // Nobody knows whether an agent that was lost still runs.
   expect(timeOf({ ...started, state: "checking" })).toBe("End unknown");
   expect(timeOf(issue)).toBe("Start unknown");
+  // So does work that ended before the Hub kept its start.
+  expect(timeOf({ ...issue, state: "blocked" })).toBe("Start unknown");
   expect(timeOf({ ...issue, state: "queued", hostId: null })).toBeUndefined();
 });
 

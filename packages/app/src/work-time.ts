@@ -64,9 +64,7 @@ export function lineTime(
   if (kind === "running") return say("Running ", time);
   if (kind === "took") return say("Took ", time);
   if (kind === "no-end") return say("End unknown");
-  return row.state === "running" && row.hostId
-    ? say("Start unknown")
-    : undefined;
+  return row.hostId ? say("Start unknown") : undefined;
 }
 
 export interface TimeFact {
