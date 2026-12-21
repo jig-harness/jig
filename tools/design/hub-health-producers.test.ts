@@ -3,10 +3,7 @@
 // fallbacks), and `cycle-time-ms` from the item's first launch to merge.
 import { strict as assert } from "node:assert";
 import { expect, test } from "bun:test";
-import {
-  effectDigest,
-  journalGenesis,
-} from "../../packages/protocol/src/effect-journal.ts";
+import { effectDigest } from "../../packages/protocol/src/effect-journal.ts";
 import type { WorkResultRequest } from "../../packages/protocol/src/contract/entry.ts";
 import { HubRefusal } from "../../packages/protocol/src/enrollment-failure.ts";
 import { hubResults } from "../../packages/dispatcher/src/publisher/results.ts";
@@ -33,12 +30,8 @@ import {
   startedHub,
   totals,
 } from "./hub-measurement-fixture.ts";
-import {
-  chainLink,
-  journal,
-  recoveryFixture,
-  runner,
-} from "./hub-storage-recovery-fixture.ts";
+import { journalTracker, settleLaunch } from "./hub-launch-fixture.ts";
+import { recoveryFixture, runner } from "./hub-storage-recovery-fixture.ts";
 import { sha } from "./hub-storage-read-fixture.ts";
 
 const list = (nodes: readonly unknown[] = []) => ({
@@ -87,129 +80,6 @@ const context = {
   observedAtMs: NOON + 5 * HOUR,
   partial: false,
 };
-
-function journalTracker() {
-  let seq = 0;
-  let prev = journalGenesis(journal);
-  return (reservationId: string, invocationId: string) => {
-    seq += 1;
-    const link = chainLink(
-      seq,
-      prev,
-      "consume-pending",
-      reservationId,
-      invocationId,
-    );
-    prev = link.entryDigest;
-    return {
-      journalTipSeq: link.seq,
-      journalTipDigest: link.entryDigest,
-      anchorExtension: [link],
-    };
-  };
-}
-
-async function settleLaunch(
-  m: MeasuredHub,
-  nextLink: ReturnType<typeof journalTracker>,
-  {
-    workId,
-    attempt,
-    leaseId,
-    reservationId,
-    invocationId,
-    workflow,
-    startedAtMs,
-    exitedAtMs,
-  }: {
-    workId: string;
-    attempt: number;
-    leaseId: string;
-    reservationId: string;
-    invocationId: string;
-    workflow: "pickup" | "ci.repair" | "followup.execute";
-    startedAtMs: number;
-    exitedAtMs: number;
-  },
-) {
-  const base = {
-    ...runner,
-    authorityGeneration: 1,
-    workId,
-    attempt,
-    leaseId,
-    reservationId,
-    invocationId,
-    id: `wire-${reservationId}`,
-  };
-  const target = {
-    workflow,
-    model: "model-a",
-    workspaceDigest: `sha256:${"1".repeat(64)}`,
-    bindingAuthorityGeneration: 1,
-  } as const;
-  const effectHash = effectDigest({
-    effectKind: "launch",
-    workId,
-    attempt,
-    target,
-  });
-  const reserve = await m.hub.reserveEffect({
-    ...base,
-    idempotencyKey: `res:${reservationId}`,
-    effectKind: "launch",
-    target,
-    effectDigest: effectHash,
-    expectedEvidenceRevision: attempt,
-    evidenceDeadlineAtMs: startedAtMs + 2 * HOUR,
-    nowMs: startedAtMs,
-  });
-  expect(reserve).toMatchObject({ ok: true });
-  const consume = await m.hub.consumeEffect({
-    ...base,
-    ...nextLink(reservationId, invocationId),
-    id: `wire-c-${reservationId}`,
-    expectedEvidenceRevision: attempt,
-    nowMs: startedAtMs,
-  });
-  expect(consume).toMatchObject({ ok: true });
-  const started = await m.hub.settleEffect(
-    {
-      ...base,
-      id: `wire-s-${reservationId}`,
-      idempotencyKey: `start:${reservationId}`,
-      nowMs: startedAtMs,
-    },
-    {
-      resolution: "confirmed-applied",
-      appliedProof: {
-        kind: "launch-started",
-        workerRunId: `run-${reservationId}`,
-        startedAtMs,
-      },
-    },
-  );
-  expect(started.ok).toBe(true);
-  const exited = await m.hub.settleEffect(
-    {
-      ...base,
-      id: `wire-e-${reservationId}`,
-      idempotencyKey: `exit:${reservationId}`,
-      nowMs: exitedAtMs,
-    },
-    {
-      resolution: "confirmed-applied",
-      appliedProof: {
-        kind: "launch-exited",
-        workerRunId: `run-${reservationId}`,
-        exitCode: 0,
-        zeroLiveProcesses: true,
-        exitedAtMs,
-      },
-    },
-  );
-  expect(exited.ok).toBe(true);
-}
 
 test("pull queries select mergedAt and mergeCommit parents outside mergeReadFingerprint", () => {
   for (const query of [

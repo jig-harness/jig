@@ -6,6 +6,7 @@ import type {
   ViewerHealthSummary,
   ViewerHelloReply,
 } from "@jig/protocol/contract";
+import type { HealthDeliveriesPayload } from "@jig/protocol/delivered-usage";
 import type { HealthTotalsPayload } from "@jig/protocol/health-totals";
 import type { PrioritiesStatus } from "@jig/protocol/priorities-status";
 import type { RolloutStatus } from "@jig/protocol/rolling-upgrade-viewer";
@@ -99,6 +100,11 @@ export function setup(
       days: 7 | 14,
       signal: AbortSignal,
     ) => Promise<HealthTotalsPayload>;
+    /** Without it this Hub does not count tokens per delivered change. */
+    healthDeliveries?: (
+      days: 7 | 14,
+      signal: AbortSignal,
+    ) => Promise<HealthDeliveriesPayload>;
   } = {},
 ) {
   const viewer = new LiveViewer(new ViewerProtocol(browser));
@@ -163,6 +169,10 @@ export function setup(
     options.healthTotals ??
       (() => Promise.reject(new ViewerError("not-found"))),
   );
+  const healthDeliveries = spyOn(viewer, "healthDeliveries").mockImplementation(
+    options.healthDeliveries ??
+      (() => Promise.reject(new ViewerError("not-found"))),
+  );
   const fleet = new FleetHealth(viewer, options.hostId);
   const text = () => fleet.root.textContent ?? "";
   const tags = () =>
@@ -176,6 +186,7 @@ export function setup(
     rollout,
     priorities,
     healthTotals,
+    healthDeliveries,
     text,
     tags,
     state: () => state,

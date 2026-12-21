@@ -15,6 +15,7 @@ import {
   hostReports,
   howToRead,
 } from "./health-page.ts";
+import { DeliveredUsageSection } from "./delivered-usage-section.ts";
 import { HealthTotalsSection } from "./health-totals-section.ts";
 import { hostCard } from "./host-card.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
@@ -66,6 +67,7 @@ export class FleetHealth {
   readonly #viewer: LiveViewer;
   readonly #alerts = h("div", "health-alerts");
   readonly #totals: HealthTotalsSection;
+  readonly #deliveries: DeliveredUsageSection;
   readonly #facts = h("div", "health-facts-row");
   readonly #capacity = h("div", "");
   readonly #reports = h("div", "");
@@ -109,6 +111,7 @@ export class FleetHealth {
   constructor(viewer: LiveViewer, hostId?: string) {
     this.#viewer = viewer;
     this.#totals = new HealthTotalsSection(viewer);
+    this.#deliveries = new DeliveredUsageSection(viewer);
     this.action = this.#totals.action;
     this.#priorities = new PrioritiesSection(viewer);
     this.#rollout = new RolloutSection(viewer);
@@ -167,6 +170,7 @@ export class FleetHealth {
         "health-layout",
         this.#totals.root,
         this.#totals.trends,
+        this.#deliveries.root,
         this.#facts,
         h(
           "section",
@@ -248,6 +252,7 @@ export class FleetHealth {
     this.#healthSignal = undefined;
     this.#totals.dispose();
     this.#priorities.dispose();
+    this.#deliveries.dispose();
     this.#rollout.dispose();
     clearTimeout(this.#timer);
   }
@@ -352,6 +357,7 @@ export class FleetHealth {
     const allowed = readsHealth(this.#state);
     this.#totals.update(this.#state, allowed);
     this.#priorities.update(this.#state, allowed);
+    this.#deliveries.update(this.#state, allowed);
     this.#rollout.update(this.#state, allowed);
     this.#render();
   }
