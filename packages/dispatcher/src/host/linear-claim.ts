@@ -101,6 +101,54 @@ export async function observeLinearClaim(
   return undefined;
 }
 
+/** Make a claim write and say how it ended. */
+async function handedOver(
+  write: () => Promise<
+    { readonly revision: number } | { readonly refused: number }
+  >,
+  now: () => number,
+) {
+  // Thrown only before the write is sent: the issue may not be claimed.
+  const result = await write().catch((error: unknown) => {
+    if (!(error instanceof ProgramFailed)) throw error;
+    return { refused: 409, reason: error.message };
+  });
+  if ("revision" in result)
+    return {
+      applied: {
+        kind: "tracker-write-applied" as const,
+        trackerRevision: result.revision,
+        observedAtMs: now(),
+      },
+    };
+  const { refused } = result;
+  return {
+    refused: {
+      kind: "tracker-http-rejected" as const,
+      httpStatus: refused,
+      refusedAtMs: now(),
+      reason: "reason" in result ? result.reason : `Linear answered ${refused}`,
+    },
+  };
+}
+
+/** Whether a claim write is done, or else may be asked for again. Throws when
+ * the issue may not be claimed. */
+function isClaimed(
+  outcome: Awaited<ReturnType<EffectLedger["perform"]>>,
+  action: string,
+): boolean {
+  if (outcome.state === "applied") return outcome.reported;
+  if (outcome.state === "not-started" && PASSING.has(outcome.code))
+    return false;
+  if (outcome.state === "refused" && "reason" in outcome.proof)
+    throw new ProgramFailed(String(outcome.proof.reason));
+  const code = "code" in outcome ? `: ${outcome.code}` : "";
+  throw new ProgramFailed(
+    `Linear claim ${action} did not succeed (${outcome.state}${code})`,
+  );
+}
+
 async function performClaimWrite(
   ledger: Pick<EffectLedger, "perform">,
   grant: Grant,
@@ -126,50 +174,14 @@ async function performClaimWrite(
     const outcome = await ledger.perform(
       lease,
       effect,
-      async () => {
-        // Thrown only before the write is sent: the issue may not be claimed.
-        const result = await handOver().catch((error: unknown) => {
-          if (!(error instanceof ProgramFailed)) throw error;
-          return { refused: 409, reason: error.message };
-        });
-        return "revision" in result
-          ? {
-              applied: {
-                kind: "tracker-write-applied",
-                trackerRevision: result.revision,
-                observedAtMs: now(),
-              },
-            }
-          : {
-              refused: {
-                kind: "tracker-http-rejected",
-                httpStatus: result.refused,
-                refusedAtMs: now(),
-                reason:
-                  "reason" in result
-                    ? result.reason
-                    : `Linear answered ${result.refused}`,
-              },
-            };
-      },
+      () => handedOver(handOver, now),
       async () => {
         token.lasts();
         if (signal.aborted)
           throw new ProgramFailed("Stopped while claiming the Linear issue");
       },
     );
-    if (outcome.state === "applied" && outcome.reported) return;
-    if (outcome.state === "refused" && "reason" in outcome.proof)
-      throw new ProgramFailed(String(outcome.proof.reason));
-    const transient =
-      (outcome.state === "applied" && !outcome.reported) ||
-      (outcome.state === "not-started" && PASSING.has(outcome.code));
-    if (!transient)
-      throw new ProgramFailed(
-        `Linear claim ${effect.target.action} did not succeed (${outcome.state}${
-          "code" in outcome ? `: ${outcome.code}` : ""
-        })`,
-      );
+    if (isClaimed(outcome, effect.target.action)) return;
     await pause(RETRY_MS, signal);
   }
 }
