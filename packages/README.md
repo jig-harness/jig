@@ -124,6 +124,7 @@ of it is published yet.
 | `jig verify [--managed]` | Checks the installed set again; `--managed` checks the agent plugins as managed work does. |
 | `jig gc` | Resource collection: reports what agent sessions leave behind and, with `--collect`, removes what is finished. `jig gc install` schedules the daily job. |
 | `jig budget` | What the outbound calls and each provider account spent. |
+| `jig models [<model>] [--json]` | Shows the [model profiles](#model-profiles): what each language model takes, costs and is good at. |
 | `jig clients <update, rollback, prune, status, install-timer, uninstall-timer>` | [Keeps the agent clients current](#agent-clients-update-themselves), each one checked before it is used. Nothing runs by itself until `install-timer --yes`. |
 | `jig version` | Its version and protocol. |
 
@@ -563,6 +564,57 @@ configuration. Git may use no transport but local files
 (`GIT_ALLOW_PROTOCOL=file`). These variables are inherited, not enforced, so
 for such a tool the boundary is still the dispatcher's to set.
 
+### Model profiles
+
+`jig models` lists what Jig knows about each language model, and `jig models
+<model>` shows one [model profile](../GLOSSARY.md#model-profile), found by its
+name or by an identifier a supplier uses: the limits, the effort levels with
+advice, the speed, the public scores, the strength and the caution, and the
+price and plan at each supplier. `--json` prints the same as one line. The
+command reads two files and asks nothing of the network.
+
+The shipped facts are in `harness/src/models/catalog.yaml`. An installation
+puts its own in `<jig home>/models.yaml` (`~/.jig/models.yaml`), in the same
+form. It replaces single fields, adds suppliers and adds models:
+
+```yaml
+version: 1
+models:
+  gpt-6.2-sol:
+    sources:
+      contract: { url: "https://example.com/prices", read_on: 2026-12-21 }
+    suppliers:
+      openai:
+        price:
+          value: { currency: USD, input: 1.5, output: 8 }
+          from: contract
+    measured:
+      - stage: pickup
+        effort: low
+        runs: 42
+        from: 2026-12-01
+        to: 2026-12-21
+        first_go: 0.9
+        minutes: 9
+```
+
+- Every fact names one of the model's `sources` in the same file: an address
+  and the day somebody read it. A list, such as `scores`, is replaced whole.
+- Each value is shown with the layer it came from, `jig` or `installation`,
+  its source and its day. A fact older than 30 days is marked `OLD`. Names,
+  identifiers and harnesses need no source; those the installation set are
+  listed.
+- `measured` holds what the installation measured in its own work and is
+  shown before what anybody claims, marked `PRELIMINARY` below 30 runs. The
+  shipped file may not hold any.
+- A file with an unknown field, a fact without a source or an identifier used
+  twice is refused, and the message names the field.
+- The tier comes from the model's family in `plugin/shared/model-families.ts`.
+  A model without a family is `not classified`.
+
+A profile changes no route and no runner: a person reads it and changes the
+configuration ([design](../design/agent-routing.md#model-profiles)).
+
 ### Agent clients update themselves
 
 `jig clients update` brings each installed Claude Code, Codex and Antigravity
@@ -700,10 +752,12 @@ a local run; it would stop managed work.
 **What is proven.** The run starts only when every repository it can name
 beforehand is proven not to be managed by a hub. The proof reads the owner's
 [registry](../GLOSSARY.md#binding-registry). A hub that keeps its
-[bindings in its own store](hub/README.md#binding-a-source) cannot be seen from
-here: in the repository of a personal account the run then starts, so do not run
-one on an issue that hub may pick up. In an organization's repository without a
-registry the run is refused. What is proven:
+[bindings in its own store](hub/README.md#binding-a-source) is noticed only by
+an open pull request it made, which names it in a hidden comment: the run is then
+refused. Before its first one it cannot be seen from here, and in the repository
+of a personal account the run starts, so do not run one on an issue that hub may
+pick up. In an organization's repository without a registry the run is always
+refused. What is proven:
 
 - every remote of the checkout, for fetching and for publishing, as git
   rewrites its address, and every remote a branch names by address;
@@ -792,9 +846,10 @@ these holds:
 - the repository's record says `unmanaged`;
 - no record of the repository ever existed there, and the owner declared no
   default;
-- no registry was found, the owner is a person's own account, and the token is
+- no registry was found, the owner is a person's own account, the token is
   that account's own with the whole `repo` scope (a fine-grained or unreadable
-  scope does not do). An organization's missing registry proves nothing,
+  scope does not do), and none of the 100 newest open pull requests carries a
+  hub's mark. An organization's missing registry proves nothing,
   because an organization may restrict what a token sees; nor does an App
   installation's, which cannot show it. There the owner's registry needs an
   explicit `unmanaged` record.

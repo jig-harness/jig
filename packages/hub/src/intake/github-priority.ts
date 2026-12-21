@@ -1,5 +1,6 @@
 // Scope: read an issue's rank from the repository's configured GitHub field.
 import { object } from "../server/wire.ts";
+import type { answerErrors } from "./graphql.ts";
 import type { Json } from "./values.ts";
 
 export const PRIORITY_POLICY =
@@ -95,4 +96,39 @@ export function issuePriority(policy: unknown) {
     );
     return matches.length === 1 ? (matches[0]?.rank ?? null) : null;
   };
+}
+
+type GraphqlError = ReturnType<typeof answerErrors>[number];
+
+export const priorityPolicyError = ({ path }: GraphqlError) =>
+  path[0] === "repository" && path[1] === "priorityPolicy";
+
+export function issuePriorityError(error: GraphqlError) {
+  const [root, key, field] = error.path;
+  return (
+    priorityPolicyError(error) ||
+    (root === "repository" && key === "issue" && field === "issueFieldValues")
+  );
+}
+
+export function readIssuePriority(
+  repository: Json,
+  issue: Json,
+  errors: readonly GraphqlError[],
+) {
+  const rank = issuePriority(
+    errors.some(priorityPolicyError) ? null : repository.priorityPolicy,
+  );
+  return errors.some(({ path }) => path[1] === "issue") ? null : rank(issue);
+}
+
+export function failedListedPriority({ path }: GraphqlError) {
+  const [root, key, field, index, listField] = path;
+  return root === "repository" &&
+    key === "issues" &&
+    field === "nodes" &&
+    typeof index === "number" &&
+    listField === "issueFieldValues"
+    ? index
+    : undefined;
 }

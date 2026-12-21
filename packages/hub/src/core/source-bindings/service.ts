@@ -1,6 +1,6 @@
 // Scope: the source-binding service one entry point (hub, dispatcher or
-// harness) holds for one registry: verification, the three changes to a
-// record, signed checkpoint creation (`checkpoint` / `checkpointKeys`), the
+// harness) holds for one registry: verification, a record's versions, the three
+// changes to a record, versions carried over from another place, signed checkpoint creation (`checkpoint` / `checkpointKeys`), the
 // publication check (each returning a refusal as a value), and whether the
 // registry holds a subject at all.
 // It remembers only the last head it verified, to see a rewritten branch.
@@ -16,10 +16,12 @@ import {
 } from "./changes.ts";
 import type { CheckpointInput, VerifiedCheckpoint } from "./checkpoint.ts";
 import { applyCheckpoint } from "./checkpoint-writer.ts";
+import { extendRegistry, type SourceHistory } from "./extension.ts";
 import type { GitRefStore } from "./git-ref-store.ts";
 import { Continuity } from "./history.ts";
 import {
   isCount,
+  type ModeRecord,
   type TrackerBinding,
   trackerBindingProblem,
 } from "./mode-record.ts";
@@ -40,6 +42,13 @@ export interface SourceBindings {
   /** Whether this registry holds `subject`, from its location alone (no read). */
   covers(subject: SourceSubject): boolean;
   verify(subject: SourceSubject): Promise<VerifiedBinding | Refusal>;
+  /** Each version of the subject's record, oldest first, back to the latest
+   * checkpoint or to the first one. */
+  history(subject: SourceSubject): Promise<readonly ModeRecord[] | Refusal>;
+  /** Carry over the versions the registry lacks, all of them or none. */
+  extend(
+    histories: readonly SourceHistory[],
+  ): Promise<{ readonly added: number } | Refusal>;
   activate(
     subject: SourceSubject,
     input: ActivationInput,
@@ -188,6 +197,10 @@ export function createSourceBindings(options: {
       coverageProblem(registry.location, subject) === null,
     verify: (subject) =>
       settle(async () => (await readSubject(registry, subject)).binding),
+    history: (subject) =>
+      settle(async () => (await readSubject(registry, subject)).versions),
+    extend: (histories) =>
+      settle(async () => extendRegistry(registry, histories)),
     activate: (subject, input) =>
       settle(async () => activate(registry, subject, input)),
     transfer: (subject, input) =>

@@ -98,12 +98,21 @@ function holdLabels(
   const labels = object(dispatch?.labels);
   if (root.dispatch !== undefined && !dispatch) return undefined;
   if (dispatch?.labels !== undefined && !labels) return undefined;
+  const enabled = labels?.enabled ?? false;
+  if (typeof enabled !== "boolean") return undefined;
   const prefix =
     labels?.prefix === undefined ? "jig:" : text(labels.prefix, 35);
   const ciHold =
     ci?.hold_label === undefined ? "ci:hold" : text(ci.hold_label, 128);
-  if (!prefix?.trim() || !ciHold?.trim()) return undefined;
-  return [...new Set(["jig:hold", `${prefix}hold`, ciHold])];
+  if (
+    !prefix ||
+    prefix !== prefix.trim() ||
+    prefix.includes(",") ||
+    !ciHold?.trim()
+  )
+    return undefined;
+  const dispatchHold = enabled ? [`${prefix}hold`] : [];
+  return [...new Set(["jig:hold", ...dispatchHold, ciHold])];
 }
 
 function dashboardMerge(root: Json): Pick<MergePolicy, "dashboardMerge"> {

@@ -9,7 +9,11 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { EVENT_SHAPES } from "../../formal/hub-admission-types.ts";
 import { tableRows } from "../hub-freeze-checks.ts";
-import { deliveryIssues, loadCases } from "../hub-contract/cases.ts";
+import {
+  deliveryIssues,
+  loadCases,
+  maintenanceDuties,
+} from "../hub-contract/cases.ts";
 import { parseSubCatalogSections } from "../hub-protocol-anchors.ts";
 import { isRecord } from "../../../lib/record.ts";
 import { plain, rowKey, ticks } from "./coverage.ts";
@@ -203,10 +207,11 @@ function caseIds(
   issues: string[];
 } {
   const { cases, issues: loadIssues } = loadCases(join(root, CASES_DIR));
-  const issues = [...loadIssues];
+  const maintenance = maintenanceDuties(root);
+  const issues = [...loadIssues, ...maintenance.issues];
   const bySignature = new Map<string, string[]>();
   for (const c of cases) {
-    const incomplete = deliveryIssues(c);
+    const incomplete = deliveryIssues(c, maintenance.duties);
     if (incomplete.length > 0) {
       issues.push(...incomplete);
       continue;
