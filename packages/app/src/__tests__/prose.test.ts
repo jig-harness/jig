@@ -144,6 +144,8 @@ test("decision text shows invisible characters, in prose and inline code", () =>
   expect(prose("left\u202eright and `a\u200bb`").textContent).toBe(
     "left‹U+202E›right and a‹U+200B›b",
   );
+  const emoji = "⚠\ufe0f 👩\u200d💻 1\ufe0f\u20e3";
+  expect(prose(emoji).textContent).toBe(emoji);
 });
 
 test("oversized Markdown has a bounded plain-text preview", () => {

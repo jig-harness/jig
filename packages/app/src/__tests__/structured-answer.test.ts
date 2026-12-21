@@ -54,7 +54,8 @@ test("the recommendation leads and is approved rather than named", () => {
 });
 
 test("a note cannot add a line or a hidden marker", () => {
-  expect(lineFault("plain")).toBeUndefined();
+  for (const text of ["plain", "fine ❤\ufe0f 👩\u200d💻"])
+    expect(lineFault(text)).toBeUndefined();
   for (const text of [
     "a\nb",
     "a\u2028b",

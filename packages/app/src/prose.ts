@@ -21,12 +21,13 @@ export interface Voice {
 
 const MAX_PROSE = 8_192;
 
-/** Preserve line breaks and indentation while making hidden characters visible. */
+/** Preserve line breaks, indentation and whole emoji, whose own parts are such
+ * characters, while making hidden characters visible. */
 export const revealProse = (text: string) =>
   text.replace(
-    /[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}]/gu,
-    (char) =>
-      char === "\n" || char === "\t"
+    /(\p{RGI_Emoji})|[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}]/gv,
+    (char, emoji?: string) =>
+      emoji || char === "\n" || char === "\t"
         ? char
         : `‹U+${char.codePointAt(0)?.toString(16).toUpperCase().padStart(4, "0")}›`,
   );
