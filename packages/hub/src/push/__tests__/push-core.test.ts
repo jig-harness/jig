@@ -289,6 +289,8 @@ describe("egress policy, DNS pinning, and redirect rejection", () => {
       "::",
       "::1",
       "::ffff:127.0.0.1",
+      "::127.0.0.1",
+      "::a9fe:a9fe",
       "::ffff:169.254.169.254",
       "::ffff:10.0.0.1",
       "64:ff9b::10.0.0.1",

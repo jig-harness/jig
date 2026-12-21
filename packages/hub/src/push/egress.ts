@@ -139,9 +139,9 @@ function isIpv4EmbeddedBlocked(g: readonly number[]): boolean {
 }
 
 function isBlockedIpv6Prefix(g: readonly number[]): boolean {
-  const [g0 = 0, g1 = 0, g2 = 0, g3 = 0, g4 = 0, g5 = 0, g6 = 0, g7 = 0] = g;
-  const zeroHigh = (g0 | g1 | g2 | g3 | g4 | g5 | g6) === 0;
-  if (zeroHigh && (g7 === 0 || g7 === 1)) return true; // :: / ::1
+  const [g0 = 0, g1 = 0, g2 = 0, g3 = 0, g4 = 0, g5 = 0] = g;
+  // ::/96 holds ::, ::1 and the deprecated IPv4-compatible form (::a.b.c.d).
+  if ((g0 | g1 | g2 | g3 | g4 | g5) === 0) return true;
   if (g0 === 0x0064 && g1 === 0xff9b) return true; // NAT64
   if (g0 === 0x0100 && (g1 | g2 | g3) === 0) return true; // 100::/64 discard
   if (g0 === 0x2001 && g1 === 0) return true; // Teredo
