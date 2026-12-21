@@ -182,7 +182,10 @@ export interface OutboundGrant extends OutboundKey {
   readonly block: number;
   readonly nowMs: number;
   /** A shared ceiling debited in the same decision as this share. */
-  readonly parent?: Pick<OutboundGrantFields, "key" | "limit">;
+  readonly parent?: Pick<OutboundGrantFields, "key" | "limit"> & {
+    /** A sibling share whose ungranted units this one must leave. */
+    readonly reserve?: Pick<OutboundGrantFields, "key" | "limit">;
+  };
 }
 
 type OutboundGrantFields = Pick<OutboundGrant, "key" | "destination" | "limit">;
@@ -228,9 +231,14 @@ function grantUnits(db: Queries, request: OutboundGrant): OutboundGrantAnswer {
   }));
   const ahead = Math.max(...balances.map(({ ahead }) => ahead));
   if (ahead) return { kind: "ahead", windowStartAtMs: ahead };
+  const kept = parent?.reserve
+    ? grantBalance(db, { ...parent.reserve, destination }, windowStartAtMs).left
+    : 0;
   const units = Math.min(
     Math.max(atLeast, block),
-    ...balances.map(({ left }) => left),
+    ...balances.map(({ target, left }) =>
+      target === request ? left : left - Math.max(0, kept),
+    ),
   );
   if (units < atLeast) return { kind: "spent" };
   for (const { target, event, granted } of balances) {

@@ -86,6 +86,9 @@ export function byOwner(
   return {
     subjectOf: (partition, namespace) =>
       readerOf(partition, namespace).subjectOf(partition, namespace),
+    isManaged: (target) =>
+      readerOf(target.partition, targetNamespace(target)).isManaged?.(target) ??
+      false,
     read: (target, signal, priority) =>
       readerOf(target.partition, targetNamespace(target)).read(
         target,

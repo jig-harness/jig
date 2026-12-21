@@ -47,3 +47,29 @@ test("admission accounts for GraphQL points already in flight", () => {
   finish();
   expect(budget.wait("graphql", false, 9)).toBeUndefined();
 });
+
+test("no answer pauses reads for more than an hour", () => {
+  const hour = 3_600_000;
+  const far = now + 1_000 * hour;
+  const pauses = [
+    (budget: ReturnType<typeof createGithubBudget>) =>
+      budget.observe(
+        "core",
+        new Headers({
+          "x-ratelimit-limit": "100",
+          "x-ratelimit-remaining": "0",
+          "x-ratelimit-reset": String(far / 1000),
+        }),
+      ),
+    (budget: ReturnType<typeof createGithubBudget>) => budget.secondary(far),
+    (budget: ReturnType<typeof createGithubBudget>) => budget.hold("core", far),
+  ];
+  for (const pause of pauses) {
+    let time = now;
+    const budget = createGithubBudget(() => time);
+    pause(budget);
+    expect(budget.wait("core", true)).toBe(now + hour);
+    time += hour;
+    expect(budget.wait("core", true)).toBeUndefined();
+  }
+});

@@ -252,9 +252,10 @@ async function githubAnswer(
         (wholeNumber(response.headers, "x-ratelimit-reset") ?? 0) * 1_000,
       )
     : now + (wholeNumber(response.headers, "retry-after") ?? 60) * 1_000;
-  const until = retryAtMs > now ? retryAtMs : now + 60_000;
-  if (!primary || response.headers.has("retry-after")) budget.secondary(until);
-  if (primary) budget.hold(resource, until);
+  const named = retryAtMs > now ? retryAtMs : now + 60_000;
+  if (!primary || response.headers.has("retry-after")) budget.secondary(named);
+  if (primary) budget.hold(resource, named);
+  const until = budget.wait(resource, true) ?? named;
   options.onGithubWait?.(request, resource, until);
   return quotaWait(until);
 }
@@ -454,6 +455,14 @@ function graphqlFailure(
 ): SendResult<never> | undefined {
   const errors = errorsOf(body);
   if (errors.length === 0) return undefined;
+  const named = fieldsOf(body)?.errors;
+  if (
+    Array.isArray(named) &&
+    named.some((error) => secondaryMessage(fieldsOf(error)?.message))
+  ) {
+    const after = wholeNumber(headers, "retry-after") ?? 60;
+    return quotaWait(nowMs + after * 1_000);
+  }
   const is = (...types: readonly string[]) =>
     errors.some((type) => types.includes(type));
   if (is("RATE_LIMITED", "RATELIMITED"))

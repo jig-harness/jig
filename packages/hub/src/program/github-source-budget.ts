@@ -5,6 +5,7 @@ import {
   githubShares,
 } from "../adapters/sources/github-budget.ts";
 import type { HttpOptions } from "../adapters/sources/http.ts";
+import type { OutboundGrant } from "../storage/index.ts";
 import { ownerKey } from "./source-owners.ts";
 import type { SourcesConfig } from "./sources-config.ts";
 
@@ -17,7 +18,7 @@ const probeBudgetKey = (key: string) => `${key}.probe`;
 
 export function githubBudgetLimits(config: SourcesConfig) {
   const limits: Record<string, number> = {};
-  const parents = new Map<string, { key: string; limit: number }>();
+  const parents = new Map<string, NonNullable<OutboundGrant["parent"]>>();
   const probes = new Map<string, string>();
   const { github } = config;
   for (const { ownerId } of github?.owners ?? []) {
@@ -40,7 +41,13 @@ export function githubBudgetLimits(config: SourcesConfig) {
     ] as const;
     for (const [child, units] of entries) {
       limits[child] = units;
-      parents.set(child, { key, limit });
+      parents.set(child, {
+        key,
+        limit,
+        ...(child === reserve
+          ? {}
+          : { reserve: { key: reserve, limit: shares.reserve } }),
+      });
     }
   }
   return { limits, parents, probes };

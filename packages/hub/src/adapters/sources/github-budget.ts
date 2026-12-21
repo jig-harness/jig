@@ -2,6 +2,8 @@
 // windows for REST requests and GraphQL points on each credential.
 export type GithubResource = "core" | "graphql";
 const RESERVE_SHARE = 5;
+/** GitHub's windows last an hour, so no answer may pause reads for longer. */
+const LONGEST_MS = 3_600_000;
 
 export function githubShares(limit: number, ids: readonly string[]) {
   const reserve = Math.ceil(limit / RESERVE_SHARE);
@@ -57,12 +59,14 @@ export function createGithubBudget(now: () => number) {
   const holds = new Map<GithubResource, number>();
   let secondaryUntil = 0;
   const inFlight = { core: 0, graphql: 0 };
+  const capped = (until: number) => Math.min(until, now() + LONGEST_MS);
   return {
     observe(resource: GithubResource, headers: Headers) {
       const namedResource = headers.get("x-ratelimit-resource");
       if (namedResource !== null && namedResource !== resource) return;
-      const window = readWindow(headers);
-      if (!window || window.resetAtMs <= now()) return;
+      const named = readWindow(headers);
+      if (!named || named.resetAtMs <= now()) return;
+      const window = { ...named, resetAtMs: capped(named.resetAtMs) };
       const prior = windows.get(resource);
       if (prior && prior.resetAtMs > window.resetAtMs) return;
       if (prior?.resetAtMs === window.resetAtMs)
@@ -70,10 +74,10 @@ export function createGithubBudget(now: () => number) {
       windows.set(resource, window);
     },
     secondary(until: number) {
-      secondaryUntil = Math.max(secondaryUntil, until);
+      secondaryUntil = Math.max(secondaryUntil, capped(until));
     },
     hold(resource: GithubResource, until: number) {
-      holds.set(resource, Math.max(holds.get(resource) ?? 0, until));
+      holds.set(resource, Math.max(holds.get(resource) ?? 0, capped(until)));
     },
     begin(resource: GithubResource, cost: number) {
       inFlight[resource] += cost;

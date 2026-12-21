@@ -384,17 +384,14 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
   const registryFor = (priority: boolean) =>
     registryApis(config, KEYS.registry, (owner) => {
       const ownerId = owner.key.slice(KEYS.registry.length + 1);
-      const budgetKey =
-        priority && ownerId
-          ? reserveBudgetKey(ownerKey(config, KEYS.github, ownerId))
-          : undefined;
+      // One check takes a dozen requests or more, so the registry's own
+      // allowance pays for it. The reserve would be gone within the hour.
       return createRegistryApi({
         ...http,
         ...githubBudget.http(ownerId),
         governed,
         ...owner,
         priority,
-        ...(budgetKey === undefined ? {} : { budgetKey }),
       });
     });
   const registry = registryFor(false);

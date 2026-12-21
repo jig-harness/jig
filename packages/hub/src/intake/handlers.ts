@@ -55,7 +55,7 @@ async function served<Concern extends { readonly subject: SourceSubject }>(
 ): Promise<readonly Concern[]> {
   const kept: Concern[] = [];
   for (const concern of concerns) {
-    const answer = await scope.check(concern.subject);
+    const answer = await scope.check(concern.subject, true);
     // Nothing was proved, so the source must send the delivery again.
     if (answer.kind === "unavailable") {
       const partition = subjectPartition(concern.subject);

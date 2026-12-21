@@ -922,6 +922,21 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
       const repository = repositoryOf(partition, namespace);
       return repository && subject(repository);
     },
+    isManaged(target) {
+      const parsed = parseTarget(target);
+      const repository = repositoryOf(
+        target.partition,
+        targetNamespace(target),
+      );
+      return (
+        parsed?.kind === "pull" &&
+        repository !== undefined &&
+        options.tracksReadiness?.(
+          `${repository.owner}/${repository.name}`,
+          parsed.prNumber,
+        ) === true
+      );
+    },
     async read(target, signal, priority) {
       const parsed = parseTarget(target);
       const repository = repositoryOf(
@@ -929,15 +944,8 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
         targetNamespace(target),
       );
       if (!parsed || !repository) return unread("outside-scope");
-      const repair =
-        priority === "repair" &&
-        parsed.kind === "pull" &&
-        options.tracksReadiness?.(
-          `${repository.owner}/${repository.name}`,
-          parsed.prNumber,
-        ) === true;
       return await readTarget(
-        open(repository, signal, undefined, repair || priority === "pickup"),
+        open(repository, signal, undefined, priority !== undefined),
         parsed,
         options.tracksReadiness,
       );

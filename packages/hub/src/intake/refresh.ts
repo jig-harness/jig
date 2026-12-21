@@ -12,7 +12,7 @@ import { faultKind } from "./defect.ts";
 import { type DrainStorage, notifyWork, type WorkNotice } from "./drain.ts";
 import type { ReadOutcome, SourceReader, TargetAnswer } from "./read.ts";
 import type { StoragePort } from "./storage-port.ts";
-import { parseTarget, targetNamespace } from "./targets.ts";
+import { targetNamespace } from "./targets.ts";
 
 export type RefreshStorage = StoragePort<
   | "captureSourceTarget"
@@ -351,21 +351,6 @@ export function createSourceRefresher(
     );
   }
 
-  function pendingAdmission(
-    pending: SourceTarget,
-    holdUntilAtMs: number | null,
-  ) {
-    // An untried delivery can change whether a managed pull needs a repair.
-    const priority =
-      holdUntilAtMs === null && parseTarget(pending)?.kind === "pull"
-        ? ("repair" as const)
-        : undefined;
-    return {
-      priority,
-      quota: `${quotaOf(pending)}:${priority ?? "background"}`,
-    };
-  }
-
   return {
     refresh,
     refreshBatch,
@@ -386,11 +371,16 @@ export function createSourceRefresher(
         return page.filter(({ target }) => !passed.has(target));
       }
       for (let page = await due(limit); page.length > 0; ) {
-        for (const { target, holdUntilAtMs } of page) {
+        for (const { target } of page) {
           if (signal?.aborted || results.length === limit) return results;
           passed.add(target);
           const pending = { partition, target };
-          const { priority, quota } = pendingAdmission(pending, holdUntilAtMs);
+          // A managed pull uses the reserve, so another pull's spent share
+          // says nothing about it.
+          const priority = readerOf(pending)?.isManaged?.(pending)
+            ? "repair"
+            : undefined;
+          const quota = `${quotaOf(pending)}:${priority ?? "background"}`;
           // It would only meet the same spent quota as the one before it.
           if (spent.has(quota)) continue;
           const result = await refresh(pending, signal, priority);

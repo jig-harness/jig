@@ -458,38 +458,52 @@ describe("a configuration of several owners", () => {
   });
 });
 
-test("priority binding checks spend the same durable allowance as their owner's reads", async () => {
+test("an hour of priority binding checks leaves the reserve to publication", async () => {
   await using hub = await open();
-  const nowMs = hub.clock.wallMs();
-  expect(
-    await hub.storage.grantOutbound({
-      key: `github-reads.${LOCATION.ownerId}`,
-      destination: "https://api.github.com/graphql",
-      windowStartAtMs: Math.floor(nowMs / 3_600_000) * 3_600_000,
-      nowMs,
-      limit: 1000,
-      atLeast: 1000,
-      block: 1000,
+  const subject = {
+    kind: "repository",
+    forgeId: LOCATION.forgeId,
+    ownerId: LOCATION.ownerId,
+    repoId: "1001",
+  } as const;
+  const hour = 3_600_000;
+  await hub.clock.advance(hour - (hub.clock.wallMs() % hour) + 1_000);
+  for (let check = 0; check < 50; check += 1) {
+    const before = hub.sent.length;
+    expect(await hub.intake.issues?.scope.check(subject, true)).toMatchObject({
+      kind: "served",
+    });
+    expect(hub.sent.length).toBeGreaterThan(before);
+    await hub.clock.advance(65_000);
+  }
+  expect(await hub.read(LOCATION.owner)).toMatchObject({ ok: true });
+});
+
+test("a delivery's binding is proved while GitHub's balance holds background reads back", async () => {
+  await using hub = await open();
+  hub.state.app = async (request) =>
+    request.url.includes("/pulls/")
+      ? Response.json(
+          {},
+          {
+            headers: {
+              "x-ratelimit-limit": "5000",
+              "x-ratelimit-remaining": "900",
+              "x-ratelimit-reset": String(
+                Math.floor(hub.clock.wallMs() / 1000) + 600,
+              ),
+            },
+          },
+        )
+      : undefined;
+  expect(await hub.read(LOCATION.owner)).toMatchObject({ ok: true });
+  const event = delivered(
+    pullEvent({
+      repository: repositoryOf(LOCATION.owner, LOCATION.ownerId, "1001"),
     }),
-  ).toMatchObject({ ok: true, answer: { kind: "granted" } });
-  await hub.intake.issues?.scope.check(
-    {
-      kind: "repository",
-      forgeId: LOCATION.forgeId,
-      ownerId: LOCATION.ownerId,
-      repoId: "1001",
-    },
-    true,
   );
-  expect(hub.sent).toHaveLength(0);
-  await hub.intake.issues?.scope.check(
-    {
-      kind: "repository",
-      forgeId: LOCATION.forgeId,
-      ownerId: OTHER.ownerId,
-      repoId: OTHER.repositoryId,
-    },
-    true,
-  );
-  expect(hub.sent.length).toBeGreaterThan(0);
+  // An unproved binding refuses the delivery, and GitHub does not repeat it.
+  expect(await hub.intake.handlers.github?.(event)).toMatchObject({
+    status: 200,
+  });
 });

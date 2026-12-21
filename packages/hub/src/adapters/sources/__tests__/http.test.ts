@@ -135,6 +135,15 @@ describe("what an answer means to the governed call", () => {
       { kind: "refused", code: "quota-wait", resetAtMs: (NOW_S + 60) * 1_000 },
     ],
     [
+      "a secondary limit inside a success",
+      json(
+        { errors: [{ message: "You have exceeded a secondary rate limit." }] },
+        200,
+        { "retry-after": "75", "x-ratelimit-remaining": "10" },
+      ),
+      { kind: "refused", code: "quota-wait", resetAtMs: (NOW_S + 75) * 1_000 },
+    ],
+    [
       "a spent quota inside a success",
       json({ errors: errors("RATE_LIMITED") }),
       { kind: "refused", code: "quota-wait" },

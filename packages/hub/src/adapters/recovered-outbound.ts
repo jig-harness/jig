@@ -16,7 +16,11 @@ import type { BreakerStore, StoreFailureCode } from "../core/breaker-store.ts";
 import type { HubClock } from "../core/clock.ts";
 import { recoverKey } from "../core/governed-call.ts";
 import { failed, ok, type Outcome } from "../core/outcome.ts";
-import { HubStorageError, type RecoveredHubStorage } from "../storage/index.ts";
+import {
+  HubStorageError,
+  type OutboundGrant,
+  type RecoveredHubStorage,
+} from "../storage/index.ts";
 import type { GrantBlock } from "./window-budget.ts";
 
 /** What these adapters use of the recovered storage. */
@@ -159,7 +163,7 @@ export function recoveredBlocks(
   options: RecoveredOutboundOptions,
   budgetParents: ReadonlyMap<
     string,
-    { readonly key: string; readonly limit: number }
+    NonNullable<OutboundGrant["parent"]>
   > = new Map(),
 ): GrantBlock {
   const { storage, clock } = options;
