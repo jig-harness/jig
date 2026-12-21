@@ -53,7 +53,9 @@ Changed facts refuse the attempt. The destination and the other facts
 can still change between their reads and GitHub applying the merge. GitHub branch protection also applies at
 merge time. The merge identity is a dedicated,
 repository-scoped GitHub App with Contents and Pull requests write and
-Checks read. It must have no ruleset bypass. Without an eligible configured
+Checks read. It must have no ruleset bypass. Each owner of repositories has
+its own installation of the App and its own token, which reaches only that
+owner's repositories. Without an eligible configured
 App, the dispatcher refuses to merge. Every merge remains subject to branch
 protection. Only the dispatcher issues delegated merge requests.
 The [pass trust boundary](../../GLOSSARY.md#pass-trust-boundary)

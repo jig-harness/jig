@@ -17,6 +17,10 @@ const REVIEWER = `__typename
 /** Whether somebody of the repository wrote a comment or a review. */
 const WRITER = "authorAssociation author { __typename }";
 
+/** The one part that needs access to issues. */
+const CLOSING_ISSUES =
+  "closingIssuesReferences(first: 64) { nodes { number repository { databaseId } } pageInfo { hasNextPage } }";
+
 /** One page of a pull request. Each page repeats the compared commits. */
 export const pullQuery = (
   operation: string,
@@ -34,7 +38,7 @@ export const pullQuery = (
       comments { totalCount }
       labels(first: 64) { nodes { name } pageInfo { hasNextPage } }
       reviewRequests(first: 64) { nodes { requestedReviewer { ${REVIEWER} } } pageInfo { hasNextPage } }
-      closingIssuesReferences(first: 64) { nodes { number repository { databaseId } } pageInfo { hasNextPage } }
+      ${CLOSING_ISSUES}
       reviewThreads(first: 100, after: $threads) { totalCount nodes { id isResolved comments(last: 50) { totalCount nodes { ${WRITER}${extraThreadComment} } } } pageInfo { hasNextPage endCursor } }
       timelineItems(first: 100, after: $history, itemTypes: [PULL_REQUEST_REVIEW, REVIEW_REQUESTED_EVENT, REVIEW_REQUEST_REMOVED_EVENT, REVIEW_DISMISSED_EVENT]) {
         nodes {
@@ -84,6 +88,13 @@ export const pullReadinessQuery = (extraThreadComment = "") =>
   );
 
 export const PULL_READINESS_QUERY = pullReadinessQuery();
+
+/** What the publisher reads before it merges. The merge App has no access to
+ * issues, and the fingerprint does not cover them. */
+export const MERGE_SEND_QUERY = PULL_READINESS_QUERY.replace(
+  CLOSING_ISSUES,
+  "",
+);
 
 const FIELDS = [
   "number",

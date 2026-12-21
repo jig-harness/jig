@@ -47,21 +47,79 @@ test("each owner of the repositories has its own token file", () => {
       { tokenFiles, tokenFile: "/private/token" },
       "name tokenFile or tokenFiles",
     ],
-    // One merge credential would answer for both owners.
-    [
-      {
-        tokenFiles,
+  ] as const)
+    expect(() => settings(changed)).toThrow(problem);
+});
+
+test("each owner has its own merge token file", () => {
+  const publish = { sample: "/private/sample", other: "/private/other" };
+  const files = { sample: "/private/merge-a", other: "/private/merge-b" };
+  const settings = (merge: object, changed: object = {}) =>
+    parseSettings(
+      JSON.stringify({
+        repositories: [REPO, "other/widgets"],
+        tokenFiles: publish,
+        committer: { name: "Jig", email: "jig@example.test" },
+        ...changed,
         merge: {
-          identity: "publisher",
           dashboardOrigin: "https://dashboard.example",
           browserState: "/private/browser",
           frontSecretFile: "/private/front",
+          ...merge,
         },
-      },
-      "dashboard merges serve the repositories of one owner",
+      }),
+    ).merge;
+  expect(settings({ tokenFiles: files })).toMatchObject({
+    identity: "app",
+    tokenFiles: files,
+  });
+  for (const [merge, problem] of [
+    [
+      { tokenFile: files.sample },
+      "merge.tokenFile: one file serves one owner, name tokenFiles for sample and other",
     ],
+    [
+      { tokenFiles: { sample: files.sample } },
+      "merge.tokenFiles: no file for other",
+    ],
+    [
+      { tokenFiles: { ...files, third: "/private/merge-c" } },
+      "merge.tokenFiles: an owner without a repository, third",
+    ],
+    [
+      { tokenFiles: { ...files, other: "/private/./merge-a" } },
+      "merge.tokenFiles: two owners with one file, sample and other",
+    ],
+    // Also another owner's publisher token file.
+    [
+      { tokenFiles: { ...files, sample: publish.other } },
+      "merge.tokenFiles: sample has the token file of a publisher",
+    ],
+    [
+      { identity: "publisher" },
+      "merge.identity: publisher serves one owner, not sample and other",
+    ],
+    [
+      { identity: "publisher", tokenFiles: files },
+      "required only for the merge App",
+    ],
+    [{}, "merge.tokenFile: name tokenFile or tokenFiles"],
   ] as const)
-    expect(() => settings(changed)).toThrow(problem);
+    expect(() => settings(merge)).toThrow(problem);
+  const one = {
+    repositories: [REPO],
+    tokenFiles: undefined,
+    tokenFile: publish.sample,
+  };
+  expect(settings({ tokenFile: files.sample }, one)?.tokenFiles).toEqual({
+    sample: files.sample,
+  });
+  expect(settings({ identity: "publisher" }, one)?.tokenFiles).toEqual({
+    sample: publish.sample,
+  });
+  expect(() => settings({ tokenFile: publish.sample }, one)).toThrow(
+    "merge.tokenFiles: sample has the token file of a publisher",
+  );
 });
 
 test("two owners with one token are refused, whatever their files are called", async () => {
