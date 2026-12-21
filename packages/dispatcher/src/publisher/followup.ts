@@ -5,7 +5,6 @@
 // merge, so none is made twice, not even by another try.
 import { carryOut, type Work } from "./work.ts";
 import type { AppliedProof, TrackerTarget } from "./effects.ts";
-import type { gitRepository } from "./git.ts";
 import { parseLinearWorkId } from "./linear.ts";
 import type { FollowupTracker } from "./linear-tracker.ts";
 import { type Marks, marksOf } from "./marks.ts";
@@ -27,10 +26,8 @@ type Update = ReturnType<typeof readFollowup>["updates"][number];
 type Filing = Extract<Update, { action: "create-followup" }>;
 
 interface Places {
-  readonly git: Pick<
-    ReturnType<typeof gitRepository>,
-    "prepare" | "isReverted"
-  >;
+  /** Whether the branch that was merged into has undone the merge since. */
+  readonly isReverted: (baseBranch: string) => Promise<boolean>;
   readonly tracker: FollowupTracker;
   /** Where a change counts as delivered: the base the Hub recorded, or else
    * the default branch. */
@@ -218,7 +215,7 @@ export async function prepareFollowup(
   prNumber: number,
   proposal: Proposal,
   files: string,
-  { git, tracker, managedBase, directory, issueWorkId, prUrl }: Places,
+  { tracker, managedBase, directory, issueWorkId, prUrl, ...places }: Places,
 ): Promise<
   Pick<Prepared, "title" | "body" | "baseBranch" | "branch"> & {
     followup: PreparedFollowup;
@@ -229,8 +226,7 @@ export async function prepareFollowup(
   const found = readFollowup(claim, proposal, files);
   const shown = await tracker.merge(prNumber, mergeSha);
   const { issue, baseBranch, mergedAtMs } = shown;
-  await git.prepare(baseBranch, mergeSha);
-  const isReverted = await git.isReverted(mergeSha, prNumber);
+  const isReverted = await places.isReverted(baseBranch);
   const state = await tracker.issue(issue);
   const targetState = state.targetState ?? "closed";
   const expectedSource = linear?.organizationId ?? repo;
@@ -379,21 +375,17 @@ const WHAT: Readonly<Record<TrackerWrite["action"], string>> = {
 /** Make the writes of a follow-up in order. A reverted merge closes nothing. */
 export async function carryFollowup(
   work: Work,
-  prepared: Prepared,
   followup: PreparedFollowup,
   deps: {
-    readonly git: Pick<
-      ReturnType<typeof gitRepository>,
-      "prepare" | "isReverted"
-    >;
+    /** Whether the merge is undone by now. */
+    readonly isReverted: () => Promise<boolean>;
     readonly tracker: FollowupTracker;
     readonly token: Work["token"];
     readonly label: string;
     readonly now: () => number;
   },
 ) {
-  const { baseBranch, baseSha: mergeSha } = prepared;
-  const { git, tracker, token, label, now } = deps;
+  const { isReverted, tracker, token, label, now } = deps;
   const wroteAt = (revision: number): AppliedProof => ({
     kind: "tracker-write-applied",
     trackerRevision: revision,
@@ -417,8 +409,7 @@ export async function carryFollowup(
         WHAT[write.action],
         async () => {
           if (write.action !== "state-transition") return await seen();
-          await git.prepare(baseBranch, mergeSha);
-          if (await git.isReverted(mergeSha, followup.prNumber))
+          if (await isReverted())
             throw new StateStays(
               "The merge was reverted, so the issue stays open",
             );

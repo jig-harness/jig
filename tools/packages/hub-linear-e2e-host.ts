@@ -16,7 +16,7 @@ import { type Grant, hostHub } from "../../packages/dispatcher/src/host/hub.ts";
 import { hostEffects } from "../../packages/dispatcher/src/host/publication.ts";
 import {
   type Offer,
-  openSlot,
+  openSlots,
   type Slot,
 } from "../../packages/dispatcher/src/host/slot.ts";
 import {
@@ -311,7 +311,11 @@ async function run() {
   const config = parseHostConfig(rawConfig);
   const state = openEnrollmentState(config.state, config.instance);
   const hub = hostHub(state, clock);
-  const slot = openSlot(join(config.state, `${config.instance}.attempt.json`));
+  const slots = openSlots(
+    join(config.state, `${config.instance}.attempts`),
+    join(config.state, `${config.instance}.attempt.json`),
+  );
+  const slot = slots.held()[0] ?? slots.open();
   const effects = hostEffects(config, state.current().hostId, hub, clock, log);
   const { signal } = new AbortController();
 

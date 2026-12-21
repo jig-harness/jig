@@ -18,6 +18,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { hostAttempts } from "../../packages/dispatcher/src/host/attempt.ts";
+import type { Runner } from "../../packages/dispatcher/src/host/config.ts";
+import { openSeats } from "../../packages/dispatcher/src/host/seats.ts";
 import { hostEffects } from "../../packages/dispatcher/src/host/publication.ts";
 import { shownWrite } from "../../packages/dispatcher/src/publisher/followup.ts";
 import {
@@ -650,6 +652,7 @@ describe("Linear end-to-end host lifecycle", () => {
       { now: () => 1_800_000_000_000, sleep: async () => undefined },
       () => undefined,
     );
+    const refusals: string[] = [];
     const refusalHost = hostAttempts(
       {
         ...effects,
@@ -670,10 +673,17 @@ describe("Linear end-to-end host lifecycle", () => {
             throw new Error("Must refuse before claiming");
           },
         } as never,
-        slot: {} as never,
+        slots: {} as never,
         clock: { now: () => 1_800_000_000_000, sleep: async () => undefined },
-        log: () => undefined,
+        log: (event) => refusals.push(event),
       },
+      openSeats(
+        {
+          runners: [{ name: "claude", kind: "claude", slots: 1 } as Runner],
+          limit: 1,
+        },
+        () => undefined,
+      ),
       new AbortController().signal,
     );
     try {
@@ -682,26 +692,24 @@ describe("Linear end-to-end host lifecycle", () => {
         { workId: `issue:${ORG_A}:${TEAM_OTHER}:lin-8`, repo: REPO },
         { workId: `issue:${ORG_A}:${TEAM_A}:lin-42`, repo: OTHER_REPO },
       ]) {
-        const outcome = await refusalHost.take(
-          {
-            streamSeq: 1,
-            offerId: `bad-${bad.workId}`,
-            workId: bad.workId,
-            repo: bad.repo,
-            actionKind: "pickup",
-            target: {
-              targetKind: "pickup",
-              itemId: bad.workId.split(":").at(-1) ?? "",
-              baseSha: world.forge.baseSha,
-            },
-            evidenceRevision: 1,
-            evaluationGeneration: 1,
-            grantRevision: 1,
-            offerExpiresAtMs: 1_900_000_000_000,
+        const outcome = await refusalHost.take({
+          streamSeq: 1,
+          offerId: `bad-${bad.workId}`,
+          workId: bad.workId,
+          repo: bad.repo,
+          actionKind: "pickup",
+          target: {
+            targetKind: "pickup",
+            itemId: bad.workId.split(":").at(-1) ?? "",
+            baseSha: world.forge.baseSha,
           },
-          () => undefined,
-        );
+          evidenceRevision: 1,
+          evaluationGeneration: 1,
+          grantRevision: 1,
+          offerExpiresAtMs: 1_900_000_000_000,
+        });
         expect(outcome).toBe("refused");
+        expect(refusals.splice(0)).toEqual(["not-claimed"]);
       }
     } finally {
       rmSync(probeState, { recursive: true, force: true });

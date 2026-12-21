@@ -11,7 +11,8 @@ import { hostAttempts } from "../../packages/dispatcher/src/host/attempt.ts";
 import { readHostConfig } from "../../packages/dispatcher/src/host/config.ts";
 import { hostHub } from "../../packages/dispatcher/src/host/hub.ts";
 import { hostEffects } from "../../packages/dispatcher/src/host/publication.ts";
-import { openSlot } from "../../packages/dispatcher/src/host/slot.ts";
+import { openSeats } from "../../packages/dispatcher/src/host/seats.ts";
+import { openSlots } from "../../packages/dispatcher/src/host/slot.ts";
 import { orderPrompt } from "../../packages/harness/src/prompt.ts";
 import type { Order } from "../../packages/harness/src/protocol.ts";
 import { isWorkerSnapshotFile } from "../../packages/protocol/src/worker-files.ts";
@@ -173,14 +174,19 @@ describe("Linear production hostAttempts integration", () => {
         ...effects,
         config,
         hub,
-        slot: openSlot(join(config.state, `${config.instance}.attempt.json`)),
+        slots: openSlots(
+          join(config.state, `${config.instance}.attempts`),
+          join(config.state, `${config.instance}.attempt.json`),
+        ),
         clock,
         log,
       },
+      openSeats(config, () => undefined),
       signal,
     );
-    const outcome = await attempts.take(offer, () => undefined);
-    expect(outcome).toBe("done");
+    const taken = await attempts.take(offer);
+    if (typeof taken === "string") throw new Error(taken);
+    await taken.ended;
     expect(issue.state.name).toBe("In Progress");
     expect(issue.assignee?.displayName).toBe(VIEWER_A.displayName);
 
@@ -256,7 +262,7 @@ describe("Linear production hostAttempts integration", () => {
         effectKind: "launch",
         target: {
           workflow: "pickup",
-          model: config.execution.model,
+          model: config.runners[0]?.model ?? "",
           workspaceDigest: `sha256:${"a".repeat(64)}`,
           bindingAuthorityGeneration: grant2.authorityGeneration,
         },
@@ -390,14 +396,19 @@ describe("Linear production hostAttempts integration", () => {
         ...effects,
         config,
         hub,
-        slot: openSlot(join(config.state, `${config.instance}.attempt.json`)),
+        slots: openSlots(
+          join(config.state, `${config.instance}.attempts`),
+          join(config.state, `${config.instance}.attempt.json`),
+        ),
         clock,
         log,
       },
+      openSeats(config, () => undefined),
       new AbortController().signal,
     );
-    const outcome = await attempts.take(offer, () => undefined);
-    expect(outcome).toBe("done");
+    const taken = await attempts.take(offer);
+    if (typeof taken === "string") throw new Error(taken);
+    await taken.ended;
     expect(events).toContainEqual(
       expect.objectContaining({ event: "not-started" }),
     );
