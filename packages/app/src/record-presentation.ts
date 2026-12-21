@@ -4,12 +4,14 @@ import type {
   ViewerRowUpdate,
 } from "@jig/protocol/contract";
 import { h, link, sourceLink, timestamp, words } from "./dom.ts";
+import { highlighted } from "./highlight.ts";
 import type { LiveState } from "./live-viewer.ts";
 import {
   currentApproval,
   type MergeStatus,
   mergeStatus,
 } from "./merge-evidence.ts";
+import { prose } from "./prose.ts";
 
 export function recordId(row: ViewerRowUpdate): string {
   return (
@@ -170,26 +172,28 @@ export function progress(row: ViewerRowUpdate): HTMLElement | undefined {
   );
 }
 
-/** A command, or a time as the Hub writes it. Times are shown to the minute. */
-const marked = /`([^`]+)`|(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):\d\d(?:\.\d+)?Z/g;
+/** A time as the Hub writes it, which is shown to the minute. */
+const utcTime = /(\d{4}-\d\d-\d\dT\d\d:\d\d):\d\d(?:\.\d+)?Z/;
+
+function localTime(minute: string): HTMLElement {
+  const [year = 0, month = 1, day, hour, minutes] = minute
+    .split(/\D/)
+    .map(Number);
+  return timestamp(Date.UTC(year, month - 1, day, hour, minutes));
+}
 
 /** The Hub's reason, with each command ready to copy and times as local ones. */
 export function reasonText(reason: string): HTMLElement {
-  const text = h("p", "muted reason");
-  let end = 0;
-  for (const match of reason.matchAll(marked)) {
-    const [whole, command, ...time] = match;
-    text.append(reason.slice(end, match.index));
-    if (command !== undefined)
-      text.append(h("code", command.includes(" ") ? "command" : "", command));
-    else {
-      const [year = 0, month = 1, day, hour, minute] = time.map(Number);
-      text.append(timestamp(Date.UTC(year, month - 1, day, hour, minute)));
-    }
-    end = match.index + whole.length;
-  }
-  text.append(reason.slice(end));
-  return text;
+  return prose(reason, "muted reason", {
+    words: (text) =>
+      text
+        .split(utcTime)
+        .map((part, index) => (index % 2 ? localTime(part) : part)),
+    code: (code) =>
+      code.includes(" ")
+        ? h("code", "command", ...highlighted(code, "shell"))
+        : h("code", "", code),
+  });
 }
 
 const mergeLabels: Record<NonNullable<MergeStatus>, string> = {
