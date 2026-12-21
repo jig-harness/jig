@@ -19,11 +19,9 @@ type Kind = keyof typeof KINDS;
 const isKind = (value: unknown): value is Kind =>
   typeof value === "string" && Object.hasOwn(KINDS, value);
 const MOST_SLOTS = 200;
-const QUOTA_WINDOWS = ["short", "weekly"] as const;
-export type QuotaWindow = (typeof QUOTA_WINDOWS)[number];
 
 /** One agent this host may start: which, how, and how many at once. */
-export interface Runner {
+export interface Runner extends RunnerQuota {
   readonly name: string;
   readonly kind: Kind;
   readonly model: string;
@@ -35,9 +33,6 @@ export interface Runner {
   /** Where its sign-in is: a private file for Claude Code, and a directory for
    * Codex. Without one, either gets the sign-in that the unit names. */
   readonly signIn?: string;
-  /** A full Claude login for quota reads, kept outside every agent mount. */
-  readonly quotaSource?: string;
-  readonly reserve?: Readonly<Partial<Record<QuotaWindow, number>>>;
 }
 
 export interface HostConfig {
@@ -173,45 +168,8 @@ function readExecution(execution: Fields) {
   };
 }
 
-function quotaOf(
-  runner: Fields,
-  kind: Kind,
-): Pick<Runner, "quotaSource" | "reserve"> {
-  if (runner.quotaSource !== undefined && kind !== "claude")
-    throw invalid('"quotaSource" is a full Claude sign-in directory');
-  const reserve =
-    runner.reserve === undefined
-      ? undefined
-      : fields(runner.reserve, "reserve", [...QUOTA_WINDOWS]);
-  if (
-    reserve &&
-    Object.values(reserve).some(
-      (value) =>
-        typeof value !== "number" ||
-        !Number.isFinite(value) ||
-        value < 0 ||
-        value > 100,
-    )
-  )
-    throw invalid('"reserve" percentages are between 0 and 100');
-  return {
-    ...(runner.quotaSource === undefined
-      ? {}
-      : { quotaSource: path(runner, "quotaSource") }),
-    ...(reserve === undefined ? {} : { reserve }),
-  };
-}
-
 function readRunner(value: unknown): Runner {
-  const allowed = [
-    "name",
-    "kind",
-    "slots",
-    "signIn",
-    "quotaSource",
-    "reserve",
-    ...EXECUTION,
-  ];
+  const allowed = ["name", "kind", "slots", "signIn", ...EXECUTION];
   const runner = fields(value, "A runner", allowed);
   const { kind } = runner;
   if (!isKind(kind))
@@ -229,7 +187,6 @@ function readRunner(value: unknown): Runner {
     kind,
     slots: count(runner, "slots", MOST_SLOTS),
     ...execution,
-    ...quotaOf(runner, kind),
     ...(runner.signIn === undefined ? {} : { signIn: path(runner, "signIn") }),
   };
 }
@@ -251,7 +208,7 @@ function readRunners(config: Fields): Pick<HostConfig, "runners" | "limit"> {
     throw invalid('Name "execution" or "runners", and not both');
   if (!Array.isArray(listed) || listed.length === 0)
     throw invalid('"runners" is a list of at least one runner');
-  const runners = listed.map(readRunner);
+  const runners = listed.map(readRunnerWithQuota);
   if (new Set(runners.map(({ name }) => name)).size !== runners.length)
     throw invalid("Two runners have the same name");
   const sum = runners.reduce((all, { slots }) => all + slots, 0);
@@ -313,4 +270,45 @@ export function readHostConfig(file: string): HostConfig {
     throw invalid("The configuration file cannot be read", error);
   }
   return parseHostConfig(value);
+}
+
+const QUOTA_WINDOWS = ["short", "weekly"] as const;
+export type QuotaWindow = (typeof QUOTA_WINDOWS)[number];
+
+interface RunnerQuota {
+  /** A full Claude login for quota reads, kept outside every agent mount. */
+  readonly quotaSource?: string;
+  readonly reserve?: Readonly<Partial<Record<QuotaWindow, number>>>;
+}
+
+function quotaOf(runner: Fields, kind: Kind): RunnerQuota {
+  if (runner.quotaSource !== undefined && kind !== "claude")
+    throw invalid('"quotaSource" is a full Claude sign-in directory');
+  const reserve =
+    runner.reserve === undefined
+      ? undefined
+      : fields(runner.reserve, "reserve", [...QUOTA_WINDOWS]);
+  if (
+    reserve &&
+    Object.values(reserve).some(
+      (value) =>
+        typeof value !== "number" ||
+        !Number.isFinite(value) ||
+        value < 0 ||
+        value > 100,
+    )
+  )
+    throw invalid('"reserve" percentages are between 0 and 100');
+  return {
+    ...(runner.quotaSource === undefined
+      ? {}
+      : { quotaSource: path(runner, "quotaSource") }),
+    ...(reserve === undefined ? {} : { reserve }),
+  };
+}
+
+function readRunnerWithQuota(value: unknown): Runner {
+  const { quotaSource, reserve, ...execution } = fields(value, "A runner");
+  const runner = readRunner(execution);
+  return { ...runner, ...quotaOf({ quotaSource, reserve }, runner.kind) };
 }
