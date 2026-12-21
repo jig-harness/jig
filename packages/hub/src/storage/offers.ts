@@ -58,6 +58,8 @@ export interface PickupRecord {
   readonly dispatchBaseRefusal?: string;
   /** The open offer, if the evaluator made it and not a person's command. */
   readonly offerId?: string;
+  /** Work could be offered except that no serving host could take it. */
+  readonly waitingForHost?: true;
   /** Why the issue is not offered. */
   readonly waiting?: Pick<WaitingItem, "status" | "reasons" | "nextDeadlineMs">;
 }

@@ -6,7 +6,7 @@ import { HubRefusal } from "@jig/protocol/enrollment-failure";
 import type { HostPorts } from "./attempt.ts";
 import { mayAnswerLater } from "./hub.ts";
 import { pause } from "./lease.ts";
-import type { Skip } from "./runners.ts";
+import type { Runners, Skip } from "./runners.ts";
 import type { Seats } from "./seats.ts";
 
 const RETRY_MS = 5_000;
@@ -30,26 +30,43 @@ export function statusReport(
   }: Pick<HostPorts, "hub" | "clock" | "log" | "config">,
   counts: Seats["counts"],
   ending: AbortSignal,
+  budgets?: {
+    accounts: Runners["accountBudgets"];
+    blockedUntil: () => number | undefined;
+  },
 ) {
   let paused = config.isPaused();
   let skipped: readonly Skip[] = [];
   /** Why no runner takes an offer, by its work, the newest last. */
   const unplaced = new Map<string, string>();
+  const waits = new Map<string, number>();
   let hasNews = false;
   let seq = 0;
   let sampledAtMs = 0;
+  let legacyReported = false;
   let sending: Promise<void> | undefined;
 
   function sample(): Sample {
     seq += 1;
     sampledAtMs = clock.now();
+    const quotaBlockedUntilMs = budgets?.blockedUntil();
     return {
       hostSampleSeq: seq,
       sampledAtMs,
       ...counts(),
       ...(paused ? { availableSlots: 0 } : {}),
       degraded: paused || skipped.length > 0,
-      accountWalls: skipped.map(({ runner, why, untilMs }) => ({
+      ...(budgets ? { accountBudgets: budgets.accounts() } : {}),
+      ...(quotaBlockedUntilMs === undefined ? {} : { quotaBlockedUntilMs }),
+      ...(waits.size
+        ? {
+            quotaWaits: [...waits].map(([workId, untilMs]) => ({
+              workId,
+              untilMs,
+            })),
+          }
+        : {}),
+      accountWalls: skipped.slice(0, 32).map(({ runner, why, untilMs }) => ({
         provider: runner,
         state: "exhausted",
         // No time ends a failed sign-in. Its owner does.
@@ -70,7 +87,11 @@ export function statusReport(
     while (hasNews && !ending.aborted) {
       hasNews = false;
       try {
-        await hub.status(sample());
+        await hub.status(sample(), () => {
+          if (legacyReported) return;
+          legacyReported = true;
+          log("account-budgets-refused");
+        });
       } catch (error) {
         if (!mayPass(error)) {
           // The work goes on without it. The feed says if this host may not.
@@ -106,8 +127,14 @@ export function statusReport(
     },
     /** Tell the Hub why no runner takes the work, or that one does now. False
      * when it heard the same before. */
-    place(workId: string, reason?: string): boolean {
-      if (unplaced.get(workId) === reason) return false;
+    place(workId: string, reason?: string, untilMs?: number): boolean {
+      const sameWait = waits.get(workId) === untilMs;
+      waits.delete(workId);
+      if (untilMs !== undefined) waits.set(workId, untilMs);
+      const [oldWait] = waits.keys();
+      if (oldWait !== undefined && waits.size > MOST_UNPLACED)
+        waits.delete(oldWait);
+      if (unplaced.get(workId) === reason && sameWait) return false;
       unplaced.delete(workId);
       if (reason) unplaced.set(workId, reason);
       const [oldest] = unplaced.keys();

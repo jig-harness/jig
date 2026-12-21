@@ -283,3 +283,51 @@ test("the Hub refuses to judge a part of the work as if it were all", () => {
     code: "hub-busy",
   });
 });
+
+test("Work search filters a large inventory before loading full work rows", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const now = scratch.clock.now();
+  storeWork(hub, (db) => {
+    db.run(`WITH RECURSIVE issues(n) AS (
+        VALUES(100) UNION ALL SELECT n+1 FROM issues WHERE n<4097
+      )
+      INSERT INTO source_item (p,item,source_kind,source_state,repo,issue_key,
+        family_revision,evidence_rev,title,workflow,presence)
+      SELECT 'tracker:linear', json_array('team', 'id-'||n), 'issue', 'open',
+        CASE WHEN n<3434 THEN '1001' ELSE '1002' END, 'ENG-'||n,
+        '{}', n, CASE WHEN n IN (100,101,4097) THEN 'Repair Éclairage' ELSE 'Issue '||n END,
+        'backlogged', '{}' FROM issues`);
+    db.run(
+      `INSERT INTO event_record
+      SELECT p,'trusted-confirmation',item,evidence_rev,'team',?, '{}'
+      FROM source_item WHERE p='tracker:linear'`,
+      [now],
+    );
+  });
+  await keepPull(hub, now + 1, undefined, {
+    closes: ["issue:linear:team:id-3429"],
+  });
+  const first = await listed(hub, {
+    filter: { titleContains: "éCLAIRAGE" },
+    limit: 1,
+  });
+  expect(first).toMatchObject({
+    ids: ["issue:linear:team:id-100"],
+    totalEstimate: 2,
+    hasMore: true,
+  });
+  expect(
+    await listed(hub, {
+      filter: { titleContains: "éCLAIRAGE" },
+      limit: 1,
+      pageCursor: first.nextCursor,
+    }),
+  ).toMatchObject({ ids: ["issue:linear:team:id-101"], hasMore: false });
+  expect((await listed(hub, { filter: { query: "ENG-3429" } })).ids).toEqual([
+    "issue:linear:team:id-3429",
+  ]);
+  expect(
+    (await listed(hub, { filter: { issueKeys: ["eng-3429"] } })).ids,
+  ).toEqual([PULL, "issue:linear:team:id-3429"]);
+});

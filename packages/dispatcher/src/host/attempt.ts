@@ -249,7 +249,8 @@ export function hostAttempts(
   shutdown: AbortSignal,
   /** Tells the Hub why no runner takes a work, or that one does. False when it
    * knew that. */
-  place: (workId: string, reason?: string) => boolean = () => true,
+  place: (workId: string, reason?: string, untilMs?: number) => boolean = () =>
+    true,
 ) {
   const { config, hub, slots, clock, log } = ports;
   /** The runner each offered issue names. A changed issue is a new offer. */
@@ -368,7 +369,14 @@ export function hostAttempts(
     route: Route,
   ) {
     const reason = seats.explain(wish, route);
-    if (reason && place(workId, reason))
+    const candidates = config.runners.filter(
+      (runner) =>
+        runner.weight !== 0 &&
+        (wish === undefined || runner.name === wish) &&
+        !outsideRoute(runner, route),
+    );
+    const untilMs = runners.capacityUntil(candidates);
+    if (place(workId, reason, untilMs) && reason)
       log("runner-unavailable", { workId, reason });
     return "no-runner" as const;
   }
