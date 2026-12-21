@@ -17,7 +17,6 @@ import {
   type Http2ServerResponse,
 } from "node:http2";
 import { Agent, request as encrypted } from "node:https";
-import { isIP, isIPv4, isIPv6, type Socket } from "node:net";
 import { join } from "node:path";
 import type { Duplex } from "node:stream";
 import type { TLSSocket } from "node:tls";
@@ -61,6 +60,12 @@ const utcTime = (atMs: number): Buffer =>
       `${new Date(atMs).toISOString().slice(2, 19).replace(/\D/g, "")}Z`,
     ),
   );
+
+/** Whether `name` is an address: four dotted numbers, or anything with a colon (IPv6). */
+const isIPv4 = (name: string): boolean =>
+  /^\d{1,3}(?:\.\d{1,3}){3}$/.test(name);
+const isIPv6 = (name: string): boolean => name.includes(":");
+const isIP = (name: string): boolean => isIPv4(name) || isIPv6(name);
 
 /** The bytes of an IPv6 address, `::` expanded. */
 function ipv6Bytes(address: string): Buffer {
@@ -211,7 +216,7 @@ function namesHost(named: string | undefined, model: ModelHost): boolean {
 function namedInTls(socket: TLSSocket | undefined, model: ModelHost): boolean {
   const bare = model.host.replace(/^\[|\]$/g, "");
   const given = socket?.servername;
-  return isIP(bare) === 0
+  return !isIP(bare)
     ? typeof given === "string" && given.toLowerCase() === bare.toLowerCase()
     : given === undefined || given === false || given === "" || given === bare;
 }
@@ -280,7 +285,7 @@ function upstreamOf(
   return encrypted({
     host: bare,
     port: model.port,
-    ...(isIP(bare) === 0 ? { servername: bare } : {}),
+    ...(!isIP(bare) ? { servername: bare } : {}),
     method: asked.method,
     path: asked.path,
     headers: { ...headers, host: authorityNamed(model) },
@@ -364,7 +369,7 @@ function upgradeOn(
   socket.once("close", () => ask.destroy());
   ask.setTimeout(BEGIN_MS, () => socket.destroy());
   ask.once("error", () => socket.destroy());
-  ask.once("upgrade", (answer, upstream: Socket, rest: Buffer) => {
+  ask.once("upgrade", (answer, upstream: Duplex, rest: Buffer) => {
     ask.setTimeout(0);
     socket.write(
       rawHead(
