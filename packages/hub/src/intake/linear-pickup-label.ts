@@ -1,5 +1,7 @@
-// Confirm a Linear pickup label after the Hub commits the offer. Use the
-// source credential and budget, and send an additive mutation at most once.
+// What a dispatch from Work asks Linear itself: whether the issue is still in
+// Triage before the offer, and the pickup label after the Hub commits it. Both
+// use the source credential and budget. The additive mutation is sent at most
+// once.
 import { object } from "../server/wire.ts";
 import { answerErrors } from "./graphql.ts";
 import {
@@ -8,6 +10,11 @@ import {
   type SourceTransport,
 } from "./read.ts";
 import { stableId } from "./values.ts";
+
+const STATE = `query JigLinearIssueState($issue: String!) {
+  organization { id }
+  issue(id: $issue) { id team { id } state { type } }
+}`;
 
 const LOOKUP = `query JigLinearPickupLabel($issue: String!, $label: String!) {
   organization { id }
@@ -68,6 +75,42 @@ function canLabel(issue: Record<string, unknown>) {
     issue.completedAt === null &&
     issue.canceledAt === null
   );
+}
+
+/** Whether nobody has accepted the issue out of its team's Triage yet, or
+ * undefined when Linear doesn't say. The Hub keeps Triage as a backlog. */
+export function createLinearTriageCheck(
+  source: GovernedSource,
+  organizationId: string,
+) {
+  return async (
+    teamId: string,
+    issueId: string,
+    signal: AbortSignal,
+  ): Promise<boolean | undefined> => {
+    const found = await startRead(
+      { ...source, priority: true },
+      {
+        kind: "tracker",
+        trackerInstanceId: organizationId,
+        trackerNamespace: teamId,
+      },
+      signal,
+    ).page({
+      operation: "JigLinearIssueState",
+      query: STATE,
+      variables: { issue: issueId },
+    });
+    if (!found.ok || answerErrors(found.value).length) return undefined;
+    const issue = currentIssue(
+      found.value.data,
+      organizationId,
+      teamId,
+      issueId,
+    );
+    const type = object(issue?.state)?.type;
+    return typeof type === "string" ? type === "triage" : undefined;
+  };
 }
 
 export function createLinearPickupLabel(

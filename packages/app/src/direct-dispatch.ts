@@ -230,13 +230,18 @@ const HUB_DISPATCH_REASONS: Readonly<Record<string, string>> = {
   "budget-exhausted": "This issue has no attempts remaining.",
   "stale-revision": "The issue changed before dispatch. Review it again.",
   "dependency-unavailable":
-    "The Hub cannot dispatch this issue right now (no eligible host or unreadable source).",
+    "The Hub cannot dispatch this issue right now: every host is paused, busy or offline, or the source could not be read.",
   "not-found": "The Hub could not find this issue.",
   "csrf-failed": "The browser session check failed. Reload and try again.",
 };
 
-function hubDispatchReason(error: unknown): string {
+const linearWork = ({ workId }: Pick<ViewerRowUpdate, "workId">) =>
+  !workId.startsWith("issue:github.com:");
+
+function hubDispatchReason(error: unknown, linear: boolean): string {
   if (error instanceof ViewerError) {
+    if (linear && error.code === "effect-forbidden")
+      return "This issue is still in Linear’s Triage, or an open dependency blocks it. Accept it in Linear first.";
     const known = HUB_DISPATCH_REASONS[error.code];
     if (known) return known;
   }
@@ -312,7 +317,7 @@ export async function runHubDispatch(
           ok: false,
           refused: true,
           code: error.code,
-          reason: hubDispatchReason(error),
+          reason: hubDispatchReason(error, linearWork(row)),
         }
       : {
           ok: false,

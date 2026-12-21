@@ -65,7 +65,10 @@ import {
   startSourceSchedule,
   type StoredScope,
 } from "../intake/index.ts";
-import { createLinearPickupLabel } from "../intake/linear-pickup-label.ts";
+import {
+  createLinearPickupLabel,
+  createLinearTriageCheck,
+} from "../intake/linear-pickup-label.ts";
 import { startDeliveryRepair } from "../intake/delivery-repair.ts";
 import type { HubAuth, HubHandlers } from "../server/types.ts";
 import { type RecoveredHubStorage, repoPartition } from "../storage/index.ts";
@@ -375,6 +378,7 @@ function buildLinearSource(
     : undefined;
   const issues = mapping && {
     ...mapping,
+    inTriage: createLinearTriageCheck(source, linear.organizationId),
     ...(labelIssue ? { labelIssue } : {}),
   };
   return { reader, issues };

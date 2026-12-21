@@ -31,6 +31,12 @@ export interface LinearIssueSource {
   readonly teams: readonly LinearTeamTarget[];
   /** An open Linear issue with this label is offered without a command. */
   readonly pickupLabel?: string | undefined;
+  /** Whether the issue still waits in Triage; undefined when unknown. */
+  readonly inTriage?: (
+    teamId: string,
+    issueId: string,
+    signal: AbortSignal,
+  ) => Promise<boolean | undefined>;
   readonly labelIssue?: (
     teamId: string,
     issueId: string,
