@@ -139,6 +139,44 @@ describe("resolveModelValue", () => {
 });
 
 describe("effectivePass", () => {
+  it.each([
+    [["--settings", "provider.json"]],
+    [["--setting-sources", "project"]],
+    [["--settings=provider.json"]],
+  ])(
+    "leaves a family alias for Claude Code to resolve when the pass command loads its own settings (%s)",
+    (words: string[]) => {
+      const argv = ["claude", ...words, "-p", "/jig:drive-pr --bots-only 7"];
+      const viaAlias: PassModel = {
+        model: "claude-sonnet-5-5",
+        source: "the default",
+        alias: "sonnet",
+      };
+      const chosen = effectivePass(argv, undefined, () => viaAlias);
+      expect(chosen.model).toBe("sonnet");
+      expect(chosen.argv).toContain("sonnet");
+      expect(chosen.source).toBe(
+        "the default, as written: the pass command chooses its own settings",
+      );
+      const own = effectivePass(
+        ["claude", "--model", "opus", ...argv.slice(1)],
+        undefined,
+        () => viaAlias,
+      );
+      expect(own.model).toBe("opus");
+      expect(own.argv).not.toContain("claude-opus-5-5");
+    },
+  );
+
+  it("gives the model id when the pass command loads no settings of its own", () => {
+    const chosen = effectivePass(PASS, undefined, () => ({
+      model: "claude-sonnet-5-5",
+      source: "the default",
+      alias: "sonnet",
+    }));
+    expect(chosen.model).toBe("claude-sonnet-5-5");
+  });
+
   it("adds the configured model after claude when nothing names one", () => {
     expect(effectivePass(PASS, undefined, configured)).toEqual({
       argv: ["claude", "--model", "sonnet", ...PASS.slice(1)],

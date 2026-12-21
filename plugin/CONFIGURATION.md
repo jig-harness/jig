@@ -1342,9 +1342,11 @@ for each runtime (`routing.subagents`).
   family's `ANTHROPIC_DEFAULT_<FAMILY>_MODEL` there is given instead of the
   id, and with a third-party provider switch set (`CLAUDE_CODE_USE_BEDROCK`,
   `CLAUDE_CODE_USE_VERTEX` and the others) or a settings file it cannot read,
-  the alias is passed as written, for Claude Code to resolve. A drive's arm
-  command carries the alias, so the pass resolves it in the tab or
-  background shell it starts in. A cataloged release ID (the pinned
+  the alias is passed as written, for Claude Code to resolve; so it is when a
+  pass command loads settings of its own (`--settings`, `--setting-sources`).
+  A drive's arm command carries the alias, so the pass resolves it in the tab
+  or background shell it starts in, and do-item's route (`determine_route`'s
+  `runtime_model`) keeps it for the Agent-tool delegation it feeds. A cataloged release ID (the pinned
   spelling of a known family, or a newer one the list classifies with it)
   is accepted for its compatible CLI launch without `model_tiers`. A
   delegated Agent-tool invocation is stricter: its open `model` field accepts

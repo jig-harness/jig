@@ -505,6 +505,36 @@ function configuredOrNull(configured: () => PassModel): PassModel | null {
   }
 }
 
+/** Claude Code options that load settings beside the layers Jig reads. */
+const SETTINGS_OPTIONS = ["--settings", "--setting-sources"];
+
+/**
+ * Whether a Claude Code pass command chooses its own settings
+ * (`--settings`, `--setting-sources`): a provider switch or a family's model
+ * override may come from them, so its launch environment is unknown.
+ */
+function loadsOwnSettings(argv: readonly string[]): boolean {
+  return argv.some((word) =>
+    SETTINGS_OPTIONS.some(
+      (option) => word === option || word.startsWith(`${option}=`),
+    ),
+  );
+}
+
+/**
+ * `chosen` as a Claude Code pass command carries it: the family alias as
+ * written where the command chooses its own settings, for Claude Code to
+ * resolve under them; else the model itself.
+ */
+function launchedModel(argv: readonly string[], chosen: PassModel): PassModel {
+  return chosen.alias !== undefined && loadsOwnSettings(argv)
+    ? {
+        model: chosen.alias,
+        source: `${chosen.source}, as written: the pass command chooses its own settings`,
+      }
+    : chosen;
+}
+
 /**
  * A pass command's own `--model`: the model it names, with the setting it
  * came from when the configuration resolves to the same model; none when the
@@ -522,7 +552,9 @@ function ownModel(
       source: `the pass command's own --model ${formatDisplayValue(value)}, which names no model`,
     };
   const config = configuredOrNull(configured);
-  const model = runtimeModel(PASS_RUNTIME, value);
+  const model = loadsOwnSettings(argv)
+    ? value
+    : runtimeModel(PASS_RUNTIME, value);
   return {
     argv: model === value ? [...argv] : withModel(argv, model),
     model,
@@ -698,7 +730,7 @@ export function effectivePass(
     );
   const own = modelOption(argv);
   if (flag !== undefined) {
-    const chosen = resolve(flag, "--pass-model");
+    const chosen = launchedModel(argv, resolve(flag, "--pass-model"));
     const replaced =
       own === null || sameModel(PASS_RUNTIME, own.value, chosen.model)
         ? null
@@ -713,7 +745,7 @@ export function effectivePass(
     };
   }
   if (own !== null) return ownModel(argv, own.value, configured);
-  const chosen = configured();
+  const chosen = launchedModel(argv, configured());
   return {
     argv: withModel(argv, chosen.model),
     model: chosen.model,

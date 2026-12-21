@@ -16,5 +16,7 @@ release: patch
   user, project, local and managed settings `env` over it): a family's
   `ANTHROPIC_DEFAULT_<FAMILY>_MODEL` is given instead of the id, and with a
   provider switch such as `CLAUDE_CODE_USE_BEDROCK` set, or a settings file
-  that cannot be read, the alias is passed as written. A drive's arm command
-  carries the alias, so each pass resolves it where it starts.
+  that cannot be read, or a pass command that loads its own settings
+  (`--settings`, `--setting-sources`), the alias is passed as written. A
+  drive's arm command carries the alias, so each pass resolves it where it
+  starts; do-item's route keeps it for the Agent tool it is forwarded to.

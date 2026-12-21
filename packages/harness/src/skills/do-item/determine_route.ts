@@ -51,7 +51,7 @@ import {
   withSource,
 } from "../../../../../plugin/shared/consumer.ts";
 import { detectHarness } from "../../../../../plugin/shared/harness.ts";
-import { runtimeModel } from "../../../../../plugin/shared/model-families.ts";
+import { delegateModel } from "../../../../../plugin/shared/model-families.ts";
 import { parseTrackerLabels } from "../../../../../plugin/shared/tracker-labels.ts";
 import {
   type MapEntry,
@@ -371,7 +371,7 @@ function modelFor(
   }
   const model = cell.model;
   reasons.push(`model: ${model} (${cell.field})`);
-  const given = runtimeModel(runtime, model);
+  const given = delegateModel(runtime, model);
   if (given !== model)
     reasons.push(`model: ${given} for ${runtime} (the model ${model} names)`);
   return model;
@@ -417,7 +417,7 @@ export function deriveRoute(facts: RouteFacts, rules: RoutingRules): Route {
     runtime_model:
       model === null || facts.runtime === null
         ? null
-        : runtimeModel(facts.runtime, model),
+        : delegateModel(facts.runtime, model),
     runtime_effort: runtimeEffort,
     runtime: facts.runtime,
     declared: rules.declared,
