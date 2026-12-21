@@ -41,7 +41,7 @@ export interface Plan {
   readonly stderr?: string;
   readonly exitCode?: number;
   /** Ask the model once more at the end, which answers as the suite says. */
-  readonly asksLast?: boolean;
+  readonly asksLast?: boolean | "and waits";
   /** Stay until a signal ends the program, or until it is killed. */
   readonly stays?: "until signalled" | "until killed";
   /** Leave a process in a session of its own that holds this program's output, with this program's environment or with none. */
@@ -313,6 +313,7 @@ if (plan.leaves !== undefined)
   await leave(plan.leaves === "a marked process" ? process.env : {});
 if (plan.stays !== undefined) await stay(plan.stays === "until killed");
 if (plan.asksLast) await askModel("/answer", "");
+if (plan.asksLast === "and waits") await Bun.sleep(60_000);
 process.stderr.write(plan.stderr ?? "");
 process.stdout.write(plan.stdout ?? "");
 process.exitCode = plan.exitCode ?? 0;
