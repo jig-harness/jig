@@ -105,11 +105,14 @@ async function comparisonTip(
   signal?: AbortSignal,
 ) {
   const reference = await forge.roundComparison(expected.prNumber, signal);
-  if (
-    reference.headSha !== expected.headSha ||
-    reference.branch !== expected.branch
-  )
+  if (reference.branch !== expected.branch)
     throw new PublicationProblem("failed", BRANCH_MOVED);
+  if (reference.headSha !== expected.headSha) {
+    // GitHub shows a push on its pull request a moment after the branch has it.
+    if ((await git.head(expected.branch, signal)) === expected.headSha)
+      throw new Unanswered("GitHub has yet to show the branch's commit");
+    throw new PublicationProblem("failed", BRANCH_MOVED);
+  }
   if (reference.baseBranch !== expected.baseBranch)
     throw new PublicationProblem("failed", RETARGETED);
   if (expected.merges) {
@@ -357,20 +360,4 @@ export async function requireRoundPush(
     throw new RoundProtectionChanged(
       [...new Set([...covered, ...paths])].sort(),
     );
-}
-
-/** The reservation can wait for the Hub. Compare again before writing. */
-export async function roundWriteRefusal(
-  prepared: Prepared,
-  headSha: string,
-  services: { forge: Forge; git: Git },
-) {
-  try {
-    await requireRoundComparison(prepared, headSha, services);
-  } catch (error) {
-    if (!(error instanceof PublicationProblem || error instanceof Unanswered))
-      throw error;
-    return error.message;
-  }
-  return undefined;
 }
