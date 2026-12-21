@@ -654,7 +654,7 @@ agent, with a number of slots:
 | `kind` | The agent's program: `claude`, `codex`, `antigravity` or `opencode`. |
 | `model`, `effort`, `procedure`, `minutes` | As in `execution`. `effort` may be left out. The model must be one of the kind (`<provider>/<model>` for `opencode`), except on a `claude` runner with `baseUrl`, which takes the provider's own model name. An `antigravity` runner takes pickup and review procedures only. |
 | `baseUrl` | The provider's HTTPS base address (required for `opencode`, optional for `claude` against an Anthropic-compatible endpoint, refused for `codex` and `antigravity`). Passed to that runner's harness alone. |
-| `signIn` | Where the runner's sign-in is, as an absolute path. For `claude` without `baseUrl`, a private file like `agent.env`; without it, `agent.env` itself. For `claude` with `baseUrl`, a required `0600` file whose first line holds the provider's API key (passed as `ANTHROPIC_AUTH_TOKEN`, with `ANTHROPIC_BASE_URL` set and `ANTHROPIC_API_KEY` empty). For `codex`, the directory of a sign-in made for this host alone, never your own `~/.codex`; without it, `CODEX_HOME` of the dispatcher's environment. For `antigravity`, a `0700` directory of the host's own where `agy login` ran (never your own home); without it, `JIG_ANTIGRAVITY_HOME` of the dispatcher's environment. For `opencode`, a required `0600` key file outside checkouts whose first line holds the provider's API key, passed as `JIG_OPENCODE_KEY_FILE`. |
+| `signIn` | Where the runner's sign-in is, as an absolute path. For `claude` without `baseUrl`, a private file like `agent.env`; without it, `agent.env` itself. For `claude` with `baseUrl`, a required `0600` file whose first line holds the provider's API key (passed as `ANTHROPIC_AUTH_TOKEN`, with `ANTHROPIC_BASE_URL` set and `ANTHROPIC_API_KEY` empty). For `codex`, the directory of a sign-in made for this host alone, never your own `~/.codex`; without it, `CODEX_HOME` of the dispatcher's environment. For `antigravity`, a required `0700` directory of the host's own where `agy login` ran (never your own home); with `execution` alone, `JIG_ANTIGRAVITY_HOME` of the dispatcher's environment. For `opencode`, a required `0600` key file outside checkouts whose first line holds the provider's API key, passed as `JIG_OPENCODE_KEY_FILE`. |
 | `slots` | How many agents of this runner may run at once. All runners together have at most 200. |
 | `stages` | Kinds of work this runner serves. Choose from `pickup`, `repair` (check and conflict repair), `followup` and `review` (review-response rounds). Leave out to serve every kind, or `pickup` and `review` for `antigravity`, which takes no other. |
 | `tiers` | Pickup complexity tiers this runner serves. Choose from `simple`, `standard` and `complex`. Leave out to serve every tier. The host reads the same route as do-item from the offered commit. An unreadable route uses `complex`. |
@@ -883,14 +883,25 @@ GitHub.
 A finished pickup, repair round or follow-up publishes at once: the pull
 request is where the change is checked, reviewed and gated by its merge. The
 publisher waits for the owner of the host only when the change touches a
-protected path (or any symbolic link or submodule). Protected paths are
-`.github/`, `.config/`, any `CODEOWNERS` file and any `hooks/` directory, plus
-`pull_requests.merge.protected_paths` in `.config/jig.yaml` on the branch the
-pull request goes into (the merge target, or the default branch when none is
-recorded). What a conflict round only takes over from the base branch counts as
-none of its changes. When that file is missing or cannot be read, every changed file is
-protected, and the policy is checked again right before an unasked write.
-`"approval": false` in the settings turns every wait off.
+protected path. Protected paths for publishing are a fixed approval list —
+automation and forge files that can act or alter gates on a push or checkout
+(`.github/`, `.config/`, any `CODEOWNERS` file, any `action.yml` or
+`action.yaml`, `.gitmodules`, and any symbolic link or submodule) plus
+checked-in hook paths (any `hooks/`, `.githooks/`, `.husky/` or `.lefthook/`
+directory, Lefthook's configuration files and `.pre-commit-config.yaml`) and the
+settings from which an agent runs commands when it opens the checkout
+(`.claude/settings.json`, `.claude/settings.local.json`, `.codex/config.toml`,
+`.codex/hooks.json` and `.mcp.json`, in any directory) — plus
+`pull_requests.publish.protected_paths` in the committed `.config/jig.yaml` on
+the branch the pull request goes into (the merge target, or the default branch
+when none is recorded). List any scripts or action helpers that branch-push
+workflows execute there too. What a conflict round only takes over from the base
+branch counts as none of its changes. When that key is absent from a readable
+file, only the fixed list applies; when `.config/jig.yaml` is missing, a
+symlink, unreadable or malformed, every changed file is protected. The policy is
+checked again right before an unasked write.
+`pull_requests.merge.protected_paths` guards merges only and does not gate
+publishing. `"approval": false` in the settings turns every wait off.
 
 On the host, these commands show and approve what waits:
 

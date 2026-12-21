@@ -3,7 +3,7 @@
 // is named by its absolute path.
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import { EnrollmentFailure } from "@jig/protocol/enrollment-failure";
 import { defaultStateDirectory } from "../enrollment/state.ts";
 import type { HarnessRelease } from "./harness.ts";
@@ -57,8 +57,9 @@ export interface Runner {
   readonly weight?: number;
   readonly stageCaps?: Readonly<Partial<Record<RunnerStage, number>>>;
   /** Where its sign-in is: a private file for Claude Code or OpenCode, and a
-   * directory for Codex and Antigravity. Without one, it gets the sign-in that
-   * the unit names. */
+   * directory for Codex and Antigravity. Without one, which only Claude Code
+   * and Codex may be, or with `execution` alone, it gets the sign-in that the
+   * unit names. */
   readonly signIn?: string;
   /** The provider's HTTPS base address for an OpenCode runner or a Claude Code
    * runner targeting an Anthropic-compatible endpoint. */
@@ -266,7 +267,7 @@ function checkAntigravity(procedure: string, signIn?: string) {
     signIn.endsWith("/") ||
     signIn.split("/").includes("..") ||
     UNSAFE_DIR.test(signIn) ||
-    signIn === homedir()
+    resolve(signIn) === homedir()
   )
     throw invalid(
       '"signIn" for antigravity must be a private directory of the hub, not the person\'s home',
@@ -374,7 +375,8 @@ function readRunner(value: unknown): Runner {
       : KINDS[kind];
   if (!modelPattern.test(execution.model))
     throw invalid(`"model" (${execution.model}) is not a model of ${kind}`);
-  const requiresSignIn = kind === "opencode" || baseUrl !== undefined;
+  const requiresSignIn =
+    kind === "opencode" || kind === "antigravity" || baseUrl !== undefined;
   const signIn =
     requiresSignIn || runner.signIn !== undefined
       ? path(runner, "signIn")

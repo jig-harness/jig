@@ -79,6 +79,7 @@ export interface PrPolicy {
 
 /** The fields `pull_requests` may hold; any other key is refused. */
 export const KNOWN_KEYS = [
+  "publish",
   "merge",
   "stacking",
   "max_stack_depth",

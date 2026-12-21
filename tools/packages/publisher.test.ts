@@ -477,13 +477,13 @@ test("a dashboard round reads protection from its own comparison base", async ()
   mkdirSync(join(host.root, "clone", ".config"));
   host.remote.commit(
     config,
-    "pull_requests: { merge: { protected_paths: [] } }\n",
+    "pull_requests: { publish: { protected_paths: [] } }\n",
   );
   host.remote.git("push", "--quiet", "origin", "main");
   host.remote.git("switch", "--quiet", "-c", "managed");
   const comparison = host.remote.commit(
     config,
-    "pull_requests: { merge: { protected_paths: [README.md] } }\n",
+    "pull_requests: { publish: { protected_paths: [README.md] } }\n",
   );
   host.remote.git("push", "--quiet", "origin", "managed");
   host.remote.git("checkout", "--quiet", "--detach", host.remote.baseSha);
