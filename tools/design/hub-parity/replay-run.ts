@@ -13,7 +13,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
+import { isAbsolute, join, relative, sep } from "node:path";
 import { isShipped } from "../../plugin/artifact.ts";
 import {
   readBounded,
@@ -105,7 +105,8 @@ export async function spawnOk(
 /** A fresh directory outside the checkout. */
 function outsideDir(repo: string, prefix: string): string {
   const dir = mkdtempSync(join(tmpdir(), prefix));
-  if (relative(repo, dir).startsWith("..")) return dir;
+  const rel = relative(repo, dir);
+  if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return dir;
   rmSync(dir, { recursive: true, force: true });
   throw new ReplayError(`the install directory ${dir} is inside the checkout`);
 }

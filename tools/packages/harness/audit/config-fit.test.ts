@@ -8,8 +8,6 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
-import { spawnSync } from "../../../../plugin/shared/guarded-git-spawn.ts";
 import { load } from "../../../../plugin/shared/yaml.ts";
 import {
   commandProblems,
@@ -21,9 +19,12 @@ import {
 } from "../../../../packages/harness/src/skills/audit/lib/schema.ts";
 import {
   cleanEnv,
+  commit,
   fakeGh,
+  git,
   runScript,
   scratchRepo,
+  withOrigin,
   withPath,
 } from "./helpers.ts";
 
@@ -38,6 +39,7 @@ const repo = (files: Record<string, string>) => {
 };
 
 interface Report {
+  file: string;
   configured: boolean;
   forge: string;
   facts: Record<string, string>;
@@ -61,47 +63,6 @@ function fit(
   const run = runScript("config-fit.ts", [...args, "--json"], dir, env);
   if (run.code === 2) throw new Error(run.err);
   return { code: run.code, report: JSON.parse(run.out) as Report, dir };
-}
-
-/** Run git in a scratch repository, failing the test when it fails. */
-function git(dir: string, ...args: string[]): string {
-  const r = spawnSync("git", args, {
-    cwd: dir,
-    env: cleanEnv(),
-    encoding: "utf8",
-  });
-  expectSpawnExit(
-    { exitCode: r.status, stdout: r.stdout, stderr: r.stderr },
-    0,
-  );
-  return r.stdout.trim();
-}
-
-/** Commit an empty change with `subject` to the scratch repository. */
-function commit(dir: string, subject: string): void {
-  git(dir, "commit", "-q", "--allow-empty", "-m", subject);
-}
-
-/**
- * Give a scratch repository an origin remote that is never contacted, its
- * remote-tracking branches (each at HEAD unless a commit is given) and an
- * origin/HEAD naming `head`.
- */
-function withOrigin(
-  dir: string,
-  branches: Record<string, string | null>,
-  head?: string,
-): void {
-  git(dir, "remote", "add", "origin", "https://example.invalid/web.git");
-  for (const [name, at] of Object.entries(branches))
-    git(dir, "update-ref", `refs/remotes/origin/${name}`, at ?? "HEAD");
-  if (head !== undefined)
-    git(
-      dir,
-      "symbolic-ref",
-      "refs/remotes/origin/HEAD",
-      `refs/remotes/origin/${head}`,
-    );
 }
 
 /** Run config-fit with `--json` in an existing repository. */

@@ -3240,10 +3240,39 @@ make, use the entry's term instead.
   pass, the name a model has there, what a launch carries, what a run cost
   and how a stop is classified
   ([ADR-0026](docs/adr/ADR-0026-the-agent-harness-is-an-interface.md)).
-  Claude Code, Codex and OpenCode are behind that interface today; the
-  skills' harness-neutral wording is planned. Not the *session
-  runtime*, which says where a session runs and not which program runs in
-  it.
+  The plugin's [*pass registry*](#pass-registry) lists Claude Code, Codex
+  and OpenCode. The standalone harness runs the native Antigravity CLI
+  through its own adapter. The *session runtime* says where a session runs.
+
+<a id="pass-registry"></a>
+
+- **Pass registry** — the plugin's registry of *agent harnesses*
+  (`plugin/shared/agent-harness`), which lists the harnesses a pass can run
+  on. Native Antigravity runs through the standalone harness and has a
+  separate [*admission*](#antigravity-admission) path.
+
+<a id="personal-seat"></a>
+
+- **Personal seat** (named seat, eligible seat) — the named user's own
+  Antigravity seat. The dispatcher's admission fixture requires a grant
+  that covers the attempt's deadline.
+  The **personal-seat billing route** assigns the run to that seat. API-key,
+  gateway and shared-account routes stay distinct.
+
+<a id="attempt-ledger"></a>
+
+- **Attempt ledger** — an in-memory record of the *dispatcher's* attempts,
+  used in fixtures and replay. Within one ledger instance it blocks
+  duplicate launches and requires reconciliation when an earlier attempt's
+  outcome is uncertain.
+
+<a id="antigravity-admission"></a>
+
+- **Antigravity admission** — the *dispatcher* fixture's decision about one
+  workload attempt on a [*personal seat*](#personal-seat). The fixture
+  checks the request and its seat grant, and returns a decision and diagnostics.
+  gc's [*Admission*](#admission) is a claim on a worktree in the *launch guard
+  record*.
 
 <a id="standalone-harness"></a>
 
@@ -3670,16 +3699,16 @@ make, use the entry's term instead.
   encryption scheme that also detects changed ciphertext. Each encryption
   under a key needs a fresh nonce, a value used only once.
   See [the unlock design](design/priorities-and-overview.md#phone-unlock-and-browser-evidence).
-- **Hub** — Jig's *shared control plane*: one service that enrolled hosts
-  call, a *portable core* run by an *adapter*. Today a team can dispatch without one. See
-  [the control plane](design/control-plane.md) and
-  [the proposed hosted application](design/hosted-hub.md).
+- **Hub** — Jig's *shared control plane*. It reconciles source facts,
+  schedules managed work and records authority for launches and writes.
+  Outside managed scope the local harness runs independently. See
+  [Hub architecture and access](docs/architecture/hub.md).
 - <a id="hub-instance"></a>**Hub instance** — one independently trusted
   *hub* with a stable identity, its own keys, permissions and data.
   A **deployment** is the infrastructure running it. Moving a hub to
   another machine can preserve the instance. See the [proposed
   boundary](design/hub-data.md#instance-boundaries).
-- <a id="managed-mode"></a>**Managed mode** — the proposed way to automate
+- <a id="managed-mode"></a>**Managed mode** — the Hub's way to automate
   dispatch. One *hub* schedules the work. The host decides whether
   it can run each task. The host needs current authority to admit a new
   launch or write. See [the hosted hub](design/hosted-hub.md).
@@ -3734,6 +3763,11 @@ make, use the entry's term instead.
   the last verified revocation check against its operator-configured bound
   in the [rolling upgrade proposal](design/hub-rolling-upgrades.md). When
   it runs out, managed authorization expires until a fresh check succeeds.
+- <a id="relay"></a>**Relay** — the hosted Hub dashboard. It shows work,
+  decisions, merge evidence and fleet health within the viewer's grant.
+- <a id="effect-admission"></a>**Effect admission** — the Hub's durable
+  decision to permit a specific launch or write. See [admission and
+  handoff](docs/architecture/hub.md#admission-for-each-launch-or-write).
 - <a id="work-order"></a>**Work order** — the bounded inputs a host gives a
   worker for one task in [managed mode](design/hosted-hub.md). The work
   identifier stays the same across retries. An **attempt** identifies one
@@ -4858,10 +4892,14 @@ make, use the entry's term instead.
   records that station leaves and declared nowhere. It keys the station's
   thread: the request, the question, the answer and the outcome, each linked
   to the record it came from.
+
+<a id="admission"></a>
+
 - **Admission** — gc's claim on one worktree in the *launch guard record* while it
-  makes its last checks and removes it. One not yet submitted for removal is
-  released on every exit and judged abandoned when its owner is no longer
-  alive; one submitted to Orca stays until the removal is known to have
+  makes its last checks and removes it; not the dispatcher's
+  [*Antigravity admission*](#antigravity-admission) of a workload attempt.
+  One not yet submitted for removal is released on every exit and judged
+  abandoned when its owner is no longer alive; one submitted to Orca stays until the removal is known to have
   settled, since the owner dying or the call failing does not say whether
   Orca finished. It names the repository whose collection took it, the only
   one that settles it from Orca's list, and the *worktree incarnation* it was

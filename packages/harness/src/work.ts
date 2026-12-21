@@ -4,7 +4,11 @@
 // for and the dispatcher confirms the evidence still stands.
 import { dirname, join } from "node:path";
 import { agentEnv, MANAGED_MARK } from "./agent-env.ts";
-import { redactOAuthText } from "./antigravity.ts";
+import {
+  isSignInLost,
+  redactOAuthText,
+  refusedHostRefusal,
+} from "./antigravity.ts";
 import { type Agent, type AgentEnd, startAgent } from "./agent.ts";
 import { checkoutRules, verifyCheckout } from "./checkout.ts";
 import {
@@ -51,6 +55,7 @@ import {
   type Ending,
   LATE,
   pendingEnding,
+  untilSignedIn,
   watch,
 } from "./watch.ts";
 
@@ -314,7 +319,11 @@ async function answerOf(
     original,
   );
   if (!payload.ok)
-    return accountRefusal(prepared.tool.id, end, isolation, payload) ?? payload;
+    return (
+      refusedHostRefusal(isolation?.refusedHosts() ?? [], payload) ??
+      accountRefusal(prepared.tool.id, end, isolation, payload) ??
+      payload
+    );
   const body = replyBody(
     order.kind,
     ORDER_KINDS[order.kind].reply,
@@ -475,19 +484,32 @@ async function runVerified(
     const { model } = order.payload.execution;
     const usageStream =
       id === "opencode" ? createOpencodeUsageStream(model) : undefined;
-    const end = await runWatchedAgent(
+    const end = await untilSignedIn(
+      () =>
+        runWatchedAgent(
+          order,
+          prepared,
+          session,
+          attempt,
+          isolation,
+          usageStream,
+          correction?.reason,
+        ),
+      (came) =>
+        id === "antigravity" &&
+        "stdout" in came &&
+        isSignInLost(came, isolation?.isSignedIn() ?? true),
       order,
-      prepared,
       session,
-      attempt,
-      isolation,
-      usageStream,
-      correction?.reason,
     );
     if (end === LATE) return isolation?.refusal() ?? end;
     if (!("stdout" in end)) return end;
-    if (isolation !== undefined)
+    if (isolation !== undefined) {
       session.say(lastWords(id, end, prepared.outputDir));
+      const refused = isolation.refusedHosts();
+      if (refused.length > 0)
+        session.say(`the isolation refused ${id} ${refused.join(", ")}`);
+    }
     const workspaceEnding = await verifyReadOnlyWorkspace(
       order,
       prepared,

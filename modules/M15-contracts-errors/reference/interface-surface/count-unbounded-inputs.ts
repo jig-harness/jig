@@ -44,7 +44,7 @@
 //   count-unbounded-inputs.ts [--max <n>] [--base <ref>] [--repo <dir>]
 //     [--extension x-unbounded] <contract>
 import { realpathSync } from "node:fs";
-import { isAbsolute, relative, resolve } from "node:path";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 import { cli } from "../../../../lib/cli.ts";
 import { type Finding, reportFindings } from "../../../../lib/findings.ts";
 import {
@@ -877,11 +877,14 @@ export function contractAtBase(
   const full = realpathSync.native(
     isAbsolute(contract) ? contract : resolve(repo, contract),
   );
-  const path = relative(realpathSync.native(top), full).replaceAll("\\", "/");
-  if (path.startsWith("..") || isAbsolute(path))
+  // Containment is decided on the native path, and only the platform's own
+  // separator becomes `/` for git: on POSIX a backslash is part of a name.
+  const native = relative(realpathSync.native(top), full);
+  if (native === ".." || native.startsWith(`..${sep}`) || isAbsolute(native))
     throw new InputError(
       `the contract lies outside the repository: ${contract}`,
     );
+  const path = native.split(sep).join("/");
   const mergeBase = git(
     repo,
     ["merge-base", base, "HEAD"],

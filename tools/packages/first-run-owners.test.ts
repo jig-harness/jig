@@ -297,7 +297,7 @@ test.skipIf(isSkipped)(
             ],
           },
         };
-        const anchor = await provisionAnchor(postgres ?? "");
+        await using anchor = await provisionAnchor(postgres ?? "");
         writeFileSync(config.recoveryUrlFile, anchor.writer);
         writeFileSync(config.recoveryOperatorUrlFile, anchor.operator);
         program.run("provision", { sources });

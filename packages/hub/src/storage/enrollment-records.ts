@@ -88,6 +88,7 @@ export interface StoredRevocation {
 type EventFamily =
   | "join"
   | "enrollment"
+  | "host-label"
   | "revocation"
   | "audit"
   | "viewer"

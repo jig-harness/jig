@@ -17,6 +17,7 @@ const COMMANDS = [
   "approve",
   "hosts",
   "grant",
+  "rename-host",
   "revoke",
   "viewers",
   "allow",
@@ -98,6 +99,14 @@ const messages: Record<
       encryptionKeyFingerprint: values["encryption-key-fingerprint"],
       hostId: values.host,
       ...terms(values),
+    }),
+  },
+  "rename-host": {
+    takes: 2,
+    message: (_values, [hostId, label]) => ({
+      command: "rename-host",
+      hostId,
+      label,
     }),
   },
   grant: {

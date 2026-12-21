@@ -25,7 +25,8 @@ test("a host the feed drops is last reported before the next page read", async (
     await view.settled();
     view.change({ now: NOW + 1_000 }, { hosts: [mine] });
     expect(view.tags()).toEqual(["Online", "Last reported online"]);
-    expect(view.text()).toContain("partly from an older report");
+    expect(view.text()).toContain("Older reports left out");
+    expect(view.text()).toContain("1 / 4 slots in use");
     expect(view.text()).toContain("Across 2 hosts");
   } finally {
     view.fleet.dispose();
@@ -50,7 +51,8 @@ test("a feed-only host the feed drops keeps its last report", async () => {
     view.change({ now: NOW + 5_000 }, { hosts: [mine] });
     await until(() => view.text().includes("Host capacity unavailable."));
     expect(view.tags()).toEqual(["Online", "Last reported online"]);
-    expect(view.text()).toContain("partly from an older report");
+    expect(view.text()).toContain("Older reports left out");
+    expect(view.text()).toContain("1 / 4 slots in use");
     expect(view.text()).toContain("Across 2 hosts");
   } finally {
     view.fleet.dispose();
@@ -88,7 +90,8 @@ test("an in-flight page reply keeps the feed's last report on dropped hosts", as
       "Last reported online",
     ]);
     expect(view.text()).toContain("last report 40");
-    expect(view.text()).toContain("partly from an older report");
+    expect(view.text()).toContain("Older reports left out");
+    expect(view.text()).toContain("1 / 4 slots in use");
   } finally {
     gate.resolve();
     view.fleet.dispose();

@@ -62,12 +62,37 @@ function installation() {
     else expectSpawnExit(result, 0, "Hub");
     return JSON.parse(result.stdout.toString());
   }
+  async function lifeAsync(
+    reason: "reconcile" | "restore",
+    steps: readonly Step[],
+  ) {
+    const child = Bun.spawn(
+      [process.execPath, "--no-env-file", fixture, dir, reason, ...steps],
+      { stdout: "pipe", stderr: "pipe", timeout: 20_000 },
+    );
+    const [stdout, stderr, exitCode] = await Promise.all([
+      child.stdout.text(),
+      child.stderr.text(),
+      child.exited,
+    ]);
+    const result = {
+      exitCode: child.signalCode ? null : exitCode,
+      signalCode: child.signalCode,
+      stdout,
+      stderr,
+    };
+    if (steps.includes("kill")) expectSpawnKilled(result, "killed Hub");
+    else expectSpawnExit(result, 0, "Hub");
+    return JSON.parse(stdout);
+  }
   return {
     dir,
     backup,
     storage,
     start: (...steps: Step[]) => life("reconcile", steps),
     restore: () => life("restore", []),
+    startAsync: (...steps: Step[]) => lifeAsync("reconcile", steps),
+    restoreAsync: () => lifeAsync("restore", []),
     /** Put the backup at the database path, as an operator could. */
     put(how: "over" | "new") {
       if (how === "new")
@@ -107,15 +132,15 @@ const cases = ends.flatMap((end) =>
   ),
 );
 
-test.each(cases)(
+test.concurrent.each(cases)(
   "a backup put %s the database, after a stop %j and missing %j, needs the restore command",
-  (how, end, missed) => {
+  async (how, end, missed) => {
     using hub = installation();
-    hub.start("decide", "backup", ...missed, ...end);
+    await hub.startAsync("decide", "backup", ...missed, ...end);
     const before = hub.coordinator();
     hub.put(how);
-    expect(hub.start()).toEqual(refused);
-    expect(hub.start()).toEqual(refused);
+    expect(await hub.startAsync()).toEqual(refused);
+    expect(await hub.startAsync()).toEqual(refused);
     expect(hub.coordinator()).toEqual(before);
     const opened = {
       epoch: 1,
@@ -123,8 +148,8 @@ test.each(cases)(
       decisions: missed.includes("decide") ? 2 : 1,
       ...(missed.includes("partition") && { added: 0 }),
     };
-    expect(hub.restore()).toEqual(opened);
-    expect(hub.start()).toEqual(opened);
+    expect(await hub.restoreAsync()).toEqual(opened);
+    expect(await hub.startAsync()).toEqual(opened);
   },
   30_000,
 );
@@ -236,17 +261,20 @@ const running: [Step[], Step[]][] = [
   [["decide"], ["kill"]],
 ];
 
-test.each(running)(
+test.concurrent.each(running)(
   "a copy of a running database and its log is refused, missing %j, after the stop %j",
-  (missed, end) => {
+  async (missed, end) => {
     using hub = installation();
-    hub.start("decide", "copy", ...missed, ...end);
+    await hub.startAsync("decide", "copy", ...missed, ...end);
     const before = hub.coordinator();
     hub.put("over");
-    expect(hub.start()).toEqual(refused);
+    expect(await hub.startAsync()).toEqual(refused);
     expect(hub.coordinator()).toEqual(before);
-    expect(hub.restore()).toMatchObject({ epoch: 1, quarantined: true });
-    expect(hub.start()).toMatchObject({
+    expect(await hub.restoreAsync()).toMatchObject({
+      epoch: 1,
+      quarantined: true,
+    });
+    expect(await hub.startAsync()).toMatchObject({
       epoch: 1,
       decisions: missed.includes("decide") ? 2 : 1,
     });
@@ -397,24 +425,24 @@ const damages = [
   ],
 ] as const;
 
-test.each(
+test.concurrent.each(
   damages.flatMap(([damage, sql]) => [
     [damage, "by the disk", sql, "recovery-unsafe"] as const,
     [damage, "by another program", sql, "log-replaced"] as const,
   ]),
 )(
   "a log with a %s old entry, damaged %s, refuses every command",
-  (_damage, by, sql, code) => {
+  async (_damage, by, sql, code) => {
     using hub = installation();
-    hub.start("decide", "backup", "decide", "decide");
+    await hub.startAsync("decide", "backup", "decide", "decide");
     const { anchor } = hubFiles(hub.dir);
     expect(damageLog(anchor, sql, by === "by the disk")).toBe(1);
     const before = hub.coordinator();
     const refusal = { refused: code };
-    expect(hub.start()).toEqual(refusal);
-    expect(hub.restore()).toEqual(refusal);
+    expect(await hub.startAsync()).toEqual(refusal);
+    expect(await hub.restoreAsync()).toEqual(refusal);
     hub.put("new");
-    expect(hub.restore()).toEqual(refusal);
+    expect(await hub.restoreAsync()).toEqual(refusal);
     expect(hub.coordinator()).toEqual(before);
   },
 );

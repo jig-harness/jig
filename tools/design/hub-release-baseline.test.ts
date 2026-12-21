@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -273,10 +274,24 @@ function fixtureRepo(): { repo: string; parity: string } {
   return { repo, parity };
 }
 
-function capture(repo: string, parity: string, ...mode: string[]) {
+function capture(
+  repo: string,
+  parity: string,
+  ...mode: string[]
+): ReturnType<typeof captureIn> {
+  return captureIn(process.env, repo, parity, ...mode);
+}
+
+/** `capture` with the child's environment set. */
+function captureIn(
+  env: Record<string, string | undefined>,
+  repo: string,
+  parity: string,
+  ...mode: string[]
+) {
   const result = Bun.spawnSync(
     ["bun", CAPTURE, ...mode, "--repo", repo, "--parity", parity],
-    { cwd: REPO_ROOT, stdout: "pipe", stderr: "pipe" },
+    { cwd: REPO_ROOT, env, stdout: "pipe", stderr: "pipe" },
   );
   return {
     exitCode: result.exitCode,
@@ -286,6 +301,22 @@ function capture(repo: string, parity: string, ...mode: string[]) {
 }
 
 describe("capturing a release", () => {
+  test("an install directory inside the checkout is refused and removed", () => {
+    const { repo, parity } = fixtureRepo();
+    const inside = join(repo, "..tmp");
+    mkdirSync(inside);
+    const refused = captureIn(
+      { ...process.env, TMPDIR: inside },
+      repo,
+      parity,
+      "--release",
+      "v1.0.0",
+    );
+    expectSpawnExit(refused, 2, "install inside the checkout");
+    expect(refused.stderr).toContain("is inside the checkout");
+    expect(readdirSync(inside)).toEqual([]);
+  });
+
   confinedTest(
     "installs the shipped release artifact outside the checkout and records sanitized output under the fixed clock",
     async () => {
