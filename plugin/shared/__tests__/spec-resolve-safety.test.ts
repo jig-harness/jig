@@ -786,26 +786,32 @@ test("a call without an expiry of its own ends once deadlineMs have passed", asy
       }),
   };
   // The test holds the deadline's timer and lets it end by hand, since a pause
-  // of the machine distorts any measured span.
-  let end = () => {};
-  using timers = spyOn(globalThis, "setTimeout").mockImplementation(((
+  // of the machine distorts any measured span. The timer is told apart by a
+  // delay nothing else asks for: the runtime's and other tests' timers run on.
+  const deadlineMs = 54_321;
+  const realSetTimeout = globalThis.setTimeout;
+  const held: (() => void)[] = [];
+  using _timers = spyOn(globalThis, "setTimeout").mockImplementation(((
     callback: () => void,
+    ms?: number,
+    ...args: unknown[]
   ) => {
-    end = callback;
+    if (ms !== deadlineMs) return realSetTimeout(callback, ms, ...args);
+    held.push(callback);
     return 0;
   }) as unknown as typeof setTimeout);
   const resolving = resolveSpec(issue(""), root, {
     registry: [slow],
     config: only("slow"),
-    deadlineMs: 50,
+    deadlineMs,
   });
   await called.promise;
   await new Promise((resolve) => setImmediate(resolve));
-  expect(timers.mock.calls.map(([, ms]) => ms)).toEqual([50]);
+  expect(held).toHaveLength(1);
   expect(wasAborted).toBe(false);
-  end();
+  held[0]?.();
   expect((await resolving).unresolved).toEqual([
-    "slow adapter (could not tell whether its layout is present: no answer within 0.05 seconds)",
+    "slow adapter (could not tell whether its layout is present: no answer within 54.321 seconds)",
   ]);
   expect(wasAborted).toBe(true);
 }, 10_000);

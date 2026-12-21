@@ -63,7 +63,7 @@ test("an omitted usage field reads as not reported beside an explicit zero", asy
     expect(fact(measured, "Cache reads")).toBe("0");
     expect(fact(measured, "Cache writes")).toBe("Not reported");
     expect(fact(measured, "Failed attempts")).toBe("0");
-    expect(fact(measured, "Median attempt")).toBe("1 min 25 s");
+    expect(fact(measured, "Median attempt")).toBe("1m 25s");
     expect(fresh.textContent).toContain("24-hour results unavailable");
     expect(fact(fresh, "Input tokens")).toBeUndefined();
     expect(fresh.textContent).toContain("Account limits not reported");
@@ -93,8 +93,8 @@ test("holds show their age and next probe, and expire without implying recovery"
   });
   try {
     await view.settled();
-    expect(view.text()).toContain("forge-a · Unreachable · Held for 1 h");
-    expect(view.text()).toContain("Next probe in 2 min");
+    expect(view.text()).toContain("forge-a · Unreachable · Held for 1h");
+    expect(view.text()).toContain("Next probe in 2m");
     expect(view.text()).toContain("tracker-feed");
     expect(figure(view.fleet.root, "Escalated effects")).toBe("3");
     view.change({ now: NOW + 2 * minute });
@@ -621,7 +621,7 @@ test("a route change reads the Hub clock, not the last update's", async () => {
     const routed = view.state();
     view.elapse(120 * minute);
     view.fleet.update(routed, mine.hostId);
-    expect(view.text()).toContain("Held for 2 h");
+    expect(view.text()).toContain("Held for 2h");
     expect(view.text()).toContain("Probe was due. Result unknown.");
   } finally {
     view.fleet.dispose();
@@ -665,7 +665,7 @@ test("a host hold counts down to its check, apart from a hold's age", async () =
   });
   try {
     await view.settled();
-    expect(view.text()).toContain("tracker-a: Held. Next check in 5 min");
+    expect(view.text()).toContain("tracker-a: Held. Next check in 5m");
     expect(view.text()).not.toContain("Held for");
     expect(fact(view.fleet.root, "Median attempt")).toBe("No attempts");
   } finally {
