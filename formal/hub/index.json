@@ -1652,7 +1652,7 @@
       "version": 1,
       "risk": "C",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "ed34568f161cc64482649e7b906a53a82e161300dcd04dfe2edc61eb89df3432",
+      "specSha256": "820a7ce4313151e93fd715a162dee96c756feebbf39a1b4dbea8d799f08210f8",
       "disposition": "modeled",
       "rules": ["dependency-recovery"],
       "unchangedReason": "The dependency recovery model checks who may record a status through the active enrollment and incarnation. It represents offer admission without numeric slot counts."
@@ -1695,10 +1695,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "2a79808544aea0b8243a3f69d85fd7be152615f704426b9ce40ed6e34803f192",
+      "specSha256": "bc263f988e7507830220a58d8b8ccd0a12fb32f14764357b52d6eaafd9599eda",
       "disposition": "modeled",
       "rules": ["publication", "recovery", "review-pages"],
-      "unchangedReason": "Execution place adds optional measurement data. Result ownership, replay and publication transitions stay the same."
+      "unchangedReason": "Execution place adds optional measurement data, and an older Hub gets the same result without it. Follow-up approval is host policy. Result ownership, replay and publication transitions stay the same."
     },
     {
       "id": "OP-HOST-08",

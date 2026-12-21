@@ -660,7 +660,7 @@ query($id:ID!){
     ... on PullRequestReviewThread{
       isResolved
       repository{ nameWithOwner }
-      comments(first:100){ pageInfo{ hasNextPage } nodes{ url authorAssociation viewerDidAuthor body author{ login } } }
+      comments(first:100){ pageInfo{ hasNextPage } nodes{ url authorAssociation viewerDidAuthor body author{ login __typename } } }
     }
   }
 }`,

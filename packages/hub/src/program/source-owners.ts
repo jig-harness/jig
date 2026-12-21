@@ -103,6 +103,13 @@ export function byOwner(
         signal,
         openOnly,
       ),
+    followupThreads: (repositoryId, number, mergeSha, signal) =>
+      ofRepository(repositoryId).followupThreads(
+        repositoryId,
+        number,
+        mergeSha,
+        signal,
+      ),
     readPulls: (repositoryId, targets, signal) =>
       ofRepository(repositoryId).readPulls(repositoryId, targets, signal),
     openIssues: (repositoryId, cursor, signal) =>

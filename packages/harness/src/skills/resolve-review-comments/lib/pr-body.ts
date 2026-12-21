@@ -152,7 +152,7 @@ const THREADS_QUERY = `query($owner: String!, $name: String!, $pr: Int!, $endCur
         pageInfo { hasNextPage endCursor }
         nodes {
           isResolved
-          comments(first: 100) { pageInfo { hasNextPage } nodes { url body authorAssociation author { login } } }
+          comments(first: 100) { pageInfo { hasNextPage } nodes { url body authorAssociation author { login __typename } } }
         }
       }
     }
@@ -180,7 +180,7 @@ const THREAD_PATHS_JQ = `.data.repository.pullRequest.reviewThreads.nodes[] | {t
  * whatever its visible replies say: a reply past the page is one the census
  * cannot see.
  */
-const THREAD_REPLIES_JQ = `.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved) | {thread: .comments.nodes[0].url, truncated: .comments.pageInfo.hasNextPage, replies: [.comments.nodes[1:][] | {url, body, association: .authorAssociation, login: (.author.login // "")}]} | @json`;
+const THREAD_REPLIES_JQ = `.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved) | {thread: .comments.nodes[0].url, truncated: .comments.pageInfo.hasNextPage, replies: [.comments.nodes[1:][] | {url, body, association: .authorAssociation, login: (.author.login // ""), accountType: (.author.__typename // "")}]} | @json`;
 
 /** Each top-level comment, one JSON object per line. */
 const COMMENTS_JQ = `.[] | {url: .html_url, body: (.body // ""), association: .author_association, login: (.user.login // "")} | @json`;
@@ -201,7 +201,11 @@ function jsonLines<T>(
     });
 }
 
-type Comment = Omit<AnswerComment, "thread"> & { login: string };
+type Comment = Omit<AnswerComment, "thread"> & {
+  login: string;
+  /** The author's `__typename`; the REST listing has none and names a bot in full. */
+  accountType?: string;
+};
 
 const isComment = (v: unknown): v is Comment =>
   isRecord(v) &&
@@ -349,11 +353,12 @@ export function ghPrBodyForge(): PrBodyForge {
       if (answers.length === 0) return [];
       const { trust, self } = await deferredAuthorTrust();
       const verified: AnswerComment[] = [];
-      for (const { login, ...answer } of answers) {
+      for (const { login, accountType, ...answer } of answers) {
         verified.push({
           ...answer,
           trustedAuthor:
-            (await trust(login, answer.association, self)) === true,
+            (await trust(login, answer.association, self, accountType)) ===
+            true,
         });
       }
       return verified;
