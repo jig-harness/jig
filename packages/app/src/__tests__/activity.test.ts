@@ -560,6 +560,13 @@ test("a record leads to its epic, itself or by its issue", () => {
     ],
   };
   expect(named(pull)).toEqual(["Data import", "#50", href]);
+  // The epic's issue may have no row, and be known only by a pull request.
+  const closes: ViewerRowUpdate = {
+    ...ready,
+    linkedIssues: [{ ...ref(1), title: "Access", linkSource: "tracker" }],
+  };
+  const known = epicOfRow(part(2), [closes, part(2)]);
+  expect(known?.href).toBe("#work/issue%3Agithub.com%3A1001%3A1");
   // A parent out of sight has only an ID, which says nothing.
   expect(epicOfRow(part(2), rows)).toBeUndefined();
   const { issueRef: _, ...bare } = part(2, { epicId: "EPIC-4" });
