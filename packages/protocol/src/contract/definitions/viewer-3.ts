@@ -194,6 +194,37 @@ export const viewerPart3 = {
           { additionalProperties: false },
         ),
       ),
+      baseQueue: Type.Optional(
+        Type.Object(
+          {
+            more: Type.Boolean(),
+            entries: Type.Array(
+              Type.Object(
+                {
+                  workId: Type.Ref("common.schema.json#/$defs/subjectId"),
+                  prNumber: PrNumber,
+                  title: Type.Optional(
+                    Type.String({ minLength: 1, maxLength: 512 }),
+                  ),
+                  stage: Type.Enum(
+                    [
+                      "waiting",
+                      "checking",
+                      "sending",
+                      "verifying",
+                      "needs-person",
+                    ],
+                    { type: "string" },
+                  ),
+                },
+                { additionalProperties: false },
+              ),
+              { maxItems: 20 },
+            ),
+          },
+          { additionalProperties: false },
+        ),
+      ),
       releases: Type.Optional(
         Type.Array(
           Type.Object(
