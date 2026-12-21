@@ -21,6 +21,7 @@ import { orderPrompt } from "../../../packages/harness/src/prompt.ts";
 import type { Order } from "../../../packages/harness/src/protocol.ts";
 import {
   PR_GUIDANCE_MAX_BYTES,
+  PR_TEMPLATES_MAX_COUNT,
   PR_TEMPLATES_TOTAL_MAX_BYTES,
 } from "../../../plugin/shared/drive/pr-templates.ts";
 import { git } from "./git-fixture.ts";
@@ -214,7 +215,7 @@ describe("base-commit pull-request guidance", () => {
 
   test("bounds total bytes across templates in a folder", () => {
     const repo = initRepo();
-    const chunk = `${"x".repeat(50 * 1024)}\n`;
+    const chunk = `${"x".repeat(20 * 1024)}\n`;
     writeFiles(repo, {
       ".github/PULL_REQUEST_TEMPLATE/a.md": chunk,
       ".github/PULL_REQUEST_TEMPLATE/b.md": chunk,
@@ -236,6 +237,60 @@ describe("base-commit pull-request guidance", () => {
       ".github/PULL_REQUEST_TEMPLATE/b.md",
     ]);
     expect(guidance.refused.join("\n")).toContain("c.md");
+  });
+
+  test("caps the number of templates at PR_TEMPLATES_MAX_COUNT", () => {
+    const repo = initRepo();
+    const files: Record<string, string> = {};
+    for (let i = 1; i <= PR_TEMPLATES_MAX_COUNT + 2; i += 1) {
+      const name = String(i).padStart(2, "0");
+      files[`.github/PULL_REQUEST_TEMPLATE/t${name}.md`] = `## T${name}\n`;
+    }
+    writeFiles(repo, files);
+    const baseSha = commitAll(repo, "many small templates");
+
+    const guidance = readBasePrGuidance(
+      new GitObjects(join(repo, ".git")),
+      baseSha,
+    );
+    expect(guidance.templates).toHaveLength(PR_TEMPLATES_MAX_COUNT);
+    expect(guidance.templates[0]?.path).toBe(
+      ".github/PULL_REQUEST_TEMPLATE/t01.md",
+    );
+    expect(guidance.templates[PR_TEMPLATES_MAX_COUNT - 1]?.path).toBe(
+      `.github/PULL_REQUEST_TEMPLATE/t${String(PR_TEMPLATES_MAX_COUNT).padStart(2, "0")}.md`,
+    );
+    expect(guidance.refused).toHaveLength(2);
+    expect(guidance.refused.join("\n")).toContain("t21.md");
+    expect(guidance.refused.join("\n")).toContain("t22.md");
+  });
+
+  test("refuses NUL bytes and keeps max-sized guidance within Linux argv limits", () => {
+    const repo = initRepo();
+    writeFiles(repo, {
+      ".github/pull_request_template.md": "good\0bad\n",
+      "docs/pr.md": "ok\0nul\n",
+      ".config/jig.yaml": "pull_requests:\n  instructions: docs/pr.md\n",
+    });
+    const nulSha = commitAll(repo, "nul bytes");
+    const nulGuidance = readBasePrGuidance(
+      new GitObjects(join(repo, ".git")),
+      nulSha,
+    );
+    expect(nulGuidance.templates).toEqual([]);
+    expect(nulGuidance.instructions).toBeUndefined();
+    expect(nulGuidance.refused.join("\n")).toContain("NUL");
+
+    writeFiles(repo, {
+      ".github/pull_request_template.md": "a".repeat(PR_GUIDANCE_MAX_BYTES),
+      "docs/pr.md": "b".repeat(PR_GUIDANCE_MAX_BYTES),
+    });
+    const maxSha = commitAll(repo, "max guidance");
+    const prompt = pickupPrompt(
+      maxSha,
+      readBasePrGuidance(new GitObjects(join(repo, ".git")), maxSha),
+    );
+    expect(Buffer.byteLength(prompt, "utf8")).toBeLessThan(128 * 1024);
   });
 
   test("refuses symbolic links for templates, template folders, and pull_requests.instructions", () => {
@@ -386,8 +441,19 @@ describe("base-commit pull-request guidance", () => {
     );
     expect(prompt2).toContain("write a clear, plain title");
     expect(prompt2).toContain(
-      "do not add a `Closes` or `Refs` issue-link line",
+      "do not include an issue-link line or any closing or referencing keyword",
     );
+    expect(prompt2).not.toContain("with a closing word only");
+
+    // Rejects title_pattern when title_format is not pattern.
+    writeFiles(repo, {
+      ".config/jig.yaml":
+        'pull_requests:\n  title_format: free\n  title_pattern: "{key}: {summary}"\n',
+    });
+    const sha3 = commitAll(repo, "invalid pattern combo");
+    const g3 = readBasePrGuidance(new GitObjects(join(repo, ".git")), sha3);
+    expect(g3.policy).toBeUndefined();
+    expect(g3.refused.join("\n")).toContain("title_format set to pattern");
   });
 
   test("does not include PR templates or instructions on review, CI-repair, or conflict rounds", () => {

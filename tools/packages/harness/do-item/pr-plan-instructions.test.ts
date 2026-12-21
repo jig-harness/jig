@@ -106,15 +106,18 @@ describe("do-item pr-plan base-commit templates and pull_requests.instructions",
   it("reads template and pull_requests.instructions from the base commit, not the PR branch", () => {
     commitToMain({
       ".config/jig.yaml":
-        "repository:\n  base_branch: main\nissue_tracker:\n  adapter: linear\npull_requests:\n  instructions: docs/pr-instructions.md\n",
-      ".github/pull_request_template.md": "## Base Template\n",
-      "docs/pr-instructions.md": "Mention migration impact and rollback.\n",
+        "repository:\n  base_branch: main\nissue_tracker:\n  adapter: linear\npull_requests:\n  instructions: docs/base-instructions.md\n",
+      ".github/PULL_REQUEST_TEMPLATE/base-only.md": "## Base Template\n",
+      "docs/base-instructions.md": "Mention migration impact and rollback.\n",
     });
 
     gitRun(repo, ["checkout", "-q", "-b", "eng-1-change"]);
+    rmSync(join(repo, ".github/PULL_REQUEST_TEMPLATE/base-only.md"));
     writeFiles(repo, {
+      ".config/jig.yaml":
+        "repository:\n  base_branch: main\nissue_tracker:\n  adapter: linear\npull_requests:\n  instructions: docs/branch-instructions.md\n",
       ".github/pull_request_template.md": "## Branch Template\n",
-      "docs/pr-instructions.md": "Branch override instructions.\n",
+      "docs/branch-instructions.md": "Branch override instructions.\n",
       "src/app.ts": "export const x = 1;\n",
     });
     gitRun(repo, ["add", "-A"]);
@@ -123,16 +126,26 @@ describe("do-item pr-plan base-commit templates and pull_requests.instructions",
     const jsonRes = runOpen(["--issue", "ENG-1", "--json"]);
     expectSpawnExit(jsonRes, 0, "pr-plan open --json");
     const plan = JSON.parse(jsonRes.stdout);
-    expect(plan.body.templates).toEqual([".github/pull_request_template.md"]);
+    expect(plan.body.templates).toEqual([
+      ".github/PULL_REQUEST_TEMPLATE/base-only.md",
+    ]);
+    expect(plan.body.baseCommit).toMatch(/^[0-9a-f]{40}$/);
+    expect(plan.body.templateContents).toEqual([
+      {
+        path: ".github/PULL_REQUEST_TEMPLATE/base-only.md",
+        content: "## Base Template\n",
+      },
+    ]);
     expect(plan.body.instructions).toEqual({
-      path: "docs/pr-instructions.md",
+      path: "docs/base-instructions.md",
       content: "Mention migration impact and rollback.\n",
     });
     expect(plan.warnings).toEqual([]);
 
     const textRes = runOpen(["--issue", "ENG-1"]);
     expectSpawnExit(textRes, 0, "pr-plan open");
-    expect(textRes.stdout).toContain("instructions: docs/pr-instructions.md");
+    expect(textRes.stdout).toContain("base commit:");
+    expect(textRes.stdout).toContain("instructions: docs/base-instructions.md");
     expect(textRes.stdout).toContain("Mention migration impact and rollback.");
     expect(textRes.stdout).not.toContain("Branch override instructions.");
   });
@@ -146,18 +159,18 @@ describe("do-item pr-plan base-commit templates and pull_requests.instructions",
     const res = runOpen(["--issue", "#2", "--json"]);
     expectSpawnExit(res, 0);
     const plan = JSON.parse(res.stdout);
-    expect(plan.body.templates).toEqual([]);
-    expect(plan.body.instructions).toBeNull();
+    expect(plan.body).toEqual({ templates: [], issueLink: "Closes #2" });
     expect(plan.warnings).toEqual([]);
   });
 
-  it("refuses symlinked templates and symlinked or oversized instructions files", () => {
+  it("refuses symlinked templates and symlinked or oversized instructions and templates", () => {
     writeFiles(repo, {
       ".config/jig.yaml":
         "repository:\n  base_branch: main\nissue_tracker:\n  adapter: linear\npull_requests:\n  instructions: docs/link.md\n",
       "secret.md": "SECRET\n",
       ".github/PULL_REQUEST_TEMPLATE/bug.md": "## Bug\n",
       ".github/PULL_REQUEST_TEMPLATE/feat.md": "## Feature\n",
+      ".github/PULL_REQUEST_TEMPLATE/huge.md": `${"h".repeat(PR_GUIDANCE_MAX_BYTES + 10)}\n`,
     });
     mkdirSync(join(repo, "docs"), { recursive: true });
     symlinkSync("../secret.md", join(repo, ".github/pull_request_template.md"));
@@ -182,8 +195,9 @@ describe("do-item pr-plan base-commit templates and pull_requests.instructions",
       ".github/PULL_REQUEST_TEMPLATE/bug.md",
       ".github/PULL_REQUEST_TEMPLATE/feat.md",
     ]);
-    expect(plan.body.instructions).toBeNull();
+    expect(plan.body.instructions).toBeUndefined();
     expect(plan.warnings.join("\n")).toContain("refused");
+    expect(plan.warnings.join("\n")).toContain("huge.md");
 
     // Oversized instructions file at base commit
     gitRun(repo, ["checkout", "-q", "main"]);
@@ -204,7 +218,7 @@ describe("do-item pr-plan base-commit templates and pull_requests.instructions",
     const bigRes = runOpen(["--issue", "ENG-4", "--json"]);
     expectSpawnExit(bigRes, 0);
     const bigPlan = JSON.parse(bigRes.stdout);
-    expect(bigPlan.body.instructions).toBeNull();
+    expect(bigPlan.body.instructions).toBeUndefined();
     expect(bigPlan.warnings.join("\n")).toContain("exceeds");
   });
 });

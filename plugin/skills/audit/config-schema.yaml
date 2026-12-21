@@ -916,7 +916,7 @@ fields:
   pull_requests.instructions:
     type: path
     exists: expected
-    pattern: "^(?![~/])(?![A-Za-z]:)(?!\\s*$)(?!\\.(?:[\\\\/]\\.)*$)(?!.*(?:^|[\\\\/])\\.\\.(?:[\\\\/]|$))(?!.*[\\\\/]$)[^\\x00-\\x1f\\x7f]+$"
+    pattern: "^(?!\\s)(?!.*\\s$)(?![~/\\\\])(?![A-Za-z]:)(?!\\.(?:[\\\\/]\\.)*$)(?!.*(?:^|[\\\\/])\\.\\.(?:[\\\\/]|$))(?!.*[\\\\/]$)[^\\x00-\\x1f\\x7f-\\x9f]+$"
     file: true
     repository_only: true
     read_by: [do-item, dispatch]

@@ -647,7 +647,12 @@ async function buildOpenPlan(opts: {
     policy,
     `${remote}/${integration}`,
   );
-  const bodyGuidance = await readBasePrBodyGuidance(root, baseRef, warnings);
+  const bodyGuidance = await readBasePrBodyGuidance(
+    root,
+    remote,
+    base,
+    warnings,
+  );
   if (labels.length > 0)
     warnings.push(
       `gh pr create fails when a label does not exist in the repository; the labels are ${labels.join(", ")}`,
@@ -664,8 +669,7 @@ async function buildOpenPlan(opts: {
     openAs,
     title: planTitle(title, policy.titlePattern, issue, opts.issueJson),
     body: {
-      templates: bodyGuidance.templates,
-      instructions: bodyGuidance.instructions,
+      ...bodyGuidance,
       issueLink:
         issue === null
           ? null

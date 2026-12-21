@@ -29,6 +29,8 @@ import { type Checkpoint, checkPoint } from "./time.ts";
 const REGULAR_MODES = new Set([0o100644, 0o100755]);
 const DIRECTORY_MODE = 0o040000;
 const OVERLAY_PATH = ".config/jig.yaml";
+const OVERLAY_MAX_BYTES = 256 * 1024;
+const MAX_TEMPLATE_CANDIDATES = PR_TEMPLATES_MAX_COUNT * 2;
 
 export interface BasePrTemplate {
   readonly path: string;
@@ -80,7 +82,11 @@ const treeEntryKind = (mode: number): TemplateDirEntry["kind"] =>
   REGULAR_MODES.has(mode) ? "file" : mode === DIRECTORY_MODE ? "dir" : "other";
 
 const validTreeName = (name: string): boolean =>
-  name !== "" && name !== "." && name !== ".." && !name.includes("/");
+  name !== "" &&
+  name !== "." &&
+  name !== ".." &&
+  !name.includes("/") &&
+  !/\p{Cc}/u.test(name);
 
 /** Parses one git tree entry at `at`, or `null` when malformed. */
 function parseTreeEntry(
@@ -173,6 +179,8 @@ function readBlobUtf8(
     return { status: "refused", reason: "blob cannot be read" };
   if (blob.object.body.length > maxBytes)
     return { status: "refused", reason: `exceeds ${maxBytes} bytes` };
+  if (blob.object.body.includes(0))
+    return { status: "refused", reason: "contains NUL bytes" };
   try {
     return {
       status: "ok",
@@ -220,38 +228,63 @@ function readTreeFile(
   return readBlobUtf8(objects, leaf.sha, maxBytes, checkpoint);
 }
 
-function readTitleSettings(section: Record<string, unknown>): {
+function readTitleSettings(
+  section: Record<string, unknown>,
+  refused: string[],
+): {
   titleFormat?: TitleFormat;
   titlePattern?: string;
 } {
   const rawFormat = section.title_format;
-  if (
-    typeof rawFormat !== "string" ||
-    !(TITLE_FORMATS as readonly string[]).includes(rawFormat)
-  )
-    return {};
-  const titleFormat = rawFormat as TitleFormat;
-  if (titleFormat !== "pattern") return { titleFormat };
+  let titleFormat: TitleFormat | null = null;
+  if (rawFormat !== undefined && rawFormat !== null) {
+    if (
+      typeof rawFormat !== "string" ||
+      !(TITLE_FORMATS as readonly string[]).includes(rawFormat)
+    ) {
+      refused.push(
+        `pull_requests.title_format: invalid value ${JSON.stringify(rawFormat)}`,
+      );
+      return {};
+    }
+    titleFormat = rawFormat as TitleFormat;
+  }
   try {
     const pattern = parseTitlePattern(section, titleFormat);
-    return pattern === null ? {} : { titleFormat, titlePattern: pattern };
+    if (titleFormat === null) return {};
+    return pattern === null
+      ? { titleFormat }
+      : { titleFormat, titlePattern: pattern };
   } catch (err) {
     swallow(err, "ignoring invalid pull_requests.title_pattern at base");
+    refused.push(
+      err instanceof Error
+        ? err.message
+        : "pull_requests.title_pattern is invalid",
+    );
     return {};
   }
 }
 
-/** Extracts declared title and issue-link settings from `pull_requests`, ignoring malformed values. */
+/** Extracts declared title and issue-link settings from `pull_requests`, recording invalid values. */
 function readPrPolicySettings(
   section: Record<string, unknown>,
+  refused: string[],
 ): BasePrPolicy | undefined {
-  const title = readTitleSettings(section);
+  const title = readTitleSettings(section, refused);
   const rawLink = section.issue_link;
-  const issueLink =
-    typeof rawLink === "string" &&
-    (ISSUE_LINKS as readonly string[]).includes(rawLink)
-      ? (rawLink as IssueLink)
-      : undefined;
+  let issueLink: IssueLink | undefined;
+  if (rawLink !== undefined && rawLink !== null) {
+    if (
+      typeof rawLink === "string" &&
+      (ISSUE_LINKS as readonly string[]).includes(rawLink)
+    )
+      issueLink = rawLink as IssueLink;
+    else
+      refused.push(
+        `pull_requests.issue_link: invalid value ${JSON.stringify(rawLink)}`,
+      );
+  }
   if (title.titleFormat === undefined && issueLink === undefined)
     return undefined;
   return {
@@ -275,6 +308,7 @@ function loadTemplates(
   });
   const templates: BasePrTemplate[] = [];
   let totalBytes = 0;
+  let scanned = 0;
   for (const path of paths) {
     if (templates.length >= PR_TEMPLATES_MAX_COUNT) {
       refused.push(
@@ -282,6 +316,13 @@ function loadTemplates(
       );
       continue;
     }
+    if (scanned >= MAX_TEMPLATE_CANDIDATES) {
+      refused.push(
+        `${path}: skipped after inspecting ${MAX_TEMPLATE_CANDIDATES} candidates`,
+      );
+      continue;
+    }
+    scanned += 1;
     const read = readTreeFile(
       objects,
       rootTreeSha,
@@ -349,20 +390,25 @@ function loadConfigGuidance(
     objects,
     rootTreeSha,
     OVERLAY_PATH,
-    PR_GUIDANCE_MAX_BYTES,
+    OVERLAY_MAX_BYTES,
     checkpoint,
   );
+  if (overlay.status === "refused") {
+    refused.push(`${OVERLAY_PATH}: ${overlay.reason}`);
+    return {};
+  }
   if (overlay.status !== "ok") return {};
   let parsed: unknown;
   try {
     parsed = load(overlay.content);
   } catch (err) {
     swallow(err, "ignoring unparseable .config/jig.yaml at base");
+    refused.push(`${OVERLAY_PATH}: invalid YAML`);
     return {};
   }
   if (!isMapping(parsed) || !isMapping(parsed.pull_requests)) return {};
   const section = parsed.pull_requests;
-  const policy = readPrPolicySettings(section);
+  const policy = readPrPolicySettings(section, refused);
   const instructions = readBaseInstructions(
     objects,
     rootTreeSha,
@@ -415,12 +461,28 @@ function fencedBlock(text: string): string {
   return `${fence}markdown\n${body}${fence}`;
 }
 
+/** A CommonMark inline code span safe against embedded backticks and control characters. */
+function inlineCode(text: string): string {
+  const safe = /\p{Cc}/u.test(text) ? JSON.stringify(text) : text;
+  let longest = 0;
+  for (const match of safe.matchAll(/`+/g))
+    if (match[0].length > longest) longest = match[0].length;
+  const ticks = "`".repeat(longest + 1);
+  const pad = safe.startsWith("`") || safe.endsWith("`") ? " " : "";
+  return `${ticks}${pad}${safe}${pad}${ticks}`;
+}
+
 function titlePolicyLine(
   policy: BasePrPolicy,
   issueKey: string | undefined,
 ): string | undefined {
-  if (policy.titleFormat === "conventional")
-    return "- Title format (`pull_requests.title_format: conventional`): use a Conventional Commits title (`type(scope): summary` or `type: summary`).";
+  if (policy.titleFormat === "conventional") {
+    const keyHint =
+      issueKey !== undefined && !issueKey.startsWith("#")
+        ? ` Include ${inlineCode(issueKey)} in the title (for example in the scope) so the publisher does not need to prepend it.`
+        : "";
+    return `- Title format (\`pull_requests.title_format: conventional\`): use a Conventional Commits title (\`type(scope): summary\` or \`type: summary\`).${keyHint}`;
+  }
   if (policy.titleFormat === "free")
     return "- Title format (`pull_requests.title_format: free`): write a clear, plain title.";
   if (policy.titleFormat !== "pattern" || policy.titlePattern === undefined)
@@ -429,7 +491,7 @@ function titlePolicyLine(
     issueKey === undefined
       ? policy.titlePattern
       : renderTitle(policy.titlePattern, issueKey, "<summary>");
-  return `- Title format (\`pull_requests.title_format: pattern\`): follow \`pull_requests.title_pattern\` (\`${rendered}\`, keeping the issue key and replacing \`<summary>\` with a concise summary).`;
+  return `- Title format (\`pull_requests.title_format: pattern\`): follow \`pull_requests.title_pattern\` (${inlineCode(rendered)}, keeping the issue key and replacing \`<summary>\` with a concise summary).`;
 }
 
 function issueLinkPolicyLine(
@@ -441,17 +503,17 @@ function issueLinkPolicyLine(
       issueKey === undefined
         ? "Closes <KEY>"
         : (issueLinkLine("closes", issueKey) ?? `Closes ${issueKey}`);
-    return `- Issue link (\`pull_requests.issue_link: closes\`): include \`${line}\` only when every criterion is met and nothing is left to do; otherwise reference the issue without a closing keyword.`;
+    return `- Issue link (\`pull_requests.issue_link: closes\`): include ${inlineCode(line)} only when every criterion is met and nothing is left to do; otherwise reference the issue without a closing keyword.`;
   }
   if (issueLink === "refs") {
     const line =
       issueKey === undefined
         ? "Refs <KEY>"
         : (issueLinkLine("refs", issueKey) ?? `Refs ${issueKey}`);
-    return `- Issue link (\`pull_requests.issue_link: refs\`): include \`${line}\` and do not use a closing keyword such as \`Closes\` or \`Fixes\`.`;
+    return `- Issue link (\`pull_requests.issue_link: refs\`): include ${inlineCode(line)} and do not use a closing keyword such as \`Closes\`, \`Fixes\`, or \`Resolves\`.`;
   }
   if (issueLink === "none")
-    return "- Issue link (`pull_requests.issue_link: none`): do not add a `Closes` or `Refs` issue-link line.";
+    return "- Issue link (`pull_requests.issue_link: none`): do not include an issue-link line or any closing or referencing keyword (`Closes`, `Fixes`, `Resolves`, `Refs`) for the issue.";
   return undefined;
 }
 
@@ -498,7 +560,7 @@ export function formatPrGuidance(
 
   if (guidance.instructions !== undefined)
     sections.push(
-      `### Repository pull-request instructions (\`${guidance.instructions.path}\`)\nFollow these repository instructions when writing \`pr-draft\`, subject to the precedence rules above:\n${fencedBlock(guidance.instructions.content)}`,
+      `### Repository pull-request instructions (${inlineCode(guidance.instructions.path)})\nFollow these repository instructions when writing \`pr-draft\`, subject to the precedence rules above:\n${fencedBlock(guidance.instructions.content)}`,
     );
 
   if (hasTemplates) {
@@ -514,7 +576,7 @@ export function formatPrGuidance(
       : TEMPLATE_RULES;
     const rendered = guidance.templates.map(
       (template) =>
-        `#### Template: \`${template.path}\`\n${fencedBlock(template.content)}`,
+        `#### Template: ${inlineCode(template.path)}\n${fencedBlock(template.content)}`,
     );
     sections.push(
       `${heading}\n${rules.join("\n")}\n\n${rendered.join("\n\n")}`,

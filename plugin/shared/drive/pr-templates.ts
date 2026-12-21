@@ -12,10 +12,10 @@ import { failed, ok, type Outcome } from "../outcome.ts";
 export const PR_TEMPLATE_DIRS = ["", ".github", "docs"] as const;
 
 /** Maximum size in bytes of a single pull-request template or instructions file. */
-export const PR_GUIDANCE_MAX_BYTES = 64 * 1024;
+export const PR_GUIDANCE_MAX_BYTES = 32 * 1024;
 
 /** Maximum total size in bytes across all discovered pull-request templates. */
-export const PR_TEMPLATES_TOTAL_MAX_BYTES = 128 * 1024;
+export const PR_TEMPLATES_TOTAL_MAX_BYTES = 48 * 1024;
 
 /** Maximum number of pull-request templates loaded from a repository. */
 export const PR_TEMPLATES_MAX_COUNT = 20;
@@ -133,7 +133,7 @@ export function findPrTemplates(root: string): string[] {
 
 /** Pattern that matches valid `pull_requests.instructions` values in schema checks. */
 export const PR_INSTRUCTIONS_PATH_PATTERN =
-  "^(?![~/])(?![A-Za-z]:)(?!\\s*$)(?!\\.(?:[\\\\/]\\.)*$)(?!.*(?:^|[\\\\/])\\.\\.(?:[\\\\/]|$))(?!.*[\\\\/]$)[^\\x00-\\x1f\\x7f]+$";
+  "^(?!\\s)(?!.*\\s$)(?![~/\\\\])(?![A-Za-z]:)(?!\\.(?:[\\\\/]\\.)*$)(?!.*(?:^|[\\\\/])\\.\\.(?:[\\\\/]|$))(?!.*[\\\\/]$)[^\\x00-\\x1f\\x7f-\\x9f]+$";
 
 /**
  * `pull_requests.instructions`: a repository-relative regular file path,
@@ -146,10 +146,14 @@ export function parsePrInstructionsPath(
   if (raw === undefined || raw === null) return ok(null);
   if (typeof raw !== "string" || raw.trim() === "")
     return failed("invalid", `${label} must be nonempty text`);
-  const trimmed = raw.trim();
-  if (/\p{Cc}/u.test(trimmed))
+  if (/^\s|\s$/.test(raw))
+    return failed(
+      "invalid",
+      `${label} must not have leading or trailing whitespace`,
+    );
+  if (/\p{Cc}/u.test(raw))
     return failed("invalid", `${label} must be a single-line path`);
-  const slashed = trimmed.replace(/\\/g, "/");
+  const slashed = raw.replace(/\\/g, "/");
   if (
     slashed.startsWith("/") ||
     slashed.startsWith("~") ||

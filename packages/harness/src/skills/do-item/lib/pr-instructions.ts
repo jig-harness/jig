@@ -1,8 +1,9 @@
 /**
  * Base-commit pull-request templates and `pull_requests.instructions` reader
- * for `do-item pr-plan`. Reads exclusively from the base commit tree via git,
- * never from the pull request's own branch or working tree, refuses symbolic
- * links and paths outside the repository, and bounds file sizes.
+ * for `do-item pr-plan`. Resolves the remote-tracking base ref once with
+ * `--no-replace-objects`, reads exclusively from that pinned commit tree with
+ * bounded timeouts and sizes, refuses symbolic links and paths outside the
+ * repository, and applies the same template caps as the hosted Hub harness.
  */
 import {
   isMapping,
@@ -14,6 +15,8 @@ import {
   parsePrInstructionsPath,
   PR_GUIDANCE_MAX_BYTES,
   PR_TEMPLATE_DIRS,
+  PR_TEMPLATES_MAX_COUNT,
+  PR_TEMPLATES_TOTAL_MAX_BYTES,
   type TemplateDirEntry,
 } from "../../../../../../plugin/shared/drive/pr-templates.ts";
 import { git } from "../../../../../../plugin/shared/drive/proc.ts";
@@ -22,6 +25,19 @@ import { load } from "../../../../../../plugin/shared/yaml.ts";
 export interface PlannedPrInstructions {
   readonly path: string;
   readonly content: string;
+}
+
+export interface PlannedPrTemplate {
+  readonly path: string;
+  readonly content: string;
+}
+
+export interface PlannedPrBody {
+  readonly templates: string[];
+  readonly baseCommit?: string;
+  readonly templateContents?: PlannedPrTemplate[];
+  readonly instructions?: PlannedPrInstructions;
+  readonly issueLink: string | null;
 }
 
 interface GitTreeEntry extends TemplateDirEntry {
@@ -34,23 +50,41 @@ type BaseFileResult =
   | { readonly status: "refused"; readonly reason: string };
 
 const REGULAR_MODES = new Set(["100644", "100755"]);
+const GIT_TIMEOUT_SEC = 60;
+const OVERLAY_MAX_BYTES = 256 * 1024;
+const MAX_TEMPLATE_CANDIDATES = PR_TEMPLATES_MAX_COUNT * 2;
+
+function gitRead(root: string, args: string[]) {
+  return git(["-C", root, "--no-replace-objects", ...args], {
+    stderr: "pipe",
+    timeoutSec: GIT_TIMEOUT_SEC,
+  });
+}
+
+/** Resolves `refs/remotes/<remote>/<base>` once to a pinned 40-hex commit SHA. */
+async function resolvePinnedBase(
+  root: string,
+  remote: string,
+  base: string,
+): Promise<string | null> {
+  const fullRef = `refs/remotes/${remote}/${base}^{commit}`;
+  const r = await gitRead(root, ["rev-parse", "--verify", "--quiet", fullRef]);
+  if (r.code !== 0) return null;
+  const sha = r.stdout.trim();
+  return /^[0-9a-f]{40}$/.test(sha) ? sha : null;
+}
+
+const entryKind = (mode: string): TemplateDirEntry["kind"] =>
+  REGULAR_MODES.has(mode) ? "file" : mode === "040000" ? "dir" : "other";
 
 /** Parses one NUL-delimited `git ls-tree -z` record. */
 function parseLsTreeRecord(record: string): GitTreeEntry | null {
-  if (record === "") return null;
   const tab = record.indexOf("\t");
   if (tab < 0) return null;
-  const header = record.slice(0, tab).split(" ");
-  const mode = header[0] ?? "";
-  const sha = header[2] ?? "";
+  const [mode = "", , sha = ""] = record.slice(0, tab).split(" ");
   const name = record.slice(tab + 1);
-  if (!name || !/^[0-9a-f]{40}$/.test(sha)) return null;
-  const kind = REGULAR_MODES.has(mode)
-    ? "file"
-    : mode === "040000"
-      ? "dir"
-      : "other";
-  return { name, kind, sha };
+  if (!name || /\p{Cc}/u.test(name) || !/^[0-9a-f]{40}$/.test(sha)) return null;
+  return { name, kind: entryKind(mode), sha };
 }
 
 /** Parses `git ls-tree -z` entries; symlinks (`120000`) and submodules (`160000`) become `"other"`. */
@@ -67,19 +101,17 @@ async function listTree(
   root: string,
   treeRef: string,
 ): Promise<GitTreeEntry[] | null> {
-  const r = await git(["-C", root, "ls-tree", "-z", treeRef], {
-    stderr: "pipe",
-  });
+  const r = await gitRead(root, ["ls-tree", "-z", treeRef]);
   return r.code === 0 ? parseLsTreeZ(r.stdout) : null;
 }
 
-/** Walks `dir` segment-by-segment from `baseRef`, refusing any symbolic link along the way. */
+/** Walks `dir` segment-by-segment from `baseCommit`, refusing any symbolic link along the way. */
 async function resolveTree(
   root: string,
-  baseRef: string,
+  baseCommit: string,
   dir: string,
 ): Promise<GitTreeEntry[] | null> {
-  let entries = await listTree(root, baseRef);
+  let entries = await listTree(root, baseCommit);
   if (entries === null || dir === "") return entries;
   for (const segment of dir.split("/")) {
     const hit = entries.find((entry) => entry.name === segment);
@@ -108,31 +140,19 @@ async function cacheTemplateSubdirs(
   }
 }
 
-/** Discovers pull-request templates at `baseRef` using the shared discovery rule. */
-async function findBasePrTemplates(
-  root: string,
-  baseRef: string,
-): Promise<string[]> {
-  const cache = new Map<string, GitTreeEntry[]>();
-  for (const dir of PR_TEMPLATE_DIRS) {
-    const entries = await resolveTree(root, baseRef, dir);
-    if (entries === null) continue;
-    cache.set(dir, entries);
-    await cacheTemplateSubdirs(root, dir, entries, cache);
-  }
-  return discoverPrTemplates((dir) => cache.get(dir) ?? null);
-}
-
 async function resolveLeafEntry(
   root: string,
-  baseRef: string,
+  baseCommit: string,
   parts: readonly string[],
 ): Promise<
   { readonly ok: true; readonly leaf: GitTreeEntry } | BaseFileResult
 > {
-  let entries = await listTree(root, baseRef);
+  let entries = await listTree(root, baseCommit);
   if (entries === null)
-    return { status: "refused", reason: `could not read tree at ${baseRef}` };
+    return {
+      status: "refused",
+      reason: `could not read tree at ${baseCommit}`,
+    };
   for (const segment of parts.slice(0, -1)) {
     const hit = entries.find((entry) => entry.name === segment);
     if (hit === undefined) return { status: "missing" };
@@ -154,9 +174,7 @@ async function readBlobBounded(
   sha: string,
   maxBytes: number,
 ): Promise<BaseFileResult> {
-  const sized = await git(["-C", root, "cat-file", "-s", sha], {
-    stderr: "pipe",
-  });
+  const sized = await gitRead(root, ["cat-file", "-s", sha]);
   if (sized.code !== 0)
     return {
       status: "refused",
@@ -165,23 +183,23 @@ async function readBlobBounded(
   const bytes = Number.parseInt(sized.stdout.trim(), 10);
   if (!Number.isSafeInteger(bytes) || bytes > maxBytes)
     return { status: "refused", reason: `exceeds ${maxBytes} bytes` };
-  const blob = await git(["-C", root, "cat-file", "blob", sha], {
-    stderr: "pipe",
-  });
+  const blob = await gitRead(root, ["cat-file", "blob", sha]);
   if (blob.code !== 0)
     return {
       status: "refused",
       reason: blob.stderrTail.trim() || "could not read file content",
     };
+  if (blob.stdout.includes("\0"))
+    return { status: "refused", reason: "contains NUL bytes" };
   return Buffer.byteLength(blob.stdout, "utf8") > maxBytes
     ? { status: "refused", reason: `exceeds ${maxBytes} bytes` }
     : { status: "ok", content: blob.stdout };
 }
 
-/** Reads a regular file from `baseRef` within `maxBytes`, refusing symlinks and oversized blobs. */
+/** Reads a regular file from `baseCommit` within `maxBytes`, refusing symlinks and oversized blobs. */
 async function readBaseFile(
   root: string,
-  baseRef: string,
+  baseCommit: string,
   relPath: string,
   maxBytes: number,
 ): Promise<BaseFileResult> {
@@ -191,7 +209,7 @@ async function readBaseFile(
     parts.some((part) => part === "" || part === "." || part === "..")
   )
     return { status: "refused", reason: "path is outside the repository" };
-  const located = await resolveLeafEntry(root, baseRef, parts);
+  const located = await resolveLeafEntry(root, baseCommit, parts);
   if (!("ok" in located)) return located;
   if (located.leaf.kind !== "file")
     return {
@@ -201,63 +219,152 @@ async function readBaseFile(
   return readBlobBounded(root, located.leaf.sha, maxBytes);
 }
 
-/** Reads base-commit PR templates and `pull_requests.instructions` for `do-item pr-plan`. */
-export async function readBasePrBodyGuidance(
+/** Discovers and reads bounded pull-request templates at `baseCommit` using the shared rule. */
+async function loadBaseTemplates(
   root: string,
-  baseRef: string,
+  baseCommit: string,
   warnings: string[],
-): Promise<{
-  templates: string[];
-  instructions: PlannedPrInstructions | null;
-}> {
-  const templates = await findBasePrTemplates(root, baseRef);
+): Promise<PlannedPrTemplate[]> {
+  const cache = new Map<string, GitTreeEntry[]>();
+  for (const dir of PR_TEMPLATE_DIRS) {
+    const entries = await resolveTree(root, baseCommit, dir);
+    if (entries === null) continue;
+    cache.set(dir, entries);
+    await cacheTemplateSubdirs(root, dir, entries, cache);
+  }
+  const paths = discoverPrTemplates((dir) => cache.get(dir) ?? null);
+  const templates: PlannedPrTemplate[] = [];
+  let totalBytes = 0;
+  let scanned = 0;
+  for (const path of paths) {
+    if (
+      templates.length >= PR_TEMPLATES_MAX_COUNT ||
+      scanned >= MAX_TEMPLATE_CANDIDATES
+    ) {
+      warnings.push(
+        `pull-request template ${path} was skipped after the template limit`,
+      );
+      continue;
+    }
+    scanned += 1;
+    const read = await readBaseFile(
+      root,
+      baseCommit,
+      path,
+      PR_GUIDANCE_MAX_BYTES,
+    );
+    if (read.status === "refused") {
+      warnings.push(
+        `pull-request template ${path} was refused: ${read.reason}`,
+      );
+      continue;
+    }
+    if (read.status !== "ok") continue;
+    const bytes = Buffer.byteLength(read.content, "utf8");
+    if (totalBytes + bytes > PR_TEMPLATES_TOTAL_MAX_BYTES) {
+      warnings.push(
+        `pull-request template ${path} was skipped: exceeds ${PR_TEMPLATES_TOTAL_MAX_BYTES} total template bytes`,
+      );
+      continue;
+    }
+    totalBytes += bytes;
+    templates.push({ path, content: read.content });
+  }
+  return templates;
+}
+
+async function readBasePrSection(
+  root: string,
+  baseCommit: string,
+  baseLabel: string,
+  warnings: string[],
+): Promise<Record<string, unknown> | undefined> {
   const overlay = await readBaseFile(
     root,
-    baseRef,
+    baseCommit,
     OVERLAY_RELPATH,
-    PR_GUIDANCE_MAX_BYTES,
+    OVERLAY_MAX_BYTES,
   );
-  if (overlay.status !== "ok") return { templates, instructions: null };
-  let parsed: unknown;
+  if (overlay.status === "refused") {
+    warnings.push(
+      `${OVERLAY_RELPATH} at ${baseLabel} could not be read for pull_requests.instructions: ${overlay.reason}`,
+    );
+    return undefined;
+  }
+  if (overlay.status !== "ok") return undefined;
   try {
-    parsed = load(overlay.content);
+    const parsed = load(overlay.content);
+    return isMapping(parsed) && isMapping(parsed.pull_requests)
+      ? parsed.pull_requests
+      : undefined;
   } catch (err) {
-    swallow(err, "ignoring unparseable .config/jig.yaml at baseRef");
-    return { templates, instructions: null };
+    swallow(err, "ignoring unparseable .config/jig.yaml at baseCommit");
+    warnings.push(
+      `${OVERLAY_RELPATH} at ${baseLabel} is not valid YAML; pull_requests.instructions was skipped`,
+    );
+    return undefined;
   }
-  if (!isMapping(parsed) || !isMapping(parsed.pull_requests))
-    return { templates, instructions: null };
-  const rawPath = parsed.pull_requests.instructions;
-  if (rawPath === undefined || rawPath === null)
-    return { templates, instructions: null };
+}
+
+/** Reads `pull_requests.instructions` from the pinned base commit's `.config/jig.yaml`. */
+async function loadBaseInstructions(
+  root: string,
+  baseCommit: string,
+  baseLabel: string,
+  warnings: string[],
+): Promise<PlannedPrInstructions | undefined> {
+  const section = await readBasePrSection(
+    root,
+    baseCommit,
+    baseLabel,
+    warnings,
+  );
+  const rawPath = section?.instructions;
+  if (rawPath === undefined || rawPath === null) return undefined;
   const checked = parsePrInstructionsPath(rawPath);
-  if (!checked.ok || checked.value === null) {
-    if (!checked.ok) warnings.push(checked.failure.reason);
-    return { templates, instructions: null };
+  if (!checked.ok) {
+    warnings.push(checked.failure.reason);
+    return undefined;
   }
+  if (checked.value === null) return undefined;
   const file = await readBaseFile(
     root,
-    baseRef,
+    baseCommit,
     checked.value,
     PR_GUIDANCE_MAX_BYTES,
   );
   if (file.status === "ok")
-    return {
-      templates,
-      instructions: { path: checked.value, content: file.content },
-    };
+    return { path: checked.value, content: file.content };
   warnings.push(
     file.status === "refused"
-      ? `pull_requests.instructions (${checked.value}) at ${baseRef} was refused: ${file.reason}`
-      : `pull_requests.instructions (${checked.value}) was not found at ${baseRef}`,
+      ? `pull_requests.instructions (${checked.value}) at ${baseLabel} was refused: ${file.reason}`
+      : `pull_requests.instructions (${checked.value}) was not found at ${baseLabel}`,
   );
-  return { templates, instructions: null };
+  return undefined;
 }
 
-export interface PlannedPrBody {
-  readonly templates: string[];
-  readonly instructions: PlannedPrInstructions | null;
-  readonly issueLink: string | null;
+/** Reads base-commit PR templates and `pull_requests.instructions` for `do-item pr-plan`. */
+export async function readBasePrBodyGuidance(
+  root: string,
+  remote: string,
+  base: string,
+  warnings: string[],
+): Promise<Omit<PlannedPrBody, "issueLink">> {
+  const baseLabel = `${remote}/${base}`;
+  const baseCommit = await resolvePinnedBase(root, remote, base);
+  if (baseCommit === null) return { templates: [] };
+  const loaded = await loadBaseTemplates(root, baseCommit, warnings);
+  const instructions = await loadBaseInstructions(
+    root,
+    baseCommit,
+    baseLabel,
+    warnings,
+  );
+  return {
+    templates: loaded.map((template) => template.path),
+    ...(loaded.length === 0 ? {} : { baseCommit, templateContents: loaded }),
+    ...(instructions === undefined ? {} : { instructions }),
+  };
 }
 
 /** Human-readable plan lines for pull-request body guidance. */
@@ -265,7 +372,11 @@ export function formatPrBodyLines(body: PlannedPrBody): string[] {
   const lines = [
     `template:    ${body.templates.length === 0 ? "none" : body.templates.join(", ")}`,
   ];
-  if (body.instructions !== null) {
+  if (body.baseCommit !== undefined)
+    lines.push(
+      `base commit: ${body.baseCommit} (read templates from this commit with git --no-replace-objects show <commit>:<path>)`,
+    );
+  if (body.instructions !== undefined) {
     lines.push(`instructions: ${body.instructions.path}`);
     lines.push(
       ...body.instructions.content

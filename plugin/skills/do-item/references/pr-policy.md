@@ -70,7 +70,9 @@ bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/
   title rendered from `pull_requests.title_pattern` (`ENG-12: <summary>`):
   use it, shortening only the summary part, never the key.
 
-  Fill the body from the planned template when there is one, follow any
+  Fill the body from the planned template when there is one — use the vetted
+  base-commit template content (`body.templateContents`) or read it from the
+  pinned `baseCommit` (never from the checkout's working tree) — follow any
   base-commit pull-request instructions (`pull_requests.instructions`) the
   plan prints, put the issue-link line in it, and repeat every warning in the
   status message.

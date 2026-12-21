@@ -85,8 +85,20 @@ const REVIEW =
 const HONEST =
   "Report only what you ran: each command with its result. Name every check the repository asks for that you did not run or that could not run here, with the reason.";
 
+function pickupIssueSentence(issueLink?: string): string {
+  if (issueLink === "none")
+    return "follows the repository's pull-request issue-link setting (no issue-link or closing keyword line),";
+  if (issueLink === "refs")
+    return "references the issue it answers without a closing keyword (per `pull_requests.issue_link: refs`),";
+  return "names the issue it answers (with a closing word only when every criterion is met and nothing is left to do),";
+}
+
 /** What has to be true of the work, for the orders that change code. */
-function workSteps(order: Order, isReadOnly: boolean): readonly string[] {
+function workSteps(
+  order: Order,
+  isReadOnly: boolean,
+  issueLink?: string,
+): readonly string[] {
   if (isReadOnly) return [];
   switch (order.kind) {
     case "pickup.execute":
@@ -96,7 +108,7 @@ function workSteps(order: Order, isReadOnly: boolean): readonly string[] {
         "Add a change note where the repository's instructions ask for one for this kind of change, in the form they describe.",
         CHECKS,
         REVIEW,
-        `${HONEST} This goes into the pull request's text, which follows the repository's conventions for a title and description, names the issue it answers (with a closing word only when every criterion is met and nothing is left to do), and tells a reviewer what changed and why, what was run, and what is left to do outside this change.`,
+        `${HONEST} This goes into the pull request's text, which follows the repository's conventions for a title and description, ${pickupIssueSentence(issueLink)} and tells a reviewer what changed and why, what was run, and what is left to do outside this change.`,
       ];
     case "review.respond":
     case "ci.repair":
@@ -133,7 +145,7 @@ export function workingRules(
   order: Order,
   { pluginRoot, readOnly = false, prGuidance, issueKey }: PromptPlaces,
 ): string {
-  const steps = workSteps(order, readOnly);
+  const steps = workSteps(order, readOnly, prGuidance?.policy?.issueLink);
   const guidance =
     !readOnly && order.kind === "pickup.execute"
       ? formatPrGuidance(prGuidance, pickupIssueKey(order, issueKey))
