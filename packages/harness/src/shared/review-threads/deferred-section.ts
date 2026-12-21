@@ -197,6 +197,18 @@ function quoted(finding: string): string {
     .join("\n");
 }
 
+/** The line an entry opens with, naming why it was deferred. */
+const REASON_LINE = /^\*\*\[The finding\]\(\S+\)\*\*, deferred: (.+)$/;
+
+/**
+ * The reason an entry records for its deferral, as the body holds it
+ * (HTML comment openers escaped); `null` when its text names none.
+ */
+export function entryReason(entry: { text: string }): string | null {
+  const line = entry.text.split("\n", 1)[0] ?? "";
+  return line.match(REASON_LINE)?.[1]?.trim() || null;
+}
+
 function entryBlock(
   id: EntryId & Recorded,
   finding: string,

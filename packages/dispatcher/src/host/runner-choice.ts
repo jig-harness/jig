@@ -2,6 +2,7 @@
 import { readPrivate, writePrivate } from "../private-file.ts";
 import type { Runner, RunnerStage, RunnerTier } from "./config.ts";
 import { clip } from "./issue.ts";
+import { runnerModelTier, scoutPickupRefusal } from "./runner-model.ts";
 
 /** Work shows a sentence whole or not at all, beside when the offer ends. */
 export const REASON_LIMIT = 180;
@@ -36,14 +37,19 @@ export function choiceReason(
 }
 
 export function routingEnabled(runner: Runner): boolean {
-  return [runner.stages, runner.tiers, runner.stageCaps, runner.weight].some(
-    (field) => field !== undefined,
+  return (
+    runnerModelTier(runner) === "scout" ||
+    [runner.stages, runner.tiers, runner.stageCaps, runner.weight].some(
+      (field) => field !== undefined,
+    )
   );
 }
 
 export function outsideRoute(runner: Runner, { stage, tier }: Route) {
   if (runner.stages && !runner.stages.includes(stage))
     return `${runner.name} does not serve ${stage}`;
+  if (stage === "pickup" && runnerModelTier(runner) === "scout")
+    return scoutPickupRefusal(runner);
   if (tier && runner.tiers && !runner.tiers.includes(tier))
     return `${runner.name} does not serve ${tier} pickups`;
   if (runner.weight === 0) return `${runner.name} has weight 0`;

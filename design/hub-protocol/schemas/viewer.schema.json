@@ -956,245 +956,482 @@
       "additionalProperties": false
     },
     "sharedHostCapacityEntry": {
-      "type": "object",
-      "required": [
-        "hostId",
-        "displayName",
-        "hostKind",
-        "ownership",
-        "ownerPrincipalId",
-        "status",
-        "lastSeenAtMs",
-        "incarnation",
-        "packageSetStatus",
-        "ownerLeaseRepos",
-        "totalSlots",
-        "usedSlots",
-        "availableSlots",
-        "activeAttemptCount",
-        "accountWalls",
-        "circuitBreakerStates",
-        "unresolvedEffectCount"
-      ],
-      "properties": {
-        "hostId": {
-          "$ref": "common.schema.json#/$defs/hex128"
-        },
-        "displayName": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128
-        },
-        "hostKind": {
-          "type": "string",
-          "const": "shared"
-        },
-        "ownership": {
-          "enum": ["team", "fleet"],
-          "type": "string"
-        },
-        "ownerPrincipalId": {
-          "type": "null"
-        },
-        "status": {
-          "enum": [
-            "online",
-            "degraded",
-            "draining",
-            "offline",
-            "quarantined",
-            "revoked"
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "hostId",
+            "displayName",
+            "hostKind",
+            "ownership",
+            "ownerPrincipalId",
+            "status",
+            "lastSeenAtMs",
+            "incarnation",
+            "packageSetStatus",
+            "ownerLeaseRepos",
+            "activeAttemptCount",
+            "accountWalls",
+            "circuitBreakerStates",
+            "unresolvedEffectCount",
+            "totalSlots",
+            "usedSlots",
+            "availableSlots"
           ],
-          "type": "string"
-        },
-        "lastSeenAtMs": {
-          "$ref": "common.schema.json#/$defs/epochMs"
-        },
-        "incarnation": {
-          "$ref": "common.schema.json#/$defs/idToken"
-        },
-        "packageSetStatus": {
-          "enum": ["compatible", "mismatch"],
-          "type": "string"
-        },
-        "ownerLeaseRepos": {
-          "type": "array",
-          "items": {
-            "$ref": "common.schema.json#/$defs/repoSlug"
-          },
-          "maxItems": 200
-        },
-        "totalSlots": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 200
-        },
-        "usedSlots": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 200
-        },
-        "availableSlots": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 200
-        },
-        "activeAttemptCount": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 200
-        },
-        "accountWalls": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/hostAccountWall"
-          },
-          "maxItems": 32
-        },
-        "circuitBreakerStates": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/hostCircuitBreakerState"
-          },
-          "maxItems": 32
-        },
-        "unresolvedEffectCount": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 1000
-        },
-        "metrics24h": {
-          "oneOf": [
-            {
-              "$ref": "#/$defs/hostMetrics24h"
+          "properties": {
+            "hostId": {
+              "$ref": "common.schema.json#/$defs/hex128"
             },
-            {
+            "displayName": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "hostKind": {
+              "type": "string",
+              "const": "shared"
+            },
+            "ownership": {
+              "enum": ["team", "fleet"],
+              "type": "string"
+            },
+            "ownerPrincipalId": {
+              "type": "null"
+            },
+            "status": {
+              "enum": [
+                "online",
+                "degraded",
+                "draining",
+                "offline",
+                "quarantined",
+                "revoked"
+              ],
+              "type": "string"
+            },
+            "lastSeenAtMs": {
+              "$ref": "common.schema.json#/$defs/epochMs"
+            },
+            "incarnation": {
+              "$ref": "common.schema.json#/$defs/idToken"
+            },
+            "packageSetStatus": {
+              "enum": ["compatible", "mismatch"],
+              "type": "string"
+            },
+            "ownerLeaseRepos": {
+              "type": "array",
+              "items": {
+                "$ref": "common.schema.json#/$defs/repoSlug"
+              },
+              "maxItems": 200
+            },
+            "activeAttemptCount": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 200
+            },
+            "accountWalls": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/hostAccountWall"
+              },
+              "maxItems": 32
+            },
+            "circuitBreakerStates": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/hostCircuitBreakerState"
+              },
+              "maxItems": 32
+            },
+            "unresolvedEffectCount": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000
+            },
+            "metrics24h": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/hostMetrics24h"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "totalSlots": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 200
+            },
+            "usedSlots": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 200
+            },
+            "availableSlots": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 200
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "hostId",
+            "displayName",
+            "hostKind",
+            "ownership",
+            "ownerPrincipalId",
+            "status",
+            "lastSeenAtMs",
+            "incarnation",
+            "packageSetStatus",
+            "ownerLeaseRepos",
+            "activeAttemptCount",
+            "accountWalls",
+            "circuitBreakerStates",
+            "unresolvedEffectCount",
+            "totalSlots",
+            "usedSlots",
+            "availableSlots"
+          ],
+          "properties": {
+            "hostId": {
+              "$ref": "common.schema.json#/$defs/hex128"
+            },
+            "displayName": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "hostKind": {
+              "type": "string",
+              "const": "shared"
+            },
+            "ownership": {
+              "enum": ["team", "fleet"],
+              "type": "string"
+            },
+            "ownerPrincipalId": {
+              "type": "null"
+            },
+            "status": {
+              "enum": [
+                "online",
+                "degraded",
+                "draining",
+                "offline",
+                "quarantined",
+                "revoked"
+              ],
+              "type": "string"
+            },
+            "lastSeenAtMs": {
+              "$ref": "common.schema.json#/$defs/epochMs"
+            },
+            "incarnation": {
+              "$ref": "common.schema.json#/$defs/idToken"
+            },
+            "packageSetStatus": {
+              "enum": ["compatible", "mismatch"],
+              "type": "string"
+            },
+            "ownerLeaseRepos": {
+              "type": "array",
+              "items": {
+                "$ref": "common.schema.json#/$defs/repoSlug"
+              },
+              "maxItems": 200
+            },
+            "activeAttemptCount": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 200
+            },
+            "accountWalls": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/hostAccountWall"
+              },
+              "maxItems": 32
+            },
+            "circuitBreakerStates": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/hostCircuitBreakerState"
+              },
+              "maxItems": 32
+            },
+            "unresolvedEffectCount": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000
+            },
+            "metrics24h": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/hostMetrics24h"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "totalSlots": {
+              "type": "null"
+            },
+            "usedSlots": {
+              "type": "null"
+            },
+            "availableSlots": {
               "type": "null"
             }
-          ]
+          },
+          "additionalProperties": false
         }
-      },
-      "additionalProperties": false
+      ]
     },
     "personalHostCapacityEntry": {
-      "type": "object",
-      "required": [
-        "hostId",
-        "displayName",
-        "hostKind",
-        "ownership",
-        "status",
-        "lastSeenAtMs",
-        "incarnation",
-        "packageSetStatus",
-        "ownerLeaseRepos",
-        "totalSlots",
-        "usedSlots",
-        "availableSlots",
-        "activeAttemptCount",
-        "accountWalls",
-        "circuitBreakerStates",
-        "unresolvedEffectCount"
-      ],
-      "properties": {
-        "hostId": {
-          "$ref": "common.schema.json#/$defs/hex128"
-        },
-        "displayName": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128
-        },
-        "hostKind": {
-          "type": "string",
-          "const": "personal"
-        },
-        "ownership": {
-          "enum": ["mine", "team", "fleet", "peer"],
-          "type": "string"
-        },
-        "ownerPrincipalId": {
-          "$ref": "common.schema.json#/$defs/nullableSubjectId"
-        },
-        "status": {
-          "enum": [
-            "online",
-            "degraded",
-            "draining",
-            "offline",
-            "quarantined",
-            "revoked"
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "hostId",
+            "displayName",
+            "hostKind",
+            "ownership",
+            "status",
+            "lastSeenAtMs",
+            "incarnation",
+            "packageSetStatus",
+            "ownerLeaseRepos",
+            "activeAttemptCount",
+            "accountWalls",
+            "circuitBreakerStates",
+            "unresolvedEffectCount",
+            "totalSlots",
+            "usedSlots",
+            "availableSlots"
           ],
-          "type": "string"
-        },
-        "lastSeenAtMs": {
-          "$ref": "common.schema.json#/$defs/epochMs"
-        },
-        "incarnation": {
-          "$ref": "common.schema.json#/$defs/idToken"
-        },
-        "packageSetStatus": {
-          "enum": ["compatible", "mismatch"],
-          "type": "string"
-        },
-        "ownerLeaseRepos": {
-          "type": "array",
-          "items": {
-            "$ref": "common.schema.json#/$defs/repoSlug"
-          },
-          "maxItems": 200
-        },
-        "totalSlots": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 200
-        },
-        "usedSlots": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 200
-        },
-        "availableSlots": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 200
-        },
-        "activeAttemptCount": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 200
-        },
-        "accountWalls": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/hostAccountWall"
-          },
-          "maxItems": 32
-        },
-        "circuitBreakerStates": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/hostCircuitBreakerState"
-          },
-          "maxItems": 32
-        },
-        "unresolvedEffectCount": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 1000
-        },
-        "metrics24h": {
-          "oneOf": [
-            {
-              "$ref": "#/$defs/hostMetrics24h"
+          "properties": {
+            "hostId": {
+              "$ref": "common.schema.json#/$defs/hex128"
             },
-            {
+            "displayName": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "hostKind": {
+              "type": "string",
+              "const": "personal"
+            },
+            "ownership": {
+              "enum": ["mine", "team", "fleet", "peer"],
+              "type": "string"
+            },
+            "ownerPrincipalId": {
+              "$ref": "common.schema.json#/$defs/nullableSubjectId"
+            },
+            "status": {
+              "enum": [
+                "online",
+                "degraded",
+                "draining",
+                "offline",
+                "quarantined",
+                "revoked"
+              ],
+              "type": "string"
+            },
+            "lastSeenAtMs": {
+              "$ref": "common.schema.json#/$defs/epochMs"
+            },
+            "incarnation": {
+              "$ref": "common.schema.json#/$defs/idToken"
+            },
+            "packageSetStatus": {
+              "enum": ["compatible", "mismatch"],
+              "type": "string"
+            },
+            "ownerLeaseRepos": {
+              "type": "array",
+              "items": {
+                "$ref": "common.schema.json#/$defs/repoSlug"
+              },
+              "maxItems": 200
+            },
+            "activeAttemptCount": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 200
+            },
+            "accountWalls": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/hostAccountWall"
+              },
+              "maxItems": 32
+            },
+            "circuitBreakerStates": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/hostCircuitBreakerState"
+              },
+              "maxItems": 32
+            },
+            "unresolvedEffectCount": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000
+            },
+            "metrics24h": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/hostMetrics24h"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "totalSlots": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 200
+            },
+            "usedSlots": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 200
+            },
+            "availableSlots": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 200
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "hostId",
+            "displayName",
+            "hostKind",
+            "ownership",
+            "status",
+            "lastSeenAtMs",
+            "incarnation",
+            "packageSetStatus",
+            "ownerLeaseRepos",
+            "activeAttemptCount",
+            "accountWalls",
+            "circuitBreakerStates",
+            "unresolvedEffectCount",
+            "totalSlots",
+            "usedSlots",
+            "availableSlots"
+          ],
+          "properties": {
+            "hostId": {
+              "$ref": "common.schema.json#/$defs/hex128"
+            },
+            "displayName": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "hostKind": {
+              "type": "string",
+              "const": "personal"
+            },
+            "ownership": {
+              "enum": ["mine", "team", "fleet", "peer"],
+              "type": "string"
+            },
+            "ownerPrincipalId": {
+              "$ref": "common.schema.json#/$defs/nullableSubjectId"
+            },
+            "status": {
+              "enum": [
+                "online",
+                "degraded",
+                "draining",
+                "offline",
+                "quarantined",
+                "revoked"
+              ],
+              "type": "string"
+            },
+            "lastSeenAtMs": {
+              "$ref": "common.schema.json#/$defs/epochMs"
+            },
+            "incarnation": {
+              "$ref": "common.schema.json#/$defs/idToken"
+            },
+            "packageSetStatus": {
+              "enum": ["compatible", "mismatch"],
+              "type": "string"
+            },
+            "ownerLeaseRepos": {
+              "type": "array",
+              "items": {
+                "$ref": "common.schema.json#/$defs/repoSlug"
+              },
+              "maxItems": 200
+            },
+            "activeAttemptCount": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 200
+            },
+            "accountWalls": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/hostAccountWall"
+              },
+              "maxItems": 32
+            },
+            "circuitBreakerStates": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/hostCircuitBreakerState"
+              },
+              "maxItems": 32
+            },
+            "unresolvedEffectCount": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000
+            },
+            "metrics24h": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/hostMetrics24h"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "totalSlots": {
+              "type": "null"
+            },
+            "usedSlots": {
+              "type": "null"
+            },
+            "availableSlots": {
               "type": "null"
             }
-          ]
+          },
+          "additionalProperties": false
         }
-      },
-      "additionalProperties": false
+      ]
     },
     "hostCapacityEntry": {
       "oneOf": [
@@ -1409,6 +1646,16 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 10000
+        },
+        "accounts": {
+          "type": "array",
+          "items": {
+            "$ref": "common.schema.json#/$defs/accountBudget"
+          },
+          "maxItems": 1000
+        },
+        "capacityWaitUntilMs": {
+          "$ref": "common.schema.json#/$defs/epochMs"
         },
         "hosts": {
           "type": "array",

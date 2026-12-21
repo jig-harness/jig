@@ -126,7 +126,9 @@ export function loadKnown(host: HostCapacityEntry): boolean {
 
 /** Whether a host's slots count toward what can be used now. */
 export function takesWork(host: HostCapacityEntry): boolean {
-  return loadKnown(host) && host.status !== "quarantined";
+  return (
+    host.totalSlots !== null && loadKnown(host) && host.status !== "quarantined"
+  );
 }
 
 /** A sum with how many hosts reported it. Zero reporters means unknown. */
@@ -162,8 +164,14 @@ export function fleetTotals(hosts: readonly HostCapacityEntry[]): FleetTotals {
   return {
     hosts: hosts.length,
     excluded: hosts.length - counted.length,
-    usedSlots: counted.reduce((total, host) => total + host.usedSlots, 0),
-    totalSlots: counted.reduce((total, host) => total + host.totalSlots, 0),
+    usedSlots: counted.reduce(
+      (total, host) => total + (host.usedSlots ?? 0),
+      0,
+    ),
+    totalSlots: counted.reduce(
+      (total, host) => total + (host.totalSlots ?? 0),
+      0,
+    ),
     tokens: {
       inputTokens: tally("inputTokens"),
       outputTokens: tally("outputTokens"),
