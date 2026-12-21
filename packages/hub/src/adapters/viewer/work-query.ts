@@ -46,12 +46,30 @@ function labelled(
 
 /** A number is a pull request or an issue, as a forge counts them together.
  * The repository may be named in full or by its last part. */
-function hasNumber(row: Row, number: number, repo?: string): boolean {
+function hasNumber(row: SearchFields, number: number, repo?: string): boolean {
   const inRepo =
     !repo ||
     same(row.repoId, repo) ||
     row.repoId.toLowerCase().endsWith(`/${repo.toLowerCase()}`);
   return inRepo && (row.prNumber === number || row.issueKey === String(number));
+}
+
+type SearchFields = Pick<Row, "repoId" | "issueKey" | "title" | "prNumber">;
+
+function matchesQuery(row: SearchFields, wanted: string): boolean {
+  const text = wanted.trim();
+  const [, repo, number] = NUMBERED.exec(text) ?? [];
+  return number
+    ? hasNumber(row, Number(number), repo)
+    : contains(row.title, text) || contains(row.issueKey, text);
+}
+
+/** Title, issue key and pull number are visible directly on the source row. */
+export function searchFilter({ query, titleContains }: WorkListFilter) {
+  if (query === undefined && titleContains === undefined) return undefined;
+  return (row: SearchFields) =>
+    (query === undefined || matchesQuery(row, query)) &&
+    (titleContains === undefined || contains(row.title, titleContains));
 }
 
 /** Every field of the contract's filter has its rule here, or this does not
@@ -109,13 +127,7 @@ const RULES: {
   issueLabels: ({ issueLabels }, wanted) => labelled(issueLabels, wanted),
   pullLabels: ({ pullLabels }, wanted) => labelled(pullLabels, wanted),
   titleContains: ({ title }, wanted) => contains(title, wanted),
-  query: (row, wanted) => {
-    const text = wanted.trim();
-    const [, repo, number] = NUMBERED.exec(text) ?? [];
-    return number
-      ? hasNumber(row, Number(number), repo)
-      : contains(row.title, text) || contains(row.issueKey, text);
-  },
+  query: matchesQuery,
   updatedAfterMs: ({ updatedAtMs }, wanted) => updatedAtMs >= wanted,
   updatedBeforeMs: ({ updatedAtMs }, wanted) => updatedAtMs <= wanted,
   closedAfterMs: ({ closedAtMs }, wanted) =>

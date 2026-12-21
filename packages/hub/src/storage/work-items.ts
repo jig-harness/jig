@@ -118,6 +118,16 @@ export interface WorkItems {
   readonly revision: number;
 }
 
+/** Facts available before loading an item's history, links and work state. */
+interface SearchableItem {
+  readonly repositoryId: string;
+  readonly title?: string;
+  readonly issueKey?: string;
+  readonly prNumber?: number;
+}
+
+type CandidateFilter = (item: SearchableItem) => boolean;
+
 const within = (repositoryIds: readonly string[]) =>
   sql`i.repo IN (SELECT value FROM json_each(${JSON.stringify(repositoryIds)}))`;
 
@@ -316,9 +326,10 @@ export function workItemOperations(db: Queries, now: () => number) {
    * has an open attempt, and of those that closed since then, newest first. */
   function candidates(
     repositoryIds: readonly string[],
-    closedSinceMs?: number,
+    closedSinceMs: number | undefined,
+    search: CandidateFilter | undefined,
   ) {
-    if (!repositoryIds.length) return [];
+    if (!repositoryIds.length) return { matching: [], revision: 0 };
     const started = new Map(
       db
         .all<{ work_id: string; granted_ms: bigint; open: bigint }>(
@@ -332,40 +343,77 @@ export function workItemOperations(db: Queries, now: () => number) {
       .map(({ work_id }) => sourceItemOf(work_id))
       .filter((ref) => ref !== undefined)
       .map(({ partition, item }) => [partition, item]);
-    return db
+    let revision = 0;
+    const matching = db
       .all<{
         p: string;
         item: string;
         evidence_rev: bigint;
         changed: bigint | null;
         open: bigint;
+        repo: string;
+        title: string | null;
+        issue_key: string | null;
+        pr_number: bigint | null;
       }>(
-        sql`SELECT i.p,i.item,i.evidence_rev,${changedMs} AS changed,${isOpen} AS open FROM source_item AS i
+        sql`SELECT i.p,i.item,i.evidence_rev,${search ? sql`NULL` : changedMs} AS changed,
+          ${isOpen} AS open, i.repo,i.title,i.issue_key,i.pr_number FROM source_item AS i
           WHERE ${within(repositoryIds)} AND (${isOpen} OR i.closed_ms>=${closedSinceMs ?? null} OR (i.p,i.item) IN
             (SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]')
               FROM json_each(${JSON.stringify(running)})))`,
       )
-      .flatMap(({ p, item, evidence_rev, changed, open }) => {
-        const ref = { partition: p, item };
-        const workId = workIdOf(ref);
-        if (workId === undefined) return [];
-        const sourceChangedMs = storedInteger(changed ?? 0, "item change");
-        const grantedMs = started.get(workId)?.granted_ms ?? 0;
-        const changedAtMs = Math.max(sourceChangedMs, Number(grantedMs));
-        const revision = storedInteger(
+      .flatMap(
+        ({
+          p,
+          item,
           evidence_rev,
-          "source_item.evidence_rev",
-          1,
-        );
-        const sourceOpen = open === 1n;
-        return [
-          { ref, workId, revision, sourceChangedMs, changedAtMs, sourceOpen },
-        ];
-      })
+          changed,
+          open,
+          repo,
+          title,
+          issue_key,
+          pr_number,
+        }) => {
+          const ref = { partition: p, item };
+          const workId = workIdOf(ref);
+          if (workId === undefined) return [];
+          revision = Math.max(
+            revision,
+            storedInteger(evidence_rev, "source_item.evidence_rev", 1),
+          );
+          if (
+            search &&
+            !search({
+              repositoryId: repo,
+              ...(title === null ? {} : { title }),
+              ...(issue_key === null ? {} : { issueKey: issue_key }),
+              ...(pr_number === null ? {} : { prNumber: Number(pr_number) }),
+            })
+          )
+            return [];
+          const sourceChangedMs = storedInteger(
+            (search ? sourceChange(ref) : changed) ?? 0,
+            "item change",
+          );
+          const grantedMs = started.get(workId)?.granted_ms ?? 0;
+          const changedAtMs = Math.max(sourceChangedMs, Number(grantedMs));
+          const sourceOpen = open === 1n;
+          return [{ ref, workId, sourceChangedMs, changedAtMs, sourceOpen }];
+        },
+      )
       .sort(
         (a, b) =>
           b.changedAtMs - a.changedAtMs || (a.workId < b.workId ? -1 : 1),
       );
+    return { matching, revision };
+  }
+
+  function sourceChange({ partition, item }: SourceItemRef) {
+    return first<{ changed: bigint | null }>(
+      db,
+      sql`SELECT ${changedMs} AS changed FROM source_item AS i
+        WHERE i.p=${partition} AND i.item=${item}`,
+    )?.changed;
   }
 
   return {
@@ -400,21 +448,23 @@ export function workItemOperations(db: Queries, now: () => number) {
       repositoryIds: readonly string[],
       limit: number,
       closedSinceMs?: number,
+      search?: CandidateFilter,
     ): WorkItems {
       return readQuery(() => {
-        const found = candidates(repositoryIds, closedSinceMs);
+        const { matching, revision } = candidates(
+          repositoryIds,
+          closedSinceMs,
+          search,
+        );
         return {
-          items: found
+          items: matching
             .slice(0, limit)
             .map(({ workId, ref, sourceChangedMs, sourceOpen }) =>
               load(workId, ref, sourceChangedMs, sourceOpen),
             )
             .filter((item) => item !== undefined),
-          total: found.length,
-          revision: found.reduce(
-            (highest, { revision }) => Math.max(highest, revision),
-            0,
-          ),
+          total: matching.length,
+          revision,
         };
       });
     },
