@@ -3,10 +3,12 @@
 // not see is withheld, since a smaller number would look like the whole.
 import { sql } from "drizzle-orm/sql";
 import {
+  first,
   HubStorageError,
   type Queries,
   safeInteger,
   storedIdentifier,
+  storedInteger,
 } from "../connection.ts";
 import { parseStoredJson } from "../records.ts";
 import {
@@ -42,6 +44,7 @@ import { progressOf } from "./publish.ts";
 import { add, EMPTY, exact, type Stats } from "./stats.ts";
 import {
   dayTotals,
+  mergeTotals,
   monthTotals,
   storedTotals,
   type Total,
@@ -97,14 +100,22 @@ function partitionsOf(tx: Queries, kind: MeasuredKind): string[] {
 
 /** A day that is not stored yet holds no stored total, except for those that a
  * purge has withdrawn already. */
-function ofDay(tx: Queries, partition: string, startMs: number): Total[] {
+function ofDay(
+  tx: Queries,
+  partition: string,
+  startMs: number,
+  kind: MeasuredKind,
+): Total[] {
   const stored = storedTotals(
     tx,
     partition,
     sql`resolution='day' AND start_ms=${startMs}`,
   );
   if (startMs < progressOf(tx, partition).dayMs) return stored;
-  const live = dayTotals(tx, partition, startMs);
+  const live =
+    kind === "merge"
+      ? mergeTotals(tx, partition, startMs)
+      : dayTotals(tx, partition, startMs);
   for (const total of stored) live.set(totalKey(total), total);
   return [...live.values()];
 }
@@ -115,6 +126,7 @@ function ofMonth(
   partition: string,
   startMs: number,
   nowMs: number,
+  kind: MeasuredKind,
 ): Total[] {
   if (startMs < progressOf(tx, partition).monthMs)
     return storedTotals(
@@ -125,7 +137,7 @@ function ofMonth(
   const endMs = Math.min(addMonths(startMs, 1), dayOf(nowMs) + DAY_MS);
   const days: Total[] = [];
   for (let day = startMs; day < endMs; day += DAY_MS)
-    days.push(...ofDay(tx, partition, day));
+    days.push(...ofDay(tx, partition, day, kind));
   const { totals, withdrawn } = monthTotals(days);
   return [...totals.values()].map((total) => ({
     ...total,
@@ -239,11 +251,12 @@ export function readTotals(
     );
   const { dailyMs, monthlyMs } = horizons(nowMs);
   const keptFromMs = isDay ? dailyMs : monthlyMs;
-  const totals = partitionsOf(tx, MEASURES[measure])
+  const kind = MEASURES[measure];
+  const totals = partitionsOf(tx, kind)
     .flatMap((partition) =>
       isDay
-        ? ofDay(tx, partition, startMs)
-        : ofMonth(tx, partition, startMs, nowMs),
+        ? ofDay(tx, partition, startMs, kind)
+        : ofMonth(tx, partition, startMs, nowMs, kind),
     )
     .filter((total) => total.measure === measure && saysSomething(sight, total))
     .map((total) => withPurges(tx, total, startMs));
@@ -256,6 +269,39 @@ export function readTotals(
     groups: shown.length > 0 ? shown : [{ dimensions: {}, value: nothing }],
   };
   return answer;
+}
+
+/** When this Hub first learned of a merge in the reader's repositories. The day
+ * it did, and any day before, may hold merges that it never read. */
+export function readFirstMerge(
+  tx: Queries,
+  reader: MeasurementReader,
+  nowMs: number,
+) {
+  const sight = sightOf(tx, reader, nowMs, TOTALS_CAPABILITIES);
+  if ("ok" in sight) return sight;
+  const boundaries = boundaryReader(tx);
+  const seen = partitionsOf(tx, "merge").flatMap((partition) => {
+    const own = boundaries.of({
+      partition,
+      binding: "",
+      workId: null,
+      details: {},
+    });
+    if (sight.of(own) !== "visible") return [];
+    // Evidence is trimmed after a while, and what is left of it still counts.
+    const row = first<{ at: bigint | null }>(
+      tx,
+      sql`SELECT min(at) AS at FROM (
+        SELECT min(observed_ms) AS at FROM observation WHERE p=${partition} AND source='forge-landed'
+        UNION ALL SELECT min(counted_ms) FROM trimmed_evidence WHERE p=${partition} AND source='forge-landed')`,
+    );
+    return row?.at == null ? [] : [storedInteger(row.at, "first merge")];
+  });
+  return {
+    ok: true,
+    atMs: seen.length > 0 ? Math.min(...seen) : null,
+  } as const;
 }
 
 export interface EvidencePosition {

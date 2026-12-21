@@ -33,7 +33,11 @@ import { roundHeld, roundRuns, roundStands } from "./drive-rounds.ts";
 import { type Followup, followupStands, issueControls } from "./followup.ts";
 import { retrySlotObstacle } from "./retry.ts";
 import { type HeldSources, offeredSources } from "./source-bindings.ts";
-import { offerEvidenceMatches, pickupBlocked } from "./source-reads.ts";
+import {
+  offerEvidenceMatches,
+  pickupBlocked,
+  readPending,
+} from "./source-reads.ts";
 import {
   type ClaimedTrackerFields,
   type SourcePosition,
@@ -534,19 +538,32 @@ function appliedClaimFields(
     action: string | null;
     targetState: string | null;
     assignee: string | null;
+    revision: bigint | null;
   }>(
     sql`SELECT json_extract(target_body,'$.action') AS action,
       json_extract(target_body,'$.targetState') AS targetState,
-      json_extract(target_body,'$.assignee') AS assignee
+      json_extract(target_body,'$.assignee') AS assignee,
+      json_extract(evidence,'$.appliedProof.trackerRevision') AS revision
       FROM effect WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}
         AND effect_kind='tracker.write' AND ${madeEffect}`,
   );
   if (!rows.length) return undefined;
-  const stateMoved =
-    rows.find((row) => row.action === "state-transition")?.targetState ??
-    undefined;
-  const assignedTo =
-    rows.find((row) => row.action === "assign")?.assignee ?? undefined;
+  const written = (
+    action: string,
+    field: "targetState" | "assignee",
+  ): ClaimedTrackerFields["stateMoved"] => {
+    const row = rows.find((each) => each.action === action);
+    const value = row?.[field];
+    // An owner who settled the write by hand gave no time of it.
+    return value
+      ? {
+          value,
+          revision: storedInteger(row.revision ?? 0, "claim write revision"),
+        }
+      : undefined;
+  };
+  const stateMoved = written("state-transition", "targetState");
+  const assignedTo = written("assign", "assignee");
   return {
     ...(stateMoved ? { stateMoved } : {}),
     ...(assignedTo ? { assignedTo } : {}),
@@ -554,14 +571,16 @@ function appliedClaimFields(
 }
 
 /** A settlement advances the work's evaluation while its attempt stays open,
- * so an attempt is held to its evidence revision and source inputs. */
+ * so an attempt is held to its evidence revision and source inputs. They are
+ * `unread` between the announcement of a change and the read of it: the change
+ * may be the attempt's own write to its issue, or a person's. */
 export function currentAttemptEvidence(
   tx: Queries,
   workId: string,
   attempt: number,
   expectedRevision: number,
   nowMs?: number,
-): boolean {
+): "current" | "stale" | "unread" {
   const record = first<{ payload: string; target: string }>(
     tx,
     sql`
@@ -571,17 +590,25 @@ export function currentAttemptEvidence(
     WHERE r.p='work' AND r.work_id=${workId} AND r.attempt_no=${attempt}
       AND work_order.evidence_rev=${expectedRevision}`,
   );
-  if (!record || workBlocked(tx, workId, record.target, nowMs)) return false;
+  if (!record || workBlocked(tx, workId, record.target, nowMs)) return "stale";
   const { inputs, round, followup, addedLabel } = decodeOffer(record.payload);
   if (!inputs.every(({ partition }) => readHead(tx, partition) !== undefined))
-    return false;
+    return "stale";
   if (round)
-    return !roundHeld(tx, workId) && roundRuns(tx, { workId, attempt, round });
-  if (followup) return !issueControls(tx, followup, nowMs).length;
+    return !roundHeld(tx, workId) && roundRuns(tx, { workId, attempt, round })
+      ? "current"
+      : "stale";
+  if (followup)
+    return issueControls(tx, followup, nowMs).length ? "stale" : "current";
   const claimed = appliedClaimFields(tx, workId, attempt);
-  return inputs.every((position) =>
-    startedEvidenceMatches(tx, position, { claimed, addedLabel }),
+  const changed = inputs.filter(
+    (position) =>
+      !startedEvidenceMatches(tx, position, { claimed, addedLabel }),
   );
+  if (!changed.length) return "current";
+  return changed.every((position) => readPending(tx, position))
+    ? "unread"
+    : "stale";
 }
 
 const ownerDrainMs = 60_000;

@@ -33,6 +33,8 @@ export interface FrameState {
   readonly ready: number;
   readonly decisions: number;
   readonly capacityWaiting?: boolean;
+  /** A host the viewer may see stopped calling the Hub. */
+  readonly hostSilent?: boolean;
 }
 
 function setCurrent(node: HTMLAnchorElement, current: boolean): void {
@@ -40,12 +42,21 @@ function setCurrent(node: HTMLAnchorElement, current: boolean): void {
   else node.removeAttribute("aria-current");
 }
 
-function showCapacityWait(count: HTMLElement, waiting: boolean): void {
-  if (count.hidden === !waiting) return;
-  count.hidden = !waiting;
-  if (waiting)
-    count.append("!", h("span", "sr-only", " Work waits for account capacity"));
-  else count.replaceChildren();
+/** Why Health carries its sign. */
+const healthSays = ({ hostSilent, capacityWaiting }: FrameState) => [
+  ...(hostSilent ? ["A host is silent"] : []),
+  ...(capacityWaiting ? ["Work waits for account capacity"] : []),
+];
+
+/** The sign on Health, and what it says to a screen reader. */
+function showHealthSign(count: HTMLElement, says: readonly string[]): void {
+  const text = says.join(". ");
+  if (count.dataset.says === text) return;
+  count.dataset.says = text;
+  count.hidden = !text;
+  count.replaceChildren(
+    ...(text ? ["!", h("span", "sr-only", ` ${text}`)] : []),
+  );
 }
 
 export class Frame {
@@ -106,7 +117,7 @@ export class Frame {
       node.hidden = listed && name !== "work";
       setCurrent(node, name === shown);
       if (name === "health") {
-        showCapacityWait(count, state.capacityWaiting ?? false);
+        showHealthSign(count, healthSays(state));
         continue;
       }
       const [number, words] = waiting[name] ?? [0, ""];

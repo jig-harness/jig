@@ -8,7 +8,7 @@
  */
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, posix } from "node:path";
-import { parseSync } from "oxc-parser";
+import { type ParseResult, parseSync } from "oxc-parser";
 import { isRecord } from "../../lib/record.ts";
 import { Defect } from "../../plugin/shared/outcome.ts";
 import { literalText } from "../../scripts/import-graph.ts";
@@ -135,46 +135,146 @@ function isPostgresEnvRead(
 }
 
 const JS_TS_MODULE = /\.(?:[cm]?[jt]s|[jt]sx)$/i;
+const MAY_HAVE_REQUIRE = /\brequire\b|\\u/;
+const MAY_HAVE_ESCAPED_ENV = /\\(?:u|x|[0-7]|\r?\n)/;
+const MAY_HAVE_ENV_ROOT = /(?:process|Bun|\\u)/;
+const IDENT_CHAR = /[A-Za-z0-9_$]/;
 
-const isRegularFile = (path: string): boolean =>
-  statSync(path, { throwIfNoEntry: false })?.isFile() ?? false;
+function isIdentChar(ch: string | undefined): boolean {
+  return ch !== undefined && IDENT_CHAR.test(ch);
+}
 
-function tryRemappedSource(root: string, joined: string): string | undefined {
+function commentEnd(source: string, i: number): number | undefined {
+  if (source[i] !== "/") return undefined;
+  if (source[i + 1] === "/") {
+    const end = source.indexOf("\n", i + 2);
+    return end === -1 ? source.length : end + 1;
+  }
+  if (source[i + 1] === "*") {
+    const end = source.indexOf("*/", i + 2);
+    return end === -1 ? source.length : end + 2;
+  }
+  return undefined;
+}
+
+function skipIgnorable(source: string, start: number): number {
+  let i = start;
+  while (i < source.length) {
+    const afterComment = commentEnd(source, i);
+    if (afterComment !== undefined) {
+      i = afterComment;
+      continue;
+    }
+    if (/\s/.test(source[i] ?? "")) i++;
+    else break;
+  }
+  return i;
+}
+
+function isKeywordAt(source: string, pos: number, word: string): boolean {
+  return (
+    source.startsWith(word, pos) &&
+    !isIdentChar(source[pos - 1]) &&
+    !isIdentChar(source[pos + word.length])
+  );
+}
+
+function isEmptyReexportAt(source: string, pos: number): boolean {
+  if (!isKeywordAt(source, pos, "export")) return false;
+  let cursor = skipIgnorable(source, pos + 6);
+  if (isKeywordAt(source, cursor, "type"))
+    cursor = skipIgnorable(source, cursor + 4);
+  if (source[cursor] !== "{") return false;
+  cursor = skipIgnorable(source, cursor + 1);
+  if (source[cursor] !== "}") return false;
+  cursor = skipIgnorable(source, cursor + 1);
+  return isKeywordAt(source, cursor, "from");
+}
+
+/** Whether `source` contains an empty re-export (`export {} from`, comments allowed) that oxc's module summary omits. */
+function hasEmptyReexport(source: string): boolean {
+  if (!source.includes("export") || !source.includes("from")) return false;
+  let pos = source.indexOf("export");
+  while (pos !== -1) {
+    if (isEmptyReexportAt(source, pos)) return true;
+    pos = source.indexOf("export", pos + 6);
+  }
+  return false;
+}
+
+export interface DiscoveryStats {
+  parsedFiles: number;
+  astWalks: number;
+  graphVisits: number;
+}
+
+type ScanContext = {
+  root: string;
+  cache: Map<string, ModuleInfo>;
+  fileCache: Map<string, boolean>;
+  resolveCache: Map<string, string | undefined>;
+  noPgReachable: Set<string>;
+  parseErrors: string[];
+  stats: DiscoveryStats;
+};
+
+function isRegularFile(path: string, fileCache: Map<string, boolean>): boolean {
+  const cached = fileCache.get(path);
+  if (cached !== undefined) return cached;
+  const hit = statSync(path, { throwIfNoEntry: false })?.isFile() ?? false;
+  fileCache.set(path, hit);
+  return hit;
+}
+
+function tryRemappedSource(
+  ctx: ScanContext,
+  joined: string,
+): string | undefined {
   for (const [fromExt, siblings] of REMAPPED_EXTENSIONS) {
     if (!joined.endsWith(fromExt)) continue;
     const stem = joined.slice(0, -fromExt.length);
     for (const ext of siblings) {
       const candidate = `${stem}${ext}`;
-      if (isRegularFile(join(root, candidate))) return candidate;
+      if (isRegularFile(join(ctx.root, candidate), ctx.fileCache))
+        return candidate;
     }
+  }
+  return undefined;
+}
+
+function resolveJoined(ctx: ScanContext, joined: string): string | undefined {
+  if (joined.startsWith("..")) return undefined;
+  if (isRegularFile(join(ctx.root, joined), ctx.fileCache))
+    return JS_TS_MODULE.test(joined) ? joined : undefined;
+  for (const ext of MODULE_EXTENSIONS) {
+    const candidate = `${joined}${ext}`;
+    if (isRegularFile(join(ctx.root, candidate), ctx.fileCache))
+      return candidate;
+  }
+  const remapped = tryRemappedSource(ctx, joined);
+  if (remapped) return remapped;
+  for (const ext of MODULE_EXTENSIONS) {
+    const candidate = `${joined}/index${ext}`;
+    if (isRegularFile(join(ctx.root, candidate), ctx.fileCache))
+      return candidate;
   }
   return undefined;
 }
 
 /** Resolve a relative JS/TS specifier (stripping queries/fragments, remapping JS->TS, and resolving directory indexes). */
 function resolveRelative(
-  root: string,
+  ctx: ScanContext,
   rel: string,
   spec: string,
 ): string | undefined {
   if (!spec.startsWith(".")) return undefined;
-  const clean = spec.split(/[?#]/, 1)[0] ?? "";
   const base = dirname(rel).replaceAll("\\", "/");
-  const joined = posix.normalize(`${base}/${clean}`);
-  if (joined.startsWith("..")) return undefined;
-  if (isRegularFile(join(root, joined)))
-    return JS_TS_MODULE.test(joined) ? joined : undefined;
-  for (const ext of MODULE_EXTENSIONS) {
-    const candidate = `${joined}${ext}`;
-    if (isRegularFile(join(root, candidate))) return candidate;
-  }
-  const remapped = tryRemappedSource(root, joined);
-  if (remapped) return remapped;
-  for (const ext of MODULE_EXTENSIONS) {
-    const candidate = `${joined}/index${ext}`;
-    if (isRegularFile(join(root, candidate))) return candidate;
-  }
-  return undefined;
+  const key = `${base}\0${spec}`;
+  if (ctx.resolveCache.has(key)) return ctx.resolveCache.get(key);
+  const clean = spec.split(/[?#]/, 1)[0] ?? "";
+  const resolved = resolveJoined(ctx, posix.normalize(`${base}/${clean}`));
+  ctx.resolveCache.set(key, resolved);
+  return resolved;
 }
 
 function hasRuntimeSpecifier(
@@ -228,7 +328,7 @@ function inspectSpecifiers(
 
 /** Every non-type relative import/re-export statement in `program` paired with its resolved repo path. */
 function moduleLinks(
-  root: string,
+  ctx: ScanContext,
   rel: string,
   program: Record<string, unknown>,
 ): Array<{ stmt: Record<string, unknown>; target: string }> {
@@ -240,7 +340,7 @@ function moduleLinks(
       isRecord(stmt.source) && typeof stmt.source.value === "string"
         ? stmt.source.value
         : "";
-    const target = resolveRelative(root, rel, spec);
+    const target = resolveRelative(ctx, rel, spec);
     if (target) out.push({ stmt, target });
   }
   return out;
@@ -280,23 +380,23 @@ function runtimeLoadSpecifier(node: Record<string, unknown>): string | null {
 
 /** Collect dynamic `import(...)` and `require(...)` literal specifiers anywhere in `node`. */
 function collectRuntimeLoads(
-  root: string,
+  ctx: ScanContext,
   rel: string,
   node: unknown,
   out: string[],
 ): void {
   if (Array.isArray(node)) {
-    for (const item of node) collectRuntimeLoads(root, rel, item, out);
+    for (const item of node) collectRuntimeLoads(ctx, rel, item, out);
     return;
   }
   if (!isRecord(node)) return;
   const spec = runtimeLoadSpecifier(node);
   if (spec !== null) {
-    const target = resolveRelative(root, rel, spec);
+    const target = resolveRelative(ctx, rel, spec);
     if (target) out.push(target);
   }
   for (const val of Object.values(node))
-    collectRuntimeLoads(root, rel, val, out);
+    collectRuntimeLoads(ctx, rel, val, out);
 }
 
 /** Whether `node` accesses `ns.<wanted>` or destructures `{ <wanted> } = ns` for an unshadowed namespace alias. */
@@ -514,83 +614,217 @@ function hasEnvOrNamespaceUsage(
 
 type ModuleInfo = { usesPg: boolean; imports: string[] };
 
-/** Parse a TypeScript/JavaScript source file, recording syntax errors into `parseErrors`. */
+/** Parse a TypeScript/JavaScript source file, recording syntax errors into `ctx.parseErrors`. */
 function parseFile(
-  root: string,
+  ctx: ScanContext,
   rel: string,
-  parseErrors: string[],
-): Record<string, unknown> | undefined {
-  const source = readFileSync(join(root, rel), "utf8");
+): { source: string; parsed: ParseResult } | undefined {
+  ctx.stats.parsedFiles++;
+  const source = readFileSync(join(ctx.root, rel), "utf8");
   const parsed = parseSync(rel, source);
   if (parsed.errors.length > 0) {
     const first = parsed.errors[0]?.message ?? "syntax error";
-    parseErrors.push(`cannot parse ${rel}: ${first}`);
+    ctx.parseErrors.push(`cannot parse ${rel}: ${first}`);
     return undefined;
   }
-  return parsed.program as unknown as Record<string, unknown>;
+  return { source, parsed };
+}
+
+type StaticLinkSummary = {
+  targets: string[];
+  directHit: boolean;
+  namespaces: Map<string, ReadonlySet<string>>;
+};
+
+function needsAstForStaticLinks(source: string, parsed: ParseResult): boolean {
+  if (hasEmptyReexport(source)) return true;
+  return parsed.module.staticImports.some(
+    (imp) =>
+      imp.entries.length === 0 &&
+      source.slice(imp.start, imp.end).includes("type"),
+  );
+}
+
+function inspectStaticImportEntries(
+  entries: ParseResult["module"]["staticImports"][number]["entries"],
+  wanted: ReadonlySet<string>,
+  namespaces: Map<string, ReadonlySet<string>>,
+): boolean {
+  let hit = false;
+  for (const entry of entries) {
+    if (entry.isType) continue;
+    if (
+      entry.importName.kind === "Name" &&
+      entry.importName.name &&
+      wanted.has(entry.importName.name)
+    )
+      hit = true;
+    else if (entry.importName.kind === "NamespaceObject")
+      namespaces.set(entry.localName.value, wanted);
+  }
+  return hit;
+}
+
+function inspectStaticImportsFromModule(
+  ctx: ScanContext,
+  rel: string,
+  parsed: ParseResult,
+  targets: string[],
+  namespaces: Map<string, ReadonlySet<string>>,
+): boolean {
+  let directHit = false;
+  for (const imp of parsed.module.staticImports) {
+    if (imp.entries.length > 0 && imp.entries.every((entry) => entry.isType))
+      continue;
+    const target = resolveRelative(ctx, rel, imp.moduleRequest.value);
+    if (!target) continue;
+    targets.push(target);
+    const wanted = POSTGRES_FIXTURE_SOURCES[target];
+    if (wanted && inspectStaticImportEntries(imp.entries, wanted, namespaces))
+      directHit = true;
+  }
+  return directHit;
+}
+
+function exportEntryMatchesWanted(
+  entry: ParseResult["module"]["staticExports"][number]["entries"][number],
+  wanted: ReadonlySet<string>,
+): boolean {
+  if (
+    entry.importName.kind === "AllButDefault" ||
+    entry.importName.kind === "All"
+  )
+    return true;
+  return (
+    entry.importName.kind === "Name" &&
+    entry.importName.name !== null &&
+    wanted.has(entry.importName.name)
+  );
+}
+
+function inspectStaticExportsFromModule(
+  ctx: ScanContext,
+  rel: string,
+  parsed: ParseResult,
+  targets: string[],
+): boolean {
+  let directHit = false;
+  for (const exp of parsed.module.staticExports) {
+    for (const entry of exp.entries) {
+      if (entry.isType || !entry.moduleRequest) continue;
+      const target = resolveRelative(ctx, rel, entry.moduleRequest.value);
+      if (!target) continue;
+      targets.push(target);
+      const wanted = POSTGRES_FIXTURE_SOURCES[target];
+      if (wanted && exportEntryMatchesWanted(entry, wanted)) directHit = true;
+    }
+  }
+  return directHit;
+}
+
+function extractStaticLinks(
+  ctx: ScanContext,
+  rel: string,
+  source: string,
+  parsed: ParseResult,
+  getProgram: () => Record<string, unknown>,
+): StaticLinkSummary {
+  if (needsAstForStaticLinks(source, parsed)) {
+    const links = moduleLinks(ctx, rel, getProgram());
+    const { directHit, namespaces } = inspectImports(
+      links,
+      POSTGRES_FIXTURE_SOURCES,
+    );
+    return {
+      targets: links.map(({ target }) => target),
+      directHit,
+      namespaces,
+    };
+  }
+  const targets: string[] = [];
+  const namespaces = new Map<string, ReadonlySet<string>>();
+  const importHit = inspectStaticImportsFromModule(
+    ctx,
+    rel,
+    parsed,
+    targets,
+    namespaces,
+  );
+  const exportHit = inspectStaticExportsFromModule(ctx, rel, parsed, targets);
+  return { targets, directHit: importHit || exportHit, namespaces };
+}
+
+function mayContainEnvUsage(
+  source: string,
+  namespaces: ReadonlyMap<string, ReadonlySet<string>>,
+): boolean {
+  if (namespaces.size > 0 || source.includes(PG_URL_ENV)) return true;
+  return MAY_HAVE_ESCAPED_ENV.test(source) && MAY_HAVE_ENV_ROOT.test(source);
 }
 
 /** Pure per-file analysis cached without cycle dependence: direct PG usage and transitive helper edges. */
-function analyzeModule(
-  root: string,
-  rel: string,
-  cache: Map<string, ModuleInfo>,
-  parseErrors: string[],
-): ModuleInfo {
-  const existing = cache.get(rel);
+function analyzeModule(ctx: ScanContext, rel: string): ModuleInfo {
+  const existing = ctx.cache.get(rel);
   if (existing) return existing;
-  const program = parseFile(root, rel, parseErrors);
-  if (!program) {
+  const file = parseFile(ctx, rel);
+  if (!file) {
     const empty: ModuleInfo = { usesPg: false, imports: [] };
-    cache.set(rel, empty);
+    ctx.cache.set(rel, empty);
     return empty;
   }
-  const links = moduleLinks(root, rel, program);
-  const { directHit, namespaces } = inspectImports(
-    links,
-    POSTGRES_FIXTURE_SOURCES,
+  const { source, parsed } = file;
+  let program: Record<string, unknown> | undefined;
+  const getProgram = (): Record<string, unknown> => {
+    if (!program) {
+      ctx.stats.astWalks++;
+      program = parsed.program as unknown as Record<string, unknown>;
+    }
+    return program;
+  };
+  const { targets, directHit, namespaces } = extractStaticLinks(
+    ctx,
+    rel,
+    source,
+    parsed,
+    getProgram,
   );
   const runtimeLoads: string[] = [];
-  collectRuntimeLoads(root, rel, program, runtimeLoads);
+  if (parsed.module.dynamicImports.length > 0 || MAY_HAVE_REQUIRE.test(source))
+    collectRuntimeLoads(ctx, rel, getProgram(), runtimeLoads);
   const dynamicPgHit = runtimeLoads.some((t) => t in POSTGRES_FIXTURE_SOURCES);
   const usesPg =
     directHit ||
     dynamicPgHit ||
-    hasEnvOrNamespaceUsage(program, namespaces, new Map());
-  const imports = [
-    ...links.map(({ target }) => target),
-    ...runtimeLoads,
-  ].filter(
+    (mayContainEnvUsage(source, namespaces) &&
+      hasEnvOrNamespaceUsage(getProgram(), namespaces, new Map()));
+  const imports = [...targets, ...runtimeLoads].filter(
     (target) =>
       !(target in POSTGRES_FIXTURE_SOURCES) &&
-      !DUAL_BACKEND_FIXTURES.has(target) &&
-      isRegularFile(join(root, target)),
+      !DUAL_BACKEND_FIXTURES.has(target),
   );
   const info: ModuleInfo = { usesPg, imports };
-  cache.set(rel, info);
+  ctx.cache.set(rel, info);
   return info;
 }
 
 /** Cycle-safe reachability: whether `start` or any transitive helper it loads needs PostgreSQL. */
-function requiresPostgres(
-  root: string,
-  start: string,
-  cache: Map<string, ModuleInfo>,
-  parseErrors: string[],
-): boolean {
+function requiresPostgres(ctx: ScanContext, start: string): boolean {
+  if (ctx.noPgReachable.has(start)) return false;
   const seen = new Set<string>([start]);
   const queue = [start];
-  while (queue.length > 0) {
-    const cur = queue.shift();
-    if (!cur) break;
-    const info = analyzeModule(root, cur, cache, parseErrors);
+  for (let head = 0; head < queue.length; head++) {
+    const cur = queue[head];
+    if (!cur) continue;
+    ctx.stats.graphVisits++;
+    const info = analyzeModule(ctx, cur);
     if (info.usesPg) return true;
     for (const dep of info.imports) {
-      if (seen.has(dep)) continue;
+      if (seen.has(dep) || ctx.noPgReachable.has(dep)) continue;
       seen.add(dep);
       queue.push(dep);
     }
   }
+  for (const rel of seen) ctx.noPgReachable.add(rel);
   return false;
 }
 
@@ -615,14 +849,22 @@ function walkTests(root: string, relDir: string): string[] {
 export function scanPostgresPackageTests(root: string): {
   files: string[];
   parseErrors: string[];
+  stats: DiscoveryStats;
 } {
-  const cache = new Map<string, ModuleInfo>();
-  const parseErrors: string[] = [];
+  const ctx: ScanContext = {
+    root,
+    cache: new Map(),
+    fileCache: new Map(),
+    resolveCache: new Map(),
+    noPgReachable: new Set(),
+    parseErrors: [],
+    stats: { parsedFiles: 0, astWalks: 0, graphVisits: 0 },
+  };
   const files = walkTests(root, "tools/packages")
     .filter((rel) => !rel.startsWith(RECOVERY_GATE_PREFIX))
-    .filter((rel) => requiresPostgres(root, rel, cache, parseErrors))
+    .filter((rel) => requiresPostgres(ctx, rel))
     .sort((a, b) => a.localeCompare(b));
-  return { files, parseErrors };
+  return { files, parseErrors: ctx.parseErrors, stats: ctx.stats };
 }
 
 /** Discover PostgreSQL test files under `tools/packages/`; throws on syntax errors. */

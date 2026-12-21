@@ -19,7 +19,13 @@ import {
   readEvidence,
 } from "./model.ts";
 import { addMonths, DAY_MS } from "./periods.ts";
-import { chargeSample, type Sample, samplesOf } from "./samples.ts";
+import {
+  chargeSample,
+  type Openings,
+  openingsOf,
+  type Sample,
+  samplesOf,
+} from "./samples.ts";
 import { add, decodeStats, EMPTY, ofValue, type Stats } from "./stats.ts";
 
 export interface Total {
@@ -111,6 +117,12 @@ function evidenceOf(tx: Queries, partition: string, startMs: number) {
   ];
 }
 
+const mergesOf = (tx: Queries, partition: string, startMs: number) =>
+  readEvidence(
+    tx,
+    sql`o.p=${partition} AND o.source='forge-landed' AND ${within(countedSql, startMs, startMs + DAY_MS)} AND ${newestSql}`,
+  );
+
 /** The total that one sample makes. */
 export const placed = (
   kind: MeasuredKind,
@@ -138,11 +150,12 @@ function fromEvidence(
   boundaries: BoundaryReader,
   row: Evidence,
   startMs: number,
+  openings: Openings,
 ): Total[] {
   const { kind } = row;
   if (kind === "report") return [];
   const rowOwn = boundaries.of(row);
-  return samplesOf(tx, row).flatMap((sample) => {
+  return samplesOf(tx, row, openings).flatMap((sample) => {
     const own = sample.extraBoundary
       ? union([rowOwn, sample.extraBoundary])
       : rowOwn;
@@ -191,9 +204,10 @@ export function dayTotals(
   startMs: number,
 ): Map<string, Total> {
   const boundaries = boundaryReader(tx);
+  const openings = openingsOf(tx);
   return summed([
     ...evidenceOf(tx, partition, startMs).flatMap((row) =>
-      fromEvidence(tx, boundaries, row, startMs),
+      fromEvidence(tx, boundaries, row, startMs, openings),
     ),
     ...(partition === "work"
       ? (["charge", "merged"] as const).flatMap((kind) =>
@@ -201,6 +215,21 @@ export function dayTotals(
         )
       : []),
   ]);
+}
+
+/** Those of a day's merges alone, which leaves its many checks unread. */
+export function mergeTotals(
+  tx: Queries,
+  partition: string,
+  startMs: number,
+  openings = openingsOf(tx),
+): Map<string, Total> {
+  const boundaries = boundaryReader(tx);
+  return summed(
+    mergesOf(tx, partition, startMs).flatMap((row) =>
+      fromEvidence(tx, boundaries, row, startMs, openings),
+    ),
+  );
 }
 
 /** Published totals that match a condition on the table `period_summary`. */

@@ -33,6 +33,7 @@ function buildSeries(
     days,
     covers: ["example/app"],
     keptFromMs: TODAY - 90 * DAY,
+    firstMergeSeenAtMs: null,
     series,
   };
 }
@@ -208,6 +209,42 @@ test("day selection updates live detail in place and failed window switch clears
     await view.settled();
     expect(view.fleet.root.querySelector(".health-bars")).toBeNull();
     expect(view.text()).toContain("Daily totals unavailable.");
+  } finally {
+    view.fleet.dispose();
+  }
+});
+
+test("the day the Hub began to record merges, any day before it and today are partial", async () => {
+  const merged = (total: number) => ({
+    merges: { kind: "measured", total, count: total, missing: 0 } as const,
+  });
+  const view = setup({
+    healthTotals: async (days) => ({
+      ...buildSeries(days, {
+        0: merged(1),
+        1: merged(4),
+        2: merged(3),
+        5: merged(1),
+      }),
+      firstMergeSeenAtMs: TODAY - 2 * DAY + 20 * HOUR,
+    }),
+  });
+  try {
+    await view.settled();
+    const bars = [
+      ...view.fleet.root.querySelectorAll<HTMLButtonElement>(".health-bar"),
+    ];
+    const said = bars.map((bar) => bar.getAttribute("aria-label") ?? "");
+    expect(said[1]).toContain("partial day, at least 1 merged PRs");
+    expect(said[4]).toContain("partial day, at least 3 merged PRs");
+    expect(said[5]).toEndWith("UTC: 4 merged PRs");
+    expect(said[6]).toContain("so far today 1 merged PRs");
+    expect(bars[4]?.querySelector(".health-bar-count")?.textContent).toBe("3+");
+    bars[4]?.click();
+    expect(
+      view.fleet.root.querySelector(".health-day-detail")?.textContent,
+    ).toContain("Partial day · 3 merged");
+    expect(view.text()).toContain("That day and earlier days are partial.");
   } finally {
     view.fleet.dispose();
   }

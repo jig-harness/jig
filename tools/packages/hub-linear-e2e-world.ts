@@ -283,7 +283,8 @@ export async function openE2eWorld(approval: boolean) {
         payloadDigest: `sha256:${"0".repeat(64)}`,
         outcome: { ok: true },
       });
-      if (err) throw new HubFixtureError(`retry refused: ${err}`);
+      if (err)
+        throw new HubFixtureError(`retry refused: ${JSON.stringify(err)}`);
       return { keep: true, value: true };
     });
     if (!res.ok)

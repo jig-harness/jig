@@ -213,6 +213,8 @@ pull_requests:
     # stay necessary. The Hub reads this from the branch a pull request merges
     # into.
     check: none
+    # Squash dashboard merges into this branch, matching how maintainers merge pull requests here.
+    method: squash
     protected_paths:
       - ".github/**"
       - "plugin/hooks/**"

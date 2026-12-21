@@ -32,6 +32,7 @@ import { erasePurged } from "./purge.ts";
 import {
   type EvidenceQuery,
   type PeriodQuery,
+  readFirstMerge,
   readRows,
   readTotals,
 } from "./reads.ts";
@@ -116,14 +117,9 @@ function upkeep(
   purge: RecoveryPurge,
   clock: () => number,
 ) {
-  const publishAndPurge = [
-    publishNextDay,
-    publishNextMonth,
-    reconcileCycleTimes,
-    erasePurged,
-  ];
+  const publishAndPurge = [publishNextDay, publishNextMonth, erasePurged];
   const scanCharges = chargeUpkeep();
-  const expire = [trimEvidence, expireTotals];
+  const expire = [trimEvidence, expireTotals, reconcileCycleTimes];
   return {
     /** The partitions that hold measurements. */
     measuredPartitions: (): string[] =>
@@ -183,6 +179,8 @@ function reading(read: Queries, clock: () => number) {
       readQuery(() => readRows(read, reader, query, clock())),
     measurementTotals: (reader: MeasurementReader, query: PeriodQuery) =>
       readQuery(() => readTotals(read, reader, query, clock())),
+    firstMergeSeen: (reader: MeasurementReader) =>
+      readQuery(() => readFirstMerge(read, reader, clock())),
     hostMetrics24h: (reader: MeasurementReader, hostId: string) =>
       readQuery(() => readHostMetrics(read, reader, hostId, clock())),
     workRounds: (reader: MeasurementReader, workId: string) =>

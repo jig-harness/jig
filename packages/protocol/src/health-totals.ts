@@ -9,6 +9,7 @@ import {
   IDENTIFIER_PATTERN,
   listOf,
   literal,
+  nullable,
   type ReadShape,
   safeInt,
   type ShapeReader,
@@ -99,6 +100,9 @@ const HEALTH_TOTALS_PAYLOAD = closed({
   days: windowDays,
   covers: listOf(repoSlug, 0, 500),
   keptFromMs: safeInt(0),
+  /** When the Hub first learned of a merge. That day and any before it may hold
+   * merges it never read, so their figures are partial. */
+  firstMergeSeenAtMs: nullable(safeInt(0)),
   series: listOf(DAY_TOTALS, 1, 14),
 });
 export type HealthTotalsPayload = ReadShape<typeof HEALTH_TOTALS_PAYLOAD>;

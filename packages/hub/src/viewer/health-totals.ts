@@ -23,7 +23,10 @@ import { DAY_MS, dayOf } from "../storage/measurement/periods.ts";
 import { checkAuthority } from "./recovery-authority.ts";
 
 export interface HealthTotalsOptions {
-  readonly hub: Pick<RecoveredHubStorage, "ready" | "measurementTotals">;
+  readonly hub: Pick<
+    RecoveredHubStorage,
+    "ready" | "measurementTotals" | "firstMergeSeen"
+  >;
   readonly viewers: Pick<ViewerSessions, "verifyAccess">;
   readonly repositories: readonly BoundRepository[];
   readonly now: () => number;
@@ -128,6 +131,9 @@ export function healthTotalsHandler({
         });
       }
 
+      const firstMerge = hub.firstMergeSeen(reader);
+      if (!firstMerge.ok) throw new RequestRefusal(firstMerge.code);
+
       return {
         status: 200,
         message: {
@@ -143,6 +149,7 @@ export function healthTotalsHandler({
             days,
             covers,
             keptFromMs,
+            firstMergeSeenAtMs: firstMerge.atMs,
             series,
           },
         },
