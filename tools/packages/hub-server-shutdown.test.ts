@@ -158,9 +158,11 @@ test("hub.stop closes already-idle keep-alive connections without waiting for dr
   }
 });
 
-test("listenerDrainMs bounds listener draining by the remaining shutdown budget", () => {
+test("listenerDrainMs preserves the post-listener shutdown reserve after earlier disposals", () => {
   expect(listenerDrainMs(2_000, undefined, 10_000)).toBe(1_600);
-  expect(listenerDrainMs(2_000, 10_000, 10_500)).toBe(1_200);
+  expect(listenerDrainMs(2_000, 10_000, 10_500)).toBe(1_100);
+  expect(listenerDrainMs(2_000, 10_000, 10_800)).toBe(800);
+  expect(listenerDrainMs(2_000, 10_000, 11_600)).toBe(0);
   expect(listenerDrainMs(2_000, 10_000, 12_500)).toBe(0);
 });
 
@@ -282,5 +284,93 @@ net.Server.prototype.emit = function(event, socket) {
     } finally {
       for (const socket of sockets) socket.destroy();
     }
+  });
+}, 30_000);
+
+test("installed Hub preserves the full post-listener reserve for storage close after slow earlier disposals", async () => {
+  await withProgram(async ({ config, run, serve }) => {
+    const dir = dirname(config.databasePath);
+    const marker = join(dir, "partial-arrived");
+    const overrides = {
+      ...logAt(join(dir, "recovery-log.sqlite")),
+      shutdownMs: 3_000,
+    };
+    const preload = join(dir, "delay-admin-and-db-close.js");
+    writeFileSync(
+      preload,
+      `const { writeFileSync } = require("node:fs");
+const http = require("node:http");
+const net = require("node:net");
+const { Database } = require("bun:sqlite");
+let stopping = false;
+process.on("SIGTERM", () => { stopping = true; });
+const origClose = http.Server.prototype.close;
+http.Server.prototype.close = function(cb) {
+  if (typeof this.address?.() === "string") {
+    return setTimeout(() => origClose.call(this, cb), 2_400);
+  }
+  return origClose.call(this, cb);
+};
+const origDbClose = Database.prototype.close;
+Database.prototype.close = function() {
+  if (stopping) {
+    stopping = false;
+    const until = performance.now() + 200;
+    while (performance.now() < until) {}
+  }
+  return origDbClose.apply(this, arguments);
+};
+const origEmit = net.Server.prototype.emit;
+net.Server.prototype.emit = function(event, socket) {
+  if (event === "connection" && typeof this.address?.() !== "string") {
+    socket?.once("data", () => writeFileSync(${JSON.stringify(marker)}, ""));
+  }
+  return origEmit.apply(this, arguments);
+};
+`,
+    );
+    run("provision", overrides);
+    const sockets: ReturnType<typeof connect>[] = [];
+    try {
+      await serve(
+        async ({ webhooks }) => {
+          const socket = connect(Number(new URL(webhooks).port), "127.0.0.1");
+          socket.on("error", () => undefined);
+          sockets.push(socket);
+          await new Promise<void>((resolve) => socket.once("connect", resolve));
+          socket.write("POST /webhooks/github HTTP/1.1\r\n");
+          await eventually("partial request arrives", () => existsSync(marker));
+        },
+        { overrides, preload },
+      );
+    } finally {
+      for (const socket of sockets) socket.destroy();
+    }
+  });
+}, 30_000);
+
+test("installed Hub cancels the shutdown deadline once hub.stopped has flushed", async () => {
+  await withProgram(async ({ config, run, serve }) => {
+    const dir = dirname(config.databasePath);
+    const overrides = {
+      ...logAt(join(dir, "recovery-log.sqlite")),
+      shutdownMs: 1_500,
+    };
+    const preload = join(dir, "linger-after-stop.js");
+    writeFileSync(
+      preload,
+      `// Keep the event loop alive past shutdownMs once hub.stopped is written,
+// modeling a destroyed socket whose close event arrives after run() returns.
+const origWrite = process.stderr.write.bind(process.stderr);
+process.stderr.write = function(chunk, ...rest) {
+  if (String(chunk).includes('"hub.stopped"')) {
+    setTimeout(() => undefined, 2_000);
+  }
+  return origWrite(chunk, ...rest);
+};
+`,
+    );
+    run("provision", overrides);
+    await serve(async () => undefined, { overrides, preload });
   });
 }, 30_000);
