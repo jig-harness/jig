@@ -7,6 +7,7 @@ import {
 import { HARNESS } from "./isolation-check.ts";
 import type { ArtifactRules } from "./artifacts.ts";
 import { ORDER_KINDS } from "./orders.ts";
+import type { BasePrGuidance } from "./pr-guidance.ts";
 import type { Order } from "./protocol.ts";
 import { RESULT_FILE, RESULT_SCHEMA } from "./result.ts";
 import { comparedCommit, workingRules } from "./working-rules.ts";
@@ -20,6 +21,10 @@ export interface PromptPlaces {
   readonly readOnly?: boolean;
   /** When true, the agent runs in the harness's isolation. */
   readonly isIsolated?: boolean;
+  /** Pull-request templates, instructions, and title policy read from the base commit (pickup orders only). */
+  readonly prGuidance?: BasePrGuidance;
+  /** The canonical issue key for rendering title patterns and issue-link lines (pickup orders only). */
+  readonly issueKey?: string;
 }
 
 /** What a file of each kind holds; any other is text. */

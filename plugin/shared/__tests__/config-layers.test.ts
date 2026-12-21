@@ -761,6 +761,20 @@ test("user layer refuses pull_requests.publish.protected_paths while repository 
   ).toEqual(["scripts/**"]);
 });
 
+test("user layer refuses pull_requests.instructions while repository layer accepts it", () => {
+  user("pull_requests:\n  instructions: docs/pr-instructions.md\n");
+  expect(() => loadLayeredConfig(repo)).toThrow(/pull_requests\.instructions/);
+  rmSync(join(home, "jig.yaml"));
+  repository("pull_requests:\n  instructions: docs/pr-instructions.md\n");
+  expect(
+    (
+      loadLayeredConfig(repo).values.pull_requests as {
+        instructions: string;
+      }
+    ).instructions,
+  ).toBe("docs/pr-instructions.md");
+});
+
 test("cached config reads observe rapid same-size overwrites, deletions, env edits, and never cache errors", () => {
   repository("review:\n  bots: [a]\n");
   const first = loadLayeredConfig(repo);

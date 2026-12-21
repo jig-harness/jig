@@ -2,6 +2,7 @@
 // which part of the named procedure is its own, and what a proposal needs
 // before another program may publish it. It names no repository's files but
 // the instruction files agents commonly read, and no repository's commands.
+import { formatPrGuidance } from "./pr-guidance.ts";
 import type { PromptPlaces } from "./prompt.ts";
 import type { Order, OrderName } from "./protocol.ts";
 
@@ -120,16 +121,28 @@ function timeRule({ execution }: Order["payload"]): string {
   return `You are stopped at ${end.toString({ smallestUnit: "second" })} (UTC), and then nothing you did is used. \`date -u\` tells you the time: look at it before you leave a check out for lack of time, and write the files of your proposal well before the end. Give a long command a time limit of its own, and leave nothing running in the background.`;
 }
 
+function pickupIssueKey(order: Order, explicit?: string): string | undefined {
+  if (explicit !== undefined && explicit !== "") return explicit;
+  if (order.kind !== "pickup.execute") return undefined;
+  const { itemId } = order.payload;
+  if (typeof itemId !== "string" || itemId === "") return undefined;
+  return /^[1-9][0-9]*$/.test(itemId) ? `#${itemId}` : itemId;
+}
+
 export function workingRules(
   order: Order,
-  { pluginRoot, readOnly = false }: PromptPlaces,
+  { pluginRoot, readOnly = false, prGuidance, issueKey }: PromptPlaces,
 ): string {
   const steps = workSteps(order, readOnly);
+  const guidance =
+    !readOnly && order.kind === "pickup.execute"
+      ? formatPrGuidance(prGuidance, pickupIssueKey(order, issueKey))
+      : undefined;
   return `${instructionsRule(order)}
 
 ${procedureRule(order.payload.execution.procedure, pluginRoot)}
 
-${PRECEDENCE}${steps.length === 0 ? "" : `\n\nAnother program publishes your proposal as it is, and a strict reviewer reads it next. So:\n${numbered(steps)}`}
+${PRECEDENCE}${steps.length === 0 ? "" : `\n\nAnother program publishes your proposal as it is, and a strict reviewer reads it next. So:\n${numbered(steps)}`}${guidance === undefined ? "" : `\n\n${guidance}`}
 
 ${timeRule(order.payload)}`;
 }

@@ -17,6 +17,7 @@ import {
 } from "./clients/state.ts";
 import { confirm } from "./confirm.ts";
 import { gitViewDigest } from "./git-metadata.ts";
+import { GitObjects } from "./git-objects.ts";
 import { type GuardedAttempt, guardedAttempt } from "./guard.ts";
 import { type Isolation, isolate, signInsOf, VERDICT } from "./isolation.ts";
 import {
@@ -27,6 +28,7 @@ import {
 import { ORDER_KINDS } from "./orders.ts";
 import { dyingWithHarness, startFailureOf } from "./parent-death.ts";
 import { lastWords } from "./last-words.ts";
+import { type BasePrGuidance, readBasePrGuidance } from "./pr-guidance.ts";
 import { prepare, type Prepared, type Session } from "./prepare.ts";
 import { orderPrompt } from "./prompt.ts";
 import { proposalOf } from "./proposal.ts";
@@ -41,7 +43,7 @@ import {
   type Refusal,
   refuse,
 } from "./refusal.ts";
-import { now, type Checkpoint, yieldInput } from "./time.ts";
+import { endingOf, now, type Checkpoint, yieldInput } from "./time.ts";
 import {
   isolatedTool,
   readsOnly,
@@ -78,6 +80,54 @@ function stderrRules(tool: ToolId, isolation: Isolation | undefined) {
   };
 }
 
+function promptPlacesFor(
+  order: Order,
+  prepared: Prepared,
+  root: string,
+  isIsolated: boolean,
+  prGuidance?: BasePrGuidance,
+) {
+  return {
+    snapshot: join(root, order.payload.snapshot.snapshotRef),
+    outputDir: prepared.outputDir,
+    pluginRoot: prepared.tool.pluginRoot,
+    readOnly: readsOnly(prepared.tool.id, order.kind),
+    isIsolated,
+    ...(prGuidance === undefined ? {} : { prGuidance }),
+    ...(prepared.snapshot.tracker?.issueKey === undefined
+      ? {}
+      : { issueKey: prepared.snapshot.tracker.issueKey }),
+  };
+}
+
+function pickupPrGuidance(
+  order: Order,
+  prepared: Prepared,
+  verified: VerifiedLaunch,
+  session: Session,
+  checkpoint: Checkpoint,
+): { readonly ok: true; readonly value: BasePrGuidance | undefined } | Ending {
+  if (
+    order.kind !== "pickup.execute" ||
+    readsOnly(prepared.tool.id, order.kind)
+  )
+    return { ok: true, value: undefined };
+  try {
+    const guidance = readBasePrGuidance(
+      new GitObjects(verified.binding.commonDir),
+      order.payload.baseSha,
+      checkpoint,
+    );
+    if (guidance.refused.length > 0)
+      session.say(
+        `skipped unreadable pull-request guidance: ${guidance.refused.join("; ")}`,
+      );
+    return { ok: true, value: guidance };
+  } catch (error) {
+    return endingOf(error);
+  }
+}
+
 function launch(
   order: Order,
   prepared: Prepared,
@@ -85,18 +135,16 @@ function launch(
   attempt: GuardedAttempt,
   isolation: Isolation | undefined,
   usageStream: OpencodeUsageStream | undefined,
+  prGuidance?: BasePrGuidance,
   correction?: Refusal,
 ): Agent {
   const { tool, workspace, outputDir } = prepared;
   const { model, effort, deadlineAtMs } = order.payload.execution;
   const spec = TOOLS[tool.id];
-  const brief = orderPrompt(order, {
-    snapshot: join(root, order.payload.snapshot.snapshotRef),
-    outputDir,
-    pluginRoot: tool.pluginRoot,
-    readOnly: readsOnly(tool.id, order.kind),
-    isIsolated: isolation !== undefined,
-  });
+  const brief = orderPrompt(
+    order,
+    promptPlacesFor(order, prepared, root, isolation !== undefined, prGuidance),
+  );
   const prompt =
     correction === undefined
       ? brief
@@ -196,6 +244,7 @@ async function runWatchedAgent(
   attempt: GuardedAttempt,
   isolation: Isolation | undefined,
   usageStream: OpencodeUsageStream | undefined,
+  prGuidance?: BasePrGuidance,
   correction?: Refusal,
 ): Promise<Awaited<ReturnType<typeof watch>>> {
   const agent = launch(
@@ -205,6 +254,7 @@ async function runWatchedAgent(
     attempt,
     isolation,
     usageStream,
+    prGuidance,
     correction,
   );
   const end = await watch(agent, order, session);
@@ -429,6 +479,14 @@ async function runGuarded(
   // A stop that came while the isolation was made is the reason that counts.
   if (!isolation.ok) return checkpoint() ?? isolation;
   try {
+    const guidanceRead = pickupPrGuidance(
+      order,
+      prepared,
+      verified,
+      session,
+      checkpoint,
+    );
+    if (!("ok" in guidanceRead && guidanceRead.ok)) return guidanceRead;
     return await runVerified(
       order,
       prepared,
@@ -437,6 +495,7 @@ async function runGuarded(
       attempt,
       isolation.value,
       checkpoint,
+      guidanceRead.value,
     );
   } finally {
     isolation.value?.end();
@@ -452,6 +511,7 @@ async function runVerified(
   attempt: GuardedAttempt,
   isolation: Isolation | undefined,
   checkpoint: Checkpoint,
+  prGuidance: BasePrGuidance | undefined,
 ): Promise<{ readonly reply: string } | Ending> {
   // The git metadata of a run that only reads is fingerprinted before the
   // handoff, so that the run can be compared with it.
@@ -493,6 +553,7 @@ async function runVerified(
           attempt,
           isolation,
           usageStream,
+          prGuidance,
           correction?.reason,
         ),
       (came) =>

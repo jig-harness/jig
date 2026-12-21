@@ -872,7 +872,7 @@ fields:
     type: enum
     values: [closes, refs, none]
     default: closes
-    read_by: [do-item]
+    read_by: [do-item, dispatch]
   pull_requests.size_budget:
     type: integer
     min: 1
@@ -894,12 +894,12 @@ fields:
   pull_requests.title_format:
     type: enum
     values: [conventional, free, pattern]
-    read_by: [do-item]
+    read_by: [do-item, dispatch]
   pull_requests.title_pattern:
     type: string
     pattern: "\\{key\\}"
     since: 0.204.0
-    read_by: [do-item]
+    read_by: [do-item, dispatch]
   pull_requests.base_rules:
     type: list
     items:
@@ -913,6 +913,14 @@ fields:
     pattern: "\\{key\\}"
     since: 0.206.0
     read_by: [do-item, drive-pr, fix-ci, resolve-conflicts]
+  pull_requests.instructions:
+    type: path
+    exists: expected
+    pattern: "^(?![~/])(?![A-Za-z]:)(?!\\s*$)(?!\\.(?:[\\\\/]\\.)*$)(?!.*(?:^|[\\\\/])\\.\\.(?:[\\\\/]|$))(?!.*[\\\\/]$)[^\\x00-\\x1f\\x7f]+$"
+    file: true
+    repository_only: true
+    read_by: [do-item, dispatch]
+    since: next
   pull_requests.trusted_automation:
     type: list
     items:
