@@ -1,3 +1,4 @@
+import { protectedPaths } from "../../packages/hub/src/work/merge-controls.ts";
 import { expect, test } from "bun:test";
 import {
   createHarness,
@@ -34,6 +35,15 @@ const repository = { ...REPOSITORY, owner: "sample", name: "widgets" };
 const repositories = [{ repositoryId: repository.repositoryId, repoId: slug }];
 const workId = `pull:${FORGE}:${repository.repositoryId}:7`;
 const NEXT_HEAD = "9".repeat(40);
+const BASE_TREE = "4".repeat(40);
+const HEAD_TREE = "5".repeat(40);
+type ComparedFile = {
+  filename: string;
+  previous_filename?: string;
+  status: string;
+  additions: number;
+  deletions: number;
+};
 const policy = "ci:\n  required_checks: [gates]\n";
 type Reply = (
   variables: Record<string, unknown>,
@@ -61,6 +71,7 @@ const pull = ({
     reviewDecision: null,
     reviewThreads: threads(),
     mergeable: "MERGEABLE",
+    headTreeRef: { target: { oid: HEAD, tree: { oid: HEAD_TREE } } },
     headRef: {
       target: { oid: HEAD, statusCheckRollup: { contexts: list([check()]) } },
     },
@@ -148,7 +159,7 @@ async function setup(compareFiles = false) {
   let requests = 0;
   let compareAnswer = {
     base_commit: { sha: BASE },
-    merge_base_commit: { sha: BASE },
+    merge_base_commit: { sha: BASE, commit: { tree: { sha: BASE_TREE } } },
     files: [
       {
         filename: "src/widget.ts",
@@ -157,9 +168,11 @@ async function setup(compareFiles = false) {
         additions: 2,
         deletions: 1,
       },
-    ],
+    ] as readonly ComparedFile[],
   };
   let comparison = () => answer(pull());
+  const trees = new Map<string, unknown>();
+  const treeReads: string[] = [];
   const transport = createGraphqlTransport({
     source: "github",
     key: TRACKER,
@@ -173,6 +186,15 @@ async function setup(compareFiles = false) {
         "Bearer fake-read-only",
       );
       if (init.method === "GET") {
+        const commit = /\/git\/trees\/([a-f0-9]{40})\?recursive=1$/.exec(
+          url,
+        )?.[1];
+        if (commit) {
+          treeReads.push(commit);
+          return trees.has(commit)
+            ? Response.json(trees.get(commit))
+            : new Response(null, { status: 404 });
+        }
         expect(url).toBe(
           `https://api.github.com/repos/sample/widgets/compare/${BASE}...${HEAD}?per_page=1`,
         );
@@ -267,10 +289,26 @@ async function setup(compareFiles = false) {
     files: () =>
       hub.hub.workItem(workId, [repository.repositoryId])?.pullJudgment
         ?.changedFiles,
-    setFiles: (files: typeof compareAnswer.files) => {
+    protectedPaths: () =>
+      protectedPaths(
+        hub.hub.workItem(workId, [repository.repositoryId])?.pullJudgment
+          ?.files,
+      )?.paths,
+    trees,
+    treeReads,
+    mergeBase: (sha: string) => {
+      compareAnswer = {
+        ...compareAnswer,
+        merge_base_commit: { ...compareAnswer.merge_base_commit, sha },
+      };
+    },
+    setFiles: (files: readonly ComparedFile[]) => {
       compareAnswer = { ...compareAnswer, files };
       // The scripted forge changes the files of the same immutable commits.
       // Use a cold reader to exercise the answer each time.
+      reader = newReader();
+    },
+    forget: () => {
       reader = newReader();
     },
     setComparison: (next: typeof comparison) => {
@@ -612,5 +650,83 @@ test.skipIf(!postgresAddress)(
     await run.read();
     expect(run.files()).toBeUndefined();
     expect(run.row()?.mergeReadiness).toBe("checking");
+  },
+);
+
+test.skipIf(!postgresAddress)(
+  "merge exemptions require ordinary Markdown modes on both sides of the comparison",
+  async () => {
+    await using run = await setup(true);
+    const ordinary = "packages/front/guide.md";
+    const link = "packages/front/link.md";
+    const missing = "packages/front/incomplete.md";
+    const added = "packages/front/new.md";
+    const removed = "packages/front/removed.md";
+    const module = "packages/dispatcher/module.md";
+    const renamed = "packages/hub/renamed.md";
+    const prior = "packages/hub/source.ts";
+    const fixed = "packages/hub/hooks/guide.md";
+    const odd = "packages/hub/odd\nname.md";
+    const configured = await Bun.file(".config/jig.yaml").text();
+    const paths = [ordinary, link, module, fixed, odd, missing];
+    run.mergeBase("6".repeat(40));
+    run.setFiles([
+      ...paths.map((filename) => ({
+        filename,
+        status: "modified",
+        additions: 1,
+        deletions: 1,
+      })),
+      { filename: added, status: "added", additions: 1, deletions: 0 },
+      { filename: removed, status: "removed", additions: 0, deletions: 1 },
+      {
+        filename: renamed,
+        previous_filename: prior,
+        status: "renamed",
+        additions: 0,
+        deletions: 0,
+      },
+    ]);
+    const entries = (sha: string, before: boolean) => ({
+      sha,
+      truncated: false,
+      tree: [
+        ...paths.filter((path) => !before || path !== missing),
+        ...(before ? [prior, removed] : [renamed, added]),
+      ].map((path) => ({
+        path,
+        mode:
+          path === module
+            ? "160000"
+            : path === link && before
+              ? "120000"
+              : "100644",
+        type: path === module ? "commit" : "blob",
+      })),
+    });
+    run.trees.set(BASE_TREE, entries(BASE_TREE, true));
+    run.trees.set(HEAD_TREE, entries(HEAD_TREE, false));
+    // The same commits are compared again once the policy exempts paths.
+    const strict = configured.replaceAll(/^ +- "!.*\n/gm, "");
+    run.setReply(() => answer(pull(), strict));
+    await run.read();
+    expect(run.treeReads).toEqual([]);
+    run.setReply(() => answer(pull(), configured));
+    await run.read();
+    await run.read();
+    expect(run.treeReads).toEqual([BASE_TREE, HEAD_TREE]);
+    expect(run.protectedPaths()).toEqual([
+      module,
+      missing,
+      link,
+      fixed,
+      odd,
+      renamed,
+      prior,
+    ]);
+    run.trees.set(HEAD_TREE, { sha: HEAD_TREE, truncated: true, tree: [] });
+    run.forget();
+    await run.read();
+    expect(run.protectedPaths()).toBeUndefined();
   },
 );

@@ -3,7 +3,10 @@
 // replace its file while the Hub runs.
 import type { Deadline } from "../../core/clock.ts";
 import type { ProbeSend, SendResult } from "../../core/governed-call.ts";
-import { COMPARE_OPERATION } from "../../intake/github-changed-files.ts";
+import {
+  COMPARE_OPERATION,
+  TREE_OPERATION,
+} from "../../intake/github-changed-files.ts";
 import type { SourceAnswer, SourceTransport } from "../../intake/index.ts";
 import { type Fields, fieldsOf } from "../source-bindings/answer-fields.ts";
 import {
@@ -96,7 +99,11 @@ export function createGraphqlTransport(options: GraphqlTransportOptions): {
     };
   };
 
-  const compare: SourceTransport = async ({ variables, deadline }) => {
+  const githubFiles: SourceTransport = async ({
+    operation,
+    variables,
+    deadline,
+  }) => {
     const { owner, name, base, head } = variables;
     if (
       source !== "github" ||
@@ -114,7 +121,11 @@ export function createGraphqlTransport(options: GraphqlTransportOptions): {
       return { kind: "refused", code: "invalid-reply" };
     const answer = await sendRead(options, {
       key,
-      url: `https://api.github.com/repos/${owner}/${name}/compare/${base}...${head}?per_page=1`,
+      url: `https://api.github.com/repos/${owner}/${name}/${
+        operation === TREE_OPERATION
+          ? `git/trees/${head}?recursive=1`
+          : `compare/${base}...${head}?per_page=1`
+      }`,
       authorization: authorization(source, token()),
       headers: {},
       deadline,
@@ -130,8 +141,8 @@ export function createGraphqlTransport(options: GraphqlTransportOptions): {
     variables,
     deadline,
   }) => {
-    if (operation === COMPARE_OPERATION)
-      return compare({
+    if (operation === COMPARE_OPERATION || operation === TREE_OPERATION)
+      return githubFiles({
         operation,
         query,
         variables,

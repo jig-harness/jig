@@ -402,8 +402,7 @@ async function authenticateRequest(
     path: target.path,
     query: target.query,
     remoteAddress: raw.socket.remoteAddress ?? "",
-    ...(target.path.startsWith("/feed/work/publication/") ||
-    target.path.startsWith("/feed/merge/")
+    ...(target.path.startsWith("/feed/merge/")
       ? { computerBrowser: computerBrowser(headers) }
       : {}),
     workTiming: headers.get("accept") === WORK_TIMING_ACCEPT,

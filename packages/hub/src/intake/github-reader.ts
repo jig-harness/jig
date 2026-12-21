@@ -1,7 +1,15 @@
 // Scope: the trusted GitHub reader (OP-SRC-03): pull requests, issues and the
 // checks of a commit, each bound to the repository's stable ID.
-import { changedFiles, COMPARE_OPERATION } from "./github-changed-files.ts";
+import {
+  changedFiles,
+  COMPARE_OPERATION,
+  comparisonTree,
+  exceptionCandidates,
+  regularPaths,
+  TREE_OPERATION,
+} from "./github-changed-files.ts";
 import { ok } from "../core/outcome.ts";
+import type { PullReadinessFacts } from "../core/pull-readiness.ts";
 import {
   PULL_BATCH_SIZE,
   pullBatchQuery,
@@ -197,16 +205,15 @@ function nodesOf(connection: unknown): readonly unknown[] | undefined {
   return Array.isArray(nodes) ? nodes : undefined;
 }
 
+type ChangedFiles = NonNullable<PullReadinessFacts["changedFiles"]>;
+
 /** One read in progress: its pages, and the repository it asks about. */
 interface Session {
   readonly forgeId: string;
   readonly repository: GithubRepository;
   readonly pages: PageReader;
   readonly comparisonFiles: boolean;
-  readonly comparisons: Map<
-    string,
-    NonNullable<ReturnType<typeof changedFiles>>
-  >;
+  readonly comparisons: Map<string, ChangedFiles>;
 }
 
 const address = ({ owner, name }: GithubRepository) => ({ owner, name });
@@ -362,7 +369,7 @@ function pullReadFailure(reason: CoverageGapReason, managed: boolean) {
 function rememberComparison(
   comparisons: Session["comparisons"],
   key: string,
-  inventory: NonNullable<ReturnType<typeof changedFiles>>,
+  inventory: ChangedFiles,
 ) {
   comparisons.delete(key);
   if (comparisons.size >= 500) {
@@ -370,6 +377,38 @@ function rememberComparison(
     if (!oldest.done) comparisons.delete(oldest.value);
   }
   comparisons.set(key, inventory);
+}
+
+async function withFileModes(
+  session: Session,
+  { inventory, files, baseTree }: NonNullable<ReturnType<typeof changedFiles>>,
+  globs: readonly string[],
+  headTarget: Json | undefined,
+) {
+  const candidates = exceptionCandidates(files, globs);
+  if (!candidates.length) return inventory;
+  const headTree = commitSha(object(headTarget?.tree)?.oid);
+  if (!baseTree || !headTree || headTarget?.oid !== inventory.headSha)
+    return null;
+
+  async function treeAt(head: string) {
+    const reply = await session.pages.page({
+      operation: TREE_OPERATION,
+      query: "",
+      variables: {
+        ...address(session.repository),
+        base: inventory.baseSha,
+        head,
+      },
+    });
+    return reply.ok ? comparisonTree(reply.value.data, head) : undefined;
+  }
+  const before = await treeAt(baseTree);
+  const after = before ? await treeAt(headTree) : undefined;
+  // A temporary gap withholds merge admission and preserves standing wishes.
+  return before && after
+    ? { ...inventory, regularPaths: regularPaths(candidates, before, after) }
+    : null;
 }
 
 async function withChangedFiles(
@@ -388,7 +427,14 @@ async function withChangedFiles(
   const headSha = commitSha(found.item.headRefOid);
   const baseSha = commitSha(found.item.baseRefOid);
   if (!headSha || !baseSha) return pullReadFailure("source-moved", true);
-  const cacheKey = JSON.stringify([session.repository.repositoryId, number]);
+  // The protected paths decide which file modes were read.
+  const globs =
+    answer.value.pullReadiness.policy?.dashboardMerge?.protectedGlobs ?? [];
+  const cacheKey = JSON.stringify([
+    session.repository.repositoryId,
+    number,
+    globs,
+  ]);
   const cached = session.comparisons.get(cacheKey);
   const known =
     cached?.headSha === headSha && cached.baseSha === baseSha
@@ -404,9 +450,16 @@ async function withChangedFiles(
     query: "",
     variables: { ...address(session.repository), base: baseSha, head: headSha },
   });
-  const inventory = files.ok
-    ? changedFiles(files.value.data, { headSha, baseSha })
-    : null;
+  const compare = files.ok ? files.value.data : undefined;
+  const changed = changedFiles(compare, { headSha, baseSha });
+  const inventory =
+    changed &&
+    (await withFileModes(
+      session,
+      changed,
+      globs,
+      object(object(found.item.headTreeRef)?.target),
+    ));
   if (inventory) {
     const current = await seek(
       session,

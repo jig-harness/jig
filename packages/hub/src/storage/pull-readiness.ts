@@ -203,7 +203,17 @@ function fileFacts(
         }
       : {}),
     ...(facts?.fingerprint ? { fingerprint: facts.fingerprint } : {}),
-    ...(dashboard ? { files: { ...dashboard, paths: changed.paths } } : {}),
+    ...(dashboard
+      ? {
+          files: {
+            ...dashboard,
+            paths: changed.paths,
+            ...(changed.regularPaths
+              ? { regularPaths: changed.regularPaths }
+              : {}),
+          },
+        }
+      : {}),
   };
 }
 

@@ -57,7 +57,6 @@ export function publicationActions({
       if (!repo || !access.repositories.includes(repo))
         throw new RequestRefusal("not-found");
       const status = hub.publicationStatus(workId, generation, verifiedHosts);
-      const computer = request.computerBrowser === true;
       return {
         status: 200,
         message: {
@@ -67,12 +66,6 @@ export function publicationActions({
           replyTo: id,
           payload: {
             ...status,
-            canApprove:
-              status.canApprove &&
-              (computer ||
-                !(
-                  "preview" in status && status.preview?.protectedFiles.length
-                )),
             grantRevision: access.grantRevision,
             grantExpiresAtMs: access.grantExpiresAtMs,
             serverTimeMs: now(),
@@ -93,7 +86,6 @@ export function publicationActions({
         access,
         nowMs: now(),
         generation,
-        computer: request.computerBrowser === true,
         verifiedHosts,
         verify() {
           return (
