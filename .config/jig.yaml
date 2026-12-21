@@ -66,10 +66,6 @@ design_brief:
 gates:
   command: bun run gates
   dispatch_fast: true
-  # A test file over the 90 s single-file cap warns instead of failing the
-  # run on this branch (scripts/test-durations.ts); the default branch keeps
-  # the default, `fail`.
-  single_file_test_cap: warn
 review:
   bots: ["docomply-review[bot]", "coderabbitai[bot]", "github-advanced-security[bot]"]
   # Naming the reviewer's app is what makes drive-pr wait for its review.
@@ -245,14 +241,6 @@ pull_requests:
       - "packages/harness/src/shared/**/*credential*.ts"
   # One pull request per change, with main as the default base. A person merges.
   stacking: none
-  # The hosted-hub program's items branch from and open against its
-  # integration branch; every other item lands on main. Both branches carry
-  # this rule: the dispatcher reads main's copy, and a pickup reads the copy in
-  # its own worktree, which may be cut from `hub-1.0`. Pickup refuses while the
-  # remote lacks the branch.
-  base_rules:
-    - when: { labels: ["program:hub-1.0"] }
-      base: hub-1.0
 drive:
   # Rounds a drive may spend before it stops unconverged. Late rounds on
   # Jig's pull requests mostly rework wording and prose; the structural-churn
@@ -260,11 +248,6 @@ drive:
   # .config/review-triage.yaml park or decline that churn, so a budget of 12
   # hands a drive that still has not converged to a person sooner.
   max_rounds: 12
-  # The pull request's round ceiling across every launch, re-arm and takeover.
-  # The hub-1.0 integration branch raises it from the default 8 so it does not
-  # cut a drive's budget of 12 short; drives keep their divergence and stall
-  # stops.
-  max_total_rounds: 12
   # The same catalog selects CI jobs (.github/workflows/gates.yml).
   change_areas_catalog: .config/change-areas.yaml
   # Review and drive use Jig's wrapper to validate its catalog extensions.
