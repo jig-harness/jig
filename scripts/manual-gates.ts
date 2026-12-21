@@ -14,17 +14,14 @@ import {
   defaultGitRunner,
 } from "../plugin/shared/change-areas/resolve.ts";
 import {
+  areasOf,
   MAX_TEST_COMMAND_PATHS_LENGTH,
   outermost,
   ownTestDirs,
   selectsDeepest,
   TEST_PATH,
 } from "./area-validation.ts";
-import {
-  manualPlanChange,
-  resolveAreas,
-  validDocument,
-} from "./change-areas.ts";
+import { manualPlanChange, validDocument } from "./change-areas.ts";
 import {
   fileReader,
   TEST_FILE,
@@ -66,29 +63,29 @@ function manualSelection(
   if (!files.length)
     return { full: true, reason: `no changes against ${base}` };
   const doc = validDocument(root);
+  const deepest = deepestProfile(doc);
+  // The planner derives its checks from the declared profiles and throws
+  // without one; keep the run full and name that reason before planning.
+  if (deepest === undefined)
+    return { full: true, reason: "the catalog declares no validation profile" };
   const { validation, unmatched } = manualPlanChange(files, doc);
   if (unmatched.length)
     return { full: true, reason: "the change has paths outside the catalog" };
-  // With no declared profile, `selectsDeepest` means every suite runs.
-  if (selectsDeepest(validation, doc)) {
-    const deepest = deepestProfile(doc);
-    return {
-      full: true,
-      reason:
-        deepest === undefined
-          ? "the catalog declares no validation profile"
-          : `the change selects the ${deepest} profile`,
-    };
-  }
-  // Each executable file is judged alone: beside a tested area, the whole
-  // change's profiles would hide a file that only documentation covers.
-  // Past the deepest-profile return, no file adds the deepest profile, so a
-  // file's profiles are those of the areas it matches.
-  const documentationOnly = (file: string) =>
-    resolveAreas([file], doc.areas).seedAreas.every((id) => {
-      const area = doc.areas[id];
-      return area !== undefined && profileOf(area, doc) === "docs";
-    });
+  if (selectsDeepest(validation, doc))
+    return { full: true, reason: `the change selects the ${deepest} profile` };
+  // Each executable file is judged by the areas its own paths match, the
+  // same direct ownership the untested-file rule reads: a generator's source
+  // seeds its area for the generator's check, not as the file's test owner.
+  const documentationOnly = (file: string) => {
+    const owners = areasOf(file.replaceAll("\\", "/"), doc);
+    return (
+      owners.length > 0 &&
+      owners.every((id) => {
+        const area = doc.areas[id];
+        return area !== undefined && profileOf(area, doc) === "docs";
+      })
+    );
+  };
   if (
     files.some(
       (file) =>
