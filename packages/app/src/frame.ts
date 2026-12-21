@@ -60,6 +60,25 @@ function showHealthSign(count: HTMLElement, says: readonly string[]): void {
   );
 }
 
+function showCount(
+  count: HTMLElement,
+  number: number,
+  words: string,
+  partial?: boolean,
+): void {
+  count.hidden = number === 0;
+  if (number === 0) {
+    if (count.hasChildNodes()) count.replaceChildren();
+    return;
+  }
+  const label = partial ? `${number}+` : String(number);
+  const description = partial
+    ? " items shown. Some waiting items may be missing."
+    : words;
+  if (count.textContent !== label + description)
+    count.replaceChildren(label, h("span", "sr-only", description));
+}
+
 export class Frame {
   readonly root: HTMLElement;
   readonly find = h("button", "app-tool search-button", icon("search", 19));
@@ -122,16 +141,12 @@ export class Frame {
         continue;
       }
       const [number, words] = waiting[name] ?? [0, ""];
-      const partial = name === "inbox" && state.decisionsPartial;
-      const label = partial ? `${number}+` : String(number);
-      const description = partial
-        ? " items shown. Some waiting items may be missing."
-        : words;
-      const said = number ? label + description : "";
-      count.hidden = !said;
-      if (count.textContent !== said)
-        // The words are for those who do not see where the number stands.
-        count.replaceChildren(label, h("span", "sr-only", description));
+      showCount(
+        count,
+        number,
+        words,
+        name === "inbox" && state.decisionsPartial,
+      );
     }
     this.#linkLists(shown, workId);
     this.find.hidden = listed;
