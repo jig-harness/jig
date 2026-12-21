@@ -15,7 +15,7 @@ import { hubResults } from "../publisher/results.ts";
 import {
   onlyTokenFile,
   readSettings,
-  storedToken,
+  checkTokens,
 } from "../publisher/settings.ts";
 import type { Finished, HostPorts } from "./attempt.ts";
 import type { HostConfig } from "./config.ts";
@@ -94,7 +94,7 @@ export function hostEffects(
 ): Effects {
   const { instance: instanceId, state } = config;
   const settings = readSettings(config.publisherFile);
-  for (const file of Object.values(settings.tokenFiles)) storedToken(file);
+  checkTokens(settings);
   if (settings.dashboardApproval) hub.enablePublicationEvents();
   const decisions = new Map<string, WorkPublicationApprovedEvent>();
   const keyOf = ({ workId, attempt }: { workId: string; attempt: number }) =>

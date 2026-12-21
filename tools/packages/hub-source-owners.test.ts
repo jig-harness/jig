@@ -3,14 +3,17 @@
 // configuration without an owner's credential is refused with, and that one
 // owner's spent quota holds none of the other's reads.
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createScriptedClock } from "../../packages/hub/src/core/__tests__/scripted-clock.ts";
 import type { GithubReader } from "../../packages/hub/src/intake/github-reader.ts";
 import { byOwner } from "../../packages/hub/src/program/source-owners.ts";
 import { connectSources } from "../../packages/hub/src/program/sources.ts";
-import { readSources } from "../../packages/hub/src/program/sources-config.ts";
+import {
+  readSources,
+  readSourceSecrets,
+} from "../../packages/hub/src/program/sources-config.ts";
 import type { RecoveredHubStorage } from "../../packages/hub/src/storage/index.ts";
 import {
   githubDelivery,
@@ -333,6 +336,18 @@ describe("a configuration of several owners", () => {
       };
     });
     expect(read).toThrow("Two GitHub owners name the same tokenFile");
+  });
+
+  test("is refused at startup when two owners' files lead to one token", () => {
+    const cwd = mkdtempSync(join(tmpdir(), "jig-hub-owners-"));
+    directories.push(cwd);
+    const { files, sources } = twoOwners(sourcesConfig(cwd), cwd);
+    const config = readSources(sources);
+    rmSync(files.second);
+    symlinkSync(files.first, files.second);
+    expect(() => readSourceSecrets(config)).toThrow(
+      "Two GitHub owners have the same token",
+    );
   });
 
   test("is refused when one tokenFile would read two owners' repositories", () => {

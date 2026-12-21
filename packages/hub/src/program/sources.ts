@@ -255,6 +255,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
     stopping: stopping.signal,
     clock,
     budget: governed.budget,
+    store: governed.store,
     requestId: randomUUID,
   };
   const registry = registryApis(config, KEYS.registry, (owner) =>

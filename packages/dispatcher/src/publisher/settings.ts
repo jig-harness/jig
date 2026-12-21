@@ -34,9 +34,11 @@ export interface PublisherSettings {
   /** Those of them whose review threads a repair round may resolve once it has
    * replied. In every other one it only replies. */
   readonly resolveThreads: readonly string[];
-  /** Wait for the owner's approval of each pull request. On unless turned off. */
+  /** Wait for the owner's approval of a pull request that changes a protected
+   * file, and of each round and follow-up. On unless turned off. */
   readonly approval: boolean;
   readonly merge?: MergeSettings;
+  /** The owner may give that approval in the dashboard. */
   readonly dashboardApproval?: boolean;
   /** Both addresses of one GitHub server, so that the repository it describes
    * is the one the push goes to. */
@@ -194,11 +196,21 @@ export const readSettings = (path: string): PublisherSettings =>
   parseSettings(readPrivate(path));
 
 /** The token as its file holds it now, also when it has ended. */
-export function storedToken(path: string): StoredToken {
+function storedToken(path: string): StoredToken {
   const stored = parseToken(readPrivate(path));
   if (!stored)
     throw new SettingsProblem("The token file does not hold one forge token");
   return stored;
+}
+
+/** Throws unless every owner has a token, and one of its own. A link or a copy
+ * would give one owner's credential to another as well. */
+export function checkTokens({ tokenFiles }: PublisherSettings): void {
+  const tokens = Object.values(tokenFiles).map(
+    (file) => storedToken(file).token,
+  );
+  if (new Set(tokens).size !== tokens.length)
+    throw new SettingsProblem("Two owners have the same forge token");
 }
 
 /** The token, if it is good for `forMs` longer. */

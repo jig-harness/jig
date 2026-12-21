@@ -1,3 +1,3 @@
 ### Added
 
-- Review an agent’s proposed pull request in Work, including its commit, title, body, changed files and a bounded diff. Approve that result or withdraw approval before its host starts the push.
+- Publish from Work an agent’s result that waits for its host’s owner: Work lists the protected paths it changes and one **Publish** button.

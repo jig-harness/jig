@@ -392,10 +392,15 @@ export function readSourceSecrets(config: SourcesConfig): SourceSecrets {
   const { github, linear, registryTokenFile: shared } = config;
   for (const file of [
     ...(shared === undefined ? [] : [shared]),
-    ...(github?.owners ?? []).map(({ tokenFile }) => tokenFile),
     ...(linear === undefined ? [] : [linear.tokenFile]),
   ])
     storedToken(file);
+  // A link or a copy would give one owner's credential to another as well.
+  const owners = (github?.owners ?? []).map(
+    ({ tokenFile }) => storedToken(tokenFile).token,
+  );
+  if (new Set(owners).size !== owners.length)
+    fail("Two GitHub owners have the same token");
   return {
     ...(github?.app === undefined
       ? {}

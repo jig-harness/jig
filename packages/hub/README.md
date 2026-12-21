@@ -684,7 +684,7 @@ fine-grained token or an App installation belongs to one owner. Name them in
 
 Each push, pull request and comment uses the token of its repository's owner,
 and the publisher opens no other owner's file for it. Settings with an owner
-that has no file, two owners with one file, a file for an owner with no
+that has no file, two owners with one file or one token, a file for an owner with no
 repository, or one `tokenFile` for several owners are refused, and the dispatcher does not start.
 
 ### Send dashboard merges from this host
@@ -738,9 +738,17 @@ it wakes. When GitHub still shows the pull request open after ten minutes, and
 the dispatcher that held the send has stopped or restarted since, the same
 command ends the wish, and the person can press again.
 
-Unless the settings say `"approval": false`, the publisher waits for the
-owner of the host before each push. A push can start the repository's CI with
-the new code, so look at the changed files first:
+A finished pickup becomes its draft pull request at once: the pull request is
+where the change is checked, reviewed and gated by its merge. The publisher
+waits for the owner of the host only when the change touches a protected path,
+and before each repair round and follow-up. Protected paths are `.github/`,
+`.config/`, any `CODEOWNERS` file and any `hooks/` directory, plus
+`pull_requests.merge.protected_paths` in `.config/jig.yaml` on the branch the
+pull request goes into (the claim's managed base branch, otherwise the default
+branch). When that file is missing or cannot be read, every changed file is
+protected. `"approval": false` in the settings turns every wait off.
+
+On the host, these commands show and approve what waits:
 
 | On the host | What it does |
 | --- | --- |
@@ -750,18 +758,18 @@ the new code, so look at the changed files first:
 Both commands take the dispatcher's directory as `--state` when it is not the default.
 
 After a restart, the dispatcher checks the remote branch for the exact
-approved commit and finishes the original attempt's draft while its lease is
-valid. It finds an accepted draft by a hidden mark from `publisher/mark-secret`.
+commit it pushed, approved or needing no approval, and finishes the original
+attempt's draft while its lease is valid. It finds an accepted draft by a hidden mark from `publisher/mark-secret`.
 Keep that file with the dispatcher's state. Work shows why recovery stops if
 the branch is missing or points to another commit. A hold pauses publication
 until release, and a stop or a lost lease ends it.
 
-From Work, **Review result** shows the proposed title, body, commit, changed
-files and the diff when it fits. **Approve result** asks the host to publish
-that proposal. The dashboard records who approved and when. **Withdraw
-approval** works until the Hub admits the push. You can also stop the
-attempt from Work. A dashboard approval expires after an hour and during
-a restore. A network interruption can delay delivery until the same
+From Work, a result that waits lists the protected paths it changes and one
+**Publish** button, which asks the host to publish that result. Before
+pressing it, read the commit with the command that `proposals` prints on the
+host. The dashboard records who published it and when. You can also stop the
+attempt from Work. A press of **Publish** expires after an hour and during a
+restore. A network interruption can delay delivery until the same
 dispatcher reconnects. Restarting the dispatcher ends its waiting attempt.
 
 To enable this, first install a dispatcher that understands the approval
@@ -776,11 +784,9 @@ a recorded approval if a dispatcher leaves the list.
 The viewer needs a human dashboard sign-in with `work.read` and
 `work.operate` scoped to the repository.
 
-Protected files require a computer and acknowledgement of the protected
-paths. The publisher reads `pull_requests.merge.protected_paths` from the
-default branch. If it cannot read the policy, all changed files require a
-computer. A proposal with too many files or too much title or body text
-still goes through the host's approval command.
+Publishing protected paths from Work requires a computer. A result with too
+many files or too much title or body text still goes through the host's
+`approve` command.
 
 While an attempt waits, the host keeps its lease and takes no other offer:
 
@@ -1292,7 +1298,7 @@ the Hub reads only the other.
   reads both count against that owner's GitHub limit (5,000 an hour or more
   for an installation): the registry's budget of 4,500 is a ceiling, not a
   share, so keep `callsPerHour` well inside what registry reads leave. Two
-  owners may not name the same file. A configuration with a repository or
+  owners may not name the same file or hold the same token. A configuration with a repository or
   a named registry of an owner that has no entry is refused at startup, naming
   the owner's ID. One `tokenFile` serves the repositories of one owner only.
   Up to 20 owners. A webhook delivery about a repository of an owner that is

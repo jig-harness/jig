@@ -1,9 +1,10 @@
 // Scope: what the owner of a host lets its publisher do, from its settings
 // file: which repositories, with which owner's token, and what is refused.
-import { chmodSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
 import {
+  checkTokens,
   parseSettings,
   readSettings,
   tokenFileOf,
@@ -61,6 +62,30 @@ test("each owner of the repositories has its own token file", () => {
     ],
   ] as const)
     expect(() => settings(changed)).toThrow(problem);
+});
+
+test("two owners with one token are refused, whatever their files are called", async () => {
+  await using host = publisherScratch();
+  const linked = join(host.root, "linked-token");
+  symlinkSync(host.tokenFile, linked);
+  const copied = join(host.root, "copied-token");
+  copyFileSync(host.tokenFile, copied);
+  const own = join(host.root, "own-token");
+  writeFileSync(own, "another-token\n", { mode: 0o600 });
+  const check = (other: string) => () =>
+    checkTokens(
+      parseSettings(
+        JSON.stringify({
+          repositories: [REPO, "other/widgets"],
+          committer: { name: "Jig", email: "jig@example.test" },
+          tokenFiles: { sample: host.tokenFile, other },
+        }),
+      ),
+    );
+  expect(check(copied)).toThrow("Two owners have the same forge token");
+  // A link is refused as such or for its token.
+  expect(check(linked)).toThrow();
+  expect(check(own)).not.toThrow();
 });
 
 test("a publication never opens another owner's token file", async () => {
