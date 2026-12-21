@@ -9,5 +9,5 @@ release: patch
   (such as `favicon.svg` and `apple-touch-icon.png`) and sends validated
   icons to the Relay dashboard, falling back to the generated badge when
   a repository has no icon. An SVG with a script, an outside
-  address, `use`, `marker` or deeply nested masks also gets the badge, and so
+  address, `use`, `marker`, a filter or deeply nested masks also gets the badge, and so
   do the largest icons when all of them together are over 256 KiB.

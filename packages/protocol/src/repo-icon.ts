@@ -176,14 +176,16 @@ const FORBIDDEN_SVG_ELEMENTS = new Set([
   // These draw other parts again, so a few of them can draw without end.
   "use",
   "marker",
-  "feimage",
+  // A few of its steps keep a browser from drawing the page.
+  "filter",
 ]);
 
 /** Elements whose content is drawn again by each element that names them. */
 const REDRAWN_SVG_ELEMENTS = new Set(["mask", "clippath", "pattern"]);
 const MAX_SVG_DRAWINGS = 1_000_000;
 
-const FORBIDDEN_URL_ATTRS = new Set([
+const FORBIDDEN_ATTRS = new Set([
+  "filter",
   "src",
   "action",
   "formaction",
@@ -233,7 +235,7 @@ function isSafeSvgCss(raw: string): boolean {
     .replace(LOCAL_CSS_URL_RE, " ");
   // An escape could spell any of the words below in another way.
   if (
-    /\\|url\s*\(|@import\b|expression\s*\(|(?:javascript|vbscript)\s*:/i.test(
+    /\\|url\s*\(|filter\s*:|@import\b|expression\s*\(|(?:javascript|vbscript)\s*:/i.test(
       css,
     )
   )
@@ -248,7 +250,7 @@ function isSafeSvgAttribute(
 ): boolean {
   const lower = attrName.toLowerCase();
   const value = decodeXmlEntities(rawValue).trim();
-  if (/^on[a-z]/.test(lower) || FORBIDDEN_URL_ATTRS.has(lower)) return false;
+  if (/^on[a-z]/.test(lower) || FORBIDDEN_ATTRS.has(lower)) return false;
   if (lower === "xmlns" || lower.startsWith("xmlns:"))
     return ALLOWED_XMLNS.has(value);
   if (lower === "href" || lower.endsWith(":href"))
@@ -257,7 +259,7 @@ function isSafeSvgAttribute(
   if (
     (tagLocal === "set" || tagLocal === "animate") &&
     lower === "attributename" &&
-    /^(?:href|xlink:href|on[a-z])/i.test(value)
+    /^(?:href|xlink:href|filter|on[a-z])/i.test(value)
   )
     return false;
   if (/url\s*\(/i.test(value) && !isSafeSvgCss(value)) return false;
