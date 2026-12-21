@@ -93,7 +93,11 @@ export function tunnelConnect(
 }
 
 /** Reads the request's head, then connects it to one of the model's hosts or refuses it. */
-function admit(client: Socket, models: readonly ModelHost[]): void {
+function admit(
+  client: Socket,
+  models: readonly ModelHost[],
+  onDenied?: (target: string) => void,
+): void {
   let held = Buffer.alloc(0);
   const read = (chunk: Buffer): void => {
     held = Buffer.concat([held, chunk]);
@@ -102,13 +106,21 @@ function admit(client: Socket, models: readonly ModelHost[]): void {
     client.off("data", read);
     client.pause();
     client.setTimeout(0);
-    const [line] = held.toString("latin1", 0, Math.max(end, 0)).split("\r\n");
-    const model = models.find(
-      (entry) => line === `CONNECT ${authorityOf(entry)} HTTP/1.1`,
-    );
-    if (model !== undefined && end <= HEAD_BYTES)
+    const [line = ""] = held
+      .toString("latin1", 0, Math.max(end, 0))
+      .split("\r\n");
+    const matched = /^CONNECT\s+([^\s]+)\s+HTTP\/1\.[01]$/.exec(line);
+    const target = matched?.[1];
+    const model =
+      target === undefined
+        ? undefined
+        : models.find((entry) => target === authorityOf(entry));
+    if (model !== undefined && end >= 0 && end <= HEAD_BYTES)
       tunnelConnect(model, client, held.subarray(end + HEAD_END.length));
-    else client.end(answer("403 Forbidden"));
+    else {
+      onDenied?.(target ?? (line.slice(0, 120) || "unknown"));
+      client.end(answer("403 Forbidden"));
+    }
   };
   client.setTimeout(HEAD_MS, () => client.destroy());
   client.on("error", () => client.destroy());
@@ -132,8 +144,9 @@ function closing(server: Server): () => void {
 export async function openGateway(
   path: string,
   models: readonly ModelHost[],
+  onDenied?: (target: string) => void,
 ): Promise<Outcome<() => void>> {
-  const server = createServer((client) => admit(client, models));
+  const server = createServer((client) => admit(client, models, onDenied));
   server.maxConnections = MOST_CLIENTS;
   const close = closing(server);
   server.listen(path);
@@ -146,6 +159,27 @@ export async function openGateway(
     );
   }
   return ok(close);
+}
+
+/** Opens a UNIX trap socket at `path` that records and immediately closes any connection. */
+export async function openTrapSocket(
+  path: string,
+  onTouch: () => void,
+): Promise<Outcome<() => void>> {
+  const server = createServer((socket) => {
+    onTouch();
+    socket.destroy();
+  });
+  server.listen(path);
+  try {
+    await once(server, "listening");
+  } catch (error) {
+    return refuse(
+      "dependency-unavailable",
+      `cannot open trap socket (${errorName(error)})`,
+    );
+  }
+  return ok(() => server.close());
 }
 
 /** Inside the isolation: passes connections to the loopback `port` on to the socket file until it is ended. */

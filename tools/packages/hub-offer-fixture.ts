@@ -23,7 +23,8 @@ export const workIdOf = (item: number) =>
 type Host = ReturnType<typeof openHost>;
 
 /** Offers of one observed work item, each at the evaluation it names. */
-export async function workOffers({ hub }: TestHub, { clock }: Scratch) {
+export async function workOffers(running: TestHub, { clock }: Scratch) {
+  const { hub } = running;
   const partition = trackerPartition(observation.sourceInstanceId);
   await hub.addPartition(partition);
   await hub.addPartition(repoPartition("forge", "repository"));
@@ -52,7 +53,8 @@ export async function workOffers({ hub }: TestHub, { clock }: Scratch) {
             { ...branch, ref: `refs/heads/jig/${item}` },
             { ...assignment, itemId: `item-${item}` },
           ];
-    const recorded = await hub.recordWorkOffer({
+    // The Hub may have started again since.
+    const recorded = await running.hub.recordWorkOffer({
       hostId,
       boot: incarnation,
       grantRevision,

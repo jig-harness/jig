@@ -1,3 +1,4 @@
+import type { TrackerBinding } from "./mode-record.ts";
 import type { SourceSubject } from "./subjects.ts";
 
 /** How an unmanaged source was proven unmanaged (`OP-ID-11`). */
@@ -17,6 +18,7 @@ interface BindingFacts {
 export interface ManagedBinding extends BindingFacts {
   mode: "managed";
   pinnedInstanceId: string;
+  trackerBinding?: TrackerBinding;
 }
 
 interface UnmanagedBinding extends BindingFacts {

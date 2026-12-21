@@ -30,6 +30,7 @@
 // that failed on recorded tests alone passes (scripts/nightly/invocation.ts).
 import { availableParallelism } from "node:os";
 import {
+  copyFileSync,
   existsSync,
   mkdtempSync,
   opendirSync,
@@ -76,6 +77,9 @@ export const TIMINGS_ENV = "JIG_TEST_TIMINGS";
 
 /** Set to "1" alongside JIG_TEST_TIMINGS to write measured timings back to the first timings file. */
 export const UPDATE_TIMINGS_ENV = "JIG_TEST_UPDATE_TIMINGS";
+
+/** Optional path to copy the JUnit XML report to before the temp directory is removed. */
+export const JUNIT_COPY_ENV = "JIG_TEST_JUNIT_COPY";
 
 /** How many test files one run executes at once. */
 export function workers(platform = process.platform): number {
@@ -368,12 +372,14 @@ export function lockEnv(
   const cost = lockBypassed(env)
     ? effectiveWorkers(extra, platform)
     : runCost(extra, platform, cwd, env);
+  const scrubbed = withoutSelectionAuditEnv(
+    withoutLeakyGitEnv(withoutDurationEnv(withoutNightlyEnv(env))),
+  );
+  delete scrubbed[JUNIT_COPY_ENV];
   return {
     // Scrub before Bun starts: its implicit child environment retains
     // startup values even after a test preload deletes process.env keys.
-    ...withoutSelectionAuditEnv(
-      withoutLeakyGitEnv(withoutDurationEnv(withoutNightlyEnv(env))),
-    ),
+    ...scrubbed,
     // Bun's --parallel coordinator sets FORCE_COLOR=1 in workers when run on a
     // terminal unless NO_COLOR is set; default NO_COLOR so subprocess tests see
     // plain stdout/stderr instead of ANSI color escapes.
@@ -466,6 +472,8 @@ if (import.meta.main)
         );
       return suiteStatus(status, report, nightly);
     } finally {
+      const copyTo = process.env[JUNIT_COPY_ENV]?.trim();
+      if (copyTo && existsSync(report)) copyFileSync(report, copyTo);
       rmSync(work, { recursive: true, force: true });
     }
   });

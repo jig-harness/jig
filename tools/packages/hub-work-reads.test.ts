@@ -299,7 +299,11 @@ test("a row says whether its work is offered, running, held, stopped or ended", 
     reason: `Offered to a host until ${at(5)}. ${history}`,
   });
   // The newest word of the host says which of its runners cannot work.
-  const says = (revision: number, accountWalls: object[]) =>
+  const says = (
+    revision: number,
+    accountWalls: object[],
+    unplacedWork?: object[],
+  ) =>
     storeWork(hub, (db) => {
       db.run(
         "INSERT INTO observation(p,source,event_id,revision,binding,occurred_ms,observed_ms,coverage,host_id,details) VALUES (?,'host-status','boot',?,'boot',?,?,'complete',?,?)",
@@ -309,7 +313,10 @@ test("a row says whether its work is offered, running, held, stopped or ended", 
           start,
           start + revision,
           HOST,
-          JSON.stringify({ version: 1, payload: { accountWalls } }),
+          JSON.stringify({
+            version: 1,
+            payload: { accountWalls, unplacedWork },
+          }),
         ],
       );
     });
@@ -331,6 +338,19 @@ test("a row says whether its work is offered, running, held, stopped or ended", 
   });
   says(3, [{ ...wall, resetsAtMs: start }]);
   await expectRow({ reason: `${offered} ${history}` });
+  const nobody = "No runner is available for repair.";
+  says(
+    4,
+    [],
+    [
+      { workId: "issue:other", reason: "Other work." },
+      { workId: ISSUE, reason: nobody },
+    ],
+  );
+  await expectRow({ reason: `${offered} ${nobody} ${history}` });
+  seen = [];
+  await expectRow({ reason: `${offered} ${history}` });
+  seen = [HOST];
   scratch.advance(5 * MINUTE);
   await expectRow({
     state: "waiting",

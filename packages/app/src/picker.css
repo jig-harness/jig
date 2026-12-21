@@ -73,7 +73,8 @@
     rotate: 45deg;
   }
   select:not([multiple]) option:checked { color: var(--accent); font-weight: 700; }
-  select:not([multiple]) option:is(:hover, :focus-visible) { outline: 0; background: var(--raised); }
+  select:not([multiple]) option:is(:hover, :focus-visible) { background: var(--raised); }
+  select:not([multiple]) option:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
   select:not([multiple]) option:checked:is(:hover, :focus-visible) { background: color-mix(in srgb, var(--accent) 11%, var(--panel)); }
   .pick-heading { display: block; margin: 0 0 4px; padding: 6px 10px 8px; border-block-end: 1px solid var(--line); color: var(--muted); font-size: 12px; font-weight: 600; }
   @media (max-width: 920px) { select:not([multiple]), select:not([multiple]) option { min-height: 44px; } }

@@ -25,6 +25,7 @@ import {
   replayIdentity,
   saveReplay,
 } from "./replay.ts";
+import { combinationProblem } from "./rollout-gate.ts";
 import { blockingControls } from "./work.ts";
 
 /** How long a granted or renewed work lease lasts without another renewal. */
@@ -103,7 +104,9 @@ function storedLease(tx: Queries, { leaseId, workId, attempt }: HeldLease) {
   );
 }
 
-function renewalGrantMatches(
+/** Whether the grant still covers this lease, and the host's packages were tested
+ * together. */
+function renewalMatches(
   tx: Queries,
   input: LeaseRenewal,
   lease: StoredLease,
@@ -114,7 +117,8 @@ function renewalGrantMatches(
     (recovering
       ? lease.generation === BigInt(input.authorityGeneration) &&
         grantContinues(tx, input, lease.grant_rev)
-      : lease.grant_rev === BigInt(input.grantRevision))
+      : lease.grant_rev === BigInt(input.grantRevision)) &&
+    !combinationProblem(tx, input, "continue")
   );
 }
 
@@ -157,7 +161,7 @@ function renewed(
   const round = roundOfAttempt(tx, workId, attempt);
   if (round && !roundRuns(tx, { workId, attempt, round }))
     return { leaseId, status: "work-stopped", stopReason: "round-over" };
-  if (!renewalGrantMatches(tx, input, lease, recovering))
+  if (!renewalMatches(tx, input, lease, recovering))
     return { leaseId, status: "grant-stale" };
   if (quarantined(tx, nowMs)) return { leaseId, status: "quarantine-active" };
   // A worker whose lease ran out may still run. A proposal has none any more,

@@ -35,8 +35,12 @@ export interface RecoveryPorts {
   readonly logPath?: string;
   /** Receives what stopped a recovery or its rehearsal, or paused the Hub. */
   readonly onFailure?: NonNullable<HubRecoveryOptions["onFailure"]>;
+  /** Looks at what the recovery will leave, while it is rehearsed. */
+  readonly onRehearsed?: NonNullable<HubRecoveryOptions["onRehearsed"]>;
   /** Runs after the rehearsal. What it refuses has changed nothing. */
   readonly beforeFence?: () => Promise<void>;
+  /** The package that starts, for a handover that was prepared to it. */
+  readonly hubDigest?: string;
 }
 
 function verified<T>(
@@ -111,7 +115,15 @@ function pinEvidence(
  * database that is ahead of, behind or different from the anchor never reaches
  * the listeners. */
 export async function recoverAuthority(
-  { log, coordinator, logPath, onFailure, beforeFence }: RecoveryPorts,
+  {
+    log,
+    coordinator,
+    logPath,
+    onFailure,
+    onRehearsed,
+    beforeFence,
+    hubDigest,
+  }: RecoveryPorts,
   storage: ListenerStorageConfig,
   clock: HubClock,
   reason: Reason,
@@ -140,6 +152,7 @@ export async function recoverAuthority(
     report("local-ahead");
     throw Refusal.olderLog(logPath);
   }
+  let cleanStop = false;
   if (reason === "reconcile") {
     const recorded = reported(await coordinator.readRun(instance.instanceId));
     if (
@@ -150,6 +163,7 @@ export async function recoverAuthority(
       report("restore-required");
       throw Refusal.restore();
     }
+    cleanStop = typeof recorded?.stoppedCommits === "number";
   }
   const options = {
     log,
@@ -157,9 +171,15 @@ export async function recoverAuthority(
     expectedFence,
     reason,
     now: clock.wallMs,
+    ...(hubDigest === undefined ? {} : { start: { hubDigest, cleanStop } }),
     ...(onFailure ? { onFailure } : {}),
   };
-  verified(await rehearseRecovery(storage, options));
+  verified(
+    await rehearseRecovery(storage, {
+      ...options,
+      ...(onRehearsed ? { onRehearsed } : {}),
+    }),
+  );
   await beforeFence?.();
   const authority = verified(await recoverHubStorage(storage, options));
   try {
@@ -255,7 +275,7 @@ export async function connectRecovery(
   clock: HubClock,
   logger: Logger,
   reason: Reason = "reconcile",
-  beforeFence?: () => Promise<void>,
+  checks: Pick<RecoveryPorts, "onRehearsed" | "beforeFence" | "hubDigest"> = {},
 ) {
   const connection = connect(source, logger);
   const { log, logPath } = connection;
@@ -267,7 +287,7 @@ export async function connectRecovery(
         coordinator,
         onFailure: failures(logger),
         ...(logPath === undefined ? {} : { logPath }),
-        ...(beforeFence ? { beforeFence } : {}),
+        ...checks,
       },
       storage,
       clock,

@@ -21,6 +21,8 @@ import mergeWishes from "./migrations/0007_merge_wishes.sql" with {
   type: "text",
 };
 
+import rollouts from "./migrations/0008_rollouts.sql" with { type: "text" };
+
 import {
   BACKUP_APPLICATION_ID,
   HUB_APPLICATION_ID,
@@ -37,7 +39,39 @@ const migrations = [
   measurement,
   revokedEffects,
   mergeWishes,
+  rollouts,
 ];
+
+const ROLLOUT_TABLES = [
+  "rollout_audit",
+  "rollout_handover",
+  "rollout_switch",
+  "rollout_inventory",
+  "rollout_revocation",
+  "rollout_transition",
+  "rollout_manifest",
+  "rollout_state",
+] as const;
+
+/** The version whose release can open a database that `withoutRollouts` left. */
+export const BEFORE_ROLLOUTS = 7;
+
+/** Take the empty rollout tables away again, so that the release before them
+ * opens this database. A row in one is also in the recovery log, which that
+ * release cannot repeat, so then nothing is changed and the table is named. */
+export function withoutRollouts(db: Database): string | undefined {
+  const used = ROLLOUT_TABLES.find((table) =>
+    db.query(`SELECT 1 FROM ${table} LIMIT 1`).get(),
+  );
+  if (used) return used;
+  for (const table of ROLLOUT_TABLES) db.exec(`DROP TABLE ${table}`);
+  assert(
+    schema(db) === expectedSchemas()[BEFORE_ROLLOUTS - 1],
+    "Hub schema mismatch",
+  );
+  db.exec(`PRAGMA main.user_version = ${BEFORE_ROLLOUTS}`);
+  return undefined;
+}
 
 function schema(db: Database) {
   return JSON.stringify(
