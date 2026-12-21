@@ -106,8 +106,7 @@ function markerGlyph(
           cls: positiveGlyph === "×" ? "wr-fail" : "wr-warn",
         }
       : { glyph: "·", cls: "wr-ok" };
-  if (value.kind === "withheld") return { glyph: "?", cls: "wr-warn" };
-  if (value.kind === "withdrawn") return { glyph: "×", cls: "wr-fail" };
+  // Unread, withheld and withdrawn all look unknown: never passed or failed.
   return { glyph: "?", cls: "wr-muted" };
 }
 
@@ -140,20 +139,12 @@ function appendCommentBar(
     );
     return;
   }
-  const markCls =
-    r.newComments.kind === "withheld"
-      ? "wr-warn"
-      : r.newComments.kind === "withdrawn"
-        ? "wr-fail"
-        : "wr-muted";
-  svg.append(
-    svgEl(
-      "text",
-      { x: cx, y: 112, class: `wr-mark ${markCls}` },
-      r.newComments.kind === "withdrawn" ? "×" : "?",
-    ),
-  );
+  svg.append(svgEl("text", { x: cx, y: 112, class: "wr-mark wr-muted" }, "?"));
 }
+
+/** Round numbers stand at least this far apart, at the phone's label size. */
+const labelGap = 30;
+const labelSteps = [1, 2, 5, 10, 20, 50, 100];
 
 function appendRoundColumn(
   svg: SVGSVGElement,
@@ -165,12 +156,15 @@ function appendRoundColumn(
 ): void {
   const cx = geom.x(i);
   const selected = i === selectedIndex;
-  if (geom.n <= 10 || selected || i === 0 || (i + 1) % 5 === 0)
+  const step = labelSteps.find((s) => s * geom.w >= labelGap) ?? 500;
+  const nearSelected = Math.abs(i - selectedIndex) * geom.w < labelGap;
+  if (selected || (r.round % step === 0 && !nearSelected))
     svg.append(
       svgEl(
         "text",
         {
-          x: cx,
+          // A number at the right edge stays whole inside the plot.
+          x: Math.min(cx, 390 - String(r.round).length * 4.5),
           y: 16,
           class: selected ? "wr-round-num wr-selected" : "wr-round-num",
         },
@@ -215,7 +209,7 @@ function appendThreadPoint(
   if (!r) return;
   const cx = geom.x(i);
   if (r.openThreads.kind !== "measured") {
-    svg.append(svgEl("text", { x: cx, y: 66, class: "wr-mark wr-warn" }, "?"));
+    svg.append(svgEl("text", { x: cx, y: 66, class: "wr-mark wr-muted" }, "?"));
     return;
   }
   const prev = i > 0 ? rounds[i - 1] : undefined;
@@ -528,7 +522,7 @@ export class WorkRoundsSection {
       h(
         "p",
         "wr-caption",
-        "× Failed  ◆ Conflict  · None  ? Unread or withheld",
+        "× Failed  ◆ Conflict  · None  ? Unread, withheld or withdrawn",
       ),
       h(
         "div",
