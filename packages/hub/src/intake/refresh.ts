@@ -351,6 +351,21 @@ export function createSourceRefresher(
     );
   }
 
+  function pendingAdmission(
+    pending: SourceTarget,
+    holdUntilAtMs: number | null,
+  ) {
+    // An untried delivery can change whether a managed pull needs a repair.
+    const priority =
+      holdUntilAtMs === null && parseTarget(pending)?.kind === "pull"
+        ? ("repair" as const)
+        : undefined;
+    return {
+      priority,
+      quota: `${quotaOf(pending)}:${priority ?? "background"}`,
+    };
+  }
+
   return {
     refresh,
     refreshBatch,
@@ -375,16 +390,10 @@ export function createSourceRefresher(
           if (signal?.aborted || results.length === limit) return results;
           passed.add(target);
           const pending = { partition, target };
-          const urgent =
-            holdUntilAtMs === null && parseTarget(pending)?.kind === "pull";
-          const quota = `${quotaOf(pending)}:${urgent}`;
+          const { priority, quota } = pendingAdmission(pending, holdUntilAtMs);
           // It would only meet the same spent quota as the one before it.
           if (spent.has(quota)) continue;
-          const result = await refresh(
-            pending,
-            signal,
-            urgent ? "repair" : undefined,
-          );
+          const result = await refresh(pending, signal, priority);
           results.push({ ...pending, result });
           if (isSpent(result)) spent.add(quota);
         }
