@@ -248,7 +248,7 @@ function isInternalHost(hostname: string): boolean {
     return (
       inner === "::1" ||
       inner === "::" ||
-      inner.startsWith("fe80:") ||
+      /^fe[89ab][0-9a-f]:/.test(inner) ||
       inner.startsWith("fc") ||
       inner.startsWith("fd") ||
       inner.startsWith("::ffff:")

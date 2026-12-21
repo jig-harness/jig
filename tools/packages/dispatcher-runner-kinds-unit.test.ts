@@ -664,6 +664,20 @@ describe("runner kinds configuration validation", () => {
       },
       "baseUrl",
     ],
+    [
+      "an IPv6 link-local baseUrl on claude",
+      {
+        runners: [
+          {
+            ...RUNNER,
+            model: "vendor/model-v1",
+            baseUrl: "https://[fe90::1]/anthropic",
+            signIn: "/srv/jig/provider/key",
+          },
+        ],
+      },
+      "baseUrl",
+    ],
   ])("refuses %s naming the setting", (_what, edit, setting) => {
     expect(() => parseHostConfig({ ...BASE_CONFIG, ...edit })).toThrow(
       new RegExp(`\\b${setting}\\b`, "i"),
