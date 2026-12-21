@@ -54,6 +54,8 @@ export async function readOpenIssueWithLabels(
   holdLabels: readonly string[] = DEFAULT_HOLD_LABELS,
 ) {
   const snapshot = await readIssue(gh, repo, itemId, limits);
+  if (!snapshot.assigneesKnown)
+    throw new ToolFailed("The forge's answer omitted assignees");
   const refusal = issueClaimRefusal(
     {
       state: snapshot.issue.state,
@@ -139,6 +141,7 @@ export async function readIssue(
   readonly issue: Issue;
   readonly labels: readonly string[];
   readonly assignees: readonly string[];
+  readonly assigneesKnown: boolean;
   readonly nativeType: string | null;
   readonly comments: number;
 }> {
@@ -189,6 +192,7 @@ export async function readIssue(
     issue,
     labels,
     assignees,
+    assigneesKnown: shown.assignees !== undefined,
     nativeType,
     comments: Number(shown.comments ?? 0),
   };

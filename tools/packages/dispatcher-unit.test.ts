@@ -325,6 +325,7 @@ describe("an issue", () => {
     body: "x".repeat(40_000),
     repository_url: "https://api.forge.example/repos/Acme/App",
     labels: [{ name: "b" }, "a"],
+    assignees: [],
   };
   const read = (edit: object, itemId = "12") => {
     const file = join(scratch, "issue.json");

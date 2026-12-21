@@ -421,6 +421,7 @@ globalThis.setTimeout = Object.assign(
           body: "Say more.",
           repository_url: `https://api.${FORGE_HOST}/repos/${REPO}`,
           labels: [],
+          assignees: [],
         }),
       );
     },

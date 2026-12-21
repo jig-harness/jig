@@ -35,7 +35,10 @@ import {
 import { openRunners } from "../../packages/dispatcher/src/host/runners.ts";
 import { openSeats } from "../../packages/dispatcher/src/host/seats.ts";
 import { openSlots } from "../../packages/dispatcher/src/host/slot.ts";
-import { readBaseHoldLabels } from "../../packages/dispatcher/src/host/workspace.ts";
+import {
+  readBaseHoldLabels,
+  readBaseOpenIssue,
+} from "../../packages/dispatcher/src/host/workspace.ts";
 import { readReadiness } from "../../packages/hub/src/intake/github-readiness.ts";
 import { issueWork } from "../../packages/hub/src/program/issue-offers.ts";
 import { trackerPartition } from "../../packages/hub/src/storage/index.ts";
@@ -317,6 +320,47 @@ describe("GitHub pre-launch issue read", () => {
     [{ assignees: "alice" }],
   ])("treats malformed assignee payload %j as ToolFailed", async (edit) => {
     await expect(readWith(edit)).rejects.toBeInstanceOf(ToolFailed);
+  });
+
+  test("fails closed with ToolFailed when assignees is omitted", async () => {
+    const { assignees: _omitted, assignee: _single, ...partial } = baseIssue;
+    const file = join(scratch, `issue-${crypto.randomUUID()}.json`);
+    writeFileSync(file, JSON.stringify(partial));
+    const gh = makeScript("gh", `exec cat '${file}'`);
+    await expect(
+      readOpenIssue(gh, REPO, "12", {
+        signal: new AbortController().signal,
+        timeoutMs: 5_000,
+      }),
+    ).rejects.toThrow(ToolFailed);
+  });
+
+  test("readBaseOpenIssue enforces limits.timeoutMs across queued clone access", async () => {
+    const repo = makeClone("slow-clone", {});
+    const slowGit = makeScript("slow-git", "sleep 2");
+    const file = join(scratch, `issue-${crypto.randomUUID()}.json`);
+    writeFileSync(file, JSON.stringify(baseIssue));
+    const gh = makeScript("gh", `exec cat '${file}'`);
+    const controller = new AbortController();
+    const holdTurn = readBaseHoldLabels(
+      slowGit,
+      repo.dir,
+      repo.sha,
+      controller.signal,
+      5_000,
+    ).catch(() => undefined);
+    const started = performance.now();
+    await expect(
+      readBaseOpenIssue(
+        { gh, git: slowGit, repositories: { [REPO]: repo.dir } },
+        REPO,
+        { itemId: "12", baseSha: repo.sha },
+        { signal: new AbortController().signal, timeoutMs: 150 },
+      ),
+    ).rejects.toBeInstanceOf(ToolFailed);
+    expect(performance.now() - started).toBeLessThan(1_000);
+    controller.abort();
+    await holdTurn;
   });
 });
 

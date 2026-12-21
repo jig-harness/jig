@@ -263,6 +263,7 @@ export async function openExecutionHost(
     body: "Why.",
     repository_url: `https://api.${FORGE_HOST}/repos/${REPO}`,
     labels: [{ name: "small" }],
+    assignees: [],
   };
   const setIssue = (edit: object = {}, number = ITEM) =>
     writeFileSync(

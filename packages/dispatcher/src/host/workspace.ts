@@ -13,7 +13,7 @@ import type { HostConfig } from "./config.ts";
 import { prepareWorkspace, removeTree } from "./dependencies.ts";
 import type { Grant } from "./hub.ts";
 import { readOpenIssueWithLabels } from "./issue.ts";
-import { ProgramFailed, runTool } from "./process.ts";
+import { ProgramFailed, runTool, ToolFailed } from "./process.ts";
 import { readHoldLabels, readSetup } from "./setup.ts";
 import type { Offer } from "./slot.ts";
 import { takeTurns } from "../turns.ts";
@@ -43,17 +43,41 @@ export type Evidence = Pick<
   "tracker" | "pr" | "threads" | "failedChecks" | "followup"
 >;
 
+function raceAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted)
+    return Promise.reject(new ToolFailed("The read timed out"));
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new ToolFailed("The read timed out"));
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
+}
+
 /** Serialized git commands and commit fetch on one repository clone. */
-function cloneAccess(git: string, clone: string) {
+function cloneAccess(git: string, clone: string, timeoutMs = GIT_MS) {
   // A hook of the repository would run as this host, outside every boundary.
   // Several attempts share the clone, and git may not prune the worktrees of
   // one while it adds another's.
   const inClone = (args: readonly string[], signal: AbortSignal) =>
-    inTurn(clone, () =>
-      runTool(git, ["-C", clone, "-c", "core.hooksPath=/dev/null", ...args], {
-        signal,
-        timeoutMs: GIT_MS,
+    raceAbort(
+      inTurn(clone, () => {
+        if (signal.aborted) throw new ToolFailed("The read timed out");
+        return runTool(
+          git,
+          ["-C", clone, "-c", "core.hooksPath=/dev/null", ...args],
+          { signal, timeoutMs },
+        );
       }),
+      signal,
     );
 
   /** Have a commit in the clone, from its origin if it must be. */
@@ -75,8 +99,9 @@ export async function readBaseHoldLabels(
   clone: string,
   base: string,
   signal: AbortSignal,
+  timeoutMs = GIT_MS,
 ): Promise<readonly string[]> {
-  const { inClone, have } = cloneAccess(git, clone);
+  const { inClone, have } = cloneAccess(git, clone, timeoutMs);
   await have(base, signal);
   return await readHoldLabels(inClone, base, signal);
 }
@@ -88,17 +113,27 @@ export async function readBaseOpenIssue(
   { itemId, baseSha }: { readonly itemId: string; readonly baseSha: string },
   limits: { signal: AbortSignal; timeoutMs: number },
 ) {
+  const deadline = AbortSignal.any([
+    limits.signal,
+    AbortSignal.timeout(limits.timeoutMs),
+  ]);
+  const started = performance.now();
   const holdLabels = await readBaseHoldLabels(
     config.git,
     config.repositories[repo] ?? "",
     baseSha,
-    limits.signal,
+    deadline,
+    limits.timeoutMs,
+  );
+  const remaining = Math.max(
+    1,
+    Math.ceil(limits.timeoutMs - (performance.now() - started)),
   );
   return await readOpenIssueWithLabels(
     config.gh,
     repo,
     itemId,
-    limits,
+    { signal: deadline, timeoutMs: remaining },
     holdLabels,
   );
 }
