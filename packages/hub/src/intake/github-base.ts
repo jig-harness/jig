@@ -211,7 +211,7 @@ export async function readBase(
   const checked = validateBaseAnswer(
     found,
     configured,
-    found ? keepPriorities(found, errors) : errors,
+    found ? keepPriorities(found, errors, pages) : errors,
   );
   if (!checked.ok) {
     if (checked.invalidPolicy) rememberHoldLabels(null, pages.startedAtMs);
