@@ -9,6 +9,7 @@ import {
   type OrgDefault,
   parseModeRecord,
   parseOrgDefault,
+  sameTrackerBinding,
 } from "./mode-record.ts";
 import {
   isBoolean,
@@ -164,10 +165,11 @@ const TRANSITION_RULES: readonly Rule[] = [
   },
   {
     problem:
-      "changes the pinned instance or the mode without a higher generation",
+      "changes the pinned instance, tracker binding or mode without a higher generation",
     broken: (previous, next) =>
       (next.mode !== previous.mode ||
-        next.pinnedInstanceId !== previous.pinnedInstanceId) &&
+        next.pinnedInstanceId !== previous.pinnedInstanceId ||
+        !sameTrackerBinding(previous.trackerBinding, next.trackerBinding)) &&
       next.authorityGeneration <= previous.authorityGeneration,
   },
   {

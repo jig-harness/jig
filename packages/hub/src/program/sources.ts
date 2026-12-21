@@ -34,6 +34,8 @@ import {
   runProbe,
 } from "../core/governed-call.ts";
 import { createSourceBindings } from "../core/source-bindings/service.ts";
+import type { TargetRepository } from "../core/source-bindings/mode-record.ts";
+import type { SourceSubject } from "../core/source-bindings/subjects.ts";
 import type { ForgeReader } from "../effects/forge-reading.ts";
 import {
   configuredSource,
@@ -286,6 +288,26 @@ function buildLinearReader(
   });
 }
 
+/** Expected target repository for a mapped tracker subject, if configured. */
+export function targetRepositoryOf(
+  config: SourcesConfig,
+  subject: SourceSubject,
+): TargetRepository | undefined {
+  if (subject.kind !== "tracker") return undefined;
+  const repoId = config.linear?.teamRepositories?.[subject.trackerNamespace];
+  if (repoId === undefined) return undefined;
+  const repo = config.github?.repositories.find(
+    (known) => known.repositoryId === repoId,
+  );
+  return repo
+    ? {
+        forgeId: GITHUB_FORGE,
+        ownerId: repo.ownerId,
+        repoId: repo.repositoryId,
+      }
+    : undefined;
+}
+
 export function connectSources(options: SourceIntakeOptions): SourceIntake {
   const { config, secrets, instanceId, storage, clock, onDefect } = options;
   const nowMs = clock.wallMs;
@@ -315,7 +337,9 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
   const registry = registryApis(config, KEYS.registry, (owner) =>
     createRegistryApi({ ...http, governed, ...owner }),
   );
-  const sources = configuredSubjects(config).map(configuredSource);
+  const sources = configuredSubjects(config).map((subject) =>
+    configuredSource(subject, targetRepositoryOf(config, subject)),
+  );
   const scope = createBoundScope({
     scope: createBindingScope({
       registries: bindings(config, (owner) => registry(owner).api, nowMs),

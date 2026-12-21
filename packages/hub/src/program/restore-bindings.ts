@@ -6,10 +6,11 @@ import type { Fetch } from "../adapters/sources/http.ts";
 import { createRegistryApi } from "../adapters/sources/registry-api.ts";
 import type { HubClock } from "../core/clock.ts";
 import type { LogInput } from "../core/log-record.ts";
+import { sameTargetRepository } from "../core/source-bindings/mode-record.ts";
 import type { SourceSubject } from "../core/source-bindings/subjects.ts";
 import { createBindingScope } from "../intake/index.ts";
 import { Refusal } from "./failure.ts";
-import { bindings, governance, KEYS } from "./sources.ts";
+import { bindings, governance, KEYS, targetRepositoryOf } from "./sources.ts";
 import { registryApis } from "./source-owners.ts";
 import { configuredSubjects, type SourcesConfig } from "./sources-config.ts";
 
@@ -66,10 +67,23 @@ export async function verifyBindings({
   let unread = false;
   for (const subject of configuredSubjects(config)) {
     const answer = await scope.check(subject);
-    if (answer.kind === "served") continue;
+    const expectedTarget = targetRepositoryOf(config, subject);
+    let cause: string | undefined;
+    if (answer.kind === "served") {
+      if (
+        expectedTarget !== undefined &&
+        !sameTargetRepository(
+          answer.trackerBinding?.targetRepository,
+          expectedTarget,
+        )
+      )
+        cause = "target-repository-mismatch";
+    } else {
+      cause =
+        answer.kind === "outside" ? "not-bound-to-this-hub" : answer.cause;
+    }
+    if (cause === undefined) continue;
     const source = nameOf(config, subject);
-    const cause =
-      answer.kind === "outside" ? "not-bound-to-this-hub" : answer.cause;
     log({
       level: "error",
       event: "hub.binding-refused",
