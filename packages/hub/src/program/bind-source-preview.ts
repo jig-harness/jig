@@ -1,5 +1,6 @@
 // Scope: classify current Linear issues with the pickup evaluator and report possible
 // dispatcher claim refusals. The preview has no running Hub state.
+import { matchedHoldLabel } from "@jig/protocol/hold-labels";
 import type { WaitReason } from "../core/eligibility/index.ts";
 import type { VerifiedBinding } from "../core/source-bindings/binding.ts";
 import type { GithubRepository } from "../intake/github-reader.ts";
@@ -17,7 +18,6 @@ import type {
   ResolvedClaimAssignee,
   VerifiedLinearSetup,
 } from "./bind-source-check.ts";
-import { HOLD_LABEL } from "./issue-offers.ts";
 import {
   type Answers,
   linearIssueNames,
@@ -238,15 +238,15 @@ function translateWaitReason(
   issue: LinearCheckIssue,
   blockerByWorkId: ReadonlyMap<string, string>,
 ): IssueExclusionReason[] {
-  if (reason.code === "held")
+  if (reason.code === "held") {
+    const held = matchedHoldLabel(issue.labels);
     return [
       {
         kind: "label",
-        detail: issue.labels.includes(HOLD_LABEL)
-          ? `carries "${HOLD_LABEL}"`
-          : "issue is held",
+        detail: held ? `carries "${held}"` : "issue is held",
       },
     ];
+  }
   if (reason.code === "blocked-by")
     return reason.blockerIds.map((id) => ({
       kind: "blocked",

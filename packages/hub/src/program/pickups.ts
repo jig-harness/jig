@@ -317,6 +317,12 @@ export function createPickups(options: PickupOptions) {
         repository,
         AbortSignal.any([signal, AbortSignal.timeout(READ_MS)]),
       );
+      if (base.ok && base.value.holdLabels)
+        await storage.recordRepoHoldLabels(
+          repository.repositoryId,
+          base.value.holdLabels,
+          clock.wallMs(),
+        );
       bases.set(
         repository,
         base.ok
@@ -429,7 +435,20 @@ export function createPickups(options: PickupOptions) {
     const granted = new Set(
       repositories.filter((repository) => scope.has(repoName(repository))),
     );
-    const before: Answers = { served, servedTeams, granted, bases: new Map() };
+    const holdLabels = new Map(
+      repositories.map((repository) => [
+        repository,
+        source.reader.holdLabels?.(repository.repositoryId) ??
+          storage.repoHoldLabels(repository.repositoryId),
+      ]),
+    );
+    const before: Answers = {
+      served,
+      servedTeams,
+      granted,
+      bases: new Map(),
+      holdLabels,
+    };
     const {
       result: { offers },
     } = decidePickups(looked.candidates, looked.meta, before);

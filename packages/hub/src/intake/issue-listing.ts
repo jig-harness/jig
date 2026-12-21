@@ -5,6 +5,7 @@ import type {
   CapturedTarget,
   CoverageGapReason,
   HubStorage,
+  RecoveredHubStorage,
   SourceTarget,
 } from "../storage/index.ts";
 import { trackerPartition } from "../storage/index.ts";
@@ -20,7 +21,9 @@ export type IssueListerOptions = (
   | { readonly forgeId: string }
   | { readonly sourceInstanceId: string }
 ) & {
-  readonly storage: StoragePort<"issuesToRead" | "listingStart">;
+  readonly storage: StoragePort<"issuesToRead" | "listingStart"> & {
+    readonly recordRepoHoldLabels?: RecoveredHubStorage["recordRepoHoldLabels"];
+  };
   readonly reader: {
     openIssues(
       namespace: string,
@@ -164,6 +167,12 @@ export function createIssueLister(options: IssueListerOptions): IssueLister {
         signal,
       );
       if (!answer.ok) return failedPage(answer.failure, cursor);
+      if (answer.value.holdLabels)
+        await storage.recordRepoHoldLabels?.(
+          namespace,
+          answer.value.holdLabels,
+          nowMs(),
+        );
       segment.push(...answer.value.issues);
       for (const issue of answer.value.issues) all.set(issue.itemId, issue);
       cursor = answer.value.next;

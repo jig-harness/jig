@@ -42,11 +42,15 @@ export interface ListedIssues {
     readonly priority?: number | null;
   }[];
   readonly next: string | null;
+  /** Hold labels parsed from `.config/jig.yaml` on the base branch, when valid. */
+  readonly holdLabels?: readonly string[];
 }
 
 export interface ManagedBase {
   readonly baseBranch: string;
   readonly baseSha: string;
+  /** Hold labels parsed from `.config/jig.yaml` on the base branch. */
+  readonly holdLabels?: readonly string[];
 }
 
 export interface GithubReader extends SourceReader {
@@ -73,6 +77,8 @@ export interface GithubReader extends SourceReader {
   ): Promise<ReadOutcome<ManagedBase>>;
   /** The last verified managed or default branch observed for `repository`. */
   knownBase?(repository: GithubRepository): ManagedBase | undefined;
+  /** The last verified hold labels observed for `repositoryId`. */
+  holdLabels?(repositoryId: string): readonly string[] | undefined;
   /** Read the repository's visual icon (`repository.icon` or conventional path). */
   repoIcon?(
     repositoryId: string,

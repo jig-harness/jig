@@ -1,10 +1,11 @@
 // Scope: what a follow-up's snapshot holds of a long issue, and what becomes of
 // an answer that says nothing usable.
 import { afterAll, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type FollowupTarget, readMerge } from "./followup.ts";
+import { IssueIneligible } from "./issue.ts";
 
 const scratch = mkdtempSync(join(tmpdir(), "jig-followup-read-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -14,7 +15,17 @@ const MERGE = "a".repeat(40);
 const AT = "2026-12-16T10:00:00Z";
 
 /** The owner's gh, which answers from the pages it is given. */
-async function read(count: number, mergedAt = AT) {
+async function read(
+  count: number,
+  mergedAt = AT,
+  options: {
+    readonly pullLabels?: readonly { name: string }[];
+    readonly issueLabels?: readonly { name: string }[];
+    readonly issueState?: string;
+    readonly holdLabels?: readonly string[];
+    readonly requests?: string[];
+  } = {},
+) {
   const comments = Array.from({ length: count }, (_, at) => ({
     user: { login: "somebody" },
     body: `Comment ${at + 1}`,
@@ -27,17 +38,18 @@ async function read(count: number, mergedAt = AT) {
       merged_at: mergedAt,
       title: "The sample",
       body: "Why.",
+      labels: options.pullLabels ?? [],
       head: { ref: "jig/issue-12-1", sha: MERGE },
       base: { sha: MERGE },
     },
     "issues/12": {
       number: 12,
-      state: "open",
+      state: options.issueState ?? "open",
       title: "Sample issue",
       body: "Say more.",
       comments: count,
       repository_url: `https://api.github.com/repos/${REPO}`,
-      labels: [],
+      labels: options.issueLabels ?? [],
     },
   };
   for (let page = 1; page <= 4; page += 1)
@@ -46,12 +58,16 @@ async function read(count: number, mergedAt = AT) {
       page * 49,
     );
   const gh = join(scratch, "gh");
+  const reqFile = join(scratch, "requests.log");
+  writeFileSync(reqFile, "");
   writeFileSync(join(scratch, "answers.json"), JSON.stringify(answers));
   writeFileSync(
     gh,
     `#!${process.execPath}
+import { appendFileSync } from "node:fs";
 const answers = await Bun.file(${JSON.stringify(join(scratch, "answers.json"))}).json();
 const path = process.argv.at(-1).replace("repos/${REPO}/", "");
+appendFileSync(${JSON.stringify(reqFile)}, path + "\\n");
 console.log(JSON.stringify(answers[path] ?? []));
 `,
     { mode: 0o700 },
@@ -63,7 +79,21 @@ console.log(JSON.stringify(answers[path] ?? []));
     owedArms: ["tracker"],
   } as unknown as FollowupTarget;
   const limits = { signal: AbortSignal.timeout(20_000), timeoutMs: 20_000 };
-  return await readMerge({ gh, state: scratch }, REPO, target, limits);
+  try {
+    return await readMerge(
+      { gh, state: scratch },
+      REPO,
+      target,
+      limits,
+      undefined,
+      options.holdLabels,
+    );
+  } finally {
+    if (options.requests)
+      options.requests.push(
+        ...readFileSync(reqFile, "utf8").trim().split("\n").filter(Boolean),
+      );
+  }
 }
 
 test("the snapshot of a long issue holds its latest comments", async () => {
@@ -76,4 +106,87 @@ test("the snapshot of a long issue holds its latest comments", async () => {
 
 test("an answer without the time of the merge is a failure of the read", async () => {
   await expect(read(0, "soon")).rejects.toThrow("is damaged");
+});
+
+test("a follow-up still runs when only the merged pull request carries jig:hold", async () => {
+  const { pr, tracker } = await read(1, AT, {
+    pullLabels: [{ name: "jig:hold" }],
+    issueLabels: [],
+    issueState: "closed",
+  });
+  expect(pr?.prNumber).toBe(41);
+  expect(tracker?.itemId).toBe("12");
+});
+
+test("a follow-up refuses a held GitHub issue before reading comments or filed issues", async () => {
+  const requests: string[] = [];
+  await expect(
+    read(5, AT, {
+      issueLabels: [{ name: "ops:hold" }],
+      holdLabels: ["jig:hold", "ops:hold"],
+      requests,
+    }),
+  ).rejects.toBeInstanceOf(IssueIneligible);
+  // Zero extra requests: only the pull and issue reads ran.
+  expect(requests).toEqual(["pulls/41", "issues/12"]);
+});
+
+test("a follow-up spares a running agent when holdLabels is empty", async () => {
+  const { tracker } = await read(1, AT, {
+    issueLabels: [{ name: "jig:hold" }],
+    holdLabels: [],
+  });
+  expect(tracker?.itemId).toBe("12");
+});
+
+test("a follow-up refuses a held Linear issue with IssueIneligible", async () => {
+  const gh = join(scratch, "gh-linear");
+  writeFileSync(
+    gh,
+    `#!${process.execPath}
+console.log(JSON.stringify({
+  merged: true,
+  merge_commit_sha: ${JSON.stringify(MERGE)},
+  merged_at: ${JSON.stringify(AT)},
+  title: "Linear merge",
+  body: "Body",
+  labels: [{ name: "jig:hold" }],
+  head: { ref: "jig/issue-lin-42-1", sha: ${JSON.stringify(MERGE)} },
+  base: { sha: ${JSON.stringify(MERGE)} },
+}));
+`,
+    { mode: 0o700 },
+  );
+  const target = {
+    targetKind: "followup",
+    prNumber: 41,
+    mergeSha: MERGE,
+    owedArms: ["tracker"],
+    issueWorkId: "issue:org-1:team-1:lin-42",
+  } as unknown as FollowupTarget;
+  const limits = { signal: AbortSignal.timeout(20_000), timeoutMs: 20_000 };
+  const readLinear = async () => ({
+    sourceInstanceId: "org-1",
+    itemId: "lin-42",
+    state: "Done",
+    labels: ["ops:hold"],
+    title: "Linear issue",
+    body: "Details",
+  });
+  await expect(
+    readMerge({ gh, state: scratch }, REPO, target, limits, readLinear, [
+      "jig:hold",
+      "ops:hold",
+    ]),
+  ).rejects.toBeInstanceOf(IssueIneligible);
+  // Same merged PR with jig:hold succeeds when the Linear issue has no hold label.
+  const ok = await readMerge(
+    { gh, state: scratch },
+    REPO,
+    target,
+    limits,
+    async () => ({ ...(await readLinear()), labels: [] }),
+    ["jig:hold", "ops:hold"],
+  );
+  expect(ok.tracker?.itemId).toBe("lin-42");
 });

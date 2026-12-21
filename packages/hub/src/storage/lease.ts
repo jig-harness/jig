@@ -13,6 +13,11 @@ import {
 import { roundHeld, roundOfAttempt, roundRuns } from "./drive-rounds.ts";
 import { grantContinues } from "./enrollment-records.ts";
 import { followupOfAttempt, issueControls } from "./followup.ts";
+import {
+  pullRepositoryId,
+  recordSourceIneligible,
+  repoHoldLabels,
+} from "./repo-hold-labels.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import { type CheckedHost, decidedNow, quarantined } from "./records.ts";
 import {
@@ -132,8 +137,32 @@ function leaseControls(
   const followup = followupOfAttempt(tx, workId, attempt);
   return [
     ...blockingControls(tx, workId, lease.target, nowMs),
-    ...(followup ? issueControls(tx, followup, nowMs) : []),
+    ...(followup
+      ? issueControls(
+          tx,
+          followup,
+          nowMs,
+          repoHoldLabels(tx, pullRepositoryId(workId)),
+        )
+      : []),
   ];
+}
+
+function markLeaseReleased(
+  tx: Queries,
+  workId: string,
+  attempt: number,
+  leaseId: string,
+  reason: string,
+  nowMs: number,
+): void {
+  tx.run(
+    sql`UPDATE attempt SET terminal=${`released:${reason}`} WHERE p='work' AND lease_id=${leaseId}`,
+  );
+  if (reason === "tracker-rate-limited" || reason === "source-ineligible")
+    returnPickupBudget(tx, workId, attempt, reason);
+  if (reason === "source-ineligible" && !hasLaunchEffect(tx, workId, attempt))
+    recordSourceIneligible(tx, workId, attempt, leaseId, nowMs);
 }
 
 /** Extend a lease, or say why it must end. A stop is named before anything that
@@ -200,6 +229,18 @@ function freeTargets(tx: Queries, workId: string, attempt: number): boolean {
   return true;
 }
 
+function hasLaunchEffect(
+  tx: Queries,
+  workId: string,
+  attempt: number,
+): boolean {
+  return !!first(
+    tx,
+    sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId}
+      AND attempt_no=${attempt} AND effect_kind='launch' LIMIT 1`,
+  );
+}
+
 /** Restore the pickup budget only before any launch could have run. */
 function returnPickupBudget(
   tx: Queries,
@@ -211,11 +252,7 @@ function returnPickupBudget(
     !workId.startsWith("issue:") ||
     (reason === "tracker-rate-limited" &&
       workId.startsWith("issue:github.com:")) ||
-    first(
-      tx,
-      sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId}
-      AND attempt_no=${attempt} AND effect_kind='launch' LIMIT 1`,
-    )
+    hasLaunchEffect(tx, workId, attempt)
   )
     return;
   tx.run(sql`UPDATE work_order SET remaining=1
@@ -287,16 +324,8 @@ export function leaseOperations(mutate: RecoveryMutation, now: () => number) {
             return { ...unchanged, value: decodeReceipt(replay.outcome) };
           const lease = storedLease(tx, request);
           if (lease?.host_id !== hostId) return refuse("not-found");
-          if (lease.terminal === null) {
-            tx.run(
-              sql`UPDATE attempt SET terminal=${`released:${reason}`} WHERE p='work' AND lease_id=${leaseId}`,
-            );
-            if (
-              reason === "tracker-rate-limited" ||
-              reason === "source-ineligible"
-            )
-              returnPickupBudget(tx, workId, attempt, reason);
-          }
+          if (lease.terminal === null)
+            markLeaseReleased(tx, workId, attempt, leaseId, reason, nowMs);
           const value: LeaseReleaseReceipt = {
             leaseId,
             releasedAtMs: nowMs,

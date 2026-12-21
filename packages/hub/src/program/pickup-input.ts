@@ -1,6 +1,10 @@
 // Scope: what the stored state of the marked issues means to the eligibility
 // evaluator, and what its answer means for the stored record. No reads and no
 // writes here.
+import {
+  DEFAULT_HOLD_LABELS,
+  matchedHoldLabel,
+} from "@jig/protocol/hold-labels";
 import type {
   EligibilityInput,
   EligibilityResult,
@@ -22,7 +26,6 @@ import {
 } from "../storage/index.ts";
 import { canonicalJson } from "../storage/records.ts";
 import {
-  HOLD_LABEL,
   type IssueSource,
   issueWork,
   type LinearIssueSource,
@@ -41,6 +44,8 @@ export interface Answers {
   readonly servedTeams?: ReadonlySet<string>;
   readonly granted: ReadonlySet<GithubRepository>;
   readonly bases: ReadonlyMap<GithubRepository, ManagedBase | string>;
+  /** Stored hold labels per repository, used before `bases` is populated. */
+  readonly holdLabels?: ReadonlyMap<GithubRepository, readonly string[]>;
 }
 
 /** One resolved pickup issue with the names map that owns its partition. */
@@ -148,11 +153,13 @@ const known = ({ current, item: { families } }: PickupIssue) =>
     (name) => (families[name]?.coverage ?? "unknown") !== "unknown",
   );
 
-function holdOf({
-  item,
-  hold,
-}: PickupIssue): Pick<WorkItemState, "hold" | "holdUntilMs"> {
-  const until = item.labels.includes(HOLD_LABEL) ? null : hold?.untilMs;
+function holdOf(
+  { item, hold }: PickupIssue,
+  holdLabels: readonly string[],
+): Pick<WorkItemState, "hold" | "holdUntilMs"> {
+  const until = matchedHoldLabel(item.labels, holdLabels)
+    ? null
+    : hold?.untilMs;
   if (until === undefined) return {};
   return { hold: true, ...(until === null ? {} : { holdUntilMs: until }) };
 }
@@ -231,6 +238,11 @@ export function eligibilityInput(
     const { repository, number, work: own } = names.resolve(issue.item.item);
     const repo = repoName(repository);
     const { priority, labels } = issue.item;
+    const base = answers.bases.get(repository);
+    const holds =
+      (typeof base === "object" ? base.holdLabels : undefined) ??
+      answers.holdLabels?.get(repository) ??
+      DEFAULT_HOLD_LABELS;
     items.set(canonicalJson([repo, issue.workId]), {
       ...pickup(repo, issue.workId, number),
       state: known(issue) ? "ready" : "waiting",
@@ -238,14 +250,13 @@ export function eligibilityInput(
       evaluationGeneration: issue.evaluation,
       blockedBy: issue.blockers.map((b) => blockerId(names, b)),
       stopped: issue.stopped,
-      ...holdOf(issue),
+      ...holdOf(issue, holds),
       ...progressOf(issue),
       ...(priority === null ? {} : { priority }),
       labels,
       exclusiveTargets: own.targets,
     });
     blockers.push(...blockerItems(names, repo, issue));
-    const base = answers.bases.get(repository);
     repos.set(repository, {
       repo,
       enrolled: answers.served.has(repository),

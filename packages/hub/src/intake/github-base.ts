@@ -1,9 +1,18 @@
-// Scope: validate the base branch and tip returned by GitHub.
+// Scope: validate the base branch, tip and hold-label policy returned by GitHub.
+import {
+  DEFAULT_HOLD_LABELS,
+  parseHoldLabels,
+} from "@jig/protocol/hold-labels";
 import { ok } from "../core/outcome.ts";
 import { object } from "../server/wire.ts";
 import type { ManagedBase } from "./github-reader.ts";
+import { priorityPolicyError } from "./github-priority.ts";
+import { type answerErrors, missing } from "./graphql.ts";
 import { type ReadOutcome, unread } from "./read.ts";
 import type { Json } from "./values.ts";
+
+/** Where an issue/base answer holds the `.config/jig.yaml` blob. */
+export const ISSUE_POLICY_PATH = ["repository", "priorityPolicy"];
 
 const SHA = /^[a-f0-9]{40}$/;
 
@@ -26,6 +35,32 @@ export function baseProblem(branch: string): string | undefined {
   if (branch === "jig" || branch.startsWith("jig/issue-"))
     return "The managed base is reserved for managed work.";
   return undefined;
+}
+
+/** Hold labels parsed from a GraphQL `.config/jig.yaml` blob. Missing file
+ * uses `DEFAULT_HOLD_LABELS`; truncated or malformed YAML returns undefined. */
+function policyHoldLabels(value: unknown): readonly string[] | undefined {
+  if (value === null || value === undefined) return DEFAULT_HOLD_LABELS;
+  const blob = object(value);
+  if (blob?.isTruncated !== false || typeof blob.text !== "string")
+    return undefined;
+  return parseHoldLabels(blob.text);
+}
+
+/** Hold labels from a GraphQL `repository` answer, allowing a NOT_FOUND error
+ * when `.config/jig.yaml` does not exist on the branch. */
+export function locateHoldLabels(
+  enclosing: Json,
+  errors: readonly ReturnType<typeof answerErrors>[number][],
+  enabled = true,
+): readonly string[] | undefined {
+  if (!enabled) return undefined;
+  const policyErrors = errors.filter(priorityPolicyError);
+  if (policyErrors.length > 0)
+    return policyErrors.every((error) => missing(error, ISSUE_POLICY_PATH))
+      ? policyHoldLabels(null)
+      : undefined;
+  return policyHoldLabels(enclosing.priorityPolicy);
 }
 
 export function baseAt(

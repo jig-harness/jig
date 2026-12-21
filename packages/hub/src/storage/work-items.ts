@@ -1,6 +1,7 @@
 // Scope: source items as work: each with its order, newest attempt, live offer
 // and the holds and stops in force. A read names the repositories it may see
 // first; an item outside them is found no more than one that does not exist.
+import { matchedHoldLabel } from "@jig/protocol/hold-labels";
 import { publicationRefusals } from "@jig/protocol/publication-preview";
 import { sql } from "drizzle-orm/sql";
 import { first, type Queries, readQuery, storedInteger } from "./connection.ts";
@@ -17,6 +18,7 @@ import {
 } from "./publication.ts";
 import { pullJudgment } from "./pull-readiness.ts";
 import { type Settlement, settlementOf } from "./pull-settlement.ts";
+import { repoHoldLabels } from "./repo-hold-labels.ts";
 import { keptEvents } from "./source-history.ts";
 import { sourceItemOperations } from "./source-items.ts";
 import { standingUntil } from "./standing-merge.ts";
@@ -74,6 +76,8 @@ export interface WorkItem {
   readonly baseChanged?: true;
   readonly pullJudgment?: NonNullable<ReturnType<typeof pullJudgment>>;
   readonly controls: readonly ("hold" | "stop")[];
+  /** The hold label currently present on an open issue, if any. */
+  readonly holdLabel?: string;
   readonly autoMergeUntilMs?: number;
   /** The newest pull request that an attempt opened, once it has ended: this
    * item itself, or the one this issue led to. */
@@ -323,6 +327,14 @@ export function workItemOperations(db: Queries, now: () => number) {
     };
   }
 
+  function issueHold(item: SourceItemView, sourceOpen: boolean) {
+    const holdLabel =
+      item.kind === "issue" && sourceOpen
+        ? matchedHoldLabel(item.labels, repoHoldLabels(db, item.repositoryId))
+        : undefined;
+    return holdLabel ? { holdLabel } : {};
+  }
+
   function load(
     workId: string,
     ref: SourceItemRef,
@@ -361,6 +373,7 @@ export function workItemOperations(db: Queries, now: () => number) {
       ...(newest ? { attempt: newest.attempt } : {}),
       ...openOffer(workId, nowMs),
       controls: blockingControls(db, workId, ordered?.target ?? workId, nowMs),
+      ...issueHold(item, sourceOpen),
     };
   }
 

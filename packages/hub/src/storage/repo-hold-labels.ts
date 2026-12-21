@@ -1,0 +1,181 @@
+// Scope: durable repository hold labels (derived via `@jig/protocol/hold-labels`)
+// and cooldown records for pre-launch `source-ineligible` lease releases.
+import { DEFAULT_HOLD_LABELS } from "@jig/protocol/hold-labels";
+import { sql } from "drizzle-orm/sql";
+import {
+  changed,
+  first,
+  identifier,
+  type Queries,
+  readQuery,
+  safeInteger,
+  storedInteger,
+  unchanged,
+} from "./connection.ts";
+import { canonicalJson, parseStoredJson } from "./records.ts";
+import type { RecoveryMutation } from "./recovered.ts";
+import type { SourceItemRef } from "./source-model.ts";
+
+const HOLD_LABELS_FAMILY = "repo-hold-labels";
+const SOURCE_INELIGIBLE_FAMILY = "source-ineligible";
+
+/** How long a work item waits after a host saw it held or closed at its source,
+ * unless a newer Hub read of that source item arrives sooner. */
+export const SOURCE_INELIGIBLE_COOLDOWN_MS = 300_000;
+
+function sameHoldLabels(
+  one: readonly string[],
+  other: readonly string[],
+): boolean {
+  return (
+    one.length === other.length &&
+    one.every((label, index) => label === other[index])
+  );
+}
+
+function decodeHoldLabels(body: string): readonly string[] {
+  const parsed = parseStoredJson(body);
+  if (
+    typeof parsed === "object" &&
+    parsed !== null &&
+    "holdLabels" in parsed &&
+    Array.isArray(parsed.holdLabels) &&
+    parsed.holdLabels.every(
+      (label): label is string => typeof label === "string",
+    )
+  )
+    return parsed.holdLabels;
+  return DEFAULT_HOLD_LABELS;
+}
+
+/** The hold labels configured for `repositoryId`, or `DEFAULT_HOLD_LABELS` when
+ * none have been stored yet. */
+export function repoHoldLabels(
+  db: Queries,
+  repositoryId: string | null | undefined,
+): readonly string[] {
+  if (!repositoryId) return DEFAULT_HOLD_LABELS;
+  const row = first<{ body: string }>(
+    db,
+    sql`SELECT body FROM event_record
+      WHERE p='work' AND family=${HOLD_LABELS_FAMILY} AND entity=${repositoryId}
+      ORDER BY revision DESC LIMIT 1`,
+  );
+  return row ? decodeHoldLabels(row.body) : DEFAULT_HOLD_LABELS;
+}
+
+/** Whether storing `holdLabels` for `repositoryId` would change the stored set. */
+function needsHoldLabelsWrite(
+  db: Queries,
+  repositoryId: string,
+  holdLabels: readonly string[],
+): boolean {
+  return !sameHoldLabels(repoHoldLabels(db, repositoryId), holdLabels);
+}
+
+/** Record `holdLabels` for `repositoryId` in the work partition when changed. */
+function saveRepoHoldLabels(
+  tx: Queries,
+  repositoryId: string,
+  holdLabels: readonly string[],
+  observedAtMs: number,
+): boolean {
+  const repo = identifier(repositoryId);
+  const atMs = safeInteger(observedAtMs, "hold labels observation time");
+  const prior = first<{ revision: bigint; body: string }>(
+    tx,
+    sql`SELECT revision,body FROM event_record
+      WHERE p='work' AND family=${HOLD_LABELS_FAMILY} AND entity=${repo}
+      ORDER BY revision DESC LIMIT 1`,
+  );
+  const current = prior ? decodeHoldLabels(prior.body) : DEFAULT_HOLD_LABELS;
+  if (sameHoldLabels(current, holdLabels)) return false;
+  const next =
+    (prior
+      ? storedInteger(prior.revision, "repo-hold-labels revision", 1)
+      : 0) + 1;
+  tx.run(sql`INSERT INTO event_record(p,family,entity,revision,binding,occurred_ms,body)
+    VALUES ('work',${HOLD_LABELS_FAMILY},${repo},${next},${repo},${atMs},${canonicalJson({ version: 1, holdLabels })})`);
+  return true;
+}
+
+/** Repository ID encoded in a `pull:<forge>:<repositoryId>:<number>` work ID. */
+export function pullRepositoryId(workId: string): string | undefined {
+  if (!workId.startsWith("pull:")) return undefined;
+  const [, , repositoryId] = workId.split(":");
+  return repositoryId || undefined;
+}
+
+/** Record an unlaunched `source-ineligible` release so re-offers wait for a
+ * newer Hub read or the cooldown window instead of spinning. */
+export function recordSourceIneligible(
+  tx: Queries,
+  workId: string,
+  attempt: number,
+  leaseId: string,
+  nowMs: number,
+): void {
+  tx.run(sql`INSERT INTO event_record(p,family,entity,revision,binding,occurred_ms,body)
+    VALUES ('work',${SOURCE_INELIGIBLE_FAMILY},${workId},${attempt},${workId},${nowMs},${canonicalJson({ version: 1, attempt, leaseId })})`);
+}
+
+/** When the newest unlaunched `source-ineligible` release of `workId` landed. */
+export function lastSourceIneligibleAt(
+  db: Queries,
+  workId: string,
+): number | undefined {
+  const row = first<{ occurred_ms: bigint }>(
+    db,
+    sql`SELECT occurred_ms FROM event_record
+      WHERE p='work' AND family=${SOURCE_INELIGIBLE_FAMILY} AND entity=${workId}
+      ORDER BY revision DESC LIMIT 1`,
+  );
+  return row
+    ? storedInteger(row.occurred_ms, "source-ineligible time")
+    : undefined;
+}
+
+/** Until when `workId` cools down after a host found `source` ineligible, or
+ * undefined once a newer trusted read of `source` arrived or the window ended. */
+export function sourceIneligibleUntil(
+  db: Queries,
+  workId: string,
+  source: SourceItemRef,
+  nowMs: number,
+): number | undefined {
+  const atMs = lastSourceIneligibleAt(db, workId);
+  if (atMs === undefined) return undefined;
+  const confirmed = first<{ at: bigint | null }>(
+    db,
+    sql`SELECT MAX(occurred_ms) AS at FROM event_record
+      WHERE p=${source.partition} AND family='trusted-confirmation' AND entity=${source.item}`,
+  );
+  if (confirmed?.at != null && Number(confirmed.at) > atMs) return undefined;
+  const untilMs = atMs + SOURCE_INELIGIBLE_COOLDOWN_MS;
+  return untilMs > nowMs ? untilMs : undefined;
+}
+
+export function repoHoldLabelOperations(
+  mutate: RecoveryMutation,
+  read: Queries,
+) {
+  return {
+    repoHoldLabels(repositoryId: string): readonly string[] {
+      return readQuery(() => repoHoldLabels(read, repositoryId));
+    },
+
+    recordRepoHoldLabels(
+      repositoryId: string,
+      holdLabels: readonly string[],
+      observedAtMs: number,
+    ) {
+      const repo = identifier(repositoryId);
+      const atMs = safeInteger(observedAtMs, "hold labels observation time");
+      if (readQuery(() => !needsHoldLabelsWrite(read, repo, holdLabels)))
+        return Promise.resolve(unchanged);
+      return mutate("work", [], (tx) =>
+        saveRepoHoldLabels(tx, repo, holdLabels, atMs) ? changed : unchanged,
+      );
+    },
+  };
+}

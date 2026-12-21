@@ -27,7 +27,12 @@ import {
   issueFacts,
   pullFacts,
 } from "./github-facts.ts";
-import { baseAt, baseProblem } from "./github-base.ts";
+import {
+  baseAt,
+  baseProblem,
+  ISSUE_POLICY_PATH,
+  locateHoldLabels,
+} from "./github-base.ts";
 import { hubMarkOf } from "./github-hub-mark.ts";
 import { readRepositoryIcon } from "./github-repo-icon.ts";
 import {
@@ -117,6 +122,7 @@ type Found = {
   readonly partial: boolean;
   readonly policy: unknown;
   readonly priority: number | null | undefined;
+  readonly holdLabels: readonly string[] | undefined;
 };
 type Located = Found | Extract<TargetAnswer, { readonly kind: "absent" }>;
 
@@ -181,6 +187,7 @@ function locate(
             field === "issue"
               ? readIssuePriority(enclosing, item, optional)
               : undefined,
+          holdLabels: locateHoldLabels(enclosing, optional, field === "issue"),
           policy: policyFile === null ? null : object(policyFile)?.object,
         })
       : unread("invalid-reply");
@@ -215,6 +222,7 @@ interface Session {
   readonly permissions: ReturnType<typeof createReviewPermissionCache>;
   readonly comparisonFiles: boolean;
   readonly markOf: (pull: Json) => Promise<void>;
+  readonly rememberHoldLabels: (labels: readonly string[]) => void;
   readonly comparisons: Map<string, ChangedFiles>;
 }
 
@@ -483,6 +491,8 @@ async function finishPull(
     answer = await withChangedFiles(session, number, found, answer);
   if (!answer.ok || answer.value.kind !== "found") return answer;
   const readiness = answer.value.pullReadiness;
+  if (readiness?.policy)
+    session.rememberHoldLabels(readiness.policy.holdLabels);
   if (!readiness?.points || found.item.state !== "OPEN") return answer;
   const permission = session.permissions(
     session.repository.repositoryId,
@@ -590,9 +600,22 @@ async function readIssue(
   );
   if (!located.ok) return located;
   if (located.value.kind === "absent") return ok(located.value);
-  const { item, priority } = located.value;
+  const { item, priority, holdLabels } = located.value;
+  if (holdLabels) session.rememberHoldLabels(holdLabels);
   const facts = issueFacts(item, factContext(session, located.value), priority);
-  return facts ? ok(facts) : unread("invalid-reply");
+  return facts
+    ? ok({
+        ...facts,
+        ...(holdLabels
+          ? {
+              repoHoldLabels: {
+                repositoryId: session.repository.repositoryId,
+                holdLabels,
+              },
+            }
+          : {}),
+      })
+    : unread("invalid-reply");
 }
 
 async function readCommit(
@@ -693,7 +716,7 @@ async function listItems(
 }
 
 async function listOpenIssues(
-  { pages, repository }: Session,
+  { pages, repository, rememberHoldLabels }: Session,
   cursor: string | null,
   onBase?: (base: ManagedBase) => void,
 ): Promise<ReadOutcome<ListedIssues>> {
@@ -710,11 +733,14 @@ async function listOpenIssues(
   if (!answer.ok) return answer;
   const enclosing = visible(answer.value, repository);
   if (!enclosing) return unread("not-visible");
+  const errors = answerErrors(answer.value);
+  const holdLabels = locateHoldLabels(enclosing, errors);
   const base = baseAt(enclosing, repository.baseBranch);
-  if (base.ok) onBase?.(base.value);
+  const withHolds = holdLabels ? { holdLabels } : {};
+  if (holdLabels) rememberHoldLabels(holdLabels);
+  if (base.ok) onBase?.({ ...base.value, ...withHolds });
   const nodes = nodesOf(enclosing.issues);
   const next = nextCursor(enclosing.issues);
-  const errors = answerErrors(answer.value);
   const failed = new Set(errors.map(failedListedPriority));
   const rank = issuePriority(
     errors.some(priorityPolicyError) ? null : enclosing.priorityPolicy,
@@ -730,13 +756,14 @@ async function listOpenIssues(
       (error) =>
         priorityPolicyError(error) || failedListedPriority(error) !== undefined,
     )
-    ? ok({ issues, next })
+    ? ok({ issues, next, ...withHolds })
     : unread("incomplete-read");
 }
 
 async function readBase({
   pages,
   repository,
+  rememberHoldLabels,
 }: Session): Promise<ReadOutcome<ManagedBase>> {
   const configured = repository.baseBranch;
   const invalid =
@@ -745,6 +772,7 @@ async function readBase({
   const variables = {
     ...address(repository),
     ref: `refs/heads/${configured ?? "HEAD"}`,
+    policy: issuePolicyRef(repository),
   };
   const answer = await pages.page({
     operation: "JigBase",
@@ -753,8 +781,20 @@ async function readBase({
   });
   if (!answer.ok) return answer;
   const found = visible(answer.value, repository);
-  if (!found || answerErrors(answer.value).length) return unread("not-visible");
-  return baseAt(found, configured);
+  const errors = answerErrors(answer.value);
+  if (!found || errors.some((error) => !missing(error, ISSUE_POLICY_PATH)))
+    return unread("not-visible");
+  const base = baseAt(found, configured);
+  if (!base.ok) return base;
+  const holdLabels = locateHoldLabels(found, errors);
+  if (!holdLabels)
+    return unread(
+      "invalid-reply",
+      null,
+      "The repository's .config/jig.yaml hold labels are invalid.",
+    );
+  rememberHoldLabels(holdLabels);
+  return ok({ ...base.value, holdLabels });
 }
 
 export function createGithubReader(options: GithubReaderOptions): GithubReader {
@@ -782,6 +822,7 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
     ({ kind: "repository", forgeId, ownerId, repoId: repositoryId }) as const;
 
   const comparisons: Session["comparisons"] = new Map();
+  const lastHoldLabels = new Map<string, readonly string[]>();
   const permissions = createReviewPermissionCache(governed.clock.wallMs);
   const open = (
     repository: GithubRepository,
@@ -815,6 +856,9 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
     async markOf(pull: Json) {
       const mark = hubMarkOf(subject(repository), pull);
       if (mark) await options.onHubMark?.(mark);
+    },
+    rememberHoldLabels(labels: readonly string[]) {
+      lastHoldLabels.set(repository.repositoryId, labels);
     },
     comparisons,
     permissions,
@@ -922,6 +966,7 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
       return answer;
     },
     knownBase: (repository) => lastBase.get(baseKey(repository)),
+    holdLabels: (repositoryId) => lastHoldLabels.get(repositoryId),
     async repoIcon(repositoryId, signal) {
       const repository = byId.get(repositoryId);
       return repository

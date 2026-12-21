@@ -181,6 +181,7 @@ export function controlText(
       ? ["Stopped until a person releases it."]
       : []),
     ...(controls.includes("hold") ? ["On hold."] : []),
+    ...(work.holdLabel ? [`Held by the label ${work.holdLabel}.`] : []),
   ];
 }
 

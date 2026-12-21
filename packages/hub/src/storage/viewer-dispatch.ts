@@ -6,6 +6,7 @@ import type {
   RequestRecordedReply,
   WorkDispatchRequest,
 } from "@jig/protocol/contract";
+import { matchedHoldLabel } from "@jig/protocol/hold-labels";
 import { sql } from "drizzle-orm/sql";
 import type { ViewerAccess, ViewerResult } from "../core/viewer/ports.ts";
 import {
@@ -31,7 +32,7 @@ import {
 import type { RecoveryMutation } from "./recovered.ts";
 import { type HeldSources, sourceIds } from "./source-bindings.ts";
 import { checkReplay, replayIdentity, saveReplay } from "./replay.ts";
-import { HOLD_LABEL } from "./retry.ts";
+import { repoHoldLabels } from "./repo-hold-labels.ts";
 import { sourceItemOperations } from "./source-items.ts";
 import type { SourceItemView, SourceTarget } from "./source-model.ts";
 import {
@@ -174,7 +175,13 @@ function checkIssueReady(
   const { issueLabels, blockedBy } = item.families;
   if (!issueLabels || issueLabels.coverage === "unknown")
     return refuse("work-unavailable");
-  if (item.labels.includes(HOLD_LABEL)) return refuse("work-held");
+  if (
+    matchedHoldLabel(
+      item.labels,
+      repoHoldLabels(tx, terms.publishTo.repositoryId),
+    )
+  )
+    return refuse("work-held");
   if (!blockedBy || blockedBy.coverage === "unknown")
     return refuse("work-unavailable");
   if (pickupBlocked(tx, terms.inputs)) return refuse("effect-forbidden");

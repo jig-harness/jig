@@ -34,14 +34,14 @@ import {
 import {
   FOLLOWUP_PROCEDURE,
   type FollowupTarget,
-  readMergeWithThreads,
+  readFollowupEvidence,
 } from "./followup.ts";
 import { clip, type Issue, IssueIneligible, readIssueFields } from "./issue.ts";
 import { LinearClaimDeferred, retryLinearClaim } from "./linear-claim.ts";
 import { keepLease, type KeptLease, pause, untilAnswered } from "./lease.ts";
 import { type Group, openGroup, ProgramFailed, ToolFailed } from "./process.ts";
 import { LinearRateLimited } from "../publisher/problem.ts";
-import { PROCEDURES, roundOf, roundReader } from "./round.ts";
+import { PROCEDURES, readRoundEvidence, roundOf } from "./round.ts";
 import { tierOf } from "./pickup-tier.ts";
 import { launchSelection, routedLaunch } from "./attempt-route.ts";
 import {
@@ -56,8 +56,9 @@ import type { Offer, Slot, Slots } from "./slot.ts";
 import {
   attemptWorkspace,
   type Evidence,
-  OUTPUT,
+  holdLabelReads,
   issueReads,
+  OUTPUT,
   type Workspace,
   workspaceDigest,
   WORKSPACE,
@@ -221,7 +222,8 @@ export function hostAttempts(
     true,
 ) {
   const { config, hub, slots, clock, log } = ports;
-  const readGithubIssue = issueReads(config);
+  const withHolds = holdLabelReads(config);
+  const readGithubIssue = issueReads(config, withHolds);
   /** The runner each offered issue names. A changed issue is a new offer. */
   const wishes = new Map<string, { wish: string | undefined; route: Route }>();
 
@@ -537,18 +539,16 @@ export function hostAttempts(
       commit: mergeSha,
       // The base branch has it already.
       base: mergeSha,
-      async read(signal, timeoutMs) {
-        const limits = { signal, timeoutMs };
-        return await readMergeWithThreads(
-          () => hub.world(workId, true, { signal, deadlineMs: timeoutMs }),
-          grant.evidenceRevision,
-          config,
-          offer.repo,
-          target,
-          limits,
-          ports.linear?.readIssue,
-        );
-      },
+      read: readFollowupEvidence(
+        config,
+        hub,
+        workId,
+        grant.evidenceRevision,
+        offer.repo,
+        target,
+        ports.linear?.readIssue,
+        withHolds,
+      ),
       order: ({ delivery }, runner) => ({
         kind: "followup.execute",
         payload: {
@@ -572,29 +572,21 @@ export function hostAttempts(
     { workId, attempt, authorityGeneration }: Grant,
     { kind, target }: NonNullable<ReturnType<typeof roundOf>>,
   ): Assignment {
-    let found: Evidence | undefined;
     return {
       workflow: kind,
       commit: target.headSha,
       // The pull request's own files do not say how its workspace is made.
       base: target.baseSha,
       /** A round answers what it was given, so it is read once. */
-      async read(signal, timeoutMs) {
-        const limits = { signal, timeoutMs };
-        const read = roundReader(config, offer.repo, limits);
-        for (let tries = 1; !found; tries += 1)
-          try {
-            found = await read(await hub.world(workId), target);
-          } catch (error) {
-            // The lease is given back, so nothing is lost but this round.
-            if (signal.aborted || tries === READ_TRIES)
-              throw new ProgramFailed(
-                `The round could not be read: ${String(error)}`,
-              );
-            await pause(RETRY_MS, signal);
-          }
-        return found;
-      },
+      read: readRoundEvidence(
+        config,
+        offer.repo,
+        () => hub.world(workId),
+        target,
+        withHolds,
+        READ_TRIES,
+        RETRY_MS,
+      ),
       order({ snapshot, delivery }, runner) {
         const order = driveOrder(
           randomId(),

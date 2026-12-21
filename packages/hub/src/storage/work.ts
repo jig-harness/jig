@@ -31,6 +31,7 @@ import { blockingControls } from "./controls-in-force.ts";
 import type { DriveRound } from "../drives/round.ts";
 import { roundHeld, roundRuns, roundStands } from "./drive-rounds.ts";
 import { type Followup, followupStands, issueControls } from "./followup.ts";
+import { pullRepositoryId, repoHoldLabels } from "./repo-hold-labels.ts";
 import { retrySlotObstacle } from "./retry.ts";
 import { type HeldSources, offeredSources } from "./source-bindings.ts";
 import { offerEvidenceMatches, pickupBlocked } from "./source-reads.ts";
@@ -577,7 +578,13 @@ export function currentAttemptEvidence(
     return false;
   if (round)
     return !roundHeld(tx, workId) && roundRuns(tx, { workId, attempt, round });
-  if (followup) return !issueControls(tx, followup, nowMs).length;
+  if (followup)
+    return !issueControls(
+      tx,
+      followup,
+      nowMs,
+      repoHoldLabels(tx, pullRepositoryId(workId)),
+    ).length;
   const claimed = appliedClaimFields(tx, workId, attempt);
   return inputs.every((position) =>
     startedEvidenceMatches(tx, position, { claimed, addedLabel }),

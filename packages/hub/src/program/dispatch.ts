@@ -1,6 +1,7 @@
 // Scope: the administrator's `dispatch` command: read one issue now through the
 // governed source read and offer it to one enrolled host that may take it. Every reason not
 // to offer it is refused by name, and nothing is recorded then.
+import { matchedHoldLabel } from "@jig/protocol/hold-labels";
 import type { HubClock } from "../core/clock.ts";
 import {
   type GithubRepository,
@@ -14,7 +15,6 @@ import type { RecoveredHubStorage } from "../storage/index.ts";
 import { RefusedCommand } from "./administration-input.ts";
 import { hostChoice, type NoHost } from "./host-choice.ts";
 import {
-  HOLD_LABEL,
   type InTurn,
   type IssueSource,
   issueWork,
@@ -153,7 +153,11 @@ export function createDispatch(options: DispatchOptions) {
   const { storage, clock, random, inTurn } = options;
 
   /** What the Hub knows of the issue after the read, if it may start. */
-  function startable(partition: string, target: string) {
+  function startable(
+    partition: string,
+    target: string,
+    holdLabels: readonly string[],
+  ) {
     const { watermark } = storage.captureSourceTarget({ partition, target });
     const item = storage.sourceItem(partition, target);
     if (item?.state !== "open")
@@ -162,9 +166,30 @@ export function createDispatch(options: DispatchOptions) {
     const { issueLabels } = item.families;
     if (!issueLabels || issueLabels.coverage === "unknown")
       throw unread("the issue's labels are not all visible");
-    if (item.labels.includes(HOLD_LABEL))
-      throw new RefusedCommand("held", `the issue has the label ${HOLD_LABEL}`);
+    const held = matchedHoldLabel(item.labels, holdLabels);
+    if (held)
+      throw new RefusedCommand("held", `the issue has the label ${held}`);
     return { title: item.title, watermark };
+  }
+
+  async function resolveHoldLabels(
+    repositoryId: string,
+    base:
+      | {
+          readonly ok: true;
+          readonly value: { readonly holdLabels?: readonly string[] };
+        }
+      | { readonly ok: false },
+  ) {
+    if (base.ok && base.value.holdLabels) {
+      await storage.recordRepoHoldLabels(
+        repositoryId,
+        base.value.holdLabels,
+        clock.wallMs(),
+      );
+      return base.value.holdLabels;
+    }
+    return storage.repoHoldLabels(repositoryId);
   }
 
   async function offer({ repo, number }: IssueName) {
@@ -183,13 +208,14 @@ export function createDispatch(options: DispatchOptions) {
     const host = chosenHost(storage, repo, clock.wallMs());
     const signal = AbortSignal.timeout(READ_MS);
     const base = await source.reader.base(repository, signal);
+    const holdLabels = await resolveHoldLabels(repository.repositoryId, base);
 
     for (let tries = 1; ; tries += 1) {
       checkFree();
       checkRead(
         await source.refresher.refresh({ partition, target }, signal, "pickup"),
       );
-      const { title, watermark } = startable(partition, target);
+      const { title, watermark } = startable(partition, target, holdLabels);
       if (!base.ok) {
         const reason =
           base.failure.cause ??
@@ -207,6 +233,7 @@ export function createDispatch(options: DispatchOptions) {
           reason,
         );
       }
+      const { baseBranch, baseSha } = base.value;
       const offerId = random(16).toString("hex");
       const offered = await storage.offerWork(
         pickupTerms(issue, host, {
@@ -214,7 +241,8 @@ export function createDispatch(options: DispatchOptions) {
           watermark,
           repo,
           number,
-          ...base.value,
+          baseBranch,
+          baseSha,
         }),
       );
       if (offered.ok)
@@ -223,7 +251,8 @@ export function createDispatch(options: DispatchOptions) {
           offerId,
           hostId: host.hostId,
           title,
-          ...base.value,
+          baseBranch,
+          baseSha,
         };
       if (offered.code !== "stale-evidence" || tries === MAX_TRIES)
         throw refused(offered.code);

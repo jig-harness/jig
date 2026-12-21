@@ -339,6 +339,12 @@ export function workDispatchActions(
         const { watermark } = hub.captureSourceTarget(issue.source);
         if (watermark < 1) throw new RequestRefusal("not-found");
         const base = await resolveBase(hub, source, repository, signal);
+        if (base.holdLabels)
+          await hub.recordRepoHoldLabels(
+            repository.repositoryId,
+            base.holdLabels,
+            clock.wallMs(),
+          );
         const offerId = random(16).toString("hex");
         const decision = await hub.dispatchViewerWork(
           {

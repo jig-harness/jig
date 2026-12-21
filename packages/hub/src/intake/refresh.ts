@@ -5,6 +5,7 @@
 import type {
   CapturedTarget,
   CoverageGapReason,
+  RecoveredHubStorage,
   SourceTarget,
   StorageRefusal,
 } from "../storage/index.ts";
@@ -20,8 +21,9 @@ export type RefreshStorage = StoragePort<
   | "recordTrustedAbsence"
   | "pendingSourceRefreshes"
   | "recordCoverageGap"
-> &
-  DrainStorage;
+> & {
+  readonly recordRepoHoldLabels?: RecoveredHubStorage["recordRepoHoldLabels"];
+} & DrainStorage;
 
 export interface RefreshOptions extends WorkNotice {
   readonly storage: RefreshStorage;
@@ -178,6 +180,25 @@ export function createSourceRefresher(
       : { kind: "refused", code: decision.code };
   }
 
+  async function keepHoldLabels(
+    found: Extract<TargetAnswer, { readonly kind: "found" }>,
+  ): Promise<void> {
+    const holds =
+      found.repoHoldLabels ??
+      (found.pullReadiness?.policy && found.reads[0]?.kind === "forge"
+        ? {
+            repositoryId: found.reads[0].repositoryId,
+            holdLabels: found.pullReadiness.policy.holdLabels,
+          }
+        : undefined);
+    if (holds)
+      await storage.recordRepoHoldLabels?.(
+        holds.repositoryId,
+        holds.holdLabels,
+        nowMs(),
+      );
+  }
+
   async function settle(
     captured: CapturedTarget,
     answer: ReadOutcome<TargetAnswer>,
@@ -200,7 +221,10 @@ export function createSourceRefresher(
       ...(pullReadiness ? { pullReadiness } : {}),
       ...(links.length === 0 ? {} : { links }),
     });
-    if (decision.ok) return { kind: "refreshed" };
+    if (decision.ok) {
+      await keepHoldLabels(answer.value);
+      return { kind: "refreshed" };
+    }
     return decision.code === "stale-evidence"
       ? undefined
       : { kind: "refused", code: decision.code };
