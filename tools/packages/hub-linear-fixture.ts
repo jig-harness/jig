@@ -284,6 +284,7 @@ export function startStandInLinear(
 export async function openLinearHub(
   options: {
     callsPerHour?: number;
+    githubCallsPerHour?: number;
     pageSize?: number;
     githubPickupLabel?: string;
     linearPickupLabel?: string;
@@ -326,6 +327,9 @@ export async function openLinearHub(
     ...rawSources,
     github: {
       ...rawSources.github,
+      ...(options.githubCallsPerHour
+        ? { callsPerHour: options.githubCallsPerHour }
+        : {}),
       ...(options.githubPickupLabel
         ? { pickupLabel: options.githubPickupLabel }
         : {}),

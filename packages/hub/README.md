@@ -1730,7 +1730,9 @@ the Hub reads only the other.
   themselves. The log names the listing's share as `linear-reads.background`.
 - **Choosing the GitHub allowance.** Start with `github.callsPerHour: 1200`
   for a Hub serving 40 managed pulls. The Hub gives one fifth of each owner's
-  allowance to reads needed for publication, pickup and repairs. Each configured
+  allowance to reads needed for publication, pickup and repairs. A webhook that
+  puts the pickup label or `jig:hold` on an issue, or takes it off, has the issue
+  read from that fifth too. Each configured
   repository gets an equal share of the background requests. A small allowance
   pays for recovery checks even when one repository has used its share. Grants
   also count against the owner's total, including any requests charged before

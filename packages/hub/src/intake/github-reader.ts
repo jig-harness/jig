@@ -115,6 +115,8 @@ export interface GithubReaderOptions extends GovernedSource {
   readonly comparisonFiles?: boolean;
   readonly budgetFor?: (repositoryId: string, priority: boolean) => string;
   readonly tracksReadiness?: (repo: string, number: number) => boolean;
+  /** Whether a delivery said that this target's pickup or hold label changed. */
+  readonly relabelled?: (target: SourceTarget) => boolean;
   /** A pull request that carries the mark of a Hub, this one or another. */
   readonly onHubMark?: (mark: HubMark) => Promise<void>;
 }
@@ -903,6 +905,7 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
       return repository && subject(repository);
     },
     isManaged(target) {
+      if (options.relabelled?.(target)) return true;
       const parsed = parseTarget(target);
       const repository = repositoryOf(
         target.partition,

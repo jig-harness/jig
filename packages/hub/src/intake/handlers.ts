@@ -12,7 +12,7 @@ import type {
   WebhookSource,
 } from "../server/types.ts";
 import { object } from "../server/wire.ts";
-import type { StorageRefusal } from "../storage/index.ts";
+import type { SourceTarget, StorageRefusal } from "../storage/index.ts";
 import { faultKind } from "./defect.ts";
 import type { DeliveredItem, DeliveryMapping } from "./delivery.ts";
 import { type DrainStorage, notifyWork, type WorkNotice } from "./drain.ts";
@@ -37,6 +37,8 @@ export interface WebhookHandlerOptions extends WorkNotice {
     readonly organizationId: string;
     readonly teamIds: readonly string[];
   };
+  /** Told which label a recorded GitHub event put on an item or took off it. */
+  readonly onLabel?: (target: SourceTarget, label: string) => void;
 }
 
 const RETRY_MS = 2_000;
@@ -212,8 +214,11 @@ async function intake(
   const items = configuredConcerns(options, await itemsOf(options, mapped));
   if (items.length === 0) return REPLY.ignored;
   const kept = new Set<Kept>();
-  for (const item of await served(options, items))
+  const label = object(payload.label)?.name;
+  for (const item of await served(options, items)) {
     kept.add(await record(options, item, bodyDigest, request));
+    if (typeof label === "string") options.onLabel?.(item.target, label);
+  }
   if (kept.has("recorded")) return recordedFor(source);
   return kept.has("duplicate") ? REPLY.duplicate : REPLY.ignored;
 }
