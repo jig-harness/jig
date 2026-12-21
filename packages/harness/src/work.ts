@@ -4,7 +4,11 @@
 // for and the dispatcher confirms the evidence still stands.
 import { dirname, join } from "node:path";
 import { agentEnv, MANAGED_MARK } from "./agent-env.ts";
-import { redactOAuthText, refusedHostRefusal } from "./antigravity.ts";
+import {
+  isSignInLost,
+  redactOAuthText,
+  refusedHostRefusal,
+} from "./antigravity.ts";
 import { type Agent, type AgentEnd, startAgent } from "./agent.ts";
 import { checkoutRules, verifyCheckout } from "./checkout.ts";
 import {
@@ -51,6 +55,7 @@ import {
   type Ending,
   LATE,
   pendingEnding,
+  untilSignedIn,
   watch,
 } from "./watch.ts";
 
@@ -479,14 +484,23 @@ async function runVerified(
     const { model } = order.payload.execution;
     const usageStream =
       id === "opencode" ? createOpencodeUsageStream(model) : undefined;
-    const end = await runWatchedAgent(
+    const end = await untilSignedIn(
+      () =>
+        runWatchedAgent(
+          order,
+          prepared,
+          session,
+          attempt,
+          isolation,
+          usageStream,
+          correction?.reason,
+        ),
+      (came) =>
+        id === "antigravity" &&
+        "stdout" in came &&
+        isSignInLost(came, isolation?.isSignedIn() ?? true),
       order,
-      prepared,
       session,
-      attempt,
-      isolation,
-      usageStream,
-      correction?.reason,
     );
     if (end === LATE) return isolation?.refusal() ?? end;
     if (!("stdout" in end)) return end;

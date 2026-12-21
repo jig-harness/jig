@@ -479,6 +479,9 @@ sign-in itself, and the harness never opens the file:
   `host:port` separated by commas. When a run ends for want of an address the
   isolation refused, its reason names the address, and standard error lists
   every address that was refused.
+  The gateway sees which host is asked for, not what is said to it. Google
+  answers for its other services at these hosts too, when a request inside the
+  connection names one, so the list does not keep an agent from them.
 - **One question at `www.googleapis.com`.** The client asks there whose account
   it is signed in with, and ends without an answer. The same host takes uploads
   to Cloud Storage and Drive, so no run is connected to it, not even when
@@ -487,6 +490,10 @@ sign-in itself, and the harness never opens the file:
   the native client is told to trust (`AGY_CA_CERT`). It passes on
   `GET /oauth2/v2/userinfo` with the sign-in and nothing else of the request,
   keeps nothing of it, and refuses every other request.
+- **A network that is away for a moment.** A client that could not reach its
+  sign-in, before the account was looked up, has done no work. The harness asks
+  it again for up to three minutes within the same attempt, so the item does not
+  lose its attempt. A sign-in that Google refused ends the run at once.
 
 The agent can read its sign-in, as with Claude Code. A result or file of its
 that holds a Google access or renewal token is refused, and the tokens are

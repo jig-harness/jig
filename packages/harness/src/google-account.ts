@@ -108,8 +108,16 @@ export async function openGoogleGateway(
   path: string,
   hosts: readonly ModelHost[],
   onDenied?: (target: string) => void,
-  account: URL = ACCOUNT,
-  mostMs = QUESTION_MS,
+  {
+    account = ACCOUNT,
+    mostMs = QUESTION_MS,
+    onAnswer,
+  }: {
+    readonly account?: URL;
+    readonly mostMs?: number | undefined;
+    /** Told when Google itself answered the question, whatever it said. */
+    readonly onAnswer?: () => void;
+  } = {},
 ): Promise<Outcome<() => void>> {
   const { key, cert } = certificateFor(ACCOUNT.hostname);
   const answer = (client: HttpRequest, reply: HttpResponse): void => {
@@ -126,7 +134,9 @@ export async function openGoogleGateway(
       return;
     }
     const headers = { accept: "application/json", authorization };
-    sendUpstreamHttp(account, "GET", headers, undefined, reply);
+    sendUpstreamHttp(account, "GET", headers, undefined, reply, (got) => {
+      if ((got.statusCode ?? 500) < 500) onAnswer?.();
+    });
   };
   const scratch = dirname(path);
   try {

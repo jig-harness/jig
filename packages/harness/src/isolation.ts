@@ -143,6 +143,8 @@ export interface Isolation {
   readonly env: Readonly<Record<string, string>>;
   /** Why the model's service turned the agent away when it was last asked, where the harness hears it. */
   refusal(): Refusal | undefined;
+  /** Whether the agent's account was looked up, before which it does no work, where the harness sees that. */
+  isSignedIn(): boolean;
   /** The `host:port`s the agent asked for and was refused, where the harness keeps them. */
   refusedHosts(): readonly string[];
   /** The settings file the tool is started with, for a tool that takes one. */
@@ -416,6 +418,7 @@ function entered(
       ],
     }),
     refusal: () => way.refusal?.(),
+    isSignedIn: () => way.isSignedIn?.() ?? true,
     refusedHosts: () => way.refusedHosts?.() ?? [],
     settingsFile: way.settingsFile,
     secrets: way.secrets,
@@ -431,6 +434,7 @@ const MOST_REFUSED = 20;
 interface Way {
   close(): void;
   refusal?(): Refusal | undefined;
+  isSignedIn?(): boolean;
   refusedHosts?(): readonly string[];
   readonly settingsFile?: string | undefined;
   readonly opencodeConfig?: string | undefined;
@@ -525,7 +529,8 @@ async function wayFor(
     if (!hosts.ok) return hosts;
     return ok(async (socket) => {
       const refused = new Set<string>();
-      const close = await openGoogleGateway(socket, hosts.value, (target) => {
+      let isSignedIn = false;
+      const note = (target: string): void => {
         // The check inside asks for every forge, to see it refused.
         if (
           HOST_PORT.test(target) &&
@@ -533,9 +538,16 @@ async function wayFor(
           refused.size < MOST_REFUSED
         )
           refused.add(target);
+      };
+      const close = await openGoogleGateway(socket, hosts.value, note, {
+        onAnswer: () => (isSignedIn = true),
       });
       return close.ok
-        ? ok({ close: close.value, refusedHosts: () => [...refused] })
+        ? ok({
+            close: close.value,
+            isSignedIn: () => isSignedIn,
+            refusedHosts: () => [...refused],
+          })
         : close;
     });
   }

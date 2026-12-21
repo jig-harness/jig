@@ -863,6 +863,19 @@ function classifySignalText(combined: string): Refusal | undefined {
   return undefined;
 }
 
+/** What agy 1.6 says when it could not reach Google to sign in; a sign-in that Google refused reads otherwise. */
+const LOST_RE =
+  /authentication failed or timed out|Eligibility check failed(?!.*(?:invalid_grant|Forbidden))/s;
+
+/**
+ * Whether a client that ended had only failed to sign in, so that it can be
+ * started again: it does no work before its account was looked up.
+ */
+export const isSignInLost = (
+  { code, stdout, stderr = "" }: AgentEnd,
+  isSignedIn: boolean,
+): boolean => !isSignedIn && code !== 0 && LOST_RE.test(`${stdout}\n${stderr}`);
+
 function errorSuffix(envError: string): string {
   return envError ? `: ${redactOAuthText(envError).slice(0, 280)}` : "";
 }

@@ -9,7 +9,10 @@ import { connect, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { connect as encrypted } from "node:tls";
-import { refusedHostRefusal } from "../../../packages/harness/src/antigravity.ts";
+import {
+  isSignInLost,
+  refusedHostRefusal,
+} from "../../../packages/harness/src/antigravity.ts";
 import {
   certificateFor,
   certificateIn,
@@ -30,6 +33,7 @@ afterEach(() => {
 async function opened(
   hosts: { host: string; port: number }[] = [],
   mostMs?: number,
+  status = 200,
 ) {
   const asked: { method: string; path: string; headers: Headers }[] = [];
   const google = Bun.serve({
@@ -42,23 +46,27 @@ async function opened(
         path: pathname + search,
         headers: got.headers,
       });
-      return Response.json({ id: "1" });
+      return Response.json({ id: "1" }, { status });
     },
   });
   ends.push(() => google.stop(true));
   const dir = mkdtempSync(join(tmpdir(), "jig-google-"));
   ends.push(() => rmSync(dir, { recursive: true, force: true }));
   const denied: string[] = [];
+  const answers = { count: 0 };
   const gateway = await openGoogleGateway(
     join(dir, "model.sock"),
     hosts,
     (target) => denied.push(target),
-    new URL(`http://127.0.0.1:${google.port}${QUESTION}`),
-    mostMs,
+    {
+      account: new URL(`http://127.0.0.1:${google.port}${QUESTION}`),
+      mostMs,
+      onAnswer: () => (answers.count += 1),
+    },
   );
   if (!gateway.ok) throw new Error(gateway.reason);
   ends.push(gateway.value);
-  return { asked, denied, dir };
+  return { answers, asked, denied, dir, google };
 }
 
 /** One request through the tunnel, as the client makes it. */
@@ -129,6 +137,44 @@ test("passes on no upload and no other request, also when the operator lists the
   expect((await ask(dir, "GET", QUESTION, words)).status).toBe(403);
   expect(asked).toEqual([]);
   expect(new Set(denied)).toEqual(new Set([`${HOST}:443`]));
+});
+
+test("says when Google answered, and not when it could not be reached", async () => {
+  const served = await opened();
+  await ask(served.dir, "GET", "/storage/v1/b");
+  expect(served.answers.count).toBe(0);
+  await ask(served.dir, "GET", QUESTION);
+  expect(served.answers.count).toBe(1);
+  await served.google.stop(true);
+  expect((await ask(served.dir, "GET", QUESTION)).status).toBe(502);
+  const failing = await opened([], undefined, 503);
+  expect((await ask(failing.dir, "GET", QUESTION)).status).toBe(503);
+  expect([served.answers.count, failing.answers.count]).toEqual([1, 0]);
+});
+
+test("starts the client again only when it could not sign in and had begun nothing", () => {
+  const ended = (stderr: string, code = 1) => ({
+    code,
+    signal: null,
+    stdout: "",
+    stderr,
+  });
+  const lost =
+    "Error: authentication required. Run 'agy' to log in, then retry.\nerror: authentication failed or timed out";
+  expect(isSignInLost(ended(lost), false)).toBe(true);
+  expect(
+    isSignInLost(ended("Eligibility check failed: 502 Bad Gateway"), false),
+  ).toBe(true);
+  // Google answered: the model may have worked.
+  expect(isSignInLost(ended(lost), true)).toBe(false);
+  expect(isSignInLost(ended(lost, 0), false)).toBe(false);
+  for (const final of [
+    'Eligibility check failed: oauth2: "invalid_grant" "Bad Request"',
+    'Eligibility check failed: Get "https://new.googleapis.com/": Forbidden',
+    "401 UNAUTHENTICATED: token expired",
+    "429 RESOURCE_EXHAUSTED: quota exceeded",
+  ])
+    expect(isSignInLost(ended(final), false)).toBe(false);
 });
 
 test("ends a connection that asks nothing in time", async () => {
