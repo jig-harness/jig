@@ -74,7 +74,7 @@ Users see work and whether it moves. Administrators also see machines.
 | View | User | Administrator |
 | --- | --- | --- |
 | Work, the list | State and time. No host name. | The same. The host filter stays. |
-| Work, a record's detail | One line, "Ran on *name*", for a shared host | The same for every host, with a link to its card in Health |
+| Work, a record's detail | One line, "Ran on *name*", for a shared host, [if so decided](#open-decision-a-shared-hosts-name-for-users) | The same for every host, with a link to its card in Health |
 | Queue | "Waiting", "Offered" or "Running" in place of the host column | The same |
 | Merge | "Free capacity" where the page says "a free host" | The same, and the host in the detail |
 | Inbox | Repository and question. No host name. | The same |
@@ -94,8 +94,8 @@ Three rules hold in every view:
   would be the same for several hosts. If two hosts have the same label,
   the first characters of the host ID tell them apart. An administrator
   can change the label.
-- **A personal host stays private.** A user reads "Ran on a personal host".
-  Its name is for its owner and administrators.
+- **A personal host stays private.** A user reads at most "Ran on a
+  personal host". Its name is for its owner and administrators.
 - **A user never needs a host to act.** Dispatch, approval, stop and retry
   name the work. If the host that holds a result has gone, the text says
   that the result can't be published until it returns, and offers the stop.
@@ -154,7 +154,7 @@ claims first and looks at its memory afterwards.
   tests can time out on a busy machine. Measure that before choosing a
   threshold.
 - **Running agents are never ended for load.** Load only stops new ones.
-- **To avoid flapping**, the host lowers the number at once and raises it
+- **No back and forth.** The host lowers the number at once and raises it
   only after the machine has had room for a few minutes.
 
 If an offer arrives when the host can't take it, the host answers
@@ -163,8 +163,12 @@ answers [#3698](https://github.com/jig-harness/jig/issues/3698):
 
 | Reason given | This host gets the work again when |
 | --- | --- |
-| `no-capacity`, `draining`, `account-wall` | its next status shows room |
+| `no-capacity`, `draining` | its usable slots rise or one of its attempts ends |
+| `account-wall` | one of the account limits it had reported when it declined is over |
 | any other | the work changes or the host starts again |
+
+Another status alone never brings the work back. A host with room can still
+lack the one account that this work needs.
 
 When every host has declined, the work waits and shows the last reason.
 With a single host the rule is the same, so an offer can't loop.
@@ -222,8 +226,9 @@ the host that holds it can publish it.
 
 An **[execution place](../GLOSSARY.md#execution-place)** is what a host
 starts one agent in. The host has the enrolment, the sign-ins, the lease
-and the right to publish. The place has none of these. It is the managed
-counterpart of the session runtime.
+and the right to publish. The place gets at most the one model sign-in its
+agent can't work without. It is the managed counterpart of the session
+runtime.
 
 The Hub deals with hosts only. A host may offer several kinds of place and
 picks one for each attempt, as it picks a runner.
@@ -243,8 +248,10 @@ dispatcher, which also limits what is lost when one stops.
 
 Every place keeps these rules:
 
-1. **The same order goes in and the same proposal comes out.** No
-   credential and no lease goes in.
+1. **The same order goes in and the same proposal comes out.** No lease
+   and no credential of the Hub, the forge, the tracker or the host goes
+   in. The model's sign-in goes in only for an agent program that reads it
+   itself, as now.
 2. **The end is proven.** The host frees the slot when nothing of the
    attempt can run any more. For a remote place that means the place
    itself is gone. If the host can't tell, the slot stays taken.
@@ -273,11 +280,18 @@ So the fields with a known use go in before it:
 new kind of place then needs no new message version, and a page that
 doesn't know a code shows it as it is.
 
-`ranOn` relaxes one rule. For a viewer with no fleet scope
+### Open decision: a shared host's name for users
+
+For a viewer with no fleet scope,
 [`host.capacity`](hub-protocol/catalog-identity-and-sources.md#op-view-15--hostcapacity-v-1)
-says that "no host existence is disclosed". That stays true for
-`host.capacity`. The label of a shared host would show on work the viewer
-may read.
+says that "no host existence is disclosed". Showing "Ran on *name*" to a
+user would relax that for one line. A maintainer decides it before step 6.
+
+- **Proposed rule.** Whoever may read the work may read the label of the
+  shared host it ran on. They get no host ID, slots, status or other work
+  of that host. `host.capacity` stays as it is.
+- **Without that decision**, `ranOn` is sent only to viewers whose fleet
+  scope covers the host, and a user sees no such line.
 
 ### What waits
 
@@ -294,17 +308,17 @@ A later field needs a new message version. `host.hello` already carries
 
 ## Build order
 
-Each step is one pull request. The first four make two real hosts useful:
+Each step is one pull request. The first ones make two real hosts useful:
 one that people also work on, and one with many idle cores.
 
 | Step | What it does | Its test |
 | --- | --- | --- |
 | 1 | Host names and slots for administrators ([#3991](https://github.com/jig-harness/jig/issues/3991)) | As that issue says |
 | 2 | A host reports usable slots and the Hub counts with them | With two hosts, the paused one gets no offer. One with two of three accounts at their limit gets one. An older host is counted as before. |
-| 3 | A host declines, and the Hub offers to the next one | Work that names a runner of the second host reaches it without waiting for the offer to expire. A single host that declines by its own settings isn't offered the work again. |
+| 3 | A host declines, and the Hub offers to the next one | Work that names a runner of the second host reaches it without waiting for the offer to expire. A single host that declines by its own settings isn't offered the work again. Nor is one that declines for an account and then reports room on another. |
 | 4 | Repositories take turns across pickup passes | Two repositories with waiting issues share a slot that frees again and again. |
 | 5 | A host keeps memory free | With a faked memory reading below the limit, the host claims nothing, the work keeps its try, and the other host takes it. |
-| 6 | Users stop seeing hosts, and the detail says where work ran | Each view is rendered for a user and an administrator. A personal host's name never reaches a user's page or its data. |
+| 6 | Users stop seeing hosts, and the detail says where work ran | Each view is rendered for a user and an administrator. A viewer without fleet access gets a shared host's label only as decided, and never a host ID or a personal host's name, on the page or in its data. |
 | 7 | Health and one notice for a silent host | A host stops. The notice comes once, and the card names the results it holds. |
 
 After step 3 the two hosts go through the [two-host
