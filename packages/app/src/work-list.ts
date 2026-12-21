@@ -20,6 +20,7 @@ import { icon } from "./icons.ts";
 import { age } from "./health-model.ts";
 import { priorityName } from "./record-presentation.ts";
 import { tableHead, tableRow } from "./work-table.ts";
+import { tick } from "./work-time.ts";
 
 type ListPage = WorkListReply["payload"];
 const queueReadiness = ["ready", "checking", "blocked"] as const;
@@ -394,7 +395,10 @@ export class WorkList {
         this.#section === "work" && age(row.updatedAtMs, state.now),
       ]),
     ]);
-    if (key === this.#renderKey) return;
+    if (key === this.#renderKey) {
+      tick(this.#list, state.now);
+      return;
+    }
     this.#renderKey = key;
     const hosts = new Map(
       availableHosts.map((host) => [host.hostId, host.displayName]),

@@ -26,7 +26,12 @@ import {
 } from "./connection.ts";
 import { storedEffect } from "./effects.ts";
 import type { RecoveryMutation } from "./recovered.ts";
-import { canonicalJson, type CheckedHost, decidedNow } from "./records.ts";
+import {
+  canonicalJson,
+  type CheckedHost,
+  decidedNow,
+  parseStoredJson,
+} from "./records.ts";
 import {
   checkedGenerationAndGrant,
   checkReplay,
@@ -125,6 +130,20 @@ function burnReply(value: unknown, didChange: boolean) {
   }
 }
 
+/** Keep a proven start when replacing launch evidence with an outcome. */
+function keepLaunchStart(body: string | undefined, outcome: object) {
+  const prior = parseStoredJson(body);
+  const startedAtMs =
+    prior && typeof prior === "object" && "startedAtMs" in prior
+      ? prior.startedAtMs
+      : undefined;
+  return typeof startedAtMs === "number" &&
+    Number.isSafeInteger(startedAtMs) &&
+    startedAtMs >= 0
+    ? { ...outcome, startedAtMs }
+    : outcome;
+}
+
 /** Close an effect whose outcome is known, so the attempt's next effect can
  * take its targets. `evidence` is what proved the outcome. */
 export function releaseSettledEffect(
@@ -137,11 +156,15 @@ export function releaseSettledEffect(
     | "confirmed-absent"
     | "operator-resolved"
     | "abandoned",
-  evidence: unknown = {},
+  evidence: object = {},
 ) {
   const { workId, attempt, reservationId } = input;
+  const launch = first<{ evidence: string }>(
+    tx,
+    sql`SELECT evidence FROM effect WHERE p='work' AND reservation=${reservationId} AND effect_kind='launch'`,
+  );
   tx.run(
-    sql`UPDATE effect SET status=${status},evidence=${canonicalJson(evidence)} WHERE p='work' AND reservation=${reservationId}`,
+    sql`UPDATE effect SET status=${status},evidence=${canonicalJson(keepLaunchStart(launch?.evidence, evidence))} WHERE p='work' AND reservation=${reservationId}`,
   );
   tx.run(sql`UPDATE exclusive_target SET reservation=NULL WHERE p='work' AND reservation=${reservationId}
     AND work_id=${workId} AND attempt_no=${attempt}`);
@@ -352,7 +375,12 @@ export function settlementOperations(
           const effect = matchingEffect(tx, input);
           if (!effect || !unsettled(effect)) return conflict("lease-lost");
           tx.run(
-            sql`UPDATE effect SET status='escalated',evidence=${canonicalJson(said)} WHERE p='work' AND reservation=${input.reservationId}`,
+            sql`UPDATE effect SET status='escalated',evidence=${canonicalJson(
+              keepLaunchStart(
+                effect.effect_kind === "launch" ? effect.evidence : undefined,
+                said,
+              ),
+            )} WHERE p='work' AND reservation=${input.reservationId}`,
           );
           saveReplay(tx, identity, "work", opId, { state: "escalated" });
           return changed;

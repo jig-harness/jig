@@ -18,6 +18,7 @@ import {
   readSources,
   readSourceSecrets,
   type SourceSecrets,
+  registrySources,
 } from "./sources-config.ts";
 
 function digest(value: unknown): string {
@@ -67,6 +68,13 @@ function dashboardHosts(value: unknown): readonly string[] {
   return value;
 }
 
+function serviceWorkerOption(value: unknown): boolean {
+  if (value === undefined) return true;
+  if (typeof value !== "boolean")
+    throw new ConfigurationError("Invalid serviceWorker");
+  return value;
+}
+
 const HOUR = 3_600_000;
 
 /** The keys whose signed release files this Hub believes. A Hub that names none
@@ -100,6 +108,7 @@ function splitFields(value: unknown) {
     sources: sourceFields,
     connectors,
     dashboardApprovalHosts,
+    serviceWorker,
     rollout,
     ...input
   } = value as Record<string, unknown>;
@@ -118,6 +127,7 @@ function splitFields(value: unknown) {
     input,
     recoveryFields,
     dashboardApprovalHosts: dashboardHosts(dashboardApprovalHosts),
+    serviceWorker: serviceWorkerOption(serviceWorker),
     rollout: readRollout(rollout),
     trustsFront,
   };
@@ -131,6 +141,7 @@ function readBase(value: unknown) {
     recoveryFields,
     trustsFront,
     dashboardApprovalHosts,
+    serviceWorker,
     rollout,
   } = splitFields(value);
   exact(input, [
@@ -185,6 +196,7 @@ function readBase(value: unknown) {
         generation,
         manifestDigest: expectedManifestDigest,
       },
+      registrySources: registrySources(sources),
     },
     recoveryLogPath:
       input.recoveryLogPath === undefined
@@ -204,6 +216,7 @@ function readBase(value: unknown) {
       instanceId,
       authMode,
       dashboardOrigin,
+      serviceWorker,
       listeners: {
         webhooks: address(listeners.webhooks, "webhooks"),
         feed: address(listeners.feed, "feed"),

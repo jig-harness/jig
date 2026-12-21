@@ -8,6 +8,8 @@ import { type SkippedRunner, hostWord } from "./host.ts";
 import { roundState, type RoundView } from "./drive-rounds.ts";
 import { type FollowupState, followupState } from "./followup.ts";
 import {
+  type AgentRun,
+  agentRunOf,
   matchesOpeningBase,
   openedPulls,
   type PublicationWithApproval,
@@ -37,6 +39,8 @@ export interface WorkAttempt {
   readonly model?: string;
   readonly runnerChoice?: string;
   readonly refusal?: string;
+  /** Absent without proof that its agent started. */
+  readonly agentRun?: AgentRun;
   /** Absent until it has a result. */
   readonly publication?: PublicationWithApproval;
 }
@@ -94,6 +98,8 @@ export interface PublishedLink {
   readonly hostId: string;
   /** The pull request's repository as the host named it. */
   readonly repoId: string;
+  /** The run that led to the pull request. */
+  readonly agentRun?: AgentRun;
 }
 
 export interface LinkedItems {
@@ -145,10 +151,10 @@ export function workItemOperations(db: Queries, now: () => number) {
           (SELECT generation FROM instance_root WHERE singleton=1) AS generation,
           (SELECT json_extract(e.target_body,'$.model') FROM effect AS e
             WHERE e.p=a.p AND e.work_id=a.work_id AND e.attempt_no=a.attempt_no
-              AND e.effect_kind='launch' AND e.consumed_ms IS NOT NULL LIMIT 1) AS model,
+              AND e.effect_kind='launch' AND e.consumed_ms IS NOT NULL ORDER BY e.consumed_ms DESC LIMIT 1) AS model,
           (SELECT json_extract(e.target_body,'$.runnerChoice') FROM effect AS e
             WHERE e.p=a.p AND e.work_id=a.work_id AND e.attempt_no=a.attempt_no
-              AND e.effect_kind='launch' AND e.consumed_ms IS NOT NULL LIMIT 1) AS runner_choice,
+              AND e.effect_kind='launch' AND e.consumed_ms IS NOT NULL ORDER BY e.consumed_ms DESC LIMIT 1) AS runner_choice,
           (SELECT json_extract(c.arguments,'$.refusal') FROM control_request AS c
             WHERE c.p=a.p AND c.target=a.work_id AND c.action='hold' AND c.actor='hub'
             AND c.request_id LIKE 'refused:%' AND json_extract(c.arguments,'$.attempt')=a.attempt_no
@@ -166,6 +172,7 @@ export function workItemOperations(db: Queries, now: () => number) {
       now(),
       storedInteger(row.generation, "authority generation", 1),
     );
+    const agentRun = agentRunOf(db, workId, number);
     const refusal = Object.entries(publicationRefusals).find(
       ([code]) => code === row.refusal,
     )?.[1];
@@ -181,6 +188,7 @@ export function workItemOperations(db: Queries, now: () => number) {
           ? {}
           : { runnerChoice: row.runner_choice }),
         ...(refusal ? { refusal } : {}),
+        ...(agentRun ? { agentRun } : {}),
         ...(publication ? { publication } : {}),
       },
     };
@@ -428,12 +436,13 @@ export function workItemOperations(db: Queries, now: () => number) {
         const ref = { partition, item };
         const id = workIdOf(ref);
         const published = openedPulls(db, ref).flatMap(
-          ({ workId, pullId, hostId, repoId }): PublishedLink[] => {
+          ({ workId, attempt, pullId, hostId, repoId }): PublishedLink[] => {
+            const agentRun = agentRunOf(db, workId, attempt);
             const other = sourceItemOf(id === pullId ? workId : pullId);
             const peer = other && sourceItem(other.partition, other.item);
             return peer?.repositoryId &&
               repositoryIds.includes(peer.repositoryId)
-              ? [{ peer, hostId, repoId }]
+              ? [{ peer, hostId, repoId, ...(agentRun ? { agentRun } : {}) }]
               : [];
           },
         );

@@ -13,6 +13,7 @@ import {
   sourceLink,
   timestamp,
 } from "./dom.ts";
+import { epicOfRow } from "./epic-progress.ts";
 import { MergeActions } from "./merge-actions.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import {
@@ -38,8 +39,10 @@ import {
   recordLinks,
   statusBadges,
 } from "./record-presentation.ts";
+import { repoName } from "./repo.ts";
 import { relayHref, type Route } from "./routes.ts";
 import type { WorkActions } from "./work-actions.ts";
+import { type TimeFact, tick, timeFacts } from "./work-time.ts";
 
 type Detail = WorkShowReply["payload"];
 type Extra = FeedReceiptGetReply["payload"] | FeedThreadGetReply["payload"];
@@ -95,8 +98,10 @@ function elsewhere(
     add("View in Work →", relayHref("work", row.workId));
   else if (state.view?.listed === undefined && inMergeQueue(status))
     add("View in Merge →", relayHref("merge", row.workId));
-  if (row.epicId && route.section !== "epic")
-    add("Epic progress →", relayHref("epic", undefined, row.epicId));
+  const epic =
+    route.section !== "epic" && epicOfRow(row, state.view?.rows.values() ?? []);
+  if (epic)
+    add(`Epic ${[...new Set([epic.key, epic.name])].join(" ")} →`, epic.href);
   links.hidden = links.childElementCount === 0;
   return links;
 }
@@ -107,17 +112,14 @@ function recordIntroduction(
   status: MergeStatus,
   state: LiveState,
 ): HTMLElement {
+  const host = hostText(row, state);
   return h(
     "div",
     "detail-intro",
     h(
       "div",
       "detail-identity",
-      h(
-        "span",
-        "eyebrow",
-        [row.repoId, hostText(row, state)].filter(Boolean).join(" · "),
-      ),
+      h("span", "eyebrow", repoName(row.repoId), host && ` · ${host}`),
       h(
         "span",
         "record-identity",
@@ -445,8 +447,8 @@ export class WorkDetail {
   }
 
   /** A fact under its name, open once a person asks for it. */
-  #fold(name: string, value: string, note: string): HTMLElement {
-    const summary = h("summary", "", `${name} · ${value}`);
+  #fold({ name, time, note }: TimeFact): HTMLElement {
+    const summary = h("summary", "", `${name} · `, time);
     summary.dataset.focus = `fold-${name}`;
     const fold = h("details", "detail-fold", summary, h("p", "muted", note));
     fold.open = this.#opened.has(name);
@@ -457,21 +459,6 @@ export class WorkDetail {
     return fold;
   }
 
-  /** What the design has a place for and no Hub reports yet. */
-  #unreported(row: ViewerRowUpdate): HTMLElement[] {
-    return [
-      ...(row.hostId
-        ? [
-            this.#fold(
-              "Time since pickup",
-              "Unknown",
-              "The Hub does not report when work was picked up, or how long it was active, stalled or waiting.",
-            ),
-          ]
-        : []),
-    ];
-  }
-
   /** A pull request as Merge shows it. Its history is a step away in Work. */
   #renderPull(
     row: ViewerRowUpdate,
@@ -480,6 +467,7 @@ export class WorkDetail {
   ): void {
     const state = this.#state;
     const ready = status === "ready";
+    const host = hostText(row, state);
     const approval = approvalSummary(row, state, committed);
     const approved = approval?.textContent === approvedByForge;
     replaceWithFocus(
@@ -490,11 +478,7 @@ export class WorkDetail {
           "div",
           "detail-identity merge-pick eyebrow",
           h("span", "", this.#pick),
-          h(
-            "span",
-            "",
-            [hostText(row, state), row.repoId].filter(Boolean).join(" · "),
-          ),
+          h("span", "", host && `${host} · `, repoName(row.repoId)),
         ),
         h("h2", "", row.title ?? recordId(row)),
         mergeIdentity(row),
@@ -533,7 +517,7 @@ export class WorkDetail {
       recordIntroduction(row, this.#route, status, this.#state),
       recordFacts(row, this.#state, committed, detail),
       ...[sizeOf(row)].filter((line) => line !== undefined),
-      ...this.#unreported(row),
+      ...timeFacts(row, this.#state.now).map((fact) => this.#fold(fact)),
       linkedRecords(row),
     ];
     if (detail?.approvalHistory)
@@ -594,7 +578,10 @@ export class WorkDetail {
       this.#message,
       !!this.#showSignal,
     ]);
-    if (key === this.#key) return;
+    if (key === this.#key) {
+      tick(this.#body, state.now);
+      return;
+    }
     this.#key = key;
     if (row) this.#renderRecord(row, status, fromFeed !== undefined);
     else {

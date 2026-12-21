@@ -27,6 +27,7 @@ import {
   waits,
 } from "./merge-words.ts";
 import { randomHex, ViewerError, ViewerRefusal } from "./protocol.ts";
+import { repoName } from "./repo.ts";
 import { relayHref } from "./routes.ts";
 import { deviceNow, utcText } from "./wall-time.ts";
 
@@ -384,7 +385,12 @@ export class MergeActions {
     const cancel = action("Cancel", () => this.dialog.close());
     cancel.autofocus = true;
     this.dialog.replaceChildren(
-      h("p", "eyebrow", `${shown.repoId} · Pull request #${shown.prNumber}`),
+      h(
+        "p",
+        "eyebrow",
+        repoName(shown.repoId),
+        ` · Pull request #${shown.prNumber}`,
+      ),
       h("h2", "", "Merge?"),
       ...evidence(shown),
       ...(shown.protectedPaths

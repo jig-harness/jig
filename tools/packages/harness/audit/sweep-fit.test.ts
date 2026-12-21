@@ -1,4 +1,5 @@
-import { afterAll, describe, expect, it } from "bun:test";
+import { afterAll, describe, expect, it, spyOn } from "bun:test";
+import * as childProcess from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -22,6 +23,37 @@ function repo(files: Record<string, string>): {
 }
 
 const tracker = { issue_tracker: { adapter: "github" } };
+
+it("keeps a default-branch-guarded sweep advisory when symbolic-ref times out", () => {
+  const { root, tracked } = repo({
+    ".github/workflows/sweep.yml":
+      "on:\n  schedule:\n    - cron: '37 5 * * 1'\njobs:\n  sweep:\n    if: github.ref == 'refs/heads/main'\n    steps:\n      - run: bun check-fields.ts check --yes\n",
+  });
+  const stdout = "refs/remotes/origin/main";
+  const success = {
+    status: 0,
+    stdout,
+    stderr: "",
+    output: [null, stdout, ""],
+    pid: 1,
+    signal: null,
+  };
+  const spawn = spyOn(childProcess, "spawnSync");
+  try {
+    spawn.mockReturnValueOnce(success).mockReturnValueOnce({
+      ...success,
+      error: Object.assign(new Error("spawnSync git ETIMEDOUT"), {
+        code: "ETIMEDOUT",
+      }),
+    });
+    expect(sweepFindings(tracker, root, tracked)).toEqual([]);
+    expect(sweepFindings(tracker, root, tracked).map((f) => f.id)).toEqual([
+      "suggestion:issue_tracker.sweep",
+    ]);
+  } finally {
+    spawn.mockRestore();
+  }
+});
 
 function schedulerFixtures(command: string): Record<string, string>[] {
   const workflow = (run: string) => ({

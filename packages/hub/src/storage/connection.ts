@@ -16,6 +16,9 @@ export interface ListenerStorageConfig {
     readonly generation: number;
     readonly manifestDigest: string;
   };
+  /** The IDs of the repositories and teams that a named registry binds. What
+   * the store holds of them decides nothing. */
+  readonly registrySources?: readonly string[];
 }
 
 export type StorageRefusal =

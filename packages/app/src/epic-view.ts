@@ -32,6 +32,7 @@ import {
   recordTitle,
   statusBadges,
 } from "./record-presentation.ts";
+import { repoName } from "./repo.ts";
 import { relayHref } from "./routes.ts";
 
 function diagram(
@@ -455,7 +456,7 @@ export class EpicView {
         h(
           "li",
           "",
-          h("p", "mono", row.repoId, " · ", recordId(row)),
+          h("p", "mono", repoName(row.repoId, true), " · ", recordId(row)),
           recordTitle(row, relayHref("epic", row.workId, id)),
           statusBadges(row, state.now),
           pullFacts(row),

@@ -151,9 +151,19 @@ Detailed specifications for Boundaries 1, 2 and 3. See
 
 - **Disposition / Scope:** `new` · `cutover`
 - **Owner:** `dispatcher` / `harness` / `hub`
-- **Sender → Recipient / Audience:** Every publication entry point (hub, dispatcher, standalone local harness) → Owner-controlled forge/tracker mode registry · `outbound`
+- **Sender → Recipient / Audience:** Every publication entry point (hub, dispatcher, standalone local harness) → Owner-controlled forge/tracker mode registry · `outbound`; or the hub → its own store, with no request
 - **Hub instance / Subject:** Stable `(forgeId, repoId)` or `(trackerInstanceId, trackerNamespace, itemId)`
-- **Permission:** Read access to the organization's trusted forge/tracker mode registry
+- **Permission:** For a source that a registry binds, read access to that registry. For one that the hub's own store binds, none outside the hub: only the hub reads its store
+- **Where the answer is:** One place per source. A registry that the operator's
+  configuration names for the owner always decides alone, and a missing or
+  unreadable one fails closed. Without such an entry the hub's own store decides
+  for each owner it holds a binding of. For any other owner the hub looks for the
+  conventional registry below. A confirmed `404` there means that this hub does not serve the source; it is never
+  proof that the source is unmanaged. A store binding is a
+  `ModeRecord` as below, and holds only while its owner is confirmed for the
+  current `recoveryEpoch`: a restore ends the confirmation, and only an operator
+  gives it again. Other callers cannot read a hub's store
+  ([ADR-0035](../../docs/adr/ADR-0035-a-hub-keeps-its-bindings-until-an-owner-adds-a-registry.md)).
 - **Registry location, format and unambiguous proof of unmanaged status:**
   - **Discovery (never from repository checkout):** Each forge organization or
     personal namespace may host one protected, append-only registry repository
@@ -649,6 +659,16 @@ and disables the corresponding action. Never infer permission from a field.
   Treat `mergeCommand` as display text only. Never offer this merge, sent
   with a token the browser holds, on a phone. A merge the Hub carries out
   ([merge-from-dashboard.md](../merge-from-dashboard.md)) may be asked for there.
+- **Times.** `agentStartedAtMs` and `agentEndedAtMs` say when the agent of the
+  newest attempt ran, from the host's `launch-started` and `launch-exited`
+  proofs. A pull request without an attempt of its own tells of the attempt
+  that opened it. A grant or an admission is no start, so without the proof
+  the field is left out, never sent as zero. A start without an end is a
+  running agent only while `state` is `running`. `approvalAskedAtMs` says
+  since when a result waits for approval, and is left out once it does not.
+  Send all three only to a viewer who may see the attempt's host and whose
+  HTTP request accepts `application/json; profile="urn:jig:work-timing"`.
+  Readers may ask an earlier Hub with this header and receive rows without times.
 - **Inbox.** For an actionable `needs-decision` card, project `decision`
   with matching `occurrenceId` and `questionDigest`, the station address
   (`receiver`), decision `key`, typed `destination` (pull in the card's
