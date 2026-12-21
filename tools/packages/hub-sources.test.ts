@@ -548,7 +548,11 @@ test("a token that ended sends nothing, and the Hub reads again soon after its r
   // The answer of the delivery's own check is still good for a moment.
   await using _running = hub.intake.start();
   await hub.pass(() => gap(hub.db).status === "open", 60_000);
-  await hub.clock.advance(600_000);
+  // Give each renewal check time to settle before the clock reaches the next.
+  for (let elapsed = 0; elapsed < 600_000; elapsed += 1_000) {
+    await hub.clock.advance(1_000);
+    await hub.settle();
+  }
   expect(hub.sent).toEqual([]);
 
   renew(3_600);
