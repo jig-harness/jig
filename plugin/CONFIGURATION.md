@@ -364,27 +364,28 @@ know, and an older dispatcher then waits for approval before it publishes.
 
 ### Publishing
 
-A finished pickup on the hosted Hub opens its draft pull request at once,
-unless it changes a path in the fixed approval list or one matched by
+A finished pickup on the hosted Hub opens its draft pull request at once, unless
+it changes a path in the fixed approval list or one matched by
 `pull_requests.publish.protected_paths` in `.config/jig.yaml` on the branch the
-pull request goes into. Dashboard merges use the same fixed list
-(`packages/protocol/src/protected-paths.ts`), matched without regard to letter
-case: `.github/**`, `.config/**`, any `CODEOWNERS`, `action.yml`,
-`action.yaml`, `.gitmodules`, `.mcp.json` or `hooks.json`, any symbolic link or
-submodule, git hook and hook-manager paths (`.githooks/`, `.husky/`,
-`.lefthook/`, Lefthook, `pre-commit`, Overcommit, `rusty-hook` and
-`simple-git-hooks` files), agent and editor folders at any depth (`.claude/`,
-`.codex/`, `.cursor/`, `.gemini/`, `.agents/`, `.opencode/`, `.vscode/` and
-their peers), and every `hooks/` folder. The one exception: a regular
-JavaScript, TypeScript, Vue or Svelte file in a `hooks/` folder below `src/` or
-`app/` (such as `apps/web/src/hooks/use-auth.ts`; not `.mjs`, `.cjs`, `.mts` or
-`.cts`) without the executable bit, unless its path has a git hook name, a
-hidden folder, a `script`, `scripts`, `tool`, `tools`, `git`, `ci` or `bin`
-folder, or a folder whose name contains `plugin`, `extension` or an agent's name
-(`claude`, `codex`, `cursor`, `gemini`, `opencode`). Neither list sees what a
-hook, an agent setting or a package script calls, or a local `core.hooksPath`:
-list such files, and scripts that branch-push workflows run, in
-`pull_requests.publish.protected_paths` and
+pull request goes into. Dashboard merges use the same fixed list, matched
+without regard to letter case: `.github/**`, `.config/**`, any `CODEOWNERS`,
+`action.yml`, `action.yaml`, `.gitmodules`, `.mcp.json` or `hooks.json`, git
+hook and hook-manager paths (`.githooks/`, `.husky/`, `.lefthook/`, Lefthook,
+`pre-commit`, Overcommit, `rusty-hook` and `simple-git-hooks` files), agent and
+editor folders at any depth (`.claude/`, `.codex/`, `.cursor/`, `.gemini/`,
+`.agents/`, `.opencode/`, `.vscode/` and their peers), and every `hooks/`
+folder. The one exception: a regular JavaScript, TypeScript, Vue or Svelte file
+in a `hooks/` folder below `src/` or `app/` (such as
+`apps/web/src/hooks/use-auth.ts`; not `.mjs`, `.cjs`, `.mts` or `.cts`) without
+the executable bit, unless its path has a git hook name, a hidden folder, a
+`script`, `scripts`, `tool`, `tools`, `git`, `ci` or `bin` folder, or a folder
+whose name contains `plugin`, `extension` or an agent's name (`claude`, `codex`,
+`cursor`, `gemini`, `opencode`). Publishing also waits for any symbolic link or
+submodule, wherever it lies. The dashboard reads file modes only for such source
+files and for paths that an exclusion names, and exempts no renamed one. Neither
+place sees what a hook, an agent setting or a package script calls, or a local
+`core.hooksPath`: list such files, and scripts that branch-push workflows run,
+in `pull_requests.publish.protected_paths` and
 `pull_requests.merge.protected_paths`.
 
 The publisher reads the committed regular file `.config/jig.yaml` on the base

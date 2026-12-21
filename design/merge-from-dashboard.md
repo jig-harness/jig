@@ -129,8 +129,8 @@ the workflows, hooks, credential and provider files, merge code and
 one fixed list (`packages/protocol/src/protected-paths.ts`, described in
 `plugin/CONFIGURATION.md` § Publishing): `.github/**`, `.config/**`, hook and
 agent paths, and every `hooks/` folder except regular web source files below
-`src/` or `app/`, proven regular from both trees and never renamed. A check verifies that Jig's own
-list contains the exclusions named in ADR-0030. While the list cannot be read,
+`src/` or `app/`. The dashboard proves them regular from both trees and exempts
+no renamed file. A check verifies that Jig's own list contains the exclusions named in ADR-0030. While the list cannot be read,
 nothing merges.
 
 On `hub-1.0`, regular Markdown under `packages/hub`, `packages/front` and
