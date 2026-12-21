@@ -667,6 +667,21 @@ jobs:
           # The other cases need no database and would pass if one of these
           # were skipped or renamed away.
           for walk in \
+            "review repair with a recorded base SHA: advance" \
+            "review repair with a recorded base SHA: rewrite" \
+            "review repair with a recorded base SHA: retarget" \
+            "a conflict never launches an agent for a stale offer" \
+            "a conflict never launches an agent for a base advance during admission" \
+            "a conflict never launches an agent for a retarget during admission" \
+            "a round waits when the live policy newly protects its file during the agent run" \
+            "a round waits when the live policy newly protects its file after push admission" \
+            "a repair against an advancing base pushes at most once when killed before reservation" \
+            "a repair against an advancing base pushes at most once when killed before consume" \
+            "a repair against an advancing base pushes at most once when killed after consume" \
+            "a repair against an advancing base pushes at most once when killed after handover" \
+            "a repair against an advancing base pushes at most once when killed after push" \
+            "a repair against an advancing base pushes at most once when killed before reconciliation" \
+            "a repair against an advancing base pushes at most once when killed before reporting the result" \
             "open Relay, try login and work, stop during a held request and restart" \
             "take signed deliveries on the installed Hub, read their items and hold what it cannot read" \
             "take an enrolled connector's reports on the installed Hub, and nothing its grant does not cover" \
