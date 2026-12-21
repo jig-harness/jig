@@ -3,7 +3,9 @@
 // permission rests on what still holds when it is given.
 import { strict as assert } from "node:assert";
 import { expect, spyOn, test } from "bun:test";
-import { DAY, NOW, revocationOf } from "./files-fixture.ts";
+import { canonicalDigest } from "../../../packages/protocol/src/effect-journal.ts";
+import { HUB_SCHEMA_VERSION } from "../../../packages/hub/src/storage/version.ts";
+import { DAY, manifestOf, NOW, revocationOf } from "./files-fixture.ts";
 import {
   HOUR,
   installed,
@@ -225,6 +227,9 @@ test("nor can a dispatcher whose every release is revoked", async () => {
   await using world = await openRollout();
   const { second, release, files, transition } = world;
   const { sourceManifestDigest, targetManifestDigest } = transition;
+  // A release that changed other packages lists the same dispatcher.
+  const { dispatcher } = old;
+  const later = manifestOf({ ...next, dispatcher }, 3, HUB_SCHEMA_VERSION);
   const revoke = (sequence: number, manifest: string) =>
     world.add(
       release.revocation(
@@ -239,7 +244,10 @@ test("nor can a dispatcher whose every release is revoked", async () => {
   // The release that it does not belong to says nothing about it.
   expect(await revoke(2, targetManifestDigest)).toEqual(ok);
   await second.host.restart();
+  expect(await world.add(release.manifest(later))).toEqual(ok);
   expect(await revoke(3, sourceManifestDigest)).toEqual(ok);
+  await second.host.restart();
+  expect(await revoke(4, canonicalDigest(later))).toEqual(ok);
   await expect(second.host.restart()).rejects.toMatchObject({
     code: "version-incompatible",
   });
