@@ -281,11 +281,11 @@ Jig is built with its own tools:
 
 What a part is held to follows from who writes it and who runs it:
 
-| Kind of code                                                                                                      | Written by                            | Read or run at run time by                                                                                                         | Held to                                                                                                                                                                                                                                                                                                                                                        |
-| ----------------------------------------------------------------------------------------------------------------- | ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Loop control and machine tools: `packages/harness/src/gc/`, `packages/harness/src/skills/drive-pr/` and the gates | models, during development            | scripts only                                                                                                                       | the test rules in [AGENTS.md](AGENTS.md) (a test seen to fail before its pass is trusted); for `drive-pr`, a deadline on every outbound call ([plugin/AGENTS.md](plugin/AGENTS.md#changing-drive-pr)); and the safety contracts the [mechanism map](plugin/MECHANISMS.md) states for each subsystem, such as keeping a resource whose identity cannot be read  |
-| Skill instructions: `SKILL.md`, references, lens files, the arbiter's definition                                  | models and people, during development | models: a skill's description every session, its `SKILL.md` when the skill runs, a reference when `SKILL.md` sends the agent there | the context budget; for skill files, the skill-authoring counts [the ratchet](#the-ratchet) keeps from growing (the arbiter's definition, `plugin/agents/review-arbiter.md`, is not a skill file and is outside them); and, for `drive-pr` alone, tests that its scripts' exit codes and its prose agree (`tools/drive-pr/__tests__/terminal-states*.test.ts`) |
-| A consuming repository's own code and records                                                                     | models, at run time                   | that repository's gates and reviewers                                                                                              | that repository's gates, review rounds, and a person's merge                                                                                                                                                                                                                                                                                                   |
+| Kind of code | Written by | Read or run at run time by | Held to |
+|--------------|------------|----------------------------|---------|
+| Loop control and machine tools: `packages/harness/src/gc/`, `packages/harness/src/skills/drive-pr/` and the gates | models, during development | scripts only | the test rules in [AGENTS.md](AGENTS.md) (a test seen to fail before its pass is trusted); for `drive-pr`, a deadline on every outbound call ([plugin/AGENTS.md](plugin/AGENTS.md#changing-drive-pr)); and the safety contracts the [mechanism map](plugin/MECHANISMS.md) states for each subsystem, such as keeping a resource whose identity cannot be read |
+| Skill instructions: `SKILL.md`, references, lens files, the arbiter's definition | models and people, during development | models: a skill's description every session, its `SKILL.md` when the skill runs, a reference when `SKILL.md` sends the agent there | the context budget; for skill files, the skill-authoring counts [the ratchet](#the-ratchet) keeps from growing (the arbiter's definition, `plugin/agents/review-arbiter.md`, is not a skill file and is outside them); and, for `drive-pr` alone, tests that its scripts' exit codes and its prose agree (`tools/drive-pr/__tests__/terminal-states*.test.ts`) |
+| A consuming repository's own code and records | models, at run time | that repository's gates and reviewers | that repository's gates, review rounds, and a person's merge |
 
 ## Toolchain
 
@@ -645,7 +645,7 @@ route that sends the programme's items to it.
 
 ### Known failures on the nightly run
 
-The nightly run holds its tests against a _known-failure baseline_
+The nightly run holds its tests against a *known-failure baseline*
 ([GLOSSARY.md](GLOSSARY.md)), `.config/nightly-baseline.yaml`: the tests that
 fail on macOS or Windows today, grouped by platform, each group with the
 reason and the issue that owns the fix. Each test step of the nightly names
@@ -672,7 +672,7 @@ nightly reports it stale; add one only for a test that already fails on
 platform because the platform lacks what it needs is skipped through the
 shared skip helpers (`lib/test-helpers/windows-skip.ts`) instead. A test's
 name is bun's: its file from the repository root and its `describe` titles
-and its own joined by `>`; a hook failing outside a test is `(unnamed)`,
+and its own joined by ` > `; a hook failing outside a test is `(unnamed)`,
 recorded with the text its failure message holds
 (`{ name: "(unnamed)", failure: "EBUSY: resource busy or locked" }`), so it
 excuses hook failures in that scope whose message contains the recorded text.
@@ -699,13 +699,13 @@ shared format with GitHub annotations, and their exception lists
 need a reason per group and fail on an entry that suppresses nothing. Where a gate does not yet
 meet a rule:
 
-| Gate                                                                                                                           | Rule not yet met                                                                                                                                          | Why                                                                                                                        |
-| ------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `check-licences`, `check-changelog`, `check-audit-fit`, `change-areas --check`, `review-risk --check`, `check-workflow-safety` | Findings name no rule and are not annotated in CI                                                                                                         | Their messages already name the file and the fix in prose; moving them to the shared format is open work                   |
-| `check-instruction-paths`                                                                                                      | Findings name no rule or fix                                                                                                                              | It reports through M2's referenced-paths check, whose output format belongs to M2                                          |
-| `check-schedules-declared`                                                                                                     | Findings name no rule and no file or line, and are not annotated in CI                                                                                    | It reports through M11's heartbeat check (`UNDECLARED <id> …`), whose output format belongs to M11                         |
-| The ratchet (`bun run quality`)                                                                                                | A missing merge base passes locally, reported as skipped                                                                                                  | So the pre-push hook works in a shallow clone; CI, the authority, exits 2                                                  |
-| Unused code (`bun run deadcode`, fallow)                                                                                       | Entry points are declared by folder pattern in `.fallowrc.jsonc` (the scripts, tools, skill scripts and reference gates folders) rather than file by file | Those folders hold the scripts a hook, CI, a skill or a reader runs by path; listing each from its invocation is open work |
+| Gate | Rule not yet met | Why |
+|------|------------------|-----|
+| `check-licences`, `check-changelog`, `check-audit-fit`, `change-areas --check`, `review-risk --check`, `check-workflow-safety` | Findings name no rule and are not annotated in CI | Their messages already name the file and the fix in prose; moving them to the shared format is open work |
+| `check-instruction-paths` | Findings name no rule or fix | It reports through M2's referenced-paths check, whose output format belongs to M2 |
+| `check-schedules-declared` | Findings name no rule and no file or line, and are not annotated in CI | It reports through M11's heartbeat check (`UNDECLARED <id> …`), whose output format belongs to M11 |
+| The ratchet (`bun run quality`) | A missing merge base passes locally, reported as skipped | So the pre-push hook works in a shallow clone; CI, the authority, exits 2 |
+| Unused code (`bun run deadcode`, fallow) | Entry points are declared by folder pattern in `.fallowrc.jsonc` (the scripts, tools, skill scripts and reference gates folders) rather than file by file | Those folders hold the scripts a hook, CI, a skill or a reader runs by path; listing each from its invocation is open work |
 
 ### Jig's own supply chain
 
@@ -1095,8 +1095,8 @@ turn-budget hook's registration. The plugin's launcher lives in `plugin/runtime/
   `4`. The harness's installer writes
   [the files it reads](plugin/RECORDS.md#the-standalone-harness-installation),
   so a change to their form changes both sides and that page together.
-  A host whose command and timer an earlier plugin wrote can replace both by
-  installing a published harness with `--bun <absolute path>`.
+A host whose command and timer an earlier plugin wrote can replace both by
+installing a published harness with `--bun <absolute path>`.
 
 ## Releasing the plugin
 
@@ -1177,7 +1177,8 @@ uses that environment, loads its code from current main and mints a separate
 read-only token of the same App; it changes no host settings. When the
 workflow cannot push (the App was uninstalled, its key revoked, or the ruleset
 no longer names it), the notes wait on `main` and nothing is lost: restore it
-(and the trigger, while releases are paused), and the next push to `main` writes every waiting note as one release.
+(and the trigger, while releases are paused), and the next push to `main`
+writes every waiting note as one release.
 `bun scripts/release.ts --dry-run` shows locally what the next run writes. A release cannot go through a pull request instead: the gates refuse a
 branch that moves the version or writes a release section, which only the
 release step may.
