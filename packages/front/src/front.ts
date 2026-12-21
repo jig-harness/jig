@@ -8,8 +8,15 @@ import {
   type Server,
   type ServerResponse,
 } from "node:http";
+import {
+  isSignInPath,
+  OFFER_PATH,
+  type SignInOptions,
+  signInOffer,
+  signInStep,
+} from "./github-sign-in.ts";
 
-export interface FrontOptions {
+export interface FrontOptions extends SignInOptions {
   /** The Hub's `feed` listener. */
   readonly hubUrl: string;
   /** The address people open, which is also the Hub's `dashboardOrigin`. */
@@ -188,6 +195,11 @@ export function serveThrough(
     // The page may have gone away while Tailscale was asked.
     if (reply.destroyed) return;
     if (!person) return answer(reply, 403, way.nobody);
+    const [asked = ""] = (incoming.url ?? "").split("?");
+    if (incoming.method === "POST" && isSignInPath(asked))
+      return signInStep(options, incoming, reply, asked, headers.origin);
+    if (incoming.method === "GET" && asked === OFFER_PATH)
+      return signInOffer(options, reply);
     const path = served(incoming.method, incoming.url);
     if (!path) return answer(reply, 404, "Not found.");
     return passOn(options, incoming, reply, path, headers, person);
