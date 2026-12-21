@@ -2,6 +2,7 @@
 // teams the Hub reads, the registries that bind them, and the files that hold
 // each source's secrets. A problem names the field, never its value.
 import { createPrivateKey, sign } from "node:crypto";
+import { resolve } from "node:path";
 import {
   type ConfiguredRegistry,
   parseRegistryConfiguration,
@@ -30,6 +31,8 @@ export const GITHUB_FORGE = "github.com";
 const LABEL = /^(?=.{1,64}$)[^\s\p{Cc}](?:[^\p{Cc}]*[^\s\p{Cc}])?$/u;
 /** Every source adds to the time a verified binding is reused. */
 const MAX_SUBJECTS = 50;
+/** Each owner takes two breaker keys, and one Hub registers 64 at most. */
+const MAX_OWNERS = 20;
 const MAX_CHECKPOINT_KEYS = 50;
 const MAX_CALLS_PER_HOUR = 100_000;
 /** The old and the new one, while a source changes over. */
@@ -38,8 +41,14 @@ const MIN_SECRET_LENGTH = 16;
 
 interface SourceAccess {
   readonly webhookSecretFiles: readonly string[];
-  readonly tokenFile: string;
   readonly callsPerHour: number;
+}
+
+/** A GitHub owner this Hub reads for, and the one file that holds its
+ * credential. Nothing of another owner is ever read with it. */
+export interface GithubOwner {
+  readonly ownerId: string;
+  readonly tokenFile: string;
 }
 
 /** A key that may sign the checkpoints of one owner's registry. */
@@ -50,17 +59,19 @@ export interface OwnerCheckpointKey extends Readonly<CheckpointPublicKey> {
 export interface SourcesConfig {
   readonly registries: readonly ConfiguredRegistry[];
   readonly checkpointKeys: readonly OwnerCheckpointKey[];
-  readonly registryTokenFile: string;
+  /** One credential for every registry. Left out when the GitHub source names
+   * its owners: then each owner's token file also reads that owner's registry. */
+  readonly registryTokenFile?: string;
   readonly github?: SourceAccess & {
+    /** Every owner of a repository, each with its own credential. */
+    readonly owners: readonly GithubOwner[];
     readonly repositories: readonly GithubRepository[];
     /** An open issue with this label may be offered without a command. */
     readonly pickupLabel?: string;
     readonly app?: { readonly id: string; readonly privateKeyFile: string };
   };
-  readonly linear?: {
-    readonly webhookSecretFiles: readonly string[];
+  readonly linear?: SourceAccess & {
     readonly tokenFile: string;
-    readonly callsPerHour: number;
     readonly organizationId: string;
     readonly teamIds: readonly string[];
     /** An open Linear issue with this label may be offered without a command. */
@@ -72,7 +83,7 @@ export interface SourcesConfig {
 
 const same = (value: string) => value;
 
-const ACCESS = ["webhookSecretFiles", "tokenFile", "callsPerHour"];
+const ACCESS = ["webhookSecretFiles", "callsPerHour"];
 
 function callsPerHourOf(callsPerHour: unknown): number {
   if (
@@ -93,7 +104,6 @@ function access(input: Record<string, unknown>): SourceAccess {
       path,
       same,
     ),
-    tokenFile: path(input.tokenFile),
     callsPerHour: callsPerHourOf(input.callsPerHour),
   };
 }
@@ -125,11 +135,65 @@ function githubApp(value: unknown) {
   return { id: value.id, privateKeyFile: path(value.privateKeyFile) };
 }
 
+function githubOwner(value: unknown): GithubOwner {
+  exact(value, ["ownerId", "tokenFile"]);
+  return {
+    ownerId: contractId(value.ownerId, "owner ownerId"),
+    tokenFile: path(value.tokenFile),
+  };
+}
+
+/** The credential of each owner: one `tokenFile` serves one owner, and
+ * `owners` names a file for each. No owner answers for another. */
+function githubOwners(
+  { tokenFile, owners }: Record<string, unknown>,
+  repositories: readonly GithubRepository[],
+): readonly GithubOwner[] {
+  if ((tokenFile === undefined) === (owners === undefined))
+    return fail("The github source names either tokenFile or owners");
+  const ownerIds = [...new Set(repositories.map(({ ownerId }) => ownerId))];
+  if (owners === undefined) {
+    const [ownerId = "", ...more] = ownerIds;
+    return more.length === 0
+      ? [{ ownerId, tokenFile: path(tokenFile) }]
+      : fail("One tokenFile reads one owner's repositories: name owners");
+  }
+  const named = list(
+    owners,
+    "owners",
+    MAX_OWNERS,
+    githubOwner,
+    ({ ownerId }) => ownerId,
+  );
+  // One file would carry one credential for two owners.
+  return new Set(named.map(({ tokenFile }) => resolve(tokenFile))).size ===
+    named.length
+    ? named
+    : fail("Two GitHub owners name the same tokenFile");
+}
+
+/** The file of the owner's credential. An owner without one is refused, and no
+ * other owner's file answers for it. */
+export function ownerTokenFile(
+  owners: readonly GithubOwner[],
+  ownerId: string,
+): string {
+  return (
+    owners.find((owner) => owner.ownerId === ownerId)?.tokenFile ??
+    fail(`No token file for GitHub owner ${ownerId}`)
+  );
+}
+
+/** The file that reads the registry of this owner. */
+export const registryTokenFile = (
+  { registryTokenFile: shared, github }: SourcesConfig,
+  ownerId: string,
+): string => shared ?? ownerTokenFile(github?.owners ?? [], ownerId);
+
 function githubSource(value: unknown) {
-  const { pickupLabel, app, ...source } = Object(value) as Record<
-    string,
-    unknown
-  >;
+  const { pickupLabel, app, tokenFile, owners, ...source } = Object(
+    value,
+  ) as Record<string, unknown>;
   exact(source, [...ACCESS, "repositories"]);
   const repositories = list(
     source.repositories,
@@ -140,8 +204,11 @@ function githubSource(value: unknown) {
   );
   if (app !== undefined && repositories.length !== 1)
     return fail("GitHub delivery repair requires one repository");
+  const named = githubOwners({ tokenFile, owners }, repositories);
+  for (const { ownerId } of repositories) ownerTokenFile(named, ownerId);
   return {
     ...access(source),
+    owners: named,
     repositories,
     ...(app === undefined ? {} : { app: githubApp(app) }),
     ...(pickupLabel === undefined
@@ -245,30 +312,25 @@ function checkpointKeys(
     : fail("A checkpoint key names an owner without a registry");
 }
 
-export function readSources(value: unknown): SourcesConfig {
-  if (!value || typeof value !== "object" || Array.isArray(value))
-    return fail("Invalid sources");
-  const {
-    github,
-    linear,
-    checkpointKeys: keys,
-    ...shared
-  } = value as Record<string, unknown>;
-  exact(shared, ["registries", "registryTokenFile"]);
-  if (github === undefined && linear === undefined)
-    return fail("The sources name neither github nor linear");
-  const named = registries(shared.registries);
-  const forge = github === undefined ? undefined : githubSource(github);
-  const config: SourcesConfig = {
-    registries: named,
-    checkpointKeys: checkpointKeys(keys, [
-      ...named.map(({ location }) => location.ownerId),
-      ...(forge?.repositories ?? []).map(({ ownerId }) => ownerId),
-    ]),
-    registryTokenFile: path(shared.registryTokenFile),
-    ...(forge === undefined ? {} : { github: forge }),
-    ...(linear === undefined ? {} : { linear: linearSource(linear) }),
-  };
+/** The registries' own token file. With `owners` in github, each owner's file
+ * reads its registry instead. */
+function sharedRegistryFile(
+  github: unknown,
+  shared: unknown,
+): Pick<SourcesConfig, "registryTokenFile"> {
+  const byOwner = Object.hasOwn(Object(github), "owners");
+  if (byOwner !== (shared === undefined))
+    return fail(
+      byOwner
+        ? "With github owners, each owner's tokenFile reads its registry: leave out registryTokenFile"
+        : "Missing registryTokenFile",
+    );
+  return byOwner ? {} : { registryTokenFile: path(shared) };
+}
+
+/** What Linear needs of the rest: a registry, and the repositories its teams
+ * map to. */
+function checkLinear(config: SourcesConfig): void {
   const organization = config.linear?.organizationId;
   // The convention says nothing about a tracker, so its registry is named.
   if (
@@ -277,14 +339,44 @@ export function readSources(value: unknown): SourcesConfig {
       location.trackerInstanceIds.includes(organization),
     )
   )
-    return fail("No registry holds the Linear organization");
+    fail("No registry holds the Linear organization");
   const knownRepos = new Set(
     (config.github?.repositories ?? []).map(({ repositoryId }) => repositoryId),
   );
   for (const repoId of Object.values(config.linear?.teamRepositories ?? {})) {
     if (!knownRepos.has(repoId))
-      return fail("teamRepositories names an unconfigured repository");
+      fail("teamRepositories names an unconfigured repository");
   }
+}
+
+export function readSources(value: unknown): SourcesConfig {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    return fail("Invalid sources");
+  const {
+    github,
+    linear,
+    checkpointKeys: keys,
+    registryTokenFile: shared,
+    ...rest
+  } = value as Record<string, unknown>;
+  exact(rest, ["registries"]);
+  if (github === undefined && linear === undefined)
+    return fail("The sources name neither github nor linear");
+  const named = registries(rest.registries);
+  const forge = github === undefined ? undefined : githubSource(github);
+  const registryFile = sharedRegistryFile(github, shared);
+  const config: SourcesConfig = {
+    registries: named,
+    checkpointKeys: checkpointKeys(keys, [
+      ...named.map(({ location }) => location.ownerId),
+      ...(forge?.repositories ?? []).map(({ ownerId }) => ownerId),
+    ]),
+    ...registryFile,
+    ...(forge === undefined ? {} : { github: forge }),
+    ...(linear === undefined ? {} : { linear: linearSource(linear) }),
+  };
+  for (const { location } of named) registryTokenFile(config, location.ownerId);
+  checkLinear(config);
   return config;
 }
 
@@ -368,10 +460,15 @@ function appToken({
 
 /** Read the webhook secrets, and prove that every token can be read. */
 export function readSourceSecrets(config: SourcesConfig): SourceSecrets {
-  const { github, linear, registryTokenFile } = config;
-  storedToken(registryTokenFile);
-  if (github) storedToken(github.tokenFile);
+  const { github, linear, registryTokenFile: shared } = config;
+  if (shared !== undefined) storedToken(shared);
   if (linear) storedToken(linear.tokenFile, 0o600);
+  // A link or a copy would give one owner's credential to another as well.
+  const owners = (github?.owners ?? []).map(
+    ({ tokenFile }) => storedToken(tokenFile).token,
+  );
+  if (new Set(owners).size !== owners.length)
+    fail("Two GitHub owners have the same token");
   return {
     ...(github?.app === undefined
       ? {}

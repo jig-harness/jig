@@ -65,15 +65,20 @@ export function refuseUnknownRequests(): void {
   });
 }
 
-/** A registry repository with no commits, its `main` protected unless asked otherwise. */
+/** A registry repository with no commits, its `main` protected unless asked
+ * otherwise. `location` makes it another owner's. */
 export function githubRegistry(
-  options: { protected?: boolean; ownerType?: "Organization" | "User" } = {},
+  options: {
+    protected?: boolean;
+    ownerType?: "Organization" | "User";
+    location?: RegistryLocation;
+  } = {},
 ): GitHubRegistry {
-  const { ownerType: type = "Organization" } = options;
+  const { ownerType: type = "Organization", location = LOCATION } = options;
   const repository = new FakeRepository({
     id: REPOSITORY_ID,
-    name: LOCATION.repository,
-    owner: { ...OWNER, type },
+    name: location.repository,
+    owner: { login: location.owner, id: Number(location.ownerId), type },
   });
   if (options.protected !== false) repository.addRuleset();
   const fake = new FakeGitHub([repository], CALLERS);
@@ -96,7 +101,7 @@ export function githubRegistry(
           wait: () => Promise.resolve(),
         }),
         registry: {
-          location: LOCATION,
+          location,
           repositoryId: String(REPOSITORY_ID),
           rulesetAttestations: attestations ?? [],
           ...registry,

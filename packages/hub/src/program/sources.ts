@@ -59,6 +59,14 @@ import { type RecoveredHubStorage, repoPartition } from "../storage/index.ts";
 import type { IssueSource } from "./issue-offers.ts";
 import { Refusal } from "./failure.ts";
 import {
+  byOwner,
+  forgeByOwner,
+  ownerKey,
+  ownerKeys,
+  readsOf,
+  registryApis,
+} from "./source-owners.ts";
+import {
   configuredSubjects,
   GITHUB_FORGE,
   readToken,
@@ -138,9 +146,11 @@ export function governance({
     backoff: BACKOFF,
     probeLeaseMs: PROBE_LEASE_MS,
   });
+  const perOwner = (base: string, destination: string) =>
+    ownerKeys(config, base).map((key) => entry(key, destination));
   const registry = createRegistry([
-    entry(KEYS.registry, "https://api.github.com"),
-    entry(KEYS.github, GRAPHQL_URL.github),
+    ...perOwner(KEYS.registry, "https://api.github.com"),
+    ...perOwner(KEYS.github, GRAPHQL_URL.github),
     entry(KEYS.deliveries, "https://api.github.com/app/hook/deliveries"),
     entry(KEYS.linear, GRAPHQL_URL.linear),
   ]);
@@ -159,8 +169,18 @@ export function governance({
       clock,
       trust,
       perHour: {
-        [KEYS.registry]: REGISTRY_CALLS_PER_HOUR,
-        [KEYS.github]: config.github?.callsPerHour ?? 0,
+        ...Object.fromEntries(
+          ownerKeys(config, KEYS.registry).map((key) => [
+            key,
+            REGISTRY_CALLS_PER_HOUR,
+          ]),
+        ),
+        ...Object.fromEntries(
+          ownerKeys(config, KEYS.github).map((key) => [
+            key,
+            config.github?.callsPerHour ?? 0,
+          ]),
+        ),
         [KEYS.deliveries]: 600,
         [KEYS.linear]: config.linear?.callsPerHour ?? 0,
       },
@@ -172,7 +192,9 @@ export function governance({
  * and the conventional one of every other repository owner. */
 export function bindings(
   { registries, github, checkpointKeys }: SourcesConfig,
-  api: ConstructorParameters<typeof GitHubRefStore>[0]["api"],
+  apiOf: (
+    ownerId: string,
+  ) => ConstructorParameters<typeof GitHubRefStore>[0]["api"],
   nowMs: () => number,
 ) {
   const keysOf = (owner: string) =>
@@ -181,7 +203,11 @@ export function bindings(
       .map(({ keyId, publicKey }) => ({ keyId, publicKey }));
   const named = registries.map((registry) =>
     createSourceBindings({
-      store: new GitHubRefStore({ api, registry, nowMs }),
+      store: new GitHubRefStore({
+        api: apiOf(registry.location.ownerId),
+        registry,
+        nowMs,
+      }),
       location: registry.location,
       nowMs,
       checkpointKeys: keysOf(registry.location.ownerId),
@@ -197,7 +223,7 @@ export function bindings(
     ...named,
     ...[...owners].map(([ownerId, owner]) =>
       conventionalBindings({
-        api,
+        api: apiOf(ownerId),
         owner,
         ownerId,
         nowMs,
@@ -230,10 +256,7 @@ function mappedLinearSource(
 }
 
 function buildLinearReader(
-  source: (
-    name: SourceName,
-    tokenFile: string,
-  ) => {
+  source: {
     governed: GovernedDependencies;
     key: string;
     scope: ReturnType<typeof createBoundScope>;
@@ -242,14 +265,13 @@ function buildLinearReader(
     requestId: typeof randomUUID;
   },
   github: SourcesConfig["github"],
-  linear: SourcesConfig["linear"],
+  linear: NonNullable<SourcesConfig["linear"]>,
 ) {
-  if (!linear) return undefined;
   const teamRepositories = new Map(
     Object.entries(linear.teamRepositories ?? {}),
   );
   return createLinearReader({
-    ...source("linear", linear.tokenFile),
+    ...source,
     organizationId: linear.organizationId,
     ...(teamRepositories.size > 0 ? { teamRepositories } : {}),
     ...(github
@@ -290,44 +312,32 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
     store: governed.store,
     requestId: randomUUID,
   };
-  const registry = createRegistryApi({
-    ...http,
-    governed,
-    key: KEYS.registry,
-    token: () => readToken(config.registryTokenFile),
-  });
+  const registry = registryApis(config, KEYS.registry, (owner) =>
+    createRegistryApi({ ...http, governed, ...owner }),
+  );
   const sources = configuredSubjects(config).map(configuredSource);
   const scope = createBoundScope({
     scope: createBindingScope({
-      registries: bindings(config, registry.api, nowMs),
+      registries: bindings(config, (owner) => registry(owner).api, nowMs),
       instanceId,
       reuse: { forMs: reuseFor(sources.length), nowMs },
     }),
     sources,
     storage,
   });
-  const checks: [key: string, check: SafeCheck][] = [
-    [KEYS.registry, registry.probe],
-  ];
-  const source = (name: SourceName, tokenFile: string) => {
-    const key = KEYS[name];
+  const checks: [key: string, check: SafeCheck][] = registry
+    .made()
+    .map(([key, { probe }]) => [key, probe]);
+  const source = (
+    name: SourceName,
+    key: string,
+    token: () => string | undefined,
+  ) => {
     const transport = createGraphqlTransport({
       ...http,
       source: name,
       key,
-      token: () => {
-        if (name !== "linear") return readToken(tokenFile);
-        try {
-          return readToken(tokenFile, 0o600);
-        } catch (error) {
-          onDefect({
-            stage: "read",
-            partition: "work",
-            cause: faultKind(error),
-          });
-          return undefined;
-        }
-      },
+      token,
     });
     checks.push([key, transport.probe]);
     return {
@@ -342,15 +352,46 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
   const { github, linear } = config;
   const githubReader =
     github &&
-    createGithubReader({
-      ...source("github", github.tokenFile),
-      forgeId: GITHUB_FORGE,
-      repositories: github.repositories,
-      comparisonFiles: true,
-      tracksReadiness: (repo, number) =>
-        storage.tracksPullReadiness(repo, number),
-    });
-  const linearReader = buildLinearReader(source, github, linear);
+    byOwner(
+      new Map(
+        github.owners.map(({ ownerId }) => [
+          ownerId,
+          createGithubReader({
+            ...source(
+              "github",
+              ownerKey(config, KEYS.github, ownerId),
+              readsOf(config, ownerId),
+            ),
+            forgeId: GITHUB_FORGE,
+            repositories: github.repositories.filter(
+              (repository) => repository.ownerId === ownerId,
+            ),
+            comparisonFiles: true,
+            tracksReadiness: (repo, number) =>
+              storage.tracksPullReadiness(repo, number),
+          }),
+        ]),
+      ),
+      github.repositories,
+    );
+  const linearReader =
+    linear &&
+    buildLinearReader(
+      source("linear", KEYS.linear, () => {
+        try {
+          return readToken(linear.tokenFile, 0o600);
+        } catch (error) {
+          onDefect({
+            stage: "read",
+            partition: "work",
+            cause: faultKind(error),
+          });
+          return undefined;
+        }
+      }),
+      github,
+      linear,
+    );
   const readers = [
     ...(githubReader ? [githubReader] : []),
     ...(linearReader ? [linearReader] : []),
@@ -492,12 +533,16 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
     ...(github === undefined
       ? {}
       : {
-          forge: createRegistryApi({
-            ...http,
-            governed,
-            key: KEYS.github,
-            token: () => readToken(github.tokenFile),
-          }).api,
+          forge: forgeByOwner(
+            github.repositories,
+            (ownerId) =>
+              createRegistryApi({
+                ...http,
+                governed,
+                key: ownerKey(config, KEYS.github, ownerId),
+                token: readsOf(config, ownerId),
+              }).api,
+          ),
         }),
     handlers: {
       async github(request) {
