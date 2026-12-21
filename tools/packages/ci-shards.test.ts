@@ -193,6 +193,13 @@ test("discovery catches alternate test extensions, destructuring, namespace impo
       'const { "JIG_HUB_POSTGRES_TEST_URL": u } = process.env; void u;\n',
     "tools/packages/alias-env.test.ts":
       "const env = process.env; void env.JIG_HUB_POSTGRES_TEST_URL;\n",
+    "tools/packages/block-assign-alias.test.ts":
+      "let env: Record<string, string | undefined> = {}; { env = process.env; } void env.JIG_HUB_POSTGRES_TEST_URL;\n",
+    "tools/packages/tsx-beats-ts.tsx":
+      "export const flag = Boolean(process.env.JIG_HUB_POSTGRES_TEST_URL);\n",
+    "tools/packages/tsx-beats-ts.ts": "export const flag = false;\n",
+    "tools/packages/via-tsx-order.test.ts":
+      'import { flag } from "./tsx-beats-ts"; void flag;\n',
     "tools/packages/shadowed-alias.test.ts":
       "const env = process.env; void env.HOME; function f(env: Record<string, string>) { return env.JIG_HUB_POSTGRES_TEST_URL; } let m: Record<string, string | undefined> = process.env; m = {}; void m.JIG_HUB_POSTGRES_TEST_URL; void f;\n",
     "tools/packages/namespace_test.ts":
@@ -226,6 +233,7 @@ test("discovery catches alternate test extensions, destructuring, namespace impo
 
   expect(discoverPostgresPackageTests(dir)).toEqual([
     "tools/packages/alias-env.test.ts",
+    "tools/packages/block-assign-alias.test.ts",
     "tools/packages/destructured.spec.ts",
     "tools/packages/namespace_test.ts",
     "tools/packages/via-cycle-b.test.ts",
@@ -236,6 +244,7 @@ test("discovery catches alternate test extensions, destructuring, namespace impo
     "tools/packages/via-reexport.test.ts",
     "tools/packages/via-remapped-query.test.ts",
     "tools/packages/via-require.test.ts",
+    "tools/packages/via-tsx-order.test.ts",
   ]);
 
   // Syntax errors in test files are reported rather than silently skipped.

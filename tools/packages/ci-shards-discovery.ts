@@ -26,14 +26,15 @@ const POSTGRES_FIXTURE_SOURCES: Readonly<Record<string, ReadonlySet<string>>> =
 /** Dual-backend helpers that fall back to SQLite when JIG_HUB_POSTGRES_TEST_URL is unset. */
 const DUAL_BACKEND_FIXTURES = new Set(["tools/packages/hub-offers-fixture.ts"]);
 
+// Bun's local ESM resolution order (matching scripts/import-graph.ts).
 const MODULE_EXTENSIONS = [
-  ".ts",
   ".tsx",
-  ".mts",
-  ".cts",
-  ".js",
   ".jsx",
+  ".mts",
+  ".ts",
   ".mjs",
+  ".js",
+  ".cts",
   ".cjs",
 ];
 
@@ -48,7 +49,8 @@ const REMAPPED_EXTENSIONS: ReadonlyArray<readonly [string, readonly string[]]> =
 const PG_URL_ENV = "JIG_HUB_POSTGRES_TEST_URL";
 const RECOVERY_GATE_PREFIX = "tools/packages/hub-recovery-gate/";
 
-type EnvScope = Map<string, boolean>;
+type EnvCell = { isEnv: boolean };
+type EnvScope = Map<string, EnvCell>;
 
 const isIdent = (node: unknown, name: string): boolean =>
   isRecord(node) && node.type === "Identifier" && node.name === name;
@@ -68,7 +70,7 @@ const isEnvObject = (node: unknown, scope: EnvScope): boolean => {
     node.type === "Identifier" &&
     typeof node.name === "string"
   )
-    return scope.get(node.name) === true;
+    return scope.get(node.name)?.isEnv === true;
   if (!isRecord(node) || node.type !== "MemberExpression") return false;
   const root = isIdent(node.object, "process") || isIdent(node.object, "Bun");
   return root && propKeyName(node.property, Boolean(node.computed)) === "env";
@@ -105,7 +107,7 @@ function patternChildren(pattern: Record<string, unknown>): unknown[] {
 function bindPattern(pattern: unknown, scope: EnvScope, value: boolean): void {
   if (!isRecord(pattern)) return;
   if (pattern.type === "Identifier" && typeof pattern.name === "string") {
-    scope.set(pattern.name, value);
+    scope.set(pattern.name, { isEnv: value });
     return;
   }
   for (const child of patternChildren(pattern))
@@ -342,6 +344,17 @@ function enterScope(node: Record<string, unknown>, parent: EnvScope): EnvScope {
   return child;
 }
 
+const BRANCH_NODES = new Set([
+  "IfStatement",
+  "ConditionalExpression",
+  "SwitchStatement",
+  "TryStatement",
+  "LogicalExpression",
+  "FunctionDeclaration",
+  "FunctionExpression",
+  "ArrowFunctionExpression",
+]);
+
 function updateDeclaratorScope(
   node: Record<string, unknown>,
   scope: EnvScope,
@@ -351,10 +364,22 @@ function updateDeclaratorScope(
     node.id.type === "Identifier" &&
     typeof node.id.name === "string"
   ) {
-    scope.set(node.id.name, isEnvObject(node.init, scope));
+    scope.set(node.id.name, { isEnv: isEnvObject(node.init, scope) });
     return;
   }
   bindPattern(node.id, scope, false);
+}
+
+function updateAssignmentScope(
+  name: string,
+  isEnv: boolean,
+  scope: EnvScope,
+  inBranch: boolean,
+): void {
+  const cell = scope.get(name);
+  if (!cell) scope.set(name, { isEnv });
+  else if (!inBranch) cell.isEnv = isEnv;
+  else if (isEnv) cell.isEnv = true;
 }
 
 /** Whether `node` reads `JIG_HUB_POSTGRES_TEST_URL` or accesses a tracked namespace fixture in lexical scope. */
@@ -362,43 +387,55 @@ function hasEnvOrNamespaceUsage(
   node: unknown,
   namespaces: ReadonlyMap<string, ReadonlySet<string>>,
   scope: EnvScope,
+  inBranch = false,
 ): boolean {
   if (Array.isArray(node))
-    return node.some((n) => hasEnvOrNamespaceUsage(n, namespaces, scope));
+    return node.some((n) =>
+      hasEnvOrNamespaceUsage(n, namespaces, scope, inBranch),
+    );
   if (!isRecord(node)) return false;
+  const nextBranch = inBranch || BRANCH_NODES.has(String(node.type));
   if (SCOPE_NODES.has(String(node.type))) {
     const child = enterScope(node, scope);
     return Object.values(node).some((v) =>
-      hasEnvOrNamespaceUsage(v, namespaces, child),
+      hasEnvOrNamespaceUsage(v, namespaces, child, nextBranch),
     );
   }
   if (node.type === "VariableDeclarator") {
     const hit =
       isPostgresEnvRead(node, scope) ||
       isNamespaceAccess(node, namespaces, scope) ||
-      hasEnvOrNamespaceUsage(node.init, namespaces, scope);
+      hasEnvOrNamespaceUsage(node.init, namespaces, scope, nextBranch);
     updateDeclaratorScope(node, scope);
     return hit;
   }
   if (node.type === "AssignmentExpression") {
-    const hit = hasEnvOrNamespaceUsage(node.right, namespaces, scope);
+    const hit = hasEnvOrNamespaceUsage(
+      node.right,
+      namespaces,
+      scope,
+      nextBranch,
+    );
     if (
       isRecord(node.left) &&
       node.left.type === "Identifier" &&
       typeof node.left.name === "string"
     )
-      scope.set(
+      updateAssignmentScope(
         node.left.name,
         node.operator === "=" && isEnvObject(node.right, scope),
+        scope,
+        nextBranch,
       );
-    else if (hasEnvOrNamespaceUsage(node.left, namespaces, scope)) return true;
+    else if (hasEnvOrNamespaceUsage(node.left, namespaces, scope, nextBranch))
+      return true;
     return hit;
   }
   return (
     isPostgresEnvRead(node, scope) ||
     isNamespaceAccess(node, namespaces, scope) ||
     Object.values(node).some((v) =>
-      hasEnvOrNamespaceUsage(v, namespaces, scope),
+      hasEnvOrNamespaceUsage(v, namespaces, scope, nextBranch),
     )
   );
 }
