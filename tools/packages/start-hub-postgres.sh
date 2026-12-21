@@ -10,13 +10,13 @@
 #
 # Environment: HUB_POSTGRES_VERSION (image tag, default 18-alpine),
 # HUB_POSTGRES_NAME (container and network name prefix, default
-# jig-hub-postgres), HUB_POSTGRES_PORT (host port of the primary, default
-# 57432), HUB_POSTGRES_DEADLINE_SECONDS (each wait, default 60).
+# jig-hub-postgres), HUB_POSTGRES_PORT (override Docker's automatic host
+# port allocation), HUB_POSTGRES_DEADLINE_SECONDS (each wait, default 60).
 set -euo pipefail
 
 image="postgres:${HUB_POSTGRES_VERSION:-18-alpine}"
 name="${HUB_POSTGRES_NAME:-jig-hub-postgres}"
-port="${HUB_POSTGRES_PORT:-57432}"
+port="${HUB_POSTGRES_PORT:-}"
 deadline="${HUB_POSTGRES_DEADLINE_SECONDS:-60}"
 primary="$name-primary"
 standby="$name-standby"
@@ -70,6 +70,11 @@ docker run -d --name "$primary" --network "$name" -p "127.0.0.1:$port:5432" \
   -e POSTGRES_HOST_AUTH_METHOD=trust --tmpfs /var/lib/postgresql \
   "$image" -c wal_level=replica -c max_wal_senders=5 >&2 ||
   fail "could not start the primary"
+# Docker chooses and binds the host port together when the port is omitted.
+if ! binding=$(docker port "$primary" 5432/tcp) || [[ ! $binding =~ ^127\.0\.0\.1:[0-9]+$ ]]; then
+  fail "could not read the primary's published loopback port" "$binding"
+fi
+port="${binding##*:}"
 
 # The image's init phase listens on the socket only; a TCP query on 127.0.0.1
 # succeeds only once the real server is up.
