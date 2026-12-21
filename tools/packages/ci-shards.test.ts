@@ -16,7 +16,10 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { isRecord } from "../../lib/record.ts";
-import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
+import {
+  expectSpawnExit,
+  expectSpawnExited,
+} from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { load as loadYaml } from "../../lib/vendor/js-yaml.mjs";
 import {
   discoverPostgresPackageTests,
@@ -256,6 +259,14 @@ test("discovery catches alternate test extensions, destructuring, namespace impo
       'import type { provisionAnchor } from "./hub-program-install.ts"; export type T = typeof provisionAnchor;\n',
     "tools/packages/inline-type-only.test.ts":
       'import { type isSkipped } from "./local-pg-fixture.ts"; export type S = typeof isSkipped;\n',
+    "tools/packages/escaped-env.test.ts":
+      'const url = process.env["\\x4aIG_HUB_POSTGRES_TEST_URL"]; void url;\n',
+    "tools/packages/reexport-all-pg.test.ts":
+      'export * from "./recovery-log/postgres-fixture";\n',
+    "tools/packages/reexport-empty.test.ts":
+      'export {} from "./local-pg-fixture";\n',
+    "tools/packages/import-type-empty.test.ts":
+      'import type {} from "./local-pg-fixture";\n',
     "tools/packages/unrelated-import.test.ts":
       'import { provisionAnchor } from "./other.ts"; void provisionAnchor;\n',
     "tools/packages/other.ts": "export const provisionAnchor = 1;\n",
@@ -267,8 +278,11 @@ test("discovery catches alternate test extensions, destructuring, namespace impo
     "tools/packages/alias-env.test.ts",
     "tools/packages/block-assign-alias.test.ts",
     "tools/packages/destructured.spec.ts",
+    "tools/packages/escaped-env.test.ts",
     "tools/packages/loop-clear-alias.test.ts",
     "tools/packages/namespace_test.ts",
+    "tools/packages/reexport-all-pg.test.ts",
+    "tools/packages/reexport-empty.test.ts",
     "tools/packages/via-cycle-b.test.ts",
     "tools/packages/via-dir-index.test.ts",
     "tools/packages/via-dynamic-fixture.test.ts",
@@ -800,18 +814,42 @@ test("runShard refuses an unknown shard, a non-PostgreSQL shard, an empty URL, o
   ).toBe(1);
 });
 
-test("ci-shards --check and scripts/check-package-shards.ts pass as standalone CLIs", () => {
-  for (const args of [
-    [join(ROOT, "tools/packages/ci-shards.ts"), "--check"],
-    [join(ROOT, "scripts/check-package-shards.ts")],
-  ]) {
-    const result = Bun.spawnSync([process.execPath, ...args], {
-      cwd: ROOT,
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    expectSpawnExit(result, 0, args.join(" "));
-  }
+test("discovery skips full AST walks for plain modules and avoids repeating non-PostgreSQL subgraphs", () => {
+  const dir = tempDir();
+  writeFiles(dir, {
+    "tools/packages/shared-a.ts": 'export { b } from "./shared-b.ts";\n',
+    "tools/packages/shared-b.ts": "export const b = 42;\n",
+    "tools/packages/plain-1.test.ts":
+      'import { b } from "./shared-a.ts"; export const x = b;\n',
+    "tools/packages/plain-2.test.ts":
+      'import { b } from "./shared-a.ts"; export const y = b;\n',
+  });
+  const scanned = scanPostgresPackageTests(dir);
+  expect(scanned.files).toEqual([]);
+  expect(scanned.parseErrors).toEqual([]);
+  expect(scanned.stats.parsedFiles).toBe(4);
+  expect(scanned.stats.astWalks).toBe(0);
+  expect(scanned.stats.graphVisits).toBe(4);
+});
+
+test.concurrent("ci-shards --check passes as a standalone CLI", async () => {
+  const args = [join(ROOT, "tools/packages/ci-shards.ts"), "--check"];
+  const proc = Bun.spawn([process.execPath, ...args], {
+    cwd: ROOT,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  await expectSpawnExited(proc, 0, args.join(" "));
+});
+
+test.concurrent("scripts/check-package-shards.ts passes as a standalone CLI", async () => {
+  const args = [join(ROOT, "scripts/check-package-shards.ts")];
+  const proc = Bun.spawn([process.execPath, ...args], {
+    cwd: ROOT,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  await expectSpawnExited(proc, 0, args.join(" "));
 });
 
 test("a newly discovered PostgreSQL file runs whole in one half and omissions fail", () => {
