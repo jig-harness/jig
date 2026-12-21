@@ -317,14 +317,16 @@ export function createSourceRefresher(
       idle.map((target) => storage.captureSourceTarget(target)),
     );
     const answers = captured.then(() => read(idle));
+    // When capture itself fails, no attempt reaches the shared read.
+    void answers.catch(() => undefined);
     return Promise.all(
       idle.map((target, index) =>
         share(target, async (began) => {
-          const answer = (await answers)[index];
           const known = (await captured)[index];
-          if (!known || !answer) return OVERTAKEN;
+          if (!known) return OVERTAKEN;
           began(known);
-          return (await settle(known, answer)) ?? OVERTAKEN;
+          const answer = (await answers)[index];
+          return (answer && (await settle(known, answer))) ?? OVERTAKEN;
         }),
       ),
     );

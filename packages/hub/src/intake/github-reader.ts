@@ -477,6 +477,9 @@ async function readPull(
 async function readPullBatch(
   session: Session,
   numbers: readonly number[],
+  continueRead: (
+    origin: NonNullable<Parameters<typeof startRead>[3]>,
+  ) => Session,
 ): Promise<readonly ReadOutcome<TargetAnswer>[]> {
   const page = await session.pages.page({
     operation: "JigPullBatch",
@@ -491,7 +494,11 @@ async function readPullBatch(
       id: "number",
       value: number,
     });
-    answers.push(await readPull(session, number, true, first));
+    const own = continueRead({
+      startedAtMs: session.pages.startedAtMs,
+      authorityGeneration: page.value.authorityGeneration,
+    });
+    answers.push(await readPull(own, number, true, first));
   }
   return answers;
 }
@@ -784,10 +791,14 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
     ({ kind: "repository", forgeId, ownerId, repoId: repositoryId }) as const;
 
   const comparisons: Session["comparisons"] = new Map();
-  const open = (repository: GithubRepository, signal?: AbortSignal) => ({
+  const open = (
+    repository: GithubRepository,
+    signal?: AbortSignal,
+    origin?: Parameters<typeof startRead>[3],
+  ) => ({
     forgeId,
     repository,
-    pages: startRead(options, subject(repository), signal),
+    pages: startRead(options, subject(repository), signal, origin),
     comparisonFiles: options.comparisonFiles === true,
     comparisons,
   });
@@ -836,7 +847,9 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
         return Promise.all(
           numbers.map((number) => readPull(session, number, true)),
         );
-      return readPullBatch(session, numbers);
+      return readPullBatch(session, numbers, (origin) =>
+        open(repository, signal, origin),
+      );
     },
     async openIssues(repositoryId, cursor, signal) {
       const repository = byId.get(repositoryId);

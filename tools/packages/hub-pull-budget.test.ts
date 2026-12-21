@@ -18,6 +18,7 @@ import {
   REPO_ID,
 } from "./hub-intake-fixture.ts";
 import {
+  deliver,
   list,
   PULL,
   pullData,
@@ -25,20 +26,14 @@ import {
   success,
 } from "./hub-read-fixture.ts";
 
-test("40 open pulls stay inside the hourly budget with fresh evidence", async () => {
-  using database = openIntakeStorage();
-  const { storage } = database;
+const targets = Array.from({ length: 40 }, (_, index) => {
+  const number = index + 1;
+  return { ...PULL, target: JSON.stringify(["pull", number]), number };
+});
+const headOf = (number: number) => number.toString(16).padStart(40, HEAD[0]);
+
+function standIn(delayMs = 0) {
   const governed = createHarness({ capacity: 1_200 });
-  const nowMs = governed.clock.wallMs;
-  const targets = Array.from({ length: 40 }, (_, index) => {
-    const number = index + 1;
-    return {
-      ...PULL,
-      target: JSON.stringify(["pull", number]),
-      number,
-    };
-  });
-  const headOf = (number: number) => number.toString(16).padStart(40, HEAD[0]);
   const facts = (number: number) =>
     pullData({
       number,
@@ -67,6 +62,7 @@ test("40 open pulls stay inside the hourly budget with fresh evidence", async ()
     tracksReadiness: () => true,
     async transport({ operation, query, variables }) {
       requests++;
+      if (delayMs > 0) await governed.clock.advance(delayMs);
       if (operation === "JigCompareFiles") {
         comparisons++;
         return success({
@@ -93,6 +89,18 @@ test("40 open pulls stay inside the hourly budget with fresh evidence", async ()
       });
     },
   });
+  return {
+    reader,
+    clock: governed.clock,
+    counts: () => ({ comparisons, requests }),
+  };
+}
+
+test("40 open pulls stay inside the hourly budget with fresh evidence", async () => {
+  using database = openIntakeStorage();
+  const { storage } = database;
+  const { reader, clock, counts } = standIn();
+  const nowMs = clock.wallMs;
   const refresher = createSourceRefresher({
     storage,
     readers: [reader],
@@ -117,8 +125,41 @@ test("40 open pulls stay inside the hourly budget with fresh evidence", async ()
         headSha: headOf(number),
         readinessExpiresAtMs: nowMs() + 120_000,
       });
-    await governed.clock.advance(90_000);
+    await clock.advance(90_000);
   }
-  expect(comparisons).toBe(40);
-  expect(requests).toBe(280);
+  expect(counts()).toEqual({ comparisons: 40, requests: 280 });
+});
+
+test("a slow batch gives each comparison its own deadline and preserves the first page time", async () => {
+  const { reader, clock } = standIn(1_000);
+  const startedAtMs = clock.wallMs();
+  const answers = await reader.readPulls(
+    REPOSITORY.repositoryId,
+    targets.slice(0, 8),
+  );
+  expect(answers).toHaveLength(8);
+  for (const [index, answer] of answers.entries())
+    expect(answer).toMatchObject({
+      ok: true,
+      value: {
+        reads: [{ observation: { observedAtMs: startedAtMs } }],
+        pullReadiness: { changedFiles: { headSha: headOf(index + 1) } },
+      },
+    });
+});
+
+test("a failed batch cannot hold back a newer delivery", async () => {
+  using database = openIntakeStorage();
+  const { storage } = database;
+  const { reader, clock } = standIn();
+  const refresher = createSourceRefresher({
+    storage,
+    readers: [reader],
+    nowMs: clock.wallMs,
+  });
+  const result = await refresher.refreshBatch([PULL], async () => {
+    deliver(storage, PULL);
+    throw new Error("transport failed");
+  });
+  expect(result).toMatchObject([{ kind: "unread", reason: "stale-evidence" }]);
 });
