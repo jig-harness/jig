@@ -184,7 +184,9 @@ export function validatePackageHalves(
   );
   for (const [file, phase] of expected) {
     const byHalf = halves.map((half) =>
-      half.filter((batch) => batch.files.includes(file)),
+      half.flatMap((batch) =>
+        batch.files.filter((candidate) => candidate === file).map(() => batch),
+      ),
     );
     const runs = byHalf.flat();
     if (runs.length === 0) problems.push(`${file}: is in no package half`);

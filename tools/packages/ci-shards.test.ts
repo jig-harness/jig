@@ -469,6 +469,18 @@ test("workflow validation rejects matrix exclusions, bad timeouts, commented or 
       "unexpected executable step",
     ],
     [
+      "runner hidden in known bootstrap",
+      {
+        extraStep: [
+          "      - id: hub-agents",
+          "        run: |",
+          "          bash .github/scripts/allow-bubblewrap-userns.sh",
+          '          bun tools/packages/ci-shards.ts --run "$PACKAGE_SHARD"',
+        ].join("\n"),
+      },
+      "bootstrap step must only prepare",
+    ],
+    [
       "custom workflow default shell",
       { wfHeader: "defaults:\n  run:\n    shell: sh" },
       "shell must be omitted or 'bash'",
@@ -813,6 +825,16 @@ test("a newly discovered PostgreSQL file runs whole in one half and omissions fa
   expect(matches).toHaveLength(1);
   expect(matches[0]?.selection).toBeUndefined();
   expect(validatePackageHalves(program.phases, halves)).toEqual([]);
+  const duplicated = halves.map((half) =>
+    half.map((batch) =>
+      batch.files.includes(added)
+        ? { ...batch, files: [...batch.files, added] }
+        : batch,
+    ),
+  );
+  expect(validatePackageHalves(program.phases, duplicated)).toContain(
+    `${added}: package halves do not cover the file exactly once`,
+  );
   expect(
     validatePackageHalves(
       program.phases,

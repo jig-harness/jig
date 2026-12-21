@@ -351,16 +351,36 @@ function validatePostgresSetupStep(
 const PG_URL_GUARD_LINE = /^:\s*"\$\{JIG_HUB_POSTGRES_TEST_URL:\?[^}]+\}"$/;
 const SHARD_RUN = 'bun tools/packages/ci-shards.ts --run "$PACKAGE_SHARD"';
 
+const HUB_AGENTS_BOOTSTRAP = [
+  "set -euo pipefail",
+  "bash .github/scripts/allow-bubblewrap-userns.sh",
+  "uid=$(id -u)",
+  'sudo loginctl enable-linger "$(id -un)"',
+  'sudo systemctl start "user@$uid.service"',
+  "{",
+  'echo "XDG_RUNTIME_DIR=/run/user/$uid"',
+  'echo "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus"',
+  '} >> "$GITHUB_ENV"',
+].join("\n");
+
 function validatePackageRunSteps(
   steps: readonly WorkflowStep[],
   runner: WorkflowStep,
   problems: string[],
 ): void {
+  const bootstrap = steps.find((candidate) => candidate.id === "hub-agents");
+  if (
+    bootstrap &&
+    shellLines(bootstrap.run).join("\n") !== HUB_AGENTS_BOOTSTRAP
+  )
+    problems.push(
+      "packages bootstrap step must only prepare the user service manager and isolation",
+    );
   const allowed = new Set([
     runner,
     steps.find((candidate) => candidate.id === "install"),
     steps.find((candidate) => candidate.id === "hub-postgres"),
-    steps.find((candidate) => candidate.id === "hub-agents"),
+    bootstrap,
     steps.find((candidate) => candidate.name === "Run package boundary checks"),
   ]);
   for (const candidate of steps) {
