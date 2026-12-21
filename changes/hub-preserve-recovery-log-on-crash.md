@@ -1,8 +1,9 @@
 ### Fixed
 
-- The Hub preserves its SQLite recovery log when an uncaught exception,
-  unhandled rejection, or explicit process exit interrupts it. Fatal shutdown
-  logs the cause category and ends with `SIGKILL` before SQLite can checkpoint
-  the log. `SIGTERM` still closes the Hub in order. For a systemd-managed Hub,
-  use `Restart=on-failure` with `RestartSec=5s` and set
-  `StartLimitIntervalSec=0` so repeated crashes do not exhaust a start limit.
+- The Hub keeps its recovery log usable when its process exits without an
+  orderly stop. It ends with `SIGKILL` then, before SQLite can move the log's
+  entries into the main file, and logs `hub.fatal`. `SIGTERM` still closes the
+  Hub in order.
+- An error or a rejected promise that nothing caught doesn't end a serving Hub.
+  The Hub logs `hub.stray-error` with the kind of the error and the places in
+  the code it came from, never its message.

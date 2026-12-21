@@ -148,15 +148,16 @@ export {
 // messages through them and prints the results.
 const bindings = { admin, browser, cli, host, integration, mcp };
 if (import.meta.main) {
-  const removeFatalExit = guardHubExit();
+  const guard = guardHubExit();
   const steps = process.argv[2];
   if (basename(process.argv[1] ?? "") === "bind-source")
     await runBindSource(process.argv.slice(2));
   else if (steps === "bind-source") await runBindSource(process.argv.slice(3));
   else if (steps === "provision" && process.argv[4] === "--schema")
     returnSchema(process.argv.slice(3));
-  else if (steps === "start" || steps === "provision")
-    await run(steps, process.argv.slice(3));
+  else if (steps === "start")
+    await guard.whileServing(() => run("start", process.argv.slice(3)));
+  else if (steps === "provision") await run("provision", process.argv.slice(3));
   else if (isRecoveryCommand(steps))
     await runRecoveryCommand(steps, process.argv.slice(3));
   else if (steps === "sign-release") signRelease(process.argv.slice(3));
@@ -178,6 +179,6 @@ if (import.meta.main) {
         results: runSteps(bindings, JSON.parse(readFileSync(steps, "utf8"))),
       }),
     );
-  // Keep the guard installed if a command throws out of the executable.
-  removeFatalExit();
+  // Not reached when a command throws: that end stays a kill.
+  guard.allowExit();
 }
