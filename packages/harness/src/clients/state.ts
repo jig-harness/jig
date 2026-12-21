@@ -1,0 +1,317 @@
+// Scope: atomic state persistence for managed agent client versions
+// (`clients/state.json`), atomic tool-program switching in `installation.json`,
+// and per-attempt client version recording (`clients/attempts.jsonl`).
+import {
+  appendFileSync,
+  closeSync,
+  existsSync,
+  fsyncSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, join } from "node:path";
+import { swallow } from "../../../../plugin/shared/errors.ts";
+import { programDigest, readRecord, type Place } from "../installed.ts";
+import {
+  type InstallationRecord,
+  type InstalledTool,
+  parseRecord,
+  recordText,
+} from "../record.ts";
+import { errorName, ok, type Outcome, refuse } from "../refusal.ts";
+import { parseJson } from "../shape.ts";
+import { now } from "../time.ts";
+import type { ToolId } from "../tools.ts";
+import {
+  ATTEMPT_CLIENT_SCHEMA,
+  type AttemptClientVersion,
+  attemptClientVersionRecord,
+  attemptsLogPath,
+  CLIENT_STATE_SCHEMA,
+  type ClientState,
+  clientStateRecord,
+  clientsDir,
+  DEFAULT_PRUNE_DAYS,
+  type KeptVersion,
+  STAGING_PREFIX,
+  statePath,
+  type ToolClientState,
+  versionMetadataRecord,
+} from "./types.ts";
+
+function syncDir(dir: string): void {
+  const fd = openSync(dir, "r");
+  try {
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** Atomically writes UTF-8 text to `target` with fsync of file and parent directory. */
+function writeAtomic(target: string, body: string, mode = 0o600): void {
+  const parent = dirname(target);
+  mkdirSync(parent, { recursive: true, mode: 0o700 });
+  const temp = join(parent, `${STAGING_PREFIX}write-${process.pid}`);
+  try {
+    const fd = openSync(temp, "w", mode);
+    try {
+      writeFileSync(fd, body);
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    renameSync(temp, target);
+    syncDir(parent);
+  } finally {
+    rmSync(temp, { force: true });
+  }
+}
+
+function emptyClientState(pruneDays = DEFAULT_PRUNE_DAYS): ClientState {
+  return {
+    schema: CLIENT_STATE_SCHEMA,
+    pruneDays,
+    tools: {},
+  };
+}
+
+/** Reads `<home>/harness/clients/state.json`, or returns a clean default when absent. */
+export function readClientState(home: string): Outcome<ClientState> {
+  const path = statePath(home);
+  if (!existsSync(path)) return ok(emptyClientState());
+  try {
+    const body = readFileSync(path, "utf8");
+    const parsed = parseJson(body, clientStateRecord, "client state");
+    return parsed.ok
+      ? ok(parsed.value)
+      : refuse(
+          "version-incompatible",
+          `client state at ${path} is invalid at ${parsed.at}`,
+        );
+  } catch (error) {
+    return refuse(
+      "dependency-unavailable",
+      `cannot read client state at ${path} (${errorName(error)})`,
+    );
+  }
+}
+
+/** Atomically persists `<home>/harness/clients/state.json`. */
+export function writeClientState(
+  home: string,
+  state: ClientState,
+): Outcome<void> {
+  const checked = parseJson(
+    JSON.stringify(state),
+    clientStateRecord,
+    "client state",
+  );
+  if (!checked.ok)
+    return refuse(
+      "internal-defect",
+      `refusing to write invalid client state at ${checked.at}`,
+    );
+  try {
+    writeAtomic(statePath(home), `${JSON.stringify(state, null, 2)}\n`, 0o600);
+    return ok(undefined);
+  } catch (error) {
+    return refuse(
+      "dependency-unavailable",
+      `cannot write client state (${errorName(error)})`,
+    );
+  }
+}
+
+/** Reads `metadata.json` beside `program` (or its parent `bin/..`) when present. */
+function readVersionMetadataForProgram(program: string): string | undefined {
+  const candidates = [
+    join(dirname(program), "metadata.json"),
+    join(dirname(dirname(program)), "metadata.json"),
+  ];
+  for (const file of candidates) {
+    if (!existsSync(file)) continue;
+    try {
+      const parsed = parseJson(
+        readFileSync(file, "utf8"),
+        versionMetadataRecord,
+        "client metadata",
+      );
+      if (parsed.ok && parsed.value.program === program)
+        return parsed.value.version;
+    } catch (error) {
+      swallow(error, "unreadable client metadata falls back to unversioned");
+    }
+  }
+  return undefined;
+}
+
+/** Resolves the client version for an installed tool from `installation.json` or its versioned folder. */
+export function resolveToolClientVersion(
+  tool: InstalledTool,
+): string | undefined {
+  return tool.clientVersion ?? readVersionMetadataForProgram(tool.program);
+}
+
+/**
+ * Atomically switches `toolId` in `installation.json` to `next`, preserving all
+ * other installation fields and keeping the previously active folder untouched.
+ */
+export function switchInstallationTool(
+  place: Place,
+  toolId: ToolId,
+  next: Pick<KeptVersion, "program" | "programDigest" | "version">,
+): Outcome<{
+  readonly previous: InstalledTool;
+  readonly updated: InstallationRecord;
+}> {
+  const liveDigest = programDigest(next.program, toolId);
+  if (!liveDigest.ok) return liveDigest;
+  if (liveDigest.value !== next.programDigest)
+    return refuse(
+      "authority-unverified",
+      `candidate ${toolId} at ${next.program} changed before switch`,
+    );
+  const current = readRecord(place.recordPath, place.caller);
+  if (!current.ok) return current;
+  const previous = current.value.tools.find((t) => t.id === toolId);
+  if (previous === undefined)
+    return refuse(
+      "invalid-request",
+      `${toolId} is not configured in ${place.recordPath}`,
+    );
+  const updatedTools = current.value.tools.map((entry) =>
+    entry.id === toolId
+      ? {
+          id: entry.id,
+          pluginRoot: entry.pluginRoot,
+          program: next.program,
+          programDigest: next.programDigest,
+          clientVersion: next.version,
+        }
+      : entry,
+  );
+  const candidateRecord: InstallationRecord = {
+    ...current.value,
+    tools: updatedTools,
+  };
+  const verified = parseRecord(recordText(candidateRecord));
+  if (!verified.ok) return verified;
+  try {
+    writeAtomic(place.recordPath, recordText(verified.value), 0o600);
+    return ok({ previous, updated: verified.value });
+  } catch (error) {
+    return refuse(
+      "dependency-unavailable",
+      `cannot update ${place.recordPath} (${errorName(error)})`,
+    );
+  }
+}
+
+/** Reconciles a tool's `state.json` entry with what `installation.json` currently pins. */
+export function reconcileToolState(
+  existing: ToolClientState | undefined,
+  installedTool: InstalledTool,
+): ToolClientState {
+  const base: ToolClientState = existing ?? { kept: [] };
+  const activeVersion = resolveToolClientVersion(installedTool);
+  if (
+    base.active !== undefined &&
+    base.active.program === installedTool.program &&
+    base.active.programDigest === installedTool.programDigest
+  )
+    return base;
+  const matched = base.kept.find(
+    (entry) =>
+      entry.program === installedTool.program &&
+      entry.programDigest === installedTool.programDigest,
+  );
+  if (matched !== undefined) {
+    const prev =
+      base.active !== undefined && base.active.dir !== matched.dir
+        ? base.active
+        : base.previous;
+    return {
+      ...base,
+      active: { ...matched, lastActiveAtMs: now() },
+      ...(prev === undefined ? {} : { previous: prev }),
+    };
+  }
+  if (activeVersion === undefined) return base;
+  const inferred: KeptVersion = {
+    version: activeVersion,
+    dir: dirname(installedTool.program),
+    program: installedTool.program,
+    programDigest: installedTool.programDigest,
+    installedAtMs: now(),
+    lastActiveAtMs: now(),
+    verification: {
+      algorithm: "sha256",
+      checksum: installedTool.programDigest.replace(/^sha256:/, ""),
+      source: "installation.json",
+      signatureVerified: false,
+      signatureKind: "none",
+    },
+  };
+  return {
+    ...base,
+    active: inferred,
+    kept: [...base.kept.filter((k) => k.dir !== inferred.dir), inferred],
+  };
+}
+
+/** Appends one attempt's client version record to `<home>/harness/clients/attempts.jsonl`. */
+export function appendAttemptClientVersion(
+  home: string,
+  entry: Omit<AttemptClientVersion, "schema">,
+): void {
+  const record: AttemptClientVersion = {
+    schema: ATTEMPT_CLIENT_SCHEMA,
+    ...entry,
+  };
+  const checked = parseJson(
+    JSON.stringify(record),
+    attemptClientVersionRecord,
+    "attempt client version",
+  );
+  if (!checked.ok) return;
+  try {
+    mkdirSync(clientsDir(home), { recursive: true, mode: 0o700 });
+    appendFileSync(attemptsLogPath(home), `${JSON.stringify(record)}\n`, {
+      mode: 0o600,
+    });
+  } catch (error) {
+    swallow(
+      error,
+      "attempt client-version audit log write is best-effort and never blocks execution",
+    );
+  }
+}
+
+/** Reads the most recent attempt client version records from `<home>/harness/clients/attempts.jsonl`. */
+export function readAttemptClientVersions(
+  home: string,
+  limit = 100,
+): readonly AttemptClientVersion[] {
+  const path = attemptsLogPath(home);
+  if (!existsSync(path)) return [];
+  try {
+    const lines = readFileSync(path, "utf8")
+      .split("\n")
+      .map((line) => line.trim())
+      .filter((line) => line !== "");
+    const out: AttemptClientVersion[] = [];
+    for (const line of lines.slice(-limit)) {
+      const parsed = parseJson(line, attemptClientVersionRecord, "attempt");
+      if (parsed.ok) out.push(parsed.value);
+    }
+    return out;
+  } catch (error) {
+    swallow(error, "unreadable attempt client-version log returns empty list");
+    return [];
+  }
+}

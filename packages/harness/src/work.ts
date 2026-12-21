@@ -2,11 +2,15 @@
 // until the order, its places, its evidence and its tool are checked; what
 // the agent leaves is proposed only when it is exactly what the order asked
 // for and the dispatcher confirms the evidence still stands.
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { agentEnv, MANAGED_MARK } from "./agent-env.ts";
 import { redactOAuthText } from "./antigravity.ts";
 import { type Agent, type AgentEnd, startAgent } from "./agent.ts";
 import { checkoutRules, verifyCheckout } from "./checkout.ts";
+import {
+  appendAttemptClientVersion,
+  resolveToolClientVersion,
+} from "./clients/state.ts";
 import { confirm } from "./confirm.ts";
 import { gitViewDigest } from "./git-metadata.ts";
 import { type GuardedAttempt, guardedAttempt } from "./guard.ts";
@@ -297,12 +301,31 @@ async function attemptOrder(
   await yieldInput();
   const late = checkpoint();
   if (late !== undefined) return late;
+  const clientVersion = resolveToolClientVersion(prepared.value.tool);
   const attempt = guardedAttempt(
     session.attemptsDir,
     order.payload,
     session.say,
+    {
+      tool: prepared.value.tool.id,
+      version: clientVersion,
+      programDigest: prepared.value.tool.programDigest,
+    },
   );
   if (!attempt.ok) return attempt;
+  if (clientVersion !== undefined) {
+    session.say(
+      `client ${prepared.value.tool.id} ${clientVersion} (${prepared.value.tool.programDigest})`,
+    );
+    appendAttemptClientVersion(dirname(dirname(session.attemptsDir)), {
+      workId: order.payload.workId,
+      attempt: order.payload.attempt,
+      tool: prepared.value.tool.id,
+      clientVersion,
+      programDigest: prepared.value.tool.programDigest,
+      startedAtMs: now(),
+    });
+  }
   try {
     return await runGuarded(
       order,

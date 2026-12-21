@@ -17,6 +17,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
+import { DIGEST } from "./digest.ts";
 import { type Mark, MARK_ID, markId } from "./marked.ts";
 import { removeWritten } from "./paths.ts";
 import { processIdentity, startOf, thisProcess } from "./proc.ts";
@@ -24,6 +25,7 @@ import { errorName, ok, type Outcome, refuse } from "./refusal.ts";
 import {
   closed,
   literal,
+  oneOf,
   parseJson,
   type Read,
   text,
@@ -31,6 +33,7 @@ import {
   whole,
 } from "./shape.ts";
 import { now } from "./time.ts";
+import { TOOL_IDS, type ToolId } from "./tools.ts";
 
 const ATTEMPT_SCHEMA = "jig-harness-attempt/v1";
 
@@ -44,9 +47,20 @@ const attemptRecord = closed(
     harness: processIdentity,
     directory: that((value): value is string => typeof value === "string"),
   },
-  { agent: processIdentity },
+  {
+    agent: processIdentity,
+    clientTool: oneOf(TOOL_IDS),
+    clientVersion: text(/^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$/),
+    programDigest: text(DIGEST),
+  },
 );
 export type AttemptRecord = Read<typeof attemptRecord>;
+
+export interface AttemptClientInfo {
+  readonly tool: ToolId;
+  readonly version?: string | undefined;
+  readonly programDigest: string;
+}
 
 /** Where the records of attempts are: beside the installation record. */
 export const attemptsDir = (recordPath: string): string =>
@@ -107,6 +121,7 @@ export function recordAttempt(
   file: string,
   mark: Mark,
   { workId, attempt }: Pick<AttemptRecord, "workId" | "attempt">,
+  client?: AttemptClientInfo,
 ): Outcome<AttemptRecord> {
   try {
     const record: AttemptRecord = {
@@ -117,6 +132,15 @@ export function recordAttempt(
       startedAtMs: now(),
       harness: thisProcess(),
       directory: directoryOf(mark),
+      ...(client === undefined
+        ? {}
+        : {
+            clientTool: client.tool,
+            programDigest: client.programDigest,
+            ...(client.version === undefined
+              ? {}
+              : { clientVersion: client.version }),
+          }),
     };
     writeWhole(file, record, true);
     return ok(record);
