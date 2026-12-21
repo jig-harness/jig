@@ -557,8 +557,9 @@ its code runs the whole gate set.
 
 ### Local validation in dispatched passes
 
-Jig's `gates.dispatch_fast` setting selects the fast checks, the protocol's
-generate step, the change-scoped audit, the changed-file ratchet
+Jig's `gates.dispatch_fast` setting selects the
+[targeted local checks](GLOSSARY.md#targeted-local-checks) — the fast checks,
+the protocol's generate step, the change-scoped audit, the changed-file ratchet
 (`bun run quality --changed-only`, covering the local per-file counters such as
 source size and suppressions on changed files only), the package gate
 (`bun run packages`) whenever files under `packages/` or the package toolchain
@@ -572,9 +573,8 @@ the driver records the choice with the drive, so a re-arm, a restart and a
 takeover keep it (`--no-targeted-checks` withdraws it), and hands every pass
 `JIG_TARGETED_CHECKS=1`, a variable of its own that is never a launch id. The
 setting still has to be true, CI keeps its existing required checks and
-selection policy, and the run's output says it ran the
-[targeted form](GLOSSARY.md#targeted-local-checks) because
-the drive opted in and counts the test files it left to CI.
+selection policy, and the run's output says it ran the targeted local checks
+because the drive opted in and counts the test files it left to CI.
 The targeted run selects changed test files, then nearby tests named for
 changed files, then tests reached through the same transitive test reach CI
 uses (`scripts/test-reach.ts`), up to 40 files; the rest are left to CI and
