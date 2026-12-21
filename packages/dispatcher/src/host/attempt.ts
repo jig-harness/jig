@@ -927,6 +927,7 @@ export function hostAttempts(
         signal,
         obstacle,
         recheck,
+        leaseWake: lease.wakeSignal,
       });
     if (!signal.aborted) return "completed";
     if (signal.reason !== "host-shutdown") return "stopped";
