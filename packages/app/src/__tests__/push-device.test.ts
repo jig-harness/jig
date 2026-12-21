@@ -185,54 +185,62 @@ test("a browser whose worker lookup fails is not taken for one without a subscri
 });
 
 test("signing out while the switch is being turned on waits, and ends what that made", async () => {
-  let last: Promise<unknown> = Promise.resolve();
-  Object.defineProperty(navigator, "locks", {
-    configurable: true,
-    value: {
-      request(_name: string, _options: unknown, work: () => Promise<unknown>) {
-        const next = last.then(work);
-        last = next.catch(() => undefined);
-        return next;
-      },
-    },
-  });
-  try {
-    const fake = makeFakeEnv();
-    const kept = new Set<string>();
-    const reply = Promise.withResolvers<void>();
-    const viewer = makeFakeViewer({
-      pushConfig: async () => config(null),
-      async pushSubscribe({ endpoint, eventKinds }) {
-        await reply.promise;
-        kept.add(endpoint);
-        return {
-          subscriptionId: "sub_1",
-          eventKinds,
-          activeCount: 1,
-          maxDevices: 10,
-        };
-      },
-      async pushUnsubscribe({ endpoint = "" }) {
-        return { removed: kept.delete(endpoint), activeCount: 0 };
-      },
-    });
-    const settings = new PushSettings(viewer, fake.env);
-    settings.update(humanLiveState());
-    await flush();
-    const toggle = settings.root.querySelector<HTMLInputElement>(
-      'input[role="switch"]',
-    );
-    if (!toggle) throw new Error("No switch");
-    toggle.checked = true;
-    toggle.dispatchEvent(new window.Event("change"));
-    const ended = endDevicePush(viewer, fake.env);
-    await flush();
-    reply.resolve();
-    expect(await ended).toBe(true);
-    expect(fake.createdUnsubscribed()).toBe(true);
-    expect([...kept]).toEqual([]);
-    settings.dispose();
-  } finally {
-    Reflect.deleteProperty(navigator, "locks");
+  // Happy DOM has no locks; the second round gives it some.
+  for (const locks of [false, true]) {
+    let last: Promise<unknown> = Promise.resolve();
+    if (locks)
+      Object.defineProperty(navigator, "locks", {
+        configurable: true,
+        value: {
+          request(
+            _name: string,
+            _options: unknown,
+            work: () => Promise<unknown>,
+          ) {
+            const next = last.then(work);
+            last = next.catch(() => undefined);
+            return next;
+          },
+        },
+      });
+    try {
+      const fake = makeFakeEnv();
+      const kept = new Set<string>();
+      const reply = Promise.withResolvers<void>();
+      const viewer = makeFakeViewer({
+        pushConfig: async () => config(null),
+        async pushSubscribe({ endpoint, eventKinds }) {
+          await reply.promise;
+          kept.add(endpoint);
+          return {
+            subscriptionId: "sub_1",
+            eventKinds,
+            activeCount: 1,
+            maxDevices: 10,
+          };
+        },
+        async pushUnsubscribe({ endpoint = "" }) {
+          return { removed: kept.delete(endpoint), activeCount: 0 };
+        },
+      });
+      const settings = new PushSettings(viewer, fake.env);
+      settings.update(humanLiveState());
+      await flush();
+      const toggle = settings.root.querySelector<HTMLInputElement>(
+        'input[role="switch"]',
+      );
+      if (!toggle) throw new Error("No switch");
+      toggle.checked = true;
+      toggle.dispatchEvent(new window.Event("change"));
+      const ended = endDevicePush(viewer, fake.env);
+      await flush();
+      reply.resolve();
+      expect(await ended).toBe(true);
+      expect(fake.createdUnsubscribed()).toBe(true);
+      expect([...kept]).toEqual([]);
+      settings.dispose();
+    } finally {
+      Reflect.deleteProperty(navigator, "locks");
+    }
   }
 });

@@ -168,6 +168,9 @@ export async function currentSubscription(env: PushBrowserEnv): Promise<{
   return { registration, subscription };
 }
 
+/** The end of the last work in this window, where the browser has no locks. */
+let lastWork: Promise<unknown> = Promise.resolve();
+
 /** Keeps a visit or a sign-out from meeting a subscription that this or another
  * window is just handing to the Hub. An aborted `signal` ends the wait. */
 export async function oneAtATime<T>(
@@ -175,7 +178,14 @@ export async function oneAtATime<T>(
   signal?: AbortSignal,
 ): Promise<T> {
   const locks = globalThis.navigator?.locks as LockManager | undefined;
-  if (!locks) return await work();
+  if (!locks) {
+    const mine = lastWork.then(() => {
+      signal?.throwIfAborted();
+      return work();
+    });
+    lastWork = mine.catch(() => undefined);
+    return await mine;
+  }
   return await locks.request("jig-relay-push", signal ? { signal } : {}, work);
 }
 
