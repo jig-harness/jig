@@ -20,13 +20,33 @@ import {
   terms,
 } from "../hub-viewer-requests.ts";
 import { cliToken } from "../hub-work-fixture.ts";
-import { installed, next, old, openRollout } from "./hub-fixture.ts";
+import {
+  installed,
+  next,
+  old,
+  openRollout,
+  type World,
+} from "./hub-fixture.ts";
 
 const whole = {
   ...terms,
   capabilities: ["work.read", "health.read"],
   fleetScope: "all",
 } as const;
+
+/** A rollout that halted: a host took its step without the permission. */
+async function halted(world: World) {
+  const { second } = world;
+  expect(await world.begin()).toMatchObject({ ok: true });
+  expect(await world.prepare()).toMatchObject({ ok: true });
+  await world.replaceHub({ ...old, hub: next.hub });
+  await world.present();
+  expect(await world.reserve("dispatcher", [second])).toMatchObject({
+    ok: true,
+  });
+  const packages = installed(old, { dispatcher: next.dispatcher });
+  expect(await second.hello(packages, "next")).toMatchObject({ status: 200 });
+}
 
 const askStatus = (
   hub: TestHub,
@@ -45,9 +65,7 @@ test("the dashboard reads a halted rollout through the front as the operator see
   await using world = await openRollout();
   const { hub, scratch, first, second, status } = world;
   await hub.admin.allowViewer(whole);
-  expect(await world.begin()).toMatchObject({ ok: true });
-  // This host changes its packages by itself, which stops the rollout.
-  await second.hello(installed(next), "next");
+  await halted(world);
 
   const unix = join(scratch.directory, "front.sock");
   const front = createFront({
@@ -82,7 +100,7 @@ test("the dashboard reads a halted rollout through the front as the operator see
     expect(read).toMatchObject({
       state: "halted",
       approval: { by: "operator" },
-      hub: { digest: old.hub },
+      hub: { digest: next.hub, step: "writer" },
     });
     expect(read.stoppedBecause).toContain(second.hostId);
     expect(read.installations.map(({ hostId }) => hostId).sort()).toEqual(
@@ -99,8 +117,7 @@ test("who may not see the hosts gets no host, no count of them and no text that 
   await using world = await openRollout();
   const { hub, first, second } = world;
   await hub.admin.allowViewer({ ...whole, fleetScope: "none" });
-  expect(await world.begin()).toMatchObject({ ok: true });
-  await second.hello(installed(next), "next");
+  await halted(world);
 
   const answer = await askStatus(hub);
   expect(answer).toMatchObject({
