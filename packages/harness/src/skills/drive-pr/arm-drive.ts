@@ -100,6 +100,7 @@ import {
   tabTitle,
 } from "./lib/arm.ts";
 import { drives } from "./lib/driver/paths.ts";
+import { runtimeModel } from "../../../../../plugin/shared/model-families.ts";
 import type { HarnessName } from "../../../../../plugin/shared/agent-harness/index.ts";
 import {
   defaultHarness,
@@ -280,7 +281,7 @@ const PASS_FLAGS = new Set(["--pass-model", "--pass-args"]);
 function fallbackModel(vendor: HarnessName): ArmModel {
   return vendor === "claude"
     ? {
-        model: DEFAULT_PASS_MODEL,
+        model: runtimeModel(PASS_RUNTIME, DEFAULT_PASS_MODEL),
         source: "the default, since the configured model could not be read",
       }
     : {

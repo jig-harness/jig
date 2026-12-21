@@ -7,8 +7,10 @@ import {
   familiesOf,
   familyOf,
   familyOfModel,
+  delegateModel,
   M0_TIERS,
   runtimeModel,
+  sameModel,
 } from "../model-families.ts";
 
 describe("the known families", () => {
@@ -67,9 +69,50 @@ describe("the known families", () => {
 });
 
 describe("runtimeModel", () => {
-  it("gives Claude Code the alias and Codex the model id", () => {
-    expect(runtimeModel("claude-code", "opus")).toBe("opus");
+  it("gives each runtime the model id the alias names, never the alias", () => {
+    expect(runtimeModel("claude-code", "opus")).toBe("claude-opus-5-5");
+    expect(runtimeModel("claude-code", "sonnet")).toBe("claude-sonnet-5-5");
     expect(runtimeModel("codex", "sol")).toBe("gpt-6.2-sol");
+  });
+
+  it("passes a pinned id as written", () => {
+    expect(runtimeModel("claude-code", "claude-opus-5-6")).toBe(
+      "claude-opus-5-6",
+    );
+  });
+});
+
+describe("delegateModel", () => {
+  it("keeps the alias for Claude Code's Agent tool, which takes only an alias", () => {
+    expect(delegateModel("claude-code", "sonnet")).toBe("sonnet");
+  });
+
+  it("gives Codex the model id", () => {
+    expect(delegateModel("codex", "sol")).toBe("gpt-6.2-sol");
+  });
+});
+
+describe("sameModel", () => {
+  it.each([
+    ["opus", "claude-opus-5-5"],
+    ["claude-opus-5-5", "claude-opus-5-5-20261101"],
+    ["sonnet", "claude-sonnet-5-5-latest"],
+    ["claude-3-5-haiku-20241022", "claude-3-5-haiku-latest"],
+  ])("reads %s and %s as one model", (a, b) => {
+    expect(sameModel("claude-code", a, b)).toBe(true);
+    expect(sameModel("claude-code", b, a)).toBe(true);
+  });
+
+  it.each([
+    ["opus", "claude-opus-5-6"],
+    ["sonnet", "opus"],
+    ["claude-opus-5-5", "claude-opus-5"],
+  ])("reads %s and %s as two models", (a, b) => {
+    expect(sameModel("claude-code", a, b)).toBe(false);
+  });
+
+  it("reads Codex aliases through Codex's families", () => {
+    expect(sameModel("codex", "sol", "gpt-6.2-sol")).toBe(true);
   });
 
   it("passes a name outside the list, or a runtime with none, as written", () => {

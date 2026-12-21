@@ -7,10 +7,11 @@
  *
  *   1. `--pass-model` on `drive.ts`, for one run: it replaces the pass
  *      command's own `--model`, or is added after `claude`;
- *   2. the pass command's own `--model`, kept as written (the arm command
- *      `arm-drive.ts` builds carries the configured model there, and the
- *      driver log then names the setting it came from); an own `--model`
- *      that names no model (empty, or not one word) is reported as none;
+ *   2. the pass command's own `--model`, a family alias given as the model
+ *      id it names (the arm command `arm-drive.ts` builds carries the
+ *      configured model there, and the driver log then names the setting it
+ *      came from); an own `--model` that names no model (empty, or not one
+ *      word) is reported as none;
  *   3. `drive.pass_model`, else `sonnet`, added after `claude`.
  *
  * A CI-repair pass follows the same decision, except that a pass running on
@@ -24,8 +25,9 @@
  * driver adds to a command that named none, and the trusted routing table is
  * validated either way.
  *
- * A value is a model id, a Claude Code alias (`sonnet` follows the latest
- * Sonnet) or a complexity tier (`simple`, `standard`, `complex`; the legacy
+ * A value is a model id, a family alias (given to Claude Code as the model
+ * id the family names in `plugin/shared/model-families.ts`, so a client
+ * update cannot move it) or a complexity tier (`simple`, `standard`, `complex`; the legacy
  * `execution` and `strategic` read as `standard` and `complex`), which
  * resolves through the same tier-to-model table as the implementer's route
  * (`routing.models.claude-code`).
@@ -57,7 +59,10 @@
 import { basename } from "node:path";
 import { formatDisplayValue } from "../../../../../../plugin/shared/config-layers.ts";
 import { swallow } from "../../../../../../plugin/shared/errors.ts";
-import { runtimeModel } from "../../../../../../plugin/shared/model-families.ts";
+import {
+  runtimeModel,
+  sameModel,
+} from "../../../../../../plugin/shared/model-families.ts";
 import { canonicalStage } from "../../../../../../plugin/shared/stage-aliases.ts";
 import {
   RoutingError,
@@ -193,9 +198,10 @@ export function configuredPassModel(
       source: `${own.field}; drive.pass_model is not set${model === own.model ? "" : ` (${own.model})`}`,
     };
   }
+  const model = runtimeModel(PASS_RUNTIME, DEFAULT_PASS_MODEL);
   return {
-    model: DEFAULT_PASS_MODEL,
-    source: "the default; drive.pass_model is not set",
+    model,
+    source: `the default; drive.pass_model is not set${model === DEFAULT_PASS_MODEL ? "" : ` (${DEFAULT_PASS_MODEL})`}`,
   };
 }
 
@@ -424,7 +430,7 @@ export function ciRepairPassModel(
   const pinned = own?.value;
   if (
     process.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS !== undefined &&
-    pinned !== model
+    (pinned === undefined || !sameModel(harness.runtime, pinned, model))
   )
     throw new RoutingError(
       `${cell.field} cannot replace the model of a pass with a declared context window`,
@@ -490,13 +496,14 @@ function ownModel(
       source: `the pass command's own --model ${formatDisplayValue(value)}, which names no model`,
     };
   const config = configuredOrNull(configured);
+  const model = runtimeModel(PASS_RUNTIME, value);
   return {
-    argv: [...argv],
-    model: value,
+    argv: model === value ? [...argv] : withModel(argv, model),
+    model,
     source:
-      config?.model === value
+      config !== null && sameModel(PASS_RUNTIME, config.model, model)
         ? `${config.source}, as the pass command's --model`
-        : "the pass command's own --model",
+        : `the pass command's own --model${model === value ? "" : ` ${value}`}`,
   };
 }
 
@@ -666,7 +673,10 @@ export function effectivePass(
   const own = modelOption(argv);
   if (flag !== undefined) {
     const chosen = resolve(flag, "--pass-model");
-    const replaced = own === null || own.value === chosen.model ? null : own;
+    const replaced =
+      own === null || sameModel(PASS_RUNTIME, own.value, chosen.model)
+        ? null
+        : own;
     return {
       argv: withModel(argv, chosen.model),
       model: chosen.model,

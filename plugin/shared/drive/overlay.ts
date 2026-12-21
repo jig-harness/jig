@@ -376,7 +376,7 @@ export function ciRepairRoundsSetting(): number | undefined {
   return value as number;
 }
 
-/** The model each pass runs on when neither `--pass-model` nor `drive.pass_model` names one: Claude Code's alias for the latest Sonnet. */
+/** The model each pass runs on when neither `--pass-model` nor `drive.pass_model` names one: the Sonnet family, given to Claude Code as the model id the family names. */
 export const DEFAULT_PASS_MODEL = "sonnet";
 
 /** A model as a pass command takes it: one word without a leading dash (id, alias or routing tier), the routing model-token grammar. */

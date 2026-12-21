@@ -5,11 +5,12 @@
  * Jig repository). This is the one place a release updates when a vendor
  * ships a new model under a family.
  *
- * A runtime that takes the alias itself (Claude Code resolves `sonnet` to
- * the latest Sonnet) is given the alias; one that takes only a model id
- * (Codex's `-m`) is given the model the alias names here. A family's newer
- * models are classified with it before its alias names them, so a
- * configuration may pin one to compare it with the model in use.
+ * Each runtime is given the model the alias names here, never the alias:
+ * Claude Code resolves `sonnet` to whatever its own release calls the latest
+ * Sonnet, so an alias would let a client update move a route. A name outside
+ * the list passes as written. A family's newer models are classified with it
+ * before its alias names them, so a configuration may pin one to compare it
+ * with the model in use.
  */
 
 /** M0's model tiers, cheapest first. */
@@ -36,12 +37,15 @@ export interface ModelFamily {
 export interface RuntimeFamilies {
   /** Whether the runtime takes the alias as its model; else the family's model id. */
   takesAlias: boolean;
+  /** Whether a delegated agent (Claude Code's Agent tool) takes only a family alias. */
+  delegatesByAlias?: boolean;
   families: readonly ModelFamily[];
 }
 
 const MODEL_FAMILIES: Readonly<Record<string, RuntimeFamilies>> = {
   "claude-code": {
-    takesAlias: true,
+    takesAlias: false,
+    delegatesByAlias: true,
     families: [
       { alias: "haiku", model: "claude-haiku-5-5", tier: "scout" },
       {
@@ -127,4 +131,29 @@ export function runtimeModel(runtime: string, alias: string): string {
   const known = familiesOf(runtime);
   if (known === undefined || known.takesAlias) return alias;
   return familyOf(runtime, alias)?.model ?? alias;
+}
+
+/** A model id's date (`-20241022`) or `-latest` suffix, which names the same model. */
+const VERSION_SUFFIX = /-(?:\d{8}|latest)$/;
+
+/**
+ * Whether `a` and `b` name one model for `runtime`, whichever way each is
+ * written: a family alias, the model id it names, or that id with a date
+ * or `-latest` suffix.
+ */
+export function sameModel(runtime: string, a: string, b: string): boolean {
+  const id = (name: string) =>
+    (familyOf(runtime, name)?.model ?? name).replace(VERSION_SUFFIX, "");
+  return id(a) === id(b);
+}
+
+/**
+ * The model a delegated agent of `runtime` is given for `name`: as written
+ * where its delegation takes only a family alias (Claude Code's Agent tool),
+ * else the model `runtimeModel` gives.
+ */
+export function delegateModel(runtime: string, name: string): string {
+  return familiesOf(runtime)?.delegatesByAlias === true
+    ? name
+    : runtimeModel(runtime, name);
 }

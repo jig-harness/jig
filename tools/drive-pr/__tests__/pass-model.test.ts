@@ -26,11 +26,14 @@ const configured = () => SONNET;
 const noRouting = () => ({});
 
 describe("resolveModelValue", () => {
-  it("takes a model id or an alias as written", () => {
+  it("takes a model id as written and an alias as the model id it names", () => {
     expect(resolveModelValue("sonnet", "--pass-model", noRouting)).toEqual({
-      model: "sonnet",
-      source: "--pass-model",
+      model: "claude-sonnet-5-5",
+      source: "--pass-model: the model sonnet names",
     });
+    expect(
+      resolveModelValue("claude-opus-5-6", "--pass-model", noRouting),
+    ).toEqual({ model: "claude-opus-5-6", source: "--pass-model" });
     expect(
       resolveModelValue("claude-sonnet-4-5", "drive.pass_model", noRouting)
         .model,
@@ -41,12 +44,12 @@ describe("resolveModelValue", () => {
     expect(
       resolveModelValue("standard", "drive.pass_model", noRouting),
     ).toEqual({
-      model: "sonnet",
+      model: "claude-sonnet-5-5",
       source:
-        "drive.pass_model: the standard tier, routing.models.claude-code.standard",
+        "drive.pass_model: the standard tier, routing.models.claude-code.standard (sonnet)",
     });
     expect(resolveModelValue("complex", "--pass-model", noRouting).model).toBe(
-      "opus",
+      "claude-opus-5-5",
     );
   });
 
@@ -54,13 +57,13 @@ describe("resolveModelValue", () => {
     expect(
       resolveModelValue("execution", "drive.pass_model", noRouting),
     ).toEqual({
-      model: "sonnet",
+      model: "claude-sonnet-5-5",
       source:
-        "drive.pass_model: the standard tier (execution), routing.models.claude-code.standard",
+        "drive.pass_model: the standard tier (execution), routing.models.claude-code.standard (sonnet)",
     });
     expect(
       resolveModelValue("strategic", "--pass-model", noRouting).model,
-    ).toBe("opus");
+    ).toBe("claude-opus-5-5");
   });
 
   it("resolves a tier through the repository's own table", () => {
@@ -70,10 +73,10 @@ describe("resolveModelValue", () => {
       },
     });
     expect(resolveModelValue("execution", "--pass-model", routing).model).toBe(
-      "opus",
+      "claude-opus-5-5",
     );
     expect(resolveModelValue("complex", "--pass-model", routing).model).toBe(
-      "fable",
+      "claude-fable-5-2",
     );
   });
 
@@ -139,28 +142,36 @@ describe("effectivePass", () => {
     });
   });
 
-  it("keeps the pass command's own --model, in either spelling, whatever the setting says", () => {
+  it("keeps the pass command's own --model, in either spelling, whatever the setting says, an alias as its id", () => {
     const unread = () => {
       throw new Error("the setting cannot be read");
     };
     const own = ["claude", "--model", "opus", ...PASS.slice(1)];
     expect(effectivePass(own, undefined, unread)).toEqual({
-      argv: own,
-      model: "opus",
-      source: "the pass command's own --model",
+      argv: ["claude", "--model", "claude-opus-5-5", ...PASS.slice(1)],
+      model: "claude-opus-5-5",
+      source: "the pass command's own --model opus",
     });
     const inline = ["claude", "--model=haiku", ...PASS.slice(1)];
-    expect(effectivePass(inline, undefined, unread).model).toBe("haiku");
-    expect(effectivePass(own, undefined, configured).source).toBe(
-      "the pass command's own --model",
+    expect(effectivePass(inline, undefined, unread).model).toBe(
+      "claude-haiku-5-5",
     );
+    expect(effectivePass(own, undefined, configured).source).toBe(
+      "the pass command's own --model opus",
+    );
+    const pinned = ["claude", "--model", "claude-opus-5-6", ...PASS.slice(1)];
+    expect(effectivePass(pinned, undefined, unread)).toEqual({
+      argv: pinned,
+      model: "claude-opus-5-6",
+      source: "the pass command's own --model",
+    });
   });
 
   it("names the setting an own --model came from when the configuration resolves to it", () => {
     const own = ["claude", "--model", "sonnet", ...PASS.slice(1)];
     expect(effectivePass(own, undefined, configured)).toEqual({
-      argv: own,
-      model: "sonnet",
+      argv: ["claude", "--model", "claude-sonnet-5-5", ...PASS.slice(1)],
+      model: "claude-sonnet-5-5",
       source: "the default, as the pass command's --model",
     });
   });
@@ -177,11 +188,28 @@ describe("effectivePass", () => {
   });
 
   it("names --pass-model alone when it names the model the pass command already carries", () => {
+    for (const written of [
+      "opus",
+      "claude-opus-5-5",
+      "claude-opus-5-5-20261101",
+      "claude-opus-5-5-latest",
+    ]) {
+      const own = ["claude", "--model", written, ...PASS.slice(1)];
+      const pass = effectivePass(own, "complex", configured);
+      expect([pass.argv, pass.source]).toEqual([
+        ["claude", "--model", "claude-opus-5-5", ...PASS.slice(1)],
+        "--pass-model: the complex tier, routing.models.claude-code.complex (opus)",
+      ]);
+    }
+  });
+
+  it("replaces an own alias with another model of its family, naming what it replaced", () => {
     const own = ["claude", "--model", "opus", ...PASS.slice(1)];
-    const pass = effectivePass(own, "complex", configured);
-    expect([pass.argv, pass.source]).toEqual([
-      own,
-      "--pass-model: the complex tier, routing.models.claude-code.complex",
+    const pass = effectivePass(own, "claude-opus-5-6", configured);
+    expect([pass.argv, pass.model, pass.source]).toEqual([
+      ["claude", "--model", "claude-opus-5-6", ...PASS.slice(1)],
+      "claude-opus-5-6",
+      "--pass-model, replacing the pass command's --model opus",
     ]);
   });
 
@@ -193,10 +221,10 @@ describe("effectivePass", () => {
       "-p",
       "/jig:drive-pr 7",
       "--model",
-      "opus",
+      "claude-opus-5-5",
     ]);
     expect(pass.source).toBe(
-      "--pass-model, replacing the pass command's --model haiku",
+      "--pass-model: the model opus names, replacing the pass command's --model haiku",
     );
   });
 
@@ -350,7 +378,13 @@ describe("a pass command naming --model twice", () => {
       "haiku",
       configured,
     );
-    expect(pass.argv).toEqual(["claude", "--model", "haiku", "-p", "x"]);
+    expect(pass.argv).toEqual([
+      "claude",
+      "--model",
+      "claude-haiku-5-5",
+      "-p",
+      "x",
+    ]);
   });
 });
 

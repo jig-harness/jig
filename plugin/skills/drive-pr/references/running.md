@@ -68,8 +68,10 @@ Codex drive.
 
 **The pass model.** A Claude Code pass (`claude …`) runs on the model the
 driver decides: `--pass-model <model>` for this run, else the pass command's
-own `--model`, else `drive.pass_model`, else `sonnet` (Claude Code's alias
-for the latest Sonnet), added after `claude`. A model id, an alias or a
+own `--model`, else `drive.pass_model`, else `sonnet`, added after `claude`;
+a family alias is given as the model id Jig's list names for it (so a Claude
+Code update does not move a pass), the same model written either way counts
+as one. A model id, an alias or a
 complexity tier (`simple`, `standard`, `complex`, with `execution` and
 `strategic` read as `standard` and `complex`, resolved through
 `routing.models.claude-code`). The driver log's `pass model:` line names it
