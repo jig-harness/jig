@@ -153,7 +153,7 @@ in order. Each step needs its own evidence.
 | Step | Evidence before proceeding |
 | --- | --- |
 | O3 — signed publication | Obtain explicit release approval. Verify the signed package set and compatible harness. Replace cache launchers and pin participating tools to immutable enrollment artifacts. Stop if a tool cannot stay pinned. |
-| O4 — fresh setup | [Initialize independent SQLite state](../../design/hub-storage/cutover.md#first-installation), keys and recovery checkpoints. Verify protected repository and tracker bindings by readback. Subscribe, rebuild inventory from sources, close gaps and enroll the host afresh. Verify the independent recovery log and observe startup quarantine. |
+| O4 — fresh setup | [Initialize independent SQLite state](../../design/hub-storage/cutover.md#first-installation), keys and recovery checkpoints. Verify protected repository and tracker bindings by readback. Subscribe, rebuild inventory from sources and close gaps. Verify the independent recovery log and wait for startup quarantine to expire before enrolling the host afresh. |
 | O5 — first action | Obtain explicit scope approval. Use one co-located dispatcher under its own account and supervisor. Match the first authorized action to its receipt, source outcome and dashboard result. |
 
 Keep O3 through O5 on one signed package set. [Rolling upgrades](../../design/hub-rolling-upgrades.md)
