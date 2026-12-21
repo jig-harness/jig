@@ -2,7 +2,9 @@
 // set, then at most one work order. Standard output carries frames and
 // nothing else; a person reads standard error.
 import { realpathSync } from "node:fs";
+import { dirname } from "node:path";
 import { attemptsDir } from "./attempts.ts";
+import { pinSessionClients } from "./clients/state.ts";
 import { HANDSHAKE_BYTES } from "./frames.ts";
 import { type Arrival, Inbox, STOPS } from "./inbox.ts";
 import {
@@ -143,6 +145,21 @@ async function shakeHands(
     : sent;
 }
 
+/** Re-reads `installation.json` at the attempt boundary without turning plugin drift into a session-level error. */
+function refreshInstalledAtOrder(
+  asked: Handshake["payload"],
+  place: Place,
+): Outcome<Installed> {
+  const installed = readInstalled(place);
+  if (!installed.ok) return installed;
+  const { record } = installed.value;
+  if (asked.expectedManifestDigest !== record.manifest.digest)
+    return incompatible("the caller expects another release manifest");
+  if (asked.expectedPackageDigest !== record.harness.digest)
+    return incompatible("the caller expects another harness build");
+  return installed;
+}
+
 async function converse(
   inbox: Inbox,
   write: WriteFrame,
@@ -167,20 +184,26 @@ async function converse(
           order.id,
         );
   const { asked, isManaged } = shaken.value;
-  // Re-read and verify the installation record at the attempt boundary so a
-  // client version switch performed after handshake takes effect cleanly.
-  const refreshed = verifiedSet(asked, place);
+  // Re-read the installation record at the attempt boundary and pin its tools
+  // before async preparation so concurrent pruning cannot remove the selected version.
+  const refreshed = refreshInstalledAtOrder(asked, place);
   if (!refreshed.ok) return fail(write, refreshed, order.id);
-  const end = await runOrder(order, isManaged, {
-    installed: refreshed.value,
-    inbox,
-    write,
-    root: realpathSync.native(place.caller.cwd),
-    attemptsDir: attemptsDir(place.recordPath),
-    say,
-  });
-  if (typeof end !== "number") return fail(write, end.broken, order.id);
-  return trailingExit(inbox, order) ?? end;
+  const home = dirname(dirname(place.recordPath));
+  const releasePin = pinSessionClients(home, refreshed.value.record.tools);
+  try {
+    const end = await runOrder(order, isManaged, {
+      installed: refreshed.value,
+      inbox,
+      write,
+      root: realpathSync.native(place.caller.cwd),
+      attemptsDir: attemptsDir(place.recordPath),
+      say,
+    });
+    if (typeof end !== "number") return fail(write, end.broken, order.id);
+    return trailingExit(inbox, order) ?? end;
+  } finally {
+    releasePin();
+  }
 }
 
 /**

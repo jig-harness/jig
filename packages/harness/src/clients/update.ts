@@ -8,6 +8,7 @@ import {
   existsSync,
   lstatSync,
   readdirSync,
+  readFileSync,
   realpathSync,
   rmSync,
 } from "node:fs";
@@ -15,9 +16,15 @@ import { dirname, join, sep } from "node:path";
 import { swallow } from "../../../../plugin/shared/errors.ts";
 import type { Environment } from "../agent-env.ts";
 import { attemptsDir, idOfFile, readAttempt } from "../attempts.ts";
-import { type Place, readInstalled } from "../installed.ts";
+import {
+  installationRevision,
+  type Place,
+  readInstalled,
+} from "../installed.ts";
+import { standingOf } from "../proc.ts";
 import type { InstallationRecord, InstalledTool } from "../record.ts";
 import { errorName, ok, type Outcome, refuse } from "../refusal.ts";
+import { parseJson } from "../shape.ts";
 import { now } from "../time.ts";
 import type { ToolId } from "../tools.ts";
 import { checkCandidate } from "./check.ts";
@@ -36,11 +43,13 @@ import {
 import {
   type AttemptClientVersion,
   type ClientCheckName,
+  clientPinRecord,
   type ClientState,
   CLIENT_VERSION_RE,
   DEFAULT_PRUNE_DAYS,
   type KeptVersion,
   MS_PER_DAY,
+  pinsDir,
   type RefusedUpdate,
   type ToolClientState,
   toolVersionsDir,
@@ -153,13 +162,84 @@ function isManagedVersionDir(
   }
 }
 
-/** Collects program digests and versions referenced by any active attempt record on disk; fails closed on unreadable records. */
-function activeAttemptPins(recordPath: string): Outcome<{
+/** Reads one pre-launch session pin file, reaping provably dead harnesses and failing closed on unreadable pins. */
+function collectOneSessionPin(
+  file: string,
+  name: string,
+  digests: Set<string>,
+  versions: Set<string>,
+): Outcome<void> {
+  let body: string;
+  try {
+    body = readFileSync(file, "utf8");
+  } catch (error) {
+    if (errorName(error) === "ENOENT") return ok(undefined);
+    return refuse(
+      "dependency-unavailable",
+      `cannot read session pin ${name} (${errorName(error)}); refusing to prune client versions`,
+    );
+  }
+  const parsed = parseJson(body, clientPinRecord, "client pin");
+  if (!parsed.ok)
+    return refuse(
+      "dependency-unavailable",
+      `session pin ${name} is invalid at ${parsed.at}; refusing to prune client versions`,
+    );
+  const standing = standingOf(parsed.value.harness);
+  if (standing === "gone") {
+    rmSync(file, { force: true });
+    return ok(undefined);
+  }
+  if (standing !== "running")
+    return refuse(
+      "dependency-unavailable",
+      `session pin ${name} cannot be proven dead; refusing to prune client versions`,
+    );
+  for (const entry of parsed.value.tools) {
+    digests.add(entry.programDigest);
+    if (entry.clientVersion !== undefined)
+      versions.add(`${entry.tool}:${entry.clientVersion}`);
+  }
+  return ok(undefined);
+}
+
+/** Collects active pre-launch session pins from `<home>/harness/clients/pins/`, reaping provably dead harnesses. */
+function collectSessionPins(
+  home: string,
+  digests: Set<string>,
+  versions: Set<string>,
+): Outcome<void> {
+  const dir = pinsDir(home);
+  if (!existsSync(dir)) return ok(undefined);
+  let names: string[];
+  try {
+    names = readdirSync(dir);
+  } catch (error) {
+    return refuse(
+      "dependency-unavailable",
+      `cannot inspect session pins directory ${dir} (${errorName(error)}); refusing to prune client versions`,
+    );
+  }
+  for (const name of names) {
+    if (!name.startsWith("pin-") || !name.endsWith(".json")) continue;
+    const step = collectOneSessionPin(join(dir, name), name, digests, versions);
+    if (!step.ok) return step;
+  }
+  return ok(undefined);
+}
+
+/** Collects program digests and versions referenced by any active attempt or pre-launch session pin on disk; fails closed on unreadable records. */
+function activeAttemptPins(
+  home: string,
+  recordPath: string,
+): Outcome<{
   readonly digests: Set<string>;
   readonly versions: Set<string>;
 }> {
   const digests = new Set<string>();
   const versions = new Set<string>();
+  const sessionPins = collectSessionPins(home, digests, versions);
+  if (!sessionPins.ok) return sessionPins;
   const dir = attemptsDir(recordPath);
   if (!existsSync(dir)) return ok({ digests, versions });
   let names: string[];
@@ -280,6 +360,7 @@ async function commitVerifiedCandidate(
   },
   reconciled: ToolClientState,
   state: ClientState,
+  expectedRevision: string,
 ): Promise<
   Outcome<{
     readonly result: ToolUpdateResult;
@@ -314,14 +395,19 @@ async function commitVerifiedCandidate(
   const validState = validateClientState(nextState);
   if (!validState.ok) return validState;
 
-  const switched = await switchInstallationTool(options.place, toolId, {
-    program: cand.program,
-    programDigest: cand.programDigest,
-    version: cand.version,
-    ...(cand.helperDigests === undefined
-      ? {}
-      : { helperDigests: cand.helperDigests }),
-  });
+  const switched = await switchInstallationTool(
+    options.place,
+    toolId,
+    {
+      program: cand.program,
+      programDigest: cand.programDigest,
+      version: cand.version,
+      ...(cand.helperDigests === undefined
+        ? {}
+        : { helperDigests: cand.helperDigests }),
+    },
+    { expectedRevision },
+  );
   if (!switched.ok) {
     return ok({
       result: {
@@ -535,7 +621,14 @@ async function updateOneTool(
       checked.reason,
     );
   }
-  return commitVerifiedCandidate(options, tool.id, cand, reconciled, nextState);
+  return commitVerifiedCandidate(
+    options,
+    tool.id,
+    cand,
+    reconciled,
+    nextState,
+    installationRevision(record),
+  );
 }
 
 /** Prunes one tool's expired kept versions while protecting active, rollback, unmanaged and in-flight versions. */
@@ -603,7 +696,7 @@ function pruneUnderLock(
 }> {
   const days = options.pruneDays ?? state.pruneDays ?? DEFAULT_PRUNE_DAYS;
   const cutoffMs = (options.nowMs ?? now()) - days * MS_PER_DAY;
-  const inFlight = activeAttemptPins(place.recordPath);
+  const inFlight = activeAttemptPins(home, place.recordPath);
   if (!inFlight.ok) return inFlight;
   const pruned: PrunedEntry[] = [];
   let nextState: ClientState = { ...state, pruneDays: days };
@@ -740,14 +833,19 @@ export async function rollbackClient(
     const verified = verifyRollbackTarget(reconciled, options);
     if (!verified.ok) return verified;
     const target = verified.value;
-    const switched = await switchInstallationTool(options.place, options.tool, {
-      program: target.program,
-      programDigest: target.programDigest,
-      version: target.version,
-      ...(target.helperDigests === undefined
-        ? {}
-        : { helperDigests: target.helperDigests }),
-    });
+    const switched = await switchInstallationTool(
+      options.place,
+      options.tool,
+      {
+        program: target.program,
+        programDigest: target.programDigest,
+        version: target.version,
+        ...(target.helperDigests === undefined
+          ? {}
+          : { helperDigests: target.helperDigests }),
+      },
+      { expectedRevision: installationRevision(installed.value.record) },
+    );
     if (!switched.ok) return switched;
 
     const at = now();

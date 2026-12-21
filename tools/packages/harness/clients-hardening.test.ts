@@ -16,7 +16,10 @@ import {
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { attemptsDir } from "../../../packages/harness/src/attempts.ts";
-import { switchInstallationTool } from "../../../packages/harness/src/clients/state.ts";
+import {
+  pinSessionClients,
+  switchInstallationTool,
+} from "../../../packages/harness/src/clients/state.ts";
 import {
   MS_PER_DAY,
   statePath,
@@ -287,7 +290,37 @@ describe.skipIf(skipsIsolation("client-hardening"))(
       if (!rollbackTampered.ok)
         expect(rollbackTampered.code).toBe("authority-unverified");
 
-      // 6. Concurrent exclusiveInstallLock contention refuses switchInstallationTool cleanly
+      // 6. Session pin protects a version from pruning before guardedAttempt runs
+      const recNow = readRecord(recPath, place.caller);
+      expect(recNow.ok).toBe(true);
+      if (recNow.ok) {
+        const releasePin = pinSessionClients(home, recNow.value.tools);
+        try {
+          const prunedPinned = await pruneClientVersions(home, place, {
+            pruneDays: 0,
+            nowMs: now() + 30 * MS_PER_DAY,
+          });
+          expect(prunedPinned.ok).toBe(true);
+        } finally {
+          releasePin();
+        }
+      }
+
+      // 7. Stale expectedRevision and concurrent exclusiveInstallLock both refuse switchInstallationTool cleanly
+      const staleSwitch = await switchInstallationTool(
+        place,
+        "antigravity",
+        {
+          program: origBin,
+          programDigest: origDigest,
+          version: "1.6.0",
+        },
+        { expectedRevision: "stale-revision-id" },
+      );
+      expect(staleSwitch.ok).toBe(false);
+      if (!staleSwitch.ok)
+        expect(staleSwitch.code).toBe("dependency-unavailable");
+
       const lockRoot = join(fx.scratch, "install-lock-contention");
       await exclusiveInstallLock(async () => {
         const contended = await switchInstallationTool(
@@ -298,7 +331,7 @@ describe.skipIf(skipsIsolation("client-hardening"))(
             programDigest: origDigest,
             version: "1.6.0",
           },
-          lockRoot,
+          { installLockRoot: lockRoot },
         );
         expect(contended.ok).toBe(false);
         if (!contended.ok)

@@ -3,6 +3,7 @@
 // parsed against a closed shape so unknown keys or corrupted state fail closed.
 import { isAbsolute, join } from "node:path";
 import { DIGEST } from "../digest.ts";
+import { processIdentity } from "../proc.ts";
 import { harnessDir } from "../record.ts";
 import {
   closed,
@@ -20,6 +21,7 @@ import { TOOL_IDS, type ToolId } from "../tools.ts";
 export const CLIENT_STATE_SCHEMA = "jig-client-state/v1";
 export const CLIENT_METADATA_SCHEMA = "jig-client-version/v1";
 export const ATTEMPT_CLIENT_SCHEMA = "jig-attempt-client-version/v1";
+export const CLIENT_PIN_SCHEMA = "jig-client-pin/v1";
 
 /** Default retention window for superseded client versions. */
 export const DEFAULT_PRUNE_DAYS = 14;
@@ -136,9 +138,28 @@ export const attemptClientVersionRecord = closed({
 });
 export type AttemptClientVersion = Read<typeof attemptClientVersionRecord>;
 
+export const clientPinRecord = closed({
+  schema: literal(CLIENT_PIN_SCHEMA),
+  harness: processIdentity,
+  tools: listOf(
+    closed(
+      {
+        tool: oneOf(TOOL_IDS),
+        programDigest: digestText,
+      },
+      { clientVersion: versionText },
+    ),
+    0,
+    16,
+  ),
+});
+export type ClientPin = Read<typeof clientPinRecord>;
+
 /** Root directory for managed agent client versions and state. */
 export const clientsDir = (home: string): string =>
   join(harnessDir(home), "clients");
+
+export const pinsDir = (home: string): string => join(clientsDir(home), "pins");
 
 export const statePath = (home: string): string =>
   join(clientsDir(home), "state.json");

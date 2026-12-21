@@ -1,6 +1,7 @@
 // Scope: atomic state persistence for managed agent client versions
 // (`clients/state.json`), atomic tool-program switching in `installation.json`,
 // and per-attempt client version recording (`clients/attempts.jsonl`).
+import { randomUUID } from "node:crypto";
 import {
   appendFileSync,
   closeSync,
@@ -16,7 +17,13 @@ import {
 import { dirname, join } from "node:path";
 import { swallow } from "../../../../plugin/shared/errors.ts";
 import { hexOf } from "../digest.ts";
-import { programDigest, readRecord, type Place } from "../installed.ts";
+import {
+  installationRevision,
+  programDigest,
+  readRecord,
+  type Place,
+} from "../installed.ts";
+import { thisProcess } from "../proc.ts";
 import {
   type InstallationRecord,
   type InstalledTool,
@@ -33,13 +40,16 @@ import {
   type AttemptClientVersion,
   attemptClientVersionRecord,
   attemptsLogPath,
+  CLIENT_PIN_SCHEMA,
   CLIENT_STATE_SCHEMA,
+  type ClientPin,
   type ClientState,
   clientStateRecord,
   clientsDir,
   DEFAULT_PRUNE_DAYS,
   type HelperDigest,
   type KeptVersion,
+  pinsDir,
   STAGING_PREFIX,
   statePath,
   type ToolClientState,
@@ -179,7 +189,7 @@ export function helperDigestsOf(
   const helpers = isolatedTool(toolId)?.helpers ?? [];
   const binDir = dirname(program);
   const out: HelperDigest[] = [];
-  for (const name of [...helpers].sort()) {
+  for (const name of [...helpers].sort((a, b) => a.localeCompare(b))) {
     const digest = programDigest(join(binDir, name), toolId);
     if (!digest.ok) return digest;
     out.push({ name, digest: digest.value });
@@ -187,7 +197,7 @@ export function helperDigestsOf(
   return ok(out);
 }
 
-/** Verifies the live main executable AND every recorded helper binary against expected digests. */
+/** Verifies the live main executable AND every required helper binary against recorded digests. */
 export function verifyExecutableLayout(
   toolId: ToolId,
   target: Pick<KeptVersion, "program" | "programDigest" | "helperDigests">,
@@ -199,9 +209,15 @@ export function verifyExecutableLayout(
       "authority-unverified",
       `candidate ${toolId} at ${target.program} failed digest verification`,
     );
+  const requiredHelpers = isolatedTool(toolId)?.helpers ?? [];
+  if (requiredHelpers.length === 0) return ok(undefined);
+  if (target.helperDigests === undefined)
+    return refuse(
+      "authority-unverified",
+      `target ${toolId} at ${target.program} lacks recorded helper digests`,
+    );
   const liveHelpers = helperDigestsOf(target.program, toolId);
   if (!liveHelpers.ok) return liveHelpers;
-  if (target.helperDigests === undefined) return ok(undefined);
   if (liveHelpers.value.length !== target.helperDigests.length)
     return refuse(
       "authority-unverified",
@@ -220,8 +236,8 @@ export function verifyExecutableLayout(
 
 /**
  * Atomically switches `toolId` in `installation.json` to `next` under the
- * shared installation lock (`exclusiveInstallLock`), preserving all other
- * installation fields and keeping the previously active folder untouched.
+ * shared installation lock (`exclusiveInstallLock`), rejecting stale switches
+ * if `expectedRevision` no longer matches the live installation record.
  */
 export async function switchInstallationTool(
   place: Place,
@@ -230,7 +246,10 @@ export async function switchInstallationTool(
     KeptVersion,
     "program" | "programDigest" | "version" | "helperDigests"
   >,
-  installLockRoot?: string,
+  options?: {
+    readonly expectedRevision?: string | undefined;
+    readonly installLockRoot?: string | undefined;
+  },
 ): Promise<
   Outcome<{
     readonly previous: InstalledTool;
@@ -243,6 +262,14 @@ export async function switchInstallationTool(
       if (!verifiedLayout.ok) return verifiedLayout;
       const current = readRecord(place.recordPath, place.caller);
       if (!current.ok) return current;
+      if (
+        options?.expectedRevision !== undefined &&
+        installationRevision(current.value) !== options.expectedRevision
+      )
+        return refuse(
+          "dependency-unavailable",
+          `installation record changed during ${toolId} verification; retry on the new release`,
+        );
       const previous = current.value.tools.find((t) => t.id === toolId);
       if (previous === undefined)
         return refuse(
@@ -275,13 +302,49 @@ export async function switchInstallationTool(
           `cannot update ${place.recordPath} (${errorName(error)})`,
         );
       }
-    }, installLockRoot);
+    }, options?.installLockRoot);
   } catch (error) {
     return refuse(
       "dependency-unavailable",
       `cannot lock installation record for ${toolId} switch (${errorName(error)})`,
     );
   }
+}
+
+/**
+ * Pins the tools selected for an incoming work order before asynchronous
+ * preparation runs so concurrent pruning cannot remove the selected version.
+ */
+export function pinSessionClients(
+  home: string,
+  tools: readonly InstalledTool[],
+): () => void {
+  const dir = pinsDir(home);
+  const pinFile = join(dir, `pin-${process.pid}-${randomUUID()}.json`);
+  const record: ClientPin = {
+    schema: CLIENT_PIN_SCHEMA,
+    harness: thisProcess(),
+    tools: tools.map((tool) => {
+      const version = resolveToolClientVersion(tool);
+      return {
+        tool: tool.id,
+        programDigest: tool.programDigest,
+        ...(version === undefined ? {} : { clientVersion: version }),
+      };
+    }),
+  };
+  try {
+    writeAtomic(pinFile, `${JSON.stringify(record)}\n`, 0o600);
+  } catch (error) {
+    swallow(
+      error,
+      "session client pin write is best-effort when home is read-only",
+    );
+    return () => undefined;
+  }
+  return () => {
+    rmSync(pinFile, { force: true });
+  };
 }
 
 /** Builds a `KeptVersion` entry for an installed tool from `metadata.json` or its pinned digest. */

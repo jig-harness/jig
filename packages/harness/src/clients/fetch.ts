@@ -490,8 +490,13 @@ function readGithubAssets(raw: unknown): Outcome<readonly GithubAsset[]> {
 function parseSha256Sums(text: string, assetName: string): string | undefined {
   for (const line of text.split("\n")) {
     const trimmed = line.trim();
-    const match = /^([0-9a-fA-F]{64})\s+\*?(.+)$/.exec(trimmed);
-    if (match?.[2]?.trim() === assetName) return match[1]?.toLowerCase();
+    if (trimmed.length < 66) continue;
+    const hex = trimmed.slice(0, 64);
+    if (!/^[0-9a-fA-F]{64}$/.test(hex)) continue;
+    const rest = trimmed.slice(64);
+    if (!/^\s/.test(rest)) continue;
+    const name = rest.trimStart().replace(/^\*/, "");
+    if (name === assetName) return hex.toLowerCase();
   }
   return undefined;
 }
