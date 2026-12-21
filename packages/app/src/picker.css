@@ -1,0 +1,80 @@
+/* The menus that change a filter or setting, styled as the design's pickers.
+   They stay the browser's own select, with its keys, its touch behaviour and
+   what it tells assistive technology. A browser that does not let a page
+   style a select shows its own. The build puts this file in the place of its
+   import in styles.css. */
+/* Only a styled menu shows its name. */
+.pick-heading { display: none; }
+@supports (appearance: base-select) {
+  select:not([multiple]), ::picker(select) { appearance: base-select; }
+  select:not([multiple]) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    min-height: 40px;
+    padding: 7px 10px 7px 13px;
+    border-radius: 9px;
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1.4;
+    white-space: nowrap;
+    transition: border-color 0.15s, background 0.15s;
+  }
+  select:not([multiple]):hover { border-color: var(--muted); background: var(--raised); }
+  select:not([multiple]):open { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent); }
+  /* Drawn, since the page loads no image it did not ship. */
+  select:not([multiple])::picker-icon {
+    width: 6px;
+    height: 6px;
+    margin: -3px 5px 0;
+    border: solid var(--muted);
+    border-width: 0 2px 2px 0;
+    border-radius: 1px;
+    content: "";
+    rotate: 45deg;
+    transition: rotate 0.15s, margin 0.15s;
+  }
+  select:not([multiple]):open::picker-icon { margin-block-start: 3px; border-color: var(--accent); rotate: 225deg; }
+  ::picker(select) {
+    min-width: max(anchor-size(width), 194px);
+    max-width: calc(100vw - 16px);
+    max-height: min(360px, calc(100dvh - 28px));
+    margin-block: 6px;
+    padding: 5px;
+    border: 1px solid var(--line);
+    border-radius: 13px;
+    background: var(--panel);
+    color: var(--text);
+    box-shadow: 0 16px 42px #020e1a33, 0 3px 8px #020e1a14;
+    overscroll-behavior: contain;
+  }
+  select:not([multiple]) option {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 22px;
+    min-height: 40px;
+    padding: 9px 10px;
+    border-radius: 8px;
+    font-size: 14px;
+    font-weight: 550;
+    line-height: 1.45;
+    white-space: normal;
+  }
+  select:not([multiple]) option::checkmark {
+    order: 1;
+    width: 5px;
+    height: 10px;
+    margin: -3px 5px 0;
+    border: solid var(--accent);
+    border-width: 0 2px 2px 0;
+    content: "";
+    rotate: 45deg;
+  }
+  select:not([multiple]) option:checked { color: var(--accent); font-weight: 700; }
+  select:not([multiple]) option:is(:hover, :focus-visible) { outline: 0; background: var(--raised); }
+  select:not([multiple]) option:checked:is(:hover, :focus-visible) { background: color-mix(in srgb, var(--accent) 11%, var(--panel)); }
+  .pick-heading { display: block; margin: 0 0 4px; padding: 6px 10px 8px; border-block-end: 1px solid var(--line); color: var(--muted); font-size: 12px; font-weight: 600; }
+  @media (max-width: 920px) { select:not([multiple]), select:not([multiple]) option { min-height: 44px; } }
+}

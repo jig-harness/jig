@@ -1,6 +1,6 @@
 // Scope: the bar at the top of every page: the tabs with what waits behind
 // them, the connection, and the controls that are not a page of work.
-import { choice, h, link } from "./dom.ts";
+import { choice, h, link, nameMenu } from "./dom.ts";
 import { icon, type IconName, logo } from "./icons.ts";
 import type { LiveState } from "./live-viewer.ts";
 import { relayHref, type Section } from "./routes.ts";
@@ -166,7 +166,7 @@ export function themeControl(signal: AbortSignal): HTMLElement {
     "",
     ...Object.entries(themes).map(([value, label]) => choice(value, label)),
   );
-  control.setAttribute("aria-label", "Theme");
+  nameMenu(control, "Theme");
   const sign = h("span", "");
   const root = h("label", "theme-control", sign, control);
   const scheme = matchMedia("(prefers-color-scheme: dark)");
