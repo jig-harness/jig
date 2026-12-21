@@ -3701,6 +3701,11 @@ make, use the entry's term instead.
   a standard for issuing and verifying short-lived credentials for these names.
   **SPIRE** (SPIFFE Runtime Environment) is one implementation that checks
   machines and processes before issuing credentials.
+- <a id="execution-place"></a>**Execution place** — what an enrolled host
+  starts one agent in: an isolated process today, and possibly a container,
+  a virtual machine or a task on a cluster later. The host holds the
+  sign-ins, the lease and the right to publish. The place holds none of
+  them. See [hosts as capacity](design/hub-hosts-as-capacity.md#where-work-runs).
 - <a id="agent-executor"></a>**Agent Executor (AX)** — a system that prepares
   workspaces and runs isolated tasks on a cluster. The [identity study](design/hub-workload-identity-research.md)
   considers it for future use.
