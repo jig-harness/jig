@@ -400,7 +400,7 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
         return db
           .all<{ partition: string; item: string }>(
             sql`SELECT p AS partition, item FROM source_item
-                WHERE p='pull' AND source_kind='pull' AND closed_ms IS NULL
+                WHERE p LIKE 'repo:%' AND source_kind='pull' AND closed_ms IS NULL
                   AND repo IN (SELECT value FROM json_each(${list(repositoryIds)}))`,
           )
           .map(workIdOf)

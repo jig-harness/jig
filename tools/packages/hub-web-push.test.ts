@@ -366,6 +366,7 @@ describe("Hub Web Push end-to-end", () => {
     expect(sent[0]?.payload.kind).toBe("pr-ready");
     expect(sent[0]?.payload.title).toBe("Ready to merge");
     expect(sent[0]?.payload.path).toBe(`/#merge/${encodeURIComponent(PULL)}`);
+    expect(sent[0]?.payload.readyCount).toBe(2);
     const text = JSON.stringify(sent[0]?.payload);
     expect(text).not.toContain("sample/widgets");
     expect(text).not.toContain("Sensitive title");
@@ -380,6 +381,10 @@ describe("Hub Web Push end-to-end", () => {
     expect(sent).toHaveLength(1);
 
     await hub.restart();
+    // Startup seeding finds existing open ready pulls under `repo:*` partitions.
+    expect(
+      pushOf(hub).store.countReadyPulls([WIDGETS.repoId], scratch.clock.now()),
+    ).toBe(2);
     scratch.advance(5_000);
     await keepReadyPull(hub, scratch.clock.now(), {
       prNumber: 7,

@@ -475,7 +475,8 @@ export function createPushTransport(
     authorization: string,
     topic: string | undefined,
     deadline: Deadline,
-    authorizeBeforeWrite?: () => Promise<boolean> | boolean,
+    authorizeBeforeWrite: (() => Promise<boolean> | boolean) | undefined,
+    onDispatch: () => void,
   ): Promise<SendResult<InternalReply>> {
     if (options.stopping?.aborted || deadline.expired()) {
       return { kind: "success", value: { kind: "aborted" } };
@@ -487,6 +488,7 @@ export function createPushTransport(
       return { kind: "success", value: { kind: "aborted" } };
     }
     try {
+      onDispatch();
       const response = await sendRaw({
         pinned,
         body,
@@ -558,6 +560,31 @@ export function createPushTransport(
     });
   }
 
+  function pinFailureOutcome(reason: string): PushSendOutcome {
+    if (reason === "dns-aborted") return { kind: "aborted" };
+    if (reason === "dns-timeout") {
+      return { kind: "transient", retryAtMs: clock.wallMs() + BACKOFF.baseMs };
+    }
+    return { kind: "refused", reason };
+  }
+
+  function mapFailureWithDispatch(
+    failure: {
+      readonly code: string;
+      readonly held: boolean;
+      readonly waitMs: number | null;
+    },
+    dispatched: boolean,
+  ): PushSendOutcome {
+    const nowMs = clock.wallMs();
+    const isDeadline =
+      failure.code === "deadline-passed" || failure.code === "cancelled";
+    if (dispatched && isDeadline && !options.stopping?.aborted) {
+      return { kind: "uncertain", retryAtMs: nowMs + BACKOFF.baseMs };
+    }
+    return mapCallFailure(failure.code, failure.held, failure.waitMs, nowMs);
+  }
+
   return {
     async send({
       endpoint,
@@ -583,24 +610,18 @@ export function createPushTransport(
           ? { allowUnsafeLocalForTest: true }
           : {}),
       });
-      if (!pinned.ok) {
-        if (pinned.reason === "dns-aborted") return { kind: "aborted" };
-        if (pinned.reason === "dns-timeout") {
-          return {
-            kind: "transient",
-            retryAtMs: clock.wallMs() + BACKOFF.baseMs,
-          };
-        }
-        return { kind: "refused", reason: pinned.reason };
-      }
+      if (!pinned.ok) return pinFailureOutcome(pinned.reason);
 
-      const canonical = canonicalPushEndpoint(pinned);
-      const endpointWait = endpointLimiter.admit(canonical, clock.wallMs());
+      const endpointWait = endpointLimiter.admit(
+        canonicalPushEndpoint(pinned),
+        clock.wallMs(),
+      );
       if (endpointWait !== null) {
         return { kind: "held", retryAtMs: endpointWait };
       }
 
       const key = origins.ensure(pinned.origin);
+      let dispatched = false;
       const attempt = () =>
         governedCall(governed, {
           key,
@@ -616,6 +637,9 @@ export function createPushTransport(
               topic,
               callDeadline,
               authorizeBeforeWrite,
+              () => {
+                dispatched = true;
+              },
             ),
         });
 
@@ -626,11 +650,12 @@ export function createPushTransport(
         outcome.failure.waitMs === 0 &&
         (await runReadOnlyProbe(key, pinned, signal))
       ) {
+        dispatched = false;
         outcome = await attempt();
       }
-      if (outcome.ok) return mapSuccess(outcome.value, clock.wallMs());
-      const { code, held, waitMs } = outcome.failure;
-      return mapCallFailure(code, held, waitMs, clock.wallMs());
+      return outcome.ok
+        ? mapSuccess(outcome.value, clock.wallMs())
+        : mapFailureWithDispatch(outcome.failure, dispatched);
     },
   };
 }

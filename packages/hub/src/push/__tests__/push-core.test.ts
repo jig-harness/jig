@@ -558,6 +558,35 @@ describe("governed transport status handling and breaker isolation", () => {
     });
     expect(held.kind).toBe("held");
     expect(calls).toBe(5); // Breaker held without calling push service!
+
+    // A deadline expiring after sendRaw has started yields explicit `uncertain`.
+    const slowTransport = createPushTransport({
+      clock: createSystemClock(),
+      recoveryEpoch: 1,
+      instanceId: "inst-1",
+      deadlineMs: 25,
+      lookup: async () => [{ address: "198.51.100.42", family: 4 }],
+      sendRaw: async ({ signal }) =>
+        await new Promise((resolve) => {
+          const timer = setTimeout(
+            () => resolve({ status: 201, retryAfterHeader: null }),
+            500,
+          );
+          signal.addEventListener(
+            "abort",
+            () => {
+              clearTimeout(timer);
+            },
+            { once: true },
+          );
+        }),
+    });
+    const uncertain = await slowTransport.send({
+      endpoint: "https://fcm.googleapis.com/slow-post",
+      body: Buffer.from("x"),
+      authorization: "vapid t=1, k=2",
+    });
+    expect(uncertain.kind).toBe("uncertain");
   });
 });
 
