@@ -468,6 +468,19 @@ export function createPublisher(options: PublisherOptions) {
       await requireRoundComparison(prepared, headSha, places(prepared.repo));
   }
 
+  /** Nobody approved this result, so what it was prepared against must still
+   * hold right before each write. GitHub not answering is waited for here, and
+   * would end the round once the write is handed over. */
+  function recheckOf(prepared: Prepared, headSha: string) {
+    if (!settings.approval || asks(prepared)) return undefined;
+    const place = places(prepared.repo);
+    return async () => {
+      await requireUnguarded(place.git, prepared);
+      if (prepared.round)
+        await requireRoundComparison(prepared, headSha, place);
+    };
+  }
+
   async function push(
     work: Work,
     prepared: Prepared,
@@ -478,10 +491,11 @@ export function createPublisher(options: PublisherOptions) {
     const { repo, branch, commit, baseSha, round } = prepared;
     const { git } = places(repo);
     const from = round ? baseSha : null;
-    const compare = !!(
-      round &&
-      (publicationDecisionId || round.comparisonBaseSha)
-    );
+    const recheck = recheckOf(prepared, baseSha);
+    const compare =
+      !recheck &&
+      !!round &&
+      !!(publicationDecisionId || round.comparisonBaseSha);
     let isSent = false;
     await requireMerge(prepared);
     await carryOut(
@@ -522,9 +536,7 @@ export function createPublisher(options: PublisherOptions) {
           };
         throw new Unanswered("The pushed branch is not there");
       },
-      settings.approval && !asks(prepared)
-        ? () => requireUnguarded(git, prepared)
-        : undefined,
+      recheck,
     );
   }
 
@@ -621,6 +633,7 @@ export function createPublisher(options: PublisherOptions) {
       bindingAuthorityGeneration: work.request.claim.authorityGeneration,
     };
     const seen = () => answered(prepared, target);
+    const recheck = recheckOf(prepared, prepared.commit);
     try {
       await carryOut(
         work,
@@ -640,7 +653,8 @@ export function createPublisher(options: PublisherOptions) {
           const before = await seen();
           if (before) return { applied: before };
           const reason =
-            publicationDecisionId || prepared.round?.comparisonBaseSha
+            !recheck &&
+            (publicationDecisionId || prepared.round?.comparisonBaseSha)
               ? await roundWriteRefusal(prepared, prepared.commit, places(repo))
               : undefined;
           const written = reason ? { refused: reason } : await write();
@@ -654,6 +668,7 @@ export function createPublisher(options: PublisherOptions) {
                 },
               };
         },
+        recheck,
       );
       return true;
     } catch (error) {
@@ -771,9 +786,7 @@ export function createPublisher(options: PublisherOptions) {
               },
             };
       },
-      settings.approval && !asks(prepared)
-        ? () => requireUnguarded(git, prepared)
-        : undefined,
+      recheckOf(prepared, prepared.commit),
     );
   }
 

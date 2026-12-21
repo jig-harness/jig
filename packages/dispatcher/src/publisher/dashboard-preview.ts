@@ -70,13 +70,26 @@ export function combineFiles(
   return [...combined.values()];
 }
 
+/** The files that a result itself changes. What a conflict round only takes
+ * over from the base branch is there already, so it needs nobody's approval. */
+export async function ownFiles(
+  git: Pick<ReturnType<typeof gitRepository>, "joinedFiles">,
+  { baseSha, commit, files }: Pick<Prepared, "baseSha" | "commit" | "files">,
+  merges: string | undefined,
+): Promise<readonly ChangedFile[]> {
+  return merges
+    ? combineFiles(files, await git.joinedFiles(baseSha, merges, commit))
+    : files;
+}
+
 /** Nobody approved a result prepared with no protected file, so its merge
  * target, as it is right before the write, may protect none of them either. A
  * base that cannot be fetched is asked again. */
 export async function requireUnguarded(
   git: ReturnType<typeof gitRepository>,
-  { baseBranch, baseSha, commit, files, round }: Prepared,
+  prepared: Prepared,
 ): Promise<void> {
+  const { baseBranch, baseSha, round } = prepared;
   if (round) {
     if (round.comparisonBaseSha)
       await git.prepare(baseBranch, round.comparisonBaseSha);
@@ -84,10 +97,8 @@ export async function requireUnguarded(
   } else {
     await git.prepare(baseBranch, baseSha);
   }
-  const checked = round?.merges
-    ? combineFiles(files, await git.publicationFiles(baseSha, commit))
-    : files;
-  if (protectedPaths(checked, await git.publicationPolicy()).length > 0)
+  const own = await ownFiles(git, prepared, round?.merges);
+  if (protectedPaths(own, await git.publicationPolicy()).length > 0)
     throw new PublicationProblem(
       "person",
       "The base branch protects a changed file since the proposal was prepared",
@@ -104,6 +115,7 @@ export function previewOf(
   config: string | undefined,
   diff: string | undefined,
   round?: PublicationPreview["round"],
+  own: readonly ChangedFile[] = files,
 ): PublicationPreview | undefined {
   const paths = files.map(({ path }) => path).sort();
   if (
@@ -122,7 +134,7 @@ export function previewOf(
     paths.some((path) => path.length > 512 || /[\p{C}\uFFFD]/u.test(path))
   )
     return undefined;
-  const protectedFiles = protectedPaths(files, config).sort();
+  const protectedFiles = protectedPaths(own, config).sort();
   const material = {
     commit,
     title,

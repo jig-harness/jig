@@ -99,6 +99,8 @@ interface Pull {
   readonly draft: boolean;
   readonly head: string;
   readonly base: string;
+  /** GitHub leaves this commit as it was when the base branch moves on. */
+  readonly recordedBase?: string;
   readonly merged?: boolean;
   readonly mergeCommitSha?: string;
   readonly mergedAt?: string;
@@ -136,6 +138,8 @@ function scriptedForge(headOf: (branch: string) => string) {
     failing: [] as number[],
     /** Answer the next reads of the pull requests this way. */
     unread: [] as number[],
+    /** Answer the next reads of one pull request this way. */
+    unreadPull: [] as number[],
     /** Make the next pull request, and lose the answer. */
     loseAnswer: false,
     reviewThread: undefined as string | undefined,
@@ -160,7 +164,7 @@ function scriptedForge(headOf: (branch: string) => string) {
       sha: pull.merged ? pull.mergeCommitSha : headOf(pull.head),
       repo: { full_name: script.name },
     },
-    base: { ref: pull.base, sha: headOf(pull.base) },
+    base: { ref: pull.base, sha: pull.recordedBase ?? headOf(pull.base) },
   });
   async function handleGraphql(request: Request) {
     const { query, variables } = (await request.json()) as {
@@ -305,8 +309,12 @@ function scriptedForge(headOf: (branch: string) => string) {
       const individual = script.pulls.find(
         ({ number }) => pathname === `/repos/${REPO}/pulls/${number}`,
       );
-      if (individual && request.method === "GET")
-        return Response.json(listed(individual));
+      if (individual && request.method === "GET") {
+        const status = script.unreadPull.shift();
+        return status
+          ? Response.json({}, { status })
+          : Response.json(listed(individual));
+      }
       if (pathname !== `/repos/${REPO}/pulls`)
         return Response.json({}, { status: 404 });
       const refused = request.method === "GET" && script.unread.shift();

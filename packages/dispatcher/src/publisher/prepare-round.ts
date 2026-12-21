@@ -1,6 +1,7 @@
 // Scope: prepare a repair round and check its comparison before publication.
 import {
   combineFiles,
+  ownFiles,
   previewOf,
   protectedPaths,
 } from "./dashboard-preview.ts";
@@ -208,7 +209,8 @@ export async function prepareRound(
     baseBranch: merges ? baseBranch : claim.baseBranch,
   });
   const fileReview = await previewFiles(git, baseSha, made, merges);
-  const protectedFiles = protectedPaths(fileReview.files, policy.config).sort();
+  const own = await ownFiles(git, content, merges);
+  const protectedFiles = protectedPaths(own, policy.config).sort();
   const guarded = {
     ...content,
     baseBranch: policy.baseBranch,
@@ -238,6 +240,7 @@ export async function prepareRound(
       replies: content.round.replies.map(({ mark: _mark, ...reply }) => reply),
       ...(fileReview.conflict ? { conflict: fileReview.conflict } : {}),
     },
+    own,
   );
   return publication.prepare({ ...guarded, ...(preview ? { preview } : {}) });
 }

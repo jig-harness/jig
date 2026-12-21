@@ -518,6 +518,22 @@ export function gitRepository(
     /** The paths changed from the head the person is reviewing. */
     publicationFiles: changes,
 
+    /** The files of a merge that are neither side's version whole, such as one
+     * that Git joined, or moved to where the other side renamed it. */
+    async joinedFiles(
+      head: string,
+      base: string,
+      merged: string,
+    ): Promise<ChangedFile[]> {
+      const sinceBase = new Map(
+        (await changes(base, merged)).map((file) => [file.path, file]),
+      );
+      return (await changes(head, merged)).flatMap((file) => {
+        const other = sinceBase.get(file.path);
+        return other ? [other.link ? { ...file, link: true } : file] : [];
+      });
+    },
+
     /** Show the committed change without running a repository diff driver. */
     async publicationDiff(baseSha: string, commit: string) {
       const diff = await git([

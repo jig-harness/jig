@@ -54,7 +54,11 @@ function patchFor(host: PublisherScratch, path: string, text: string) {
 function openPull(
   host: PublisherScratch,
   policy: string | undefined,
-  { base = "main", mainPolicy }: { base?: string; mainPolicy?: string } = {},
+  {
+    base = "main",
+    mainPolicy,
+    keepsBase = false,
+  }: { base?: string; mainPolicy?: string; keepsBase?: boolean } = {},
 ) {
   if (mainPolicy !== undefined) {
     host.remote.commit(POLICY, mainPolicy);
@@ -74,6 +78,7 @@ function openPull(
     draft: true,
     head: BRANCH,
     base,
+    ...(keepsBase ? { recordedBase: baseSha } : {}),
   });
   return { base, baseSha, headSha };
 }
@@ -415,6 +420,149 @@ test("a conflict round with an unchanged symlink conflict path waits for approva
   });
 });
 
+/** Publish a conflict round, and say whether it waited and for which files. */
+async function conflictRound(
+  host: PublisherScratch,
+  { claim }: Pick<ReturnType<PublisherScratch["conflict"]>, "claim">,
+  patch: string,
+) {
+  let waited = false;
+  host.onWait(() => {
+    waited = true;
+    host.stop.abort();
+  });
+  const ended = await host
+    .start({ settings: { dashboardApproval: true } })
+    .publish(host.request(host.propose(patch), claim));
+  const [proposed] = host.reports;
+  const preview =
+    proposed?.resultKind === "proposal"
+      ? proposed.publicationPreview
+      : undefined;
+  return { waited, ended, protectedFiles: preview?.protectedFiles };
+}
+
+const WORKFLOW = ".github/workflows/check.yml";
+
+test("what the base branch itself protected and changed does not make a conflict round wait", async () => {
+  await using host = publisherScratch();
+  host.remote.commit(POLICY, protecting("infra/**"));
+  host.remote.git("push", "--quiet", "origin", "main");
+  const conflict = host.conflict({
+    theirs: () => {
+      host.remote.commit(WORKFLOW, "on: push\n");
+      host.remote.commit("infra/main.tf", "one\n");
+    },
+  });
+  const patch = conflict.resolved({
+    "README.md": "two and three\n",
+    [WORKFLOW]: "on: push\n",
+    "infra/main.tf": "one\n",
+  });
+  expect(await conflictRound(host, conflict, patch)).toEqual({
+    waited: false,
+    ended: published,
+    protectedFiles: undefined,
+  });
+  expect(host.remote.show("show", `${BRANCH}:${WORKFLOW}`)).toBe("on: push");
+});
+
+test("a conflict round waits for the protected file it edits, and names no other", async () => {
+  await using host = publisherScratch();
+  host.remote.commit(POLICY, protecting(""));
+  host.remote.git("push", "--quiet", "origin", "main");
+  const conflict = host.conflict({
+    theirs: () => {
+      host.remote.commit(WORKFLOW, "on: push\n");
+      host.remote.commit(".github/dependabot.yml", "version: 2\n");
+    },
+  });
+  const patch = conflict.resolved({
+    "README.md": "two and three\n",
+    [WORKFLOW]: "on: pull_request_target\n",
+    ".github/dependabot.yml": "version: 2\n",
+  });
+  expect(await conflictRound(host, conflict, patch)).toEqual({
+    waited: true,
+    ended: undefined,
+    protectedFiles: [WORKFLOW],
+  });
+});
+
+test("a conflict round waits when Git moves the branch's edit to a protected path", async () => {
+  await using host = publisherScratch();
+  const lines = (first: string) =>
+    [first, "b", "c", "d", "e", "f", "g", "h", ""].join("\n");
+  host.remote.commit(POLICY, protecting(""));
+  host.remote.commit("ci/check.yml", lines("a"));
+  host.remote.git("push", "--quiet", "origin", "main");
+  const conflict = host.conflict({
+    ours: () => void host.remote.commit("ci/check.yml", lines("edited")),
+    theirs: () => {
+      host.remote.put(WORKFLOW, lines("a"));
+      host.remote.git("rm", "--quiet", "ci/check.yml");
+      host.remote.git("add", "--all");
+      host.remote.git("commit", "--quiet", "-m", "Move the workflow");
+    },
+  });
+  host.remote.git("checkout", "--quiet", "--detach", conflict.head);
+  host.remote.git("rm", "--quiet", "ci/check.yml");
+  host.remote.put(WORKFLOW, lines("edited"));
+  host.remote.put("README.md", "two and three\n");
+  host.remote.git("add", "--all");
+  const patch = host.remote.git(
+    ...["diff", "--cached", "--binary", "--no-renames", conflict.head],
+  );
+  host.remote.git("reset", "--quiet", "--hard");
+  host.remote.git("checkout", "--quiet", "main");
+  expect(await conflictRound(host, conflict, patch)).toEqual({
+    waited: true,
+    ended: undefined,
+    protectedFiles: [WORKFLOW],
+  });
+});
+
+test("an unasked round reads the policy again before each reply", async () => {
+  await using host = publisherScratch();
+  const pull = openPull(host, protecting(""), { keepsBase: true });
+  const request = roundRequest(host, {
+    ...pull,
+    patch: patchFor(host, "README.md", "updated\n"),
+    reply: true,
+  });
+  let writes = 0;
+  host.effects.beforeHandOver = () => {
+    writes += 1;
+    if (writes !== 2) return;
+    host.remote.git("checkout", "--quiet", "main");
+    host.remote.commit(POLICY, protecting("README.md"));
+    host.remote.git("push", "--quiet", "origin", "main");
+  };
+  expect(await host.start().publish(request)).toMatchObject({
+    state: "failed",
+  });
+  expect(host.remote.show("show", `${BRANCH}:README.md`)).toBe("updated");
+  expect(host.forge.threadReplies).toEqual([]);
+});
+
+test("an unasked round outlives a GitHub that does not answer right before a write", async () => {
+  await using host = publisherScratch();
+  const pull = openPull(host, protecting(""));
+  const request = roundRequest(host, {
+    ...pull,
+    patch: patchFor(host, "README.md", "updated\n"),
+    reply: true,
+  });
+  host.effects.beforeHandOver = () => void host.forge.unreadPull.push(502);
+  host.onWait((count) => {
+    host.effects.beforeHandOver = undefined;
+    if (count > 9) host.stop.abort();
+  });
+  expect(await host.start().publish(request)).toEqual(published);
+  expect(host.effects.handOvers).toEqual(["git.push", "forge.write"]);
+  expect(host.forge.threadReplies).toHaveLength(1);
+});
+
 test("a follow-up writes without approval when no merged file is protected, and waits when one is", async () => {
   // Unprotected follow-up on managed base (main protects README.md, managed does not)
   await using openHost = publisherScratch();
@@ -485,7 +633,7 @@ test("a follow-up writes without approval when no merged file is protected, and 
 test("a base branch that starts protecting a file between preparation and push stops an unasked round and follow-up", async () => {
   // Review/check round
   await using roundHost = publisherScratch();
-  const pr = openPull(roundHost, protecting(""));
+  const pr = openPull(roundHost, protecting(""), { keepsBase: true });
   const req = roundRequest(roundHost, {
     ...pr,
     patch: patchFor(roundHost, "README.md", "updated\n"),

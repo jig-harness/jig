@@ -730,7 +730,8 @@ protected path (or any symbolic link or submodule). Protected paths are
 `.github/`, `.config/`, any `CODEOWNERS` file and any `hooks/` directory, plus
 `pull_requests.merge.protected_paths` in `.config/jig.yaml` on the branch the
 pull request goes into (the merge target, or the default branch when none is
-recorded). When that file is missing or cannot be read, every changed file is
+recorded). What a conflict round only takes over from the base branch counts as
+none of its changes. When that file is missing or cannot be read, every changed file is
 protected, and the policy is checked again right before an unasked write.
 `"approval": false` in the settings turns every wait off.
 
