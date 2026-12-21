@@ -4,6 +4,7 @@
 import type { ViewerRowUpdate } from "@jig/protocol/contract";
 import type { ViewerAccess } from "../../core/viewer/ports.ts";
 import type {
+  LinkedItems,
   RecoveredHubStorage,
   SourceItemView,
   WorkItem,
@@ -194,6 +195,38 @@ function mergeRow(work: WorkItem, repoId: string, nowMs: number): Partial<Row> {
   };
 }
 
+/** When the agent of the newest attempt ran, and since when its result waits.
+ * A pull request without an attempt of its own tells of the one that opened
+ * it in this repository. Times are the host's, so only whoever may see it reads them. */
+function timesOf(
+  work: WorkItem,
+  { published }: LinkedItems,
+  repoId: string,
+  visibleHostIds: readonly string[],
+  nowMs: number,
+): Partial<Row> {
+  const { item, attempt } = work;
+  const opening =
+    item.kind === "pull"
+      ? published.findLast((link) => link.repoId === repoId)
+      : undefined;
+  const source = attempt ?? opening;
+  if (!source || !visibleHostIds.includes(source.hostId)) return {};
+  const { agentRun } = source;
+  const publication = attempt?.publication;
+  return {
+    ...(agentRun ? { agentStartedAtMs: agentRun.startedAtMs } : {}),
+    ...(agentRun?.endedAtMs === undefined
+      ? {}
+      : { agentEndedAtMs: agentRun.endedAtMs }),
+    ...(awaitsApproval(work, nowMs) &&
+    publication?.state === "waiting" &&
+    publication.askedAtMs !== undefined
+      ? { approvalAskedAtMs: publication.askedAtMs }
+      : {}),
+  };
+}
+
 export interface WorkRowOptions {
   readonly storage: Pick<RecoveredHubStorage, "linkedItems">;
   readonly repositories: readonly BoundRepository[];
@@ -243,6 +276,7 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
     );
     // A request to the Hub about this work names the revision it was judged at.
     const evidenceRevision = order?.evidenceRevision ?? item.evidenceRevision;
+    const linked = storage.linkedItems(item, visible(access));
     return {
       workId: work.workId,
       repoId,
@@ -251,12 +285,8 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
         ? { ciStatus: work.pullJudgment.checks ?? "unknown" }
         : {}),
       ...linkTo(work.workId, repoId),
-      ...linkFacts(
-        item,
-        storage.linkedItems(item, visible(access)),
-        nameOf,
-        visibleHostIds,
-      ),
+      ...linkFacts(item, linked, nameOf, visibleHostIds),
+      ...timesOf(work, linked, repoId, visibleHostIds, nowMs),
       ...mergeRow(work, repoId, nowMs),
       state: stateOf(work, nowMs, hostVisible),
       evidenceRevision,

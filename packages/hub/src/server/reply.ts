@@ -50,6 +50,42 @@ export function replyTraceId(correlation: ReplyCorrelation): string {
   return correlation.traceId;
 }
 
+const viewerRows = new Map([
+  ["viewer.snapshot", "rows"],
+  ["viewer.batch", "updates"],
+  ["work.list", "items"],
+  ["work.show", "row"],
+]);
+
+function withoutTiming(value: unknown): unknown {
+  const row = object(value);
+  if (!row) return value;
+  const {
+    agentStartedAtMs: _start,
+    agentEndedAtMs: _end,
+    approvalAskedAtMs: _ask,
+    ...rest
+  } = row;
+  return rest;
+}
+
+/** Keep replies readable by clients whose closed schema predates timing. */
+export function withoutViewerTiming(reply: HubReply): HubReply {
+  const message = object(reply.message);
+  const field =
+    typeof message?.kind === "string" && viewerRows.get(message.kind);
+  const payload = field && object(message?.payload);
+  if (!field || !payload || !(field in payload)) return reply;
+  const rows = payload[field];
+  const value = Array.isArray(rows)
+    ? rows.map(withoutTiming)
+    : withoutTiming(rows);
+  return {
+    ...reply,
+    message: { ...message, payload: { ...payload, [field]: value } },
+  };
+}
+
 export function checkReply(
   reply: HubReply,
   route: ListenerRoute,
