@@ -3,7 +3,7 @@
 import type { LaunchTarget } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
 import { type Queries, readQuery, storedInteger } from "../connection.ts";
-import { openedPulls } from "../publication.ts";
+import { allOpenedPulls } from "../publication.ts";
 import { settlementOf } from "../pull-settlement.ts";
 import { parseStoredJson } from "../records.ts";
 import { sourceItemOf } from "../work-id.ts";
@@ -41,18 +41,32 @@ function launches(db: Queries, since: number) {
     ORDER BY e.work_id,e.attempt_no`);
 }
 
-/** A pull opened by this attempt, or the pull the attempt itself targets. */
-function pullOf(db: Queries, workId: string, attempt: number) {
-  if (workId.startsWith("pull:")) return sourceItemOf(workId) && workId;
-  const ref = sourceItemOf(workId);
-  return (
-    ref && openedPulls(db, ref).find((row) => row.attempt === attempt)?.pullId
-  );
+/** Every opened pull, read once: a search for each pull of a long history would
+ * hold the Hub up for minutes. */
+function openedPullIndex(db: Queries) {
+  const byAttempt = new Map<string, string>();
+  const managed = new Set<string>();
+  for (const { workId, attempt, pullId } of allOpenedPulls(db)) {
+    const key = `${workId} ${attempt}`;
+    if (!byAttempt.has(key)) byAttempt.set(key, pullId);
+    managed.add(pullId);
+  }
+  return {
+    /** The pull opened by this attempt, or the one the attempt itself targets. */
+    pullOf: (workId: string, attempt: number) =>
+      workId.startsWith("pull:")
+        ? sourceItemOf(workId) && workId
+        : byAttempt.get(`${workId} ${attempt}`),
+    isManaged: (pullId: string) => managed.has(pullId),
+  };
 }
+
+type OpenedPulls = ReturnType<typeof openedPullIndex>;
 
 function pullResult(
   db: Queries,
   pullId: string,
+  managed: boolean,
   purged: (workId: string, at: number) => boolean,
 ) {
   const ref = sourceItemOf(pullId);
@@ -61,7 +75,6 @@ function pullResult(
   const merged =
     outcome === "merged" ? true : outcome === "closed" ? false : null;
   // There is a measured zero only for pulls whose opening the Hub recorded.
-  const managed = openedPulls(db, ref).length > 0;
   const rounds = managed
     ? db.all<{
         count: bigint;
@@ -107,13 +120,17 @@ function durations({ started, ended }: LaunchRow) {
 function attemptRecord(
   db: Queries,
   row: LaunchRow,
+  pullOf: OpenedPulls["pullOf"],
   pull: (id: string) => ReturnType<typeof pullResult>,
 ) {
   const target = parseStoredJson(row.target_body) as LaunchTarget;
   const attempt = storedInteger(row.attempt_no, "attempt number", 1);
-  const pullId = pullOf(db, row.work_id, attempt);
+  const pullId = pullOf(row.work_id, attempt);
+  // A pass over an open pull that was cut short did nothing for how it ended.
+  const isCutShort =
+    pullId === row.work_id && row.terminal !== "released:completed";
   const result = pullId
-    ? pull(pullId)
+    ? { ...pull(pullId), ...(isCutShort ? { merged: null } : {}) }
     : {
         merged:
           target.workflow === "pickup" &&
@@ -147,13 +164,16 @@ function attemptRecord(
 
 type Attempt = ReturnType<typeof attemptRecord>;
 
+/** Null below the least sample, so that nobody reads a few runs as a result. */
 function median(values: readonly (number | null)[]) {
   const sorted = values.filter((value) => value !== null).sort((a, b) => a - b);
-  const at = Math.floor(sorted.length / 2);
-  const upper = sorted[at];
-  return upper === undefined
+  const upper = sorted[Math.floor(sorted.length / 2)];
+  const lower = sorted[Math.floor((sorted.length - 1) / 2)];
+  return sorted.length < MIN_SAMPLE ||
+    upper === undefined ||
+    lower === undefined
     ? null
-    : (upper + (sorted[Math.floor((sorted.length - 1) / 2)] ?? upper)) / 2;
+    : (upper + lower) / 2;
 }
 
 function group(attempts: readonly Attempt[]) {
@@ -171,6 +191,7 @@ function group(attempts: readonly Attempt[]) {
 
 function summarize(first: Attempt, attempts: readonly Attempt[]) {
   const known = attempts.filter(({ merged }) => merged !== null);
+  const isEnough = known.length >= MIN_SAMPLE;
   return {
     model: first.model,
     kind: first.kind,
@@ -182,7 +203,7 @@ function summarize(first: Attempt, attempts: readonly Attempt[]) {
       ({ modelEvidence }) => modelEvidence === "mixed",
     ).length,
     knownOutcomes: known.length,
-    mergedShare: known.length
+    mergedShare: isEnough
       ? known.filter(({ merged }) => merged).length / known.length
       : null,
     medianRounds: median(
@@ -191,7 +212,7 @@ function summarize(first: Attempt, attempts: readonly Attempt[]) {
       ),
     ),
     medianMinutes: median(attempts.map(({ minutes }) => minutes)),
-    sample: attempts.length < MIN_SAMPLE ? "too few" : null,
+    sample: isEnough ? null : "too few",
   };
 }
 
@@ -210,15 +231,17 @@ export function modelPerformanceOperations(
           const boundary = boundaries.ofInputs(workId);
           return boundary.length === 0 || isPurged(db, boundary, at);
         };
+        const opened = openedPullIndex(db);
         const pulls = new Map<string, ReturnType<typeof pullResult>>();
         const readPull = (id: string) => {
-          const found = pulls.get(id) ?? pullResult(db, id, purged);
+          const found =
+            pulls.get(id) ?? pullResult(db, id, opened.isManaged(id), purged);
           pulls.set(id, found);
           return found;
         };
         const rows = launches(db, since)
           .filter((row) => !purged(row.work_id, Number(row.started)))
-          .map((row) => attemptRecord(db, row, readPull));
+          .map((row) => attemptRecord(db, row, opened.pullOf, readPull));
         return {
           schema: "jig-model-performance/v1",
           sinceMs: since,

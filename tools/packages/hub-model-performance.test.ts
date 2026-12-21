@@ -15,6 +15,7 @@ function run(
   attempt: number,
   workflow: string,
   minutes: number | null,
+  invocation = String(attempt + (workId === PULL ? 100 : 0)),
 ) {
   db.run(
     `INSERT INTO attempt(p,work_id,attempt_no,host_id,boot,generation,lease_id,expires_ms,terminal,granted_ms)
@@ -35,7 +36,7 @@ function run(
       `${workId}-${attempt}`,
       workId,
       attempt,
-      String(attempt + (workId === PULL ? 100 : 0)).padStart(32, "0"),
+      invocation.padStart(32, "0"),
       JSON.stringify({
         model: MODEL,
         workflow,
@@ -82,9 +83,9 @@ test("compares only proved launches and updates their pull outcomes and repair c
     model: MODEL,
     attempts: 2,
     knownOutcomes: 1,
-    mergedShare: 0,
+    mergedShare: null,
     medianRounds: null,
-    medianMinutes: 3,
+    medianMinutes: null,
     sample: "too few",
   });
   db.run(
@@ -99,15 +100,14 @@ test("compares only proved launches and updates their pull outcomes and repair c
       }),
     ],
   );
-  expect(pickup()).toMatchObject({
-    knownOutcomes: 2,
-    mergedShare: 0.5,
-    medianRounds: 1,
-  });
-  expect(report().rows.find(({ kind }) => kind === "ci.repair")).toMatchObject({
-    attempts: 1,
-    mergedShare: 1,
-  });
+  expect(pickup()).toMatchObject({ knownOutcomes: 2, mergedShare: null });
+  const repair = () => report().rows.find(({ kind }) => kind === "ci.repair");
+  expect(repair()).toMatchObject({ attempts: 1, knownOutcomes: 1 });
+  // A repair that was cut short did nothing for the merge that came later.
+  db.run("UPDATE attempt SET terminal='released:stopped' WHERE work_id=?", [
+    PULL,
+  ]);
+  expect(repair()).toMatchObject({ attempts: 1, knownOutcomes: 0 });
   expect(JSON.stringify(report())).not.toMatch(
     /private-host|private-runner|example\/app/,
   );
@@ -128,4 +128,98 @@ test("compares only proved launches and updates their pull outcomes and repair c
     knownOutcomes: 0,
     mergedShare: null,
   });
+});
+
+/** `count` issues, each with one pickup whose pull request a repair followed.
+ * The first `settled` of the pulls are merged. */
+function managedPulls(db: Database, count: number, settled = count) {
+  const numbers = Array.from({ length: count }, (_, index) => index + 1);
+  db.transaction(() => {
+    for (const number of numbers) {
+      const issue = `issue:github.com:1001:${number}`;
+      const pull = `pull:github.com:1001:${number}`;
+      for (const workId of [issue, pull])
+        db.run(
+          `INSERT INTO work_order(p,work_id,target,evidence_rev,evaluation,remaining,eligibility)
+          VALUES ('work',?,?,1,1,1,'{}')`,
+          [workId, workId],
+        );
+      run(db, issue, 1, "pickup", 10, `1${number}`);
+      run(db, pull, 1, "ci.repair", 10, `2${number}`);
+      db.run(
+        `INSERT INTO effect(p,reservation,work_id,attempt_no,invocation,effect_kind,target_body,digest,expires_ms,status,evidence,consumed_ms)
+        VALUES('work',?,?,1,?,'forge.write',?,'digest',1,'confirmed-applied',?,90)`,
+        [
+          `opened-${number}`,
+          issue,
+          `3${number}`.padStart(32, "0"),
+          JSON.stringify({ action: "pr-open", repo: "example/app" }),
+          JSON.stringify({ appliedProof: { forgeRecordId: String(number) } }),
+        ],
+      );
+      if (number > settled) continue;
+      const entity = JSON.stringify(["pull", number]);
+      db.run(
+        `INSERT INTO event_record(p,family,entity,revision,binding,occurred_ms,body)
+        VALUES (?,'pull-settlement',?,1,?,1,?)`,
+        [
+          PARTITION,
+          entity,
+          entity,
+          JSON.stringify({
+            outcome: "merged",
+            mergeSha: "a".repeat(40),
+            version: 1,
+          }),
+        ],
+      );
+    }
+  })();
+}
+
+const reportOf = (db: Database) =>
+  modelPerformanceOperations(drizzle(db), () => 700_000).modelPerformance();
+
+test("a share of few known outcomes is no result, however many attempts there are", () => {
+  using db = new Database(":memory:");
+  migrateHub(db);
+  managedPulls(db, 30, 29);
+  const pickup = () => reportOf(db).rows.find(({ kind }) => kind === "pickup");
+  expect(pickup()).toMatchObject({
+    attempts: 30,
+    knownOutcomes: 29,
+    mergedShare: null,
+    medianRounds: null,
+    medianMinutes: 10,
+    sample: "too few",
+  });
+  db.run("UPDATE event_record SET body=json_set(body,'$.outcome','closed')");
+  db.run(
+    `INSERT INTO event_record(p,family,entity,revision,binding,occurred_ms,body)
+    SELECT p,family,'["pull",30]',1,'["pull",30]',1,json_set(body,'$.outcome','merged') FROM event_record LIMIT 1`,
+  );
+  expect(pickup()).toMatchObject({
+    knownOutcomes: 30,
+    mergedShare: 1 / 30,
+    medianRounds: 1,
+    sample: null,
+  });
+});
+
+test("the report reads the opened pulls once, not once for each pull", () => {
+  using db = new Database(":memory:");
+  migrateHub(db);
+  managedPulls(db, 5);
+  const queries: string[] = [];
+  const logged = drizzle(db, {
+    logger: { logQuery: (query) => queries.push(query) },
+  });
+  const { rows } = modelPerformanceOperations(
+    logged,
+    () => 700_000,
+  ).modelPerformance();
+  expect(rows.map(({ attempts }) => attempts)).toEqual([5, 5]);
+  expect(
+    queries.filter((query) => query.includes("branch_target")),
+  ).toHaveLength(1);
 });

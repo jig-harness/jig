@@ -46,7 +46,7 @@ import { keepLease, type KeptLease, pause } from "./lease.ts";
 import { type Group, openGroup, ProgramFailed, ToolFailed } from "./process.ts";
 import { PROCEDURES, roundOf, roundReader } from "./round.ts";
 import { tierOf } from "./pickup-tier.ts";
-import { launchSelection } from "./attempt-route.ts";
+import { launchSelection, routedLaunch } from "./attempt-route.ts";
 import {
   outsideRoute,
   REASON_LIMIT,
@@ -694,7 +694,7 @@ export function hostAttempts(
         reason: why.slice(0, 256),
       },
     });
-    const outcome = await ledger
+    const outcome = await routedLaunch(ledger, seat)
       .perform(
         { workId, attempt, leaseId, grantRevision, evidenceRevision },
         {
