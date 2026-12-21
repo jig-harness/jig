@@ -5,9 +5,20 @@
 import { sql } from "drizzle-orm/sql";
 import { first, type Queries, readHead } from "./connection.ts";
 import { blockingControls } from "./controls-in-force.ts";
-import { editedEvidenceMatches } from "./source.ts";
+import { repoHoldLabels } from "./repo-hold-labels.ts";
+import { editedEvidenceMatches, type SourcePosition } from "./source.ts";
 import { latestGap } from "./source-reads.ts";
 import { appliedClaimFields, decodeOffer } from "./work.ts";
+
+/** The hold labels of the repository that the issue belongs to, or `null` when
+ * its settings are invalid, which holds everything. */
+function holdLabelsFor(tx: Queries, { partition, target }: SourcePosition) {
+  const issue = first<{ repo: string | null }>(
+    tx,
+    sql`SELECT repo FROM source_item WHERE p=${partition} AND item=${target}`,
+  );
+  return repoHoldLabels(tx, issue?.repo);
+}
 
 /** Whether the proposed result of a pickup may still be pushed and opened as a
  * draft, although its issue was read again with other facts. The work must be
@@ -36,11 +47,14 @@ export function editedIssueAdmits(
   const { inputs, round, followup } = decodeOffer(record.payload);
   if (round || followup) return false;
   const claimed = appliedClaimFields(tx, workId, attempt);
-  return inputs.every(
-    (position) =>
+  return inputs.every((position) => {
+    const holdLabels = holdLabelsFor(tx, position);
+    return (
+      holdLabels !== null &&
       readHead(tx, position.partition) !== undefined &&
       // A failed read since can hide a hold or a close.
       !latestGap(tx, position)?.open &&
-      editedEvidenceMatches(tx, position, { claimed, pickupLabels }),
-  );
+      editedEvidenceMatches(tx, position, { claimed, pickupLabels, holdLabels })
+    );
+  });
 }

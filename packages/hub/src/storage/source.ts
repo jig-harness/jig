@@ -7,7 +7,6 @@ import {
   isTrackerObservation,
   type TrackerObservation,
 } from "@jig/protocol/contract";
-import { DEFAULT_HOLD_LABELS } from "@jig/protocol/hold-labels";
 import { sql } from "drizzle-orm/sql";
 import {
   changed,
@@ -578,13 +577,13 @@ export function editedEvidenceMatches(
   input: SourcePosition,
   {
     claimed,
-    holdLabels = DEFAULT_HOLD_LABELS,
-    pickupLabels = [],
+    holdLabels,
+    pickupLabels,
   }: {
     readonly claimed?: ClaimedTrackerFields | undefined;
-    readonly holdLabels?: readonly string[];
-    readonly pickupLabels?: readonly string[];
-  } = {},
+    readonly holdLabels: readonly string[];
+    readonly pickupLabels: readonly string[];
+  },
 ): boolean {
   if (sourceEvidenceMatches(tx, input)) return true;
   const { partition, target, watermark } = input;

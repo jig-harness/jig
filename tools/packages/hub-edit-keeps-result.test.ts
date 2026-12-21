@@ -217,6 +217,25 @@ test.each([
   },
 );
 
+test.each([
+  ["another hold label", ["jig:hold", "ops:hold"], false],
+  ["no such hold label", ["jig:hold", "ci:hold"], true],
+  ["invalid settings", null, false],
+] as const)(
+  "with %s in its repository's settings, a new ops:hold decides as they say",
+  async (_, holds, publishes) => {
+    await using attempt = await started();
+    const { hub, scratch } = attempt.offers;
+    await edit(attempt.offers, { labels: labels("ready", "ops:hold") });
+    await hub.hub.recordRepoHoldLabels(
+      String(REPO_ID),
+      holds,
+      scratch.clock.now(),
+    );
+    expect(await attempt.push()).toMatchObject(publishes ? done : refused);
+  },
+);
+
 test("a hold label put on between the push and the draft stops the draft until it is off", async () => {
   await using attempt = await started();
   expect(await attempt.push()).toMatchObject(done);
