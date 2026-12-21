@@ -8,6 +8,7 @@ import {
   type ModeRecord,
   parseModeRecord,
   serializeModeRecord,
+  serializeOrgDefault,
 } from "../mode-record.ts";
 import { isRefusal } from "../refusals.ts";
 import type { SourceSubject } from "../subjects.ts";
@@ -137,6 +138,28 @@ test("a registry with another history is refused and left as it is", async () =>
     refused("registry-disagrees"),
   );
   expect(await store.readRef(BRANCH)).toBe(head);
+});
+
+test("a broken history, or a repository the registry declares never enrolled, is not written", async () => {
+  const history = await kept(REPO);
+  const store = await seededStore();
+  // The first version is missing, so the next one links to nothing here.
+  const broken = { ...history, records: history.records.slice(1) };
+  expect(await service(store).extend([broken])).toEqual(
+    refused("registry-disagrees"),
+  );
+  const declared = await seededStore({
+    "org-default.json": serializeOrgDefault({
+      schemaVersion: 1,
+      mode: "unmanaged",
+      neverEnrolled: true,
+      updatedAtMs: START_MS,
+      priorDigest: null,
+    }),
+  });
+  expect(await service(declared).extend([history])).toEqual(
+    refused("namespace-never-enrolled"),
+  );
 });
 
 test("another subject's change between the read and the update is carried along", async () => {
