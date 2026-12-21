@@ -91,6 +91,9 @@ export interface SubjectState {
   chain: readonly string[];
   checkpoint: LoadedCheckpoint | null;
   latest: ModeRecord | null;
+  /** Each version of the record this pass verified, oldest first: all of them,
+   * or from the latest checkpoint on. */
+  versions: readonly ModeRecord[];
   /** The digest of the record's latest version, null when it never existed. */
   recordDigest: string | null;
   /** The digest of the declaration's latest version, null when there is none. */
@@ -623,6 +626,10 @@ export async function readSubject(
     chain: loaded.chain,
     checkpoint: loaded.checkpoint,
     latest: modeHistory.latest,
+    versions: [
+      ...(modeBaseline ? [modeBaseline.record] : []),
+      ...modeHistory.records,
+    ],
     recordDigest: modeHistory.digest,
     declarationDigest: declaration.digest,
     neverEnrolled: declaration.latest !== null,

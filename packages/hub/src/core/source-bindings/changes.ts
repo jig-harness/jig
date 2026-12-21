@@ -189,11 +189,17 @@ function unchanged(before: SubjectState, after: SubjectState): boolean {
   );
 }
 
-/** Writes `files` as one commit on `parent` and swaps the branch conditionally. */
+/** Writes `files` as one commit on `parent` and swaps the branch to it, only while
+ * the branch is still at `expected`, which is the parent when left out. */
 export async function swapFiles(
   registry: Registry,
   pass: Pass,
-  input: { parent: string; files: Record<string, string>; message: string },
+  input: {
+    parent: string;
+    expected?: string;
+    files: Record<string, string>;
+    message: string;
+  },
 ): Promise<{ commit: string; answer: SwapAnswer }> {
   const written = await write(pass, () =>
     registry.store.writeCommit({
@@ -210,7 +216,11 @@ export async function swapFiles(
     );
   const commit = written.value;
   const swapped = await write(pass, () =>
-    registry.store.updateRef(pass.branch, commit, input.parent),
+    registry.store.updateRef(
+      pass.branch,
+      commit,
+      input.expected ?? input.parent,
+    ),
   );
   if (!swapped.ok) {
     if (swapped.error instanceof RegistryDeniedError)
@@ -244,10 +254,13 @@ function swap(
   });
 }
 
-/** Refuses a change when one more commit would make the segment too long to read, for a later checkpoint too. */
-function requireRoom({ chain, checkpoint }: SubjectState): void {
+/** Refuses a change when its commits would make the segment too long to read, for a later checkpoint too. */
+export function requireRoom(
+  { chain, checkpoint }: Pick<SubjectState, "chain" | "checkpoint">,
+  adding = 1,
+): void {
   const commits = chain.length - (checkpoint === null ? 0 : 1);
-  if (commits >= MAX_SEGMENT_COMMITS)
+  if (commits + adding > MAX_SEGMENT_COMMITS)
     refuse(
       `checkpoint-required: the registry holds ${commits} commits since its ${checkpoint === null ? "start" : "latest checkpoint"}, and takes no change until a checkpoint is written`,
     );

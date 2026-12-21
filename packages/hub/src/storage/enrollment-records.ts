@@ -214,6 +214,16 @@ export function latestEvents<T>(tx: Queries, family: EventFamily) {
     .map(({ body }) => storedBody<T>(body, family));
 }
 
+/** Every version of every entity in the family that `binding` names, oldest first. */
+export function eventsOf<T>(tx: Queries, family: EventFamily, binding: string) {
+  return tx
+    .all<{ body: string }>(
+      sql`SELECT body FROM event_record WHERE p='directory' AND family=${family}
+        AND binding=${binding} ORDER BY entity,revision`,
+    )
+    .map(({ body }) => storedBody<T>(body, family));
+}
+
 export const readEnrollments = (tx: Queries) =>
   latestEvents<StoredEnrollment>(tx, "enrollment");
 
