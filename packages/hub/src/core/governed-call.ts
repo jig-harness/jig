@@ -76,6 +76,7 @@ export type SendResult<Value> =
       /** When to ask again, if that is known: a spent quota returns then, or
        * a token that ended may be renewed. */
       readonly resetAtMs?: number;
+      readonly unsent?: true;
     };
 
 type CallFailureCode =
@@ -147,6 +148,7 @@ function interrupted<Code extends string>(
 
 export interface CallRequest<Value> {
   readonly key: string;
+  readonly budgetKey?: string | undefined;
   readonly cost: number;
   readonly deadline: Deadline;
   /** The caller's durable unique identity for this attempt. */
@@ -364,13 +366,17 @@ async function interpret<Value>(
   admitted: BreakerRecord,
   result: SendResult<Value> | "thrown",
 ): Promise<CallOutcome<Value>> {
-  if (request.deadline.aborted()) return failed("cancelled", SENT);
-  if (request.deadline.expired()) return failed("deadline-passed", SENT);
-  if (result === "thrown") return failed("defect", SENT);
+  const evidence =
+    result !== "thrown" && result.kind === "refused" && result.unsent
+      ? UNSENT
+      : SENT;
+  if (request.deadline.aborted()) return failed("cancelled", evidence);
+  if (request.deadline.expired()) return failed("deadline-passed", evidence);
+  if (result === "thrown") return failed("defect", evidence);
   if (result.kind === "success") return ok(result.value);
   if (result.kind === "refused")
     return failed(result.code, {
-      ...SENT,
+      ...evidence,
       waitMs: waitUntil(deps.clock, result.resetAtMs ?? null),
     });
   if (!result.exhausted) return failed(result.cause, SENT);
@@ -468,7 +474,7 @@ async function reserveCall(
   const reserved = await reserveOnBudget(
     deps,
     {
-      key: request.key,
+      key: request.budgetKey ?? request.key,
       kind: "call",
       cost: request.cost,
       requestId: request.requestId,
@@ -491,40 +497,20 @@ async function completeCall<Value>(
   reservation: Reservation,
 ): Promise<CallOutcome<Value>> {
   const sent = await sendOnce(deps, request, registration);
-  // Local interruption is checked when the transport answer arrives, before
-  // any settlement can consume the call's remaining time.
-  if (sent.end !== "done") {
-    const reconciliation = await settleReservation(
-      deps,
-      request.deadline,
-      reservation.id,
-      true,
-    );
-    return failed(
-      interrupted(sent.end, INTERRUPT),
-      withReconciliation(SENT, reconciliation),
-    );
-  }
-  if (request.deadline.aborted() || request.deadline.expired()) {
-    const reconciliation = await settleReservation(
-      deps,
-      request.deadline,
-      reservation.id,
-      true,
-    );
-    return failed(
-      request.deadline.aborted() ? "cancelled" : "deadline-passed",
-      withReconciliation(SENT, reconciliation),
-    );
-  }
-  // The breaker's decision uses the timely transport result; a slow
-  // settlement cannot turn it into a deadline failure.
-  const outcome = await interpret(deps, request, admitted, sent.result);
+  const result = sent.end === "done" ? sent.result : "thrown";
+  const sentRequest =
+    result === "thrown" || result.kind !== "refused" || !result.unsent;
+  const evidence = sentRequest ? SENT : UNSENT;
+  // Decide using the transport's result before settlement uses the remaining time.
+  const outcome =
+    sent.end === "done"
+      ? await interpret(deps, request, admitted, result)
+      : failed(interrupted(sent.end, INTERRUPT), evidence);
   const reconciliation = await settleReservation(
     deps,
     request.deadline,
     reservation.id,
-    true,
+    sentRequest,
   );
   if (!outcome.ok)
     return failed(
@@ -589,6 +575,7 @@ export type ProbeSend =
 
 export interface ProbeRequest {
   readonly key: string;
+  readonly budgetKey?: string | undefined;
   /** The identity of the probe's owner. */
   readonly owner: string;
   /** The caller's durable unique identity for this attempt. */
@@ -695,7 +682,7 @@ async function reserveProbe(
   const reserved = await reserveOnBudget(
     deps,
     {
-      key: request.key,
+      key: request.budgetKey ?? request.key,
       kind: "probe",
       cost: request.cost,
       requestId: request.requestId,

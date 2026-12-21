@@ -12,6 +12,7 @@ import {
 import { routeWorkOrder } from "./handlers/route-work-order.ts";
 import { host, isHostCommand } from "./host/cli.ts";
 import { host as hostBinding } from "@jig/protocol/bindings/host";
+import { switchPackages } from "./host/switch.ts";
 import { isPublication, publication } from "./publisher/cli.ts";
 import { worker, runSteps } from "@jig/protocol/bindings/worker";
 
@@ -69,6 +70,7 @@ function runAntigravityFixtureFlag(fixturePath: string | undefined): void {
 if (isEnrollment(steps)) await enroll(steps, process.argv.slice(3));
 else if (isPublication(steps)) publication(steps, process.argv.slice(3));
 else if (isHostCommand(steps)) await host(steps, process.argv.slice(3));
+else if (steps === "switch") await switchPackages(process.argv.slice(3));
 else if (steps === undefined)
   console.log(
     JSON.stringify({

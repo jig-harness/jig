@@ -86,8 +86,15 @@ export function byOwner(
   return {
     subjectOf: (partition, namespace) =>
       readerOf(partition, namespace).subjectOf(partition, namespace),
-    read: (target, signal) =>
-      readerOf(target.partition, targetNamespace(target)).read(target, signal),
+    isManaged: (target) =>
+      readerOf(target.partition, targetNamespace(target)).isManaged?.(target) ??
+      false,
+    read: (target, signal, priority) =>
+      readerOf(target.partition, targetNamespace(target)).read(
+        target,
+        signal,
+        priority,
+      ),
     list: (partition, scope, cursor, signal, openOnly) =>
       readerOf(partition, scopeNamespace(scope)).list(
         partition,
@@ -96,6 +103,8 @@ export function byOwner(
         signal,
         openOnly,
       ),
+    readPulls: (repositoryId, targets, signal) =>
+      ofRepository(repositoryId).readPulls(repositoryId, targets, signal),
     openIssues: (repositoryId, cursor, signal) =>
       ofRepository(repositoryId).openIssues(repositoryId, cursor, signal),
     // Only a configured repository, under its own owner, is read, and with

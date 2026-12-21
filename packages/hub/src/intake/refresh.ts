@@ -50,12 +50,24 @@ export type RefreshPass = readonly (SourceTarget & {
 
 export interface SourceRefresher {
   /** Read one target again. Calls during a read share its result. */
-  refresh(target: SourceTarget, signal?: AbortSignal): Promise<RefreshResult>;
+  refresh(
+    target: SourceTarget,
+    signal?: AbortSignal,
+    priority?: "pickup",
+  ): Promise<RefreshResult>;
+  /** Capture all targets before a shared read, then settle each fenced answer. */
+  refreshBatch(
+    targets: readonly SourceTarget[],
+    read: (
+      targets: readonly SourceTarget[],
+    ) => Promise<readonly ReadOutcome<TargetAnswer>[]>,
+  ): Promise<readonly RefreshResult[]>;
   /** Read a target once, if `captured` is still its newest evidence, and keep
    * the answer only while that holds. Undefined when it moved. */
   refreshUnmoved(
     captured: CapturedTarget,
     signal?: AbortSignal,
+    priority?: "pickup",
   ): Promise<RefreshResult | undefined>;
   /** Commit an answer read since `captured`, or the gap it leaves. Undefined
    * when a newer delivery overtook it. */
@@ -207,7 +219,7 @@ export function createSourceRefresher(
       partition,
       targetNamespace(target),
     );
-    return subject?.kind === "repository" ? subject.ownerId : partition;
+    return subject?.kind === "repository" ? subject.repoId : partition;
   }
 
   /** Read until an answer holds. A comparison that moved between two pages and
@@ -216,6 +228,7 @@ export function createSourceRefresher(
     target: SourceTarget,
     signal: AbortSignal | undefined,
     began: (captured: CapturedTarget) => void,
+    priority?: "pickup" | "repair",
   ): Promise<RefreshResult> {
     const reader = readerOf(target);
     if (!reader) return await leaveGap(target, "outside-scope", null);
@@ -228,7 +241,7 @@ export function createSourceRefresher(
         target: target.target,
       });
       began(captured);
-      const answer = await reader.read(target, signal);
+      const answer = await reader.read(target, signal, priority);
       if (!answer.ok && answer.failure.code === "source-moved") {
         moved = "source-moved";
         // An older judgment cannot survive a comparison known to have moved,
@@ -250,13 +263,17 @@ export function createSourceRefresher(
   async function readUnmoved(
     captured: CapturedTarget,
     signal: AbortSignal | undefined,
+    priority?: "pickup",
   ): Promise<RefreshResult | undefined> {
     const reader = readerOf(captured);
     if (!reader) return await leaveGap(captured, "outside-scope", null);
     const { partition, target } = captured;
     const now = await storage.captureSourceTarget({ partition, target });
     return now.watermark === captured.watermark
-      ? await settle(captured, await reader.read({ partition, target }, signal))
+      ? await settle(
+          captured,
+          await reader.read({ partition, target }, signal, priority),
+        )
       : undefined;
   }
 
@@ -284,24 +301,73 @@ export function createSourceRefresher(
     }
   }
 
-  function refresh(
+  function share(
     target: SourceTarget,
-    signal?: AbortSignal,
+    run: Parameters<typeof attempt<RefreshResult>>[1],
+    priority?: "pickup" | "repair",
   ): Promise<RefreshResult> {
-    const key = keyOf(target);
+    const key = priority ? `${keyOf(target)} ${priority}` : keyOf(target);
     const running = inFlight.get(key);
     if (running !== undefined) return running;
-    const started = attempt(target, (began) =>
-      readAndSettle(target, signal, began),
-    ).finally(() => inFlight.delete(key));
+    const started = attempt(target, run).finally(() => inFlight.delete(key));
     inFlight.set(key, started);
     return started;
   }
 
+  function refresh(
+    target: SourceTarget,
+    signal?: AbortSignal,
+    priority?: "pickup" | "repair",
+  ) {
+    return share(
+      target,
+      (began) => readAndSettle(target, signal, began, priority),
+      priority,
+    );
+  }
+
+  async function refreshBatch(
+    targets: readonly SourceTarget[],
+    read: Parameters<SourceRefresher["refreshBatch"]>[1],
+  ) {
+    const idle = targets.filter((target) => !inFlight.has(keyOf(target)));
+    if (idle.length === 0) return [];
+    const captured = Promise.all(
+      idle.map((target) => storage.captureSourceTarget(target)),
+    );
+    const answers = captured.then(() => read(idle));
+    // When capture itself fails, no attempt reaches the shared read.
+    void answers.catch(() => undefined);
+    return Promise.all(
+      idle.map((target, index) =>
+        share(target, async (began) => {
+          const known = (await captured)[index];
+          if (!known) return OVERTAKEN;
+          began(known);
+          const answer = (await answers)[index];
+          return (answer && (await settle(known, answer))) ?? OVERTAKEN;
+        }),
+      ),
+    );
+  }
+
+  /** A managed pull uses the reserve, so another pull's spent share says
+   * nothing about it. */
+  function laneOf(pending: SourceTarget) {
+    const priority = readerOf(pending)?.isManaged?.(pending)
+      ? ("repair" as const)
+      : undefined;
+    return {
+      priority,
+      quota: `${quotaOf(pending)}:${priority ?? "background"}`,
+    };
+  }
+
   return {
     refresh,
-    refreshUnmoved: (captured, signal) =>
-      attempt(captured, () => readUnmoved(captured, signal)),
+    refreshBatch,
+    refreshUnmoved: (captured, signal, priority) =>
+      attempt(captured, () => readUnmoved(captured, signal, priority)),
     settle,
     async refreshPending(partition, { limit, signal }) {
       const results: RefreshPass[number][] = [];
@@ -321,10 +387,10 @@ export function createSourceRefresher(
           if (signal?.aborted || results.length === limit) return results;
           passed.add(target);
           const pending = { partition, target };
-          const quota = quotaOf(pending);
+          const { priority, quota } = laneOf(pending);
           // It would only meet the same spent quota as the one before it.
           if (spent.has(quota)) continue;
-          const result = await refresh(pending, signal);
+          const result = await refresh(pending, signal, priority);
           results.push({ ...pending, result });
           if (isSpent(result)) spent.add(quota);
         }

@@ -730,6 +730,36 @@ make, use the entry's term instead.
 - <a id="boundary-map"></a>**Boundary map** — the one checked data file
   (`packages/boundaries.json`) that records which *release line* each
   workspace package belongs to and which handlers owe a *proof obligation*.
+- <a id="joined-gate"></a>**Joined gate** (joined replay) — the check
+  `bun tools/formal/check-hub-replay.ts`, which replays the hosted Hub's
+  recorded Lean and Quint cases through the *contract subject* and the real
+  SQLite storage. At each step a layer replays, it compares the decision,
+  the state the Hub serves, the records that survive a crash and the step's
+  effects with the model, leaving out only the facets and fields that layer
+  declares it cannot observe. It fails on an undeclared difference, on stale
+  recorded evidence or on a seeded fault it does not detect. A case stops
+  early at a *declared boundary*; one that reaches an operation a layer does
+  not have yet stops there and is reported as partial, with the issue that
+  owes it. See
+  [replaying the same cases through every layer](formal/README.md#replaying-the-same-cases-through-every-layer).
+- <a id="contract-subject"></a>**Contract subject** — the test-only stand-in,
+  built on the test-only route skeleton, that the *joined gate* replays the
+  recorded cases through without calling the Hub's request handlers. A pass
+  through it shows the tests are ready, never that a real handler is correct. It is
+  not an *independent contract case*, which is a hand-written expectation for
+  one operation. See
+  [replaying the same cases through every layer](formal/README.md#replaying-the-same-cases-through-every-layer).
+- <a id="declared-boundary"></a>**Declared boundary** — a step of a
+  *joined gate* case where storage must refuse what the model accepts:
+  storage withholds a receipt the model issues once the grant revision of its
+  reservation is no longer the host's enabled one (revoked or superseded) or
+  the reservation's lease is no longer the current lease, and after a
+  revocation it refuses to settle or escalate an admitted effect
+  the model still settles or escalates. At that step the gate requires
+  storage's exact refusal, no effect and unchanged records, then stops the
+  case. It is not the *boundary map*, which records the release lines of
+  packages. See
+  [replaying the same cases through every layer](formal/README.md#replaying-the-same-cases-through-every-layer).
 - <a id="verification-obligation"></a>**Verification obligation** — a
   specific, falsifiable claim about a change and the evidence required
   to establish it. See [assessing verification](design/hub-verification-assessment.md).
@@ -907,13 +937,13 @@ make, use the entry's term instead.
   branches afterwards, often by automation. In the *boundary map* the term
   means something else: a group of workspace packages that release together
   under one tag prefix (`hub-v`).
-- **Program branch** — a long-lived branch that one program of work lands on
+- <a id="program-branch"></a>**Program branch** — a long-lived branch that one program of work lands on
   instead of the *integration branch*, so the program's changes reach
   installations only when the branch is merged back. A program may also
   freeze the integration branch meanwhile, as Jig's hosted hub program does
   by choice
   ([ADR-0033](docs/adr/ADR-0033-the-hosted-hub-replaces-code-in-place-on-a-program-branch.md)).
-- **Replace in place** — building a replacement by moving or rewriting the
+- <a id="replace-in-place"></a>**Replace in place** — building a replacement by moving or rewriting the
   old code directly and deleting what it supersedes in the same change,
   instead of building the new code beside the old and deleting the old in
   one change at the end. Code with no place in the target architecture is
@@ -2158,7 +2188,7 @@ make, use the entry's term instead.
   no known format has no transparent chat acknowledgements. It is never triaged or answered, and the held thread
   resolves over it; anything else is a new comment
   ([configuration](plugin/CONFIGURATION.md#review)).
-- **CI hold** — an opt-in label on a pull request that the repository's
+- <a id="ci-hold"></a>**CI hold** — an opt-in label on a pull request that the repository's
   continuous-integration workflows honour: while it is present they skip
   their expensive jobs and a required check fails or is cancelled (the
   *held-head check*); removing it runs every required check again on the
@@ -2186,7 +2216,7 @@ make, use the entry's term instead.
   counted into by a *PR drive loop* and by a review loop run by hand alike, so
   the drive's round budget, its *drive ledger* and the decline ladder's round
   read one number ([records](plugin/RECORDS.md#on-the-machine)).
-- **Mirror run** — the run a continuous-integration workflow makes for an
+- <a id="mirror-run"></a>**Mirror run** — the run a continuous-integration workflow makes for an
   event of a pull-request label other than the *CI hold*'s, where labels
   change too often for each event to run real CI: it skips the expensive
   jobs, cancels no other run, and its required check repeats the result of
@@ -2517,6 +2547,16 @@ make, use the entry's term instead.
   reason wins. The catalog's Scout restriction still applies. *Avoid*: model
   level (a *maturity level*
   is something else).
+<a id="model-profile"></a>
+
+- **Model profile** — what Jig knows about one language model: its limits,
+  the effort levels it takes, its price at each supplier, its public scores
+  and what it is good and bad at, each fact with its source and the day
+  somebody read it. It informs the person who picks a model and never
+  chooses a *route* itself; the *model tier* shown beside it comes from the
+  families list. *Avoid*: confusing it with a harness profile, which says
+  how one agent program is driven
+  ([design](design/agent-routing.md#model-profiles)).
 - **Route** — the agent, *complexity tier* and reasoning effort chosen for the
   implementer of one piece of work at its pickup; derived from the item's
   *work type*, size, *flag labels* and the *change-area catalog*'s flags and

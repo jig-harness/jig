@@ -193,7 +193,8 @@ exit that echoes it. Output is stored with the run's own paths and every
 timestamp replaced by placeholders, beside the SHA-256 digest of each
 output. The first release captured is the pinned one; each release
 published after it is captured in turn, until the cutover names the last
-full release. While the hub is built on its own program branch, that is
+full release. While the hub is built on its own
+[program branch](../../GLOSSARY.md#program-branch), that is
 `main`'s frozen release, the reference for rebuilt parts too
 ([ADR-0033](../../docs/adr/ADR-0033-the-hosted-hub-replaces-code-in-place-on-a-program-branch.md)).
 Capture it before the program branch is cut, or generate its record from a

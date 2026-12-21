@@ -581,7 +581,9 @@ machine that has the release key and never on the Hub:
 bun main.js sign-release <manifest|transition|revocation|freshness> <body.json> <key file>
 ```
 
-- A **release manifest** lists every package by its digest.
+- A **release manifest** lists every package by its digest. For the harness that
+  is `manifest.digest` of its installation record, which is the same on every
+  platform.
 - A **transition** lists the steps from one release to the next: which packages
   ran together at each step when they were tested, and which edges between the
   steps need a drained host or a new Hub.
@@ -612,12 +614,13 @@ While a rollout is active:
   one job that it completed, and only then lets others follow. Another host must
   still serve each repository, unless you announce the pause with
   `--announced-pause`.
-- A reserved host gets its permission, for at most 15 minutes. Where the
-  transition asks for a drained host, as for each new dispatcher, the host first
-  holds no attempt and no write with an open outcome. While the permission lasts
-  the host gets no new work, and `release-host` is refused. What it reports after
-  its next start settles the move. A host that changed its packages without a
-  permission halts the rollout.
+- A reserved host gets its permission once another host serves its repositories.
+  Where the transition asks for a drained host, as for each new dispatcher, the
+  host first holds no attempt and no write or merge with an open outcome. For at
+  most 15 minutes, and never past the approval, the transition or the last
+  revocation check, it then gets no new work, and `release-host` is refused.
+  What it reports after its next start settles the move. A host that changed its
+  packages without a permission halts the rollout.
 - A Hub that starts with the prepared package, within ten minutes and after a
   clean stop, goes on at once. Any other start with that package waits out the
   [quarantine](#opening-recovered-storage). Starts blocked for more than 30
@@ -630,13 +633,54 @@ While a rollout is active:
   new work begins, and hosts that run packages of both releases stop. A newer
   statement lets them go on at once. After a transition has expired or was
   revoked, `finish --leave <host>` for each host that stays behind ends the
-  rollout, and work goes on with what runs then. The same ends it after you
+  rollout, and work goes on with what runs then. A host that got its permission
+  and never came back needs `release-host` first. The same ends it after you
   installed a Hub that no step lists: name every host.
 - Keep `rollout` in the configuration until `finish`. Without it these rules
   still hold, and the commands that end them are refused.
 
 Afterwards `compatiblePackageDigests` alone says which dispatchers may sign in,
 so `finish` is refused until it names the new ones.
+
+The dashboard shows the same status under Fleet Health to a person whose access
+includes `health.read` or `fleet.read`. Who may not see the whole fleet sees the
+state and the next thing to do, without the approval or the reason for a halt,
+and no host or count of hosts beyond those they may see. The page only shows it: every decision stays with the commands. Without
+`rollout` in the configuration the page has no such section.
+
+### Move a host
+
+A host takes part once its configuration names the harness's installation
+record. The dispatcher then says at each start what it runs:
+
+```json
+"installation": "/home/jig/.jig/harness/installation.json"
+```
+
+Set the hosts up first and the Hub afterwards, or the other way round: a Hub
+without rolling upgrades serves such a host as before. A dispatcher from before
+this release refuses the field, so take it out before you go back to one. After
+the first `rollout add`, restart each dispatcher once, so that the Hub knows what
+it runs.
+
+For each host, after the Hub's administrator has reserved its step:
+
+1. `main.js switch --config host.json` stops new claims, waits until the host
+   holds no work, and prints the one permission as `switch-permitted`. It names
+   exactly the `packages` to install, and `expiresAtMs`. When the reservation
+   runs out first, or you stop the command, the host goes on as before. A result
+   that waits for an approval is work too: approve it or stop it first.
+2. Install those packages as always: the harness and its plugins with
+   `jig install --release`, and the dispatcher by replacing its directory. Put
+   the new digests into the configuration.
+3. Restart the dispatcher. It says what it now runs, and the event
+   `packages-reported` shows the step that the host stands at.
+4. `main.js resume --config host.json`.
+
+The host stays paused between the first step and the last. When the command was
+killed, the host stays paused too. Run it again, which gives the same permission,
+or `resume`. A host that restarts with its
+old packages gets new work once the permission has ended and you ran `resume`.
 
 ## Run work on a host
 
@@ -725,6 +769,7 @@ systemctl --user enable --now jig-dispatcher
 | --- | --- |
 | `unit` | Prints the unit. |
 | `pause` | Claims nothing more, also after a restart. An attempt that runs goes on. |
+| `switch` | Takes the host out of work for [its step of a rolling upgrade](#move-a-host). |
 | `resume` | Claims again. |
 | `run` | The loop itself, as the unit starts it. Its events are JSON lines in the unit's journal: `journalctl --user -u jig-dispatcher`. |
 
@@ -1614,6 +1659,36 @@ the Hub reads only the other.
   restart or a restore does not start the hour again. After a jump of the clock
   the next hour starts only when its time can be trusted. Allow for the hourly
   scan, which reads each open pull request of a GitHub repository.
+  The 90-second pull poll reads up to eight managed pulls per GitHub query
+  for each repository. It sends another two requests for each new head/base
+  pair to verify its changed files, and two more when a changed file may be
+  exempt from the protected paths. It then reuses that verified comparison while
+  the two commits and the protected paths match. When a query for several pulls is refused or takes too
+  long, each of them is read alone. A stand-in with 40 unchanged open pulls in one
+  repository takes 280 requests in its first hour, including the cold
+  comparisons, and 200 in a warm hour. The previous poll needed 4,800. Allow
+  extra requests for scans, longer review histories, new commits, deliveries,
+  issue listings and publication.
+- **Choosing the GitHub allowance.** Start with `github.callsPerHour: 1200`
+  for a Hub serving 40 managed pulls. The Hub gives one fifth of each owner's
+  allowance to reads needed for publication, pickup and repairs. Each configured
+  repository gets an equal share of the background requests. A small allowance
+  pays for recovery checks even when one repository has used its share. Grants
+  also count against the owner's total, including any requests charged before
+  an upgrade. Unused shares last until the next clock hour. Choose an allowance
+  large enough for every repository to receive a share, size it for the busiest, and
+  leave room for traffic outside these shares, including registry reads.
+  GitHub also supplies its own limit, remaining balance and reset time for the
+  credential on REST and GraphQL responses. The Hub stops background reads
+  when either balance reaches its reserved fifth. GraphQL uses points, and
+  a query for eight pulls takes about nine. The host publisher sends REST
+  requests directly with its own configured token. It shares the REST
+  allowance if the tokens belong to the same installation or GitHub user.
+  This includes the two tokens from the single-installation renewal example.
+  The publisher remains subject to GitHub's secondary limits.
+  [GitHub describes how to read these headers](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api#checking-the-status-of-your-rate-limit).
+  Health shows the affected owner, waiting reads and their next retry time.
+  The Hub writes `hub.source-budget-exhausted` once per spent share and window.
 - **`app`** enables GitHub delivery repair for one configured repository.
   Set `sources.github.app.id` to the App ID as a string and
   `sources.github.app.privateKeyFile` to the absolute path of the private
@@ -2473,8 +2548,10 @@ checks independent fencing, signatures and backup restore. The
 concurrent decisions, host restarts and burn escalation. The
 [partition suite](../../tools/design/hub-storage-partitions.test.ts) stops the
 Hub at each write of an addition and restores older backups. The
-[joined replay](../../tools/formal/check-hub-replay.ts) compares admission, lost
-replies and crashes with the recorded Lean and Quint cases at every step. The
+[joined replay](../../GLOSSARY.md#joined-gate)
+([`check-hub-replay.ts`](../../tools/formal/check-hub-replay.ts)) compares admission, lost
+replies and crashes with the recorded Lean and Quint cases at each step it
+replays, except what a layer declares it cannot observe. The
 [Quint replay](../../tools/formal/hub-storage-quint-replay.test.ts) exercises
 access and recovery using generated counterexamples.
 

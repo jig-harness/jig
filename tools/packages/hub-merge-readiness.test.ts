@@ -7,6 +7,7 @@ import {
 } from "../../packages/hub/src/core/__tests__/harness.ts";
 import { createGraphqlTransport } from "../../packages/hub/src/adapters/sources/graphql-transport.ts";
 import { createRecoveredWorkProjection } from "../../packages/hub/src/adapters/viewer/recovered-work-projection.ts";
+import { readReadiness } from "../../packages/hub/src/intake/github-readiness.ts";
 import {
   createGithubReader,
   createPullLister,
@@ -97,6 +98,30 @@ function check(conclusion = "SUCCESS", databaseId = 12) {
     checkSuite: { app: { slug: "github-actions" } },
   };
 }
+
+test.each([
+  [
+    "enabled: true\n    prefix: 'ops:'",
+    ["jig:hold", "ops:hold", "checks:held"],
+  ],
+  ["enabled: false\n    prefix: 'ops:'", ["jig:hold", "checks:held"]],
+  ["prefix: 'ops:'", ["jig:hold", "checks:held"]],
+  ["enabled: 'true'\n    prefix: 'ops:'", null],
+  ["enabled: 1\n    prefix: 'ops:'", null],
+  ["enabled:\n    prefix: 'ops:'", ["jig:hold", "checks:held"]],
+  ["enabled: true\n    prefix: 'ops,team:'", null],
+  ["enabled: true\n    prefix: ' ops:'", null],
+  ["enabled: true\n    prefix: 'ops: '", null],
+])("reads the merge policy hold labels for %j", (labels, expected) => {
+  const { policy } = readReadiness(pull(), {
+    __typename: "Blob",
+    oid: "c".repeat(40),
+    text: `ci:\n  hold_label: 'checks:held'\ndispatch:\n  labels:\n    ${labels}\n`,
+    isTruncated: false,
+  });
+  if (expected === null) expect(policy).toBeNull();
+  else expect(policy?.holdLabels).toEqual(expected);
+});
 
 function answer(
   pullRequest: ReturnType<typeof pull> | null,
@@ -217,18 +242,20 @@ async function setup(compareFiles = false) {
       return reply(variables);
     },
   });
-  const reader = createGithubReader({
-    forgeId: FORGE,
-    repositories: [repository],
-    scope,
-    governed: { ...governed, clock },
-    transport: transport.send,
-    key: TRACKER,
-    requestId: () => uniqueRequestId("readiness"),
-    comparisonFiles: compareFiles,
-    tracksReadiness: (repo, number) =>
-      hub.hub.tracksPullReadiness(repo, number),
-  });
+  const newReader = () =>
+    createGithubReader({
+      forgeId: FORGE,
+      repositories: [repository],
+      scope,
+      governed: { ...governed, clock },
+      transport: transport.send,
+      key: TRACKER,
+      requestId: () => uniqueRequestId("readiness"),
+      comparisonFiles: compareFiles,
+      tracksReadiness: (repo, number) =>
+        hub.hub.tracksPullReadiness(repo, number),
+    });
+  let reader = newReader();
   const read = () => {
     scratch.advance(1_000);
     const refresher = createSourceRefresher({
@@ -241,6 +268,7 @@ async function setup(compareFiles = false) {
       targets: () =>
         hub.hub.pullsToRead(PULL.partition, slug, scratch.clock.now()),
       refresher,
+      reader,
       onDefect: (defect) => {
         throw new Error(JSON.stringify(defect));
       },
@@ -301,6 +329,12 @@ async function setup(compareFiles = false) {
     },
     setFiles: (files: readonly ComparedFile[]) => {
       compareAnswer = { ...compareAnswer, files };
+      // The scripted forge changes the files of the same immutable commits.
+      // Use a cold reader to exercise the answer each time.
+      reader = newReader();
+    },
+    forget: () => {
+      reader = newReader();
     },
     setComparison: (next: typeof comparison) => {
       comparison = next;
@@ -557,7 +591,7 @@ test.skipIf(!postgresAddress)(
     await using run = await setup();
     const configured =
       policy +
-      "review:\n  reviewer_app: reviewer\ndispatch:\n  labels:\n    prefix: 'ops:'\n";
+      "review:\n  reviewer_app: reviewer\ndispatch:\n  labels:\n    enabled: true\n    prefix: 'ops:'\n";
     const config = (head: string, hold = false) =>
       answer(
         pull({
@@ -661,7 +695,6 @@ test.skipIf(!postgresAddress)(
     const configured = await Bun.file(".config/jig.yaml").text();
     const paths = [ordinary, link, module, fixed, odd, missing];
     run.mergeBase("6".repeat(40));
-    run.setReply(() => answer(pull(), configured));
     run.setFiles([
       ...paths.map((filename) => ({
         filename,
@@ -698,6 +731,13 @@ test.skipIf(!postgresAddress)(
     });
     run.trees.set(BASE_TREE, entries(BASE_TREE, true));
     run.trees.set(HEAD_TREE, entries(HEAD_TREE, false));
+    // The same commits are compared again once the policy exempts paths.
+    const strict = configured.replaceAll(/^ +- "!.*\n/gm, "");
+    run.setReply(() => answer(pull(), strict));
+    await run.read();
+    expect(run.treeReads).toEqual([]);
+    run.setReply(() => answer(pull(), configured));
+    await run.read();
     await run.read();
     expect(run.treeReads).toEqual([BASE_TREE, HEAD_TREE]);
     expect(run.protectedPaths()).toEqual([
@@ -710,6 +750,7 @@ test.skipIf(!postgresAddress)(
       prior,
     ]);
     run.trees.set(HEAD_TREE, { sha: HEAD_TREE, truncated: true, tree: [] });
+    run.forget();
     await run.read();
     expect(run.protectedPaths()).toBeUndefined();
   },

@@ -6,6 +6,7 @@ import type {
   ViewerHealthSummary,
 } from "@jig/protocol/contract";
 import { h, words } from "./dom.ts";
+import { sourceBudgetFacts } from "./health-source-budgets.ts";
 import {
   age,
   emptyHolds,
@@ -191,6 +192,7 @@ export function healthFacts(
   return [
     holdsFact(health, now, live),
     sourcesFact(health),
+    ...sourceBudgetFacts(health, now),
     effectsFact(health, known),
     ...(scope.wholeFleet && !scope.hostId && hosts.length
       ? [tokensFact(hosts, scope.complete)]

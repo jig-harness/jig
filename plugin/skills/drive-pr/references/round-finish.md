@@ -31,7 +31,9 @@ fixes for which no `triage-thread.ts` reply was ever posted.
 
 **The dirty-tree / unconcluded-op refusal.** A dirty worktree, or an
 unconcluded git operation (`MERGE_HEAD`, `CHERRY_PICK_HEAD`, `REVERT_HEAD`,
-`rebase-merge`, `rebase-apply`) whose porcelain status still reads clean,
+`rebase-merge`, `rebase-apply`, or a `sequencer/todo` a multi-commit
+cherry-pick or revert still has commits in) whose porcelain status still
+reads clean,
 makes every later check's premise false while every one of them still
 passes: everything below treats a successful push as evidence that the
 validated tree is on the PR.
