@@ -1,6 +1,7 @@
 // Scope: the attempts whose host went away. A lease that has run out by more
 // than the grace, of an attempt that proposed nothing, ends the attempt, so
-// another host may take the work. The host that held it finds the attempt
+// another host may take the work. An attempt with a proposal ends this way only
+// once a person stopped its work. The host that held it finds the attempt
 // closed and can neither renew it nor reserve an effect for it.
 import { sql } from "drizzle-orm/sql";
 import {
@@ -12,6 +13,7 @@ import {
   storedInteger,
   unchanged,
 } from "./connection.ts";
+import { blockingControls } from "./controls-in-force.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 
 /** How long after its lease ran out an attempt is still its host's. A host
@@ -28,6 +30,8 @@ export const holdsWork = sql.raw(`${UNSETTLED} AND NOT (effect_kind='launch'
   AND EXISTS (SELECT 1 FROM attempt AS lapsed WHERE lapsed.p=effect.p
     AND lapsed.work_id=effect.work_id AND lapsed.attempt_no=effect.attempt_no
     AND lapsed.terminal='${LAPSED}'))`);
+/** How a stopped attempt ends, also when its host gives it back itself. */
+const STOPPED = "released:stopped";
 /** The most attempts ended in one decision. */
 const BATCH = 50;
 
@@ -67,13 +71,35 @@ function giveBack(tx: Queries, workId: string, attempt: number): boolean {
   return true;
 }
 
+interface Due {
+  readonly work_id: string;
+  readonly attempt_no: bigint;
+  readonly host_id: string;
+}
+
+/** Results whose host is away and whose work a person stopped. Only that host
+ * holds the change, so nothing but the stop gives it up. */
+const stoppedResults = (tx: Queries, endedMs: number, nowMs: number) =>
+  tx
+    .all<Due & { readonly target: string }>(
+      sql`SELECT a.work_id,a.attempt_no,a.host_id,w.target FROM attempt AS a
+        JOIN work_order AS w ON w.p=a.p AND w.work_id=a.work_id
+        WHERE a.p='work' AND a.terminal IS NULL AND a.proposal IS NOT NULL
+          AND a.expires_ms<=${endedMs} ORDER BY a.expires_ms,a.work_id`,
+    )
+    .filter(({ work_id, target }) =>
+      blockingControls(tx, work_id, target, nowMs).includes("stop"),
+    )
+    .slice(0, BATCH);
+
 function lapse(
   tx: Queries,
-  row: { work_id: string; attempt_no: bigint; host_id: string },
+  row: Due,
+  terminal: typeof LAPSED | typeof STOPPED,
 ): LapsedAttempt {
   const workId = storedIdentifier(row.work_id);
   const attempt = storedInteger(row.attempt_no, "attempt.attempt_no", 1);
-  tx.run(sql`UPDATE attempt SET terminal=${LAPSED}
+  tx.run(sql`UPDATE attempt SET terminal=${terminal}
     WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt} AND terminal IS NULL`);
   const targetsFreed = !writeUnderWay(tx, workId, attempt);
   if (targetsFreed)
@@ -84,7 +110,7 @@ function lapse(
     workId,
     attempt,
     hostId: storedIdentifier(row.host_id),
-    givenBack: giveBack(tx, workId, attempt),
+    givenBack: terminal === LAPSED && giveBack(tx, workId, attempt),
     targetsFreed,
   };
 }
@@ -95,17 +121,19 @@ export function lapseOperations(mutate: RecoveryMutation, now: () => number) {
     lapseAttempts() {
       return mutate("work", ["directory"], (tx) => {
         const nowMs = safeInteger(now(), "Hub clock");
-        const due = tx.all<{
-          work_id: string;
-          attempt_no: bigint;
-          host_id: string;
-        }>(
+        const endedMs = nowMs - LAPSE_GRACE_MS;
+        const due = tx.all<Due>(
           sql`SELECT work_id,attempt_no,host_id FROM attempt
             WHERE p='work' AND terminal IS NULL AND proposal IS NULL
-              AND expires_ms<=${nowMs - LAPSE_GRACE_MS}
+              AND expires_ms<=${endedMs}
             ORDER BY expires_ms,work_id LIMIT ${BATCH}`,
         );
-        const value = due.map((row) => lapse(tx, row));
+        const value = [
+          ...due.map((row) => lapse(tx, row, LAPSED)),
+          ...stoppedResults(tx, endedMs, nowMs).map((row) =>
+            lapse(tx, row, STOPPED),
+          ),
+        ];
         return { ...(value.length ? changed : unchanged), value };
       });
     },

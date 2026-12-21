@@ -5,11 +5,15 @@ each need one writer at a time: either people working locally with no hub,
 or exactly one [hub instance](../../../../../GLOSSARY.md#hub-instance). If
 the answer lived in the repository's own files, a fresh clone, a policy file
 reverted to an older version or a rival hub could each claim the source and
-publish conflicting changes. So the answer lives outside every checkout and
-every hub backup, in a registry the source's owner controls: a protected Git
-repository whose history can only grow. A
-[source binding](../../../../../GLOSSARY.md#source-binding) is one entry in
-it. This module reads and changes that registry, and decides whether a
+publish conflicting changes. So the answer, the
+[source binding](../../../../../GLOSSARY.md#source-binding), lives outside every
+checkout.
+
+By default the hub keeps it in
+[its own store](../../../README.md#binding-a-source), which takes one command and
+does not exclude another hub. For an owner who wants that enforced, it lives
+outside every hub backup too, in a registry the owner controls: a protected Git
+repository whose history can only grow. Both hold the same records. This module reads and changes that registry, and decides whether a
 publication may go ahead. It implements `OP-ID-11` `mode.verify` of the
 [protocol catalog](../../../../../design/hub-protocol/catalog-identity-and-sources.md)
 under the rules of [who may publish](../../../../../design/hosted-hub.md#who-may-publish)
@@ -225,6 +229,8 @@ once more, and a write never is.
 | `activate` | Records the first managed binding against the last verified state, absence included, at the next generation. | 403 with an unresolved send or under a never-enrolled declaration; 409 when the subject is already managed, the requested generation is not the next, or a rival won. |
 | `transfer` | Moves a drained binding to another instance (the same one to advance a generation). | 403 with an unresolved send, without a drain or from an instance not bound; 409 on a stale expected generation. |
 | `remove` | Returns a managed binding to unmanaged at the next generation, with the owner's drained removal. | As `transfer`, and 403 without a drained removal. |
+| `history` | Gives every version of one subject's record since the root or the latest checkpoint, oldest first, after the checks of `verify`. | As `verify`. |
+| `extend` | Brings in the versions that a hub recorded in [its own store](../../../README.md#tighten-security-later). It writes one commit for each step and moves the branch once, so all of them land or none. A second call adds only what is missing. | 403 when the registry holds a version that the given history lacks (`registry-disagrees`), and as `activate` under a never-enrolled declaration. |
 | `checkpoint` | Verifies every subject and `org-default.json` from the previous checkpoint (or root) to head, signs `checkpoint.json` with a trusted `CheckpointSigner`, and lands it via conditional update and readback. | 403 on an untrusted signer, broken signature, disputed history, clock behind registry, or exhausted retries. |
 | `checkPublication` | Verifies every source a publication affects: the destination repository, the repository that holds the real source branch, and each tracker namespace. | See below. |
 

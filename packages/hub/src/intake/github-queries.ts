@@ -3,8 +3,13 @@
 // repository it describes and whether the item is in it.
 
 import { ACTOR, pullQuery } from "@jig/protocol/merge-readiness";
+import { ISSUE_FIELD_VALUES, PRIORITY_POLICY } from "./github-priority.ts";
 
-export const PULL_QUERY = pullQuery("JigPull");
+/** The branch and the text say which Hub opened the pull request. */
+export const PULL_QUERY = pullQuery(
+  "JigPull",
+  "createdAt headRefName headRepository { databaseId } body",
+);
 export { PULL_READINESS_QUERY } from "@jig/protocol/merge-readiness";
 
 export const PULL_COMPARISON_QUERY = `query JigPullComparison($owner: String!, $name: String!, $number: Int!) {
@@ -19,15 +24,17 @@ export const PULL_COMPARISON_QUERY = `query JigPullComparison($owner: String!, $
   }
 }`;
 
-export const ISSUE_QUERY = `query JigIssue($owner: String!, $name: String!, $number: Int!) {
+export const ISSUE_QUERY = `query JigIssue($owner: String!, $name: String!, $number: Int!, $policy: String!) {
   repository(owner: $owner, name: $name) {
     databaseId nameWithOwner
     owner { ... on User { databaseId } ... on Organization { databaseId } }
+    ${PRIORITY_POLICY}
     issue(number: $number) {
       number title url state stateReason updatedAt closedAt
       author { ${ACTOR} }
       assignees(first: 2) { nodes { login } pageInfo { hasNextPage } }
       labels(first: 64) { nodes { name } pageInfo { hasNextPage } }
+      ${ISSUE_FIELD_VALUES}
       parent { number repository { databaseId } }
       blockedBy(first: 64) { nodes { number repository { databaseId } } pageInfo { hasNextPage } }
     }
@@ -94,14 +101,19 @@ export const ISSUES_QUERY = listQuery(
 );
 /** The open issues only, with the newest change first, and the base commit
  * so direct dispatch needs no extra read when the hourly budget is spent. */
-export const OPEN_ISSUES_QUERY = `query JigOpenIssues($owner: String!, $name: String!, $cursor: String, $ref: String!) {
+export const OPEN_ISSUES_QUERY = `query JigOpenIssues($owner: String!, $name: String!, $cursor: String, $ref: String!, $policy: String!) {
   repository(owner: $owner, name: $name) {
     databaseId
     owner { ... on User { databaseId } ... on Organization { databaseId } }
     defaultBranchRef { name target { oid } }
     ref(qualifiedName: $ref) { target { oid } }
+    ${PRIORITY_POLICY}
     issues(first: 100, after: $cursor, states: OPEN, orderBy: {field: UPDATED_AT, direction: DESC}) {
-      nodes { number updatedAt labels(first: 64) { nodes { name } pageInfo { hasNextPage } } }
+      nodes {
+        number updatedAt
+        labels(first: 64) { nodes { name } pageInfo { hasNextPage } }
+        ${ISSUE_FIELD_VALUES}
+      }
       pageInfo { hasNextPage endCursor }
     }
   }

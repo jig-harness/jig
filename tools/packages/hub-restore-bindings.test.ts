@@ -68,10 +68,10 @@ test.skipIf(!postgres)(
     await withProgram(async ({ cwd, config, run, runBeside, serve }) => {
       await using apis = await openSources(config.instanceId);
       const { databasePath } = config;
-      const owner = postgres ?? "";
       const overrides = { sources: sourcesConfig(cwd, apis.registry) };
       const start = { ...apis.start, overrides };
-      const anchor = await provisionAnchor(owner);
+      await using anchor = await provisionAnchor(postgres ?? "");
+      const { owner } = anchor;
       writeFileSync(config.recoveryUrlFile, anchor.writer);
       writeFileSync(config.recoveryOperatorUrlFile, anchor.operator);
       run("provision", overrides);
@@ -195,6 +195,7 @@ test("a record that cannot be trusted refuses its own source only, and a check t
     const logged: LogInput[] = [];
     const verify = (clock = createSystemClock()) =>
       verifyBindings({
+        keptHere: () => false,
         config,
         instanceId: "hub",
         clock,

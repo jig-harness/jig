@@ -59,7 +59,9 @@ The plugin keeps its own line (`v`) and lives in `plugin/`. Nothing in
 - Each consumer builds a self-contained artifact in `dist/`: one bundle
   (`main.js`, with the protocol inlined) and a manifest (`package.json`) with
   no scripts and no dependencies. The app also builds `favicon.svg`,
-  `relay.html`, `relay.js`, `styles.css`, its font (`manrope.ttf`) and the
+  `apple-touch-icon.png`, `icon-192.png`, `icon-512.png`,
+  `icon-maskable-512.png`, `manifest.webmanifest`, `relay.html`, `relay.js`,
+  `styles.css`, `sw.js`, its font (`manrope.ttf`) and the
   licences of the font and icons (`license.third-party.txt`) for the Hub to serve together on the viewer origin. Run
   `bun run --cwd packages/app build` from the repository root to produce
   them. Only those browser files belong on the viewer origin. Keep `main.js`
@@ -85,7 +87,8 @@ The plugin keeps its own line (`v`) and lives in `plugin/`. Nothing in
   `dispatcher.admit-antigravity-workload` in `boundaries.json`, proved by
   `replay/route-work-order.test.ts` and `replay/antigravity-workload.test.ts`.
   The host entry point also supports `--antigravity-fixture <path>` to exercise
-  the native Antigravity admission policy, grant recheck, attempt ledger,
+  the native [Antigravity admission](../GLOSSARY.md#antigravity-admission)
+  policy, grant recheck, [attempt ledger](../GLOSSARY.md#attempt-ledger),
   receipt and operator diagnostics against controlled fixtures without live
   model traffic.
 
@@ -122,6 +125,8 @@ of it is published yet.
 | `jig verify [--managed]` | Checks the installed set again; `--managed` checks the agent plugins as managed work does. |
 | `jig gc` | Resource collection: reports what agent sessions leave behind and, with `--collect`, removes what is finished. `jig gc install` schedules the daily job. |
 | `jig budget` | What the outbound calls and each provider account spent. |
+| `jig models [<model>] [--json]` | Shows the [model profiles](#model-profiles): what each language model takes, costs and is good at. |
+| `jig clients <update, rollback, prune, status, install-timer, uninstall-timer>` | [Keeps the agent clients current](#agent-clients-update-themselves), each one checked before it is used. Nothing runs by itself until `install-timer --yes`. |
 | `jig version` | Its version and protocol. |
 
 `jig gc` and `jig budget` are host-local commands: they run on one machine,
@@ -237,13 +242,15 @@ One session carries one order:
    standard input, with the snapshot named as untrusted data and the verified
    plugin's directory as the only place to read the procedure from. The
    instructions send the agent to the repository's own `AGENTS.md` (or
-   `CLAUDE.md`) first, name the sections of the procedure that are its part,
-   and ask for tests, the repository's own quick checks and a report of what
-   ran. They say which wins when these disagree: the order's rules, then the
+   `CLAUDE.md`) first and name the sections of the procedure that are its part.
+   For an order that changes code they also ask for tests, the repository's own
+   quick checks, a fix for every regression the change causes and a report of
+   what ran; a read-only order, a follow-up and an owner duty get none of these
+   steps. They say which wins when these disagree: the order's rules, then the
    repository's instructions, then the procedure; the issue never says how to
-   work ([`working-rules.ts`](harness/src/working-rules.ts)). It runs
-   without the settings, rules and MCP (Model Context Protocol) servers of
-   the person and of the checkout. Its output never reaches the session.
+   work ([`working-rules.ts`](harness/src/working-rules.ts)). It runs without
+   the settings, rules and MCP (Model Context Protocol) servers of the person
+   and of the checkout. Its output never reaches the session.
    Managed Claude Code, Codex, Antigravity and OpenCode run on Linux in [an isolation
    the harness builds and checks](#the-agents-isolation). Antigravity takes
    pickups and reviews; a review only reads, and one that changed the
@@ -399,7 +406,11 @@ else:
 - `CLAUDE_CODE_OAUTH_TOKEN`: a subscription account's token, from
   `claude setup-token`;
 - `ANTHROPIC_API_KEY`, or `ANTHROPIC_AUTH_TOKEN` with `ANTHROPIC_BASE_URL`
-  (an `https` address), for an account billed by use or a gateway.
+  (an `https` address), for an account billed by use or a gateway. When both
+  `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN` are set (and no sign-in of
+  another tool is present), the harness starts `claude-code` for the provider's
+  own model name (`execution.model`) and the model gateway admits only that
+  base address; without both, `execution.model` alone names the tool.
 
 For a dispatcher that runs as a systemd service, put the line
 `CLAUDE_CODE_OAUTH_TOKEN=...` into a file outside every checkout that only the
@@ -463,9 +474,9 @@ sign-in itself, and the harness never opens it:
   Runs side by side renew their own copies. That holds while Google's
   renewal token serves more than once, which no signed-in run has shown yet;
   nothing is written back, so an agent cannot replace the runner's sign-in.
-- **Google's hosts alone.** The way out takes `cloudcode-pa.googleapis.com`
-  and `oauth2.googleapis.com` on port 443 and refuses the rest, the client's
-  telemetry and its updater included. `JIG_ANTIGRAVITY_HOSTS` lists others as
+- **Google's hosts alone.** The way out takes `cloudcode-pa.googleapis.com`,
+  `daily-cloudcode-pa.googleapis.com` and `oauth2.googleapis.com` on port 443
+  and refuses the rest, the client's telemetry and its updater included. `JIG_ANTIGRAVITY_HOSTS` lists others as
   `host:port` separated by commas.
 
 The agent can read its sign-in, as with Claude Code. A result or file of its
@@ -554,6 +565,114 @@ configuration. Git may use no transport but local files
 (`GIT_ALLOW_PROTOCOL=file`). These variables are inherited, not enforced, so
 for such a tool the boundary is still the dispatcher's to set.
 
+### Model profiles
+
+`jig models` lists what Jig knows about each language model, and `jig models
+<model>` shows one [model profile](../GLOSSARY.md#model-profile), found by its
+name or by an identifier a supplier uses: the limits, the effort levels with
+advice, the speed, the public scores, the strength and the caution, and the
+price and plan at each supplier. `--json` prints the same as one line. The
+command reads two files and asks nothing of the network.
+
+The shipped facts are in `harness/src/models/catalog.yaml`. An installation
+puts its own in `<jig home>/models.yaml` (`~/.jig/models.yaml`), in the same
+form. It replaces single fields, adds suppliers and adds models:
+
+```yaml
+version: 1
+models:
+  gpt-6.2-sol:
+    sources:
+      contract: { url: "https://example.com/prices", read_on: 2026-12-21 }
+    suppliers:
+      openai:
+        price:
+          value: { currency: USD, input: 1.5, output: 8 }
+          from: contract
+    measured:
+      - stage: pickup
+        effort: low
+        runs: 42
+        from: 2026-12-01
+        to: 2026-12-21
+        first_go: 0.9
+        minutes: 9
+```
+
+- Every fact names one of the model's `sources` in the same file: an address
+  and the day somebody read it. A list, such as `scores`, is replaced whole.
+- Each value is shown with the layer it came from, `jig` or `installation`,
+  its source and its day. A fact older than 30 days is marked `OLD`. Names,
+  identifiers and harnesses need no source; those the installation set are
+  listed.
+- `measured` holds what the installation measured in its own work and is
+  shown before what anybody claims, marked `PRELIMINARY` below 30 runs. The
+  shipped file may not hold any.
+- A file with an unknown field, a fact without a source or an identifier used
+  twice is refused, and the message names the field.
+- The tier comes from the model's family in `plugin/shared/model-families.ts`.
+  A model without a family is `not classified`.
+
+A profile changes no route and no runner: a person reads it and changes the
+configuration ([design](../design/agent-routing.md#model-profiles)).
+
+### Agent clients update themselves
+
+`jig clients update` brings each installed Claude Code, Codex and Antigravity
+to its publisher's newest release, but only after a check. It is off until
+somebody installs its daily timer with `jig clients install-timer --yes`
+(without `--yes` it prints the units). A host that never does so keeps the
+programs that `jig install` pinned.
+
+**Where the trust comes from.** Every download goes over HTTPS to a fixed
+address, each redirect is checked against the publisher's hosts, and no byte
+of the client runs before its checksum matched. What that proves differs:
+
+| Client | Compared with | What it proves |
+| --- | --- | --- |
+| Claude Code | The SHA-256 in a manifest that the publisher signed with its key (checked with `gpg`, which must be installed). The key is downloaded, its fingerprint is written in the harness. | The holder of that key made this file for this version. Whoever controls the download server alone cannot replace it. |
+| Codex | The SHA-256 in the release's own list and in GitHub's record of the file. A Sigstore signature is checked only when the release has one and `cosign` is installed. | Without `cosign`: that the file is whole and is the one GitHub shows. The checksum comes from the same place as the file, so it is no protection against someone who can change the release. |
+| Antigravity | The SHA-512 in the publisher's manifest. There is no signature. | That the file is whole and is the one the manifest names. Whoever controls the manifest can replace both. |
+
+The `metadata.json` in a version's folder names what was checked. An archive
+with a link or a path outside its folder is refused. So is a release older than
+the client in use, unless `--version` asks for it.
+
+**The check.** The new client goes into a folder of its own below
+`<jig home>/harness/clients/`; the one in use is not touched. It then runs only
+inside bubblewrap: its sign-in status with no network and no desktop keyring,
+its version, and one small read-only order through the
+[agent's isolation](#the-agents-isolation), which must end with a result and a
+token count. That order uses the account, a few cents or a little of its
+allowance. The client gets what a managed agent of that tool gets, and for its
+sign-in status a read-only view of `CODEX_HOME`, or a copy of Antigravity's
+sign-in. The check writes no sign-in back, and blanks sign-ins in what it
+records.
+
+- The sign-in comes from the environment, as for `jig stdio`:
+  `CLAUDE_CODE_OAUTH_TOKEN`, `CODEX_HOME`, `JIG_ANTIGRAVITY_HOME`. The timer's
+  unit holds none, so give it a systemd drop-in with an `EnvironmentFile=`. One
+  account per tool is checked, not every account of the host.
+- `JIG_CLIENTS_MODEL_CLAUDE_CODE`, `JIG_CLIENTS_MODEL_CODEX` and
+  `JIG_CLIENTS_MODEL_ANTIGRAVITY` name another model for the small order.
+- Antigravity 1.6 asks Google when it is asked for its sign-in status, which
+  the check does not allow. Its updates are therefore refused for now, and it
+  stays on the pinned version.
+
+**The switch and the way back.** A client that passed is used from the next
+work order on; a running attempt keeps its own. A client that failed is not
+tried again until there is a newer version or `--force` is given, also when the
+check failed because a sign-in was missing. `jig clients rollback <tool>` goes
+back to the client before, and the timer then leaves the one you left alone.
+`--to <version>` picks another kept one. Clients unused for 14 days
+(`--prune-days`) are removed, never the one in use, the one before it or one of
+a running attempt.
+
+An installation that names a program with `--tool` puts that program back in
+use, and a harness release from before this command refuses an installation
+record that names a client's version. Install that release again to go back
+to it.
+
 ### Installed dependencies
 
 A worktree must be exactly its commit: a file the index does not name refuses
@@ -632,7 +751,14 @@ program that is not the tested one is named on standard error and does not stop
 a local run; it would stop managed work.
 
 **What is proven.** The run starts only when every repository it can name
-beforehand is proven not to be managed by a hub:
+beforehand is proven not to be managed by a hub. The proof reads the owner's
+[registry](../GLOSSARY.md#binding-registry). A hub that keeps its
+[bindings in its own store](hub/README.md#binding-a-source) is noticed only by
+an open pull request it made, which names it in a hidden comment: the run is then
+refused. Before its first one it cannot be seen from here, and in the repository
+of a personal account the run starts, so do not run one on an issue that hub may
+pick up. In an organization's repository without a registry the run is always
+refused. What is proven:
 
 - every remote of the checkout, for fetching and for publishing, as git
   rewrites its address, and every remote a branch names by address;
@@ -721,9 +847,10 @@ these holds:
 - the repository's record says `unmanaged`;
 - no record of the repository ever existed there, and the owner declared no
   default;
-- no registry was found, the owner is a person's own account, and the token is
+- no registry was found, the owner is a person's own account, the token is
   that account's own with the whole `repo` scope (a fine-grained or unreadable
-  scope does not do). An organization's missing registry proves nothing,
+  scope does not do), and none of the 100 newest open pull requests carries a
+  hub's mark. An organization's missing registry proves nothing,
   because an organization may restrict what a token sees; nor does an App
   installation's, which cannot show it. There the owner's registry needs an
   explicit `unmanaged` record.

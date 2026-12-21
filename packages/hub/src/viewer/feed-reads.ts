@@ -26,6 +26,9 @@ export interface FeedReadOptions {
   >;
   readonly repositories: readonly BoundRepository[];
   readonly now: () => number;
+  readonly budgetHealth?: Parameters<
+    typeof createRecoveredFeed
+  >[0]["budgetHealth"];
 }
 
 type Route = "viewer.changes" | "viewer.snapshot";
@@ -39,6 +42,7 @@ export function feedReads({
   viewers,
   repositories,
   now,
+  budgetHealth,
 }: FeedReadOptions): FeedReads {
   const feed = createRecoveredFeed({
     storage: hub,
@@ -46,6 +50,7 @@ export function feedReads({
     cursorKey: viewers.feedKey,
     recoveryEpoch: hub.fence.recoveryEpoch,
     now,
+    ...(budgetHealth ? { budgetHealth } : {}),
   });
   const admit = viewerLimiter(now);
   const ended = new AbortController();

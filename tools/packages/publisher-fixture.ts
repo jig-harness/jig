@@ -143,6 +143,8 @@ function scriptedForge(headOf: (branch: string) => string) {
     unreadPull: [] as number[],
     /** Make the next pull request, and lose the answer. */
     loseAnswer: false,
+    /** What somebody makes of the text before anyone reads it. */
+    edited: (body: string) => body,
     reviewThread: undefined as string | undefined,
     threadReplies: [] as string[],
     threadResolved: false,
@@ -339,6 +341,7 @@ function scriptedForge(headOf: (branch: string) => string) {
       script.pulls.push(pull);
       if (script.loseAnswer) {
         script.loseAnswer = false;
+        pull.body = script.edited(pull.body);
         return Response.json({}, { status: 502 });
       }
       return Response.json(listed(pull), { status: 201 });

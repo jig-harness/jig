@@ -27,6 +27,7 @@ export interface Refusal {
   readonly ok: false;
   readonly code: RefusalCode;
   readonly reason: string;
+  readonly malformedHandIn?: true;
   /** Of a reached limit: when it starts again, or undefined inside when nobody said. */
   readonly limit?: { readonly resetsAtMs: number | undefined };
 }
@@ -46,6 +47,12 @@ export const refuse = (code: RefusalCode, reason: string): Refusal => ({
   ok: false,
   code,
   reason: reason.slice(0, REASON_LENGTH),
+});
+
+/** Marks an invalid hand-in that can be sent back for one format correction. */
+export const malformedHandIn = (reason: string): Refusal => ({
+  ...refuse("proposal-mismatch", reason),
+  malformedHandIn: true,
 });
 
 /** A reached limit of the model's account: no failure of the work, and with the time it ends when one is known. */

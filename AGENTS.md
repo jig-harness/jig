@@ -86,10 +86,13 @@ Details in [CONTRIBUTING.md](CONTRIBUTING.md).
   `plugin/`)—a [change note](changes/README.md). Never edit `CHANGELOG.md`'s
   open sections or bump the plugin version by hand; the post-merge release
   step does both. Never split related work touching the same files.
-- **Run `bun run gates` before pushing**. Manual sessions use the changed
-  areas by default (`--full` runs the whole set). Dispatched sessions use
-  fast checks and targeted tests when enabled. Fix failures before pushing. Never add
-  `Ratchet-Loosen` without a person's request. Source file size follows
+- **Run `bun run gates` before a manual push**. It uses the changed areas by
+  default (`--full` runs the whole set). In a Hub sandbox, run
+  `bun run gates --fast`, `bun run quality --base <comparison-commit>` with
+  the base named in the order's instructions, and `bun test <paths>` for the
+  affected test files. Leave full gates to CI. Other dispatched sessions use
+  fast checks and targeted tests when enabled. Fix failures before pushing.
+  Never add `Ratchet-Loosen` without a person's request. Source file size follows
   [ADR-0007](docs/adr/ADR-0007-source-file-size-ratchet.md).
 - **Parallel worktrees**: reuse a branch before creating one, never use
   `git stash`, install only with `bun install`.
@@ -132,7 +135,9 @@ Details in [CONTRIBUTING.md](CONTRIBUTING.md).
   [ADR-0013](docs/adr/ADR-0013-records-not-a-daemon.md),
   [ADR-0014](docs/adr/ADR-0014-addresses-are-derived-and-requests-are-records.md)
   and [ADR-0016](docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md)
-  (dispatch, requests and hub authority), and
+  (dispatch, requests and hub authority),
+  [ADR-0035](docs/adr/ADR-0035-a-hub-keeps-its-bindings-until-an-owner-adds-a-registry.md)
+  (a hub's source bindings), and
   [ADR-0032](docs/adr/ADR-0032-procedure-permissions.md) (procedure permissions).
 - **HITL (human-in-the-loop) decisions**: publishing/visibility, licence,
   deleting seed material, and anything touching the origin-reference boundary —

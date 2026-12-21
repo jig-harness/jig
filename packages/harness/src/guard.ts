@@ -7,6 +7,7 @@ import childProcess from "node:child_process";
 import { rmSync } from "node:fs";
 import type { Agent } from "./agent.ts";
 import {
+  type AttemptClientInfo,
   attemptFile,
   type AttemptRecord,
   idOfFile,
@@ -67,7 +68,8 @@ async function toldUntilAlone(
  * happens to use the same numeric process-group id.
  */
 function agentIn(told: string): number | undefined {
-  const [, pid, start] = /^(\d+) (\d+)\n/.exec(told) ?? [];
+  const [, pid, start] =
+    /^(\d+) (\d+)$/.exec(told.trimEnd().split("\n").at(-1) ?? "") ?? [];
   if (pid === undefined || Number(pid) <= 1) return undefined;
   const since = startOf(Number(pid));
   if (since !== undefined)
@@ -259,6 +261,7 @@ export function guardedAttempt(
   dir: string,
   order: { readonly workId: string; readonly attempt: number },
   say: (line: string) => void,
+  client?: AttemptClientInfo,
 ): Outcome<GuardedAttempt> {
   if (process.platform !== "linux")
     return refuse(
@@ -268,7 +271,7 @@ export function guardedAttempt(
   const mark = newMark();
   const id = markId(mark);
   const file = attemptFile(dir, id);
-  const recorded = recordAttempt(file, mark, order);
+  const recorded = recordAttempt(file, mark, order, client);
   if (!recorded.ok) return recorded;
   const { directory } = recorded.value;
   const guard = startGuard(file, say);

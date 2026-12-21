@@ -7,6 +7,7 @@
 import { existsSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { readRegularSync } from "./bounded.ts";
+import type { ConversionConfig } from "./git-conversions.ts";
 import { GitObjects } from "./git-objects.ts";
 import { verifyWorktree } from "./git-worktree.ts";
 import type { Order } from "./protocol.ts";
@@ -360,6 +361,7 @@ function commitsProblem(
 export interface CheckedOut extends GitDirs {
   readonly commit: string;
   readonly ref?: string;
+  readonly conversionConfig?: ConversionConfig;
 }
 
 /** The binding the worktree's git files give, when it is for the order's repository. */
@@ -416,10 +418,9 @@ export const checkoutRules = (record: {
 
 /**
  * Why the workspace is not the checkout of the order's repository and exact
- * commits, or the verified checkout whose handoff rechecks its identity. It
- * reads only the worktree's git files and the files on disk through bounded
- * non-blocking reads, refuses a checkout whose binding cannot be read, and
- * checks the checkpoint before every read and scan piece.
+ * commits, or the verified checkout whose handoff rechecks its identity. The
+ * scan uses bounded reads and runs Git with a private index for checkout
+ * conversions. It checks for cancellation throughout.
  */
 export async function verifyCheckout(
   workspace: string,
@@ -454,7 +455,10 @@ export async function verifyCheckout(
     if (!worktree.ok) return stale(worktree.problem);
     return ok({
       dependencies: worktree.value.dependencies,
-      binding: bound.value,
+      binding: {
+        ...bound.value,
+        conversionConfig: worktree.value.conversionConfig,
+      },
       confirm: (at?: Checkpoint): Ending | undefined => {
         try {
           const again = bindingOf(workspace, order, forges, at);

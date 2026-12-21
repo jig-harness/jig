@@ -8,7 +8,9 @@ import type {
 import { h, link, sourceLink, timestamp, words } from "./dom.ts";
 import { age } from "./health-model.ts";
 import { icon } from "./icons.ts";
+import { prose, proseLine, revealProse } from "./prose.ts";
 import { recordLinks } from "./record-presentation.ts";
+import { repoName } from "./repo.ts";
 import { relayHref } from "./routes.ts";
 
 export type Stage = "Open" | "Answered" | "Outcome unknown";
@@ -41,19 +43,16 @@ export function stageText(stage: Stage): HTMLElement {
   return node;
 }
 
-const place = (item: ViewerInboxItem, { host }: Origin) =>
-  [item.repoId, host].filter(Boolean).join(" · ");
+const place = (item: ViewerInboxItem, { host }: Origin, brief = false) =>
+  h("span", "", repoName(item.repoId, brief), host && ` · ${host}`);
 
 export function entryRow(
   { item, stage }: Entry,
   origin: Origin,
   { opened, now }: { readonly opened: boolean; readonly now: number },
 ): HTMLElement {
-  const title = link(
-    titleOf(item),
-    relayHref("inbox", item.inboxId),
-    "record-title",
-  );
+  const title = link("", relayHref("inbox", item.inboxId), "record-title");
+  title.append(...proseLine(titleOf(item), { links: false }));
   title.dataset.focus = item.inboxId;
   if (opened) title.setAttribute("aria-current", "true");
   return h(
@@ -71,12 +70,7 @@ export function entryRow(
       ),
     ),
     h("div", "inbox-line", title, icon("open", 18)),
-    h(
-      "div",
-      "inbox-line",
-      h("span", "", place(item, origin)),
-      stageText(stage),
-    ),
+    h("div", "inbox-line", place(item, origin, true), stageText(stage)),
   );
 }
 
@@ -91,7 +85,7 @@ export function originOf(item: ViewerInboxItem, origin: Origin): HTMLElement[] {
   open.append(icon("arrow", 15));
   open.dataset.focus = "open-work";
   return [
-    h("div", "inbox-line", h("span", "", place(item, origin)), open),
+    h("div", "inbox-line", place(item, origin), open),
     ...(row
       ? [
           h(
@@ -123,10 +117,16 @@ export function evidence(item: ViewerInboxItem): HTMLElement {
         "ul",
         "",
         ...facts.map(({ text, source }) =>
-          h("li", "", text, " ", sourceLink(source, source)),
+          h(
+            "li",
+            "",
+            prose(text),
+            " ",
+            sourceLink(revealProse(source), source),
+          ),
         ),
       ),
-    alreadyDone && h("p", "", `Done so far: ${alreadyDone}`),
+    alreadyDone && h("div", "", "Done so far: ", prose(alreadyDone)),
     h("p", "", "Asked ", timestamp(item.createdAtMs)),
   );
 }
@@ -151,13 +151,19 @@ export function optionField(
       h(
         "span",
         "",
-        h("strong", "", option.name),
+        h("strong", "", revealProse(option.name)),
         suggested && h("em", "", " Suggested"),
       ),
-      h("small", "", option.summary),
+      h("small", "", ...proseLine(option.summary, { links: false })),
       option.pay.length > 0 &&
-        h("small", "", `Costs: ${option.pay.join(" · ")}`),
-      option.obligation && h("small", "", option.obligation),
+        h(
+          "small",
+          "",
+          "Costs: ",
+          ...proseLine(option.pay.join(" · "), { links: false }),
+        ),
+      option.obligation &&
+        h("small", "", ...proseLine(option.obligation, { links: false })),
       option.reversible === false && h("small", "bad", "Cannot be undone"),
     ),
   );

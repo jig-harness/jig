@@ -4,6 +4,7 @@
 import { Database } from "bun:sqlite";
 import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import {
   afterAll,
   beforeAll,
@@ -107,6 +108,38 @@ describe.skipIf(noIsolation)("several attempts at once", () => {
     await ready(3);
     return { world, loop };
   }
+
+  test(
+    "the dispatcher reports zero free slots while paused and reports room on resume",
+    async () => {
+      await using world = await openExecutionHost(suite, "paused-capacity");
+      world.configure({}, THREE);
+      writeFileSync(world.pauseFile, "");
+      const loop = world.start();
+      await loop.event("following");
+      const newest = () => {
+        const [row] = query(
+          world,
+          "SELECT details FROM observation WHERE source='host-status' ORDER BY revision DESC LIMIT 1",
+        );
+        return row && JSON.parse(String(row[0])).payload;
+      };
+      await eventually("the first host status", newest);
+      expect(newest()).toMatchObject({
+        availableSlots: 0,
+        activeAttempts: 0,
+        degraded: true,
+      });
+      rmSync(world.pauseFile);
+      world.feed.push("repo.default-branch-moved", world.branchMoved());
+      await eventually(
+        "the resumed host status",
+        () => newest()?.availableSlots === 3,
+      );
+      expect(newest()).toMatchObject({ availableSlots: 3, degraded: false });
+    },
+    SLOW,
+  );
 
   test(
     "three agents run, and the fourth offer waits for a free slot",
@@ -317,6 +350,159 @@ describe.skipIf(noIsolation)("several attempts at once", () => {
       ).map(([wall]) => JSON.parse(String(wall)));
 
     test(
+      "an outside limit report survives a dispatcher start and names the skip",
+      async () => {
+        await using world = await openExecutionHost(suite, "outside-limit");
+        both(world, {});
+        const reset = Temporal.Instant.fromEpochMilliseconds(
+          world.clock.now() + 3_600_000,
+        ).toString();
+        const ran = Bun.spawnSync([
+          process.execPath,
+          join(import.meta.dir, "../../packages/dispatcher/src/main.ts"),
+          "report-limit",
+          "--config",
+          world.path("host.json"),
+          "--runner",
+          "codex",
+          "--reset",
+          reset,
+        ]);
+        expectSpawnExit(ran, 0, "report limit");
+        const loop = world.start();
+        await loop.event("following");
+        await offer(world, [21]);
+        expect(await loop.event("runner-skipped")).toMatchObject({
+          runner: "codex",
+          reason: "An outside consumer reported the account limit",
+          until: reset,
+        });
+        expect(await loop.event("started")).toMatchObject({ runner: "claude" });
+        expect(orders(world)).toHaveLength(0);
+      },
+      SLOW,
+    );
+
+    test(
+      "a report received in the launch queue moves a claim without a second launch",
+      async () => {
+        await using world = await openExecutionHost(suite, "limit-after-claim");
+        both(world, {});
+        const busy = world.path("ledger-busy");
+        writeFileSync(busy, "");
+        const loop = world.start();
+        await loop.event("following");
+        await offer(world, [21]);
+        await eventually(
+          "the launch reached the ledger",
+          () => called(world, "perform").length > 0,
+        );
+        const ran = Bun.spawnSync([
+          process.execPath,
+          join(import.meta.dir, "../../packages/dispatcher/src/main.ts"),
+          "report-limit",
+          "--config",
+          world.path("host.json"),
+          "--runner",
+          "codex",
+        ]);
+        expectSpawnExit(ran, 0, "report limit");
+        rmSync(busy);
+        expect(await loop.event("started")).toMatchObject({ runner: "claude" });
+        expect(called(world, "handed-over")).toHaveLength(1);
+        expect(models(world)).toEqual([[workIdOf(21), 1, "claude-sonnet-5-5"]]);
+      },
+      SLOW,
+    );
+
+    test(
+      "a report between the launch's admission and its start moves it too",
+      async () => {
+        await using world = await openExecutionHost(suite, "limit-admitted");
+        both(world, {});
+        const busy = world.path("hand-over-busy");
+        writeFileSync(busy, "");
+        const loop = world.start();
+        await loop.event("following");
+        await offer(world, [21]);
+        await eventually(
+          "the launch was admitted",
+          () => called(world, "admitted").length > 0,
+        );
+        const ran = Bun.spawnSync([
+          process.execPath,
+          join(import.meta.dir, "../../packages/dispatcher/src/main.ts"),
+          "report-limit",
+          "--config",
+          world.path("host.json"),
+          "--runner",
+          "codex",
+        ]);
+        expectSpawnExit(ran, 0, "report limit");
+        rmSync(busy);
+        expect(await loop.event("started")).toMatchObject({ runner: "claude" });
+        expect(called(world, "handed-over")).toHaveLength(1);
+        // The withdrawn launch is on record too, and Work shows the real one.
+        expect(
+          query(
+            world,
+            "SELECT json_extract(target_body,'$.model') FROM effect WHERE effect_kind='launch' AND consumed_ms IS NOT NULL ORDER BY consumed_ms",
+          ),
+        ).toEqual([["gpt-6.2-sol"], ["claude-sonnet-5-5"]]);
+      },
+      SLOW,
+    );
+
+    test(
+      "holds a 40 percent weekly reserve before claiming and returns at reset",
+      async () => {
+        await using world = await openExecutionHost(suite, "weekly-reserve");
+        const resetsAtMs = world.clock.now() + 8_000;
+        world.planCodex({
+          limits: {
+            state: "ok",
+            resetsAtMs: null,
+            windows: [{ name: "weekly", usedPercent: 61, resetsAtMs }],
+          },
+        });
+        world.configure(
+          {},
+          {
+            runners: [
+              {
+                name: "codex",
+                kind: "codex",
+                model: "gpt-6.2-sol",
+                signIn: world.path("codex-home"),
+                slots: 1,
+                reserve: { weekly: 40 },
+              },
+            ],
+          },
+        );
+        const loop = world.start();
+        await loop.event("following");
+        await offer(world, [21]);
+        expect(await loop.event("runner-skipped")).toMatchObject({
+          runner: "codex",
+          why: "limit",
+          reason: expect.stringContaining("weekly"),
+        });
+        expect(called(world, "perform")).toEqual([]);
+        expect(ends(world)).toEqual({});
+        await eventually(
+          "weekly window reset",
+          () => world.clock.now() >= resetsAtMs,
+        );
+        world.feed.push("repo.default-branch-moved", world.branchMoved());
+        await loop.event("runner-back");
+        expect(await loop.event("started")).toMatchObject({ runner: "codex" });
+        await eventually("its order", () => orders(world).length === 1);
+      },
+      SLOW,
+    );
+
+    test(
       "a runner at its limit is passed over before the claim, and the Hub hears why",
       async () => {
         await using world = await openExecutionHost(suite, "limit");
@@ -465,6 +651,113 @@ describe.skipIf(noIsolation)("several attempts at once", () => {
         await loop.event("not-claimed");
         await eventually("the order", () => orders(world)[0]);
         expect(orders(world)).toMatchObject([{ workId: workIdOf(21) }]);
+      },
+      SLOW,
+    );
+
+    test(
+      "the base's routing rules distinguish a simple pickup and an overflow complexity label",
+      async () => {
+        await using world = await openExecutionHost(suite, "complex-pickup", {
+          ".config/jig.yaml":
+            "issue_tracker:\n  facets:\n    type: {store: label}\nrouting:\n  complex_flags: [route-complex]\n",
+        });
+        world.configure(
+          {},
+          {
+            runners: [
+              { name: "simple", slots: 1, tiers: ["simple", "standard"] },
+              {
+                name: "frontier",
+                slots: 1,
+                stages: ["pickup"],
+                tiers: ["complex"],
+              },
+              { name: "repair", slots: 1, stages: ["repair"] },
+            ],
+          },
+        );
+        const loop = world.start();
+        await loop.event("following");
+        const labels = ["task", "size:s"];
+        const overflow = Array.from({ length: 64 }, (_, n) => `a-${n}`);
+        await world.offer({ item: 21, offerId: hex("1"), labels });
+        await world.offer({
+          item: 22,
+          offerId: hex("2"),
+          labels: [...labels, ...overflow, "route-complex"],
+        });
+        await eventually(
+          "both runner choices",
+          () => models(world).length === 2,
+        );
+        expect(models(world)).toEqual([
+          [workIdOf(21), 1, "claude-sonnet-5-5"],
+          [workIdOf(22), 1, "claude-sonnet-5-5"],
+        ]);
+        expect(await loop.event("started")).toMatchObject({
+          workId: workIdOf(21),
+          runner: "simple",
+        });
+        await eventually("the complex runner started", async () =>
+          (await Bun.file(world.path("events-0.jsonl")).text()).includes(
+            "Chose frontier for complex pickup",
+          ),
+        );
+      },
+      SLOW,
+    );
+
+    test(
+      "the Hub hears why nobody takes an offer, until somebody does",
+      async () => {
+        await using world = await openExecutionHost(suite, "unplaced");
+        world.configure(
+          {},
+          {
+            runners: [
+              { name: "claude", slots: 2, stageCaps: { pickup: 1 } },
+              { name: "repairs", slots: 1, stages: ["repair"] },
+            ],
+          },
+        );
+        const unplaced = () =>
+          JSON.parse(
+            String(
+              query(
+                world,
+                "SELECT json_extract(details,'$.payload.unplacedWork') FROM observation WHERE source='host-status' ORDER BY revision DESC LIMIT 1",
+              )[0]?.[0] ?? "[]",
+            ),
+          );
+        const loop = world.start();
+        await loop.event("following");
+        await offer(world, [21]);
+        await loop.event("started");
+        await offer(world, [22]);
+        const capped = {
+          workId: workIdOf(22),
+          reason:
+            "No runner is available for pickup because claude reached its pickup cap of 1, repairs does not serve pickup.",
+        };
+        await eventually("the cap", () => unplaced().length === 1);
+        expect(unplaced()).toEqual([capped]);
+        await world.offer({
+          item: 23,
+          offerId: hex("3"),
+          labels: ["runner:repairs"],
+        });
+        await eventually("the pin", () => unplaced().length === 2);
+        const pinned = {
+          workId: workIdOf(23),
+          reason: "The issue pins repairs, but repairs does not serve pickup",
+        };
+        expect(unplaced()).toEqual([capped, pinned]);
+        const [agent] = await alive(1);
+        process.kill(agent ?? 0, "SIGTERM");
+        await eventually("the next pickup", () => models(world).length === 2);
+        await eventually("no reason", () => unplaced().length === 1);
+        expect(unplaced()).toEqual([pinned]);
       },
       SLOW,
     );

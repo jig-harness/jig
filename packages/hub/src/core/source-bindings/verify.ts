@@ -91,6 +91,9 @@ export interface SubjectState {
   chain: readonly string[];
   checkpoint: LoadedCheckpoint | null;
   latest: ModeRecord | null;
+  /** Each version of the record this pass verified, oldest first: all of them,
+   * or from the latest checkpoint on. */
+  versions: readonly ModeRecord[];
   /** The digest of the record's latest version, null when it never existed. */
   recordDigest: string | null;
   /** The digest of the declaration's latest version, null when there is none. */
@@ -542,6 +545,10 @@ function bindingOf(
       mode: "managed",
       pinnedInstanceId: latest.pinnedInstanceId as string,
       authorityGeneration: latest.authorityGeneration,
+      ...(latest.trackerBinding === undefined
+        ? {}
+        : { trackerBinding: latest.trackerBinding }),
+      record: latest,
       ...facts,
     };
   const unmanaged = (proof: UnmanagedProof): VerifiedBinding => ({
@@ -549,6 +556,7 @@ function bindingOf(
     mode: "unmanaged",
     proof,
     authorityGeneration: latest?.authorityGeneration ?? 0,
+    ...(latest ? { record: latest } : {}),
     ...facts,
   });
   if (latest !== null) return unmanaged("explicit-record");
@@ -581,6 +589,14 @@ export async function readSubject(
     modeBaseline?.text ?? null,
   );
   const modeHistory = verifyModeHistoryFrom(path, modeBaseline, recordVersions);
+  if (
+    subject.kind === "repository" &&
+    (modeBaseline?.record.trackerBinding !== undefined ||
+      modeHistory.records.some((r) => r.trackerBinding !== undefined))
+  )
+    refuse(
+      `history-disputed: repository record ${path} carries a trackerBinding`,
+    );
 
   const declBaseline = await baselineForDeclaration(pass, loaded.checkpoint);
   const declarationVersions = await versionsOf(
@@ -623,6 +639,10 @@ export async function readSubject(
     chain: loaded.chain,
     checkpoint: loaded.checkpoint,
     latest: modeHistory.latest,
+    versions: [
+      ...(modeBaseline ? [modeBaseline.record] : []),
+      ...modeHistory.records,
+    ],
     recordDigest: modeHistory.digest,
     declarationDigest: declaration.digest,
     neverEnrolled: declaration.latest !== null,

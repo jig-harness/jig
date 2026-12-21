@@ -195,6 +195,7 @@ export interface LedgerParts {
   readonly observe?: (effect: EffectTry) => Observation;
   /** The machine itself, instead of its stand-in. */
   readonly runtime?: Runtime;
+  readonly isolatedModels?: ReadonlySet<string>;
 }
 
 /** The ledger of the host whose enrollment lies in `directory`. */
@@ -206,6 +207,7 @@ export function openLedger(
     wrap = (hub) => hub,
     observe = () => undefined,
     runtime = machine(directory).runtime,
+    isolatedModels,
   }: LedgerParts = {},
 ) {
   const enrollment = openEnrollmentState(directory, instanceId).current();
@@ -230,6 +232,7 @@ export function openLedger(
     now,
     observe: async (effect) => observe(effect),
     runtime,
+    ...(isolatedModels ? { isolatedModels } : {}),
   });
   return {
     ...ledger,
@@ -248,6 +251,10 @@ export async function claimed(
   nowMs: number,
   workId = "work-1",
   ref: string = branch.ref,
+  forge: {
+    readonly sourceInstanceId: string;
+    readonly repositoryId: string;
+  } = branch,
 ): Promise<AttemptLease> {
   const store = hub.hub;
   const ok = (result: { readonly ok: boolean }) =>
@@ -283,7 +290,12 @@ export async function claimed(
       remaining: 1,
       expiresAtMs: nowMs + 60_000,
       targets: [
-        { ...branch, ref },
+        {
+          ...branch,
+          sourceInstanceId: forge.sourceInstanceId,
+          repositoryId: forge.repositoryId,
+          ref,
+        },
         { ...assignment, itemId: workId },
       ],
       inputs: [input],
@@ -324,7 +336,13 @@ export async function attemptOnHub({
   recovery,
   repositories,
   workId,
-}: { realTime?: boolean; workId?: string } & Pick<
+  forge,
+}: {
+  realTime?: boolean;
+  workId?: string;
+  /** The repository of the branch that the attempt may push to. */
+  forge?: Parameters<typeof claimed>[5];
+} & Pick<
   NonNullable<Parameters<typeof openHub>[2]>,
   "recovery" | "repositories"
 > = {}) {
@@ -351,7 +369,14 @@ export async function attemptOnHub({
       },
     },
   );
-  const lease = await claimed(hub, enrollment, scratch.clock.now(), workId);
+  const lease = await claimed(
+    hub,
+    enrollment,
+    scratch.clock.now(),
+    workId,
+    undefined,
+    forge,
+  );
   recordProposal(hub, lease);
   const directory = join(scratch.directory, "host");
   return {

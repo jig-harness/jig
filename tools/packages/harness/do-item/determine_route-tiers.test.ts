@@ -360,9 +360,9 @@ describe("a model id and its family alias", () => {
     routing: {
       models: {
         codex: {
-          simple: "gpt-5.6-terra",
-          standard: "gpt-5.6-terra",
-          complex: "gpt-5.6-terra",
+          simple: "gpt-6.1-terra",
+          standard: "gpt-6.1-terra",
+          complex: "gpt-6.1-terra",
         },
       },
     },
@@ -399,7 +399,7 @@ describe("a model id and its family alias", () => {
     ).not.toThrow();
   });
 
-  it.each(["terra", "gpt-5.6-terra"])(
+  it.each(["terra", "gpt-6.1-terra"])(
     "applies a family declaration to the spelling %s alike",
     (spelling) => {
       const config = {
@@ -416,7 +416,7 @@ describe("a model id and its family alias", () => {
     },
   );
 
-  it.each(["terra", "gpt-5.6-terra"])(
+  it.each(["terra", "gpt-6.1-terra"])(
     "reads a declaration keyed by the model id for the spelling %s",
     (spelling) => {
       const config = {
@@ -426,7 +426,7 @@ describe("a model id and its family alias", () => {
           },
           family_tiers: {
             codex: {
-              "gpt-5.6-terra": {
+              "gpt-6.1-terra": {
                 tier: "scout",
                 reason: "local classification",
               },
@@ -446,7 +446,7 @@ describe("a model id and its family alias", () => {
           family_tiers: {
             codex: {
               terra: { tier: "execution", reason },
-              "gpt-5.6-terra": { tier: "strategic", reason },
+              "gpt-6.1-terra": { tier: "strategic", reason },
             },
           },
         },
@@ -462,7 +462,7 @@ describe("a model id and its family alias", () => {
           family_tiers: {
             codex: {
               astra: { tier: "strategic", reason },
-              "gpt-6-astra": { tier: "judgment", reason },
+              "gpt-6.3-astra": { tier: "judgment", reason },
             },
           },
         },

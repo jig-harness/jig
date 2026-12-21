@@ -7,7 +7,6 @@ import { hostChoice, offerToHost } from "./host-choice.ts";
 import {
   type InTurn,
   type IssueSource,
-  OFFER_MS,
   repoName,
   repositorySubject,
 } from "./issue-offers.ts";
@@ -39,20 +38,21 @@ async function offerRounds(
     if (!due.length) continue;
     const bound = await source.scope.check(
       repositorySubject(source, repository),
+      true,
     );
     if (bound.kind !== "served") continue;
     for (const workId of due)
       await offerToHost(
         options,
-        { repo, prefer: storage.lastHostOf(workId) },
-        ({ hostId, boot, grantRevision }) =>
+        { repo, workId, prefer: storage.lastHostOf(workId) },
+        ({ hostId, boot, grantRevision }, lifetimeMs) =>
           storage.offerRound({
             workId,
             hostId,
             boot,
             grantRevision,
             offerId: random(16).toString("hex"),
-            lifetimeMs: OFFER_MS,
+            lifetimeMs,
           }),
       );
   }

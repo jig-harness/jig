@@ -17,6 +17,7 @@ import {
   gcGit,
   gitEnvironment,
 } from "../../../../packages/harness/src/gc/git.ts";
+import { snapshotBaseHooks } from "../../../../packages/harness/src/gc/kinds/worktree-base-hooks.ts";
 import {
   ancestry,
   holderReading,
@@ -28,6 +29,8 @@ import {
   detachedSource,
   worktreeProof,
 } from "../../../../packages/harness/src/gc/kinds/worktree-proof.ts";
+import { HOOKS_DIR } from "../../../../packages/harness/src/shared/worktree-hooks.ts";
+import * as guardedSpawn from "../../../../plugin/shared/guarded-git-spawn.ts";
 
 function repository() {
   const root = mkdtempSync(join(tmpdir(), "gc-git-observation-"));
@@ -50,6 +53,50 @@ function repository() {
   git("commit", "-m", "fixture");
   return { root, repo, git };
 }
+
+test.each(["git", "tar"])(
+  "rejects a timed-out %s while extracting base hooks",
+  async (file) => {
+    const f = repository();
+    mkdirSync(join(f.repo, HOOKS_DIR), { recursive: true });
+    const path = join(HOOKS_DIR, "remove");
+    writeFileSync(join(f.repo, path), "#!/bin/sh\n", { mode: 0o755 });
+    f.git("add", path);
+    f.git("update-index", "--chmod=+x", path);
+    f.git("commit", "-m", "add remove hook");
+    const tip = headOf(f);
+
+    const run = guardedSpawn.spawnSync;
+    const spawn = spyOn(guardedSpawn, "spawnSync").mockImplementation(
+      (command, args, options) => {
+        const result = run(command, args, options);
+        if (command !== file) return result;
+        expectSpawnExit({ ...result, exitCode: result.status }, 0);
+        return {
+          ...result,
+          error: Object.assign(new Error(`spawnSync ${command} ETIMEDOUT`), {
+            code: "ETIMEDOUT",
+          }),
+        };
+      },
+    );
+    try {
+      const snapshot = await snapshotBaseHooks(f.repo, `main @ ${tip}`, f.repo);
+      if (snapshot.ok && snapshot.value) {
+        fs.rmSync(snapshot.value.dir, { recursive: true, force: true });
+      }
+      expect(snapshot).toMatchObject({
+        ok: false,
+        failure: {
+          code: "hook-unrunnable",
+          reason: `could not extract ${HOOKS_DIR} from the base branch`,
+        },
+      });
+    } finally {
+      spawn.mockRestore();
+    }
+  },
+);
 
 test("read-only status cannot run a configured monitor hook or refresh the index", async () => {
   const f = repository();

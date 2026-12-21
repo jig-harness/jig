@@ -2,6 +2,7 @@
 // An issue that no delivery ever named becomes known this way, and so does a
 // change whose delivery was lost.
 import type {
+  CapturedTarget,
   CoverageGapReason,
   HubStorage,
   SourceTarget,
@@ -9,9 +10,11 @@ import type {
 import { trackerPartition } from "../storage/index.ts";
 import type { OnDefect } from "./defect.ts";
 import type { ListedIssues } from "./github-reader.ts";
-import type { ReadOutcome } from "./read.ts";
+import type { ReadHold, ReadOutcome } from "./read.ts";
 import type { SourceRefresher } from "./refresh.ts";
 import type { StoragePort } from "./storage-port.ts";
+import { PULL_BATCH_SIZE } from "./github-pull-batch.ts";
+import type { GithubReader } from "./github-reader.ts";
 
 export type IssueListerOptions = (
   | { readonly forgeId: string }
@@ -57,37 +60,55 @@ export const ENDS_PASS: readonly CoverageGapReason[] = [
   "cancelled",
 ];
 
+const RETRY_PAGE: readonly CoverageGapReason[] = [
+  ...ENDS_PASS,
+  "unreachable",
+  "server-fault",
+  "deadline-passed",
+  "budget-unavailable",
+];
+
 /** Refresh the pulls opened by this Hub through the same intake as a delivery. */
 export function createPullLister(options: {
   readonly targets: (repositoryId: string) => readonly SourceTarget[];
-  readonly refresher: Pick<SourceRefresher, "refresh">;
+  readonly refresher: Pick<SourceRefresher, "refreshBatch">;
+  readonly reader: Pick<GithubReader, "readPulls">;
   readonly onDefect: OnDefect;
 }): IssueLister {
+  const { reader, refresher } = options;
   return {
     async list(repositoryId, signal) {
+      const targets = options.targets(repositoryId);
       let read = 0;
-      for (const target of options.targets(repositoryId)) {
-        if (signal.aborted) break;
-        const result = await options.refresher.refresh(target, signal);
-        if (result.kind === "refused")
-          options.onDefect({
-            stage: "refresh",
-            partition: target.partition,
-            cause: result.code,
-          });
-        if (result.kind === "unread" && ENDS_PASS.includes(result.reason))
-          return { read, holdUntilAtMs: result.holdUntilAtMs };
-        read += 1;
+      for (
+        let index = 0;
+        index < targets.length && !signal.aborted;
+        index += PULL_BATCH_SIZE
+      ) {
+        const batch = targets.slice(index, index + PULL_BATCH_SIZE);
+        const first = batch[0];
+        if (!first) break;
+        const results = await refresher.refreshBatch(batch, (idle) =>
+          reader.readPulls(repositoryId, idle, signal),
+        );
+        for (const result of results) {
+          if (result.kind === "refused")
+            options.onDefect({
+              stage: "refresh",
+              partition: first.partition,
+              cause: result.code,
+            });
+          if (result.kind === "unread" && ENDS_PASS.includes(result.reason))
+            return { read, holdUntilAtMs: result.holdUntilAtMs };
+          read += 1;
+        }
       }
       return { read, holdUntilAtMs: null };
     },
   };
 }
 
-type Listing = Omit<
-  Parameters<HubStorage["issuesToRead"]>[0],
-  "nowMs" | "since"
->;
+type Listing = Omit<Parameters<HubStorage["issuesToRead"]>[0], "nowMs">;
 
 export function createIssueLister(options: IssueListerOptions): IssueLister {
   const { storage, reader, refresher, nowMs } = options;
@@ -96,65 +117,109 @@ export function createIssueLister(options: IssueListerOptions): IssueLister {
     "sourceInstanceId" in options ? options.sourceInstanceId : options.forgeId,
   );
 
-  /** What the pages that arrived hold, and when a failed one may be asked for
-   * again. Only a listing with its last page is complete. */
-  async function listOpen(namespace: string, signal: AbortSignal) {
-    const issues: ListedIssues["issues"][number][] = [];
+  type Issue = ListedIssues["issues"][number];
+  const continued = new Map<
+    string,
+    { cursor: string; since: number; issues: Map<string, Issue> }
+  >();
+  const pending = new Map<string, readonly CapturedTarget[]>();
+
+  /** Reconcile missing issues only after traversing the entire listing.
+   * Each segment can refresh the issues it sees before the traversal ends. */
+  async function listOpen(
+    namespace: string,
+    since: number,
+    signal: AbortSignal,
+  ) {
+    const earlier = continued.get(namespace);
+    continued.delete(namespace);
+    const all = earlier?.issues ?? new Map<string, Issue>();
+    const started = earlier?.since ?? since;
+    const resumeAt = (cursor: string | null) => {
+      if (cursor !== null)
+        continued.set(namespace, { cursor, since: started, issues: all });
+    };
+    const segment: Issue[] = [];
     const listing = (complete: boolean): Listing => ({
       partition,
       namespace,
-      issues,
+      issues: complete ? [...all.values()] : segment,
       complete,
+      since: complete ? started : since,
     });
-    let cursor: string | null = null;
+    function failedPage(
+      { cause, code, holdUntilAtMs }: ReadHold & { code: CoverageGapReason },
+      cursor: string | null,
+    ) {
+      if (RETRY_PAGE.includes(code)) resumeAt(cursor);
+      if (cause !== undefined)
+        options.onDefect({ stage: "read", partition, cause });
+      return { listing: listing(false), holdUntilAtMs };
+    }
+    let cursor = earlier?.cursor ?? null;
     for (let page = 1; page <= maxPages; page += 1) {
       const answer: ReadOutcome<ListedIssues> = await reader.openIssues(
         namespace,
         cursor,
         signal,
       );
-      if (!answer.ok) {
-        const { cause, holdUntilAtMs } = answer.failure;
-        if (cause !== undefined)
-          options.onDefect({ stage: "read", partition, cause });
-        return { listing: listing(false), holdUntilAtMs };
-      }
-      issues.push(...answer.value.issues);
+      if (!answer.ok) return failedPage(answer.failure, cursor);
+      segment.push(...answer.value.issues);
+      for (const issue of answer.value.issues) all.set(issue.itemId, issue);
       cursor = answer.value.next;
       if (cursor === null) break;
     }
+    if (cursor !== earlier?.cursor) resumeAt(cursor);
     return { listing: listing(cursor === null), holdUntilAtMs: null };
+  }
+
+  async function nextReads(repositoryId: string, signal: AbortSignal) {
+    const remaining = pending.get(repositoryId);
+    if (remaining) return { due: remaining, holdUntilAtMs: null };
+    const since = await storage.listingStart(partition);
+    const { listing, holdUntilAtMs } = await listOpen(
+      repositoryId,
+      since,
+      signal,
+    );
+    const due = await storage.issuesToRead({
+      ...listing,
+      nowMs: nowMs(),
+      ...(options.repositoryFor === undefined
+        ? {}
+        : { expectedRepositoryId: options.repositoryFor(repositoryId) }),
+    });
+    return { due, holdUntilAtMs };
   }
 
   return {
     async list(repositoryId, signal) {
-      const since = await storage.listingStart(partition);
-      const { listing, holdUntilAtMs } = await listOpen(repositoryId, signal);
-      const due = await storage.issuesToRead({
-        ...listing,
-        nowMs: nowMs(),
-        since,
-        ...(options.repositoryFor === undefined
-          ? {}
-          : { expectedRepositoryId: options.repositoryFor(repositoryId) }),
-      });
+      const { due, holdUntilAtMs } = await nextReads(repositoryId, signal);
       let read = 0;
-      for (const captured of due.slice(0, MAX_READS)) {
-        // Another read of one that was read or delivered since would end an
-        // offer that rests on it.
+      let consumed = 0;
+      const finish = (hold: number | null): ListingResult => {
+        if (consumed < due.length)
+          pending.set(repositoryId, due.slice(consumed));
+        else pending.delete(repositoryId);
+        return { read, holdUntilAtMs: hold };
+      };
+      for (const captured of due) {
+        if (read >= MAX_READS || signal.aborted) break;
+        consumed += 1;
+        // A newer read or delivery supersedes a captured target.
         const result = await refresher.refreshUnmoved(captured, signal);
         if (result === undefined) continue;
         if (result.kind === "refused")
           options.onDefect({
             stage: "refresh",
-            partition,
+            partition: captured.partition,
             cause: result.code,
           });
         if (result.kind === "unread" && ENDS_PASS.includes(result.reason))
-          return { read, holdUntilAtMs: result.holdUntilAtMs };
+          return finish(result.holdUntilAtMs);
         read += 1;
       }
-      return { read, holdUntilAtMs };
+      return finish(holdUntilAtMs);
     },
   };
 }

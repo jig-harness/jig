@@ -4,9 +4,11 @@ import { strict as assert } from "node:assert";
 import { randomBytes } from "node:crypto";
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
+import { hostChoice } from "../../packages/hub/src/program/host-choice.ts";
 import { LAPSE_GRACE_MS } from "../../packages/hub/src/storage/lapse.ts";
 import { effectDigest } from "../../packages/protocol/src/effect-journal.ts";
 import type { PublishEffect } from "../../packages/dispatcher/src/publisher/effects.ts";
+import { openHost, request, scope } from "./hub-enrollment-fixture.ts";
 import {
   attemptOnHub,
   launch,
@@ -102,8 +104,12 @@ const checked = (conclusion: string) => ({
   },
 });
 
-async function pullOnHub() {
-  const on = await attemptOnHub({ repositories, workId: ISSUE });
+async function pullOnHub(workId = ISSUE) {
+  const on = await attemptOnHub({
+    repositories,
+    workId,
+    forge: { sourceInstanceId: FORGE, repositoryId: String(REPO_ID) },
+  });
   const { hub, scratch, lease, enrollment } = on;
   const store = hub.hub;
   const ledger = on.open();
@@ -198,7 +204,7 @@ async function pullOnHub() {
       if (offered.ok) offers += 1;
       return offered;
     },
-    async claim() {
+    async claim(by: typeof host = host, offerId = `offer-${offers}`) {
       const { evidence, evaluation } = order() ?? {
         evidence: 1,
         evaluation: 1,
@@ -206,13 +212,15 @@ async function pullOnHub() {
       const nowMs = scratch.clock.now();
       const leaseId = randomBytes(16).toString("hex");
       const claim = await store.claimWork({
-        ...host,
+        hostId: by.hostId,
+        boot: by.boot,
+        grantRevision: by.grantRevision,
         workId: ROUND,
-        offerId: `offer-${offers}`,
+        offerId,
         expectedEvidenceRevision: evidence,
         evaluationGeneration: evaluation,
         authorityGeneration: 1,
-        id: `claim-${offers}`,
+        id: `claim-${offerId}`,
         leaseId,
         nowMs,
         expiresAtMs: nowMs + 600_000,
@@ -337,6 +345,16 @@ test("a round writes only to what it was offered for, and once", async () => {
   ]);
 });
 
+test("a pull request that opened from an issue of another tracker gets rounds too", async () => {
+  await using on = await pullOnHub("issue:organization-1:team-1:issue-12");
+  await on.read({ "thread-1": 1 });
+  expect(on.due()).toEqual([ROUND]);
+  expect(await on.offer()).toMatchObject({ ok: true });
+  expect(await on.claim()).toMatchObject({ workId: ROUND });
+  // Another repository on the same forge has none of it.
+  expect(on.hub.hub.roundsToOffer(FORGE, "999")).toEqual([]);
+});
+
 test("an offered round ends when what it answers changes", async () => {
   await using on = await pullOnHub();
   await on.read({ "thread-1": 1 });
@@ -417,6 +435,48 @@ test("a round whose host went away lapses and is offered again, its launch left 
   expect(on.due()).toEqual([ROUND]);
   expect(await on.offer()).toMatchObject({ ok: true });
   expect(await on.claim()).toMatchObject({ attempt: 2 });
+});
+
+test("a round that its host lets expire goes to another host, and only that one can claim it", async () => {
+  await using on = await pullOnHub();
+  const { hub, scratch, enrollment } = on;
+  const store = hub.hub;
+  const second = openHost(scratch, hub, "second");
+  await second.join({
+    ...request,
+    scope: { ...scope, repositories: [REPO] },
+    totalSlots: 1,
+  });
+  await on.read({ "thread-1": 1 });
+  for (const { hostId } of store.enrollments()) store.feedAsked(hostId);
+  const offered = async () => {
+    const choice = hostChoice(store, scratch.clock.now());
+    const { host } = choice.pick(REPO, store.lastHostOf(ROUND), ROUND);
+    assert(host);
+    const offerId = `offer-to-${host.hostId}`;
+    expect(
+      await store.offerRound({
+        ...host,
+        workId: ROUND,
+        offerId,
+        lifetimeMs: choice.lifetime(REPO),
+      }),
+    ).toMatchObject({ ok: true });
+    return { host, offerId };
+  };
+  const first = await offered();
+  expect(first.host.hostId).toBe(enrollment.hostId);
+  scratch.advance(60_000);
+  const next = await offered();
+  expect(next.host.hostId).not.toBe(first.host.hostId);
+  const claims = await Promise.all(
+    [first, next].map(({ host, offerId }) => on.claim(host, offerId)),
+  );
+  expect(claims).toEqual([
+    expect.any(String),
+    expect.objectContaining({ attempt: 1 }),
+  ]);
+  expect(on.due()).toEqual([]);
 });
 
 test("a held pull request gets no round", async () => {

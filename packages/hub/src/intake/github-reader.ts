@@ -1,12 +1,26 @@
 // Scope: the trusted GitHub reader (OP-SRC-03): pull requests, issues and the
 // checks of a commit, each bound to the repository's stable ID.
-import { changedFiles, COMPARE_OPERATION } from "./github-changed-files.ts";
+import {
+  changedFiles,
+  COMPARE_OPERATION,
+  comparisonTree,
+  exceptionCandidates,
+  regularPaths,
+  TREE_OPERATION,
+} from "./github-changed-files.ts";
 import { ok } from "../core/outcome.ts";
+import type { PullReadinessFacts } from "../core/pull-readiness.ts";
+import {
+  PULL_BATCH_SIZE,
+  pullBatchQuery,
+  pullPage,
+} from "./github-pull-batch.ts";
 import { object } from "../server/wire.ts";
 import { repoPartition, trackerPartition } from "../storage/records.ts";
 import type {
   CoverageGapReason,
   InventoryScope,
+  SourceTarget,
 } from "../storage/source-model.ts";
 import {
   commitFacts,
@@ -15,6 +29,15 @@ import {
   issueLabels,
   pullFacts,
 } from "./github-facts.ts";
+import { baseAt, baseProblem } from "./github-base.ts";
+import { type HubMark, hubMarkOf } from "./github-hub-mark.ts";
+import {
+  failedListedPriority,
+  issuePriority,
+  issuePriorityError,
+  priorityPolicyError,
+  readIssuePriority,
+} from "./github-priority.ts";
 import {
   BASE_QUERY,
   COMMIT_QUERY,
@@ -83,7 +106,10 @@ export interface GithubReaderOptions extends GovernedSource {
   readonly forgeId: string;
   readonly repositories: readonly GithubRepository[];
   readonly comparisonFiles?: boolean;
+  readonly budgetFor?: (repositoryId: string, priority: boolean) => string;
   readonly tracksReadiness?: (repo: string, number: number) => boolean;
+  /** A pull request that carries the mark of a Hub, this one or another. */
+  readonly onHubMark?: (mark: HubMark) => Promise<void>;
 }
 
 /** The most pages one item may take before its read counts as incomplete. */
@@ -95,6 +121,7 @@ type Found = {
   readonly repo: string;
   readonly partial: boolean;
   readonly policy: unknown;
+  readonly priority: number | null | undefined;
 };
 type Located = Found | Extract<TargetAnswer, { readonly kind: "absent" }>;
 
@@ -137,8 +164,11 @@ function locate(
   if (!enclosing) return unread("not-visible");
   // GitHub reports a file that the commit does not hold as an error. That is a
   // whole answer: the base has no policy of its own.
-  const errors = answerErrors(answer).filter(
-    (error) => !missing(error, POLICY_FILE),
+  const allErrors = answerErrors(answer);
+  const optional =
+    field === "issue" ? allErrors.filter(issuePriorityError) : [];
+  const errors = allErrors.filter(
+    (error) => !missing(error, POLICY_FILE) && !optional.includes(error),
   );
   const path = ["repository", field];
   const found = object(enclosing[field]);
@@ -152,6 +182,10 @@ function locate(
           item,
           repo,
           partial: errors.length > 0,
+          priority:
+            field === "issue"
+              ? readIssuePriority(enclosing, item, optional)
+              : undefined,
           policy: policyFile === null ? null : object(policyFile)?.object,
         })
       : unread("invalid-reply");
@@ -182,15 +216,21 @@ function nodesOf(connection: unknown): readonly unknown[] | undefined {
   return Array.isArray(nodes) ? nodes : undefined;
 }
 
+type ChangedFiles = NonNullable<PullReadinessFacts["changedFiles"]>;
+
 /** One read in progress: its pages, and the repository it asks about. */
 interface Session {
   readonly forgeId: string;
   readonly repository: GithubRepository;
   readonly pages: PageReader;
   readonly comparisonFiles: boolean;
+  readonly markOf: (pull: Json) => Promise<void>;
+  readonly comparisons: Map<string, ChangedFiles>;
 }
 
 const address = ({ owner, name }: GithubRepository) => ({ owner, name });
+const issuePolicyRef = ({ baseBranch }: GithubRepository) =>
+  `${baseBranch === undefined ? "HEAD" : `refs/heads/${baseBranch}`}:.config/jig.yaml`;
 
 /** Ask for one item and find it in the answer. */
 async function seek(
@@ -337,6 +377,64 @@ function pullReadFailure(reason: CoverageGapReason, managed: boolean) {
     : answer;
 }
 
+/** Keep a bounded set of verified comparisons between immutable commits. */
+function rememberComparison(
+  comparisons: Session["comparisons"],
+  key: string,
+  inventory: ChangedFiles,
+) {
+  comparisons.delete(key);
+  if (comparisons.size >= 500) {
+    const oldest = comparisons.keys().next();
+    if (!oldest.done) comparisons.delete(oldest.value);
+  }
+  comparisons.set(key, inventory);
+}
+
+async function withFileModes(
+  session: Session,
+  { inventory, files, baseTree }: NonNullable<ReturnType<typeof changedFiles>>,
+  globs: readonly string[],
+  headTarget: Json | undefined,
+) {
+  const candidates = exceptionCandidates(files, globs);
+  if (!candidates.length) return inventory;
+  const headTree = commitSha(object(headTarget?.tree)?.oid);
+  if (!baseTree || !headTree || headTarget?.oid !== inventory.headSha)
+    return null;
+
+  async function treeAt(head: string) {
+    const reply = await session.pages.page({
+      operation: TREE_OPERATION,
+      query: "",
+      variables: {
+        ...address(session.repository),
+        base: inventory.baseSha,
+        head,
+      },
+    });
+    return reply.ok ? comparisonTree(reply.value.data, head) : undefined;
+  }
+  const before = await treeAt(baseTree);
+  const after = before ? await treeAt(headTree) : undefined;
+  // A temporary gap withholds merge admission and preserves standing wishes.
+  return before && after
+    ? { ...inventory, regularPaths: regularPaths(candidates, before, after) }
+    : null;
+}
+
+/** Whether a later look at an open pull still shows the comparison read. */
+function stillCompares(current: ReadOutcome<Located>, found: Found): boolean {
+  if (!current.ok || current.value.kind !== "item" || current.value.partial)
+    return false;
+  const now = againstBaseTip(current.value.item);
+  return (
+    now.state === "OPEN" &&
+    !comparisonMoved(now) &&
+    comparison(now) === comparison(found.item)
+  );
+}
+
 async function withChangedFiles(
   session: Session,
   number: number,
@@ -353,14 +451,39 @@ async function withChangedFiles(
   const headSha = commitSha(found.item.headRefOid);
   const baseSha = commitSha(found.item.baseRefOid);
   if (!headSha || !baseSha) return pullReadFailure("source-moved", true);
+  // The protected paths decide which file modes were read.
+  const globs =
+    answer.value.pullReadiness.policy?.dashboardMerge?.protectedGlobs ?? [];
+  const cacheKey = JSON.stringify([
+    session.repository.repositoryId,
+    number,
+    globs,
+  ]);
+  const cached = session.comparisons.get(cacheKey);
+  const known =
+    cached?.headSha === headSha && cached.baseSha === baseSha
+      ? cached
+      : undefined;
+  if (known)
+    return ok({
+      ...answer.value,
+      pullReadiness: { ...answer.value.pullReadiness, changedFiles: known },
+    });
   const files = await session.pages.page({
     operation: COMPARE_OPERATION,
     query: "",
     variables: { ...address(session.repository), base: baseSha, head: headSha },
   });
-  const inventory = files.ok
-    ? changedFiles(files.value.data, { headSha, baseSha })
-    : null;
+  const compare = files.ok ? files.value.data : undefined;
+  const changed = changedFiles(compare, { headSha, baseSha });
+  const inventory =
+    changed &&
+    (await withFileModes(
+      session,
+      changed,
+      globs,
+      object(object(found.item.headTreeRef)?.target),
+    ));
   if (inventory) {
     const current = await seek(
       session,
@@ -371,15 +494,9 @@ async function withChangedFiles(
       },
       { field: "pullRequest", id: "number", value: number },
     );
-    if (
-      !current.ok ||
-      current.value.kind !== "item" ||
-      current.value.partial ||
-      current.value.item.state !== "OPEN" ||
-      comparisonMoved(againstBaseTip(current.value.item)) ||
-      comparison(againstBaseTip(current.value.item)) !== comparison(found.item)
-    )
+    if (!stillCompares(current, found))
       return pullReadFailure("source-moved", true);
+    rememberComparison(session.comparisons, cacheKey, inventory);
   }
   return ok({
     ...answer.value,
@@ -387,13 +504,14 @@ async function withChangedFiles(
   });
 }
 
-function finishPull(
+async function finishPull(
   session: Session,
   number: number,
   found: Found,
   read: PullRead,
   managed: boolean,
 ) {
+  await session.markOf(found.item);
   const answer = read.finish(session, found);
   return managed && session.comparisonFiles
     ? withChangedFiles(session, number, found, answer)
@@ -404,6 +522,7 @@ async function readPull(
   session: Session,
   number: number,
   managed: boolean,
+  firstPage?: ReadOutcome<Located>,
 ): Promise<ReadOutcome<TargetAnswer>> {
   const operation = managed ? "JigPullReadiness" : "JigPull";
   const query = managed ? PULL_READINESS_QUERY : PULL_QUERY;
@@ -415,11 +534,14 @@ async function readPull(
       threads: threads.cursor,
       history: timeline.cursor,
     };
-    const located = await seek(
-      session,
-      { operation, query, variables },
-      { field: "pullRequest", id: "number", value: number },
-    );
+    const located =
+      firstPage ??
+      (await seek(
+        session,
+        { operation, query, variables },
+        { field: "pullRequest", id: "number", value: number },
+      ));
+    firstPage = undefined;
     if (!located.ok) return located;
     // A pull that disappears between two pages settles nothing.
     if (located.value.kind === "absent")
@@ -434,19 +556,67 @@ async function readPull(
   return unread("incomplete-read");
 }
 
+/** Failures of a query for several pulls that one pull alone may not meet. */
+const BATCH_ONLY: readonly CoverageGapReason[] = [
+  "invalid-reply",
+  "deadline-passed",
+];
+
+/** Read several pulls by one query. A pull it does not show is read again
+ * alone, because the query can fail for its size or for another pull in it. */
+async function readPullBatch(
+  session: Session,
+  numbers: readonly number[],
+  continueRead: (origin?: Parameters<typeof startRead>[3]) => Session,
+): Promise<readonly ReadOutcome<TargetAnswer>[]> {
+  const page = await session.pages.page({
+    operation: "JigPullBatch",
+    query: pullBatchQuery(numbers),
+    variables: address(session.repository),
+  });
+  if (!page.ok && !BATCH_ONLY.includes(page.failure.code))
+    return numbers.map(() => page);
+  const answers: ReadOutcome<TargetAnswer>[] = [];
+  for (const [index, number] of numbers.entries()) {
+    if (!page.ok) {
+      answers.push(await readPull(continueRead(), number, true));
+      continue;
+    }
+    const first = locate(pullPage(page.value, index), session.repository, {
+      field: "pullRequest",
+      id: "number",
+      value: number,
+    });
+    const origin = {
+      startedAtMs: session.pages.startedAtMs,
+      authorityGeneration: page.value.authorityGeneration,
+    };
+    answers.push(
+      first.ok
+        ? await readPull(continueRead(origin), number, true, first)
+        : await readPull(continueRead(), number, true),
+    );
+  }
+  return answers;
+}
+
 async function readIssue(
   session: Session,
   number: number,
 ): Promise<ReadOutcome<TargetAnswer>> {
   const located = await seek(
     session,
-    { operation: "JigIssue", query: ISSUE_QUERY, variables: { number } },
+    {
+      operation: "JigIssue",
+      query: ISSUE_QUERY,
+      variables: { number, policy: issuePolicyRef(session.repository) },
+    },
     { field: "issue", id: "number", value: number },
   );
   if (!located.ok) return located;
   if (located.value.kind === "absent") return ok(located.value);
-  const { item } = located.value;
-  const facts = issueFacts(item, factContext(session, located.value));
+  const { item, priority } = located.value;
+  const facts = issueFacts(item, factContext(session, located.value), priority);
   return facts ? ok(facts) : unread("invalid-reply");
 }
 
@@ -554,6 +724,7 @@ export interface ListedIssues {
     readonly updatedAtMs: number;
     /** All its labels, or null when the source did not list them all. */
     readonly labels: readonly string[] | null;
+    readonly priority?: number | null;
   }[];
   readonly next: string | null;
 }
@@ -564,6 +735,11 @@ export interface ManagedBase {
 }
 
 export interface GithubReader extends SourceReader {
+  readPulls(
+    repositoryId: string,
+    targets: readonly SourceTarget[],
+    signal?: AbortSignal,
+  ): Promise<readonly ReadOutcome<TargetAnswer>[]>;
   openIssues(
     repositoryId: string,
     cursor: string | null,
@@ -578,19 +754,24 @@ export interface GithubReader extends SourceReader {
   knownBase?(repository: GithubRepository): ManagedBase | undefined;
 }
 
-function listedIssue(node: unknown) {
+function listedIssue(
+  node: unknown,
+  rank: ReturnType<typeof issuePriority>,
+  denied: boolean,
+) {
   const issue = object(node);
   const number = itemNumber(issue?.number);
   const updatedAtMs = instantMs(issue?.updatedAt);
-  return !issue || number === undefined || updatedAtMs === undefined
-    ? []
-    : [
-        {
-          itemId: String(number),
-          updatedAtMs,
-          labels: issueLabels(issue) ?? null,
-        },
-      ];
+  if (!issue || number === undefined || updatedAtMs === undefined) return [];
+  const priority = denied ? null : rank(issue);
+  return [
+    {
+      itemId: String(number),
+      updatedAtMs,
+      labels: issueLabels(issue) ?? null,
+      ...(priority === undefined ? {} : { priority }),
+    },
+  ];
 }
 
 async function listOpenIssues(
@@ -604,6 +785,7 @@ async function listOpenIssues(
     variables: {
       ...address(repository),
       cursor,
+      policy: issuePolicyRef(repository),
       ref: `refs/heads/${repository.baseBranch ?? "HEAD"}`,
     },
   });
@@ -614,37 +796,24 @@ async function listOpenIssues(
   if (base.ok) onBase?.(base.value);
   const nodes = nodesOf(enclosing.issues);
   const next = nextCursor(enclosing.issues);
-  const issues = nodes?.flatMap(listedIssue);
-  // An issue this answer hides would look closed.
+  const errors = answerErrors(answer.value);
+  const failed = new Set(errors.map(failedListedPriority));
+  const rank = issuePriority(
+    errors.some(priorityPolicyError) ? null : enclosing.priorityPolicy,
+  );
+  const issues = nodes?.flatMap((node, index) =>
+    listedIssue(node, rank, failed.has(index)),
+  );
+  // A missing issue can look closed, but a missing priority leaves it visible.
   return issues &&
     issues.length === nodes?.length &&
     next !== undefined &&
-    answerErrors(answer.value).length === 0
+    errors.every(
+      (error) =>
+        priorityPolicyError(error) || failedListedPriority(error) !== undefined,
+    )
     ? ok({ issues, next })
     : unread("incomplete-read");
-}
-
-const SHA = /^[a-f0-9]{40}$/;
-
-/** An integration branch cannot be a branch the publisher may write. */
-function baseProblem(branch: string): string | undefined {
-  if (
-    !branch ||
-    branch.length > 255 ||
-    branch.startsWith("-") ||
-    branch === "HEAD" ||
-    branch.includes("..") ||
-    branch.includes("@{") ||
-    /[\s~^:?*[\\\p{Cc}]/u.test(branch) ||
-    branch.endsWith(".") ||
-    branch
-      .split("/")
-      .some((part) => !part || part.startsWith(".") || part.endsWith(".lock"))
-  )
-    return "The managed base has an invalid branch name.";
-  if (branch === "jig" || branch.startsWith("jig/issue-"))
-    return "The managed base is reserved for managed work.";
-  return undefined;
 }
 
 async function readBase({
@@ -668,28 +837,6 @@ async function readBase({
   const found = visible(answer.value, repository);
   if (!found || answerErrors(answer.value).length) return unread("not-visible");
   return baseAt(found, configured);
-}
-
-function baseAt(
-  found: Json,
-  configured: string | undefined,
-): ReadOutcome<ManagedBase> {
-  const defaultRef = object(found.defaultBranchRef);
-  const branch = configured ?? defaultRef?.name;
-  if (typeof branch !== "string") return unread("invalid-reply");
-  const problem = baseProblem(branch);
-  if (problem) return unread("invalid-reply", null, problem);
-  if (configured !== undefined && found.ref === null)
-    return unread(
-      "not-visible",
-      null,
-      `The managed base branch ${branch.length > 120 ? `${branch.slice(0, 120)}…` : branch} does not exist.`,
-    );
-  const ref = configured === undefined ? defaultRef : object(found.ref);
-  const sha = object(ref?.target)?.oid;
-  return typeof sha === "string" && SHA.test(sha)
-    ? ok({ baseBranch: branch, baseSha: sha })
-    : unread("invalid-reply");
 }
 
 export function createGithubReader(options: GithubReaderOptions): GithubReader {
@@ -716,11 +863,31 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
   const subject = ({ ownerId, repositoryId }: GithubRepository) =>
     ({ kind: "repository", forgeId, ownerId, repoId: repositoryId }) as const;
 
-  const open = (repository: GithubRepository, signal?: AbortSignal) => ({
+  const comparisons: Session["comparisons"] = new Map();
+  const open = (
+    repository: GithubRepository,
+    signal?: AbortSignal,
+    origin?: Parameters<typeof startRead>[3],
+    priority = false,
+  ) => ({
     forgeId,
     repository,
-    pages: startRead(options, subject(repository), signal),
+    pages: startRead(
+      {
+        ...options,
+        budgetKey: options.budgetFor?.(repository.repositoryId, priority),
+        priority,
+      },
+      subject(repository),
+      signal,
+      origin,
+    ),
     comparisonFiles: options.comparisonFiles === true,
+    async markOf(pull: Json) {
+      const mark = hubMarkOf(subject(repository), pull);
+      if (mark) await options.onHubMark?.(mark);
+    },
+    comparisons,
   });
 
   const lastBase = new Map<string, ManagedBase>();
@@ -735,19 +902,55 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
       const repository = repositoryOf(partition, namespace);
       return repository && subject(repository);
     },
-    async read(target, signal) {
+    isManaged(target) {
       const parsed = parseTarget(target);
       const repository = repositoryOf(
         target.partition,
         targetNamespace(target),
       );
-      return parsed && repository
-        ? await readTarget(
-            open(repository, signal),
-            parsed,
-            options.tracksReadiness,
-          )
-        : unread("outside-scope");
+      return (
+        parsed?.kind === "pull" &&
+        repository !== undefined &&
+        options.tracksReadiness?.(
+          `${repository.owner}/${repository.name}`,
+          parsed.prNumber,
+        ) === true
+      );
+    },
+    async read(target, signal, priority) {
+      const parsed = parseTarget(target);
+      const repository = repositoryOf(
+        target.partition,
+        targetNamespace(target),
+      );
+      if (!parsed || !repository) return unread("outside-scope");
+      return await readTarget(
+        open(repository, signal, undefined, priority !== undefined),
+        parsed,
+        options.tracksReadiness,
+      );
+    },
+    async readPulls(repositoryId, targets, signal) {
+      const repository = byId.get(repositoryId);
+      if (!repository) return targets.map(() => unread("outside-scope"));
+      const session = open(repository, signal);
+      const numbers = targets.flatMap((target) => {
+        const parsed = parseTarget(target);
+        return parsed?.kind === "pull" &&
+          itemNumber(parsed.prNumber) !== undefined &&
+          byPartition.get(target.partition) === repository
+          ? [parsed.prNumber]
+          : [];
+      });
+      if (numbers.length !== targets.length || numbers.length > PULL_BATCH_SIZE)
+        return targets.map(() => unread("outside-scope"));
+      if (numbers.length < 2)
+        return Promise.all(
+          numbers.map((number) => readPull(session, number, true)),
+        );
+      return readPullBatch(session, numbers, (origin) =>
+        open(repository, signal, origin),
+      );
     },
     async openIssues(repositoryId, cursor, signal) {
       const repository = byId.get(repositoryId);
@@ -758,7 +961,7 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
         : unread("outside-scope");
     },
     async base(repository, signal) {
-      const answer = await readBase(open(repository, signal));
+      const answer = await readBase(open(repository, signal, undefined, true));
       if (answer.ok) rememberBase(repository, answer.value);
       return answer;
     },

@@ -175,11 +175,17 @@ export async function eventually<T>(
   }
 }
 
-/** `files` are in the repository beside its README. */
+/** `files` are in the repository beside its README. `rollout` is what the Hub
+ * needs for rolling upgrades, from the dispatcher's digest. */
 export async function openExecutionHost(
   suite: Suite,
   name: string,
   files: Readonly<Record<string, string>> = {},
+  rollout?: (
+    dispatcher: string,
+  ) => ReturnType<
+    NonNullable<NonNullable<Parameters<typeof openHub>[2]>["rollout"]>
+  >,
 ) {
   const scratch = enrollmentScratch({ realTime: true });
   const at = (...parts: string[]) => join(scratch.directory, ...parts);
@@ -201,6 +207,7 @@ export async function openExecutionHost(
     hostPackage,
     offeredTarget: (offerId) => targets.get(offerId),
     feed: feed.handler,
+    ...(rollout ? { rollout: () => rollout(`sha256:${hostPackage}`) } : {}),
   });
   const host = openHost(scratch, hub, "host", hostPackage);
   await host.join();
@@ -241,8 +248,9 @@ export async function openExecutionHost(
     chmodSync(at("harness"), 0o755);
   }
   function configure(
-    edit: { manifestDigest?: string } = {},
+    edit: { manifestDigest?: string; program?: string } = {},
     runners?: { runners: readonly object[]; limit?: number },
+    extra: { installation?: string } = {},
   ) {
     const execution = {
       model: "claude-sonnet-5-5",
@@ -272,6 +280,7 @@ export async function openExecutionHost(
         : { execution }),
       git: suite.git,
       gh,
+      ...extra,
     };
     writeFileSync(configFile, JSON.stringify(config));
   }
@@ -326,11 +335,11 @@ export async function openExecutionHost(
   }
 
   /** Start the dispatcher. Its events are read from its output file. */
-  function start() {
+  function start(extraEnv: Record<string, string> = {}) {
     const output = at(`events-${started.length}.jsonl`);
     const child = Bun.spawn(command, {
       cwd: scratch.directory,
-      env: homeEnv(suite, home.home),
+      env: homeEnv(suite, home.home, extraEnv),
       stdout: Bun.file(output),
       stderr: "inherit",
     });
@@ -352,6 +361,11 @@ export async function openExecutionHost(
     baseSha,
     setIssue,
     configure,
+    /** Tell the Hub which packages this host runs, from now on. */
+    reportPackages: () =>
+      configure({}, undefined, { installation: home.recordFile }),
+    manifestDigest: manifest.digest,
+    configFile,
     planCodex,
     /** What the stand-in for Codex was asked. */
     codexCalls: () => readLines<Call>(at("codex.jsonl"), names("call")),

@@ -12,7 +12,9 @@ on each repository and tracker.
    [local schema](README.md#physical-layout) with empty directory and
    work partitions. Pair each partition with an independent sequence-zero
    checkpoint before acknowledging any decisions. Keep admissions closed.
-2. Check each protected mode binding under
+2. For an owner without a registry, bind each source in the hub's own store
+   once the hub runs. Exclude earlier automation first, as below. For an owner
+   with a registry, check each protected mode binding under
    [`OP-ID-11`](../hub-protocol/catalog-identity-and-sources.md). Verify
    initial absence or the current generation. If earlier automation
    exists, follow the exclusion procedure below first. Record the new

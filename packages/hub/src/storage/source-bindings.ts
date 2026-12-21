@@ -1,0 +1,555 @@
+// Scope: the source bindings this Hub keeps itself, for an owner that has no
+// registry (OP-ID-11): which repositories and tracker teams it works, and
+// whether the operator has confirmed since the last restore that no other Hub
+// works them. Each version is the record a registry would hold, linked to the
+// one before it, so a move into a registry keeps generation and history. From
+// that move on, the registry alone says who works the owner's sources.
+import { sql } from "drizzle-orm/sql";
+import type { VerifiedBinding } from "../core/source-bindings/binding.ts";
+import { nextRecord } from "../core/source-bindings/changes.ts";
+import {
+  followOn,
+  type SourceHistory,
+} from "../core/source-bindings/extension.ts";
+import {
+  type ModeRecord,
+  sameTargetRepository,
+  serializeModeRecord,
+  type TrackerBinding,
+} from "../core/source-bindings/mode-record.ts";
+import {
+  type SourceSubject,
+  subjectKey,
+} from "../core/source-bindings/subjects.ts";
+import { digestBytes } from "../recovery-log/integrity.ts";
+import {
+  changed,
+  type Decision,
+  first,
+  type Queries,
+  readQuery,
+  refuse,
+  unchanged,
+} from "./connection.ts";
+import {
+  eventsOf,
+  insertEvent,
+  latestEvent,
+  latestEvents,
+} from "./enrollment-records.ts";
+import { inFlight } from "./merge-branch.ts";
+import type { RecoveryMutation } from "./recovered.ts";
+import { canonicalJson, decidedNow, parseStoredJson } from "./records.ts";
+import type { ExclusiveTarget } from "./work.ts";
+
+const BINDING = "source-binding";
+const OWNER = "source-owner";
+
+/** One version of a source's binding. */
+interface StoredBinding {
+  readonly version: 1;
+  readonly subject: SourceSubject;
+  readonly record: ModeRecord;
+  readonly actor: string;
+}
+
+/** An owner whose bindings are here, and the recovery epoch the operator last
+ * spoke for it in. A restore starts the next epoch, which ends that. */
+interface StoredOwner {
+  readonly version: 1;
+  readonly owner: string;
+  readonly recoveryEpoch: number;
+  readonly actor: string;
+  /** The bindings went into a registry, which alone answers for them. */
+  readonly inRegistry?: true;
+  /** By source, the other Hub that was seen at work there since `sinceMs`, when
+   * the operator last spoke for the owner. */
+  readonly otherHubs?: {
+    readonly sinceMs: number;
+    readonly seen: Readonly<Record<string, string>>;
+  };
+}
+
+/** What the store says of a source whose owner has its bindings here. */
+export interface StoredSource {
+  /** False from a restore until the operator confirms the owner. */
+  readonly confirmed: boolean;
+  /** The latest version. A source that was never bound has none. */
+  readonly record: ModeRecord | undefined;
+  /** The owner's bindings are in a registry, so this store answers for none. */
+  readonly inRegistry?: boolean;
+  /** Another Hub that was seen at work there. Nothing starts until the operator
+   * confirms the owner again. */
+  readonly otherHub?: string;
+}
+
+export interface SourceBindingChange {
+  readonly subject: SourceSubject;
+  readonly instanceId: string;
+  readonly actor: string;
+  /** The repository that a team's issues are worked in, when one is mapped. */
+  readonly trackerBinding?: TrackerBinding | undefined;
+}
+
+/** The namespace a registry would hold the source for: a forge account or a
+ * tracker workspace, by its stable ID. */
+const ownerOf = (subject: SourceSubject): string =>
+  canonicalJson(
+    subject.kind === "repository"
+      ? [subject.kind, subject.forgeId, subject.ownerId]
+      : [subject.kind, subject.trackerInstanceId],
+  );
+
+/** The ID that work and grants name the source by. */
+const idOf = (subject: SourceSubject): string =>
+  subject.kind === "repository" ? subject.repoId : subject.trackerNamespace;
+
+/** The one name of a source among those of every forge and tracker. */
+export const sourceId = (sourceInstanceId: string, id: string): string =>
+  canonicalJson([sourceInstanceId, id]);
+
+export const subjectId = (subject: SourceSubject): string =>
+  sourceId(
+    subject.kind === "repository" ? subject.forgeId : subject.trackerInstanceId,
+    idOf(subject),
+  );
+
+const readOwner = (db: Queries, owner: string) =>
+  latestEvent<StoredOwner>(db, OWNER, owner);
+
+const readBinding = (db: Queries, subject: SourceSubject) =>
+  latestEvent<StoredBinding>(db, BINDING, subjectKey(subject))?.record.record;
+
+function historiesOf(db: Queries, owner: string): readonly SourceHistory[] {
+  const histories = new Map<
+    string,
+    { subject: SourceSubject; records: ModeRecord[] }
+  >();
+  for (const { subject, record } of eventsOf<StoredBinding>(
+    db,
+    BINDING,
+    owner,
+  )) {
+    const key = subjectKey(subject);
+    const history = histories.get(key) ?? { subject, records: [] };
+    history.records.push(record);
+    histories.set(key, history);
+  }
+  return [...histories.values()];
+}
+
+const isBound = (record: ModeRecord | undefined): boolean =>
+  record?.mode === "managed";
+
+/** The registry's digest of a record: the hex of its canonical line. */
+const recordDigest = (record: ModeRecord): string =>
+  digestBytes(new TextEncoder().encode(serializeModeRecord(record))).slice(
+    "sha256:".length,
+  );
+
+const inEpoch = (stored: StoredOwner | undefined, epoch: number): boolean =>
+  stored?.recoveryEpoch === epoch;
+
+const otherHubAt = (stored: StoredOwner | undefined, subject: SourceSubject) =>
+  stored?.otherHubs?.seen[subjectKey(subject)];
+
+/** Whether the store answers for the owner's source now. */
+const answersFor = (
+  stored: StoredOwner | undefined,
+  subject: SourceSubject,
+  epoch: number,
+): boolean =>
+  inEpoch(stored, epoch) && !stored?.inRegistry && !otherHubAt(stored, subject);
+
+/** Whether one of these repositories or teams may start nothing now, because
+ * this store says so: its binding was removed, its owner is not confirmed since
+ * a restore, another Hub was seen there, or its binding went into a registry
+ * that the configuration does not name. One that the store never bound is not judged. */
+function heldBack(
+  db: Queries,
+  isMeant: (subject: SourceSubject) => boolean,
+  epoch: number,
+) {
+  return latestEvents<StoredBinding>(db, BINDING).some(
+    ({ subject, record }) =>
+      isMeant(subject) &&
+      (!isBound(record) ||
+        !answersFor(readOwner(db, ownerOf(subject))?.record, subject, epoch)),
+  );
+}
+
+export type HeldSources = (db: Queries, ids: readonly string[]) => boolean;
+
+/** The repositories and teams that work on these targets concerns. */
+export const sourceIds = (targets: readonly ExclusiveTarget[]) =>
+  targets.map((target) =>
+    sourceId(
+      target.sourceInstanceId,
+      target.kind === "branch" ? target.repositoryId : target.workspaceId,
+    ),
+  );
+
+/** The same of a recorded offer, from the items it is about and its stored targets. */
+export function offeredSources(
+  items: readonly string[],
+  targets: readonly { readonly kind: string; readonly id: string }[],
+): readonly string[] {
+  const about = items.map((item) => {
+    const [, sourceInstanceId = "", namespace = ""] = item.split(":");
+    return sourceId(sourceInstanceId, namespace);
+  });
+  const branches = targets
+    .filter(({ kind }) => kind === "branch")
+    .map(({ id }) => {
+      const [forgeId = "", repositoryId = ""] = parseStoredJson(id) as string[];
+      return sourceId(forgeId, repositoryId);
+    });
+  return [...about, ...branches];
+}
+
+/** Whether an offer for these repositories and teams has to wait. The caller asks inside the
+ * decision that records the offer, because a source can be removed after it
+ * was found bound. A source with a named registry is not judged here. */
+export const heldSources =
+  (epoch: number, registrySources: readonly string[] = []): HeldSources =>
+  (db, ids) =>
+    heldBack(
+      db,
+      (subject) => {
+        const id = subjectId(subject);
+        return ids.includes(id) && !registrySources.includes(id);
+      },
+      epoch,
+    );
+
+/** The same of a repository whose pull request the dashboard would merge. */
+export function repositoryPaused(
+  db: Queries,
+  repositories: readonly {
+    readonly repositoryId: string;
+    readonly inRegistry?: boolean;
+  }[],
+  repositoryId: string,
+  epoch: number,
+): boolean {
+  if (
+    repositories.some(
+      (known) => known.repositoryId === repositoryId && known.inRegistry,
+    )
+  )
+    return false;
+  return heldBack(
+    db,
+    (subject) =>
+      subject.kind === "repository" && subject.repoId === repositoryId,
+    epoch,
+  );
+}
+
+/** Whether an offer, an attempt, an unsettled effect or a merge of the source is
+ * still open. An attempt keeps its targets until its last effect settles, and a
+ * merge that was handed over stays open until its outcome is known. */
+function hasOpenWork(
+  db: Queries,
+  subject: SourceSubject,
+  nowMs: number,
+  epoch: number,
+): boolean {
+  const id = idOf(subject);
+  /** A branch names its repository second, an assignment its workspace first. */
+  const pulls = `pull:${subject.kind === "repository" ? subject.forgeId : ""}:${id}:`;
+  const names = (
+    kind: string,
+    target: string,
+  ) => sql`${id}=CASE ${sql.raw(kind)}
+    WHEN 'branch' THEN json_extract(${sql.raw(target)},'$[1]')
+    ELSE json_extract(${sql.raw(target)},'$[0]') END`;
+  return !!first(
+    db,
+    sql`SELECT 1 FROM exclusive_target
+        WHERE p='work' AND ${names("resource_kind", "resource_id")}
+      UNION ALL
+      SELECT 1 FROM offer, json_each(offer.payload,'$.targets') AS target
+        WHERE offer.p='work' AND offer.status='pending' AND offer.expires_ms>${nowMs}
+          AND ${names("json_extract(target.value,'$.kind')", "json_extract(target.value,'$.id')")}
+      UNION ALL
+      SELECT 1 FROM merge_wish
+        WHERE p='work' AND substr(pull_id,1,${pulls.length})=${pulls} AND ${inFlight(nowMs, epoch)}
+      LIMIT 1`,
+  );
+}
+
+/** Whether a registry's answer is one of the versions kept here. */
+const isKept = (db: Queries, binding: VerifiedBinding): boolean =>
+  historiesOf(db, ownerOf(binding.subject)).some(
+    ({ subject, records }) =>
+      subjectKey(subject) === subjectKey(binding.subject) &&
+      records.some(
+        (record) =>
+          binding.record !== undefined &&
+          serializeModeRecord(record) === serializeModeRecord(binding.record),
+      ),
+  );
+
+/** The versions a registry has after the ones kept here. None when the store is
+ * ahead: the registry never bound the source to anyone since. Undefined when
+ * the two hold different histories. */
+const laterThan = (
+  kept: SourceHistory["records"],
+  records: SourceHistory["records"],
+) => followOn(kept, records) ?? (followOn(records, kept) ? [] : undefined);
+
+/** What anyone may ask of the store, also of a backup that is not open yet. */
+export function sourceBindingReads(read: Queries) {
+  return {
+    /** Undefined for a source whose owner has no binding here. */
+    storedSource: (
+      subject: SourceSubject,
+      epoch: number,
+    ): StoredSource | undefined =>
+      readQuery(() => {
+        const owner = readOwner(read, ownerOf(subject));
+        const otherHub = otherHubAt(owner?.record, subject);
+        return (
+          owner && {
+            confirmed: inEpoch(owner.record, epoch),
+            record: readBinding(read, subject),
+            ...(owner.record.inRegistry ? { inRegistry: true } : {}),
+            ...(otherHub ? { otherHub } : {}),
+          }
+        );
+      }),
+    /** Every version of each source that the subject's owner has here. */
+    storedHistories: (subject: SourceSubject): readonly SourceHistory[] =>
+      readQuery(() => historiesOf(read, ownerOf(subject))),
+  };
+}
+
+export function sourceBindingOperations(
+  mutate: RecoveryMutation,
+  epoch: number,
+  now: () => number,
+) {
+  function keepOwner(
+    db: Queries,
+    subject: SourceSubject,
+    actor: string,
+    nowMs: number,
+    more: Pick<StoredOwner, "inRegistry" | "otherHubs"> = {},
+  ) {
+    const owner = ownerOf(subject);
+    const revision = (readOwner(db, owner)?.revision ?? 0) + 1;
+    insertEvent(db, OWNER, owner, revision, owner, nowMs, {
+      version: 1,
+      owner,
+      recoveryEpoch: epoch,
+      actor,
+      ...more,
+    } satisfies StoredOwner);
+  }
+
+  /** Append one version of a source's record. */
+  function keepRecord(
+    db: Queries,
+    { subject, actor }: Pick<SourceBindingChange, "subject" | "actor">,
+    record: ModeRecord,
+  ) {
+    const entity = subjectKey(subject);
+    insertEvent(
+      db,
+      BINDING,
+      entity,
+      (latestEvent<StoredBinding>(db, BINDING, entity)?.revision ?? 0) + 1,
+      ownerOf(subject),
+      record.updatedAtMs,
+      { version: 1, subject, record, actor } satisfies StoredBinding,
+    );
+  }
+
+  function keepBinding(
+    db: Queries,
+    change: SourceBindingChange,
+    nowMs: number,
+    fieldsAt: (atMs: number) => Parameters<typeof nextRecord>[2],
+  ) {
+    const latest = readBinding(db, change.subject) ?? null;
+    // The clock may have gone back since the last version, which stays first.
+    const atMs = Math.max(nowMs, latest?.updatedAtMs ?? 0);
+    const record = nextRecord(
+      {
+        binding: { authorityGeneration: latest?.authorityGeneration ?? 0 },
+        latest,
+        recordDigest: latest && recordDigest(latest),
+      },
+      atMs,
+      fieldsAt(atMs),
+    );
+    keepRecord(db, change, record);
+  }
+
+  /** Whether any source of these is still at work. */
+  const anyOpen = (
+    db: Queries,
+    histories: readonly SourceHistory[],
+    nowMs: number,
+  ) => histories.some(({ subject }) => hasOpenWork(db, subject, nowMs, epoch));
+
+  return {
+    /** Bind a source here. The owner's first one records the owner with it. */
+    bindSource(input: SourceBindingChange): Promise<Decision> {
+      const { subject, instanceId, actor, trackerBinding } = input;
+      return mutate("directory", [], (db) => {
+        const owner = readOwner(db, ownerOf(subject));
+        if (owner && !answersFor(owner.record, subject, epoch))
+          return refuse("person-required");
+        const latest = readBinding(db, subject);
+        // Work of the repository it was bound for may still be open.
+        if (isBound(latest))
+          return sameTargetRepository(
+            latest?.trackerBinding?.targetRepository,
+            trackerBinding?.targetRepository,
+          )
+            ? unchanged
+            : refuse("stale-revision");
+        const { nowMs } = decidedNow({ nowMs: 0 }, now);
+        if (!owner) keepOwner(db, subject, actor, nowMs);
+        keepBinding(db, input, nowMs, () => ({
+          mode: "managed",
+          pinnedInstanceId: instanceId,
+          ...(trackerBinding ? { trackerBinding } : {}),
+        }));
+        return changed;
+      });
+    },
+    /** End a binding, once nothing of the source is open. */
+    removeSource(input: SourceBindingChange): Promise<Decision> {
+      const { subject, actor } = input;
+      return mutate("directory", ["work"], (db) => {
+        if (readOwner(db, ownerOf(subject))?.record.inRegistry)
+          return refuse("person-required");
+        if (!isBound(readBinding(db, subject))) return refuse("not-found");
+        const { nowMs } = decidedNow({ nowMs: 0 }, now);
+        if (hasOpenWork(db, subject, nowMs, epoch))
+          return refuse("exclusive-target-conflict");
+        keepBinding(db, input, nowMs, (drainedAtMs) => ({
+          mode: "unmanaged",
+          pinnedInstanceId: null,
+          drainedRemoval: { authorizedBy: actor, drainedAtMs },
+        }));
+        return changed;
+      });
+    },
+    /** A pull request that another Hub opened stops the source, when it is from
+     * after the binding and after the operator last spoke for the owner. Who may
+     * edit a pull request can write such a mark, so it can stop a source and
+     * never start one. */
+    noteOtherHub({
+      subject,
+      instanceId,
+      openedAtMs,
+    }: {
+      readonly subject: SourceSubject;
+      readonly instanceId: string;
+      readonly openedAtMs: number;
+    }): Promise<Decision> {
+      return mutate("directory", [], (db) => {
+        const owner = readOwner(db, ownerOf(subject));
+        const binding = readBinding(db, subject);
+        if (!owner || !binding || !isBound(binding)) return unchanged;
+        if (!answersFor(owner.record, subject, epoch)) return unchanged;
+        const { sinceMs = owner.occurredAtMs, seen = {} } =
+          owner.record.otherHubs ?? {};
+        if (openedAtMs <= Math.max(sinceMs, binding.updatedAtMs))
+          return unchanged;
+        const { nowMs } = decidedNow({ nowMs: 0 }, now);
+        keepOwner(db, subject, owner.record.actor, nowMs, {
+          otherHubs: {
+            sinceMs,
+            seen: { ...seen, [subjectKey(subject)]: instanceId },
+          },
+        });
+        return changed;
+      });
+    },
+    /** The operator says that no other Hub works for the source's owner. The
+     * time of each such word counts, because pull requests from before it do
+     * not. */
+    confirmSourceOwner(
+      subject: SourceSubject,
+      actor: string,
+    ): Promise<Decision> {
+      return mutate("directory", [], (db) => {
+        const owner = readOwner(db, ownerOf(subject));
+        if (!owner) return refuse("not-found");
+        if (owner.record.inRegistry) return refuse("person-required");
+        const { nowMs } = decidedNow({ nowMs: 0 }, now);
+        keepOwner(db, subject, actor, nowMs);
+        return changed;
+      });
+    },
+    /** From here on a registry answers for every source of the subject's owner,
+     * and this store for none. It comes before the versions are written there,
+     * so no moment has two answers. */
+    moveToRegistry(subject: SourceSubject, actor: string): Promise<Decision> {
+      return mutate("directory", ["work"], (db) => {
+        const owner = readOwner(db, ownerOf(subject));
+        if (!owner) return refuse("not-found");
+        if (owner.record.inRegistry) return unchanged;
+        if (!inEpoch(owner.record, epoch) || owner.record.otherHubs)
+          return refuse("person-required");
+        const { nowMs } = decidedNow({ nowMs: 0 }, now);
+        if (anyOpen(db, historiesOf(db, ownerOf(subject)), nowMs))
+          return refuse("exclusive-target-conflict");
+        keepOwner(db, subject, actor, nowMs, { inRegistry: true });
+        return changed;
+      });
+    },
+    /** What the named registry says of a source. Once it says something that is
+     * not known here, it has decided for itself, and this store does not answer
+     * for the owner again when the configuration stops naming it. */
+    noteRegistry(binding: VerifiedBinding): Promise<Decision> {
+      const { subject } = binding;
+      return mutate("directory", [], (db) => {
+        const owner = readOwner(db, ownerOf(subject))?.record;
+        if (
+          !owner ||
+          owner.inRegistry ||
+          binding.authorityGeneration === 0 ||
+          isKept(db, binding)
+        )
+          return unchanged;
+        const { nowMs } = decidedNow({ nowMs: 0 }, now);
+        keepOwner(db, subject, owner.actor, nowMs, { inRegistry: true });
+        return changed;
+      });
+    },
+    /** This store answers for the owner of these sources again, with every
+     * version that its registry holds. */
+    moveFromRegistry(
+      histories: readonly SourceHistory[],
+      actor: string,
+    ): Promise<Decision> {
+      return mutate("directory", ["work"], (db) => {
+        const [first] = histories;
+        if (!first) return refuse("not-found");
+        const kept = new Map(
+          historiesOf(db, ownerOf(first.subject)).map((history) => [
+            subjectKey(history.subject),
+            history.records,
+          ]),
+        );
+        const { nowMs } = decidedNow({ nowMs: 0 }, now);
+        if (anyOpen(db, histories, nowMs))
+          return refuse("exclusive-target-conflict");
+        for (const { subject, records } of histories) {
+          const later = laterThan(kept.get(subjectKey(subject)) ?? [], records);
+          if (!later) return refuse("stale-revision");
+          for (const record of later)
+            keepRecord(db, { subject, actor }, record);
+        }
+        keepOwner(db, first.subject, actor, nowMs);
+        return changed;
+      });
+    },
+  };
+}

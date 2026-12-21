@@ -1,0 +1,279 @@
+# Mobile access and notifications for the hosted Hub
+
+**What problem this solves.** A person away from their computer needs to open
+the hosted Hub from their phone's home screen, receive alerts when a pull
+request parks or becomes ready to merge, and act without switching to a
+separate mobile codebase or fighting version skew across self-hosted hubs.
+Building a second native interface or bundling the dashboard into an app-store
+binary splits maintenance, breaks same-origin browser security guarantees, and
+forces every self-hosted Hub through a central push relay.
+
+This design extends [the hosted hub](hosted-hub.md),
+[application boundaries](hub-application.md),
+[interfaces and integrations](hub-interfaces.md) and
+[enterprise hub authentication](hub-enterprise-auth.md).
+
+## What is built vs designed
+
+| Capability | Status on `hub-1.0` | Where it lives |
+| --- | --- | --- |
+| Installable [Progressive Web App (PWA)](../GLOSSARY.md#progressive-web-app-pwa) shell ([web app manifest](../GLOSSARY.md#web-app-manifest), PNG icons 192/512/maskable and 180 Apple touch icon, standalone metadata, four-edge safe-area insets) | **Built** | `packages/app/src/{relay.html,manifest.webmanifest,styles.css,account.css,apple-touch-icon.png,icon-192.png,icon-512.png,icon-maskable-512.png}` |
+| Cache-safe [service worker](../GLOSSARY.md#service-worker) (`/sw.js`), server-side permanent kill switch (`"serviceWorker": false`), offline navigation fallback, and cache purge on scope change or revocation | **Built** | `packages/app/src/{sw-policy.ts,sw.ts,sw-register.ts,relay.ts}`, `tools/packages/build-package.ts`, `packages/hub/src/{program/artifacts.ts,program/config.ts,server/relay.ts}`, `packages/front/src/front.ts` |
+| Private-network sign-in through the trusted front (`authMode: "front"`) and browser-local GitHub credentials ([ADR-0019](../docs/adr/ADR-0019-the-dashboard-page-answers-as-the-person.md), [ADR-0023](../docs/adr/ADR-0023-browser-actions-use-a-local-unlock.md)) | **Built** | `packages/front/src/{front.ts,github-sign-in.ts}`, `packages/app/src/{credential-vault.ts,credentials-view.ts,github-sign-in.ts}` |
+| [Web Push](../GLOSSARY.md#web-push) notifications (per-hub [VAPID](../GLOSSARY.md#vapid-voluntary-application-server-identification) keys, device subscriptions, `push.*` operations, governed delivery, worker `push`/`notificationclick` handlers) | **Not built (design only)** | Specified below; tracked in [#4205](https://github.com/jig-harness/jig/issues/4205) |
+| Hub-native browser authentication (`auth` listener `/auth/login`, GitHub OAuth, [OIDC](../GLOSSARY.md#oidc), `__Host-jig_session` cookies) | **Not built (design only)** | Specified in [hub-enterprise-auth.md](hub-enterprise-auth.md) |
+| Post-1.0 thin hosted-URL native shell | **Not built (deferred past Hub 1.0)** | Extension path below |
+
+## How it works
+
+### One codebase, served by the Hub
+
+Hub 1.0 delivers mobile access as an installable PWA served directly from the
+Hub's verified `packages/app` build, with Web Push specified as the notification
+layer. No second UI codebase, no mobile app server and no app-store binary are
+required for Hub 1.0.
+
+| Requirement | How the Hub-served PWA satisfies it |
+| --- | --- |
+| Single dashboard codebase | `packages/app` is plain TypeScript and CSS (no React, Base UI, Tailwind CSS or TanStack Router/Query/Table/Virtual), built by `tools/packages/build-package.ts` into a digested, flat artifact loaded by `packages/hub/src/program/artifacts.ts`. The same responsive views serve desktop and phone widths. (The earlier [Relay prototype](prototypes/relay-dashboard/README.md) remains design reference only.) |
+| Same-origin authentication and [CSRF](../GLOSSARY.md#csrf) | Runs on `dashboardOrigin`, preserving exact `Origin` matching and `X-Jig-Csrf` synchronizer tokens on every state-changing `POST /feed/*`. Today (`authMode: "front"`), `packages/front` verifies the caller on the private network (via Tailscale Serve's `Tailscale-User-Login` header over a private Unix socket, or Tailscale peer lookup under an owner's own HTTPS domain) and forwards `X-Jig-Front-Secret` and `X-Jig-Viewer` to the Hub's loopback `feed` listener ([packages/front/README.md](../packages/front/README.md)). Once hub-native auth lands (`authMode: "hub"` or `"both"`), the same shell runs on the `auth` listener with `__Host-jig_session` cookies, OIDC and GitHub OAuth redirects ([listener matrix](hub-protocol/README.md#four-listener-topology)). |
+| Browser-local GitHub credentials | Personal GitHub credentials live only in the browser's `CredentialVault` (`localStorage`, optionally encrypted under [ADR-0023](../docs/adr/ADR-0023-browser-actions-use-a-local-unlock.md) local unlock) and go straight to `https://api.github.com`. On desktop, `packages/front` can optionally proxy the GitHub App device flow (`/github/app`, `/github/device/code`, `/github/access-token`) while keeping no tokens; on phones, ADR-0023 keeps merge-capable credentials off the device, so phones use a pasted fine-grained token without repository contents access ([ADR-0019 v1.4](../docs/adr/ADR-0019-the-dashboard-page-answers-as-the-person.md#2026-12-21--sign-in-through-the-hubs-github-app-v14)). Neither the Hub nor any host holds the viewer's personal GitHub token. |
+| Zero UI version skew | Every Hub release loads its digested `packages/app` artifact and serves `/relay.html`, `/relay.js` and `/styles.css` with `Cache-Control: no-store`. The next load after an upgrade uses the new release with no stuck old page. |
+| Self-hosted notifications without a central relay | Designed below: each Hub generates its own [VAPID (Voluntary Application Server Identification)](../GLOSSARY.md#vapid-voluntary-application-server-identification) key pair and delivers Web Push directly to browser push services (Apple, Google, Mozilla). |
+| Per-instance isolation | Each Hub origin installs as its own home-screen icon and browser storage scope, matching the Hub's prohibition against cross-instance session reuse ([hub-interfaces.md](hub-interfaces.md#who-can-do-what)). |
+
+### Installable shell contract (built)
+
+`tools/packages/build-package.ts` emits a flat, digested `packages/app`
+artifact (regular files only, no subdirectories) verified at Hub startup by
+`packages/hub/src/program/artifacts.ts` (`loadRelay`). `packages/hub/src/server/relay.ts`
+serves these files on `feed` in `authMode: "front"` (or `auth` in `hub`/`both`),
+and `packages/front/src/front.ts` passes each listed path through unchanged:
+
+- **Web app manifest (`GET /manifest.webmanifest`).** Declares `id: "/"`,
+  `start_url: "/"`, `scope: "/"`, `display: "standalone"`,
+  `display_override: ["standalone", "minimal-ui"]`, `categories`, theme and
+  background colors, and PNG launcher icons (`/icon-192.png` `192x192` `any`,
+  `/icon-512.png` `512x512` `any`, and `/icon-maskable-512.png` `512x512`
+  [maskable icon](../GLOSSARY.md#maskable-icon)). `relay.html` links it with
+  `crossorigin="use-credentials"` so cookie-authenticated fronts and Hub
+  listeners admit the manifest request. Served with
+  `Content-Type: application/manifest+json; charset=utf-8` and
+  `Cache-Control: no-store`.
+- **Mobile platform metadata.** `relay.html` sets
+  `<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">`,
+  `<meta name="referrer" content="no-referrer">`,
+  `<link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png">`,
+  `mobile-web-app-capable`, `apple-mobile-web-app-capable`,
+  `apple-mobile-web-app-status-bar-style`, `apple-mobile-web-app-title`, and
+  light/dark `theme-color` tags matching `styles.css`.
+- **Safe-area insets.** Top bar, bottom phone navigation, main container,
+  scroll margins, dialogs, profile menu, command palette and skip link apply
+  four-edge `env(safe-area-inset-top)`, `env(safe-area-inset-right)`,
+  `env(safe-area-inset-bottom)` and `env(safe-area-inset-left)` insets with
+  `0px` fallbacks so notched and home-indicator phones never clip or cover
+  controls in portrait or landscape standalone windows.
+- **Content Security Policy ([CSP](../GLOSSARY.md#content-security-policy-csp)).**
+  Both `relay.html` and the Hub's response header add `worker-src 'self'` and
+  `manifest-src 'self'` while keeping `connect-src 'self' https://api.github.com`,
+  `base-uri 'none'`, `frame-ancestors 'none'` and `object-src 'none'`.
+- **Tokenless install invariant.** A URL carrying a query token (`?token=...`)
+  never registers `/sw.js`, keeping query credentials out of worker scopes.
+
+### Safe service worker boundary (built)
+
+`packages/app/src/sw-register.ts` syncs `/sw.js`
+(`{ scope: "/", updateViaCache: "none" }`) only inside a
+[secure context](../GLOSSARY.md#secure-context) without a URL token. The Hub
+serves `/sw.js` with `Content-Type: text/javascript; charset=utf-8`,
+`Cache-Control: no-store`, `Service-Worker-Allowed: /`,
+`Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, and
+`Content-Security-Policy: default-src 'none'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; object-src 'none'`.
+
+The worker (`packages/app/src/sw-policy.ts`, `packages/app/src/sw.ts`) obeys
+strict safety invariants so it can never make upgrades, security or live feeds
+worse:
+
+1. **Icons and immutable content-hashed static files only.** Cache Storage
+   holds only the explicit icon allowlist (`/apple-touch-icon.png`,
+   `/favicon.svg`, `/icon-192.png`, `/icon-512.png`, `/icon-maskable-512.png`,
+   served with `Cache-Control: private, max-age=3600` and
+   `X-Jig-Cacheable: static`) and any future content-hashed immutable static
+   assets under `/assets/` whose response carries both `X-Jig-Cacheable: static`
+   and `immutable`. Cache names embed a deterministic build digest under the
+   `jig-relay-` prefix; on `activate`, every older `jig-relay-` bucket is
+   deleted without touching other apps' caches on the same origin. Cache
+   Storage errors fall back to the network response cleanly.
+2. **Never cache the page, unhashed bundles, API answers, feeds or credentials.**
+   `/`, `/relay.html`, `/relay.js`, `/styles.css`, `/manrope.ttf`,
+   `/license.third-party.txt`, `/manifest.webmanifest`, `/sw.js`, `/feed/*`,
+   `/github/*`, `/auth/*`, `/v1/*`, `/webhooks/*`, `/mcp`, `/ready`, `/health`,
+   any non-`GET` request, any URL with query parameters, any cross-origin
+   request, any `Cache-Control: no-store` response, and any response lacking
+   the server-controlled `X-Jig-Cacheable: static` header are never cached.
+   Non-navigation dynamic requests are not intercepted by `fetch`, so 30-second
+   [long poll](../GLOSSARY.md#long-poll) feeds (`POST /feed/changes`) and
+   GitHub requests never contend with the worker.
+3. **Next load uses the new Hub release.** Because HTML, JavaScript and CSS are never
+   cached by the worker and are served with `Cache-Control: no-store`, the
+   very next load after a Hub release runs the new page and bundles
+   immediately. On `version-incompatible`, Relay purges its Cache Storage
+   buckets and asks the browser to check `/sw.js` for updates right away.
+4. **Server-side permanent kill switch.** Setting `"serviceWorker": false` in
+   `hub.json` causes the Hub to answer `GET /sw.js` with
+   `X-Jig-Service-Worker: off` and a tiny self-unregistering worker (no
+   `fetch` handler) that calls `skipWaiting()`, deletes every `jig-relay-`
+   Cache Storage bucket and calls `registration.unregister()`. New pages see
+   the header and skip registration; browsers with an earlier Relay worker
+   unregister `/sw.js` and clear `jig-relay-` caches on the next load without
+   affecting other workers or caches on the same origin. The page works
+   identically without a worker.
+5. **Backward and forward compatibility.** The Hub and `packages/app` ship
+   together as one digested release set (an older Hub binary verifies only the
+   pre-PWA artifact layout, so upgrade Hub and app together). Across a browser
+   tab and server skew: a newer Hub's `loadRelay` also accepts a pre-PWA app
+   artifact (verified against `expectedRelayDigest`) and serves an older open
+   page unchanged; conversely, a newer page talking to an older Hub (for
+   example after a rollback) or behind an older `packages/front` receives `404`
+   for `/sw.js`, skips worker registration silently, and keeps working
+   identically.
+6. **Plain offline navigation page.** When a `GET` navigation request fails
+   because the network is down or the front/proxy answers `502`/`503`/`504`
+   with a non-HTML body (Hub unreachable), the worker returns a minimal static
+   `503` offline page (`Cache-Control: no-store`, strict CSP, Reload link).
+   Authenticated refusals (`401`, `403`, `421`) and auth redirects pass
+   through untouched. Never serve stale authenticated HTML or cached work rows
+   as live state.
+7. **Immediate cache purge on scope change or revocation.** `relay.ts` posts
+   `JIG_SW_CLEAR_CACHE` to the active worker and deletes `window.caches`
+   whenever `scopeEpoch` advances or viewer access becomes `unavailable`.
+
+### Web Push notifications in Hub 1.0 (not built — design only)
+
+Web Push delivers native lock-screen alerts on Android browsers and on iOS
+16.4+ for home-screen PWAs without an app-store binary or central push server.
+Nothing in this section is implemented yet; the worker currently registers no
+`push` or `notificationclick` listeners.
+
+#### Key management and storage
+
+- Each Hub instance provisions one ECDSA P-256 VAPID key pair stored outside
+  SQLite beside the Hub's signing key (mode `0600`). Private VAPID keys never
+  enter SQLite or enrollment backups.
+- Device subscriptions live in the Hub's `directory` partition, keyed by
+  `(instanceId, viewer, subscriptionId)`, storing `sessionHash` (when bound
+  to a browser session), `endpoint`, `p256dh`, `authSecret`, `eventKinds`,
+  `createdAtMs`, `lastDeliveredAtMs`, and `failureCount`. Like browser
+  sessions, push subscriptions are ephemeral device state excluded from
+  enrollment backups so restores never resurrect revoked devices.
+- Enforce a per-viewer cap on active subscriptions (10 devices per viewer),
+  rejecting excess registrations cleanly and pruning expired endpoints.
+
+#### Viewer operations
+
+All Web Push endpoints mount on the Hub's viewer listener (`feed` behind a
+trusted private front in `authMode: "front"`, and `auth` in `hub`/`both`),
+requiring an active authenticated viewer, exact `Origin` match and valid
+`X-Jig-Csrf` token:
+
+| Operation | Route | Behavior |
+| --- | --- | --- |
+| `push.config` | `POST /feed/push/config` (or capability field in `viewer.hello`) | Returns `{ enabled, vapidPublicKey }` for the bound Hub instance. |
+| `push.subscribe` | `POST /feed/push/subscribe` | Validates HTTPS endpoint URL, `p256dh` / `auth` key lengths, allowed `eventKinds` (`need-parked`, `pr-ready`, `followup-failed`, `publication-waiting`), and egress policy before upserting the device subscription bound to `(instanceId, viewer, grantRevision)`. |
+| `push.unsubscribe` | `POST /feed/push/unsubscribe` | Deletes the caller's matching subscription immediately and idempotently. |
+
+Viewer revocation (`revoke hub.json viewer <viewer>`), future logout
+(`/auth/logout`, `/auth/logout-all`), and grant narrowing that removes all
+accessible repositories delete the affected subscriptions in the same
+transaction before acknowledging.
+
+#### Governed delivery and payload safety
+
+- **Governed outbound transport.** Every Web Push send runs through the Hub's
+  [governed outbound transport](../docs/adr/ADR-0021-outbound-calls-are-governed.md)
+  with strict deadlines, per-endpoint rate limits, bounded concurrency and
+  circuit breakers ([hub-resilience.md](hub-resilience.md)). Resolve and pin
+  the push service destination immediately before each send; reject loopback,
+  link-local, metadata and private network address ranges, and forbid
+  redirects.
+- **Terminal cleanup.** Delete a subscription immediately on `404` or `410`
+  from the push service, or after consecutive delivery failures past the
+  bounded retry limit.
+- **Re-check grants before every send.** Immediately before encrypting a
+  notification, re-verify the viewer's active grants and repository access.
+  Never enqueue or emit a notification for a repository the viewer can no
+  longer read.
+- **Audience-safe minimal payloads only.** Send only an opaque event kind, a
+  short title and status line, a deduplication tag, and a relative target path
+  (for example `/#inbox/<id>` or `/#merge/<id>`). Never place tokens, code
+  diffs, secret values, or raw comment bodies inside push payloads.
+- **Safe click routing.** When Web Push is added, the worker's
+  `notificationclick` handler accepts only same-origin relative paths starting
+  with `/` (rejecting `//`, `/\`, control characters and external origins),
+  falling back to `/` before focusing an existing window or opening a new one.
+  Clicking a notification navigates only; no push payload can authorize or
+  submit a write.
+- **Deduplication.** Derive each notification's delivery identity from the
+  underlying source transition (for example
+  `(instanceId, workId, revision, kind)`) so repeated webhooks or
+  reconciliation sweeps alert each device at most once.
+
+### Post-1.0 extension path: thin native shell over the Hub URL (not built)
+
+If teams later require App Store distribution, native biometric lock, or a
+unified switcher across several self-hosted hubs, Jig can layer a thin native
+shell over the exact same Hub-served dashboard without rewriting the UI:
+
+- **Hosted-URL WebView shell.** The native binary contains only Hub URL
+  onboarding (QR code or manual entry), a per-instance isolated WebView store
+  (for example separate `WKWebsiteDataStore` instances on iOS), biometric
+  gating, and a thin native navigation/deep-link bridge. Every dashboard
+  screen continues to load from the Hub's live HTTPS origin, keeping zero UI
+  version skew.
+- **System-browser sign-in.** Because major identity providers block embedded
+  WebViews for OAuth/OIDC, sign-in runs in `ASWebAuthenticationSession` (iOS)
+  or Chrome Custom Tabs (Android) and exchanges a short-lived single-use code
+  for the WebView's session on `dashboardOrigin`.
+- **Why this stays outside Hub 1.0.** Native Apple Push Notification service
+  and Firebase Cloud Messaging credentials are bound to the app publisher's
+  bundle identifier, so self-hosted hubs cannot push directly to an App Store
+  binary without either a Jig-operated stateless push-relay service (carrying
+  only opaque wakeups) or per-org binary re-signing. Shipping the PWA first
+  and adding Web Push next validates mobile demand with zero relay
+  infrastructure.
+
+## Build order
+
+1. **Installable PWA shell and cache-safe service worker (built).** Manifest,
+   192/512/maskable and 180 Apple touch icons, mobile metadata, four-edge
+   safe-area insets, CSP `worker-src 'self'` and `manifest-src 'self'`,
+   `/sw.js` static serving through Hub and front, server kill switch
+   (`"serviceWorker": false`), offline fallback page, and Chromium phone
+   verification.
+2. **Hub Web Push storage, VAPID provisioning and governed delivery (not built).**
+   External VAPID key storage, `push.config` / `push.subscribe` /
+   `push.unsubscribe` operations, grant re-verification before send, egress
+   checks, deduplication, `404`/`410` cleanup, and worker `push` /
+   `notificationclick` handlers.
+3. **Live physical-phone verification (not built).** Verify Home Screen
+   installation, safe-area rendering, offline fallback, foreground feed resume
+   and Web Push delivery on iOS Safari (16.4+) and Android Chrome over real
+   Tailscale.
+
+## Left out
+
+- **Bundled hybrid apps (Capacitor local bundle / Tauri v2 Mobile).** Loading
+  bundled HTML from `capacitor://localhost` or `tauri://localhost` breaks
+  same-origin authentication and exact `Origin` CSRF checks, introduces
+  protocol/UI version skew against self-hosted hubs, and adds native build
+  toolchains for no gain over a Hub-served PWA.
+- **Separate native UI codebases (React Native, Flutter, native iOS or Android UI toolkits).**
+  Duplicating Relay's views across a second UI stack violates the
+  single-codebase goal.
+- **Offline write queues.** Every action (merge, steering, decision answer,
+  dispatch) requires live authority and evidence checks at the owning service;
+  offline views are strictly read-only stale indicators or the offline
+  fallback page.
+- **Central native push relay in Hub 1.0.** Deferred to the optional
+  post-1.0 native-shell work so self-hosted Hub 1.0 installations have zero
+  external push-relay dependency.

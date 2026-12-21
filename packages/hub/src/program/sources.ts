@@ -19,7 +19,10 @@ import {
   type RecoveredOutboundOptions,
   recoveredBlocks,
 } from "../adapters/recovered-outbound.ts";
-import { createWindowBudget } from "../adapters/window-budget.ts";
+import {
+  type BudgetWait,
+  createWindowBudget,
+} from "../adapters/window-budget.ts";
 import { createRegistry } from "../core/breaker-registry.ts";
 import {
   createTimeTrust,
@@ -33,13 +36,20 @@ import {
   type ProbeSend,
   runProbe,
 } from "../core/governed-call.ts";
+import type { VerifiedBinding } from "../core/source-bindings/binding.ts";
 import { createSourceBindings } from "../core/source-bindings/service.ts";
+import type { SourceSubject } from "../core/source-bindings/subjects.ts";
 import type { ForgeReader } from "../effects/forge-reading.ts";
 import {
   configuredSource,
+  type BindingScopeOptions,
   createBindingScope,
   createBoundScope,
+  createStoreScope,
+  ANOTHER_HUB,
   createGithubReader,
+  type HubMark,
+  subjectPartition,
   createInventoryScanner,
   createIssueLister,
   createPullLister,
@@ -51,13 +61,19 @@ import {
   faultKind,
   type IntakeDefect,
   type SourceSchedule,
+  type SourceScope,
   startSourceSchedule,
+  type StoredScope,
 } from "../intake/index.ts";
 import { startDeliveryRepair } from "../intake/delivery-repair.ts";
 import type { HubAuth, HubHandlers } from "../server/types.ts";
 import { type RecoveredHubStorage, repoPartition } from "../storage/index.ts";
 import type { IssueSource } from "./issue-offers.ts";
 import { Refusal } from "./failure.ts";
+import {
+  createSourceBindingCommands,
+  type SourceBindingCommands,
+} from "./source-binding-commands.ts";
 import {
   byOwner,
   forgeByOwner,
@@ -69,10 +85,20 @@ import {
 import {
   configuredSubjects,
   GITHUB_FORGE,
+  inNamedRegistry,
   readToken,
   type SourcesConfig,
   type SourceSecrets,
+  targetRepositoryOf,
 } from "./sources-config.ts";
+
+import {
+  GITHUB_READS,
+  githubBudgetLimits,
+  githubSourceBudget,
+  repositoryBudgetKey,
+  reserveBudgetKey,
+} from "./github-source-budget.ts";
 
 export interface SourceIntakeOptions {
   readonly config: SourcesConfig;
@@ -82,6 +108,7 @@ export interface SourceIntakeOptions {
   readonly clock: HubClock;
   readonly fetch: Fetch;
   readonly onDefect: (defect: IntakeDefect) => void;
+  readonly onBudgetExhausted?: (wait: BudgetWait) => void;
 }
 
 export interface SourceIntake {
@@ -94,6 +121,9 @@ export interface SourceIntake {
   readonly issues?: IssueSource;
   /** Reads a repository, when a GitHub source is configured. */
   readonly forge?: ForgeReader;
+  /** The operator's commands on the bindings this Hub keeps itself. */
+  readonly bindings: SourceBindingCommands;
+  readonly budgetHealth: ReturnType<typeof githubSourceBudget>["health"];
   /** Start reading. The listeners must be open, so nothing runs for a Hub
    * that could not start. */
   start(): AsyncDisposable;
@@ -103,7 +133,7 @@ type SafeCheck = (input: { deadline: Deadline }) => Promise<ProbeSend>;
 
 export const KEYS = {
   registry: "source-registry",
-  github: "github-reads",
+  github: GITHUB_READS,
   deliveries: "github-deliveries",
   linear: "linear-reads",
 } as const;
@@ -135,7 +165,8 @@ export function governance({
   config,
   clock,
   kept,
-}: Pick<SourceIntakeOptions, "config" | "clock"> & {
+  onBudgetExhausted,
+}: Pick<SourceIntakeOptions, "config" | "clock" | "onBudgetExhausted"> & {
   readonly kept?: Pick<RecoveredOutboundOptions, "storage" | "onFault">;
 }): GovernedDependencies {
   const entry = (key: string, destination: string) => ({
@@ -157,6 +188,7 @@ export function governance({
   if (!registry.ok) throw new Refusal("invalid-configuration", registry);
   const trust = createTimeTrust(clock, TIME_TRUST);
   const outbound = kept && { ...kept, clock, registry: registry.value };
+  const github = githubBudgetLimits(config);
   return {
     clock,
     trust,
@@ -165,7 +197,8 @@ export function governance({
       ? createRecoveredBreakerStore(outbound)
       : createMemoryBreakerStore({ recoveryEpoch: 0 }),
     budget: createWindowBudget({
-      ...(outbound ? { grant: recoveredBlocks(outbound) } : {}),
+      ...(outbound ? { grant: recoveredBlocks(outbound, github.parents) } : {}),
+      ...(onBudgetExhausted ? { onExhausted: onBudgetExhausted } : {}),
       clock,
       trust,
       perHour: {
@@ -175,12 +208,7 @@ export function governance({
             REGISTRY_CALLS_PER_HOUR,
           ]),
         ),
-        ...Object.fromEntries(
-          ownerKeys(config, KEYS.github).map((key) => [
-            key,
-            config.github?.callsPerHour ?? 0,
-          ]),
-        ),
+        ...github.limits,
         [KEYS.deliveries]: 600,
         [KEYS.linear]: config.linear?.callsPerHour ?? 0,
       },
@@ -188,20 +216,17 @@ export function governance({
   };
 }
 
-/** The registries that can bind a configured source: those the operator named,
- * and the conventional one of every other repository owner. */
-export function bindings(
-  { registries, github, checkpointKeys }: SourcesConfig,
-  apiOf: (
-    ownerId: string,
-  ) => ConstructorParameters<typeof GitHubRefStore>[0]["api"],
+type ApiOf = (
+  ownerId: string,
+) => ConstructorParameters<typeof GitHubRefStore>[0]["api"];
+
+/** The registries the operator named, for a program that reads or writes them. */
+export const namedRegistries = (
+  { registries, checkpointKeys }: SourcesConfig,
+  apiOf: ApiOf,
   nowMs: () => number,
-) {
-  const keysOf = (owner: string) =>
-    checkpointKeys
-      .filter(({ ownerId }) => ownerId === owner)
-      .map(({ keyId, publicKey }) => ({ keyId, publicKey }));
-  const named = registries.map((registry) =>
+) =>
+  registries.map((registry) =>
     createSourceBindings({
       store: new GitHubRefStore({
         api: apiOf(registry.location.ownerId),
@@ -210,27 +235,85 @@ export function bindings(
       }),
       location: registry.location,
       nowMs,
-      checkpointKeys: keysOf(registry.location.ownerId),
+      checkpointKeys: keysOf(checkpointKeys, registry.location.ownerId),
     }),
   );
+
+const keysOf = (keys: SourcesConfig["checkpointKeys"], owner: string) =>
+  keys
+    .filter(({ ownerId }) => ownerId === owner)
+    .map(({ keyId, publicKey }) => ({ keyId, publicKey }));
+
+/** The registries that can bind a configured source: those the operator named,
+ * and the conventional one of every other repository owner, by the owner's ID. */
+export function registriesOf(
+  config: SourcesConfig,
+  apiOf: ApiOf,
+  nowMs: () => number,
+) {
+  const { registries, github, checkpointKeys } = config;
+  const named = namedRegistries(config, apiOf, nowMs);
   const covered = new Set(registries.map(({ location }) => location.ownerId));
   const owners = new Map(
     (github?.repositories ?? [])
       .filter(({ ownerId }) => !covered.has(ownerId))
       .map(({ ownerId, owner }) => [ownerId, owner]),
   );
-  return [
-    ...named,
-    ...[...owners].map(([ownerId, owner]) =>
+  const conventional = new Map(
+    [...owners].map(([ownerId, owner]) => [
+      ownerId,
       conventionalBindings({
         api: apiOf(ownerId),
         owner,
         ownerId,
         nowMs,
-        checkpointKeys: keysOf(ownerId),
+        checkpointKeys: keysOf(checkpointKeys, ownerId),
       }),
-    ),
-  ];
+    ]),
+  );
+  return { named, conventional };
+}
+
+/** Which Hub each configured source is bound to: what a registry says, or this
+ * Hub's own store for an owner whose bindings are there. */
+export function sourceScope({
+  config,
+  registries: { named, conventional },
+  priorityRegistries,
+  instanceId,
+  stored,
+  nowMs,
+  reuseMs,
+  onVerified,
+}: {
+  readonly config: SourcesConfig;
+  readonly registries: ReturnType<typeof registriesOf>;
+  readonly priorityRegistries?: ReturnType<typeof registriesOf>;
+  readonly instanceId: string;
+  readonly stored: StoredScope;
+  readonly nowMs: () => number;
+  readonly reuseMs?: number;
+  readonly onVerified?: BindingScopeOptions["onVerified"];
+}): SourceScope {
+  return createStoreScope({
+    stored: (subject) =>
+      inNamedRegistry(config, subject) ? undefined : stored(subject),
+    instanceId,
+    registry: createBindingScope({
+      registries: [...named, ...conventional.values()],
+      ...(priorityRegistries
+        ? {
+            priorityRegistries: [
+              ...priorityRegistries.named,
+              ...priorityRegistries.conventional.values(),
+            ],
+          }
+        : {}),
+      instanceId,
+      ...(reuseMs === undefined ? {} : { reuse: { forMs: reuseMs, nowMs } }),
+      ...(onVerified ? { onVerified } : {}),
+    }),
+  });
 }
 
 function mappedLinearSource(
@@ -289,9 +372,14 @@ function buildLinearReader(
 export function connectSources(options: SourceIntakeOptions): SourceIntake {
   const { config, secrets, instanceId, storage, clock, onDefect } = options;
   const nowMs = clock.wallMs;
+  const githubBudget = githubSourceBudget(config, clock.wallMs);
+  const { probes } = githubBudgetLimits(config);
   const governed = governance({
-    config,
-    clock,
+    ...options,
+    onBudgetExhausted(wait) {
+      githubBudget.exhausted(wait);
+      options.onBudgetExhausted?.(wait);
+    },
     kept: {
       storage,
       onFault: (key, code) =>
@@ -312,15 +400,52 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
     store: governed.store,
     requestId: randomUUID,
   };
-  const registry = registryApis(config, KEYS.registry, (owner) =>
-    createRegistryApi({ ...http, governed, ...owner }),
+  const registryFor = (priority: boolean) =>
+    registryApis(config, KEYS.registry, (owner) => {
+      const ownerId = owner.key.slice(KEYS.registry.length + 1);
+      // One check takes a dozen requests or more, so the registry's own
+      // allowance pays for it. The reserve would be gone within the hour.
+      return createRegistryApi({
+        ...http,
+        ...githubBudget.http(ownerId),
+        governed,
+        ...owner,
+        priority,
+      });
+    });
+  const registry = registryFor(false);
+  const priorityRegistry = registryFor(true);
+  const registries = registriesOf(
+    config,
+    (ownerId) => registry(ownerId).api,
+    nowMs,
   );
-  const sources = configuredSubjects(config).map(configuredSource);
+  const priorityRegistries = registriesOf(
+    config,
+    (ownerId) => priorityRegistry(ownerId).api,
+    nowMs,
+  );
+  const sources = configuredSubjects(config).map((subject) =>
+    configuredSource(subject, targetRepositoryOf(config, subject)),
+  );
+  const storedHere = (subject: SourceSubject) =>
+    storage.storedSource(subject, storage.fence.recoveryEpoch);
+  /** The store has to know when a named registry has gone its own way. One that
+   * never bound the owner has nothing to note, so no answer waits for a write. */
+  const noteRegistry = async (binding: VerifiedBinding) =>
+    !inNamedRegistry(config, binding.subject) ||
+    !storedHere(binding.subject) ||
+    (await storage.noteRegistry(binding)).ok;
   const scope = createBoundScope({
-    scope: createBindingScope({
-      registries: bindings(config, (owner) => registry(owner).api, nowMs),
+    scope: sourceScope({
+      config,
+      registries,
+      priorityRegistries,
       instanceId,
-      reuse: { forMs: reuseFor(sources.length), nowMs },
+      stored: storedHere,
+      nowMs,
+      reuseMs: reuseFor(sources.length),
+      onVerified: noteRegistry,
     }),
     sources,
     storage,
@@ -332,9 +457,11 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
     name: SourceName,
     key: string,
     token: () => string | undefined,
+    ownerId?: string,
   ) => {
     const transport = createGraphqlTransport({
       ...http,
+      ...(ownerId === undefined ? {} : githubBudget.http(ownerId)),
       source: name,
       key,
       token,
@@ -349,6 +476,21 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
       requestId: randomUUID,
     };
   };
+  /** Another Hub's pull request stops a source that only this store binds. */
+  async function noteHub(mark: HubMark) {
+    if (mark.instanceId === instanceId || inNamedRegistry(config, mark.subject))
+      return;
+    const noted = await storage.noteOtherHub(mark);
+    // The read fails with it. Nothing of the pull request is stored, and the
+    // next delivery or hourly reading asks for it again.
+    if (!noted.ok) throw new Refusal("storage-unavailable", noted);
+    if (!noted.changed) return;
+    onDefect({
+      stage: "scope",
+      partition: subjectPartition(mark.subject),
+      cause: ANOTHER_HUB,
+    });
+  }
   const { github, linear } = config;
   const githubReader =
     github &&
@@ -361,7 +503,14 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
               "github",
               ownerKey(config, KEYS.github, ownerId),
               readsOf(config, ownerId),
+              ownerId,
             ),
+            budgetFor(repositoryId, priority) {
+              const key = ownerKey(config, KEYS.github, ownerId);
+              return priority
+                ? reserveBudgetKey(key)
+                : repositoryBudgetKey(key, repositoryId);
+            },
             forgeId: GITHUB_FORGE,
             repositories: github.repositories.filter(
               (repository) => repository.ownerId === ownerId,
@@ -369,6 +518,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
             comparisonFiles: true,
             tracksReadiness: (repo, number) =>
               storage.tracksPullReadiness(repo, number),
+            onHubMark: noteHub,
           }),
         ]),
       ),
@@ -428,9 +578,11 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
 
   const pulls =
     github &&
+    githubReader &&
     createPullLister({
       ...notice,
       refresher,
+      reader: githubReader,
       targets(repositoryId) {
         const repository = github.repositories.find(
           (repo) => repo.repositoryId === repositoryId,
@@ -514,6 +666,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
         coordinatorFence: coordinatorFenceToken,
         currentFence: () => (storage.serving() ? coordinatorFenceToken : -1),
         cost: 1,
+        budgetKey: probes.get(key),
         signal,
         send,
       });
@@ -530,6 +683,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
   const linearIssues = mappedLinearSource(github, linear);
   return {
     webhook: createWebhookVerifier({ secrets, nowMs }),
+    budgetHealth: githubBudget.health,
     ...(github === undefined
       ? {}
       : {
@@ -538,8 +692,13 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
             (ownerId) =>
               createRegistryApi({
                 ...http,
+                ...githubBudget.http(ownerId),
                 governed,
+                priority: true,
                 key: ownerKey(config, KEYS.github, ownerId),
+                budgetKey: reserveBudgetKey(
+                  ownerKey(config, KEYS.github, ownerId),
+                ),
                 token: readsOf(config, ownerId),
               }).api,
           ),
@@ -557,6 +716,17 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
       },
     },
     wake: () => schedule?.wake(),
+    bindings: createSourceBindingCommands({
+      config,
+      storage,
+      instanceId,
+      scope,
+      keepsRegistry: async (ownerId) =>
+        (await registries.conventional.get(ownerId)?.shown()) ?? false,
+      registryOf: (subject) =>
+        priorityRegistries.named.find((registry) => registry.covers(subject)),
+      onChange: () => schedule?.rebind(),
+    }),
     confirmMissing: (scan) => schedule?.confirmMissing(scan),
     ...(github && githubReader
       ? {

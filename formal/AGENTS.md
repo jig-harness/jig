@@ -86,9 +86,10 @@ freshness (fails closed when `lake` is absent):
 JIG_REQUIRE_LEAN=1 bun tools/formal/check-formal.ts --check
 ```
 
-Replay the recorded Lean and Quint cases through the contract subject and the
-real storage, and prove each seeded fault is caught. The replay does not call
-the server's request handlers, so a pass is no evidence for them:
+Replay the recorded Lean and Quint cases through the
+[contract subject](../GLOSSARY.md#contract-subject) and the real storage, and
+prove each seeded fault is caught. The replay does not call the server's
+request handlers, so a pass is no evidence for them:
 
 ```sh
 bun tools/formal/check-hub-replay.ts

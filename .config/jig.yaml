@@ -228,6 +228,7 @@ pull_requests:
       - "packages/hub/**"
       - "packages/front/**"
       - "packages/dispatcher/**"
+      - "!packages/{hub,front,dispatcher}/**/*.md"
       - "packages/harness/src/shared/orca-workspace/hooks.ts"
       - "packages/harness/src/shared/**/*config*.ts"
       - "packages/harness/src/shared/**/*credential*.ts"

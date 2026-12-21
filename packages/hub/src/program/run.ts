@@ -26,13 +26,16 @@ import { startLapses } from "./lapses.ts";
 import { startMeasurementUpkeep } from "./measurement-upkeep.ts";
 import { startPickups } from "./pickups.ts";
 import { startRounds } from "./rounds.ts";
+import { createRolloutCommands, rolloutOptions } from "./rollout-commands.ts";
 import { reserveListeners } from "./ports.ts";
 import { provisionHub } from "./provision.ts";
 import { connectRecovery } from "./recovery.ts";
 import { armShutdownDeadline } from "./shutdown.ts";
 import { connectSources } from "./sources.ts";
+import { mergeRepositories } from "./sources-config.ts";
 import { feedReads } from "../viewer/feed-reads.ts";
 import { publicationActions } from "../viewer/publication-actions.ts";
+import { rolloutStatusHandler } from "../viewer/rollout-status.ts";
 import { workDispatchActions } from "../viewer/work-dispatch.ts";
 import { workReadHandlers } from "../viewer/work-reads.ts";
 
@@ -129,6 +132,7 @@ async function serve(
   // Refuse a wrong package before the anchor's fence moves for this start.
   if (packageDigest !== expectedPackageDigest)
     throw new Refusal("package-incompatible");
+  const hubDigest = `sha256:${packageDigest}`;
   const relay = checked("relay-incompatible", () =>
     loadRelay(config.relayPath, config.expectedRelayDigest),
   );
@@ -139,18 +143,17 @@ async function serve(
     storage,
     clock,
     logger,
+    "reconcile",
+    { hubDigest },
   );
   const { authority } = anchor;
+  const settled = await authority.settleHubStart(hubDigest);
+  if (!settled.ok) throw new Refusal("recovery-unavailable", settled);
   // A stop between a revocation and its last partition left work to finish.
   const resumed = await authority.resumeGrants();
   if (!resumed.ok) throw new Refusal("recovery-unavailable", resumed);
   const { sources, sourceSecrets } = config;
-  const repositories = (sources?.github?.repositories ?? []).map(
-    ({ repositoryId, owner, name }) => ({
-      repositoryId,
-      repoId: `${owner}/${name}`.toLowerCase(),
-    }),
-  );
+  const repositories = mergeRepositories(sources);
   const { repositoryOf } = createRecoveredWorkProjection({
     storage: authority,
     repositories,
@@ -167,6 +170,12 @@ async function serve(
           clock,
           fetch: (url, init) => fetch(url, init),
           onDefect,
+          onBudgetExhausted: ({ source, retryAtMs }) =>
+            logger.log({
+              level: "warn",
+              event: "hub.source-budget-exhausted",
+              fields: { source, retryAtMs },
+            }),
         })
       : undefined;
   const connectors = connectConnectors({
@@ -176,9 +185,11 @@ async function serve(
     sources: intake,
     onDefect,
   });
-  const issueSource = intake?.issues;
+  const { issues: issueSource, budgetHealth } = intake ?? {};
+  const rollout = rolloutOptions(config, hubDigest);
   const identityOptions = {
     hub: authority,
+    rollout,
     // A restore moved the generation past the one in the configuration.
     instance: {
       ...storage.instance,
@@ -205,9 +216,10 @@ async function serve(
     now: clock.wallMs,
   };
   const inTurn = takeTurns();
-  const feed = feedReads(views);
+  const feed = feedReads({ ...views, budgetHealth });
   const viewReads = {
     ...workReadHandlers(views),
+    ...rolloutStatusHandler({ ...views, rollout }),
     ...feed.handlers,
     ...publicationActions({
       ...views,
@@ -291,6 +303,8 @@ async function serve(
     },
     {
       ...identity.administration,
+      bindings: intake?.bindings,
+      rollout: createRolloutCommands(authority, rollout, hubDigest),
       dispatch: createDispatch({
         storage: authority,
         clock,
@@ -427,6 +441,10 @@ export async function run(command: "start" | "provision", args: string[]) {
           family: { labels: ["repository", "tracker", "work"] },
           fault: "identifier",
           detail: "identifier",
+        },
+        "hub.source-budget-exhausted": {
+          source: "identifier",
+          retryAtMs: "finite",
         },
         "hub.measurement": {
           family: { labels: ["repository", "tracker", "work"] },

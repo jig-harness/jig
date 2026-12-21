@@ -143,9 +143,7 @@ jig status    [--json] [COMPONENT...]
 jig receipts  COMPONENT [DATE|RUN-ID]
 ```
 
-No harness release is published yet. Until one is, this plugin version gives a
-machine no `jig` command: stay on the earlier plugin release if you need one,
-or remove what that release left (below). Once there is a release, the first
+Install the signed harness release to use the `jig` command. The first
 install runs through the standalone launcher
 ([the command](RECORDS.md#the-standalone-harness-installation)); every later
 one can use `jig`.
@@ -324,16 +322,19 @@ spent.
 
 ## The dispatcher
 
-The dispatcher (`jig dispatch`) runs from [`main`'s release](https://github.com/jig-harness/jig/blob/main/plugin/README.md#the-dispatcher)
-until the hosted hub's cutover. This line of the plugin has no dispatcher, no
-`dispatch` command, no `steward` or `capacity` skill, and no dispatcher
-timers or state. Keep a host that runs the dispatcher on `main`'s release.
-The `dispatch:` keys of `.config/jig.yaml` stay readable, because that
-release reads them; see [their reference](CONFIGURATION.md#dispatch).
+For hosted work, [enroll a host](https://github.com/jig-harness/jig/blob/hub-1.0/packages/hub/README.md#enroll-a-host)
+and [run its dispatcher](https://github.com/jig-harness/jig/blob/hub-1.0/packages/hub/README.md#run-work-on-a-host).
+Use `jig hub work list` and `jig hub work show` from the installed
+[command-line client](https://github.com/jig-harness/jig/blob/hub-1.0/packages/harness/README.md)
+to see the work.
 
-Without the dispatcher you run the delivery loop yourself: `do-item` picks up
-an item, `drive-pr` drives its pull request, and `followup` settles what the
-merge owes.
+The timer-driven `jig dispatch` command, `steward` and `capacity` skills,
+and the standalone dispatcher's state belong to
+[`v0.442.5`](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/README.md#the-dispatcher),
+which still reads the repository's [`dispatch:` settings](CONFIGURATION.md#dispatch).
+
+For work you run yourself, `do-item` picks up an item, `drive-pr` drives
+its pull request, and `followup` settles what the merge owes.
 
 ### The closing report
 
@@ -520,12 +521,12 @@ point it at the `stable` branch where the sync lets you choose one.
 
 ## Antigravity CLI
 
-Use Antigravity CLI (`agy`) for interactive Jig sessions. Opt-in bounded
-read-only headless passes (`agy -p`, CLI `>= 1.5.30`) run through the
-standalone harness and host dispatcher admission path on an isolated Linux
-execution host bound to one named user's own eligible seat; the plugin's
-`drive-pr` pass route does not register Antigravity until its launch boundary
-can enforce the same read-only settings and admission. Keep Google sign-in
+Use Antigravity CLI (`agy`) for interactive Jig sessions. The standalone
+harness runs `agy -p` (CLI `>= 1.5.30`) on an isolated Linux host. The dispatcher
+exercises [admission](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#antigravity-admission)
+for a named user's own [eligible seat](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#personal-seat)
+in fixtures. The plugin's `drive-pr` pass registry has no Antigravity
+adapter. Keep Google sign-in
 inside the native Antigravity client's isolated profile; never proxy raw model
 inference through Antigravity, never share, pool or resell a personal seat, and
 never route Google consumer logins through third-party harnesses. For an
@@ -961,7 +962,7 @@ them together.
   a drive armed from a Codex session runs
   ([start command](skills/drive-pr/README.md#how-to-start-it)). A Codex
   pass runs on the standard tier of `routing.models.codex`, by default
-  `terra` (given as `gpt-5.6-terra`); `--pass-model` overrides it with a
+  `terra` (given as `gpt-6.1-terra`); `--pass-model` overrides it with a
   model, a family alias or a tier from `routing.models.codex`. `drive.pass_model` is Claude Code's. Both
   skills arm Codex through a terminal tab or its managed background command
   tool; where the host ends children with the session, keep it alive until

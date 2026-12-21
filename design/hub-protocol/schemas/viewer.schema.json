@@ -637,6 +637,15 @@
         "updatedAtMs": {
           "$ref": "common.schema.json#/$defs/epochMs"
         },
+        "agentStartedAtMs": {
+          "$ref": "common.schema.json#/$defs/epochMs"
+        },
+        "agentEndedAtMs": {
+          "$ref": "common.schema.json#/$defs/epochMs"
+        },
+        "approvalAskedAtMs": {
+          "$ref": "common.schema.json#/$defs/epochMs"
+        },
         "priority": {
           "oneOf": [
             {
@@ -1315,6 +1324,86 @@
             "$ref": "common.schema.json#/$defs/subjectId"
           },
           "maxItems": 64
+        },
+        "sourceBudgetWaits": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "ownerId",
+              "repositoryId",
+              "activity",
+              "resource",
+              "limit",
+              "used",
+              "retryAtMs"
+            ],
+            "properties": {
+              "ownerId": {
+                "$ref": "common.schema.json#/$defs/subjectId"
+              },
+              "repositoryId": {
+                "$ref": "common.schema.json#/$defs/nullableSubjectId"
+              },
+              "activity": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "const": "background"
+                  },
+                  {
+                    "type": "string",
+                    "const": "priority"
+                  }
+                ]
+              },
+              "resource": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "const": "hub"
+                  },
+                  {
+                    "type": "string",
+                    "const": "core"
+                  },
+                  {
+                    "type": "string",
+                    "const": "graphql"
+                  }
+                ]
+              },
+              "limit": {
+                "oneOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "used": {
+                "oneOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "retryAtMs": {
+                "$ref": "common.schema.json#/$defs/epochMs"
+              }
+            },
+            "additionalProperties": false
+          },
+          "maxItems": 250
         },
         "escalatedEffects": {
           "type": "integer",

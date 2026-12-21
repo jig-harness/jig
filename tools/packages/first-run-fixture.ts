@@ -12,6 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import type { Runner } from "../../packages/dispatcher/src/host/config.ts";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { eventually } from "./dispatcher-host-fixture.ts";
 import { openForge } from "./first-run-forge.ts";
@@ -19,6 +20,7 @@ import {
   FORGE_HOST,
   homeEnv,
   installInto,
+  type InstalledWith,
   SIGN_IN,
   type Suite,
 } from "./harness/suite.ts";
@@ -75,6 +77,7 @@ export async function openFirstRun(
   suite: Suite,
   program: Program,
   publisher: object = {},
+  extra?: InstalledWith & { runner: Runner },
 ) {
   const { cwd, config, enrollment } = program;
   const at = (...parts: string[]) => join(cwd, ...parts);
@@ -85,7 +88,12 @@ export async function openFirstRun(
   forge.originIs(`https://${FORGE_HOST}/${REPO}.git`);
   apis.state.base = forge.baseSha;
   const issues = new Map<number, Record<string, unknown>>();
-  const home = await installInto(suite, `first-run-${crypto.randomUUID()}`);
+  const home = await installInto(
+    suite,
+    `first-run-${crypto.randomUUID()}`,
+    suite.release,
+    extra,
+  );
   expectSpawnExit(home.ran, 0, "jig install");
   const { harness, manifest } = home.record();
 
@@ -104,7 +112,10 @@ export async function openFirstRun(
     ...publisher,
   };
   secret("publisher.json", JSON.stringify(settings));
-  secret("agent.env", `CLAUDE_CODE_OAUTH_TOKEN=${SIGN_IN}\n`);
+  secret(
+    "agent.env",
+    `CLAUDE_CODE_OAUTH_TOKEN=${SIGN_IN}\nANTHROPIC_BASE_URL=${suite.model.url}\n`,
+  );
 
   // The owner's own `gh`, which the agent never sees, reads the issue.
   const gh = at("gh");
@@ -125,6 +136,17 @@ exec /bin/cat "${cwd}/issue-\${last##*/}.json"
   );
   chmodSync(gh, 0o755);
 
+  // The unsigned runner is skipped before a signed-in runner does the work.
+  const runners: Runner[] = ["unsigned", "claude"].map((name) => ({
+    name,
+    kind: "claude",
+    model: "claude-sonnet-5-5",
+    procedure: "do-item",
+    minutes: 5,
+    slots: 1,
+    ...(name === "unsigned" ? { signIn: at("no-sign-in.env") } : {}),
+  }));
+  if (extra) runners.splice(1, 0, extra.runner);
   const hostFile = at("host.json");
   writeFileSync(
     hostFile,
@@ -137,16 +159,7 @@ exec /bin/cat "${cwd}/issue-\${last##*/}.json"
         packageDigest: harness.digest,
       },
       repositories: { [REPO]: forge.clone },
-      // The first has no sign-in yet, so the second does the work.
-      runners: ["unsigned", "claude"].map((name) => ({
-        name,
-        kind: "claude",
-        model: "claude-sonnet-5-5",
-        procedure: "do-item",
-        minutes: 5,
-        slots: 1,
-        ...(name === "unsigned" ? { signIn: at("no-sign-in.env") } : {}),
-      })),
+      runners,
       limit: 1,
       git: suite.git,
       gh,
@@ -230,6 +243,8 @@ globalThis.setTimeout = Object.assign(
       [
         "[Service]",
         ...variables,
+        // Model the user manager's default cwd using the disposable home.
+        ...(extra ? [`WorkingDirectory=${home.home}`] : []),
         "RestartSec=1",
         `StandardOutput=append:${output}`,
         `StandardError=append:${at("dispatcher.err")}`,
@@ -505,6 +520,12 @@ globalThis.setTimeout = Object.assign(
           .values(workIdOf(issue)),
       ),
     restartUnit: () => systemctl("restart", unit),
+    /** Stop the dispatcher in order, and start it after `action`. */
+    async whileStopped(action: () => unknown) {
+      systemctl("stop", unit);
+      await action();
+      systemctl("start", unit);
+    },
     /** The patches of attempts that ended before they were published. */
     unpublished: () =>
       [...new Bun.Glob("unpublished/*/a.patch").scanSync(state)].map((file) =>

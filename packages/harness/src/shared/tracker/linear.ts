@@ -78,7 +78,7 @@ export {
 } from "./linear-transport.ts";
 import { LinearApiError, type LinearTransport } from "./linear-transport.ts";
 export { LinearApiError, type LinearTransport };
-import { ARCHIVE_STATUS_QUERY, issueOrNull } from "./linear-issue-read.ts";
+import * as issueRead from "./linear-issue-read.ts";
 import { isoFromMs, parseMs } from "../../../../../plugin/shared/time.ts";
 // ── Shape helpers ──────────────────────────────────────────────────────────
 
@@ -179,9 +179,6 @@ query TrackerChildren($id: String!, $after: String) {
     }
   }
 }`;
-
-const ISSUE_ID_QUERY = `
-query TrackerIssueId($id: String!) { issue(id: $id) { id team { id key } } }`;
 
 const STATES_QUERY = `
 query TrackerStates($teamId: String!) {
@@ -598,7 +595,7 @@ export function linearTracker(opts: LinearTrackerOptions): Tracker {
     signal?: AbortSignal,
   ): Promise<{ id: string; teamId: string }> {
     const data = record(
-      await transport(ISSUE_ID_QUERY, { id: key }, signal),
+      await transport(issueRead.ISSUE_ID_QUERY, { id: key }, signal),
       "data",
     );
     const issue = record(data.issue, `issue ${key}`);
@@ -703,7 +700,7 @@ export function linearTracker(opts: LinearTrackerOptions): Tracker {
     ),
 
     async getIssue(key) {
-      const issue = await issueOrNull(
+      const issue = await issueRead.issueOrNull(
         transport,
         issueQuery(estimates.fields),
         key,
@@ -732,9 +729,9 @@ export function linearTracker(opts: LinearTrackerOptions): Tracker {
     },
 
     async archiveStatus(key, signal) {
-      const issue = await issueOrNull(
+      const issue = await issueRead.issueOrNull(
         transport,
-        ARCHIVE_STATUS_QUERY,
+        issueRead.ARCHIVE_STATUS_QUERY,
         key,
         signal,
       );
@@ -1175,7 +1172,7 @@ export function linearTracker(opts: LinearTrackerOptions): Tracker {
       );
     },
 
-    ...relationOperations({ transport, pageAll, issueId: issueIdAndTeam }),
+    ...relationOperations({ transport, pageAll }),
   };
   return lf.linearFacets(tracker, opts.facets, estimates);
 }

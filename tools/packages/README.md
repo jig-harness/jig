@@ -198,7 +198,7 @@ package check. Build inputs may include shared source that ends up inside
 the bundle.
 
 `artifact-check.ts` holds a built artifact to an explicit file list of regular files
-and no directories. The app adds `favicon.svg`, `license.third-party.txt`, `manrope.ttf`, `relay.html`, `relay.js` and `styles.css` to
+and no directories. The app adds `apple-touch-icon.png`, `favicon.svg`, `icon-192.png`, `icon-512.png`, `icon-maskable-512.png`, `license.third-party.txt`, `manifest.webmanifest`, `manrope.ttf`, `relay.html`, `relay.js`, `styles.css` and `sw.js` to
 the usual `main.js` and `package.json`. The check rejects a manifest with
 scripts or dependencies, a build or proof tool, a `node_modules` directory, an
 import of any module not on a short
@@ -350,28 +350,31 @@ JIG_HUB_POSTGRES_TEST_URL=$(tools/packages/start-hub-postgres.sh) &&
     ./tools/packages/hub-connector-program.test.ts
 ```
 
-Each test clears and provisions the one database, so they cannot run side by
-side.
+Each walkthrough provisions and drops its own database. Walkthroughs can
+share the disposable PostgreSQL pair.
 
 `recovery-log/hub-start.test.ts` runs the Hub's start against the same server,
 and `recovery-log/postgres-checkpoint.test.ts` the log reads beneath it, each
 in databases that it creates and removes. They damage the log below the Hub's
 checkpoint, trigger each pause and start on a log of 400,000 entries, which
 takes about 30 seconds and a gigabyte of memory. Run them after the
-walkthroughs, which refuse a server that holds another database.
+walkthroughs: all of them at once can use up the server's 100 connections.
 
-The script never removes containers, and the walkthroughs need a fresh pair, so
-remove the pair after each run:
+Reuse the URL to run another walkthrough on the same pair. The setup script
+refuses an existing pair. Remove the containers to tear down the pair or before
+running setup again:
 
 ```sh
 docker rm -f jig-hub-postgres-primary jig-hub-postgres-standby
 docker network rm jig-hub-postgres
 ```
 
-`HUB_POSTGRES_NAME` (the `jig-hub-postgres` prefix above), `HUB_POSTGRES_PORT`
-(host port, default 57432), `HUB_POSTGRES_VERSION` (image tag) and
-`HUB_POSTGRES_DEADLINE_SECONDS` change the defaults. The cluster owner is
-`hub_owner`.
+Docker assigns a loopback host port, which the script includes in the URL.
+Set a distinct `HUB_POSTGRES_NAME` prefix for each concurrent pair and use that
+prefix in its cleanup commands. `HUB_POSTGRES_PORT` requests a specific host
+port. `HUB_POSTGRES_VERSION` sets the image tag and
+`HUB_POSTGRES_DEADLINE_SECONDS` sets the timeout for each wait. The cluster
+owner is `hub_owner`.
 
 ## Recovery gate
 

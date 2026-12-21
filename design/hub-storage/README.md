@@ -117,6 +117,8 @@ table leaves out.
 | `inventory-scan` | Scan boundary ID, in the source partition | The canonical scope | The `scope`, `grantRevision`, `issuedTo` (the host of the connector that asked, or null for the Hub's own scan), `baselineEvidenceRevision`, `issuedAtMs`, `expiresAtMs` and, in the revision that closes the enumeration, `completedAtMs`. `settling` is `mark` or `remove` while rows that the scan missed are left, else null | `OP-SRC-08` | `OP-SRC-08` |
 | `inventory-page` | Scan boundary ID, in the source partition, with the page sequence as revision | The canonical scope | The `presentIds` one page named, the `totalPages` it declared and whether it makes the enumeration `complete` | `OP-SRC-08` | `OP-SRC-08` |
 | `inventory-deletion` | Item, in its source partition | The scan boundary ID | The `scanBoundaryId`, `grantRevision`, the last `sourceRevision` and `evidenceRevision` of the deleted row, `verifiedAtMs` and `hubVerificationDigest` | `OP-SRC-08` | `OP-SRC-08`, and `OP-SRC-05` and `OP-SRC-06`, whose older reports cannot bring the item back |
+| `source-binding` | Repository or tracker namespace, in the directory partition | The owner's account or workspace, by its stable ID | One version of a [source binding](../../GLOSSARY.md#source-binding) that the hub keeps itself: `subject`, `record` (a `ModeRecord`, linked to the version before it) and the operating-system `actor`. No version is removed, because each one proves the next | `OP-ID-11`, through the operator's `bind-source` command | `OP-ID-11`, and the hub's decisions that offer work or admit a merge |
+| `source-owner` | Forge account or tracker workspace, in the directory partition | The owner's account or workspace, by its stable ID | The `owner`, the `recoveryEpoch` the operator last confirmed it in, the operating-system `actor`, `inRegistry` once the bindings went into a registry, which then alone answers for them, and `otherHubs`: by source, the instance ID of another hub that was seen there since the last confirmation | `OP-ID-11`, through the operator's `bind-source` command | `OP-ID-11`, and the hub's decisions that offer work or admit a merge |
 | [`chat-link`](../../GLOSSARY.md#chat-link) | Chat user in a workspace, in the directory partition | The linked principal | The `workspaceId`, optional `enterpriseId`, `chatUserId`, verified `forgeLogin`, `principalId`, `linkedAtMs` and optional `revokedAtMs` | `OP-EXT-02` | `OP-EXT-02` |
 
 ### Delivery family lifecycle
@@ -669,10 +671,11 @@ everything the work was offered on until then, because an attempt does not say
 which offer it took. A later offer, or an issue that moves, changes neither a
 stored fact nor its totals. A row without a boundary counts for all inputs of
 its work. A single row also needs a grant for the repositories its inputs
-belong to now. The history of an issue counts for the repository its
-current report names, also for the days before that report, and follows the
-issue when that changes. It gets a boundary of its own when the issue is
-deleted, and keeps the last repository by it.
+belong to now. Retained issue history counts for the repository its current
+report names, including days before that report. When the issue moves, only
+history that survives the purge rules below counts for the new repository.
+When the issue is deleted, its retained history keeps the last repository as
+its boundary.
 
 A fact can be counted in another one: a run in a parent run that includes its
 children, a claim in another claim of the same charge, or a proposal in the
@@ -717,9 +720,11 @@ log, under `measurement:` and the repository, so a restored copy applies it
 before it serves. From then on nothing of that time is shown or stored again,
 and upkeep removes the rows in steps. `measurement_erasure` says how far each
 purge has come. Erasing tracker history keeps only an event identity digest in
-`erased_tracker_event`. If the issue changes repositories, a later source read
-cannot restore the erased event. Every total with a part in the repository is withdrawn, months
-included. A day that is not stored yet gets its withdrawn totals before the
+`erased_tracker_event`. A move removes covered events that upkeep has yet to
+erase and records their identity digests too. The Hub uses those digests to
+reject the same events on later source reads, including in the new repository.
+Every total with a part in the repository is withdrawn, months included.
+A day that is not stored yet gets its withdrawn totals before the
 first row goes, or it would look whole afterwards. The recovery log keeps the
 images of the removed rows until its own retention ends.
 

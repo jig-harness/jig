@@ -1,3 +1,4 @@
+import { PULL_READINESS_QUERY } from "../../packages/protocol/src/merge-readiness.ts";
 import { strict as assert } from "node:assert";
 import { expect, test } from "bun:test";
 import { mergeGithub } from "../../packages/dispatcher/src/publisher/merge-github.ts";
@@ -6,7 +7,26 @@ import type {
   PublisherMergeRequest,
   PublisherMergeReply,
 } from "../../packages/protocol/src/contract/entry.ts";
-import { enrollmentScratch, openHost } from "./hub-enrollment-fixture.ts";
+import { HUB_SCHEMA_VERSION } from "../../packages/hub/src/storage/version.ts";
+import {
+  enrollmentScratch,
+  openHost,
+  signedBy,
+} from "./hub-enrollment-fixture.ts";
+import {
+  DAY,
+  manifestOf,
+  releaseKey,
+  revocationOf,
+  stepsBetween,
+  transitionOf,
+} from "./rolling-upgrade/files-fixture.ts";
+import {
+  installed,
+  next,
+  old,
+  operator,
+} from "./rolling-upgrade/hub-fixture.ts";
 import { ask, browser, frame, terms } from "./hub-viewer-requests.ts";
 import { ISSUE, openWork, PULL, storeWork } from "./hub-work-fixture.ts";
 import {
@@ -68,6 +88,134 @@ test("withdrawal and signed consumption serialize, and admission cannot replay",
       ).toMatchObject({ status: 200 });
     }
   }
+});
+
+test("a revoked package sends no merge", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const { headers, signed } = await configuredPublisher(scratch, hub);
+  const requestId = await newWish(hub, headers, "revoked");
+  const reserve = { step: "reserve", requestId, evidence: EVIDENCE } as const;
+  const { payload } = await signed(reserve);
+  const { reservation } = payload as { reservation: string };
+  const consume = { ...reserve, step: "consume", reservation } as const;
+  const release = releaseKey();
+  const hubDigest = `sha256:${"b".repeat(64)}`;
+  expect(
+    await hub.hub.addRolloutFiles({
+      files: [
+        release.revocation(revocationOf(1, { componentDigests: [hubDigest] })),
+      ],
+      hubDigest,
+      trust: { roots: [release.root], revocationMaxAgeMs: 1 },
+      actor: "operator",
+    }),
+  ).toMatchObject({ ok: true });
+  expect(await signed(consume)).toMatchObject({
+    status: 426,
+    payload: { code: "version-incompatible" },
+  });
+  expect(await signed(publisherPoll)).toMatchObject({ status: 200 });
+});
+
+test("no merge begins while the Hub is being replaced, and one under way goes on", async () => {
+  using scratch = enrollmentScratch();
+  const release = releaseKey();
+  const trust = { roots: [release.root], revocationMaxAgeMs: DAY };
+  await using hub = await openWork(scratch, {
+    rollout: () => ({
+      trust,
+      hubDigest: old.hub,
+      cleanStop: true,
+      compatible: new Set([old.dispatcher]),
+    }),
+  });
+  const { headers, signed, enrollment } = await configuredPublisher(
+    scratch,
+    hub,
+  );
+  const [source, target] = [old, next].map((packages, at) =>
+    manifestOf(packages, at + 1, HUB_SCHEMA_VERSION),
+  );
+  assert(source && target);
+  const transition = transitionOf(
+    source,
+    target,
+    stepsBetween(old, next, [HUB_SCHEMA_VERSION]),
+  );
+  const ok = { ok: true };
+  expect(
+    await hub.hub.addRolloutFiles({
+      ...{ ...operator, trust, hubDigest: old.hub },
+      files: [
+        release.manifest(source),
+        release.manifest(target),
+        release.freshness([]),
+        release.transition(transition),
+      ],
+    }),
+  ).toMatchObject(ok);
+  expect(
+    await signedBy(enrollment, hub.pin, scratch.clock, "/v1/hello", {
+      kind: "host.hello",
+      v: 2,
+      id: "hello",
+      payload: {
+        hostMode: "dispatcher",
+        packageDigest: old.dispatcher,
+        protocolVersions: [1],
+        capabilities: [],
+        ownerEligible: false,
+        installed: installed(old),
+      },
+    })(),
+  ).toMatchObject({ status: 200 });
+  expect(
+    await hub.hub.startRollout({
+      ...{ ...operator, trust, maxUnavailable: 1, approvedForMs: DAY },
+      transitionId: transition.transitionId,
+    }),
+  ).toMatchObject(ok);
+  const prepare = (handoverId: string) =>
+    hub.hub.prepareHandover({
+      ...{ ...operator, trust, handoverId },
+      toStep: "writer",
+    });
+  const requestId = await newWish(hub, headers, "handover");
+  const reserve = { step: "reserve", requestId, evidence: EVIDENCE } as const;
+  expect(await prepare("first")).toMatchObject(ok);
+  expect(await signed(reserve)).toMatchObject({ status: 426 });
+  expect(await hub.hub.abortHandover(operator)).toMatchObject(ok);
+  const openOf = (named: string) =>
+    hub.hub
+      .rolloutSnapshot()
+      ?.fleet.find((host) => host.enrollment.hostId === named)?.open;
+  const open = () => openOf(enrollment.hostId);
+  expect(open()).toBe(0);
+  // A host that sends a merge is not free to change its packages. One that did
+  // not get to it in time sends nothing.
+  await signed(reserve);
+  expect(open()).toBe(1);
+  scratch.advance(30_000);
+  expect(open()).toBe(0);
+  await keep(hub, scratch.clock.now(), { paths: ["src/widget.ts"] });
+  await signed(publisherPoll);
+  const { payload } = await signed(reserve);
+  const { reservation } = payload as { reservation: string };
+  expect(open()).toBe(1);
+  expect(await prepare("second")).toMatchObject(ok);
+  expect(
+    await signed({ ...reserve, step: "consume", reservation }),
+  ).toMatchObject({ status: 200 });
+  const { hostId } = await openHost(scratch, hub, "second").join();
+  expect([open(), openOf(hostId)]).toEqual([1, 0]);
+  await signed({
+    step: "settle",
+    requestId,
+    reservation,
+    outcome: { kind: "merged", mergeCommitSha: "c".repeat(40) },
+  });
+  expect(open()).toBe(0);
 });
 
 for (const lose of ["consume", "send"] as const) {
@@ -511,8 +659,16 @@ test("the governed parser and real publisher bind the same forge snapshot", asyn
     baseRef: { target: { oid: BASE, file: { object: policy } } },
     headRef: { target: { oid: HEAD, statusCheckRollup: null } },
   };
+  // The publisher's fixture keeps the earlier query response, without the tree.
+  const target = { ...clean.headRef.target, tree: { oid: "c".repeat(40) } };
+  const governed = {
+    ...clean,
+    ...(PULL_READINESS_QUERY.includes("headTreeRef:")
+      ? { headTreeRef: { target } }
+      : { headRef: { target } }),
+  };
   const { headers, signed } = await configuredPublisher(scratch, hub, [
-    clean,
+    governed,
     policy,
   ]);
   const requestId = await newWish(hub, headers, "forge-comparison");

@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 540" role="img" aria-labelledby="title description">
+<title id="title">Managed Hub architecture</title>
+<desc id="description">Relay requests work. The Hub checks authority and records decisions. The dispatcher launches an isolated worker. Only the publisher can send an admitted change to GitHub. Source evidence returns to the Hub.</desc>
+<defs>
+ <pattern id="grid" width="20" height="20" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1" fill="#203547"/></pattern>
+ <marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4 0 8Z" fill="#81ffe0"/></marker>
+ <marker id="return" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4 0 8Z" fill="#8acaff"/></marker>
+ <style>
+ text{font:16px Arial,sans-serif;fill:#a9bdce}
+ .title{font:bold 23px Arial,sans-serif;fill:#f4f9ff}
+ .key{font:bold 14px monospace;letter-spacing:2px;fill:#8acaff}
+ .edge{stroke:#81ffe0;stroke-width:2;fill:none;marker-end:url(#arrow)}
+ .back{stroke:#8acaff;stroke-dasharray:6 5;marker-end:url(#return)}
+ .glyph{stroke:#81ffe0;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+ </style>
+</defs>
+<rect width="1080" height="540" rx="18" fill="#08111c"/>
+<rect width="1080" height="540" rx="18" fill="url(#grid)"/>
+<rect x="352" y="46" width="700" height="294" rx="21" fill="#0b1824" stroke="#456075" stroke-dasharray="6 5"/>
+<text x="378" y="77" class="key">EXECUTION HOST</text>
+<text x="36" y="77" class="key">PRIVATE SERVICE</text>
+<g fill="#142837" stroke="#456075">
+ <rect x="34" y="105" width="232" height="94" rx="12"/>
+ <rect x="380" y="105" width="246" height="94" rx="12"/>
+ <rect x="777" y="105" width="246" height="94" rx="12"/>
+ <rect x="777" y="235" width="246" height="84" rx="12" fill="#0e282c" stroke="#81ffe0"/>
+ <rect x="34" y="381" width="232" height="100" rx="12"/>
+ <rect x="777" y="381" width="246" height="100" rx="12"/>
+</g>
+<path class="edge" d="M266 152H380"/>
+<path class="edge" d="M626 152H777"/>
+<path class="edge" d="M900 199V235"/>
+<path class="edge" d="M900 319V381"/>
+<path class="edge" d="M150 381V199"/>
+<path class="edge" d="M230 199V267Q230 277 240 277H777"/>
+<path class="edge back" d="M777 433H399Q383 433 383 449V484Q383 495 372 495H27Q16 495 16 484V179Q16 167 28 167H34"/>
+<g class="glyph">
+ <path d="M57 134l13-8 13 8v16l-13 8-13-8zM57 134l13 8 13-8M70 142v16"/>
+ <path d="M402 130h31v23h-31zM409 137l5 5-5 5M419 147h7"/>
+ <path d="M799 136v-7h8m15 0h8v7m0 10v8h-8m-15 0h-8v-8m10-4 5-5 5 5-5 5z"/>
+ <path d="M799 267v-10l15-5 15 5v10q0 11-15 17-15-6-15-17zM807 267l5 5 9-10"/>
+ <path d="M55 405h30v23H55zM55 412h30M61 420h10"/>
+ <circle cx="805" cy="408" r="4"/><circle cx="805" cy="429" r="4"/><circle cx="826" cy="408" r="4"/><path d="M805 412v13m21-13q0 9-21 9"/>
+</g>
+<text class="title" x="98" y="150">Hub</text><text x="54" y="180">Schedule and record</text>
+<text class="title" x="447" y="150">Dispatcher</text><text x="401" y="180">Check local capacity</text>
+<text class="title" x="845" y="150">Worker</text><text x="798" y="180">No write credentials</text>
+<text class="title" x="844" y="275">Publisher</text><text x="798" y="303">Check and send once</text>
+<text class="title" x="99" y="427">Relay</text><text x="55" y="459">Authorized viewer</text>
+<text class="title" x="844" y="427">GitHub</text><text x="798" y="459">Branch and pull request</text>
+<g text-anchor="middle">
+ <text x="322" y="140">Offer</text><text x="701" y="140">Run task</text>
+ <text x="543" y="264" style="fill:#81ffe0">Admit one specific write</text>
+ <text x="552" y="420" style="fill:#8acaff">Verify source evidence</text>
+</g>
+<text x="915" y="222">Proposal</text><text x="915" y="357">Write</text><text x="46" y="296">Request</text>
+<text x="36" y="518" class="key">JIG  /  MANAGED MODE</text>
+<text x="1023" y="518" text-anchor="end">Arrows show responsibility, independent of connection direction.</text>
+</svg>

@@ -12,7 +12,11 @@ import {
   viewerReplyLimit,
   writeRequest,
 } from "@jig/protocol/bindings/cli";
-import type { ErrorEnvelope, ViewerHelloReply } from "@jig/protocol/contract";
+import {
+  type ErrorEnvelope,
+  type ViewerHelloReply,
+  WORK_TIMING_ACCEPT,
+} from "@jig/protocol/contract";
 import { cliRequest, requestProblem } from "./arguments.ts";
 
 type Route = keyof CliCalls;
@@ -222,7 +226,7 @@ export function connectHub(
         method,
         ...(body ? { body } : {}),
         headers: {
-          accept: "application/json",
+          accept: WORK_TIMING_ACCEPT,
           authorization: `Bearer ${token}`,
           ...(body ? { "content-type": "application/json" } : {}),
           ...(instance === undefined ? {} : { "x-jig-instance-id": instance }),

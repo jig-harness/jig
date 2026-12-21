@@ -19,7 +19,8 @@ This design extends [plan items 33, 42 and 49](plan.md). Its chapters cover
 The [technology studies](hub-stack/README.md) distinguish the contracts
 to carry into implementation from the libraries still under evaluation.
 The [hub guide](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/hub/README.md) describes the released service.
-The proposal changes no installed behavior.
+For current behavior, see [Hub architecture and access](../docs/architecture/hub.md)
+and [Operating the Hub](../docs/runbooks/hub.md).
 
 ## What a team chooses
 
@@ -168,8 +169,8 @@ that release active for managed work until the local launcher has verified
 the manifest's compatible harness and plugin pair. An offline installation
 keeps its previously verified local mode and refuses only the managed
 operations it cannot prove compatible; it can opt in later by installing a
-complete tested set. Supporting mixed releases would require a separate
-decision.
+complete tested set. The [rolling upgrade proposal](hub-rolling-upgrades.md)
+applies only after Hub 1.0 activation.
 
 Back up hub state before migrations. Block an older binary that cannot
 read the migrated schema or pending work. Require a proven reverse
@@ -398,6 +399,45 @@ field added to a closed message, so it needs
 
 ### Who may publish
 
+Each source has exactly one place that says which hub works it, its
+[source binding](../GLOSSARY.md#source-binding). An owner starts
+without a registry: the hub keeps the binding in its own store, and one
+command makes it. An owner who wants the rule enforced from outside the
+hub adds a registry, at the start or later
+([ADR-0035](../docs/adr/ADR-0035-a-hub-keeps-its-bindings-until-an-owner-adds-a-registry.md)).
+
+**In the hub's store.** Record each binding with the same fields, generations
+and links as a registry, so that it can move into one with its history. Each
+change is a decision in the hub's [recovery log](hub-storage/README.md). This
+excludes nobody outside the hub: neither a second hub nor one
+restored from an old backup. So pause every such owner after a restore,
+until the operator confirms that no other hub works for it. A confirmation
+counts for one [recovery epoch](../GLOSSARY.md#recovery-epoch). While an owner is
+paused, read none of its sources, offer no work and admit no merge. Before the
+first binding, check that the owner keeps no conventional registry, and refuse if
+the forge gives no clear answer.
+
+Detect a second hub where it costs no request. The publisher ends each pull
+request it opens with a hidden comment that names its hub. A hub that reads the
+mark of another one in a source its own store binds stops that source, until
+the operator confirms the owner again. Count only a pull request from a branch the
+publisher names, in the repository itself, opened after the binding and after the
+last confirmation. This is a detection, not an exclusion: it comes after the
+other hub's first publication, and anyone who may edit the pull request can write
+or remove the mark. So a mark may stop a source and never start one.
+
+**In a registry.** Once the operator's configuration names a registry for an
+owner, only the registry counts for that owner. When it is missing, unreadable
+or silent about a source, the hub does not work the source. It never falls back
+to its store. One command moves an owner's bindings there. The hub first
+records in its store that a registry now decides for this owner, with no work of the
+owner open. Then the operator's own process writes the missing versions in one
+conditional update. Running it again completes a move that ended between the two.
+The hub records the same when a named registry answers with a version that its
+store does not hold, for example a transfer to another hub.
+That record stays: without the configured registry the owner's sources wait. Only an
+explicit command, which warns about what is lost, ends it. The rest of this section describes the registry.
+
 Keep mode history under the repository owner's control at the forge,
 outside the default branch, checkout and hub backups. Key it by stable
 forge and repository IDs. Require a protected, append-only record whose
@@ -407,11 +447,13 @@ protected repository with an independently anchored sequence. Discover
 the registry from trusted forge configuration, never the checkout.
 Verify continuity and current coverage for the repository ID, even
 after a rename or transfer. A missing file or denied lookup proves
-nothing. Refuse managed activation without these guarantees.
+nothing. Refuse to activate from a registry without these guarantees.
 
 Every entry point, including a fresh clone, checks this record before
-publication. A complete source read proving no enrollment permits local
-work without a hub. A source that has never allowed managed activation
+publication. A binding in a hub's store is not visible to it. It sees only the
+mark on an open pull request, and refuses then. Before that, a person who
+works locally in such a repository must know that the hub works there too. A
+complete source read proving no enrollment permits local work without a hub. A source that has never allowed managed activation
 can establish that fact for its entire namespace. Once enrolled,
 require both the record and protected
 policy to agree on the pinned hub and [authority generation](../GLOSSARY.md#authority-generation).
@@ -667,7 +709,8 @@ change, [record it outside the restore set](hub-data.md#storage-and-retention).
 After a new or restored database, quarantine grants for at least six
 minutes (the five-minute lease plus drain margin). Fence the old
 coordinator, advance the generation and reconcile outstanding work and
-authority records before resuming. Elapsed time proves neither process
+authority records before resuming. An owner whose bindings are in the hub's
+store also waits for [the operator's confirmation](#who-may-publish). Elapsed time proves neither process
 exit nor write completion. If authority history is unavailable, stay
 paused.
 

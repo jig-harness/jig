@@ -3,7 +3,9 @@
 // pull request, and then the next issue does. Whatever is killed, stopped or
 // held on the way, there are never two agents, two pushes or two pull requests.
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { writeSignIn } from "./harness/codex-account.ts";
 import { eventually, hasUserManager } from "./dispatcher-host-fixture.ts";
 import { type FirstRun, openFirstRun } from "./first-run-fixture.ts";
 import { skipsIsolation } from "./harness/isolated-host.ts";
@@ -78,15 +80,16 @@ async function withFirstRun(
     program: Program,
   ) => Promise<void>,
   baseBranch?: string,
+  extra?: Parameters<typeof openFirstRun>[3],
 ) {
   await withProgram(async (program: Program) => {
     const { config, clock } = program;
-    await using world = await openFirstRun(suite, program);
+    await using world = await openFirstRun(suite, program, {}, extra);
     const { sources } = world;
     if (baseBranch !== undefined)
       for (const repo of sources.github.repositories)
         Object.assign(repo, { baseBranch });
-    const anchor = await provisionAnchor(postgres ?? "");
+    await using anchor = await provisionAnchor(postgres ?? "");
     writeFileSync(config.recoveryUrlFile, anchor.writer);
     writeFileSync(config.recoveryOperatorUrlFile, anchor.operator);
     program.run("provision", { sources });
@@ -107,10 +110,38 @@ async function withFirstRun(
   });
 }
 
+const withLimitedCodex = (run: Parameters<typeof withFirstRun>[0]) => {
+  const signIn = join(suite.scratch, "limited-codex");
+  mkdirSync(signIn, { mode: 0o700 });
+  writeSignIn(signIn, {
+    limits: {
+      ordinaryUsageAllowed: false,
+      rateLimits: {
+        secondary: {
+          usedPercent: 100,
+          resetsAt: Math.ceil(Date.now() / 1_000) + 3600,
+        },
+      },
+    },
+  });
+  return withFirstRun(run, undefined, {
+    tools: ["claude-code", "codex"],
+    runner: {
+      name: "limited",
+      kind: "codex",
+      model: "gpt-6.2-sol",
+      procedure: "do-item",
+      minutes: 5,
+      slots: 1,
+      signIn,
+    },
+  });
+};
+
 test.skipIf(isSkipped)(
   "take an issue from dispatch to one draft pull request, and then the next issue",
   async () => {
-    await withFirstRun(async (world, serve) => {
+    await withLimitedCodex(async (world, serve) => {
       const { forge } = world;
       const waits = (issue: number) =>
         world
@@ -136,7 +167,16 @@ test.skipIf(isSkipped)(
         expect(await world.event("started", 12)).toMatchObject({
           runner: "claude",
         });
-        expect(world.passedOver()).toEqual(["unsigned"]);
+        const events = world.events();
+        const claim = events.findIndex(({ event }) => event === "claimed");
+        expect(events.slice(0, claim)).toContainEqual(
+          expect.objectContaining({
+            event: "runner-skipped",
+            runner: "limited",
+            why: "limit",
+          }),
+        );
+        expect(world.passedOver()).toEqual(["unsigned", "limited"]);
         expect(world.ghEnvironment()).not.toContain(SIGN_IN);
         await world.control("hold", 12);
         world.approve(proposal);
@@ -335,7 +375,71 @@ test.skipIf(isSkipped)(
   SLOW,
 );
 
+test.skipIf(isSkipped)(
+  "a result that waits for approval outlives a restart of the dispatcher",
+  async () => {
+    await withFirstRun(async (world, serve) => {
+      const { forge } = world;
+      await serve(async () => {
+        await world.enroll();
+        world.startUnit();
+        await world.event("following");
+
+        // It is approved after two restarts.
+        world.openIssue(12);
+        plan(world, "The sample, approved after.\n");
+        await world.dispatch(12);
+        await world.waiting(12, "approval");
+        await world.whileStopped(() => undefined);
+        await world.event("recovered", 12);
+        await world.waiting(12, "approval");
+        world.restartUnit();
+        await world.event("recovered", 12, 2);
+        const proposal = await world.waiting(12, "approval");
+        expect(world.locks(12).length).toBeGreaterThan(0);
+        expect(forge.pushes).toBe(0);
+        world.approve(proposal);
+        await world.event("released", 12);
+        expect(started()).toBe(1);
+
+        // It is approved while no dispatcher runs.
+        world.openIssue(13);
+        plan(world, "The sample, approved between.\n");
+        await world.dispatch(13);
+        const between = await world.waiting(13, "approval");
+        await world.whileStopped(() => world.approve(between));
+        await world.event("released", 13);
+
+        for (const issue of [12, 13]) {
+          expect(world.attempts(issue)).toEqual(["completed"]);
+          expect(world.effects(issue)).toEqual([
+            "1 launch settled",
+            "1 git.push confirmed-applied",
+            "1 forge.write confirmed-applied",
+          ]);
+        }
+        expect(started()).toBe(1);
+        expect(forge.pushes).toBe(2);
+        expect(forge.pulls).toHaveLength(2);
+        expect(world.unpublished()).toEqual([]);
+
+        // It is stopped while no dispatcher runs.
+        world.openIssue(14);
+        plan(world, "The sample, stopped between.\n");
+        await world.dispatch(14);
+        await world.waiting(14, "approval");
+        await world.whileStopped(() => world.control("stop", 14));
+        await world.event("released", 14);
+        expect(world.attempts(14)).toEqual(["released:stopped"]);
+        expect(forge.pushes).toBe(2);
+      });
+    });
+  },
+  SLOW,
+);
+
 const recoveryCuts = [
+  ["before the push was admitted", "beforeConsume", "published"],
   ["before the push", "beforePush", "missing"],
   ["after the push", "afterPush", "published"],
   ["after the forge accepted the draft", "afterPull", "published"],
@@ -400,7 +504,9 @@ test.skipIf(isSkipped).each(recoveryCuts)(
           world.openIssue(issue);
           plan(world, "The approved change.\n", false, baseBranch);
           await world.dispatch(issue);
-          world.approve(await world.waiting(issue, "approval"));
+          const proposal = await world.waiting(issue, "approval");
+          if (cut === "beforeConsume") world.killRoundPushBefore("consume");
+          world.approve(proposal);
           await world.event("recovered", issue);
 
           if (cut === "afterPull") {
@@ -451,6 +557,7 @@ test.skipIf(isSkipped).each(recoveryCuts)(
             expect(world.attempts(issue)).toEqual(["completed"]);
             expect(world.effects(issue)).toEqual([
               "1 launch settled",
+              ...(cut === "beforeConsume" ? ["1 git.push abandoned"] : []),
               "1 git.push confirmed-applied",
               ...(outcome === "held" ? ["1 forge.write confirmed-absent"] : []),
               "1 forge.write confirmed-applied",

@@ -145,3 +145,30 @@ console.log(answer);
 export function withPath(bin: string): string {
   return `${bin}${delimiter}${process.env.PATH ?? ""}`;
 }
+
+/** Commit an empty change with `subject` to the scratch repository. */
+export function commit(dir: string, subject: string): void {
+  git(dir, "commit", "-q", "--allow-empty", "-m", subject);
+}
+
+/**
+ * Give a scratch repository an origin remote that is never contacted, its
+ * remote-tracking branches (each at HEAD unless a commit is given) and an
+ * origin/HEAD naming `head`.
+ */
+export function withOrigin(
+  dir: string,
+  branches: Record<string, string | null>,
+  head?: string,
+): void {
+  git(dir, "remote", "add", "origin", "https://example.invalid/web.git");
+  for (const [name, at] of Object.entries(branches))
+    git(dir, "update-ref", `refs/remotes/origin/${name}`, at ?? "HEAD");
+  if (head !== undefined)
+    git(
+      dir,
+      "symbolic-ref",
+      "refs/remotes/origin/HEAD",
+      `refs/remotes/origin/${head}`,
+    );
+}

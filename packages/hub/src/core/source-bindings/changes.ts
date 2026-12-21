@@ -11,7 +11,9 @@ import { descendsFrom, MAX_SEGMENT_COMMITS } from "./history.ts";
 import {
   type DrainedRemoval,
   type ModeRecord,
+  sameTrackerBinding,
   serializeModeRecord,
+  type TrackerBinding,
 } from "./mode-record.ts";
 import { isOid, type Pass, write } from "./reader.ts";
 import { messageOf, refuse, refuseStale } from "./refusals.ts";
@@ -28,6 +30,7 @@ export interface ActivationInput {
   /** The generation the caller expects to receive; the next one when absent. */
   authorityGeneration?: number;
   unresolvedSends: number;
+  trackerBinding?: TrackerBinding;
 }
 
 export interface TransferInput {
@@ -36,6 +39,7 @@ export interface TransferInput {
   expectedGeneration: number;
   drained: boolean;
   unresolvedSends: number;
+  trackerBinding?: TrackerBinding;
 }
 
 export interface RemovalInput {
@@ -61,10 +65,15 @@ export type SwapAnswer =
   | { failed: string; cause?: unknown };
 
 /** The record that follows `state`'s at the next generation, linked to its latest version. */
-function nextRecord(
-  state: SubjectState,
+export function nextRecord(
+  state: Pick<SubjectState, "latest" | "recordDigest"> & {
+    readonly binding: Pick<VerifiedBinding, "authorityGeneration">;
+  },
   nowMs: number,
-  fields: Pick<ModeRecord, "mode" | "pinnedInstanceId" | "drainedRemoval">,
+  fields: Pick<
+    ModeRecord,
+    "mode" | "pinnedInstanceId" | "drainedRemoval" | "trackerBinding"
+  >,
 ): ModeRecord {
   const generation = state.binding.authorityGeneration + 1;
   if (!Number.isSafeInteger(generation))
@@ -75,7 +84,7 @@ function nextRecord(
     refuse(
       `clock-behind-registry: this clock reads ${nowMs}, before the record's ${state.latest.updatedAtMs}`,
     );
-  const { drainedRemoval, ...rest } = fields;
+  const { drainedRemoval, trackerBinding, ...rest } = fields;
   return {
     schemaVersion: 1,
     ...rest,
@@ -83,6 +92,7 @@ function nextRecord(
     updatedAtMs: nowMs,
     priorDigest: state.recordDigest,
     ...(drainedRemoval === undefined ? {} : { drainedRemoval }),
+    ...(trackerBinding === undefined ? {} : { trackerBinding }),
   };
 }
 
@@ -119,6 +129,9 @@ export function activation(input: ActivationInput): Change {
       const next = nextRecord(state, nowMs, {
         mode: "managed",
         pinnedInstanceId: input.instanceId,
+        ...(input.trackerBinding === undefined
+          ? {}
+          : { trackerBinding: input.trackerBinding }),
       });
       if (
         input.authorityGeneration !== undefined &&
@@ -139,9 +152,12 @@ export function transfer(input: TransferInput): Change {
     lost: "lost-transfer",
     plan(state, nowMs) {
       requireHeldBy(state, input.fromInstanceId, input.expectedGeneration);
+      const trackerBinding =
+        input.trackerBinding ?? state.latest?.trackerBinding;
       return nextRecord(state, nowMs, {
         mode: "managed",
         pinnedInstanceId: input.toInstanceId,
+        ...(trackerBinding === undefined ? {} : { trackerBinding }),
       });
     },
   };
@@ -175,7 +191,8 @@ function landed(binding: VerifiedBinding, next: ModeRecord): boolean {
     binding.mode === next.mode &&
     binding.authorityGeneration === next.authorityGeneration &&
     (binding.mode === "unmanaged" ||
-      binding.pinnedInstanceId === next.pinnedInstanceId)
+      (binding.pinnedInstanceId === next.pinnedInstanceId &&
+        sameTrackerBinding(binding.trackerBinding, next.trackerBinding)))
   );
 }
 
@@ -187,11 +204,17 @@ function unchanged(before: SubjectState, after: SubjectState): boolean {
   );
 }
 
-/** Writes `files` as one commit on `parent` and swaps the branch conditionally. */
+/** Writes `files` as one commit on `parent` and swaps the branch to it, only while
+ * the branch is still at `expected`, which is the parent when left out. */
 export async function swapFiles(
   registry: Registry,
   pass: Pass,
-  input: { parent: string; files: Record<string, string>; message: string },
+  input: {
+    parent: string;
+    expected?: string;
+    files: Record<string, string>;
+    message: string;
+  },
 ): Promise<{ commit: string; answer: SwapAnswer }> {
   const written = await write(pass, () =>
     registry.store.writeCommit({
@@ -208,7 +231,11 @@ export async function swapFiles(
     );
   const commit = written.value;
   const swapped = await write(pass, () =>
-    registry.store.updateRef(pass.branch, commit, input.parent),
+    registry.store.updateRef(
+      pass.branch,
+      commit,
+      input.expected ?? input.parent,
+    ),
   );
   if (!swapped.ok) {
     if (swapped.error instanceof RegistryDeniedError)
@@ -242,10 +269,13 @@ function swap(
   });
 }
 
-/** Refuses a change when one more commit would make the segment too long to read, for a later checkpoint too. */
-function requireRoom({ chain, checkpoint }: SubjectState): void {
+/** Refuses a change when its commits would make the segment too long to read, for a later checkpoint too. */
+export function requireRoom(
+  { chain, checkpoint }: Pick<SubjectState, "chain" | "checkpoint">,
+  adding = 1,
+): void {
   const commits = chain.length - (checkpoint === null ? 0 : 1);
-  if (commits >= MAX_SEGMENT_COMMITS)
+  if (commits + adding > MAX_SEGMENT_COMMITS)
     refuse(
       `checkpoint-required: the registry holds ${commits} commits since its ${checkpoint === null ? "start" : "latest checkpoint"}, and takes no change until a checkpoint is written`,
     );

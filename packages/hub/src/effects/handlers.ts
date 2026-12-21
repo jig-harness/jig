@@ -55,6 +55,7 @@ function requestRefusal(code: StorageRefusal): RequestRefusal {
     "already-consumed": "already-consumed",
     "key-reused": "key-reused",
     "grant-stale": "grant-stale",
+    "combination-refused": "version-incompatible",
     "reconciliation-proof-invalid": "reconciliation-proof-invalid",
     "escalation-required": "reconciliation-proof-invalid",
     // The storage found no unsettled effect of this host under these names.

@@ -22,16 +22,23 @@ export {
   configuredSource,
   createBoundScope,
 } from "./bound-scope.ts";
+export { subjectPartition } from "./targets.ts";
 export {
   type ScheduleOptions,
   type SourceSchedule,
   startSourceSchedule,
 } from "./schedule.ts";
 export {
+  type BindingPlace,
   type BindingScopeOptions,
   createBindingScope,
+  createStoreScope,
   type ScopeAnswer,
   type SourceScope,
+  type StoredScope,
+  ANOTHER_HUB,
+  REGISTRY_REQUIRED,
+  UNCONFIRMED,
 } from "./scope.ts";
 export type {
   GovernedSource,
@@ -78,3 +85,4 @@ export {
   type ScanResult,
   type ScanStorage,
 } from "./inventory-scan.ts";
+export type { HubMark } from "./github-hub-mark.ts";

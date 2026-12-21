@@ -20,9 +20,17 @@ const CHANGES = ["pickup.execute", ...REPAIRS];
 
 const deadlineAtMs = Date.UTC(2026, 0, 2, 3, 4, 5);
 
+const MERGED = { mergeSha: "a".repeat(40), owedArms: ["tracker"] };
+
 const told = (kind: string, procedure = "do-item", places = {}): string =>
   orderPrompt(
-    { kind, payload: { execution: { procedure, deadlineAtMs } } } as Order,
+    {
+      kind,
+      payload: {
+        execution: { procedure, deadlineAtMs },
+        ...(kind === "followup.execute" ? MERGED : {}),
+      },
+    } as unknown as Order,
     {
       ...{ snapshot: "/s.json", outputDir: "/out", pluginRoot: "/plugin" },
       ...places,
@@ -85,14 +93,57 @@ describe("how an agent is told to work", () => {
       const asks = (prompt: string) =>
         [
           "without your change and see it fail",
+          "Fix every regression your change causes",
           "each command with its result",
         ].map((part) => prompt.includes(part));
       const changes = CHANGES.includes(kind);
-      expect(asks(told(kind))).toEqual([changes, changes]);
+      expect(asks(told(kind))).toEqual([changes, changes, changes]);
       expect(asks(told(kind, "do-item", { readOnly: true }))).toEqual([
         false,
         false,
+        false,
       ]);
+    },
+  );
+
+  test.each(CHANGES)(
+    "an isolated %s leaves full gates to CI even if its repository requires them before publishing",
+    (kind) => {
+      const prompt = told(kind, "do-item", { isIsolated: true });
+      expect(prompt).toContain("Leave the full gates to CI");
+      expect(prompt).toContain(
+        "even when repository instructions require them before a push",
+      );
+      expect(prompt).toContain("ratchet");
+    },
+  );
+
+  test.each(CHANGES)(
+    "an isolated %s still runs what its repository requires beside the full gates",
+    (kind) => {
+      const prompt = told(kind, "do-item", { isIsolated: true });
+      expect(prompt).toContain(
+        "Every other check the repository requires for what you changed still applies",
+      );
+      expect(prompt).toContain("If the repository has no CI");
+      expect(prompt).toContain("name each required check you left to CI");
+      expect(prompt).toContain("long enough for the command to finish");
+      expect(prompt).toContain("timeout --kill-after=10s 300s");
+    },
+  );
+
+  test.each(Object.keys(ORDER_KINDS))(
+    "only a review round explains when the replies of %s are published",
+    (kind) => {
+      const prompt = told(kind);
+      expect(
+        prompt.includes(
+          "Your replies are posted after any patch from the round has been pushed",
+        ),
+      ).toBe(kind === "review.respond");
+      expect(prompt.includes("Do not say the fix is unpushed")).toBe(
+        kind === "review.respond",
+      );
     },
   );
 

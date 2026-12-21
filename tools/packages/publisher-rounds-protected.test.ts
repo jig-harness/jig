@@ -75,10 +75,11 @@ test("review, check and reply-only rounds with no protected file publish without
   });
   expect(
     await replyHost
-      .start({ settings: { dashboardApproval: true } })
+      .start({ settings: { dashboardApproval: true, resolveThreads: [REPO] } })
       .publish(repReq),
   ).toEqual(published);
   expect(replyHost.forge.threadReplies).toHaveLength(1);
+  expect(replyHost.forge.threadResolved).toBe(false);
   expect(replyHost.reports[0]?.idempotencyKey).toEndWith(":unasked");
 });
 
@@ -311,9 +312,13 @@ test("an unasked round reads the policy again before each reply", async () => {
   expect(host.forge.threadReplies).toEqual([]);
 });
 
-test.each([true, false])(
-  "a round answers its review once GitHub shows the round's own push (approval %p)",
-  async (approval) => {
+test.each([
+  [true, true],
+  [false, true],
+  [false, false],
+])(
+  "a round answers its review once GitHub shows its push (approval %p, resolve %p)",
+  async (approval, resolve) => {
     await using host = publisherScratch();
     const pull = openPull(host, protecting(approval ? "docs/**" : ""));
     const request = roundRequest(host, {
@@ -325,14 +330,24 @@ test.each([true, false])(
     Object.assign(shown ?? {}, { recordedHeadSha: pull.headSha });
     host.onWait((count) => {
       expect(host.forge.threadReplies).toEqual([]);
+      expect(host.forge.threadResolved).toBe(false);
       if (count === 2)
         Object.assign(shown ?? {}, { recordedHeadSha: undefined });
     });
     expect(
-      await host.start({ settings: { approval } }).publish(request),
+      await host
+        .start({
+          settings: { approval, resolveThreads: resolve ? [REPO] : [] },
+        })
+        .publish(request),
     ).toEqual(published);
-    expect(host.effects.handOvers).toEqual(["git.push", "forge.write"]);
+    expect(host.effects.handOvers).toEqual(
+      resolve
+        ? ["git.push", "forge.write", "forge.write"]
+        : ["git.push", "forge.write"],
+    );
     expect(host.forge.threadReplies).toHaveLength(1);
+    expect(host.forge.threadResolved).toBe(resolve);
   },
 );
 
