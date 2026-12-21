@@ -421,6 +421,22 @@ held the prior grant has applied the new one. If the command fails with
 the prior grant admits nothing, and the next start finishes it. Run the command
 again to see it confirmed.
 
+## Compare models by kind of work
+
+Run `bun main.js model-performance hub.json` on the Hub. Its administration
+socket returns one row per model and kind of work for launches in the past
+28 days. The report counts each attempt once and marks samples below 30 as
+`too few`. It uses a model reported in token evidence when available and
+counts configured-model fallbacks separately. A run with several reported
+models counts once under a null model and increments `mixedModelAttempts`.
+
+`mergedShare` uses the attempts with known outcomes and includes failed pickups
+that published nothing. Open or unverified pulls have an unknown outcome.
+`medianRounds` uses settled pulls opened by the Hub, including pulls with zero
+repair launches. `medianMinutes` uses recorded agent start and exit times.
+An unavailable median or share is `null`. The report has no per-attempt
+identifiers, runner names, credentials or prompt text.
+
 ## Offer an issue to a host
 
 An administrator offers one GitHub issue to an enrolled host:

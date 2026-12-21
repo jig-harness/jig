@@ -303,6 +303,7 @@ async function serve(
     },
     {
       ...identity.administration,
+      modelPerformance: authority.modelPerformance,
       bindings: intake?.bindings,
       rollout: createRolloutCommands(authority, rollout, hubDigest),
       dispatch: createDispatch({

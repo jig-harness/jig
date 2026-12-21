@@ -53,6 +53,7 @@ import {
 } from "./hosts.ts";
 import { joinOperations } from "./joins.ts";
 import { measurementOperations } from "./measurement/index.ts";
+import { modelPerformanceOperations } from "./measurement/model-performance.ts";
 import { purgedThrough } from "./purged.ts";
 import { hostLoadOperations } from "./host-load.ts";
 import { lapseOperations } from "./lapse.ts";
@@ -583,7 +584,12 @@ export async function recoverHubStorage(
   return success(
     Object.assign(
       connectors,
-      Object.assign(decisions, effects, measured),
+      Object.assign(
+        decisions,
+        effects,
+        measured,
+        modelPerformanceOperations(read, now),
+      ),
       Object.assign(
         hosts,
         Object.assign(

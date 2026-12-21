@@ -50,6 +50,7 @@ export type Operations = Administration & {
   readonly dispatch?: Dispatch;
   readonly bindings?: SourceBindingCommands | undefined;
   readonly rollout?: RolloutCommands;
+  readonly modelPerformance?: () => unknown;
 };
 
 const ISSUE = /^([a-z0-9._-]+\/[a-z0-9._-]+)#([1-9]\d{0,8})$/;
@@ -71,6 +72,11 @@ const commands: Readonly<
   Record<string, (operations: Operations, input: Input) => unknown>
 > = {
   ...viewerCommands,
+  "model-performance": (operations) => {
+    if (!operations.modelPerformance)
+      throw new InvalidCommand("unknown command");
+    return operations.modelPerformance();
+  },
   dispatch: (operations, input) => {
     if (!operations.dispatch)
       throw new RefusedCommand(
