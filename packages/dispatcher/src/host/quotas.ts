@@ -86,8 +86,17 @@ const accountOf = (runner: Runner) =>
   accountKey(runner, runner.quotaSource ?? runner.signIn);
 
 /** Opaque digest of the account a runner reads quotas from, safe to store on disk. */
-export function accountDigest(runner: Runner): string {
-  return createHash("sha256").update(accountOf(runner)).digest("hex");
+export function accountDigest(
+  runner: Runner,
+  unitSignIn?: Readonly<Record<string, string>>,
+): string {
+  const credential =
+    runner.quotaSource ??
+    runner.signIn ??
+    (runner.kind === "codex" ? unitSignIn?.CODEX_HOME : undefined);
+  return createHash("sha256")
+    .update(accountKey(runner, credential))
+    .digest("hex");
 }
 
 function isWindow(value: unknown): value is Window {

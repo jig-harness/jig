@@ -185,10 +185,12 @@ export function openRunners(options: RunnersOptions) {
   const { config, unitSignIn, forEvery = {}, clock, log, changed } = options;
   for (const runner of config.runners) reportModelPolicy(runner, log);
   const shared = sharedQuota(clock);
+  const keyOf = (runner: Runner) => accountDigest(runner, unitSignIn);
   const budgets = accountBudgets(config.runners, {
     ...(config.state && config.instance
       ? { storage: { state: config.state, instance: config.instance } }
       : {}),
+    unitSignIn,
     log,
   });
   const skips = new Map<Runner, Skip & { readonly stamp: string }>();
@@ -395,7 +397,9 @@ export function openRunners(options: RunnersOptions) {
 
   const measuredAt = new Map<string, number>();
   async function measure(runner: Runner, env: Env, signal: AbortSignal) {
-    measuredAt.set(accountDigest(runner), clock.now());
+    const atMs = clock.now();
+    measuredAt.set(keyOf(runner), atMs);
+    budgets.recordAttempt(runner, atMs);
     const seen = await seeLimits(runner, env, signal);
     if (seen?.readAtMs !== undefined)
       budgets.remember(runner, seen, seen.readAtMs);
@@ -417,7 +421,10 @@ export function openRunners(options: RunnersOptions) {
     (Boolean(runner.quotaSource) || isCodexRunner(runner.kind));
 
   function isIdleReadDue(runner: Runner, key: string, nowMs: number): boolean {
-    const last = measuredAt.get(key) ?? budgets.lastReadAt(runner, nowMs);
+    const last =
+      measuredAt.get(key) ??
+      budgets.lastAttemptAt(runner, nowMs) ??
+      budgets.lastReadAt(runner, nowMs);
     return last === undefined || nowMs - last >= IDLE_READ_MS;
   }
 
@@ -445,7 +452,7 @@ export function openRunners(options: RunnersOptions) {
       for (const runner of config.runners) {
         if (signal.aborted) break;
         if (!canRefreshBudget(runner)) continue;
-        const key = accountDigest(runner);
+        const key = keyOf(runner);
         if (seenAccounts.has(key)) continue;
         seenAccounts.add(key);
         if (!isIdleReadDue(runner, key, clock.now())) continue;

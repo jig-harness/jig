@@ -563,3 +563,100 @@ test("corrupt persisted account budget file is ignored safely", () => {
     windows: [],
   });
 });
+
+test("failed read attempt timestamp persists across quick restarts without replacing prior readings", async () => {
+  const dir = join(scratch, "failed-attempt-throttle");
+  const codexHome = join(dir, "codex");
+  mkdirSync(codexHome, { recursive: true, mode: 0o700 });
+  let nowMs = 1_766_380_000_000;
+  const clock = { now: () => nowMs, sleep: () => Promise.resolve() };
+  const callsFile = join(dir, "calls");
+  writeFileSync(callsFile, "");
+  const failing = writeHarness(
+    "attempt-fail",
+    `echo fail >> '${callsFile}'; exit 1`,
+  );
+  const runner = baseRunner({
+    name: "Codex Failing",
+    kind: "codex",
+    signIn: codexHome,
+  });
+  const open = () =>
+    openRunners({
+      config: {
+        state: dir,
+        instance: "host-fail",
+        harness: failing,
+        runners: [runner],
+      },
+      unitSignIn: {},
+      clock,
+      log: () => undefined,
+      changed: () => undefined,
+    });
+  const count = () =>
+    readFileSync(callsFile, "utf8").trim().split("\n").filter(Boolean).length;
+  const signal = new AbortController().signal;
+
+  expect(await open().refreshBudgets(signal)).toBe(false);
+  expect(count()).toBe(1);
+
+  // Quick restart 30s later must not immediately retry the failed read.
+  nowMs += 30_000;
+  expect(await open().refreshBudgets(signal)).toBe(false);
+  expect(count()).toBe(1);
+
+  // After 4 minutes from the failed attempt, a restarted host retries once.
+  nowMs += 210_000;
+  expect(await open().refreshBudgets(signal)).toBe(false);
+  expect(count()).toBe(2);
+});
+
+test("changing unitSignIn CODEX_HOME across restart isolates persisted budgets", async () => {
+  const dir = join(scratch, "unit-codex-switch");
+  const firstHome = join(dir, "codex-a");
+  const secondHome = join(dir, "codex-b");
+  mkdirSync(firstHome, { recursive: true, mode: 0o700 });
+  mkdirSync(secondHome, { recursive: true, mode: 0o700 });
+  const nowMs = 1_766_390_000_000;
+  const clock = { now: () => nowMs, sleep: () => Promise.resolve() };
+  const reset = nowMs + 3_600_000;
+  const runner = baseRunner({ name: "Unit Codex", kind: "codex" });
+  const okHarness = writeHarness(
+    "unit-codex-ok",
+    `printf '{"schema":"jig-runner-limits/v1","state":"ok","resetsAtMs":null,"reason":"ok","windows":[{"name":"short","usedPercent":63,"resetsAtMs":%s}]}\\n' '${reset}'`,
+  );
+
+  const first = openRunners({
+    config: {
+      state: dir,
+      instance: "host-unit",
+      harness: okHarness,
+      runners: [runner],
+    },
+    unitSignIn: { CODEX_HOME: firstHome },
+    clock,
+    log: () => undefined,
+    changed: () => undefined,
+  });
+  expect(await first.refreshBudgets(new AbortController().signal)).toBe(true);
+  expect(first.accountBudgets()[0]?.windows[0]?.usedPercent).toBe(63);
+
+  // Restart with a different CODEX_HOME: must not inherit firstHome's persisted reading.
+  const second = openRunners({
+    config: {
+      state: dir,
+      instance: "host-unit",
+      harness: writeHarness("unit-codex-fail", "exit 1"),
+      runners: [runner],
+    },
+    unitSignIn: { CODEX_HOME: secondHome },
+    clock,
+    log: () => undefined,
+    changed: () => undefined,
+  });
+  expect(second.accountBudgets()[0]).toMatchObject({
+    readAtMs: null,
+    windows: [],
+  });
+});

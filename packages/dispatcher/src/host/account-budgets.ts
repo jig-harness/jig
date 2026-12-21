@@ -14,6 +14,7 @@ import { accountDigest, activeWindows, type Look } from "./quotas.ts";
 const SCHEMA = "jig-account-budgets/v1";
 const DIGEST = /^[0-9a-f]{64}$/;
 const SAFE_RUNNER_NAME = /^[A-Za-z][A-Za-z0-9 -]{0,47}$/;
+const ATTEMPT_KEEP_MS = 300_000;
 const providers: Record<Runner["kind"], AccountBudgetProvider> = {
   claude: "anthropic",
   codex: "openai",
@@ -30,14 +31,16 @@ interface StoredWindow {
 }
 
 interface StoredRead {
-  readonly atMs: number;
+  readonly atMs: number | null;
   readonly windows: readonly StoredWindow[];
+  readonly attemptedAtMs?: number;
 }
 
 type Storage = Pick<HostConfig, "state" | "instance">;
 
 export interface AccountBudgetsOptions {
   readonly storage?: Storage;
+  readonly unitSignIn?: Readonly<Record<string, string>>;
   readonly log?: (event: string, details?: object) => void;
 }
 
@@ -86,10 +89,10 @@ function parseStoredWindow(
   return { name, usedPercent, resetsAtMs };
 }
 
-function parseStoredRead(value: unknown): StoredRead | undefined {
-  if (!isObjectRecord(value)) return undefined;
-  const { atMs, windows } = value;
-  if (!isFutureTimestamp(atMs, 0)) return undefined;
+function parseWindowsList(
+  windows: unknown,
+  atMs: number,
+): StoredWindow[] | undefined {
   if (!Array.isArray(windows) || windows.length === 0 || windows.length > 2)
     return undefined;
   const parsed: StoredWindow[] = [];
@@ -100,7 +103,34 @@ function parseStoredRead(value: unknown): StoredRead | undefined {
     seen.add(window.name);
     parsed.push(window);
   }
-  return { atMs, windows: parsed };
+  return parsed;
+}
+
+function parseStoredRead(value: unknown): StoredRead | undefined {
+  if (!isObjectRecord(value)) return undefined;
+  const { atMs, windows, attemptedAtMs } = value;
+  const attempt =
+    attemptedAtMs === undefined
+      ? undefined
+      : isFutureTimestamp(attemptedAtMs, 0)
+        ? attemptedAtMs
+        : null;
+  if (attempt === null) return undefined;
+  if (atMs === null) {
+    if (
+      !Array.isArray(windows) ||
+      windows.length !== 0 ||
+      attempt === undefined
+    )
+      return undefined;
+    return { atMs: null, windows: [], attemptedAtMs: attempt };
+  }
+  if (!isFutureTimestamp(atMs, 0)) return undefined;
+  const parsed = parseWindowsList(windows, atMs);
+  if (!parsed) return undefined;
+  return attempt === undefined
+    ? { atMs, windows: parsed }
+    : { atMs, windows: parsed, attemptedAtMs: attempt };
 }
 
 function parseAccountsRecord(raw: unknown): Map<string, StoredRead> {
@@ -127,6 +157,34 @@ function loadStored(file: string): Map<string, StoredRead> {
   }
 }
 
+function mergeEntry(
+  prior: StoredRead | undefined,
+  next: StoredRead,
+): StoredRead {
+  if (!prior) return next;
+  const reading = (next.atMs ?? 0) >= (prior.atMs ?? 0) ? next : prior;
+  const attemptedAtMs = Math.max(
+    prior.attemptedAtMs ?? 0,
+    next.attemptedAtMs ?? 0,
+  );
+  return attemptedAtMs > 0
+    ? { atMs: reading.atMs, windows: reading.windows, attemptedAtMs }
+    : { atMs: reading.atMs, windows: reading.windows };
+}
+
+function pruneEntry(read: StoredRead, nowMs: number): StoredRead | undefined {
+  const active = read.windows.filter((window) => window.resetsAtMs > nowMs);
+  const keepAttempt =
+    read.attemptedAtMs !== undefined &&
+    read.attemptedAtMs <= nowMs &&
+    nowMs - read.attemptedAtMs < ATTEMPT_KEEP_MS;
+  if (active.length === 0 && !keepAttempt) return undefined;
+  const atMs = active.length > 0 ? read.atMs : null;
+  return keepAttempt
+    ? { atMs, windows: active, attemptedAtMs: read.attemptedAtMs }
+    : { atMs, windows: active };
+}
+
 function saveStored(
   storage: Storage,
   reads: ReadonlyMap<string, StoredRead>,
@@ -138,15 +196,12 @@ function saveStored(
     mkdirSync(storage.state, { recursive: true, mode: 0o700 });
     using _writer = holdAlone(`${file}.lock`);
     const merged = loadStored(file);
-    for (const [key, read] of reads) {
-      const prior = merged.get(key);
-      if (!prior || read.atMs >= prior.atMs) merged.set(key, read);
-    }
+    for (const [key, read] of reads)
+      merged.set(key, mergeEntry(merged.get(key), read));
     const accounts: Record<string, StoredRead> = {};
     for (const [key, read] of merged) {
-      const active = read.windows.filter((window) => window.resetsAtMs > nowMs);
-      if (active.length > 0)
-        accounts[key] = { atMs: read.atMs, windows: active };
+      const kept = pruneEntry(read, nowMs);
+      if (kept) accounts[key] = kept;
     }
     writePrivate(file, JSON.stringify({ schema: SCHEMA, accounts }));
   } catch (error) {
@@ -183,7 +238,7 @@ function budgetFor(
 ): AccountBudget {
   const { account, kind, baseUrl, reserve } = runner;
   const active =
-    read && read.atMs <= nowMs
+    read && read.atMs !== null && read.atMs <= nowMs
       ? read.windows.filter((window) => window.resetsAtMs > nowMs)
       : [];
   const safeRunnerName = SAFE_RUNNER_NAME.test(runner.name)
@@ -203,7 +258,8 @@ export function accountBudgets(
   runners: readonly Runner[],
   options: AccountBudgetsOptions = {},
 ) {
-  const { storage, log } = options;
+  const { storage, unitSignIn, log } = options;
+  const keyOf = (runner: Runner) => accountDigest(runner, unitSignIn);
   const reads = storage
     ? loadStored(
         join(storage.state, `${storage.instance}.account-budgets.json`),
@@ -211,6 +267,18 @@ export function accountBudgets(
     : new Map<string, StoredRead>();
 
   return {
+    recordAttempt(runner: Runner, nowMs: number) {
+      if (!canTrackBudget(runner)) return;
+      const key = keyOf(runner);
+      const prior = reads.get(key);
+      reads.set(key, {
+        atMs: prior?.atMs ?? null,
+        windows: prior?.windows ?? [],
+        attemptedAtMs: nowMs,
+      });
+      if (storage) saveStored(storage, reads, nowMs, log);
+    },
+
     remember(runner: Runner, look: Look, nowMs: number): boolean {
       if (!canTrackBudget(runner)) return false;
       const observed = activeWindows(look.windows, nowMs);
@@ -229,15 +297,25 @@ export function accountBudgets(
           : [];
       });
       if (windows.length === 0) return false;
-      reads.set(accountDigest(runner), { atMs: nowMs, windows });
+      const key = keyOf(runner);
+      const attemptedAtMs = Math.max(reads.get(key)?.attemptedAtMs ?? 0, nowMs);
+      reads.set(key, { atMs: nowMs, windows, attemptedAtMs });
       if (storage) saveStored(storage, reads, nowMs, log);
       return true;
     },
 
+    lastAttemptAt(runner: Runner, nowMs: number): number | undefined {
+      if (!canTrackBudget(runner)) return undefined;
+      const attemptedAtMs = reads.get(keyOf(runner))?.attemptedAtMs;
+      return attemptedAtMs !== undefined && attemptedAtMs <= nowMs
+        ? attemptedAtMs
+        : undefined;
+    },
+
     lastReadAt(runner: Runner, nowMs: number): number | undefined {
       if (!canTrackBudget(runner)) return undefined;
-      const read = reads.get(accountDigest(runner));
-      if (!read || read.atMs > nowMs) return undefined;
+      const read = reads.get(keyOf(runner));
+      if (!read || read.atMs === null || read.atMs > nowMs) return undefined;
       return read.windows.every((window) => window.resetsAtMs > nowMs)
         ? read.atMs
         : undefined;
@@ -251,7 +329,7 @@ export function accountBudgets(
         budgetFor(
           runner,
           index,
-          canTrackBudget(runner) ? reads.get(accountDigest(runner)) : undefined,
+          canTrackBudget(runner) ? reads.get(keyOf(runner)) : undefined,
           whenLimited(runner),
           nowMs,
         ),
