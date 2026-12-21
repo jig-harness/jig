@@ -234,14 +234,29 @@ test("the gates workflow's push trigger is the contract's: main and the program 
   expect(workflowOn("gates.yml").push).toEqual(PR_TRIGGERS.push);
 });
 
-test("release, channels and website start for main alone, and a person starts a release", () => {
-  // No push trigger: a merge into main leaves its notes waiting, so the
-  // plugin that needs the standalone harness reaches no machine before it.
+test("release, channels and website start for main alone, and no event starts a release while they are paused", () => {
+  // The release job runs for a push alone, and the workflow has no push
+  // trigger: the plugin that needs the standalone harness reaches no channel.
   // The tag jobs react to a finished gates run; its head branch filter is what
   // keeps a hub-1.0 run from planning a tag.
   const release = workflowOn("release.yml");
   expect(release).not.toHaveProperty("push");
-  expect(release).toHaveProperty("workflow_dispatch");
+  const { jobs } = load(
+    readFileSync(
+      join(import.meta.dir, "..", ".github/workflows/release.yml"),
+      "utf8",
+    ),
+  ) as { jobs: Record<string, { if?: string; needs?: string }> };
+  expect(jobs.release?.if).toBe(
+    "github.event_name == 'push' && github.ref == 'refs/heads/main'",
+  );
+  expect(jobs.push?.needs).toBe("release");
+  // The tag backstop stays: every six hours, and by hand from main.
+  expect(release.schedule).toEqual([{ cron: "23 */6 * * *" }]);
+  expect(jobs["tag-plan"]?.if).toContain("github.event_name == 'schedule'");
+  expect(jobs["tag-plan"]?.if).toContain(
+    "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'",
+  );
   expect(release.workflow_run).toEqual({
     workflows: ["gates"],
     types: ["completed"],

@@ -1,4 +1,4 @@
-# Started by hand for now (see `on:`), writes the change notes under changes/ into
+# Paused (see `on:`). When it runs, writes the change notes under changes/ into
 # CHANGELOG.md and, when a note asks for a release, moves both plugin
 # manifests to the next version; once the release commit's gates pass, tags
 # it `v<version>` (docs/adr/ADR-0004-change-notes-released-after-the-merge.md).
@@ -36,12 +36,13 @@
 # `latest` release channel to the newest tagged version (channels.yml).
 name: release
 
-# No push trigger for now: a person starts each release by hand
-# (`gh workflow run release.yml --ref main`), and the notes wait under changes/
-# until then. The notes that came with the hosted Hub delete the plugin's
-# scripts, which the standalone harness then runs, so a release before that
-# harness is installed stops the skills and the scheduled jobs of every machine
-# that follows `latest`. Once it is, put `push: branches: [main]` back.
+# Releases are paused: there is no push trigger, and a run started by hand only
+# tags a release that main already holds, so the notes wait under changes/.
+# The next release is the smaller plugin, whose skills run the standalone
+# harness. ADR-0004 (v1.6) keeps that plugin off the release channels, and a
+# machine without the harness that installs it from `latest` has no working
+# skill or scheduled job. To resume, settle how that plugin reaches a machine,
+# then put `push: branches: [main]` back.
 on:
   workflow_run:
     workflows: [gates]
@@ -60,12 +61,12 @@ permissions:
 # still there, and a newer tag run waiting replaces an older one, since it
 # plans from a newer state.
 concurrency:
-  group: release-${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && 'release' || 'tag' }}
+  group: release-${{ github.event_name == 'push' && 'release' || 'tag' }}
   cancel-in-progress: false
 
 jobs:
   release:
-    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
