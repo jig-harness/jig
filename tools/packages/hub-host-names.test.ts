@@ -276,4 +276,37 @@ test("rename-host refuses taken names and tolerates legacy duplicate names", asy
   await expect(hub.admin.renameHost(first.hostId, "Birch")).rejects.toThrow();
   await hub.admin.renameHost(first.hostId, "Birch-East");
   expect((await hostNames(hub)).get(first.hostId)).toBe("Birch-East");
+
+  // Repeated collisions from a colliding generator never produce an unchecked duplicate.
+  const colliding = await hub.hub.startJoin({
+    joinId: "fedcba9876543210fedcba9876543210",
+    pollTokenHash: "poll-hash-collide",
+    userCode: "COLLIDE1",
+    publicKey: "pub2",
+    keyFingerprint: "sha256:pub2",
+    encryptionPublicKey: "enc2",
+    encryptionKeyFingerprint: "sha256:enc2",
+    role: "dispatcher",
+    hostKind: "shared",
+    totalSlots: 1,
+    label: "Birch",
+    requestedScope: request.scope,
+    challenge: "chal2",
+  });
+  expect(colliding.ok).toBe(true);
+  const approvedFallback = await hub.hub.approveJoin({
+    userCode: "COLLIDE1",
+    keyFingerprint: "sha256:pub2",
+    encryptionKeyFingerprint: "sha256:enc2",
+    ownerEligible: true,
+    newHostId: "9".repeat(32),
+    redeemChallenge: "redeem-chal",
+    actor: "operator",
+    generateLabel: () => "Birch",
+  });
+  expect(approvedFallback.ok).toBe(true);
+  if (approvedFallback.ok) {
+    expect(approvedFallback.join.approval?.label).not.toBe("Birch");
+    expect(approvedFallback.join.approval?.label).toMatch(/^host-[a-z0-9]{8}$/);
+  }
 });

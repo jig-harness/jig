@@ -211,12 +211,16 @@ function nextPoolName(
 function nextGeneratedName(
   taken: ReadonlySet<string>,
   generateLabel?: () => string,
-): string {
+): string | undefined {
   for (let draw = 0; draw < 64; draw += 1) {
     const candidate = generateLabel ? generateLabel() : generatedHostName();
     if (!taken.has(candidate.toLowerCase())) return candidate;
   }
-  return generatedHostName();
+  for (let draw = 0; draw < 64; draw += 1) {
+    const fallback = `${generatedHostName()}${generatedHostName().slice(5)}`;
+    if (!taken.has(fallback.toLowerCase())) return fallback;
+  }
+  return undefined;
 }
 
 export function settleApprovedHostName(
@@ -228,9 +232,9 @@ export function settleApprovedHostName(
     readonly nowMs: number;
     readonly generateLabel?: (() => string) | undefined;
   },
-): string {
+): string | undefined {
   const { join, rejoinHostId, recoveryEpoch, nowMs, generateLabel } = options;
-  const taken = takenHostNames(tx, recoveryEpoch, nowMs);
+  const taken = takenHostNames(tx, recoveryEpoch, nowMs, rejoinHostId);
   const reused = reusablePriorName(tx, join, rejoinHostId, taken);
   if (reused) return reused;
 

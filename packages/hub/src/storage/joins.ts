@@ -152,6 +152,7 @@ function approvalOf(
     nowMs,
     generateLabel: input.generateLabel,
   });
+  if (!label) return refuse("host-conflict");
   return {
     ...changed,
     approval: {
