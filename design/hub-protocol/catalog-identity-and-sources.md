@@ -209,7 +209,7 @@ Detailed specifications for Boundaries 1, 2 and 3. See
 - **State transition / Durable decision point:** Read-only verification; caches verified `(mode, pinnedInstanceId, authorityGeneration, verifiedAtMs)` for bounded freshness (rechecked before every grant, launch and publication)
 - **Allowed effects:** Confirmed unmanaged status permits `OP-WORK-09`; confirmed managed match `(instanceId, authorityGeneration)` permits managed admission
 - **Transport / Route & Proof:** Governed forge/tracker read (`ADR-0021`)
-- **Limits, Timeouts & Retries:** 5s deadline; one governed read retry on transient transport failure; never fails open
+- **Limits, Timeouts & Retries:** 5s per-read deadline, 15s pass deadline; one governed read retry on transient transport failure; never fails open
 - **Coded failure modes:** `authority-unverified`, `dependency-unavailable`, `rate-limited`, `deadline-passed`
 
 ### `OP-ID-12` — `health.check` (`v: 1`)

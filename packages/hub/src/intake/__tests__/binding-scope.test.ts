@@ -277,4 +277,81 @@ describe("createBindingScope validity on slow passes and refusals", () => {
       bindings: "registry",
     });
   });
+
+  test("an older slow pass returning a lower generation receives the newer cached generation", async () => {
+    let nowMs = START_MS;
+    const staleGen1 = Promise.withResolvers<VerifiedBinding | Refusal>();
+    const scope = scopeWith(
+      () => staleGen1.promise,
+      async () => managed(2, nowMs),
+      () => nowMs,
+    );
+
+    const background = scope.check(REPO, false);
+    nowMs += 1_000;
+    expect(await scope.check(REPO, true)).toMatchObject({
+      kind: "served",
+      authorityGeneration: 2,
+    });
+
+    nowMs += 1_000;
+    staleGen1.resolve(managed(1, START_MS));
+    expect(await background).toMatchObject({
+      kind: "served",
+      authorityGeneration: 2,
+    });
+  });
+
+  test("an older in-flight served pass cannot restore authority after a newer real refusal", async () => {
+    let nowMs = START_MS;
+    const staleServed = Promise.withResolvers<VerifiedBinding | Refusal>();
+    let priorityCalls = 0;
+    const scope = scopeWith(
+      () => staleServed.promise,
+      async () => {
+        priorityCalls += 1;
+        return authorityUnverified(
+          "registry-unprotected: branch main must block both non-fast-forward updates and deletion",
+        );
+      },
+      () => nowMs,
+    );
+
+    const background = scope.check(REPO, false);
+    nowMs += 1_000;
+    expect(await scope.check(REPO, true)).toMatchObject({
+      kind: "unavailable",
+      cause: expect.stringContaining("registry-unprotected"),
+    });
+
+    nowMs += 1_000;
+    staleServed.resolve(managed(1, START_MS));
+    expect(await background).toMatchObject({
+      kind: "unavailable",
+      cause: expect.stringContaining("registry-unprotected"),
+    });
+    // Authority was not restored to cache; the next check verifies fresh.
+    expect(await scope.check(REPO, true)).toMatchObject({
+      kind: "unavailable",
+      cause: expect.stringContaining("registry-unprotected"),
+    });
+    expect(priorityCalls).toBe(2);
+  });
+
+  test("a pass that itself takes at least the validity window fails closed instead of granting expired evidence", async () => {
+    let nowMs = START_MS;
+    const scope = scopeWith(
+      async () => {
+        nowMs += FOR_MS;
+        return managed(1, START_MS);
+      },
+      async () => managed(1, nowMs),
+      () => nowMs,
+    );
+
+    expect(await scope.check(REPO, false)).toMatchObject({
+      kind: "unavailable",
+      cause: expect.stringContaining("deadline-passed"),
+    });
+  });
 });

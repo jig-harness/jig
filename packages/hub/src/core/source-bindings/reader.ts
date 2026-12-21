@@ -128,7 +128,13 @@ export async function read<T>(
     startedAtMs = pass.nowMs();
     result = await attempt(call);
   }
-  if (!result.ok) throw failure(result.error, what, unreadable);
+  if (!result.ok) {
+    if (!(result.error instanceof RegistryDeniedError)) {
+      checkReadDeadline(pass, startedAtMs);
+      checkDeadline(pass);
+    }
+    throw failure(result.error, what, unreadable);
+  }
   checkReadDeadline(pass, startedAtMs);
   checkDeadline(pass);
   if (!valid(result.value))

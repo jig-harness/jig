@@ -67,9 +67,9 @@ export interface SourceBindings {
   ): Promise<PublicationAllowed | Refusal>;
 }
 
-/** The `OP-ID-11` deadline for one read of the registry. */
+/** The `OP-ID-11` per-read deadline for one registry call. */
 const DEFAULT_READ_DEADLINE_MS = 5_000;
-/** The total deadline for one verification pass across its reads. */
+/** The `OP-ID-11` total deadline for one verification pass across its reads. */
 const DEFAULT_DEADLINE_MS = 15_000;
 
 function requireNoUnresolvedSends(count: number): void {
@@ -188,7 +188,7 @@ export function createSourceBindings(options: {
 }): SourceBindings {
   const deadlineMs = options.deadlineMs ?? DEFAULT_DEADLINE_MS;
   const readDeadlineMs = Math.min(
-    options.readDeadlineMs ?? options.deadlineMs ?? DEFAULT_READ_DEADLINE_MS,
+    options.readDeadlineMs ?? DEFAULT_READ_DEADLINE_MS,
     deadlineMs,
   );
   const registry: Registry = {

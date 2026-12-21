@@ -2,10 +2,12 @@ import { describe, expect, test } from "bun:test";
 import { sha256Hex } from "../digest.ts";
 import { RegistryDeniedError } from "../git-ref-store.ts";
 import { MemoryGitRefStore } from "../memory-git-ref-store.ts";
+import { createSourceBindings } from "../service.ts";
 import {
   append,
   BRANCH,
   delegate,
+  LOCATION,
   manualClock,
   REPO,
   REPO_PATH,
@@ -145,6 +147,49 @@ describe("missing history and denied lookups fail closed (403 authority-unverifi
       },
     });
     expect(await service(slowRead, clock).verify(REPO)).toMatchObject(
+      refused("deadline-passed"),
+    );
+  });
+
+  test("a timed-out non-denial failure classifies as deadline-passed, while a denial stays registry-denied", async () => {
+    const store = await withHistory([recordText()]);
+    const clock = manualClock();
+    const timedOutFailure = delegate(store, {
+      readRef: () => {
+        clock.advance(5_001);
+        return Promise.reject(new Error("timed out"));
+      },
+    });
+    expect(await service(timedOutFailure, clock).verify(REPO)).toMatchObject(
+      refused("deadline-passed"),
+    );
+    const slowDenial = delegate(store, {
+      readRef: () => {
+        clock.advance(5_001);
+        return Promise.reject(new RegistryDeniedError("forbidden"));
+      },
+    });
+    expect(await service(slowDenial, clock).verify(REPO)).toMatchObject(
+      refused("registry-denied"),
+    );
+  });
+
+  test("an explicit larger pass deadline still enforces the per-read deadline unless overridden", async () => {
+    const store = await withHistory([recordText()]);
+    const clock = manualClock();
+    const slowRead = delegate(store, {
+      readRef: (branch) => {
+        clock.advance(5_001);
+        return store.readRef(branch);
+      },
+    });
+    const bindings = createSourceBindings({
+      store: slowRead,
+      location: LOCATION,
+      nowMs: clock.nowMs,
+      deadlineMs: 60_000,
+    });
+    expect(await bindings.verify(REPO)).toMatchObject(
       refused("deadline-passed"),
     );
   });

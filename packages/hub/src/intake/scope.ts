@@ -197,6 +197,10 @@ export function createBindingScope(options: BindingScopeOptions): SourceScope {
     };
   const { forMs, nowMs } = reuse;
   const kept = new Map<string, KeptAnswer>();
+  const refused = new Map<
+    string,
+    { readonly atMs: number; readonly answer: ScopeAnswer }
+  >();
   const asking = new Map<
     string,
     Promise<{ readonly answer: ScopeAnswer; readonly startedAtMs: number }>
@@ -219,9 +223,20 @@ export function createBindingScope(options: BindingScopeOptions): SourceScope {
     return started;
   }
 
+  function prune(atMs: number): void {
+    // Webhooks can name any number of sources, so answers past their time go.
+    for (const [old, entry] of kept)
+      if (!isValidAt(entry, atMs, forMs)) kept.delete(old);
+    for (const [old, entry] of refused) {
+      const age = atMs - entry.atMs;
+      if (age < 0 || age >= forMs) refused.delete(old);
+    }
+  }
+
   function settleUnavailable(
     key: string,
     answer: Extract<ScopeAnswer, { kind: "unavailable" }>,
+    startedAtMs: number,
     current: KeptAnswer | undefined,
   ): ScopeAnswer {
     // A single slow pass must not take away an authority verified a moment
@@ -229,6 +244,9 @@ export function createBindingScope(options: BindingScopeOptions): SourceScope {
     if (isSlowPass(answer))
       return current?.answer.kind === "served" ? current.answer : answer;
     kept.delete(key);
+    const prior = refused.get(key);
+    if (prior === undefined || startedAtMs >= prior.atMs)
+      refused.set(key, { atMs: startedAtMs, answer });
     return answer;
   }
 
@@ -239,6 +257,8 @@ export function createBindingScope(options: BindingScopeOptions): SourceScope {
     elapsed: number,
     current: KeptAnswer | undefined,
   ): ScopeAnswer {
+    const prior = refused.get(key);
+    if (prior !== undefined && startedAtMs >= prior.atMs) refused.delete(key);
     const fresher = current === undefined || startedAtMs >= current.askedAtMs;
     if (fresher && elapsed >= 0 && elapsed < OUTSIDE_REUSE_MS)
       kept.set(key, { answer, askedAtMs: startedAtMs });
@@ -253,13 +273,24 @@ export function createBindingScope(options: BindingScopeOptions): SourceScope {
     elapsed: number,
     current: KeptAnswer | undefined,
   ): ScopeAnswer {
+    const priorRefusal = refused.get(key);
+    if (priorRefusal !== undefined && startedAtMs < priorRefusal.atMs)
+      return priorRefusal.answer;
+    if (elapsed < 0 || elapsed >= forMs)
+      return current?.answer.kind === "served"
+        ? current.answer
+        : unavailable(
+            "authority-unverified: deadline-passed: verification outlasted binding validity",
+          );
+    refused.delete(key);
     if (current?.answer.kind === "outside" && startedAtMs < current.askedAtMs)
       return current.answer;
     if (
-      supersedesKept(answer, startedAtMs, current) &&
-      elapsed >= 0 &&
-      elapsed < forMs
+      current?.answer.kind === "served" &&
+      current.answer.authorityGeneration > answer.authorityGeneration
     )
+      return current.answer;
+    if (supersedesKept(answer, startedAtMs, current))
       kept.set(key, { answer, askedAtMs: startedAtMs });
     return answer;
   }
@@ -272,7 +303,7 @@ export function createBindingScope(options: BindingScopeOptions): SourceScope {
   ): ScopeAnswer {
     const current = kept.get(key);
     if (answer.kind === "unavailable")
-      return settleUnavailable(key, answer, current);
+      return settleUnavailable(key, answer, startedAtMs, current);
     const elapsed = finishedAtMs - startedAtMs;
     return answer.kind === "outside"
       ? settleOutside(key, answer, startedAtMs, elapsed, current)
@@ -292,9 +323,7 @@ export function createBindingScope(options: BindingScopeOptions): SourceScope {
         askedAtMs,
       );
       const finishedAtMs = nowMs();
-      // Webhooks can name any number of sources, so answers past their time go.
-      for (const [old, entry] of kept)
-        if (!isValidAt(entry, finishedAtMs, forMs)) kept.delete(old);
+      prune(finishedAtMs);
       return settle(key, answer, startedAtMs, finishedAtMs);
     },
   };
