@@ -1,7 +1,14 @@
 // Scope: what an offered issue says now, read from its forge with the host's
 // own gh. A worker sees it only through the attempt's snapshot.
+import {
+  DEFAULT_HOLD_LABELS,
+  matchedHoldLabel,
+} from "@jig/protocol/hold-labels";
 import type { WorkerSnapshotFile } from "@jig/protocol/worker-files";
 import { ProgramFailed, runTool, ToolFailed } from "./process.ts";
+
+/** The issue can no longer be launched on as the forge shows it now. */
+export class IssueIneligible extends ProgramFailed {}
 
 export type Issue = NonNullable<WorkerSnapshotFile["tracker"]>;
 
@@ -15,24 +22,48 @@ export const clip = (text: string, limit: number, mark = "") =>
     ? text.toWellFormed()
     : text.slice(0, limit - mark.length).toWellFormed() + mark;
 
+/** Why a GitHub pickup may not launch on the issue as GitHub shows it now. */
+function issueClaimRefusal(
+  read: {
+    readonly state: string;
+    readonly labels: readonly string[];
+    readonly assignees: readonly string[];
+  },
+  holdLabels: readonly string[] = DEFAULT_HOLD_LABELS,
+): string | undefined {
+  if (read.state !== "open") return "The issue is closed";
+  const hold = matchedHoldLabel(read.labels, holdLabels);
+  if (hold) return `The issue has the label ${hold}`;
+  if (read.assignees.length > 0) return "The issue is assigned to someone else";
+  return undefined;
+}
+
 /** The issue, or an error that says why no work may start on it. */
 export async function readOpenIssue(
-  ...asked: Parameters<typeof readIssue>
+  ...asked: Parameters<typeof readOpenIssueWithLabels>
 ): Promise<Issue> {
   return (await readOpenIssueWithLabels(...asked)).issue;
 }
 
 /** All raw labels for runner pins, alongside the bounded worker snapshot. */
 export async function readOpenIssueWithLabels(
-  ...asked: Parameters<typeof readIssue>
+  gh: string,
+  repo: string,
+  itemId: string,
+  limits: Parameters<typeof readIssue>[3],
+  holdLabels: readonly string[] = DEFAULT_HOLD_LABELS,
 ) {
-  const snapshot = await readIssue(...asked);
-  requireOpen(snapshot.issue);
+  const snapshot = await readIssue(gh, repo, itemId, limits);
+  const refusal = issueClaimRefusal(
+    {
+      state: snapshot.issue.state,
+      labels: snapshot.labels,
+      assignees: snapshot.assignees,
+    },
+    holdLabels,
+  );
+  if (refusal) throw new IssueIneligible(refusal);
   return snapshot;
-}
-
-function requireOpen({ state }: Issue) {
-  if (state !== "open") throw new ProgramFailed("The issue is closed");
 }
 
 /** What the tool printed. An answer that was cut off is no answer. */
@@ -44,6 +75,8 @@ function parsed(printed: string): unknown {
   }
 }
 
+type ForgeAssignee = string | { readonly login: string };
+
 interface ForgeIssue {
   readonly number: number;
   readonly state: string;
@@ -51,6 +84,8 @@ interface ForgeIssue {
   readonly body: string | null;
   readonly repository_url: string;
   readonly labels: readonly (string | { readonly name?: string })[];
+  readonly assignee?: ForgeAssignee | null;
+  readonly assignees?: readonly ForgeAssignee[];
   readonly pull_request?: object;
   readonly comments?: number;
   readonly type?: { readonly name?: unknown } | null;
@@ -62,6 +97,22 @@ const isLabel = (value: unknown): value is ForgeIssue["labels"][number] =>
     value !== null &&
     ["string", "undefined"].includes(typeof Reflect.get(value, "name")));
 
+const isAssignee = (value: unknown): value is ForgeAssignee =>
+  (typeof value === "string" && value.trim() !== "") ||
+  (typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    typeof Reflect.get(value, "login") === "string" &&
+    String(Reflect.get(value, "login")).trim() !== "");
+
+const hasValidAssignees = ({
+  assignee,
+  assignees,
+}: Record<string, unknown>): boolean =>
+  (assignee === undefined || assignee === null || isAssignee(assignee)) &&
+  (assignees === undefined ||
+    (Array.isArray(assignees) && assignees.every(isAssignee)));
+
 function isForgeIssue(value: unknown): value is ForgeIssue {
   if (typeof value !== "object" || value === null) return false;
   const issue = value as Record<string, unknown>;
@@ -72,7 +123,8 @@ function isForgeIssue(value: unknown): value is ForgeIssue {
     (issue.body === null || typeof issue.body === "string") &&
     typeof issue.repository_url === "string" &&
     Array.isArray(issue.labels) &&
-    issue.labels.every(isLabel)
+    issue.labels.every(isLabel) &&
+    hasValidAssignees(issue)
   );
 }
 
@@ -86,6 +138,7 @@ export async function readIssue(
 ): Promise<{
   readonly issue: Issue;
   readonly labels: readonly string[];
+  readonly assignees: readonly string[];
   readonly nativeType: string | null;
   readonly comments: number;
 }> {
@@ -122,9 +175,23 @@ export async function readIssue(
     title: clip(shown.title, TITLE_LIMIT) || "(no title)",
     body: clip(shown.body ?? "", BODY_LIMIT, CUT),
   };
+  const assignees = [
+    ...new Set(
+      [
+        ...(shown.assignees ?? []),
+        ...(shown.assignee ? [shown.assignee] : []),
+      ].map((user) => (typeof user === "string" ? user : user.login).trim()),
+    ),
+  ];
   const nativeType =
     typeof shown.type?.name === "string" ? shown.type.name : null;
-  return { issue, labels, nativeType, comments: Number(shown.comments ?? 0) };
+  return {
+    issue,
+    labels,
+    assignees,
+    nativeType,
+    comments: Number(shown.comments ?? 0),
+  };
 }
 
 /** Raw organization-field names and option values for the same issue. */

@@ -9,10 +9,12 @@ import {
   isWorkerSnapshotFile,
   type WorkerSnapshotFile,
 } from "@jig/protocol/worker-files";
+import type { HostConfig } from "./config.ts";
 import { prepareWorkspace, removeTree } from "./dependencies.ts";
 import type { Grant } from "./hub.ts";
+import { readOpenIssueWithLabels } from "./issue.ts";
 import { ProgramFailed, runTool } from "./process.ts";
-import { readSetup } from "./setup.ts";
+import { readHoldLabels, readSetup } from "./setup.ts";
 import type { Offer } from "./slot.ts";
 import { takeTurns } from "../turns.ts";
 
@@ -41,13 +43,8 @@ export type Evidence = Pick<
   "tracker" | "pr" | "threads" | "failedChecks" | "followup"
 >;
 
-/** `registries` are those the host's owner added for the repository. */
-export function attemptWorkspace(
-  git: string,
-  clone: string,
-  root: string,
-  registries: readonly string[],
-) {
+/** Serialized git commands and commit fetch on one repository clone. */
+function cloneAccess(git: string, clone: string) {
   // A hook of the repository would run as this host, outside every boundary.
   // Several attempts share the clone, and git may not prune the worktrees of
   // one while it adds another's.
@@ -68,6 +65,52 @@ export function attemptWorkspace(
       await inClone(["fetch", "--no-tags", "origin", sha], signal);
     }
   }
+
+  return { inClone, have };
+}
+
+/** Hold labels configured by `.config/jig.yaml` at `base` in `clone`. */
+export async function readBaseHoldLabels(
+  git: string,
+  clone: string,
+  base: string,
+  signal: AbortSignal,
+): Promise<readonly string[]> {
+  const { inClone, have } = cloneAccess(git, clone);
+  await have(base, signal);
+  return await readHoldLabels(inClone, base, signal);
+}
+
+/** Read an open GitHub issue against the hold labels configured at `baseSha`. */
+export async function readBaseOpenIssue(
+  config: Pick<HostConfig, "gh" | "git" | "repositories">,
+  repo: string,
+  { itemId, baseSha }: { readonly itemId: string; readonly baseSha: string },
+  limits: { signal: AbortSignal; timeoutMs: number },
+) {
+  const holdLabels = await readBaseHoldLabels(
+    config.git,
+    config.repositories[repo] ?? "",
+    baseSha,
+    limits.signal,
+  );
+  return await readOpenIssueWithLabels(
+    config.gh,
+    repo,
+    itemId,
+    limits,
+    holdLabels,
+  );
+}
+
+/** `registries` are those the host's owner added for the repository. */
+export function attemptWorkspace(
+  git: string,
+  clone: string,
+  root: string,
+  registries: readonly string[],
+) {
+  const { inClone, have } = cloneAccess(git, clone);
 
   const checkout = (sha: string, signal: AbortSignal) =>
     inClone(

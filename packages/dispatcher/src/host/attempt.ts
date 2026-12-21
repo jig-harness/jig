@@ -36,13 +36,7 @@ import {
   type FollowupTarget,
   readMergeWithThreads,
 } from "./followup.ts";
-import {
-  clip,
-  type Issue,
-  readIssueFields,
-  readOpenIssue,
-  readOpenIssueWithLabels,
-} from "./issue.ts";
+import { clip, type Issue, IssueIneligible, readIssueFields } from "./issue.ts";
 import { LinearClaimDeferred, retryLinearClaim } from "./linear-claim.ts";
 import { keepLease, type KeptLease, pause, untilAnswered } from "./lease.ts";
 import { type Group, openGroup, ProgramFailed, ToolFailed } from "./process.ts";
@@ -63,6 +57,7 @@ import {
   attemptWorkspace,
   type Evidence,
   OUTPUT,
+  readBaseOpenIssue,
   type Workspace,
   workspaceDigest,
   WORKSPACE,
@@ -287,7 +282,7 @@ export function hostAttempts(
       ? await linear
           .readIssue(workId, repo, limits, { openOnly: true })
           .then((issue) => ({ issue, labels: issue.labels, nativeType: null }))
-      : await readOpenIssueWithLabels(config.gh, repo, target.itemId, limits);
+      : await readBaseOpenIssue(config, repo, target, limits);
     const { issue, labels, nativeType } = source;
     const named = labels
       .filter((label) => label.startsWith(NAMES_RUNNER))
@@ -504,7 +499,8 @@ export function hostAttempts(
             ? await linear.readIssue(grant.workId, offer.repo, limits, {
                 openOnly: true,
               })
-            : await readOpenIssue(config.gh, offer.repo, itemId, limits),
+            : (await readBaseOpenIssue(config, offer.repo, target, limits))
+                .issue,
         };
       },
       order: ({ delivery }, runner) => ({
@@ -928,6 +924,8 @@ export function hostAttempts(
               signal.reason === "work-stopped"
                 ? "stopped"
                 : "tracker-rate-limited";
+          else if (error instanceof IssueIneligible)
+            reason = "source-ineligible";
           log("not-started", { workId: grant.workId, reason: error.message });
         } finally {
           shutdown.removeEventListener("abort", onShutdown);
