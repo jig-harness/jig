@@ -96,6 +96,19 @@ describe("how an agent is told to work", () => {
     },
   );
 
+  test.each(CHANGES)(
+    "an isolated %s leaves full gates to CI even if its repository requires them before publishing",
+    (kind) => {
+      const prompt = told(kind, "do-item", { isIsolated: true });
+      expect(prompt).toContain("Leave the full gates to CI");
+      expect(prompt).toContain(
+        "even when repository instructions require them before a push",
+      );
+      expect(prompt).toContain("ratchet");
+      expect(prompt).toContain("timeout --kill-after=10s 120s");
+    },
+  );
+
   test.each(Object.keys(ORDER_KINDS))(
     "only a review round explains when the replies of %s are published",
     (kind) => {
