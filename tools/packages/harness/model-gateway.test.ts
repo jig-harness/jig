@@ -6,6 +6,10 @@ import { createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  ANTIGRAVITY_HOSTS_ENV,
+  antigravityHostsOf,
+} from "../../../packages/harness/src/antigravity.ts";
+import {
   askGateway,
   modelHostOf,
   openGateway,
@@ -22,7 +26,7 @@ beforeAll(async () => {
   await new Promise<void>((done) => model.listen(0, MODEL.host, done));
   const address = model.address();
   MODEL.port = typeof address === "object" ? (address?.port ?? 0) : 0;
-  const opened = await openGateway(path, MODEL);
+  const opened = await openGateway(path, [MODEL]);
   if (!opened.ok) throw new Error(opened.reason);
   close = opened.value;
 });
@@ -67,4 +71,39 @@ test("an answer that comes in pieces is read whole", async () => {
   await new Promise<void>((done) => server.listen(pieces, done));
   expect(await askGateway(pieces, "forge.example:443", 5_000)).toBe("403");
   server.close();
+});
+
+test("a gateway for several hosts takes each of them and nothing else", async () => {
+  const several = join(scratch, "several.sock");
+  const opened = await openGateway(several, [
+    { host: "oauth.invalid", port: 443 },
+    MODEL,
+  ]);
+  if (!opened.ok) throw new Error(opened.reason);
+  const before = reached.length;
+  expect(await askGateway(several, `${MODEL.host}:${MODEL.port}`, 5_000)).toBe(
+    "200",
+  );
+  expect(reached).toHaveLength(before + 1);
+  for (const other of ["play.invalid:443", `${MODEL.host}:${MODEL.port + 1}`])
+    expect(await askGateway(several, other, 5_000)).toBe("403");
+  expect(reached).toHaveLength(before + 1);
+  opened.value();
+});
+
+test("Antigravity reaches Google's model hosts, or the ones it is given", () => {
+  expect(antigravityHostsOf({})).toEqual({
+    ok: true,
+    value: [
+      { host: "cloudcode-pa.googleapis.com", port: 443 },
+      { host: "oauth2.googleapis.com", port: 443 },
+    ],
+  });
+  expect(
+    antigravityHostsOf({ [ANTIGRAVITY_HOSTS_ENV]: "models.example:8443" }),
+  ).toEqual({ ok: true, value: [{ host: "models.example", port: 8443 }] });
+  for (const bad of ["models.example", "*.example:443", "a:99999", "a:443/x"])
+    expect(antigravityHostsOf({ [ANTIGRAVITY_HOSTS_ENV]: bad })).toMatchObject({
+      code: "dependency-unavailable",
+    });
 });

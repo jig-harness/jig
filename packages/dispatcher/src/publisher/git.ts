@@ -48,6 +48,8 @@ export interface CommitInput {
 export interface ChangedFile {
   readonly change: string;
   readonly path: string;
+  /** A symbolic link or a submodule, on either side of the change. */
+  readonly link?: true;
   /** Of a merge: whether Git left a conflict in the file, or merged it by
    * itself and the agent changed the outcome. */
   readonly merge?: "conflict" | "outside";
@@ -172,14 +174,24 @@ export function gitRepository(
       "-r",
       "-z",
       "--no-renames",
-      "--name-status",
+      "--raw",
       from,
       to,
     ]);
     const fields = listed.split("\0").filter(Boolean);
     const files: ChangedFile[] = [];
-    for (let at = 0; at + 1 < fields.length; at += 2)
-      files.push({ change: fields[at] ?? "", path: fields[at + 1] ?? "" });
+    for (let at = 0; at + 1 < fields.length; at += 2) {
+      // `:<old mode> <new mode> <old id> <new id> <status>`
+      const [before, after, , , change] = (fields[at] ?? "").split(" ");
+      const link = [before, after].some((mode) =>
+        /^:?(120000|160000)$/.test(mode ?? ""),
+      );
+      files.push({
+        change: change ?? "",
+        path: fields[at + 1] ?? "",
+        ...(link ? { link: true as const } : {}),
+      });
+    }
     return files;
   }
 

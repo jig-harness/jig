@@ -1,6 +1,8 @@
-// Scope: a fingerprint of a checkout's Git metadata, so a read-only attempt
-// that edits `.git`, refs, config, hooks or the shared repository directory
-// is refused even when HEAD, the index and the working tree still match.
+// Scope: a fingerprint of the Git metadata a read-only attempt can change, so
+// one that edits `.git`, refs, config or hooks is refused even when HEAD, the
+// index and the working tree still match. An isolated agent sees a git
+// directory of its own (git-view.ts) and never the shared one, which other
+// worktrees of the repository change at any time; only its own is compared.
 // The scan yields between entries and checks the attempt's checkpoint, so a
 // cancel or the deadline reaches it; a large file is fingerprinted by its
 // size and times rather than read, and so is every file of the object store.
@@ -14,7 +16,6 @@ import {
   readlinkSync,
 } from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
-import { gitDirs } from "./checkout.ts";
 import { errorName, ok, type Outcome, refuse } from "./refusal.ts";
 import { type Checkpoint, checkPoint, endingOf, yieldInput } from "./time.ts";
 import type { Ending } from "./watch.ts";
@@ -134,40 +135,27 @@ function addDotGit(hash: Digest, workspace: string): string | undefined {
 }
 
 /**
- * The digest of a checkout's `.git`, Git directory and shared repository
- * metadata (the object store by size and times), or the ending that stopped
- * the scan.
+ * The digest of what an isolated agent can change of Git: the workspace's
+ * `.git` and the git directory it was given in place of the real one, or the
+ * ending that stopped the scan.
  */
-export async function gitMetadataDigest(
+export async function gitViewDigest(
   workspace: string,
+  view: string,
   checkpoint?: Checkpoint,
 ): Promise<Outcome<string> | Ending> {
   try {
-    const found = gitDirs(workspace, checkpoint);
-    if (!found.ok) return found;
-    const dirs = found.value;
     const hash = createHash("sha256");
-    const dotProblem = addDotGit(hash, workspace);
-    if (dotProblem !== undefined)
-      return refuse("dependency-unavailable", dotProblem);
-    const scan: Scan = {
-      hash,
-      objectsRoot: join(dirs.commonDir, "objects"),
-      checkpoint,
-    };
-    const roots: readonly (readonly [string, string])[] =
-      dirs.commonDir === dirs.gitDir || inside(dirs.commonDir, dirs.gitDir)
-        ? [["common", dirs.commonDir]]
-        : [
-            ["git", dirs.gitDir],
-            ["common", dirs.commonDir],
-          ];
-    for (const [label, root] of roots) {
-      const problem = await addEntry(scan, label, root);
-      if (problem !== undefined)
-        return refuse("dependency-unavailable", problem);
-    }
-    return ok(`sha256:${hash.digest("hex")}`);
+    const problem =
+      addDotGit(hash, workspace) ??
+      (await addEntry(
+        { hash, objectsRoot: join(view, "objects"), checkpoint },
+        "view",
+        view,
+      ));
+    return problem === undefined
+      ? ok(`sha256:${hash.digest("hex")}`)
+      : refuse("dependency-unavailable", problem);
   } catch (error) {
     return endingOf(error);
   }

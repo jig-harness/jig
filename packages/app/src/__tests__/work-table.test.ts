@@ -359,6 +359,7 @@ test("the tabs count what waits, and only Work is left without feeds", () => {
     "Work",
     "Merge2 ready to merge",
     "Inbox1 open decision",
+    "Queue",
     "Health",
   ]);
   expect(

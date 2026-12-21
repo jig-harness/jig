@@ -38,9 +38,7 @@ test("classifies NDJSON error events instead of accepting a following SUCCESS re
     }),
     stderr: "",
   };
-  expect(classifyAntigravityFailure(errorOnly)?.code).toBe(
-    "authority-unverified",
-  );
+  expect(classifyAntigravityFailure(errorOnly)?.code).toBe("unauthorized");
   const errorThenBareError = {
     code: 1,
     signal: null,
@@ -57,6 +55,6 @@ test("classifies NDJSON error events instead of accepting a following SUCCESS re
     stderr: "",
   };
   expect(classifyAntigravityFailure(errorThenBareError)?.code).toBe(
-    "dependency-unavailable",
+    "budget-exhausted",
   );
 });

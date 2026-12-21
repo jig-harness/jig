@@ -9,6 +9,7 @@
 import { spawn } from "node:child_process";
 import {
   appendFileSync,
+  existsSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -17,6 +18,7 @@ import {
 } from "node:fs";
 import { connect } from "node:net";
 import { dirname, join } from "node:path";
+import { ANTIGRAVITY_SIGN_IN } from "../../../packages/harness/src/antigravity.ts";
 import { appServer } from "./codex-account.ts";
 
 /** Something an isolated agent tries: to read or list a path, run a program, signal a process, or connect. */
@@ -56,10 +58,16 @@ const inFiles = (here: string): Suite => ({
     appendFileSync(join(here, "log.jsonl"), `${JSON.stringify(entry)}\n`),
 });
 
+/** The model's host and port: Claude Code's base address, or the first host Antigravity may reach. */
+const modelHost = (): string =>
+  process.env.ANTHROPIC_BASE_URL === undefined
+    ? ((process.env.JIG_ANTIGRAVITY_HOSTS ?? "").split(",")[0] ?? "")
+    : new URL(process.env.ANTHROPIC_BASE_URL).host;
+
 /** One request to the model's address through the proxy the isolation gives; resolves to the answer's body. */
 function ask(path: string, body: string): Promise<string> {
   const proxy = new URL(process.env.HTTPS_PROXY ?? "");
-  const { host } = new URL(process.env.ANTHROPIC_BASE_URL ?? "");
+  const host = modelHost();
   return new Promise((resolve, reject) => {
     const socket = connect(Number(proxy.port), proxy.hostname);
     let heard = "";
@@ -106,6 +114,15 @@ if (first === "app-server") {
   await appServer(process.env.CODEX_HOME ?? "");
   process.exit(0);
 }
+// Antigravity's probes, run outside the isolation with the runner's directory as the home.
+if (first === "--version") {
+  process.stdout.write("1.6.0\n");
+  process.exit(0);
+}
+if (first === "login" && rest[0] === "--status") {
+  const signIn = join(process.env.HOME ?? "", ANTIGRAVITY_SIGN_IN);
+  process.exit(existsSync(signIn) ? 0 : 1);
+}
 const isIsolated = !first.startsWith("/");
 const args = isIsolated ? [first, ...rest] : rest;
 const { plan: planned, log } = isIsolated ? atModel : inFiles(first);
@@ -120,6 +137,15 @@ await log({
   args,
   env: { ...process.env },
   input,
+  // Antigravity's settings go with the attempt's directory.
+  ...(args.includes("--settings")
+    ? {
+        settings: readFileSync(
+          args[args.indexOf("--settings") + 1] ?? "",
+          "utf8",
+        ),
+      }
+    : {}),
 });
 
 const STOP: NodeJS.Signals = "SIGTERM";

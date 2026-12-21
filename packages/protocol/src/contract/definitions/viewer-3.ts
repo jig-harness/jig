@@ -161,6 +161,51 @@ export const viewerPart3 = {
           ),
         ]),
       ),
+      comparison: Type.Optional(
+        Type.Object(
+          {
+            baseSha: Type.Ref("common.schema.json#/$defs/gitSha40"),
+            files: Type.Array(
+              Type.Object(
+                {
+                  path: Type.String({ minLength: 1, maxLength: 512 }),
+                  previousPath: Type.Optional(
+                    Type.String({ minLength: 1, maxLength: 512 }),
+                  ),
+                },
+                { additionalProperties: false },
+              ),
+              { maxItems: 299 },
+            ),
+            checks: Type.Array(
+              Type.Object(
+                {
+                  name: Type.String({ minLength: 1, maxLength: 256 }),
+                  required: Type.Boolean(),
+                  status: Type.Enum(["pending", "passed", "failed"], {
+                    type: "string",
+                  }),
+                },
+                { additionalProperties: false },
+              ),
+              { maxItems: 100 },
+            ),
+          },
+          { additionalProperties: false },
+        ),
+      ),
+      releases: Type.Optional(
+        Type.Array(
+          Type.Object(
+            {
+              workId: Type.Ref("common.schema.json#/$defs/subjectId"),
+              evidenceRevision: Type.Ref("common.schema.json#/$defs/posSeq"),
+            },
+            { additionalProperties: false },
+          ),
+          { minItems: 1, maxItems: 20 },
+        ),
+      ),
       wish: Type.Optional(Type.Ref("#/$defs/mergeWish")),
       check: Type.Optional(Type.Ref("#/$defs/mergeCheckSummary")),
     },
