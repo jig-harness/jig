@@ -7,13 +7,14 @@ import { join } from "node:path";
 import { chromium } from "playwright-core";
 import { loadRelay } from "../../packages/hub/src/program/artifacts.ts";
 import { buildPackage } from "./build-package.ts";
+import { routeAsAlice } from "./dashboard-browser-fixture.ts";
 import {
   enrollmentScratch,
   openHub,
   ORIGIN,
   signedBy,
 } from "./hub-enrollment-fixture.ts";
-import { asAlice, frame, terms } from "./hub-viewer-requests.ts";
+import { frame, terms } from "./hub-viewer-requests.ts";
 import { claimedWork, repositories } from "./hub-work-result-fixture.ts";
 import { PATCH } from "./hub-effects-fixture.ts";
 
@@ -64,31 +65,7 @@ test("Health names a silent host, since when, and the result it holds", async ()
       viewport: { width: 1440, height: 900 },
       serviceWorkers: "block",
     });
-    await page.route(`${ORIGIN}/**`, async (route) => {
-      const request = route.request();
-      const url = new URL(request.url());
-      const listener = url.pathname.startsWith("/feed/")
-        ? hub.listeners.feed
-        : hub.listeners.auth;
-      const response = await fetch(
-        `${listener?.origin}${url.pathname}${url.search}`,
-        {
-          method: request.method(),
-          headers: {
-            ...(await request.allHeaders()),
-            ...asAlice,
-            host: url.host,
-          },
-          body: request.postData() ?? undefined,
-          signal: AbortSignal.timeout(8_000),
-        },
-      );
-      await route.fulfill({
-        status: response.status,
-        headers: Object.fromEntries(response.headers),
-        body: Buffer.from(await response.arrayBuffer()),
-      });
-    });
+    await routeAsAlice(page, hub);
     await page.goto(`${ORIGIN}/#health`, {
       waitUntil: "domcontentloaded",
       timeout: 8_000,
@@ -102,7 +79,7 @@ test("Health names a silent host, since when, and the result it holds", async ()
         await silence.waitFor({ timeout: 8_000 });
       } catch {
         throw new Error(
-          `Fleet Health at ${width} px: ${await page.locator("body").innerText()}`,
+          `Fleet Health at ${width} px: ${await page.locator("body").textContent()}`,
         );
       }
       expect(await silence.textContent()).toContain(

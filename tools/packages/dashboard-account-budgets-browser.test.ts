@@ -5,13 +5,14 @@ import { chromium } from "playwright-core";
 import { loadRelay } from "../../packages/hub/src/program/artifacts.ts";
 import type { AccountBudget } from "../../packages/protocol/src/contract/entry.ts";
 import { buildPackage } from "./build-package.ts";
+import { routeAsAlice } from "./dashboard-browser-fixture.ts";
 import {
   enrollmentScratch,
   openHost,
   ORIGIN,
   signedBy,
 } from "./hub-enrollment-fixture.ts";
-import { asAlice, frame, terms } from "./hub-viewer-requests.ts";
+import { frame, terms } from "./hub-viewer-requests.ts";
 import { ISSUE, openWork, storeWork } from "./hub-work-fixture.ts";
 
 const ROOT = join(import.meta.dirname, "../..");
@@ -125,40 +126,7 @@ test("Relay shows account budgets at desktop and phone widths, with keyboard dis
       viewport: { width: 1440, height: 900 },
       serviceWorkers: "block",
     });
-    await page.route(`${ORIGIN}/**`, async (route) => {
-      const request = route.request();
-      const url = new URL(request.url());
-      const listener = url.pathname.startsWith("/feed/")
-        ? hub.listeners.feed
-        : hub.listeners.auth;
-      const headers = {
-        ...(await request.allHeaders()),
-        ...asAlice,
-        host: url.host,
-      };
-      const payload = request.postData();
-      const body =
-        url.pathname === "/feed/changes" && payload
-          ? JSON.stringify({
-              ...JSON.parse(payload),
-              payload: { ...JSON.parse(payload).payload, waitMs: 1_000 },
-            })
-          : (payload ?? undefined);
-      const response = await fetch(
-        `${listener?.origin}${url.pathname}${url.search}`,
-        {
-          method: request.method(),
-          headers,
-          body,
-          signal: AbortSignal.timeout(8_000),
-        },
-      );
-      await route.fulfill({
-        status: response.status,
-        headers: Object.fromEntries(response.headers),
-        body: Buffer.from(await response.arrayBuffer()),
-      });
-    });
+    await routeAsAlice(page, hub);
     await page.goto(`${ORIGIN}/#health`, {
       waitUntil: "domcontentloaded",
       timeout: 8_000,
