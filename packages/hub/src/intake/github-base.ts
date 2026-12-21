@@ -6,9 +6,7 @@ import {
 import { ok } from "../core/outcome.ts";
 import { object } from "../server/wire.ts";
 import {
-  type PrioritiesFile,
-  prioritiesFile,
-  prioritiesRecordError,
+  type KeepPriorities,
   prioritiesRef,
 } from "./github-priorities-record.ts";
 import type { GithubRepository, ManagedBase } from "./github-reader-types.ts";
@@ -177,6 +175,7 @@ export async function readBase(
     pages,
     repository,
     rememberHoldLabels,
+    keepPriorities,
   }: {
     readonly pages: PageReader;
     readonly repository: GithubRepository;
@@ -184,12 +183,12 @@ export async function readBase(
       labels: readonly string[] | null,
       observedAtMs: number,
     ) => void;
+    readonly keepPriorities: KeepPriorities;
   },
   visible: (
     answer: SourceAnswer,
     repository: GithubRepository,
   ) => Json | undefined,
-  onPriorities: (file: PrioritiesFile | undefined) => void,
 ): Promise<ReadOutcome<ManagedBase>> {
   const configured = repository.baseBranch;
   const invalid =
@@ -212,14 +211,13 @@ export async function readBase(
   const checked = validateBaseAnswer(
     found,
     configured,
-    errors.filter((error) => !prioritiesRecordError(error)),
+    found ? keepPriorities(found, errors) : errors,
   );
   if (!checked.ok) {
     if (checked.invalidPolicy) rememberHoldLabels(null, pages.startedAtMs);
     return checked.failure;
   }
   rememberHoldLabels(checked.holdLabels, pages.startedAtMs);
-  if (found) onPriorities(prioritiesFile(found, errors));
   return ok({
     ...checked.base,
     holdLabels: checked.holdLabels,

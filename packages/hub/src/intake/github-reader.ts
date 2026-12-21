@@ -37,9 +37,8 @@ import {
   readBase,
 } from "./github-base.ts";
 import {
-  type PrioritiesFile,
-  prioritiesFile,
-  prioritiesRecordError,
+  createPrioritiesCache,
+  type KeepPriorities,
   prioritiesRef,
 } from "./github-priorities-record.ts";
 import { authorOf, readEarlierLine } from "./github-earlier-line.ts";
@@ -233,6 +232,7 @@ interface Session {
     labels: readonly string[] | null,
     observedAtMs: number,
   ) => void;
+  readonly keepPriorities: KeepPriorities;
   /** Whether another line may have opened this pull request. */
   readonly isTakenOver: (number: number) => boolean;
   readonly comparisons: Map<string, ChangedFiles>;
@@ -741,10 +741,9 @@ async function listItems(
 }
 
 async function listOpenIssues(
-  { pages, repository, rememberHoldLabels }: Session,
+  { pages, repository, rememberHoldLabels, keepPriorities }: Session,
   cursor: string | null,
   onBase?: (base: ManagedBase) => void,
-  onPriorities?: (file: PrioritiesFile | undefined) => void,
 ): Promise<ReadOutcome<ListedIssues>> {
   const answer = await pages.page({
     operation: "JigOpenIssues",
@@ -760,7 +759,7 @@ async function listOpenIssues(
   if (!answer.ok) return answer;
   const enclosing = visible(answer.value, repository);
   if (!enclosing) return unread("not-visible");
-  const errors = answerErrors(answer.value);
+  const errors = keepPriorities(enclosing, answerErrors(answer.value));
   const holdLabels = locateHoldLabels(enclosing, errors);
   const observedAtMs = pages.startedAtMs;
   const base = baseAt(enclosing, repository.baseBranch);
@@ -772,7 +771,6 @@ async function listOpenIssues(
   if (base.ok) onBase?.({ ...base.value, ...withHolds });
   const nodes = nodesOf(enclosing.issues);
   const next = nextCursor(enclosing.issues);
-  onPriorities?.(prioritiesFile(enclosing, errors));
   const failed = new Set(errors.map(failedListedPriority));
   const rank = issuePriority(
     errors.some(priorityPolicyError) ? null : enclosing.priorityPolicy,
@@ -786,9 +784,7 @@ async function listOpenIssues(
     next !== undefined &&
     errors.every(
       (error) =>
-        priorityPolicyError(error) ||
-        prioritiesRecordError(error) ||
-        failedListedPriority(error) !== undefined,
+        priorityPolicyError(error) || failedListedPriority(error) !== undefined,
     )
     ? ok({ issues, next, ...withHolds })
     : unread("incomplete-read");
@@ -866,6 +862,7 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
     rememberHoldLabels(labels: readonly string[] | null, observedAtMs: number) {
       holdCache.remember(repository.repositoryId, labels, observedAtMs);
     },
+    keepPriorities: priorities.keep(baseKey(repository)),
     isTakenOver: (number: number) =>
       isTakenOver(repository.repositoryId, number),
     comparisons,
@@ -878,11 +875,7 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
   const rememberBase = (repository: GithubRepository, value: ManagedBase) => {
     lastBase.set(baseKey(repository), value);
   };
-  const lastPriorities = new Map<string, PrioritiesFile>();
-  const rememberPriorities =
-    (repository: GithubRepository) => (file: PrioritiesFile | undefined) => {
-      if (file) lastPriorities.set(baseKey(repository), file);
-    };
+  const priorities = createPrioritiesCache();
 
   return {
     async followupThreads(repositoryId, number, mergeSha, signal) {
@@ -969,11 +962,8 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
     async openIssues(repositoryId, cursor, signal) {
       const repository = byId.get(repositoryId);
       return repository
-        ? await listOpenIssues(
-            open(repository, signal),
-            cursor,
-            (base) => rememberBase(repository, base),
-            rememberPriorities(repository),
+        ? await listOpenIssues(open(repository, signal), cursor, (base) =>
+            rememberBase(repository, base),
           )
         : unread("outside-scope");
     },
@@ -981,13 +971,12 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
       const answer = await readBase(
         open(repository, signal, undefined, true),
         visible,
-        rememberPriorities(repository),
       );
       if (answer.ok) rememberBase(repository, answer.value);
       return answer;
     },
     knownBase: (repository) => lastBase.get(baseKey(repository)),
-    knownPriorities: (repository) => lastPriorities.get(baseKey(repository)),
+    knownPriorities: (repository) => priorities.get(baseKey(repository)),
     holdLabels: holdCache.get,
     holdLabelsObservedAtMs: holdCache.observedAtMs,
     async repoIcon(repositoryId, signal) {
