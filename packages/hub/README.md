@@ -1361,7 +1361,10 @@ the Hub reads only the other.
   in the team's mapped repository with the issue key in the title and commit,
   and settles Linear after merge with one comment containing the pull request
   link and one state move. Issues of another team, another organization, or an
-  unmapped repository are refused.
+  unmapped repository are refused, and so is a claim on an issue that by then is
+  closed, has the label `jig:hold`, is assigned to someone other than the
+  configured `assignee`, or is in another started state than the configured
+  `state`. A state in which a person closed the issue is kept after the merge.
 - **IDs** are the sources' stable IDs, of at most 128 characters. The Hub takes
   up to 50 repositories and 50 teams.
 

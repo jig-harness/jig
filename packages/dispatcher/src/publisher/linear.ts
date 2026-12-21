@@ -94,7 +94,7 @@ export function claimRefusal(
 /** The ID a marked comment is created under. Linear takes the ID from its
  * caller and makes one comment for it, so the comment is found, and never made
  * twice, also when Linear does not keep the hidden mark in the text. */
-export function commentIdOf(mark: string): string {
+function commentIdOf(mark: string): string {
   const hex = createHash("sha256").update(mark).digest("hex");
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }
