@@ -2240,12 +2240,12 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "4774088ea202c641985d1bd2d1cf500c09cdf185c8716af2cc9c681b1d648b1b",
+      "specSha256": "829a65b5fe5128fb4290be86450b569bf9f6708b3f25104178582a5faf6bf4c6",
       "disposition": "deferred",
       "rules": [],
       "reason": "Not one of the required rules; its ordering and authority checks stay in the verification matrix until a model covers it.",
       "issue": "#3690",
-      "unchangedReason": "The three null counts describe a missing host report. The model still checks the same viewer grants and cursor authority."
+      "unchangedReason": "The host list still filters by the live grant before reply. Null slot counts and the repository names left out are display data that no model rule reads."
     },
     {
       "id": "OP-VIEW-16",
