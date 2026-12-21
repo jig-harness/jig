@@ -30,7 +30,7 @@ import {
 } from "./enrollment-records.ts";
 import { inFlight } from "./merge-branch.ts";
 import type { RecoveryMutation } from "./recovered.ts";
-import { canonicalJson, decidedNow } from "./records.ts";
+import { canonicalJson, decidedNow, parseStoredJson } from "./records.ts";
 import type { ExclusiveTarget } from "./work.ts";
 
 const BINDING = "source-binding";
@@ -134,6 +134,21 @@ export const sourceIds = (targets: readonly ExclusiveTarget[]) =>
       target.kind === "branch" ? target.repositoryId : target.workspaceId,
     ),
   );
+
+/** The same of a recorded offer, from its work ID and its stored targets. */
+export function offeredSources(
+  workId: string,
+  targets: readonly { readonly kind: string; readonly id: string }[],
+): readonly string[] {
+  const [, sourceInstanceId = "", namespace = ""] = workId.split(":");
+  const branches = targets
+    .filter(({ kind }) => kind === "branch")
+    .map(({ id }) => {
+      const [forgeId = "", repositoryId = ""] = parseStoredJson(id) as string[];
+      return sourceId(forgeId, repositoryId);
+    });
+  return [sourceId(sourceInstanceId, namespace), ...branches];
+}
 
 /** Whether an offer for these repositories and teams has to wait. The caller asks inside the
  * decision that records the offer, because a source can be removed after it

@@ -14,6 +14,7 @@ import {
 import type { RecoveryMutation } from "./recovered.ts";
 import { decidedNow } from "./records.ts";
 import { retrySlotObstacle } from "./retry.ts";
+import type { HeldSources } from "./source-bindings.ts";
 import {
   checkWorkReplay,
   conflict,
@@ -114,7 +115,11 @@ function replayClaim(tx: Queries, input: KeyedWorkClaim, outcome: unknown) {
   return { ...changed, value: null };
 }
 
-export function claimOperations(mutate: RecoveryMutation, now: () => number) {
+export function claimOperations(
+  mutate: RecoveryMutation,
+  now: () => number,
+  held: HeldSources,
+) {
   return {
     async claimWork(request: KeyedWorkClaim) {
       const {
@@ -158,7 +163,7 @@ export function claimOperations(mutate: RecoveryMutation, now: () => number) {
             return replayClaim(tx, input, checked.replay.outcome);
           if (expiresAtMs <= nowMs) return refuse("lease-unavailable");
           if (retrySlotObstacle(tx, workId)) return refuse("work-unavailable");
-          const decided = decideWorkClaim(tx, input);
+          const decided = decideWorkClaim(tx, input, held);
           if (!decided.ok) return decided;
           const value: WorkClaimReceipt = {
             workId,

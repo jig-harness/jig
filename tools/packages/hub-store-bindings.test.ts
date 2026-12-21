@@ -26,7 +26,7 @@ import {
 import { hubFiles } from "./hub-restore-fixture.ts";
 import { type Action, PLACES, SUBJECT } from "./hub-store-bindings-fixture.ts";
 import { FORGE, REPO_ID } from "./hub-intake-fixture.ts";
-import { ISSUE, openOffers } from "./hub-offers-fixture.ts";
+import { claim, ISSUE, openOffers } from "./hub-offers-fixture.ts";
 import { openWork, storeWork } from "./hub-work-fixture.ts";
 
 const fixture = join(import.meta.dirname, "hub-store-bindings-fixture.ts");
@@ -255,6 +255,35 @@ test("an offer decided after the binding ended is refused, whatever was found be
   await dispatch();
   // The offer is open now, so it is the removal that has to wait.
   expect(await hub.hub.removeSource(change)).toMatchObject({ ok: false });
+});
+
+test("an offer from before a restore cannot be claimed until its owner is confirmed", async () => {
+  await using offers = await openOffers();
+  const { hub, feed, dispatch } = offers;
+  await offers.join();
+  const subject = {
+    kind: "repository",
+    forgeId: FORGE,
+    ownerId: "9001",
+    repoId: String(REPO_ID),
+  } as const;
+  const change = { subject, instanceId: "hub", actor: "operator" };
+  expect((await hub.hub.bindSource(change)).ok).toBe(true);
+  await dispatch();
+  const served = await feed.poll(null);
+  // The offer outlives the quarantine of a restore, which is shorter.
+  storeWork(hub, (db) => {
+    db.run(
+      "UPDATE event_record SET body=json_set(body,'$.recoveryEpoch',?) WHERE family='source-owner'",
+      [hub.hub.fence.recoveryEpoch - 1],
+    );
+  });
+  expect(await claim(offers, served)).toEqual({
+    ok: false,
+    code: "work-unavailable",
+  });
+  expect((await hub.hub.confirmSourceOwner(subject, "operator")).ok).toBe(true);
+  expect(await claim(offers, served)).toMatchObject({ ok: true });
 });
 
 test("a clock that went back gives a removal that a registry accepts", async () => {
