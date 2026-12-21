@@ -125,10 +125,15 @@ causes commit together, so no merge can slip between them.
 exclusions. The Hub takes them from one list, the repository's
 `pull_requests.merge.protected_paths` on the default branch, which for Jig names
 the workflows, hooks, credential and provider files, merge code and
-`plugin/hub/**` that ADR-0030 lists. Four entries always apply and cannot be
-taken out: `.github/**`, `.config/**`, `CODEOWNERS` and `**/hooks/**`. A check keeps
-Jig's own list complete against ADR-0030. While the list cannot be read, nothing
-merges.
+`plugin/hub/**` that ADR-0030 lists. The fixed paths include `.github/**`,
+`.config/**`, `CODEOWNERS` at any depth and checked-in hook directories. A
+check keeps Jig's own list complete against ADR-0030. While the list cannot
+be read, nothing merges.
+
+On `hub-1.0`, regular Markdown under `packages/hub`, `packages/front` and
+`packages/dispatcher` is excluded from the package-wide globs. The Hub
+checks the file modes at the comparison's merge base and head. Renames,
+unusual names and files with incomplete mode evidence keep their protection.
 
 There the switch is unavailable. The button stays, with a second look: the
 confirmation lists the paths and asks "I've read these files", and the request

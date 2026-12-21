@@ -1,3 +1,4 @@
+import { protectedPaths } from "../../packages/hub/src/work/merge-controls.ts";
 import { expect, test } from "bun:test";
 import {
   createHarness,
@@ -146,7 +147,17 @@ async function setup(compareFiles = false) {
   const clock = { ...governed.clock, wallMs: scratch.clock.now };
   let reply: Reply = () => answer(pull());
   let requests = 0;
-  let compareAnswer = {
+  let compareAnswer: {
+    base_commit: { sha: string };
+    merge_base_commit: { sha: string };
+    files: readonly {
+      filename: string;
+      previous_filename?: string;
+      status: string;
+      additions: number;
+      deletions: number;
+    }[];
+  } = {
     base_commit: { sha: BASE },
     merge_base_commit: { sha: BASE },
     files: [
@@ -160,6 +171,7 @@ async function setup(compareFiles = false) {
     ],
   };
   let comparison = () => answer(pull());
+  const trees = new Map<string, unknown>();
   const transport = createGraphqlTransport({
     source: "github",
     key: TRACKER,
@@ -173,6 +185,13 @@ async function setup(compareFiles = false) {
         "Bearer fake-read-only",
       );
       if (init.method === "GET") {
+        const commit = /\/git\/trees\/([a-f0-9]{40})\?recursive=1$/.exec(
+          url,
+        )?.[1];
+        if (commit)
+          return Response.json(trees.get(commit), {
+            status: trees.has(commit) ? 200 : 404,
+          });
         expect(url).toBe(
           `https://api.github.com/repos/sample/widgets/compare/${BASE}...${HEAD}?per_page=1`,
         );
@@ -264,7 +283,21 @@ async function setup(compareFiles = false) {
     files: () =>
       hub.hub.workItem(workId, [repository.repositoryId])?.pullJudgment
         ?.changedFiles,
-    setFiles: (files: typeof compareAnswer.files) => {
+    protectedPaths: () =>
+      protectedPaths(
+        hub.hub.workItem(workId, [repository.repositoryId])?.pullJudgment
+          ?.files,
+      )?.paths,
+    trees,
+    setFiles: (
+      files: readonly {
+        filename: string;
+        previous_filename?: string;
+        status: string;
+        additions: number;
+        deletions: number;
+      }[],
+    ) => {
       compareAnswer = { ...compareAnswer, files };
     },
     setComparison: (next: typeof comparison) => {
@@ -606,5 +639,65 @@ test.skipIf(!postgresAddress)(
     await run.read();
     expect(run.files()).toBeUndefined();
     expect(run.row()?.mergeReadiness).toBe("checking");
+  },
+);
+
+test.skipIf(!postgresAddress)(
+  "merge exemptions require ordinary Markdown modes on both sides of the comparison",
+  async () => {
+    await using run = await setup(true);
+    const ordinary = "packages/front/guide.md";
+    const link = "packages/front/link.md";
+    const module = "packages/dispatcher/module.md";
+    const renamed = "packages/hub/renamed.md";
+    const prior = "packages/hub/source.ts";
+    const fixed = "packages/hub/hooks/guide.md";
+    const odd = "packages/hub/odd\nname.md";
+    const configured = await Bun.file(".config/jig.yaml").text();
+    const paths = [ordinary, link, module, fixed, odd];
+    run.setReply(() => answer(pull(), configured));
+    run.setFiles([
+      ...paths.map((filename) => ({
+        filename,
+        status: "modified",
+        additions: 1,
+        deletions: 1,
+      })),
+      {
+        filename: renamed,
+        previous_filename: prior,
+        status: "renamed",
+        additions: 0,
+        deletions: 0,
+      },
+    ]);
+    const entries = (sha: string, before: boolean) => ({
+      sha,
+      truncated: false,
+      tree: [...paths, before ? prior : renamed].map((path) => ({
+        path,
+        mode:
+          path === module
+            ? "160000"
+            : path === link && before
+              ? "120000"
+              : "100644",
+        type: path === module ? "commit" : "blob",
+      })),
+    });
+    run.trees.set(BASE, entries(BASE, true));
+    run.trees.set(HEAD, entries(HEAD, false));
+    await run.read();
+    expect(run.protectedPaths()).toEqual([
+      module,
+      link,
+      fixed,
+      odd,
+      renamed,
+      prior,
+    ]);
+    run.trees.set(HEAD, { sha: HEAD, truncated: true, tree: [] });
+    await run.read();
+    expect(run.protectedPaths()).toContain(ordinary);
   },
 );

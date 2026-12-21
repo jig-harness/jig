@@ -66,7 +66,6 @@ interface DecisionInput {
   readonly access: ViewerAccess;
   readonly generation: number;
   readonly nowMs: number;
-  readonly computer: boolean;
   readonly verifiedHosts: readonly string[];
   /** Runs while the same coordinator holds the directory and work locks. */
   readonly verify: () => boolean;
@@ -119,7 +118,6 @@ function mayDecide(
 ) {
   const {
     intent: { action, workId, protectedFilesRead },
-    computer,
     nowMs,
     generation,
   } = input;
@@ -137,7 +135,7 @@ function mayDecide(
   if (
     action === "approve" &&
     preview.protectedFiles.length &&
-    (!computer || !protectedFilesRead)
+    !protectedFilesRead
   )
     return refuse("effect-forbidden");
 

@@ -1,10 +1,14 @@
 // The comparison is addressed by two immutable commits. The response is
 // useful only beside the pull and repository verification that enclosed it.
+import { canExceptPath, protectionGlob } from "@jig/protocol/protected-paths";
+import { matchesGlob } from "../core/eligibility/glob.ts";
 import type { PullReadinessFacts } from "../core/pull-readiness.ts";
 import { object } from "../server/wire.ts";
 import { commitSha } from "./values.ts";
 
 export const COMPARE_OPERATION = "JigCompareFiles";
+export const TREE_OPERATION = "JigComparisonTree";
+type Inventory = NonNullable<PullReadinessFacts["changedFiles"]>;
 const FILE_LIMIT = 300;
 
 export interface Comparison {
@@ -86,4 +90,65 @@ export function changedFiles(
       ),
     ],
   };
+}
+
+/** Compare returns names without file modes. Exclusions need both trees,
+ * and renames keep both names under the ordinary policy. */
+export function exceptionCandidates(
+  inventory: Inventory,
+  globs: readonly string[],
+): string[] {
+  const excludes = globs
+    .filter((glob) => glob.startsWith("!"))
+    .map(protectionGlob);
+  if (!excludes.length || !inventory.files) return [];
+  const renamed = new Set(
+    inventory.files.flatMap(({ path, previousPath }) =>
+      previousPath ? [path, previousPath] : [],
+    ),
+  );
+  return inventory.paths.filter(
+    (path) =>
+      !renamed.has(path) &&
+      canExceptPath(path) &&
+      excludes.some((glob) => matchesGlob(path, glob)),
+  );
+}
+
+export function comparisonTree(answer: unknown, commit: string) {
+  const tree = object(answer);
+  if (
+    tree?.sha !== commit ||
+    tree.truncated !== false ||
+    !Array.isArray(tree.tree)
+  )
+    return undefined;
+  const modes = new Map<string, string>();
+  for (const value of tree.tree) {
+    const entry = object(value);
+    if (
+      typeof entry?.path !== "string" ||
+      typeof entry.mode !== "string" ||
+      modes.has(entry.path)
+    )
+      return undefined;
+    modes.set(entry.path, entry.mode);
+  }
+  return modes;
+}
+
+export function regularPaths(
+  candidates: readonly string[],
+  before: ReadonlyMap<string, string>,
+  after: ReadonlyMap<string, string>,
+) {
+  return candidates.filter((path) => {
+    const modes = [before.get(path), after.get(path)].filter(
+      (mode) => mode !== undefined,
+    );
+    return (
+      modes.length &&
+      modes.every((mode) => mode === "100644" || mode === "100755")
+    );
+  });
 }

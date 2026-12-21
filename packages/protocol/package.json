@@ -15,6 +15,7 @@
     "./merge-readiness": "./src/merge-readiness.ts",
     "./package-digest": "./src/package-digest.ts",
     "./token-file": "./src/token-file.ts",
+    "./protected-paths": "./src/protected-paths.ts",
     "./publication-preview": "./src/publication-preview.ts",
     "./attempt-branch": "./src/attempt-branch.ts",
     "./bindings/browser": "./src/bindings/browser.ts",
