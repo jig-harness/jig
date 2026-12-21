@@ -101,6 +101,7 @@ function mountRelay(
     unlock: deviceUnlock,
     phone: isPhone,
     address: () => location,
+    locks: navigator.locks,
   });
   const writes = new PersonalWrites(viewer, vault);
   const profile = new ProfileMenu(themeControl(signal));

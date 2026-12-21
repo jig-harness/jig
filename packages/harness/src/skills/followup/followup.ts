@@ -50,7 +50,11 @@
  *   by itself (JSON): `finished`, `moving`, or `stuck` behind a held
  *   concurrency group (`lib/deploy.ts`).
  *
- * Exit codes: 0 done; 1 `facts`: the forge or the clone could not be read,
+ * A command that needs the follow-up's settings reads them from the freshly
+ * fetched policy branch, at one commit, and never from the working tree.
+ *
+ * Exit codes: 0 done; 1 the settings could not be read, `facts`: the
+ * forge or the clone could not be read or the pull request was retargeted,
  * `settle`: an arm has no verdict, `instructions`: the integration branch's
  * file could not be read; 2 usage, a refused verdict or an invalid
  * configuration; 3 `facts`: the pull request is neither merged nor open, or
@@ -71,11 +75,15 @@ import {
   layeredConfig,
   remoteName,
 } from "../../../../../plugin/shared/consumer.ts";
-import { valueAt } from "../../../../../plugin/shared/config-layers.ts";
+import {
+  OVERLAY_RELPATH,
+  valueAt,
+} from "../../../../../plugin/shared/config-layers.ts";
 import { swallow } from "../../../../../plugin/shared/errors.ts";
 import {
   attempt,
   failed,
+  ok,
   type Outcome,
 } from "../../../../../plugin/shared/outcome.ts";
 import { currentMs, isoFromMs } from "../../../../../plugin/shared/time.ts";
@@ -95,7 +103,7 @@ import {
 } from "../../../../../plugin/shared/proc.ts";
 import {
   runRepoCommand,
-  withDefaultBranchTree,
+  withPolicyTree,
 } from "../../../../../plugin/shared/repo-command.ts";
 import {
   type ArmPlan,
@@ -140,8 +148,7 @@ import {
 import {
   type FollowupSettings,
   parseFollowupSettings,
-  runConfig,
-  type ShowFile,
+  policyConfig,
 } from "../../shared/followup/settings.ts";
 import { mergeNotes, statusInCheckout } from "./lib/release.ts";
 import { type ForgeRead, readDeployRun, STUCK_AFTER_MS } from "./lib/deploy.ts";
@@ -159,6 +166,8 @@ import {
 } from "./lib/archive-reference-read.ts";
 import { parsePostMerge } from "../../shared/pickup/post-merge.ts";
 import { runSibling } from "../self.ts";
+import { fetchedCommit, settlingBranch, showFile } from "./lib/integration.ts";
+import { reviewedBranchOf } from "../../shared/drive/default-branch.ts";
 import { openTracker } from "../../shared/tracker/index.ts";
 import { failureExit } from "../../shared/pickup/failure-exit.ts";
 import { trackerConfigFrom } from "../../../../../plugin/shared/tracker/config.ts";
@@ -213,19 +222,6 @@ function gitIn(dir: string, timeoutSec = GIT_TIMEOUT_SEC) {
     git(args, { cwd: dir, timeoutSec, env: gitIdentityEnv() });
 }
 
-/** A file as a revision holds it, through git. */
-function showFile(dir: string): ShowFile {
-  const g = gitIn(dir);
-  return async (ref, path) => {
-    const commit = await g(["rev-parse", "--verify", "-q", `${ref}^{commit}`]);
-    if (commit.code !== 0) return undefined;
-    const exists = await g(["cat-file", "-e", `${ref}:${path}`]);
-    if (exists.code !== 0) return null;
-    const shown = await g(["show", `${ref}:${path}`]);
-    return shown.code === 0 ? shown.stdout : undefined;
-  };
-}
-
 /** The pull request, through `gh`; a rate limit names when it clears. */
 async function viewPr(
   pr: number,
@@ -274,41 +270,64 @@ async function changeAreasOf(
   return { known: false, reason: `${by} exited ${r.code}: ${said}` };
 }
 
-/** The follow-up's settings as a run reads them: from the integration branch where the clone has it. */
+/** The follow-up's settings as one command reads them: all from one commit of the policy branch. */
 interface RunSettings {
   settings: FollowupSettings;
-  /** Configuration read from the integration branch, never the preview tree. */
+  /** The policy branch's configuration, never the preview tree's. */
   values: Record<string, unknown>;
-  origin: Facts["configOrigin"];
-  /** The integration branch's ref the settings were read from, where `origin` says so. */
+  /** The policy branch, for a reader's line. */
   ref: string;
+  /** The commit everything here was read at; the files the settings name are read at it too. */
+  commit: string;
   /** Whether the repository sets `changelog.file`. */
   changelog: boolean;
 }
 
+/**
+ * The settings `branch` holds at the remote's tip, or the command stopped:
+ * neither the clone's last copy of it nor the working tree stands in.
+ */
 async function settingsFor(
   dir: string,
   remote: string,
-  integration: string,
+  branch: string,
 ): Promise<RunSettings> {
-  const ref = `${remote}/${integration}`;
-  const show = showFile(dir);
-  const config = must(await runConfig(dir, ref, show), 2);
-  const settings = must(parseFollowupSettings(config.values), 2);
-  if (config.origin === "integration branch")
-    must(
-      await checkInstructionFiles(config.values, settings.arms, ref, show),
-      2,
+  const ref = `${remote}/${branch}`;
+  const unread = (reason: string): never =>
+    stop(
+      1,
+      `the follow-up's settings come from ${ref} alone, which could not be read, so nothing was changed and every arm is still owed: ${reason}`,
     );
-  const file = valueAt(config.values, "changelog.file");
+  const fetched = await fetchedCommit(dir, remote, branch);
+  const commit = fetched.ok ? fetched.value : unread(fetched.failure.reason);
+  const show = showFile(dir);
+  const text = await show(commit, OVERLAY_RELPATH);
+  if (text === undefined)
+    return unread(`${OVERLAY_RELPATH} at ${commit} did not read`);
+  const values = must(policyConfig(dir, text), 2);
+  const settings = must(parseFollowupSettings(values), 2);
+  must(
+    await checkInstructionFiles(values, settings.arms, ref, (_, path) =>
+      show(commit, path),
+    ),
+    2,
+  );
+  const file = valueAt(values, "changelog.file");
   return {
     settings,
-    values: config.values,
-    origin: config.origin,
+    values,
     ref,
+    commit,
     changelog: typeof file === "string" && file !== "",
   };
 }
+
+const policyBranchOf = (facts: Facts) =>
+  facts.policyBranch ?? facts.integrationBranch;
+
+/** A run's settings, from its policy branch where that is not its integration branch. */
+const settingsOf = (dir: string, facts: Facts) =>
+  settingsFor(dir, facts.remote, policyBranchOf(facts));
 
 /** The arms a run over `facts` settles under `read`: the core arms, with the repository's own before the next step. */
 function planOf(read: RunSettings, facts: Facts): ArmPlan {
@@ -380,25 +399,42 @@ async function factsCommand(args: string[]): Promise<number> {
       `the remote's default branch is unknown, so the integration branch cannot be established; run git remote set-head ${remote} --auto`,
     );
   const bootstrap = await settingsFor(dir, remote, defaulted);
-  const integration =
+  const chosen =
     (await integrationBranchOf(bootstrap.values, remote, local)) ?? defaulted;
+  const base = viewed.value.baseRefName;
+  const settled = must(
+    await settlingBranch(base, chosen, defaulted, reviewedBranchOf(dir)),
+    1,
+  );
+  const { integration, policy } = settled;
   const read =
-    integration === defaulted
-      ? bootstrap
-      : await settingsFor(dir, remote, integration);
+    policy === defaulted ? bootstrap : await settingsFor(dir, remote, policy);
+  // The one read of the pull request: every fact, and the choice of the
+  // policy branch above, comes from it.
   const gathered = await gatherFacts(pr, integration, {
-    view: viewPr,
+    view: async () => viewed,
     git: local,
     fetch: gitIn(dir, FETCH_TIMEOUT_SEC),
     areas: (files) => changeAreasOf(dir, files),
     values: read.values,
     remote,
-    configOrigin: read.origin,
+    policyCommit: read.commit,
   });
   if (!gathered.ok)
     stop(FACTS_EXIT[gathered.failure.code], gathered.failure.reason);
-  startRun(dir, gathered.value, planOf(read, gathered.value));
-  console.log(formatJson(gathered.value));
+  const now = await viewPr(pr);
+  if (!now.ok) stop(FACTS_EXIT[now.failure.code], now.failure.reason);
+  if (now.value.baseRefName !== base)
+    stop(
+      1,
+      `PR #${pr} was retargeted from ${base} to ${now.value.baseRefName} while its facts were read: run facts again`,
+    );
+  const settledFacts: Facts =
+    policy === integration
+      ? gathered.value
+      : { ...gathered.value, policyBranch: policy };
+  startRun(dir, settledFacts, planOf(read, settledFacts));
+  console.log(formatJson(settledFacts));
   return 0;
 }
 
@@ -432,34 +468,27 @@ function keepCurrentVerdicts(run: RunFile, arms: ArmPlan): RunFile["verdicts"] {
 }
 
 /**
- * The run replanned under the configuration as it stands now, saved: a
- * verdict whose arm declaration changed since it was recorded is dropped, so
- * no command acts on a stale snapshot of the declaration.
+ * The run replanned under the configuration as the policy branch holds it
+ * now, saved, with the settings it was replanned under: a verdict whose arm
+ * declaration changed since it was recorded is dropped, so no command acts
+ * on a stale snapshot of the declaration. Where that branch cannot be read
+ * the command stops, and the saved plan stays as it is.
  */
-async function refreshedRun(dir: string, loaded: RunFile): Promise<RunFile> {
+async function refreshedRun(
+  dir: string,
+  loaded: RunFile,
+): Promise<{ run: RunFile; read: RunSettings }> {
   const { facts } = loaded;
-  const read = await settingsFor(dir, facts.remote, facts.integrationBranch);
-  // A plan made from the integration branch is replaced only by one read from
-  // it: the fallback working-tree settings could omit an arm, and with it the
-  // obligation and its verdict. The saved facts take the origin of the plan
-  // installed, so a plan that once came from the branch stays protected.
-  if (
-    loaded.facts.configOrigin === "integration branch" &&
-    read.origin !== "integration branch"
-  )
-    stop(
-      1,
-      `the configuration at ${read.ref} cannot be read, so the saved plan stays as it is: its arms are still owed`,
-    );
+  const read = await settingsOf(dir, facts);
   const arms = planOf(read, facts);
   const updated = {
     ...loaded,
-    facts: { ...facts, configOrigin: read.origin },
+    facts: { ...facts, policyCommit: read.commit },
     arms,
     verdicts: keepCurrentVerdicts(loaded, arms),
   };
   writeRun(dir, updated);
-  return updated;
+  return { run: updated, read };
 }
 
 async function armsCommand(args: string[]): Promise<number> {
@@ -469,7 +498,7 @@ async function armsCommand(args: string[]): Promise<number> {
     strict: true,
   });
   const { dir, run: first } = loadRun(values.pr);
-  const updated = await refreshedRun(dir, first);
+  const { run: updated } = await refreshedRun(dir, first);
   console.log(
     values.json ? formatJson(updated.arms) : armLines(updated).join("\n"),
   );
@@ -496,7 +525,7 @@ async function recordCommand(args: string[]): Promise<number> {
     values.evidence ??
     usage("record needs --evidence <the checkable fact that settled it>");
   const { dir, run: first } = loadRun(values.pr);
-  const loaded = await refreshedRun(dir, first);
+  const { run: loaded } = await refreshedRun(dir, first);
   const recorded = recordVerdict(loaded, arm, verdict, evidence, values.item);
   writeRun(dir, must(recorded, 2));
   console.log(`recorded ${arm}: ${verdict}`);
@@ -570,19 +599,7 @@ async function refreshArchiveReferences(
   run: RunFile,
 ): Promise<ArchiveReferenceError | null> {
   clearArchiveReferenceEvidence(dir, run);
-  const settings = await settingsFor(
-    dir,
-    run.facts.remote,
-    run.facts.integrationBranch,
-  );
-  if (
-    run.facts.configOrigin === "integration branch" &&
-    settings.origin !== "integration branch"
-  )
-    stop(
-      1,
-      `the configuration at ${settings.ref} cannot be read, so the archive-reference check does not use working-tree settings`,
-    );
+  const settings = await settingsOf(dir, run.facts);
   const config = trackerConfigFrom(settings.values);
   if (config.adapter !== "linear") return null;
   const tracker = openTracker(config);
@@ -640,16 +657,8 @@ async function referencesCommand(args: string[]): Promise<number> {
   return 0;
 }
 
-/**
- * Repository arm `id` of the run, as the configuration declares it now (from
- * the integration branch where the clone has it), with the settings it was
- * read with; the command stops when the run does not settle it.
- */
-async function declaredArm(
-  dir: string,
-  loaded: RunFile,
-  id: string,
-): Promise<{ arm: RepoArm; read: RunSettings }> {
+/** Repository arm `id` of the run, as `read` declares it; the command stops when the run does not settle it. */
+function declaredArm(loaded: RunFile, read: RunSettings, id: string): RepoArm {
   const skipped = loaded.arms.skipped.find((s) => s.id === id);
   if (skipped !== undefined)
     usage(`${id} is not an arm of this run: ${skipped.reason}`);
@@ -657,12 +666,10 @@ async function declaredArm(
     usage(
       `${JSON.stringify(id)} is not an arm of this run (${loaded.arms.apply.join(", ")}); run arms again after a change to followup.arms`,
     );
-  const { remote, integrationBranch } = loaded.facts;
-  const read = await settingsFor(dir, remote, integrationBranch);
-  const arm =
+  return (
     read.settings.arms.find((a) => a.id === id) ??
-    usage(`${id} is no repository arm (followup.arms) of the configuration`);
-  return { arm, read };
+    usage(`${id} is no repository arm (followup.arms) of the configuration`)
+  );
 }
 
 /** The positional arm of `check` or `instructions`, and `--pr`. */
@@ -694,24 +701,14 @@ async function checkAnswer(
   const refusal = checkRefusal(arm, read);
   if (refusal !== null)
     return { verdict: "unread", evidence: refusal, items: [] };
-  const commit = await gitIn(dir)([
-    "rev-parse",
-    "--verify",
-    "-q",
-    `${read.ref}^{commit}`,
-  ]);
-  const id = commit.stdout.trim();
-  const ran =
-    commit.code === 0 && id !== ""
-      ? await withDefaultBranchTree(dir, id, (tree) =>
-          runCheck(
-            { ...arm, checkCommand: command },
-            loaded.facts,
-            tree,
-            runRepoCommand,
-          ),
-        )
-      : failed("unreadable", `${read.ref} could not be resolved to a commit`);
+  const ran = await withPolicyTree(dir, read.commit, (tree) =>
+    runCheck(
+      { ...arm, checkCommand: command },
+      loaded.facts,
+      tree,
+      runRepoCommand,
+    ),
+  );
   return ran.ok
     ? ran.value
     : {
@@ -723,8 +720,6 @@ async function checkAnswer(
 
 /** Why `arm`'s check command may not run under `read`; `null` when it may. */
 function checkRefusal(arm: RepoArm, read: RunSettings): string | null {
-  if (read.origin !== "integration branch")
-    return `${read.ref} could not be read, so no check command was run: the working tree's configuration is not the reviewed one`;
   const level = read.settings.authority["read-only-checks"] ?? "own";
   return level === "own"
     ? null
@@ -734,8 +729,8 @@ function checkRefusal(arm: RepoArm, read: RunSettings): string | null {
 async function checkCommand(args: string[]): Promise<number> {
   const { id, pr } = armArgs(args, "check");
   const { dir, run: first } = loadRun(pr);
-  const loaded = await refreshedRun(dir, first);
-  const { arm, read } = await declaredArm(dir, loaded, id);
+  const { run: loaded, read } = await refreshedRun(dir, first);
+  const arm = declaredArm(loaded, read, id);
   const command =
     arm.checkCommand ?? usage(`${id} has no check_command to run`);
   const answer = await checkAnswer(dir, loaded, arm, command, read);
@@ -748,14 +743,15 @@ async function checkCommand(args: string[]): Promise<number> {
 async function instructionsCommand(args: string[]): Promise<number> {
   const { id, pr } = armArgs(args, "instructions");
   const { dir, run: loaded } = loadRun(pr);
-  const { arm, read } = await declaredArm(dir, loaded, id);
+  const read = await settingsOf(dir, loaded.facts);
+  const arm = declaredArm(loaded, read, id);
   const path = arm.instructions ?? usage(`${id} has no instructions file`);
-  const unreadable = `${id}'s instructions (${path}) are read from ${read.ref} alone`;
-  if (read.origin !== "integration branch")
-    stop(1, `${unreadable}, which could not be read: record ${id} unread`);
-  const text = await showFile(dir)(read.ref, path);
+  const text = await showFile(dir)(read.commit, path);
   if (typeof text !== "string")
-    stop(1, `${unreadable}, where it could not be read: record ${id} unread`);
+    stop(
+      1,
+      `${id}'s instructions (${path}) are read from ${read.ref} alone, where they could not be read: record ${id} unread`,
+    );
   process.stdout.write(text);
   return 0;
 }
@@ -788,7 +784,7 @@ async function settleCommand(args: string[]): Promise<number> {
     strict: true,
   });
   const { dir, run: first } = loadRun(values.pr);
-  const settled = must(settle(await refreshedRun(dir, first)), 1);
+  const settled = must(settle((await refreshedRun(dir, first)).run), 1);
   console.log(values.json ? formatJson(settled) : renderSettled(settled));
   return 0;
 }
@@ -800,11 +796,7 @@ async function authorityCommand(args: string[]): Promise<number> {
     strict: true,
   });
   const { dir, run: loaded } = loadRun(values.pr);
-  const read = await settingsFor(
-    dir,
-    loaded.facts.remote,
-    loaded.facts.integrationBranch,
-  );
+  const read = await settingsOf(dir, loaded.facts);
   const table = authorityTable(read.settings.authority);
   console.log(values.json ? formatJson(table) : renderAuthority(table));
   return 0;
@@ -826,35 +818,31 @@ async function releaseCommand(args: string[]): Promise<number> {
   });
   const { dir, run: loaded } = loadRun(values.pr);
   const { facts } = loaded;
-  const notesDir = notesDirOf(
-    (await settingsFor(dir, facts.remote, facts.integrationBranch)).values,
-  );
-  const integrationRef = `${facts.remote}/${facts.integrationBranch}`;
-  const fetched = await gitIn(
-    dir,
-    FETCH_TIMEOUT_SEC,
-  )([
-    "fetch",
-    "--no-tags",
-    facts.remote,
-    `+refs/heads/${facts.integrationBranch}:refs/remotes/${integrationRef}`,
-  ]);
+  const policy = await settingsOf(dir, facts);
+  const notesDir = notesDirOf(policy.values);
+  // One snapshot of the integration branch: the policy's own commit when
+  // both are one branch, so notes, status and settings stand on one tip.
+  const at =
+    policyBranchOf(facts) === facts.integrationBranch
+      ? ok(policy.commit)
+      : await fetchedCommit(dir, facts.remote, facts.integrationBranch);
   const local = gitIn(dir);
-  const notes =
-    fetched.code !== 0
-      ? {
-          notes: [],
-          error: `the fetch of ${integrationRef} exited ${fetched.code}, so its state is stale`,
-        }
-      : facts.range === null
-        ? { notes: [], error: "the facts hold no diff range" }
-        : await mergeNotes(local, facts.range, notesDir, integrationRef);
-  const status = await statusInCheckout(local, integrationRef, (checkout) =>
-    runSibling("changelog", "status", ["--root", checkout, "--json"], {
-      cwd: dir,
-      timeoutSec: STATUS_TIMEOUT_SEC,
-    }),
-  );
+  const notes = !at.ok
+    ? { notes: [], error: at.failure.reason }
+    : facts.range === null
+      ? { notes: [], error: "the facts hold no diff range" }
+      : await mergeNotes(local, facts.range, notesDir, at.value);
+  const status = !at.ok
+    ? { exit: 1, report: null, stderr: at.failure.reason }
+    : await statusInCheckout(
+        local,
+        { integrationRef: at.value, policyRef: policy.commit },
+        (checkout) =>
+          runSibling("changelog", "status", ["--root", checkout, "--json"], {
+            cwd: dir,
+            timeoutSec: STATUS_TIMEOUT_SEC,
+          }),
+      );
   const report = { notesDir, notes: notes.notes, notesRead: notes.error };
   console.log(formatJson({ ...report, status }));
   return 0;

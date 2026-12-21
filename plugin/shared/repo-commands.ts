@@ -72,7 +72,7 @@ export interface RepoCommandContract {
   readonly given: string;
   /** What it answers with: exit 0, and what it prints. */
   readonly answers: string;
-  /** Whether it runs under the command store's rules: from the default branch alone, without the tracker and forge tokens. */
+  /** Whether it runs under the command store's rules: from the branch the work merges into alone, without the tracker and forge tokens. */
   readonly commandStore: boolean;
   /** The deadline its caller holds one run to; null where the caller sets none of its own. */
   readonly deadline: CommandDeadline | null;
@@ -168,7 +168,7 @@ export const REPO_COMMANDS = {
     runBy: ["fix-ci"],
     shell: true,
     given:
-      'One JSON object, `{"context", "target_url"}`, the failing commit status\'s context and the page it links to (null when it links to none), on standard input. It runs in a temporary copy of the default branch\'s files, not in the pull request\'s working tree.',
+      'One JSON object, `{"context", "target_url"}`, the failing commit status\'s context and the page it links to (null when it links to none), on standard input. It runs in a temporary copy of the files of the branch the work merges into, not in the pull request\'s working tree.',
     answers: `Exit 0 and the status's failed log on standard output, at most ${REPO_COMMAND_MAX_OUTPUT_BYTES / 1024} KiB of it.`,
     commandStore: true,
     deadline: {

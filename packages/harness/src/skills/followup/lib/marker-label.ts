@@ -17,7 +17,7 @@ import {
   ownWriteLine,
   writeOwnState,
 } from "../../../shared/pr-labels/write.ts";
-import { defaultBranchLabels } from "../../../shared/pr-labels/default-branch.ts";
+import { baseBranchLabels } from "../../../shared/pr-labels/default-branch.ts";
 import { labelForge } from "../../../shared/pr-labels/forge.ts";
 
 /** How a follow-up ended, and so which state label it ends with. */
@@ -32,8 +32,8 @@ export interface FollowupEnd {
   slug: string;
   pr: number;
   outcome: FollowupOutcome;
-  /** The repository's setting; by default its default branch's. */
-  settings?: () => ReturnType<typeof defaultBranchLabels>;
+  /** The repository's setting; by default that of the branch the pull request merged into. */
+  settings?: () => ReturnType<typeof baseBranchLabels>;
   forge?: OwnForge;
 }
 
@@ -52,7 +52,8 @@ export async function labelFollowupEnd(
 ): Promise<FollowupLabel> {
   try {
     const settings = await (
-      end.settings ?? (() => defaultBranchLabels(process.cwd(), end.slug))
+      end.settings ??
+      (() => baseBranchLabels(process.cwd(), { slug: end.slug, pr: end.pr }))
     )();
     if (!settings.ok) {
       const detail = settings.failure.reason;

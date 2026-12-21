@@ -27,14 +27,24 @@ const OWN_NAME = [
   "tailscaleSocket",
 ];
 
+/** The client ID of the Hub's GitHub App, for the dashboard's sign-in. */
+const OPTIONAL = "githubAppClientId";
+
 function readFields(file: string): Record<string, string> {
   const value = JSON.parse(readFileSync(file, "utf8")) ?? {};
+  const named = Object.keys(value).filter((key) => key !== OPTIONAL);
   const has = (fields: string[]) =>
-    Object.keys(value).length === fields.length &&
+    named.length === fields.length &&
     fields.every((field) => typeof value[field] === "string");
+  const clientId = value[OPTIONAL];
+  if (
+    clientId !== undefined &&
+    (typeof clientId !== "string" || !/^[A-Za-z0-9.]{1,64}$/.test(clientId))
+  )
+    throw new FrontError(`${OPTIONAL} must be the App's client ID`);
   if (!has(SERVE) && !has(OWN_NAME))
     throw new FrontError(
-      `${file} must have exactly: ${SERVE.join(", ")}; or, for a name of your own: ${OWN_NAME.join(", ")}`,
+      `${file} must have exactly: ${SERVE.join(", ")}; or, for a name of your own: ${OWN_NAME.join(", ")}; and may have ${OPTIONAL}`,
     );
   return value;
 }
@@ -69,6 +79,9 @@ export function readConfig(file: string): ServeConfig | OwnNameConfig {
     if (/(?:File|Path|Socket)$/.test(name) && !isAbsolute(value))
       throw new FrontError(`${name} must be absolute`);
   const common = {
+    ...(fields[OPTIONAL] === undefined
+      ? {}
+      : { githubAppClientId: fields[OPTIONAL] }),
     dashboardOrigin: origin("dashboardOrigin", dashboardOrigin, false),
     hubUrl: origin("hubUrl", hubUrl, true),
     secret: readSecret(frontSecretFile),

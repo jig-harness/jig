@@ -11,6 +11,7 @@ import { skipsOnWindows } from "../../../../lib/test-helpers/windows-skip.ts";
 import { dump } from "../../../../plugin/shared/yaml.ts";
 import type { Receipt } from "../../../../packages/harness/src/gc/types.ts";
 import { idle, setup } from "./orca-fixture.ts";
+import { scheduledZone } from "./harness-env.ts";
 
 const script = resolve(
   import.meta.dir,
@@ -29,7 +30,7 @@ function scheduledRun(
     scratch_prefixes: [join(f.root, "scratch-")],
     regenerable_paths: [".fallow"],
   };
-  const today = Temporal.Now.zonedDateTimeISO("UTC").dayOfWeek % 7;
+  const { tz, weekday: today } = scheduledZone();
   const [entry] = f.machine.repositories;
   const home = f.env.HOME as string;
   writeFileSync(
@@ -55,7 +56,7 @@ function scheduledRun(
     [process.execPath, "--no-env-file", script, "gc", "--scheduled", "--json"],
     {
       cwd: f.repo,
-      env: { ...f.env, JIG_TEST_FIXTURE_REGISTRY_LIMIT: "1", TZ: "UTC" },
+      env: { ...f.env, JIG_TEST_FIXTURE_REGISTRY_LIMIT: "1", TZ: tz },
       stdout: "pipe",
       stderr: "pipe",
       timeout: 60_000,

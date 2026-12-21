@@ -254,6 +254,31 @@ function idsIn(request: unknown): readonly unknown[] {
   return Array.isArray(ids) ? ids : [];
 }
 
+/**
+ * Git's transport for a checkout whose `origin` names GitHub: it serves the
+ * local repository `fixture.upstream` names. The address stays GitHub's, since
+ * the harness proves the repository from it; `url.<base>.insteadOf` would
+ * change the address git reports.
+ */
+const TRANSPORT = `#!/bin/sh
+upstream=$(git config --get fixture.upstream) || exit 1
+unset GIT_DIR
+while read -r line; do
+  case "$line" in
+    capabilities) printf 'connect\\n\\n' ;;
+    "connect git-upload-pack") printf '\\n'; exec git upload-pack "$upstream" ;;
+    connect*) printf 'fallback\\n' ;;
+    *) exit 0 ;;
+  esac
+done
+`;
+
+/** Makes `dir`'s `origin` fetch from the local repository `upstream`. */
+export function servesOrigin(dir: string, upstream: string): void {
+  git(dir, ["config", "remote.origin.vcs", "fixture"]);
+  git(dir, ["config", "fixture.upstream", upstream]);
+}
+
 /** GitHub, a checkout of `acme/app` and the places a person's shell names, for the cases. */
 export class Desk {
   readonly scratch = mkdtempSync(join(tmpdir(), "jig-local-scripts-"));
@@ -295,6 +320,7 @@ export class Desk {
     });
     mkdirSync(this.#bin);
     writeFakeProgram(join(this.#bin, "gh"), GH);
+    writeFakeProgram(join(this.#bin, "git-remote-fixture"), TRANSPORT);
   }
 
   close(): void {
@@ -363,6 +389,10 @@ export class Desk {
       [...identity, "commit", "-q", "--allow-empty", "-m", "fix: refuse it"],
     ])
       git(dir, args);
+    const upstream = `${dir}.git`;
+    git(this.scratch, ["init", "-q", "--bare", "-b", "main", upstream]);
+    git(dir, ["push", "-q", upstream, "main"]);
+    servesOrigin(dir, upstream);
     this.checkout = dir;
   }
 

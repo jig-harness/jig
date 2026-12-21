@@ -42,6 +42,11 @@ export interface BaseRule {
 const BRANCH_NAME =
   /^(?![-./])(?!.*\.\.)(?!.*\/\/)(?!.*\/\.)(?!.*\.lock(?:\/|$))[A-Za-z0-9._/-]+(?<![./])$/;
 
+/** Whether `name` is a branch name as a base names it (`BRANCH_NAME`). */
+export function isBranchName(name: string): boolean {
+  return BRANCH_NAME.test(name);
+}
+
 /** Parse `pull_requests.base_rules`: a list of `{ when: <rule>, base }`, in order. */
 export function parseBaseRules(raw: unknown): BaseRule[] {
   if (raw === undefined || raw === null) return [];
