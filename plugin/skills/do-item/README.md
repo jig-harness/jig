@@ -337,7 +337,7 @@ A Claude Code round uses `drive.pass_model`
 and the extra arguments in `drive.pass_args` (none unless this host's
 [user file](../../CONFIGURATION.md#a-hosts-opt-in-to-bypass) sets them).
 A Codex round uses `routing.models.codex.standard` (by default `terra`,
-given as `gpt-5.6-terra`), carries its bypass only
+given as `gpt-6.1-terra`), carries its bypass only
 on a host that set `drive.codex_bypass`, and carries the extra arguments in
 `drive.codex_pass_args` before its prompt; it does not read
 `drive.pass_model` or `drive.pass_args`. For either runtime, `--pass-model`

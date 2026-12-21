@@ -642,7 +642,7 @@ describe("arm-drive.ts", () => {
     expect(answer).toMatchObject({
       status: "spawn",
       way: "background",
-      model: "gpt-6-astra",
+      model: "gpt-6.3-astra",
     });
     const separator = answer.argv.indexOf("--");
     expect(answer.argv.slice(5, separator)).toEqual([
@@ -654,7 +654,7 @@ describe("arm-drive.ts", () => {
       "codex",
       "exec",
       "-m",
-      "gpt-6-astra",
+      "gpt-6.3-astra",
     ]);
   });
 
