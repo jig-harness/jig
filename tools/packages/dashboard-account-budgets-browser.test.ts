@@ -55,6 +55,14 @@ function budgets(nowMs: number): AccountBudget[] {
       limitUntilMs: null,
     },
     {
+      name: "Reached",
+      provider: "openscale",
+      shared: false,
+      readAtMs: null,
+      windows: [],
+      limitUntilMs: nowMs + 65 * 60_000,
+    },
+    {
       name: "Gateway",
       provider: "openscale",
       shared: false,
@@ -165,8 +173,22 @@ test("Relay shows account budgets at desktop and phone widths, with keyboard dis
           `Fleet Health at ${width} px: ${await page.locator("body").innerText()}`,
         );
       }
-      expect(await rows.count()).toBe(3);
-      expect(await rows.first().textContent()).toContain("8% left");
+      expect(await rows.count()).toBe(4);
+      expect(await rows.nth(1).textContent()).toContain("Limit reached");
+      expect(
+        await page
+          .locator(".budget-usage, .budget-timing")
+          .evaluateAll((nodes) =>
+            nodes.every(
+              (node) =>
+                node.scrollWidth <= node.clientWidth &&
+                node.getBoundingClientRect().height < 24,
+            ),
+          ),
+      ).toBe(true);
+      // Its last figure is old, and its limit is not.
+      expect(await rows.first().textContent()).toContain("Limit reached");
+      expect(await rows.nth(2).textContent()).toContain("53% left");
       expect(await rows.last().textContent()).toContain("Not reported");
       const sign = page
         .getByRole("navigation", { name: "Relay" })

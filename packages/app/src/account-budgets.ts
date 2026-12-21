@@ -64,7 +64,7 @@ function remaining(account: AccountBudget, now: number, stale: boolean) {
     isLimited(account, now) &&
     (free === null || stale || free > (window?.reservePercent ?? 0))
   )
-    return h("strong", "budget-usage", "Limit reached");
+    return h("span", "budget-usage budget-limit", "Limit reached");
   if (free === null || window?.usedPercent == null)
     return h("span", "muted budget-usage", "Not reported");
   const left = `${Math.round(free)}% left`;
