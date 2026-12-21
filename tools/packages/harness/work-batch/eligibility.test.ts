@@ -374,6 +374,21 @@ categories:
     });
   });
 
+  it("still requires a known area for an area-prefixed agent route without a taxonomy", () => {
+    const routed = policy({
+      do_item: {
+        agents: {
+          codearea_areas: { "area:billing": "billing" },
+          labels: { "area:frontend": "frontend-dev" },
+        },
+      },
+    });
+    expect(excludeReason(only("area:frontend"), routed, none)).toEqual({
+      kind: "unknown-area-label",
+      labels: ["area:frontend"],
+    });
+  });
+
   it("reads the taxonomy issue_tracker.taxonomy names from the repository", () => {
     const dir = mkdtempSync(join(tmpdir(), "work-batch-taxonomy-"));
     try {

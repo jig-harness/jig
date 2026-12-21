@@ -193,6 +193,8 @@ export interface BatchPolicy extends WorkBatchSettings {
    * outside it names nothing the repository knows.
    */
   knownContextLabels: string[];
+  /** Taxonomy labels under a context prefix, lower case. */
+  taxonomyContextLabels: string[];
   /** The `<prefix>:` of the area-naming labels, lower case: what an area label looks like. */
   areaLabelPrefixes: string[];
 }
@@ -429,8 +431,7 @@ function repoLabelOf(
 function knownLabels(
   routing: ReturnType<typeof parseAgentRouting>,
   catalog: ChangeAreaCatalog | null,
-  taxonomy: Taxonomy | null,
-  contextPrefixes: readonly string[],
+  taxonomyContextLabels: readonly string[],
 ): { area: string[]; context: string[] } {
   const areas = [...(catalog?.values() ?? [])];
   const area = new Set([
@@ -441,10 +442,7 @@ function knownLabels(
     ...area,
     ...routing.labels.map((e) => e.key.toLowerCase()),
     ...areas.flatMap((a) => a.labels.map((l) => l.toLowerCase())),
-    ...(taxonomy?.categories ?? [])
-      .flatMap((c) => c.labels)
-      .filter((l) => contextPrefixes.some((p) => l.startsWith(p)))
-      .map((l) => l.toLowerCase()),
+    ...taxonomyContextLabels,
   ]);
   return { area: [...area].sort(), context: [...context].sort() };
 }
@@ -543,7 +541,13 @@ export function batchPolicy(
   const repoLabel = repoLabelOf(review);
   const repos = review.taxonomy?.repos ?? [];
   const contextPrefixes = review.taxonomy?.context_prefixes ?? null;
-  const known = knownLabels(routing, catalog, taxonomy, contextPrefixes ?? []);
+  const taxonomyContextLabels = (taxonomy?.categories ?? [])
+    .flatMap((category) => category.labels)
+    .filter((label) =>
+      contextPrefixes?.some((prefix) => label.startsWith(prefix)),
+    )
+    .map((label) => label.toLowerCase());
+  const known = knownLabels(routing, catalog, taxonomyContextLabels);
   const prefixes = routing.codeareaAreas
     .map((e) => labelPrefix(e.key.toLowerCase()))
     .filter((p): p is string => p !== null);
@@ -577,6 +581,7 @@ export function batchPolicy(
     ...lookups(overlay, routing, catalog),
     knownAreaLabels: known.area,
     knownContextLabels: known.context,
+    taxonomyContextLabels,
     areaLabelPrefixes: [...new Set(prefixes)].sort(),
   };
 }

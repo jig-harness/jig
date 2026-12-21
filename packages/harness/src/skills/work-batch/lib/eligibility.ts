@@ -169,14 +169,15 @@ function isKnownContextLabel(label: string, policy: BatchPolicy): boolean {
   return policy.knownContextLabels.includes(label.toLowerCase());
 }
 
-/** Whether an area-shaped label is recognized as an area or as context. */
-export function isKnownAreaOrContextLabel(
+/** Whether an area-shaped label names an area or is context from the taxonomy. */
+export function isKnownAreaOrTaxonomyLabel(
   label: string,
   policy: BatchPolicy,
 ): boolean {
   return (
     isKnownAreaLabel(label, policy) ||
-    (isContextLabel(label, policy) && isKnownContextLabel(label, policy))
+    (isContextLabel(label, policy) &&
+      policy.taxonomyContextLabels.includes(label.toLowerCase()))
   );
 }
 
@@ -270,12 +271,11 @@ const contextReason: Check = (issue, policy) => {
     : { kind: "unknown-context-label", labels: [...context].sort() };
 };
 
-// An area-shaped label can also be known context when prefixes overlap.
-// One recognized label with an area prefix is enough for this check.
+// Taxonomy context labels can share an area prefix without naming an area.
 const areaReason: Check = (issue, policy) => {
   const areaShaped = areaShapedLabels(issue.labels, policy);
   return areaShaped.length > 0 &&
-    !areaShaped.some((l) => isKnownAreaOrContextLabel(l, policy))
+    !areaShaped.some((l) => isKnownAreaOrTaxonomyLabel(l, policy))
     ? { kind: "unknown-area-label", labels: [...areaShaped].sort() }
     : null;
 };
