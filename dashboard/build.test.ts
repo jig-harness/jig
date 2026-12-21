@@ -60,20 +60,35 @@ test("both pages name Jig's mark as their icon, inline, so the browser asks the 
 
 test("the page, and only the page, offers itself as an app, with an icon of every size its manifest declares", () => {
   expect(builtFiles["index.html"]).toContain(
+    '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">',
+  );
+  expect(builtFiles["index.html"]).toContain(
     '<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">',
+  );
+  expect(builtFiles["index.html"]).toContain(
+    '<link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png">',
+  );
+  expect(builtFiles["index.html"]).toContain(
+    '<meta name="apple-mobile-web-app-capable" content="yes">',
   );
   expect(builtFiles["index.html"]).toMatch(
     /<meta name="theme-color" content="#[0-9a-f]{6}" media="\(prefers-color-scheme: dark\)">/,
   );
   // The page a refused request gets has nothing to install.
   expect(builtFiles["refused.html"]).not.toContain('rel="manifest"');
+  expect(builtFiles["refused.html"]).not.toContain('rel="apple-touch-icon"');
 
   const manifest = JSON.parse(builtFiles["manifest.webmanifest"] ?? "") as {
     start_url: string;
+    display_override: string[];
     icons: { src: string; sizes: string }[];
   };
   expect(manifest.start_url).toBe("/");
-  for (const icon of manifest.icons) {
+  expect(manifest.display_override).toEqual(["standalone", "minimal-ui"]);
+  for (const icon of [
+    ...manifest.icons,
+    { src: "/icons/apple-touch-icon.png", sizes: "180x180" },
+  ]) {
     const bytes = builtIcons[icon.src.slice(1)];
     expect({ src: icon.src, present: bytes !== undefined }).toEqual({
       src: icon.src,
@@ -88,4 +103,8 @@ test("the page, and only the page, offers itself as an app, with an icon of ever
       size: `${view.getUint32(16)}x${view.getUint32(20)}`,
     }).toEqual({ src: icon.src, size: icon.sizes });
   }
+
+  const sw = builtFiles["sw.bundle"] ?? "";
+  expect(sw).toContain("jig-dashboard-");
+  expect(sw).toContain("JIG_SW_CLEAR_CACHE");
 }, 60_000);

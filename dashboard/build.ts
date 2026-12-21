@@ -8,6 +8,7 @@
  *   plugin/dispatch/dashboard-page/refused.html          the page a request without the token gets, no script
  *   plugin/dispatch/dashboard-page/bundle.LICENSE        the licence of each package in the bundle
  *   plugin/dispatch/dashboard-page/manifest.webmanifest  what a phone's browser needs to install the page as an app
+ *   plugin/dispatch/dashboard-page/sw.bundle             cache-safe service worker served at `/sw.js`
  *   plugin/dispatch/dashboard-page/icons/*.png           the app's icons, copied from `icons/`
  *
  * Usage:
@@ -18,12 +19,14 @@
  * The build is what the pinned Bun writes for the pinned packages, so an update
  * of either is followed by a run of this script.
  */
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { cli } from "../lib/cli.ts";
 import { Refused } from "./src/refused.tsx";
+import { attachServiceWorker } from "./src/sw.ts";
 import relayInboxHealthStyles from "./src/relay-inbox-health.css" with {
   type: "text",
 };
@@ -47,6 +50,11 @@ const ICONS = [
   { file: "icon-512.png", sizes: "512x512", purpose: "any" },
   { file: "icon-maskable-512.png", sizes: "512x512", purpose: "maskable" },
 ] as const;
+/** Apple Home Screen icon copied alongside the manifest icons. */
+const APPLE_TOUCH_ICON = {
+  file: "apple-touch-icon.png",
+  sizes: "180x180",
+} as const;
 const LICENCE_NAMES = [
   "LICENSE",
   "LICENSE.md",
@@ -92,6 +100,8 @@ function manifest(): string {
       start_url: "/",
       scope: "/",
       display: "standalone",
+      display_override: ["standalone", "minimal-ui"],
+      categories: ["developer", "productivity"],
       background_color: THEME.light,
       theme_color: THEME.light,
       icons: ICONS.map(({ file, sizes, purpose }) => ({
@@ -106,11 +116,16 @@ function manifest(): string {
   )}\n`;
 }
 
-/** The tags that make a page installable: the manifest, and the browser's own bar in the page's colours. */
+/** The tags that make a page installable: the manifest, iOS home-screen metadata, and the browser's own bar in the page's colours. */
 const INSTALLABLE = [
   // Without `crossorigin`, a browser fetches the manifest with no cookies, so a
   // front that keeps its sign-in in a cookie would answer it with a sign-in page.
   '<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">',
+  `<link rel="apple-touch-icon" sizes="${APPLE_TOUCH_ICON.sizes}" href="/icons/${APPLE_TOUCH_ICON.file}">`,
+  '<meta name="mobile-web-app-capable" content="yes">',
+  '<meta name="apple-mobile-web-app-capable" content="yes">',
+  '<meta name="apple-mobile-web-app-status-bar-style" content="default">',
+  '<meta name="apple-mobile-web-app-title" content="Dispatch">',
   `<meta name="theme-color" content="${THEME.light}" media="(prefers-color-scheme: light)">`,
   `<meta name="theme-color" content="${THEME.dark}" media="(prefers-color-scheme: dark)">`,
 ];
@@ -126,7 +141,7 @@ function document(
     '<html lang="en">',
     "<head>",
     '<meta charset="utf-8">',
-    '<meta name="viewport" content="width=device-width, initial-scale=1">',
+    '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">',
     '<meta name="referrer" content="no-referrer">',
     // A browser asks for an icon by itself, without the token, and is refused;
     // an icon the page holds inline means it does not ask.
@@ -191,9 +206,44 @@ async function buildStyles(): Promise<string> {
   return (await css.text()).trim();
 }
 
+/** Deterministic cache bucket name derived from the static icons the worker caches. */
+function swCacheName(icons: Record<string, Uint8Array>): string {
+  const hash = createHash("sha256");
+  for (const name of Object.keys(icons).sort()) {
+    hash.update(name);
+    hash.update(icons[name] ?? new Uint8Array());
+  }
+  return `jig-dashboard-${hash.digest("hex").slice(0, 12)}`;
+}
+
+async function buildServiceWorker(cacheName: string): Promise<string> {
+  // Reference the exported initializer so the build verifies the symbol and
+  // keeps `dashboard/src/sw.ts` reachable in the module graph.
+  if (typeof attachServiceWorker !== "function")
+    throw new PageBuildError(`${SOURCE}/sw.ts exports no attachServiceWorker`);
+  const virtualEntry = join(ROOT, SOURCE, "__sw-entry.ts");
+  const built = await Bun.build({
+    entrypoints: [virtualEntry],
+    files: {
+      [virtualEntry]: `import { attachServiceWorker, type WorkerGlobalLike } from "./sw.ts";\nattachServiceWorker(globalThis as unknown as WorkerGlobalLike, ${JSON.stringify(cacheName)});\n`,
+    },
+    root: ROOT,
+    target: "browser",
+    format: "iife",
+    minify: true,
+    define: { "process.env.NODE_ENV": '"production"' },
+    tsconfig: join(ROOT, "dashboard/tsconfig.json"),
+  });
+  const script = built.outputs.find((o) => o.path.endsWith(".js"));
+  if (script === undefined)
+    throw new PageBuildError(`bundling ${SOURCE}/sw.ts wrote no script`);
+  return await script.text();
+}
+
 /** The files, by name. The bundler runs from the repository root, so its output does not depend on where this was called from. */
 export async function buildPage(): Promise<Record<string, string>> {
-  const [built, allStyles] = await Promise.all([
+  const icons = buildIcons();
+  const [built, allStyles, sw] = await Promise.all([
     Bun.build({
       entrypoints: [join(ROOT, SOURCE, "main.tsx")],
       root: ROOT,
@@ -205,6 +255,7 @@ export async function buildPage(): Promise<Record<string, string>> {
       tsconfig: join(ROOT, "dashboard/tsconfig.json"),
     }),
     buildStyles(),
+    buildServiceWorker(swCacheName(icons)),
   ]);
   const script = built.outputs.find((o) => o.path.endsWith(".js"));
   if (script === undefined)
@@ -226,13 +277,15 @@ export async function buildPage(): Promise<Record<string, string>> {
     ),
     "bundle.LICENSE": licences(inputs),
     "manifest.webmanifest": manifest(),
+    "sw.bundle": sw,
   };
 }
 
 /** The icons, copied as they are from `icons/`, by the path they are written at. */
 export function buildIcons(): Record<string, Uint8Array> {
+  const files = [...ICONS.map(({ file }) => file), APPLE_TOUCH_ICON.file];
   return Object.fromEntries(
-    ICONS.map(({ file }) => [
+    files.map((file) => [
       `icons/${file}`,
       new Uint8Array(readFileSync(join(ROOT, "dashboard/icons", file))),
     ]),

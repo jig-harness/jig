@@ -415,6 +415,9 @@ observations without a reliable order before relying on them.
   The bridge opens Socket Mode outbound, verifies workspace, linked login
   and repository rights, then submits one checked request per interaction.
   Its named identity exception applies only to the bridge.
+- **Mobile Web Push.** Browser subscriptions, per-hub VAPID keys and governed
+  Web Push delivery for the Hub-served PWA are specified in
+  [hub-mobile.md](hub-mobile.md#web-push-notifications-in-hub-10).
 
 ## Triggering a workflow elsewhere
 

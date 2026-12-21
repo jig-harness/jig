@@ -468,11 +468,18 @@ What makes it work, and what it does not:
   satisfy for these requests (a sign-in the browser does not repeat on its own),
   leaves the browser reading a page where it expects JSON, and no install is
   offered.
-- **It is a launcher, not a second copy.** The app has no offline mode and no
-  [service worker](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md). A window that is already open when the host goes off marks
-  its facts stale and offers Retry; starting the app while the host is off, or
-  while the phone is off the private network, shows the browser's own
-  connection error.
+- **It is a launcher, not a cached copy of your data.** On tokenless HTTPS
+  origins the page registers a cache-safe
+  [service worker](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)
+  (`/sw.js`) that caches only the static launcher icons, never caches HTML or
+  JSON data routes, and shows a minimal offline notice when the host cannot be
+  reached. A window that is already open when the host goes off marks its facts
+  stale and offers Retry.
+- **iOS Home Screen support.** The page declares an Apple touch icon
+  (`/icons/apple-touch-icon.png`), standalone mobile metadata, and full
+  safe-area insets (`viewport-fit=cover`), so Safari's **Share → Add to Home
+  Screen** opens it in a standalone window without clipping around the notch or
+  home indicator.
 - **It shows a count while it is open.** The number of pull requests ready to
   merge, the one the Merge tab carries, is in the tab's title and on its icon,
   and on the installed app's icon where the browser has an app badge (desktop

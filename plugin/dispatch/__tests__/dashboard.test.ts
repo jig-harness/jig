@@ -544,29 +544,54 @@ describe("jig dispatch dashboard", () => {
       "any",
       "maskable",
     ]);
-    for (const icon of manifest.icons) {
+    for (const icon of [
+      ...manifest.icons,
+      {
+        src: "/icons/apple-touch-icon.png",
+        sizes: "180x180",
+        type: "image/png",
+      },
+    ]) {
       const png = await get(icon.src);
       expect({ src: icon.src, status: png.status }).toEqual({
         src: icon.src,
         status: 200,
       });
       expect(png.headers.get("content-type")).toBe(icon.type);
+      expect(png.headers.get("cache-control")).toBe("private, max-age=3600");
       expect({
         src: icon.src,
         size: pngSize(new Uint8Array(await png.arrayBuffer())),
       }).toEqual({ src: icon.src, size: icon.sizes });
     }
 
-    const rebound = await get("/manifest.webmanifest", "attacker.example");
-    expect(rebound.status).toBe(403);
-    expect((await rebound.json()) as unknown).toMatchObject({
-      failure: { code: "host-refused" },
-    });
+    const sw = await get("/sw.js");
+    expect(sw.status).toBe(200);
+    expect(sw.headers.get("content-type")).toContain("text/javascript");
+    expect(sw.headers.get("cache-control")).toBe("no-store");
+    expect(sw.headers.get("service-worker-allowed")).toBe("/");
+    expect(sw.headers.get("content-security-policy")).toBe(
+      "default-src 'none'; connect-src 'self'",
+    );
+    expect(await sw.text()).toContain("JIG_SW_CLEAR_CACHE");
+
+    for (const path of ["/manifest.webmanifest", "/sw.js"]) {
+      const rebound = await get(path, "attacker.example");
+      expect({ path, status: rebound.status }).toEqual({ path, status: 403 });
+      expect((await rebound.json()) as unknown).toMatchObject({
+        failure: { code: "host-refused" },
+      });
+    }
   });
 
-  it("answers the manifest and the icons only to the token in a server that asks for one", async () => {
+  it("answers the manifest, service worker and icons only to the token in a server that asks for one", async () => {
     const read = served(fixtureLog());
-    for (const path of ["/manifest.webmanifest", "/icons/icon-512.png"]) {
+    for (const path of [
+      "/manifest.webmanifest",
+      "/sw.js",
+      "/icons/icon-512.png",
+      "/icons/apple-touch-icon.png",
+    ]) {
       const without = await read(path, null);
       expect({ path, status: without.status }).toEqual({ path, status: 403 });
       expect((await without.json()) as unknown).toMatchObject({
@@ -585,14 +610,25 @@ describe("jig dispatch dashboard", () => {
     }
   });
 
-  it("lets the page name its manifest under its policy", async () => {
-    const page = await served(fixtureLog())("/");
+  it("lets the page name its manifest and service worker under its policy", async () => {
+    const read = served(fixtureLog());
+    const page = await read("/");
     expect(page.headers.get("content-security-policy")).toContain(
       "manifest-src 'self'",
+    );
+    expect(page.headers.get("content-security-policy")).toContain(
+      "worker-src 'self'",
     );
     const html = await page.text();
     expect(html).toContain(
       '<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">',
+    );
+    expect(html).toContain(
+      '<link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png">',
+    );
+    const refused = await read("/", null);
+    expect(refused.headers.get("content-security-policy")).not.toContain(
+      "worker-src",
     );
   });
 

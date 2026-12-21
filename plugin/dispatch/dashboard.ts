@@ -33,11 +33,12 @@
  * routes and the same refusals, with no token and no `Host` check, since
  * only its owner and root can open the socket and no browser can; with
  * `dashboard.acts`, the act route's paths besides.
- * The page names a web app manifest and its icons (`GET /manifest.webmanifest`,
- * `GET /icons/*`), which a phone's browser reads to offer the page as an app.
+ * The page names a web app manifest, its icons and a cache-safe service worker
+ * (`GET /manifest.webmanifest`, `GET /icons/*`, `GET /sw.js`), which a phone's
+ * browser reads to offer the page as an app.
  * They are static, and answer under the same checks as the rest: an installed
  * app starts at `/`, which only a server without a token can open, so one
- * that asks for a token is not offered for install.
+ * that asks for a token is not offered for install and never registers `/sw.js`.
  * The foreground command prints its URL and stops with Ctrl-C. The optional
  * retry timer (`dashboard-install.ts`) serves through the same reader, with
  * its URL in an owner-only access record rather than scheduler output.
@@ -98,18 +99,39 @@ const GITHUB_API = "https://api.github.com";
 /** The page's built files, beside this file. */
 const PAGE_DIR = join(import.meta.dir, "dashboard-page");
 
+type AppFileSpec = {
+  file: string;
+  type: string;
+  cacheControl: string;
+  extraHeaders?: Record<string, string>;
+};
+
+const pngAsset = (file: string): AppFileSpec => ({
+  file,
+  type: "image/png",
+  cacheControl: "private, max-age=3600",
+});
+
 /** The files that make the page installable, by the path each is served at. */
-const APP_FILES: Record<string, { file: string; type: string }> = {
+const APP_FILES: Record<string, AppFileSpec> = {
   "/manifest.webmanifest": {
     file: "manifest.webmanifest",
     type: "application/manifest+json; charset=utf-8",
+    cacheControl: "no-store",
   },
-  "/icons/icon-192.png": { file: "icons/icon-192.png", type: "image/png" },
-  "/icons/icon-512.png": { file: "icons/icon-512.png", type: "image/png" },
-  "/icons/icon-maskable-512.png": {
-    file: "icons/icon-maskable-512.png",
-    type: "image/png",
+  "/sw.js": {
+    file: "sw.bundle",
+    type: "text/javascript; charset=utf-8",
+    cacheControl: "no-store",
+    extraHeaders: {
+      "service-worker-allowed": "/",
+      "content-security-policy": "default-src 'none'; connect-src 'self'",
+    },
   },
+  "/icons/icon-192.png": pngAsset("icons/icon-192.png"),
+  "/icons/icon-512.png": pngAsset("icons/icon-512.png"),
+  "/icons/icon-maskable-512.png": pngAsset("icons/icon-maskable-512.png"),
+  "/icons/apple-touch-icon.png": pngAsset("icons/apple-touch-icon.png"),
 };
 
 /** The zone every time is shown in: the host's, as its newest tick recorded it, since this server may run on a copy of its database. */
@@ -232,6 +254,7 @@ function contentPolicy(html: string): string {
     script === undefined
       ? "connect-src 'self'"
       : `connect-src 'self' ${GITHUB_API}`,
+    ...(script === undefined ? [] : ["worker-src 'self'"]),
     "manifest-src 'self'",
     "img-src 'self' data:",
     "base-uri 'none'",
@@ -289,18 +312,21 @@ function readAppFiles(): Map<
   { body: Uint8Array<ArrayBuffer>; headers: Record<string, string> }
 > {
   return new Map(
-    Object.entries(APP_FILES).map(([path, { file, type }]) => [
-      path,
-      {
-        body: new Uint8Array(readFileSync(join(PAGE_DIR, file))),
-        headers: {
-          "content-type": type,
-          "cache-control": "no-store",
-          "referrer-policy": "no-referrer",
-          "x-content-type-options": "nosniff",
+    Object.entries(APP_FILES).map(
+      ([path, { file, type, cacheControl, extraHeaders }]) => [
+        path,
+        {
+          body: new Uint8Array(readFileSync(join(PAGE_DIR, file))),
+          headers: {
+            "content-type": type,
+            "cache-control": cacheControl,
+            "referrer-policy": "no-referrer",
+            "x-content-type-options": "nosniff",
+            ...extraHeaders,
+          },
         },
-      },
-    ]),
+      ],
+    ),
   );
 }
 

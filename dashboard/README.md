@@ -41,11 +41,13 @@ repository's owner (`src/token-owners.ts`); the tokens are kept by
 before, and the settings panel is `src/send-settings.tsx`. No token reaches
 the dashboard's server.
 
-The page also names a [web app manifest](../GLOSSARY.md) and icons, so a phone's browser can
-offer to install it (`plugin/phone-access.md`). `build.ts` writes the manifest
-and copies `icons/` beside the page. The icons are PNGs rendered from Jig's
-mark (`website/public/brand/jig-mark-light.*`): `icon-192.png` and
-`icon-512.png` as it is, and `icon-maskable-512.png` (a [maskable icon](../GLOSSARY.md)) from
+The page also names a [web app manifest](../GLOSSARY.md), launcher icons and a
+cache-safe [service worker](../GLOSSARY.md) (`src/sw.ts`, `src/sw-policy.ts`),
+so a phone's browser can offer to install it (`plugin/phone-access.md`).
+`build.ts` writes the manifest and `sw.js`, and copies `icons/` beside the page.
+The icons are PNGs rendered from Jig's mark (`website/public/brand/jig-mark-light.*`):
+`icon-192.png` and `icon-512.png` as it is, `apple-touch-icon.png` (180x180 for
+iOS Home Screen), and `icon-maskable-512.png` (a [maskable icon](../GLOSSARY.md)) from
 `icons/jig-mark-maskable.*`, the mark at 80% on a full-bleed square, so a
 launcher that crops icons to its own shape does not clip it. A new icon is
 rendered again from its drawing, by any tool, and replaces the PNG here.

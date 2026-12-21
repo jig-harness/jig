@@ -6,6 +6,14 @@
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
+  "display_override": [
+    "standalone",
+    "minimal-ui"
+  ],
+  "categories": [
+    "developer",
+    "productivity"
+  ],
   "background_color": "#f4f8fa",
   "theme_color": "#f4f8fa",
   "icons": [

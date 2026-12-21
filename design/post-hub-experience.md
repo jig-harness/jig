@@ -139,7 +139,9 @@ Preserve existing Slack notices and the Socket Mode bridge during cutover.
 Target expanded Slack coverage by full adoption, otherwise during polish.
 A notification sends only audience-safe status and an access-checked link.
 An actionable reply uses [the chat bridge](../docs/adr/ADR-0022-a-chat-bridge-turns-a-click-into-one-request.md)
-with verified actor, current subject and one recorded request.
+with verified actor, current subject and one recorded request. Phone alerts
+through the Hub-served PWA use governed Web Push under the same audience-safe
+payload rule ([hub-mobile.md](hub-mobile.md#web-push-notifications-in-hub-10)).
 
 Independently, [#3588](https://github.com/jig-harness/jig/issues/3588)
 adds signed outbound workflow events and delivery callbacks through

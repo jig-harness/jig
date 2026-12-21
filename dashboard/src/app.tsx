@@ -88,6 +88,7 @@ import {
   type ViewId,
 } from "./search.ts";
 import { schemeOf, type Theme, useTheme } from "./theme.ts";
+import { clearDashboardServiceWorkerCache } from "./sw-register.ts";
 import { staleBanners, timerBanner } from "./view.ts";
 import { WindowPanel } from "./window-panel.tsx";
 import { RelayHealthPanel } from "./relay-health.tsx";
@@ -148,7 +149,12 @@ export function App() {
     pollRows,
     hostScope,
   );
-  if (state.failure?.kind === "refused" || rows.failure?.kind === "refused")
+  const refused =
+    state.failure?.kind === "refused" || rows.failure?.kind === "refused";
+  useEffect(() => {
+    if (refused) void clearDashboardServiceWorkerCache();
+  }, [refused]);
+  if (refused)
     return (
       <Refused
         scheme={scheme}

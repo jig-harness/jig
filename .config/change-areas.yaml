@@ -561,6 +561,8 @@ areas:
           - "plugin/dispatch/dashboard-page/index.html"
           - "plugin/dispatch/dashboard-page/refused.html"
           - "plugin/dispatch/dashboard-page/bundle.LICENSE"
+          - "plugin/dispatch/dashboard-page/manifest.webmanifest"
+          - "plugin/dispatch/dashboard-page/sw.bundle"
         source:
           - "package.json"
           - "bun.lock"
