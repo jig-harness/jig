@@ -140,6 +140,62 @@ test("Claude limits waits until both spent windows have reset", async () => {
   }
 });
 
+test.each([
+  ["spent", 100, "rate-limited"],
+  ["unspent", 61, "ok"],
+])(
+  "Claude limits reads a %s weekly window beside an idle one without a reset",
+  async (_label, utilization, state) => {
+    const weekly = now() + 345_600_000;
+    const fetchImpl = Object.assign(
+      async () =>
+        Response.json({
+          five_hour: { utilization: 0, resets_at: null },
+          seven_day: { utilization, resets_at: new Date(weekly).toISOString() },
+        }),
+      { preconnect: fetch.preconnect },
+    ) satisfies typeof fetch;
+    const dir = mkdtempSync(join(tmpdir(), "jig-limits-"));
+    try {
+      const line = await withLedgerPath(join(dir, "budget.sqlite"), () =>
+        lookup(fetchImpl),
+      );
+      expect(JSON.parse(line)).toMatchObject({
+        state,
+        windows: [
+          { name: "weekly", usedPercent: utilization, resetsAtMs: weekly },
+        ],
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+);
+
+test("Claude limits is unknown when a spent window names no reset", async () => {
+  const weekly = now() + 345_600_000;
+  const fetchImpl = Object.assign(
+    async () =>
+      Response.json({
+        five_hour: { utilization: 100, resets_at: null },
+        seven_day: {
+          utilization: 61,
+          resets_at: new Date(weekly).toISOString(),
+        },
+      }),
+    { preconnect: fetch.preconnect },
+  ) satisfies typeof fetch;
+  const dir = mkdtempSync(join(tmpdir(), "jig-limits-"));
+  try {
+    const line = await withLedgerPath(join(dir, "budget.sqlite"), () =>
+      lookup(fetchImpl),
+    );
+    expect(JSON.parse(line)).toMatchObject({ state: "unknown", windows: [] });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("Claude limits honors a hold on the usage endpoint without holding the runner", async () => {
   let requests = 0;
   const fetchImpl = Object.assign(

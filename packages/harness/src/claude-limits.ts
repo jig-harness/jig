@@ -96,6 +96,14 @@ function parseWindow(
     : undefined;
 }
 
+/** A window not in use has no reset time yet: it says nothing, and must not hide the others. */
+function isIdle(value: unknown): boolean {
+  const window = fields(value, "usage window");
+  if (!window.ok || window.value.resets_at !== null) return false;
+  const used = percent(window.value.utilization, "utilization");
+  return used.ok && used.value < 100;
+}
+
 function parseWindows(body: string): HttpResult<readonly LimitsWindow[]> {
   const usage = parseJson(body, fields, "Claude usage");
   if (!usage.ok) return invalid();
@@ -103,7 +111,7 @@ function parseWindows(body: string): HttpResult<readonly LimitsWindow[]> {
   const atMs = now();
   for (const [name, field] of Object.entries(WINDOWS)) {
     const value = usage.value[field];
-    if (value === null || value === undefined) continue;
+    if (value === null || value === undefined || isIdle(value)) continue;
     const window = parseWindow(name, value, atMs);
     if (window === undefined) return invalid();
     windows.push(window);
