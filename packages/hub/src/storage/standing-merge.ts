@@ -5,6 +5,7 @@ import {
   type PullJudgment,
   type PullReadinessFacts,
 } from "../core/pull-readiness.ts";
+import { forgeLoginFor } from "../core/viewer/ports.ts";
 import { protectedPaths } from "../work/merge-controls.ts";
 import { first, type Queries } from "./connection.ts";
 import {
@@ -223,7 +224,7 @@ function standingAccess(db: Queries, stored: StoredMergeWish, nowMs: number) {
     grant.expiresAtMs > nowMs &&
     grant.capabilities.includes("work.merge") &&
     grant.repositories.includes(stored.repoId) &&
-    grant.forgeLogin === stored.wish.askedBy
+    forgeLoginFor(grant, stored.repoId) === stored.wish.askedBy
   );
 }
 

@@ -171,7 +171,8 @@ trusted to merge, and a grant that exists today must not gain merging. Either
 capability may withdraw a wish. Only a person's dashboard session can make
 one: command-line and tool tokens also say `principalKind: human`, so the
 check is for the session, and service tokens never pass. The capability needs
-the person's forge login on record. Both are checked again before sending.
+the person's forge login on record, one for each repository owner where they
+differ. Both are checked again before sending.
 
 ## How it merges
 
@@ -224,8 +225,22 @@ The last row is the real loss: an owner's token often may bypass the rules. The
 publisher then sends only when GitHub itself calls the pull request clean, and
 the Hub's settings say that GitHub is no second guard here. Otherwise reuse adds
 little risk: that key can already write code and so merge, and on one machine
-both keys sit under one account. A second host, or a second person with
-`work.merge`, needs the dedicated App.
+both keys sit under one account. A second host, a second owner, or a second
+person with `work.merge`, needs the dedicated App.
+
+The check of the last row asks GitHub which rulesets apply to the base branch
+and whether the App itself can bypass them. One must require a pull request, and
+every check that GitHub requires must be in one of them. A branch without
+rulesets needs classic protection that administrators cannot pass either. A
+missing or unreadable rule is no guard, and the App then sends nothing.
+
+**One merge credential per owner.** The dedicated App has one installation and
+one token for each owner whose repositories the host serves, and an owner may
+have an App of its own, as for publishing ([ADR-0016](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md)).
+Every request of a merge, the read after it included, carries the token of its
+repository's owner and no other. An owner whose token is unusable gets no merge
+from that host, and the other owners go on. The isolation proof covers every
+merge token file: when an agent could reach one, the host sends no merge at all.
 
 **Whose decision.** The Hub keeps who asked, when, the commit they saw, which
 identity merged and the result. The merge commit carries

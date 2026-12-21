@@ -84,7 +84,7 @@ test("the dedicated App requires evidence of installation and enforceable branch
       });
     if (url.endsWith("/permission"))
       return Response.json({ permission: "write" });
-    if (url.includes("rulesets")) return Response.json([]);
+    if (url.includes("/rules/branches/")) return Response.json([]);
     if (url.endsWith("/protection"))
       return Response.json({
         enforce_admins: { enabled: true },
@@ -117,6 +117,104 @@ test("the dedicated App requires evidence of installation and enforceable branch
   expect(await forge.inspect(target)).toEqual({ kind: "waiting" });
   bypass = [];
   expect(await forge.inspect(target)).toMatchObject({ kind: "ready" });
+});
+
+test("the dedicated App merges under rulesets it cannot bypass, and under nothing less", async () => {
+  const pullRequest = { type: "pull_request", ruleset_id: 5 };
+  const checks = { type: "required_status_checks", ruleset_id: 6 };
+  const held = { enforcement: "active", current_user_can_bypass: "never" };
+  let rules: object = [];
+  let rulesets: Record<string, object> = {};
+  const asked: string[] = [];
+  let classic: object | undefined = { checks: [] };
+  let query = "";
+  const request = async (url: string, init?: RequestInit) => {
+    const path = url.slice(origin.length);
+    asked.push(path);
+    if (path.startsWith("/installation/repositories"))
+      return Response.json({ total_count: 1, repositories: [{ id: 1001 }] });
+    if (path.endsWith("/permission"))
+      return Response.json({ permission: "write" });
+    if (path.includes("/rules/branches/"))
+      return Response.json(rules, { status: Array.isArray(rules) ? 200 : 403 });
+    const id = /\/rulesets\/(\d+)$/.exec(path)?.[1];
+    if (id !== undefined)
+      return rulesets[id]
+        ? Response.json({ id: Number(id), ...rulesets[id] })
+        : Response.json({}, { status: 404 });
+    if (path.endsWith("/branches/main"))
+      return Response.json({ protection: { required_status_checks: classic } });
+    // This App has no access to Administration.
+    if (path.endsWith("/protection")) return Response.json({}, { status: 403 });
+    query = String(init?.body);
+    return Response.json({
+      data: {
+        repository: {
+          databaseId: 1001,
+          nameWithOwner: target.repo,
+          pullRequest: fixturePull(),
+        },
+      },
+    });
+  };
+  const forge = mergeGithub({
+    api: origin,
+    token: () => "fake",
+    identity: "app",
+    fetch: request as typeof fetch,
+  });
+  const kind = async (applied: object, known: Record<string, object>) => {
+    rules = applied;
+    rulesets = known;
+    return (await forge.inspect(target)).kind;
+  };
+  const both = [pullRequest, checks];
+  expect(await kind(both, { 5: held, 6: held })).toBe("ready");
+  // Neither Administration nor Issues is asked for.
+  expect(asked.some((path) => path.endsWith("/protection"))).toBe(false);
+  expect(query).toContain("reviewThreads");
+  expect(query).not.toContain("closingIssuesReferences");
+  for (const bypass of ["always", "pull_requests_only", "exempt", undefined])
+    expect(
+      await kind(both, {
+        5: held,
+        6: { ...held, current_user_can_bypass: bypass },
+      }),
+    ).toBe("waiting");
+  expect(await kind(both, { 5: held })).toBe("waiting");
+  expect(
+    await kind(both, { 5: held, 6: { ...held, enforcement: "evaluate" } }),
+  ).toBe("waiting");
+  expect(await kind([checks], { 6: held })).toBe("waiting");
+  expect(await kind([], {})).toBe("waiting");
+  expect(await kind({ message: "Forbidden" }, {})).toBe("waiting");
+  // A check that classic protection requires must be in a ruleset too, from the
+  // same App, also when it has not reported yet.
+  const named = (...required: object[]) => ({
+    ...checks,
+    parameters: { required_status_checks: required },
+  });
+  const gates = { context: "gates", integration_id: 1 };
+  const known = { 5: held, 6: held };
+  classic = {
+    checks: [
+      { context: "gates", app_id: 1 },
+      { context: "review", app_id: null },
+    ],
+  };
+  for (const [rule, kindOf] of [
+    [checks, "waiting"],
+    [named(gates), "waiting"],
+    [named({ context: "gates" }, { context: "review" }), "waiting"],
+    [named({ ...gates, integration_id: 2 }, { context: "review" }), "waiting"],
+    [named(gates, { context: "review", integration_id: 3 }), "ready"],
+  ] as const)
+    expect(await kind([pullRequest, rule], known)).toBe(kindOf);
+  classic = undefined;
+  expect(await kind([pullRequest, named(gates)], known)).toBe("waiting");
+  classic = { checks: [] };
+  const page = Array.from({ length: 100 }, () => pullRequest);
+  expect(await kind(page, { 5: held })).toBe("waiting");
 });
 
 test("the HTTP write pins the head and read-back proves the attributed merge commit", async () => {

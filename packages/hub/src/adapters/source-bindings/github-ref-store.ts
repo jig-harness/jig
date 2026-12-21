@@ -21,7 +21,7 @@ import { COMMIT_TREE, IDENTITY, REF, UPDATE_REFS } from "./github-documents.ts";
 import { RegistryObjects } from "./github-objects.ts";
 import { readProtection } from "./github-protection.ts";
 
-/** Below the 5 s the core gives a whole pass, so a call that hangs still ends with an answer. */
+/** Below the 5 s the core gives each read, so a call that hangs still ends with an answer. */
 const DEFAULT_TIMEOUT_MS = 4_000;
 
 /** What `updateRefs` takes for a ref that must not exist. */

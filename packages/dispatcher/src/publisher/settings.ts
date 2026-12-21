@@ -7,7 +7,6 @@ import {
   openSync,
   readFileSync,
 } from "node:fs";
-import { isAbsolute, resolve } from "node:path";
 import {
   endsWithin,
   LAST_USE_MS,
@@ -16,11 +15,15 @@ import {
 } from "@jig/protocol/token-file";
 
 import { type LinearSettings, linearSettings } from "./linear-settings.ts";
+import { mergeSettings, type MergeSettings } from "./merge-settings.ts";
 import {
-  mergeSettings,
-  type MergeSettings,
+  fail,
+  type OwnerFiles,
+  ownerFiles,
+  ownerOf,
+  record,
   SettingsProblem,
-} from "./merge-settings.ts";
+} from "./owner-files.ts";
 
 export { SettingsProblem };
 
@@ -30,7 +33,7 @@ export interface PublisherSettings {
   /** For each owner of those repositories (lower case), the private file that
    * holds that owner's forge token and nothing else. No owner's token is ever
    * sent to another owner's repository. */
-  readonly tokenFiles: Readonly<Record<string, string>>;
+  readonly tokenFiles: OwnerFiles;
   readonly committer: { readonly name: string; readonly email: string };
   /** Those of them whose review threads a repair round may resolve once it has
    * replied. In every other one it only replies. */
@@ -64,47 +67,6 @@ const FIELDS = [
 ];
 const SLUG = /^[a-z0-9-]{1,39}\/(?!\.{1,2}$)[a-z0-9._-]{1,100}$/;
 const PERSON = /^[^\p{Cc}<>]{1,128}$/u;
-
-const ownerOf = (repo: string) => repo.slice(0, repo.indexOf("/"));
-
-function fail(field: string): never {
-  throw new SettingsProblem(`The publisher settings have an invalid ${field}`);
-}
-
-function record(value: unknown, field: string): Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : fail(field);
-}
-
-const filePath = (value: unknown): value is string =>
-  typeof value === "string" && isAbsolute(value);
-
-/** One `tokenFile` serves the repositories of one owner. `tokenFiles` names a
- * file for each owner, and an owner without one is refused by name. */
-function tokenFilesOf(
-  { tokenFile, tokenFiles }: Record<string, unknown>,
-  repositories: readonly string[],
-): Readonly<Record<string, string>> {
-  const owners = [...new Set(repositories.map(ownerOf))];
-  if ((tokenFile === undefined) === (tokenFiles === undefined))
-    return fail("tokenFile: name tokenFile or tokenFiles");
-  if (tokenFile !== undefined) {
-    if (!filePath(tokenFile)) return fail("tokenFile");
-    if (owners.length !== 1)
-      return fail("tokenFile: one file serves one owner, name tokenFiles");
-    return { [owners[0] ?? ""]: tokenFile };
-  }
-  const files = record(tokenFiles, "tokenFiles");
-  const missing = owners.find((owner) => !filePath(files[owner]));
-  if (missing !== undefined) return fail(`tokenFiles: no file for ${missing}`);
-  if (Object.keys(files).some((owner) => !owners.includes(owner)))
-    return fail("tokenFiles: an owner without a repository");
-  const paths = Object.values(files as Record<string, string>);
-  if (new Set(paths.map((file) => resolve(file))).size !== paths.length)
-    return fail("tokenFiles: two owners with one file");
-  return files as Record<string, string>;
-}
 
 /** The server's two addresses. Plain HTTP never leaves this machine. */
 function forgeOf(server: unknown): PublisherSettings["forge"] {
@@ -168,11 +130,9 @@ export function parseSettings(text: string): PublisherSettings {
     !resolveThreads.every((one) => repositories.includes(one))
   )
     return fail("resolveThreads");
-  const tokenFiles = tokenFilesOf(settings, repositories);
-  const merge = mergeSettings(settings.merge);
-  // One merge credential would answer for every owner.
-  if (merge && Object.keys(tokenFiles).length !== 1)
-    return fail("merge: dashboard merges serve the repositories of one owner");
+  const owners = [...new Set(repositories.map(ownerOf))];
+  const tokenFiles = ownerFiles(settings, owners);
+  const merge = mergeSettings(settings.merge, tokenFiles);
   const linear = linearSettings(settings.linear, repositories);
   return {
     ...(merge ? { merge } : {}),
@@ -273,11 +233,6 @@ export function tokenFileOf(settings: PublisherSettings, repo: string): string {
     );
   return file;
 }
-
-/** The token file of the one owner whose repositories dashboard merges
- * serve. */
-export const onlyTokenFile = (settings: PublisherSettings): string =>
-  Object.values(settings.tokenFiles)[0] ?? fail("tokenFiles");
 
 /** How the publisher uses its token files. */
 export const tokenUse = {

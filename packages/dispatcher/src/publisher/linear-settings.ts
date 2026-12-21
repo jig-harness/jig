@@ -2,7 +2,7 @@
 // 0600 token file belongs to one organization, and each configured team maps to
 // one configured GitHub repository, with optional claim and settlement rules.
 import { isAbsolute, resolve } from "node:path";
-import { SettingsProblem } from "./merge-settings.ts";
+import { SettingsProblem } from "./owner-files.ts";
 
 const LINEAR_API = "https://api.linear.app/graphql";
 

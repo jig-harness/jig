@@ -59,6 +59,7 @@ export interface Registry {
   location: RegistryLocation;
   nowMs: () => number;
   deadlineMs: number;
+  readDeadlineMs: number;
   checkpointKeys: readonly CheckpointPublicKey[];
   continuity: Continuity;
 }
@@ -101,12 +102,20 @@ export interface SubjectState {
   neverEnrolled: boolean;
 }
 
-export function newPass(registry: Registry, deadlineMs?: number): Pass {
+export function newPass(
+  registry: Registry,
+  deadlineMs?: number,
+  signal?: AbortSignal,
+): Pass {
+  const total = deadlineMs ?? registry.deadlineMs;
+  const perRead = Math.min(registry.readDeadlineMs, total);
   return startPass(
     registry.store,
     registry.location.branch,
     registry.nowMs,
-    deadlineMs ?? registry.deadlineMs,
+    total,
+    perRead,
+    signal,
   );
 }
 
@@ -572,10 +581,11 @@ function bindingOf(
 export async function readSubject(
   registry: Registry,
   subject: SourceSubject,
+  signal?: AbortSignal,
 ): Promise<SubjectState> {
   checkScope(registry, subject);
   const continuity = registry.continuity.begin();
-  const pass = newPass(registry);
+  const pass = newPass(registry, undefined, signal);
   const loaded = await loadVerifiedHead(registry, pass);
   const atCommit = loaded.checkpoint?.checkpoint.atCommit ?? null;
   await continuity.verify(pass, loaded.head, loaded.chain, atCommit);

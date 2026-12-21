@@ -134,7 +134,8 @@ person asks for the merge in the hosted Hub's dashboard
   installation with one host and one owner may choose its publisher's existing
   GitHub identity instead. That gives up a separate log and a separate off
   switch, and, where its account may bypass the branch rules, GitHub as a second
-  guard. A second host or a second person who may merge needs the dedicated App.
+  guard. A second host, a second owner or a second person who may merge needs
+  the dedicated App, with one installation and one token for each owner.
   The browser never holds or sends a credential for this.
 - **What is recorded:** who asked, when, the commit they saw, the identity that
   merged and the result. The merge commit names the person's forge login and
