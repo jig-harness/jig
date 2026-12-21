@@ -160,21 +160,21 @@ step. A Hub that already serves stops deciding and signing instead. `/ready`
 answers 503, and its log has the cause as `kind` of the event `hub.recovery`.
 Start it again to read the whole line.
 
-| Cause             | What happened                                                                            |
-| ----------------- | ---------------------------------------------------------------------------------------- |
-| `log-missing`     | There is no log, or the database was used with another one.                              |
-| `log-leftovers`   | A log that is gone left files at this path.                                              |
-| `log-exists`      | Another `provision` was faster.                                                          |
-| `log-invalid`     | The file is not a recovery log, or it is damaged.                                        |
-| `log-moved`       | The log was made at another path.                                                        |
-| `log-replaced`    | The file is not as the Hub left it.                                                      |
-| `log-older`       | The log misses runs of this database. `restore` refuses it too.                          |
-| `log-foreign`     | The log belongs to another Hub.                                                          |
-| `log-insecure`    | Another account owns the log, can open it, or can write in its directory.                |
-| `log-on-network`  | The log is on a network file system, or on one that a program provides, such as `sshfs`. |
-| `log-busy`        | Another process holds the log.                                                           |
-| `log-full`        | The disk is full. No acknowledged decision is lost.                                      |
-| `log-unavailable` | The file cannot be read or written.                                                      |
+| Cause | What happened |
+| --- | --- |
+| `log-missing` | There is no log, or the database was used with another one. |
+| `log-leftovers` | A log that is gone left files at this path. |
+| `log-exists` | Another `provision` was faster. |
+| `log-invalid` | The file is not a recovery log, or it is damaged. |
+| `log-moved` | The log was made at another path. |
+| `log-replaced` | The file is not as the Hub left it. |
+| `log-older` | The log misses runs of this database. `restore` refuses it too. |
+| `log-foreign` | The log belongs to another Hub. |
+| `log-insecure` | Another account owns the log, can open it, or can write in its directory. |
+| `log-on-network` | The log is on a network file system, or on one that a program provides, such as `sshfs`. |
+| `log-busy` | Another process holds the log. |
+| `log-full` | The disk is full. No acknowledged decision is lost. |
+| `log-unavailable` | The file cannot be read or written. |
 
 #### After the recovery log is lost
 
@@ -297,11 +297,11 @@ The next restore asks again. For a Linear organization, give its ID as the owner
 database or the recovery log. No confirmation is needed. A source in `sources`
 that the backup does not know and that no registry binds is refused the same way.
 
-| What the registry says                                                       | What `restore` does                                                                                                  |
-| ---------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| The source is bound to this Hub.                                             | Goes on.                                                                                                             |
+| What the registry says | What `restore` does |
+| --- | --- |
+| The source is bound to this Hub. | Goes on. |
 | The source is bound elsewhere or to nobody, or its record cannot be trusted. | Logs `hub.binding-refused` with the source and the cause, lists it in `refusedSources`, and goes on with the others. |
-| Nothing: the registry could not be read.                                     | Logs the same event, then stops as `registry-unavailable`. Nothing has changed, and `start` still refuses the copy.  |
+| Nothing: the registry could not be read. | Logs the same event, then stops as `registry-unavailable`. Nothing has changed, and `start` still refuses the copy. |
 
 After `registry-unavailable`, make the registry reachable or replace the token
 that reads it, then run `restore` again. That token only has to read: a
@@ -402,20 +402,20 @@ approved without `--owner-eligible`, as
 A code lives ten minutes, and five mismatched fingerprints end it. The host
 then holds its enrollment in a private file below `~/.jig/dispatcher/`.
 
-| On the server                          | What it does                                                                                                                                                                                                       |
-| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `joins hub.json`                       | Lists the joins that wait for an answer.                                                                                                                                                                           |
-| `approve hub.json <code> ...`          | Approves one. `--scope` names a file with less than was asked; `--host` continues a revoked host's identity.                                                                                                       |
-| `hosts hub.json`                       | Lists the enrolled and revoked hosts.                                                                                                                                                                              |
-| `grant hub.json <host> --scope <file>` | Replaces what a host may do. Repeat `--owner-eligible` to keep it.                                                                                                                                                 |
-| `revoke hub.json host <host>`          | Ends the enrollment, its credentials and an approval that the host has not used yet. The host's open effects then wait for [your decision](#decide-an-effect-that-nothing-settles), also when you revoke it again. |
+| On the server | What it does |
+| --- | --- |
+| `joins hub.json` | Lists the joins that wait for an answer. |
+| `approve hub.json <code> ...` | Approves one. `--scope` names a file with less than was asked; `--host` continues a revoked host's identity. |
+| `hosts hub.json` | Lists the enrolled and revoked hosts. |
+| `grant hub.json <host> --scope <file>` | Replaces what a host may do. Repeat `--owner-eligible` to keep it. |
+| `revoke hub.json host <host>` | Ends the enrollment, its credentials and an approval that the host has not used yet. The host's open effects then wait for [your decision](#decide-an-effect-that-nothing-settles), also when you revoke it again. |
 
-| On the host, with `--instance <id>` | What it does                                                                    |
-| ----------------------------------- | ------------------------------------------------------------------------------- |
-| `status`                            | Says hello and prints the grant the Hub holds.                                  |
-| `restart`                           | Starts a new process incarnation and fences the previous one.                   |
-| `rotate`                            | Replaces the signing key, in the last 14 of its 90 days.                        |
-| `leave`                             | Ends the enrollment and then deletes the key. It also works after a revocation. |
+| On the host, with `--instance <id>` | What it does |
+| --- | --- |
+| `status` | Says hello and prints the grant the Hub holds. |
+| `restart` | Starts a new process incarnation and fences the previous one. |
+| `rotate` | Replaces the signing key, in the last 14 of its 90 days. |
+| `leave` | Ends the enrollment and then deletes the key. It also works after a revocation. |
 
 The server commands ask the running Hub through a socket in
 `<databasePath>.admin/`, a directory only its own account can open. They never
@@ -439,21 +439,21 @@ The Hub reads the issue from GitHub at that moment, stores one offer, and
 prints its work ID, its offer ID and the host it chose ([Several hosts](#several-hosts)).
 That host finds the offer in its feed. A refusal stores no offer and names the reason:
 
-| Refusal                                                     | Why                                                                                                                                                |
-| ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `quarantine-active`                                         | The Hub is in its first six minutes, or recovers from a restore.                                                                                   |
-| `not-bound`                                                 | The configuration does not name the repository, nobody [bound it](#binding-a-source), or its registry gives it to another Hub.                     |
-| `restore-unconfirmed`                                       | The Hub was restored, and [nobody confirmed the owner](#source-bindings-at-a-restore) yet.                                                         |
-| `another-hub`                                               | Another Hub [opened a pull request there](#binding-a-source), so the two may be working on the same issues.                                        |
-| `registry-required`                                         | The owner's bindings are [in a registry](#tighten-security-later) that the configuration no longer names.                                          |
-| `binding-unverified`                                        | The registry of the owner could not be read, or cannot be trusted now.                                                                             |
-| `no-host`, `outside-scope`                                  | No host is enrolled, or no host's grant names the repository.                                                                                      |
-| `grant-unavailable`                                         | No host whose grant names the repository has connected with its current grant, or, with several hosts, asked for its feed in the last two minutes. |
-| `hosts-busy`                                                | With several hosts, each host that may serve the repository has no free slot; or each one reported that none of its runners can start an agent.    |
-| `not-found`, `closed`, `held`, `work-held`                  | The issue does not exist or is not open, has the label `jig:hold`, or was held or stopped in the Hub.                                              |
-| `already-offered`, `already-claimed`                        | A host can still claim an earlier offer, or works on the issue.                                                                                    |
-| `work-completed`, `already-published`, `attempts-exhausted` | An attempt completed or published the work, or the issue has spent its attempt budget.                                                             |
-| `source-unread`, `stale-evidence`                           | GitHub gave no usable answer, or the issue changed during each of three reads.                                                                     |
+| Refusal | Why |
+| --- | --- |
+| `quarantine-active` | The Hub is in its first six minutes, or recovers from a restore. |
+| `not-bound` | The configuration does not name the repository, nobody [bound it](#binding-a-source), or its registry gives it to another Hub. |
+| `restore-unconfirmed` | The Hub was restored, and [nobody confirmed the owner](#source-bindings-at-a-restore) yet. |
+| `another-hub` | Another Hub [opened a pull request there](#binding-a-source), so the two may be working on the same issues. |
+| `registry-required` | The owner's bindings are [in a registry](#tighten-security-later) that the configuration no longer names. |
+| `binding-unverified` | The registry of the owner could not be read, or cannot be trusted now. |
+| `no-host`, `outside-scope` | No host is enrolled, or no host's grant names the repository. |
+| `grant-unavailable` | No host whose grant names the repository has connected with its current grant, or, with several hosts, asked for its feed in the last two minutes. |
+| `hosts-busy` | With several hosts, each host that may serve the repository has no free slot; or each one reported that none of its runners can start an agent. |
+| `not-found`, `closed`, `held`, `work-held` | The issue does not exist or is not open, has the label `jig:hold`, or was held or stopped in the Hub. |
+| `already-offered`, `already-claimed` | A host can still claim an earlier offer, or works on the issue. |
+| `work-completed`, `already-published`, `attempts-exhausted` | An attempt completed or published the work, or the issue has spent its attempt budget. |
+| `source-unread`, `stale-evidence` | GitHub gave no usable answer, or the issue changed during each of three reads. |
 
 `host.feed` returns the host's open offers after the position in its cursor,
 oldest first, and waits up to 30 seconds for one. An offer keeps its position
@@ -601,16 +601,16 @@ bun main.js sign-release <manifest|transition|revocation|freshness> <body.json> 
 
 The commands ask the running Hub, like the others of the administrator:
 
-| Command: `main.js rollout hub.json …`                     | What it does                                                                         |
-| --------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| `status`, `log`                                           | Show the rollout with the next thing to do, or its last decisions                    |
-| `add <file>…`                                             | Check signed files and keep all of them, or none                                     |
-| `start <transition> --hours <n> --max-unavailable <n>`    | Approve the rollout for that long, with at most that many hosts out                  |
-| `prepare-hub <step>`, `abort-hub`                         | Close new claims for ten minutes so that you can replace the Hub, or open them again |
-| `reserve <step> <host>…`                                  | Let these hosts move to the step                                                     |
-| `release-host <host>`                                     | Give a reservation up                                                                |
-| `pause <reason>`, `resume <reason> --hours <n>`           | Stop further moves, or approve them again                                            |
-| `finish`, with `--leave <host>` for one that stays behind | End it, once the Hub and its hosts are at one end                                    |
+| Command: `main.js rollout hub.json …` | What it does |
+| --- | --- |
+| `status`, `log` | Show the rollout with the next thing to do, or its last decisions |
+| `add <file>…` | Check signed files and keep all of them, or none |
+| `start <transition> --hours <n> --max-unavailable <n>` | Approve the rollout for that long, with at most that many hosts out |
+| `prepare-hub <step>`, `abort-hub` | Close new claims for ten minutes so that you can replace the Hub, or open them again |
+| `reserve <step> <host>…` | Let these hosts move to the step |
+| `release-host <host>` | Give a reservation up |
+| `pause <reason>`, `resume <reason> --hours <n>` | Stop further moves, or approve them again |
+| `finish`, with `--leave <host>` for one that stays behind | End it, once the Hub and its hosts are at one end |
 
 While a rollout is active:
 
@@ -717,10 +717,10 @@ This runs on Linux with systemd. Set a host up in this order:
    forge the harness was installed with.
 5. Write the three files below, then start the unit.
 
-| File                                                   | What it holds                                                                                                                                        |
-| ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| The host's configuration, where you like               | Programs, clones and how an agent runs, as shown next.                                                                                               |
-| `publisher.json` in the dispatcher's directory         | Where the work may go and with which token: [the publisher's settings](#publish-what-an-attempt-made). The dispatcher does not start without it.     |
+| File | What it holds |
+| --- | --- |
+| The host's configuration, where you like | Programs, clones and how an agent runs, as shown next. |
+| `publisher.json` in the dispatcher's directory | Where the work may go and with which token: [the publisher's settings](#publish-what-an-attempt-made). The dispatcher does not start without it. |
 | `agent.env` in the dispatcher's directory, `chmod 600` | One line, `CLAUDE_CODE_OAUTH_TOKEN=<token>`, with a token from `claude setup-token`. The dispatcher gives it to the harness and to no other program. |
 
 The dispatcher's directory is `~/.jig/dispatcher`, unless the configuration
@@ -773,13 +773,13 @@ systemctl --user daemon-reload
 systemctl --user enable --now jig-dispatcher
 ```
 
-| On the host, with `--config <file>` | What it does                                                                                                                    |
-| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `unit`                              | Prints the unit.                                                                                                                |
-| `pause`                             | Claims nothing more, also after a restart. An attempt that runs goes on.                                                        |
-| `switch`                            | Takes the host out of work for [its step of a rolling upgrade](#move-a-host).                                                   |
-| `resume`                            | Claims again.                                                                                                                   |
-| `run`                               | The loop itself, as the unit starts it. Its events are JSON lines in the unit's journal: `journalctl --user -u jig-dispatcher`. |
+| On the host, with `--config <file>` | What it does |
+| --- | --- |
+| `unit` | Prints the unit. |
+| `pause` | Claims nothing more, also after a restart. An attempt that runs goes on. |
+| `switch` | Takes the host out of work for [its step of a rolling upgrade](#move-a-host). |
+| `resume` | Claims again. |
+| `run` | The loop itself, as the unit starts it. Its events are JSON lines in the unit's journal: `journalctl --user -u jig-dispatcher`. |
 
 The unit is the last guard against an agent that cannot be stopped. `systemctl
 --user stop` asks the dispatcher to end its attempts in order, and after that,
@@ -834,21 +834,21 @@ agent, with a number of slots:
 "limit": 8
 ```
 
-| Field                                     | What it says                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `name`                                    | What the journal and Work call the runner.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| `kind`                                    | The agent's program: `claude`, `codex`, `antigravity` or `opencode`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| `model`, `effort`, `procedure`, `minutes` | As in `execution`. `effort` may be left out. The model must be one of the kind (`<provider>/<model>` for `opencode`), except on a `claude` runner with `baseUrl`, which takes the provider's own model name. An `antigravity` runner takes pickup and review procedures only.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `baseUrl`                                 | The provider's HTTPS base address (required for `opencode`, optional for `claude` against an Anthropic-compatible endpoint, refused for `codex` and `antigravity`). Passed to that runner's harness alone.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| `signIn`                                  | Where the runner's sign-in is, as an absolute path. For `claude` without `baseUrl`, a private file like `agent.env`; without it, `agent.env` itself. For `claude` with `baseUrl`, a required `0600` file whose first line holds the provider's API key (passed as `ANTHROPIC_AUTH_TOKEN`, with `ANTHROPIC_BASE_URL` set and `ANTHROPIC_API_KEY` empty). For `codex`, the directory of a sign-in made for this host alone, never your own `~/.codex`; without it, `CODEX_HOME` of the dispatcher's environment. For `antigravity`, a required `0700` directory of the host's own where `agy login` ran (never your own home); with `execution` alone, `JIG_ANTIGRAVITY_HOME` of the dispatcher's environment. For `opencode`, a required `0600` key file outside checkouts whose first line holds the provider's API key, passed as `JIG_OPENCODE_KEY_FILE`. |
-| `reserve`                                 | Percentages kept for other consumers in the `short` and `weekly` windows. For example, `{"weekly": 40}` stops new launches at 60% used, until that window resets.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `quotaSource`                             | For Claude subscriptions, the absolute path to a separate full Claude Code sign-in directory for the same account. Keep it outside every agent's mounted directories and separate from the runner's `signIn`. Refused with `baseUrl`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| `slots`                                   | How many agents of this runner may run at once. All runners together have at most 200.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| `stages`                                  | Kinds of work this runner serves. Choose from `pickup`, `repair` (check and conflict repair), `followup` and `review` (review-response rounds). Leave out to serve every kind, or `pickup` and `review` for `antigravity`, which takes no other.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| `tiers`                                   | Pickup complexity tiers this runner serves. Choose from `simple`, `standard` and `complex`. Leave out to serve every tier. The host reads the same route as do-item from the offered commit. An unreadable route uses `complex`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| `weight`                                  | Relative share of eligible launches. When any runner names a weight, omitted weights count as 1. A weight of 0 holds the runner out, and at least one runner needs more.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| `stageCaps`                               | Maximum occupied slots for each named stage, for example `{"repair": 2}`. Other stages can use the runner's remaining slots.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| `limit`                                   | How many attempts the host holds at once, all runners together. Without it, the sum of the slots.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| Field | What it says |
+| --- | --- |
+| `name` | What the journal and Work call the runner. |
+| `kind` | The agent's program: `claude`, `codex`, `antigravity` or `opencode`. |
+| `model`, `effort`, `procedure`, `minutes` | As in `execution`. `effort` may be left out. The model must be one of the kind (`<provider>/<model>` for `opencode`), except on a `claude` runner with `baseUrl`, which takes the provider's own model name. An `antigravity` runner takes pickup and review procedures only. |
+| `baseUrl` | The provider's HTTPS base address (required for `opencode`, optional for `claude` against an Anthropic-compatible endpoint, refused for `codex` and `antigravity`). Passed to that runner's harness alone. |
+| `signIn` | Where the runner's sign-in is, as an absolute path. For `claude` without `baseUrl`, a private file like `agent.env`; without it, `agent.env` itself. For `claude` with `baseUrl`, a required `0600` file whose first line holds the provider's API key (passed as `ANTHROPIC_AUTH_TOKEN`, with `ANTHROPIC_BASE_URL` set and `ANTHROPIC_API_KEY` empty). For `codex`, the directory of a sign-in made for this host alone, never your own `~/.codex`; without it, `CODEX_HOME` of the dispatcher's environment. For `antigravity`, a required `0700` directory of the host's own where `agy login` ran (never your own home); with `execution` alone, `JIG_ANTIGRAVITY_HOME` of the dispatcher's environment. For `opencode`, a required `0600` key file outside checkouts whose first line holds the provider's API key, passed as `JIG_OPENCODE_KEY_FILE`. |
+| `reserve` | Percentages kept for other consumers in the `short` and `weekly` windows. For example, `{"weekly": 40}` stops new launches at 60% used, until that window resets. |
+| `quotaSource` | For Claude subscriptions, the absolute path to a separate full Claude Code sign-in directory for the same account. Keep it outside every agent's mounted directories and separate from the runner's `signIn`. Refused with `baseUrl`. |
+| `slots` | How many agents of this runner may run at once. All runners together have at most 200. |
+| `stages` | Kinds of work this runner serves. Choose from `pickup`, `repair` (check and conflict repair), `followup` and `review` (review-response rounds). Leave out to serve every kind, or `pickup` and `review` for `antigravity`, which takes no other. |
+| `tiers` | Pickup complexity tiers this runner serves. Choose from `simple`, `standard` and `complex`. Leave out to serve every tier. The host reads the same route as do-item from the offered commit. An unreadable route uses `complex`. |
+| `weight` | Relative share of eligible launches. When any runner names a weight, omitted weights count as 1. A weight of 0 holds the runner out, and at least one runner needs more. |
+| `stageCaps` | Maximum occupied slots for each named stage, for example `{"repair": 2}`. Other stages can use the runner's remaining slots. |
+| `limit` | How many attempts the host holds at once, all runners together. Without it, the sum of the slots. |
 
 A new attempt takes the next eligible runner by weight, or in list order when
 no runner names a weight. The host keeps the weighted turn across restarts.
@@ -941,7 +941,7 @@ Set this up on the host, once for the repositories it serves:
   no programs.
 - **`--dependencies <name>` for each directory that the commands leave**, when
   you install the harness, such as `--dependencies node_modules --dependencies
-generated`. The harness refuses a worktree that holds anything else than its
+  generated`. The harness refuses a worktree that holds anything else than its
   commit and these [installed dependencies](../README.md#installed-dependencies).
   `jig upgrade` keeps the names it finds, so a host whose repository starts to
   leave another directory needs a new `jig install` with every name. Do that
@@ -1120,10 +1120,10 @@ settings turns every publishing wait off.
 
 On the host, these commands show and approve what waits:
 
-| On the host    | What it does                                                                                                                                                    |
-| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `proposals`    | Lists what waits: repository, branches, title, text, changed files, a command that shows the commit, and under `waiting` what it waits for, why and since when. |
-| `approve <id>` | Approves exactly that commit and text.                                                                                                                          |
+| On the host | What it does |
+| --- | --- |
+| `proposals` | Lists what waits: repository, branches, title, text, changed files, a command that shows the commit, and under `waiting` what it waits for, why and since when. |
+| `approve <id>` | Approves exactly that commit and text. |
 
 Both commands take the dispatcher's directory as `--state` when it is not the default.
 
@@ -1162,13 +1162,13 @@ goes through the host's `approve` command.
 While an attempt waits, the host keeps its lease, and the attempt counts toward
 [the host's limit](#several-agents-at-once):
 
-| It waits for   | Until                                                                                                                                                                                                                                              |
-| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `approval`     | You approve in Work or run `approve` on the host, or stop the work.                                                                                                                                                                                |
-| `release`      | Someone releases the hold on the work.                                                                                                                                                                                                             |
+| It waits for | Until |
+| --- | --- |
+| `approval` | You approve in Work or run `approve` on the host, or stop the work. |
+| `release` | Someone releases the hold on the work. |
 | `hub`, `forge` | The Hub or GitHub answers again. The pauses between two tries grow to five minutes. A token that GitHub refuses, that has ended or that the host cannot read shows as `forge` too. With less than a minute left a token starts no write to GitHub. |
-| `decision`     | The owner settles a push, a pull request or a write to an issue that may have happened.                                                                                                                                                            |
-| `evidence`     | The Hub has read a new delivery about the issue. After two minutes the attempt ends as `refused`.                                                                                                                                                  |
+| `decision` | The owner settles a push, a pull request or a write to an issue that may have happened. |
+| `evidence` | The Hub has read a new delivery about the issue. After two minutes the attempt ends as `refused`. |
 
 The host reports the proposal, the tokens used and the end of the attempt to
 the Hub with `work.result`. The Hub gives a repeated report the answer it gave
@@ -1378,19 +1378,19 @@ adding the capability to an existing grant, include all the scope values the
 person should keep. CLI and MCP
 tokens cannot take the merge capability.
 
-| On the server                             | What it does                                                                                               |
-| ----------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `viewers hub.json`                        | Lists the viewers, their grants and their live tokens.                                                     |
-| `allow hub.json <viewer> --scope <file>`  | Grants exactly this scope for `--days` (90) in place of the prior one.                                     |
+| On the server | What it does |
+| --- | --- |
+| `viewers hub.json` | Lists the viewers, their grants and their live tokens. |
+| `allow hub.json <viewer> --scope <file>` | Grants exactly this scope for `--days` (90) in place of the prior one. |
 | `token hub.json <viewer> --class <class>` | Prints a new token once. The class is `human-cli`, `human-mcp` or `service-read`; `--hours` is at most 24. |
-| `revoke hub.json viewer <viewer>`         | Ends the grant with every session and token under it.                                                      |
-| `revoke hub.json token <token ID>`        | Ends one token and every token it replaced.                                                                |
+| `revoke hub.json viewer <viewer>` | Ends the grant with every session and token under it. |
+| `revoke hub.json token <token ID>` | Ends one token and every token it replaced. |
 
-| How a viewer proves itself                                     | Where                                                                                                         |
-| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| The front's secret and the identity it verified                | `feed`, in `front` and `both` modes                                                                           |
-| `Authorization: Bearer <token>`                                | `feed`; only a `human-mcp` or service token is accepted at `/mcp`, which the installed Hub does not serve yet |
-| The `__Host-jig_session` cookie, for 12 hours after signing in | `auth`, in `hub` and `both` modes                                                                             |
+| How a viewer proves itself | Where |
+| --- | --- |
+| The front's secret and the identity it verified | `feed`, in `front` and `both` modes |
+| `Authorization: Bearer <token>` | `feed`; only a `human-mcp` or service token is accepted at `/mcp`, which the installed Hub does not serve yet |
+| The `__Host-jig_session` cookie, for 12 hours after signing in | `auth`, in `hub` and `both` modes |
 
 `viewer.hello` answers with the grant revision, the scope digest and, for a
 browser, the [CSRF](../../GLOSSARY.md#csrf) token that every write sends as
@@ -1431,20 +1431,20 @@ or, for a number such as `42` or `app#42`, that pull request or issue.
 more than 10,000 open items, the Hub answers a filter or an order with
 `hub-busy`, unless a search by text, issue key or epic leaves fewer.
 
-| Work ID                                 | Names                                                                                             |
-| --------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| Work ID | Names |
+| --- | --- |
 | `issue:<tracker>:<namespace>:<item ID>` | An issue. On GitHub the namespace is the repository's stable ID and the item ID the issue number. |
-| `pull:<forge>:<repository ID>:<number>` | A pull request.                                                                                   |
+| `pull:<forge>:<repository ID>:<number>` | A pull request. |
 
-| `state`            | The work                                                                                                                                                                                                                                                                                                                                      |
-| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `queued`           | Has a pending offer that has not expired. The Hub still checks the host and the evidence when the offer is claimed.                                                                                                                                                                                                                           |
-| `running`          | Has an attempt whose lease is live. `work.show` gives its number as `activeAttempt`; on a pull request it is the number of the [repair round](#repair-the-pull-request), and `reason` says "Repairing" or "Resolving a conflict". With `stopped` or `hold` in `blockerKinds`, the attempt was asked to end and its host has not confirmed it. |
-| `checking`         | Has an attempt without a result whose lease has ended.                                                                                                                                                                                                                                                                                        |
-| `waiting`          | Is on hold, has no open offer, or waits after its last attempt. With `human-decision` in `blockerKinds`, the result of a live attempt waits for the approval of the host's owner.                                                                                                                                                             |
-| `blocked`          | Has no attempts left.                                                                                                                                                                                                                                                                                                                         |
-| `stopped`          | Was stopped, and no attempt has a live lease.                                                                                                                                                                                                                                                                                                 |
-| `merged`, `closed` | Ended at its source.                                                                                                                                                                                                                                                                                                                          |
+| `state` | The work |
+| --- | --- |
+| `queued` | Has a pending offer that has not expired. The Hub still checks the host and the evidence when the offer is claimed. |
+| `running` | Has an attempt whose lease is live. `work.show` gives its number as `activeAttempt`; on a pull request it is the number of the [repair round](#repair-the-pull-request), and `reason` says "Repairing" or "Resolving a conflict". With `stopped` or `hold` in `blockerKinds`, the attempt was asked to end and its host has not confirmed it. |
+| `checking` | Has an attempt without a result whose lease has ended. |
+| `waiting` | Is on hold, has no open offer, or waits after its last attempt. With `human-decision` in `blockerKinds`, the result of a live attempt waits for the approval of the host's owner. |
+| `blocked` | Has no attempts left. |
+| `stopped` | Was stopped, and no attempt has a live lease. |
+| `merged`, `closed` | Ended at its source. |
 
 `reason` says why in a sentence or two. Where a result waits for approval, it
 gives the command that publishes it. `url` opens the item on GitHub, and once an
@@ -1479,11 +1479,11 @@ branch. Those stay in `work`.
 An open pull request that is not stopped and has no open attempt has one of
 these states. `blockerKinds` and `reason` say what is in the way, a hold too:
 
-| `state`          | The pull request                                                                                      |
-| ---------------- | ----------------------------------------------------------------------------------------------------- |
-| `ready-to-merge` | Has a readiness that has not ended.                                                                   |
-| `checking`       | Has no current readiness. `mergeReadiness` is `checking` too.                                         |
-| `blocked`        | Is a draft or in conflict with its base branch, or has a failed check or an unresolved review thread. |
+| `state` | The pull request |
+| --- | --- |
+| `ready-to-merge` | Has a readiness that has not ended. |
+| `checking` | Has no current readiness. `mergeReadiness` is `checking` too. |
+| `blocked` | Is a draft or in conflict with its base branch, or has a failed check or an unresolved review thread. |
 
 No part of the Hub records a readiness yet. Until one does, such a pull request
 is `checking` or `blocked`.
@@ -1497,13 +1497,13 @@ The reader then takes a new snapshot. A viewer who loses `work.read` gets
 `403 outside-scope` instead. A change outside the viewer's repositories is not
 told and does not end the wait.
 
-| Limit                  | Value                                                                                                                                                         |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Rows of one snapshot   | 10,000, in pages of 50, or `limit` up to 200. The Hub answers `hub-busy` rather than cut the list.                                                            |
-| Pages of one snapshot  | Kept for 5 minutes, for the newest four snapshots of each viewer. An item that leaves one of the repositories a snapshot covers ends it.                      |
-| Parts of one batch     | 200 changes each, kept for one minute, for the newest four batches of each viewer. A lost part gives `hub-busy`, and the reader starts again from its cursor. |
-| Changes since a cursor | 2,000 that the viewer may see. More end the cursor with `cursor-expired`.                                                                                     |
-| Waiting polls          | 8 for each viewer and 96 in all.                                                                                                                              |
+| Limit | Value |
+| --- | --- |
+| Rows of one snapshot | 10,000, in pages of 50, or `limit` up to 200. The Hub answers `hub-busy` rather than cut the list. |
+| Pages of one snapshot | Kept for 5 minutes, for the newest four snapshots of each viewer. An item that leaves one of the repositories a snapshot covers ends it. |
+| Parts of one batch | 200 changes each, kept for one minute, for the newest four batches of each viewer. A lost part gives `hub-busy`, and the reader starts again from its cursor. |
+| Changes since a cursor | 2,000 that the viewer may see. More end the cursor with `cursor-expired`. |
+| Waiting polls | 8 for each viewer and 96 in all. |
 
 `inbox` is always empty, and `health` does not name degraded sources yet.
 
@@ -2048,7 +2048,6 @@ Set it up as root, on the machine that runs the Hub and the dispatcher:
    Hub or the dispatcher runs as, which may be the same one:
    `install -d -m 700 -o <account> -g <its group> /var/lib/jig-tokens/hub`, and
    the same for `publisher`.
-
 4. **The unit and its timer.** `LoadCredential` gives the key to this unit's
    process and to no other:
 
@@ -2083,7 +2082,6 @@ Set it up as root, on the machine that runs the Hub and the dispatcher:
    [Install]
    WantedBy=timers.target
    ```
-
 5. **The first renewal:** `systemctl daemon-reload`, then
    `systemctl start jig-renew-tokens.service`. The journal shows
    `github-token-renewed` for each file. Only then start the timer with
@@ -2130,14 +2128,14 @@ an issue changes teams, the Hub reads it again in the team it left as well. An
 event that names an issue and no team, such as a Linear attachment, is looked
 up among the issues the Hub already keeps. The reply says what happened:
 
-| Reply           | Meaning                                                                                                                                                             |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `202 recorded`  | The item waits for a read. This is durable before the reply. Linear gets `200 recorded`, because it retries any other status.                                       |
-| `200 duplicate` | The same event was recorded before.                                                                                                                                 |
-| `200 ignored`   | The event names no item whose facts the Hub keeps, or its source has no partition. The log names a missing partition, and sending the event again would not add it. |
-| `400`           | The bytes are signed but do not have the shape the source sends.                                                                                                    |
-| `401`           | The signature or its time is wrong, or this Hub does not serve the repository or team.                                                                              |
-| `503`           | The source binding or the storage gave no answer. The delivery must be sent again.                                                                                  |
+| Reply | Meaning |
+| --- | --- |
+| `202 recorded` | The item waits for a read. This is durable before the reply. Linear gets `200 recorded`, because it retries any other status. |
+| `200 duplicate` | The same event was recorded before. |
+| `200 ignored` | The event names no item whose facts the Hub keeps, or its source has no partition. The log names a missing partition, and sending the event again would not add it. |
+| `400` | The bytes are signed but do not have the shape the source sends. |
+| `401` | The signature or its time is wrong, or this Hub does not serve the repository or team. |
+| `503` | The source binding or the storage gave no answer. The delivery must be sent again. |
 
 ### Reading the sources
 
@@ -2631,13 +2629,13 @@ cost, and stores daily and monthly totals of them. No view shows them yet. The
 [fact matrix](../../design/hub-storage/fact-matrix.md) names every fact and
 the ones that nobody reports.
 
-| Facts                                                                                           | Recorded by                                                                        |
-| ----------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| Workflow steps, required pull requests, reviews, merges and check states                        | The [source intake](#signed-source-intake), with the read that found them          |
+| Facts | Recorded by |
+| --- | --- |
+| Workflow steps, required pull requests, reviews, merges and check states | The [source intake](#signed-source-intake), with the read that found them |
 | Runs, with their tokens, applied context, learning signals, check receipts and reported charges | `recordWorkResult`, with the [report of an attempt](#publish-what-an-attempt-made) |
-| Confirmed charges                                                                               | `confirmCharge`, for a caller that has verified the account and the work           |
-| Findings and threads of a review                                                                | `recordReviewPage`                                                                 |
-| What a worker proposed for each finding and thread                                              | `recordReviewResponse`                                                             |
+| Confirmed charges | `confirmCharge`, for a caller that has verified the account and the work |
+| Findings and threads of a review | `recordReviewPage` |
+| What a worker proposed for each finding and thread | `recordReviewResponse` |
 
 The same report again adds nothing and keeps the time of the first. A report
 that contradicts an earlier one at the same revision leaves the fact disputed:
@@ -2646,11 +2644,11 @@ the free text of a result are not kept, only a digest of each comment.
 
 ### How long measurements are kept
 
-| Record          | Kept                                |
-| --------------- | ----------------------------------- |
-| A single fact   | 28 days from the end of its UTC day |
-| A daily total   | 400 days                            |
-| A monthly total | 24 months                           |
+| Record | Kept |
+| --- | --- |
+| A single fact | 28 days from the end of its UTC day |
+| A daily total | 400 days |
+| A monthly total | 24 months |
 
 A fact goes only after the totals of its day are stored. Some stay longer,
 because they are still needed: the current report of an item, the checks on the
@@ -2679,12 +2677,12 @@ offered on when the fact was recorded, and later offers do not change that. A
 single row also needs a grant for the repositories of all its work's inputs as
 they are now. A total has one of these values:
 
-| Value       | Meaning                                                                                                                                                                                                                   |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `measured`  | A sum with its count. A measured zero is a value like any other.                                                                                                                                                          |
-| `absent`    | Nobody stated the figure. `missing` says how many facts left it out.                                                                                                                                                      |
-| `withheld`  | The figure would be incomplete, its period is no longer kept, or it also rests on work that the reader may not see. Money is withheld as soon as one charge behind it is disputed, and spend until a charge is confirmed. |
-| `withdrawn` | The total was taken back, because a fact behind it was purged, or changed after its 28 days.                                                                                                                              |
+| Value | Meaning |
+| --- | --- |
+| `measured` | A sum with its count. A measured zero is a value like any other. |
+| `absent` | Nobody stated the figure. `missing` says how many facts left it out. |
+| `withheld` | The figure would be incomplete, its period is no longer kept, or it also rests on work that the reader may not see. Money is withheld as soon as one charge behind it is disputed, and spend until a charge is confirmed. |
+| `withdrawn` | The total was taken back, because a fact behind it was purged, or changed after its 28 days. |
 
 The row of an item's whole report shows its measured facts only, such as its
 state, its size and its head commit. The rest of the report can name other
@@ -2749,14 +2747,14 @@ A launch, a push and the opening of a pull request are effects: steps outside
 the Hub that must never happen twice. The host listener answers these operations
 for them:
 
-| Operation          | What it does                                                                                                 |
-| ------------------ | ------------------------------------------------------------------------------------------------------------ |
-| `effect.reserve`   | Holds the effect's targets for the attempt, under its lease and grant.                                       |
-| `effect.consume`   | Spends the reservation once. The grant and the lease are checked again in the same transaction.              |
-| `effect.reconcile` | Records what the host can prove: the effect happened, was refused, or never started.                         |
-| `effect.abandon`   | Gives back a reservation that was never consumed.                                                            |
-| `effect.escalate`  | Says that the host cannot prove the outcome. The targets stay held until it can, or until the owner decides. |
-| `effect.status`    | Returns the state of one of the host's own effects.                                                          |
+| Operation | What it does |
+| --- | --- |
+| `effect.reserve` | Holds the effect's targets for the attempt, under its lease and grant. |
+| `effect.consume` | Spends the reservation once. The grant and the lease are checked again in the same transaction. |
+| `effect.reconcile` | Records what the host can prove: the effect happened, was refused, or never started. |
+| `effect.abandon` | Gives back a reservation that was never consumed. |
+| `effect.escalate` | Says that the host cannot prove the outcome. The targets stay held until it can, or until the owner decides. |
+| `effect.status` | Returns the state of one of the host's own effects. |
 
 An effect with a proven outcome frees its targets, so one attempt can launch,
 push and then open its pull request. A reservation that expires unconsumed
@@ -2809,10 +2807,10 @@ The first command lists the effects that wait, and the second shows one: the
 repository, the branch, the commit and the host. Look at the destination, then
 record what you verified of a push or a pull request in one of two ways:
 
-| Options after `<id>`                                                  | When                                                                                                                                                                                                                                 |
-| --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `--applied <result> --checked <text>`                                 | The write happened. The result is the reserved commit of a push, or the number of a pull request. The Hub reads the branch or the pull request on GitHub, shows it, and refuses the result when it is not the one that was reserved. |
-| `--not-applied --checked <text> --sender <text> --destination <text>` | The write did not happen and no longer can. Say what you looked at, why nothing can still send it, and why it can no longer arrive.                                                                                                  |
+| Options after `<id>` | When |
+| --- | --- |
+| `--applied <result> --checked <text>` | The write happened. The result is the reserved commit of a push, or the number of a pull request. The Hub reads the branch or the pull request on GitHub, shows it, and refuses the result when it is not the one that was reserved. |
+| `--not-applied --checked <text> --sender <text> --destination <text>` | The write did not happen and no longer can. Say what you looked at, why nothing can still send it, and why it can no longer arrive. |
 
 A comment, a filed issue or a closed issue can only be recorded as not applied.
 The host looks for its mark again before it repeats the write, so nothing is
