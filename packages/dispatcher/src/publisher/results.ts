@@ -17,6 +17,12 @@ import type { PublishRequest } from "./publish.ts";
 import type { Grant } from "../host/hub.ts";
 import type { Measured } from "../host/usage.ts";
 
+/** What every report of an attempt can carry. */
+export interface Reported {
+  /** What the attempt used. */
+  readonly measured?: Measured | undefined;
+}
+
 /** What an attempt did to the pull request that its result names. */
 const OUTCOMES = {
   published: "completed",

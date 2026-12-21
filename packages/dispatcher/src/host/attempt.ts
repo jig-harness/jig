@@ -27,7 +27,6 @@ import { driveOrder } from "../drives/order.ts";
 import {
   type Grant,
   type HostHub,
-  isDisowned,
   mayAnswerLater,
   type ReleaseReason,
 } from "./hub.ts";
@@ -45,6 +44,7 @@ import {
   pause,
   untilAnswered,
   untilRead,
+  untilSettled,
 } from "./lease.ts";
 import { type Group, openGroup, ProgramFailed } from "./process.ts";
 import { LinearRateLimited } from "../publisher/problem.ts";
@@ -60,7 +60,8 @@ import { outsideRoute, type Route, stageOf } from "./runner-choice.ts";
 import type { Runners } from "./runners.ts";
 import type { Seat, Seats } from "./seats.ts";
 import type { Offer, Slot, Slots } from "./slot.ts";
-import { type Measured, measuredIn, usageRequest } from "./usage.ts";
+import type { Measured } from "./usage.ts";
+import { measuredIn, unreported, usageRequest } from "./usage.ts";
 import {
   attemptWorkspace,
   type Evidence,
@@ -424,14 +425,8 @@ export function hostAttempts(
     reason: ReleaseReason,
   ) {
     // Read before the attempt's directory goes.
-    const measured = unreported(slot, grant, reason);
-    slot.write({
-      phase: "ending",
-      offer,
-      grant,
-      reason,
-      measured,
-    });
+    const measured = unreported(slot.read(), rootOf(grant), grant, reason);
+    slot.write({ phase: "ending", offer, grant, reason, measured });
     ports.over?.(grant);
     try {
       await workspaceOf(offer, grant).remove();
@@ -440,57 +435,24 @@ export function hostAttempts(
       log("cleanup-failed", { workId: grant.workId, reason: String(error) });
     }
     const { workId, attempt } = grant;
-    try {
-      await untilAnswered(async () => {
+    const refused = (event: string) => (code: string) =>
+      log(event, { workId, attempt, code });
+    // After a refusal the hub ended the lease already: nothing to give back.
+    const isBack = await untilSettled(
+      async () => {
         // The worker may have exited while the Hub was unreachable. Replay its
         // journaled proof before releasing the lease and its targets.
         await ports.ledger?.recover();
         await hub.release(grant, reason);
-      }, shutdown);
-      log("released", { workId, attempt, reason });
-    } catch (error) {
-      // A fenced process leaves the lease to the one that comes after it.
-      if (
-        !(error instanceof HubRefusal) ||
-        mayAnswerLater(error) ||
-        isDisowned(error)
-      )
-        throw error;
-      // The hub ended the lease already, so there is nothing to give back.
-      log("release-refused", { workId, attempt, code: error.code });
-    }
-    if (measured) await measure(grant, measured);
-    slot.clear();
-  }
-
-  /** What an attempt used that ended before it could report. A completed one
-   * said so in its results. */
-  function unreported(slot: Slot, grant: Grant, reason: ReleaseReason) {
-    if (reason === "completed") return undefined;
-    const held = slot.read();
-    return (
-      (held?.phase === "ending" ? held.measured : undefined) ??
-      measuredIn(rootOf(grant), grant)
+      },
+      shutdown,
+      refused("release-refused"),
     );
-  }
-
-  /** The lease is given back by now, so this report ends nothing. */
-  async function measure(grant: Grant, measured: Measured) {
-    try {
-      await untilAnswered(
-        async () => ports.measure?.(grant, measured),
-        shutdown,
-      );
-    } catch (error) {
-      if (
-        !(error instanceof HubRefusal) ||
-        mayAnswerLater(error) ||
-        isDisowned(error)
-      )
-        throw error;
-      const { workId, attempt } = grant;
-      log("usage-refused", { workId, attempt, code: error.code });
-    }
+    if (isBack) log("released", { workId, attempt, reason });
+    // The lease is back by now, so this report ends nothing.
+    const told = measured && (async () => ports.measure?.(grant, measured));
+    if (told) await untilSettled(told, shutdown, refused("usage-refused"));
+    slot.clear();
   }
 
   const execution = (

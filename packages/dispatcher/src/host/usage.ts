@@ -7,7 +7,8 @@ import {
   type WorkResultRequest,
 } from "@jig/protocol/contract";
 import { readPrivate } from "../private-file.ts";
-import type { Grant } from "./hub.ts";
+import type { Grant, ReleaseReason } from "./hub.ts";
+import type { Held } from "./slot.ts";
 
 /** Names the file to the harness, which gives the name to no agent. */
 const USAGE_FILE = "JIG_ATTEMPT_USAGE";
@@ -78,4 +79,17 @@ export function measuredIn(root: string, grant: Grant): Measured | undefined {
     },
   };
   return isWorkResultRequest(report) ? (measured as Measured) : undefined;
+}
+
+/** What an attempt used that ended before it could report. A completed one said
+ * so in its results, and one whose release goes on said so in its slot. */
+export function unreported(
+  held: Held | undefined,
+  root: string,
+  grant: Grant,
+  reason: ReleaseReason,
+): Measured | undefined {
+  if (reason === "completed") return undefined;
+  const kept = held?.phase === "ending" ? held.measured : undefined;
+  return kept ?? measuredIn(root, grant);
 }

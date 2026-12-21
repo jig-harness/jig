@@ -58,8 +58,7 @@ import {
   type TrackerWrite,
   type Waiting,
 } from "./publications.ts";
-import type { Measured } from "../host/usage.ts";
-import { proposalResult, terminalResult } from "./results.ts";
+import { proposalResult, type Reported, terminalResult } from "./results.ts";
 import { type PublisherSettings, tokenUse } from "./settings.ts";
 import { githubThreads, type ThreadPlace, type Written } from "./threads.ts";
 import { neverPushed, savedApproval } from "./recovery.ts";
@@ -112,7 +111,7 @@ export interface PublisherOptions {
   ) => void;
 }
 
-export interface ResumeRequest {
+export interface ResumeRequest extends Reported {
   readonly claim: PublicationClaim;
   readonly lease: () => AttemptLease;
   readonly obstacle: () => "hold" | "hub" | undefined;
@@ -120,8 +119,6 @@ export interface ResumeRequest {
   readonly signal: AbortSignal;
   /** Aborts when a renewal clears a local obstacle. */
   readonly leaseWake?: () => AbortSignal;
-  /** What the attempt used, for each of its reports. */
-  readonly measured?: Measured | undefined;
 }
 
 export interface PublishRequest extends ResumeRequest {

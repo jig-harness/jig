@@ -4,7 +4,7 @@
 // (3) Idempotent claim (state move / assignee), draft PR with issue key in title
 //     and commit to the team's mapped repo, and post-merge settlement (state +
 //     comment with PR link), each once, including after a SIGKILL at each write.
-import { Database } from "bun:sqlite";
+import { strict as assert } from "node:assert";
 import { describe, expect, test } from "bun:test";
 import {
   chmodSync,
@@ -949,21 +949,9 @@ describe("Linear end-to-end host lifecycle", () => {
     expectSpawnExit(await spawnAndTrack(recoverInput), 0, "r3Resume2");
     expect(world.forge.pushes).toBe(1);
     expect(world.forge.pulls).toHaveLength(1);
-    // The end that the third process reported names what the first one used.
-    using db = new Database(world.hub.config.databasePath, { readonly: true });
-    expect(
-      db
-        .query(
-          "SELECT json_extract(details,'$.resultKind'),run_id IS NOT NULL,coverage FROM observation WHERE p='work' AND attempt_no=3 AND substr(event_id,1,10)='[\"result\",' ORDER BY 1",
-        )
-        .values(),
-    ).toEqual([
-      ["proposal", 1, "complete"],
-      ["terminal", 1, "complete"],
-    ]);
+    world.expectMeasured(3);
     const [pull] = world.forge.pulls;
-    expect(pull).toBeDefined();
-    if (!pull) return;
+    assert(pull);
     expect(pull.title).toContain("ENG-42");
 
     // Kill 5: merge PR -> follow-up try 1 killed right after settlement comment.

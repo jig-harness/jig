@@ -2,11 +2,13 @@
 // the hub says so: any other answer, or none for too long, stops it while the
 // lease still covers the cleanup. Once the worker has ended, its proposal may
 // wait for the hub as long as it takes.
+import { HubRefusal } from "@jig/protocol/enrollment-failure";
 import type { HostClock } from "@jig/protocol/hub-client";
 import { type CancelReason, CLEANUP_MS } from "./harness.ts";
 import {
   type Grant,
   type HostHub,
+  isDisowned,
   mayAnswerLater,
   type Renewal,
 } from "./hub.ts";
@@ -56,6 +58,28 @@ export async function untilAnswered<T>(
       if (!mayAnswerLater(error) || signal.aborted) throw error;
       await pause(RETRY_MS, signal);
     }
+}
+
+/** Ask until the hub answers, and say whether it agreed. A refusal is told to
+ * `refused`; a fenced process leaves the lease to the one that comes after it. */
+export async function untilSettled(
+  ask: () => Promise<unknown>,
+  signal: AbortSignal,
+  refused: (code: string) => void,
+): Promise<boolean> {
+  try {
+    await untilAnswered(ask, signal);
+    return true;
+  } catch (error) {
+    if (
+      !(error instanceof HubRefusal) ||
+      mayAnswerLater(error) ||
+      isDisowned(error)
+    )
+      throw error;
+    refused(error.code);
+    return false;
+  }
 }
 
 interface Asked {

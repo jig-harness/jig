@@ -414,20 +414,18 @@ function antigravityMeter(model: string): Meter {
   };
 }
 
+type MeterOf = (model: string, answers: readonly PassedAnswer[]) => Meter;
+
+const METERS: Readonly<Record<ToolId, MeterOf>> = {
+  "claude-code": claudeMeter,
+  codex: codexMeter,
+  opencode: opencodeMeter,
+  antigravity: antigravityMeter,
+};
+
 /** A meter for one run of `tool`. `answers` grows with what passes through the harness. */
-export function meterFor(
+export const meterFor = (
   tool: ToolId,
   model: string,
   answers: readonly PassedAnswer[],
-): Meter {
-  switch (tool) {
-    case "claude-code":
-      return claudeMeter();
-    case "codex":
-      return codexMeter(model, answers);
-    case "opencode":
-      return opencodeMeter(model);
-    case "antigravity":
-      return antigravityMeter(model);
-  }
-}
+): Meter => METERS[tool](model, answers);

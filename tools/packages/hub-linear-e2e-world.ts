@@ -1,5 +1,6 @@
 // Scope: full end-to-end Hub + stand-in Linear + stand-in GitHub test world
 // and killable child-host runner for Linear pickup, claim, PR, and settlement tests.
+import { Database } from "bun:sqlite";
 import { expect } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -307,6 +308,21 @@ export async function openE2eWorld(approval: boolean) {
     offerPickup,
     offerFollowup,
     grantRetry,
+    /** Both reports of an attempt name what it used, whichever process sent them. */
+    expectMeasured(attempt: number) {
+      using db = new Database(hub.config.databasePath, { readonly: true });
+      expect(
+        db
+          .query(
+            `SELECT json_extract(details,'$.resultKind'),run_id IS NOT NULL,coverage FROM observation
+              WHERE p='work' AND attempt_no=? AND substr(event_id,1,10)='["result",' ORDER BY 1`,
+          )
+          .values(attempt),
+      ).toEqual([
+        ["proposal", 1, "complete"],
+        ["terminal", 1, "complete"],
+      ]);
+    },
     async [Symbol.asyncDispose]() {
       await linear[Symbol.asyncDispose]();
       forge.stop();
