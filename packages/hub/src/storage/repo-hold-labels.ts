@@ -72,7 +72,8 @@ export function repoHoldLabels(
 
 /** Whether storing `holdLabels` for `repositoryId` at `observedAtMs` should write.
  * Older observations (`observedAtMs < prior.occurred_ms`) are fenced out so a
- * slow concurrent read cannot overwrite a newer policy or invalid-policy state. */
+ * slow concurrent read cannot overwrite a newer policy or invalid-policy state.
+ * Newer observations with unchanged labels still advance the stored fence. */
 function needsHoldLabelsWrite(
   db: Queries,
   repositoryId: string,
@@ -80,16 +81,15 @@ function needsHoldLabelsWrite(
   observedAtMs: number,
 ): boolean {
   const prior = latestHoldLabelsRecord(db, repositoryId);
-  if (
-    prior &&
-    observedAtMs < storedInteger(prior.occurred_ms, "repo-hold-labels time")
-  )
-    return false;
-  const current = prior ? decodeHoldLabels(prior.body) : DEFAULT_HOLD_LABELS;
-  return !sameHoldLabels(current, holdLabels);
+  if (!prior) return true;
+  const priorAtMs = storedInteger(prior.occurred_ms, "repo-hold-labels time");
+  if (observedAtMs < priorAtMs) return false;
+  if (observedAtMs > priorAtMs) return true;
+  return !sameHoldLabels(decodeHoldLabels(prior.body), holdLabels);
 }
 
-/** Record `holdLabels` for `repositoryId` in the work partition when newer and changed. */
+/** Record `holdLabels` for `repositoryId` in the work partition when newer,
+ * advancing the durable observation fence even when the labels are unchanged. */
 function saveRepoHoldLabels(
   tx: Queries,
   repositoryId: string,
@@ -99,10 +99,17 @@ function saveRepoHoldLabels(
   const repo = identifier(repositoryId);
   const atMs = safeInteger(observedAtMs, "hold labels observation time");
   const prior = latestHoldLabelsRecord(tx, repo);
-  if (prior && atMs < storedInteger(prior.occurred_ms, "repo-hold-labels time"))
-    return false;
-  const current = prior ? decodeHoldLabels(prior.body) : DEFAULT_HOLD_LABELS;
-  if (sameHoldLabels(current, holdLabels)) return false;
+  if (prior) {
+    const priorAtMs = storedInteger(prior.occurred_ms, "repo-hold-labels time");
+    if (atMs < priorAtMs) return false;
+    if (sameHoldLabels(decodeHoldLabels(prior.body), holdLabels)) {
+      if (atMs === priorAtMs) return false;
+      tx.run(sql`UPDATE event_record SET occurred_ms=${atMs}
+        WHERE p='work' AND family=${HOLD_LABELS_FAMILY} AND entity=${repo}
+          AND revision=${prior.revision}`);
+      return true;
+    }
+  }
   const next =
     (prior
       ? storedInteger(prior.revision, "repo-hold-labels revision", 1)

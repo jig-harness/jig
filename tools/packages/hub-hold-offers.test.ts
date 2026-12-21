@@ -563,8 +563,8 @@ test("cached hold-all policy refreshes when .config/jig.yaml removes the label, 
   );
   expect(world.store.followupsToOffer(FORGE, String(REPO_ID))).toEqual([ROUND]);
 
-  // Round-2 regression: a slower older read cannot overwrite a newer policy or
-  // invalid-policy state in storage.
+  // Round-2 & round-3 regression: a slower older read cannot overwrite a newer
+  // policy, even when the newer read confirmed the same policy or the default.
   const newerAt = world.scratch.clock.now() + 5_000;
   await world.store.recordRepoHoldLabels(String(REPO_ID), null, newerAt);
   await world.store.recordRepoHoldLabels(
@@ -574,6 +574,43 @@ test("cached hold-all policy refreshes when .config/jig.yaml removes the label, 
   );
   expect(world.store.repoHoldLabels(String(REPO_ID))).toBeNull();
   expect(world.store.followupsToOffer(FORGE, String(REPO_ID))).toEqual([]);
+
+  // Policy A stored at t0, confirmed as A at t0 + 2000 -> slow read of B at t0 + 1000 is ignored.
+  const policyA = ["jig:hold", "ops:hold"];
+  const policyB = ["jig:hold", "ci:hold"];
+  await world.store.recordRepoHoldLabels(
+    String(REPO_ID),
+    policyA,
+    newerAt + 1_000,
+  );
+  await world.store.recordRepoHoldLabels(
+    String(REPO_ID),
+    policyA,
+    newerAt + 3_000,
+  );
+  await world.store.recordRepoHoldLabels(
+    String(REPO_ID),
+    policyB,
+    newerAt + 2_000,
+  );
+  expect(world.store.repoHoldLabels(String(REPO_ID))).toEqual(policyA);
+
+  // Fresh repo with implicit default confirmed at t=3000 fences out older read at t=2000.
+  const freshRepo = "9999";
+  await world.store.recordRepoHoldLabels(
+    freshRepo,
+    ["jig:hold", "ci:hold"],
+    newerAt + 3_000,
+  );
+  await world.store.recordRepoHoldLabels(
+    freshRepo,
+    ["jig:hold", "ops:hold"],
+    newerAt + 2_000,
+  );
+  expect(world.store.repoHoldLabels(freshRepo)).toEqual([
+    "jig:hold",
+    "ci:hold",
+  ]);
 
   // Round-2 regression: a non-NOT_FOUND GraphQL error on priorityPolicy during
   // JigBase records an invalid hold policy (null) instead of reusing a stale one.
