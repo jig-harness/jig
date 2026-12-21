@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import type { ViewerRowUpdate } from "@jig/protocol/contract";
-import { LiveViewer, type ViewKeep } from "../live-viewer.ts";
+import type { ViewKeep } from "../kept-start.ts";
+import { LiveViewer } from "../live-viewer.ts";
 import { mergeStatus } from "../merge-evidence.ts";
 import type { KeptView } from "../view-store.ts";
 import { heartbeat, hello, NOW, ready, snapshot } from "./fixtures.ts";

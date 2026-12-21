@@ -23,7 +23,8 @@ import { PushSettings } from "./push-settings.ts";
 import { QueueView } from "./queue-view.ts";
 import { ReadyBadge } from "./ready-badge.ts";
 import { relayHref, relayRoute, type Section } from "./routes.ts";
-import { indexedRecords, ViewStore } from "./view-store.ts";
+import { ViewStore } from "./view-store.ts";
+import { indexedRecords } from "./view-store-idb.ts";
 import { destinations } from "./shortcuts.ts";
 import {
   clearDashboardServiceWorkerCache,

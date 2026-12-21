@@ -2,11 +2,9 @@ import type {
   FeedReceiptGetRequest,
   FeedThreadGetRequest,
   HostCapacityRequest,
-  PageInfo,
   ViewerChangesRequest,
   ViewerHelloReply,
   ViewerInboxItem,
-  ViewerRowUpdate,
   ViewerSnapshotRequest,
   WorkListRequest,
 } from "@jig/protocol/contract";
@@ -30,7 +28,25 @@ import {
   type CommittedView,
   SnapshotAssembly,
 } from "./viewer-state.ts";
-import type { KeptScope, KeptView, ViewStore } from "./view-store.ts";
+import {
+  KeptStart,
+  type Staged,
+  stillStaged,
+  type ViewKeep,
+} from "./kept-start.ts";
+import {
+  lostAuthority,
+  lostCursor,
+  busyText,
+  type SnapshotLoad,
+  pageFailure,
+  noInbox,
+  noHealth,
+  hasHealth,
+  scopeMatches,
+  checkPage,
+  pause,
+} from "./viewer-rules.ts";
 import { deviceNow } from "./wall-time.ts";
 
 type Authority = ViewerHelloReply["payload"];
@@ -70,112 +86,16 @@ type ScopeStamp = Partial<
 /** Pages one fresh Inbox read may take before the question counts as unread. */
 const INBOX_PAGES_MAX = 10;
 
-const lostAuthority = new Set([
-  "unauthorized",
-  "token-revoked",
-  "credential-revoked",
-  "credential-suspended",
-  "csrf-failed",
-  "grant-stale",
-  "grant-changed",
-  "instance-mismatch",
-]);
-const lostCursor = new Set([
-  "cursor-expired",
-  "cursor-invalid",
-  "invalid-cursor",
-  "snapshot-sequence",
-  "feed-sequence",
-]);
-/** The Hub answered, and asked to be left alone for a while. */
-const busyText: ReadonlyMap<string, string> = new Map([
-  ["hub-busy", "The Hub is busy. Relay tries again by itself."],
-  ["rate-limited", "The Hub asked Relay to wait. It tries again by itself."],
-  ["recovery-paused", "The Hub is recovering. Relay tries again by itself."],
-]);
 // Health carries no rows, so a longer health snapshot is a fault in the reply.
 const healthPages = 20;
 /** The most rows the contract lets one snapshot page carry. The Hub counts
  * requests per person and minute, so small pages would spend that count on a
  * few page loads of a long history. */
 const SNAPSHOT_ROWS = 200;
-interface SnapshotLoad {
-  readonly views: ViewerSnapshotRequest["payload"]["views"];
-  readonly authority: Authority;
-  readonly signal: AbortSignal;
-  /** Whether a wait the Hub asks for in the middle of the load is waited out. */
-  readonly resumable: boolean;
-  /** Rows asked of each page, halved for a link that cannot carry them. */
-  size: number;
-  /** Refusals in a row that the load waited out. */
-  waits: number;
-}
-
-/** What a failed snapshot page asks of its load, if anything but its end. */
-function pageFailure(
-  error: unknown,
-  { signal, resumable, size }: SnapshotLoad,
-  cursor: string | undefined,
-): "wait" | "smaller" | undefined {
-  if (signal.aborted) return undefined;
-  const tooMuch =
-    (error instanceof DOMException && error.name === "TimeoutError") ||
-    (error instanceof ViewerError && error.code === "payload-too-large");
-  if (tooMuch) return size > 1 ? "smaller" : undefined;
-  const busy = error instanceof ViewerError && busyText.has(error.code);
-  return busy && resumable && cursor !== undefined ? "wait" : undefined;
-}
 /** How often the plain list is read again where the Hub serves no feed. */
 const LIST_MS = 5_000;
 /** A session the Hub refuses again at once is not opened again at once. */
 const SESSION_MS = 5_000;
-/** How long the pages read of a snapshot are worth going on from. The Hub
- * keeps a copy of a long snapshot for 5 minutes from its first page. */
-const STAGED_MS = 4 * 60_000;
-/** A start waits at most this long for the list kept on this device. */
-const RESTORE_MS = 2_000;
-const noInbox: CommittedView["inbox"] = new Map();
-const noHealth: CommittedView["health"] = {
-  quarantineActive: false,
-  activeHosts: 0,
-  degradedSources: [],
-  escalatedEffects: 0,
-};
-
-function hasHealth(capabilities: readonly string[]): boolean {
-  return capabilities.some(
-    (name) => name === "health.read" || name === "fleet.read",
-  );
-}
-
-/** What the viewer keeps on the device and gives back at a start. */
-export type ViewKeep = Pick<ViewStore, "load" | "keep" | "flush" | "clear">;
-
-interface Staged {
-  readonly scopeEpoch: number;
-  readonly views: string;
-  readonly pages: SnapshotAssembly;
-  readonly cursor: string;
-  readonly startedAtMs: number;
-}
-
-/** A kept row says nothing of whether it may merge now: its readiness is
- * spent until the Hub confirms the row again. */
-function unconfirmed(row: ViewerRowUpdate): ViewerRowUpdate {
-  return row.readinessExpiresAtMs == null
-    ? row
-    : { ...row, readinessExpiresAtMs: 0 };
-}
-
-function keptMatches(scope: KeptScope, authority: Authority): boolean {
-  return (
-    scope.instanceId === authority.instanceId &&
-    scope.principalId === authority.principalId &&
-    scope.grantRevision === authority.grantRevision &&
-    scope.scopeDigest === authority.scopeDigest
-  );
-}
-
 export interface LiveState {
   readonly authority: Authority | undefined;
   readonly view: CommittedView | undefined;
@@ -206,37 +126,6 @@ function readable(kind: SessionRoute, phase: Phase): boolean {
   );
 }
 
-function scopeMatches(a: Authority, b: Authority): boolean {
-  return (
-    a.instanceId === b.instanceId &&
-    a.principalId === b.principalId &&
-    a.grantRevision === b.grantRevision &&
-    a.scopeDigest === b.scopeDigest
-  );
-}
-
-function checkPage(page: PageInfo, sentCursor: string | undefined): void {
-  if (
-    page.hasMore !== (page.nextCursor !== null) ||
-    (page.nextCursor !== null && page.nextCursor === sentCursor)
-  ) {
-    throw new ViewerError("cursor-invalid");
-  }
-}
-
-function pause(ms: number, signal: AbortSignal): Promise<void> {
-  if (signal.aborted) return Promise.resolve();
-  return new Promise((resolve) => {
-    const timer = setTimeout(finish, ms);
-    function finish() {
-      signal.removeEventListener("abort", finish);
-      clearTimeout(timer);
-      resolve();
-    }
-    signal.addEventListener("abort", finish, { once: true });
-  });
-}
-
 export class LiveViewer {
   readonly #protocol: ViewerProtocol;
   readonly #clock: ServerClock;
@@ -259,23 +148,12 @@ export class LiveViewer {
   #healthSeq = 0;
   #loop: AbortController | undefined;
   #timer: ReturnType<typeof setTimeout> | undefined;
-  readonly #keep: ViewKeep | undefined;
+  readonly #start: KeptStart;
   #restoring: Promise<void> | undefined;
-  /** The kept list shown until the Hub confirms or replaces it. */
-  #kept: KeptView | undefined;
-  /** Kept rows as they were, beside the copies shown. */
-  #originals:
-    | {
-        readonly shown: ReadonlyMap<string, ViewerRowUpdate>;
-        readonly rows: ReadonlyMap<string, ViewerRowUpdate>;
-      }
-    | undefined;
   #staged: Staged | undefined;
   /** The rows shown are the first pages of a snapshot still being read. */
   #partial = false;
   #progress: LiveState["progress"];
-  /** The person signed out here: nothing more is kept on the device. */
-  #leaving = false;
 
   constructor(
     protocol: ViewerProtocol,
@@ -284,23 +162,16 @@ export class LiveViewer {
   ) {
     this.#protocol = protocol;
     this.#clock = clock;
-    this.#keep = keep;
-  }
-
-  /** The Hub's time as the kept list last knew it, for a start before hello. */
-  #keptNow(): number {
-    const kept = this.#kept;
-    if (!kept) return 0;
-    return kept.serverTimeMs + Math.max(0, deviceNow() - kept.confirmedAtMs);
+    this.#start = new KeptStart(keep);
   }
 
   get state(): LiveState {
-    const now = this.#clock.now() || this.#keptNow();
+    const now = this.#clock.now() || this.#start.now();
     const expired = this.#authority !== undefined && now >= this.#grantUntil;
     return {
       authority: expired ? undefined : this.#authority,
       view: expired ? undefined : this.#view,
-      kept: this.#kept !== undefined,
+      kept: this.#start.kept,
       progress: this.#progress,
       confirmedAtMs: this.#confirmedAtMs,
       current: !expired && this.#current,
@@ -329,7 +200,7 @@ export class LiveViewer {
     this.#loop = undefined;
     this.#phase = "offline";
     this.#current = false;
-    void this.#keep?.flush();
+    this.#start.flush();
     this.#emit();
   }
 
@@ -348,15 +219,14 @@ export class LiveViewer {
     this.#loop = undefined;
     clearTimeout(this.#timer);
     this.#listeners.clear();
-    void this.#keep?.flush();
+    this.#start.flush();
     this.#forget(false);
   }
 
   /** Removes the list kept on this device. After a sign-out (`leaving`) this
    * page keeps none again. */
   forgetDevice(leaving = false): Promise<void> {
-    this.#leaving ||= leaving;
-    return this.#keep?.clear() ?? Promise.resolve();
+    return this.#start.forgetDevice(leaving);
   }
 
   async list(payload: WorkListRequest["payload"], signal: AbortSignal) {
@@ -472,15 +342,7 @@ export class LiveViewer {
 
   /** The pages already read of this snapshot, while the Hub still keeps it. */
   #resumable(views: string): Staged | undefined {
-    const staged = this.#staged;
-    const age = deviceNow() - (staged?.startedAtMs ?? 0);
-    if (
-      staged?.scopeEpoch === this.#scopeEpoch &&
-      staged.views === views &&
-      age >= 0 &&
-      age < STAGED_MS
-    )
-      return staged;
+    if (stillStaged(this.#staged, this.#scopeEpoch, views)) return this.#staged;
     this.#staged = undefined;
     return undefined;
   }
@@ -744,9 +606,7 @@ export class LiveViewer {
   /** Forgets the person's rows here, and on the device unless `keep`. */
   #forget(drop = true): void {
     const hadAuthority = this.#authority || this.#view;
-    if (drop) void this.#keep?.clear();
-    this.#kept = undefined;
-    this.#originals = undefined;
+    this.#start.forget(drop);
     this.#staged = undefined;
     this.#partial = false;
     this.#progress = undefined;
@@ -816,58 +676,14 @@ export class LiveViewer {
 
   /** Shows the list this device kept, once, before the Hub is asked. */
   async #restore(): Promise<void> {
-    const kept = await Promise.race([
-      this.#keep?.load().catch(() => undefined),
-      new Promise<undefined>((resolve) =>
-        setTimeout(() => resolve(undefined), RESTORE_MS),
-      ),
-    ]);
+    const kept = await this.#start.load();
     if (!kept || this.#view || this.#authority) return;
-    const shown = new Map(
-      [...kept.view.rows].map(([id, row]) => [id, unconfirmed(row)]),
-    );
-    this.#kept = kept;
-    this.#originals = { shown, rows: kept.view.rows };
-    this.#view = { ...kept.view, rows: shown };
+    this.#view = this.#start.adopt(kept);
     this.#healthSeq = kept.view.streamSeq;
     this.#confirmedAtMs = kept.confirmedAtMs;
     this.#current = false;
     this.#dataVersion += 1;
     this.#emit();
-  }
-
-  /** Once the Hub has said what changed, kept rows it did not send again are
-   * as it holds them, readiness and all. */
-  #trusted(view: CommittedView): CommittedView {
-    const originals = this.#originals;
-    this.#originals = undefined;
-    this.#kept = undefined;
-    if (!originals) return view;
-    const rows = new Map<string, ViewerRowUpdate>();
-    for (const [id, row] of view.rows) {
-      const kept = originals.shown.get(id) === row && originals.rows.get(id);
-      rows.set(id, kept || row);
-    }
-    return { ...view, rows };
-  }
-
-  /** Keeps the newest confirmed list on the device, for the next start. */
-  #keepView(view: CommittedView): void {
-    const authority = this.#authority;
-    if (!this.#keep || this.#leaving || !authority || view.listed !== undefined)
-      return;
-    this.#keep.keep({
-      scope: {
-        instanceId: authority.instanceId,
-        principalId: authority.principalId,
-        grantRevision: authority.grantRevision,
-        scopeDigest: authority.scopeDigest,
-        grantExpiresAtMs: this.#grantUntil,
-      },
-      view,
-      confirmedAtMs: this.#confirmedAtMs ?? deviceNow(),
-      serverTimeMs: this.#clock.now(),
-    });
   }
 
   /** Keeps the rows, as ones that nobody confirms, until a new snapshot. */
@@ -901,8 +717,7 @@ export class LiveViewer {
       this.#superseded = false;
       this.#partial = false;
       this.#progress = undefined;
-      this.#kept = undefined;
-      this.#originals = undefined;
+      this.#start.replaced();
       // What changed since is still to come, so these rows are only as of now.
       this.#confirmedAtMs = deviceNow();
       this.#commit(snapshot, "catching-up");
@@ -983,7 +798,7 @@ export class LiveViewer {
     const next = reply.payload;
     await this.#restoring;
     signal.throwIfAborted();
-    if (this.#kept && !keptMatches(this.#kept.scope, next)) this.#forget();
+    if (!this.#start.matches(next)) this.#forget();
     if (this.#authority && !scopeMatches(this.#authority, next)) this.#forget();
     this.#authority = next;
     this.#grantUntil = next.grantExpiresAtMs;
@@ -1106,13 +921,19 @@ export class LiveViewer {
   }
 
   #commit(given: CommittedView, phase: Phase, confirmed = false): void {
-    const view = confirmed ? this.#trusted(given) : given;
+    const view = confirmed ? this.#start.trusted(given) : given;
     if (this.#changed(view)) this.#dataVersion += 1;
     this.#view = view;
     if (confirmed) {
       this.#current = true;
       this.#confirmedAtMs = deviceNow();
-      this.#keepView(view);
+      this.#start.keep(
+        view,
+        this.#authority,
+        this.#grantUntil,
+        this.#confirmedAtMs,
+        this.#clock.now(),
+      );
     }
     this.#phase = phase;
     this.#emit();

@@ -1,0 +1,173 @@
+// Scope: what a viewer brings to a start from the device. The kept list is
+// shown before the Hub is asked, with every row's readiness spent, and gives
+// way as soon as the Hub says what changed since; a confirmed list is kept
+// again for the next start.
+import type { ViewerHelloReply, ViewerRowUpdate } from "@jig/protocol/contract";
+import type { KeptView, ViewStore } from "./view-store.ts";
+import type { CommittedView, SnapshotAssembly } from "./viewer-state.ts";
+import { deviceNow } from "./wall-time.ts";
+
+type Authority = ViewerHelloReply["payload"];
+
+/** What the viewer keeps on the device and gives back at a start. */
+export type ViewKeep = Pick<ViewStore, "load" | "keep" | "flush" | "clear">;
+
+/** The pages of a snapshot read so far, to go on from after a pause. */
+export interface Staged {
+  readonly scopeEpoch: number;
+  readonly views: string;
+  readonly pages: SnapshotAssembly;
+  readonly cursor: string;
+  readonly startedAtMs: number;
+}
+
+/** How long the pages read of a snapshot are worth going on from. The Hub
+ * keeps a copy of a long snapshot for 5 minutes from its first page. */
+const STAGED_MS = 4 * 60_000;
+/** A start waits at most this long for the list kept on this device. */
+const RESTORE_MS = 2_000;
+
+/** Whether `staged` is the same load of the same scope, young enough. */
+export function stillStaged(
+  staged: Staged | undefined,
+  scopeEpoch: number,
+  views: string,
+): staged is Staged {
+  const age = deviceNow() - (staged?.startedAtMs ?? 0);
+  return (
+    staged?.scopeEpoch === scopeEpoch &&
+    staged.views === views &&
+    age >= 0 &&
+    age < STAGED_MS
+  );
+}
+
+/** A kept row says nothing of whether it may merge now: its readiness is
+ * spent until the Hub confirms the row again. */
+function unconfirmed(row: ViewerRowUpdate): ViewerRowUpdate {
+  return row.readinessExpiresAtMs == null
+    ? row
+    : { ...row, readinessExpiresAtMs: 0 };
+}
+
+export class KeptStart {
+  readonly #keep: ViewKeep | undefined;
+  #loading: Promise<KeptView | undefined> | undefined;
+  /** The kept list shown until the Hub confirms or replaces it. */
+  #kept: KeptView | undefined;
+  /** The copies of its rows that are shown. */
+  #shown: ReadonlyMap<string, ViewerRowUpdate> | undefined;
+  /** The person signed out here: nothing more is kept on the device. */
+  #leaving = false;
+
+  constructor(keep?: ViewKeep) {
+    this.#keep = keep;
+  }
+
+  /** Whether the rows shown are the kept ones, not yet confirmed. */
+  get kept(): boolean {
+    return this.#kept !== undefined;
+  }
+
+  /** The Hub's time as the kept list last knew it, for a start before hello. */
+  now(): number {
+    const kept = this.#kept;
+    if (!kept) return 0;
+    return kept.serverTimeMs + Math.max(0, deviceNow() - kept.confirmedAtMs);
+  }
+
+  /** The kept list, read once and waited for a short while at most. */
+  load(): Promise<KeptView | undefined> {
+    this.#loading ??= Promise.race([
+      this.#keep?.load().catch(() => undefined),
+      new Promise<undefined>((resolve) =>
+        setTimeout(() => resolve(undefined), RESTORE_MS),
+      ),
+    ]);
+    return this.#loading;
+  }
+
+  /** The view to show for `kept`: its rows with their readiness spent. */
+  adopt(kept: KeptView): CommittedView {
+    const shown = new Map(
+      [...kept.view.rows].map(([id, row]) => [id, unconfirmed(row)]),
+    );
+    this.#kept = kept;
+    this.#shown = shown;
+    return { ...kept.view, rows: shown };
+  }
+
+  /** Whether hello names the person, Hub and grant the kept list is for. */
+  matches(authority: Authority): boolean {
+    const scope = this.#kept?.scope;
+    return (
+      !scope ||
+      (scope.instanceId === authority.instanceId &&
+        scope.principalId === authority.principalId &&
+        scope.grantRevision === authority.grantRevision &&
+        scope.scopeDigest === authority.scopeDigest)
+    );
+  }
+
+  /** A new snapshot took the kept rows' place. */
+  replaced(): void {
+    this.#kept = undefined;
+    this.#shown = undefined;
+  }
+
+  /** Once the Hub has said what changed, kept rows it did not send again are
+   * as it holds them, readiness and all. */
+  trusted(view: CommittedView): CommittedView {
+    const kept = this.#kept;
+    const shown = this.#shown;
+    this.replaced();
+    if (!kept || !shown) return view;
+    const rows = new Map<string, ViewerRowUpdate>();
+    for (const [id, row] of view.rows) {
+      const original = shown.get(id) === row && kept.view.rows.get(id);
+      rows.set(id, original || row);
+    }
+    return { ...view, rows };
+  }
+
+  /** Keeps a confirmed list on the device, for the next start. */
+  keep(
+    view: CommittedView,
+    authority: Authority | undefined,
+    grantExpiresAtMs: number,
+    confirmedAtMs: number,
+    serverTimeMs: number,
+  ): void {
+    if (!this.#keep || this.#leaving || !authority) return;
+    if (view.listed !== undefined) return;
+    this.#keep.keep({
+      scope: {
+        instanceId: authority.instanceId,
+        principalId: authority.principalId,
+        grantRevision: authority.grantRevision,
+        scopeDigest: authority.scopeDigest,
+        grantExpiresAtMs,
+      },
+      view,
+      confirmedAtMs,
+      serverTimeMs,
+    });
+  }
+
+  flush(): void {
+    void this.#keep?.flush();
+  }
+
+  /** Forgets the kept rows here, and on the device when `drop`. */
+  forget(drop: boolean): void {
+    this.replaced();
+    if (drop) void this.#keep?.clear();
+  }
+
+  /** Removes the list kept on this device. After a sign-out (`leaving`) this
+   * page keeps none again. */
+  forgetDevice(leaving: boolean): Promise<void> {
+    this.#leaving ||= leaving;
+    return this.#keep?.clear() ?? Promise.resolve();
+  }
+}

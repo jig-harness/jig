@@ -3,7 +3,7 @@
 import { button, h, replaceWithFocus } from "./dom.ts";
 
 /** The browser storage key that says a person asked this device to keep nothing. */
-export const KEEP_KEY = "jig-relay-keep-view";
+const KEEP_KEY = "jig-relay-keep-view";
 
 type Flags = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
