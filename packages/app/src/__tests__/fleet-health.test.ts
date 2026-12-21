@@ -154,7 +154,7 @@ test("an owned scope shows the returned workload and drops a peer host", async (
     if (!card) throw new Error("Missing shared host card");
     expect(card.textContent).toContain("Workload you can see");
     expect(fact(card, "Slots in use")).toBe("12");
-    expect(fact(card, "Slots available")).toBe("31");
+    expect(fact(card, "Slots unused by visible work")).toBe("31");
     expect(fact(card, "Total slots")).toBe("97");
     // 97 - 12, 97 - 31 and 97 - 12 - 31 would reveal other people's work.
     for (const derived of ["85", "66", "54"])
@@ -486,7 +486,8 @@ test("fleet totals say when a failed read leaves them behind", async () => {
     fail = true;
     view.change({ now: NOW + 30_000 });
     await until(() => view.text().includes("Host capacity unavailable."));
-    expect(view.text()).toContain("partly from an older report");
+    expect(view.text()).not.toContain("13 / 101");
+    expect(view.text()).toContain("Older reports left out");
     view.change({}, { hosts: [mine, shared] });
     expect(view.text()).not.toContain("older report");
   } finally {
@@ -794,4 +795,32 @@ test("Health routes carry a host identity and nothing else", () => {
     hostId: mine.hostId,
   });
   expect(relayRoute("#health/%3Cimg%3E")).toEqual({ section: "health" });
+});
+
+test("an enrolled host without a slot report shows not reported", async () => {
+  const view = setup({
+    fleetScope: "all",
+    health: {
+      hosts: [
+        {
+          ...shared,
+          status: "offline",
+          lastSeenAtMs: 0,
+          totalSlots: null,
+          usedSlots: null,
+          availableSlots: null,
+        },
+      ],
+    },
+  });
+  try {
+    await view.settled();
+    const card = view.fleet.root.querySelector(".host-card");
+    if (!card) throw new Error("Host card not rendered");
+    expect(fact(card, "Slots in use")).toBe("Not reported");
+    expect(fact(card, "Slots available")).toBe("Not reported");
+    expect(card?.textContent).toContain("No report yet");
+  } finally {
+    view.fleet.dispose();
+  }
 });

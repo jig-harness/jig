@@ -411,9 +411,10 @@ comment, raises no thread, so the loop does not see its findings.
 
 ### Sticky backlog re-detection
 
-The `ai-review-backlog` marker carries a base64-encoded JSON array of findings
-held out of inline review. Each entry can include `redetection` and
-`lastConfirmedSha`:
+The `ai-review-backlog` marker carries the [sticky backlog](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#sticky-backlog):
+a base64-encoded JSON array of findings held out of inline review. Each entry
+can include `redetection` and `lastConfirmedSha`, which tell a
+[re-detected](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#re-detection) finding from one carried forward:
 
 | Field | Values |
 |---|---|

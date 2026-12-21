@@ -80,6 +80,11 @@ export function administration(context: IdentityContext) {
       return hostView(enrollment);
     },
 
+    async renameHost(hostId: string, label: string) {
+      accepted(await hub.renameHost({ hostId, label, nowMs: context.now() }));
+      return { hostId, label };
+    },
+
     async revokeHost({ hostId, actor }: { hostId: string; actor: string }) {
       const { alreadyRevoked, revocation } = accepted(
         await hub.revokeHost({ hostId }, "administrator", actor),

@@ -79,7 +79,7 @@ import {
   rmSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, isAbsolute, join, relative } from "node:path";
+import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import {
   JunitReportError,
   parseJunitReport,
@@ -499,7 +499,10 @@ export function junitVerdict(
 /** Whether `path` resolves inside `root`, both through their symbolic links. */
 function resolvesInside(root: string, path: string): boolean {
   const rel = relative(realpathSync(root), realpathSync(path));
-  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+  return (
+    rel === "" ||
+    (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
+  );
 }
 
 /** The nearest directory of `path` that exists, `path` excluded. */

@@ -43,7 +43,8 @@ export function renderBrief(
     ],
   };
   // Shared review context and reporting rules precede per-persona instructions
-  // so parallel personas share one prompt-cache prefix.
+  // so parallel personas share one
+  // [prompt-cache prefix](../../../../../../GLOSSARY.md#prompt-cache-prefix).
   return [
     "# Red-team brief",
     "",

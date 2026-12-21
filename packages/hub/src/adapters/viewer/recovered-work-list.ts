@@ -26,6 +26,7 @@ import {
   compareKeys,
   matches,
   orderOf,
+  searchFilter,
   type SortKey,
   sortKey,
 } from "./work-query.ts";
@@ -66,7 +67,7 @@ export function createRecoveredWorkList({
   recoveryEpoch,
   now,
 }: RecoveredWorkListOptions) {
-  const { visible, rowOf } = workRows({ storage, repositories });
+  const { names, visible, rowOf } = workRows({ storage, repositories });
   const cursors = viewerCursors(cursorKey);
 
   function opened(
@@ -99,10 +100,20 @@ export function createRecoveredWorkList({
     const { repoIds, ...others } = filter;
     const nowMs = now();
     const whole = sort || pageCursor || Object.keys(others).length;
+    const search = searchFilter(others);
     const found = storage.openWorkItems(
       visible(access, repoIds),
       whole ? MAX_ITEMS : limit,
       filter.includeRecentlyDone ? nowMs - RECENTLY_DONE_MS : undefined,
+      search && {
+        linkedIssueRepositories:
+          others.issueKeys || others.epicIds ? visible(access) : undefined,
+        matches: ({ repositoryId, ...fields }, mayHaveLinkedIssues) =>
+          search(
+            { ...fields, repoId: names.get(repositoryId) ?? "" },
+            mayHaveLinkedIssues,
+          ),
+      },
     );
     if (whole && found.total > MAX_ITEMS) return undefined;
     const rows = found.items.flatMap((work) => {

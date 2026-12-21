@@ -4,6 +4,11 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
+import {
+  isAccountBudgetName,
+  isAccountBudgetProvider,
+  type AccountBudget,
+} from "@jig/protocol/contract";
 import { EnrollmentFailure } from "@jig/protocol/enrollment-failure";
 import { defaultStateDirectory } from "../enrollment/state.ts";
 import type { HarnessRelease } from "./harness.ts";
@@ -503,6 +508,7 @@ export type QuotaWindow = (typeof QUOTA_WINDOWS)[number];
 interface RunnerQuota {
   /** A full Claude login for quota reads, kept outside every agent mount. */
   readonly quotaSource?: string;
+  readonly account?: Pick<AccountBudget, "name" | "provider" | "shared">;
   readonly reserve?: Readonly<Partial<Record<QuotaWindow, number>>>;
 }
 
@@ -535,11 +541,32 @@ function quotaOf(runner: Fields, kind: Kind): RunnerQuota {
   };
 }
 
+function publicAccount(value: unknown): NonNullable<Runner["account"]> {
+  const {
+    name,
+    provider,
+    shared = false,
+  } = fields(value, "account", ["name", "provider", "shared"]);
+  if (
+    !isAccountBudgetName(name) ||
+    !isAccountBudgetProvider(provider) ||
+    typeof shared !== "boolean"
+  )
+    throw invalid(
+      'An "account" needs a public name, a provider and an optional shared flag',
+    );
+  return { name, provider, shared };
+}
+
 function readRunnerWithQuota(value: unknown): Runner {
-  const { quotaSource, reserve, ...execution } = fields(value, "A runner");
+  const { account, quotaSource, reserve, ...execution } = fields(
+    value,
+    "A runner",
+  );
   const runner = readRunner(execution);
   return {
     ...runner,
     ...quotaOf({ ...execution, quotaSource, reserve }, runner.kind),
+    ...(account === undefined ? {} : { account: publicAccount(account) }),
   };
 }

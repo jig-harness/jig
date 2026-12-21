@@ -67,7 +67,13 @@ export async function runHost(
     join(config.state, `${config.instance}.runner-turns.json`),
     runners.isUnread,
   );
-  const status = statusReport(ports, seats.counts, ending);
+  const runnable = config.runners.filter((runner) => runner.weight !== 0);
+  const blockedUntil = () =>
+    config.isPaused() ? undefined : runners.capacityUntil(runnable);
+  const status = statusReport(ports, seats.counts, ending, {
+    accounts: runners.accountBudgets,
+    blockedUntil,
+  });
   const attempts = hostAttempts(ports, seats, runners, ending, status.place);
 
   async function patiently(ask: () => Promise<unknown>) {
@@ -178,6 +184,14 @@ export async function runHost(
     }
   }
 
+  function noteQuotaWait(offers: readonly Offer[]) {
+    if (config.isPaused() || seats.counts().activeAttempts >= config.limit)
+      return;
+    const untilMs = blockedUntil();
+    if (untilMs === undefined) return;
+    for (const { workId } of offers) status.place(workId, undefined, untilMs);
+  }
+
   async function takeFrom(offers: readonly Offer[]) {
     let isRefusedForNow = false;
     try {
@@ -186,6 +200,7 @@ export async function runHost(
         const free = seats.open();
         if (free === "" || config.isPaused()) {
           missed = {};
+          noteQuotaWait(offers.slice(offers.indexOf(offer)));
           break;
         }
         const taken = await attempts.take(offer);
@@ -223,7 +238,10 @@ export async function runHost(
     );
     if (fresh.length === 0) return;
     if (canTake()) taking = takeFrom(fresh);
-    else missed = {};
+    else {
+      missed = {};
+      noteQuotaWait(fresh);
+    }
   }
 
   let nextRecovery = clock.now() + RECOVER_MS;
@@ -267,12 +285,31 @@ export async function runHost(
     }
   }
 
+  let reading: Promise<void> | undefined;
+  function refreshBudgets() {
+    if (reading !== undefined) return;
+    reading = runners
+      .refreshBudgets(ending)
+      .then((read) => {
+        if (read) status.say(runners.skippedRunners());
+      })
+      .catch(() => {
+        if (!ending.aborted) log("budget-read-unavailable");
+      })
+      .finally(() => {
+        reading = undefined;
+      });
+  }
+
   async function follow() {
     let cursor: string | null = null;
     while (!ending.aborted) {
+      status.checkPause();
       recoverNowAndThen();
       mergeNowAndThen();
       runners.lookAgain();
+      status.refresh();
+      refreshBudgets();
       if (canRetry()) {
         missed = undefined;
         cursor = null;
@@ -298,6 +335,7 @@ export async function runHost(
     await recover();
     // It also ends what the last process said of its runners.
     runners.lookAgain();
+    status.checkPause();
     status.say(runners.skippedRunners());
     log("following", { paused: config.isPaused(), limit: config.limit });
     await follow();
@@ -309,6 +347,7 @@ export async function runHost(
     await taking;
     await Promise.allSettled([...open].map(({ ended }) => ended));
     await recovering;
+    await reading;
     await status.ended();
     await merging;
   }

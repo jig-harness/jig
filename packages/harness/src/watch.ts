@@ -85,6 +85,37 @@ export function pendingEnding(
   return undefined;
 }
 
+/** The pauses before a client that could not reach its sign-in is asked again: three minutes together. */
+const SIGN_IN_PAUSES_MS = [5_000, 10_000, 30_000, 60_000, 75_000];
+
+/**
+ * What `once` came to, done again after a pause for as long as `isLost` says
+ * that it only failed to reach the sign-in. A network that is away for a
+ * moment then costs the item no attempt.
+ */
+export async function untilSignedIn<T>(
+  once: () => Promise<T>,
+  isLost: (came: T) => boolean,
+  order: Order,
+  session: Session,
+): Promise<T | Ending> {
+  for (const pauseMs of SIGN_IN_PAUSES_MS) {
+    const came = await once();
+    const untilMs = now() + pauseMs;
+    if (!isLost(came) || untilMs >= order.payload.execution.deadlineAtMs)
+      return came;
+    session.say(
+      `antigravity could not reach its sign-in; asked again in ${pauseMs / 1_000} s`,
+    );
+    while (now() < untilMs) {
+      const ending = pendingEnding(order, session);
+      if (ending !== undefined) return ending;
+      await within(untilMs - now(), session.inbox.arrived(), undefined);
+    }
+  }
+  return once();
+}
+
 async function stopAgent(
   agent: Agent,
   stop: Stop,
