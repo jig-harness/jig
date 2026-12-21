@@ -38,6 +38,7 @@ import {
 } from "../core/governed-call.ts";
 import type { VerifiedBinding } from "../core/source-bindings/binding.ts";
 import { createSourceBindings } from "../core/source-bindings/service.ts";
+import type { SourceSubject } from "../core/source-bindings/subjects.ts";
 import type { ForgeReader } from "../effects/forge-reading.ts";
 import {
   configuredSource,
@@ -386,17 +387,20 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
   const sources = configuredSubjects(config).map((subject) =>
     configuredSource(subject, targetRepositoryOf(config, subject)),
   );
-  /** The store has to know when a named registry has gone its own way. */
+  const storedHere = (subject: SourceSubject) =>
+    storage.storedSource(subject, storage.fence.recoveryEpoch);
+  /** The store has to know when a named registry has gone its own way. One that
+   * never bound the owner has nothing to note, so no answer waits for a write. */
   const noteRegistry = async (binding: VerifiedBinding) =>
     !inNamedRegistry(config, binding.subject) ||
+    !storedHere(binding.subject) ||
     (await storage.noteRegistry(binding)).ok;
   const scope = createBoundScope({
     scope: sourceScope({
       config,
       registries,
       instanceId,
-      stored: (subject) =>
-        storage.storedSource(subject, storage.fence.recoveryEpoch),
+      stored: storedHere,
       nowMs,
       reuseMs: reuseFor(sources.length),
       onVerified: noteRegistry,

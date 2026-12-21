@@ -130,6 +130,8 @@ describe("a refreshed pull request", () => {
     ]);
     for (const other of [
       { body: "Says two." },
+      // An older publisher wrote no name, so what an agent put before its mark is text.
+      { body: `${own}\n<!-- jig:hub named-by-an-agent -->\n\n${own}` },
       // Text about marks is none.
       { body: "Look for `<!-- jig:hub hub-b -->`\n<!-- jig:hub hub-b -->" },
       { headRefName: "feature" },

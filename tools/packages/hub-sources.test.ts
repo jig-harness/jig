@@ -522,6 +522,17 @@ test("a source without a registry is read soon after the operator binds it", asy
   expect(hub.added).toEqual([REPO_PARTITION, ISSUE_PARTITION]);
 });
 
+test("a store that never bound the owner is not written for a registry's answer", async () => {
+  await using hub = await open();
+  hub.storage.noteRegistry = async () => ({
+    ok: false,
+    code: "recovery-paused",
+  });
+  await using _running = hub.intake.start();
+  await hub.pass(() => hasRow(hub.db), 60_000);
+  expect(hub.defects).toEqual([]);
+});
+
 test("a pull request with another Hub's mark is read again until the mark is kept", async () => {
   await using hub = await open(
     ({ registries: _, registryTokenFile: __, linear: ___, ...sources }) =>

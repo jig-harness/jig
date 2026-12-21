@@ -321,12 +321,14 @@ export function createSourceBindingCommands(options: SourceBindingOptions) {
       ),
     async confirm(owner: string, actor: string) {
       const wanted = owner.toLowerCase();
-      const held = sources.filter(
-        (named) =>
-          named.owner.toLowerCase() === wanted &&
-          !inNamedRegistry(config, named.subject) &&
-          stored(named),
-      );
+      // While a registry is named, the store's bindings still need the word of the
+      // operator before they can go there. The registry decides all the same.
+      const held = sources.filter((named) => {
+        const known = named.owner.toLowerCase() === wanted && stored(named);
+        return (
+          known && !(known.inRegistry && inNamedRegistry(config, named.subject))
+        );
+      });
       const [first] = held;
       if (!first)
         throw new RefusedCommand(

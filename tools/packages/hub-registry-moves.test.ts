@@ -3,7 +3,7 @@
 // answer at every moment, also after a move that ended in between, and no way
 // back into the store that the operator did not ask for.
 import { expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { copyFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { type Program, withProgram } from "./hub-program-install.ts";
@@ -258,3 +258,67 @@ test("a registry that binds the owner to another Hub is neither overwritten nor 
     }, starting(alone));
   });
 }, 120_000);
+
+test("after a restore, an owner is confirmed before its bindings go into a registry that is named already", async () => {
+  await withProgram(async (program) => {
+    const { cwd, config, clock, run, runBeside, serve, enrollment } = program;
+    await using apis = await openSources(config.instanceId, undefined, {
+      bound: false,
+    });
+    apis.state.rest = () =>
+      Response.json({ message: "Not Found" }, { status: 404 });
+    const { linear: _, ...named } = sourcesConfig(cwd, apis.registry);
+    const { registries: _r, registryTokenFile: _t, ...alone } = named;
+    const starting = (sources: object) => ({
+      ...apis.start,
+      overrides: {
+        sources,
+        recoveryLogPath: join(dirname(config.databasePath), "log.sqlite"),
+        recoveryUrlFile: undefined,
+        recoveryOperatorUrlFile: undefined,
+      },
+    });
+    const backup = join(cwd, "backup.sqlite");
+    run("provision", starting(alone).overrides);
+    clock.set(-HOLD_MS);
+    await serve(async ({ host }) => {
+      clock.set(0);
+      await enrollment(host).administer(["bind-source", "bind", REPO]);
+      run("backup", starting(alone).overrides, undefined, [backup]);
+    }, starting(alone));
+    for (const suffix of ["", "-wal", "-shm"])
+      rmSync(config.databasePath + suffix, { force: true });
+    copyFileSync(backup, config.databasePath);
+    expectSpawnExit(
+      await runBeside("restore", starting(named)),
+      0,
+      "restore with the registry named",
+    );
+    clock.set(HOLD_MS + 1_000);
+
+    const writer = join(cwd, "writer-token");
+    writeFileSync(writer, "admin\n", { mode: 0o600 });
+    await serve(async ({ host }) => {
+      const { administer } = enrollment(host);
+      const move = () =>
+        runBeside("bind-source", starting(named), [
+          "to-registry",
+          OWNER,
+          "--registry-token",
+          writer,
+        ]);
+      expect((await move()).stderr).toStartWith("restore-unconfirmed: ");
+      expect(await administer(["bind-source", "confirm", OWNER])).toMatchObject(
+        { owner: OWNER, sources: [REPO] },
+      );
+      // The word of the operator starts nothing: the registry still decides.
+      expect(await runningList(config.databasePath)).toMatchObject([
+        { state: "not-bound", bindings: "registry" },
+      ]);
+      expectSpawnExit(await move(), 0, "to-registry");
+      expect(
+        await administer(["bind-source", "confirm", OWNER], 1),
+      ).toStartWith("not-found: ");
+    }, starting(named));
+  });
+}, 60_000);

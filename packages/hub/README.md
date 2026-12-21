@@ -1807,7 +1807,9 @@ place decides, also when a step fails:
    The Hub works the sources again a few seconds later. Every version arrives in one
    update of the registry's branch, or none does. If the command
    stops or is refused on the way, correct the cause and run it again: it adds
-   only what is missing. While work is open it is refused as `work-open`. A
+   only what is missing. While work is open it is refused as `work-open`. After a
+   restore it is refused as `restore-unconfirmed` until you
+   [confirm the owner](#source-bindings-at-a-restore). A
    registry with another history of a source is refused as `registry-disagrees`
    and left as it is.
 
