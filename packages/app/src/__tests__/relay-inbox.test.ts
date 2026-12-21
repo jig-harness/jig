@@ -162,16 +162,18 @@ test("Relay hides Inbox tab count and card actions for kept unconfirmed items, t
     expect(
       root.querySelector(".work-detail .hub-actions:not([hidden])"),
     ).not.toBeNull();
-    const form = root.querySelector<HTMLFormElement>(
-      ".work-detail .hub-actions form",
-    );
-    const verb = form?.querySelector("select");
-    expect(verb).not.toBeNull();
-    if (verb) verb.value = "retry";
-    verb?.dispatchEvent(new Event("change"));
-    form?.dispatchEvent(
-      new Event("submit", { bubbles: true, cancelable: true }),
-    );
+    const actions = root.querySelector(".work-detail .hub-actions");
+    const buttonNamed = (name: string) =>
+      [
+        ...(actions?.querySelectorAll<HTMLButtonElement>(
+          ".quick-actions button",
+        ) ?? []),
+      ].find((button) => button.textContent === name);
+    expect(actions?.querySelector("details")?.hidden).toBe(true);
+    expect(buttonNamed("Retry")).toBeDefined();
+    buttonNamed("Retry")?.click();
+    expect(sent).toHaveLength(1);
+    buttonNamed("Retry it")?.click();
     await until(() => sent.length === 2);
     expect(sent[1]).toEqual([
       "work.retry",

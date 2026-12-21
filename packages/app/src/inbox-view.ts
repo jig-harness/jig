@@ -112,6 +112,14 @@ function unaskedLine(waiting: readonly ViewerRowUpdate[]): HTMLElement[] {
   ];
 }
 
+function retryable(item: ViewerInboxItem | undefined): item is ViewerInboxItem {
+  return (
+    item?.category === "budget-exhausted" &&
+    (item.inboxId.startsWith("exhausted:") ||
+      item.inboxId.startsWith("followup:"))
+  );
+}
+
 function byUrgency(a: ViewerInboxItem, b: ViewerInboxItem): number {
   return (
     inboxRank(a) - inboxRank(b) ||
@@ -370,7 +378,7 @@ export class InboxView {
       !kept &&
       item?.category === "review-ready" &&
       item.inboxId.startsWith("publication:");
-    const isExhausted = !kept && item?.category === "budget-exhausted";
+    const isExhausted = !kept && retryable(item);
     this.#publication?.update(
       this.#state,
       { section: "inbox", ...(isPublication ? { workId: item.workId } : {}) },
@@ -394,8 +402,7 @@ export class InboxView {
         item.inboxId.startsWith("publication:")
       )
         controls.push(this.#publication.root);
-      if (this.#actions && item.category === "budget-exhausted")
-        controls.push(this.#actions.root);
+      if (this.#actions && retryable(item)) controls.push(this.#actions.root);
       return [h("p", "muted inbox-guidance", guidanceOf(item)), ...controls];
     }
     const read = answerable(item);

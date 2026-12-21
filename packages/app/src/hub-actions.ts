@@ -128,6 +128,7 @@ export class HubActions {
   readonly #submit = button("Ask the Hub", "button");
   readonly #status = h("div", "hub-status");
   readonly #scopeField: HTMLElement;
+  readonly #more: HTMLElement;
   readonly #intents = new Map<string, Intent>();
   #row: ViewerRowUpdate | undefined;
   #retryInboxId: string | undefined;
@@ -180,11 +181,13 @@ export class HubActions {
     this.#quickReason.maxLength = 256;
     this.#quickReason.placeholder = "Optional";
     this.#quick.tabIndex = -1;
-    this.root.append(
-      this.#quick,
-      this.#status,
-      h("details", "facets", h("summary", "", "More requests"), form),
+    this.#more = h(
+      "details",
+      "facets",
+      h("summary", "", "More requests"),
+      form,
     );
+    this.root.append(this.#quick, this.#status, this.#more);
     this.#describe();
   }
 
@@ -211,6 +214,7 @@ export class HubActions {
       this.#intents.delete(row.workId);
     this.#row = row;
     this.#retryInboxId = retryInboxId;
+    this.#more.hidden = retryInboxId !== undefined;
     this.root.hidden =
       !row || !state.authority?.capabilities.includes("work.operate");
     const recorded = this.#intent?.state === "recorded";
@@ -253,7 +257,7 @@ export class HubActions {
 
   #start(): void {
     const reason = this.#reason.value.trim();
-    if (this.#reason.required && !reason) return;
+    if (this.#retryInboxId || (this.#reason.required && !reason)) return;
     this.#ask(this.#selected(), reason, this.#scope.value as StopScope);
   }
 
@@ -363,10 +367,16 @@ export class HubActions {
 
   /** The buttons, or the question one of them asks before it sends. */
   #paintQuick(ready: boolean): void {
-    const verbs = this.#row ? quickVerbs(this.#row) : [];
+    const retryInboxId = this.#retryInboxId;
+    const verbs: readonly Quick[] = retryInboxId
+      ? ["retry"]
+      : this.#row
+        ? quickVerbs(this.#row)
+        : [];
+    const issueRetry = retryInboxId?.startsWith("exhausted:");
     if (this.#asking && !verbs.includes(this.#asking)) this.#asking = undefined;
     const asking = this.#asking;
-    const key = JSON.stringify([verbs, asking, ready]);
+    const key = JSON.stringify([verbs, asking, ready, issueRetry]);
     if (key === this.#quickKey) return;
     this.#quickKey = key;
     this.#quick.hidden = verbs.length === 0;
@@ -385,20 +395,31 @@ export class HubActions {
       replaceWithFocus(
         this.#quick,
         ...verbs.map((verb) =>
-          act(quick[verb].open, "button", () => {
-            turn(verb);
-            // The question's way out, so a second press sends nothing.
-            this.#quick.querySelector<HTMLElement>("button.subtle")?.focus();
-          }),
+          act(
+            verb === "retry" && issueRetry ? "Retry" : quick[verb].open,
+            "button",
+            () => {
+              turn(verb);
+              // The question's way out, so a second press sends nothing.
+              this.#quick.querySelector<HTMLElement>("button.subtle")?.focus();
+            },
+          ),
         ),
       );
       return;
     }
     replaceWithFocus(
       this.#quick,
-      h("p", "", quick[asking].ask),
+      h(
+        "p",
+        "",
+        asking === "retry" && issueRetry
+          ? "Ask the Hub for another attempt?"
+          : quick[asking].ask,
+      ),
       h("label", "facet-field", "Reason", this.#quickReason),
       act(quick[asking].send, "button primary", () => {
+        if (retryInboxId !== this.#retryInboxId) return;
         const reason = this.#quickReason.value.trim() || NO_REASON;
         this.#asking = undefined;
         this.#ask(asking, reason, "attempt");
