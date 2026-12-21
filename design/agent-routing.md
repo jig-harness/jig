@@ -30,10 +30,12 @@ line in the build order and the launcher items under left out) holds on
 derives the route from the rules alone. The
 derivation and the complexity tiers ([build order](#build-order) steps 1
 and 2) are built, of step 4 the known-families list, `routing.family_tiers`
-and the loader's checks, and of step 5 the forwarding in dispatched passes behind a declared
-`routing` section; the rest, [model profiles](#model-profiles) included, is
-not. References below to `jig dispatch`, its pickup admission, and `route: rules` describe the frozen `main` release; this
-branch has no dispatcher producer for them.
+and the loader's checks, and of step 5 the forwarding in dispatched passes
+behind a declared `routing` section. Step 7 has the
+[model profiles](#model-profiles) catalog, its loader and `jig models`.
+References below to `jig dispatch`, its pickup admission, and `route: rules`
+describe the frozen `main` release. This branch has no dispatcher producer
+for them.
 It builds on the agent selection that exists
 (`packages/harness/src/skills/do-item/determine_agent.ts`) and on the
 [work type](../GLOSSARY.md) derivation of item 27
@@ -464,11 +466,9 @@ person, or recorded but not applied is planned work.
 ### Model profiles
 
 The tiers say how hard an item is and `plugin/shared/model-families.ts`
-says which model a family names. Nothing records what a model can do, what
-it costs or when somebody last looked, so a person who sets a runner's
-model and effort works from memory, and a family's row can name a model
-its vendor is about to retire. A [model profile](../GLOSSARY.md#model-profile)
-holds those facts.
+says which model a family names. A [model profile](../GLOSSARY.md#model-profile)
+records capabilities, prices and source dates so a person can choose a
+runner's model and effort and spot a family's reference to a retiring model.
 
 A profile informs and never routes. The limits are standing ones:
 [ADR-0009](../docs/adr/ADR-0009-routes-are-derived-by-rules-as-data.md)
