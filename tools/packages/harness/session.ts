@@ -456,10 +456,10 @@ export class Dispatcher {
   }
 
   /** The next frame, or undefined when the program closed its output. */
-  async next(): Promise<Message | undefined> {
+  async next(waitMs = WAIT_MS): Promise<Message | undefined> {
     const line = await Promise.race([
       this.lines.next(),
-      Bun.sleep(WAIT_MS).then(() => {
+      Bun.sleep(waitMs).then(() => {
         throw new Defect("the harness wrote no frame in time");
       }),
     ]);
