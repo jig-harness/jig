@@ -194,6 +194,27 @@ describe("missing history and denied lookups fail closed (403 authority-unverifi
     );
   });
 
+  test("a stopped verification reads nothing after the read it was in", async () => {
+    const store = await withHistory([recordText()]);
+    const stop = new AbortController();
+    let reads = 0;
+    const stopping = delegate(store, {
+      readRef: (branch) => {
+        reads += 1;
+        stop.abort();
+        return store.readRef(branch);
+      },
+      readCommit: (oid) => {
+        reads += 1;
+        return store.readCommit(oid);
+      },
+    });
+    expect(await service(stopping).verify(REPO, stop.signal)).toMatchObject(
+      refused("stopped"),
+    );
+    expect(reads).toBe(1);
+  });
+
   test("a pass of a dozen reads at 500 ms each verifies within its pass deadline", async () => {
     const first = recordText();
     const second = await next(first, {

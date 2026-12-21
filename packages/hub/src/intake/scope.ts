@@ -32,7 +32,12 @@ export type ScopeAnswer =
   | { readonly kind: "unavailable"; readonly cause: string };
 
 export interface SourceScope {
-  check(subject: SourceSubject, priority?: boolean): Promise<ScopeAnswer>;
+  /** A check that `signal` stops answers unavailable at once. */
+  check(
+    subject: SourceSubject,
+    priority?: boolean,
+    signal?: AbortSignal,
+  ): Promise<ScopeAnswer>;
 }
 
 const OUTSIDE_REUSE_MS = 5_000;
@@ -41,6 +46,11 @@ const OUTSIDE = { kind: "outside" } as const satisfies ScopeAnswer;
 
 const unavailable = (cause: string) =>
   ({ kind: "unavailable", cause }) as const satisfies ScopeAnswer;
+
+/** What a check that was stopped answers: it proves nothing either way. */
+const STOPPED = unavailable(
+  "authority-unverified: stopped: the check was stopped",
+);
 
 type StoredRecord = Pick<
   ModeRecord,
@@ -91,6 +101,7 @@ async function verify(
   }: BindingScopeOptions,
   subject: SourceSubject,
   priority: boolean,
+  signal?: AbortSignal,
 ): Promise<ScopeAnswer> {
   const readers =
     priority && priorityRegistries ? priorityRegistries : registries;
@@ -99,11 +110,13 @@ async function verify(
   );
   if (registry === undefined) return OUTSIDE;
   if (others.length > 0) return unavailable("several-registries");
-  const binding = await registry.verify(subject);
+  const binding = await registry.verify(subject, signal);
   if (isRefusal(binding))
     return binding.reason.startsWith(NO_REGISTRY)
       ? OUTSIDE
       : unavailable(refusalCause(binding.code, binding.reason));
+  // A stopped check writes nothing.
+  if (signal?.aborted) return STOPPED;
   if (onVerified && !(await onVerified(binding)))
     return unavailable("answer-not-recorded");
   return answerOf(binding, instanceId, "registry");
@@ -140,9 +153,9 @@ export function createStoreScope({
   readonly instanceId: string;
 }): SourceScope {
   return {
-    async check(subject, priority) {
+    async check(subject, priority, signal) {
       const own = stored(subject);
-      if (!own) return await registry.check(subject, priority);
+      if (!own) return await registry.check(subject, priority, signal);
       if (own.inRegistry) return unavailable(REGISTRY_REQUIRED);
       if (!own.confirmed) return unavailable(UNCONFIRMED);
       if (own.otherHub) return unavailable(ANOTHER_HUB);
@@ -157,15 +170,31 @@ interface KeptAnswer {
   readonly seq: number;
 }
 
+/** A refusal or withdrawal, and the last pass that had started when it came:
+ * none of those passes may serve the source afterwards. */
 interface EndedAuthority {
   readonly seq: number;
-  readonly atMs: number;
   readonly answer: ScopeAnswer;
 }
 
-const isSlowPass = (answer: ScopeAnswer): boolean =>
+interface Asking {
+  readonly seq: number;
+  readonly done: Promise<ScopeAnswer>;
+  readonly stop: AbortController;
+  waiting: number;
+}
+
+/** A pass that proved nothing either way: GitHub was slow or away, or the pass
+ * was stopped. It keeps an answer that is still valid and ends none. */
+const OUTAGES = [
+  "authority-unverified: deadline-passed:",
+  "authority-unverified: registry-unavailable:",
+  "authority-unverified: stopped:",
+];
+
+const isOutage = (answer: ScopeAnswer): boolean =>
   answer.kind === "unavailable" &&
-  answer.cause.startsWith("authority-unverified: deadline-passed:");
+  OUTAGES.some((prefix) => answer.cause.startsWith(prefix));
 
 const isValidAt = (
   entry: KeptAnswer | undefined,
@@ -195,102 +224,53 @@ function supersedesKept(
   );
 }
 
+/** `done`, or `STOPPED` as soon as `signal` aborts. */
+function until(
+  done: Promise<ScopeAnswer>,
+  signal: AbortSignal,
+): Promise<ScopeAnswer> {
+  if (signal.aborted) return Promise.resolve(STOPPED);
+  const stopped = Promise.withResolvers<ScopeAnswer>();
+  const onAbort = () => stopped.resolve(STOPPED);
+  signal.addEventListener("abort", onAbort, { once: true });
+  return Promise.race([done, stopped.promise]).finally(() =>
+    signal.removeEventListener("abort", onAbort),
+  );
+}
+
 /** The scope the given registries prove. */
 export function createBindingScope(options: BindingScopeOptions): SourceScope {
   const { reuse } = options;
   if (!reuse)
     return {
-      check: (subject, priority = false) => verify(options, subject, priority),
+      check: (subject, priority = false, signal) =>
+        verify(options, subject, priority, signal),
     };
   const { forMs, nowMs } = reuse;
   let nextSeq = 0;
   const kept = new Map<string, KeptAnswer>();
-  /** Monotonic ordering barrier for real refusals and withdrawals so an older
-   * in-flight pass cannot restore `served` authority after a newer end. */
+  /** Ordering barrier for real refusals and withdrawals, so a pass that had
+   * started before one came cannot restore `served` authority after it. */
   const ended = new Map<string, EndedAuthority>();
-  const asking = new Map<
-    string,
-    Promise<{
-      readonly answer: ScopeAnswer;
-      readonly startedAtMs: number;
-      readonly seq: number;
-    }>
-  >();
-
-  /** A priority check can proceed while a background check waits on its budget. */
-  function ask(
-    key: string,
-    subject: SourceSubject,
-    priority: boolean,
-    startedAtMs: number,
-  ): Promise<{
-    readonly answer: ScopeAnswer;
-    readonly startedAtMs: number;
-    readonly seq: number;
-  }> {
-    const lane = `${key} ${priority}`;
-    const running = asking.get(lane);
-    if (running !== undefined) return running;
-    nextSeq += 1;
-    const seq = nextSeq;
-    const started = verify(options, subject, priority)
-      .then((answer) => ({ answer, startedAtMs, seq }))
-      .finally(() => asking.delete(lane));
-    asking.set(lane, started);
-    return started;
-  }
+  const asking = new Map<string, Asking>();
 
   function prune(atMs: number): void {
     // Webhooks can name any number of sources, so answers past their time go.
     for (const [old, entry] of kept)
       if (!isValidAt(entry, atMs, forMs)) kept.delete(old);
-    for (const [old, entry] of ended) {
-      const age = atMs - entry.atMs;
-      if (age < 0 || age >= forMs) ended.delete(old);
-    }
+    // A barrier is needed while a pass it bars still runs.
+    for (const [old, entry] of ended)
+      if (
+        ![false, true].some(
+          (lane) =>
+            (asking.get(`${old} ${lane}`)?.seq ?? Infinity) <= entry.seq,
+        )
+      )
+        ended.delete(old);
   }
 
-  function recordEnd(
-    key: string,
-    seq: number,
-    atMs: number,
-    answer: ScopeAnswer,
-  ): void {
-    const prior = ended.get(key);
-    if (prior === undefined || seq >= prior.seq)
-      ended.set(key, { seq, atMs, answer });
-  }
-
-  function settleUnavailable(
-    key: string,
-    answer: Extract<ScopeAnswer, { kind: "unavailable" }>,
-    seq: number,
-    finishedAtMs: number,
-    current: KeptAnswer | undefined,
-  ): ScopeAnswer {
-    // A single slow pass must not take away an authority verified a moment
-    // ago that is still within its stated validity; a real refusal ends it.
-    if (isSlowPass(answer))
-      return current?.answer.kind === "served" ? current.answer : answer;
-    kept.delete(key);
-    recordEnd(key, seq, finishedAtMs, answer);
-    return answer;
-  }
-
-  function settleOutside(
-    key: string,
-    answer: Extract<ScopeAnswer, { kind: "outside" }>,
-    startedAtMs: number,
-    seq: number,
-    finishedAtMs: number,
-    current: KeptAnswer | undefined,
-  ): ScopeAnswer {
-    recordEnd(key, seq, finishedAtMs, answer);
-    const elapsed = finishedAtMs - startedAtMs;
-    const fresher = current === undefined || seq >= current.seq;
-    if (fresher && elapsed >= 0 && elapsed < OUTSIDE_REUSE_MS)
-      kept.set(key, { answer, askedAtMs: startedAtMs, seq });
-    else kept.delete(key);
+  function endAuthority(key: string, answer: ScopeAnswer): ScopeAnswer {
+    ended.set(key, { seq: nextSeq, answer });
     return answer;
   }
 
@@ -303,7 +283,7 @@ export function createBindingScope(options: BindingScopeOptions): SourceScope {
     current: KeptAnswer | undefined,
   ): ScopeAnswer {
     const barrier = ended.get(key);
-    if (barrier !== undefined && seq < barrier.seq) return barrier.answer;
+    if (barrier !== undefined && seq <= barrier.seq) return barrier.answer;
     const elapsed = finishedAtMs - startedAtMs;
     if (elapsed < 0 || elapsed >= forMs)
       return current?.answer.kind === "served"
@@ -311,7 +291,6 @@ export function createBindingScope(options: BindingScopeOptions): SourceScope {
         : unavailable(
             "authority-unverified: deadline-passed: verification outlasted binding validity",
           );
-    ended.delete(key);
     if (
       current?.answer.kind === "served" &&
       current.answer.authorityGeneration > answer.authorityGeneration
@@ -322,36 +301,76 @@ export function createBindingScope(options: BindingScopeOptions): SourceScope {
     return answer;
   }
 
+  /** What one finished pass means, decided once for everyone who waited on it. */
   function settle(
     key: string,
     answer: ScopeAnswer,
     startedAtMs: number,
     seq: number,
-    finishedAtMs: number,
   ): ScopeAnswer {
+    const finishedAtMs = nowMs();
+    prune(finishedAtMs);
     const current = kept.get(key);
-    if (answer.kind === "unavailable")
-      return settleUnavailable(key, answer, seq, finishedAtMs, current);
-    return answer.kind === "outside"
-      ? settleOutside(key, answer, startedAtMs, seq, finishedAtMs, current)
-      : settleServed(key, answer, startedAtMs, seq, finishedAtMs, current);
+    if (isOutage(answer))
+      return current?.answer.kind === "served" ? current.answer : answer;
+    if (answer.kind === "served")
+      return settleServed(key, answer, startedAtMs, seq, finishedAtMs, current);
+    kept.delete(key);
+    const elapsed = finishedAtMs - startedAtMs;
+    if (
+      answer.kind === "outside" &&
+      (current === undefined || seq >= current.seq) &&
+      elapsed >= 0 &&
+      elapsed < OUTSIDE_REUSE_MS
+    )
+      kept.set(key, { answer, askedAtMs: startedAtMs, seq });
+    return endAuthority(key, answer);
+  }
+
+  /** A priority check can proceed while a background check waits on its budget.
+   * The pass stops once everyone who waited on it has been stopped. */
+  function ask(
+    key: string,
+    subject: SourceSubject,
+    priority: boolean,
+    startedAtMs: number,
+  ): Asking {
+    const lane = `${key} ${priority}`;
+    const running = asking.get(lane);
+    if (running !== undefined) return running;
+    nextSeq += 1;
+    const seq = nextSeq;
+    const stop = new AbortController();
+    const done = verify(options, subject, priority, stop.signal)
+      .then((answer) => settle(key, answer, startedAtMs, seq))
+      .finally(() => {
+        asking.delete(lane);
+        prune(nowMs());
+      });
+    const started: Asking = { seq, done, stop, waiting: 0 };
+    asking.set(lane, started);
+    return started;
+  }
+
+  async function wait(pass: Asking, signal?: AbortSignal) {
+    pass.waiting += 1;
+    const answer = await (signal
+      ? until(pass.done, signal)
+      : pass.done
+    ).finally(() => (pass.waiting -= 1));
+    // Nobody waits for it any more, and its end is settled as an outage.
+    if (answer === STOPPED && pass.waiting === 0) pass.stop.abort();
+    return answer;
   }
 
   return {
-    async check(subject, priority = false) {
+    async check(subject, priority = false, signal) {
+      if (signal?.aborted) return STOPPED;
       const key = subjectKey(subject);
       const askedAtMs = nowMs();
       const last = kept.get(key);
       if (isValidAt(last, askedAtMs, forMs)) return last.answer;
-      const { answer, startedAtMs, seq } = await ask(
-        key,
-        subject,
-        priority,
-        askedAtMs,
-      );
-      const finishedAtMs = nowMs();
-      prune(finishedAtMs);
-      return settle(key, answer, startedAtMs, seq, finishedAtMs);
+      return await wait(ask(key, subject, priority, askedAtMs), signal);
     },
   };
 }

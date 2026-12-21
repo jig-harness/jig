@@ -41,7 +41,11 @@ import { type Registry, readSubject } from "./verify.ts";
 export interface SourceBindings {
   /** Whether this registry holds `subject`, from its location alone (no read). */
   covers(subject: SourceSubject): boolean;
-  verify(subject: SourceSubject): Promise<VerifiedBinding | Refusal>;
+  /** A verification that `signal` stops reads nothing more and is refused. */
+  verify(
+    subject: SourceSubject,
+    signal?: AbortSignal,
+  ): Promise<VerifiedBinding | Refusal>;
   /** Each version of the subject's record, oldest first, back to the latest
    * checkpoint or to the first one. */
   history(subject: SourceSubject): Promise<readonly ModeRecord[] | Refusal>;
@@ -204,8 +208,10 @@ export function createSourceBindings(options: {
     covers: (subject) =>
       subjectProblem(subject) === null &&
       coverageProblem(registry.location, subject) === null,
-    verify: (subject) =>
-      settle(async () => (await readSubject(registry, subject)).binding),
+    verify: (subject, signal) =>
+      settle(
+        async () => (await readSubject(registry, subject, signal)).binding,
+      ),
     history: (subject) =>
       settle(async () => (await readSubject(registry, subject)).versions),
     extend: (histories) =>

@@ -20,6 +20,8 @@ export interface Pass {
   deadlineMs: number;
   deadlineAtMs: number;
   readDeadlineMs: number;
+  /** A stop: the pass reads nothing more once it is aborted. */
+  signal?: AbortSignal;
 }
 
 export type Attempt<T> = { ok: true; value: T } | { ok: false; error: unknown };
@@ -54,8 +56,10 @@ export function startPass(
   nowMs: () => number,
   deadlineMs: number,
   readDeadlineMs = deadlineMs,
+  signal?: AbortSignal,
 ): Pass {
   return {
+    ...(signal === undefined ? {} : { signal }),
     store,
     branch,
     nowMs,
@@ -66,6 +70,10 @@ export function startPass(
 }
 
 function checkDeadline(pass: Pass): void {
+  if (pass.signal?.aborted)
+    throw new Refused(
+      authorityUnverified("stopped: the verification was stopped"),
+    );
   if (pass.nowMs() > pass.deadlineAtMs)
     throw new Refused(
       authorityUnverified(
