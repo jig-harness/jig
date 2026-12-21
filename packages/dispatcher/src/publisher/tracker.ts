@@ -22,6 +22,14 @@ const momentOf = (value: unknown): number => {
 };
 const revisionOf = (shown: Json) => momentOf(shown.updated_at);
 
+/** How many commits GitHub counts in a pull request, if it says so. */
+export const commitsOf = ({
+  commits,
+}: Readonly<Record<string, unknown>>): number | undefined =>
+  typeof commits === "number" && Number.isSafeInteger(commits) && commits >= 0
+    ? commits
+    : undefined;
+
 export function githubTracker(api: string, repo: string, token: () => string) {
   const { ask, readable } = githubApi(api, repo, token);
 
@@ -92,12 +100,7 @@ export function githubTracker(api: string, repo: string, token: () => string) {
         baseBranch,
         text: typeof pull.body === "string" ? pull.body : "",
         mergedAtMs: momentOf(pull.merged_at),
-        commits:
-          typeof pull.commits === "number" &&
-          Number.isSafeInteger(pull.commits) &&
-          pull.commits >= 0
-            ? pull.commits
-            : undefined,
+        commits: commitsOf(pull),
       };
     },
 

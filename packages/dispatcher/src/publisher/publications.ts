@@ -56,13 +56,15 @@ export type TrackerWrite =
       readonly body: string;
       readonly mark: string;
     }
-  | { readonly action: "state-transition"; readonly state: "closed" };
+  | { readonly action: "state-transition"; readonly state: string };
 
 /** What the follow-up of a merge writes instead of opening a pull request. */
 export interface PreparedFollowup {
   readonly prNumber: number;
-  /** The number of the issue whose change was merged. */
+  /** The number or tracker item ID of the issue whose change was merged. */
   readonly issue: string;
+  /** Opening tracker work ID for non-GitHub trackers (e.g. Linear). */
+  readonly issueWorkId?: string;
   readonly mergedAtMs: number;
   /** In this order. Closing the issue is the last. */
   readonly writes: readonly TrackerWrite[];
