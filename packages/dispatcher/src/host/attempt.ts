@@ -869,7 +869,8 @@ export function hostAttempts(
       beforeHandOver,
     }).catch(async (error: unknown) => {
       if (error !== prevented) throw error;
-      await refusal?.();
+      if (refusal) await refusal();
+      else log("launch-refused", { workId, attempt, state: "refused" });
       return undefined;
     });
     if (!started) return "refused-before-launch";

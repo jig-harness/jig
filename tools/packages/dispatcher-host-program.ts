@@ -102,9 +102,10 @@ await follow(config, (hub, { now }) => {
           return handed;
         },
         async () => {
-          note("admitted", { workId, attempt });
-          while (existsSync(join(dirname(file), "hand-over-busy")))
-            await Bun.sleep(20);
+          // While this file exists, an admitted launch waits for its start.
+          const busy = join(dirname(file), "hand-over-busy");
+          if (existsSync(busy)) note("admitted", { workId, attempt });
+          while (existsSync(busy)) await Bun.sleep(20);
           await beforeHandOver?.();
         },
         beforeReserve,
