@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 export const MAX_REPO_ICONS_BYTES = 262_144;
 /** What a first page may carry of them. A dashboard gives up on it after five
  * seconds, on a slow phone too, so the rest follows with the first change. */
-export const MAX_PAGE_ICONS_BYTES = 131_072;
+const MAX_PAGE_ICONS_BYTES = 131_072;
 /** Safe payload ceiling for a single feed reply, leaving headroom below 4 MiB. */
 export const MAX_FEED_REPLY_BYTES = 3_145_728;
 

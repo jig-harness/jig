@@ -197,6 +197,12 @@ function withRollout({
   };
 }
 
+/** Only the feed's replies may carry icons. */
+const acceptOf = (kind: Route) =>
+  kind === "viewer.snapshot" || kind === "viewer.changes"
+    ? VIEWER_ICONS_ACCEPT
+    : WORK_TIMING_ACCEPT;
+
 export class ViewerProtocol {
   readonly #transport: ViewerTransport;
   readonly #binding: AudienceBinding<ViewerCalls>;
@@ -219,12 +225,8 @@ export class ViewerProtocol {
   ): Promise<Reply<N>> {
     const [timeoutMs, responseBytes] = limits[kind];
     const id = `r-${randomHex(16)}`;
-    const accept =
-      kind === "viewer.snapshot" || kind === "viewer.changes"
-        ? VIEWER_ICONS_ACCEPT
-        : WORK_TIMING_ACCEPT;
     const headers = new Headers({
-      accept,
+      accept: acceptOf(kind),
       "content-type": "application/json",
       traceparent: `00-${randomHex(16)}-${randomHex(8)}-01`,
     });
