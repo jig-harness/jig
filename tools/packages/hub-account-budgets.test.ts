@@ -84,6 +84,27 @@ test("the Hub shows one shared budget, keeps unknowns, and excludes account data
     status: 200,
     payload: { health: { accounts: [shared, unknown, sameName] } },
   });
+  // Only a viewer that asks for it gets the reason: older ones refuse the field.
+  const why = { ...unknown, noReading: "no-limit-published" };
+  expect((await tell(first, [shared, why], 3)).status).toBe(200);
+  expect(await read()).toMatchObject({ status: 200 });
+  const accountsOf = async (headers: Record<string, string>) =>
+    (
+      (
+        await ask(
+          hub,
+          "feed",
+          "/feed/snapshot",
+          { ...asAlice, ...headers },
+          frame("viewer.snapshot", { views: ["health"] }),
+        )
+      ).payload as unknown as { health: { accounts: unknown } }
+    ).health.accounts;
+  expect(await accountsOf({})).toEqual([shared, unknown]);
+  expect(await accountsOf({ "x-jig-account-reasons": "1" })).toEqual([
+    shared,
+    why,
+  ]);
   // A scope that shows a shared host for one repository shows no account.
   for (const fleetScope of ["owned", "team-scoped"] as const)
     expect(

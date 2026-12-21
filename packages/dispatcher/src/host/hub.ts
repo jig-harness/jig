@@ -74,6 +74,20 @@ const ENDED = [
 export const isDisowned = (error: unknown): boolean =>
   error instanceof HubRefusal && ENDED.includes(error.code);
 
+/** The sample as a Hub knows it that cannot say why a reading is missing. */
+function withoutReasons(
+  sample: HostStatusRequest["payload"],
+): HostStatusRequest["payload"] {
+  const { accountBudgets } = sample;
+  if (!accountBudgets?.some(({ noReading }) => noReading)) return sample;
+  return {
+    ...sample,
+    accountBudgets: accountBudgets.map(
+      ({ noReading: _noReading, ...account }) => account,
+    ),
+  };
+}
+
 /** When a hub that refused what an older one does not know is asked again. */
 const ASK_AGAIN_MS = 600_000;
 
@@ -226,7 +240,8 @@ export function hostHub(
           "invalid-arguments",
           "The host status report is invalid",
         );
-      const { usableSlots, limitedBy, ...prior } = sample;
+      const plain = withoutReasons(sample);
+      const { usableSlots, limitedBy, ...prior } = plain;
       const { accountBudgets, quotaWaits, quotaBlockedUntilMs, ...legacy } =
         prior;
       const hadCapacity = usableSlots !== undefined || limitedBy !== undefined;
@@ -253,7 +268,11 @@ export function hostHub(
         }
       }
 
-      if (await send(sample, hadCapacity || hadBudgets)) {
+      if (
+        (await send(sample, hadCapacity || hadBudgets)) ||
+        // A Hub before the reasons still takes the accounts and the slots.
+        (plain !== sample && (await send(plain, hadCapacity || hadBudgets)))
+      ) {
         capacityReports = hadCapacity;
         return;
       }

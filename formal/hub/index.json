@@ -1653,10 +1653,10 @@
       "version": 1,
       "risk": "C",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "820a7ce4313151e93fd715a162dee96c756feebbf39a1b4dbea8d799f08210f8",
+      "specSha256": "e6090762e5a4bc746e0c08cad09159168a9498395eb9ab4973b52bde20037ef9",
       "disposition": "modeled",
       "rules": ["dependency-recovery"],
-      "unchangedReason": "The dependency recovery model checks who may record a status through the active enrollment and incarnation. It represents offer admission without numeric slot counts."
+      "unchangedReason": "The dependency recovery model checks who may record a status through the active enrollment and incarnation. Why an account has no reading is display data, and an older Hub gets the same status without it."
     },
     {
       "id": "OP-HOST-04",

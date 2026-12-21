@@ -52,10 +52,13 @@ const cachedReading = closed({
   ),
 });
 
-function freshWindows(
-  file: string,
-  atMs: number,
-): readonly LimitsWindow[] | undefined {
+interface Reading {
+  readonly windows: readonly LimitsWindow[];
+  /** The sign-in may start Claude, but not read what it has used. */
+  readonly isRefused?: boolean;
+}
+
+function freshReading(file: string, atMs: number): Reading | undefined {
   const read = readRegularSync(file, "the Claude usage cache", BODY_BYTES);
   if (!read.ok) return undefined;
   const parsed = parseJson(
@@ -68,7 +71,7 @@ function freshWindows(
   return readAt <= atMs &&
     atMs < readAt + REUSE_MS &&
     windows.every((window) => window.resetsAtMs > atMs)
-    ? windows
+    ? { windows }
     : undefined;
 }
 
@@ -149,7 +152,7 @@ async function askWindows(
   token: string,
   key: string,
   fetchImpl: typeof fetch | undefined,
-): Promise<readonly LimitsWindow[]> {
+): Promise<Reading> {
   const read = await withCaller("jig limits", () =>
     readHttp(
       {
@@ -170,27 +173,31 @@ async function askWindows(
     ),
   );
   // A probe-level refusal says nothing about whether the model can run.
-  return read.ok ? read.value : [];
+  return read.ok
+    ? { windows: read.value }
+    : { windows: [], isRefused: read.failure.code === "unauthorized" };
 }
 
 const pending = new Map<string, Promise<unknown>>();
 
-async function readWindows(
+async function readUsage(
   token: string,
   fetchImpl: typeof fetch | undefined,
-): Promise<readonly LimitsWindow[]> {
+): Promise<Reading> {
   const key = credentialKey(SYSTEM, token);
   const dir = join(dirname(currentLedgerPath()), "claude-usage");
   const file = entryFile(dir, key, DESTINATION);
   const atMs = now();
-  const cached = freshWindows(file, atMs);
+  const cached = freshReading(file, atMs);
   if (cached !== undefined) return cached;
   return coalesce(pending, file, async () => {
     try {
-      const windows = await askWindows(token, key, fetchImpl);
-      // Keep only the normalized windows or their absence.
-      writeJsonFile(dir, file, { atMs, windows });
-      return windows;
+      const reading = await askWindows(token, key, fetchImpl);
+      // Keep only the normalized windows or their absence. A refusal is not
+      // kept, because its reason would be lost.
+      if (!reading.isRefused)
+        writeJsonFile(dir, file, { atMs, windows: reading.windows });
+      return reading;
     } finally {
       pending.delete(file);
     }
@@ -212,7 +219,13 @@ export async function claudeLimits(
       state: "unknown",
       reason: "no Claude subscription sign-in was supplied",
     } as const;
-  const windows = await readWindows(token, fetchImpl);
+  const { windows, isRefused } = await readUsage(token, fetchImpl);
+  if (isRefused)
+    return {
+      state: "unknown",
+      reason: "this Claude sign-in may not read its usage",
+      cause: "not-permitted",
+    } as const;
   if (windows.length === 0)
     return {
       state: "unknown",

@@ -128,6 +128,29 @@ export function withoutHostCapacityReason(reply: HubReply): HubReply {
   };
 }
 
+/** Older viewers use a closed schema for the accounts in Health. */
+export function withoutAccountReasons(reply: HubReply): HubReply {
+  const message = object(reply.message);
+  const payload = object(message?.payload);
+  const section =
+    typeof message?.kind === "string" && hostCapacityRows.get(message.kind);
+  const health = section && object(payload?.[section]);
+  if (!section || !health || !Array.isArray(health.accounts)) return reply;
+  const accounts = health.accounts.map((value: unknown) => {
+    const account = object(value);
+    if (!account) return value;
+    const { noReading: _noReading, ...rest } = account;
+    return rest;
+  });
+  return {
+    ...reply,
+    message: {
+      ...message,
+      payload: { ...payload, [section]: { ...health, accounts } },
+    },
+  };
+}
+
 /** Older viewers use a closed schema for `work.show`. */
 export function withoutWorkRanOn(reply: HubReply): HubReply {
   const message = object(reply.message);

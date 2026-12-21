@@ -24,6 +24,45 @@ const providers: Record<AccountBudget["provider"], string> = {
   other: "Other provider",
 };
 
+/** Why there is no figure: a few words for the row, a sentence for the detail. */
+const unread = new Map<string, readonly [short: string, long: string]>([
+  [
+    "no-limit-published",
+    ["No limit to show", "The provider does not say how much is used."],
+  ],
+  [
+    "not-permitted",
+    [
+      "Can’t be read",
+      "This sign-in may start work but not read its usage. An administrator has to give the host a full sign-in to this account.",
+    ],
+  ],
+  [
+    "sign-in-ended",
+    ["Sign in again", "The sign-in has ended. Sign in again on the host."],
+  ],
+  [
+    "read-failed",
+    [
+      "No answer",
+      "The provider gave no figure the last time. The host asks again by itself.",
+    ],
+  ],
+  ["not-read-yet", ["Not read yet", "The host has not read this account yet."]],
+]);
+
+function whyUnread({ provider, noReading = "" }: AccountBudget) {
+  if (provider === "openscale" && noReading === "no-limit-published")
+    return [
+      "No limit to show",
+      "A flat plan: it has no usage limit. It only limits how many agents run at once.",
+    ] as const;
+  return (
+    unread.get(noReading) ??
+    (["Not reported", "The host did not say why there is no figure."] as const)
+  );
+}
+
 function timeUntil(atMs: number, now: number): string {
   const minutes = Math.max(1, Math.ceil((atMs - now) / 60_000));
   if (minutes < 60) return relative.format(minutes, "minute");
@@ -67,7 +106,7 @@ function remaining(account: AccountBudget, now: number, stale: boolean) {
   )
     return h("span", "budget-usage budget-limit", "Limit reached");
   if (free === null || window?.usedPercent == null)
-    return h("span", "muted budget-usage", "Not reported");
+    return h("span", "muted budget-usage", whyUnread(account)[0]);
   const left = `${Math.round(free)}% left`;
   if (stale) return h("span", "muted budget-usage", `Was ${left}`);
   const gauge = h("meter");
@@ -107,6 +146,7 @@ function budgetRow(
 ) {
   const window = fullest(account);
   const reset = account.limitUntilMs ?? window?.resetsAtMs ?? null;
+  const hasFigure = window?.usedPercent != null;
   const stale = account.readAtMs !== null && now - account.readAtMs >= STALE_MS;
   const detail = h("details", "account-budget");
   detail.dataset.account = key;
@@ -119,8 +159,10 @@ function budgetRow(
     h(
       "span",
       "budget-timing",
-      resetTime(reset, now),
-      stale && h("small", "", `${age(account.readAtMs ?? now, now)} old`),
+      (hasFigure || reset !== null) && resetTime(reset, now),
+      hasFigure &&
+        account.readAtMs !== null &&
+        h("small", "", `${age(account.readAtMs, now)} old`),
     ),
   );
   summary.dataset.focus = key;
@@ -131,6 +173,13 @@ function budgetRow(
       "muted",
       providers[account.provider],
       account.shared ? " · Shared account" : "",
+    ),
+    h(
+      "p",
+      "",
+      hasFigure
+        ? account.readAtMs !== null && `Read ${age(account.readAtMs, now)} ago.`
+        : whyUnread(account)[1],
     ),
     account.limitUntilMs === null || account.limitUntilMs > MAX_DATE_MS
       ? h("span")

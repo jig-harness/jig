@@ -647,6 +647,7 @@ describe("a runner that cannot work", () => {
         windows: [],
         readAtMs: null,
         limitUntilMs: untilMs,
+        noReading: "no-limit-published",
       },
     ]);
   });
