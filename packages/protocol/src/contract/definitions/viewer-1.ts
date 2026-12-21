@@ -370,6 +370,9 @@ export const viewerPart1 = {
           maxItems: 16,
         }),
       ),
+      autoMergeUntilMs: Type.Optional(
+        Type.Ref("common.schema.json#/$defs/epochMs"),
+      ),
       mergeReadiness: Type.Optional(
         Type.Ref("common.schema.json#/$defs/mergeReadiness"),
       ),

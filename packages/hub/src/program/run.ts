@@ -22,6 +22,7 @@ import { checked, diagnostic, Refusal } from "./failure.ts";
 import { FAILURE_EVENT } from "./failure-fields.ts";
 import { takeTurns } from "./issue-offers.ts";
 import { startFollowups } from "./followups.ts";
+import { startLapses } from "./lapses.ts";
 import { startMeasurementUpkeep } from "./measurement-upkeep.ts";
 import { startPickups } from "./pickups.ts";
 import { startRounds } from "./rounds.ts";
@@ -32,6 +33,7 @@ import { armShutdownDeadline } from "./shutdown.ts";
 import { connectSources } from "./sources.ts";
 import { feedReads } from "../viewer/feed-reads.ts";
 import { publicationActions } from "../viewer/publication-actions.ts";
+import { workDispatchActions } from "../viewer/work-dispatch.ts";
 import { workReadHandlers } from "../viewer/work-reads.ts";
 
 // Starting never creates a database, and it never adopts one that provisioning
@@ -202,6 +204,7 @@ async function serve(
     repositories,
     now: clock.wallMs,
   };
+  const inTurn = takeTurns();
   const feed = feedReads(views);
   const viewReads = {
     ...workReadHandlers(views),
@@ -211,6 +214,14 @@ async function serve(
       repositoryOf,
       verifiedHosts: identityOptions.dashboardApprovalHosts,
       generation: identityOptions.instance.generation,
+    }),
+    ...workDispatchActions({
+      hub: authority,
+      viewers: identity.viewers,
+      source: issueSource,
+      clock,
+      random: randomBytes,
+      inTurn,
     }),
   };
   using stop = termination(config.shutdownMs);
@@ -270,7 +281,6 @@ async function serve(
       if (!outcome.ok) throw Refusal.listener(outcome.failure);
     },
   };
-  const inTurn = takeTurns();
   // Ends the held polls before the listeners wait for their requests.
   using _feed = feed;
   await using _administration = await openAdministration(
@@ -311,6 +321,22 @@ async function serve(
   await using _pickups = startPickups(offering("pickups"));
   await using _rounds = startRounds(offering("rounds"));
   await using _followups = startFollowups(offering("followups"));
+  await using _lapses = startLapses({
+    storage: authority,
+    clock,
+    onLapse: ({ hostId, attempt, givenBack }) =>
+      logger.log({
+        level: "warn",
+        event: "hub.attempt-lapsed",
+        fields: { hostId, attempt, try: givenBack ? "given-back" : "spent" },
+      }),
+    onDefect: () =>
+      logger.log({
+        level: "error",
+        event: "hub.defect",
+        fields: { phase: "lapses" },
+      }),
+  });
   await using _upkeep = startMeasurementUpkeep({
     clock,
     storage: authority,
@@ -384,9 +410,15 @@ export async function run(command: "start" | "provision", args: string[]) {
               "pickups",
               "rounds",
               "followups",
+              "lapses",
             ],
           },
           listener: { labels: ["host", "webhooks", "feed", "auth"] },
+        },
+        "hub.attempt-lapsed": {
+          hostId: "identifier",
+          attempt: "finite",
+          try: { codes: ["given-back", "spent"] },
         },
         "hub.source": {
           stage: {

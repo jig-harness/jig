@@ -24,6 +24,7 @@ import {
   Killed,
   type PublisherScratch,
   publisherScratch,
+  replyingRound,
   REPO,
   TOKEN,
 } from "./publisher-fixture.ts";
@@ -363,30 +364,6 @@ test("a branch that exists is never moved", async () => {
 });
 
 /** A round that only answers a review thread. */
-function replyingRound(host: ReturnType<typeof publisherScratch>) {
-  host.remote.git("push", "--quiet", "origin", `HEAD:refs/heads/${BRANCH}`);
-  const replies = [{ threadId: "thread-1", threadRevision: 1, body: "Done." }];
-  const text = JSON.stringify({ replies });
-  writeFileSync(join(host.files, "replies.json"), text);
-  const answer = {
-    ...host.propose(""),
-    patchDigest: undefined,
-    artifacts: [
-      {
-        artifactId: "replies",
-        kind: "review-reply",
-        relativePath: "replies.json",
-        digest: digestOf(text),
-        sizeBytes: Buffer.byteLength(text),
-      },
-    ],
-    threadOutcomes: [
-      { threadId: "thread-1", threadRevision: 1, disposition: "replied" },
-    ],
-  } as Proposal;
-  return host.request(answer, { round: { prNumber: 41, branch: BRANCH } });
-}
-
 test("a round whose reply is refused has not done its work", async () => {
   await using host = publisherScratch();
   const round = replyingRound(host);

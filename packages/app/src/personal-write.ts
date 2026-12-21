@@ -4,7 +4,6 @@
 // before its one write. Nothing is retried, and a write with no answer is
 // read back before another attempt.
 import type {
-  IssueDependencyRef,
   ViewerDecision,
   ViewerInboxItem,
   ViewerRowUpdate,
@@ -17,15 +16,37 @@ import type {
 } from "./credential-vault.ts";
 import { isPhone, type PageAddress, transportFault } from "./device.ts";
 import {
+  activeWork,
+  buildHostedPrepared,
+  dispatchFault,
+  dispatchPlace,
+  executeHostedLabel,
+  hostedConfirmationChanged,
+  type HostedDispatchRecovery,
+  hostedDispatchRecovery,
+  hostedIssue,
+  isPlace,
+  isSender,
+  issuePlace,
+  type Place,
+  readDispatchRecovery,
+  refusalProvesUncommitted,
+  restoredDispatchFields,
+  restoredHostedFields,
+  runHubDispatch,
+  sameIssue,
+  savedHostedDispatchRecovery,
+  type Sender,
+  writeReason,
+} from "./direct-dispatch.ts";
+import {
   CONFIRM_RESERVE,
   GitHubError,
   type GitHubTarget,
-  gitHubReason,
-  isGitHubRepositoryId,
   sameLogin,
 } from "./github.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
-import { diagnostic, ViewerError } from "./protocol.ts";
+import { randomHex } from "./protocol.ts";
 import { stable } from "./stable.ts";
 import {
   readScopes,
@@ -40,11 +61,12 @@ import {
   answerLines,
   type Earlier,
   earlierAnswer,
-  issueNumber,
   lineFault,
   type Pick,
 } from "./structured-answer.ts";
 import { utcText } from "./wall-time.ts";
+
+export { dispatchFault, hostedIssue };
 
 /** Comments this much older than the question are still read, to warn about one. */
 const ANSWER_MARGIN_MS = 24 * 60 * 60_000;
@@ -52,13 +74,6 @@ const ANSWER_MARGIN_MS = 24 * 60 * 60_000;
 const OUTCOMES_KEY = "jig-relay-outcomes";
 
 export class WriteRefusal extends Error {}
-
-/** Who sends. An outcome outlives the unlock, so it never holds the credential. */
-interface Sender {
-  readonly login: string;
-  readonly dispatchTo: string;
-  readonly revision: string;
-}
 
 interface RecoveryBase {
   readonly subject: string;
@@ -73,9 +88,7 @@ interface AnswerRecovery extends RecoveryBase {
   /** The hidden record up to the choice: its key, writer and time find it again. */
   readonly record: string;
 }
-interface DispatchRecovery extends RecoveryBase {
-  readonly kind: "dispatch";
-}
+type DispatchRecovery = HostedDispatchRecovery;
 type Recovery = AnswerRecovery | DispatchRecovery;
 
 interface Prepared {
@@ -99,6 +112,8 @@ export interface PreparedDispatch extends Prepared {
   readonly kind: "dispatch";
   readonly row: ViewerRowUpdate;
   readonly place: Place;
+  readonly hosted?: true;
+  readonly idempotencyKey?: string;
 }
 export type PreparedWrite = PreparedAnswer | PreparedDispatch;
 
@@ -106,28 +121,6 @@ const RECORD_OPEN = "<!-- jig-send-answer\n";
 const RECORD_CHOICE = ',"choice":';
 const RECORD_MAX = 8_192;
 const STORE: ScopeStore<Recovery> = { version: 2, readItem: readRecovery };
-
-function isSender(value: unknown): value is Sender {
-  if (typeof value !== "object" || value === null) return false;
-  const who = value as Record<string, unknown>;
-  return (
-    typeof who.login === "string" &&
-    typeof who.dispatchTo === "string" &&
-    typeof who.revision === "string"
-  );
-}
-
-function isPlace(value: unknown): value is Place {
-  if (typeof value !== "object" || value === null) return false;
-  const read = value as Record<string, unknown>;
-  return (
-    typeof read.repo === "string" &&
-    typeof read.number === "number" &&
-    typeof read.id === "string" &&
-    typeof read.pull === "boolean" &&
-    (read.pickup === undefined || isPickup(read.pickup))
-  );
-}
 
 function isRecoveryBase(read: Record<string, unknown>): boolean {
   return (
@@ -166,15 +159,7 @@ function readRecovery(value: unknown): Recovery | undefined {
           record: read.record as string,
         }
       : undefined;
-  return read.kind === "dispatch"
-    ? {
-        kind: "dispatch",
-        subject: read.subject as string,
-        sender: read.sender as Sender,
-        target: read.target as string,
-        place: read.place as Place,
-      }
-    : undefined;
+  return read.kind === "dispatch" ? readDispatchRecovery(read) : undefined;
 }
 
 function identityParts(identity: string): [string, string] | undefined {
@@ -243,18 +228,38 @@ function restoredAttempt(recovery: Recovery): PreparedWrite {
         item: { inboxId: recovery.inboxId } as unknown as ViewerInboxItem,
         pick: { optionId: "", note: "" },
       }
-    : {
-        ...base,
-        kind: "dispatch",
-        place: recovery.place,
-        row: {} as unknown as ViewerRowUpdate,
-      };
+    : { ...base, ...restoredDispatchFields(recovery) };
 }
 
 function savedRecovery(outcome: Outcome | undefined): Recovery | undefined {
-  if (!outcome || (outcome.state !== "unknown" && outcome.state !== "writing"))
+  if (!outcome) return undefined;
+  const { state, attempt } = outcome;
+  if (
+    state !== "unknown" &&
+    state !== "writing" &&
+    state !== "hub-unknown" &&
+    state !== "unlabelled"
+  )
     return undefined;
-  return outcome.attempt.recovery ?? recoveryOf(outcome.attempt);
+  if (attempt.kind === "dispatch" && attempt.hosted) {
+    const recovery =
+      attempt.recovery?.kind === "dispatch" ? attempt.recovery : undefined;
+    return savedHostedDispatchRecovery(
+      state,
+      { ...attempt, recovery },
+      {
+        idempotencyKey:
+          state === "hub-unknown" ? outcome.idempotencyKey : undefined,
+        reason:
+          state === "hub-unknown" || state === "unlabelled"
+            ? outcome.reason
+            : undefined,
+        labelUncertain:
+          state === "unlabelled" ? outcome.labelUncertain : undefined,
+      },
+    );
+  }
+  return attempt.recovery ?? recoveryOf(attempt);
 }
 
 function mergeSaved(
@@ -291,6 +296,16 @@ export type Outcome = { readonly attempt: PreparedWrite } & (
   | { readonly state: "sending" }
   | { readonly state: "writing" }
   | { readonly state: "unknown" }
+  | {
+      readonly state: "hub-unknown";
+      readonly idempotencyKey: string;
+      readonly reason: string;
+    }
+  | {
+      readonly state: "unlabelled";
+      readonly reason: string;
+      readonly labelUncertain?: boolean;
+    }
   | { readonly state: "refused"; readonly reason: string }
   | {
       readonly state: "sent";
@@ -336,58 +351,6 @@ const earlierWarnings = {
     "Your earlier answer came before this question was asked, so it does not count here.",
 };
 
-type Pickup = { repositoryId: string; label: string };
-type Place = {
-  repo: string;
-  number: number;
-  id: string;
-  pull: boolean;
-  pickup?: Pickup;
-};
-function isPickup(value: unknown): value is Pickup {
-  if (typeof value !== "object" || value === null) return false;
-  const { repositoryId, label } = value as Record<string, unknown>;
-  return (
-    isGitHubRepositoryId(repositoryId) &&
-    typeof label === "string" &&
-    label.length > 0 &&
-    Array.from(label).length <= 64
-  );
-}
-
-/** GitHub intake uses the repository database ID and the issue number. */
-export function hostedIssue(row: {
-  readonly workId: string;
-  readonly issueRef?: ViewerRowUpdate["issueRef"];
-}): boolean {
-  const ref = row.issueRef;
-  return (
-    !!ref &&
-    ref.trackerInstanceId === "github.com" &&
-    isGitHubRepositoryId(ref.namespace) &&
-    ref.issueId === ref.issueKey &&
-    row.workId === `issue:github.com:${ref.namespace}:${ref.issueId}`
-  );
-}
-
-function dispatchPlace(
-  row: ViewerRowUpdate,
-  label?: string,
-): Place | undefined {
-  const ref = row.issueRef;
-  if (!ref) return undefined;
-  if (!hostedIssue(row)) return issuePlace(ref);
-  const number = issueNumber(ref);
-  if (!label || number === undefined) return undefined;
-  return {
-    repo: row.repoId,
-    number,
-    id: ref.issueId,
-    pull: false,
-    pickup: { repositoryId: ref.namespace, label },
-  };
-}
-
 function refuse(reason: string): never {
   throw new WriteRefusal(reason);
 }
@@ -407,119 +370,6 @@ function placeOf(decision: ViewerDecision): Place | undefined {
 /** The repository an answer is written to, which decides the account. */
 export function answerRepo(decision: ViewerDecision): string | undefined {
   return placeOf(decision)?.repo;
-}
-
-function issuePlace(ref: IssueDependencyRef): Place | undefined {
-  const number = issueNumber(ref);
-  return number === undefined ||
-    !/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(ref.namespace)
-    ? undefined
-    : { repo: ref.namespace, number, id: ref.issueId, pull: false };
-}
-
-function sameIssue(a: IssueDependencyRef, b: IssueDependencyRef): boolean {
-  return (
-    a.trackerInstanceId === b.trackerInstanceId &&
-    a.namespace === b.namespace &&
-    a.issueId === b.issueId
-  );
-}
-
-/**
- * The dependencies that still stand in the way. The Hub's feed drops an issue
- * that closes and still names it here, so for a hosted issue only a row that is
- * there blocks. GitHub's own list is read before every write and settles the rest.
- */
-function openDependencies(row: ViewerRowUpdate, state: LiveState): string[] {
-  if (!row.blockedBy?.length) return [];
-  const hosted = hostedIssue(row);
-  const rows = [...(state.view?.rows.values() ?? [])];
-  return row.blockedBy
-    .filter((ref) => {
-      const known = rows.filter(
-        ({ issueRef }) => issueRef !== undefined && sameIssue(issueRef, ref),
-      );
-      return hosted
-        ? known.some(({ state }) => state !== "closed")
-        : !known.some(({ workflowState }) => workflowState === "done");
-    })
-    .map(({ issueKey }) => issueKey);
-}
-
-/**
- * Whether the Hub could offer this issue. A failed attempt that may be tried
- * again leaves its host on the row; one that published links its pull request.
- */
-function hostedWaiting(row: ViewerRowUpdate): boolean {
-  return (
-    row.state === "waiting" &&
-    (!row.hostId || !row.linkedPulls?.length) &&
-    !row.blockerKinds?.includes("human-decision")
-  );
-}
-
-function activeWork(row: ViewerRowUpdate): string | undefined {
-  if (
-    row.state === "stopped" ||
-    row.driveState === "stopped" ||
-    row.driveState === "held" ||
-    row.blockerKinds?.some((kind) => kind === "stopped" || kind === "hold")
-  )
-    return "A stop or hold is active on this issue.";
-  if (
-    row.prNumber !== undefined ||
-    row.driveState !== undefined ||
-    row.linkedPulls?.some(({ state }) => state === "open")
-  )
-    return "Work on this issue has already started.";
-  const waiting = hostedIssue(row)
-    ? hostedWaiting(row)
-    : row.workflowState === "queued" || row.workflowState === "backlogged";
-  return waiting ? undefined : "This issue is not waiting to start.";
-}
-
-function hostedDispatchFault(
-  row: ViewerRowUpdate,
-  state: LiveState,
-): string | undefined {
-  const { authority } = state;
-  if (!authority?.capabilities.includes("work.operate"))
-    return "Your Hub grant does not allow dispatch.";
-  if (!authority.githubPickupLabel)
-    return "The Hub has no GitHub pickup label configured.";
-  if (!row.issueLabels) return "Issue labels are unknown.";
-  if (row.issueLabels.includes("jig:hold"))
-    return "A stop or hold is active on this issue.";
-  return row.issueLabels.includes(authority.githubPickupLabel)
-    ? "This issue already has the pickup label."
-    : undefined;
-}
-
-/** Why the Hub's evidence does not let this issue be dispatched. */
-export function dispatchFault(
-  row: ViewerRowUpdate,
-  state: LiveState,
-): string | undefined {
-  const { issueRef } = row;
-  if (!issueRef || issueRef.issueKey !== row.issueKey)
-    return "This issue's identity is not verified.";
-  const hosted = hostedIssue(row);
-  const hostedFault = hosted ? hostedDispatchFault(row, state) : undefined;
-  if (hostedFault) return hostedFault;
-  if (!dispatchPlace(row, state.authority?.githubPickupLabel))
-    return "Dispatch from the browser supports GitHub issues only.";
-  if (row.blockedBy === undefined) return "Dependencies are unknown.";
-  const open = openDependencies(row, state);
-  if (open.length) return `Blocked by ${open.join(", ")}.`;
-  if (row.blockerKinds?.includes("dependency-blocked"))
-    return "A dependency still blocks this issue.";
-  const active = activeWork(row);
-  if (active) return active;
-  if (hosted) return undefined;
-  if (row.assignee === undefined) return "Assignment is unknown.";
-  return row.assignee === null
-    ? undefined
-    : `Already assigned to ${row.assignee}.`;
 }
 
 export class PersonalWrites {
@@ -612,10 +462,13 @@ export class PersonalWrites {
       if (subject !== undefined && recovery.subject !== subject) continue;
       const state = this.#outcomes.get(recovery.subject)?.state;
       if (state !== undefined && state !== "refused") continue;
-      this.#outcomes.set(recovery.subject, {
-        state: "unknown",
-        attempt: restoredAttempt(recovery),
-      });
+      const attempt = restoredAttempt(recovery);
+      this.#outcomes.set(
+        recovery.subject,
+        recovery.kind === "dispatch" && recovery.hosted
+          ? { attempt, ...restoredHostedFields(recovery.hosted) }
+          : { state: "unknown", attempt },
+      );
     }
   }
 
@@ -681,11 +534,15 @@ export class PersonalWrites {
   lapse(): void {
     const rows = this.#viewer.state.view?.rows;
     for (const [subject, { state, attempt }] of this.#outcomes) {
-      if (state !== "sent" || attempt.kind !== "dispatch") continue;
+      if (
+        (state !== "sent" && state !== "unlabelled") ||
+        attempt.kind !== "dispatch"
+      )
+        continue;
       const row = rows?.get(attempt.row.workId);
       if (!row) continue;
       if (row.assignee || activeWork(row)) this.#taken.add(subject);
-      else if (this.#taken.delete(subject)) this.#outcomes.delete(subject);
+      else if (this.#taken.delete(subject)) this.#record(subject, undefined);
     }
   }
 
@@ -878,11 +735,32 @@ export class PersonalWrites {
     return { earlier: "none" };
   }
 
+  async #checkHostedDispatch(
+    row: ViewerRowUpdate,
+    signal: AbortSignal,
+    idempotencyKey = randomHex(16),
+  ): Promise<PreparedDispatch> {
+    const fault = this.sessionFault();
+    if (fault) refuse(fault);
+    const place = this.#eligible(row, row);
+    const { row: fresh } = await this.#viewer.show(row.workId, signal);
+    this.#eligible(fresh, row);
+    this.#eligible(this.#viewer.state.view?.rows.get(row.workId), row);
+    return buildHostedPrepared(
+      row,
+      place,
+      this.dispatchSubject(row),
+      idempotencyKey,
+      this.vault.accountFor(place.repo),
+    );
+  }
+
   async #checkDispatch(
     row: ViewerRowUpdate,
     signal: AbortSignal,
     confirm = false,
   ): Promise<PreparedDispatch> {
+    if (hostedIssue(row)) return this.#checkHostedDispatch(row, signal);
     const subject = this.dispatchSubject(row);
     const place = this.#eligible(row, row);
     const account = this.#account(place.repo);
@@ -953,6 +831,10 @@ export class PersonalWrites {
           attempt: prepared,
         });
         try {
+          if (prepared.kind === "dispatch" && prepared.hosted) {
+            await this.#sendHosted(prepared, signal);
+            return;
+          }
           const checks = await this.#confirmed(prepared, signal);
           await this.#write(prepared, prepared.requests + checks);
         } finally {
@@ -965,6 +847,117 @@ export class PersonalWrites {
         }
       }),
     );
+  }
+
+  /** Repeat an inconclusive Hub dispatch using the exact same idempotency key. */
+  async retryHubDispatch(subject: string, signal: AbortSignal): Promise<void> {
+    this.#restore(subject);
+    const outcome = this.#outcomes.get(subject);
+    if (outcome?.state !== "hub-unknown" || outcome.attempt.kind !== "dispatch")
+      return;
+    const prepared: PreparedDispatch = {
+      ...outcome.attempt,
+      idempotencyKey: outcome.idempotencyKey,
+    };
+    await this.#guard(() =>
+      this.#alone(subject, async () => {
+        await this.#dispatchOnHub(prepared, outcome.idempotencyKey, signal);
+      }),
+    );
+  }
+
+  /** Add the GitHub pickup label after a Hub dispatch that left it off. */
+  async addPickupLabel(subject: string): Promise<void> {
+    this.#restore(subject);
+    const outcome = this.#outcomes.get(subject);
+    if (
+      outcome?.state !== "unlabelled" ||
+      outcome.labelUncertain ||
+      outcome.attempt.kind !== "dispatch"
+    )
+      return;
+    const { attempt } = outcome;
+    await this.#guard(() =>
+      this.#alone(subject, async () => {
+        await this.#labelAfterHubDispatch(attempt);
+      }),
+    );
+  }
+
+  async #sendHosted(
+    prepared: PreparedDispatch,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const idempotencyKey = prepared.idempotencyKey ?? randomHex(16);
+    const again = await this.#checkHostedDispatch(
+      prepared.row,
+      signal,
+      idempotencyKey,
+    );
+    signal.throwIfAborted();
+    if (hostedConfirmationChanged(prepared, again))
+      refuse("What you confirmed has changed. Review it again.");
+    await this.#dispatchOnHub(again, idempotencyKey, signal);
+  }
+
+  async #dispatchOnHub(
+    prepared: PreparedDispatch,
+    idempotencyKey: string,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const { subject, row } = prepared;
+    const prior = this.#outcomes.get(subject);
+    const retrying = prior?.state === "hub-unknown";
+    const pending: PreparedDispatch = {
+      ...prepared,
+      idempotencyKey,
+      recovery: hostedDispatchRecovery(prepared, "pending", idempotencyKey),
+    };
+    if (!this.#put(subject, { state: "writing", attempt: pending })) {
+      this.#put(subject, retrying ? prior : undefined);
+      refuse(
+        "This browser refused to keep the recovery record, so nothing was sent.",
+      );
+    }
+    const step = await runHubDispatch(
+      this.#viewer,
+      row,
+      idempotencyKey,
+      signal,
+    );
+    if (!step.ok) {
+      const definitive =
+        step.refused && (!retrying || refusalProvesUncommitted(step.code));
+      this.#record(
+        subject,
+        definitive
+          ? { state: "refused", attempt: prepared, reason: step.reason }
+          : {
+              state: "hub-unknown",
+              attempt: pending,
+              idempotencyKey,
+              reason: step.reason,
+            },
+      );
+      refuse(step.reason);
+    }
+    await this.#labelAfterHubDispatch(pending);
+  }
+
+  async #labelAfterHubDispatch(prepared: PreparedDispatch): Promise<void> {
+    const { subject, place } = prepared;
+    await executeHostedLabel(prepared, {
+      accountFor: (repo) => this.vault.accountFor(repo),
+      verifyActor: (who) => this.#actor(who, true),
+      verifyTarget: (who) => this.#target(place, who),
+      saveWriting: (attempt) =>
+        this.#put(subject, { state: "writing", attempt }),
+      finish: (result) =>
+        this.#record(
+          subject,
+          result.state === "sent" ? { ...result, url: undefined } : result,
+        ),
+    });
   }
 
   async #confirmed(
@@ -1036,7 +1029,11 @@ export class PersonalWrites {
   /** Reads the target after a write with no answer, then settles its outcome. */
   async reconcile(subject: string): Promise<void> {
     const outcome = this.#outcomes.get(subject);
-    if (outcome?.state !== "unknown") return;
+    if (
+      outcome?.state !== "unknown" &&
+      !(outcome?.state === "unlabelled" && outcome.labelUncertain)
+    )
+      return;
     const { attempt } = outcome;
     await this.#guard(async () => {
       const place = this.#place(attempt);
@@ -1115,6 +1112,12 @@ export class PersonalWrites {
     if (state === "sent") refuse("Already sent from this page.");
     if (state === "unknown")
       refuse("Check whether the earlier attempt was received first.");
+    if (state === "hub-unknown")
+      refuse("Repeat or check the earlier Hub dispatch first.");
+    if (state === "unlabelled")
+      refuse(
+        "Already dispatched by the Hub. Finish the GitHub label step instead.",
+      );
     if (state === "sending" || state === "writing") refuse("Already sending.");
     if (state === "refused") this.#record(subject, undefined);
   }
@@ -1155,21 +1158,10 @@ function senderOf({ login, dispatchTo, revision }: Account): Sender {
 }
 
 function isSettled(outcome: Outcome | undefined): boolean {
-  return outcome?.state === "sent" || outcome?.state === "unknown";
-}
-
-/** `meaning` is what a failure before any write leaves true. */
-function writeReason(error: unknown, meaning = "Nothing was sent."): string {
-  if (error instanceof GitHubError) {
-    const reason = gitHubReason(error);
-    return error.uncertain
-      ? `${reason} The change may or may not have been made.`
-      : `${reason} ${meaning}`;
-  }
-  if (error instanceof ViewerError)
-    return diagnostic(error, `The Hub could not confirm this. ${meaning}`);
-  if (error instanceof DOMException && error.name === "AbortError")
-    return `Cancelled. ${meaning}`;
-  reportError(error);
-  return "Could not be completed.";
+  return (
+    outcome?.state === "sent" ||
+    outcome?.state === "unknown" ||
+    outcome?.state === "hub-unknown" ||
+    outcome?.state === "unlabelled"
+  );
 }

@@ -5,6 +5,7 @@ import type { EffectTarget } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
 import { first, type Queries } from "./connection.ts";
 import { blockingControls } from "./controls-in-force.ts";
+import { holdsWork } from "./lapse.ts";
 import { openedPulls } from "./publication.ts";
 import { settlementOf } from "./pull-settlement.ts";
 import { canonicalJson, parseStoredJson } from "./records.ts";
@@ -111,8 +112,7 @@ export function followupState(
   if (ends.includes("completed")) return { kind: "done" };
   const unsettled = first(
     tx,
-    sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId}
-      AND status IN ('possibly-started','running','possibly-sent','escalated') LIMIT 1`,
+    sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId} AND ${holdsWork} LIMIT 1`,
   );
   if (unsettled) return { kind: "unsettled" };
   const target = canonicalJson([ref.partition, ref.item]);

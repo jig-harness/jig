@@ -376,24 +376,25 @@ held the prior grant has applied the new one. If the command fails with
 the prior grant admits nothing, and the next start finishes it. Run the command
 again to see it confirmed.
 
-## Offer an issue to the host
+## Offer an issue to a host
 
-An administrator offers one GitHub issue to the enrolled host:
+An administrator offers one GitHub issue to an enrolled host:
 
 ```sh
 bun main.js dispatch hub.json example-owner/sample#12
 ```
 
 The Hub reads the issue from GitHub at that moment, stores one offer, and
-prints its work ID, its offer ID and the host. The host finds the offer in its
-feed. A refusal stores no offer and names the reason:
+prints its work ID, its offer ID and the host it chose ([Several hosts](#several-hosts)).
+That host finds the offer in its feed. A refusal stores no offer and names the reason:
 
 | Refusal | Why |
 | --- | --- |
 | `quarantine-active` | The Hub is in its first six minutes, or recovers from a restore. |
 | `not-bound`, `binding-unverified` | The configuration does not name the repository, its source binding gives it to another Hub, or the binding could not be verified now. |
-| `no-host`, `several-hosts`, `outside-scope` | Not exactly one host is enrolled, or its grant does not name the repository. |
-| `grant-unavailable` | The host has not connected with its current grant. |
+| `no-host`, `outside-scope` | No host is enrolled, or no host's grant names the repository. |
+| `grant-unavailable` | No host whose grant names the repository has connected with its current grant, or, with several hosts, asked for its feed in the last two minutes. |
+| `hosts-busy` | With several hosts, each host that may serve the repository has no free slot; or each one reported that none of its runners can start an agent. |
 | `not-found`, `closed`, `held`, `work-held` | The issue does not exist or is not open, has the label `jig:hold`, or was held or stopped in the Hub. |
 | `already-offered`, `already-claimed` | A host can still claim an earlier offer, or works on the issue. |
 | `work-completed`, `already-published`, `attempts-exhausted` | An attempt completed or published the work, or the issue has spent its attempt budget. |
@@ -431,8 +432,8 @@ it. Anyone who can label an issue of the repository can start an agent on it.
 The Hub evaluates all labelled issues after each of its decisions, such as a
 webhook, a read of an issue, a claim or a hold, and when a stored deadline
 passes. No timer picks work. The
-[evaluator](src/core/eligibility/index.ts) offers an issue to the one enrolled
-host unless one of these holds it:
+[evaluator](src/core/eligibility/index.ts) offers an issue to one enrolled
+host ([Several hosts](#several-hosts)) unless one of these holds it:
 
 - the label `jig:hold`, or a hold or stop recorded in the Hub;
 - an issue that blocks it on GitHub and is still open. A blocking issue in a
@@ -441,8 +442,11 @@ host unless one of these holds it:
   one read shows;
 - an open offer, a running attempt, or an attempt that already ended. The Hub
   starts an issue once;
-- the recovery quarantine, a binding that is not verified, or a host that is not
-  connected, is not the only one, or has no grant for the repository.
+- the recovery quarantine, a binding that is not verified, or no connected host
+  with a grant for the repository;
+- with several hosts, no such host with a free slot (`capacity-limit`). The
+  Hub looks again within a minute, since a slot frees or a host returns without
+  a decision of its own.
 
 The Hub stores each offer with its generation, and for each issue that waits,
 the reasons. An answer about an earlier generation records nothing. Both
@@ -458,21 +462,63 @@ command. The
 enrolls a host and offers it an issue both ways through the installed programs.
 The test sends signed feed and claim requests after restarting the Hub.
 
-Not yet there: a choice between several hosts, fair turns between repositories,
+Not yet there: fair turns between repositories,
 overlap with open pull requests, batches of small issues, red-base holds,
 and `host.ack` and `host.resync`.
 
+### Several hosts
+
+A Hub offers work to every enrolled dispatcher host. Each offer names one
+host, and the Hub keeps one offer a host may claim and one running attempt per
+issue or pull request, so two hosts never work on the same one. The Hub
+chooses, for each offer, among the hosts whose grant has not ended and names the
+repository and that have connected with that grant. A host whose process
+reported that none of its runners can start an agent gets nothing until it
+reports otherwise. With more than one host, a host must also have a free slot:
+the slots approved at its enrollment, less the attempts it holds (one whose
+result waits for its owner too) and the offers it may still claim. These slots
+are the most attempts the Hub gives such a host at once; a host that should
+take more joins again with more. A host that has not asked for its feed in the
+last two minutes is passed over too, so work does not wait on a host that went
+away. A single host is offered every issue and claims each as it can. Among
+the rest the Hub prefers, for a repair round or a follow-up, the host of the
+pull request's last attempt, or of the attempt that opened it, and otherwise
+the host with the most free slots. It chooses in the same turn as it records
+the offer, so two offers never take one slot.
+
+A host can stop in the middle of an attempt. Every 30 seconds the Hub ends each
+attempt whose lease ran out more than a minute ago and that has no result
+waiting for its owner, as `released:lease-lapsed`, and logs
+`hub.attempt-lapsed` with the host. It first looks six minutes after its own
+start, so a host can still hand in what it finished while the Hub was away. The
+issue's spent attempt is given back the first time this happens to it, so
+another host takes it; after a second lapse it waits for `jig hub work retry`.
+The attempt's agent launch stays for its host to settle when it returns, and
+keeps back no other round, follow-up or retry: an isolated agent reaches no
+forge, and the ended attempt can reserve no push, pull request or tracker
+write. A host that returns finds the attempt closed. An attempt whose result
+waits for its owner is never ended this way, because only its own host holds
+the change: a pull request is therefore published once, by that host.
+
+Relay can approve results only while `dashboardApprovalHosts` names every
+active dispatcher host. Until a new host's ID is added there, the results of
+the first host too are approved on the host. A dashboard merge with
+`"identity": "publisher"` stops once a second host is enrolled; it needs the
+App. The [two-host suite](../../tools/packages/hub-several-hosts.test.ts)
+covers the choice, a host killed mid-attempt and the follow-ups.
+
 ## Run work on a host
 
-An enrolled host's dispatcher follows the Hub's feed and carries out one offer
-at a time. It claims the offer, makes a worktree of the repository at the
+An enrolled host's dispatcher follows the Hub's feed and carries out as many
+offers at once as [its configuration allows](#several-agents-at-once), one
+unless it says more. It claims an offer while a slot is free, makes a worktree of the repository at the
 offered commit, freezes the issue in a snapshot, starts the installed
 [harness](../README.md#the-standalone-harness) on one order, and renews the
 lease each minute while the order runs. When the Hub says stop, when the lease
 cannot be renewed in time, or when the dispatcher is asked to end, it cancels
 the order, waits until nothing of it runs, and gives the lease back. What the
 agent proposed then goes through [the publisher](#publish-what-an-attempt-made)
-to one draft pull request, and the host takes the next offer.
+to one draft pull request.
 
 This runs on Linux with systemd. Set a host up in this order:
 
@@ -532,6 +578,9 @@ The program path and the two digests are in the harness's installation record,
 names a clone that nobody else works in, whose `origin` is the repository on
 its forge. `state` must be the directory the host was enrolled with.
 
+`execution` stands for one agent at a time. Name `runners` instead to run
+[several](#several-agents-at-once).
+
 The dispatcher and everything it starts run in one systemd user unit:
 
 ```sh
@@ -549,15 +598,22 @@ systemctl --user enable --now jig-dispatcher
 | `run` | The loop itself, as the unit starts it. Its events are JSON lines in the unit's journal: `journalctl --user -u jig-dispatcher`. |
 
 The unit is the last guard against an agent that cannot be stopped. `systemctl
---user stop` asks the dispatcher to end its attempt in order, and after that,
+--user stop` asks the dispatcher to end its attempts in order, and after that,
 or after a minute, systemd kills every process that is left in the unit,
 whatever group or session it moved to. The same happens when the dispatcher is
 killed or stops because it could not account for a process, and only then does
 systemd start it again. Without that guard `run` refuses to start.
 
+Within the unit each attempt has a control group of its own, the kernel's list of
+its processes, which the line
+`Delegate=yes` allows. When the harness has ended, the dispatcher kills what is
+left in that group and in no other. So a harness that crashes ends its own
+attempt and the other agents work on. Print and install the unit again after an
+upgrade from a version that ran one attempt at a time.
+
 Each step is on disk before it is taken, so a new dispatcher knows what the
-last one may have done. It never continues an attempt: it ends what is left
-and gives the lease back. The attempt is spent. This also
+last one may have done. It never continues an attempt: it ends what is left of
+each and gives the leases back. Those attempts are spent. This also
 ends a proposal that waits for approval, so restart the dispatcher when
 `proposals` prints nothing and the journal shows no `waiting` after the last
 `released`. What an agent proposed is never deleted before it is published: the
@@ -570,6 +626,49 @@ one the file names or does not verify for managed work, when the repository has
 no clone here or is not in the publisher's settings, or when the work is none of
 a pickup, [a repair round](#repair-the-pull-request) and
 [a follow-up](#after-the-merge), or needs context bundles or connectors.
+
+### Several agents at once
+
+Replace `execution` with a list of runners. A runner is one way to start an
+agent, with a number of slots:
+
+```json
+"runners": [
+  {
+    "name": "claude",
+    "kind": "claude",
+    "model": "<model>",
+    "effort": "high",
+    "procedure": "do-item",
+    "minutes": 120,
+    "slots": 3
+  }
+],
+"limit": 8
+```
+
+| Field | What it says |
+| --- | --- |
+| `name` | What the journal calls the runner. |
+| `kind` | The agent's program: `claude`. |
+| `model`, `effort`, `procedure`, `minutes` | As in `execution`. `effort` may be left out. |
+| `slots` | How many agents of this runner may run at once. |
+| `limit` | How many attempts the host holds at once, all runners together. Without it, the sum of the slots. |
+
+A new attempt takes the first runner in the list that has a free slot. The host
+looks again at the offers beyond the slots as soon as a slot is free. An offer
+ends after ten minutes. The Hub then replaces the offer of an issue with the
+[pickup label](#offers-without-the-command), so that issue keeps waiting. An
+issue that you offered with `dispatch` needs the command again.
+
+An agent keeps its slot until nothing of it runs any more. An attempt whose
+proposal [waits for your approval](#publish-what-an-attempt-made) therefore
+keeps no slot, but it counts toward `limit`. Set `limit` above the sum of the
+slots, or a few waiting proposals keep the host from starting new work.
+
+Two attempts may change the same files. Each works in a worktree of its own at
+its own base commit, and their pull requests can conflict. Every agent needs
+memory, disk and processor time of its own, so raise the slots step by step.
 
 ### The workspace of an attempt
 
@@ -696,6 +795,10 @@ target repository. For installations without a Jig merge-check runner, set
 pull requests merge into. GitHub's required checks and Jig's existing readiness checks still
 apply.
 
+To enable Merge when ready, set `pull_requests.merge.when_ready: true` in
+`.config/jig.yaml` on the pull request's base branch. The switch expires after
+seven days and follows repair pushes the Hub can prove for that pull request.
+
 Add a `merge` object to the private `publisher.json`. Set `dashboardOrigin`
 to the dashboard's HTTPS origin, `browserState` to the absolute path holding
 its browser authentication state, and `frontSecretFile` to the absolute path
@@ -794,7 +897,8 @@ Publishing protected paths from Work requires a computer. A result with too
 many files or too much title or body text still goes through the host's
 `approve` command.
 
-While an attempt waits, the host keeps its lease and takes no other offer:
+While an attempt waits, the host keeps its lease, and the attempt counts toward
+[the host's limit](#several-agents-at-once):
 
 | It waits for | Until |
 | --- | --- |
@@ -812,7 +916,7 @@ changes nothing about the work. An attempt that a person must look at ends as
 
 A comment on the issue while the attempt runs does not stop it. A change to the
 facts the Hub keeps about the issue, such as its state, labels or assignee,
-does.
+does. The pickup label that follows a dispatch from the dashboard does not.
 
 ## Repair the pull request
 
@@ -877,8 +981,9 @@ fixed in each repository that `resolveThreads` in `publisher.json` names:
 A thread that somebody wrote to meanwhile stays open. When a reply is refused,
 the attempt ends as `failed` and keeps what the agent proposed, as above.
 
-The host carries out rounds only for a branch that the publisher named, and the
-Hub offers them only while exactly one host is enrolled.
+The host carries out rounds only for a branch that the publisher named. The Hub
+offers a round as it offers an issue, to the host of the pull request's last
+round while that host may take it.
 
 ### Resolve a conflict with the base branch
 
@@ -937,7 +1042,7 @@ The issue and the pull request say so in Work and Merge, and where the follow-up
 stands.
 
 A merge is owed one follow-up. The Hub offers it under the pull request's ID as
-`followup.execute`, when it has exactly one enrolled host. It is an attempt like
+`followup.execute`, to a host chosen as for a round. It is an attempt like
 the others: the host claims it, the agent reads the merged code, the issue and
 its latest comments in isolation, and the owner of the host approves its result
 with `approve <id>`. `proposals` lists each text under `followup.writes`. The

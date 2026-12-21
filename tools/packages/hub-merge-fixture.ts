@@ -43,6 +43,12 @@ export async function keep(
   hub: TestHub,
   at: number,
   options: {
+    whenReady?: boolean;
+    failed?: boolean;
+    conflict?: boolean;
+    headBranch?: string;
+    reviewer?: "human" | "bot";
+    closed?: boolean;
     paths?: readonly string[];
     prNumber?: number;
     head?: string;
@@ -55,6 +61,12 @@ export async function keep(
   } = {},
 ) {
   const {
+    whenReady = true,
+    failed,
+    conflict,
+    headBranch,
+    reviewer,
+    closed,
     paths,
     prNumber = 7,
     head = HEAD,
@@ -74,14 +86,31 @@ export async function keep(
       reviewWitness: null,
       holdLabels: ["jig:hold"],
       dashboardMerge: {
+        whenReady,
         checkRequired: false,
         protectedGlobs: ["sensitive/**"],
       },
     },
     fingerprint: EVIDENCE,
     points: [],
-    checks: [],
-    mergeable: "MERGEABLE",
+    ...(headBranch
+      ? { headBranch: { name: headBranch, repositoryId: "1001" } }
+      : {}),
+    checks: failed
+      ? [
+          {
+            id: "1",
+            kind: "CheckRun",
+            name: "test",
+            app: "ci",
+            required: true,
+            status: "failed",
+            startedAtMs: at,
+            reviewSkipped: false,
+          },
+        ]
+      : [],
+    mergeable: conflict ? "CONFLICTING" : "MERGEABLE",
     mergeState: behind ? "BEHIND" : "CLEAN",
     threadsComplete: true,
     reviewedHead: true,
@@ -97,6 +126,7 @@ export async function keep(
       readiness,
       facts: {
         prNumber,
+        state: closed ? "closed" : "open",
         headSha: head,
         baseSha: base,
         isDraft: draft ?? false,
@@ -105,8 +135,23 @@ export async function keep(
         approvalEvidence: {
           baseRef: ref,
           coverage: "complete",
-          events: [],
-          forgeDecision: "none",
+          events: reviewer
+            ? [
+                {
+                  action: "changes-requested",
+                  reviewerId: "42",
+                  reviewerKind: reviewer,
+                  actorId: "42",
+                  actorKind: reviewer,
+                  reviewId: "42",
+                  eventId: "42",
+                  occurredAtMs: at,
+                  revision: 1,
+                  reviewedHeadSha: head,
+                },
+              ]
+            : [],
+          forgeDecision: reviewer ? "changes-requested" : "none",
         },
       },
     },
