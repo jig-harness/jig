@@ -35,7 +35,7 @@ test("protected files are those of the default branch while rounds run", async (
     mkdirSync(join(host.root, "clone", ".config"), { recursive: true });
     return remote.commit(
       ".config/jig.yaml",
-      `pull_requests: { merge: { protected_paths: ["${path}"] } }\n`,
+      `pull_requests: { publish: { protected_paths: ["${path}"] } }\n`,
     );
   };
   const baseSha = protect("README.md");

@@ -743,6 +743,24 @@ test("an error at a key a plain field cannot hold names the layer that set it", 
   ).toEndWith(join(home, "jig.yaml"));
 });
 
+test("user layer refuses pull_requests.publish.protected_paths while repository layer accepts it", () => {
+  user("pull_requests:\n  publish:\n    protected_paths: ['scripts/**']\n");
+  expect(() => loadLayeredConfig(repo)).toThrow(
+    /pull_requests\.publish\.protected_paths/,
+  );
+  rmSync(join(home, "jig.yaml"));
+  repository(
+    "pull_requests:\n  publish:\n    protected_paths: ['scripts/**']\n",
+  );
+  expect(
+    (
+      loadLayeredConfig(repo).values.pull_requests as {
+        publish: { protected_paths: string[] };
+      }
+    ).publish.protected_paths,
+  ).toEqual(["scripts/**"]);
+});
+
 test("cached config reads observe rapid same-size overwrites, deletions, env edits, and never cache errors", () => {
   repository("review:\n  bots: [a]\n");
   const first = loadLayeredConfig(repo);
