@@ -28,7 +28,7 @@ export function statusReport(
     log,
     config,
   }: Pick<HostPorts, "hub" | "clock" | "log" | "config">,
-  counts: Seats["counts"],
+  seats: Pick<Seats, "counts" | "capacity">,
   ending: AbortSignal,
   budgets?: {
     accounts: Runners["accountBudgets"];
@@ -42,19 +42,23 @@ export function statusReport(
   const waits = new Map<string, number>();
   let hasNews = false;
   let seq = 0;
-  let sampledAtMs = 0;
+  let reported: string | undefined;
+  let checkedAtMs = 0;
   let legacyReported = false;
   let sending: Promise<void> | undefined;
 
-  function sample(): Sample {
-    seq += 1;
-    sampledAtMs = clock.now();
+  function facts(): Omit<Sample, "hostSampleSeq" | "sampledAtMs"> {
+    const counts = seats.counts();
     const quotaBlockedUntilMs = budgets?.blockedUntil();
     return {
-      hostSampleSeq: seq,
-      sampledAtMs,
-      ...counts(),
-      ...(paused ? { availableSlots: 0 } : {}),
+      ...counts,
+      ...(paused
+        ? {
+            availableSlots: 0,
+            usableSlots: 0,
+            limitedBy: counts.activeAttempts ? "draining" : "paused",
+          }
+        : seats.capacity()),
       degraded: paused || skipped.length > 0,
       ...(budgets ? { accountBudgets: budgets.accounts() } : {}),
       ...(quotaBlockedUntilMs === undefined ? {} : { quotaBlockedUntilMs }),
@@ -86,12 +90,24 @@ export function statusReport(
   async function send() {
     while (hasNews && !ending.aborted) {
       hasNews = false;
+      checkedAtMs = clock.now();
+      const current = facts();
+      const content = JSON.stringify(current);
+      if (content === reported) continue;
       try {
-        await hub.status(sample(), () => {
-          if (legacyReported) return;
-          legacyReported = true;
-          log("account-budgets-refused");
-        });
+        await hub.status(
+          {
+            ...current,
+            hostSampleSeq: ++seq,
+            sampledAtMs: clock.now(),
+          },
+          () => {
+            if (legacyReported) return;
+            legacyReported = true;
+            log("optional-status-fields-refused");
+          },
+        );
+        reported = content;
       } catch (error) {
         if (!mayPass(error)) {
           // The work goes on without it. The feed says if this host may not.
@@ -117,7 +133,7 @@ export function statusReport(
   return {
     say,
     refresh() {
-      if (clock.now() - sampledAtMs >= REPORT_MS) say(skipped);
+      if (clock.now() - checkedAtMs >= REPORT_MS) say(skipped);
     },
     checkPause() {
       const current = config.isPaused();
@@ -143,10 +159,9 @@ export function statusReport(
       say(skipped);
       return true;
     },
-    /** An attempt let go of its place. Only beside a runner that is passed
-     * over does the Hub go by the attempts that are left. */
+    /** An ending attempt may change draining to paused. */
     freed() {
-      if (skipped.length > 0) say(skipped);
+      if (paused || skipped.length > 0) say(skipped);
     },
     ended: () => sending,
   };

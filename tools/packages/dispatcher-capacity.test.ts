@@ -4,6 +4,10 @@
 import { Database } from "bun:sqlite";
 import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { hostHub } from "../../packages/dispatcher/src/host/hub.ts";
+import { hostChoice } from "../../packages/hub/src/program/host-choice.ts";
+import { RequestRefusal } from "../../packages/hub/src/server/refusal.ts";
+import { isHostStatusRequest } from "../../packages/protocol/src/contract/entry.ts";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import {
   afterAll,
@@ -28,7 +32,12 @@ import {
   USAGE_LINE,
 } from "./harness/session.ts";
 import { startSuite, type Suite } from "./harness/suite.ts";
-import { signedBy } from "./hub-enrollment-fixture.ts";
+import {
+  enrollmentScratch,
+  openHost,
+  openHub,
+  signedBy,
+} from "./hub-enrollment-fixture.ts";
 import { hex, workIdOf } from "./hub-offer-fixture.ts";
 
 const SLOW = 90_000;
@@ -53,6 +62,47 @@ const ITEMS = [21, 22, 23, 24] as const;
 const THREE = { runners: [{ name: "claude", slots: 3 }] };
 
 type World = Awaited<ReturnType<typeof openExecutionHost>>;
+
+test.each([true, false])(
+  "status and result capability fall back on an old Hub (with account budgets: %s)",
+  async (budgets) => {
+    using scratch = enrollmentScratch();
+    const tried: object[] = [];
+    await using hub = await openHub(scratch, "old-capacity", {
+      status: (handle) => (input) => {
+        if (!isHostStatusRequest(input.message))
+          throw new Error("invalid sample");
+        const { payload } = input.message;
+        tried.push(payload);
+        if (
+          "usableSlots" in payload ||
+          "limitedBy" in payload ||
+          (!budgets && "accountBudgets" in payload)
+        )
+          throw new RequestRefusal("invalid-request");
+        return handle(input);
+      },
+    });
+    const host = openHost(scratch, hub);
+    await host.join();
+    const client = hostHub(host.state, scratch.clock);
+    await client.status({
+      hostSampleSeq: 1,
+      sampledAtMs: scratch.clock.now(),
+      availableSlots: 1,
+      activeAttempts: 0,
+      degraded: false,
+      usableSlots: 1,
+      limitedBy: "accounts",
+      accountBudgets: [],
+    });
+    expect(tried).toHaveLength(budgets ? 2 : 3);
+    expect(tried.at(-1)).not.toHaveProperty("usableSlots");
+    expect(tried.at(-1)).not.toHaveProperty("limitedBy");
+    expect("accountBudgets" in (tried.at(-1) ?? {})).toBe(budgets);
+    expect(client.acceptsExecutionPlace()).toBe(false);
+  },
+);
 
 const noIsolation = skipsIsolation("dispatcher capacity");
 
@@ -129,6 +179,8 @@ describe.skipIf(noIsolation)("several attempts at once", () => {
         availableSlots: 0,
         activeAttempts: 0,
         degraded: true,
+        usableSlots: 0,
+        limitedBy: "paused",
       });
       rmSync(world.pauseFile);
       world.feed.push("repo.default-branch-moved", world.branchMoved());
@@ -136,7 +188,78 @@ describe.skipIf(noIsolation)("several attempts at once", () => {
         "the resumed host status",
         () => newest()?.availableSlots === 3,
       );
-      expect(newest()).toMatchObject({ availableSlots: 3, degraded: false });
+      expect(newest()).toMatchObject({
+        availableSlots: 3,
+        usableSlots: 3,
+        degraded: false,
+      });
+      expect(newest()).not.toHaveProperty("limitedBy");
+      const resumed = newest().hostSampleSeq;
+      const polls = world.feed.polls();
+      world.feed.push("repo.default-branch-moved", world.branchMoved());
+      await eventually(
+        "a poll after the unchanged status",
+        () => world.feed.polls() > polls,
+      );
+      expect(newest().hostSampleSeq).toBe(resumed);
+    },
+    SLOW,
+  );
+
+  test(
+    "two dispatchers share a Hub and the host reporting one of three starts one agent",
+    async () => {
+      await using first = await openExecutionHost(
+        suite,
+        "one-of-three",
+        {},
+        undefined,
+        { totalSlots: 3 },
+      );
+      await using second = await first.peer("peer", 2);
+      first.configure({}, { ...THREE, limit: 1 });
+      second.configure({}, { runners: [{ name: "claude", slots: 2 }] });
+      const firstLoop = first.start();
+      const secondLoop = second.start();
+      await Promise.all([
+        firstLoop.event("following"),
+        secondLoop.event("following"),
+      ]);
+      const storage = first.hub.hub;
+      const hosts = storage.enrollments();
+      const firstId = first.host.state.current().hostId;
+      await eventually(
+        "both dispatchers reporting capacity and asking for offers",
+        () => {
+          const loads = storage.hostLoads(hosts);
+          return hosts.every(
+            ({ hostId }) =>
+              loads.get(hostId)?.capacity?.usableSlots ===
+                (hostId === firstId ? 1 : 2) &&
+              storage.feedAskedAt(hostId) !== undefined,
+          );
+        },
+      );
+
+      const offerNext = async (item: number) => {
+        const picked = hostChoice(storage, first.clock.now()).pick("acme/app");
+        const world = picked.host?.hostId === firstId ? first : second;
+        expect(picked.host).toBeDefined();
+        await offer(world, [item]);
+      };
+      for (const item of ITEMS.slice(0, 3)) await offerNext(item);
+      await ready(3);
+      const startedOn = (world: World) => called(world, "handed-over");
+      expect(startedOn(first)).toHaveLength(1);
+      expect(startedOn(second)).toHaveLength(2);
+      expect(hostChoice(storage, first.clock.now()).pick("acme/app")).toEqual({
+        why: "hosts-busy",
+      });
+      for (const pid of isolatedAgents(suite)) process.kill(pid, "SIGTERM");
+      await ended(first, 3);
+      expect(called(first, "finish")[0]).toMatchObject({
+        executionMeta: { place: "process" },
+      });
     },
     SLOW,
   );
@@ -595,6 +718,10 @@ describe.skipIf(noIsolation)("several attempts at once", () => {
         await eventually("no runner and no attempt", () => {
           const { degraded, availableSlots, activeAttempts } = newest();
           return degraded && availableSlots === 0 && activeAttempts === 0;
+        });
+        expect(newest()).toMatchObject({
+          usableSlots: 0,
+          limitedBy: "accounts",
         });
         writeFileSync(join(signIn, "auth.json"), '{"renewed":true}');
         world.feed.push("repo.default-branch-moved", world.branchMoved());

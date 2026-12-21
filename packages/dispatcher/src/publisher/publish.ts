@@ -116,6 +116,7 @@ export interface ResumeRequest {
 }
 
 export interface PublishRequest extends ResumeRequest {
+  readonly executionMeta?: NonNullable<WorkResult["executionMeta"]>;
   readonly proposal: Proposal;
   /** Where the harness left the files the proposal names. */
   readonly files: string;
@@ -711,6 +712,9 @@ export function createPublisher(options: PublisherOptions) {
         }),
       ),
       usage: proposal.usage,
+      ...(request.executionMeta
+        ? { executionMeta: request.executionMeta }
+        : {}),
       ...(proposal.learningSignals
         ? { learningSignals: proposal.learningSignals }
         : {}),

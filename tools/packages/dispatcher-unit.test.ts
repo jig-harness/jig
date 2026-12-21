@@ -452,7 +452,10 @@ describe("what the host says of its slots", () => {
         config: { isPaused: () => isPaused } as HostConfig,
         log: () => undefined,
       },
-      () => ({ totalSlots: 1, availableSlots: 1, activeAttempts: 0 }),
+      {
+        counts: () => ({ totalSlots: 1, availableSlots: 1, activeAttempts: 0 }),
+        capacity: () => ({ usableSlots: 1 }),
+      },
       ending.signal,
     );
     status.say([]);

@@ -34,7 +34,7 @@ import { claimLinearIssue, observeLinearClaim } from "./linear-claim.ts";
 import { ProgramFailed, ToolFailed } from "./process.ts";
 import { roundOf } from "./round.ts";
 
-type Recovery = Omit<Finished, "answer" | "files">;
+type Recovery = Omit<Finished, "answer" | "files" | "executionMeta">;
 type Held = Pick<Recovery, "offer" | "grant">;
 export type ResumePublication = (
   held: Held,
@@ -303,13 +303,15 @@ export function hostEffects(
     async finish(finished) {
       const claim = claimOf(finished);
       if (!claim) return;
-      const { answer, grant, files, signal, obstacle, recheck } = finished;
+      const { answer, grant, executionMeta, files, signal, obstacle, recheck } =
+        finished;
       const { workId, attempt } = claim;
       const ended =
         answer.kind === "proposed"
           ? await publisher.publish({
               claim,
               proposal: answer.proposal,
+              ...(executionMeta ? { executionMeta } : {}),
               files,
               lease: () => grant,
               obstacle,

@@ -1060,6 +1060,12 @@
                 }
               ]
             },
+            "limitedBy": {
+              "type": "string",
+              "minLength": 2,
+              "maxLength": 64,
+              "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+            },
             "totalSlots": {
               "type": "integer",
               "minimum": 0,
@@ -1181,6 +1187,12 @@
                 }
               ]
             },
+            "limitedBy": {
+              "type": "string",
+              "minLength": 2,
+              "maxLength": 64,
+              "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+            },
             "totalSlots": {
               "type": "null"
             },
@@ -1298,6 +1310,12 @@
                   "type": "null"
                 }
               ]
+            },
+            "limitedBy": {
+              "type": "string",
+              "minLength": 2,
+              "maxLength": 64,
+              "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
             },
             "totalSlots": {
               "type": "integer",
@@ -1418,6 +1436,12 @@
                   "type": "null"
                 }
               ]
+            },
+            "limitedBy": {
+              "type": "string",
+              "minLength": 2,
+              "maxLength": 64,
+              "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
             },
             "totalSlots": {
               "type": "null"
@@ -2444,6 +2468,31 @@
             },
             "row": {
               "$ref": "#/$defs/viewerRowUpdate"
+            },
+            "ranOn": {
+              "type": "object",
+              "required": ["name"],
+              "properties": {
+                "place": {
+                  "type": "string",
+                  "minLength": 2,
+                  "maxLength": 64,
+                  "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+                },
+                "name": {
+                  "oneOf": [
+                    {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "additionalProperties": false
             },
             "approvalHistory": {
               "$ref": "common.schema.json#/$defs/approvalEvidence"

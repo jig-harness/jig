@@ -153,6 +153,9 @@ export interface Finished {
   readonly offer: Offer;
   readonly grant: Grant;
   readonly answer: Answer;
+  readonly executionMeta?: NonNullable<
+    import("@jig/protocol/contract").WorkResultRequest["payload"]["executionMeta"]
+  >;
   /** What the agent left, if it proposed. It outlives the attempt. */
   readonly files: string;
   /** Ends when the attempt may do nothing more. */
@@ -161,6 +164,31 @@ export interface Finished {
   readonly obstacle: KeptLease["obstacle"];
   /** Ask the hub about the lease now. */
   readonly recheck: KeptLease["renewNow"];
+}
+
+function executionDetails(
+  hub: HostHub,
+  answer: Answer,
+  { procedure, model, effort }: Order["payload"]["execution"],
+  exitCode: number | null,
+  elapsedMs: number,
+): Pick<Finished, "executionMeta"> {
+  if (
+    answer.kind !== "proposed" ||
+    exitCode === null ||
+    !hub.acceptsExecutionPlace()
+  )
+    return {};
+  return {
+    executionMeta: {
+      procedure,
+      model,
+      ...(effort ? { effort } : {}),
+      exitCode,
+      durationMs: Math.min(86_400_000, Math.max(0, elapsedMs)),
+      place: "process",
+    },
+  };
 }
 
 export interface HostPorts {
@@ -897,12 +925,14 @@ export function hostAttempts(
       ...(seat.reason() ? { reason: seat.reason() } : {}),
       process: session.name?.pid,
     });
+    const beganAtMs = clock.now();
     const refresh = async () => (await read(REFRESH_MS)).delivery;
     const answer: Answer =
       mismatch || signal.aborted
         ? { kind: "ended" }
         : await answerOrHalt(session, order, refresh, halt);
     const exitCode = await session.end();
+    const elapsedMs = clock.now() - beganAtMs;
     runners.learn(runner, answer);
     seat.agentEnded();
     log("ended", { workId, attempt, answer: answer.kind, exitCode });
@@ -927,6 +957,13 @@ export function hostAttempts(
         offer,
         grant,
         answer,
+        ...executionDetails(
+          hub,
+          answer,
+          order.payload.execution,
+          exitCode,
+          elapsedMs,
+        ),
         files,
         signal,
         obstacle,

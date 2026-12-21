@@ -75,6 +75,7 @@ export function hostHub(state: EnrollmentState, clock: HostClock) {
   const client = createHubClient(opened, clock, opened.recoveryEpoch);
   let { incarnation } = opened;
   let publicationEvents = false;
+  let capacityReports = false;
 
   // The key is read each time, because a rotation replaces it. The process is
   // not: one that the hub fenced must not go on under its successor's name.
@@ -102,6 +103,7 @@ export function hostHub(state: EnrollmentState, clock: HostClock) {
     /** Speak for the process that just became the host's one. */
     speakAs(current: string) {
       incarnation = current;
+      capacityReports = false;
     },
 
     async feed(
@@ -138,23 +140,44 @@ export function hostHub(state: EnrollmentState, clock: HostClock) {
           "invalid-arguments",
           "The host status report is invalid",
         );
-      const { accountBudgets, quotaWaits, quotaBlockedUntilMs, ...prior } =
-        sample;
-      try {
-        await ask("/v1/status", "host.status", sample, isHostStatusReply);
-      } catch (error) {
-        if (
-          (!accountBudgets &&
-            !quotaWaits &&
-            quotaBlockedUntilMs === undefined) ||
-          !(error instanceof HubRefusal) ||
-          error.code !== "invalid-request"
-        )
+      const { usableSlots, limitedBy, ...prior } = sample;
+      const { accountBudgets, quotaWaits, quotaBlockedUntilMs, ...legacy } =
+        prior;
+      const hadCapacity = usableSlots !== undefined || limitedBy !== undefined;
+      const hadBudgets =
+        accountBudgets !== undefined ||
+        quotaWaits !== undefined ||
+        quotaBlockedUntilMs !== undefined;
+
+      async function send(
+        payload: HostStatusRequest["payload"],
+        mayFallBack: boolean,
+      ) {
+        try {
+          await ask("/v1/status", "host.status", payload, isHostStatusReply);
+          return true;
+        } catch (error) {
+          if (
+            mayFallBack &&
+            error instanceof HubRefusal &&
+            error.code === "invalid-request"
+          )
+            return false;
           throw error;
-        await ask("/v1/status", "host.status", prior, isHostStatusReply);
-        onLegacy?.();
+        }
       }
+
+      if (await send(sample, hadCapacity || hadBudgets)) {
+        capacityReports = hadCapacity;
+        return;
+      }
+      capacityReports = false;
+      if (!hadCapacity || !(await send(prior, hadBudgets)))
+        await send(legacy, false);
+      onLegacy?.();
     },
+
+    acceptsExecutionPlace: () => capacityReports,
 
     async claim(claim: Claim): Promise<Grant> {
       const askedAtMs = clock.now();

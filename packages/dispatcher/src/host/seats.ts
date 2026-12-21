@@ -70,6 +70,11 @@ export function openSeats(
 
   const free = () =>
     runners.filter((runner) => runner.weight !== 0 && !unavailable(runner));
+  const enabled = runners.filter(({ weight }) => weight !== 0);
+  const localSlots = Math.min(
+    limit,
+    enabled.reduce((sum, { slots }) => sum + slots, 0),
+  );
   const open = () => (held < limit ? free() : []);
 
   /** Those whose reserve can be read, or all when it can be for none. */
@@ -111,6 +116,20 @@ export function openSeats(
   }
 
   return {
+    /** Total slots under the local account limits, including slots in use. */
+    capacity() {
+      const usableSlots = Math.min(
+        limit,
+        enabled.reduce(
+          (sum, runner) => sum + (isUsable(runner) ? runner.slots : 0),
+          0,
+        ),
+      );
+      return {
+        usableSlots,
+        ...(usableSlots < localSlots ? { limitedBy: "accounts" } : {}),
+      };
+    },
     /** The names of the runners a new attempt could take now. */
     open: (): string =>
       open()
