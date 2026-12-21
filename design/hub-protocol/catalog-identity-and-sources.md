@@ -946,7 +946,7 @@ Complete CLI exit-code table (`jig hub * --json` / `--jsonl`):
 - **Owner:** `hub`
 - **Sender → Recipient / Audience:** Dashboard app → Hub · `feed` or `auth`
 - **Hub instance / Subject:** Listener-bound `instanceId` · one work item and attempt
-- **Permission:** A human dashboard principal with scoped `work.operate`. A bearer credential cannot decide. The installation enables these decisions only for hosts whose agent isolation has been verified against the dashboard.
+- **Permission:** A human dashboard principal with repository-scoped `work.read` and `work.operate`. A bearer credential cannot decide. The installation enables these decisions only for hosts whose agent isolation has been verified against the dashboard.
 - **Preconditions:** Exact `Origin` and `X-Jig-Csrf`. The current unpublished proposal has the named digest, which covers its commit, title, body and review material. A protected change requires acknowledgement of the protected files. The same approval is available on phones and computers. Unknown or incomplete file evidence leaves approval on the host. A withdrawn or expired approval cannot authorize a push.
 - **State transition / Durable decision point:** Record approval or withdrawal with its actor and time in the work partition and return `request.recorded`. The host feed carries `work.publication.approved` to the host holding the proposal. The publisher binds its push to the decision and the Hub checks it again with effect consumption. Withdrawal is refused once the push is consumed. The original CLI approval remains available.
 - **Allowed effects:** One publication through the existing publisher effect ledger. No browser credential is sent to the host.

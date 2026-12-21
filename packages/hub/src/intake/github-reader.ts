@@ -346,13 +346,16 @@ function pullReadFailure(reason: CoverageGapReason, managed: boolean) {
 
 async function withFileModes(
   session: Session,
-  inventory: NonNullable<ReturnType<typeof changedFiles>>,
+  { inventory, files, baseTree }: NonNullable<ReturnType<typeof changedFiles>>,
   globs: readonly string[],
-  compare: unknown,
+  headTarget: Json | undefined,
 ) {
-  const candidates = exceptionCandidates(inventory, globs);
-  const mergeBase = commitSha(object(object(compare)?.merge_base_commit)?.sha);
-  if (!candidates.length || !mergeBase) return inventory;
+  const candidates = exceptionCandidates(files, globs);
+  if (!candidates.length) return inventory;
+  const headTree = commitSha(object(headTarget?.tree)?.oid);
+  if (!baseTree || !headTree || headTarget?.oid !== inventory.headSha)
+    return null;
+
   async function treeAt(head: string) {
     const reply = await session.pages.page({
       operation: TREE_OPERATION,
@@ -365,11 +368,12 @@ async function withFileModes(
     });
     return reply.ok ? comparisonTree(reply.value.data, head) : undefined;
   }
-  const before = await treeAt(mergeBase);
-  const after = before ? await treeAt(inventory.headSha) : undefined;
+  const before = await treeAt(baseTree);
+  const after = before ? await treeAt(headTree) : undefined;
+  // A temporary gap withholds merge admission and preserves standing wishes.
   return before && after
     ? { ...inventory, regularPaths: regularPaths(candidates, before, after) }
-    : inventory;
+    : null;
 }
 
 async function withChangedFiles(
@@ -401,7 +405,7 @@ async function withChangedFiles(
       session,
       changed,
       answer.value.pullReadiness.policy?.dashboardMerge?.protectedGlobs ?? [],
-      compare,
+      object(object(found.item.headRef)?.target),
     ));
   if (inventory) {
     const current = await seek(

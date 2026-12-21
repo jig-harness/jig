@@ -1,10 +1,10 @@
 # Merging from the dashboard
 
 A person presses **Merge** in the hosted Hub's dashboard, and a trusted host
-merges that pull request at exactly the commit the person saw. Nothing
-here is built: the protocol has the messages
-([`OP-VIEW-16` to `OP-VIEW-18`](hub-protocol/catalog-identity-and-sources.md),
-[`OP-WORK-11`](hub-protocol/catalog-host-and-worker.md)) and no route serves them.
+merges that pull request at exactly the commit the person saw. The Hub's
+merge controls and requests use
+[`OP-VIEW-16` to `OP-VIEW-18`](hub-protocol/catalog-identity-and-sources.md)
+and [`OP-WORK-11`](hub-protocol/catalog-host-and-worker.md).
 
 ## What problem it solves
 
@@ -123,11 +123,11 @@ causes commit together, so no merge can slip between them.
 **Protected paths** are the paths no class may delegate: all of
 [ADR-0030](../docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md)'s
 exclusions. The Hub takes them from one list, the repository's
-`pull_requests.merge.protected_paths` on the default branch, which for Jig names
+`pull_requests.merge.protected_paths` on the pull request's base branch, which for Jig names
 the workflows, hooks, credential and provider files, merge code and
 `plugin/hub/**` that ADR-0030 lists. The fixed paths include `.github/**`,
 `.config/**`, `CODEOWNERS` at any depth and checked-in hook directories. A
-check keeps Jig's own list complete against ADR-0030. While the list cannot
+check verifies that Jig's own list contains the exclusions named in ADR-0030. While the list cannot
 be read, nothing merges.
 
 On `hub-1.0`, regular Markdown under `packages/hub`, `packages/front` and

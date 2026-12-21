@@ -61,6 +61,7 @@ export const PULL_READINESS_QUERY = pullQuery(
       file(path: ".config/jig.yaml") { object { __typename ... on Blob { oid text isTruncated } } }
     } } }
     headRef { target { oid ... on Commit {
+      tree { oid }
       statusCheckRollup {
         contexts(first: 100) {
           nodes {

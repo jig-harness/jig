@@ -35,6 +35,15 @@ const repository = { ...REPOSITORY, owner: "sample", name: "widgets" };
 const repositories = [{ repositoryId: repository.repositoryId, repoId: slug }];
 const workId = `pull:${FORGE}:${repository.repositoryId}:7`;
 const NEXT_HEAD = "9".repeat(40);
+const BASE_TREE = "4".repeat(40);
+const HEAD_TREE = "5".repeat(40);
+type ComparedFile = {
+  filename: string;
+  previous_filename?: string;
+  status: string;
+  additions: number;
+  deletions: number;
+};
 const policy = "ci:\n  required_checks: [gates]\n";
 type Reply = (
   variables: Record<string, unknown>,
@@ -63,7 +72,11 @@ const pull = ({
     reviewThreads: threads(),
     mergeable: "MERGEABLE",
     headRef: {
-      target: { oid: HEAD, statusCheckRollup: { contexts: list([check()]) } },
+      target: {
+        oid: HEAD,
+        tree: { oid: HEAD_TREE },
+        statusCheckRollup: { contexts: list([check()]) },
+      },
     },
     ...more,
   }),
@@ -147,19 +160,9 @@ async function setup(compareFiles = false) {
   const clock = { ...governed.clock, wallMs: scratch.clock.now };
   let reply: Reply = () => answer(pull());
   let requests = 0;
-  let compareAnswer: {
-    base_commit: { sha: string };
-    merge_base_commit: { sha: string };
-    files: readonly {
-      filename: string;
-      previous_filename?: string;
-      status: string;
-      additions: number;
-      deletions: number;
-    }[];
-  } = {
+  let compareAnswer = {
     base_commit: { sha: BASE },
-    merge_base_commit: { sha: BASE },
+    merge_base_commit: { sha: BASE, commit: { tree: { sha: BASE_TREE } } },
     files: [
       {
         filename: "src/widget.ts",
@@ -168,10 +171,11 @@ async function setup(compareFiles = false) {
         additions: 2,
         deletions: 1,
       },
-    ],
+    ] as readonly ComparedFile[],
   };
   let comparison = () => answer(pull());
   const trees = new Map<string, unknown>();
+  const treeReads: string[] = [];
   const transport = createGraphqlTransport({
     source: "github",
     key: TRACKER,
@@ -188,10 +192,12 @@ async function setup(compareFiles = false) {
         const commit = /\/git\/trees\/([a-f0-9]{40})\?recursive=1$/.exec(
           url,
         )?.[1];
-        if (commit)
-          return Response.json(trees.get(commit), {
-            status: trees.has(commit) ? 200 : 404,
-          });
+        if (commit) {
+          treeReads.push(commit);
+          return trees.has(commit)
+            ? Response.json(trees.get(commit))
+            : new Response(null, { status: 404 });
+        }
         expect(url).toBe(
           `https://api.github.com/repos/sample/widgets/compare/${BASE}...${HEAD}?per_page=1`,
         );
@@ -289,15 +295,14 @@ async function setup(compareFiles = false) {
           ?.files,
       )?.paths,
     trees,
-    setFiles: (
-      files: readonly {
-        filename: string;
-        previous_filename?: string;
-        status: string;
-        additions: number;
-        deletions: number;
-      }[],
-    ) => {
+    treeReads,
+    mergeBase: (sha: string) => {
+      compareAnswer = {
+        ...compareAnswer,
+        merge_base_commit: { ...compareAnswer.merge_base_commit, sha },
+      };
+    },
+    setFiles: (files: readonly ComparedFile[]) => {
       compareAnswer = { ...compareAnswer, files };
     },
     setComparison: (next: typeof comparison) => {
@@ -648,13 +653,17 @@ test.skipIf(!postgresAddress)(
     await using run = await setup(true);
     const ordinary = "packages/front/guide.md";
     const link = "packages/front/link.md";
+    const missing = "packages/front/incomplete.md";
+    const added = "packages/front/new.md";
+    const removed = "packages/front/removed.md";
     const module = "packages/dispatcher/module.md";
     const renamed = "packages/hub/renamed.md";
     const prior = "packages/hub/source.ts";
     const fixed = "packages/hub/hooks/guide.md";
     const odd = "packages/hub/odd\nname.md";
     const configured = await Bun.file(".config/jig.yaml").text();
-    const paths = [ordinary, link, module, fixed, odd];
+    const paths = [ordinary, link, module, fixed, odd, missing];
+    run.mergeBase("6".repeat(40));
     run.setReply(() => answer(pull(), configured));
     run.setFiles([
       ...paths.map((filename) => ({
@@ -663,6 +672,8 @@ test.skipIf(!postgresAddress)(
         additions: 1,
         deletions: 1,
       })),
+      { filename: added, status: "added", additions: 1, deletions: 0 },
+      { filename: removed, status: "removed", additions: 0, deletions: 1 },
       {
         filename: renamed,
         previous_filename: prior,
@@ -674,7 +685,10 @@ test.skipIf(!postgresAddress)(
     const entries = (sha: string, before: boolean) => ({
       sha,
       truncated: false,
-      tree: [...paths, before ? prior : renamed].map((path) => ({
+      tree: [
+        ...paths.filter((path) => !before || path !== missing),
+        ...(before ? [prior, removed] : [renamed, added]),
+      ].map((path) => ({
         path,
         mode:
           path === module
@@ -685,19 +699,21 @@ test.skipIf(!postgresAddress)(
         type: path === module ? "commit" : "blob",
       })),
     });
-    run.trees.set(BASE, entries(BASE, true));
-    run.trees.set(HEAD, entries(HEAD, false));
+    run.trees.set(BASE_TREE, entries(BASE_TREE, true));
+    run.trees.set(HEAD_TREE, entries(HEAD_TREE, false));
     await run.read();
+    expect(run.treeReads).toEqual([BASE_TREE, HEAD_TREE]);
     expect(run.protectedPaths()).toEqual([
       module,
+      missing,
       link,
       fixed,
       odd,
       renamed,
       prior,
     ]);
-    run.trees.set(HEAD, { sha: HEAD, truncated: true, tree: [] });
+    run.trees.set(HEAD_TREE, { sha: HEAD_TREE, truncated: true, tree: [] });
     await run.read();
-    expect(run.protectedPaths()).toContain(ordinary);
+    expect(run.protectedPaths()).toBeUndefined();
   },
 );
