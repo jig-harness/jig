@@ -60,6 +60,11 @@ not exist.
   [recovery epoch](../../GLOSSARY.md#recovery-epoch), so the next restore asks
   again.
 
+- **A second hub is detected, not excluded.** Each pull request names the hub that
+  opened it, in a hidden comment. A hub that keeps a source's binding itself and
+  reads another hub's name there stops the source until the operator confirms. It
+  costs no request, and nobody may take it for a guarantee.
+
 ## Alternatives considered
 
 - **Keep the registry required.** Rejected: it makes the first use hard for
@@ -90,9 +95,11 @@ not exist.
 ### Costs
 
 - Without a registry nothing outside the hub excludes a second one. Two hubs that
-  are both bound to a repository do not know of each other.
+  are both bound to a repository notice each other only after one has opened a
+  pull request, and a copy of a hub has the same name and is not noticed.
 - After a restore a person has to look for other hubs and confirm each owner.
-- A person's local run cannot see a binding in a hub's store.
+- A person's local run cannot see a binding in a hub's store, only an open pull
+  request of that hub.
 
 ## Implementation
 

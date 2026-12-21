@@ -417,6 +417,7 @@ That host finds the offer in its feed. A refusal stores no offer and names the r
 | `quarantine-active` | The Hub is in its first six minutes, or recovers from a restore. |
 | `not-bound` | The configuration does not name the repository, nobody [bound it](#binding-a-source), or its registry gives it to another Hub. |
 | `restore-unconfirmed` | The Hub was restored, and [nobody confirmed the owner](#source-bindings-at-a-restore) yet. |
+| `another-hub` | Another Hub [opened a pull request there](#binding-a-source), so the two may be working on the same issues. |
 | `registry-required` | The owner's bindings are [in a registry](#tighten-security-later) that the configuration no longer names. |
 | `binding-unverified` | The registry of the owner could not be read, or cannot be trusted now. |
 | `no-host`, `outside-scope` | No host is enrolled, or no host's grant names the repository. |
@@ -1523,8 +1524,8 @@ bun main.js bind-source hub.json list
 
 The Hub reads the source within half a minute, without a restart. A second
 `bind` changes nothing. `list` shows each configured source: `served`,
-`not-bound`, `restore-unconfirmed`, `registry-required` or why a registry gave no
-answer, and whether
+`not-bound`, `restore-unconfirmed`, `another-hub`, `registry-required` or why a
+registry gave no answer, and whether
 the binding is in the `hub` or in a `registry`.
 
 `bind-source hub.json remove example-owner/sample` ends a binding. It is refused
@@ -1532,10 +1533,26 @@ as `work-open` while an offer, an attempt, an unsettled effect or a dashboard
 merge of the source is open. No offer is made after it.
 
 **What this does not protect against.** The record is inside the Hub, so nothing
-outside stops a second Hub that somebody also binds to the repository. The two
-would not know of each other, and could work on the same issue. Run one Hub for
-an owner. After a restore, [confirm that](#source-bindings-at-a-restore). To have
-it enforced from outside, use a registry.
+outside stops a second Hub that somebody also binds to the repository, and the two
+could work on the same issue. Run one Hub for an owner. After a restore,
+[confirm that](#source-bindings-at-a-restore). To have it enforced from outside,
+use a registry.
+
+**What the Hub notices.** Each pull request that Jig opens ends with a hidden
+comment that names its Hub. When this Hub reads one that another Hub opened in a
+repository bound here, it stops that repository: it offers no work and sends no
+merge, `list` shows `another-hub` with that Hub's `instanceId`, and the log has
+the same word. Only a pull request opened after the binding, and after you last
+confirmed the owner, counts. Stop one of the two Hubs. If this one stays:
+
+```sh
+bun main.js bind-source hub.json confirm example-owner
+```
+
+This is a detection and no guarantee. It comes after the other Hub's first pull
+request, so both may have worked on an issue by then. It does not see a Hub that
+has opened none, one restored from a copy of this Hub, which has the same name, or
+a mark that somebody removed.
 
 Before the first `bind` for a GitHub owner, the Hub asks GitHub once whether the
 owner keeps a registry named `.jig-hub-authority`. If so, or if GitHub gives no

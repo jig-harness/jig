@@ -416,6 +416,15 @@ paused, read none of its sources, offer no work and admit no merge. Before the
 first binding, check that the owner keeps no conventional registry, and refuse if
 the forge gives no clear answer.
 
+Detect a second hub where it costs no request. The publisher ends each pull
+request it opens with a hidden comment that names its hub. A hub that reads the
+mark of another one in a source its own store binds stops that source, until
+the operator confirms the owner again. Count only a pull request from a branch the
+publisher names, in the repository itself, opened after the binding and after the
+last confirmation. This is a detection, not an exclusion: it comes after the
+other hub's first publication, and anyone who may edit the pull request can write
+or remove the mark. So a mark may stop a source and never start one.
+
 **In a registry.** Once the operator's configuration names a registry for an
 owner, only the registry counts for that owner. When it is missing, unreadable
 or silent about a source, the hub does not work the source. It never falls back
@@ -438,7 +447,8 @@ after a rename or transfer. A missing file or denied lookup proves
 nothing. Refuse to activate from a registry without these guarantees.
 
 Every entry point, including a fresh clone, checks this record before
-publication. A binding in a hub's store is not visible to it, so a person who
+publication. A binding in a hub's store is not visible to it. It sees only the
+mark on an open pull request, and refuses then. Before that, a person who
 works locally in such a repository must know that the hub works there too. A
 complete source read proving no enrollment permits local work without a hub. A source that has never allowed managed activation
 can establish that fact for its entire namespace. Once enrolled,

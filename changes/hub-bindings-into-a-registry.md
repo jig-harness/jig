@@ -7,3 +7,10 @@
   also when the entry is removed. A command that was stopped is completed by
   running it again. `from-registry <owner> --without-outside-check` goes
   back ([steps](../packages/hub/README.md#tighten-security-later)).
+- A Hub that keeps its bindings itself notices another Hub in the same repository.
+  Each pull request now ends with a hidden comment that names the Hub that opened
+  it. A Hub that reads another one's name stops that repository and shows
+  `another-hub` in `bind-source … list`, until you run `confirm <owner>`. A local
+  run without a Hub is refused when an open pull request carries such a name.
+  This is a detection, not a guarantee
+  ([limits](../packages/hub/README.md#binding-a-source)).

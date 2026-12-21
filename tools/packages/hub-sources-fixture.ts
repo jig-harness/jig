@@ -67,9 +67,11 @@ const repository = (id: number) => ({
 export const pullDelivery = (
   overrides: Record<string, unknown> = {},
   secret: string = SECRETS.github[0],
+  deliveryId = "delivery-1",
 ) =>
   githubDelivery(pullEvent({ repository: repository(REPO_ID), ...overrides }), {
     secret,
+    deliveryId,
   });
 
 /** A signed event about an issue of the bound repository. */

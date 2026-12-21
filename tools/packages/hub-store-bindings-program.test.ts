@@ -5,7 +5,7 @@ import { expect, test } from "bun:test";
 import { copyFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
-import { replied, REPO_ID } from "./hub-intake-fixture.ts";
+import { pullEvent, replied, REPO_ID } from "./hub-intake-fixture.ts";
 import { type Program, withProgram } from "./hub-program-install.ts";
 import { sendRequest } from "./hub-server-wire.ts";
 import {
@@ -234,15 +234,39 @@ test("another Hub's pull request stops the repository until the operator confirm
         const bindSource = (args: string[], code?: number) =>
           administer(["bind-source", ...args], code);
         await bindSource(["bind", REPO]);
-        apis.state.pull = {
-          createdAt: new Date(clock.now() + 60_000).toISOString(),
-          headRefName: "jig/issue-12-1",
-          headRepository: { databaseId: REPO_ID },
-          body: "Says two.\n\n<!-- jig:hub hub-b -->",
+        const showing = async (hub: string) => {
+          apis.state.pull = {
+            createdAt: new Date(clock.now() + 60_000).toISOString(),
+            headRefName: "jig/issue-12-1",
+            headRepository: { databaseId: REPO_ID },
+            body: `Says two.\n\n<!-- jig:hub ${hub} -->`,
+          };
+          const reads = () =>
+            apis.asked.filter((operation) => operation === "JigPull").length;
+          const before = reads();
+          expect(
+            await deliver(
+              webhooks,
+              "github",
+              pullDelivery(
+                {
+                  pull_request: {
+                    ...pullEvent().pull_request,
+                    updated_at: new Date(clock.now()).toISOString(),
+                  },
+                },
+                undefined,
+                `delivery-of-${hub}`,
+              ),
+            ),
+          ).toMatchObject({ status: 202 });
+          await until("a read of the pull request", () => reads() > before);
         };
-        expect(await deliver(webhooks, "github", pullDelivery())).toMatchObject(
-          { status: 202 },
-        );
+        // This Hub's own mark says nothing new.
+        await showing(config.instanceId);
+        expect((await bindSource(["list"]))[0]).toEqual(served);
+        clock.set(1_000);
+        await showing("hub-b");
         let [seen] = await bindSource(["list"]);
         for (
           let looks = 0;
