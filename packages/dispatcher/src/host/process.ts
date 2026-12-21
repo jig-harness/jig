@@ -11,6 +11,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import type { HostClock } from "@jig/protocol/hub-client";
+import { DISPATCHER_SUBGROUP } from "../effects/runtime.ts";
 import type { AgentLimits } from "./memory.ts";
 
 const OUTPUT_LIMIT = 4 << 20;
@@ -83,7 +84,7 @@ export function configureGroups(limits: AgentLimits): void {
   if (!own?.[1]) throw new ProgramFailed("This host has no control groups v2");
   const root = join(GROUPS, own[1]);
   try {
-    const leaf = join(root, "dispatcher");
+    const leaf = join(root, DISPATCHER_SUBGROUP);
     mkdirSync(leaf, { recursive: true });
     writeFileSync(join(leaf, "cgroup.procs"), String(process.pid));
     writeFileSync(join(root, "cgroup.subtree_control"), "+memory +pids");
