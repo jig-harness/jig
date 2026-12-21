@@ -104,7 +104,7 @@ folders. It counts UTF-16 code units, including ` - ` and `when_to_use`
 where present. No runtime documents an aggregate allowance for agent
 descriptions, so a repository can set its own cap with `--agents-total N`,
 where `N` is a positive integer. If the total exceeds the cap, the check
-exits 1 and lists the largest agent entries.
+exits 1 and lists the largest agent entries with their files.
 
 Try it with the pinned Bun runtime:
 

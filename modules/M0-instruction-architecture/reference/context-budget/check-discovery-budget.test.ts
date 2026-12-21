@@ -312,32 +312,36 @@ test("agent files get the per-item caps; a README is not an agent", () => {
 test("the optional agent budget gates the total across agent directories", () => {
   const first = dir();
   const second = dir();
-  writeFileSync(join(first, "one.md"), "---\ndescription: One.\n---\n");
+  const skillRoot = dir();
+  // The astral character is two UTF-16 units and one code point; the skill
+  // beside the agents stays out of the agent total.
+  writeFileSync(join(first, "one.md"), "---\ndescription: One😀.\n---\n");
   writeFileSync(
     join(second, "two.md"),
     "---\ndescription: Two.\nwhen_to_use: abc\n---\n",
   );
-  const args = ["--agents", first, "--agents", second];
+  skill(skillRoot, "s", "A skill description.");
+  const args = ["--skills", skillRoot, "--agents", first, "--agents", second];
 
   const reported = run(args);
   expectSpawnExit(reported, 0);
   expect(reported.output).toContain(
-    "agent descriptions 14 chars (reported, not gated)",
+    "agent descriptions 16 chars (reported, not gated)",
   );
 
-  const at = run([...args, "--agents-total", "14"]);
+  const at = run([...args, "--agents-total", "16"]);
   expectSpawnExit(at, 0);
-  expect(at.output).toContain("agent descriptions 14 / 14 chars");
+  expect(at.output).toContain("agent descriptions 16 / 16 chars");
 
-  const over = run([...args, "--agents-total", "13"]);
+  const over = run([...args, "--agents-total", "15"]);
   expectSpawnExit(over, 1);
-  expect(over.output).toContain("agent descriptions 14 / 13 chars");
+  expect(over.output).toContain("agent descriptions 16 / 15 chars");
   expect(over.output).toContain(
-    "agent description total is 1 chars over 13; largest entries: two 10, one 4",
+    `agent description total is 1 chars over 15; largest entries: two 10 (${join(second, "two.md")}), one 6 (${join(first, "one.md")})`,
   );
 });
 
-test.each(["0", "1.5", "invalid"])(
+test.each(["0", "1.5", "1.00000000000000001", "1e3", "0x10", " 7", "invalid"])(
   "the agent budget rejects an invalid value: %s",
   (value) => {
     const result = run(["--agents", dir(), "--agents-total", value]);
@@ -381,4 +385,5 @@ test("a missing directory or no directory is a usage error", () => {
   expectSpawnExit(skills(join(scratch, "absent")), 2);
   expectSpawnExit(run([]), 2);
   expectSpawnExit(skills(dir(), "--hard", "0"), 2);
+  expectSpawnExit(skills(dir(), "--listing", "8000.0000000000001"), 2);
 });

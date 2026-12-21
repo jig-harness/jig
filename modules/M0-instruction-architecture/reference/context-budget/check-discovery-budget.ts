@@ -377,9 +377,12 @@ class Corpus {
 function budgetsFrom(
   values: Record<string, string | string[] | boolean | undefined>,
 ): Budgets {
+  // Digits only, checked before conversion: Number() would round
+  // "1.00000000000000001" to 1 and accept "1e3", "0x10" or padded values.
   const read = (key: string, fallback?: number): number => {
-    const value = Number(values[key] ?? fallback);
-    if (!Number.isSafeInteger(value) || value <= 0)
+    const text = String(values[key] ?? fallback);
+    const value = Number(text);
+    if (!/^[1-9][0-9]*$/.test(text) || !Number.isSafeInteger(value))
       throw new Error(`--${key} must be a positive integer`);
     return value;
   };
@@ -489,11 +492,15 @@ function summarize(
     );
 }
 
-function largestEntries(items: Item[], field: "listing" | "combined"): string {
+function largestEntries(
+  items: Item[],
+  field: "listing" | "combined",
+  withLabel = false,
+): string {
   return [...items]
     .sort((a, b) => b[field] - a[field])
     .slice(0, 5)
-    .map((i) => `${i.name} ${i[field]}`)
+    .map((i) => `${i.name} ${i[field]}${withLabel ? ` (${i.label})` : ""}`)
     .join(", ");
 }
 
@@ -538,7 +545,7 @@ function report(corpus: Corpus, budgets: Budgets): number {
   const cap = budgets.agentsTotal;
   if (cap !== undefined && agentChars > cap)
     failures.push(
-      `agent description total is ${agentChars - cap} chars over ${cap}; largest entries: ${largestEntries(agents, "combined")}`,
+      `agent description total is ${agentChars - cap} chars over ${cap}; largest entries: ${largestEntries(agents, "combined", true)}`,
     );
   for (const failure of failures) console.error(`FAIL ${failure}`);
   return failures.length ? 1 : 0;
