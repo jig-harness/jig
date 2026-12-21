@@ -326,17 +326,28 @@ produce no warning. A failed history or configured catalog read stops planning.
 ### Publishing
 
 A finished pickup on the hosted Hub opens its draft pull request at once,
-unless it changes a file that can act on a branch push alone — `.github/**`,
-`.config/**`, any `CODEOWNERS` file, any `hooks/`, `.githooks/`, `.husky/` or
-`.lefthook/` directory, `lefthook.yml`/`lefthook.yaml`/`.lefthook.yml`/`.lefthook.yaml`,
-`.pre-commit-config.yaml`, any `action.yml` or `action.yaml`, `.gitmodules`, or
-any symbolic link or submodule — or a path matched by
+unless it changes a file in the publisher's fixed approval list — automation
+and forge files that can act or alter gates on a push or checkout (`.github/**`,
+`.config/**`, any `CODEOWNERS` file, any `action.yml` or `action.yaml`,
+`.gitmodules`, and any symbolic link or submodule) plus checked-in hook paths
+(any `hooks/`, `.githooks/`, `.husky/` or `.lefthook/` directory,
+`lefthook.yml`/`lefthook.yaml`/`.lefthook.yml`/`.lefthook.yaml`, and
+`.pre-commit-config.yaml`) — or a path matched by
 `pull_requests.publish.protected_paths` in `.config/jig.yaml` on the branch the
-pull request goes into. When the key is absent from a readable `.config/jig.yaml`,
-only that fixed list asks for the host owner's approval; when `.config/jig.yaml`
-is missing or cannot be read on the base branch, or the key is malformed, every
-changed file asks for approval. `pull_requests.merge.protected_paths` guards
-merges only and does not affect publishing.
+pull request goes into. Repositories whose branch-push workflows invoke
+additional scripts or local action helper files outside those paths should list
+them in `pull_requests.publish.protected_paths`.
+
+The publisher reads the committed regular file `.config/jig.yaml` on the base
+branch directly (never from the user layer or environment overrides). When
+`pull_requests.publish.protected_paths` is absent from a readable file, only
+the fixed list asks for the host owner's approval; when `.config/jig.yaml` is
+missing, a symlink, larger than 65,536 characters, or unreadable, or when
+`pull_requests` / `pull_requests.publish` has an unknown key, a `null`, more
+than 128 patterns, or a pattern that is empty, longer than 512 characters or
+malformed, every changed file asks for approval.
+`pull_requests.merge.protected_paths` guards merges only and does not affect
+publishing.
 
 | Field | Type | Default | Read by | What it is |
 |-------|------|---------|---------|------------|

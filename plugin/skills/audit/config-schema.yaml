@@ -182,6 +182,7 @@ strict:
   - changelog
   - changelog.release
   - pull_requests
+  - pull_requests.publish
   - issue_tracker.states
   - issue_tracker.labels
   - issue_tracker.github
@@ -238,6 +239,9 @@ null_refused:
   - reflection.classes
   - reflection.classes_from
   - gates.single_file_test_cap
+  - pull_requests
+  - pull_requests.publish
+  - pull_requests.publish.protected_paths
 
 # Sections a skill refuses outright, with what to do instead.
 refused:

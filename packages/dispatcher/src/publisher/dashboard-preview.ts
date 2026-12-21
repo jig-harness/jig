@@ -5,7 +5,8 @@ import type { ChangedFile, gitRepository } from "./git.ts";
 import { PublicationProblem } from "./problem.ts";
 import type { Prepared } from "./publications.ts";
 
-/** Files that can run code or alter a gate on a branch push alone. */
+/** Fixed approval list: files that can act on a push/checkout or alter gates,
+ * plus common checked-in git hook paths. */
 const alwaysProtected = [
   new Bun.Glob(".github/**"),
   new Bun.Glob(".config/**"),
@@ -21,23 +22,91 @@ const alwaysProtected = [
   new Bun.Glob(".gitmodules"),
 ];
 
+/** Known keys under `pull_requests` in `.config/jig.yaml`; unknown keys fail
+ * closed so a misspelling like `pubish` never falls back to unguarded. */
+export const PULL_REQUEST_KEYS = [
+  "publish",
+  "merge",
+  "stacking",
+  "max_stack_depth",
+  "open_as",
+  "mark_ready",
+  "branch_name",
+  "issue_link",
+  "size_budget",
+  "labels",
+  "labels_from_issue",
+  "reviewers_from_issue",
+  "title_format",
+  "title_pattern",
+  "base_rules",
+  "commit_prefix",
+  "trusted_automation",
+] as const;
+
+const KNOWN_PULL_REQUEST_KEYS: ReadonlySet<string> = new Set(PULL_REQUEST_KEYS);
+const MAX_BRACE_DEPTH = 16;
+
 const isMapping = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
+
+function validCharClass(pattern: string, open: number): number {
+  const invert = pattern[open + 1] === "!" || pattern[open + 1] === "^";
+  const start = invert ? open + 2 : open + 1;
+  const close = pattern.indexOf("]", start);
+  if (close <= start) return -1;
+  const body = pattern.slice(start, close);
+  for (let i = 0; i + 2 < body.length; i++) {
+    if (body[i + 1] !== "-") continue;
+    if (body.charCodeAt(i) > body.charCodeAt(i + 2)) return -1;
+    i += 2;
+  }
+  return close;
+}
+
+function validGlobText(pattern: unknown): pattern is string {
+  return (
+    typeof pattern === "string" &&
+    pattern.trim() !== "" &&
+    pattern.length <= 512 &&
+    pattern.isWellFormed() &&
+    !/[\p{C}\uFFFD]/u.test(pattern)
+  );
+}
+
+function stepBrace(ch: string, braces: number): number {
+  if (ch === "{") return braces + 1 > MAX_BRACE_DEPTH ? -1 : braces + 1;
+  return ch === "}" ? braces - 1 : braces;
+}
+
+/** Whether `pattern` is a well-formed glob string that will not silently fail
+ * open when compiled by `Bun.Glob`. */
+function validGlob(pattern: unknown): pattern is string {
+  if (!validGlobText(pattern)) return false;
+  let braces = 0;
+  for (let i = 0; i < pattern.length; i++) {
+    const ch = pattern[i] ?? "";
+    if (ch === "[") {
+      const close = validCharClass(pattern, i);
+      if (close < 0) return false;
+      i = close;
+      continue;
+    }
+    braces = stepBrace(ch, braces);
+    if (braces < 0) return false;
+  }
+  return braces === 0;
+}
 
 function parsePatterns(patterns: unknown): Bun.Glob[] | undefined {
   if (patterns === undefined) return [];
   if (
     !Array.isArray(patterns) ||
     patterns.length > 128 ||
-    !patterns.every(
-      (pattern) =>
-        typeof pattern === "string" &&
-        pattern.trim() !== "" &&
-        pattern.length <= 512,
-    )
+    !patterns.every(validGlob)
   )
     return undefined;
-  return patterns.map((pattern: string) => new Bun.Glob(pattern));
+  return patterns.map((pattern) => new Bun.Glob(pattern));
 }
 
 function configuredProtection(text: string | undefined) {
@@ -46,10 +115,21 @@ function configuredProtection(text: string | undefined) {
     const config = Bun.YAML.parse(text);
     if (!isMapping(config)) return undefined;
     if (config.pull_requests === undefined) return [];
-    if (!isMapping(config.pull_requests)) return undefined;
-    if (config.pull_requests.publish === undefined) return [];
-    if (!isMapping(config.pull_requests.publish)) return undefined;
-    return parsePatterns(config.pull_requests.publish.protected_paths);
+    if (
+      !isMapping(config.pull_requests) ||
+      !Object.keys(config.pull_requests).every((key) =>
+        KNOWN_PULL_REQUEST_KEYS.has(key),
+      )
+    )
+      return undefined;
+    const { publish } = config.pull_requests;
+    if (publish === undefined) return [];
+    if (
+      !isMapping(publish) ||
+      !Object.keys(publish).every((key) => key === "protected_paths")
+    )
+      return undefined;
+    return parsePatterns(publish.protected_paths);
   } catch (error) {
     if (error instanceof SyntaxError) return undefined;
     throw error;

@@ -173,6 +173,7 @@ import {
   DEFAULT_MINUTES,
   MOST_MINUTES,
 } from "../../../../packages/dispatcher/src/host/setup.ts";
+import { PULL_REQUEST_KEYS } from "../../../../packages/dispatcher/src/publisher/dashboard-preview.ts";
 import { DEFAULT_SETUP_TIMEOUT_SEC } from "../../../../plugin/shared/repo-commands.ts";
 import { runScript } from "./helpers.ts";
 
@@ -1001,6 +1002,25 @@ test("pull_requests.publish.protected_paths is a repository-only list of globs",
       schema,
     ).map((f) => `${f.id}:${f.severity}`),
   ).toEqual(["type:pull_requests.publish.protected_paths:error"]);
+  expect(
+    checkConfig(
+      { pull_requests: { publish: { protected_path: ["scripts/ci/**"] } } },
+      schema,
+    ).map((f) => `${f.id}:${f.severity}`),
+  ).toEqual(["unknown:pull_requests.publish.protected_path:error"]);
+  for (const [config, expected] of [
+    [{ pull_requests: null }, "null:pull_requests:error"],
+    [{ pull_requests: { publish: null } }, "null:pull_requests.publish:error"],
+    [
+      { pull_requests: { publish: { protected_paths: null } } },
+      "null:pull_requests.publish.protected_paths:error",
+    ],
+  ] as const) {
+    expect(
+      checkConfig(config, schema).map((f) => `${f.id}:${f.severity}`),
+    ).toEqual([expected]);
+  }
+  expect([...PULL_REQUEST_KEYS].sort()).toEqual([...KNOWN_KEYS].sort());
 });
 
 test("dispatch.person accepts only usable recipient logins", () => {

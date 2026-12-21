@@ -233,9 +233,36 @@ test.each([
     "pull_requests: { publish: { protected_paths: README.md } }\n",
   ],
   ["a null publish section", "pull_requests: { publish: null }\n"],
+  [
+    "an unknown key under publish",
+    "pull_requests: { publish: { protected_path: [README.md] } }\n",
+  ],
+  [
+    "an unknown key under pull_requests",
+    "pull_requests: { pubish: { protected_paths: [README.md] } }\n",
+  ],
+  [
+    "a malformed glob in publish.protected_paths",
+    'pull_requests: { publish: { protected_paths: ["{a,b"] } }\n',
+  ],
 ])("%s protects every file", async (_name, policy) => {
   await using host = publisherScratch();
   await waitsForApproval(host, withPolicy(host, policy));
+});
+
+test("a symlink at .config/jig.yaml protects every file even if its target parses as YAML", async () => {
+  await using host = publisherScratch();
+  const top = host.remote.git("rev-parse", "--show-toplevel").trim();
+  mkdirSync(join(top, ".config"), { recursive: true });
+  symlinkSync("a: b", join(top, POLICY));
+  host.remote.git("add", POLICY);
+  host.remote.git("commit", "--quiet", "-m", "symlink policy");
+  const baseSha = host.remote.git("rev-parse", "HEAD").trim();
+  host.remote.git("push", "--quiet", "origin", "main");
+  await waitsForApproval(
+    host,
+    host.request(host.propose(host.patch()), { baseSha }),
+  );
 });
 
 test("a base branch without a policy protects every file", async () => {

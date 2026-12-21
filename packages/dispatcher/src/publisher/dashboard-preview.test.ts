@@ -107,6 +107,13 @@ test("malformed or missing publish policy protects every changed file", () => {
     "pull_requests: { publish: { protected_paths: README.md } }\n",
     "pull_requests: { publish: { protected_paths: [''] } }\n",
     "pull_requests: { publish: { protected_paths: ['   '] } }\n",
+    "pull_requests: { pubish: { protected_paths: ['src/**'] } }\n",
+    "pull_requests: { publish: { protected_path: ['src/**'] } }\n",
+    "pull_requests: { publish: { protected_paths: ['[unclosed'] } }\n",
+    "pull_requests: { publish: { protected_paths: ['{a,b'] } }\n",
+    "pull_requests: { publish: { protected_paths: ['a,b}'] } }\n",
+    "pull_requests: { publish: { protected_paths: ['[z-a]'] } }\n",
+    "pull_requests: { publish: { protected_paths: ['[]'] } }\n",
   ]) {
     expect(protectedPaths(files, bad)).toEqual(["README.md", "src/app.ts"]);
   }
