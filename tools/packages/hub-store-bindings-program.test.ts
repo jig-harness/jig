@@ -2,10 +2,16 @@
 // or a team in the Hub's own store, a restart keeps the binding, and a restore
 // pauses its owner until the operator confirms that no other Hub serves it.
 import { expect, test } from "bun:test";
-import { copyFileSync, rmSync } from "node:fs";
+import { copyFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { pullEvent, replied, REPO_ID } from "./hub-intake-fixture.ts";
+import {
+  LINEAR_READ_KEY,
+  startStandInWorld,
+  TEAM_ENG_ID,
+  TEAM_ENG_KEY,
+} from "./hub-linear-bind-source-fixture.ts";
 import { type Program, withProgram } from "./hub-program-install.ts";
 import { sendRequest } from "./hub-server-wire.ts";
 import {
@@ -476,5 +482,91 @@ test("a team bound without a registry works for the repository it is mapped to, 
       await bindSource(["bind", TEAM]);
       await team("served");
     }, mappedTo("1002"));
+  });
+}, 60_000);
+
+test("a team bound without a registry is checked against Linear by asking the running Hub", async () => {
+  await withProgram(async (program) => {
+    const { cwd, config, clock, run, runBeside, serve, enrollment } = program;
+    await using apis = await openSources(config.instanceId);
+    await using workspace = startStandInWorld();
+    apis.state.rest = absent;
+    const { linear, ...others } = withoutRegistry(cwd);
+    const tokenFile = join(cwd, "linear-read-token");
+    writeFileSync(tokenFile, `${LINEAR_READ_KEY}\n`, { mode: 0o600 });
+    const sources = {
+      ...others,
+      linear: {
+        ...linear,
+        tokenFile,
+        teamIds: [TEAM_ENG_ID],
+        teamRepositories: { [TEAM_ENG_ID]: String(REPO_ID) },
+        pickupLabel: "ready-for-hub",
+      },
+    };
+    const start = { ...apis.start, overrides: { sources, ...logIn(config) } };
+    run("provision", start.overrides);
+    const check = () =>
+      runBeside(
+        "bind-source",
+        { ...start, env: { JIG_TEST_SOURCES_URL: workspace.url } },
+        ["check", TEAM_ENG_KEY, "--json"],
+      );
+    const checked = async () => {
+      const ended = await check();
+      expectSpawnExit(ended, 0, "bind-source check");
+      expect(ended.stdout + ended.stderr).not.toContain(LINEAR_READ_KEY);
+      return JSON.parse(ended.stdout).binding;
+    };
+    const stopped = await check();
+    expectSpawnExit(stopped, 1, "bind-source check without a Hub");
+    expect(stopped.stderr).toStartWith("hub-unreachable: ");
+
+    clock.set(-HOLD_MS);
+    await serve(async ({ host }) => {
+      clock.set(0);
+      const bindSource = (...args: string[]) =>
+        enrollment(host).administer(["bind-source", ...args]);
+      const none = {
+        mode: "unmanaged",
+        authorityGeneration: 0,
+        boundToThisHub: false,
+      };
+      expect(await checked()).toMatchObject({ team: none, repository: none });
+      await bindSource("bind", REPO);
+      await bindSource("bind", TEAM_ENG_ID);
+      const bound = {
+        mode: "managed",
+        pinnedInstanceId: config.instanceId,
+        authorityGeneration: 1,
+        boundToThisHub: true,
+      };
+      expect(await checked()).toMatchObject({ team: bound, repository: bound });
+    }, start);
+
+    // The team was bound for another repository than it is mapped to now.
+    const other = sources.github.repositories.map((repository) => ({
+      ...repository,
+      name: "other",
+      repositoryId: "1002",
+    }));
+    const moved = {
+      ...sources,
+      github: {
+        ...sources.github,
+        repositories: [...sources.github.repositories, ...other],
+      },
+      linear: {
+        ...sources.linear,
+        teamRepositories: { [TEAM_ENG_ID]: "1002" },
+      },
+    };
+    start.overrides = { sources: moved, ...logIn(config) };
+    await serve(async () => {
+      const drifted = await check();
+      expectSpawnExit(drifted, 1, "bind-source check of a changed mapping");
+      expect(drifted.stderr).toContain(`remove ${TEAM_ENG_ID} && bind-source`);
+      expect(drifted.stderr).not.toContain("--drained");
+    }, start);
   });
 }, 60_000);

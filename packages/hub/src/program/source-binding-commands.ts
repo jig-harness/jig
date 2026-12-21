@@ -2,6 +2,7 @@
 // repository or tracker team in this Hub's own store, end a binding, list who
 // serves what, and confirm an owner after a restore. An owner with a registry
 // keeps its bindings there, and no command here changes one.
+import type { TrackerBinding } from "../core/source-bindings/mode-record.ts";
 import { isRefusal, type Refusal } from "../core/source-bindings/refusals.ts";
 import { CONVENTION_REPOSITORY } from "../core/source-bindings/registry-location.ts";
 import type { SourceSubject } from "../core/source-bindings/subjects.ts";
@@ -117,6 +118,13 @@ export const unconfirmedOwners = (
   ),
 ];
 
+/** What the running Hub knows of one source's binding. */
+export interface KnownBinding {
+  readonly isBound: boolean;
+  readonly authorityGeneration: number;
+  readonly trackerBinding?: TrackerBinding;
+}
+
 export function createSourceBindingCommands(options: SourceBindingOptions) {
   const { config, storage, instanceId, scope, onChange } = options;
   const sources = namedSources(config);
@@ -128,8 +136,7 @@ export function createSourceBindingCommands(options: SourceBindingOptions) {
       throw new RefusedCommand(REGISTRY_REQUIRED, registryHint(named.owner));
   }
 
-  /** A configured source whose binding may be in the store. */
-  function sourceOf(name: string): NamedSource {
+  function configured(name: string): NamedSource {
     const wanted = name.toLowerCase();
     const found = sources.find(({ source }) => source.toLowerCase() === wanted);
     if (!found)
@@ -137,6 +144,12 @@ export function createSourceBindingCommands(options: SourceBindingOptions) {
         "not-found",
         "the configuration names no such repository or team",
       );
+    return found;
+  }
+
+  /** A configured source whose binding may be in the store. */
+  function sourceOf(name: string): NamedSource {
+    const found = configured(name);
     if (inNamedRegistry(config, found.subject))
       throw new RefusedCommand(
         "registry-in-use",
@@ -274,6 +287,30 @@ export function createSourceBindingCommands(options: SourceBindingOptions) {
         storage.removeSource({ subject, instanceId, actor }),
       );
       return now(named);
+    },
+    /** Who may work one source, and at which generation, wherever that is
+     * written. */
+    async read(name: string): Promise<KnownBinding> {
+      const named = configured(name);
+      const answer = await scope.check(named.subject);
+      if (answer.kind === "unavailable")
+        throw new RefusedCommand(
+          answer.cause,
+          `nobody can say now which Hub works ${named.source}. See bind-source <configuration> list`,
+        );
+      // The store's record also shows a team that waits because it is mapped to
+      // another repository now. Of a registry only the answer is known here.
+      const kept = inNamedRegistry(config, named.subject)
+        ? undefined
+        : stored(named)?.record;
+      const known = kept ?? (answer.kind === "served" ? answer : undefined);
+      return {
+        isBound: kept ? kept.mode === "managed" : answer.kind === "served",
+        authorityGeneration: known?.authorityGeneration ?? 0,
+        ...(known?.trackerBinding
+          ? { trackerBinding: known.trackerBinding }
+          : {}),
+      };
     },
     /** Who serves each configured source now, and where that is written. */
     list: () =>

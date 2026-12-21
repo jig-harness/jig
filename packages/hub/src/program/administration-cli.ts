@@ -7,7 +7,7 @@ import { userInfo } from "node:os";
 import { parseArgs } from "node:util";
 import { administrationSocket } from "./administration-channel.ts";
 import { type Answer, carryOver } from "./carry-over.ts";
-import { readConfig } from "./config.ts";
+import { type ProvisionConfig, readConfig } from "./config.ts";
 import { checked, diagnostic, Refusal } from "./failure.ts";
 import type { CarryOver } from "./registry-moves.ts";
 import { ROLLOUT_OPTIONS, rolloutMessage } from "./rollout-cli.ts";
@@ -201,6 +201,17 @@ async function ask(databasePath: string, message: object) {
   return answer as Answer;
 }
 
+/** Ask the Hub of this configuration. Only its own operator can. */
+export const askHub = (
+  { storage }: Pick<ProvisionConfig, "storage">,
+  message: object,
+) =>
+  ask(storage.databasePath, {
+    ...message,
+    instanceId: storage.instance.instanceId,
+    actor: userInfo().username,
+  });
+
 /** Text for a terminal. Another machine chose some of the names in it, so every
  * character that could steer or disguise what the terminal shows is escaped. */
 const printable = (value: string) =>
@@ -222,12 +233,7 @@ async function answerTo(command: Command, args: string[]): Promise<Answer> {
   const { message, tokenFile } = checked("invalid-configuration", () =>
     commandMessage(command, rest),
   );
-  const send = () =>
-    ask(storage.databasePath, {
-      ...message,
-      instanceId: storage.instance.instanceId,
-      actor: userInfo().username,
-    });
+  const send = () => askHub({ storage }, message);
   if (!tokenFile || !sources) return await send();
   return await carryOver(sources, tokenFile, async () => {
     const said = await send();

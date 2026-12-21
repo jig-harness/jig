@@ -84,6 +84,8 @@ const commands: Readonly<
     bindingsOf(operations).bind(text(input, "target"), text(input, "actor")),
   "bind-source-remove": (operations, input) =>
     bindingsOf(operations).remove(text(input, "target"), text(input, "actor")),
+  "bind-source-read": (operations, input) =>
+    bindingsOf(operations).read(text(input, "target")),
   "bind-source-list": (operations) => bindingsOf(operations).list(),
   "bind-source-confirm": (operations, input) =>
     bindingsOf(operations).confirm(text(input, "target"), text(input, "actor")),

@@ -1806,7 +1806,8 @@ this Hub is reused for five seconds. An outage is never kept as an answer.
 #### Binding and checking Linear teams in a registry
 
 Without a registry, [one command](#binding-a-source) binds a team in the running
-Hub, and the commands below do not apply. When a named registry holds the Linear
+Hub. Of the commands below only `check` applies then: it asks the running Hub for
+the binding, and changes nothing. When a named registry holds the Linear
 organization, `bind-source` inspects and manages its team bindings in that
 registry, using the Linear read token alone (it never
 reads a Linear write key and never sends Linear mutations):
@@ -1829,8 +1830,8 @@ bun --no-env-file --no-install main.js bind-source hub.json list
 bun --no-env-file --no-install main.js bind-source hub.json remove "$team" --registry-token "$registry_token_file" --drained
 ```
 
-With `--publisher`, `--registry-token`, `--dry-run` or `--drained`, and for
-`check`, the command only ever works on the registry. `list` shows the
+With `--registry-token`, `--dry-run` or `--drained`, `bind` and `remove` only ever
+work on the registry, and so does `bind` with `--publisher`. `list` shows the
 registry's records when a named registry holds every configured source, and
 otherwise asks the running Hub.
 

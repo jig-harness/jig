@@ -8,7 +8,7 @@ import {
 } from "./sources-config.ts";
 
 /** Whether a registry that the configuration names holds the teams' bindings. */
-const teamsInRegistry = (sources: SourcesConfig): boolean =>
+export const teamsInRegistry = (sources: SourcesConfig): boolean =>
   sources.linear !== undefined &&
   inNamedRegistry(sources, {
     kind: "tracker",
