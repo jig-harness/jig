@@ -22,6 +22,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, posix, resolve } from "node:path";
@@ -67,57 +68,110 @@ const POSTGRES_FIXTURE_SOURCES: Readonly<Record<string, ReadonlySet<string>>> =
 /** Dual-backend helpers that fall back to SQLite when JIG_HUB_POSTGRES_TEST_URL is unset. */
 const DUAL_BACKEND_FIXTURES = new Set(["tools/packages/hub-offers-fixture.ts"]);
 
-const IMPLIED_EXTENSIONS = ["", ".ts", ".tsx", ".mts", "/index.ts"];
+const IMPLIED_EXTENSIONS = [
+  "",
+  ".ts",
+  ".tsx",
+  ".mts",
+  ".cts",
+  ".js",
+  ".jsx",
+  ".mjs",
+  ".cjs",
+  "/index.ts",
+  "/index.tsx",
+  "/index.mts",
+  "/index.js",
+  "/index.jsx",
+  "/index.mjs",
+];
 
 const PG_URL_ENV = "JIG_HUB_POSTGRES_TEST_URL";
 const RECOVERY_GATE_PREFIX = "tools/packages/hub-recovery-gate/";
-const PACKAGES_TOOLS_PREFIX = "tools/packages/";
 
 const isIdent = (node: unknown, name: string): boolean =>
   isRecord(node) && node.type === "Identifier" && node.name === name;
 
-const isEnvObject = (node: unknown): boolean =>
-  isRecord(node) &&
-  node.type === "MemberExpression" &&
-  !node.computed &&
-  (isIdent(node.object, "process") || isIdent(node.object, "Bun")) &&
-  isIdent(node.property, "env");
+const propKeyName = (node: unknown, computed: boolean): string | undefined => {
+  if (!isRecord(node)) return undefined;
+  if (computed) return node.type === "Literal" ? String(node.value) : undefined;
+  if (node.type === "Identifier" && typeof node.name === "string")
+    return node.name;
+  if (node.type === "Literal") return String(node.value);
+  return undefined;
+};
 
-const isPgProperty = (
-  node: Record<string, unknown>,
-  computed: boolean,
-): boolean =>
-  computed
-    ? node.type === "Literal" && node.value === PG_URL_ENV
-    : isIdent(node, PG_URL_ENV);
-
-/** Whether `node` reads `JIG_HUB_POSTGRES_TEST_URL` via member access or destructuring of `process.env` / `Bun.env`. */
-function isPostgresEnvRead(node: Record<string, unknown>): boolean {
+const isEnvObject = (
+  node: unknown,
+  envAliases: ReadonlySet<string>,
+): boolean => {
   if (
-    node.type === "MemberExpression" &&
-    isEnvObject(node.object) &&
-    isRecord(node.property)
+    isRecord(node) &&
+    node.type === "Identifier" &&
+    typeof node.name === "string" &&
+    envAliases.has(node.name)
   )
-    return isPgProperty(node.property, Boolean(node.computed));
+    return true;
+  if (!isRecord(node) || node.type !== "MemberExpression") return false;
+  const root = isIdent(node.object, "process") || isIdent(node.object, "Bun");
+  return root && propKeyName(node.property, Boolean(node.computed)) === "env";
+};
+
+const hasPatternKey = (
+  pattern: Record<string, unknown>,
+  wanted: ReadonlySet<string>,
+): boolean =>
+  pattern.type === "ObjectPattern" &&
+  Array.isArray(pattern.properties) &&
+  pattern.properties.some(
+    (p) =>
+      isRecord(p) &&
+      p.type === "Property" &&
+      wanted.has(propKeyName(p.key, Boolean(p.computed)) ?? ""),
+  );
+
+const PG_URL_KEYS = new Set([PG_URL_ENV]);
+
+/** Collect top-level / local aliases bound directly to `process.env` or `Bun.env`. */
+function collectEnvAliases(node: unknown, aliases: Set<string>): void {
+  if (Array.isArray(node)) {
+    for (const item of node) collectEnvAliases(item, aliases);
+    return;
+  }
+  if (!isRecord(node)) return;
   if (
     node.type === "VariableDeclarator" &&
-    isEnvObject(node.init) &&
     isRecord(node.id) &&
-    node.id.type === "ObjectPattern" &&
-    Array.isArray(node.id.properties)
+    node.id.type === "Identifier" &&
+    typeof node.id.name === "string" &&
+    isEnvObject(node.init, aliases)
   ) {
-    return node.id.properties.some(
-      (p) =>
-        isRecord(p) &&
-        p.type === "Property" &&
-        isRecord(p.key) &&
-        isPgProperty(p.key, Boolean(p.computed)),
-    );
+    aliases.add(node.id.name);
   }
-  return false;
+  for (const val of Object.values(node)) collectEnvAliases(val, aliases);
 }
 
-/** Resolve a relative specifier (including extensionless imports) to a repo-relative posix path. */
+/** Whether `node` reads `JIG_HUB_POSTGRES_TEST_URL` via member access or destructuring of `process.env` / `Bun.env` (or an alias). */
+function isPostgresEnvRead(
+  node: Record<string, unknown>,
+  envAliases: ReadonlySet<string>,
+): boolean {
+  if (node.type === "MemberExpression" && isEnvObject(node.object, envAliases))
+    return propKeyName(node.property, Boolean(node.computed)) === PG_URL_ENV;
+  return (
+    node.type === "VariableDeclarator" &&
+    isEnvObject(node.init, envAliases) &&
+    isRecord(node.id) &&
+    hasPatternKey(node.id, PG_URL_KEYS)
+  );
+}
+
+const JS_TS_MODULE = /\.(?:[cm]?[jt]s|[jt]sx)$/i;
+
+const isRegularFile = (path: string): boolean =>
+  statSync(path, { throwIfNoEntry: false })?.isFile() ?? false;
+
+/** Resolve a relative JS/TS specifier (including extensionless & directory index imports) to a repo-relative posix file path. */
 function resolveRelative(
   root: string,
   rel: string,
@@ -126,11 +180,13 @@ function resolveRelative(
   if (!spec.startsWith(".")) return undefined;
   const base = dirname(rel).replaceAll("\\", "/");
   const joined = posix.normalize(`${base}/${spec}`);
+  if (joined.startsWith("..")) return undefined;
   for (const ext of IMPLIED_EXTENSIONS) {
     const candidate = `${joined}${ext}`;
-    if (existsSync(join(root, candidate))) return candidate;
+    if (isRegularFile(join(root, candidate)))
+      return JS_TS_MODULE.test(candidate) ? candidate : undefined;
   }
-  return joined;
+  return undefined;
 }
 
 const isModuleLink = (stmt: Record<string, unknown>): boolean =>
@@ -209,55 +265,92 @@ function inspectImports(
   return { directHit, namespaces };
 }
 
-/** Whether `node` accesses `ns.<wanted>` for a tracked namespace alias. */
+/** Collect dynamic `import("./...")` literal specifiers anywhere in `node`. */
+function collectDynamicImports(
+  root: string,
+  rel: string,
+  node: unknown,
+  out: string[],
+): void {
+  if (Array.isArray(node)) {
+    for (const item of node) collectDynamicImports(root, rel, item, out);
+    return;
+  }
+  if (!isRecord(node)) return;
+  if (
+    node.type === "ImportExpression" &&
+    isRecord(node.source) &&
+    node.source.type === "Literal" &&
+    typeof node.source.value === "string"
+  ) {
+    const target = resolveRelative(root, rel, node.source.value);
+    if (target) out.push(target);
+  }
+  for (const val of Object.values(node))
+    collectDynamicImports(root, rel, val, out);
+}
+
+/** Whether `node` accesses `ns.<wanted>` or destructures `{ <wanted> } = ns` for a tracked namespace alias. */
 function isNamespaceAccess(
   node: Record<string, unknown>,
   namespaces: ReadonlyMap<string, ReadonlySet<string>>,
 ): boolean {
-  if (node.type !== "MemberExpression" || !isRecord(node.object)) return false;
-  if (node.object.type !== "Identifier" || typeof node.object.name !== "string")
-    return false;
-  const wanted = namespaces.get(node.object.name);
-  if (!wanted || !isRecord(node.property)) return false;
-  const key = node.computed
-    ? node.property.type === "Literal"
-      ? String(node.property.value)
-      : ""
-    : node.property.type === "Identifier"
-      ? String(node.property.name)
-      : "";
-  return wanted.has(key);
+  if (
+    node.type === "MemberExpression" &&
+    isRecord(node.object) &&
+    node.object.type === "Identifier" &&
+    typeof node.object.name === "string"
+  ) {
+    const wanted = namespaces.get(node.object.name);
+    const key = propKeyName(node.property, Boolean(node.computed));
+    return Boolean(wanted && key && wanted.has(key));
+  }
+  if (
+    node.type === "VariableDeclarator" &&
+    isRecord(node.init) &&
+    node.init.type === "Identifier" &&
+    typeof node.init.name === "string" &&
+    isRecord(node.id)
+  ) {
+    const wanted = namespaces.get(node.init.name);
+    return Boolean(wanted && hasPatternKey(node.id, wanted));
+  }
+  return false;
 }
 
 /** Whether `node` reads `JIG_HUB_POSTGRES_TEST_URL` or accesses a tracked namespace fixture. */
 function hasEnvOrNamespaceUsage(
   node: unknown,
   namespaces: ReadonlyMap<string, ReadonlySet<string>>,
+  envAliases: ReadonlySet<string>,
 ): boolean {
   if (Array.isArray(node))
-    return node.some((n) => hasEnvOrNamespaceUsage(n, namespaces));
+    return node.some((n) => hasEnvOrNamespaceUsage(n, namespaces, envAliases));
   if (!isRecord(node)) return false;
   return (
-    isPostgresEnvRead(node) ||
+    isPostgresEnvRead(node, envAliases) ||
     isNamespaceAccess(node, namespaces) ||
-    Object.values(node).some((v) => hasEnvOrNamespaceUsage(v, namespaces))
+    Object.values(node).some((v) =>
+      hasEnvOrNamespaceUsage(v, namespaces, envAliases),
+    )
   );
 }
 
-/** Non-type local relative imports/re-exports under `tools/packages/` excluding root/dual-backend fixtures. */
+/** Non-type local relative imports/re-exports/dynamic imports excluding root/dual-backend fixtures. */
 function localPackageImports(
   root: string,
+  rel: string,
+  program: Record<string, unknown>,
   links: ReadonlyArray<{ stmt: Record<string, unknown>; target: string }>,
 ): string[] {
-  return links
-    .map(({ target }) => target)
-    .filter(
-      (target) =>
-        target.startsWith(PACKAGES_TOOLS_PREFIX) &&
-        !(target in POSTGRES_FIXTURE_SOURCES) &&
-        !DUAL_BACKEND_FIXTURES.has(target) &&
-        existsSync(join(root, target)),
-    );
+  const targets = links.map(({ target }) => target);
+  collectDynamicImports(root, rel, program, targets);
+  return targets.filter(
+    (target) =>
+      !(target in POSTGRES_FIXTURE_SOURCES) &&
+      !DUAL_BACKEND_FIXTURES.has(target) &&
+      isRegularFile(join(root, target)),
+  );
 }
 
 /** Parse a TypeScript/JavaScript source file, recording syntax errors into `parseErrors`. */
@@ -295,10 +388,12 @@ function requiresPostgres(
     links,
     POSTGRES_FIXTURE_SOURCES,
   );
+  const envAliases = new Set<string>();
+  collectEnvAliases(program, envAliases);
   const hit =
     directHit ||
-    hasEnvOrNamespaceUsage(program, namespaces) ||
-    localPackageImports(root, links).some((dep) =>
+    hasEnvOrNamespaceUsage(program, namespaces, envAliases) ||
+    localPackageImports(root, rel, program, links).some((dep) =>
       requiresPostgres(root, dep, memo, parseErrors, false, visiting),
     );
   if (!direct) memo.set(rel, hit);
@@ -493,18 +588,37 @@ function validatePackagesStrategy(
     );
 }
 
-function validatePostgresSetupStep(
+function validateInstallStep(
   steps: readonly WorkflowStep[],
   problems: string[],
 ): number {
   const installIdx = steps.findIndex((s) => s.id === "install");
+  if (installIdx < 0) {
+    problems.push("packages job has no 'install' step");
+    return -1;
+  }
+  const install = steps[installIdx];
+  if (install?.if !== undefined)
+    problems.push(
+      "packages install step must run unconditionally on all shards",
+    );
+  if (install?.["continue-on-error"] !== undefined)
+    problems.push("packages install step must not set continue-on-error");
+  return installIdx;
+}
+
+function validatePostgresSetupStep(
+  steps: readonly WorkflowStep[],
+  problems: string[],
+): number {
+  const installIdx = validateInstallStep(steps, problems);
   const pgIdx = steps.findIndex((s) => s.id === "hub-postgres");
   if (pgIdx < 0) {
     problems.push("packages job has no 'hub-postgres' step");
     return -1;
   }
   const pg = steps[pgIdx];
-  if (installIdx < 0 || pgIdx <= installIdx)
+  if (installIdx >= 0 && pgIdx <= installIdx)
     problems.push("hub-postgres step must run after install");
   if (pg?.["continue-on-error"] !== undefined)
     problems.push("hub-postgres step must not set continue-on-error");
@@ -512,8 +626,14 @@ function validatePostgresSetupStep(
   if (pg?.if !== expectedIf)
     problems.push(`hub-postgres if must be ${expectedIf}`);
   const lines = shellLines(pg?.run);
-  if (!lines.some((l) => l.includes("tools/packages/start-hub-postgres.sh")))
-    problems.push("hub-postgres step must execute start-hub-postgres.sh");
+  if (
+    lines.length !== 2 ||
+    lines[0] !== "url=$(tools/packages/start-hub-postgres.sh)" ||
+    lines[1] !== 'echo "url=$url" >> "$GITHUB_OUTPUT"'
+  )
+    problems.push(
+      "hub-postgres step must run start-hub-postgres.sh and write url to GITHUB_OUTPUT",
+    );
   const env = isRecord(pg?.env) ? pg.env : {};
   if (
     !/^[0-9][0-9.]*-alpine@sha256:[0-9a-f]{64}$/.test(
@@ -524,6 +644,8 @@ function validatePostgresSetupStep(
   return pgIdx;
 }
 
+const PG_URL_GUARD_LINE = /^:\s*"\$\{JIG_HUB_POSTGRES_TEST_URL:\?[^}]+\}"$/;
+
 function validatePhaseStep(
   steps: readonly WorkflowStep[],
   pgIdx: number,
@@ -532,29 +654,35 @@ function validatePhaseStep(
   problems: string[],
 ): void {
   const expectedCmd = `bun tools/packages/ci-shards.ts --run "$PACKAGE_SHARD" --phase ${kind}`;
-  const idx = steps.findIndex((s) => shellLines(s.run).includes(expectedCmd));
-  if (idx < 0) {
-    problems.push(`packages job has no step executing '${expectedCmd}'`);
+  const matches = steps
+    .map((step, idx) => ({ step, idx, lines: shellLines(step.run) }))
+    .filter(({ lines }) => lines.includes(expectedCmd));
+  if (matches.length !== 1) {
+    problems.push(
+      `packages job must have exactly one step executing '${expectedCmd}' (found ${matches.length})`,
+    );
     return;
   }
-  const step = steps[idx];
+  const found = matches[0];
+  if (!found) return;
+  const { step, idx, lines } = found;
   if (pgIdx >= 0 && idx <= pgIdx)
     problems.push(`packages ${kind} step must run after hub-postgres`);
-  if (step?.["continue-on-error"] !== undefined)
+  if (step["continue-on-error"] !== undefined)
     problems.push(`packages ${kind} step must not set continue-on-error`);
-  if (step?.if !== expectedIf)
+  if (step.if !== expectedIf)
     problems.push(`packages ${kind} step if must be ${expectedIf}`);
-  if (String(step?.run ?? "").includes(EXPR_OPEN))
+  if (String(step.run ?? "").includes(EXPR_OPEN))
     problems.push(`packages ${kind} step must pass expressions via env:`);
   if (
-    !shellLines(step?.run).some(
-      (l) => l.includes(':"') || l.includes(': "${JIG_HUB_POSTGRES_TEST_URL:?'),
-    )
+    lines.length !== 2 ||
+    !PG_URL_GUARD_LINE.test(lines[0] ?? "") ||
+    lines[1] !== expectedCmd
   )
     problems.push(
-      `packages ${kind} step must guard against empty JIG_HUB_POSTGRES_TEST_URL`,
+      `packages ${kind} step must guard JIG_HUB_POSTGRES_TEST_URL and run only '${expectedCmd}'`,
     );
-  const env = isRecord(step?.env) ? step.env : {};
+  const env = isRecord(step.env) ? step.env : {};
   if (env.PACKAGE_SHARD !== `${EXPR_OPEN} matrix.shard }}`)
     problems.push(
       `packages ${kind} step must set PACKAGE_SHARD from matrix.shard`,
@@ -592,6 +720,9 @@ function validateSummaryGatesJob(
     problems.push(
       "'Require every selected job' must not set continue-on-error",
     );
+  const expectedIf = `${EXPR_OPEN} !(github.event.label.name && github.event.label.name != 'ci:hold') }}`;
+  if (req.if !== expectedIf)
+    problems.push(`'Require every selected job' if must be ${expectedIf}`);
   const env = isRecord(req.env) ? req.env : {};
   if (env.PACKAGES !== `${EXPR_OPEN} needs.packages.result }}`)
     problems.push(
@@ -604,6 +735,34 @@ function validateSummaryGatesJob(
     problems.push(
       "'Require every selected job' must bind PACKAGES_SELECTED to areas",
     );
+  const run = String(req.run ?? "");
+  if (
+    !run.includes('[ "$PACKAGES" = success ]') ||
+    !run.includes('[ "$PACKAGES" = skipped ]')
+  )
+    problems.push(
+      "'Require every selected job' must verify PACKAGES is success when selected and skipped otherwise",
+    );
+}
+
+function expectedPhaseIf(
+  shards: readonly PackageShard[],
+  kind: PhaseKind,
+  problems: string[],
+): string | undefined {
+  const pgShards = shards.filter((s) => s.postgres);
+  const owners = pgShards
+    .filter((s) => s.phases.some((p) => p.kind === kind))
+    .map((s) => s.name);
+  if (owners.length === 0) return undefined;
+  if (owners.length === pgShards.length)
+    return `${EXPR_OPEN} !cancelled() && steps.hub-postgres.outcome == 'success' }}`;
+  if (owners.length === 1)
+    return `${EXPR_OPEN} !cancelled() && matrix.shard == '${owners[0]}' && steps.hub-postgres.outcome == 'success' }}`;
+  problems.push(
+    `phase '${kind}' is owned by subset ${JSON.stringify(owners)}; expected all PostgreSQL shards or one shard`,
+  );
+  return undefined;
 }
 
 /** Validate `.github/workflows/gates.yml` against `shards` and the `gates` summary job. */
@@ -626,16 +785,10 @@ export function validateWorkflowShards(
   );
   const steps = (pkg.steps ?? []).filter(isRecord);
   const pgIdx = validatePostgresSetupStep(steps, problems);
-  const pgSuccess = `${EXPR_OPEN} !cancelled() && steps.hub-postgres.outcome == 'success' }}`;
-  const programSuccess = `${EXPR_OPEN} !cancelled() && matrix.shard == 'program' && steps.hub-postgres.outcome == 'success' }}`;
-  validatePhaseStep(steps, pgIdx, "walkthrough", pgSuccess, problems);
-  const phaseKinds = new Set(
-    shards.flatMap((s) => s.phases.map((p) => p.kind)),
-  );
-  if (phaseKinds.has("retry"))
-    validatePhaseStep(steps, pgIdx, "retry", programSuccess, problems);
-  if (phaseKinds.has("checkpoint"))
-    validatePhaseStep(steps, pgIdx, "checkpoint", programSuccess, problems);
+  for (const kind of ["walkthrough", "retry", "checkpoint"] as const) {
+    const cond = expectedPhaseIf(shards, kind, problems);
+    if (cond) validatePhaseStep(steps, pgIdx, kind, cond, problems);
+  }
 
   validateSummaryGatesJob(wf.jobs?.gates, problems);
   return problems;
@@ -650,6 +803,34 @@ function normalizeReportFile(file: string, root: string): string {
     : posixFile;
 }
 
+/** Resolve a case's unique normalized file across its suite ancestry, rejecting missing or conflicting files. */
+function resolveCaseFile(
+  c: ReturnType<typeof parseJunitReport>["cases"][number],
+  suites: ReturnType<typeof parseJunitReport>["suites"],
+  root: string,
+  problems: string[],
+): string | undefined {
+  const files = new Set<string>();
+  for (const idx of c.suites) {
+    const file = suites[idx]?.file;
+    if (file !== undefined && file !== "")
+      files.add(normalizeReportFile(file, root));
+  }
+  if (files.size === 0) {
+    problems.push(
+      `case '${c.name}' has no suite file attribute in JUnit report`,
+    );
+    return undefined;
+  }
+  if (files.size > 1) {
+    problems.push(
+      `case '${c.name}' has conflicting suite files: ${[...files].join(", ")}`,
+    );
+    return undefined;
+  }
+  return [...files][0];
+}
+
 function collectPassedByFile(
   report: ReturnType<typeof parseJunitReport>,
   root: string,
@@ -657,9 +838,8 @@ function collectPassedByFile(
 ): Map<string, Set<string>> {
   const passedByFile = new Map<string, Set<string>>();
   for (const c of report.cases) {
-    const suiteIdx = c.suites[0];
-    const suite = suiteIdx === undefined ? undefined : report.suites[suiteIdx];
-    const file = normalizeReportFile(suite?.file ?? suite?.name ?? "", root);
+    const file = resolveCaseFile(c, report.suites, root, problems);
+    if (!file) continue;
     const verdict = caseResult(c);
     if (verdict !== "passed") {
       problems.push(`${file}: case '${c.name}' ${verdict} (expected passed)`);

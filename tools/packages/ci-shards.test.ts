@@ -34,6 +34,7 @@ import { requiredRetryCases } from "./hub-retry-cases.ts";
 
 const ROOT = resolve(import.meta.dir, "../..");
 const EXPR = "$" + "{{";
+const posixOnly = test.skipIf(process.platform === "win32");
 const temporary: string[] = [];
 
 function tempDir(prefix = "jig-ci-shards-"): string {
@@ -87,7 +88,9 @@ function minimalValidWorkflow(overrides: Partial<Record<string, string>> = {}) {
     `        if: ${pgIf}`,
     "        env:",
     `          HUB_POSTGRES_VERSION: ${VALID_DIGEST}`,
-    "        run: tools/packages/start-hub-postgres.sh",
+    "        run: |",
+    "          url=$(tools/packages/start-hub-postgres.sh)",
+    '          echo "url=$url" >> "$GITHUB_OUTPUT"',
     "      - name: Run walkthroughs",
     `        if: ${EXPR} !cancelled() && steps.hub-postgres.outcome == 'success' }}`,
     ...(walkExtra ? [walkExtra] : []),
@@ -101,10 +104,12 @@ function minimalValidWorkflow(overrides: Partial<Record<string, string>> = {}) {
     `    if: ${EXPR} !cancelled() }}`,
     "    steps:",
     "      - name: Require every selected job",
+    `        if: ${EXPR} !(github.event.label.name && github.event.label.name != 'ci:hold') }}`,
     "        env:",
     `          PACKAGES: ${EXPR} needs.packages.result }}`,
     `          PACKAGES_SELECTED: ${EXPR} contains(needs.areas.outputs.areas, '"packages"') }}`,
-    "        run: exit 0",
+    "        run: |",
+    '          if [ "$PACKAGES_SELECTED" = true ]; then [ "$PACKAGES" = success ] || exit 1; else [ "$PACKAGES" = skipped ] || exit 1; fi',
     "",
   ].join("\n");
 }
@@ -157,14 +162,24 @@ test("discovery catches alternate test extensions, destructuring, namespace impo
       "export const postgresAddress = ''; export function recoveryDatabase() {}\n",
     "tools/packages/local-pg-fixture.ts":
       'import { provisionAnchor } from "./hub-program-install.ts"; export const isSkipped = !provisionAnchor;\n',
+    "tools/packages/dir-fixture/index.ts":
+      'import { provisionAnchor } from "../hub-program-install.ts"; export const dirFlag = !provisionAnchor;\n',
+    "tools/packages/js-fixture.js":
+      'export const pgUrl = process["env"].JIG_HUB_POSTGRES_TEST_URL;\n',
     "tools/packages/reexport-pg-fixture.ts":
       'export { postgresAddress } from "./recovery-log/postgres-fixture";\n',
     "tools/packages/destructured.spec.ts":
-      "const { JIG_HUB_POSTGRES_TEST_URL } = process.env; void JIG_HUB_POSTGRES_TEST_URL;\n",
+      'const { "JIG_HUB_POSTGRES_TEST_URL": u } = process.env; void u;\n',
+    "tools/packages/alias-env.test.ts":
+      "const env = process.env; void env.JIG_HUB_POSTGRES_TEST_URL;\n",
     "tools/packages/namespace_test.ts":
-      'import * as pg from "./recovery-log/postgres-fixture.ts"; void pg.postgresAddress;\n',
+      'import * as pg from "./recovery-log/postgres-fixture.ts"; const { postgresAddress } = pg; void postgresAddress;\n',
     "tools/packages/via-fixture.test.tsx":
       'import { isSkipped } from "./local-pg-fixture"; void isSkipped;\n',
+    "tools/packages/via-dir-index.test.ts":
+      'import { dirFlag } from "./dir-fixture"; void dirFlag;\n',
+    "tools/packages/via-js-helper.test.ts":
+      'import { pgUrl } from "./js-fixture"; void pgUrl;\n',
     "tools/packages/via-reexport.test.ts":
       'import { postgresAddress } from "./reexport-pg-fixture"; void postgresAddress;\n',
     "tools/packages/type-only.test.ts":
@@ -177,9 +192,12 @@ test("discovery catches alternate test extensions, destructuring, namespace impo
   });
 
   expect(discoverPostgresPackageTests(dir)).toEqual([
+    "tools/packages/alias-env.test.ts",
     "tools/packages/destructured.spec.ts",
     "tools/packages/namespace_test.ts",
+    "tools/packages/via-dir-index.test.ts",
     "tools/packages/via-fixture.test.tsx",
+    "tools/packages/via-js-helper.test.ts",
     "tools/packages/via-reexport.test.ts",
   ]);
 
@@ -229,6 +247,25 @@ test("partition check rejects unassigned, duplicated, or empty-requiredCases sha
   expect(caseProblems.some((p) => p.includes("no requiredCases for"))).toBe(
     true,
   );
+
+  // Unassigned new PostgreSQL test file must fail.
+  const unassigned: PackageShard[] = [
+    { name: "boundary", postgres: false, phases: [] },
+    {
+      name: "one",
+      postgres: true,
+      phases: [
+        {
+          kind: "walkthrough",
+          files: ["tools/packages/alpha.test.ts"],
+          requiredCases: { "tools/packages/alpha.test.ts": ["a"] },
+        },
+      ],
+    },
+  ];
+  expect(validateShardPartition(dir, unassigned)).toEqual([
+    "PostgreSQL test file is not assigned to any shard: tools/packages/beta.test.ts",
+  ]);
 
   const dup: PackageShard[] = [
     { name: "boundary", postgres: false, phases: [] },
@@ -299,14 +336,14 @@ test("workflow validation rejects matrix exclusions, bad timeouts, commented or 
         walkRun:
           '          # bun tools/packages/ci-shards.ts --run "$PACKAGE_SHARD" --phase walkthrough\n          echo noop',
       },
-      "has no step executing",
+      "must have exactly one step executing",
     ],
     [
       "literal shard argument",
       {
         walkRun: `          ${URL_GUARD}\n          bun tools/packages/ci-shards.ts --run one --phase walkthrough`,
       },
-      "has no step executing",
+      "must have exactly one step executing",
     ],
     [
       "continue-on-error",
@@ -331,49 +368,52 @@ test("workflow validation rejects matrix exclusions, bad timeouts, commented or 
   }
 });
 
-test("gates summary job verdict rejects failed, cancelled, or unexpectedly skipped packages matrix", () => {
-  const wf = loadYaml(
-    readFileSync(join(ROOT, ".github/workflows/gates.yml"), "utf8"),
-  ) as { jobs: { gates: { steps: Record<string, unknown>[] } } };
-  const step = wf.jobs.gates.steps.find(
-    (s) => isRecord(s) && s.name === "Require every selected job",
-  );
-  const script = String(step?.run ?? "");
-  const baseEnv = {
-    AREAS: "success",
-    GATE_SET: "success",
-    DRIVE_PR: "skipped",
-    DRIVE_PR_SELECTED: "false",
-    PROCEDURES: "skipped",
-    PROCEDURES_SELECTED: "false",
-    FORMAL: "skipped",
-    FORMAL_SELECTED: "false",
-  };
-  for (const [selected, result, expectedExit] of [
-    ["true", "success", 0],
-    ["true", "failure", 1],
-    ["true", "cancelled", 1],
-    ["true", "skipped", 1],
-    ["false", "skipped", 0],
-    ["false", "failure", 1],
-  ] as const) {
-    const run = Bun.spawnSync(["bash", "-c", script], {
-      env: {
-        ...process.env,
-        ...baseEnv,
-        PACKAGES_SELECTED: selected,
-        PACKAGES: result,
-      },
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    expectSpawnExit(
-      run,
-      expectedExit,
-      `gates summary with PACKAGES_SELECTED=${selected} PACKAGES=${result}`,
+posixOnly(
+  "gates summary job verdict rejects failed, cancelled, or unexpectedly skipped packages matrix",
+  () => {
+    const wf = loadYaml(
+      readFileSync(join(ROOT, ".github/workflows/gates.yml"), "utf8"),
+    ) as { jobs: { gates: { steps: Record<string, unknown>[] } } };
+    const step = wf.jobs.gates.steps.find(
+      (s) => isRecord(s) && s.name === "Require every selected job",
     );
-  }
-});
+    const script = String(step?.run ?? "");
+    const baseEnv = {
+      AREAS: "success",
+      GATE_SET: "success",
+      DRIVE_PR: "skipped",
+      DRIVE_PR_SELECTED: "false",
+      PROCEDURES: "skipped",
+      PROCEDURES_SELECTED: "false",
+      FORMAL: "skipped",
+      FORMAL_SELECTED: "false",
+    };
+    for (const [selected, result, expectedExit] of [
+      ["true", "success", 0],
+      ["true", "failure", 1],
+      ["true", "cancelled", 1],
+      ["true", "skipped", 1],
+      ["false", "skipped", 0],
+      ["false", "failure", 1],
+    ] as const) {
+      const run = Bun.spawnSync(["bash", "-c", script], {
+        env: {
+          ...process.env,
+          ...baseEnv,
+          PACKAGES_SELECTED: selected,
+          PACKAGES: result,
+        },
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      expectSpawnExit(
+        run,
+        expectedExit,
+        `gates summary with PACKAGES_SELECTED=${selected} PACKAGES=${result}`,
+      );
+    }
+  },
+);
 
 const DYNAMIC_CASE_PATTERNS: ReadonlyArray<[RegExp, string]> = [
   [
@@ -513,6 +553,28 @@ test("verifyPhaseJunit enforces per-file identity, zero skips, zero failures, an
     verifyPhaseJunit(phase, "<testsuites><broken", ROOT).some((p) =>
       p.includes("unreadable JUnit report"),
     ),
+  ).toBe(true);
+
+  // Nested fileless outer suite with file-bearing inner suite passes; conflicting files fail.
+  expect(
+    verifyPhaseJunit(
+      phase,
+      xml(
+        `<testsuite name="group"><testsuite name="a" file="tools/packages/a.test.ts"><testcase name="case alpha" /></testsuite></testsuite>` +
+          suite("tools/packages/b.test.ts", '<testcase name="case beta" />'),
+      ),
+      ROOT,
+    ),
+  ).toEqual([]);
+  expect(
+    verifyPhaseJunit(
+      phase,
+      xml(
+        `<testsuite name="outer" file="tools/packages/a.test.ts"><testsuite name="inner" file="tools/packages/b.test.ts"><testcase name="case alpha" /></testsuite></testsuite>` +
+          suite("tools/packages/b.test.ts", '<testcase name="case beta" />'),
+      ),
+      ROOT,
+    ).some((p) => p.includes("conflicting suite files")),
   ).toBe(true);
 
   // Retry phase checks every required retry case against hub-retry.test.ts.
