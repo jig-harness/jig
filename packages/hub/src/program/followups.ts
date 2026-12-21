@@ -26,6 +26,7 @@ export interface FollowupOptions {
 }
 
 async function offerFollowups(
+  signal: AbortSignal,
   options: FollowupOptions,
   source: IssueSource,
 ): Promise<void> {
@@ -42,6 +43,7 @@ async function offerFollowups(
     const bound = await source.scope.check(
       repositorySubject(source, repository),
       true,
+      signal,
     );
     if (bound.kind !== "served") continue;
     for (const workId of due)
@@ -80,7 +82,7 @@ export function startFollowups(
           // Read before the offers, so one made meanwhile counts as new.
           seen = decisions;
           dueAtMs = clock.wallMs() + AGAIN_MS;
-          await offerFollowups(options, from);
+          await offerFollowups(signal, options, from);
         }
       } catch {
         onDefect();

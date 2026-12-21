@@ -146,14 +146,14 @@ export function conventionalBindings(
       if (!isRefusal(found)) return true;
       return found.reason.startsWith(NO_REGISTRY) ? false : found;
     },
-    async verify(subject) {
+    async verify(subject, signal) {
       const age = nowMs() - foundAtMs;
       if (discovery === undefined || age < 0 || age >= DISCOVERED_FOR_MS) {
         foundAtMs = nowMs();
         discovery = find();
       }
       const found = await discovery;
-      if (!isRefusal(found)) return await found.verify(subject);
+      if (!isRefusal(found)) return await found.verify(subject, signal);
       discovery = undefined;
       return found;
     },

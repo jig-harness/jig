@@ -129,7 +129,7 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
       unbound.set(source, clock.monotonicMs() + RETRY_MS);
       const partition = subjectPartition(source.subject);
       await step(partition, async () => {
-        const answer = await scope.check(source.subject, true);
+        const answer = await scope.check(source.subject, true, signal);
         if (answer.kind === "served") unbound.delete(source);
         else
           onDefect({
