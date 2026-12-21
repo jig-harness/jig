@@ -144,6 +144,11 @@ function blockedBy(
     : {};
 }
 
+/** A merged or closed pull request. An open or draft one says that work on
+ * the issue has begun, so a row that cannot carry every link keeps those. */
+const ended = ({ state }: LinkedPullSummary) =>
+  state === "merged" || state === "closed";
+
 export function linkFacts(
   item: SourceItemView,
   linked: LinkedItems,
@@ -157,6 +162,7 @@ export function linkFacts(
   const pulls = peersOf(linked, "pull", hostIds, nameOf)
     .map((link) => linkedPull(link, nameOf))
     .filter((link) => link !== undefined)
+    .sort((a, b) => Number(ended(a)) - Number(ended(b)))
     .slice(0, MAX_LINKS);
   const issueRef = issueRefOf(item);
   return {
