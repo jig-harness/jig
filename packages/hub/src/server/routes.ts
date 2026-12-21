@@ -15,6 +15,7 @@ import {
   isSwitchRequest,
   SWITCH_PATH,
 } from "@jig/protocol/rolling-upgrade-host";
+import { HEALTH_TOTALS_ROUTE } from "@jig/protocol/health-totals";
 import { ROLLOUT_STATUS_ROUTE } from "@jig/protocol/rolling-upgrade-viewer";
 import { PUSH_ROUTES } from "@jig/protocol/web-push";
 import { RequestRefusal } from "./refusal.ts";
@@ -151,6 +152,11 @@ function routeTables(): Record<HubListener, ListenerRoutes> {
     name: "rollout",
     routes: { [ROLLOUT_STATUS_ROUTE.name]: ROLLOUT_STATUS_ROUTE },
   });
+  for (const audience of ["browser", "cli"] as const)
+    mountBinding(tables, audience, {
+      name: "health-totals",
+      routes: { [HEALTH_TOTALS_ROUTE.name]: HEALTH_TOTALS_ROUTE },
+    });
   mountBinding(tables, "browser", {
     name: "push",
     routes: PUSH_ROUTES,

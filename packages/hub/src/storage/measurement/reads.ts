@@ -3,10 +3,12 @@
 // not see is withheld, since a smaller number would look like the whole.
 import { sql } from "drizzle-orm/sql";
 import {
+  first,
   HubStorageError,
   type Queries,
   safeInteger,
   storedIdentifier,
+  storedInteger,
 } from "../connection.ts";
 import { parseStoredJson } from "../records.ts";
 import {
@@ -16,6 +18,7 @@ import {
   type MeasurementReader,
   type Sight,
   sightOf,
+  TOTALS_CAPABILITIES,
 } from "./boundary.ts";
 import { isPurged, purgeOf } from "./erased.ts";
 import { type MeasuredRow, measuredRow } from "./measured-row.ts";
@@ -238,7 +241,7 @@ export function readTotals(
   { resolution, startMs, measure }: PeriodQuery,
   nowMs: number,
 ) {
-  const sight = sightOf(tx, reader, nowMs);
+  const sight = sightOf(tx, reader, nowMs, TOTALS_CAPABILITIES);
   if ("ok" in sight) return sight;
   const isDay = resolution === "day";
   if (startMs !== (isDay ? dayOf(startMs) : monthOf(startMs)))
@@ -266,6 +269,39 @@ export function readTotals(
     groups: shown.length > 0 ? shown : [{ dimensions: {}, value: nothing }],
   };
   return answer;
+}
+
+/** When this Hub first learned of a merge in the reader's repositories. The day
+ * it did, and any day before, may hold merges that it never read. */
+export function readFirstMerge(
+  tx: Queries,
+  reader: MeasurementReader,
+  nowMs: number,
+) {
+  const sight = sightOf(tx, reader, nowMs, TOTALS_CAPABILITIES);
+  if ("ok" in sight) return sight;
+  const boundaries = boundaryReader(tx);
+  const seen = partitionsOf(tx, "merge").flatMap((partition) => {
+    const own = boundaries.of({
+      partition,
+      binding: "",
+      workId: null,
+      details: {},
+    });
+    if (sight.of(own) !== "visible") return [];
+    // Evidence is trimmed after a while, and what is left of it still counts.
+    const row = first<{ at: bigint | null }>(
+      tx,
+      sql`SELECT min(at) AS at FROM (
+        SELECT min(observed_ms) AS at FROM observation WHERE p=${partition} AND source='forge-landed'
+        UNION ALL SELECT min(counted_ms) FROM trimmed_evidence WHERE p=${partition} AND source='forge-landed')`,
+    );
+    return row?.at == null ? [] : [storedInteger(row.at, "first merge")];
+  });
+  return {
+    ok: true,
+    atMs: seen.length > 0 ? Math.min(...seen) : null,
+  } as const;
 }
 
 export interface EvidencePosition {

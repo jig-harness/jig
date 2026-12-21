@@ -32,6 +32,7 @@ import { erasePurged } from "./purge.ts";
 import {
   type EvidenceQuery,
   type PeriodQuery,
+  readFirstMerge,
   readRows,
   readTotals,
 } from "./reads.ts";
@@ -177,6 +178,8 @@ function reading(read: Queries, clock: () => number) {
       readQuery(() => readRows(read, reader, query, clock())),
     measurementTotals: (reader: MeasurementReader, query: PeriodQuery) =>
       readQuery(() => readTotals(read, reader, query, clock())),
+    firstMergeSeen: (reader: MeasurementReader) =>
+      readQuery(() => readFirstMerge(read, reader, clock())),
     hostMetrics24h: (reader: MeasurementReader, hostId: string) =>
       readQuery(() => readHostMetrics(read, reader, hostId, clock())),
   };
