@@ -11,11 +11,12 @@ and workspace names, and the [dispatcher](../GLOSSARY.md)'s
 [session runtime](../GLOSSARY.md), Orca first
 ([ADR-0011](../docs/adr/ADR-0011-the-dispatcher-targets-orca-first.md)).
 Of the rest of the execution line, the board, collection through Orca and
-a plugin that wakes the dispatcher are built, as are the plugin's launch
-guard, status bar item and inbox. What remains is the dispatcher's reading of an
-account's usage from Orca's command line, and the panel's picking of a
-parked decision's structured option
-(its free-text answer is built) and its merge button.
+a plugin that woke `main`'s standalone dispatcher are built, as are the
+plugin's launch guard, status bar item and inbox. What remains open on
+`hub-1.0` is the panel's picking of a parked decision's structured option
+(its free-text answer is built); the legacy dispatcher's reading of account
+usage from Orca's command line and the panel's merge button are retired on
+`hub-1.0` (replaced by Hub runner limits and Relay's Merge view).
 With this built, Orca is
 the runtime and Jig is the process: Orca owns workspaces, sessions,
 accounts, the phone and the board; Jig owns what to start, when it is done
@@ -49,7 +50,7 @@ loads. Each class pays off before the next starts.
 | Orca surface | Jig today | What this design adds | Class |
 | --- | --- | --- | --- |
 | Worktree creation and agent launch, on this machine or a paired server | The launcher's `orca` provider and the workspace tool: the branch named as the repository names it, the M12 create hook run once, the agent started once per key | Nothing for a person; the dispatcher's launches reuse it (item 33) | use |
-| The session registry, the account roster and the headless server | The dispatcher reads sessions, caps per account, notifies by comment and unread flag | Usage per account from the command line, which Orca shows in its desktop app and on the phone; an account named for each agent launch | contribute |
+| The session registry, the account roster and the headless server | On `main`'s retired standalone dispatcher, read sessions, capped per account, and notified by comment and unread flag | Upstream asks (retired for the local dispatcher on `hub-1.0`, where Hub runner limits apply): usage per account from the command line; an account named for each agent launch | contribute |
 | The workspace board and comment | `do-item` names the card and moves it; `drive-pr` links the card to its pull request | Built: every stage moves the card: Ready, park, stop and merge | use |
 | Setup and archive hooks | The workspace tool runs `.config/worktree-hooks/create` itself | Nothing yet: the plugin only logs a workspace created in the app; running the create hook once there waits on the dispatcher's open rules moving into the plugin ([dispatcher build step 3](dark-factory-dispatch.md#build-order)) | later |
 | Worktree removal | `jig gc`'s worktrees kind collects an Orca-managed checkout through Orca, after the remove hook and the reflection park, and reports any other | The plugin's launch guard refuses a launch Orca makes into a worktree gc is collecting; a removal made in Orca's app runs the remove hook and the reflection park once Orca offers a hook before the removal | plugin, contribute |
@@ -389,28 +390,25 @@ links its pull request and opens the Orca workspace that holds the work
   `jig send <address> answer`, as the person. It is one of the places a
   person answers, beside the dashboard page's Send
   ([dispatch-dashboard.md § When the dashboard writes](dispatch-dashboard.md#when-the-dashboard-writes)). That only a
-  click in Orca's window reaches the box is not tried yet. The box and the
-  merge button act only on an event the browser marks as the user's own
-  (`isTrusted`), which stops a script that sends them made-up events but
-  not input a process running as the person injects through the operating
-  system; such a process already holds the person's login, and can post a
-  comment or run a merge command under it with no panel. The inbox's step
-  tries Orca's command line and a paired host's connection against them:
-  the command line drives workspaces, terminals and Orca's browser, and
-  nothing Jig knows of drives a plugin's panel. If the try finds a way to
-  drive the panel from outside Orca's window, the answer box and the merge
-  button are held back until a separate pass identity or attested proof
-  separates a person's action from a pass's (the shared-login risk recorded in
+  click in Orca's window reaches the box is not tried yet. The box acts only
+  on an event the browser marks as the user's own (`isTrusted`), which stops
+  a script that sends it made-up events but not input a process running as
+  the person injects through the operating system; such a process already
+  holds the person's login, and can post a comment under it with no panel.
+  The inbox's step tries Orca's command line and a paired host's connection
+  against it: the command line drives workspaces, terminals and Orca's
+  browser, and nothing Jig knows of drives a plugin's panel. If the try
+  finds a way to drive the panel from outside Orca's window, the answer box
+  is held back until a separate pass identity or attested proof separates a
+  person's action from a pass's (the shared-login risk recorded in
   [MECHANISMS.md](../plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions)),
-  and the panel offers the answer line to copy.
-- **A merge button** on a merge-now entry: a person's click runs the
-  drive's pinned merge command, exactly as the line gives it and only after
-  it passes the command's strict forms, as that person and nothing else. A
-  panel has no network route, so the button opens no write route into the
-  host. Until the dashboard's stage 3 brings a proof that a person is present,
-  this button is the only merge control Jig's interfaces offer; the dashboard's
-  page gives the link and the
-  [pinned merge command](dispatch-board.md#the-merge-command) to copy.
+  and the panel offers the answer line to copy. (The panel's merge button is
+  retired on `hub-1.0`, where Relay's Merge view handles merges.)
+- **A merge button** *(retired on `hub-1.0`)*: on `main`'s retired standalone
+  dispatcher line, a merge-now entry would have run the drive's pinned merge
+  command as the person. The [frozen design](https://github.com/jig-harness/jig/blob/v0.442.5/design/orca-integration.md)
+  retains the button's input checks. Relay's Merge view replaces that flow
+  on `hub-1.0`.
 
 Every entry the panel shows is records `jig ask` reads, and every reply it
 sends is a record `jig send` writes, so an address reads the same on the
@@ -441,10 +439,11 @@ the page, a phone reaches the dashboard through a front only.
 ## Build order
 
 One pull request each; each is usable on its own. Steps 1 to 6 and the
-first parts of 8 and 9 are built, and step 7 is answered. The steps still
-open run in parallel where nothing orders them: the dispatcher's usage reading
-(step 4's ask, once Orca offers it) and the panel's option picking and merge button
-(step 9).
+first parts of 8 and 9 are built, and step 7 is answered. On `hub-1.0`, the
+retired standalone dispatcher's `orca account usage --json` consumer
+(step 4's ask for the local tick) is replaced by Hub runner limits, and step
+9's Orca-panel merge button is replaced by Relay's Merge view; the panel's
+option picking remains open.
 
 1. **This design** and its plan item.
 2. **The board from Jig's side** (built), after `drive-pr` links the card
@@ -480,8 +479,9 @@ open run in parallel where nothing orders them: the dispatcher's usage reading
 8. **The status bar item**, after `jig` prints the newest tick's line as
    JSON.
 9. **The Jig panel.** First the spike on fixtures that picks the drawing
-   mode and the sidebar's fit, then the inbox with its answer box, then its
-   merge button. Each is
+   mode and the sidebar's fit, then the inbox with its answer box; the
+   legacy panel merge button is retired on `hub-1.0` (Relay's Merge view
+   replaces it). Each is
    its own pull request. The board and the threads are the dashboard's: the
    plugin's reading by `minReader`, its "Open the dashboard" command, and its
    install from the Orca catalog and the host's staged folder are steps of

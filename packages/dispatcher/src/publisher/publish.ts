@@ -10,6 +10,7 @@ import type {
 } from "@jig/protocol/contract";
 import { DECIDED, type EffectTry } from "../effects/journal.ts";
 import { HubRefusal } from "@jig/protocol/enrollment-failure";
+import { hubMark } from "@jig/protocol/hub-mark";
 import { publicationRefusals } from "@jig/protocol/publication-preview";
 import type {
   AppliedProof,
@@ -446,7 +447,7 @@ export function createPublisher(options: PublisherOptions) {
     const { request } = work;
     const { repo, branch, baseBranch, title, body } = prepared;
     const { forge } = places(repo);
-    const mark = pullMark(directory, prepared.id);
+    const mark = `${pullMark(directory, prepared.id)}\n${hubMark(instanceId)}`;
     const draft = { ...prepared, body: `${body}\n\n${mark}` };
     let existing: ShownPull | undefined;
     const check = async () => {

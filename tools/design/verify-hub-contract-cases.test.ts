@@ -278,8 +278,66 @@ describe("the independent contract cases", () => {
         ROOT,
       ),
     ).toEqual([
-      "maintenance-delivers-all-duty-kinds: missing expected deliveries for duty.maintenance: followup-settle, progress-review, conflict-rate-refresh, release-tag",
+      "maintenance-delivers-all-duty-kinds: missing expected deliveries for duty.maintenance: followup-settle, release-tag, progress-review, conflict-rate-refresh",
     ]);
+  });
+
+  test("maintenance covers the duty kinds no other duty operation carries", () => {
+    expect(protocol.maintenanceDuties).toEqual([
+      "followup-settle",
+      "red-base-check",
+      "release-tag",
+      "progress-review",
+      "conflict-rate-refresh",
+    ]);
+  });
+
+  test("a duty kind added to the delivery schema is owed by the maintenance case", () => {
+    const dir = copyRoot();
+    const path = join(dir, "design/hub-protocol/schemas/host.schema.json");
+    const schema = JSON.parse(readFileSync(path, "utf8"));
+    const variants = schema.$defs.dutyOfferedEvent.properties.payload.oneOf;
+    const added = structuredClone(variants.at(-1));
+    added.properties.dutyKind = { const: "stale-branch-sweep" };
+    variants.push(added);
+    writeFileSync(path, JSON.stringify(schema));
+    const changed = loadProtocol(dir);
+    expect(changed.issues).toEqual([]);
+    expect(
+      mappingIssues(
+        caseNamed("maintenance-delivers-all-duty-kinds"),
+        changed,
+        dir,
+      ),
+    ).toEqual([
+      "maintenance-delivers-all-duty-kinds: missing expected deliveries for duty.maintenance: stale-branch-sweep",
+    ]);
+  });
+
+  test("a delivery schema offering no maintenance duty is a protocol issue", () => {
+    const dir = copyRoot();
+    const path = join(dir, "design/hub-protocol/schemas/host.schema.json");
+    const schema = JSON.parse(readFileSync(path, "utf8"));
+    const payload = schema.$defs.dutyOfferedEvent.properties.payload;
+    payload.oneOf = payload.oneOf.slice(0, 6);
+    writeFileSync(path, JSON.stringify(schema));
+    expect(loadProtocol(dir).issues).toContain(
+      "registry.json: duty.maintenance's request schema host.schema.json#/$defs/dutyOfferedEvent offers no maintenance duty kinds",
+    );
+  });
+
+  test("a delivery variant whose duty kind cannot be read is a protocol issue", () => {
+    const dir = copyRoot();
+    const path = join(dir, "design/hub-protocol/schemas/host.schema.json");
+    const schema = JSON.parse(readFileSync(path, "utf8"));
+    const variants = schema.$defs.dutyOfferedEvent.properties.payload.oneOf;
+    const last = variants.length - 1;
+    schema.$defs.dutyMoved = variants[last];
+    variants[last] = { $ref: "#/$defs/dutyMoved" };
+    writeFileSync(path, JSON.stringify(schema));
+    expect(loadProtocol(dir).issues).toContain(
+      `registry.json: duty.maintenance's request schema host.schema.json#/$defs/dutyOfferedEvent names no constant dutyKind in variant ${last}`,
+    );
   });
 
   test("the escalation ID names an item in an authorized snapshot", () => {

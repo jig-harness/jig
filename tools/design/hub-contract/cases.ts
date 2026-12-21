@@ -272,6 +272,8 @@ export interface Protocol {
   /** The workflows each operation relies on, from its hand-written mapping. */
   readonly operationWorkflows: ReadonlyMap<string, ReadonlySet<string>>;
   readonly validate: (ref: string, body: unknown) => string[] | undefined;
+  /** The duty kinds `duty.maintenance` delivers, from the protocol. */
+  readonly maintenanceDuties: readonly string[];
   /** What could not be loaded. */
   readonly issues: readonly string[];
 }
@@ -326,6 +328,58 @@ function loadMapping(root: string): WorkflowMapping {
   return { map, issues };
 }
 
+/** The schema a reference like `host.schema.json#/$defs/x` points to, if any. */
+function schemaAt(schemas: string, ref: string): unknown {
+  const [file = "", pointer = ""] = ref.split("#");
+  const path = join(schemas, file);
+  if (file.length === 0 || !existsSync(path)) return undefined;
+  let node: unknown = JSON.parse(readFileSync(path, "utf8"));
+  for (const token of pointer.split("/").slice(1)) {
+    const key = token.replaceAll("~1", "/").replaceAll("~0", "~");
+    node = isRecord(node) ? node[key] : undefined;
+  }
+  return node;
+}
+
+/**
+ * The duty kinds `duty.maintenance` delivers: every `dutyKind` its request
+ * schema offers that no other `duty.<kind>` operation in the registry
+ * carries. A variant without a constant `dutyKind` of its own is an issue,
+ * or the check would pass without that duty.
+ */
+export function maintenanceDuties(root: string): {
+  duties: string[];
+  issues: string[];
+} {
+  const schemas = join(root, "design/hub-protocol/schemas");
+  const entries = listIn(join(schemas, "registry.json"), "operations").filter(
+    isEntry,
+  );
+  const maintenance = entries.find((op) => op.kind === "duty.maintenance");
+  const ref = maintenance?.requestSchemaRef;
+  const event = ref ? schemaAt(schemas, ref) : undefined;
+  const properties = isRecord(event) ? event.properties : undefined;
+  const payload = isRecord(properties) ? properties.payload : undefined;
+  const variants = isRecord(payload) ? payload.oneOf : undefined;
+  const where = `registry.json: duty.maintenance's request schema ${ref ?? "(none)"}`;
+  const issues: string[] = [];
+  const offered = (Array.isArray(variants) ? variants : []).flatMap(
+    (variant, index) => {
+      const fields = isRecord(variant) ? variant.properties : undefined;
+      const duty = isRecord(fields) ? fields.dutyKind : undefined;
+      const kind = isRecord(duty) ? duty.const : undefined;
+      if (typeof kind === "string") return [kind];
+      issues.push(`${where} names no constant dutyKind in variant ${index}`);
+      return [];
+    },
+  );
+  const own = new Set(entries.map((op) => op.kind));
+  const duties = offered.filter((kind) => !own.has(`duty.${kind}`));
+  if (duties.length === 0)
+    issues.push(`${where} offers no maintenance duty kinds`);
+  return { duties, issues };
+}
+
 /** The registry, schemas, workflow inventory and mapping under `root`. */
 export function loadProtocol(root: string): Protocol {
   const schemas = join(root, "design/hub-protocol/schemas");
@@ -350,6 +404,8 @@ export function loadProtocol(root: string): Protocol {
   issues.push(...signatureIssues);
   const mapping = loadMapping(root);
   issues.push(...mapping.issues);
+  const maintenance = maintenanceDuties(root);
+  issues.push(...maintenance.issues);
   for (const [opId, relying] of mapping.map) {
     if (!registry.has(opId))
       issues.push(`${MAPPING_FILE}: ${opId} is not in the operation registry`);
@@ -372,6 +428,7 @@ export function loadProtocol(root: string): Protocol {
     workflows: workflowIds,
     operationWorkflows: mapping.map,
     validate,
+    maintenanceDuties: maintenance.duties,
     issues,
   };
 }
@@ -522,20 +579,16 @@ export function wireEntry(
     : entry;
 }
 
-const MAINTENANCE_DUTIES = [
-  "followup-settle",
-  "progress-review",
-  "conflict-rate-refresh",
-  "red-base-check",
-  "release-tag",
-];
-
-export function deliveryIssues(c: ContractCase): string[] {
+/** The duty kinds a `duty.*` case must expect delivered and does not. */
+export function deliveryIssues(
+  c: ContractCase,
+  maintenance: readonly string[],
+): string[] {
   if (!c.operation.kind.startsWith("duty.")) return [];
   const kind = c.operation.kind.slice("duty.".length);
   const reply = isRecord(c.expect.reply) ? c.expect.reply.payload : undefined;
   const events = isRecord(reply) ? reply.events : undefined;
-  const kinds = kind === "maintenance" ? MAINTENANCE_DUTIES : [kind];
+  const kinds = kind === "maintenance" ? maintenance : [kind];
   const delivered = new Set(
     (Array.isArray(events) ? events : []).flatMap((event) => {
       const payload =
@@ -573,7 +626,7 @@ export function mappingIssues(
     ...workflowIssues(c, protocol),
     ...sourceIssues(c, root),
     ...requestIssues(c, protocol, wireEntry(c, protocol) ?? entry),
-    ...deliveryIssues(c),
+    ...deliveryIssues(c, protocol.maintenanceDuties),
   ];
 }
 

@@ -2,11 +2,16 @@
 // or a team in the Hub's own store, a restart keeps the binding, and a restore
 // pauses its owner until the operator confirms that no other Hub serves it.
 import { expect, test } from "bun:test";
-import { copyFileSync, rmSync } from "node:fs";
+import { copyFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
-import { administrationSocket } from "../../packages/hub/src/program/administration-channel.ts";
-import { replied } from "./hub-intake-fixture.ts";
+import { pullEvent, replied, REPO_ID } from "./hub-intake-fixture.ts";
+import {
+  LINEAR_READ_KEY,
+  startStandInWorld,
+  TEAM_ENG_ID,
+  TEAM_ENG_KEY,
+} from "./hub-linear-bind-source-fixture.ts";
 import { type Program, withProgram } from "./hub-program-install.ts";
 import { sendRequest } from "./hub-server-wire.ts";
 import {
@@ -19,6 +24,7 @@ import {
   sourcesConfig,
   teamDelivery,
   until,
+  runningList,
 } from "./hub-sources-fixture.ts";
 import { LOCATION } from "./source-bindings/github-registry.ts";
 
@@ -54,24 +60,6 @@ const partitions = (databasePath: string) =>
   readHub(databasePath, (db) =>
     db.query("SELECT p FROM partition_head").values().flat(),
   );
-
-/** What the running Hub answers. The command line reads a named registry itself. */
-async function served(databasePath: string) {
-  const answer = await fetch("http://administration/", {
-    unix: administrationSocket(databasePath),
-    method: "POST",
-    body: JSON.stringify({
-      command: "bind-source-list",
-      instanceId: "hub",
-      actor: "operator",
-    }),
-  });
-  return (
-    (await answer.json()) as {
-      value: { source: string; state: string; bindings: string }[];
-    }
-  ).value;
-}
 
 const deliver = async (
   webhooks: string,
@@ -237,6 +225,86 @@ test("one command binds a repository without a registry, a restart keeps it, and
   });
 }, 120_000);
 
+test("another Hub's pull request stops the repository until the operator confirms", async () => {
+  await withProgram(async (program) => {
+    const { cwd, config, clock, run, serve, enrollment } = program;
+    await using apis = await openSources(config.instanceId);
+    apis.state.rest = absent;
+    const overrides = { sources: withoutRegistry(cwd), ...logIn(config) };
+    run("provision", overrides);
+    clock.set(-HOLD_MS);
+    const served = { source: REPO, state: "served", bindings: "hub" };
+    const logs = await serve(
+      async ({ host, webhooks }) => {
+        clock.set(0);
+        const { administer } = enrollment(host, REPO);
+        const bindSource = (args: string[], code?: number) =>
+          administer(["bind-source", ...args], code);
+        await bindSource(["bind", REPO]);
+        const showing = async (hub: string) => {
+          apis.state.pull = {
+            createdAt: new Date(clock.now() + 60_000).toISOString(),
+            headRefName: "jig/issue-12-1",
+            headRepository: { databaseId: REPO_ID },
+            body: `Says two.\n\n<!-- jig:publication ${"0".repeat(32)} -->\n<!-- jig:hub ${hub} -->`,
+          };
+          const reads = () =>
+            apis.asked.filter((operation) => operation === "JigPull").length;
+          const before = reads();
+          expect(
+            await deliver(
+              webhooks,
+              "github",
+              pullDelivery(
+                {
+                  pull_request: {
+                    ...pullEvent().pull_request,
+                    updated_at: new Date(clock.now()).toISOString(),
+                  },
+                },
+                undefined,
+                `delivery-of-${hub}`,
+              ),
+            ),
+          ).toMatchObject({ status: 202 });
+          await until("a read of the pull request", () => reads() > before);
+        };
+        // This Hub's own mark says nothing new.
+        await showing(config.instanceId);
+        expect((await bindSource(["list"]))[0]).toEqual(served);
+        clock.set(1_000);
+        await showing("hub-b");
+        let [seen] = await bindSource(["list"]);
+        for (
+          let looks = 0;
+          looks < 100 && seen.state === "served";
+          looks += 1
+        ) {
+          await Bun.sleep(100);
+          [seen] = await bindSource(["list"]);
+        }
+        expect(seen).toEqual({
+          ...served,
+          state: "another-hub",
+          otherHub: "hub-b",
+        });
+
+        const refused = await administer(["dispatch", `${REPO}#12`], 1);
+        expect(refused).toStartWith("another-hub: ");
+        expect(refused).toContain("confirm example-owner");
+        expect(await bindSource(["bind", REPO], 1)).toStartWith(
+          "another-hub: hub-b opened a pull request there.",
+        );
+        clock.set(120_000);
+        await bindSource(["confirm", "example-owner"]);
+        expect((await bindSource(["list"]))[0]).toEqual(served);
+      },
+      { ...apis.start, overrides },
+    );
+    expect(JSON.stringify(logs)).toContain("another-hub");
+  });
+}, 60_000);
+
 test("a registry that is named, or that the owner keeps, is never passed over for the store", async () => {
   await withProgram(async (program) => {
     const { cwd, config, clock, run, serve, enrollment } = program;
@@ -282,7 +350,7 @@ test("a registry that is named, or that the owner keeps, is never passed over fo
     // The store holds a binding now. The registry decides all the same.
     await serve(async ({ host }) => {
       const administer = enrollment(host).administer;
-      expect(await served(databasePath)).toEqual([
+      expect(await runningList(databasePath)).toEqual([
         { source: REPO, state: "served", bindings: "registry" },
         { source: TEAM, state: "served", bindings: "registry" },
       ]);
@@ -293,7 +361,7 @@ test("a registry that is named, or that the owner keeps, is never passed over fo
     }, withSources(named));
     await apis.moveRepository();
     await serve(async () => {
-      expect(await served(databasePath)).toMatchObject([
+      expect(await runningList(databasePath)).toMatchObject([
         { state: "not-bound" },
         { state: "served" },
       ]);
@@ -302,7 +370,7 @@ test("a registry that is named, or that the owner keeps, is never passed over fo
     apis.state.registry = () =>
       Promise.resolve(new Response("unavailable", { status: 503 }));
     await serve(async ({ webhooks }) => {
-      const list = await served(databasePath);
+      const list = await runningList(databasePath);
       expect(list).toMatchObject([
         { state: expect.stringContaining("authority-unverified") },
         { state: expect.stringContaining("authority-unverified") },
@@ -314,7 +382,7 @@ test("a registry that is named, or that the owner keeps, is never passed over fo
     apis.state.registry = () =>
       Promise.resolve(Response.json({ message: "Not Found" }, { status: 404 }));
     await serve(async () => {
-      const [repository] = await served(databasePath);
+      const [repository] = await runningList(databasePath);
       expect(repository?.state).toContain("authority-unverified");
     }, withSources(named));
     expect(partitions(databasePath)).toContain(REPO_PARTITION);
@@ -385,7 +453,7 @@ test("a team bound without a registry works for the repository it is mapped to, 
       },
     });
     const team = async (state: string) =>
-      expect(await served(config.databasePath)).toContainEqual({
+      expect(await runningList(config.databasePath)).toContainEqual({
         source: TEAM,
         state,
         bindings: "hub",
@@ -414,5 +482,91 @@ test("a team bound without a registry works for the repository it is mapped to, 
       await bindSource(["bind", TEAM]);
       await team("served");
     }, mappedTo("1002"));
+  });
+}, 60_000);
+
+test("a team bound without a registry is checked against Linear by asking the running Hub", async () => {
+  await withProgram(async (program) => {
+    const { cwd, config, clock, run, runBeside, serve, enrollment } = program;
+    await using apis = await openSources(config.instanceId);
+    await using workspace = startStandInWorld();
+    apis.state.rest = absent;
+    const { linear, ...others } = withoutRegistry(cwd);
+    const tokenFile = join(cwd, "linear-read-token");
+    writeFileSync(tokenFile, `${LINEAR_READ_KEY}\n`, { mode: 0o600 });
+    const sources = {
+      ...others,
+      linear: {
+        ...linear,
+        tokenFile,
+        teamIds: [TEAM_ENG_ID],
+        teamRepositories: { [TEAM_ENG_ID]: String(REPO_ID) },
+        pickupLabel: "ready-for-hub",
+      },
+    };
+    const start = { ...apis.start, overrides: { sources, ...logIn(config) } };
+    run("provision", start.overrides);
+    const check = () =>
+      runBeside(
+        "bind-source",
+        { ...start, env: { JIG_TEST_SOURCES_URL: workspace.url } },
+        ["check", TEAM_ENG_KEY, "--json"],
+      );
+    const checked = async () => {
+      const ended = await check();
+      expectSpawnExit(ended, 0, "bind-source check");
+      expect(ended.stdout + ended.stderr).not.toContain(LINEAR_READ_KEY);
+      return JSON.parse(ended.stdout).binding;
+    };
+    const stopped = await check();
+    expectSpawnExit(stopped, 1, "bind-source check without a Hub");
+    expect(stopped.stderr).toStartWith("hub-unreachable: ");
+
+    clock.set(-HOLD_MS);
+    await serve(async ({ host }) => {
+      clock.set(0);
+      const bindSource = (...args: string[]) =>
+        enrollment(host).administer(["bind-source", ...args]);
+      const none = {
+        mode: "unmanaged",
+        authorityGeneration: 0,
+        boundToThisHub: false,
+      };
+      expect(await checked()).toMatchObject({ team: none, repository: none });
+      await bindSource("bind", REPO);
+      await bindSource("bind", TEAM_ENG_ID);
+      const bound = {
+        mode: "managed",
+        pinnedInstanceId: config.instanceId,
+        authorityGeneration: 1,
+        boundToThisHub: true,
+      };
+      expect(await checked()).toMatchObject({ team: bound, repository: bound });
+    }, start);
+
+    // The team was bound for another repository than it is mapped to now.
+    const other = sources.github.repositories.map((repository) => ({
+      ...repository,
+      name: "other",
+      repositoryId: "1002",
+    }));
+    const moved = {
+      ...sources,
+      github: {
+        ...sources.github,
+        repositories: [...sources.github.repositories, ...other],
+      },
+      linear: {
+        ...sources.linear,
+        teamRepositories: { [TEAM_ENG_ID]: "1002" },
+      },
+    };
+    start.overrides = { sources: moved, ...logIn(config) };
+    await serve(async () => {
+      const drifted = await check();
+      expectSpawnExit(drifted, 1, "bind-source check of a changed mapping");
+      expect(drifted.stderr).toContain(`remove ${TEAM_ENG_ID} && bind-source`);
+      expect(drifted.stderr).not.toContain("--drained");
+    }, start);
   });
 }, 60_000);
