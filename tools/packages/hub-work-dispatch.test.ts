@@ -246,6 +246,46 @@ test("direct dispatch is claimed immediately even with the GitHub read budget ex
   ).toMatchObject({ ok: true });
 });
 
+test("direct dispatch of a changed issue waits for no background read", async () => {
+  await using env = await openDirectDispatch();
+  expect((await env.reads.github.base(REPOSITORY)).ok).toBe(true);
+  const rev = await env.seedIssue(12);
+  await env.hub.hub.recordWebhookDelivery({
+    partition: PARTITION,
+    target: JSON.stringify([String(REPO_ID), "12"]),
+    authenticatedIdentity: "changed-issue",
+    bodyDigest: DIGEST,
+    receivedAtMs: env.scratch.clock.now(),
+  });
+  const { scope, refresher } = env.source;
+  Object.assign(env.source, {
+    scope: {
+      check: (...[subject, priority]: Parameters<typeof scope.check>) =>
+        priority
+          ? scope.check(subject, priority)
+          : { kind: "unavailable", cause: "budget-exhausted" },
+    },
+    refresher: {
+      ...refresher,
+      refresh: (...read: Parameters<typeof refresher.refresh>) =>
+        read[2] === "pickup"
+          ? refresher.refresh(...read)
+          : { kind: "unread", reason: "budget-exhausted", holdUntilAtMs: null },
+    },
+  });
+  // The first request reads the issue again, which gives it a new revision.
+  const first = await env.dispatchRequest({ expectedEvidenceRevision: rev });
+  expect(await first.json()).toMatchObject({
+    payload: { code: "stale-revision" },
+  });
+  const work = env.hub.hub.workItem(WORK_ID, [String(REPO_ID)]);
+  const next = await env.dispatchRequest({
+    expectedEvidenceRevision:
+      work?.order?.evidenceRevision ?? work?.item.evidenceRevision ?? 0,
+  });
+  expect(await next.json()).toMatchObject({ kind: "request.recorded" });
+});
+
 test("dispatch without a valid session, Origin, CSRF token or work.operate grant is refused", async () => {
   await using env = await openDirectDispatch();
   const rev = await env.seedIssue(12);

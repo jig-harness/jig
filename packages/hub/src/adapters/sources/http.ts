@@ -13,6 +13,8 @@ import type { SendResult } from "../../core/governed-call.ts";
 import type { OutboundBudget } from "../../core/outbound-budget.ts";
 import { type Fields, fieldsOf } from "../source-bindings/answer-fields.ts";
 
+import type { GithubBudget, GithubResource } from "./github-budget.ts";
+
 export type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 
 export interface HttpOptions {
@@ -26,10 +28,18 @@ export interface HttpOptions {
   /** Ends every request when the Hub stops. A request that it ended says
    * nothing about the source, so it opens no hold. */
   readonly stopping?: AbortSignal;
+  readonly githubBudget?: GithubBudget;
+  readonly onGithubWait?: (
+    request: HttpRequest,
+    resource: GithubResource,
+    retryAtMs: number,
+  ) => void;
 }
 
 export interface HttpRequest {
   readonly key: string;
+  readonly budgetKey?: string | undefined;
+  readonly priority?: boolean | undefined;
   readonly url: string;
   /** Without it the token has ended, and nothing is sent. */
   readonly authorization: string | undefined;
@@ -133,7 +143,7 @@ function statusFailure(
 ): SendResult<never> | undefined {
   if (isSpent(response)) return quotaWait(resetOf(response.headers, nowMs));
   if (response.status >= 500) return outage("server-fault");
-  return [401, 403, 404].includes(response.status)
+  return [401, 404].includes(response.status)
     ? refused("access-missing")
     : undefined;
 }
@@ -165,6 +175,18 @@ const exactNumber = (
     ? context?.source
     : value;
 
+async function forbiddenAnswer(response: Response, nowMs: number) {
+  const text = await textOf(response);
+  try {
+    const body = text === undefined ? undefined : JSON.parse(text);
+    if (secondaryMessage(fieldsOf(body)?.message))
+      return quotaWait(nowMs + 60_000);
+  } catch {
+    // The response's authorization refusal is enough when there is no JSON.
+  }
+  return refused("access-missing");
+}
+
 async function readAnswer(
   response: Response,
   request: HttpRequest,
@@ -176,6 +198,7 @@ async function readAnswer(
     await response.body?.cancel();
     return failure;
   }
+  if (response.status === 403) return await forbiddenAnswer(response, nowMs);
   if (request.acceptedPost) {
     await response.body?.cancel();
     return response.status === 202
@@ -201,9 +224,45 @@ async function readAnswer(
     : refused("invalid-reply");
 }
 
+const secondaryMessage = (message: unknown) =>
+  typeof message === "string" &&
+  /secondary rate limit|abuse detection/i.test(message);
+
+type SendOptions = Pick<
+  HttpOptions,
+  "fetch" | "clock" | "stopping" | "githubBudget" | "onGithubWait"
+>;
+
+async function githubAnswer(
+  options: SendOptions,
+  request: HttpRequest,
+  response: Response,
+  resource: GithubResource,
+) {
+  const now = options.clock.wallMs();
+  const budget = options.githubBudget;
+  budget?.observe(resource, response.headers);
+  const answer = await readAnswer(response, request, now);
+  if (!budget || answer.kind !== "refused" || answer.code !== "quota-wait")
+    return answer;
+  const primary = response.headers.get("x-ratelimit-remaining") === "0";
+  const retryAtMs = primary
+    ? Math.max(
+        answer.resetAtMs ?? 0,
+        (wholeNumber(response.headers, "x-ratelimit-reset") ?? 0) * 1_000,
+      )
+    : now + (wholeNumber(response.headers, "retry-after") ?? 60) * 1_000;
+  const named = retryAtMs > now ? retryAtMs : now + 60_000;
+  if (!primary || response.headers.has("retry-after")) budget.secondary(named);
+  if (primary) budget.hold(resource, named);
+  const until = budget.wait(resource, true) ?? named;
+  options.onGithubWait?.(request, resource, until);
+  return quotaWait(until);
+}
+
 /** Send a request one time, unless its token has ended. */
 export async function sendOnce(
-  options: Pick<HttpOptions, "fetch" | "clock" | "stopping">,
+  options: SendOptions,
   request: HttpRequest,
 ): Promise<SendResult<HttpAnswer>> {
   const { authorization } = request;
@@ -218,13 +277,29 @@ export async function sendOnce(
 
 async function sendAs(
   authorization: string,
-  { fetch, clock, stopping }: Pick<HttpOptions, "fetch" | "clock" | "stopping">,
+  options: SendOptions,
   request: HttpRequest,
 ): Promise<SendResult<HttpAnswer>> {
+  const { fetch, clock, stopping, githubBudget, onGithubWait } = options;
   const { url, headers, graphql, acceptedPost, deadline } = request;
+  const resource = graphql === undefined ? "core" : "graphql";
+  // The eight-pull batch uses about nine points. Keep room for ten for a
+  // background GraphQL operation until GitHub reports the actual balance.
+  const cost = resource === "graphql" && !request.priority ? 10 : 1;
+  const wait = githubBudget?.wait(resource, request.priority === true, cost);
+  if (wait !== undefined) {
+    onGithubWait?.(request, resource, wait);
+    return {
+      kind: "refused",
+      code: "quota-wait",
+      resetAtMs: wait,
+      unsent: true,
+    };
+  }
   const timeout = AbortSignal.timeout(
     Math.max(1, Math.ceil(deadline.remainingMs())),
   );
+  const finish = githubBudget?.begin(resource, cost);
   try {
     const response = await fetch(url, {
       method: graphql === undefined && !acceptedPost ? "GET" : "POST",
@@ -245,13 +320,17 @@ async function sendAs(
         ),
       ),
     } as RequestInit);
-    return await readAnswer(response, request, clock.wallMs());
+    return githubBudget
+      ? await githubAnswer(options, request, response, resource)
+      : await readAnswer(response, request, clock.wallMs());
   } catch {
     // The request got no answer. Its own error can name an address, and the
     // class is all a caller may learn.
     return deadline.expired() || stopping?.aborted
       ? refused("cancelled")
       : outage("unreachable");
+  } finally {
+    finish?.();
   }
 }
 
@@ -311,7 +390,12 @@ async function repeat(
   const before = await breakerState(options, key, deadline, signal);
   if (before !== "closed") return stateOr(before);
   const reserved = await budget.reserve(
-    { key, kind: "call", cost: 1, requestId: requestId() },
+    {
+      key: request.budgetKey ?? key,
+      kind: "call",
+      cost: 1,
+      requestId: requestId(),
+    },
     signal,
   );
   if (!reserved.ok) return stopOr(undefined);
@@ -321,6 +405,16 @@ async function repeat(
     return stateOr(after);
   }
   const answer = await sendOnce(options, request);
+  if (answer.kind === "refused" && answer.unsent) {
+    await settleRetry(options, reserved.value.id, deadline, false);
+    return {
+      kind: "refused",
+      code: answer.code,
+      ...(answer.resetAtMs === undefined
+        ? {}
+        : { resetAtMs: answer.resetAtMs }),
+    };
+  }
   await settleRetry(options, reserved.value.id, deadline, true);
   return answer;
 }
@@ -361,6 +455,14 @@ function graphqlFailure(
 ): SendResult<never> | undefined {
   const errors = errorsOf(body);
   if (errors.length === 0) return undefined;
+  const named = fieldsOf(body)?.errors;
+  if (
+    Array.isArray(named) &&
+    named.some((error) => secondaryMessage(fieldsOf(error)?.message))
+  ) {
+    const after = wholeNumber(headers, "retry-after") ?? 60;
+    return quotaWait(nowMs + after * 1_000);
+  }
   const is = (...types: readonly string[]) =>
     errors.some((type) => types.includes(type));
   if (is("RATE_LIMITED", "RATELIMITED"))

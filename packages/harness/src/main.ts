@@ -45,6 +45,9 @@ import {
   MERGE_ISOLATION_INSIDE,
   mergeReachable,
 } from "./merge-isolation-inside.ts";
+import { ORDER_KINDS, verdictProblem } from "./orders.ts";
+import { readHandIn } from "./proposal.ts";
+import type { OrderName } from "./protocol.ts";
 import { stdio } from "./session.ts";
 import { outliveReaders } from "./stdout.ts";
 
@@ -241,10 +244,39 @@ const COMMANDS: Readonly<
   Record<string, (args: readonly string[]) => number | Promise<number>>
 > = {
   stdio: () => stdio(place()),
+  "check-handin": ([kind, directory, mergeSha, ...owedArms]) => {
+    if (
+      !kind ||
+      !directory ||
+      !Object.hasOwn(ORDER_KINDS, kind) ||
+      (mergeSha !== undefined && kind !== "followup.execute")
+    )
+      return refused(
+        refuse(
+          "invalid-request",
+          "usage: jig check-handin <order-kind> <output-directory> [<merge-sha> <owed-arm>...]",
+        ),
+      );
+    const checked = readHandIn(kind as OrderName, directory);
+    if (!checked.ok) return refused(checked);
+    const problem =
+      mergeSha === undefined
+        ? undefined
+        : verdictProblem(mergeSha, owedArms, checked.value.made);
+    if (problem !== undefined)
+      return refused(refuse("proposal-mismatch", problem));
+    print("Hand-in format is valid.");
+    return EXIT.done;
+  },
   // Internal: the first program inside a managed agent's isolation.
   [ISOLATED_COMMAND]: runIsolated,
   // For the dispatcher: whether a tool's account can take work now.
   limits: limitsCommand,
+  // What Jig and this installation know about each language model.
+  models: async (args) => {
+    const { runModels } = await import("./models/command.ts");
+    return runModels(args, jigHome(process.env.JIG_HOME));
+  },
   // Host-managed agent client updates, verification, rollback, pruning and timer units.
   clients: async (args) => {
     const { runClientsCommand } = await import("./clients/command.ts");

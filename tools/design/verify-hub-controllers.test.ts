@@ -697,7 +697,7 @@ describe("the check", () => {
     c.expect.reply.payload.events = c.expect.reply.payload.events.slice(0, 1);
     writeFileSync(path, JSON.stringify(file));
     expect(issuesOf(dir)).toContain(
-      "maintenance-delivers-all-duty-kinds: missing expected deliveries for duty.maintenance: followup-settle, progress-review, conflict-rate-refresh, release-tag",
+      "maintenance-delivers-all-duty-kinds: missing expected deliveries for duty.maintenance: followup-settle, release-tag, progress-review, conflict-rate-refresh",
     );
   });
 

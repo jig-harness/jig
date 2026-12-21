@@ -2,6 +2,7 @@
 // and Merge are one set of rows, read at one position, so a change reaches both
 // in one batch. Every reply is built within the viewer's repositories, and a
 // cursor serves only the viewer, the grant and the query that it was made for.
+import { createHash } from "node:crypto";
 import type {
   ViewerBatchReply,
   ViewerChangesRequest,
@@ -63,6 +64,9 @@ export interface RecoveredFeedOptions {
   /** A restore raises it, which ends every cursor made before. */
   readonly recoveryEpoch: number;
   readonly now: () => number;
+  readonly budgetHealth?: (
+    repositoryIds: readonly string[],
+  ) => ViewerHealthSummary["sourceBudgetWaits"];
 }
 
 const PAGE = 50;
@@ -83,6 +87,7 @@ interface FeedCursor {
   readonly query: Query;
   readonly position: FeedPosition;
   readonly streamSeq: number;
+  readonly budgetDigest?: string | undefined;
 }
 
 interface PageCursor {
@@ -134,6 +139,7 @@ export function createRecoveredFeed({
   cursorKey,
   recoveryEpoch,
   now,
+  budgetHealth,
 }: RecoveredFeedOptions) {
   const { visible, rowOf } = workRows({ storage, repositories });
   const cursors = viewerCursors(cursorKey);
@@ -152,25 +158,39 @@ export function createRecoveredFeed({
   const feedCursor = (content: FeedCursor) =>
     cursors.seal("viewer.changes", content);
 
-  function health(access: ViewerAccess, views: readonly View[]) {
+  const canSeeHealth = (access: ViewerAccess, views: readonly View[]) =>
+    views.includes("health") &&
+    (access.capabilities.includes("health.read") ||
+      access.capabilities.includes("fleet.read"));
+
+  function budgetWaits(access: ViewerAccess, views: readonly View[]) {
+    const waits =
+      canSeeHealth(access, views) && budgetHealth?.(visible(access));
+    return waits && waits.length > 0 ? waits : undefined;
+  }
+
+  type Waits = ReturnType<typeof budgetWaits>;
+  const budgetDigest = (waits: Waits) =>
+    waits === undefined
+      ? undefined
+      : createHash("sha256").update(JSON.stringify(waits)).digest("hex");
+
+  function health(
+    access: ViewerAccess,
+    views: readonly View[],
+    sourceBudgetWaits: Waits,
+  ) {
     const summary: ViewerHealthSummary = {
       quarantineActive: false,
       activeHosts: 0,
       degradedSources: [],
       escalatedEffects: 0,
     };
-    const { capabilities } = access;
-    if (
-      !views.includes("health") ||
-      !(
-        capabilities.includes("health.read") ||
-        capabilities.includes("fleet.read")
-      )
-    )
-      return summary;
+    if (!canSeeHealth(access, views)) return summary;
     const repositoryIds = visible(access);
     return {
       ...summary,
+      ...(sourceBudgetWaits?.length ? { sourceBudgetWaits } : {}),
       quarantineActive: storage.quarantine().active,
       activeHosts: access.visibleHostIds.length,
       escalatedEffects: storage
@@ -213,6 +233,7 @@ export function createRecoveredFeed({
     const rows = found.rows.slice(0, limit);
     const last = rows.at(-1);
     const hasMore = found.rows.length > limit;
+    const waits = budgetWaits(access, query.views);
     return succeed({
       // Every page names the place the first one was read at, so following the
       // feed from it misses nothing that changed between the pages.
@@ -221,6 +242,7 @@ export function createRecoveredFeed({
         query,
         position: found.position,
         streamSeq: watermark,
+        budgetDigest: budgetDigest(waits),
       }),
       page: {
         limit,
@@ -240,7 +262,7 @@ export function createRecoveredFeed({
       streamSeq: watermark,
       rows: rows.map(({ body }) => storedRow(body)),
       inbox: [],
-      health: health(access, query.views),
+      health: health(access, query.views, waits),
     });
   }
 
@@ -349,6 +371,7 @@ export function createRecoveredFeed({
     deltas: readonly Delta[],
     streamSeq: number,
     cursorAt: (streamSeq: number) => string,
+    healthDelta: ViewerHealthSummary | undefined,
   ): readonly Batch[] {
     const total = Math.max(1, Math.ceil(deltas.length / MAX_DELTAS));
     const batchId = crypto.randomUUID().replaceAll("-", "");
@@ -361,6 +384,7 @@ export function createRecoveredFeed({
           ? { batchId, batchPart: index + 1, batchTotal: total }
           : {}),
         streamSeq: seq,
+        ...(index === 0 && healthDelta ? { healthDelta } : {}),
         updates: part.flatMap((delta) => ("row" in delta ? [delta.row] : [])),
         removals: part.flatMap((delta) =>
           "gone" in delta ? [delta.gone] : [],
@@ -428,21 +452,33 @@ export function createRecoveredFeed({
     const found = read(query, cursor.position, access);
     if (!found) return reset("cursor-expired", streamSeq);
     const { nowMs, position, deltas } = found;
+    const waits = budgetWaits(access, query.views);
+    const digest = budgetDigest(waits);
+    const healthDelta =
+      cursor.budgetDigest === digest
+        ? undefined
+        : health(access, query.views, waits);
     const cursorAt = (seq: number) =>
       feedCursor({
         owner,
         query,
         position,
         streamSeq: seq,
+        budgetDigest: digest,
       });
-    if (!deltas.length)
+    if (!deltas.length && !healthDelta)
       return {
         cursor: cursorAt(streamSeq),
         streamSeq,
         updates: [],
         removals: [],
       };
-    const parts = split(deltas, Math.max(nowMs, streamSeq + 1), cursorAt);
+    const parts = split(
+      deltas,
+      Math.max(nowMs, streamSeq + 1),
+      cursorAt,
+      healthDelta,
+    );
     if (parts.length > 1)
       hold(
         {
@@ -515,6 +551,11 @@ export function createRecoveredFeed({
     ): FeedPosition | undefined {
       const cursor = opened<FeedCursor>("viewer.changes", sent);
       if (!cursor || batchId !== undefined || !follows(cursor.owner, access))
+        return undefined;
+      if (
+        cursor.budgetDigest !==
+        budgetDigest(budgetWaits(access, cursor.query.views))
+      )
         return undefined;
       const found = read(cursor.query, since ?? cursor.position, access);
       return found?.deltas.length === 0 ? found.position : undefined;

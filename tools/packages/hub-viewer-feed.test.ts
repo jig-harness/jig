@@ -816,3 +816,54 @@ test("health counts only what the viewer may know, and too many rows are refused
     } as never),
   ).toMatchObject({ ok: false, code: "hub-busy" });
 });
+
+test("the live feed carries a newly exhausted GitHub budget and its recovery", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const retryAtMs = scratch.clock.now() + MINUTE;
+  const wait = {
+    ownerId: "7",
+    repositoryId: WIDGETS.repositoryId,
+    activity: "background",
+    resource: "core",
+    used: 4000,
+    limit: 5000,
+    retryAtMs,
+  } as const;
+  let waiting = false;
+  const feed = createRecoveredFeed({
+    storage: hub.hub,
+    repositories: [WIDGETS],
+    cursorKey: new Uint8Array(32),
+    recoveryEpoch: 0,
+    now: scratch.clock.now,
+    budgetHealth: () => (waiting ? [wait] : []),
+  });
+  const access = {
+    instanceId: "test-hub",
+    audience: "browser",
+    principalId: "alice",
+    principalKind: "human",
+    repositories: [WIDGETS.repoId],
+    capabilities: ["work.read", "health.read"],
+    grantExpiresAtMs: retryAtMs + MINUTE,
+    grantRevision: 1,
+    scopeDigest: "a".repeat(64),
+    fleetScope: "owned",
+    teamIds: [],
+    visibleHostIds: [],
+  } as const;
+  const first = feed.snapshot({ views: ["health"] }, access);
+  assert(first?.ok);
+  waiting = true;
+  const next = feed.changes({ cursor: first.value.cursor }, access);
+  assert(next.ok);
+  expect(next.value.healthDelta?.sourceBudgetWaits).toEqual([wait]);
+  expect(next.value.streamSeq).toBeGreaterThan(first.value.streamSeq);
+  assert(next.value.cursor);
+  waiting = false;
+  const recovered = feed.changes({ cursor: next.value.cursor }, access);
+  assert(recovered.ok);
+  expect(recovered.value.healthDelta).toBeDefined();
+  expect(recovered.value.healthDelta?.sourceBudgetWaits).toBeUndefined();
+});
