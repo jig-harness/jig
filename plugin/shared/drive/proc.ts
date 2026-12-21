@@ -1,5 +1,6 @@
 import { bunChildEnv, probeStart } from "../bun-child.ts";
 import { inspectGitOperation } from "./git-operation.ts";
+export { gitOperationAdvice } from "./git-operation.ts";
 export { pidAlive } from "./pid-alive.ts";
 import { armProcessDeadline } from "../process-deadline.ts";
 import { shutdownRequested } from "../cleanup.ts";
@@ -716,9 +717,8 @@ function runProcess(argv: string[], opts: RunOptions): Promise<RunResult> {
     // A DEADLINED child gets its own process group, so the deadline can kill
     // the whole tree rather than one process. `kill(pid)` reaches the child
     // only; anything it spawned — `git push`'s pre-push hook and the build and
-    // test suites under it, `gh`'s helpers — survives, and goes on holding
-    // resources and running side effects after this script reports the
-    // operation killed.
+    // test suites under it, `gh`'s helpers — survives, holding resources and
+    // running side effects after this script reports the operation killed.
     //
     // ONLY when a deadline is set, or when the caller asked for it explicitly,
     // and that condition is load-bearing rather than incidental. Detaching
