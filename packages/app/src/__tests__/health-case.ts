@@ -1,4 +1,4 @@
-import { spyOn } from "bun:test";
+import { mock, spyOn } from "bun:test";
 import type {
   HostCapacityEntry,
   HostCapacityReply,
@@ -152,12 +152,13 @@ export function setup(
       };
     },
   );
-  const rollout = spyOn(viewer, "rollout").mockImplementation(
-    options.rollout ?? (() => Promise.reject(new ViewerError("not-found"))),
-  );
-  const priorities = spyOn(viewer, "priorities").mockImplementation(
-    options.priorities ?? (() => Promise.reject(new ViewerError("not-found"))),
-  );
+  const unserved = () => Promise.reject(new ViewerError("not-found"));
+  const rollout = mock(options.rollout ?? unserved);
+  const priorities = mock(options.priorities ?? unserved);
+  spyOn(viewer, "status").mockImplementation(((kind, signal) =>
+    kind === "rollout.status"
+      ? rollout(signal)
+      : priorities(signal)) as LiveViewer["status"]);
   const healthTotals = spyOn(viewer, "healthTotals").mockImplementation(
     options.healthTotals ??
       (() => Promise.reject(new ViewerError("not-found"))),

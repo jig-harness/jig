@@ -183,9 +183,7 @@ export async function openHub(
     readonly githubPickupLabel?: string;
     /** Optional source for direct viewer dispatch (`OP-VIEW-21`). */
     /** Without it this Hub serves no declared priorities. */
-    readonly prioritiesOverview?: (
-      hub: RecoveredHubStorage,
-    ) => () => PrioritiesOverview;
+    readonly prioritiesOverview?: () => PrioritiesOverview;
     readonly dispatchSource?: IssueSource | (() => IssueSource | undefined);
     /** What Health says of the sources, for a Hub that reads them. */
     readonly sourceHealth?: (
@@ -317,7 +315,7 @@ export async function openHub(
       ...workRoundsHandler(views),
       ...prioritiesStatusHandler({
         ...views,
-        overview: options.prioritiesOverview?.(hub),
+        overview: options.prioritiesOverview,
       }),
       ...optionalPushHandlers({
         ...views,

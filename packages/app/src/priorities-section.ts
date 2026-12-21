@@ -187,7 +187,10 @@ export class PrioritiesSection {
     this.#reading = reading;
     let nextMs = readMs;
     try {
-      const status = await this.#viewer.priorities(reading.signal);
+      const status = await this.#viewer.status(
+        "priorities.status",
+        reading.signal,
+      );
       if (reading.signal.aborted) return;
       this.#status = status;
       this.#problem = undefined;

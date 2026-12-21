@@ -46,7 +46,7 @@ async function openStatus(name: string, overview?: PrioritiesOverview) {
   const scratch = enrollmentScratch();
   const hub = await openHub(scratch, name, {
     repositories: [REPO_A, REPO_B],
-    ...(overview ? { prioritiesOverview: () => () => overview } : {}),
+    ...(overview ? { prioritiesOverview: () => overview } : {}),
   });
   return {
     allow: (more: object = {}) =>
