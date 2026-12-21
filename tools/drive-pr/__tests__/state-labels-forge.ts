@@ -33,7 +33,9 @@ if (args[0] === "repo" && args[1] === "view" && args.at(-1) === "nameWithOwner,d
   out({ nameWithOwner: "example/project", defaultBranchRef: { name: "main" } });
 if (args[0] === "api" && (args[1] ?? "").startsWith("repos/example/project/pulls/"))
   out({ base: { ref: "main" } });
-if (args[0] === "api" && args[1] === "repos/example/project/contents/.config/jig.yaml?ref=main")
+if (args[0] === "api" && args[1] === "repos/example/project/git/ref/heads/main")
+  out({ object: { sha: "a".repeat(40) } });
+if (args[0] === "api" && args[1] === "repos/example/project/contents/.config/jig.yaml?ref=" + "a".repeat(40))
   out({ encoding: "base64", content: fs.readFileSync(path.join(dir, "jig.yaml")).toString("base64") });
 if (args[0] === "pr" && args[1] === "view" && args.at(-2) === "--json" && args.at(-1) === "labels,headRefOid") {
   const reads = path.join(dir, "label-read-count");

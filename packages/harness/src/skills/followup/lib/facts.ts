@@ -48,7 +48,6 @@ import {
   keyFromBranch,
 } from "../../../../../../plugin/shared/tracker/keys.ts";
 import { classifyLinks, type ItemLink } from "./links.ts";
-import type { ConfigOrigin } from "../../../shared/followup/settings.ts";
 import { type ScaffoldingHit, scanAddedLines } from "./scaffolding.ts";
 
 export type Mode = "post-merge" | "preview";
@@ -141,8 +140,8 @@ export interface Facts {
   outOfTree: OutOfTreeSection;
   labels: string[];
   scaffolding: ScaffoldingHit[];
-  /** Where the follow-up's own settings were read from. */
-  configOrigin: ConfigOrigin;
+  /** The commit of the policy branch the follow-up's settings were last read at. */
+  policyCommit: string;
   /** What a reader should know about how these facts were read. */
   notes: string[];
 }
@@ -573,7 +572,7 @@ export interface FactsDeps {
   areas: (files: string[]) => Promise<ChangeAreas>;
   values: Record<string, unknown>;
   remote: string;
-  configOrigin: ConfigOrigin;
+  policyCommit: string;
 }
 
 export type FactsFailure = "unreadable" | "refused" | "rate-limited";
@@ -863,7 +862,7 @@ export async function gatherFacts(
     mergeSha: view.mergeCommit?.oid ?? null,
     ...changes,
     ...describedFacts(view, deps.values, notes),
-    configOrigin: deps.configOrigin,
+    policyCommit: deps.policyCommit,
     notes,
   });
 }

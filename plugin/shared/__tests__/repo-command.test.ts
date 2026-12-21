@@ -209,7 +209,8 @@ describe("defaultBranchSetting", () => {
 });
 
 /**
- * Give `dir` a branch `branch` on its remote (`origin/<branch>`), one commit
+ * Give `dir` a branch `branch` on its remote and in its last fetch
+ * (`origin/<branch>`), one commit
  * after the default branch, whose `.config/jig.yaml` is `config`; the
  * working tree and the local branch stay as they are.
  */
@@ -251,6 +252,9 @@ function remoteBranch(dir: string, branch: string, config: string): void {
     branch,
   ]);
   out(["update-ref", `refs/remotes/origin/${branch}`, commit]);
+  // The branch on the remote itself: the remote is this repository.
+  out(["config", "remote.origin.url", "."]);
+  out(["update-ref", `refs/heads/${branch}`, commit]);
   rmSync(index, { force: true });
 }
 
@@ -361,6 +365,55 @@ describe("the branch the work merges into", () => {
     const out = await read(dir, { DRIVE_PR_BASE_BRANCH: "next" });
     expect(out.failure.code).toBe("base-unreadable");
     expect((await read(dir)).failure.code).toBe("unreadable");
+  });
+
+  it("reads a known base as the remote holds it now, where the clone never fetched it", async () => {
+    const dir = clone("do_item:\n  preflight_command: check-main\n");
+    remoteBranch(dir, "next", "do_item:\n  preflight_command: check-next\n");
+    git(dir, "update-ref", "-d", "refs/remotes/origin/next");
+    expect(await read(dir, { RUNNER_BASE: "next" })).toEqual({
+      ok: true,
+      value: "check-next",
+    });
+  });
+
+  it("refuses the last fetched copy of a known base when the fetch fails, and keeps it for the default branch alone", async () => {
+    const dir = clone("do_item:\n  preflight_command: check-main\n");
+    remoteBranch(dir, "next", "do_item:\n  preflight_command: check-next\n");
+    git(dir, "remote", "set-url", "origin", join(dir, "gone"));
+    for (const base of ["next", "main"]) {
+      const out = await read(dir, { RUNNER_BASE: base });
+      expect(out.failure?.code).toBe("base-unreadable");
+      expect(out.failure.reason).toContain(
+        `origin/${base} could not be fetched`,
+      );
+    }
+    // No base known: the default branch's last copy answers, as before.
+    expect(await read(dir)).toEqual({ ok: true, value: "check-main" });
+  });
+
+  it("refuses a base chosen by a copy of the default branch that could not be refreshed", async () => {
+    const dir = clone("repository:\n  base_branch: next\n");
+    remoteBranch(dir, "next", "do_item:\n  preflight_command: check-next\n");
+    git(dir, "remote", "set-url", "origin", join(dir, "gone"));
+    const out = await read(dir);
+    expect(out.failure?.code).toBe("base-unreadable");
+    expect(out.failure.reason).toContain("names the base next");
+  });
+
+  it("tells a base with no configuration file from one that does not exist", async () => {
+    const dir = clone(null);
+    git(dir, "branch", "next");
+    git(dir, "remote", "add", "origin", ".");
+    expect(await read(dir, { RUNNER_BASE: "next" })).toEqual({
+      ok: true,
+      value: null,
+    });
+    const out = await read(dir, {
+      RUNNER_BASE: "missing",
+      RUNNER_REVIEWED: "missing",
+    });
+    expect(out.failure?.code).toBe("base-unreadable");
   });
 
   it("fails for a base that is not a branch name", async () => {

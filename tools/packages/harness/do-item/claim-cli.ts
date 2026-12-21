@@ -53,7 +53,9 @@ function defaultBranch(
   writeFileSync(join(dir, ".config", "jig.yaml"), config);
   git("add", ".config/jig.yaml");
   git("commit", "-q", "-m", "base");
-  if (fetchable) git("remote", "add", "origin", ".");
+  // A base is read as the remote holds it now, so a clone with one can fetch.
+  if (fetchable || Object.keys(bases).length > 0)
+    git("remote", "add", "origin", ".");
   git("update-ref", "refs/remotes/origin/main", "HEAD");
   git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
   for (const [name, held] of Object.entries(bases)) {

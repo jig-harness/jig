@@ -21,15 +21,31 @@ never reads as success.
 A command under the **command store's rules** is held to more, since a
 claim or a CI repair runs it without a person watching: its text is read
 from `.config/jig.yaml` as the branch the work merges into holds it on the
-remote (fetched first, else the last fetched copy), never from a working
-tree under review or a user's file. That branch is the pull request's
-base, else the base `DRIVE_PR_BASE_BRANCH` names, else the base the default
-branch chooses (a `pull_requests.base_rules` entry matching the item's
-labels, then `repository.base_branch`), else the default branch. A base
-other than the default branch counts only where the forge takes changes
-into it by pull request only (a branch ruleset's pull request rule); one
-open to direct pushes keeps the default branch's command. A known base
-that cannot be read or checked fails the read. It runs without the tracker and
+remote, never from a working tree under review or a user's file. That
+branch is the pull request's base, else the base `DRIVE_PR_BASE_BRANCH`
+names, else the base the default branch chooses (a
+`pull_requests.base_rules` entry matching the item's labels, then
+`repository.base_branch`), else the default branch.
+
+A known base is fetched for the read, and one that cannot be fetched, read
+or checked fails it; a base without the file has no command. Only where no
+base is known does the clone's last fetched copy of the default branch
+answer when a fetch fails. One decision reads the base once and takes
+everything from that commit; a pull request retargeted meanwhile, or an
+item whose labels chose another base meanwhile, is refused and read again
+by the next run.
+
+A base other than the default branch counts only where an active branch
+rule requires a pull request there; one open to direct pushes keeps the
+default branch's command. A bypass list on that rule does not disqualify
+the base: who may bypass it is the administrators' choice, as on the
+default branch, and the rule is there to stop someone with push access
+alone from loosening the policy. Where the forge shows the list and it
+names an actor the default branch's rules do not, the read prints a
+warning; where the forge hides the list, it says nothing and does not
+fail.
+
+Such a command runs without the tracker and
 [forge](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) tokens in its environment; and more than 64 KiB of standard output fails
 the run. That is not containment: it runs as the same user, so what bounds
 it is the review of the branch that names it.

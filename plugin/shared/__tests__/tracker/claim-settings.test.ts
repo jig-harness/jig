@@ -7,6 +7,7 @@ import {
   claimSettingsFromBase,
   claimSettingsOf,
 } from "../../../../packages/harness/src/shared/pickup/claim-settings.ts";
+import { policySnapshot } from "../../repo-command.ts";
 
 const dirs: string[] = [];
 afterAll(() => {
@@ -111,13 +112,13 @@ describe("do_item.override_label", () => {
   it("is read from the default branch, never the working tree", async () => {
     const dir = clone("do_item:\n  override_label: started-early\n");
     expect(
-      await claimSettingsFromBase(dir, {
+      claimSettingsFromBase(await policySnapshot(dir), {
         do_item: { override_label: "other" },
       }),
     ).toMatchObject({ ok: true, value: { overrideLabel: "started-early" } });
     const unset = clone("do_item:\n  claim_marker: true\n");
     expect(
-      await claimSettingsFromBase(unset, {
+      claimSettingsFromBase(await policySnapshot(unset), {
         do_item: { override_label: "other" },
       }),
     ).toMatchObject({ ok: true, value: { overrideLabel: null } });
@@ -127,7 +128,7 @@ describe("do_item.override_label", () => {
 describe("claimSettingsFromBase", () => {
   it("keeps the restriction the default branch sets, whatever the working tree sets", async () => {
     const dir = clone("do_item:\n  claim_from: [todo]\n");
-    const out = await claimSettingsFromBase(dir, {
+    const out = claimSettingsFromBase(await policySnapshot(dir), {
       do_item: { claim_from: ["backlog"], claim_marker: true },
     });
     expect(out).toEqual({
@@ -138,12 +139,13 @@ describe("claimSettingsFromBase", () => {
 
   it("never drops a restriction when the other field is unset or unusable", async () => {
     const unset = clone("do_item:\n  claim_from: [todo]\n");
-    expect(await claimSettingsFromBase(unset, null)).toEqual({
+    expect(claimSettingsFromBase(await policySnapshot(unset), null)).toEqual({
       ok: true,
       value: { claimFrom: ["todo"], claimMarker: false, overrideLabel: null },
     });
     const bad = clone("do_item:\n  claim_from: [todo]\n  claim_marker: 3\n");
-    await expect(claimSettingsFromBase(bad, null)).rejects.toThrow(
+    const policy = await policySnapshot(bad);
+    expect(() => claimSettingsFromBase(policy, null)).toThrow(
       "do_item.claim_marker",
     );
   });
@@ -155,12 +157,12 @@ describe("claimSettingsFromBase", () => {
       { claim_marker: true },
       { override_label: "started-early" },
     ]) {
-      const out = await claimSettingsFromBase(dir, {
+      const out = claimSettingsFromBase(await policySnapshot(dir), {
         do_item: section,
       });
       expect(out.ok).toBe(false);
     }
-    expect(await claimSettingsFromBase(dir, null)).toEqual({
+    expect(claimSettingsFromBase(await policySnapshot(dir), null)).toEqual({
       ok: true,
       value: { claimFrom: null, claimMarker: false, overrideLabel: null },
     });

@@ -66,13 +66,22 @@ export function write(root: string, path: string, text: string): void {
   writeFileSync(join(root, path), text);
 }
 
-/** A git repository on `main` holding `files`, committed. */
+/**
+ * A git repository on `main` holding `files`, committed, and its `origin`: a
+ * bare repository of its own whose `main` stands at that commit, so a later
+ * local commit reaches it only by a push.
+ */
 export function repository(files: Record<string, string>): string {
   const root = temporary();
   gitRun(root, "init", "-q", "-b", "main");
   for (const [path, text] of Object.entries(files)) write(root, path, text);
   gitRun(root, "add", "-A");
   gitRun(root, "commit", "-q", "--allow-empty", "-m", "base");
+  const origin = temporary("followup-origin-");
+  gitRun(origin, "init", "-q", "--bare", "-b", "main");
+  gitRun(root, "remote", "add", "origin", origin);
+  gitRun(root, "push", "-q", "origin", "main");
+  gitRun(root, "remote", "set-head", "origin", "main");
   return root;
 }
 
@@ -100,7 +109,7 @@ export function factsOf(over: Partial<Facts> = {}): Facts {
     outOfTree: { declared: true, steps: [] },
     labels: [],
     scaffolding: [],
-    configOrigin: "working tree",
+    policyCommit: "d".repeat(40),
     notes: [],
     ...over,
   };

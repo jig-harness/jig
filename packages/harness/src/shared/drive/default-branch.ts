@@ -1,9 +1,9 @@
 /**
  * Reads a repository's policy branch and its configuration from the forge
  * with `gh`, never from a checkout: the repository `gh` names for a path or
- * a slug, its default branch, the branch a pull request's policy comes from
- * (`pullPolicyBranch`), and the files a branch holds. Every call runs under
- * `ghCall`'s deadline.
+ * a slug, its default branch, a pull request's policy (`pullPolicy`), and
+ * the configuration a branch holds at its tip (`branchPolicy`). Every call
+ * runs under `ghCall`'s deadline.
  */
 import { isRecord } from "../../../../../plugin/shared/guards.ts";
 import { ghRepoEnvFor } from "../../../../../plugin/shared/gh-repo-env.ts";
@@ -135,24 +135,12 @@ export async function repoTarget(
 const pathPart = (path: string) =>
   path.split("/").map(encodeURIComponent).join("/");
 
-/** The branch a policy is read from, and why that one, for the reader's lines. */
-export interface PolicyBranch {
-  branch: string;
-  why: string;
-}
-
 /** Pull request `pr`'s base branch, as the forge names it now. */
-export async function pullBase(
+async function pullBase(
   repo: ForgeRepo,
   pr: number,
 ): Promise<Outcome<string, "unreadable">> {
-  const view = await ghJson(
-    ["api", `repos/${repo.slug}/pulls/${pr}`],
-    "the pull request",
-    undefined,
-    undefined,
-    repo.slug,
-  );
+  const view = await repoJson(repo, `pulls/${pr}`, "the pull request");
   if (!view.ok) return view;
   const base =
     isRecord(view.value) && isRecord(view.value.base)
@@ -163,29 +151,140 @@ export async function pullBase(
     : unreadable(`PR #${pr} of ${repo.slug} names no base branch`);
 }
 
+/** What the forge answers about `repo` at `path`, parsed; `what` names it in the failure. */
+function repoJson(
+  repo: ForgeRepo,
+  path: string,
+  what: string,
+): Promise<Outcome<unknown, "unreadable">> {
+  return ghJson(
+    ["api", `repos/${repo.slug}/${path}`],
+    what,
+    undefined,
+    undefined,
+    repo.slug,
+  );
+}
+
 /**
- * Whether the forge takes changes into `branch` by pull request only: a
- * ruleset's `pull_request` rule applies to it, so what it holds was
- * reviewed as the default branch's is.
+ * The commit `branch` stands at. A branch the forge does not have is a
+ * failure: the rules of such a branch read as an empty list, and a file on
+ * it as a missing file, so neither answer means anything before this one.
+ */
+async function branchCommit(
+  repo: ForgeRepo,
+  branch: string,
+): Promise<Outcome<string, "unreadable">> {
+  const where = `the branch ${branch} of ${repo.slug}`;
+  const read = await repoJson(repo, `git/ref/heads/${pathPart(branch)}`, where);
+  if (!read.ok)
+    return failed(
+      "unreadable",
+      `${where} could not be found: ${read.failure.reason}`,
+      read.failure.cause,
+    );
+  const object = isRecord(read.value) ? read.value.object : undefined;
+  const sha = isRecord(object) ? object.sha : undefined;
+  return typeof sha === "string" && sha !== ""
+    ? ok(sha)
+    : unreadable(`${where} names no commit`);
+}
+
+/** The `pull_request` rules the forge applies to `branch`: those of its active rulesets, each naming its ruleset. */
+async function pullRequestRules(
+  repo: ForgeRepo,
+  branch: string,
+): Promise<Outcome<Record<string, unknown>[], "unreadable">> {
+  const rules = await repoJson(
+    repo,
+    `rules/branches/${pathPart(branch)}?per_page=100`,
+    `the rules of ${branch}`,
+  );
+  if (!rules.ok) return rules;
+  return Array.isArray(rules.value)
+    ? ok(rules.value.filter(isRecord).filter((r) => r.type === "pull_request"))
+    : unreadable(`the rules of ${repo.slug}@${branch} are not a list`);
+}
+
+/**
+ * Whether the forge requires a pull request for changes into `branch`: an
+ * active ruleset's `pull_request` rule applies to it, so nobody with plain
+ * push rights can loosen the policy it holds.
+ *
+ * A ruleset's bypass list does not disqualify the branch. Who may bypass
+ * the rule is the administrators' explicit choice, exactly as on the default
+ * branch, whose policy is trusted with the same kind of bypass. An actor the
+ * default branch's rules do not let past is reported (`warnOfBypass`), never
+ * refused.
  */
 async function requiresPullRequest(
   repo: ForgeRepo,
   branch: string,
 ): Promise<Outcome<boolean, "unreadable">> {
-  const rules = await ghJson(
-    [
-      "api",
-      `repos/${repo.slug}/rules/branches/${pathPart(branch)}?per_page=100`,
-    ],
-    `the rules of ${branch}`,
-    undefined,
-    undefined,
-    repo.slug,
-  );
+  const rules = await pullRequestRules(repo, branch);
   if (!rules.ok) return rules;
-  return Array.isArray(rules.value)
-    ? ok(rules.value.some((r) => isRecord(r) && r.type === "pull_request"))
-    : unreadable(`the rules of ${repo.slug}@${branch} are not a list`);
+  if (rules.value.length > 0) {
+    await warnOfBypass(repo, branch, rules.value);
+    return ok(true);
+  }
+  // No rule applies to a branch that does not exist either.
+  const exists = await branchCommit(repo, branch);
+  return exists.ok ? ok(false) : exists;
+}
+
+/** Who may bypass the rulesets of `rules`, by actor; `hidden` when the forge does not show one's list. */
+async function bypassActors(
+  repo: ForgeRepo,
+  rules: readonly Record<string, unknown>[],
+): Promise<{ actors: Set<string>; hidden: boolean }> {
+  const actors = new Set<string>();
+  let hidden = false;
+  for (const id of new Set(rules.map((rule) => rule.ruleset_id))) {
+    // The forge leaves the list out for a reader without write access to the ruleset.
+    const read =
+      typeof id === "number"
+        ? await repoJson(repo, `rulesets/${id}`, `ruleset ${id}`)
+        : null;
+    const listed =
+      read?.ok && isRecord(read.value) ? read.value.bypass_actors : undefined;
+    if (!Array.isArray(listed)) hidden = true;
+    else
+      for (const actor of listed.filter(isRecord))
+        actors.add(
+          [actor.actor_type, actor.actor_id].filter((v) => v != null).join(" "),
+        );
+  }
+  return { actors, hidden };
+}
+
+/** The branches this process has already compared, so each warns once. */
+const compared = new Set<string>();
+
+/**
+ * Say on standard error which actors `branch`'s rulesets let past its pull
+ * request rule and the default branch's do not. Where the forge does not
+ * show a list, nothing is said and nothing fails: a missing list proves
+ * neither.
+ */
+async function warnOfBypass(
+  repo: ForgeRepo,
+  branch: string,
+  rules: readonly Record<string, unknown>[],
+): Promise<void> {
+  const key = `${repo.slug}@${branch}`;
+  if (branch === repo.defaultBranch || compared.has(key)) return;
+  compared.add(key);
+  const own = await bypassActors(repo, rules);
+  if (own.actors.size === 0) return;
+  const defaults = await pullRequestRules(repo, repo.defaultBranch);
+  if (!defaults.ok) return;
+  const theirs = await bypassActors(repo, defaults.value);
+  if (theirs.hidden) return;
+  const extra = [...own.actors].filter((actor) => !theirs.actors.has(actor));
+  if (extra.length > 0)
+    console.error(
+      `warning: ${key} supplies repository policy, and its rulesets let ${extra.join(", ")} bypass the pull request rule, which the rules of the default branch ${repo.defaultBranch} do not`,
+    );
 }
 
 /**
@@ -203,65 +302,80 @@ export function reviewedBranchOf(
   };
 }
 
+/** The configuration file one commit of one branch holds; `null` when it has none. */
+export interface BranchPolicy {
+  branch: string;
+  commit: string;
+  config: string | null;
+}
+
 /**
- * The branch pull request `pr`'s policy is read from: the branch it merges
- * into, as the forge names its base now, never its head. A pull request
- * chooses its own base, so a base other than the default branch counts
- * only when the forge takes changes into it by pull request only
- * (`requiresPullRequest`). A base the forge leaves open to direct pushes,
- * such as a stacked layer's branch, gives way to the default branch's
- * policy. A read that fails fails the whole: the caller fails closed.
+ * Pull request `pr`'s policy: the configuration of the branch it merges
+ * into, never its head's. A pull request chooses its own base, so a base
+ * other than the default branch counts only when the forge requires a pull
+ * request for changes into it (`requiresPullRequest`). A base the forge
+ * leaves open to direct pushes, such as a stacked layer's branch, gives way
+ * to the default branch's policy.
+ *
+ * The base is read once and the policy at one commit, then the base is read
+ * again: a pull request retargeted meanwhile is refused, so the caller never
+ * applies one base's policy to work that merges into another. A read that
+ * fails fails the whole: the caller fails closed.
  */
-export async function pullPolicyBranch(
+export async function pullPolicy(
   repo: ForgeRepo,
   pr: number,
-): Promise<Outcome<PolicyBranch, "unreadable">> {
+): Promise<Outcome<BranchPolicy, "unreadable">> {
   const base = await pullBase(repo, pr);
   if (!base.ok) return base;
-  if (base.value === repo.defaultBranch)
-    return ok({
-      branch: base.value,
-      why: `PR #${pr}'s base, the default branch`,
-    });
-  const reviewed = await requiresPullRequest(repo, base.value);
-  if (!reviewed.ok) return reviewed;
-  return reviewed.value
-    ? ok({
-        branch: base.value,
-        why: `PR #${pr}'s base, which takes changes through pull requests only`,
-      })
-    : ok({
-        branch: repo.defaultBranch,
-        why: `PR #${pr}'s base ${base.value} takes direct pushes, so the default branch's policy applies`,
-      });
+  const own =
+    base.value === repo.defaultBranch
+      ? ok(true)
+      : await requiresPullRequest(repo, base.value);
+  if (!own.ok) return own;
+  const policy = await branchPolicy(
+    repo,
+    own.value ? base.value : repo.defaultBranch,
+  );
+  if (!policy.ok) return policy;
+  const now = await pullBase(repo, pr);
+  if (!now.ok) return now;
+  return now.value === base.value
+    ? policy
+    : unreadable(
+        `PR #${pr} was retargeted from ${base.value} to ${now.value} while its policy was read: run this again`,
+      );
 }
 
 /**
- * The repository's configuration file as `branch` holds it on the forge,
- * never a checkout's copy; `null` when the branch has none.
+ * The repository's configuration file as `branch` holds it on the forge at
+ * its tip, never a checkout's copy. The branch is resolved to a commit
+ * first, so a missing file is told apart from a missing branch.
  */
-export async function branchConfig(
+export async function branchPolicy(
   repo: ForgeRepo,
   branch: string,
-): Promise<Outcome<string | null, "unreadable">> {
-  return branchFile(repo, branch, OVERLAY_RELPATH);
+): Promise<Outcome<BranchPolicy, "unreadable">> {
+  const commit = await branchCommit(repo, branch);
+  if (!commit.ok) return commit;
+  const config = await fileAt(repo, commit.value, OVERLAY_RELPATH);
+  return config.ok
+    ? ok({ branch, commit: commit.value, config: config.value })
+    : config;
 }
 
 /**
- * One file as `branch` holds it on the forge, by its repository-relative
- * path; `null` when the branch has no such file.
+ * One file as `commit`, a commit the forge has, holds it, by its
+ * repository-relative path; `null` when the commit has no such file.
  */
-async function branchFile(
+async function fileAt(
   repo: ForgeRepo,
-  branch: string,
+  commit: string,
   path: string,
 ): Promise<Outcome<string | null, "unreadable">> {
-  const where = `${path} on ${repo.slug}@${branch}`;
+  const where = `${path} on ${repo.slug}@${commit}`;
   const r = await ghCall(
-    [
-      "api",
-      `repos/${repo.slug}/contents/${pathPart(path)}?ref=${encodeURIComponent(branch)}`,
-    ],
+    ["api", `repos/${repo.slug}/contents/${pathPart(path)}?ref=${commit}`],
     { stderr: "pipe", env: ghRepoEnv() },
   );
   const outbound = ghRunFailure(r);

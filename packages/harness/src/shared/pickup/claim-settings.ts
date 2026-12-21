@@ -19,8 +19,9 @@ import {
   type Outcome,
 } from "../../../../../plugin/shared/outcome.ts";
 import {
-  type MergeTarget,
-  policySettings,
+  policyFields,
+  type PolicyFailure,
+  type PolicySnapshot,
 } from "../../../../../plugin/shared/repo-command.ts";
 import { doItemSection } from "../../../../../plugin/shared/pickup/overlay.ts";
 import {
@@ -102,36 +103,32 @@ export function claimSettingsOf(
 }
 
 /**
- * The claim settings a claim applies: those of the branch the item's work
- * merges into (`policySettings`; the default branch when no base is
- * known), like `do_item.preflight_command`, so a branch cannot widen its
- * own allowed states, switch off the marker or drop the override label.
- * When a known base cannot be read, the claim is refused. When only the
- * default branch was asked and cannot be read, a working tree that sets
- * any of them refuses the claim; one that sets none claims with the
- * defaults.
+ * The claim settings a claim applies: those of `policy`, the claim's one
+ * snapshot of the branch the item's work merges into (`policySnapshot`; the
+ * default branch when no base is known), which `do_item.preflight_command`
+ * is read from as well, so a branch cannot widen its own allowed states,
+ * switch off the marker or drop the override label. When a known base
+ * cannot be read, the claim is refused. When only the default branch was
+ * asked and cannot be read, a working tree that sets any of them refuses
+ * the claim; one that sets none claims with the defaults.
  */
-export async function claimSettingsFromBase(
-  root: string,
+export function claimSettingsFromBase(
+  policy: Outcome<PolicySnapshot, PolicyFailure>,
   workingTree: Record<string, unknown> | null,
-  target: MergeTarget = {},
-): Promise<Outcome<ClaimSettings, "unreadable">> {
-  // One read answers every field, so a restriction read is never dropped
-  // because a second read failed.
-  const read = await policySettings(
-    root,
-    "do_item",
-    ["claim_from", "claim_marker", "override_label"],
-    target,
-  );
+): Outcome<ClaimSettings, "unreadable"> {
+  const read = policyFields(policy, "do_item", [
+    "claim_from",
+    "claim_marker",
+    "override_label",
+  ]);
   if (read.ok)
     return {
       ok: true,
       value: claimSettingsOf({
         do_item: {
-          claim_from: read.value.claim_from,
-          claim_marker: read.value.claim_marker,
-          override_label: read.value.override_label,
+          claim_from: read.value.values.claim_from,
+          claim_marker: read.value.values.claim_marker,
+          override_label: read.value.values.override_label,
         },
       }),
     };

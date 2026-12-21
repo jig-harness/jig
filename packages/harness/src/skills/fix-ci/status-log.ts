@@ -29,7 +29,8 @@ import { readTimeoutEnv } from "../../../../../plugin/shared/proc.ts";
 import {
   type MergeTarget,
   oneLine,
-  policySettingAt,
+  policyFields,
+  policySnapshot,
   runRepoCommand,
   withPolicyTree,
 } from "../../../../../plugin/shared/repo-command.ts";
@@ -80,7 +81,8 @@ export async function logCommandOf(
   workingTree: string | undefined,
   target: MergeTarget = {},
 ): Promise<Outcome<LogCommandSetting | null, "invalid-config" | "unreadable">> {
-  const read = await policySettingAt(root, "ci", "log_command", target);
+  const policy = await policySnapshot(root, target);
+  const read = policyFields(policy, "ci", ["log_command"]);
   if (!read.ok)
     return workingTree === undefined && read.failure.code === "unreadable"
       ? ok(null)
@@ -88,7 +90,8 @@ export async function logCommandOf(
           "unreadable",
           `${FIELD} is read from the branch the work merges into, which could not be read: ${read.failure.reason}`,
         );
-  const { value, commit, ref } = read.value;
+  const { values, commit, ref } = read.value;
+  const value = values.log_command;
   if (value === null || value === undefined) return ok(null);
   if (typeof value !== "string" || value.trim() === "")
     return failed(

@@ -19,7 +19,8 @@ import { join } from "node:path";
 import { failed, ok } from "../../../outcome.ts";
 import {
   type MergeTarget,
-  policySettings,
+  policyFields,
+  policySnapshot,
   runRepoCommand,
   withPolicyTree,
 } from "../../../repo-command.ts";
@@ -77,22 +78,14 @@ else if (mode === "tree") {
     console.log(tree);
     await new Promise((resolve) => setTimeout(resolve, 60_000));
   });
-else if (mode === "settings")
-  console.log(
-    JSON.stringify(
-      await policySettings(
-        a ?? ".",
-        b ?? "",
-        (c ?? "").split(","),
-        target,
-      ),
-    ),
+else {
+  const fields = (c ?? "").split(",");
+  const read = policyFields(
+    await policySnapshot(a ?? ".", target),
+    b ?? "",
+    fields,
   );
-else
-  console.log(
-    JSON.stringify(
-      await policySettings(a ?? ".", b ?? "", [c ?? ""], target).then(
-        (read) => (read.ok ? ok(read.value[c ?? ""]) : read),
-      ),
-    ),
-  );
+  const value = (values: Record<string, unknown>) =>
+    mode === "settings" ? values : values[fields[0] ?? ""];
+  console.log(JSON.stringify(read.ok ? ok(value(read.value.values)) : read));
+}

@@ -221,7 +221,10 @@ import {
   ok,
   type Outcome,
 } from "../../../../../plugin/shared/outcome.ts";
-import type { MergeTarget } from "../../../../../plugin/shared/repo-command.ts";
+import {
+  type MergeTarget,
+  policySnapshot,
+} from "../../../../../plugin/shared/repo-command.ts";
 import { reviewedBranchOf } from "../../shared/drive/default-branch.ts";
 
 const USAGE = `usage:
@@ -437,18 +440,25 @@ interface Operation {
   exitOf?: (out: unknown) => number;
 }
 
+/** What a claim knows of the base the item's work merges into, and why that no longer holds. */
+interface ItemTarget extends MergeTarget {
+  /** Why the base read for the item is no longer known to be its base; `null` while it is. */
+  moved: () => Promise<string | null>;
+}
+
 /**
  * What a claim knows of the base the item's work merges into: the item's
  * labels, read once, for a repository that routes items to bases by label,
  * and the forge's word on whether that base is reviewed. An item that
  * cannot be read leaves that base unknown, so the read fails rather than
- * fall back to the default branch.
+ * fall back to the default branch. `moved` reads the labels again where
+ * they chose the base: an item relabelled since may merge elsewhere.
  */
 function itemTarget(
   tracker: ReturnType<typeof openTracker>,
   key: string,
   root: string,
-): MergeTarget {
+): ItemTarget {
   let labels: Promise<Outcome<readonly string[], "unreadable">> | undefined;
   const read = async (): Promise<Outcome<readonly string[], "unreadable">> => {
     try {
@@ -466,6 +476,16 @@ function itemTarget(
   return {
     itemLabels: () => (labels ??= read()),
     reviewed: reviewedBranchOf(root),
+    moved: async () => {
+      const first = await labels;
+      if (first === undefined || !first.ok) return null;
+      const now = await read();
+      if (!now.ok) return now.failure.reason;
+      return [...first.value].sort().join("\n") ===
+        [...now.value].sort().join("\n")
+        ? null
+        : `${key}'s labels, which choose its base, changed while the claim was checked: claim it again`;
+    },
   };
 }
 
@@ -486,20 +506,28 @@ async function claim(
   parsePostMerge(overlay);
   const root = consumerRoot();
   const target = itemTarget(tracker, normalized, root);
-  const read = await claimSettingsFromBase(root, overlay, target);
+  // The claim's settings and its preflight command are one decision: both
+  // come from this one snapshot.
+  const policy = await policySnapshot(root, target);
+  const read = claimSettingsFromBase(policy, overlay);
   if (!read.ok) return unreadablePreflight(normalized, read.failure.reason);
   const settings = read.value;
   const rules = await startRules(tracker, root, overlay, normalized, shape, {
     applies: !workBatch,
     overrideBlockers,
     claimFrom: settings.claimFrom,
-    target,
+    policy,
   });
   if ("refusal" in rules) return rules.refusal;
   const result = await withClaimLock(
     claimLockKey(tracker, normalized),
     normalized,
-    () => writeNewClaim(tracker, root, normalized, rules.override, settings),
+    async () => {
+      const moved = await target.moved();
+      return moved === null
+        ? writeNewClaim(tracker, root, normalized, rules.override, settings)
+        : unreadablePreflight(normalized, moved);
+    },
   );
   if (result.outcome === "retry") return result;
   return withOverrideRecorded(
@@ -542,7 +570,7 @@ async function startRules(
     applies: boolean;
     overrideBlockers: string | undefined;
     claimFrom: ClaimSettings["claimFrom"];
-    target: MergeTarget;
+    policy: Awaited<ReturnType<typeof policySnapshot>>;
   },
 ): Promise<BlockerGate> {
   const gate = {
@@ -553,7 +581,7 @@ async function startRules(
         claimFrom: options.claimFrom ?? null,
       }),
   };
-  const command = await claimPreflightCommand(root, overlay, options.target);
+  const command = claimPreflightCommand(options.policy, overlay);
   if (!command.ok)
     return { refusal: unreadablePreflight(key, command.failure.reason) };
   const preflight =

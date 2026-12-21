@@ -2,7 +2,7 @@
  * `dispatch.labels` as every writer of the pull request state labels reads
  * it: from the repository's configuration file on the forge, never from a
  * checkout's copy. For a pull request it is the branch that pull request
- * merges into (`pullPolicyBranch`), so a drive and a follow-up of work
+ * merges into (`pullPolicy`), so a drive and a follow-up of work
  * landing on a base other than the default branch write under that base's
  * prefix, and a pull request that changes the prefix never labels itself
  * under its own; with no pull request named, the default branch's. Each
@@ -12,8 +12,8 @@ import type { Outcome } from "../../../../../plugin/shared/outcome.ts";
 import { failed, ok } from "../../../../../plugin/shared/outcome.ts";
 import type { LabelConfig } from "../../../../../plugin/shared/pr-labels/projection.ts";
 import {
-  branchConfig,
-  pullPolicyBranch,
+  branchPolicy,
+  pullPolicy,
   repoTarget,
 } from "../drive/default-branch.ts";
 import { readLocalSection } from "../pickup/dispatch-section.ts";
@@ -39,14 +39,12 @@ export async function baseBranchLabels(
   const repo = target.value;
   const policy =
     pr === undefined
-      ? ok({ branch: repo.defaultBranch })
-      : await pullPolicyBranch(repo, pr);
+      ? await branchPolicy(repo, repo.defaultBranch)
+      : await pullPolicy(repo, pr);
   if (!policy.ok) return policy;
-  const branch = policy.value.branch;
-  const file = await branchConfig(repo, branch);
-  if (!file.ok) return file;
+  const { branch, config } = policy.value;
   const where = `${repo.slug}@${branch}:.config/jig.yaml`;
-  const read = readLocalSection(file.value, where);
+  const read = readLocalSection(config, where);
   if (!read.ok)
     return failed(
       "unreadable",

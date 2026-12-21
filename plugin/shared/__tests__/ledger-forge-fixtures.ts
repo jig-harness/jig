@@ -112,6 +112,10 @@ if (has("label-config") && method === "GET" && endpoint.split("/").at(-2) === "p
   console.log(JSON.stringify({ base: { ref: "main" } }));
   process.exit(0);
 }
+if (has("label-config") && endpoint.includes("/git/ref/heads/")) {
+  console.log(JSON.stringify({ object: { sha: "a".repeat(40) } }));
+  process.exit(0);
+}
 if (has("label-config") && endpoint.includes("/contents/.config/jig.yaml?ref=")) {
   console.log(JSON.stringify({ encoding: "base64", content: Buffer.from(text("label-config")).toString("base64") }));
   process.exit(0);

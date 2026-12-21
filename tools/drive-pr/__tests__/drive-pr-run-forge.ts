@@ -65,6 +65,9 @@ fi
  */
 export const POLICY_READS = `if [ "$#" -eq 2 ] && [ "$1" = "api" ]; then
   case "$2" in
+    repos/*/git/ref/heads/*)
+      echo '{"object":{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}'
+      exit 0 ;;
     repos/*/rules/branches/*)
       echo '[{"type":"pull_request"}]'
       exit 0 ;;

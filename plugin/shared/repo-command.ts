@@ -4,7 +4,7 @@
  *
  * - **Only the repository sets it, from the branch the work merges into.**
  *   The setting is read from `.config/jig.yaml` as that base branch holds
- *   it on the remote (`policySettings`; the default branch when no base is
+ *   it on the remote (`policySnapshot`; the default branch when no base is
  *   known), never from the user layer, an overlay file or a working tree
  *   under review. Its field is listed in `REPOSITORY_ONLY_FIELDS` as well.
  * - **Its environment is scrubbed** of the tracker and forge tokens the
@@ -204,6 +204,8 @@ export interface BranchConfig {
   ref: string;
   commit: string;
   config: unknown;
+  /** The fetch failed, so this is the copy the clone last fetched. */
+  stale: boolean;
 }
 
 /**
@@ -244,7 +246,7 @@ export interface MergeTarget {
    */
   itemLabels?: () => Promise<Outcome<readonly string[], "unreadable">>;
   /**
-   * Whether the forge takes changes into `branch` by pull request only,
+   * Whether the forge requires a pull request for changes into `branch`,
    * asked of every base other than the default branch: only such a base's
    * policy was reviewed. Without it, such a base is not read.
    */
@@ -259,8 +261,13 @@ export interface MergeTarget {
  */
 export type PolicyFailure = "unreadable" | "base-unreadable";
 
-/** A policy read's file, and whether it came from a known base rather than the default branch. */
-type PolicyConfig = BranchConfig & { fromBase: boolean };
+/**
+ * One decision's policy: the file one commit of one branch holds, and
+ * whether the work's base was known. A decision reads it once and takes
+ * every setting from it (`policyFields`), so two of its settings never come
+ * from two commits or two bases.
+ */
+export type PolicySnapshot = BranchConfig & { fromBase: boolean };
 
 /** The variable a launcher names the work's base branch in. */
 const BASE_VARIABLE = "DRIVE_PR_BASE_BRANCH";
@@ -281,20 +288,19 @@ function ofBase<T>(
  * the item's labels, then `repository.base_branch`), else the default
  * branch itself. The routing is read from the default branch, since the
  * base is not known before it. A base other than the default branch is read
- * only where `reviewed` says the forge takes changes into it by pull
- * request only; one open to direct pushes gives way to the default
- * branch's policy. A known base that cannot be read or checked fails the
- * read: the default branch never stands in for it.
+ * only where `reviewed` says the forge requires a pull request for changes
+ * into it; one open to direct pushes gives way to the default
+ * branch's policy.
+ *
+ * A known base needs a fresh read: a branch that cannot be fetched, does
+ * not exist or cannot be checked fails it, and neither the clone's last
+ * copy nor the default branch stands in. Only with no base known is the
+ * default branch's last fetched copy read when the fetch fails.
  */
-async function policyBranchConfig(
+export async function policySnapshot(
   root: string,
-  {
-    fresh = false,
-    base,
-    itemLabels,
-    reviewed,
-  }: MergeTarget & { fresh?: boolean } = {},
-): Promise<Outcome<PolicyConfig, PolicyFailure>> {
+  { base, itemLabels, reviewed }: MergeTarget = {},
+): Promise<Outcome<PolicySnapshot, PolicyFailure>> {
   const named = base ?? nonEmpty(process.env[BASE_VARIABLE]);
   if (named !== undefined && !isBranchName(named))
     return failed(
@@ -311,37 +317,36 @@ async function policyBranchConfig(
   if (!remote.ok) return known(remote);
   const ref = await defaultBranchRef(root, remote.value);
   if (ref === null) return known(noDefaultBranch(remote.value));
-  const defaultName = ref.slice(remote.value.length + 1);
-  // The default branch's own read: its policy, or the routing to a base.
-  const atDefault = async () => {
-    const read = await branchConfig(root, remote.value, ref, fresh);
-    return read.ok ? ok({ ...read.value, fromBase: false }) : known(read);
-  };
-  // A base's read, where the forge reviews it; the default branch's otherwise.
+  // A base's own policy where the forge reviews the base; else, and for the
+  // default branch itself, the default branch's.
   const atBase = async (
     branch: string,
-    fallback: () => Promise<Outcome<PolicyConfig, PolicyFailure>>,
-  ): Promise<Outcome<PolicyConfig, PolicyFailure>> => {
-    if (branch === defaultName) return fallback();
-    const trusted = await baseReviewed(branch, reviewed);
+    atDefault: () => Promise<Outcome<BranchConfig, "unreadable">>,
+  ): Promise<Outcome<PolicySnapshot, PolicyFailure>> => {
+    const own = `${remote.value}/${branch}`;
+    const trusted =
+      own === ref ? ok(false) : await baseReviewed(branch, reviewed);
     if (!trusted.ok) return trusted;
-    if (!trusted.value) return fallback();
     const read = ofBase(
-      await branchConfig(
-        root,
-        remote.value,
-        `${remote.value}/${branch}`,
-        fresh,
-      ),
+      trusted.value
+        ? await branchConfig(root, remote.value, own, true)
+        : await atDefault(),
     );
     return read.ok ? ok({ ...read.value, fromBase: true }) : read;
   };
-  if (named !== undefined) return atBase(named, atDefault);
-  const read = await atDefault();
+  if (named !== undefined)
+    return atBase(named, () => branchConfig(root, remote.value, ref, true));
+  const read = await branchConfig(root, remote.value, ref, false);
   if (!read.ok) return read;
   const chosen = ofBase(await routedBase(read.value, itemLabels));
   if (!chosen.ok) return chosen;
-  return chosen.value === null ? read : atBase(chosen.value, async () => read);
+  if (chosen.value === null) return ok({ ...read.value, fromBase: false });
+  return read.value.stale
+    ? failed(
+        "base-unreadable",
+        `${ref}, which names the base ${chosen.value}, could not be fetched`,
+      )
+    : atBase(chosen.value, async () => read);
 }
 
 /** Whether `branch`'s policy may be read, as `reviewed` says; a failure when it cannot say. */
@@ -352,7 +357,7 @@ async function baseReviewed(
   if (reviewed === undefined)
     return failed(
       "base-unreadable",
-      `nothing can tell whether the base ${branch} takes changes by pull request only, so its policy is not read`,
+      `nothing can tell whether the forge requires a pull request for changes into the base ${branch}, so its policy is not read`,
     );
   return ofBase(await reviewed(branch));
 }
@@ -399,7 +404,12 @@ async function routedBase(
   return ok(chosen.base === "" ? null : chosen.base);
 }
 
-/** `.config/jig.yaml` at `ref` (`<remote>/<branch>`), fetched first within a deadline. */
+/**
+ * `.config/jig.yaml` at `ref` (`<remote>/<branch>`), fetched first within a
+ * deadline. `fresh` refuses when that fetch fails, a branch the remote does
+ * not have included; without it the clone's last copy is read and marked
+ * `stale`.
+ */
 async function branchConfig(
   root: string,
   remote: string,
@@ -422,7 +432,7 @@ async function branchConfig(
   if (fresh && fetched.code !== 0)
     return failed(
       "unreadable",
-      `${ref} could not be refreshed before the write: ${oneLine(fetched.stderrTail || fetched.stderr)}`,
+      `${ref} could not be fetched: ${oneLine(fetched.stderrTail || fetched.stderr)}`,
     );
   const resolved = await git(
     [
@@ -438,6 +448,7 @@ async function branchConfig(
     readOptions(),
   );
   const commit = resolved.stdout.trim();
+  const stale = fetched.code !== 0;
   if (resolved.code !== 0 || commit === "")
     return failed("unreadable", `${ref} names no commit in this clone`);
   const show = await git(
@@ -449,14 +460,14 @@ async function branchConfig(
     show.code !== 0 &&
     /does not exist|exists on disk, but not in/.test(show.stderr)
   )
-    return ok({ ref, commit, config: null });
+    return ok({ ref, commit, config: null, stale });
   if (show.code !== 0)
     return failed(
       "unreadable",
       `${OVERLAY_RELPATH} on ${ref} could not be read: ${oneLine(show.stderrTail || show.stderr)}`,
     );
   try {
-    return ok({ ref, commit, config: load(show.stdout) });
+    return ok({ ref, commit, config: load(show.stdout), stale });
   } catch (error) {
     return failed(
       "unreadable",
@@ -466,78 +477,41 @@ async function branchConfig(
 }
 
 /**
- * Fields of `.config/jig.yaml` as the branch the work merges into holds
- * them (`section.field`; `policyBranchConfig` names the branch), each
- * `null` when that branch does not set it, all from one read, so they
- * answer together or fail together, with the commit and the branch they
- * were read from. A branch that cannot be read, or a file there that does
- * not parse, is a failure: the caller decides whether that refuses.
+ * Fields of a snapshot's `.config/jig.yaml` (`section.field`), each `null`
+ * when it does not set it, with the ref and the commit it holds them at. A
+ * snapshot that was not read, or whose file or
+ * section is no mapping, is a failure: the caller decides whether that
+ * refuses.
  */
-async function policySettingsAt(
-  root: string,
+export function policyFields(
+  read: Outcome<PolicySnapshot, PolicyFailure>,
   section: string,
   fields: readonly string[],
-  target: MergeTarget = {},
-): Promise<
-  Outcome<
-    { values: Record<string, unknown>; commit: string; ref: string },
-    PolicyFailure
-  >
+): Outcome<
+  { values: Record<string, unknown>; ref: string; commit: string },
+  PolicyFailure
 > {
-  const read = await policyBranchConfig(root, target);
   if (!read.ok) return read;
   const { ref, commit, config, fromBase } = read.value;
-  const malformed = fromBase ? "base-unreadable" : "unreadable";
-  const values: Record<string, unknown> = {};
-  for (const field of fields) values[field] = null;
-  if (config === null || config === undefined)
-    return ok({ values, commit, ref });
-  if (!isMapping(config))
-    return failed(malformed, `${OVERLAY_RELPATH} on ${ref} is not a mapping`);
-  const part = config[section];
-  if (part === undefined || part === null) return ok({ values, commit, ref });
-  if (!isMapping(part))
-    return failed(
-      malformed,
-      `${section} in ${OVERLAY_RELPATH} on ${ref} is not a mapping`,
+  const malformed = (what: string) =>
+    failed(
+      fromBase ? "base-unreadable" : "unreadable",
+      `${what} is not a mapping`,
     );
-  for (const field of fields) values[field] = part[field] ?? null;
-  return ok({ values, commit, ref });
-}
-
-/** The fields of `policySettingsAt`, without the commit. */
-export async function policySettings(
-  root: string,
-  section: string,
-  fields: readonly string[],
-  target: MergeTarget = {},
-): Promise<Outcome<Record<string, unknown>, PolicyFailure>> {
-  const read = await policySettingsAt(root, section, fields, target);
-  return read.ok ? ok(read.value.values) : read;
-}
-
-/** One field as the branch the work merges into holds it, with the commit and the ref (`<remote>/<branch>`) it was read from. */
-export async function policySettingAt(
-  root: string,
-  section: string,
-  field: string,
-  target: MergeTarget = {},
-): Promise<
-  Outcome<{ value: unknown; commit: string; ref: string }, PolicyFailure>
-> {
-  const read = await policySettingsAt(root, section, [field], target);
-  return read.ok
-    ? ok({
-        value: read.value.values[field],
-        commit: read.value.commit,
-        ref: read.value.ref,
-      })
-    : read;
+  if (config !== null && config !== undefined && !isMapping(config))
+    return malformed(`${OVERLAY_RELPATH} on ${ref}`);
+  const part = config?.[section] ?? {};
+  if (!isMapping(part))
+    return malformed(`${section} in ${OVERLAY_RELPATH} on ${ref}`);
+  const values = Object.fromEntries(
+    fields.map((field) => [field, part[field] ?? null]),
+  );
+  return ok({ values, ref, commit });
 }
 
 /**
  * Run `use` in a directory holding the files of `commit` (a commit of the
- * base branch, as `policySettingAt` names it), and remove the
+ * base branch, as `policySnapshot` names it), and remove the
  * directory afterwards, however `use` ends, a termination signal included.
  * The copy is made in a scratch repository of its own that reads the
  * clone's objects: the clone's index, working tree, branches, configuration
