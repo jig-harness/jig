@@ -75,64 +75,76 @@ async function pickups(
   };
 }
 
-/** A second host that runs Codex in a single slot. */
-function runsCodex(second: Awaited<ReturnType<typeof openExecutionHost>>) {
-  second.planCodex({});
-  second.configure(
-    {},
-    {
-      runners: [
-        {
-          name: "codex",
-          kind: "codex",
-          model: "gpt-6.2-sol",
-          signIn: second.path("codex-home"),
-          slots: 1,
-        },
-      ],
-    },
-  );
-}
+type Host = Awaited<ReturnType<typeof openExecutionHost>>;
 
-const codexStarts = (second: Awaited<ReturnType<typeof openExecutionHost>>) =>
-  eventually(
-    "the Codex worker starts",
-    () => second.codexCalls().find(({ call }) => call === "order"),
-    10_000,
-  );
+/** Two dispatchers of one Hub: the first with two Claude slots, which the Hub
+ * prefers, and the second with one Codex slot. The work must reach the second
+ * as its first attempt. */
+async function handOff(
+  names: readonly [string, string],
+  { labels, memory }: { labels: { name: string }[]; memory?: object },
+  started: (first: ReturnType<Host["start"]>) => Promise<void>,
+) {
+  const suite = await startSuite({ managed: true });
+  try {
+    await using first = await openExecutionHost(
+      suite,
+      names[0],
+      {},
+      undefined,
+      { totalSlots: 2, liveRepo: ISSUE.repo },
+    );
+    await using second = await first.peer(names[1], 1);
+    first.configure(
+      {},
+      { runners: [{ name: "claude", slots: 2 }], limit: 2 },
+      memory ? { memory } : {},
+    );
+    second.planCodex({});
+    second.configure(
+      {},
+      {
+        runners: [
+          {
+            name: "codex",
+            kind: "codex",
+            model: "gpt-6.2-sol",
+            signIn: second.path("codex-home"),
+            slots: 1,
+          },
+        ],
+      },
+    );
+    first.setIssue({ labels });
+    second.setIssue({ labels });
+    await using hub = await pickups(first, second, labels);
+    const loop = first.start();
+    second.start();
+    await started(loop);
+    await hub.inFeed();
+    const offered = await hub.dispatch();
+    await eventually(
+      "the Codex worker starts",
+      () => second.codexCalls().find(({ call }) => call === "order"),
+      10_000,
+    );
+    expect(hub.attempts()).toEqual([[offered.workId, 1, hub.secondId]]);
+    expect(first.slots()).toEqual([]);
+    return { offered, firstId: hub.firstId };
+  } finally {
+    suite.stop();
+  }
+}
 
 test.skipIf(skipsIsolation("dispatcher decline"))(
   "a Codex-pinned issue is handed off to the second dispatcher before expiry",
   async () => {
-    const suite = await startSuite({ managed: true });
-    try {
-      await using first = await openExecutionHost(
-        suite,
-        "declines-pin",
-        {},
-        undefined,
-        { totalSlots: 2, liveRepo: ISSUE.repo },
-      );
-      await using second = await first.peer("takes-pin", 1);
-      first.configure(
-        {},
-        { runners: [{ name: "claude", slots: 2 }], limit: 2 },
-      );
-      runsCodex(second);
-      const pinned = [{ name: "runner:codex" }];
-      first.setIssue({ labels: pinned });
-      second.setIssue({ labels: pinned });
-      await using hub = await pickups(first, second, pinned);
-      first.start();
-      second.start();
-      await hub.inFeed();
-      const offered = await hub.dispatch();
-      expect(offered.hostId).toBe(hub.firstId);
-      await codexStarts(second);
-      expect(hub.attempts()).toEqual([[offered.workId, 1, hub.secondId]]);
-    } finally {
-      suite.stop();
-    }
+    const { offered, firstId } = await handOff(
+      ["declines-pin", "takes-pin"],
+      { labels: [{ name: "runner:codex" }] },
+      async () => undefined,
+    );
+    expect(offered.hostId).toBe(firstId);
   },
   90_000,
 );
@@ -140,35 +152,17 @@ test.skipIf(skipsIsolation("dispatcher decline"))(
 test.skipIf(skipsIsolation("dispatcher decline"))(
   "a host whose memory does not cover an agent claims nothing, and the other host takes the work",
   async () => {
-    const suite = await startSuite({ managed: true });
-    try {
-      await using first = await openExecutionHost(
-        suite,
-        "short-of-memory",
-        {},
-        undefined,
-        { totalSlots: 2, liveRepo: ISSUE.repo },
-      );
-      await using second = await first.peer("has-memory", 1);
-      // No machine has a terabyte free for each agent.
-      first.configure(
-        {},
-        { runners: [{ name: "claude", slots: 2 }], limit: 2 },
-        { memory: { perAgentMiB: 1_048_576, keepFreeMiB: 1024 } },
-      );
-      runsCodex(second);
-      await using hub = await pickups(first, second, [{ name: "small" }]);
-      const short = first.start();
-      second.start();
-      expect(await short.event("memory-room")).toMatchObject({ agents: 0 });
-      await hub.inFeed();
-      const offered = await hub.dispatch();
-      await codexStarts(second);
-      expect(hub.attempts()).toEqual([[offered.workId, 1, hub.secondId]]);
-      expect(first.slots()).toEqual([]);
-    } finally {
-      suite.stop();
-    }
+    await handOff(
+      ["short-of-memory", "has-memory"],
+      {
+        labels: [{ name: "small" }],
+        // No machine has a terabyte free for each agent.
+        memory: { perAgentMiB: 1_048_576, keepFreeMiB: 1024 },
+      },
+      async (first) => {
+        expect(await first.event("memory-room")).toMatchObject({ agents: 0 });
+      },
+    );
   },
   90_000,
 );
