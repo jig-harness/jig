@@ -156,3 +156,31 @@ test("a revert during admission for the close leaves the issue open", async () =
     "open",
   );
 });
+
+test("an issue that a person reopened after the merge stays open", async () => {
+  for (const [at, state] of [
+    ["2026-12-20T01:00:00Z", "open"],
+    ["2026-12-19T01:00:00Z", "closed"],
+  ] as const) {
+    await using host = publisherScratch();
+    const { request } = followupRequest(host);
+    Object.assign(host.forge.issues[0] ?? {}, { state_reason: "reopened" });
+    host.forge.issueEvents.push({ event: "reopened", created_at: at });
+    const result = await host.start().publish(request);
+    expect(host.forge.issues[0]?.state).toBe(state);
+    expect(host.forge.issueComments).toHaveLength(1);
+    if (state === "open")
+      expect(result).toMatchObject({
+        undone: expect.stringContaining("reopened"),
+      });
+  }
+});
+
+test("the result names what the follow-up left out", async () => {
+  await using host = publisherScratch();
+  const { request } = followupRequest(host, { assignee: "somebody" });
+  expect(await host.start().publish(request)).toMatchObject(published);
+  expect(host.reports.at(-1)?.summary).toContain(
+    'Left out: create-followup: "Deferred item" has no assignee',
+  );
+});

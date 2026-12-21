@@ -4,6 +4,7 @@
 // hidden marks on new records keep later attempts from repeating a write.
 import { carryOut, type Work } from "./work.ts";
 import type { AppliedProof, TrackerTarget } from "./effects.ts";
+import { inert } from "./inert.ts";
 import { parseLinearWorkId } from "./linear.ts";
 import type { FollowupTracker } from "./linear-tracker.ts";
 import { type Marks, marksOf } from "./marks.ts";
@@ -34,6 +35,8 @@ interface Places {
   readonly managedBase: string;
   /** The publisher's own. */
   readonly directory: string;
+  /** Where the forge's pages are. */
+  readonly origin: string;
   /** Opening tracker work ID for non-GitHub trackers (e.g. Linear). */
   readonly issueWorkId?: string;
   /** Pull request link prefix (`<origin>/<repo>/pull/`) when required in comment. */
@@ -87,7 +90,7 @@ function whyNot(
   if (update.action === "assign" || update.action === "label-set")
     return `${update.action}: this host does not change assignees or labels`;
   if (isLinear && update.action === "create-followup")
-    return `${update.action}: this host settles Linear comments and state only`;
+    return `${update.action}: "${update.title}" is not filed in Linear, the comment names it`;
   if (
     update.action === "state-transition" &&
     update.state !== "closed" &&
@@ -203,6 +206,7 @@ function commentOf(
   summary: string,
   isReverted: boolean,
   mark: string,
+  deferred: readonly Filing[],
   pullLink?: string,
 ) {
   const said = asked.flatMap((update) =>
@@ -210,6 +214,8 @@ function commentOf(
   );
   const base = [
     ...(said.length ? said : [summary]),
+    ...(deferred.length ? ["Left for later, and not filed as an issue:"] : []),
+    ...deferred.map(({ title, comment }) => `### ${title}\n\n${comment}`),
     ...(isReverted ? [REVERTED] : []),
   ].join("\n\n");
   const text =
@@ -239,7 +245,24 @@ export async function prepareFollowup(
 > {
   const { repo, baseSha: mergeSha } = claim;
   const linear = issueWorkId ? parseLinearWorkId(issueWorkId) : undefined;
-  const found = readFollowup(claim, proposal, files);
+  const said = readFollowup(claim, proposal, files);
+  const plain = (text: string) => inert(text, places.origin, repo);
+  const found = {
+    ...said,
+    summary: plain(said.summary),
+    updates: said.updates.map((update) => ({
+      ...update,
+      ...("title" in update
+        ? { title: plain(update.title.replace(/[\p{Cc}\s]+/gu, " ")) }
+        : {}),
+      ...("comment" in update && update.comment
+        ? { comment: plain(update.comment) }
+        : {}),
+      ...("labels" in update && update.labels
+        ? { labels: update.labels.map(plain) }
+        : {}),
+    })),
+  };
   const shown = await tracker.merge(prNumber, mergeSha);
   const { issue, baseBranch, mergedAtMs } = shown;
   const isReverted = await places.isReverted(baseBranch);
@@ -259,6 +282,13 @@ export async function prepareFollowup(
     found.summary,
     isReverted,
     marks.comment,
+    found.updates.filter(
+      (update): update is Filing =>
+        linear !== undefined &&
+        isFiling(update) &&
+        update.sourceInstanceId === expectedSource &&
+        update.itemId === issue,
+    ),
     pullLink,
   );
   const isSaid = await tracker.commented(issue, marks.comment, mergedAtMs);
@@ -399,10 +429,18 @@ function receiptOf(
   return { action, ...(link ? { url: link } : {}) };
 }
 
-/** Re-read the live base right before claiming or sending a close. */
-async function stillClose(check: () => Promise<boolean>) {
-  if (await check())
+/** Re-read the live base and issue right before claiming or sending a close. */
+async function stillClose(
+  isReverted: () => Promise<boolean>,
+  tracker: FollowupTracker,
+  { issue, mergedAtMs }: PreparedFollowup,
+) {
+  if (await isReverted())
     throw new StateStays("The merge was reverted, so the issue stays open");
+  if (await tracker.reopened(issue, mergedAtMs))
+    throw new StateStays(
+      "The issue was reopened after the merge, so it stays open",
+    );
 }
 
 /** Make the writes of a follow-up in order. A reverted merge closes nothing. */
@@ -429,6 +467,7 @@ export async function carryFollowup(
   const ended = {
     state: "published",
     pullRequest: followup.prNumber,
+    ...(followup.leftOut.length ? { leftOut: followup.leftOut } : {}),
   } as const;
   for (const receipt of followup.priorWrites ?? [])
     work.publication.recordFollowup(receipt);
@@ -461,7 +500,8 @@ export async function carryFollowup(
         { effectKind: "tracker.write", target },
         WHAT[write.action],
         async () => {
-          if (write.action === "state-transition") await stillClose(isReverted);
+          if (write.action === "state-transition")
+            await stillClose(isReverted, tracker, followup);
           return await seen();
         },
         async () => {
@@ -469,7 +509,7 @@ export async function carryFollowup(
           if (before) return { applied: before };
           const result = await (async () => {
             if (write.action === "state-transition")
-              await stillClose(isReverted);
+              await stillClose(isReverted, tracker, followup);
             return await makeWrite(tracker, followup, write);
           })().catch((error: unknown) => {
             if (!(error instanceof StateStays)) throw error;

@@ -38,6 +38,7 @@ async function prepare(
     marks = [] as readonly string[],
     text = "Closes #12.",
     managedBase = "stable",
+    issueWorkId = undefined as string | undefined,
   } = {},
 ) {
   const artifact = (
@@ -94,6 +95,8 @@ async function prepare(
     tracker: shown,
     managedBase,
     directory: scratch,
+    origin: "https://github.com",
+    ...(issueWorkId ? { issueWorkId } : {}),
   });
   const { writes, leftOut } = prepared.followup;
   return {
@@ -213,4 +216,52 @@ test("the marks of a merge need this host's secret", () => {
   const own = marksOf(scratch, REPO, 41, MERGE);
   expect(marksOf(scratch, REPO, 41, MERGE).comment).toBe(own.comment);
   expect(marksOf(elsewhere, REPO, 41, MERGE).comment).not.toBe(own.comment);
+});
+
+test("the agent's text notifies nobody, links nowhere else and hides nothing", async () => {
+  const text = [
+    "Ping @someone, &#64;someone and @example-owner/team.",
+    "See [this](https://evil.test/x), <https://evil.test/y> and www.evil.test.",
+    "[other](/elsewhere/repo/issues/1) elsewhere/repo#5 elsewhere#5",
+    `https://github.com/${REPO}/../../elsewhere/repo/issues/1`,
+    "https://github.com/elsewhere/repo/issues/2",
+    '<a href="//evil.test">x</a><!-- jig:followup hidden -->',
+    "[ref]: //evil.test",
+  ].join("\n");
+  const { writes } = await prepare([
+    {
+      ...ITEM,
+      action: "create-followup",
+      title: "Ask\n@someone",
+      comment: text,
+    },
+    { ...ITEM, action: "comment", comment: text },
+  ]);
+  const [filed, comment] = writes as { title?: string; body: string }[];
+  expect(filed?.title).not.toMatch(/@\w|\n/);
+  for (const { body } of [filed, comment] as { body: string }[]) {
+    const [said = ""] = body.split(
+      /\n\n(?:Left over from|<!-- jig:followup [0-9a-f]{32})/,
+    );
+    expect(said).not.toMatch(/@\w|&#|:\/\/|www\.|\]\(|\]:|<[a-z!/]|\w#\d/i);
+    expect(said).toContain("evil.test");
+  }
+  const own = `See #45, ${REPO}#46 and [it](https://github.com/${REPO}/pull/41).`;
+  const kept = await prepare([{ ...ITEM, action: "comment", comment: own }]);
+  expect(kept.body).toBe(own);
+});
+
+test("what a Linear merge leaves for later stands in its comment", async () => {
+  const item = { sourceInstanceId: "org", itemId: "12" };
+  const { actions, body, leftOut } = await prepare(
+    [
+      { ...item, action: "create-followup", title: "Retry", comment: "Later." },
+      { ...item, action: "comment", comment: "Merged." },
+    ],
+    { issueWorkId: "issue:org:team:12" },
+  );
+  expect(actions).toEqual(["comment"]);
+  expect(body).toContain("Merged.");
+  expect(body).toContain("### Retry\n\nLater.");
+  expect(leftOut).toEqual([expect.stringContaining('"Retry"')]);
 });

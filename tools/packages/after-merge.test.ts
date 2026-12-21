@@ -4,7 +4,8 @@
 // and the end of the issue. Whatever dies, stops or is taken back on the way,
 // nothing is written twice and no settled issue is offered again.
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { isRecord } from "../../plugin/shared/guards.ts";
 import { openTracker, type Tracker } from "./after-merge-forge.ts";
 import { eventually, hasUserManager } from "./dispatcher-host-fixture.ts";
@@ -489,6 +490,57 @@ test.skipIf(isSkipped)(
           comments: ["Merged for #15."],
         });
         expect(world.attempts(pullId(44))).toEqual(["completed"]);
+      });
+    });
+  },
+  SLOW,
+);
+
+test.skipIf(isSkipped)(
+  "an upgrade writes a follow-up that waited for approval once, and a reopened issue stays open",
+  async () => {
+    await withMerges(async (world, serve) => {
+      const { tracker } = world;
+      await serve(async () => {
+        expect(await world.publish(12)).toBe(41);
+        planFollowup(tracker.merge(41, "squash"), 12);
+        await world.told(41, "was merged as");
+        await world.waiting(pullId(41), "approval");
+        expect(tracker.writes).toBe(0);
+
+        // The host comes back without the setting, as after an upgrade.
+        const file = join(dirname(world.publisherToken), "publisher.json");
+        const { followupApproval, ...settings } = JSON.parse(
+          readFileSync(file, "utf8"),
+        );
+        expect(followupApproval).toBe(true);
+        writeFileSync(file, JSON.stringify({ ...settings, approval: true }));
+        world.restartUnit();
+        await world.event("released", pullId(41), 2);
+        expect(world.attempts(pullId(41))).toEqual([
+          "released:host-shutdown",
+          "completed",
+        ]);
+        expect(tracker.issue(12)).toEqual({
+          state: "closed",
+          comments: ["Merged for #12."],
+        });
+        expect(tracker.filed()).toEqual([FILED]);
+        expect(tracker.writes).toBe(3);
+
+        // A person reopens the next one before its follow-up starts.
+        expect(await world.publish(13)).toBe(42);
+        await world.label(13, "jig:hold");
+        planFollowup(tracker.merge(42, "squash"), 13, { files: [] });
+        await world.told(42, "Its follow-up waits until the hold or stop");
+        tracker.reopen(13);
+        await world.label(13);
+        await world.event("released", pullId(42));
+        expect(tracker.issue(13)).toEqual({
+          state: "open",
+          comments: ["Merged for #13."],
+        });
+        await world.says(pullId(42), "reopened after the merge");
       });
     });
   },

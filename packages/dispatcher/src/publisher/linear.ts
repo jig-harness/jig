@@ -209,6 +209,23 @@ const HOST_COMMENTS_QUERY = `query JigHostLinearComments($team: String!, $issue:
   }
 }`;
 
+/** Linear lists the newest first. */
+const HOST_HISTORY_QUERY = `query JigHostLinearHistory($team: String!, $issue: ID!) {
+  organization { id }
+  team(id: $team) {
+    id
+    issues(filter: { id: { eq: $issue } }, includeArchived: true, first: 1) {
+      nodes {
+        id
+        state { type }
+        history(first: 50) {
+          nodes { createdAt fromState { type } toState { type } }
+        }
+      }
+    }
+  }
+}`;
+
 const HOST_USER_QUERY = `query JigHostLinearUser($id: String!) {
   organization { id }
   user(id: $id) { id displayName }
@@ -631,6 +648,26 @@ export function linearClient(
         url: read.issue.url,
         issueKey: read.issueKey,
       };
+    },
+
+    /** Whether somebody reopened the issue since, and it is still open. */
+    async reopened(teamId: string, itemId: string, sinceMs: number) {
+      const answer = await graphql(HOST_HISTORY_QUERY, {
+        team: teamId,
+        issue: itemId,
+      });
+      const { node } = verifiedTeamNode(answer, teamId, itemId);
+      const isClosed = (state: unknown) =>
+        CLOSED_TYPES.has(str(obj(state).type));
+      return (
+        !isClosed(node.state) &&
+        nodesOf(node.history).some(
+          ({ createdAt, fromState, toState }) =>
+            isClosed(fromState) &&
+            OPEN_TYPES.has(str(obj(toState).type)) &&
+            epochMs(createdAt) >= sinceMs,
+        )
+      );
     },
 
     async observeState(teamId: string, itemId: string, targetState: string) {

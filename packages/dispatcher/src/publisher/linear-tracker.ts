@@ -122,6 +122,9 @@ function linearFollowupTracker(
       };
     },
 
+    reopened: (number: string, sinceMs: number) =>
+      client.reopened(teamId, number, sinceMs),
+
     commented: (number: string, mark: string, _sinceMs: number) =>
       client.commented(teamId, number, mark),
 

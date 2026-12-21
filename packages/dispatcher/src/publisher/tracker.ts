@@ -111,6 +111,23 @@ export function githubTracker(api: string, repo: string, token: () => string) {
 
     issue,
 
+    /** Whether somebody reopened the issue since, and it is still open. */
+    async reopened(number: string, sinceMs: number) {
+      const shown = object(readable(await ask(`/issues/${number}`)));
+      if (shown.state === "closed" || shown.state_reason !== "reopened")
+        return false;
+      for (let page = 1; ; page += 1) {
+        const events = readable(
+          await ask(`/issues/${number}/events?per_page=${PAGE}&page=${page}`),
+        );
+        if (!Array.isArray(events)) throw new Unanswered("GitHub sent no list");
+        const isAfter = ({ event, created_at: at }: Json) =>
+          event === "reopened" && momentOf(at) >= sinceMs;
+        if (events.map(object).some(isAfter)) return true;
+        if (events.length < PAGE) return false;
+      }
+    },
+
     commented: (number: string, mark: string, sinceMs: number) =>
       marked(
         `/issues/${number}/comments?since=${Temporal.Instant.fromEpochMilliseconds(sinceMs)}`,

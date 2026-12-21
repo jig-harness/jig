@@ -255,6 +255,7 @@ export function createPublisher(options: PublisherOptions) {
       const place = {
         ...target,
         directory,
+        origin: settings.forge.git,
         managedBase: baseBranch,
         isReverted: (mergedInto: string) =>
           onBase(repo, mergedInto, baseSha, (copy) =>
@@ -841,7 +842,11 @@ export function createPublisher(options: PublisherOptions) {
       end.written?.map(({ action, url }) =>
         url ? `${descriptions[action]} ${url}` : descriptions[action],
       ) ?? [];
-    const summary = [...written, outcome].join("\n");
+    const leftOut =
+      end.state === "published"
+        ? (end.leftOut ?? []).map((what) => `Left out: ${what.slice(0, 200)}`)
+        : [];
+    const summary = [...written, outcome, ...leftOut].join("\n");
     try {
       await pause.answered(() =>
         options.report({

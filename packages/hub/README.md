@@ -1314,22 +1314,34 @@ text of the opening comment and latest reply, capped at 2,048 characters each.
 The agent treats that text as evidence. If the list is unavailable or exceeds
 the limit, the agent reports that it could not settle the deferrals.
 
-The publisher writes the result automatically. To require approval for every
-follow-up, set `"followupApproval": true` in the host's `publisher.json`.
+The publisher writes the result automatically, also when `publisher.json` says
+`"approval": true`, because that setting no longer covers follow-ups. To require
+approval for every follow-up, set `"followupApproval": true` in the host's
+`publisher.json`. Add it only after the host's upgrade, and remove it before you
+go back: an older publisher refuses a settings file with a name it doesn't know.
+A follow-up that waited for approval ends with the old process. The Hub then
+offers it again as one of its three tries, and the new host writes it unasked.
 Then `proposals` lists the texts under `followup.writes`, and `approve <id>`
 releases them. The publisher makes these writes in order:
 
-1. It files one issue for everything that the change left for later.
+1. It files one issue for everything that the change left for later. For a
+   Linear issue it files none, and the comment lists what was left.
 2. It comments on the issue.
 3. It closes the issue, when the agent found its criteria met and nothing about
    the issue blocked. It leaves the issue open when the pull request says only
-   `Part of` it, or was merged into another branch than the recorded base.
+   `Part of` it, was merged into another branch than the recorded base, or when
+   somebody reopened the issue after the merge.
+
+The agent has read text of strangers. So in what it writes, a mention notifies
+nobody, only links and references into the repository itself work, and hidden
+text shows.
 
 For this the token also needs write access to the issues of the repositories.
 
 `followup.leftOut` names what the agent asked for and the publisher does not do:
 changing an assignee or labels, reopening an issue, or writing to any other
-issue. It also says what the agent did not settle. The labels of a filed issue are only suggested in its text, because one
+issue. It also says what the agent did not settle. The attempt's result in Work
+repeats it. The labels of a filed issue are only suggested in its text, because one
 of them could start work on it. Epics, a release and checks on the running
 product are not part of a follow-up, and stay with a person.
 

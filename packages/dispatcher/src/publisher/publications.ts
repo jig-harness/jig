@@ -118,6 +118,8 @@ export type Ended = (
       readonly pullRequest: number;
       /** What was approved and is not done, and why. */
       readonly undone?: string;
+      /** What a follow-up asked for or owed and nobody wrote. */
+      readonly leftOut?: readonly string[];
     }
   | { readonly state: "failed" | "person"; readonly reason: string }
   | { readonly state: "stopped"; readonly reason: string }

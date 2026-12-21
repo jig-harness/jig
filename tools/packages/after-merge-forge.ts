@@ -50,6 +50,7 @@ export function openTracker(forge: Forge, repo: string) {
     return issue;
   }
 
+  const reopenings = new Map<number, object[]>();
   const state = {
     /** What happens after a comment is there and before the forge says so. */
     afterComment: (() => undefined) as () => Promise<void> | void,
@@ -111,6 +112,8 @@ export function openTracker(forge: Forge, repo: string) {
     if (number && !issue) return Response.json({}, { status: 404 });
     if (request.method !== "GET") return await write(request, issue);
     if (!issue) return Response.json(issues.toReversed());
+    if (part === "events")
+      return Response.json(reopenings.get(issue.number) ?? []);
     return Response.json(
       part === "comments" ? comments.get(issue.number) : issue,
     );
@@ -127,7 +130,9 @@ export function openTracker(forge: Forge, repo: string) {
     close: (number: number) => ends.set(number, { state: "CLOSED" }),
     reopen(number: number) {
       const issue = issues.find((one) => one.number === number);
-      if (issue) issue.state = "open";
+      if (!issue) return;
+      Object.assign(issue, { state: "open", state_reason: "reopened" });
+      reopenings.set(number, [{ event: "reopened", created_at: now() }]);
     },
     comment(number: number, body: string) {
       const at = now();
