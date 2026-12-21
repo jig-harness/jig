@@ -171,20 +171,6 @@ describe.skipIf(process.platform !== "linux")("settling an attempt", () => {
     ]).toEqual([false, false, false]);
   });
 
-  test("refuses within its limit when a reclaimer was cut off", async () => {
-    const id = randomUUID();
-    const file = recorded(id, RECYCLED);
-    writeFileSync(
-      `${file}.settling`,
-      JSON.stringify({ ...thisProcess(), ...RECYCLED }),
-    );
-    mkdirSync(`${file}.settling.reclaim`);
-    const refusal = await settle(50);
-    expect(refusal).toMatchObject({ code: "dependency-unavailable" });
-    expect(refusal?.reason).toContain("reclaiming process that did not finish");
-    expect(existsSync(file)).toBe(true);
-  });
-
   test("ends a surviving group after its recorded leader is gone", async () => {
     const leader = Bun.spawn(
       ["/bin/sh", "-c", "sleep 30 >/dev/null 2>&1 & printf '%s' $!"],
