@@ -114,6 +114,7 @@ describe.skipIf(skipsIsolation("client-hardening"))(
         caller: { cwd: process.cwd(), uid: process.getuid?.() },
         running: { platform: "linux-x64", executable: rec.harness.path },
       };
+      const installLockRoot = join(fx.scratch, "install-locks");
 
       // 1. First update from unmanaged binary -> 1.6.1 preserves rollback to origBin
       fx.publishAgy("1.6.1");
@@ -124,41 +125,48 @@ describe.skipIf(skipsIsolation("client-hardening"))(
         env,
         allowLoopbackSource: true,
         sources: { antigravityBaseUrl: fx.publisherUrl },
+        installLockRoot,
       });
       expect(up1.ok).toBe(true);
-      const rolled = await rollbackClient({ home, place, tool: "antigravity" });
+      if (up1.ok) expect(up1.value.results[0]?.status).toBe("updated");
+      const rolled = await rollbackClient({
+        home,
+        place,
+        tool: "antigravity",
+        installLockRoot,
+      });
       expect(rolled.ok).toBe(true);
       if (rolled.ok) expect(rolled.value.program).toBe(origBin);
 
       // Switch forward through 1.6.1 -> 1.6.2, then prune far in the future: userBinDir survives
-      expect(
-        (
-          await updateClients({
-            home,
-            place,
-            tools: ["antigravity"],
-            env,
-            allowLoopbackSource: true,
-            sources: { antigravityBaseUrl: fx.publisherUrl },
-          })
-        ).ok,
-      ).toBe(true);
+      const up1Again = await updateClients({
+        home,
+        place,
+        tools: ["antigravity"],
+        env,
+        allowLoopbackSource: true,
+        sources: { antigravityBaseUrl: fx.publisherUrl },
+        installLockRoot,
+      });
+      expect(up1Again.ok).toBe(true);
+      if (up1Again.ok)
+        expect(up1Again.value.results[0]?.status).toBe("updated");
       fx.publishAgy("1.6.2");
-      expect(
-        (
-          await updateClients({
-            home,
-            place,
-            tools: ["antigravity"],
-            env,
-            allowLoopbackSource: true,
-            sources: { antigravityBaseUrl: fx.publisherUrl },
-          })
-        ).ok,
-      ).toBe(true);
+      const up2 = await updateClients({
+        home,
+        place,
+        tools: ["antigravity"],
+        env,
+        allowLoopbackSource: true,
+        sources: { antigravityBaseUrl: fx.publisherUrl },
+        installLockRoot,
+      });
+      expect(up2.ok).toBe(true);
+      if (up2.ok) expect(up2.value.results[0]?.status).toBe("updated");
       const prunedUnmanaged = await pruneClientVersions(home, place, {
         pruneDays: 1,
         nowMs: now() + 30 * MS_PER_DAY,
+        installLockRoot,
       });
       expect(prunedUnmanaged.ok).toBe(true);
       expect(existsSync(userBinDir)).toBe(true);
@@ -173,6 +181,7 @@ describe.skipIf(skipsIsolation("client-hardening"))(
       const pruneCorrupt = await pruneClientVersions(home, place, {
         pruneDays: 0,
         nowMs: now() + 30 * MS_PER_DAY,
+        installLockRoot,
       });
       expect(pruneCorrupt.ok).toBe(false);
       rmSync(corruptAttempt, { force: true });
@@ -197,6 +206,7 @@ describe.skipIf(skipsIsolation("client-hardening"))(
         env,
         allowLoopbackSource: true,
         sources: { antigravityBaseUrl: fx.publisherUrl },
+        installLockRoot,
       });
       expect(badVerify.ok).toBe(true);
       if (badVerify.ok) {
@@ -228,6 +238,7 @@ describe.skipIf(skipsIsolation("client-hardening"))(
         env,
         allowLoopbackSource: true,
         sources: { antigravityBaseUrl: fx.publisherUrl },
+        installLockRoot,
       });
       expect(failSave.ok).toBe(false);
       rmSync(statePath(home), { recursive: true, force: true });
@@ -249,6 +260,7 @@ describe.skipIf(skipsIsolation("client-hardening"))(
         env,
         allowLoopbackSource: true,
         sources: { codexApiBaseUrl: fx.publisherUrl },
+        installLockRoot,
       });
       expect(upCodex.ok).toBe(true);
       if (upCodex.ok) expect(upCodex.value.results[0]?.status).toBe("updated");
@@ -269,6 +281,7 @@ describe.skipIf(skipsIsolation("client-hardening"))(
         env,
         allowLoopbackSource: true,
         sources: { codexApiBaseUrl: fx.publisherUrl },
+        installLockRoot,
       });
       expect(repairCodex.ok).toBe(true);
       if (repairCodex.ok)
@@ -292,6 +305,7 @@ describe.skipIf(skipsIsolation("client-hardening"))(
         home,
         place,
         tool: "codex",
+        installLockRoot,
       });
       expect(rollbackTampered.ok).toBe(false);
       if (!rollbackTampered.ok)
@@ -310,6 +324,7 @@ describe.skipIf(skipsIsolation("client-hardening"))(
           antigravityBaseUrl: fx.publisherUrl,
           codexApiBaseUrl: fx.publisherUrl,
         },
+        installLockRoot,
       });
       expect(multiUpdate.ok).toBe(true);
       if (multiUpdate.ok) {
@@ -330,6 +345,7 @@ describe.skipIf(skipsIsolation("client-hardening"))(
             const prunedPinned = await pruneClientVersions(home, place, {
               pruneDays: 0,
               nowMs: now() + 30 * MS_PER_DAY,
+              installLockRoot,
             });
             expect(prunedPinned.ok).toBe(true);
           } finally {
@@ -353,7 +369,7 @@ describe.skipIf(skipsIsolation("client-hardening"))(
           programDigest: origDigest,
           version: "1.6.0",
         },
-        { expectedRevision: "stale-revision-id" },
+        { expectedRevision: "stale-revision-id", installLockRoot },
       );
       expect(staleSwitch.ok).toBe(false);
       if (!staleSwitch.ok)

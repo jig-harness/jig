@@ -157,6 +157,7 @@ describe.skipIf(skipsIsolation("client-lifecycle"))(
         caller: { cwd: process.cwd(), uid: process.getuid?.() },
         running: { platform: "linux-x64", executable: rec.harness.path },
       };
+      const installLockRoot = join(fx.scratch, "install-locks-lifecycle");
 
       // 1. Update from 1.6.0 -> 1.6.1
       fx.publishAgy("1.6.1", "ok");
@@ -167,6 +168,7 @@ describe.skipIf(skipsIsolation("client-lifecycle"))(
         env,
         allowLoopbackSource: true,
         sources: { antigravityBaseUrl: fx.publisherUrl },
+        installLockRoot,
       });
       expect(up1.ok).toBe(true);
       if (!up1.ok) return;
@@ -195,6 +197,7 @@ describe.skipIf(skipsIsolation("client-lifecycle"))(
         env,
         allowLoopbackSource: true,
         sources: { antigravityBaseUrl: fx.publisherUrl },
+        installLockRoot,
       });
       expect(upBad.ok).toBe(true);
       if (!upBad.ok) return;
@@ -220,6 +223,7 @@ describe.skipIf(skipsIsolation("client-lifecycle"))(
         env,
         allowLoopbackSource: true,
         sources: { antigravityBaseUrl: fx.publisherUrl },
+        installLockRoot,
       });
       expect(upSkip.ok).toBe(true);
       if (upSkip.ok)
@@ -234,6 +238,7 @@ describe.skipIf(skipsIsolation("client-lifecycle"))(
         env,
         allowLoopbackSource: true,
         sources: { antigravityBaseUrl: fx.publisherUrl },
+        installLockRoot,
       });
       expect(up3.ok).toBe(true);
       if (up3.ok) expect(up3.value.results[0]?.status).toBe("updated");
@@ -255,6 +260,7 @@ describe.skipIf(skipsIsolation("client-lifecycle"))(
       const pruneWithAttempt = await pruneClientVersions(home, place, {
         pruneDays: 14,
         nowMs: futureMs,
+        installLockRoot,
       });
       expect(pruneWithAttempt.ok).toBe(true);
       expect(existsSync(v160Dir)).toBe(true);
@@ -265,6 +271,7 @@ describe.skipIf(skipsIsolation("client-lifecycle"))(
       const pruneAfter = await pruneClientVersions(home, place, {
         pruneDays: 14,
         nowMs: futureMs,
+        installLockRoot,
       });
       expect(pruneAfter.ok).toBe(true);
       expect(existsSync(v160Dir)).toBe(false);
@@ -274,7 +281,12 @@ describe.skipIf(skipsIsolation("client-lifecycle"))(
       ).toBe(true);
 
       // 5. One-command rollback: 1.6.3 -> 1.6.1
-      const rolled = await rollbackClient({ home, place, tool: "antigravity" });
+      const rolled = await rollbackClient({
+        home,
+        place,
+        tool: "antigravity",
+        installLockRoot,
+      });
       expect(rolled.ok).toBe(true);
       if (!rolled.ok) return;
       expect(rolled.value.version).toBe("1.6.1");
@@ -352,6 +364,7 @@ describe.skipIf(skipsIsolation("client-lifecycle"))(
         downloadStarted();
       });
 
+      const killLockRoot = join(fx.scratch, "install-locks-kill");
       const killChild = Bun.spawn(
         [
           process.execPath,
@@ -373,6 +386,7 @@ describe.skipIf(skipsIsolation("client-lifecycle"))(
              },
              allowLoopbackSource: true,
              sources: { antigravityBaseUrl: ${JSON.stringify(fx.publisherUrl)} },
+             installLockRoot: ${JSON.stringify(killLockRoot)},
            });`,
         ],
         { stdout: "pipe", stderr: "pipe" },
@@ -402,6 +416,7 @@ describe.skipIf(skipsIsolation("client-lifecycle"))(
         },
         allowLoopbackSource: true,
         sources: { antigravityBaseUrl: fx.publisherUrl },
+        installLockRoot: killLockRoot,
       });
       expect(recovered.ok).toBe(true);
       if (recovered.ok)
@@ -444,6 +459,7 @@ describe.skipIf(skipsIsolation("client-lifecycle"))(
              },
              allowLoopbackSource: true,
              sources: { antigravityBaseUrl: ${JSON.stringify(fx.publisherUrl)} },
+             installLockRoot: ${JSON.stringify(killLockRoot)},
            });`,
         ],
         { stdout: "pipe", stderr: "pipe" },
@@ -495,7 +511,11 @@ describe.skipIf(skipsIsolation("client-lifecycle"))(
             caller: { cwd: process.cwd(), uid: process.getuid?.() },
             running: { platform: "linux-x64", executable: rec.harness.path },
           },
-          { pruneDays: 0, nowMs: now() + 10 * MS_PER_DAY },
+          {
+            pruneDays: 0,
+            nowMs: now() + 10 * MS_PER_DAY,
+            installLockRoot: killLockRoot,
+          },
         );
         expect(prunedAfterCrash.ok).toBe(true);
         expect(existsSync(v166Dir)).toBe(true);
@@ -669,6 +689,7 @@ exit 0
       const { switchInstallationTool } = await import(
         "../../../packages/harness/src/clients/state.ts"
       );
+      const boundaryLockRoot = join(fx.scratch, "install-locks-boundary");
       const switched = await switchInstallationTool(
         {
           recordPath: recPath,
@@ -677,6 +698,7 @@ exit 0
         },
         "claude-code",
         { program: v2Bin, programDigest: v2BinDigest, version: "2.1.200" },
+        { installLockRoot: boundaryLockRoot },
       );
       expect(switched.ok).toBe(true);
       // v2.1.100 folder stays byte-identical
@@ -725,6 +747,7 @@ exit 0
         },
         "claude-code",
         { program: v3Bin, programDigest: v3BinDigest, version: "2.1.300" },
+        { installLockRoot: boundaryLockRoot },
       );
       expect(switchedAfterHandshake.ok).toBe(true);
 

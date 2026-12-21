@@ -92,6 +92,7 @@ export interface RollbackOptions {
   readonly place: Place;
   readonly tool: ToolId;
   readonly targetVersion?: string | undefined;
+  readonly installLockRoot?: string | undefined;
 }
 
 export interface RollbackResult {
@@ -279,14 +280,19 @@ async function commitVerifiedCandidate(
   const saved = writeClientState(options.home, nextState);
   if (!saved.ok) {
     if (previous !== undefined) {
-      await switchInstallationTool(options.place, toolId, {
-        program: previous.program,
-        programDigest: previous.programDigest,
-        version: previous.version,
-        ...(previous.helperDigests === undefined
-          ? {}
-          : { helperDigests: previous.helperDigests }),
-      });
+      await switchInstallationTool(
+        options.place,
+        toolId,
+        {
+          program: previous.program,
+          programDigest: previous.programDigest,
+          version: previous.version,
+          ...(previous.helperDigests === undefined
+            ? {}
+            : { helperDigests: previous.helperDigests }),
+        },
+        { installLockRoot: options.installLockRoot },
+      );
     }
     return saved;
   }
@@ -725,7 +731,10 @@ export async function rollbackClient(
           ? {}
           : { helperDigests: target.helperDigests }),
       },
-      { expectedRevision: installationRevision(installed.value.record) },
+      {
+        expectedRevision: installationRevision(installed.value.record),
+        installLockRoot: options.installLockRoot,
+      },
     );
     if (!switched.ok) return switched;
 
