@@ -186,6 +186,7 @@ test("the merge capability needs a login for every owner of the grant's reposito
     });
   const logins = both.forgeLogins;
   for (const [scope, problem] of [
+    [{}, "no login for sample"],
     [{ forgeLogins: { sample: "alice-github" } }, "no login for other"],
     [{ forgeLogins: { ...logins, third: "x" } }, "no repository of third"],
     [{ forgeLogins: { ...logins, other: 7 } }, "no login for other"],

@@ -60,20 +60,19 @@ function scopeLogins(
 ): ForgeLogins {
   if (forgeLogin !== undefined && typeof forgeLogin !== "string")
     throw new InvalidCommand("invalid scope forgeLogin");
-  if (forgeLogins === undefined)
-    return forgeLogin === undefined ? {} : { forgeLogin };
-  if (forgeLogin !== undefined)
+  if (forgeLogin !== undefined && forgeLogins !== undefined)
     throw new InvalidCommand(
       "invalid scope forgeLogins: name forgeLogin or forgeLogins",
     );
+  if (forgeLogin !== undefined) return { forgeLogin };
   const owners = new Set(repositories.map(repositoryOwner));
-  const logins = loginsByOwner(forgeLogins, owners);
+  const logins = loginsByOwner(forgeLogins ?? {}, owners);
   const missing = [...owners].find((owner) => !Object.hasOwn(logins, owner));
   if (merges && missing !== undefined)
     throw new InvalidCommand(
       `invalid scope forgeLogins: no login for ${missing}`,
     );
-  return { forgeLogins: logins };
+  return forgeLogins === undefined ? {} : { forgeLogins: logins };
 }
 
 /** A viewer's scope file: exactly its capabilities, repositories and fleet. */
