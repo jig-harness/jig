@@ -1,0 +1,324 @@
+// Scope: the installed Hub without a registry: one command binds a repository
+// or a team in the Hub's own store, a restart keeps the binding, and a restore
+// pauses its owner until the operator confirms that no other Hub serves it.
+import { expect, test } from "bun:test";
+import { copyFileSync, rmSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
+import { replied } from "./hub-intake-fixture.ts";
+import { type Program, withProgram } from "./hub-program-install.ts";
+import { sendRequest } from "./hub-server-wire.ts";
+import {
+  CREDENTIALS,
+  LINEAR_PARTITION,
+  openSources,
+  pullDelivery,
+  readHub,
+  REPO_PARTITION,
+  sourcesConfig,
+  teamDelivery,
+  until,
+} from "./hub-sources-fixture.ts";
+import { LOCATION } from "./source-bindings/github-registry.ts";
+
+const REPO = "example-owner/sample";
+const TEAM = "team-1";
+const REGISTRY = "example-owner/.jig-hub-authority";
+/** The quarantine of a first start and of a restore. */
+const HOLD_MS = 360_000;
+
+const absent = (path: string) =>
+  path === `repos/${REGISTRY}`
+    ? Response.json({ message: "Not Found" }, { status: 404 })
+    : undefined;
+
+/** The sources of an operator who names no registry and no token for one. */
+function withoutRegistry(cwd: string) {
+  const {
+    registries: _registries,
+    registryTokenFile: _token,
+    ...sources
+  } = sourcesConfig(cwd);
+  return sources;
+}
+
+/** A log in a file, so that no database server is needed. */
+const logIn = ({ databasePath }: Program["config"]) => ({
+  recoveryLogPath: join(dirname(databasePath), "recovery-log.sqlite"),
+  recoveryUrlFile: undefined,
+  recoveryOperatorUrlFile: undefined,
+});
+
+const partitions = (databasePath: string) =>
+  readHub(databasePath, (db) =>
+    db.query("SELECT p FROM partition_head").values().flat(),
+  );
+
+const deliver = async (
+  webhooks: string,
+  source: "github" | "linear",
+  delivery: object,
+) =>
+  replied(
+    await sendRequest(new URL(webhooks), {
+      path: `/webhooks/${source}`,
+      ...delivery,
+    }),
+  );
+
+test("one command binds a repository without a registry, a restart keeps it, and a restore waits for the operator", async () => {
+  await withProgram(async (program) => {
+    const { cwd, config, clock, run, runBeside, serve, enrollment } = program;
+    await using apis = await openSources(config.instanceId);
+    apis.state.rest = absent;
+    const { databasePath } = config;
+    const overrides = { sources: withoutRegistry(cwd), ...logIn(config) };
+    const start = { ...apis.start, overrides };
+    const backup = join(dirname(databasePath), "backup.sqlite");
+    run("provision", overrides);
+
+    clock.set(-HOLD_MS);
+    await serve(async ({ host, webhooks }) => {
+      clock.set(0);
+      const programs = enrollment(host, REPO);
+      const { hostId } = await programs.join();
+      const bindSource = (args: string[], code?: number) =>
+        programs.administer(["bind-source", ...args], code);
+
+      // Nothing is served, and the refusal names the command that changes it.
+      expect(await bindSource(["list"])).toEqual([
+        { source: REPO, state: "not-bound", bindings: "hub" },
+        { source: TEAM, state: "not-bound", bindings: "hub" },
+      ]);
+      expect(await programs.administer(["dispatch", `${REPO}#12`], 1)).toBe(
+        `not-bound: the repository is not bound to this Hub. Run: main.js bind-source <configuration> bind ${REPO}`,
+      );
+      expect((await deliver(webhooks, "github", pullDelivery())).status).toBe(
+        401,
+      );
+
+      expect(await bindSource(["bind", "example-owner/unknown"], 1)).toBe(
+        "not-found: the configuration names no such repository or team",
+      );
+      const bound = { source: REPO, state: "served", authorityGeneration: 1 };
+      expect(await bindSource(["bind", REPO])).toEqual(bound);
+      // A second command changes nothing.
+      expect(await bindSource(["bind", REPO])).toEqual(bound);
+      expect(await bindSource(["bind", TEAM])).toMatchObject({
+        source: TEAM,
+        state: "served",
+      });
+      expect(await bindSource(["list"])).toEqual([
+        { source: REPO, state: "served", bindings: "hub" },
+        { source: TEAM, state: "served", bindings: "hub" },
+      ]);
+
+      // Served at once, with no restart.
+      expect(await deliver(webhooks, "github", pullDelivery())).toEqual({
+        status: 202,
+        result: "recorded",
+      });
+      expect(partitions(databasePath)).toContain(REPO_PARTITION);
+      expect(partitions(databasePath)).toContain(LINEAR_PARTITION);
+      expect(
+        await programs.administer(["dispatch", `${REPO}#12`]),
+      ).toMatchObject({ hostId });
+      // Work is open, so the binding stays.
+      expect(await bindSource(["remove", REPO], 1)).toStartWith("work-open: ");
+      run("backup", overrides, undefined, [backup]);
+    }, start);
+
+    // A restart needs no command, and no request for a registry.
+    let looked = 0;
+    apis.state.rest = (path) => {
+      if (path === `repos/${REGISTRY}`) looked += 1;
+      return absent(path);
+    };
+    await serve(async ({ host, webhooks }) => {
+      expect(
+        await enrollment(host, REPO).administer(["bind-source", "list"]),
+      ).toMatchObject([{ state: "served" }, { state: "served" }]);
+      expect(
+        (await deliver(webhooks, "linear", teamDelivery())).status,
+      ).toBeLessThan(300);
+    }, start);
+    expect(looked).toBe(0);
+
+    for (const suffix of ["", "-wal", "-shm"])
+      rmSync(databasePath + suffix, { force: true });
+    copyFileSync(backup, databasePath);
+    // GitHub is not needed: the store itself says who holds the sources.
+    apis.state.rest = () => new Response("unavailable", { status: 503 });
+    const restored = await runBeside("restore", start);
+    expectSpawnExit(restored, 0, "restore");
+    expect(JSON.parse(restored.stdout)).toMatchObject({
+      restored: {
+        recoveryEpoch: 1,
+        refusedSources: [],
+        unconfirmedOwners: ["example-owner", "tracker-1"],
+      },
+    });
+    expect(looked).toBe(0);
+
+    clock.set(HOLD_MS + 1_000);
+    const paused = { state: "restore-unconfirmed", bindings: "hub" };
+    await serve(async ({ host, webhooks }) => {
+      const programs = enrollment(host, REPO);
+      const bindSource = (args: string[], code?: number) =>
+        programs.administer(["bind-source", ...args], code);
+      expect(await bindSource(["list"])).toEqual([
+        { source: REPO, ...paused },
+        { source: TEAM, ...paused },
+      ]);
+      expect((await deliver(webhooks, "github", pullDelivery())).status).toBe(
+        503,
+      );
+      const refused = await programs.administer(["dispatch", `${REPO}#13`], 1);
+      expect(refused).toStartWith("restore-unconfirmed: ");
+      expect(refused).toContain(
+        "main.js bind-source <configuration> confirm example-owner",
+      );
+      // Binding again is no confirmation.
+      expect(await bindSource(["bind", REPO], 1)).toStartWith(
+        "restore-unconfirmed: ",
+      );
+
+      expect(await bindSource(["confirm", "example-owner"])).toMatchObject({
+        owner: "example-owner",
+        sources: [REPO],
+      });
+      expect(await bindSource(["list"])).toEqual([
+        { source: REPO, state: "served", bindings: "hub" },
+        { source: TEAM, ...paused },
+      ]);
+      expect(
+        (await deliver(webhooks, "github", pullDelivery())).status,
+      ).toBeLessThan(300);
+    }, start);
+
+    // The confirmation counts for this restore, and for every start after it.
+    const logs = await serve(async ({ host }) => {
+      expect(
+        await enrollment(host, REPO).administer(["bind-source", "list"]),
+      ).toMatchObject([{ state: "served" }, paused]);
+    }, start);
+    for (const credential of CREDENTIALS)
+      expect(JSON.stringify([restored, logs])).not.toContain(credential);
+  });
+}, 120_000);
+
+test("a registry that is named, or that the owner keeps, is never passed over for the store", async () => {
+  await withProgram(async (program) => {
+    const { cwd, config, clock, run, serve, enrollment } = program;
+    await using apis = await openSources(config.instanceId);
+    apis.state.rest = absent;
+    const { databasePath } = config;
+    const named = sourcesConfig(cwd, apis.registry);
+    const alone = withoutRegistry(cwd);
+    const log = logIn(config);
+    run("provision", { sources: alone, ...log });
+    clock.set(-HOLD_MS);
+    const withSources = (sources: object) => ({
+      ...apis.start,
+      overrides: { sources, ...log },
+    });
+
+    // Without a named registry, one that the owner keeps by convention counts.
+    await serve(async ({ host }) => {
+      clock.set(0);
+      const bind = (code?: number) =>
+        enrollment(host).administer(["bind-source", "bind", REPO], code);
+      apis.state.rest = () =>
+        Response.json({
+          id: 5001,
+          name: ".jig-hub-authority",
+          owner: { id: Number(LOCATION.ownerId) },
+          default_branch: "main",
+        });
+      expect(await bind(1)).toStartWith(`registry-in-use: ${REGISTRY}`);
+      // One that cannot be read might be there.
+      apis.state.rest = () => Response.json({}, { status: 403 });
+      expect(await bind(1)).toStartWith("registry-unread: ");
+      apis.state.rest = absent;
+      expect(await bind()).toMatchObject({ state: "served" });
+    }, withSources(alone));
+
+    // The store holds a binding now. The registry decides all the same.
+    await serve(async ({ host }) => {
+      const administer = enrollment(host).administer;
+      expect(await administer(["bind-source", "list"])).toEqual([
+        { source: REPO, state: "served", bindings: "registry" },
+        { source: TEAM, state: "served", bindings: "registry" },
+      ]);
+      for (const verb of ["bind", "remove"])
+        expect(await administer(["bind-source", verb, REPO], 1)).toStartWith(
+          "registry-in-use: ",
+        );
+    }, withSources(named));
+    await apis.moveRepository();
+    await serve(async ({ host }) => {
+      expect(
+        await enrollment(host).administer(["bind-source", "list"]),
+      ).toMatchObject([{ state: "not-bound" }, { state: "served" }]);
+    }, withSources(named));
+
+    apis.state.registry = () =>
+      Promise.resolve(new Response("unavailable", { status: 503 }));
+    await serve(async ({ host, webhooks }) => {
+      const list = await enrollment(host).administer(["bind-source", "list"]);
+      expect(list).toMatchObject([
+        { state: expect.stringContaining("authority-unverified") },
+        { state: expect.stringContaining("authority-unverified") },
+      ]);
+      expect((await deliver(webhooks, "github", pullDelivery())).status).toBe(
+        503,
+      );
+    }, withSources(named));
+    apis.state.registry = () =>
+      Promise.resolve(Response.json({ message: "Not Found" }, { status: 404 }));
+    await serve(async ({ host }) => {
+      const [repository] = await enrollment(host).administer([
+        "bind-source",
+        "list",
+      ]);
+      expect(repository.state).toContain("authority-unverified");
+    }, withSources(named));
+    expect(partitions(databasePath)).toContain(REPO_PARTITION);
+  });
+}, 120_000);
+
+test("a binding is removed once its work has ended, and can be made again", async () => {
+  await withProgram(async (program) => {
+    const { cwd, config, clock, run, serve, enrollment } = program;
+    await using apis = await openSources(config.instanceId);
+    apis.state.rest = absent;
+    const overrides = { sources: withoutRegistry(cwd), ...logIn(config) };
+    run("provision", overrides);
+    clock.set(-HOLD_MS);
+    await serve(
+      async ({ host, webhooks }) => {
+        clock.set(0);
+        const bindSource = (args: string[], code?: number) =>
+          enrollment(host).administer(["bind-source", ...args], code);
+        expect(await bindSource(["remove", REPO], 1)).toStartWith("not-bound");
+        await bindSource(["bind", REPO]);
+        await until("the partitions", () =>
+          partitions(config.databasePath).includes(REPO_PARTITION),
+        );
+        expect(await bindSource(["remove", REPO])).toEqual({
+          source: REPO,
+          state: "not-bound",
+          authorityGeneration: 2,
+        });
+        expect((await deliver(webhooks, "github", pullDelivery())).status).toBe(
+          401,
+        );
+        expect(await bindSource(["bind", REPO])).toMatchObject({
+          state: "served",
+          authorityGeneration: 3,
+        });
+      },
+      { ...apis.start, overrides },
+    );
+  });
+}, 60_000);

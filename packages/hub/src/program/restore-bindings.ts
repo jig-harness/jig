@@ -7,11 +7,14 @@ import { createRegistryApi } from "../adapters/sources/registry-api.ts";
 import type { HubClock } from "../core/clock.ts";
 import type { LogInput } from "../core/log-record.ts";
 import type { SourceSubject } from "../core/source-bindings/subjects.ts";
-import { createBindingScope } from "../intake/index.ts";
 import { Refusal } from "./failure.ts";
-import { bindings, governance, KEYS } from "./sources.ts";
+import { governance, KEYS, sourceScope } from "./sources.ts";
 import { registryApis } from "./source-owners.ts";
-import { configuredSubjects, type SourcesConfig } from "./sources-config.ts";
+import {
+  configuredSubjects,
+  inNamedRegistry,
+  type SourcesConfig,
+} from "./sources-config.ts";
 
 export interface RestoreBindingsOptions {
   readonly config: SourcesConfig;
@@ -19,6 +22,9 @@ export interface RestoreBindingsOptions {
   readonly clock: HubClock;
   readonly fetch: Fetch;
   readonly log: (entry: LogInput) => void;
+  /** Whether the backup itself keeps the binding of this source. The restore
+   * pauses its owner until the operator confirms it, so nothing is asked. */
+  readonly inBackup: (subject: SourceSubject) => boolean;
 }
 
 /** The refusals that come from not reading the registry at all, rather than
@@ -36,8 +42,8 @@ function nameOf({ github }: SourcesConfig, subject: SourceSubject): string {
   return owner && name ? `${owner}/${name}` : subject.repoId;
 }
 
-/** Verify every configured source and log each one that is refused. A source
- * that its registry does not bind here stays out, and the others go on. The
+/** Verify every configured source that a registry binds and log each one that is
+ * refused. A source that its registry does not bind here stays out, and the others go on. The
  * restore stops if a registry could not be read. Returns the refused names. */
 export async function verifyBindings({
   config,
@@ -45,6 +51,7 @@ export async function verifyBindings({
   clock,
   fetch,
   log,
+  inBackup,
 }: RestoreBindingsOptions): Promise<readonly string[]> {
   const governed = governance({ config, clock });
   const registry = registryApis(config, KEYS.registry, (owner) =>
@@ -58,13 +65,17 @@ export async function verifyBindings({
       ...owner,
     }),
   );
-  const scope = createBindingScope({
-    registries: bindings(config, (owner) => registry(owner).api, clock.wallMs),
+  const scope = sourceScope({
+    config,
+    apiOf: (owner) => registry(owner).api,
     instanceId,
+    stored: () => undefined,
+    nowMs: clock.wallMs,
   });
   const refused: string[] = [];
   let unread = false;
   for (const subject of configuredSubjects(config)) {
+    if (!inNamedRegistry(config, subject) && inBackup(subject)) continue;
     const answer = await scope.check(subject);
     if (answer.kind === "served") continue;
     const source = nameOf(config, subject);

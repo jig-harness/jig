@@ -1,6 +1,8 @@
 // Scope: whether this Hub instance may take in facts about a source, answered
 // from the verified source bindings (OP-ID-11) and nothing else.
 import { isRefusal } from "../core/source-bindings/refusals.ts";
+import type { ModeRecord } from "../core/source-bindings/mode-record.ts";
+import { NO_REGISTRY } from "../core/source-bindings/registry-location.ts";
 import type { SourceBindings } from "../core/source-bindings/service.ts";
 import {
   type SourceSubject,
@@ -36,7 +38,7 @@ export interface BindingScopeOptions {
 }
 
 /** Only a managed binding pinned to this instance serves a source. A source
- * that no registry covers is outside; one that several registries cover, or
+ * that no registry covers, or whose owner keeps none, is outside; one that several registries cover, or
  * whose verification fails, stays unknown. */
 async function verify(
   { registries, instanceId }: BindingScopeOptions,
@@ -49,10 +51,53 @@ async function verify(
   if (others.length > 0) return unavailable("several-registries");
   const binding = await registry.verify(subject);
   if (isRefusal(binding))
-    return unavailable(refusalCause(binding.code, binding.reason));
+    return binding.reason.startsWith(NO_REGISTRY)
+      ? OUTSIDE
+      : unavailable(refusalCause(binding.code, binding.reason));
   return binding.mode === "managed" && binding.pinnedInstanceId === instanceId
     ? { kind: "served", authorityGeneration: binding.authorityGeneration }
     : OUTSIDE;
+}
+
+/** What the Hub's own store says of a source: undefined when a registry has to
+ * say it, because the operator named one or the store knows no such owner. */
+export type StoredScope = (subject: SourceSubject) =>
+  | {
+      readonly confirmed: boolean;
+      readonly record:
+        | Pick<ModeRecord, "mode" | "pinnedInstanceId" | "authorityGeneration">
+        | undefined;
+    }
+  | undefined;
+
+/** Why a source waits after a restore: another Hub may serve its owner. */
+export const UNCONFIRMED = "restore-unconfirmed";
+
+/** Each source has one place that says who serves it: the store when it answers,
+ * and `registry` for every other source. */
+export function createStoreScope({
+  stored,
+  registry,
+  instanceId,
+}: {
+  readonly stored: StoredScope;
+  readonly registry: SourceScope;
+  readonly instanceId: string;
+}): SourceScope {
+  return {
+    async check(subject) {
+      const own = stored(subject);
+      if (!own) return await registry.check(subject);
+      if (!own.confirmed) return unavailable(UNCONFIRMED);
+      return own.record?.mode === "managed" &&
+        own.record.pinnedInstanceId === instanceId
+        ? {
+            kind: "served",
+            authorityGeneration: own.record.authorityGeneration,
+          }
+        : OUTSIDE;
+    },
+  };
 }
 
 /** The scope the given registries prove. */

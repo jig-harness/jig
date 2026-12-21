@@ -146,9 +146,12 @@ async function serve(
   if (!resumed.ok) throw new Refusal("recovery-unavailable", resumed);
   const { sources, sourceSecrets } = config;
   const repositories = (sources?.github?.repositories ?? []).map(
-    ({ repositoryId, owner, name }) => ({
+    ({ repositoryId, ownerId, owner, name }) => ({
       repositoryId,
       repoId: `${owner}/${name}`.toLowerCase(),
+      inRegistry: (sources?.registries ?? []).some(
+        ({ location }) => location.ownerId === ownerId,
+      ),
     }),
   );
   const { repositoryOf } = createRecoveredWorkProjection({
@@ -291,6 +294,7 @@ async function serve(
     },
     {
       ...identity.administration,
+      bindings: intake?.bindings,
       dispatch: createDispatch({
         storage: authority,
         clock,

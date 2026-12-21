@@ -61,8 +61,10 @@ export type SwapAnswer =
   | { failed: string; cause?: unknown };
 
 /** The record that follows `state`'s at the next generation, linked to its latest version. */
-function nextRecord(
-  state: SubjectState,
+export function nextRecord(
+  state: Pick<SubjectState, "latest" | "recordDigest"> & {
+    readonly binding: Pick<VerifiedBinding, "authorityGeneration">;
+  },
   nowMs: number,
   fields: Pick<ModeRecord, "mode" | "pinnedInstanceId" | "drainedRemoval">,
 ): ModeRecord {

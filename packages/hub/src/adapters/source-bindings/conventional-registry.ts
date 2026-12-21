@@ -10,6 +10,7 @@ import {
 } from "../../core/source-bindings/refusals.ts";
 import {
   CONVENTION_REPOSITORY,
+  NO_REGISTRY,
   resolveRegistryLocation,
 } from "../../core/source-bindings/registry-location.ts";
 import {
@@ -43,12 +44,18 @@ async function discover({
   owner,
   ownerId,
   nowMs,
-}: ConventionalRegistryOptions): Promise<Registry | Refusal> {
+}: Omit<ConventionalRegistryOptions, "checkpointKeys">): Promise<
+  Registry | Refusal
+> {
   const answer = await api.rest({
     path: `repos/${encodeURIComponent(owner)}/${CONVENTION_REPOSITORY}`,
     signal: new AbortController().signal,
     deadlineAt: nowMs() + DISCOVERY_MS,
   });
+  if (!answer.ok && answer.failure.code === "not-found")
+    return authorityUnverified(
+      `${NO_REGISTRY}: there is no ${owner}/${CONVENTION_REPOSITORY} that this credential can see`,
+    );
   if (!answer.ok)
     return authorityUnverified(
       `registry-undiscovered: ${CONVENTION_REPOSITORY} could not be read (${answer.failure.code})`,
@@ -81,6 +88,16 @@ async function discover({
   return { location, repositoryId: String(found.id), rulesetAttestations: [] };
 }
 
+/** Whether the owner keeps a registry by the convention, asked now. A refusal
+ * leaves that open. */
+export async function keepsRegistry(
+  options: Omit<ConventionalRegistryOptions, "checkpointKeys">,
+): Promise<boolean | Refusal> {
+  const found = await discover(options);
+  if (!isRefusal(found)) return true;
+  return found.reason.startsWith(NO_REGISTRY) ? false : found;
+}
+
 const sameRegistry = (one: Registry, other: Registry) =>
   one.repositoryId === other.repositoryId &&
   one.location.branch === other.location.branch;
@@ -99,7 +116,13 @@ export function conventionalBindings(
   let foundAtMs = 0;
   async function find(): Promise<SourceBindings | Refusal> {
     const registry = await discover(options);
-    if (isRefusal(registry)) return registry;
+    // One that this Hub verified before has not become no registry at all.
+    if (isRefusal(registry))
+      return known && registry.reason.startsWith(NO_REGISTRY)
+        ? authorityUnverified(
+            "registry-undiscovered: the conventional repository this Hub verified cannot be seen any more",
+          )
+        : registry;
     known ??= {
       registry,
       service: createSourceBindings({

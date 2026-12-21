@@ -89,6 +89,10 @@ import { sourceItemOperations } from "./source-items.ts";
 import { pullReadinessOperations } from "./pull-readiness.ts";
 import { sourceListingOperations } from "./source-listing.ts";
 import { sourceReadOperations } from "./source-reads.ts";
+import {
+  sourceBindingOperations,
+  sourceBindingReads,
+} from "./source-bindings.ts";
 import { sourceOperations } from "./source.ts";
 import { deliveryRepairOperations } from "./delivery-repair.ts";
 import { viewerOperations } from "./viewers.ts";
@@ -467,6 +471,8 @@ export async function recoverHubStorage(
     Object.assign(
       sourceOperations(read, mutate),
       deliveryRepairOperations(read, mutate, now),
+      sourceBindingReads(read),
+      sourceBindingOperations(writer.mutate, fence.recoveryEpoch, now),
     ),
     hostOperations(mutate, now),
   );

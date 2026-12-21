@@ -464,6 +464,7 @@ describe.skipIf(
     });
     const logged: LogInput[] = [];
     const refused = await verifyBindings({
+      inBackup: () => false,
       config,
       instanceId: HUB,
       clock: createSystemClock(),
