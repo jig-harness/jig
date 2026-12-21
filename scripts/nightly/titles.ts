@@ -27,7 +27,7 @@
 // file's string literals cannot be found, so its entry is reported: the
 // remedy is to name the test with a literal.
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { UNNAMED } from "./baseline.ts";
 import {
   type Declaration,
@@ -92,9 +92,15 @@ function specifiers(source: string, file: string): string[] {
 }
 
 /** Whether a resolved import is a file under `root`, outside its dependencies. */
-const inside = (root: string, path: string) =>
-  !relative(root, path).startsWith("..") &&
-  !path.split(sep).includes("node_modules");
+const inside = (root: string, path: string) => {
+  const rel = relative(root, path);
+  return (
+    rel !== ".." &&
+    !rel.startsWith(`..${sep}`) &&
+    !isAbsolute(rel) &&
+    !path.split(sep).includes("node_modules")
+  );
+};
 
 /** The relative imports of `file` that resolve to a file under `root`. */
 function imports(root: string, file: string, source: string): string[] {

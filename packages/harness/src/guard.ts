@@ -68,7 +68,8 @@ async function toldUntilAlone(
  * happens to use the same numeric process-group id.
  */
 function agentIn(told: string): number | undefined {
-  const [, pid, start] = /^(\d+) (\d+)\n/.exec(told) ?? [];
+  const [, pid, start] =
+    /^(\d+) (\d+)$/.exec(told.trimEnd().split("\n").at(-1) ?? "") ?? [];
   if (pid === undefined || Number(pid) <= 1) return undefined;
   const since = startOf(Number(pid));
   if (since !== undefined)

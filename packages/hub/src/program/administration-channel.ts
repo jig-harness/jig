@@ -84,9 +84,22 @@ const commands: Readonly<
     bindingsOf(operations).bind(text(input, "target"), text(input, "actor")),
   "bind-source-remove": (operations, input) =>
     bindingsOf(operations).remove(text(input, "target"), text(input, "actor")),
+  "bind-source-read": (operations, input) =>
+    bindingsOf(operations).read(text(input, "target")),
   "bind-source-list": (operations) => bindingsOf(operations).list(),
   "bind-source-confirm": (operations, input) =>
     bindingsOf(operations).confirm(text(input, "target"), text(input, "actor")),
+  "bind-source-to-registry": (operations, input) =>
+    bindingsOf(operations).toRegistry(
+      text(input, "target"),
+      text(input, "actor"),
+    ),
+  "bind-source-from-registry": (operations, input) =>
+    bindingsOf(operations).fromRegistry(
+      text(input, "target"),
+      text(input, "actor"),
+      input.withoutOutsideCheck === true,
+    ),
   rollout: (operations, input) => {
     if (!operations.rollout) throw new InvalidCommand("unknown command");
     return operations.rollout(input);
@@ -112,6 +125,18 @@ const commands: Readonly<
           : `the fingerprints do not match (attempt ${attempts})`,
       );
     return { status, attempts, ...approved };
+  },
+  "rename-host": (operations, input) => {
+    const label = text(input, "label").trim();
+    if (
+      !label ||
+      Array.from(label).length > 128 ||
+      /[\p{Cc}\p{Cf}]/u.test(label)
+    )
+      throw new InvalidCommand(
+        "host name must contain 1 to 128 printable characters",
+      );
+    return operations.renameHost(text(input, "hostId"), label);
   },
   grant: (operations, input) =>
     operations.changeGrant({

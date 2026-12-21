@@ -110,6 +110,38 @@ describe.skipIf(noIsolation)("several attempts at once", () => {
   }
 
   test(
+    "the dispatcher reports zero free slots while paused and reports room on resume",
+    async () => {
+      await using world = await openExecutionHost(suite, "paused-capacity");
+      world.configure({}, THREE);
+      writeFileSync(world.pauseFile, "");
+      const loop = world.start();
+      await loop.event("following");
+      const newest = () => {
+        const [row] = query(
+          world,
+          "SELECT details FROM observation WHERE source='host-status' ORDER BY revision DESC LIMIT 1",
+        );
+        return row && JSON.parse(String(row[0])).payload;
+      };
+      await eventually("the first host status", newest);
+      expect(newest()).toMatchObject({
+        availableSlots: 0,
+        activeAttempts: 0,
+        degraded: true,
+      });
+      rmSync(world.pauseFile);
+      world.feed.push("repo.default-branch-moved", world.branchMoved());
+      await eventually(
+        "the resumed host status",
+        () => newest()?.availableSlots === 3,
+      );
+      expect(newest()).toMatchObject({ availableSlots: 3, degraded: false });
+    },
+    SLOW,
+  );
+
+  test(
     "three agents run, and the fourth offer waits for a free slot",
     async () => {
       const { world, loop } = await running("three", [...ITEMS]);

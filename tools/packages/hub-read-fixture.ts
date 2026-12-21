@@ -15,6 +15,7 @@ import {
 } from "../../packages/hub/src/core/governed-call.ts";
 import {
   createGithubReader,
+  type HubMark,
   createInventoryScanner,
   createLinearReader,
   createSourceRefresher,
@@ -89,6 +90,7 @@ export async function openReads(
   const requests: SourceRequest[] = [];
   const answers = new Map<string, Answer>();
   const defects: IntakeDefect[] = [];
+  const marks: HubMark[] = [];
   const source: GovernedSource = {
     governed,
     key: TRACKER,
@@ -105,6 +107,7 @@ export async function openReads(
     ...source,
     forgeId: FORGE,
     repositories: [REPOSITORY],
+    onHubMark: async (mark) => void marks.push(mark),
     ...(options.storage
       ? {
           tracksReadiness: (repo, number) =>
@@ -141,6 +144,7 @@ export async function openReads(
     clock: governed.clock,
     requests,
     defects,
+    marks,
     github,
     refresher,
     scanner: createInventoryScanner({

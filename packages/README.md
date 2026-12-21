@@ -87,7 +87,8 @@ The plugin keeps its own line (`v`) and lives in `plugin/`. Nothing in
   `dispatcher.admit-antigravity-workload` in `boundaries.json`, proved by
   `replay/route-work-order.test.ts` and `replay/antigravity-workload.test.ts`.
   The host entry point also supports `--antigravity-fixture <path>` to exercise
-  the native Antigravity admission policy, grant recheck, attempt ledger,
+  the native [Antigravity admission](../GLOSSARY.md#antigravity-admission)
+  policy, grant recheck, [attempt ledger](../GLOSSARY.md#attempt-ledger),
   receipt and operator diagnostics against controlled fixtures without live
   model traffic.
 
@@ -124,6 +125,7 @@ of it is published yet.
 | `jig verify [--managed]` | Checks the installed set again; `--managed` checks the agent plugins as managed work does. |
 | `jig gc` | Resource collection: reports what agent sessions leave behind and, with `--collect`, removes what is finished. `jig gc install` schedules the daily job. |
 | `jig budget` | What the outbound calls and each provider account spent. |
+| `jig models [<model>] [--json]` | Shows the [model profiles](#model-profiles): what each language model takes, costs and is good at. |
 | `jig clients <update, rollback, prune, status, install-timer, uninstall-timer>` | [Keeps the agent clients current](#agent-clients-update-themselves), each one checked before it is used. Nothing runs by itself until `install-timer --yes`. |
 | `jig version` | Its version and protocol. |
 
@@ -456,7 +458,7 @@ serves only once. So the agent never gets it:
 **The sign-in of Antigravity.** Google's terms let another program run the
 official client headless on a person's own seat, and forbid passing its model
 on to others or sharing the seat. So the native client keeps and renews its
-sign-in itself, and the harness never opens it:
+sign-in itself, and the harness never opens the file:
 
 - **A directory of the hub's own.** `JIG_ANTIGRAVITY_HOME` in the harness's
   environment names a directory with mode `0700`, outside every checkout,
@@ -475,7 +477,24 @@ sign-in itself, and the harness never opens it:
 - **Google's hosts alone.** The way out takes `cloudcode-pa.googleapis.com`,
   `daily-cloudcode-pa.googleapis.com` and `oauth2.googleapis.com` on port 443
   and refuses the rest, the client's telemetry and its updater included. `JIG_ANTIGRAVITY_HOSTS` lists others as
-  `host:port` separated by commas.
+  `host:port` separated by commas. When a run ends for want of an address the
+  isolation refused, its reason names the address, and standard error lists
+  every address that was refused.
+  The gateway sees which host is asked for, not what is said to it. Google
+  answers for its other services at these hosts too, when a request inside the
+  connection names one, so the list does not keep an agent from them.
+- **One question at `www.googleapis.com`.** The client asks there whose account
+  it is signed in with, and ends without an answer. The same host takes uploads
+  to Cloud Storage and Drive, so no run is connected to it, not even when
+  `JIG_ANTIGRAVITY_HOSTS` lists it. The harness answers there itself, with a
+  certificate made for the run that is valid for this one name and that only
+  the native client is told to trust (`AGY_CA_CERT`). It passes on
+  `GET /oauth2/v2/userinfo` with the sign-in and nothing else of the request,
+  keeps nothing of it, and refuses every other request.
+- **A network that is away for a moment.** A client that could not reach its
+  sign-in, before the account was looked up, has done no work. The harness asks
+  it again for up to three minutes within the same attempt, so the item does not
+  lose its attempt. A sign-in that Google refused ends the run at once.
 
 The agent can read its sign-in, as with Claude Code. A result or file of its
 that holds a Google access or renewal token is refused, and the tokens are
@@ -562,6 +581,57 @@ load code are not on it, and git and gh are pointed away from the person's
 configuration. Git may use no transport but local files
 (`GIT_ALLOW_PROTOCOL=file`). These variables are inherited, not enforced, so
 for such a tool the boundary is still the dispatcher's to set.
+
+### Model profiles
+
+`jig models` lists what Jig knows about each language model, and `jig models
+<model>` shows one [model profile](../GLOSSARY.md#model-profile), found by its
+name or by an identifier a supplier uses: the limits, the effort levels with
+advice, the speed, the public scores, the strength and the caution, and the
+price and plan at each supplier. `--json` prints the same as one line. The
+command reads two files and asks nothing of the network.
+
+The shipped facts are in `harness/src/models/catalog.yaml`. An installation
+puts its own in `<jig home>/models.yaml` (`~/.jig/models.yaml`), in the same
+form. It replaces single fields, adds suppliers and adds models:
+
+```yaml
+version: 1
+models:
+  gpt-6.2-sol:
+    sources:
+      contract: { url: "https://example.com/prices", read_on: 2026-12-21 }
+    suppliers:
+      openai:
+        price:
+          value: { currency: USD, input: 1.5, output: 8 }
+          from: contract
+    measured:
+      - stage: pickup
+        effort: low
+        runs: 42
+        from: 2026-12-01
+        to: 2026-12-21
+        first_go: 0.9
+        minutes: 9
+```
+
+- Every fact names one of the model's `sources` in the same file: an address
+  and the day somebody read it. A list, such as `scores`, is replaced whole.
+- Each value is shown with the layer it came from, `jig` or `installation`,
+  its source and its day. A fact older than 30 days is marked `OLD`. Names,
+  identifiers and harnesses need no source; those the installation set are
+  listed.
+- `measured` holds what the installation measured in its own work and is
+  shown before what anybody claims, marked `PRELIMINARY` below 30 runs. The
+  shipped file may not hold any.
+- A file with an unknown field, a fact without a source or an identifier used
+  twice is refused, and the message names the field.
+- The tier comes from the model's family in `plugin/shared/model-families.ts`.
+  A model without a family is `not classified`.
+
+A profile changes no route and no runner: a person reads it and changes the
+configuration ([design](../design/agent-routing.md#model-profiles)).
 
 ### Agent clients update themselves
 
@@ -700,10 +770,12 @@ a local run; it would stop managed work.
 **What is proven.** The run starts only when every repository it can name
 beforehand is proven not to be managed by a hub. The proof reads the owner's
 [registry](../GLOSSARY.md#binding-registry). A hub that keeps its
-[bindings in its own store](hub/README.md#binding-a-source) cannot be seen from
-here: in the repository of a personal account the run then starts, so do not run
-one on an issue that hub may pick up. In an organization's repository without a
-registry the run is refused. What is proven:
+[bindings in its own store](hub/README.md#binding-a-source) is noticed only by
+an open pull request it made, which names it in a hidden comment: the run is then
+refused. Before its first one it cannot be seen from here, and in the repository
+of a personal account the run starts, so do not run one on an issue that hub may
+pick up. In an organization's repository without a registry the run is always
+refused. What is proven:
 
 - every remote of the checkout, for fetching and for publishing, as git
   rewrites its address, and every remote a branch names by address;
@@ -792,9 +864,10 @@ these holds:
 - the repository's record says `unmanaged`;
 - no record of the repository ever existed there, and the owner declared no
   default;
-- no registry was found, the owner is a person's own account, and the token is
+- no registry was found, the owner is a person's own account, the token is
   that account's own with the whole `repo` scope (a fine-grained or unreadable
-  scope does not do). An organization's missing registry proves nothing,
+  scope does not do), and none of the 100 newest open pull requests carries a
+  hub's mark. An organization's missing registry proves nothing,
   because an organization may restrict what a token sees; nor does an App
   installation's, which cannot show it. There the owner's registry needs an
   explicit `unmanaged` record.

@@ -88,6 +88,7 @@ export interface StoredRevocation {
 type EventFamily =
   | "join"
   | "enrollment"
+  | "host-label"
   | "revocation"
   | "audit"
   | "viewer"
@@ -128,13 +129,14 @@ export function latestEvent<T>(
   family: EventFamily,
   entity: string,
 ) {
-  const row = first<{ revision: bigint; body: string }>(
+  const row = first<{ revision: bigint; occurred_ms: bigint; body: string }>(
     tx,
-    sql`SELECT revision,body FROM event_record WHERE p='directory' AND family=${family}
+    sql`SELECT revision,occurred_ms,body FROM event_record WHERE p='directory' AND family=${family}
       AND entity=${entity} ORDER BY revision DESC LIMIT 1`,
   );
   return (
     row && {
+      occurredAtMs: storedInteger(row.occurred_ms, "event_record.occurred_ms"),
       revision: storedInteger(row.revision, "event_record.revision", 1),
       record: storedBody<T>(row.body, family),
     }
@@ -210,6 +212,16 @@ export function latestEvents<T>(tx: Queries, family: EventFamily) {
         AND revision=(SELECT max(revision) FROM event_record
           WHERE p='directory' AND family=${family} AND entity=e.entity)
         ORDER BY entity`,
+    )
+    .map(({ body }) => storedBody<T>(body, family));
+}
+
+/** Every version of every entity in the family that `binding` names, oldest first. */
+export function eventsOf<T>(tx: Queries, family: EventFamily, binding: string) {
+  return tx
+    .all<{ body: string }>(
+      sql`SELECT body FROM event_record WHERE p='directory' AND family=${family}
+        AND binding=${binding} ORDER BY entity,revision`,
     )
     .map(({ body }) => storedBody<T>(body, family));
 }

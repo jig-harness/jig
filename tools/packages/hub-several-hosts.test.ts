@@ -11,7 +11,7 @@ import { createPickups } from "../../packages/hub/src/program/pickups.ts";
 import { startRounds } from "../../packages/hub/src/program/rounds.ts";
 import { LAPSE_GRACE_MS } from "../../packages/hub/src/storage/lapse.ts";
 import type { HostScope } from "../../packages/protocol/src/contract/entry.ts";
-import { openHost, request } from "./hub-enrollment-fixture.ts";
+import { openHost, request, signedBy } from "./hub-enrollment-fixture.ts";
 import {
   claim,
   feedOf,
@@ -29,7 +29,7 @@ import { PARTITION } from "./hub-offers-fixture.ts";
 
 const LEASE_MS = 60_000;
 
-async function twoHosts(secondScope: HostScope = SCOPE) {
+async function twoHosts(secondScope: HostScope = SCOPE, firstSlots = 1) {
   const offers = await openOffers();
   const { hub, scratch, reads } = offers;
   reads.answer("JigIssue", ({ variables }) =>
@@ -39,7 +39,7 @@ async function twoHosts(secondScope: HostScope = SCOPE) {
     }),
   );
   const second = openHost(scratch, hub, "second");
-  await offers.host.join({ ...request, scope: SCOPE, totalSlots: 1 });
+  await offers.host.join({ ...request, scope: SCOPE, totalSlots: firstSlots });
   await second.join({ ...request, scope: secondScope, totalSlots: 1 });
   const hosts = [
     { host: offers.host, feed: offers.feed },
@@ -481,3 +481,104 @@ test("a refusal to end lapsed attempts is reported", async () => {
   await eventually("the defect", () => defects || undefined);
   await loop[Symbol.asyncDispose]();
 });
+
+async function reportCapacity(
+  { hub, scratch, host }: Awaited<ReturnType<typeof openOffers>>,
+  availableSlots: number,
+  accountWalls: readonly {
+    provider: string;
+    state: string;
+    resetsAtMs: number;
+  }[],
+  hostSampleSeq = 1,
+) {
+  const reply = await signedBy(
+    host.state.current(),
+    hub.pin,
+    scratch.clock,
+    "/v1/status",
+    {
+      kind: "host.status",
+      v: 1,
+      id: `status-${hostSampleSeq}`,
+      payload: {
+        hostSampleSeq,
+        sampledAtMs: scratch.clock.now(),
+        availableSlots,
+        activeAttempts: 0,
+        degraded: availableSlots === 0 || accountWalls.length > 0,
+        accountWalls,
+      },
+    },
+  )();
+  expect(reply).toMatchObject({ status: 200, kind: "host.status.recorded" });
+}
+
+test("a host reporting a pause gets no work and can take offers again after resume", async () => {
+  const { offers, hosts } = await twoHosts(SCOPE, 3);
+  await using _offers = offers;
+  for (const { feed } of hosts) await feed.poll(null);
+  await reportCapacity(offers, 0, []);
+  expect(await offers.dispatch(ISSUE)).toMatchObject({
+    hostId: hosts[1]?.host.state.current().hostId,
+  });
+  await reportCapacity(offers, 3, [], 2);
+  expect(await offers.dispatch({ repo: REPO, number: "13" })).toMatchObject({
+    hostId: offers.host.state.current().hostId,
+  });
+});
+
+test("exhausted runners cannot fill the host's unused enrollment slots with offers", async () => {
+  const { offers, hosts } = await twoHosts(SCOPE, 3);
+  await using _offers = offers;
+  for (const { feed } of hosts) await feed.poll(null);
+  await reportCapacity(offers, 1, [
+    {
+      provider: "exhausted-runner",
+      state: "exhausted",
+      resetsAtMs: offers.scratch.clock.now() + 3_600_000,
+    },
+  ]);
+  await offers.dispatch(ISSUE);
+  await offers.dispatch({ repo: REPO, number: "13" });
+  await expect(offers.dispatch({ repo: REPO, number: "14" })).rejects.toEqual(
+    refusal("hosts-busy"),
+  );
+});
+
+test.each([true, false])(
+  "an ignored offer and a concurrent claim leave exactly one owner (deadline passed: %s)",
+  async (expired) => {
+    const { offers, hosts, byOffer, idOf } = await twoHosts(SCOPE, 3);
+    await using _offers = offers;
+    const evaluate = await pickupsOf(offers, [12]);
+    for (const { feed } of hosts) await feed.poll(null);
+    await evaluate();
+    const served = await offers.feed.poll(null);
+    expect(served.events).toHaveLength(1);
+    const [first, second] = byOffer(offers.host.state.current().hostId);
+    if (!first || !second) throw new Error("two hosts");
+    offers.scratch.advance(expired ? 60_000 : 59_999);
+
+    const [original] = await Promise.all([
+      claim(offers, served, "original-lease"),
+      evaluate(),
+    ]);
+    const replacement = await second.feed.poll(null);
+    if (expired) {
+      expect(original.ok).toBe(false);
+      expect(replacement.events).toHaveLength(1);
+      expect(
+        await claim({ ...offers, host: second.host }, replacement, "new-lease"),
+      ).toMatchObject({ ok: true, value: { attempt: 1 } });
+    } else {
+      expect(original).toMatchObject({ ok: true, value: { attempt: 1 } });
+      expect(replacement.events).toEqual([]);
+    }
+    expect(offers.hub.hub.lastHostOf(WORK_ID)).toBe(
+      idOf(expired ? second : first),
+    );
+    expect((await first.feed.poll(null)).events).toEqual([]);
+    expect((await second.feed.poll(null)).events).toEqual([]);
+  },
+);

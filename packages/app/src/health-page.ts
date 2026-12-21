@@ -6,6 +6,7 @@ import type {
   ViewerHealthSummary,
 } from "@jig/protocol/contract";
 import { h, words } from "./dom.ts";
+import { sourceBudgetFacts } from "./health-source-budgets.ts";
 import {
   age,
   emptyHolds,
@@ -191,6 +192,7 @@ export function healthFacts(
   return [
     holdsFact(health, now, live),
     sourcesFact(health),
+    ...sourceBudgetFacts(health, now),
     effectsFact(health, known),
     ...(scope.wholeFleet && !scope.hostId && hosts.length
       ? [tokensFact(hosts, scope.complete)]
@@ -202,7 +204,7 @@ export function healthFacts(
 function slots(hosts: readonly HostCapacityEntry[]): HTMLElement {
   const { usedSlots, totalSlots } = fleetTotals(hosts);
   const counted = hosts.filter(
-    (host) => takesWork(host) && host.totalSlots > 0,
+    (host) => takesWork(host) && (host.totalSlots ?? 0) > 0,
   );
   // The gap between two hosts takes room on a phone as a slot does.
   if (totalSlots + counted.length > 40) return slotMeter(usedSlots, totalSlots);
@@ -213,8 +215,8 @@ function slots(hosts: readonly HostCapacityEntry[]): HTMLElement {
       const group = h(
         "span",
         "",
-        ...Array.from({ length: host.totalSlots }, (_, index) =>
-          h("i", index < host.usedSlots ? "used" : ""),
+        ...Array.from({ length: host.totalSlots ?? 0 }, (_, index) =>
+          h("i", index < (host.usedSlots ?? 0) ? "used" : ""),
         ),
       );
       // Every slot is as wide as the next, whichever host it is on.
@@ -232,22 +234,34 @@ export function capacityNow(
   hosts: readonly HostCapacityEntry[],
   { wholeFleet, hostId, complete, current }: HealthScope,
 ): HTMLElement[] {
-  const { usedSlots, totalSlots, excluded } = fleetTotals(hosts);
-  const counted = hosts.length - excluded;
+  const recent = hosts.filter(({ hostId }) => current(hostId));
+  const { usedSlots, totalSlots, excluded } = fleetTotals(recent);
+  const counted = recent.length - excluded;
   const title = heading(
     "Capacity now",
     hostId ? "One host" : wholeFleet ? "Whole fleet" : "",
   );
   const unknown = h("p", "health-figure", "Unknown load");
   if (!wholeFleet || !hosts.length) return [title, unknown];
-  const left = excluded
-    ? ` ${reported(excluded)} offline, quarantined or revoked left out.`
+  const unreported = hosts.filter(
+    ({ totalSlots }) => totalSlots === null,
+  ).length;
+  const unavailable = excluded - unreported;
+  const left = unavailable
+    ? ` ${reported(unavailable)} offline, quarantined or revoked left out.`
     : "";
+  const stale = recent.length < hosts.length ? " Older reports left out." : "";
+  const missing = unreported ? ` ${reported(unreported)} not reported.` : "";
   const coverage = hostId
     ? []
-    : [h("p", "muted", `${coverageOf(hosts.length, complete)}.${left}`)];
+    : [
+        h(
+          "p",
+          "muted",
+          `${coverageOf(hosts.length, complete)}.${left}${missing}${stale}`,
+        ),
+      ];
   if (!counted) return [title, unknown, ...coverage];
-  const old = !hosts.every((host) => current(host.hostId));
   return [
     title,
     h(
@@ -259,9 +273,9 @@ export function capacityNow(
         reported(usedSlots),
         h("small", "", ` / ${reported(totalSlots)}`),
       ),
-      ` slots in use${old ? ", partly from an older report" : ""}`,
+      " slots in use",
     ),
-    slots(hosts),
+    slots(recent),
     ...coverage,
   ];
 }

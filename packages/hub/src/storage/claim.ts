@@ -14,7 +14,6 @@ import {
 import type { RecoveryMutation } from "./recovered.ts";
 import { decidedNow } from "./records.ts";
 import { retrySlotObstacle } from "./retry.ts";
-import type { HeldSources } from "./source-bindings.ts";
 import {
   checkWorkReplay,
   conflict,
@@ -23,6 +22,7 @@ import {
   replayIdentity,
   saveReplay,
 } from "./replay.ts";
+import type { HeldSources } from "./source-bindings.ts";
 import { type ClaimEvidence, decideWorkClaim, type WorkClaim } from "./work.ts";
 
 export interface KeyedWorkClaim extends WorkClaim, ClaimEvidence, KeyedRequest {

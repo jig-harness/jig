@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, isAbsolute, join, relative, resolve } from "node:path";
+import { delimiter, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { cli } from "../lib/cli.ts";
 import { couldNotCheck } from "../lib/findings.ts";
 
@@ -22,7 +22,10 @@ const callerDirs = (process.env.PATH ?? "").split(delimiter).filter(
     isAbsolute(dir) &&
     !untrusted.some((root) => {
       const rel = relative(root, resolve(dir));
-      return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+      return (
+        rel === "" ||
+        (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
+      );
     }),
 );
 const toolPath = [...systemDirs, ...callerDirs].join(delimiter);

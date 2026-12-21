@@ -112,7 +112,7 @@ describe("the documented Codex pass command", () => {
       },
     );
     expect(wouldRun(r.stderr)).toBe(
-      `codex exec -m gpt-5.6-terra ${passPrompt("codex", 999)}`,
+      `codex exec -m gpt-6.1-terra ${passPrompt("codex", 999)}`,
     );
     expect(r.stderr).toContain(
       "permission mode: inherited (the pass command sets no --sandbox; Codex's configuration decides)",
@@ -137,11 +137,11 @@ describe("the documented Codex pass command", () => {
   it("runs the standard tier's default Codex model when routing.models.codex names none, and ignores drive.pass_model", async () => {
     const r = await dryRun([], { JIG__DRIVE__PASS_MODEL: "opus" });
     expect(wouldRun(r.stderr)).toStartWith(
-      "codex exec -m gpt-5.6-terra --dangerously-bypass-approvals-and-sandbox",
+      "codex exec -m gpt-6.1-terra --dangerously-bypass-approvals-and-sandbox",
     );
     expect(wouldRun(r.stderr)).not.toContain("opus");
     expect(r.stderr).toContain(
-      "pass model: gpt-5.6-terra (routing.models.codex.standard (terra))",
+      "pass model: gpt-6.1-terra (routing.models.codex.standard (terra))",
     );
   });
 
@@ -161,7 +161,7 @@ describe("the documented Codex pass command", () => {
       const r = await dryRun([], HOOK_TRUST);
       expectSpawnExit({ ...r, stdout: null }, 0);
       expect(wouldRun(r.stderr)).toBe(
-        `codex exec -m gpt-5.6-terra --dangerously-bypass-approvals-and-sandbox --dangerously-bypass-hook-trust ${PROMPT}`,
+        `codex exec -m gpt-6.1-terra --dangerously-bypass-approvals-and-sandbox --dangerously-bypass-hook-trust ${PROMPT}`,
       );
       expect(r.stderr).toContain(
         "pass args: --dangerously-bypass-hook-trust (drive.codex_pass_args)",

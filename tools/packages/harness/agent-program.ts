@@ -13,12 +13,14 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
 import { connect } from "node:net";
 import { dirname, join } from "node:path";
 import { ANTIGRAVITY_SIGN_IN } from "../../../packages/harness/src/antigravity.ts";
+import { SLOW_ONCE } from "./antigravity-fixture.ts";
 import { appServer } from "./codex-account.ts";
 
 /** Something an isolated agent tries: to read or list a path, run a program, signal a process, or connect. */
@@ -34,16 +36,21 @@ export interface Try {
 /** What the suite plans: files by relative path, output, an exit code, and how long to stay. */
 export interface Plan {
   readonly files?: Readonly<Record<string, string>>;
+  readonly correctedFiles?: Readonly<Record<string, string>>;
   /** Files below the working directory to read and write down, by relative path. */
   readonly reads?: readonly string[];
   readonly tries?: readonly Try[];
   readonly stdout?: string;
   readonly stderr?: string;
   readonly exitCode?: number;
+  /** End as agy does when it cannot reach Google to sign in: at the first start in this home, or at each. */
+  readonly signInFails?: "once" | "always";
   /** Ask the model once more at the end, which answers as the suite says. */
   readonly asksLast?: boolean | "and waits";
   /** Stay until a signal ends the program, or until it is killed. */
   readonly stays?: "until signalled" | "until killed";
+  /** The same for the one correction of a refused hand-in. */
+  readonly correctionStays?: Plan["stays"];
   /** Leave a process in a session of its own that holds this program's output, with this program's environment or with none. */
   readonly leaves?: "a marked process" | "an unmarked process";
 }
@@ -158,6 +165,11 @@ if (first === "--version") {
 }
 if (first === "login" && rest[0] === "--status") {
   const signIn = join(process.env.HOME ?? "", ANTIGRAVITY_SIGN_IN);
+  const slow = join(process.env.HOME ?? "", SLOW_ONCE);
+  if (existsSync(slow)) {
+    rmSync(slow);
+    await Bun.sleep(30_000);
+  }
   process.exit(existsSync(signIn) ? 0 : 1);
 }
 const isIsolated = !first.startsWith("/");
@@ -296,6 +308,16 @@ async function tried({
 }
 
 const plan = await planned();
+if (plan.signInFails !== undefined) {
+  const failed = join(process.env.HOME ?? "", "sign-in-failed");
+  if (plan.signInFails === "always" || !existsSync(failed)) {
+    writeFileSync(failed, "");
+    process.stderr.write(
+      "Error: authentication required. Run 'agy' to log in, then retry.\nerror: authentication failed or timed out\n",
+    );
+    process.exit(1);
+  }
+}
 for (const one of plan.tries ?? [])
   await log({ event: "tried", ...one, ...(await tried(one)) });
 for (const name of plan.reads ?? []) {
@@ -305,13 +327,16 @@ for (const name of plan.reads ?? []) {
     await log({ event: "unreadable", file: name, error: String(error) });
   }
 }
-for (const [name, body] of Object.entries(plan.files ?? {})) {
+const isCorrection = input.includes("You have one correction pass.");
+const files = isCorrection ? (plan.correctedFiles ?? plan.files) : plan.files;
+const stays = isCorrection ? (plan.correctionStays ?? plan.stays) : plan.stays;
+for (const [name, body] of Object.entries(files ?? {})) {
   mkdirSync(dirname(join(outputDir, name)), { recursive: true });
   writeFileSync(join(outputDir, name), body);
 }
 if (plan.leaves !== undefined)
   await leave(plan.leaves === "a marked process" ? process.env : {});
-if (plan.stays !== undefined) await stay(plan.stays === "until killed");
+if (stays !== undefined) await stay(stays === "until killed");
 if (plan.asksLast) await askModel("/answer", "");
 if (plan.asksLast === "and waits") await Bun.sleep(60_000);
 process.stderr.write(plan.stderr ?? "");

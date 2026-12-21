@@ -6,8 +6,10 @@ import { readFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import { parseArgs } from "node:util";
 import { administrationSocket } from "./administration-channel.ts";
-import { readConfig } from "./config.ts";
+import { type Answer, carryOver } from "./carry-over.ts";
+import { type ProvisionConfig, readConfig } from "./config.ts";
 import { checked, diagnostic, Refusal } from "./failure.ts";
+import type { CarryOver } from "./registry-moves.ts";
 import { ROLLOUT_OPTIONS, rolloutMessage } from "./rollout-cli.ts";
 
 const COMMANDS = [
@@ -15,6 +17,7 @@ const COMMANDS = [
   "approve",
   "hosts",
   "grant",
+  "rename-host",
   "revoke",
   "viewers",
   "allow",
@@ -55,6 +58,10 @@ function readArguments(args: string[]) {
       checked: { type: "string" },
       sender: { type: "string" },
       destination: { type: "string" },
+      "registry-token": { type: "string" },
+      "without-outside-check": { type: "boolean" },
+      // The answer is JSON in any case.
+      json: { type: "boolean" },
       ...ROLLOUT_OPTIONS,
     },
   });
@@ -87,6 +94,14 @@ const messages: Record<
       encryptionKeyFingerprint: values["encryption-key-fingerprint"],
       hostId: values.host,
       ...terms(values),
+    }),
+  },
+  "rename-host": {
+    takes: 2,
+    message: (_values, [hostId, label]) => ({
+      command: "rename-host",
+      hostId,
+      label,
     }),
   },
   grant: {
@@ -130,14 +145,24 @@ const messages: Record<
   },
   "bind-source": {
     takes: [1, 2],
-    message(_values, [verb = "", target]) {
+    message(values, [verb = "", target]) {
       if ((verb === "list") !== (target === undefined))
         throw new Refusal(
           "invalid-configuration",
           undefined,
-          "expected bind-source <configuration> list, or bind or remove with a repository or team, or confirm with an owner",
+          "expected bind-source <configuration> list, or bind or remove with a repository or team, or confirm, to-registry or from-registry with an owner",
         );
-      return { command: `bind-source-${verb}`, target };
+      if ((verb === "to-registry") !== (values["registry-token"] !== undefined))
+        throw new Refusal(
+          "invalid-configuration",
+          undefined,
+          "to-registry, and no other command, needs --registry-token with a token that may write to the registry",
+        );
+      return {
+        command: `bind-source-${verb}`,
+        target,
+        withoutOutsideCheck: values["without-outside-check"],
+      };
     },
   },
   "resolve-effect": {
@@ -157,13 +182,16 @@ const messages: Record<
 };
 
 /** The message one command line stands for. */
-function commandMessage(command: Command, args: string[]): object {
+function commandMessage(command: Command, args: string[]) {
   const { values, positionals } = readArguments(args);
   const { takes, message } = messages[command];
   const [least, most] = typeof takes === "number" ? [takes, takes] : takes;
   if (positionals.length < least || positionals.length > most)
     throw new Refusal("invalid-configuration");
-  return message(values, positionals);
+  return {
+    message: message(values, positionals),
+    tokenFile: values["registry-token"],
+  };
 }
 
 async function ask(databasePath: string, message: object) {
@@ -179,10 +207,19 @@ async function ask(databasePath: string, message: object) {
   } catch (cause) {
     throw new Refusal("hub-unreachable", cause);
   }
-  return answer as
-    | { readonly ok: true; readonly value: unknown }
-    | { readonly ok: false; readonly code: string; readonly reason: string };
+  return answer as Answer;
 }
+
+/** Ask the Hub of this configuration. Only its own operator can. */
+export const askHub = (
+  { storage }: Pick<ProvisionConfig, "storage">,
+  message: object,
+) =>
+  ask(storage.databasePath, {
+    ...message,
+    instanceId: storage.instance.instanceId,
+    actor: userInfo().username,
+  });
 
 /** Text for a terminal. Another machine chose some of the names in it, so every
  * character that could steer or disguise what the terminal shows is escaped. */
@@ -195,22 +232,28 @@ const printable = (value: string) =>
     ).join(""),
   );
 
+/** What the Hub of this configuration answers one command. */
+async function answerTo(command: Command, args: string[]): Promise<Answer> {
+  const [file, ...rest] = args;
+  if (!file) throw new Refusal("invalid-configuration");
+  const { storage, sources } = checked("invalid-configuration", () =>
+    readConfig(file, "provision"),
+  );
+  const { message, tokenFile } = checked("invalid-configuration", () =>
+    commandMessage(command, rest),
+  );
+  const send = () => askHub({ storage }, message);
+  if (!tokenFile || !sources) return await send();
+  return await carryOver(sources, tokenFile, async () => {
+    const said = await send();
+    return said.ok ? { ...said, value: said.value as CarryOver } : said;
+  });
+}
+
 /** Run one command against the Hub of this configuration and print its answer. */
 export async function administer(command: Command, args: string[]) {
   try {
-    const [file, ...rest] = args;
-    if (!file) throw new Refusal("invalid-configuration");
-    const { storage } = checked("invalid-configuration", () =>
-      readConfig(file, "provision"),
-    );
-    const message = checked("invalid-configuration", () =>
-      commandMessage(command, rest),
-    );
-    const answer = await ask(storage.databasePath, {
-      ...message,
-      instanceId: storage.instance.instanceId,
-      actor: userInfo().username,
-    });
+    const answer = await answerTo(command, args);
     if (answer.ok) return console.log(printable(JSON.stringify(answer.value)));
     console.error(printable(`${answer.code}: ${answer.reason}`));
   } catch (error) {

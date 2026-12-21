@@ -1,7 +1,7 @@
 // Scope: what the choice of a host for an offer reads of each enrolled host:
 // whether it may claim with its present grant, the attempts it holds, the
-// offers it may still claim, and whether its process said that none of its
-// runners can start an agent. A host's feed requests are kept in memory only:
+// offers it may still claim, and the capacity its process reported when
+// paused or passing over an exhausted runner. A host's feed requests are kept in memory only:
 // they say who is there now, which a restart of the Hub cannot know anyway.
 import { sql } from "drizzle-orm/sql";
 import {
@@ -23,8 +23,10 @@ export interface HostLoad {
   readonly held: number;
   /** The offers to it that it may still claim. */
   readonly waiting: number;
-  /** Its newest status says that it holds nothing and no runner can start. */
-  readonly runnersOut: boolean;
+  /** The newest degraded status, when one was reported by this process. */
+  readonly capacity:
+    | Pick<StatusSample, "availableSlots" | "activeAttempts">
+    | undefined;
 }
 
 type Host = Pick<
@@ -33,28 +35,29 @@ type Host = Pick<
 >;
 
 interface StatusSample {
-  readonly availableSlots?: number;
-  readonly activeAttempts?: number;
+  readonly availableSlots: number;
+  readonly activeAttempts: number;
   readonly degraded?: boolean;
 }
 
 /** The newest status of the host's present process. */
-function runnersOut(db: Queries, { hostId, boot }: Host): boolean {
+function reportedCapacity(
+  db: Queries,
+  { hostId, boot }: Host,
+): HostLoad["capacity"] {
   const row = first<{ details: string }>(
     db,
     sql`SELECT details FROM observation WHERE p=${hostPartition(hostId)}
       AND source='host-status' AND event_id=${boot}
       ORDER BY revision DESC LIMIT 1`,
   );
-  if (!row) return false;
+  if (!row) return undefined;
   const { payload } = parseStoredJson(row.details) as {
     payload?: StatusSample;
   };
-  return (
-    payload?.degraded === true &&
-    payload.availableSlots === 0 &&
-    payload.activeAttempts === 0
-  );
+  if (payload?.degraded !== true) return undefined;
+  const { availableSlots, activeAttempts } = payload;
+  return { availableSlots, activeAttempts };
 }
 
 function loadOf(db: Queries, host: Host, nowMs: number): HostLoad {
@@ -71,7 +74,7 @@ function loadOf(db: Queries, host: Host, nowMs: number): HostLoad {
     ready: hostGrantMatches(db, "work", { hostId, boot, grantRevision, nowMs }),
     held: storedInteger(held?.n ?? 0n, "held attempts"),
     waiting: pending.filter((offer) => claimable(db, offer, nowMs)).length,
-    runnersOut: runnersOut(db, host),
+    capacity: reportedCapacity(db, host),
   };
 }
 
@@ -84,6 +87,28 @@ export function hostLoadOperations(read: Queries, now: () => number) {
         const nowMs = safeInteger(now(), "Hub clock");
         return new Map(
           hosts.map((host) => [host.hostId, loadOf(read, host, nowMs)]),
+        );
+      });
+    },
+
+    /** How recently each host let an offer go unclaimed since the last claim. */
+    expiredOfferTurns(workId: string): ReadonlyMap<string, number> {
+      return readQuery(() => {
+        const nowMs = safeInteger(now(), "Hub clock");
+        const rows = read.all<{ host_id: string; evaluation: bigint }>(
+          sql`SELECT host_id, MAX(evaluation) AS evaluation FROM offer
+            WHERE p='work' AND work_id=${workId} AND status IN ('pending','invalidated')
+              AND expires_ms <= ${nowMs} AND evaluation > COALESCE((
+                SELECT MAX(evaluation) FROM offer
+                WHERE p='work' AND work_id=${workId} AND status='claimed'
+              ), 0)
+            GROUP BY host_id`,
+        );
+        return new Map(
+          rows.map(({ host_id, evaluation }) => [
+            host_id,
+            storedInteger(evaluation, "offer.evaluation", 1),
+          ]),
         );
       });
     },

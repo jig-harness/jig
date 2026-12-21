@@ -27,7 +27,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { isAbsolute, join, relative } from "node:path";
+import { isAbsolute, join, relative, sep } from "node:path";
 import type { ReadableStreamReadResult } from "node:stream/web";
 import { expectSpawnExit } from "./test-helpers/expect-spawn-exit.ts";
 import { scopeTestTmpdir } from "./test-tmpdir.ts";
@@ -56,7 +56,12 @@ test('probe', () => {
  */
 function isContainedIn(parent: string, child: string): boolean {
   const rel = relative(parent, child);
-  return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
+  return (
+    rel !== "" &&
+    rel !== ".." &&
+    !rel.startsWith(`..${sep}`) &&
+    !isAbsolute(rel)
+  );
 }
 
 /**

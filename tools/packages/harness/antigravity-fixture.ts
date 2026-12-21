@@ -1,5 +1,7 @@
 // Scope: what the Antigravity harness tests share: the files and envelope of
-// a good read-only review.
+// a good read-only review, and a name the stand-in client knows.
+/** A file in the runner's directory that makes its next `login --status` hang. */
+export const SLOW_ONCE = "slow-once";
 export const THREAD = { threadId: "t1", threadRevision: 2 };
 
 export function reviewFiles(withPatch = false): Record<string, string> {

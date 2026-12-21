@@ -91,6 +91,7 @@ async function open() {
     ...opened.storage,
     fence: { instanceId: INSTANCE, coordinatorFenceToken: 1, recoveryEpoch: 1 },
     serving: () => true,
+    noteRegistry: async () => ({ ok: true, changed: false }),
     addPartition: async () => ({ ok: true, changed: true }),
   } as unknown as RecoveredHubStorage;
   const intake = connectSources({
@@ -125,6 +126,7 @@ async function open() {
     files,
     sent,
     intake,
+    storage,
     /** Read one pull request of `owner/sample`. */
     read: (owner: string) =>
       forge.rest({
@@ -454,5 +456,55 @@ describe("a configuration of several owners", () => {
       };
     });
     expect(read).toThrow("No token file for GitHub owner 4242");
+  });
+});
+
+test("an hour of priority binding checks leaves the reserve to publication", async () => {
+  await using hub = await open();
+  const subject = {
+    kind: "repository",
+    forgeId: LOCATION.forgeId,
+    ownerId: LOCATION.ownerId,
+    repoId: "1001",
+  } as const;
+  const hour = 3_600_000;
+  await hub.clock.advance(hour - (hub.clock.wallMs() % hour) + 1_000);
+  for (let check = 0; check < 50; check += 1) {
+    const before = hub.sent.length;
+    expect(await hub.intake.issues?.scope.check(subject, true)).toMatchObject({
+      kind: "served",
+    });
+    expect(hub.sent.length).toBeGreaterThan(before);
+    await hub.clock.advance(65_000);
+  }
+  expect(await hub.read(LOCATION.owner)).toMatchObject({ ok: true });
+});
+
+test("a delivery's binding is proved while GitHub's balance holds background reads back", async () => {
+  await using hub = await open();
+  hub.state.app = async (request) =>
+    request.url.includes("/pulls/")
+      ? Response.json(
+          {},
+          {
+            headers: {
+              "x-ratelimit-limit": "5000",
+              "x-ratelimit-remaining": "900",
+              "x-ratelimit-reset": String(
+                Math.floor(hub.clock.wallMs() / 1000) + 600,
+              ),
+            },
+          },
+        )
+      : undefined;
+  expect(await hub.read(LOCATION.owner)).toMatchObject({ ok: true });
+  const event = delivered(
+    pullEvent({
+      repository: repositoryOf(LOCATION.owner, LOCATION.ownerId, "1001"),
+    }),
+  );
+  // An unproved binding refuses the delivery, and GitHub does not repeat it.
+  expect(await hub.intake.handlers.github?.(event)).toMatchObject({
+    status: 200,
   });
 });

@@ -162,7 +162,12 @@ Detailed specifications for Boundaries 1, 2 and 3. See
   proof that the source is unmanaged. A store binding is a
   `ModeRecord` as below, and holds only while its owner is confirmed for the
   current `recoveryEpoch`: a restore ends the confirmation, and only an operator
-  gives it again. Other callers cannot read a hub's store
+  gives it again. An owner whose bindings moved into a registry is marked so
+  in the store, which then answers for none of its sources. A source in which the
+  hub read another hub's mark on a pull request (`jig:hub <instanceId>`) is
+  stopped until the operator confirms its owner again. An owner whose named
+  registry answered with a version that the store does not hold is marked as in a
+  registry too. Other callers cannot read a hub's store
   ([ADR-0035](../../docs/adr/ADR-0035-a-hub-keeps-its-bindings-until-an-owner-adds-a-registry.md)).
 - **Registry location, format and unambiguous proof of unmanaged status:**
   - **Discovery (never from repository checkout):** Each forge organization or
@@ -190,6 +195,13 @@ Detailed specifications for Boundaries 1, 2 and 3. See
        visibility over `<org>`) together with a confirmed `404` on
        `<org>/.jig-hub-authority`.
     Otherwise, the caller fails closed with `authority-unverified`.
+    For a repository of a personal account there is no organization to ask: the
+    third proof is then the account's own token with the `repo` scope, which sees
+    each of its private repositories, together with the confirmed `404`.
+  - **A hub without a registry (local runs):** The third proof cannot show a hub
+    that keeps the binding in its own store. So a caller that found no registry
+    also reads the newest 100 open pull requests of the repository, and fails
+    closed when one carries a hub's mark. No mark is no proof of absence.
   - **Fail-closed on uncertainty:** An HTTP `401`/`403`/`5xx`/timeout, a narrow
     token that cannot prove organization visibility, an unreadable or corrupt
     registry file, or a mismatch with a local hub profile never proves absence
@@ -913,6 +925,7 @@ Complete CLI exit-code table (`jig hub * --json` / `--jsonl`):
   - `fleetScope: "all"`: returns full fleet-wide capacity, occupancy and rolling 24-hour operational metrics across all enrolled hosts (`ownerPrincipalId: null` enforced by schema for `hostKind: "shared"`).
 - **Preconditions:** Optional `limit` (`1..200`, default `50`), optional HMAC-bound `pageCursor` (no `offset` allowed; authenticated to `(instanceId, audience, "host.capacity", principal, grantRevision, scopeDigest, watermarkRevision, seekTuple)` and rechecked against live grant before reply emission)
 - **State transition / Durable decision point:** Read-only `PagedCollection<HostCapacityEntry>` query returning `host.capacity` (with optional Layer 2 `meta`) carrying `grantRevision`, `grantExpiresAtMs`, `scopeDigest`, `serverTimeMs`, `items[]` (strict `oneOf` between `sharedHostCapacityEntry` requiring `hostKind: "shared"` and `ownerPrincipalId: null` vs `personalHostCapacityEntry` with `hostKind: "personal"`), and `page`
+- **Slot reports:** `usedSlots`, `availableSlots`, and `totalSlots` are all null before the first report. A numeric zero means the host reported zero. A last report may be stale and is kept out of current totals. `ownerLeaseRepos[]` names only repositories of the caller's grant, whatever the `fleetScope`.
 - **Allowed effects:** Populates Fleet Health cards and host filter pickers without leaking cross-grant workload activity
 - **Transport / Route & Proof:** `POST /feed/fleet/hosts` (`feed`/`auth`) & `POST /mcp` (`hub_host_capacity`)
 - **Limits, Timeouts & Retries:** Response max 1 MiB; 2s deadline; safe idempotent retry; grant change between page construction and reply emission fails closed with `403 grant-changed`

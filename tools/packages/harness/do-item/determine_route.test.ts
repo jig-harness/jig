@@ -415,7 +415,7 @@ describe("the translation", () => {
     );
     const standard = route({ runtime: "codex", type: "bug" });
     expect(standard.model).toBe("terra");
-    expect(standard.runtime_model).toBe("gpt-5.6-terra");
+    expect(standard.runtime_model).toBe("gpt-6.1-terra");
   });
 
   it("gives Claude Code the family alias itself", () => {

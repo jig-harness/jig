@@ -3,10 +3,12 @@
 // until something changes for its viewer, and the grant is read again before
 // every reply.
 import type {
+  HostCapacityRequest,
   ViewerChangesRequest,
   ViewerSnapshotRequest,
 } from "@jig/protocol/contract";
 import { createRecoveredFeed } from "../adapters/viewer/recovered-feed.ts";
+import { readsFleet } from "../adapters/viewer/host-capacity.ts";
 import type { BoundRepository } from "../adapters/viewer/work-rows.ts";
 import type { ViewerAccess } from "../core/viewer/ports.ts";
 import { viewerValue } from "../identity/refusals.ts";
@@ -26,9 +28,12 @@ export interface FeedReadOptions {
   >;
   readonly repositories: readonly BoundRepository[];
   readonly now: () => number;
+  readonly budgetHealth?: Parameters<
+    typeof createRecoveredFeed
+  >[0]["budgetHealth"];
 }
 
-type Route = "viewer.changes" | "viewer.snapshot";
+type Route = "viewer.changes" | "viewer.snapshot" | "host.capacity";
 
 export interface FeedReads extends Disposable {
   readonly handlers: Readonly<Record<Route, HubHandler>>;
@@ -39,6 +44,7 @@ export function feedReads({
   viewers,
   repositories,
   now,
+  budgetHealth,
 }: FeedReadOptions): FeedReads {
   const feed = createRecoveredFeed({
     storage: hub,
@@ -46,6 +52,7 @@ export function feedReads({
     cursorKey: viewers.feedKey,
     recoveryEpoch: hub.fence.recoveryEpoch,
     now,
+    ...(budgetHealth ? { budgetHealth } : {}),
   });
   const admit = viewerLimiter(now);
   const ended = new AbortController();
@@ -88,6 +95,8 @@ export function feedReads({
   async function current(
     access: ViewerAccess,
     signal: AbortSignal,
+    admits = (reader: ViewerAccess) =>
+      reader.capabilities.includes("work.read"),
   ): Promise<ViewerAccess> {
     checkServing();
     await checkAuthority(hub, signal);
@@ -95,8 +104,7 @@ export function feedReads({
     checkServing();
     if (renewed.grantExpiresAtMs <= now())
       throw new RequestRefusal("grant-stale");
-    if (!renewed.capabilities.includes("work.read"))
-      throw new RequestRefusal("outside-scope");
+    if (!admits(renewed)) throw new RequestRefusal("outside-scope");
     return renewed;
   }
 
@@ -139,6 +147,22 @@ export function feedReads({
 
   return {
     handlers: {
+      async "host.capacity"(request) {
+        const { access } = sessionOf(request);
+        const leave = enter(access, false);
+        try {
+          const message = request.message as HostCapacityRequest;
+          const reader = await current(access, request.signal, readsFleet);
+          return answer(
+            "host.capacity",
+            message,
+            viewerValue(feed.hostCapacity(message.payload, reader)),
+            reader,
+          );
+        } finally {
+          leave();
+        }
+      },
       async "viewer.snapshot"(request) {
         const { access } = sessionOf(request);
         const leave = enter(access, false);

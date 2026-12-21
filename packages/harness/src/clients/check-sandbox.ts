@@ -15,6 +15,8 @@ import {
 } from "node:fs";
 import { dirname, join, sep } from "node:path";
 import { AGENT_HOME } from "../agent-env.ts";
+import { ACCOUNT_CERTIFICATE } from "../antigravity.ts";
+import { certificateIn } from "../google-account.ts";
 import { GATEWAY, HARNESS, OBJECTS, type Place } from "../isolation-check.ts";
 import { openTrapSocket } from "../model-gateway.ts";
 import { errorName, ok, type Outcome, refuse } from "../refusal.ts";
@@ -359,6 +361,9 @@ export function buildIsolationMounts(
       ? { at: AGENT_HOME, access: "writable", from: join(isoScratch, "home") }
       : { at: AGENT_HOME, access: "scratch" },
     ...(settingsDir === undefined ? [] : [ro(settingsDir)]),
+    ...(tool === "antigravity"
+      ? [ro(ACCOUNT_CERTIFICATE, certificateIn(isoScratch))]
+      : []),
     ro(HARNESS, harnessPath),
     ro(GATEWAY, join(isoScratch, "model.sock")),
     ro(OBJECTS, join(workspace, ".git", "objects")),

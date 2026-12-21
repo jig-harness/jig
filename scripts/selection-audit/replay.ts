@@ -10,6 +10,7 @@ import type { GhTransport } from "../../modules/M10-environments-deploy/referenc
 import { swallow } from "../../plugin/shared/errors.ts";
 import { git } from "../../tools/plugin/artifact.ts";
 import { RUN_STATUSES } from "../nightly/results.ts";
+import { code } from "../report-format.ts";
 import {
   type AuditComparison,
   batchReadAtRev,
@@ -38,15 +39,15 @@ export interface ReplayCandidate {
 
 /** Full-run evidence retrieved for a single historical commit on main. */
 export interface FullRunOutcome {
-  /** `error`: the lookup itself failed (see `error`), so the commit's run is unknown, not absent. */
-  status: "passed" | "failed" | "missing" | "error";
+  /** `error` means the lookup failed. `unknown` means the conclusion could not be classified. */
+  status: "passed" | "failed" | "missing" | "error" | "unknown";
   runUrl?: string;
   /** What the GitHub API said when a lookup of the run or its artifacts failed. */
   error?: string;
   failures?: AuditFailures;
   /** True when the full run failed but uploaded no selection-audit artifacts (e.g. non-test check or pre-audit run). */
   noArtifacts?: boolean;
-  /** Why the evidence is incomplete (download, extraction, parse or producer gaps). */
+  /** Why the evidence is incomplete (conclusion, download, extraction, parse or producer gaps). */
   evidenceGaps?: string[];
 }
 
@@ -115,6 +116,8 @@ function statusReason(fullRun: FullRunOutcome): string | undefined {
     return "no completed gates.yml push run on main was found";
   if (fullRun.status === "error")
     return `the full run could not be looked up: ${fullRun.error ?? "no detail"}`;
+  if (fullRun.status === "unknown" && !fullRun.evidenceGaps?.length)
+    return "the full run's conclusion could not be classified";
   if (fullRun.status === "failed" && !fullRun.failures)
     return "the full run failed with no failure records (artifacts missing or expired after 7 days)";
   return undefined;
@@ -228,6 +231,16 @@ export function replayCommits(
 
 const API_DEADLINE_MS = 30_000;
 
+const FULL_RUN_CONCLUSIONS = new Map<string, "passed" | "failed">([
+  ["success", "passed"],
+  ["failure", "failed"],
+  ["cancelled", "failed"],
+  ["timed_out", "failed"],
+  ["action_required", "failed"],
+  ["startup_failure", "failed"],
+  ["stale", "failed"],
+]);
+
 interface WorkflowRunSummary {
   id: number;
   status: string;
@@ -235,6 +248,12 @@ interface WorkflowRunSummary {
   html_url?: string;
   run_attempt?: number;
 }
+
+/** A completed run, whose conclusion `isRunSummary` has already required to be a string. */
+type CompletedRunSummary = WorkflowRunSummary & { conclusion: string };
+
+const isCompletedRun = (r: WorkflowRunSummary): r is CompletedRunSummary =>
+  r.status === "completed";
 
 export interface ArtifactSummary {
   id: number;
@@ -318,7 +337,7 @@ function latestCompletedRun(
   repository: string,
   sha: string,
   api: GhTransport,
-): Lookup<WorkflowRunSummary | undefined> {
+): Lookup<CompletedRunSummary | undefined> {
   const what = `listing the gates.yml push runs for ${sha.slice(0, 12)}`;
   const res = api(
     [
@@ -330,9 +349,7 @@ function latestCompletedRun(
   if (!list.ok) return list;
   return {
     ok: true,
-    value: list.value
-      .filter((r) => r.status === "completed")
-      .sort((a, b) => b.id - a.id)[0],
+    value: list.value.filter(isCompletedRun).sort((a, b) => b.id - a.id)[0],
   };
 }
 
@@ -450,8 +467,16 @@ export function githubFullRunFetcher(
     const completed = lookup.value;
     if (!completed) return { status: "missing" };
     const urlPart = completed.html_url ? { runUrl: completed.html_url } : {};
-    if (completed.conclusion === "success")
-      return { status: "passed", ...urlPart };
+    const status = FULL_RUN_CONCLUSIONS.get(completed.conclusion);
+    if (!status)
+      return {
+        status: "unknown",
+        ...urlPart,
+        evidenceGaps: [
+          `full run ${completed.id} has an unrecognised conclusion ${code(JSON.stringify(completed.conclusion))}`,
+        ],
+      };
+    if (status === "passed") return { status, ...urlPart };
     const listed = listAuditArtifacts(repository, completed.id, api);
     if (!listed.ok) return { status: "error", ...urlPart, error: listed.error };
     const artifacts = listed.value;

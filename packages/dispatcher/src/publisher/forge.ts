@@ -1,6 +1,7 @@
 // Scope: how the publisher asks GitHub's REST API, and three of its requests:
 // which repository this is, whether a branch has a pull request, and opening
 // one as a draft. A redirect is never followed, so a renamed repository is refused.
+import { withoutHubMark } from "@jig/protocol/hub-mark";
 import { PublicationProblem, Unanswered } from "./problem.ts";
 
 const ANSWER_BYTES = 4 << 20;
@@ -149,7 +150,7 @@ export function githubForge(api: string, repo: string, token: () => string) {
         (pull) =>
           !mark ||
           (object(pull).title === title &&
-            object(pull).body === `${body}\n\n${mark}`),
+            withoutHubMark(String(object(pull).body)) === `${body}\n\n${mark}`),
       )
       .map(shownPull)
       .find((shown) => shown && matches(shown, branch, baseBranch));

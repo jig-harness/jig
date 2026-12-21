@@ -6,12 +6,13 @@
 // the repository's objects through it. It can stage and commit there; nothing
 // of that reaches the repository.
 import { mkdirSync, writeFileSync } from "node:fs";
+import { devNull } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
 import { readRegularSync } from "./bounded.ts";
 import type { CheckedOut } from "./checkout.ts";
 import { ok, type Outcome, refuse } from "./refusal.ts";
 
-const CONFIG = "[core]\n\trepositoryformatversion = 0\n\tbare = false\n";
+const CONFIG = `[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tattributesFile = ${devNull}\n`;
 /** A branch whose name is also a plain path below `refs/heads`. */
 const BRANCH = /^refs\/heads\/(?!.*(?:\.\.|\/\/|\/$))[^\s\p{Cc}~^:?*[\\]+$/u;
 const LINKED = /^worktrees\/[^/]+$/;
@@ -44,7 +45,13 @@ export function writeGitView(
   for (const dir of ["objects/info", "refs/heads", "info"])
     mkdirSync(join(into, dir), { recursive: true });
   writeFileSync(join(into, "objects/info/alternates"), `${objects}\n`);
-  writeFileSync(join(into, "config"), CONFIG);
+  const conversions = [...(from.conversionConfig ?? [])]
+    .map(
+      ([key, value]) => `	${key.slice("core.".length)} = ${value}
+`,
+    )
+    .join("");
+  writeFileSync(join(into, "config"), CONFIG + conversions);
   writeFileSync(join(into, "HEAD"), head);
   if (branch !== undefined) {
     mkdirSync(dirname(join(into, branch)), { recursive: true });

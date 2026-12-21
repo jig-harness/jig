@@ -730,6 +730,36 @@ make, use the entry's term instead.
 - <a id="boundary-map"></a>**Boundary map** — the one checked data file
   (`packages/boundaries.json`) that records which *release line* each
   workspace package belongs to and which handlers owe a *proof obligation*.
+- <a id="joined-gate"></a>**Joined gate** (joined replay) — the check
+  `bun tools/formal/check-hub-replay.ts`, which replays the hosted Hub's
+  recorded Lean and Quint cases through the *contract subject* and the real
+  SQLite storage. At each step a layer replays, it compares the decision,
+  the state the Hub serves, the records that survive a crash and the step's
+  effects with the model, leaving out only the facets and fields that layer
+  declares it cannot observe. It fails on an undeclared difference, on stale
+  recorded evidence or on a seeded fault it does not detect. A case stops
+  early at a *declared boundary*; one that reaches an operation a layer does
+  not have yet stops there and is reported as partial, with the issue that
+  owes it. See
+  [replaying the same cases through every layer](formal/README.md#replaying-the-same-cases-through-every-layer).
+- <a id="contract-subject"></a>**Contract subject** — the test-only stand-in,
+  built on the test-only route skeleton, that the *joined gate* replays the
+  recorded cases through without calling the Hub's request handlers. A pass
+  through it shows the tests are ready, never that a real handler is correct. It is
+  not an *independent contract case*, which is a hand-written expectation for
+  one operation. See
+  [replaying the same cases through every layer](formal/README.md#replaying-the-same-cases-through-every-layer).
+- <a id="declared-boundary"></a>**Declared boundary** — a step of a
+  *joined gate* case where storage must refuse what the model accepts:
+  storage withholds a receipt the model issues once the grant revision of its
+  reservation is no longer the host's enabled one (revoked or superseded) or
+  the reservation's lease is no longer the current lease, and after a
+  revocation it refuses to settle or escalate an admitted effect
+  the model still settles or escalates. At that step the gate requires
+  storage's exact refusal, no effect and unchanged records, then stops the
+  case. It is not the *boundary map*, which records the release lines of
+  packages. See
+  [replaying the same cases through every layer](formal/README.md#replaying-the-same-cases-through-every-layer).
 - <a id="verification-obligation"></a>**Verification obligation** — a
   specific, falsifiable claim about a change and the evidence required
   to establish it. See [assessing verification](design/hub-verification-assessment.md).
@@ -2088,17 +2118,22 @@ make, use the entry's term instead.
   that hold an unattended drive pass to its limits rather than relying on its
   instructions alone: refusing direct pushes and merges (the
   *drive pass guard* and the POSIX *pass-guard shim directory*), checking
-  review-thread resolution, verifying launch records and the installed plugin
-  copy, and validating the site's sync record — each with the residual
-  bypasses the
-  [mechanism map](plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions)
-  records as accepted risks. It distinguishes those mechanism-backed
-  boundaries from the two accepted shared-login risks no mechanism narrows: a
-  pass's shared login does not establish that a trusted comment (such as a
-  park answer, drive ledger entry, takeover claim, or follow-up marker) or a
-  `Ratchet-Loosen` trailer came from a person. Without a separate pass
-  identity, an answer posted from the dashboard's page is trusted as one
-  the person posts on the pull request is.
+  review-thread resolution, verifying the standalone harness installation
+  (and, on `main`'s retired standalone dispatcher, launch records), and
+  validating the site's sync record (`website/content-sync.yaml` carries a
+  full commit hash and calendar date, and the update script verifies
+  `origin/main` first-parent ancestry and date bounds, though a plausible
+  hand edit passes those checks) — each with its residual bypasses recorded
+  as accepted risks in the
+  [mechanism map](plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions).
+  It distinguishes those mechanism-backed boundaries from the two accepted
+  shared-login risks no mechanism narrows: a pass's shared login does not
+  establish that a trusted comment (such as a park answer, drive ledger
+  entry, takeover claim, or follow-up marker) or a `Ratchet-Loosen` trailer
+  came from a person. On `main`'s retired dispatch dashboard (`v0.442.5`), an
+  answer posted from the dashboard's page was likewise trusted as one the
+  person posted on the pull request; on `hub-1.0`, Relay's authenticated Hub
+  actions replace that browser Send flow.
 - <a id="drive-pass-guard"></a>**Drive pass guard** — the pre-tool
   *agent-runtime hook* check that the driver's pass marker switches on for an
   unattended drive pass to refuse direct Git pushes, Git merges, forge
@@ -2158,7 +2193,7 @@ make, use the entry's term instead.
   no known format has no transparent chat acknowledgements. It is never triaged or answered, and the held thread
   resolves over it; anything else is a new comment
   ([configuration](plugin/CONFIGURATION.md#review)).
-- **CI hold** — an opt-in label on a pull request that the repository's
+- <a id="ci-hold"></a>**CI hold** — an opt-in label on a pull request that the repository's
   continuous-integration workflows honour: while it is present they skip
   their expensive jobs and a required check fails or is cancelled (the
   *held-head check*); removing it runs every required check again on the
@@ -2186,7 +2221,7 @@ make, use the entry's term instead.
   counted into by a *PR drive loop* and by a review loop run by hand alike, so
   the drive's round budget, its *drive ledger* and the decline ladder's round
   read one number ([records](plugin/RECORDS.md#on-the-machine)).
-- **Mirror run** — the run a continuous-integration workflow makes for an
+- <a id="mirror-run"></a>**Mirror run** — the run a continuous-integration workflow makes for an
   event of a pull-request label other than the *CI hold*'s, where labels
   change too often for each event to run real CI: it skips the expensive
   jobs, cancels no other run, and its required check repeats the result of
@@ -2517,6 +2552,16 @@ make, use the entry's term instead.
   reason wins. The catalog's Scout restriction still applies. *Avoid*: model
   level (a *maturity level*
   is something else).
+<a id="model-profile"></a>
+
+- **Model profile** — what Jig knows about one language model: its limits,
+  the effort levels it takes, its price at each supplier, its public scores
+  and what it is good and bad at, each fact with its source and the day
+  somebody read it. It informs the person who picks a model and never
+  chooses a *route* itself; the *model tier* shown beside it comes from the
+  families list. *Avoid*: confusing it with a harness profile, which says
+  how one agent program is driven
+  ([design](design/agent-routing.md#model-profiles)).
 - **Route** — the agent, *complexity tier* and reasoning effort chosen for the
   implementer of one piece of work at its pickup; derived from the item's
   *work type*, size, *flag labels* and the *change-area catalog*'s flags and
@@ -2669,26 +2714,31 @@ make, use the entry's term instead.
   hosts the repositories and their pull requests, or an issue tracker) for
   what changed since it last looked, so a scheduled reader runs soon after a
   change rather than at its next full run, without the service having to
-  call in. Jig's dispatcher has one probe for each service, each on its own
-  timer and inside its *probe share*. The forge's makes one search a minute
-  by default over every repository it dispatches (one search for each forge account it reads them with, on a host serving several), and wakes only the ticks
-  of the repositories where a pull request was updated or its checks
-  changed, or, for a served pickup repository, an issue changed. Linear's asks each tracker scope the tick reads (one team, read
-  with one credential) once a minute by default whether an item it serves,
-  or a comment on one, changed, and wakes every repository of a scope that
-  did. A run with no change starts nothing.
-- **Sweep and what started a tick** — the sweep is the dispatcher's
-  scheduled tick, run by its timer over every repository, which catches what
-  a wake or a change probe missed. Each tick records what started it
-  (`startedBy`): `sweep`, `command` (a person or a script ran it), a change
-  probe by its service (`probe:forge`, `probe:linear`), the local loop (`local`), or a wake by
-  who asked for it (`wake:send`), several of them when several asked within
-  the wake's minute. Each launch keeps the value of the tick that started it,
-  never that of the tick that later saw it end.
-- **Sweep count** — the launches the sweep started over a week that no tick a
-  wake, a probe or the local loop started had already brought (read the
-  repository after the change and before the sweep). A low count is the
-  evidence a person needs to make the sweep's interval longer.
+  call in. On `main`'s retired standalone dispatcher (`v0.442.5`), Jig ran
+  one probe per service, each on its own timer inside its *probe share*: the
+  forge probe ran one search a minute by default over every dispatched
+  repository (one per forge account on a host serving several) and woke only
+  the ticks of repositories where a pull request, check, or served issue
+  changed; Linear's probe checked each served tracker scope once a minute
+  and woke every repository in a scope that changed, starting nothing when
+  nothing changed. On `hub-1.0`, the hosted hub replaces per-host probe
+  timers with webhook-driven intake and reconciliation loops.
+- **Sweep and what started a tick** — on `main`'s retired standalone
+  dispatcher (`v0.442.5`), the sweep was the scheduled tick run by its timer
+  over every repository to catch what a wake or a change probe missed. Each
+  tick recorded what started it (`startedBy`): `sweep`, `command` (a person
+  or a script ran it), a change probe by its service (`probe:forge`,
+  `probe:linear`), the local loop (`local`), or a wake by who asked for it
+  (`wake:send`), or several when multiple arrived within the wake's minute.
+  Each launch kept the value of the tick that started it rather than the
+  tick that saw it end. On `hub-1.0`, tick starter provenance and timer
+  sweeps are retired with `plugin/dispatch/`.
+- **Sweep count** — on `main`'s retired standalone dispatcher (`v0.442.5`),
+  the count of launches the sweep started over a week that no wake, probe,
+  or local-loop tick had already brought (reading the repository after the
+  change and before the sweep), used as evidence for lengthening the host
+  timer's sweep interval by hand. On `hub-1.0`, the hosted hub replaces host
+  timer sweeps with webhook-driven intake and fixed reconciliation loops.
 
 - **Plugin** — an installable bundle of skills and other agent extensions
   that an agent tool loads in every session. Jig ships its skills and
@@ -3190,10 +3240,39 @@ make, use the entry's term instead.
   pass, the name a model has there, what a launch carries, what a run cost
   and how a stop is classified
   ([ADR-0026](docs/adr/ADR-0026-the-agent-harness-is-an-interface.md)).
-  Claude Code, Codex and OpenCode are behind that interface today; the
-  skills' harness-neutral wording is planned. Not the *session
-  runtime*, which says where a session runs and not which program runs in
-  it.
+  The plugin's [*pass registry*](#pass-registry) lists Claude Code, Codex
+  and OpenCode. The standalone harness runs the native Antigravity CLI
+  through its own adapter. The *session runtime* says where a session runs.
+
+<a id="pass-registry"></a>
+
+- **Pass registry** — the plugin's registry of *agent harnesses*
+  (`plugin/shared/agent-harness`), which lists the harnesses a pass can run
+  on. Native Antigravity runs through the standalone harness and has a
+  separate [*admission*](#antigravity-admission) path.
+
+<a id="personal-seat"></a>
+
+- **Personal seat** (named seat, eligible seat) — the named user's own
+  Antigravity seat. The dispatcher's admission fixture requires a grant
+  that covers the attempt's deadline.
+  The **personal-seat billing route** assigns the run to that seat. API-key,
+  gateway and shared-account routes stay distinct.
+
+<a id="attempt-ledger"></a>
+
+- **Attempt ledger** — an in-memory record of the *dispatcher's* attempts,
+  used in fixtures and replay. Within one ledger instance it blocks
+  duplicate launches and requires reconciliation when an earlier attempt's
+  outcome is uncertain.
+
+<a id="antigravity-admission"></a>
+
+- **Antigravity admission** — the *dispatcher* fixture's decision about one
+  workload attempt on a [*personal seat*](#personal-seat). The fixture
+  checks the request and its seat grant, and returns a decision and diagnostics.
+  gc's [*Admission*](#admission) is a claim on a worktree in the *launch guard
+  record*.
 
 <a id="standalone-harness"></a>
 
@@ -3339,18 +3418,15 @@ make, use the entry's term instead.
   workspace in one *workspace runtime*. Providers differ only in that last
   step, so adding one does not change the rest of the launcher; which exist
   and which are planned is in the launcher's README on `main`.
-- **Dispatcher** — the program that starts the stages of the execution
-  line with nobody at the keyboard: a pickup for an item assigned to the
-  *factory identity*, a restart of a stopped review drive, the follow-up
-  after a merge. It runs as a *tick* on a timer, starts sessions through a
-  *session runtime*, and never merges or answers a parked question. It
-  reports every stage, restarts stopped drives and tells a person about
-  each stop only a person settles today, and starts pickups and follow-ups
-  where its *session runtime* can bind a session to the account it bills;
-  the rest is [ROADMAP.md](ROADMAP.md) item 33. It is Jig's first
-  *control plane*. It ships with the release on `main`; on the `hub-1.0`
-  branch the hosted hub replaces it.
-- **Tick** — one run of the *dispatcher*: read the tracker, the pull
+- **Dispatcher** — on `main`'s retired release (`v0.442.5`), the standalone
+  program that started the stages of the execution line with nobody at the
+  keyboard: a pickup for an item assigned to the *factory identity*, a
+  restart of a stopped review drive, and the follow-up after a merge. It ran
+  as a *tick* on a timer, started sessions through a *session runtime*, and
+  never answered a parked question. It was Jig's first *control plane*. On
+  `hub-1.0` branch, the [host dispatcher](packages/hub/README.md#run-work-on-a-host)
+  claims offers from the Hub, runs them and publishes their results.
+- **Tick** — one run of the standalone *dispatcher* in `v0.442.5`: read the tracker, the pull
   requests' drive ledgers and the running sessions, work out which stages
   are wanted and not running, report them, and start them only when told
   to. What is wanted comes from those records alone; the dispatcher keeps
@@ -3393,6 +3469,13 @@ make, use the entry's term instead.
 - **Slot** — one session the *dispatcher* may hold on a subscription
   account at once. Each account has a cap of slots (two by default); a
   *launch record* that is pending, running or unknown holds one.
+- <a id="stage-cap"></a>**Stage cap** — in `v0.442.5`, the
+  [`accounts[].stage_caps` limit](plugin/CONFIGURATION.md#the-machines-dispatch-file)
+  on the slots one stage can hold on an account, alongside
+  `max_per_account`. A cap of zero holds out that stage. The standalone
+  dispatcher counted launch records by stage. It counted a takeover or a
+  live driver with no record under `rearm`. A takeover and the record it
+  replaced on the same account counted once under the original stage.
 - <a id="slot-pool"></a>**Slot pool** — a proposed limit on how many
   sessions participating hosts can run together on one account. The
   *hub* knows the pool by a name independent of the account's credentials.
@@ -3488,21 +3571,20 @@ make, use the entry's term instead.
   (assigns it to itself and moves it to the in-progress state, refusing an
   item someone already holds), which keeps an item from being picked up twice
   in all but a race between two claims, which the dispatcher reports.
-- **Stalled pickup** — an item the *factory identity* or a pickup for a
-  *served person* claimed (in its
-  in-progress state) that has had no running session for longer than the
-  repository's `dispatch.stalled_after`. The identity's item counts when a
-  launch of this host or a claim marker took it, or always under
-  `dispatch.stalled_scope: assigned`. The *dispatcher* never starts it
-  afresh, since a second session would be a second implementer on a
-  claimed item. When the tree its pickup ran in still holds the work it
-  left (commits not pushed, edits not committed, or no result recorded),
-  the dispatcher relaunches that pickup once per head in that same tree to
-  push and record it (`dispatch.stalled_relaunch`); otherwise it reports
-  the stall and a person settles it. An item whose pickup already
-  opened its pull request is finished work, not a stall: when an open pull
-  request from the branch of the dispatcher's launch of it links it, the
-  dispatcher moves it to its `pr_open` state.
+- **Stalled pickup** — on `main`'s retired standalone dispatcher (`v0.442.5`),
+  an item the *factory identity* or a pickup for a *served person* claimed
+  (in its in-progress state) that had no running session for longer than the
+  repository's `dispatch.stalled_after`. The identity's item counted when a
+  launch of that host or a claim marker took it, or always under
+  `dispatch.stalled_scope: assigned`. The standalone *dispatcher* never
+  started it afresh; when the tree its pickup ran in still held the work it
+  left (commits not pushed, edits not committed, or no result recorded), it
+  relaunched that pickup once per head in that same tree to push and record
+  it (`dispatch.stalled_relaunch`), and otherwise reported the stall for a
+  person to settle (or moved the item to `pr_open` once an open pull request
+  from the launch branch linked it). On `hub-1.0`, the hosted hub recovers
+  stalled attempts through lease expiry in Hub eligibility and does not read
+  `dispatch.stalled_relaunch` or reuse local trees.
 - **Double claim** — an item more than one running session works on at
   once: two workspaces, or a workspace beside a launch the *dispatcher*
   still holds for another one. The dispatcher reports it and starts
@@ -3534,22 +3616,20 @@ make, use the entry's term instead.
   An item already in the tracker's pull-request-open state, or with a move
   to it still to make, keeps its existing handling and is not reported as
   carried.
-- **Dispatch dashboard** — the page a person watches and steers the
-  execution line from, and the process that serves it. Its
-  source and `jig dispatch dashboard` remain only on `main`'s release and
-  have left the `hub-1.0` branch; the
-  page showed one host's *dispatcher*: what is safe to
-  merge, what waits on the person, what runs and what is queued. Planned:
-  each *piece of work* on a card, a page per piece of work with its thread,
-  and a chat that explains and drafts and never sends.
-  Each machine serves its own. A host's dashboard answers reads only, on
-  its loopback address, and its page's Send posts a parked decision's
-  answer from the person's browser with a token kept there; a laptop's serves the page to any browser, Orca's
-  among them, and shows every host through the *hub*'s *source feed*. It
-  keeps no copy of the line, only the person's conversation in that chat,
-  and nothing the line does waits on it
+- **Dispatch dashboard** — on `main`'s retired release (`v0.442.5`), the
+  page a person watched and steered the standalone execution line from, and
+  the process that served it (`jig dispatch dashboard`). Its source and
+  command remain only on `main`'s release and have left the `hub-1.0`
+  branch, where Relay replaces it. The retired page showed one host's
+  *dispatcher*: what was safe to merge, what waited on the person, what ran,
+  what was queued, and (in its Capacity view) account quota and roles. Each
+  machine served its own read-only loopback dashboard, and its page's Send
+  posted a parked decision's answer from the person's browser with a token
+  kept there; a laptop could serve the page to any browser, Orca's among
+  them, and show hosts through a *source feed*. It kept no copy of the line,
+  and nothing the line did waited on it
   ([ADR-0013](docs/adr/ADR-0013-records-not-a-daemon.md)). Not the *shared
-  control plane*, which would serve many hosts. See
+  control plane*. See
   [design/dispatch-dashboard.md](design/dispatch-dashboard.md).
 - **Piece of work** — what the *dispatch dashboard* shows as one card and one thread: a
   tracker item, the pull request it opens and that pull request's
@@ -3619,16 +3699,16 @@ make, use the entry's term instead.
   encryption scheme that also detects changed ciphertext. Each encryption
   under a key needs a fresh nonce, a value used only once.
   See [the unlock design](design/priorities-and-overview.md#phone-unlock-and-browser-evidence).
-- **Hub** — Jig's *shared control plane*: one service that enrolled hosts
-  call, a *portable core* run by an *adapter*. Today a team can dispatch without one. See
-  [the control plane](design/control-plane.md) and
-  [the proposed hosted application](design/hosted-hub.md).
+- **Hub** — Jig's *shared control plane*. It reconciles source facts,
+  schedules managed work and records authority for launches and writes.
+  Outside managed scope the local harness runs independently. See
+  [Hub architecture and access](docs/architecture/hub.md).
 - <a id="hub-instance"></a>**Hub instance** — one independently trusted
   *hub* with a stable identity, its own keys, permissions and data.
   A **deployment** is the infrastructure running it. Moving a hub to
   another machine can preserve the instance. See the [proposed
   boundary](design/hub-data.md#instance-boundaries).
-- <a id="managed-mode"></a>**Managed mode** — the proposed way to automate
+- <a id="managed-mode"></a>**Managed mode** — the Hub's way to automate
   dispatch. One *hub* schedules the work. The host decides whether
   it can run each task. The host needs current authority to admit a new
   launch or write. See [the hosted hub](design/hosted-hub.md).
@@ -3683,6 +3763,11 @@ make, use the entry's term instead.
   the last verified revocation check against its operator-configured bound
   in the [rolling upgrade proposal](design/hub-rolling-upgrades.md). When
   it runs out, managed authorization expires until a fresh check succeeds.
+- <a id="relay"></a>**Relay** — the hosted Hub dashboard. It shows work,
+  decisions, merge evidence and fleet health within the viewer's grant.
+- <a id="effect-admission"></a>**Effect admission** — the Hub's durable
+  decision to permit a specific launch or write. See [admission and
+  handoff](docs/architecture/hub.md#admission-for-each-launch-or-write).
 - <a id="work-order"></a>**Work order** — the bounded inputs a host gives a
   worker for one task in [managed mode](design/hosted-hub.md). The work
   identifier stays the same across retries. An **attempt** identifies one
@@ -3701,6 +3786,13 @@ make, use the entry's term instead.
   a standard for issuing and verifying short-lived credentials for these names.
   **SPIRE** (SPIFFE Runtime Environment) is one implementation that checks
   machines and processes before issuing credentials.
+- <a id="usable-slots"></a>**Usable slots** — how many agents a host can
+  run at once under its current local limits, including agents already
+  running. See [host scheduling](design/hub-hosts-as-capacity.md#scheduling).
+- <a id="execution-place"></a>**Execution place** — what an enrolled host
+  starts one agent in, such as an isolated process. Future candidates include a container,
+  a virtual machine and a task on a cluster. The host holds the lease and
+  the right to publish. Access for the run follows the host's policy. See [hosts as capacity](design/hub-hosts-as-capacity.md#where-work-runs).
 - <a id="agent-executor"></a>**Agent Executor (AX)** — a system that prepares
   workspaces and runs isolated tasks on a cluster. The [identity study](design/hub-workload-identity-research.md)
   considers it for future use.
@@ -3951,9 +4043,9 @@ make, use the entry's term instead.
   and Tailscale Funnel are two implementations.
 - **Resident job** — a scheduled job that runs until it is stopped rather
   than once per tick: its timer starts it again within a minute of it
-  exiting, and it exits when the installed plugin copy or its settings
-  change, so the timer starts it on the new copy. The *dispatch dashboard*'s
-  reader runs this way.
+  exiting, and it exits when the installed copy or its settings change, so
+  the timer starts it on the new copy. On `main`'s retired release
+  (`v0.442.5`), the *dispatch dashboard*'s reader ran this way.
 - **Container image** — a packaged filesystem and the command to run in
   it, which a container tool (Podman, Docker) runs as a process kept apart
   from the host's other users and files.
@@ -4188,17 +4280,19 @@ make, use the entry's term instead.
   (it means only "don't drive": a held pull request can still be ready to
   merge, and the tick adds it no state that promises the dispatcher will
   act).
-- **Readiness label (`jig:ready`)** — the merge signal: the label the
-  *dispatcher*'s *tick* grants a pull request from facts read on its head,
-  whatever route finished it (a drive that converged, or work finished by
-  hand): no conflict, every required check green, no unresolved review
-  thread, nothing waiting on a person, not a draft, the named reviewer
-  app's check on the head neither missing nor failed, and no drive
-  running. It is exactly the *dispatch board*'s Ready to merge, and it sits
-  beside the state label, so a pull request a drive finished carries
-  `converged` and `ready`. The tick withdraws it when a fact stops holding
-  (a push, a conflict, a failed required check, a new thread or park, a
-  return to draft); falling behind the base does not.
+- **Readiness label (`jig:ready`)** — on `main`'s retired standalone
+  dispatcher (`v0.442.5`), the merge signal label that the *dispatcher*'s
+  *tick* granted a pull request from facts read on its head, whatever route
+  finished it (a converged drive or work finished by hand): no conflict,
+  every required check green, no unresolved review thread, nothing waiting
+  on a person, not a draft, the named reviewer app's check on the head
+  neither missing nor failed, and no drive running. It mirrored the
+  *dispatch board*'s Ready to merge and sat beside the state label (so a
+  pull request a drive finished carried `converged` and `ready`), and the
+  tick withdrew it when a fact stopped holding (a push, conflict, failed
+  required check, new thread or park, or return to draft; falling behind the
+  base did not). On `hub-1.0`, the hosted hub tracks merge readiness without
+  projecting `jig:ready`.
 - **Adoption rule** — a repository's opt-in (`dispatch.adopt`) under which
   the *dispatcher* drives its own recent pull requests without anyone
   labelling them: an open pull request with no drive ledger, opened by one
@@ -4798,10 +4892,14 @@ make, use the entry's term instead.
   records that station leaves and declared nowhere. It keys the station's
   thread: the request, the question, the answer and the outcome, each linked
   to the record it came from.
+
+<a id="admission"></a>
+
 - **Admission** — gc's claim on one worktree in the *launch guard record* while it
-  makes its last checks and removes it. One not yet submitted for removal is
-  released on every exit and judged abandoned when its owner is no longer
-  alive; one submitted to Orca stays until the removal is known to have
+  makes its last checks and removes it; not the dispatcher's
+  [*Antigravity admission*](#antigravity-admission) of a workload attempt.
+  One not yet submitted for removal is released on every exit and judged
+  abandoned when its owner is no longer alive; one submitted to Orca stays until the removal is known to have
   settled, since the owner dying or the call failing does not say whether
   Orca finished. It names the repository whose collection took it, the only
   one that settles it from Orca's list, and the *worktree incarnation* it was

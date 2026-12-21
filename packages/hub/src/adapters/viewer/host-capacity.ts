@@ -1,0 +1,219 @@
+// Scope: host rows as seen by one viewer, shared by Health and host.capacity.
+import { isIP } from "node:net";
+import type {
+  HostCapacityEntry,
+  HostCapacityRequest,
+} from "@jig/protocol/contract";
+import { refuse, succeed, type ViewerAccess } from "../../core/viewer/ports.ts";
+import type { RecoveredHubStorage } from "../../storage/index.ts";
+import {
+  ownerOf,
+  sameGrant,
+  sameViewer,
+  viewerCursors,
+  type CursorOwner,
+} from "./cursor.ts";
+import type { BoundRepository } from "./work-rows.ts";
+
+const STALE_MS = 120_000;
+const PURPOSE = "host.capacity";
+const NONE = {
+  totalSlots: null,
+  usedSlots: null,
+  availableSlots: null,
+} as const;
+
+export interface FleetOptions {
+  readonly storage: Pick<
+    RecoveredHubStorage,
+    | "enrollments"
+    | "feedAskedAt"
+    | "hostCapacityFacts"
+    | "quarantine"
+    | "workItem"
+  >;
+  readonly repositories: readonly BoundRepository[];
+  readonly cursorKey: Uint8Array;
+  readonly recoveryEpoch: number;
+  readonly now: () => number;
+}
+
+interface PageCursor {
+  readonly owner: CursorOwner;
+  readonly after: string;
+  readonly watermark: number;
+}
+
+export const readsFleet = ({ capabilities }: ViewerAccess) =>
+  capabilities.includes("health.read") || capabilities.includes("fleet.read");
+
+function displayName(hostId: string, label: string) {
+  const name = label.replace(/[\p{Cc}\p{Cf}]/gu, "").trim();
+  return name && !isIP(name.replace(/^\[|\]$/g, ""))
+    ? name
+    : `Host ${hostId.slice(0, 8)}`;
+}
+
+function statusOf(
+  host: { status: string; boot: string },
+  sample: ReturnType<RecoveredHubStorage["hostCapacityFacts"]>["sample"],
+  askedAtMs: number,
+  nowMs: number,
+  quarantined: boolean,
+): HostCapacityEntry["status"] {
+  if (host.status === "revoked") return "revoked";
+  // An older dispatcher reports only what changed. Its feed requests show that
+  // it is there, and its last report still holds.
+  const contactMs = Math.max(sample?.seen ?? 0, askedAtMs);
+  if (sample?.boot !== host.boot || nowMs - contactMs > STALE_MS)
+    return "offline";
+  if (quarantined) return "quarantined";
+  return sample.report.degraded ? "degraded" : "online";
+}
+
+export function createHostCapacity({
+  storage,
+  repositories,
+  cursorKey,
+  recoveryEpoch,
+  now,
+}: FleetOptions) {
+  const cursors = viewerCursors(cursorKey);
+
+  function hosts(access: ViewerAccess, after = "", limit = 200) {
+    if (!readsFleet(access) || access.fleetScope === "none")
+      return { items: [], total: 0 };
+    const nowMs = now();
+    const allowed = new Set(access.visibleHostIds);
+    const visible = storage
+      .enrollments()
+      .filter(({ hostId }) => allowed.has(hostId));
+    const quarantined = storage.quarantine().active;
+    const all = access.fleetScope === "all";
+    const repoIds = repositories
+      .filter(({ repoId }) => access.repositories.includes(repoId))
+      .map(({ repositoryId }) => repositoryId);
+    const includesWork = ({ work_id }: { work_id: string }) =>
+      all || storage.workItem(work_id, repoIds) !== undefined;
+
+    function row(host: (typeof visible)[number]): HostCapacityEntry {
+      const { hostId, hostKind, boot } = host;
+      const { label, sample, attempts, effects, ownerLeaseRepos } =
+        storage.hostCapacityFacts(hostId, nowMs);
+      const lastSeenAtMs = sample?.seen ?? 0;
+      const report = sample?.report;
+      const activeAttemptCount = Math.min(
+        200,
+        attempts.filter(includesWork).length,
+      );
+      const totalSlots = report?.totalSlots ?? host.totalSlots;
+      const slotCounts = report
+        ? {
+            totalSlots,
+            usedSlots: all ? report.activeAttempts : activeAttemptCount,
+            availableSlots: all
+              ? report.availableSlots
+              : Math.max(0, totalSlots - activeAttemptCount),
+          }
+        : NONE;
+      const common = {
+        hostId,
+        displayName: displayName(hostId, label ?? host.label),
+        status: statusOf(
+          host,
+          sample,
+          storage.feedAskedAt(hostId) ?? 0,
+          nowMs,
+          quarantined,
+        ),
+        lastSeenAtMs,
+        incarnation: boot,
+        packageSetStatus: "compatible" as const,
+        accountWalls:
+          all && sample?.boot === boot ? (report?.accountWalls ?? []) : [],
+        circuitBreakerStates: [],
+        activeAttemptCount,
+        unresolvedEffectCount: Math.min(
+          1000,
+          effects.filter(includesWork).length,
+        ),
+        // Fleet access shows every host, but no repository of another owner.
+        ownerLeaseRepos: ownerLeaseRepos.filter((repo) =>
+          access.repositories.includes(repo),
+        ),
+      };
+      return hostKind === "shared"
+        ? ({
+            ...common,
+            ...slotCounts,
+            hostKind,
+            ownership: all ? "fleet" : "team",
+            ownerPrincipalId: null,
+          } as HostCapacityEntry)
+        : ({
+            ...common,
+            ...slotCounts,
+            hostKind,
+            ownership: "fleet",
+          } as HostCapacityEntry);
+    }
+
+    return {
+      total: visible.length,
+      items: visible
+        .filter(({ hostId }) => hostId > after)
+        .slice(0, limit)
+        .map(row),
+    };
+  }
+
+  return {
+    hosts,
+    page(
+      { limit = 50, pageCursor }: HostCapacityRequest["payload"],
+      access: ViewerAccess,
+    ) {
+      const owner = ownerOf(access, recoveryEpoch);
+      const decoded = pageCursor
+        ? cursors.open(PURPOSE, pageCursor)
+        : undefined;
+      const saved = decoded?.ok ? (decoded.value as PageCursor) : undefined;
+      if (
+        pageCursor &&
+        (!saved ||
+          !sameViewer(saved.owner, owner) ||
+          saved.owner.epoch !== owner.epoch)
+      )
+        return refuse(
+          "cursor-invalid",
+          "No such host page belongs to this viewer.",
+        );
+      if (saved && !sameGrant(saved.owner, owner))
+        return refuse(
+          "grant-changed",
+          "The fleet grant changed between pages.",
+        );
+      const watermark = saved?.watermark ?? now();
+      const { total, items: listed } = hosts(access, saved?.after, limit + 1);
+      const items = listed.slice(0, limit);
+      const after = items.at(-1)?.hostId ?? "";
+      const hasMore = listed.length > limit;
+      return succeed({
+        items,
+        page: {
+          limit,
+          totalEstimate: total,
+          hasMore,
+          watermarkRevision: watermark,
+          nextCursor: hasMore
+            ? cursors.seal(PURPOSE, {
+                owner,
+                after,
+                watermark,
+              } satisfies PageCursor)
+            : null,
+        },
+      });
+    },
+  };
+}

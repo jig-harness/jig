@@ -168,14 +168,20 @@ export function createRecoveredViewerDirectory(hub: RecoveredHubStorage) {
   });
 }
 
-/** The hosts a viewer's fleet scope covers. No host has an owner yet. */
-export const visibleHosts = (
+/** There is no personal-host owner or team directory on this Hub. */
+export function visibleHosts(
   hub: RecoveredHubStorage,
-  { fleetScope }: LiveViewerGrant,
-): string[] =>
-  fleetScope === "all"
-    ? hub
-        .enrollments()
-        .filter(({ status }) => status === "active")
-        .map(({ hostId }) => hostId)
-    : [];
+  { fleetScope, repositories }: LiveViewerGrant,
+): string[] {
+  if (fleetScope === "none" || fleetScope === "team-scoped") return [];
+  return hub
+    .enrollments()
+    .filter(
+      ({ status, hostKind, scope }) =>
+        status === "active" &&
+        (fleetScope === "all" ||
+          (hostKind === "shared" &&
+            scope.repositories.some((repo) => repositories.includes(repo)))),
+    )
+    .map(({ hostId }) => hostId);
+}

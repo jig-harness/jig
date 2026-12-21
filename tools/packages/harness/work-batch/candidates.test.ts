@@ -295,6 +295,15 @@ describe("area and path anchors", () => {
     expect(normalizeRepoPath("/elsewhere/x", dir)).toBe("/elsewhere/x");
   });
 
+  it.skipIf(process.platform === "win32")(
+    "keeps a backslash in the same path's absolute and relative spellings",
+    () => {
+      const path = "..src\\search/x";
+      expect(normalizeRepoPath(`/repo/${path}`, "/repo")).toBe(path);
+      expect(normalizeRepoPath(path, "/repo")).toBe(path);
+    },
+  );
+
   it("finds a narrower area under a directory that a broader one also holds, and refuses its flag", async () => {
     const dir = root("src/billing/api");
     const message = await refusal(

@@ -14,7 +14,7 @@ import {
   readSync,
   realpathSync,
 } from "node:fs";
-import { posix, relative, resolve, sep } from "node:path";
+import { isAbsolute, posix, relative, resolve, sep } from "node:path";
 import { errnoCode } from "../../../plugin/shared/errors.ts";
 import { ok } from "../../../plugin/shared/outcome.ts";
 import { sha256 } from "../canonical.ts";
@@ -235,7 +235,12 @@ function walkConfinedSegments(
   for (let i = 0; i < segments.length; i++) {
     current = resolve(current, segments[i] ?? "");
     const rel = relative(realRoot, current);
-    if (rel === "" || rel.startsWith("..") || rel.includes(`..${sep}`)) {
+    if (
+      rel === "" ||
+      rel === ".." ||
+      rel.startsWith(`..${sep}`) ||
+      isAbsolute(rel)
+    ) {
       return resolveFailed(
         "path-escape",
         `${field} in ${location} escapes its root directory`,
