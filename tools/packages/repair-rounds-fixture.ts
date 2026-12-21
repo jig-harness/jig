@@ -116,7 +116,7 @@ export const planAnswer = (
     {
       ...(text ? { patch: forge.patchOf(text, BRANCH) } : {}),
       "review-reply": JSON.stringify({
-        replies: [{ threadId, threadRevision: 1, body: reply, resolve: true }],
+        replies: [{ threadId, threadRevision: 1, body: reply }],
       }),
     },
     {
