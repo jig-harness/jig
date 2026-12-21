@@ -95,7 +95,7 @@ function launch(
   const prompt =
     correction === undefined
       ? brief
-      : `${brief}\nThe previous worker left files in the output directory. Its hand-in was refused: ${correction.reason}. Inspect those files and correct their form only. Do not change any verdict, disposition, or requested write to make it pass. Keep the same evidence and do not repeat the underlying work. If the evidence cannot support an answer in the required form, report that limitation. You have one correction pass.\n`;
+      : `${brief}\nThe previous worker left files in the output directory. Its hand-in was refused: ${correction.reason}. Inspect those files and correct their form only. Preserve the patch, replies, tracker requests, evidence and readable decisions. Use blocked when a verdict's settlement cannot be established from the original hand-in. If the evidence cannot support an answer in the required form, report that limitation. You have one correction pass.\n`;
   const remainingSec = Math.max(1, Math.ceil((deadlineAtMs - now()) / 1_000));
   const args = spec.order({
     model,

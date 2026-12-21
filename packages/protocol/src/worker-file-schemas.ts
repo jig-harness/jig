@@ -130,10 +130,56 @@ function keepsField(
   );
 }
 
+const fieldOf = (value: unknown, key: string): unknown =>
+  typeof value === "object" && value !== null
+    ? Reflect.get(value, key)
+    : undefined;
+
+/** A format correction cannot add a write or claim a newly settled arm. */
+function keepsEffects(kind: Kind, before: unknown, after: unknown): boolean {
+  if (kind === "pr-draft") return true;
+  if (kind === "followup-verdict") {
+    const earlier = fieldOf(before, "settledArms");
+    const corrected = fieldOf(after, "settledArms");
+    const settled = new Set(
+      (Array.isArray(earlier) ? earlier : [])
+        .filter((arm: unknown) => fieldOf(arm, "status") === "settled")
+        .map((arm: unknown) => fieldOf(arm, "armId")),
+    );
+    return (
+      Array.isArray(corrected) &&
+      corrected.every(
+        (arm: unknown) =>
+          fieldOf(arm, "status") !== "settled" ||
+          settled.has(fieldOf(arm, "armId")),
+      )
+    );
+  }
+  const key = kind === "tracker-update" ? "updates" : "replies";
+  const earlier = fieldOf(before, key);
+  const corrected = fieldOf(after, key);
+  if (
+    !Array.isArray(earlier) ||
+    !Array.isArray(corrected) ||
+    earlier.length !== corrected.length
+  )
+    return false;
+  return (
+    kind === "review-reply" ||
+    earlier.every(
+      (update: unknown, index) =>
+        fieldOf(update, "action") === fieldOf(corrected[index], "action"),
+    )
+  );
+}
+
 export function keepsWorkerFileDecision(
   kind: Kind,
   before: unknown,
   after: unknown,
 ): boolean {
-  return keepsField(selectedSchema(kind, before), before, after);
+  return (
+    keepsEffects(kind, before, after) &&
+    keepsField(selectedSchema(kind, before), before, after)
+  );
 }

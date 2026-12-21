@@ -101,6 +101,19 @@ function saveFiles(
   return ok({ envelope, decisions });
 }
 
+function keepsFixClaims(before: unknown, after: unknown): boolean {
+  if (!Array.isArray(after)) return true;
+  const earlier = Array.isArray(before) ? before : [];
+  return after.every((value: unknown, index) => {
+    const outcome = fields(value, "outcome");
+    return (
+      !outcome.ok ||
+      outcome.value.disposition !== "fixed" ||
+      isDeepStrictEqual(earlier[index], value)
+    );
+  });
+}
+
 function keepsResultField(
   field: ResultField,
   before: unknown,
@@ -109,6 +122,13 @@ function keepsResultField(
   const valid = (value: unknown) =>
     resultEnvelope(JSON.stringify({ schema: RESULT_SCHEMA, [field]: value }))
       .ok;
+  if (field === "checksPassed" && after === true && before !== true)
+    return false;
+  if (
+    (field === "threadOutcomes" || field === "summaryOutcomes") &&
+    !keepsFixClaims(before, after)
+  )
+    return false;
   if (before === undefined) return true;
   if (valid(before)) return isDeepStrictEqual(before, after);
   if (!Array.isArray(before)) return true;
@@ -119,6 +139,19 @@ function keepsResultField(
         !valid([entry]) ||
         (Array.isArray(after) && isDeepStrictEqual(entry, after[index])),
     );
+}
+
+function keepsDecision(decision: Decision, made: Collected): boolean {
+  if (decision.kind === "patch")
+    return made.refs.some(
+      ({ kind, digest }) => kind === "patch" && digest === decision.digest,
+    );
+  const corrected = made.contents.find(({ kind }) => kind === decision.kind);
+  return keepsWorkerFileDecision(
+    decision.kind,
+    decision.value,
+    corrected?.value,
+  );
 }
 
 /** Reject a format correction that also changes a readable proposal decision. */
@@ -138,25 +171,24 @@ export function correctionProblem(
     if (!keepsResultField(field, original.envelope[field], proposal[field]))
       return changed(field);
   }
+  const originalKinds = new Set(original.decisions.map(({ kind }) => kind));
+  for (const { kind } of made.refs) {
+    if (
+      artifacts[kind] === "at most one" &&
+      !originalKinds.has(kind as Decision["kind"])
+    )
+      return changed(kind);
+  }
+  const verdict = made.contents.find(({ kind }) => kind === "followup-verdict");
   if (
-    made.contents.some(({ kind }) => kind === "tracker-update") &&
-    !original.decisions.some(({ kind }) => kind === "tracker-update")
+    verdict &&
+    !originalKinds.has("followup-verdict") &&
+    !keepsWorkerFileDecision("followup-verdict", undefined, verdict.value)
   )
-    return changed("tracker-update");
+    return changed("followup-verdict");
   for (const decision of original.decisions) {
-    if (!artifacts[decision.kind]) continue;
-    const kept =
-      decision.kind === "patch"
-        ? made.refs.some(
-            ({ kind, digest }) =>
-              kind === "patch" && digest === decision.digest,
-          )
-        : keepsWorkerFileDecision(
-            decision.kind,
-            decision.value,
-            made.contents.find(({ kind }) => kind === decision.kind)?.value,
-          );
-    if (!kept) return changed(decision.kind);
+    if (artifacts[decision.kind] && !keepsDecision(decision, made))
+      return changed(decision.kind);
   }
   return undefined;
 }
