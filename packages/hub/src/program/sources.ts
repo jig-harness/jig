@@ -770,6 +770,8 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
       storage,
       perOwner: [KEYS.registry, KEYS.github],
       linear: KEYS.linear,
+      sources,
+      short: () => schedule?.short() ?? [],
     }),
     repoIcons,
     followupThreads: githubReader?.followupThreads,
