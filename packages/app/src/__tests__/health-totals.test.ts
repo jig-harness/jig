@@ -267,6 +267,10 @@ test("the day the Hub began to record merges, any day before it and today are pa
       (bar) => bar.querySelector<HTMLElement>(".health-bar-fill")?.style.height,
     );
     expect(heights.slice(4)).toEqual(["0.3%", "100%", undefined]);
+    // Today's zero so far must not look like a whole day's zero.
+    expect(
+      bars[6]?.querySelector(".health-bar-partial .health-bar-mark"),
+    ).not.toBeNull();
     // More merges can lower an average, so a partial one is no lower bound.
     const cycle = view.fleet.root.querySelector(".trend-cycle .trend-line");
     expect(cycle?.getAttribute("aria-label")).toContain(": 2h, partial day; ");

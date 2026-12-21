@@ -19,6 +19,7 @@
 .health-bar-fill { width: 64%; max-width: 62px; border-radius: 2px; background: linear-gradient(var(--bar-from), var(--bar-to)); }
 .health-bar-partial .health-bar-fill { border: 1px dashed var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
 .health-bar-mark { width: 64%; max-width: 62px; height: 3px; border-radius: 2px; }
+.health-bar-partial .health-bar-mark { border-block-end: 2px dashed var(--accent); }
 .health-bar-gap .health-bar-count { color: var(--muted); }
 .health-bar-gap .health-bar-mark { border-block-end: 2px dashed var(--muted); }
 .health-bar-withheld .health-bar-count { color: var(--warning); }

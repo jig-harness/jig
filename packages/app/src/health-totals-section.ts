@@ -223,7 +223,7 @@ function dayButton(
         "health-bar-count",
         `${reported(merges.total)}${partial === "collecting" ? "+" : ""}`,
       ),
-      merges.total > 0 && fill,
+      merges.total > 0 ? fill : !!partial && h("i", "health-bar-mark"),
     );
     if (partial) bar.classList.add("health-bar-partial");
     aria = `${label} UTC: ${partial ? `${PARTIAL_WORDS[partial]} ` : ""}${reported(merges.total)} merged PRs`;
