@@ -19,7 +19,8 @@ This design extends [plan items 33, 42 and 49](plan.md). Its chapters cover
 The [technology studies](hub-stack/README.md) distinguish the contracts
 to carry into implementation from the libraries still under evaluation.
 The [hub guide](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/hub/README.md) describes the released service.
-The proposal changes no installed behavior.
+For current behavior, see [Hub architecture and access](../docs/architecture/hub.md)
+and [Operating the Hub](../docs/runbooks/hub.md).
 
 ## What a team chooses
 

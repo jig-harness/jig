@@ -432,20 +432,29 @@ test("the retry PostgreSQL gate rejects a missing, skipped or failed case", () =
   }
 });
 
-function runPostgresScript(replication: string) {
+function runPostgresScript(replication: string, hostPort?: string) {
   const dir = mkdtempSync(join(tmpdir(), "jig-hub-postgres-"));
   try {
     const bin = join(dir, "bin");
     mkdirSync(bin);
-    // A docker that fails `inspect` (no old containers), prints the given
-    // replication state for the pg_stat_replication query and answers the rest
-    // with an id, as the real one does, which must never reach stdout.
+    // Docker publishes the primary on loopback and reports its binding.
+    // Container and network IDs must never reach the script's stdout.
     writeFileSync(
       join(bin, "docker"),
       `#!/usr/bin/env bash
-[ "$1" = inspect ] && exit 1
-case "$*" in *pg_stat_replication*) echo '${replication}';; *) echo stub-id;; esac
-exit 0
+case "$1" in
+  inspect) exit 1 ;;
+  run)
+    if [ "$3" = --name ] && [ "$4" = jig-hub-postgres-primary ]; then
+      [ "$7" = -p ] && [ "$8" = '127.0.0.1:${hostPort ?? ""}:5432' ] || exit 1
+    fi
+    echo stub-id ;;
+  port)
+    [ "$2" = jig-hub-postgres-primary ] && [ "$3" = 5432/tcp ] || exit 1
+    echo '127.0.0.1:${hostPort ?? "46127"}' ;;
+  *)
+    case "$*" in *pg_stat_replication*) echo '${replication}';; *) echo stub-id;; esac ;;
+esac
 `,
       { mode: 0o755 },
     );
@@ -455,6 +464,7 @@ exit 0
         env: {
           PATH: `${bin}:${process.env.PATH}`,
           HUB_POSTGRES_DEADLINE_SECONDS: "1",
+          ...(hostPort === undefined ? {} : { HUB_POSTGRES_PORT: hostPort }),
         },
       },
     );
@@ -481,15 +491,23 @@ posixOnly(
 );
 
 posixOnly(
-  "the PostgreSQL setup prints the owner URL once the standby is synchronous",
+  "the PostgreSQL setup prints Docker's published port in the owner URL",
   () => {
     const result = runPostgresScript("sb|sync");
     expectSpawnExit(result, 0, "start-hub-postgres.sh");
     expect(result.stdout).toBe(
-      "postgres://hub_owner@127.0.0.1:57432/jig_hub_test\n",
+      "postgres://hub_owner@127.0.0.1:46127/jig_hub_test\n",
     );
   },
 );
+
+posixOnly("the PostgreSQL setup accepts an explicit host port", () => {
+  const result = runPostgresScript("sb|sync", "15432");
+  expectSpawnExit(result, 0, "start-hub-postgres.sh");
+  expect(result.stdout).toBe(
+    "postgres://hub_owner@127.0.0.1:15432/jig_hub_test\n",
+  );
+});
 
 test("the recovery gate runs after a merge, with a server, time for its verdict and no way to pass unseen", () => {
   const { jobs } = load(
