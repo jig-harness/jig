@@ -702,20 +702,26 @@ write and checks both parents on read-back. If the base moves between the read
 and the write, read-back can detect it after the merge.
 
 An unanswered send stays in Verifying. The publisher reads the pull request
-and its merge commit to settle it. A contradictory result keeps the repository
-paused for a person. After checking the result on GitHub, a Hub administrator
-can release the repository by running `jig hub resolve-effect CONFIG REQUEST_ID
+and its merge commit to settle it. A contradictory result keeps that base
+branch paused for a person. After checking the result on GitHub, a Hub
+administrator can release the branch by running `jig hub resolve-effect CONFIG REQUEST_ID
 --merge-contradiction --checked "what GitHub showed"`. This records the
 acknowledgment and never authorizes another send for that wish.
 
 A host that stops after the Hub admitted a send, and before GitHub took it,
-leaves a wish in Verifying that GitHub never confirms. It holds the repository's
-other merges. The dispatcher's log names its request ID as `merge-unconfirmed`.
+leaves a wish in Verifying that GitHub never confirms. It holds the other
+merges into its base branch. The dispatcher's log names its request ID as `merge-unconfirmed`.
 A dispatcher never writes later than 25 seconds after the Hub admitted the
 send; it checks the wall clock as well, so a host that slept does not send when
 it wakes. When GitHub still shows the pull request open after ten minutes, and
 the dispatcher that held the send has stopped or restarted since, the same
 command ends the wish, and the person can press again.
+
+Merges into one base branch go one at a time. After a merge the next request
+needs a fresh read of the new base. If someone resets the branch to a commit
+that a dashboard merge already replaced, its pull requests keep waiting for
+fresh facts. Any new commit on the branch frees them, such as one merge on
+GitHub.
 
 A finished pickup becomes its draft pull request at once: the pull request is
 where the change is checked, reviewed and gated by its merge. The publisher
