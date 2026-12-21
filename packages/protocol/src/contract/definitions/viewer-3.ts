@@ -87,6 +87,17 @@ export const viewerPart3 = {
       forgeMessage: Type.Optional(
         Type.String({ minLength: 1, maxLength: 512 }),
       ),
+      // Why the host that was offered this merge leaves it waiting, and that
+      // host's label. Only a waiting merge has one.
+      waitReason: Type.Optional(
+        Type.Object(
+          {
+            reason: Type.String({ pattern: "^[a-z][a-z0-9-]{0,63}$" }),
+            host: Type.String({ minLength: 1, maxLength: 128 }),
+          },
+          { additionalProperties: false },
+        ),
+      ),
     },
     { additionalProperties: false },
   ),

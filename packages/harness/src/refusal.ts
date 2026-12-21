@@ -30,6 +30,8 @@ export interface Refusal {
   readonly malformedHandIn?: true;
   /** True when the refusal was specifically a patch that did not apply to the starting commit. */
   readonly patchInvalid?: true;
+  /** Authority proof found a target managed by a hub. */
+  readonly managedTarget?: true;
   /** Of a reached limit: when it starts again, or undefined inside when nobody said. */
   readonly limit?: { readonly resetsAtMs: number | undefined };
 }

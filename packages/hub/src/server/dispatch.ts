@@ -420,6 +420,7 @@ async function authenticateRequest(
     repoIcons: headers.get("accept") === VIEWER_ICONS_ACCEPT,
     hostCapacityReason: headers.get("x-jig-host-capacity-reason") === "1",
     workRanOn: headers.get("x-jig-work-ran-on") === "1",
+    mergeWaitReason: headers.get("x-jig-merge-wait-reason") === "1",
     ...deliveryHint(listener, headers),
     message: undefined,
     rawBody,

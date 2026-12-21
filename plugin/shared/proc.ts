@@ -58,6 +58,7 @@ import { detachedTreeRecord } from "./driven-tree.ts";
 import { type OutboundFailure, outboundFailure } from "./outbound/failure.ts";
 import {
   guardedRunner,
+  ManagedPublication,
   type PublicationRefusal,
 } from "./outbound/publication.ts";
 
@@ -531,7 +532,14 @@ export const ghCall = traceGhRunner<RunResult, RunOptions>(
 
 /** What a run the publication guard refuses answers: a failed run that started nothing, the refusal its error output. */
 export function unpublishedRun(refusal: PublicationRefusal): RunResult {
-  return heldRun(outboundFailure("unauthorized", refusal.reason));
+  return heldRun(
+    outboundFailure("unauthorized", refusal.reason, {
+      cause:
+        refusal.managedTarget === true
+          ? new ManagedPublication(refusal.reason)
+          : undefined,
+    }),
+  );
 }
 
 /** What a `gh` call this run holds answers: a failed run that sent nothing, its error output the failure's reason. */
