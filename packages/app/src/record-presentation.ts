@@ -12,7 +12,7 @@ import {
   mergeStatus,
 } from "./merge-evidence.ts";
 import { prose } from "./prose.ts";
-import { repoIcon, repoName } from "./repo.ts";
+import { type RepoIcons, repoIcon, repoName } from "./repo.ts";
 
 export function recordId(row: ViewerRowUpdate): string {
   return (
@@ -94,11 +94,14 @@ export function priorityMark(
 }
 
 /** The line under a title in a list: the repository, and the record's pages. */
-export function recordIdentity(row: ViewerRowUpdate): HTMLElement {
+export function recordIdentity(
+  row: ViewerRowUpdate,
+  icons?: RepoIcons,
+): HTMLElement {
   return h(
     "div",
     "record-identity",
-    repoName(row.repoId, true),
+    repoName(row.repoId, true, icons),
     "·",
     ...recordLinks(row).map(({ text, url }) => {
       const page = sourceLink(text, url);
@@ -423,7 +426,10 @@ export function approvalTimeline(
   return panel;
 }
 
-export function linkedRecords(row: ViewerRowUpdate): HTMLElement {
+export function linkedRecords(
+  row: ViewerRowUpdate,
+  icons?: RepoIcons,
+): HTMLElement {
   const portion = h("section", "detail-section linked-records");
   if (row.linkedIssues?.length) {
     const list = h("ul", "link-list");
@@ -451,7 +457,7 @@ export function linkedRecords(row: ViewerRowUpdate): HTMLElement {
         h(
           "li",
           "",
-          repoIcon(pull.repoId),
+          repoIcon(pull.repoId, icons),
           sourceLink(`${pull.repoId} #${pull.prNumber}`, pull.url),
           pull.title && h("span", "", pull.title),
           h("span", "tag", words(pull.linkSource)),

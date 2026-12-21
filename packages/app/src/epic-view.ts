@@ -456,7 +456,13 @@ export class EpicView {
         h(
           "li",
           "",
-          h("p", "mono", repoName(row.repoId, true), " · ", recordId(row)),
+          h(
+            "p",
+            "mono",
+            repoName(row.repoId, true, state.view?.repoIcons),
+            " · ",
+            recordId(row),
+          ),
           recordTitle(row, relayHref("epic", row.workId, id)),
           statusBadges(row, state.now),
           pullFacts(row),

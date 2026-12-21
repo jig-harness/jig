@@ -119,7 +119,12 @@ function recordIntroduction(
     h(
       "div",
       "detail-identity",
-      h("span", "eyebrow", repoName(row.repoId), host && ` · ${host}`),
+      h(
+        "span",
+        "eyebrow",
+        repoName(row.repoId, false, state.view?.repoIcons),
+        host && ` · ${host}`,
+      ),
       h(
         "span",
         "record-identity",
@@ -478,7 +483,12 @@ export class WorkDetail {
           "div",
           "detail-identity merge-pick eyebrow",
           h("span", "", this.#pick),
-          h("span", "", host && `${host} · `, repoName(row.repoId)),
+          h(
+            "span",
+            "",
+            host && `${host} · `,
+            repoName(row.repoId, false, state.view?.repoIcons),
+          ),
         ),
         h("h2", "", row.title ?? recordId(row)),
         mergeIdentity(row),
@@ -518,7 +528,7 @@ export class WorkDetail {
       recordFacts(row, this.#state, committed, detail),
       ...[sizeOf(row)].filter((line) => line !== undefined),
       ...timeFacts(row, this.#state.now).map((fact) => this.#fold(fact)),
-      linkedRecords(row),
+      linkedRecords(row, this.#state.view?.repoIcons),
     ];
     if (detail?.approvalHistory)
       content.push(approvalTimeline(row, detail.approvalHistory));

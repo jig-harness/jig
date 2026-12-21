@@ -195,6 +195,7 @@ export interface HubAuth {
 export interface HubRequest extends HubRateLimitRequest {
   readonly computerBrowser?: boolean;
   readonly workTiming?: boolean;
+  readonly repoIcons?: boolean;
   readonly hostCapacityReason?: boolean;
   readonly workRanOn?: boolean;
   readonly query: string;

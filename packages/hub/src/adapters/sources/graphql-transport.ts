@@ -7,6 +7,7 @@ import {
   COMPARE_OPERATION,
   TREE_OPERATION,
 } from "../../intake/github-changed-files.ts";
+import { BLOB_OPERATION } from "../../intake/github-repo-icon.ts";
 import type { SourceAnswer, SourceTransport } from "../../intake/index.ts";
 import { type Fields, fieldsOf } from "../source-bindings/answer-fields.ts";
 import {
@@ -45,6 +46,48 @@ const authorization = (source: SourceName, token: string | undefined) =>
   token === undefined || (source === "linear" && token.startsWith("lin_api_"))
     ? token
     : `Bearer ${token}`;
+
+const SHA_40 = /^[a-f0-9]{40}$/;
+
+function validGithubRepo(
+  source: SourceName,
+  owner: unknown,
+  name: unknown,
+): boolean {
+  return (
+    source === "github" &&
+    typeof owner === "string" &&
+    typeof name === "string" &&
+    /^[a-z0-9][a-z0-9-]*$/i.test(owner) &&
+    /^[a-z0-9._-]+$/i.test(name) &&
+    name !== "." &&
+    name !== ".."
+  );
+}
+
+function githubFileRoute(
+  source: SourceName,
+  operation: string,
+  variables: Fields,
+): string | undefined {
+  const { owner, name, base, head, oid } = variables;
+  if (!validGithubRepo(source, owner, name)) return undefined;
+  if (operation === BLOB_OPERATION) {
+    return typeof oid === "string" && SHA_40.test(oid)
+      ? `git/blobs/${oid}`
+      : undefined;
+  }
+  if (
+    typeof base !== "string" ||
+    typeof head !== "string" ||
+    !SHA_40.test(base) ||
+    !SHA_40.test(head)
+  )
+    return undefined;
+  return operation === TREE_OPERATION
+    ? `git/trees/${head}?recursive=1`
+    : `compare/${base}...${head}?per_page=1`;
+}
 
 export function createGraphqlTransport(options: GraphqlTransportOptions): {
   readonly send: SourceTransport;
@@ -109,30 +152,14 @@ export function createGraphqlTransport(options: GraphqlTransportOptions): {
     budgetKey,
     priority,
   }) => {
-    const { owner, name, base, head } = variables;
-    if (
-      source !== "github" ||
-      typeof owner !== "string" ||
-      typeof name !== "string" ||
-      !/^[a-z0-9][a-z0-9-]*$/i.test(owner) ||
-      !/^[a-z0-9._-]+$/i.test(name) ||
-      name === "." ||
-      name === ".." ||
-      typeof base !== "string" ||
-      typeof head !== "string" ||
-      !/^[a-f0-9]{40}$/.test(base) ||
-      !/^[a-f0-9]{40}$/.test(head)
-    )
-      return { kind: "refused", code: "invalid-reply" };
+    const route = githubFileRoute(source, operation, variables);
+    if (route === undefined) return { kind: "refused", code: "invalid-reply" };
+    const { owner, name } = variables;
     const answer = await sendRead(options, {
       key,
       budgetKey,
       priority,
-      url: `https://api.github.com/repos/${owner}/${name}/${
-        operation === TREE_OPERATION
-          ? `git/trees/${head}?recursive=1`
-          : `compare/${base}...${head}?per_page=1`
-      }`,
+      url: `https://api.github.com/repos/${String(owner)}/${String(name)}/${route}`,
       authorization: authorization(source, token()),
       headers: {},
       deadline,
@@ -150,7 +177,11 @@ export function createGraphqlTransport(options: GraphqlTransportOptions): {
     budgetKey,
     priority,
   }) => {
-    if (operation === COMPARE_OPERATION || operation === TREE_OPERATION)
+    if (
+      operation === COMPARE_OPERATION ||
+      operation === TREE_OPERATION ||
+      operation === BLOB_OPERATION
+    )
       return githubFiles({
         operation,
         query,

@@ -48,6 +48,11 @@ export type {
   SourceTransport,
 } from "./read.ts";
 export {
+  createRepoIconStore,
+  type RepoIconStore,
+  type RepoIconStoreOptions,
+} from "./repo-icons.ts";
+export {
   createGithubReader,
   type GithubReader,
   type GithubReaderOptions,
