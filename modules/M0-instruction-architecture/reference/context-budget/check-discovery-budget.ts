@@ -377,22 +377,23 @@ class Corpus {
 function budgetsFrom(
   values: Record<string, string | string[] | boolean | undefined>,
 ): Budgets {
-  // Digits only, checked before conversion: Number() would round
-  // "1.00000000000000001" to 1 and accept "1e3", "0x10" or padded values.
-  const read = (key: string, fallback?: number): number => {
-    const text = String(values[key] ?? fallback);
-    const value = Number(text);
-    if (!/^[1-9][0-9]*$/.test(text) || !Number.isSafeInteger(value))
+  const read = (key: string, fallback: number): number => {
+    const value = Number(values[key] ?? fallback);
+    if (!Number.isSafeInteger(value) || value <= 0)
       throw new Error(`--${key} must be a positive integer`);
     return value;
   };
+  // Digits only, checked before conversion: Number() would round
+  // "1.00000000000000001" to 1 and accept "1e3", "0x10" or padded values.
+  const total = values["agents-total"];
+  if (total !== undefined && !/^[0-9]+$/.test(String(total)))
+    throw new Error("--agents-total must be a positive integer");
   return {
     hard: read("hard", 1024),
     soft: read("soft", 512),
     combined: read("combined", 1536),
     listing: read("listing", 8000),
-    agentsTotal:
-      values["agents-total"] === undefined ? undefined : read("agents-total"),
+    agentsTotal: total === undefined ? undefined : read("agents-total", 0),
     failSoft: values["fail-soft"] === true,
   };
 }

@@ -352,6 +352,10 @@ test.each(["0", "1.5", "1.00000000000000001", "1e3", "0x10", " 7", "invalid"])(
   },
 );
 
+test("the other limits accept what they accepted before --agents-total", () => {
+  expectSpawnExit(run(["--agents", dir(), "--hard", "1e3"]), 0);
+});
+
 test("a nested agent file the measurement does not reach fails the census", () => {
   const root = dir();
   writeFileSync(
@@ -385,5 +389,4 @@ test("a missing directory or no directory is a usage error", () => {
   expectSpawnExit(skills(join(scratch, "absent")), 2);
   expectSpawnExit(run([]), 2);
   expectSpawnExit(skills(dir(), "--hard", "0"), 2);
-  expectSpawnExit(skills(dir(), "--listing", "8000.0000000000001"), 2);
 });
