@@ -1,8 +1,9 @@
 // Scope: which repositories have a source with a fact that the Hub still owes
 // itself: a read that was refused, put off or left half done, and not made good.
 import { sql } from "drizzle-orm/sql";
-import { type Queries, readQuery } from "./connection.ts";
-import { parseStoredJson } from "./records.ts";
+import { first, type Queries, readQuery } from "./connection.ts";
+import { canonicalJson, parseStoredJson } from "./records.ts";
+import type { InventoryScope } from "./source-model.ts";
 import { openGap } from "./source-reads.ts";
 
 export interface GappedSource {
@@ -23,14 +24,26 @@ const text = (name: unknown) => (typeof name === "string" ? name : null);
 
 /** Where the tracker keeps an issue, or the issues that a scan lists. */
 function namespaceOf(item: string): string | null {
-  const [first, , scanned] = names(item);
-  return text(first === "inventory" ? scanned : first);
+  const [head, , scanned] = names(item);
+  return text(head === "inventory" ? scanned : head);
 }
 
 const REPOSITORY = "repo:";
 
 export function sourceGapOperations(db: Queries) {
   return {
+    /** Whether any scan ever listed this scope to its end. */
+    everScanned: (partition: string, scope: InventoryScope): boolean =>
+      readQuery(
+        () =>
+          !!first(
+            db,
+            sql`SELECT 1 FROM event_record WHERE p=${partition} AND family='inventory-scan'
+              AND binding=${canonicalJson({ ...scope })}
+              AND json_extract(body,'$.completedAtMs') IS NOT NULL LIMIT 1`,
+          ),
+      ),
+
     /** Each source with an open gap, once per repository or namespace. */
     gappedSources: (forgeId: string): GappedSource[] =>
       readQuery(() => {

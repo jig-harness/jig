@@ -17,10 +17,11 @@ import {
   inspectChangedWork,
   type PushCandidateEvent,
 } from "./events.ts";
-import type {
-  PushStore,
-  StoredPendingPush,
-  StoredPushSubscription,
+import {
+  type PushStore,
+  type StoredPendingPush,
+  type StoredPushSubscription,
+  subscriptionLapsed,
 } from "./store.ts";
 import type { PushSendOutcome, PushTransport } from "./transport.ts";
 import { signVapidAuthorization, type VapidKeyPair } from "./vapid.ts";
@@ -61,6 +62,8 @@ export interface PushDeliveryOptions {
   readonly repositories: readonly BoundRepository[];
   readonly clock: HubClock;
   readonly coalesceMs?: number;
+  /** How long a device subscribed through a trusted front may stay unseen. */
+  readonly frontTermMs: number;
   readonly onDefect?: (phase: string) => void;
 }
 
@@ -83,8 +86,10 @@ type ViewerEligibility =
 function checkViewerEligibility(
   storage: PushDeliveryStorage,
   sub: StoredPushSubscription,
+  frontTermMs: number,
   nowMs: number,
 ): ViewerEligibility {
+  if (subscriptionLapsed(sub, frontTermMs, nowMs)) return { kind: "invalid" };
   const viewer = storage.findViewer(sub.viewer);
   if (
     viewer?.status !== "active" ||
@@ -536,6 +541,7 @@ export function startPushDelivery(
     transport,
     repositories,
     clock,
+    frontTermMs,
   } = options;
   const coalesceMs = options.coalesceMs ?? DEFAULT_COALESCE_MS;
   const env: InspectionEnv = {
@@ -624,7 +630,12 @@ export function startPushDelivery(
     if (!sub) return;
 
     const nowMs = clock.wallMs();
-    const eligibility = checkViewerEligibility(storage, sub, nowMs);
+    const eligibility = checkViewerEligibility(
+      storage,
+      sub,
+      frontTermMs,
+      nowMs,
+    );
     if (eligibility.kind === "invalid") {
       store.deleteById(sub.subscriptionId);
       return;
@@ -681,6 +692,7 @@ export function startPushDelivery(
           const freshCheck = checkViewerEligibility(
             storage,
             freshSub,
+            frontTermMs,
             freshNow,
           );
           if (freshCheck.kind !== "ok") return false;
@@ -727,11 +739,19 @@ export function startPushDelivery(
   ): Promise<string[]> {
     const dueIds: string[] = [];
     let checked = 0;
-    for (const sub of subs) {
+    for (const { subscriptionId } of subs) {
       checked += 1;
       if (checked % YIELD_EVERY_ITEMS === 0) await yieldTurn();
       if (stopping.signal.aborted) return [];
-      const eligibility = checkViewerEligibility(storage, sub, nowMs);
+      // Read again: the person may have renewed the device since the list.
+      const sub = store.findById(subscriptionId);
+      if (!sub) continue;
+      const eligibility = checkViewerEligibility(
+        storage,
+        sub,
+        frontTermMs,
+        nowMs,
+      );
       if (eligibility.kind === "invalid") {
         store.deleteById(sub.subscriptionId);
         continue;

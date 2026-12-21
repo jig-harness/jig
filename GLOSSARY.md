@@ -4154,7 +4154,8 @@ make, use the entry's term instead.
   probe closes it.
 - <a id="degraded-source"></a>**Degraded source** — a source named in
   `health.degradedSources[]`: a repository or tracker with a read that the
-  Hub still owes itself. [Fleet Health](#fleet-health) shows it as degraded.
+  Hub still owes itself, that it cannot read now, or that it never listed to
+  the end. [Fleet Health](#fleet-health) shows it as degraded.
   An empty list says that no source is short of facts only beside
   `health.hubCircuitBreakers`, which a viewer without `health.read` does not
   get.

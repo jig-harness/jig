@@ -137,4 +137,25 @@ test("a host's last day has what its runs took, also when the last report does n
       tokenSummary: { inputTokens: 100, outputTokens: 10 },
     },
   });
+  const median = () => {
+    const read = metrics();
+    return read.ok ? read.metrics?.medianAttemptDurationMs : undefined;
+  };
+  using db = new Database(f.config.databasePath, { readwrite: true });
+  // A later launch whose exit nobody proved hides no earlier one.
+  db.run(
+    `INSERT INTO effect SELECT p,'launch-later',work_id,attempt_no,?,effect_kind,target_body,digest,
+      expires_ms,status,'{}',consumed_ms+1 FROM effect WHERE reservation=?`,
+    ["8".repeat(32), `launch-${BETA.workId}`],
+  );
+  expect(median()).toBe(2 * MINUTE);
+  // Another run of the attempt shares the event of its last report.
+  db.run(
+    `INSERT INTO observation SELECT p,source,event_id,revision+1,binding,occurred_ms,observed_ms,coverage,
+      work_id,attempt_no,generation,host_id,'another-run',parent_id,external_actor_id,principal_id,
+      json_object('resultKind','proposal','execution',json_object('durationMs',?)),boundary
+      FROM observation WHERE work_id=? AND json_extract(details,'$.resultKind')='terminal'`,
+    [5 * MINUTE, BETA.workId],
+  );
+  expect(median()).toBe(3 * MINUTE);
 });

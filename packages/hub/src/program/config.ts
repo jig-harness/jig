@@ -1,6 +1,10 @@
 import { createPrivateKey, type KeyObject } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { readTrustRoot } from "@jig/protocol/rolling-upgrade";
+import {
+  DEFAULT_PUSH_TERM_DAYS,
+  MAX_PUSH_TERM_DAYS,
+} from "@jig/protocol/web-push";
 import { parseRecoveryConnection } from "../recovery-log/postgres.ts";
 import {
   bindAddress,
@@ -76,6 +80,15 @@ function serviceWorkerOption(value: unknown): boolean {
   return value;
 }
 
+/** Days a device keeps its notices without a visit through the trusted front.
+ * A Hub that trusts no front gives no device a term. */
+function pushTerm(value: unknown, trustsFront: boolean): number {
+  const days = value === undefined ? DEFAULT_PUSH_TERM_DAYS : value;
+  if (!isNonNegativeInteger(days) || days < 1 || days > MAX_PUSH_TERM_DAYS)
+    throw new ConfigurationError("Invalid pushFrontTermDays");
+  return trustsFront ? days : 0;
+}
+
 const HOUR = 3_600_000;
 
 /** The keys whose signed release files this Hub believes. A Hub that names none
@@ -110,6 +123,7 @@ function splitFields(value: unknown) {
     connectors,
     dashboardApprovalHosts,
     serviceWorker,
+    pushFrontTermDays,
     rollout,
     ...input
   } = value as Record<string, unknown>;
@@ -129,6 +143,7 @@ function splitFields(value: unknown) {
     recoveryFields,
     dashboardApprovalHosts: dashboardHosts(dashboardApprovalHosts),
     serviceWorker: serviceWorkerOption(serviceWorker),
+    pushFrontTermDays: pushTerm(pushFrontTermDays, trustsFront),
     rollout: readRollout(rollout),
     trustsFront,
   };
@@ -143,6 +158,7 @@ function readBase(value: unknown) {
     trustsFront,
     dashboardApprovalHosts,
     serviceWorker,
+    pushFrontTermDays,
     rollout,
   } = splitFields(value);
   exact(input, [
@@ -213,6 +229,7 @@ function readBase(value: unknown) {
     shutdownMs,
     sources,
     dashboardApprovalHosts,
+    pushFrontTermDays,
     rollout,
     connectors,
     server: {

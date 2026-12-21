@@ -395,4 +395,25 @@ test("a host's last day is in Health and in its capacity, and is read once a min
   expect((await lastDay())?.slotUtilizationPct).toBe(50);
   scratch.advance(30_000);
   expect((await lastDay())?.slotUtilizationPct).toBeCloseTo(100 / 3);
+
+  // How busy the host was tells of work that this viewer may not see. No
+  // command grants this scope yet, but the protocol has it.
+  await hub.admin.allowViewer({
+    ...terms,
+    capabilities: ["work.read", "health.read"],
+    fleetScope: "owned" as "all",
+  });
+  const listed = await ask(
+    hub,
+    "feed",
+    "/feed/fleet/hosts",
+    asAlice,
+    frame("host.capacity", {}),
+  );
+  expect(listed).toMatchObject({
+    payload: { items: [{ hostId: host.hostId, usedSlots: 0 }] },
+  });
+  expect(
+    (listed.payload as unknown as { items: object[] }).items[0],
+  ).not.toHaveProperty("metrics24h");
 });

@@ -179,7 +179,8 @@ export function createHostCapacity({
         all,
         activeAttemptCount,
       );
-      const metrics24h = metricsOf(access, hostId);
+      // The slots in use tell of all the host's work, also what is hidden here.
+      const metrics24h = all ? metricsOf(access, hostId) : null;
       const common = {
         hostId,
         displayName: displayName(hostId, label ?? host.label),
