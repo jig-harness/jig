@@ -7,6 +7,26 @@ export interface Route {
   readonly tier?: RunnerTier;
 }
 
+export function stageOf(targetKind: string, actionKind: string): RunnerStage {
+  if (targetKind === "pickup" || targetKind === "followup") return targetKind;
+  return actionKind === "review.respond" ? "review" : "repair";
+}
+
+export function choiceReason(
+  runner: Runner | undefined,
+  route: Route,
+  decision: string,
+  passed: readonly string[],
+): string {
+  const work = route.tier ? `${route.tier} pickup` : route.stage;
+  if (!runner)
+    return `No runner is available for ${work}${passed.length ? ` because ${passed.join(", ")}` : ""}.`;
+  const start = `Chose ${runner.name} for ${work} ${decision}`;
+  if (!passed.length) return `${start}.`;
+  const reason = `${start} (${passed.join(", ")}).`;
+  return reason.length <= 128 ? reason : `${reason.slice(0, 125)}…).`;
+}
+
 export function routingEnabled(runner: Runner): boolean {
   return [runner.stages, runner.tiers, runner.stageCaps, runner.weight].some(
     (field) => field !== undefined,

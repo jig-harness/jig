@@ -499,7 +499,7 @@ test.skipIf(isSkipped)(
       const [repair, pickup] = host.runners;
       host.runners = [
         { ...pickup, stages: ["pickup"] },
-        { ...repair, stages: ["repair"] },
+        { ...repair, stages: ["repair", "review"] },
         { ...pickup, name: "followup", stages: ["followup"] },
       ];
       writeFileSync(hostFile, JSON.stringify(host));
@@ -531,7 +531,7 @@ test.skipIf(isSkipped)(
         const roundStart = await world.event("started", PULL);
         expect(roundStart).toMatchObject({ runner: "unsigned" });
         const choice =
-          "Chose unsigned for repair by list order (claude does not serve repair, followup does not serve repair).";
+          "Chose unsigned for review by list order (claude does not serve review, followup does not serve review).";
         expect(roundStart).toMatchObject({ reason: choice });
         await world.says(choice);
         const [snapshot = "{}"] = world.snapshots();

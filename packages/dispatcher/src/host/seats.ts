@@ -4,6 +4,7 @@
 // host's limit.
 import type { HostConfig, Runner, RunnerStage } from "./config.ts";
 import {
+  choiceReason,
   outsideRoute,
   type Route,
   routingEnabled,
@@ -86,14 +87,10 @@ export function openSeats(
         : weighted
           ? `by weighted turn (weight ${runner?.weight ?? 1})`
           : "by list order";
-    const work = route.tier ? `${route.tier} pickup` : route.stage;
-    const reason = runner
-      ? `Chose ${runner.name} for ${work} ${decision}${passed.length ? ` (${passed.join(", ")})` : ""}.`
-      : `No runner is available for ${work}${passed.length ? ` because ${passed.join(", ")}` : ""}.`;
     return {
       runner,
       eligible,
-      reason: reason.length <= 128 ? reason : `${reason.slice(0, 126)}….`,
+      reason: choiceReason(runner, route, decision, passed),
     };
   }
 

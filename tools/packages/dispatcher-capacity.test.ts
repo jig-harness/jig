@@ -470,9 +470,12 @@ describe.skipIf(noIsolation)("several attempts at once", () => {
     );
 
     test(
-      "a complex pickup passes over runners that only serve simpler work",
+      "the base's routing rules distinguish a simple pickup and an overflow complexity label",
       async () => {
-        await using world = await openExecutionHost(suite, "complex-pickup");
+        await using world = await openExecutionHost(suite, "complex-pickup", {
+          ".config/jig.yaml":
+            "issue_tracker:\n  facets:\n    type: {store: label}\nrouting:\n  complex_flags: [route-complex]\n",
+        });
         world.configure(
           {},
           {
@@ -490,19 +493,31 @@ describe.skipIf(noIsolation)("several attempts at once", () => {
         );
         const loop = world.start();
         await loop.event("following");
+        const labels = ["task", "size:s"];
+        const overflow = Array.from({ length: 64 }, (_, n) => `a-${n}`);
+        await world.offer({ item: 21, offerId: hex("1"), labels });
         await world.offer({
-          item: 21,
-          offerId: hex("1"),
-          labels: ["route-complex"],
+          item: 22,
+          offerId: hex("2"),
+          labels: [...labels, ...overflow, "route-complex"],
         });
+        await eventually(
+          "both runner choices",
+          () => models(world).length === 2,
+        );
+        expect(models(world)).toEqual([
+          [workIdOf(21), 1, "claude-sonnet-5-5"],
+          [workIdOf(22), 1, "claude-sonnet-5-5"],
+        ]);
         expect(await loop.event("started")).toMatchObject({
           workId: workIdOf(21),
-          runner: "frontier",
-          reason: expect.stringContaining(
-            "simple does not serve complex pickups",
-          ),
+          runner: "simple",
         });
-        expect(models(world)).toHaveLength(1);
+        await eventually("the complex runner started", async () =>
+          (await Bun.file(world.path("events-0.jsonl")).text()).includes(
+            "Chose frontier for complex pickup",
+          ),
+        );
       },
       SLOW,
     );

@@ -53,6 +53,7 @@ interface ForgeIssue {
   readonly labels: readonly (string | { readonly name?: string })[];
   readonly pull_request?: object;
   readonly comments?: number;
+  readonly type?: { readonly name?: unknown } | null;
 }
 
 const isLabel = (value: unknown): value is ForgeIssue["labels"][number] =>
@@ -85,6 +86,7 @@ export async function readIssue(
 ): Promise<{
   readonly issue: Issue;
   readonly labels: readonly string[];
+  readonly nativeType: string | null;
   readonly comments: number;
 }> {
   if (!/^[1-9][0-9]{0,7}$/.test(itemId))
@@ -120,5 +122,50 @@ export async function readIssue(
     title: clip(shown.title, TITLE_LIMIT) || "(no title)",
     body: clip(shown.body ?? "", BODY_LIMIT, CUT),
   };
-  return { issue, labels, comments: Number(shown.comments ?? 0) };
+  const nativeType =
+    typeof shown.type?.name === "string" ? shown.type.name : null;
+  return { issue, labels, nativeType, comments: Number(shown.comments ?? 0) };
+}
+
+/** Raw organization-field names and option values for the same issue. */
+export async function readIssueFields(
+  gh: string,
+  repo: string,
+  itemId: string,
+  limits: Parameters<typeof readIssue>[3],
+): Promise<Readonly<Record<string, string>>> {
+  const output = await runTool(
+    gh,
+    [
+      "api",
+      "--method",
+      "GET",
+      `repos/${repo}/issues/${itemId}/issue-field-values?per_page=100`,
+    ],
+    limits,
+  );
+  const fields = parsed(output);
+  if (!Array.isArray(fields))
+    throw new ToolFailed("The forge's issue fields cannot be read");
+  return Object.fromEntries(
+    fields.flatMap((field: unknown) => {
+      if (
+        !field ||
+        typeof field !== "object" ||
+        !("issue_field_name" in field) ||
+        typeof field.issue_field_name !== "string"
+      )
+        return [];
+      const option =
+        "single_select_option" in field
+          ? field.single_select_option
+          : undefined;
+      return option &&
+        typeof option === "object" &&
+        "name" in option &&
+        typeof option.name === "string"
+        ? [[field.issue_field_name, option.name]]
+        : [];
+    }),
+  );
 }

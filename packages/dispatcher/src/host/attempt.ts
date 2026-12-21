@@ -1,13 +1,7 @@
 // Scope: one offer, from asking whether this host may run it to giving its
 // lease back. Every step is on disk before it is taken (slot.ts). The launch
 // itself goes through the effect ledger, which never hands it over twice.
-import {
-  mkdirSync,
-  mkdtempSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdirSync, mkdtempSync, renameSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type {
@@ -41,17 +35,17 @@ import {
   type FollowupTarget,
   readMerge,
 } from "./followup.ts";
-import { type Issue, readOpenIssue, readOpenIssueWithLabels } from "./issue.ts";
-import { keepLease, type KeptLease, pause } from "./lease.ts";
 import {
-  type Group,
-  openGroup,
-  ProgramFailed,
-  runTool,
-  ToolFailed,
-} from "./process.ts";
+  type Issue,
+  readIssueFields,
+  readOpenIssue,
+  readOpenIssueWithLabels,
+} from "./issue.ts";
+import { keepLease, type KeptLease, pause } from "./lease.ts";
+import { type Group, openGroup, ProgramFailed, ToolFailed } from "./process.ts";
 import { PROCEDURES, roundOf, roundReader } from "./round.ts";
-import { outsideRoute, type Route } from "./runner-choice.ts";
+import { tierOf } from "./pickup-tier.ts";
+import { outsideRoute, type Route, stageOf } from "./runner-choice.ts";
 import type { Runners } from "./runners.ts";
 import type { Seat, Seats } from "./seats.ts";
 import type { Offer, Slot, Slots } from "./slot.ts";
@@ -280,49 +274,16 @@ export function hostAttempts(
     }
   }
 
-  async function tierOf(
-    repo: string,
-    baseSha: string,
-    issue: Issue,
-    signal: AbortSignal,
-  ): Promise<NonNullable<Route["tier"]>> {
-    const clone = config.repositories[repo];
-    if (!clone) return "complex";
-    const root = mkdtempSync(join(tmpdir(), "jig-route-"));
-    const workspace = attemptWorkspace(config.git, clone, root, []);
-    try {
-      const checkout = await workspace.checkout(baseSha, signal);
-      const input = join(root, "issue.json");
-      writeFileSync(input, JSON.stringify(issue), { mode: 0o600 });
-      const output = await runTool(
-        config.harness.program,
-        ["skill", "--cwd", checkout, "do-item", "determine_route", input],
-        { signal, timeoutMs: READ_MS, env: { JIG_CONSUMER_ROOT: checkout } },
-      );
-      const result: unknown = JSON.parse(output);
-      const tier =
-        result && typeof result === "object" && "tier" in result
-          ? result.tier
-          : undefined;
-      return tier === "simple" || tier === "standard" ? tier : "complex";
-    } catch (error) {
-      if (!(error instanceof ProgramFailed || error instanceof SyntaxError))
-        throw error;
-      return "complex";
-    } finally {
-      await workspace.remove();
-    }
-  }
-
   /** Select from the issue's pin and the same route facts used by do-item. */
   async function wishOf({
     offerId,
     workId,
     repo,
     target,
+    actionKind,
   }: Offer): Promise<{ wish: string | undefined; route: Route }> {
     if (target.targetKind !== "pickup") {
-      const stage = target.targetKind === "followup" ? "followup" : "repair";
+      const stage = stageOf(target.targetKind, actionKind);
       return { wish: undefined, route: { stage } };
     }
     const previous = wishes.get(offerId);
@@ -332,19 +293,28 @@ export function hostAttempts(
     const source = linear
       ? await linear
           .readIssue(workId, repo, limits, { openOnly: true })
-          .then((issue) => ({ issue, labels: issue.labels }))
+          .then((issue) => ({ issue, labels: issue.labels, nativeType: null }))
       : await readOpenIssueWithLabels(config.gh, repo, target.itemId, limits);
-    const { issue, labels } = source;
+    const { issue, labels, nativeType } = source;
     const named = labels
       .filter((label) => label.startsWith(NAMES_RUNNER))
       .map((label) => label.slice(NAMES_RUNNER.length));
     const [wish] = named;
     if (named.length > 1)
       throw new ProgramFailed("The issue names more than one runner");
-    const tier =
-      issue && config.runners.some(({ tiers }) => tiers !== undefined)
-        ? await tierOf(repo, target.baseSha, issue, shutdown)
-        : undefined;
+    const tier = config.runners.some(({ tiers }) => tiers !== undefined)
+      ? await tierOf(
+          config,
+          repo,
+          target.baseSha,
+          { ...issue, labels: [...labels], nativeType },
+          () =>
+            linear
+              ? Promise.resolve({})
+              : readIssueFields(config.gh, repo, target.itemId, limits),
+          shutdown,
+        )
+      : undefined;
     const route: Route = { stage: "pickup", ...(tier ? { tier } : {}) };
     if (wish !== undefined) {
       const runner = config.runners.find(
@@ -691,6 +661,9 @@ export function hostAttempts(
           try {
             order = orderOf(frozen, seat.runner());
             group = openGroup(`attempt-${leaseId}`);
+            // Charge the turn before any worker can start, even if the host
+            // dies during the launch and the ledger must recover it.
+            seat.started();
             session = await startHarness(
               config.harness,
               rootOf(grant),
@@ -707,7 +680,6 @@ export function hostAttempts(
             slot.write({ phase: "launched", offer, grant, process: name });
           const startedAtMs = clock.now();
           mismatch = await session.handshake(workflow);
-          seat.started();
           return {
             applied: {
               kind: "launch-started",
