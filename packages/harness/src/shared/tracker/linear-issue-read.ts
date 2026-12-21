@@ -1,6 +1,9 @@
 import { record } from "./linear-shapes.ts";
 import { LinearApiError, type LinearTransport } from "./linear-transport.ts";
 
+export const ISSUE_ID_QUERY = `
+query TrackerIssueId($id: String!) { issue(id: $id) { id team { id key } } }`;
+
 export const ARCHIVE_STATUS_QUERY = `query TrackerIssueArchiveStatus($id: String!) {
   issue(id: $id) { archivedAt }
 }`;

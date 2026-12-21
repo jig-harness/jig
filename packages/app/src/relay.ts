@@ -20,6 +20,11 @@ import { ViewerProtocol } from "./protocol.ts";
 import { QueueView } from "./queue-view.ts";
 import { relayHref, relayRoute, type Section } from "./routes.ts";
 import { destinations } from "./shortcuts.ts";
+import {
+  clearDashboardServiceWorkerCache,
+  registerDashboardServiceWorker,
+  updateDashboardServiceWorker,
+} from "./sw-register.ts";
 import { onWake } from "./wake.ts";
 import { WorkActions } from "./work-actions.ts";
 import { WorkDetail } from "./work-detail.ts";
@@ -394,13 +399,15 @@ function mountRelay(
     const prior = state;
     state = next;
     bindCredentials();
-    if (next.scopeEpoch !== prior.scopeEpoch) {
+    const scopeChanged = next.scopeEpoch !== prior.scopeEpoch;
+    if (scopeChanged) {
       palette.clear();
       const clear = relayHref(route.section);
       history.replaceState(history.state, "", clear);
       route = relayRoute(clear);
       rebuild();
     }
+    syncWorkerAfterState(prior, next, scopeChanged);
     palette.update(
       next,
       prior.dataVersion !== next.dataVersion || prior.phase !== next.phase,
@@ -493,5 +500,22 @@ function mountRelay(
   };
 }
 
+function syncWorkerAfterState(
+  prior: LiveState,
+  next: LiveState,
+  scopeChanged: boolean,
+): void {
+  const dropped = next.phase === "unavailable" && prior.phase !== "unavailable";
+  if (scopeChanged || dropped) void clearDashboardServiceWorkerCache();
+  if (
+    next.phase === "unavailable" &&
+    next.problem?.includes("(version-incompatible)")
+  )
+    void updateDashboardServiceWorker();
+}
+
 const root = document.getElementById("relay");
-if (root) mountRelay(root);
+if (root) {
+  mountRelay(root);
+  registerDashboardServiceWorker();
+}

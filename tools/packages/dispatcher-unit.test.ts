@@ -588,7 +588,7 @@ describe("a runner that cannot work", () => {
     });
     expect(await seen.ready(runner, signal)).toBeDefined();
     expect(readFileSync(asked, "utf8")).toBe(env);
-    expect(said).toEqual(["quota-unread"]);
+    expect(said).toEqual(["runner-limits-unavailable", "quota-unread"]);
     expect([readFileSync(file, "utf8"), statSync(file).mtimeMs]).toEqual(
       before,
     );

@@ -637,6 +637,15 @@
         "updatedAtMs": {
           "$ref": "common.schema.json#/$defs/epochMs"
         },
+        "agentStartedAtMs": {
+          "$ref": "common.schema.json#/$defs/epochMs"
+        },
+        "agentEndedAtMs": {
+          "$ref": "common.schema.json#/$defs/epochMs"
+        },
+        "approvalAskedAtMs": {
+          "$ref": "common.schema.json#/$defs/epochMs"
+        },
         "priority": {
           "oneOf": [
             {

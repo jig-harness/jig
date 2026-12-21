@@ -178,6 +178,9 @@ export interface HostPorts {
   readonly finish: (finished: Finished) => Promise<void>;
   /** Why this host could not publish the work of an offer, or undefined. */
   readonly refuses?: (offer: Offer) => string | undefined;
+  /** Whether the next process of this host can publish a result that this one
+   * leaves behind. */
+  readonly outlives?: (held: Pick<Finished, "offer" | "grant">) => boolean;
   /** An attempt is over for this host, however it ended. */
   readonly over?: (grant: Grant) => void;
   /** A refused conflict can be reported once any admitted launch is burned. */
@@ -824,13 +827,14 @@ export function hostAttempts(
     return undefined;
   }
 
-  /** Carry out a granted attempt, and say how its lease ends. */
+  /** Carry out a granted attempt, and say how its lease ends. Undefined when
+   * the next process of this host carries its publication on. */
   async function work(
     claimed: Claimed,
     ledger: LaunchLedger,
     halt: Halt,
     lease: KeptLease,
-  ): Promise<ReleaseReason> {
+  ): Promise<ReleaseReason | undefined> {
     const { offer, grant, seat } = claimed;
     const { signal } = halt;
     const { workId, attempt } = grant;
@@ -919,9 +923,9 @@ export function hostAttempts(
         obstacle,
         recheck,
       });
-    if (signal.aborted)
-      return signal.reason === "host-shutdown" ? "host-shutdown" : "stopped";
-    return "completed";
+    if (!signal.aborted) return "completed";
+    if (signal.reason !== "host-shutdown") return "stopped";
+    return ports.outlives?.({ offer, grant }) ? undefined : "host-shutdown";
   }
 
   /** Carry out a claimed attempt and give its lease back. */
@@ -940,7 +944,7 @@ export function hostAttempts(
     const kept = keepLease(hub, clock, grant, stop);
 
     async function run() {
-      let reason: ReleaseReason = "refused-before-launch";
+      let reason: ReleaseReason | undefined = "refused-before-launch";
       {
         await using lease = kept;
         try {
@@ -952,7 +956,10 @@ export function hostAttempts(
           shutdown.removeEventListener("abort", onShutdown);
         }
       }
-      await release(slot, offer, grant, reason);
+      // The slot stays on disk, where the next process finds it.
+      if (reason) await release(slot, offer, grant, reason);
+      else
+        log("left-waiting", { workId: grant.workId, attempt: grant.attempt });
       seat.leave();
     }
     return { renewNow: kept.renewNow, ended: run() };
