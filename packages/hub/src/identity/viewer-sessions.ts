@@ -103,6 +103,7 @@ export async function viewerSessions(context: IdentityContext) {
       instanceId,
       audience: "browser",
       ...(grant.forgeLogin ? { forgeLogin: grant.forgeLogin } : {}),
+      ...(grant.forgeLogins ? { forgeLogins: grant.forgeLogins } : {}),
       principalId,
       principalKind,
       grantRevision,

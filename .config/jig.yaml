@@ -207,6 +207,12 @@ do_item:
       "area:modules": modules
 pull_requests:
   merge:
+    # No separate Jig check before a merge that a person asks for in the
+    # dashboard: the check's runner (#4022) is not built, so a required one
+    # would never answer. GitHub's required checks and settled review threads
+    # stay necessary. The Hub reads this from the branch a pull request merges
+    # into.
+    check: none
     protected_paths:
       - ".github/**"
       - "plugin/hooks/**"

@@ -3,7 +3,7 @@ import type {
   PublisherMergeRequest,
 } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
-import type { ViewerAccess } from "../core/viewer/ports.ts";
+import { forgeLoginFor, type ViewerAccess } from "../core/viewer/ports.ts";
 import {
   changed,
   type Decision,
@@ -107,7 +107,7 @@ function requester(
     grant?.status !== "active" ||
     grant.principalKind !== "human" ||
     grant.expiresAtMs <= nowMs ||
-    grant.forgeLogin !== record.wish.askedBy ||
+    forgeLoginFor(grant, record.repoId) !== record.wish.askedBy ||
     !grant.repositories.includes(record.repoId) ||
     !grant.capabilities.includes("work.merge")
   )

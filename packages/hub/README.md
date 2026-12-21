@@ -1474,7 +1474,17 @@ there as `:40`. The commands take the name.
 
 Grant `work.merge` explicitly to a human by adding it to `capabilities` and
 setting `forgeLogin` in the scope file to their GitHub login. The login is
-recorded with the grant. Upgrade dashboard readers before granting the new
+recorded with the grant. A person with another login for some repository owners
+names one for each owner in `forgeLogins` instead, in lower case:
+
+```json
+"forgeLogins": { "acme": "alice", "acme-labs": "alice-labs" }
+```
+
+A merge is asked for, checked and recorded under the login for the owner of its
+repository, and that login needs write access there. With `work.merge`, an
+owner of the scope's repositories without a login is refused. Another login for
+an owner ends the merges asked for under the old one. Upgrade dashboard readers before granting the new
 capability. Existing grants keep their original capabilities on upgrade. When
 adding the capability to an existing grant, include all the scope values the
 person should keep. CLI and MCP

@@ -527,11 +527,21 @@ test.skipIf(isSkipped).each(recoveryCuts)(
               )
                 return;
               heldAfterAdmission = true;
-              const expiry = world.leaseExpiry(issue);
               await world.control("hold", issue);
-              await eventually(
+              // Wait for a post-hold renewal to commit, then a second one so
+              // the dispatcher's sequential renewal loop has certainly applied
+              // the held reply before this forge read returns.
+              const afterHold = world.leaseExpiry(issue);
+              const firstHeld = await eventually(
                 "the dispatcher renews the held lease",
-                () => world.leaseExpiry(issue) > expiry,
+                () => {
+                  const next = world.leaseExpiry(issue);
+                  return next > afterHold ? next : false;
+                },
+              );
+              await eventually(
+                "the dispatcher applies the held lease renewal",
+                () => world.leaseExpiry(issue) > firstHeld,
               );
             };
             await world.control("release", issue);

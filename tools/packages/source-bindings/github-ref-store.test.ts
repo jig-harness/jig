@@ -142,12 +142,34 @@ describe("reading the history", () => {
     );
   });
 
+  test("a cold verification with a dozen 500 ms GitHub reads succeeds without extra requests", async () => {
+    const registry = githubRegistry();
+    seed(registry.repository, longHistory(3));
+    registry.fake.hook = (_request, serve) => {
+      registry.clock.advance(500);
+      return serve();
+    };
+    const reader = bindings(registry, registry.store());
+    expect(await reader.verify(SUBJECT)).toMatchObject({
+      mode: "managed",
+      pinnedInstanceId: "hub-a",
+    });
+    expect(registry.fake.requests).toHaveLength(13);
+    // Warm re-verification with unchanged head costs only protection + ref.
+    registry.fake.requests.length = 0;
+    expect(await reader.verify(SUBJECT)).toMatchObject({
+      mode: "managed",
+      pinnedInstanceId: "hub-a",
+    });
+    expect(registry.fake.requests).toHaveLength(6);
+  });
+
   test("a history too long for one pass is refused, and the next pass goes on from what was read", async () => {
     const registry = githubRegistry();
     seed(registry.repository, longHistory(450));
     registry.fake.hook = (request, serve) => {
       if (request.operation === "JigRegistryHistory")
-        registry.clock.advance(1_200);
+        registry.clock.advance(3_500);
       return serve();
     };
     const reader = bindings(registry, registry.store());

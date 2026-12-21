@@ -262,7 +262,7 @@ export function createPickups(options: PickupOptions) {
 
   /** The repositories and Linear teams with a marked issue that are bound to
    * this Hub, and whether a binding could not be verified now. */
-  async function bindings({ candidates }: Looked) {
+  async function bindings({ candidates }: Looked, signal: AbortSignal) {
     const wantedRepos = new Set(
       candidates.map(
         ({ names, issue }) => names.resolve(issue.item.item).repository,
@@ -270,14 +270,18 @@ export function createPickups(options: PickupOptions) {
     );
     const served = new Set<GithubRepository>();
     let unsure = false;
-    for (const repository of wantedRepos) {
-      const answer = await source.scope.check(
-        repositorySubject(source, repository),
-        true,
-      );
-      if (answer.kind === "served") served.add(repository);
-      unsure ||= answer.kind === "unavailable";
-    }
+    // Side by side, so one slow repository holds the others no longer than its own pass.
+    await Promise.all(
+      [...wantedRepos].map(async (repository) => {
+        const answer = await source.scope.check(
+          repositorySubject(source, repository),
+          true,
+          signal,
+        );
+        if (answer.kind === "served") served.add(repository);
+        unsure ||= answer.kind === "unavailable";
+      }),
+    );
     const servedTeams = new Set<string>();
     if (linear) {
       const wantedTeams = new Set(
@@ -288,24 +292,27 @@ export function createPickups(options: PickupOptions) {
       const targetByTeam = new Map(
         linear.teams.map((t) => [t.teamId, t.repository]),
       );
-      for (const teamId of wantedTeams) {
-        const answer = await source.scope.check(
-          trackerSubject(linear.organizationId, teamId),
-          true,
-        );
-        const targetRepo = targetByTeam.get(teamId);
-        if (
-          answer.kind === "served" &&
-          targetRepo !== undefined &&
-          trackerBindingMatchesRepository(
-            answer.trackerBinding,
-            source.forgeId,
-            targetRepo,
+      await Promise.all(
+        [...wantedTeams].map(async (teamId) => {
+          const answer = await source.scope.check(
+            trackerSubject(linear.organizationId, teamId),
+            true,
+            signal,
+          );
+          const targetRepo = targetByTeam.get(teamId);
+          if (
+            answer.kind === "served" &&
+            targetRepo !== undefined &&
+            trackerBindingMatchesRepository(
+              answer.trackerBinding,
+              source.forgeId,
+              targetRepo,
+            )
           )
-        )
-          servedTeams.add(teamId);
-        unsure ||= answer.kind === "unavailable";
-      }
+            servedTeams.add(teamId);
+          unsure ||= answer.kind === "unavailable";
+        }),
+      );
     }
     return { served, servedTeams, unsure };
   }
@@ -425,7 +432,7 @@ export function createPickups(options: PickupOptions) {
     const choice = hostChoice(storage, clock.wallMs());
     await readBlockers(look(choice), signal);
     const looked = look(choice);
-    const { served, servedTeams, unsure } = await bindings(looked);
+    const { served, servedTeams, unsure } = await bindings(looked, signal);
     const scope = choice.servedRepositories();
     const granted = new Set(
       repositories.filter((repository) => scope.has(repoName(repository))),

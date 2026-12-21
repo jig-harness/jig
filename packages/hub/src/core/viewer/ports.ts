@@ -28,9 +28,30 @@ export type ViewerAudience = "cli" | "mcp";
 export type FleetScope = ViewerHelloReply["payload"]["fleetScope"];
 export type TokenClass = ViewerTokenIssuedReply["payload"]["tokenClass"];
 
-/** Current Directory grant. The digest covers scoped membership beyond repository IDs. */
-export interface LiveViewerGrant {
+/** The person's forge login, as recorded with the grant: one for every
+ * repository, or one for each repository owner (lower case), never both. */
+export interface ForgeLogins {
   forgeLogin?: string;
+  forgeLogins?: Readonly<Record<string, string>>;
+}
+
+/** The owner part of `owner/name`. */
+export const repositoryOwner = (repoId: string) =>
+  repoId.slice(0, repoId.indexOf("/"));
+
+/** The person's login for a repository. An owner without one has none, whatever
+ * the logins for other owners are. */
+export function forgeLoginFor(
+  { forgeLogin, forgeLogins }: ForgeLogins,
+  repoId: string,
+): string | undefined {
+  if (!forgeLogins) return forgeLogin;
+  const owner = repositoryOwner(repoId);
+  return Object.hasOwn(forgeLogins, owner) ? forgeLogins[owner] : undefined;
+}
+
+/** Current Directory grant. The digest covers scoped membership beyond repository IDs. */
+export interface LiveViewerGrant extends ForgeLogins {
   principalId: string;
   principalKind: "human" | "service";
   grantRevision: number;
@@ -136,9 +157,9 @@ export interface ViewerTokenDirectory {
   ): Promise<ViewerResult<T>>;
 }
 
-export interface ViewerAccess {
-  /** Forge attribution for a browser session, from its current grant. */
-  forgeLogin?: string;
+/** The logins are the forge attribution of a browser session, from its current
+ * grant. */
+export interface ViewerAccess extends ForgeLogins {
   instanceId: string;
   principalId: string;
   principalKind: "human" | "service";

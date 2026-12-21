@@ -52,6 +52,7 @@ export function viewerAdministration(
     async allowViewer(request: {
       readonly viewer: string;
       readonly forgeLogin?: string;
+      readonly forgeLogins?: Readonly<Record<string, string>>;
       readonly capabilities: readonly ViewerCapability[];
       readonly repositories: readonly string[];
       readonly fleetScope: Extract<FleetScope, "none" | "all">;

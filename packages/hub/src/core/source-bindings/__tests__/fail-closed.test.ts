@@ -2,10 +2,12 @@ import { describe, expect, test } from "bun:test";
 import { sha256Hex } from "../digest.ts";
 import { RegistryDeniedError } from "../git-ref-store.ts";
 import { MemoryGitRefStore } from "../memory-git-ref-store.ts";
+import { createSourceBindings } from "../service.ts";
 import {
   append,
   BRANCH,
   delegate,
+  LOCATION,
   manualClock,
   REPO,
   REPO_PATH,
@@ -118,12 +120,12 @@ describe("missing history and denied lookups fail closed (403 authority-unverifi
     );
   });
 
-  test("the deadline bounds a verification", async () => {
+  test("the pass deadline bounds a verification", async () => {
     const store = await withHistory([recordText()]);
     const clock = manualClock();
     const slow = delegate(store, {
       readFile: (oid, path) => {
-        clock.advance(2_000);
+        clock.advance(3_000);
         return store.readFile(oid, path);
       },
     });
@@ -133,6 +135,161 @@ describe("missing history and denied lookups fail closed (403 authority-unverifi
     expect(await service(store, clock).verify(REPO)).toMatchObject({
       mode: "managed",
     });
+  });
+
+  test("a single slow read is refused at the per-read deadline even within the pass budget", async () => {
+    const store = await withHistory([recordText()]);
+    const clock = manualClock();
+    const slowRead = delegate(store, {
+      readRef: (branch) => {
+        clock.advance(5_001);
+        return store.readRef(branch);
+      },
+    });
+    expect(await service(slowRead, clock).verify(REPO)).toMatchObject(
+      refused("deadline-passed"),
+    );
+  });
+
+  test("a timed-out non-denial failure classifies as deadline-passed, while a denial stays registry-denied", async () => {
+    const store = await withHistory([recordText()]);
+    const clock = manualClock();
+    const timedOutFailure = delegate(store, {
+      readRef: () => {
+        clock.advance(5_001);
+        return Promise.reject(new Error("timed out"));
+      },
+    });
+    expect(await service(timedOutFailure, clock).verify(REPO)).toMatchObject(
+      refused("deadline-passed"),
+    );
+    const slowDenial = delegate(store, {
+      readRef: () => {
+        clock.advance(5_001);
+        return Promise.reject(new RegistryDeniedError("forbidden"));
+      },
+    });
+    expect(await service(slowDenial, clock).verify(REPO)).toMatchObject(
+      refused("registry-denied"),
+    );
+  });
+
+  test("an explicit larger pass deadline still enforces the per-read deadline unless overridden", async () => {
+    const store = await withHistory([recordText()]);
+    const clock = manualClock();
+    const slowRead = delegate(store, {
+      readRef: (branch) => {
+        clock.advance(5_001);
+        return store.readRef(branch);
+      },
+    });
+    const bindings = createSourceBindings({
+      store: slowRead,
+      location: LOCATION,
+      nowMs: clock.nowMs,
+      deadlineMs: 60_000,
+    });
+    expect(await bindings.verify(REPO)).toMatchObject(
+      refused("deadline-passed"),
+    );
+  });
+
+  test("a stopped verification reads nothing after the read it was in", async () => {
+    const store = await withHistory([recordText()]);
+    const stop = new AbortController();
+    let reads = 0;
+    const stopping = delegate(store, {
+      readRef: (branch) => {
+        reads += 1;
+        stop.abort();
+        return store.readRef(branch);
+      },
+      readCommit: (oid) => {
+        reads += 1;
+        return store.readCommit(oid);
+      },
+    });
+    expect(await service(stopping).verify(REPO, stop.signal)).toMatchObject(
+      refused("stopped"),
+    );
+    expect(reads).toBe(1);
+  });
+
+  test("a stop ends a verification whose read never settles", async () => {
+    const store = await withHistory([recordText()]);
+    const stop = new AbortController();
+    const hung = delegate(store, {
+      readRef: () => {
+        queueMicrotask(() => stop.abort());
+        return new Promise<never>(() => {});
+      },
+    });
+    expect(await service(hung).verify(REPO, stop.signal)).toMatchObject(
+      refused("stopped"),
+    );
+  });
+
+  test("a read that stops the pass and throws at once leaves no unhandled rejection", async () => {
+    const store = await withHistory([recordText()]);
+    const stop = new AbortController();
+    const throwing = delegate(store, {
+      readRef: () => {
+        stop.abort();
+        throw new Error("the store closed");
+      },
+    });
+    let unhandled = 0;
+    const count = () => {
+      unhandled += 1;
+    };
+    process.on("unhandledRejection", count);
+    try {
+      expect(await service(throwing).verify(REPO, stop.signal)).toMatchObject(
+        refused("stopped"),
+      );
+      await Bun.sleep(5);
+      expect(unhandled).toBe(0);
+    } finally {
+      process.off("unhandledRejection", count);
+    }
+  });
+
+  test("a pass of a dozen reads at 500 ms each verifies within its pass deadline", async () => {
+    const first = recordText();
+    const second = await next(first, {
+      authorityGeneration: 2,
+      updatedAtMs: START_MS + 1,
+    });
+    const store = await withHistory([first, second]);
+    const clock = manualClock();
+    let reads = 0;
+    const metered = delegate(store, {
+      protection: (branch) => {
+        reads += 1;
+        clock.advance(500);
+        return store.protection(branch);
+      },
+      readRef: (branch) => {
+        reads += 1;
+        clock.advance(500);
+        return store.readRef(branch);
+      },
+      readCommit: (oid) => {
+        reads += 1;
+        clock.advance(500);
+        return store.readCommit(oid);
+      },
+      readFile: (oid, path) => {
+        reads += 1;
+        clock.advance(500);
+        return store.readFile(oid, path);
+      },
+    });
+    expect(await service(metered, clock).verify(REPO)).toMatchObject({
+      mode: "managed",
+      authorityGeneration: 2,
+    });
+    expect(reads).toBeGreaterThanOrEqual(12);
   });
 });
 
