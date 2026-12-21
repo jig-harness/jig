@@ -37,6 +37,8 @@ const PNG_MAGIC = new Uint8Array([
 
 /** Smallest complete PNG: 8-byte signature + IHDR(25) + IDAT(12) + IEND(12). */
 const MIN_PNG_BYTES = 57;
+/** 64 KiB of PNG can hold gigabytes of pixels, which the browser unpacks. */
+const MAX_PNG_PIXELS = 2048 * 2048;
 const VALID_PNG_COLOR_TYPES = new Set([0, 2, 3, 4, 6]);
 const VALID_PNG_BIT_DEPTHS = new Set([1, 2, 4, 8, 16]);
 
@@ -89,6 +91,7 @@ function isValidIhdr(view: DataView, offset: number): boolean {
   return (
     width > 0 &&
     height > 0 &&
+    width * height <= MAX_PNG_PIXELS &&
     VALID_PNG_BIT_DEPTHS.has(bitDepth) &&
     VALID_PNG_COLOR_TYPES.has(colorType) &&
     compression === 0 &&

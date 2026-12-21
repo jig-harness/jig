@@ -8,6 +8,8 @@ export const MAX_REPO_ICONS_BYTES = 262_144;
 /** What a first page may carry of them. A dashboard gives up on it after five
  * seconds, on a slow phone too, so the rest follows with the first change. */
 const MAX_PAGE_ICONS_BYTES = 131_072;
+/** As many as the reply's schema allows. */
+const MAX_REPO_ICONS = 500;
 /** Safe payload ceiling for a single feed reply, leaving headroom below 4 MiB. */
 export const MAX_FEED_REPLY_BYTES = 3_145_728;
 
@@ -40,7 +42,7 @@ export function boundRepoIcons(
     .sort((a, b) => a.bytes - b.bytes || a.repoId.localeCompare(b.repoId));
   const selected: Record<string, string> = {};
   let used = 2;
-  for (const { repoId, uri, bytes } of ranked) {
+  for (const { repoId, uri, bytes } of ranked.slice(0, MAX_REPO_ICONS)) {
     if (used + bytes > budgetBytes) continue;
     selected[repoId] = uri;
     used += bytes;
