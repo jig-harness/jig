@@ -508,7 +508,10 @@ pre.command-text { margin: 0; max-height: 320px; overflow: auto; overflow-wrap: 
   background: var(--panel);
 }
 .account-panel .facet-grid { padding: 0; align-items: end; }
-.account-panel .facet-grid > :is(p, .check-field) { grid-column: 1 / -1; }
+.account-panel .facet-grid > :is(p, .check-field, .sign-in-code) { grid-column: 1 / -1; }
+.account-panel .facet-grid > button { justify-self: start; }
+.sign-in-code:not(:empty) { display: grid; justify-items: start; gap: 8px; padding: 14px 16px; border: 1px solid var(--accent); border-radius: 12px; background: var(--raised); }
+.sign-in-code strong { font-family: var(--mono); font-size: 26px; letter-spacing: 0.08em; user-select: all; }
 .account-panel .facet-field { align-self: start; }
 .account-panel .query-bar label { flex: 0 1 220px; }
 .extra-detail:has(> .command-text) { display: grid; gap: 8px; }
