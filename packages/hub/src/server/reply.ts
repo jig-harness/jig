@@ -13,7 +13,7 @@ import {
 } from "./refusal.ts";
 import type { ListenerRoute } from "./routes.ts";
 import type { createHubReplySigner } from "./signatures.ts";
-import type { HubListener, HubOptions, HubReply } from "./types.ts";
+import type { HubListener, HubOptions, HubReply, HubRequest } from "./types.ts";
 import { object } from "./wire.ts";
 
 type ReplySigner = ReturnType<typeof createHubReplySigner>;
@@ -69,17 +69,26 @@ function withoutTiming(value: unknown): unknown {
   return rest;
 }
 
-/** Keep replies readable by clients whose closed schema predates timing. */
-export function withoutViewerTiming(reply: HubReply): HubReply {
+/** Keep replies readable by viewers with older closed row schemas. */
+export function viewerRowFields(
+  reply: HubReply,
+  { workTiming, workRunFacts }: Pick<HubRequest, "workTiming" | "workRunFacts">,
+): HubReply {
+  if (workTiming && workRunFacts) return reply;
   const message = object(reply.message);
   const field =
     typeof message?.kind === "string" && viewerRows.get(message.kind);
   const payload = field && object(message?.payload);
   if (!field || !payload || !(field in payload)) return reply;
+  const forViewer = (value: unknown) => {
+    const timed = workTiming ? value : withoutTiming(value);
+    const row = object(timed);
+    if (!row || workRunFacts) return timed;
+    const { agentModel: _model, repairRounds: _rounds, ...rest } = row;
+    return rest;
+  };
   const rows = payload[field];
-  const value = Array.isArray(rows)
-    ? rows.map(withoutTiming)
-    : withoutTiming(rows);
+  const value = Array.isArray(rows) ? rows.map(forViewer) : forViewer(rows);
   return {
     ...reply,
     message: { ...message, payload: { ...payload, [field]: value } },

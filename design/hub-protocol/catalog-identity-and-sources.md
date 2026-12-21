@@ -681,6 +681,12 @@ and disables the corresponding action. Never infer permission from a field.
   Send all three only to a viewer who may see the attempt's host and whose
   HTTP request accepts `application/json; profile="urn:jig:work-timing"`.
   Readers may ask an earlier Hub with this header and receive rows without times.
+- **Model and repair rounds.** `agentModel` is the recorded launch model of the
+  item's newest attempt, once its host proved that it started. Only a viewer
+  who may see that host receives the model. `repairRounds` counts started
+  repair attempts on a pull request the Hub opened, including zero when none
+  started. For other items the count is omitted. Clients with the updated row
+  schema request both fields with `X-Jig-Work-Run-Facts: 1`.
 - **Inbox.** For an actionable `needs-decision` card, project `decision`
   with matching `occurrenceId` and `questionDigest`, the station address
   (`receiver`), decision `key`, typed `destination` (pull in the card's
