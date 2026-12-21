@@ -214,13 +214,14 @@ describe.skipIf(
       "filtered.txt",
       "filtered.txt filter=custom\n",
       "pointer\n",
-      async (_working, verify) => {
+      async (working, verify) => {
         const sentinel = join(scratch, "filter-was-called");
         git(repository, [
           "config",
           "filter.custom.smudge",
           `touch '${sentinel}' && cat`,
         ]);
+        writeFileSync(join(working, "filtered.txt"), "smudged\n");
         try {
           expect(await verify()).toContain(
             "filtered.txt which uses the external Git filter custom",
@@ -228,6 +229,40 @@ describe.skipIf(
           expect(() => readFileSync(sentinel)).toThrow();
         } finally {
           git(repository, ["config", "--unset", "filter.custom.smudge"]);
+        }
+      },
+    );
+  });
+
+  test("a path whose filter this host does not have is Git's checkout only with the committed bytes", async () => {
+    await convertedCheckout(
+      "filtered.txt",
+      "filtered.txt filter=absent text eol=crlf\n",
+      "pointer\r\n",
+      async (working, verify) => {
+        expect(await verify()).toBeUndefined();
+        writeFileSync(join(working, "filtered.txt"), "pointed\r\n");
+        expect(await verify()).toContain(
+          "filtered.txt which uses the external Git filter absent",
+        );
+      },
+    );
+  });
+
+  test("reads the committed blobs from a repository it cannot write to", async () => {
+    await convertedCheckout(
+      "line.cmd",
+      "*.cmd text eol=crlf\n",
+      "first\r\n",
+      async (_working, verify) => {
+        // Git renames a pack into place, so one begun in the repository also
+        // fails when the temporary directory is on another filesystem.
+        const packs = join(repository, ".git", "objects", "pack");
+        chmodSync(packs, 0o500);
+        try {
+          expect(await verify()).toBeUndefined();
+        } finally {
+          chmodSync(packs, 0o700);
         }
       },
     );

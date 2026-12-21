@@ -458,7 +458,7 @@ async function compareFile(
   identity: Identity,
   checkpoint?: Checkpoint,
 ): Promise<EntryCheck> {
-  const { directory, paths } = conversions;
+  const { directory, paths, filters } = conversions;
   const expected =
     directory !== undefined && paths.has(path)
       ? await fileSha1(
@@ -468,12 +468,15 @@ async function compareFile(
           checkpoint,
         )
       : { digest: sha };
-  return digest === expected.digest
-    ? { identity }
-    : {
-        problem:
-          expected.problem ?? `has ${path} changed from its checked-out commit`,
-      };
+  if (digest === expected.digest) return { identity };
+  const filter = filters.get(path);
+  return {
+    problem:
+      expected.problem ??
+      (filter === undefined
+        ? `has ${path} changed from its checked-out commit`
+        : `has ${path} which uses the external Git filter ${filter}; its checkout bytes cannot be verified without running the filter`),
+  };
 }
 
 interface Walk {

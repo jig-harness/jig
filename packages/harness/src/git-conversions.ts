@@ -139,8 +139,9 @@ async function convertedPaths(
   env: NodeJS.ProcessEnv,
   config: ConversionConfig,
   checkpoint?: Checkpoint,
-): Promise<string[] | Problem> {
-  if (paths.length === 0) return [];
+): Promise<Pick<CheckoutConversions, "paths" | "filters"> | Problem> {
+  const filters = new Map<string, string>();
+  if (paths.length === 0) return { paths: new Set(), filters };
   const attrs = await git(
     ["check-attr", "--cached", "-z", "--stdin", "--all"],
     directory,
@@ -158,12 +159,13 @@ async function convertedPaths(
     const name = fields[at + 1];
     const value = fields[at + 2];
     if (name === "filter" && value !== "set" && value !== "unset")
-      return problem(
-        `has ${path} which uses the external Git filter ${value}; its checkout bytes cannot be verified without running the filter`,
-      );
+      filters.set(path, value ?? "");
     if (canConvert(name, value, defaultCrlf)) converted.add(path);
   }
-  return config.get("core.autocrlf") === "true" ? [...paths] : [...converted];
+  return {
+    paths: config.get("core.autocrlf") === "true" ? new Set(paths) : converted,
+    filters,
+  };
 }
 
 function attributesFile({ path }: BlobEntry): boolean {
@@ -171,7 +173,8 @@ function attributesFile({ path }: BlobEntry): boolean {
 }
 
 /**
- * Pack the named blobs without opening the source repository's config.
+ * Pack the named blobs without opening the source repository's config or
+ * writing to it: Git begins a pack in its own object directory and renames it.
  * Git's index verification recomputes the object IDs before the pack is used.
  */
 async function copyBlobs(
@@ -198,7 +201,8 @@ async function copyBlobs(
         target,
       ],
       worktree,
-      { ...env, GIT_OBJECT_DIRECTORY: source },
+      // Quoted, because a plain value ends at a colon.
+      { ...env, GIT_ALTERNATE_OBJECT_DIRECTORIES: JSON.stringify(source) },
       checkpoint,
       `${[...shas].join("\n")}\n`,
     )
@@ -225,6 +229,8 @@ export interface CheckoutConversions {
   readonly config: ConversionConfig;
   readonly directory?: string;
   readonly paths: ReadonlySet<string>;
+  /** Paths whose attributes name an external filter, with its name. It never runs here. */
+  readonly filters: ReadonlyMap<string, string>;
   [Symbol.dispose](): void;
 }
 
@@ -242,6 +248,7 @@ export async function checkoutConversions(
       return {
         config,
         paths: new Set(),
+        filters: new Map(),
         [Symbol.dispose]() {
           // The raw-blob case has no temporary checkout.
         },
@@ -288,7 +295,7 @@ export async function checkoutConversions(
       checkpoint,
     );
     if ("problem" in selected) return selected;
-    const paths = new Set(selected);
+    const { paths, filters } = selected;
     await copyBlobs(
       source,
       worktree,
@@ -297,7 +304,7 @@ export async function checkoutConversions(
       copied,
       checkpoint,
     );
-    if (selected.length !== 0)
+    if (paths.size !== 0)
       await git(
         [
           ...[...config].flatMap(([key, value]) => ["-c", `${key}=${value}`]),
@@ -309,7 +316,7 @@ export async function checkoutConversions(
         worktree,
         env,
         checkpoint,
-        `${selected.join("\0")}\0`,
+        `${[...paths].join("\0")}\0`,
       );
     const root = scratch;
     keep = true;
@@ -317,6 +324,7 @@ export async function checkoutConversions(
       config,
       directory,
       paths,
+      filters,
       [Symbol.dispose]() {
         rmSync(root, { force: true, recursive: true });
       },
