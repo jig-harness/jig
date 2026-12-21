@@ -286,6 +286,7 @@ describe("dispatcher runner kinds", () => {
       const loop = world.start({
         CLAUDE_CODE_OAUTH_TOKEN: "unit-claude-secret",
         ANTHROPIC_AUTH_TOKEN: "unit-provider-secret",
+        ANTHROPIC_BASE_URL: "https://unit-endpoint.example/anthropic",
         ANTHROPIC_API_KEY: "unit-api-key",
         CODEX_HOME: world.path("unit-codex"),
       });

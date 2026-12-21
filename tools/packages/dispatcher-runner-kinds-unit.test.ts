@@ -227,6 +227,24 @@ describe("runner kinds sign-in isolation and skip recovery", () => {
       [CLAUDE_SIGN_IN]: "of-the-unit",
     });
 
+    // A claude runner without signIn preserves unit ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN + ANTHROPIC_BASE_URL.
+    const unitApiRunners = openRunners({
+      config: { harness: harness(limits("unknown", null)), runners: [claude] },
+      unitSignIn: {
+        ANTHROPIC_AUTH_TOKEN: "unit-auth",
+        ANTHROPIC_BASE_URL: "https://unit-gateway.example/anthropic",
+        CODEX_HOME: codexHome,
+        JIG_ANTIGRAVITY_HOME: join(scratch, "unit-agy"),
+      },
+      clock,
+      log: () => undefined,
+      changed: () => undefined,
+    });
+    expect(await unitApiRunners.ready(claude, signal)).toEqual({
+      ANTHROPIC_AUTH_TOKEN: "unit-auth",
+      ANTHROPIC_BASE_URL: "https://unit-gateway.example/anthropic",
+    });
+
     runners.learn(custom, {
       kind: "refused",
       code: "unauthorized",
@@ -571,6 +589,80 @@ describe("runner kinds configuration validation", () => {
         runners: [{ ...RUNNER, model: "vendor/model-v1" }],
       },
       "model",
+    ],
+    [
+      "a loopback baseUrl on claude",
+      {
+        runners: [
+          {
+            ...RUNNER,
+            model: "vendor/model-v1",
+            baseUrl: "https://127.0.0.1/anthropic",
+            signIn: "/srv/jig/provider/key",
+          },
+        ],
+      },
+      "baseUrl",
+    ],
+    [
+      "localhost baseUrl on opencode",
+      {
+        runners: [
+          {
+            ...RUNNER,
+            name: "oc",
+            kind: "opencode",
+            model: "example-provider/model-1",
+            baseUrl: "https://localhost/v1",
+            signIn: "/srv/jig/opencode/key",
+          },
+        ],
+      },
+      "baseUrl",
+    ],
+    [
+      "a metadata-service baseUrl on opencode",
+      {
+        runners: [
+          {
+            ...RUNNER,
+            name: "oc",
+            kind: "opencode",
+            model: "example-provider/model-1",
+            baseUrl: "https://169.254.169.254/latest",
+            signIn: "/srv/jig/opencode/key",
+          },
+        ],
+      },
+      "baseUrl",
+    ],
+    [
+      "a private IPv4 baseUrl on claude",
+      {
+        runners: [
+          {
+            ...RUNNER,
+            model: "vendor/model-v1",
+            baseUrl: "https://10.0.0.1/anthropic",
+            signIn: "/srv/jig/provider/key",
+          },
+        ],
+      },
+      "baseUrl",
+    ],
+    [
+      "an IPv6 loopback baseUrl on claude",
+      {
+        runners: [
+          {
+            ...RUNNER,
+            model: "vendor/model-v1",
+            baseUrl: "https://[::1]/anthropic",
+            signIn: "/srv/jig/provider/key",
+          },
+        ],
+      },
+      "baseUrl",
     ],
   ])("refuses %s naming the setting", (_what, edit, setting) => {
     expect(() => parseHostConfig({ ...BASE_CONFIG, ...edit })).toThrow(

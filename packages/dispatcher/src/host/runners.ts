@@ -30,12 +30,18 @@ const OPENCODE_BASE_URL = "JIG_OPENCODE_BASE_URL";
 const ANTHROPIC_AUTH_TOKEN = "ANTHROPIC_AUTH_TOKEN";
 const ANTHROPIC_BASE_URL = "ANTHROPIC_BASE_URL";
 const ANTHROPIC_API_KEY = "ANTHROPIC_API_KEY";
+/** Unit-provided Claude credentials and endpoint inherited when a claude runner
+ * omits its own `signIn` and `baseUrl`. */
+const CLAUDE_UNIT_VARS = [
+  CLAUDE_SIGN_IN,
+  ANTHROPIC_API_KEY,
+  ANTHROPIC_AUTH_TOKEN,
+  ANTHROPIC_BASE_URL,
+] as const;
 /** Sign-in variables taken out of the host process's environment at start so
  * only the matching runner's harness receives each one. */
 export const SIGN_IN_VARS = [
-  CLAUDE_SIGN_IN,
-  ANTHROPIC_AUTH_TOKEN,
-  ANTHROPIC_API_KEY,
+  ...CLAUDE_UNIT_VARS,
   CODEX_HOME,
   ANTIGRAVITY_HOME,
   OPENCODE_KEY_FILE,
@@ -224,7 +230,12 @@ export function openRunners(options: RunnersOptions) {
           baseUrl ?? unitSignIn[OPENCODE_BASE_URL],
         ),
       };
-    if (!signIn) return singleVar(CLAUDE_SIGN_IN, unitSignIn[CLAUDE_SIGN_IN]);
+    if (!signIn)
+      return Object.fromEntries(
+        CLAUDE_UNIT_VARS.flatMap((name) =>
+          unitSignIn[name] ? [[name, unitSignIn[name]]] : [],
+        ),
+      );
     try {
       return baseUrl
         ? providerKeySignIn(signIn, baseUrl)

@@ -744,31 +744,45 @@ test("an OpenCode provider/model launch settles after a service restart without 
   expect(await launchStays(on, opencodeLaunch)).toBe(false);
 });
 
-test("a custom-endpoint Claude model in isolatedModels settles after a service restart", async () => {
+test("a custom-endpoint Claude model persists isolation at launch rather than inferring it from later config", async () => {
   await using on = await attemptOnHub({ realTime: true });
   const customLaunch = {
     ...isolated,
     target: { ...isolated.target, model: "custom-model-1" },
   };
   on.machine.service("run-1");
+  // Handed over without isolatedModels: later config cannot retroactively mark it isolated.
   await killAt(on, customLaunch, "after sending");
   await on.host.restart();
   on.machine.service("run-2");
-  // Without isolatedModels, an unknown non-slash model still waits for a reboot.
-  expect(await launchStays(on, customLaunch)).toBe(true);
-  using ledger = on.open({
-    isolatedModels: new Set(["custom-model-1"]),
-  } as Parameters<typeof on.open>[0]);
-  await ledger.recover();
-  const { state } = await ledger.perform(
-    on.lease,
-    customLaunch,
-    launchAgain(on),
-  );
-  expect(state).toBe("absent");
-  expect(on.hub.hub.effectStatus(reservation(ledger))?.exclusivityHeld).toBe(
-    false,
-  );
+  {
+    using later = on.open({ isolatedModels: new Set(["custom-model-1"]) });
+    await later.recover();
+    const { state } = await later.perform(
+      on.lease,
+      customLaunch,
+      launchAgain(on),
+    );
+    expect(state).toBe("uncertain");
+  }
+
+  // Handed over with isolatedModels: recorded on the journaled place, so recovery
+  // settles on service restart even if the later ledger omits isolatedModels.
+  await using on2 = await attemptOnHub({ realTime: true });
+  on2.machine.service("run-1");
+  {
+    using launcher = on2.open({
+      isolatedModels: new Set(["custom-model-1"]),
+    });
+    const crashing = async () => {
+      on2.destination.send("launch");
+      throw new Error("killed");
+    };
+    await launcher.perform(on2.lease, customLaunch, crashing);
+  }
+  await on2.host.restart();
+  on2.machine.service("run-2");
+  expect(await launchStays(on2, customLaunch)).toBe(false);
 });
 
 for (const arrived of [true, false])

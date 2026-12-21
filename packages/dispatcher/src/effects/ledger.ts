@@ -380,7 +380,7 @@ export function effectLedger(options: LedgerOptions) {
     if (!place || incarnation === current) return undefined;
     const ended = runtime.ended(
       place,
-      isIsolated(effect.request, options.isolatedModels),
+      place.isolated === true || isIsolated(effect.request),
     );
     if (!ended) return undefined;
     const at = now();
@@ -632,11 +632,12 @@ export function effectLedger(options: LedgerOptions) {
       return outcome(
         await close(journal.burn(effect, now(), "deadline-passed")),
       );
-    const spent = journal.spend(
-      effect,
-      now(),
-      slot === "launch" ? runtime.here() : undefined,
-    );
+    const here = slot === "launch" ? runtime.here() : undefined;
+    const place =
+      here && isIsolated(effect.request, options.isolatedModels)
+        ? { ...here, isolated: true }
+        : here;
+    const spent = journal.spend(effect, now(), place);
     let ended: EffectTry;
     try {
       const result = await handOver(spent);

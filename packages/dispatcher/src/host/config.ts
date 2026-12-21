@@ -225,6 +225,38 @@ function checkBaseUrlPath(raw: string): void {
     throw invalid('"baseUrl" must not carry percent escapes or dot segments');
 }
 
+function isPrivateIpv4(host: string): boolean {
+  const parts = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (!parts) return false;
+  const [a = 0, b = 0] = parts.slice(1).map(Number);
+  return (
+    a === 0 ||
+    a === 10 ||
+    a === 127 ||
+    (a === 100 && b >= 64 && b <= 127) ||
+    (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168)
+  );
+}
+
+function isInternalHost(hostname: string): boolean {
+  const lower = hostname.toLowerCase();
+  if (lower === "localhost" || lower.endsWith(".localhost")) return true;
+  if (lower.startsWith("[") && lower.endsWith("]")) {
+    const inner = lower.slice(1, -1);
+    return (
+      inner === "::1" ||
+      inner === "::" ||
+      inner.startsWith("fe80:") ||
+      inner.startsWith("fc") ||
+      inner.startsWith("fd") ||
+      inner.startsWith("::ffff:")
+    );
+  }
+  return isPrivateIpv4(lower);
+}
+
 function readBaseUrl(from: Fields): string {
   const raw = from.baseUrl;
   if (typeof raw !== "string" || raw === "" || raw !== raw.trim())
@@ -234,6 +266,8 @@ function readBaseUrl(from: Fields): string {
   const url = new URL(raw);
   if (url.protocol !== "https:")
     throw invalid('"baseUrl" must be an https address');
+  if (isInternalHost(url.hostname))
+    throw invalid('"baseUrl" must not target a loopback or private address');
   if (url.username !== "" || url.password !== "")
     throw invalid('"baseUrl" must not carry credentials');
   if (url.search !== "" || url.hash !== "" || /[?#]/.test(raw))
