@@ -19,8 +19,17 @@ import {
   type RolloutStatusReply,
   type RolloutStatusRequest,
 } from "@jig/protocol/rolling-upgrade-viewer";
+import {
+  PUSH_ROUTES,
+  type PushConfigReply,
+  type PushConfigRequest,
+  type PushSubscribeReply,
+  type PushSubscribeRequest,
+  type PushUnsubscribeReply,
+  type PushUnsubscribeRequest,
+} from "@jig/protocol/web-push";
 
-/** What the dashboard asks: the contract's browser calls, rollout, and totals. */
+/** What the dashboard asks: the contract's browser calls, rollout, totals, and Web Push. */
 export type ViewerCalls = BrowserCalls & {
   "rollout.status": {
     request: RolloutStatusRequest;
@@ -29,6 +38,18 @@ export type ViewerCalls = BrowserCalls & {
   "health.totals": {
     request: HealthTotalsRequest;
     reply: HealthTotalsReply | ErrorEnvelope;
+  };
+  "push.config": {
+    request: PushConfigRequest;
+    reply: PushConfigReply | ErrorEnvelope;
+  };
+  "push.subscribe": {
+    request: PushSubscribeRequest;
+    reply: PushSubscribeReply | ErrorEnvelope;
+  };
+  "push.unsubscribe": {
+    request: PushUnsubscribeRequest;
+    reply: PushUnsubscribeReply | ErrorEnvelope;
   };
 };
 
@@ -47,6 +68,7 @@ type Route =
   | "rollout.status"
   | "health.totals"
   | "viewer.token.list"
+  | "push.config"
   | Mutation;
 
 /** Calls that change Hub state, which carry the session's synchronizer token. */
@@ -60,7 +82,9 @@ export type Mutation =
   | "work.release"
   | "work.stop"
   | "viewer.token.issue"
-  | "viewer.token.revoke";
+  | "viewer.token.revoke"
+  | "push.subscribe"
+  | "push.unsubscribe";
 
 type Reply<N extends Route> = Exclude<ViewerCalls[N]["reply"], ErrorEnvelope>;
 
@@ -92,6 +116,9 @@ const limits: Record<
   "work.hold": [5_000, 16_384],
   "work.release": [5_000, 16_384],
   "work.stop": [5_000, 16_384],
+  "push.config": [5_000, 16_384],
+  "push.subscribe": [5_000, 16_384],
+  "push.unsubscribe": [5_000, 16_384],
 };
 
 export class ViewerError extends Error {
@@ -186,28 +213,30 @@ function unreadable(
   return new Failure(code, undefined, undefined, result);
 }
 
-/** The browser binding with the rollout's status, which is refused as every
- * other call is. */
-function withRollout({
+/** The browser binding with optional rollout and Web Push routes, refused as
+ * every other call is. */
+function withExtensions({
   name,
   routes,
 }: AudienceBinding<BrowserCalls>): AudienceBinding<ViewerCalls> {
   const refusals = (routes["viewer.hello"]?.replies ?? []).filter(
     ({ kind }) => kind === "error",
   );
-  const { replies } = ROLLOUT_STATUS_ROUTE;
+  const extend = <R extends { readonly replies: readonly unknown[] }>(
+    route: R,
+  ) => ({
+    ...route,
+    replies: [...route.replies, ...refusals],
+  });
   return {
     name,
     routes: {
       ...routes,
-      [ROLLOUT_STATUS_ROUTE.name]: {
-        ...ROLLOUT_STATUS_ROUTE,
-        replies: [...replies, ...refusals],
-      },
-      [HEALTH_TOTALS_ROUTE.name]: {
-        ...HEALTH_TOTALS_ROUTE,
-        replies: [...HEALTH_TOTALS_ROUTE.replies, ...refusals],
-      },
+      [ROLLOUT_STATUS_ROUTE.name]: extend(ROLLOUT_STATUS_ROUTE),
+      [HEALTH_TOTALS_ROUTE.name]: extend(HEALTH_TOTALS_ROUTE),
+      "push.config": extend(PUSH_ROUTES["push.config"]),
+      "push.subscribe": extend(PUSH_ROUTES["push.subscribe"]),
+      "push.unsubscribe": extend(PUSH_ROUTES["push.unsubscribe"]),
     },
   };
 }
@@ -226,7 +255,7 @@ export class ViewerProtocol {
     binding: AudienceBinding<BrowserCalls>,
     transport: ViewerTransport = send,
   ) {
-    this.#binding = withRollout(binding);
+    this.#binding = withExtensions(binding);
     this.#transport = transport;
   }
 
