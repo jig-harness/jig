@@ -195,6 +195,10 @@ test("discovery catches alternate test extensions, destructuring, namespace impo
       "const env = process.env; void env.JIG_HUB_POSTGRES_TEST_URL;\n",
     "tools/packages/block-assign-alias.test.ts":
       "let env: Record<string, string | undefined> = {}; { env = process.env; } void env.JIG_HUB_POSTGRES_TEST_URL;\n",
+    "tools/packages/loop-clear-alias.test.ts":
+      "let env: Record<string, string | undefined> = process.env; while (false) { env = {}; } void env.JIG_HUB_POSTGRES_TEST_URL;\n",
+    "tools/packages/fn-local-clear.test.ts":
+      "export function f() { let env: Record<string, string | undefined> = process.env; env = {}; return env.JIG_HUB_POSTGRES_TEST_URL; }\n",
     "tools/packages/tsx-beats-ts.tsx":
       "export const flag = Boolean(process.env.JIG_HUB_POSTGRES_TEST_URL);\n",
     "tools/packages/tsx-beats-ts.ts": "export const flag = false;\n",
@@ -235,6 +239,7 @@ test("discovery catches alternate test extensions, destructuring, namespace impo
     "tools/packages/alias-env.test.ts",
     "tools/packages/block-assign-alias.test.ts",
     "tools/packages/destructured.spec.ts",
+    "tools/packages/loop-clear-alias.test.ts",
     "tools/packages/namespace_test.ts",
     "tools/packages/via-cycle-b.test.ts",
     "tools/packages/via-dir-index.test.ts",

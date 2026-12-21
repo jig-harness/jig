@@ -49,7 +49,7 @@ const REMAPPED_EXTENSIONS: ReadonlyArray<readonly [string, readonly string[]]> =
 const PG_URL_ENV = "JIG_HUB_POSTGRES_TEST_URL";
 const RECOVERY_GATE_PREFIX = "tools/packages/hub-recovery-gate/";
 
-type EnvCell = { isEnv: boolean };
+type EnvCell = { isEnv: boolean; fnDepth: number };
 type EnvScope = Map<string, EnvCell>;
 
 const isIdent = (node: unknown, name: string): boolean =>
@@ -104,14 +104,19 @@ function patternChildren(pattern: Record<string, unknown>): unknown[] {
 }
 
 /** Mark every identifier bound by a destructuring or identifier pattern in `scope`. */
-function bindPattern(pattern: unknown, scope: EnvScope, value: boolean): void {
+function bindPattern(
+  pattern: unknown,
+  scope: EnvScope,
+  value: boolean,
+  fnDepth: number,
+): void {
   if (!isRecord(pattern)) return;
   if (pattern.type === "Identifier" && typeof pattern.name === "string") {
-    scope.set(pattern.name, { isEnv: value });
+    scope.set(pattern.name, { isEnv: value, fnDepth });
     return;
   }
   for (const child of patternChildren(pattern))
-    bindPattern(child, scope, value);
+    bindPattern(child, scope, value, fnDepth);
 }
 
 /** Whether `node` reads `JIG_HUB_POSTGRES_TEST_URL` via member access or destructuring of `process.env` / `Bun.env` (or a live alias). */
@@ -325,6 +330,12 @@ function isNamespaceAccess(
   return false;
 }
 
+const FUNCTION_NODES = new Set([
+  "FunctionDeclaration",
+  "FunctionExpression",
+  "ArrowFunctionExpression",
+]);
+
 const SCOPE_NODES = new Set([
   "BlockStatement",
   "FunctionDeclaration",
@@ -336,11 +347,15 @@ const SCOPE_NODES = new Set([
   "ForOfStatement",
 ]);
 
-function enterScope(node: Record<string, unknown>, parent: EnvScope): EnvScope {
+function enterScope(
+  node: Record<string, unknown>,
+  parent: EnvScope,
+  fnDepth: number,
+): EnvScope {
   const child = new Map(parent);
   if (Array.isArray(node.params))
-    for (const p of node.params) bindPattern(p, child, false);
-  if (isRecord(node.param)) bindPattern(node.param, child, false);
+    for (const p of node.params) bindPattern(p, child, false, fnDepth);
+  if (isRecord(node.param)) bindPattern(node.param, child, false, fnDepth);
   return child;
 }
 
@@ -350,24 +365,27 @@ const BRANCH_NODES = new Set([
   "SwitchStatement",
   "TryStatement",
   "LogicalExpression",
-  "FunctionDeclaration",
-  "FunctionExpression",
-  "ArrowFunctionExpression",
+  "WhileStatement",
+  "DoWhileStatement",
+  "ForStatement",
+  "ForInStatement",
+  "ForOfStatement",
 ]);
 
 function updateDeclaratorScope(
   node: Record<string, unknown>,
   scope: EnvScope,
+  fnDepth: number,
 ): void {
   if (
     isRecord(node.id) &&
     node.id.type === "Identifier" &&
     typeof node.id.name === "string"
   ) {
-    scope.set(node.id.name, { isEnv: isEnvObject(node.init, scope) });
+    scope.set(node.id.name, { isEnv: isEnvObject(node.init, scope), fnDepth });
     return;
   }
-  bindPattern(node.id, scope, false);
+  bindPattern(node.id, scope, false, fnDepth);
 }
 
 function updateAssignmentScope(
@@ -375,10 +393,15 @@ function updateAssignmentScope(
   isEnv: boolean,
   scope: EnvScope,
   inBranch: boolean,
+  fnDepth: number,
 ): void {
   const cell = scope.get(name);
-  if (!cell) scope.set(name, { isEnv });
-  else if (!inBranch) cell.isEnv = isEnv;
+  if (!cell) {
+    scope.set(name, { isEnv, fnDepth });
+    return;
+  }
+  const conditional = inBranch || cell.fnDepth < fnDepth;
+  if (!conditional) cell.isEnv = isEnv;
   else if (isEnv) cell.isEnv = true;
 }
 
@@ -388,25 +411,35 @@ function hasEnvOrNamespaceUsage(
   namespaces: ReadonlyMap<string, ReadonlySet<string>>,
   scope: EnvScope,
   inBranch = false,
+  fnDepth = 0,
 ): boolean {
   if (Array.isArray(node))
     return node.some((n) =>
-      hasEnvOrNamespaceUsage(n, namespaces, scope, inBranch),
+      hasEnvOrNamespaceUsage(n, namespaces, scope, inBranch, fnDepth),
     );
   if (!isRecord(node)) return false;
-  const nextBranch = inBranch || BRANCH_NODES.has(String(node.type));
-  if (SCOPE_NODES.has(String(node.type))) {
-    const child = enterScope(node, scope);
+  const type = String(node.type);
+  const entersFn = FUNCTION_NODES.has(type);
+  const nextFnDepth = entersFn ? fnDepth + 1 : fnDepth;
+  const nextBranch = entersFn ? false : inBranch || BRANCH_NODES.has(type);
+  if (SCOPE_NODES.has(type)) {
+    const child = enterScope(node, scope, nextFnDepth);
     return Object.values(node).some((v) =>
-      hasEnvOrNamespaceUsage(v, namespaces, child, nextBranch),
+      hasEnvOrNamespaceUsage(v, namespaces, child, nextBranch, nextFnDepth),
     );
   }
   if (node.type === "VariableDeclarator") {
     const hit =
       isPostgresEnvRead(node, scope) ||
       isNamespaceAccess(node, namespaces, scope) ||
-      hasEnvOrNamespaceUsage(node.init, namespaces, scope, nextBranch);
-    updateDeclaratorScope(node, scope);
+      hasEnvOrNamespaceUsage(
+        node.init,
+        namespaces,
+        scope,
+        nextBranch,
+        nextFnDepth,
+      );
+    updateDeclaratorScope(node, scope, nextFnDepth);
     return hit;
   }
   if (node.type === "AssignmentExpression") {
@@ -415,6 +448,7 @@ function hasEnvOrNamespaceUsage(
       namespaces,
       scope,
       nextBranch,
+      nextFnDepth,
     );
     if (
       isRecord(node.left) &&
@@ -426,8 +460,17 @@ function hasEnvOrNamespaceUsage(
         node.operator === "=" && isEnvObject(node.right, scope),
         scope,
         nextBranch,
+        nextFnDepth,
       );
-    else if (hasEnvOrNamespaceUsage(node.left, namespaces, scope, nextBranch))
+    else if (
+      hasEnvOrNamespaceUsage(
+        node.left,
+        namespaces,
+        scope,
+        nextBranch,
+        nextFnDepth,
+      )
+    )
       return true;
     return hit;
   }
@@ -435,7 +478,7 @@ function hasEnvOrNamespaceUsage(
     isPostgresEnvRead(node, scope) ||
     isNamespaceAccess(node, namespaces, scope) ||
     Object.values(node).some((v) =>
-      hasEnvOrNamespaceUsage(v, namespaces, scope, nextBranch),
+      hasEnvOrNamespaceUsage(v, namespaces, scope, nextBranch, nextFnDepth),
     )
   );
 }
