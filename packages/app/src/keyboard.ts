@@ -66,6 +66,8 @@ export interface KeyboardPage {
   readonly preview: (href: string) => void;
   readonly open: (href: string) => void;
   readonly find: () => void;
+  /** Opens the menu of epics, if there is one here. */
+  readonly pickEpic: () => boolean;
 }
 
 const rowOf = (node: Element) => node.closest<HTMLElement>(".work-row");
@@ -114,6 +116,8 @@ export class Keyboard {
       this.#page.open(relayHref(action.page));
     } else if (action === "next" || action === "previous")
       return this.#move(action === "next" ? 1 : -1);
+    else if (action === "epic")
+      return this.#page.layout() !== "detail" && this.#page.pickEpic();
     else if (action === "goto") this.#startGoing(pages);
     else if (action === "search") this.#search();
     else this.#page.find();

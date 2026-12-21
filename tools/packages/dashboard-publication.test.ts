@@ -1,5 +1,6 @@
 import { strict as assert } from "node:assert";
 import { expect, test } from "bun:test";
+import { createPrivateKey } from "node:crypto";
 import { join } from "node:path";
 import { LiveViewer } from "../../packages/app/src/live-viewer.ts";
 import { ViewerProtocol } from "../../packages/app/src/protocol.ts";
@@ -22,6 +23,7 @@ import { eventually } from "./dispatcher-host-fixture.ts";
 import {
   enrollmentScratch,
   FRONT_SECRET,
+  openHost,
   openHub,
   ORIGIN,
 } from "./hub-enrollment-fixture.ts";
@@ -98,7 +100,11 @@ async function openWorld() {
     show: () => viewer.publication(WORK, signal),
     decide: (payload: PublicationDecideRequest["payload"]) =>
       viewer.change("work.publication.decide", payload, signal),
-    async approvals(cursor: string | null, enabled = true) {
+    async approvals(
+      cursor: string | null,
+      enabled = true,
+      signer = host.signer,
+    ) {
       const message = {
         kind: "host.feed",
         v: 1,
@@ -113,7 +119,7 @@ async function openWorld() {
         await host.client.signed(
           "/v1/feed",
           message,
-          host.signer(),
+          signer(),
           isHostBatchReply,
         )
       ).payload;
@@ -128,7 +134,7 @@ async function openWorld() {
   };
 }
 
-test("Work accepts a desktop decision and the signed host feed leads to one exact push and draft", async () => {
+test("Work accepts a phone decision and the signed host feed leads to one exact push and draft", async () => {
   await using world = await openWorld();
   await using scratch = publisherScratch();
   const baseBranch = "hub-1.0";
@@ -234,10 +240,10 @@ test("Work accepts a desktop decision and the signed host feed leads to one exac
     world.sameOrigin(true);
     await world.waitForViewer();
     world.desktop(false);
-    await expect(world.decide(approval)).rejects.toMatchObject({
-      code: "effect-forbidden",
-    });
-    world.desktop(true);
+    expect(await world.show()).toMatchObject({ canApprove: true });
+    await expect(
+      world.decide({ ...approval, protectedFilesRead: false }),
+    ).rejects.toMatchObject({ code: "effect-forbidden" });
     await expect(
       world.decide({ ...approval, digest: digestOf("old result") }),
     ).rejects.toMatchObject({ code: "stale-revision" });
@@ -452,4 +458,42 @@ test("withdrawal, expiry, an unverified host and replacement leave no usable app
   expect(
     world.hub.hub.workItem(WORK, ["12345"])?.attempt?.publication,
   ).not.toHaveProperty("approvedBy");
+});
+
+test("the host's next process hears the approval of a result that the last one left", async () => {
+  await using world = await openWorld();
+  const preview = {
+    commit: "a".repeat(40),
+    title: "The result",
+    body: "The body",
+    files: ["README.md"],
+    protectedFiles: [],
+    diff: "+line",
+  };
+  const digest = digestOf(publicationPreviewBytes(preview));
+  await world.host.report(
+    {
+      resultKind: "proposal",
+      outcome: "proposed",
+      idempotencyKey: "proposal",
+      approvalId: "f".repeat(24),
+      patchDigest: digestOf("patch"),
+      publicationPreview: { ...preview, digest },
+    },
+    crypto.randomUUID(),
+  );
+  const host = openHost(world.scratch, world.hub);
+  await host.restart();
+  const next = host.state.current();
+  const signer = () => ({ ...next, key: createPrivateKey(next.privateKey) });
+  const { requestId } = await world.decide({
+    workId: WORK,
+    attempt: 1,
+    digest,
+    action: "approve",
+    idempotencyKey: "approve",
+  });
+  expect((await world.approvals(null, true, signer)).events).toMatchObject([
+    { kind: "work.publication.approved", id: requestId, payload: { digest } },
+  ]);
 });

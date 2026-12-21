@@ -375,7 +375,71 @@ test.skipIf(isSkipped)(
   SLOW,
 );
 
+test.skipIf(isSkipped)(
+  "a result that waits for approval outlives a restart of the dispatcher",
+  async () => {
+    await withFirstRun(async (world, serve) => {
+      const { forge } = world;
+      await serve(async () => {
+        await world.enroll();
+        world.startUnit();
+        await world.event("following");
+
+        // It is approved after two restarts.
+        world.openIssue(12);
+        plan(world, "The sample, approved after.\n");
+        await world.dispatch(12);
+        await world.waiting(12, "approval");
+        await world.whileStopped(() => undefined);
+        await world.event("recovered", 12);
+        await world.waiting(12, "approval");
+        world.restartUnit();
+        await world.event("recovered", 12, 2);
+        const proposal = await world.waiting(12, "approval");
+        expect(world.locks(12).length).toBeGreaterThan(0);
+        expect(forge.pushes).toBe(0);
+        world.approve(proposal);
+        await world.event("released", 12);
+        expect(started()).toBe(1);
+
+        // It is approved while no dispatcher runs.
+        world.openIssue(13);
+        plan(world, "The sample, approved between.\n");
+        await world.dispatch(13);
+        const between = await world.waiting(13, "approval");
+        await world.whileStopped(() => world.approve(between));
+        await world.event("released", 13);
+
+        for (const issue of [12, 13]) {
+          expect(world.attempts(issue)).toEqual(["completed"]);
+          expect(world.effects(issue)).toEqual([
+            "1 launch settled",
+            "1 git.push confirmed-applied",
+            "1 forge.write confirmed-applied",
+          ]);
+        }
+        expect(started()).toBe(1);
+        expect(forge.pushes).toBe(2);
+        expect(forge.pulls).toHaveLength(2);
+        expect(world.unpublished()).toEqual([]);
+
+        // It is stopped while no dispatcher runs.
+        world.openIssue(14);
+        plan(world, "The sample, stopped between.\n");
+        await world.dispatch(14);
+        await world.waiting(14, "approval");
+        await world.whileStopped(() => world.control("stop", 14));
+        await world.event("released", 14);
+        expect(world.attempts(14)).toEqual(["released:stopped"]);
+        expect(forge.pushes).toBe(2);
+      });
+    });
+  },
+  SLOW,
+);
+
 const recoveryCuts = [
+  ["before the push was admitted", "beforeConsume", "published"],
   ["before the push", "beforePush", "missing"],
   ["after the push", "afterPush", "published"],
   ["after the forge accepted the draft", "afterPull", "published"],
@@ -440,7 +504,9 @@ test.skipIf(isSkipped).each(recoveryCuts)(
           world.openIssue(issue);
           plan(world, "The approved change.\n", false, baseBranch);
           await world.dispatch(issue);
-          world.approve(await world.waiting(issue, "approval"));
+          const proposal = await world.waiting(issue, "approval");
+          if (cut === "beforeConsume") world.killRoundPushBefore("consume");
+          world.approve(proposal);
           await world.event("recovered", issue);
 
           if (cut === "afterPull") {
@@ -491,6 +557,7 @@ test.skipIf(isSkipped).each(recoveryCuts)(
             expect(world.attempts(issue)).toEqual(["completed"]);
             expect(world.effects(issue)).toEqual([
               "1 launch settled",
+              ...(cut === "beforeConsume" ? ["1 git.push abandoned"] : []),
               "1 git.push confirmed-applied",
               ...(outcome === "held" ? ["1 forge.write confirmed-absent"] : []),
               "1 forge.write confirmed-applied",

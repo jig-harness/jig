@@ -232,7 +232,12 @@ export function openPublications(root: string) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
       throw error;
     }
-    const value: unknown = JSON.parse(text);
+    let value: unknown;
+    try {
+      value = JSON.parse(text);
+    } catch {
+      // Cut short, so it is damaged as well.
+    }
     if (!valid(value))
       throw new PublicationProblem(
         "person",
@@ -266,6 +271,9 @@ export function openPublications(root: string) {
         write(folder, "prepared", prepared);
         return prepared as Prepared;
       },
+      /** Whether the Hub has answered that it holds the proposal. */
+      proposed: (id: string) => read(folder, "proposed", isApproval)?.id === id,
+      propose: (id: string) => write(folder, "proposed", { id }),
       approved(id: string) {
         const approval = read(folder, "approval", isApproval);
         return approval?.id === id && approval.decision === undefined;

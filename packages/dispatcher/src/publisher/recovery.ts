@@ -51,10 +51,40 @@ export function savedApproval(
     push.request.target.publicationDecisionId ===
       publication.dashboardApproval(prepared.id) &&
     ["handed-over", "applied", "uncertain"].includes(push.step);
-  // A pickup that changes no protected file needs nobody's approval.
-  const unasked = prepared.protectedFiles?.length === 0;
+  // A pickup that changes no protected file needs nobody's approval. Only its
+  // push shows that the Hub had the proposal.
+  const unasked = push && prepared.protectedFiles?.length === 0;
   return publication.approved(prepared.id) || dashboard || unasked
     ? { prepared, push }
+    : undefined;
+}
+
+/** The steps of a try before its hand-over: nothing of it can have happened. */
+const UNSENT: readonly EffectTry["step"][] = [
+  "reserving",
+  "reserved",
+  "consuming",
+  "not-started",
+];
+
+/** A pickup whose result the Hub has and whose push was never handed over. A
+ * later process of this host may still wait for its approval and push it. */
+export function neverPushed(
+  claim: PublicationClaim,
+  publication: Publication,
+  history: readonly EffectTry[],
+) {
+  if (claim.round || claim.followup || publication.ended()) return undefined;
+  const prepared = publication.prepared();
+  return prepared?.patchDigest &&
+    publication.proposed(prepared.id) &&
+    !prepared.round &&
+    !prepared.followup &&
+    history.every(
+      ({ request, step }) =>
+        request.effectKind !== "git.push" || UNSENT.includes(step),
+    )
+    ? { prepared, patchDigest: prepared.patchDigest }
     : undefined;
 }
 

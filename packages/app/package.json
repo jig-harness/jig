@@ -12,6 +12,7 @@
   "exports": {
     ".": "./src/main.ts",
     "./relay": "./src/relay.ts",
+    "./sw": "./src/sw.ts",
     "./styles.css": "./src/styles.css"
   },
   "scripts": {

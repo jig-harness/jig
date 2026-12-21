@@ -160,6 +160,8 @@ export async function openHub(
     >;
     /** The page's files, as the Hub loads them from the built app. */
     readonly relay?: ReadonlyMap<string, Uint8Array>;
+    /** When false, `/sw.js` serves the self-unregistering kill switch. */
+    readonly serviceWorker?: boolean;
     /** The label that makes this Hub offer an issue by itself. */
     readonly githubPickupLabel?: string;
     /** Optional source for direct viewer dispatch (`OP-VIEW-21`). */
@@ -301,6 +303,7 @@ export async function openHub(
       dashboardOrigin,
       signingKey,
       ...(options.relay ? { relay: options.relay } : {}),
+      serviceWorker: options.serviceWorker,
       authority: hub,
       auth: identity.auth,
       handlers: {

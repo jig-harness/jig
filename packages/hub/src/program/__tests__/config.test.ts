@@ -81,8 +81,17 @@ test("start keeps the operator connection out of the configuration", () => {
       { ...neither, recoveryLogPath: "relative/log.sqlite" },
       { ...neither, recoveryLogPath, recoveryUrlFile, recoveryOperatorUrlFile },
       { ...neither, recoveryLogPath, recoveryOperatorUrlFile },
+      { ...neither, recoveryLogPath, serviceWorker: "off" },
     ])
       expect(() => read(fields)).toThrow();
+    expect(config.server.serviceWorker).toBe(true);
+    writeFileSync(
+      join(dir, "sw-off.json"),
+      JSON.stringify({ ...JSON.parse(text), serviceWorker: false }),
+    );
+    expect(
+      readConfig(join(dir, "sw-off.json"), "start").server.serviceWorker,
+    ).toBe(false);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -126,6 +126,24 @@ test("an attempt that proposed waits for its own host however long", async () =>
   at(LEASE_END + 10 * LAPSE_GRACE_MS);
   expect(await hub.lapseAttempts()).toMatchObject({ ok: true, value: [] });
   expect(state(f)).toMatchObject({ terminals: [null], targets: [2] });
+
+  // Its host may never come back. A person's stop ends it, a hold does not.
+  const control = (action: string) =>
+    f.db.run(
+      `INSERT INTO control_request(p,request_id,target,action,actor,revision,arguments)
+        VALUES ('work','${action}','work-order','${action}','owner',1,'{}')`,
+    );
+  control("hold");
+  expect(await hub.lapseAttempts()).toMatchObject({ ok: true, value: [] });
+  control("stop");
+  expect(await hub.lapseAttempts()).toMatchObject({
+    value: [{ workId: "work-order", givenBack: false, targetsFreed: true }],
+  });
+  expect(state(f)).toMatchObject({
+    terminals: ["released:stopped"],
+    remaining: [0],
+    targets: [0],
+  });
 });
 
 test("a work's try is given back after its first lapse only", async () => {

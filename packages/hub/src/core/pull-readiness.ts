@@ -26,6 +26,8 @@ export type MergeReason = (typeof MERGE_REASONS)[number];
 export interface MergeFileEvidence {
   /** Complete for this comparison, including the old side of renames. */
   readonly paths: readonly string[];
+  /** Paths proved regular on both sides where present. */
+  readonly regularPaths?: readonly string[];
   /** From the governed read of policy on the default branch. */
   readonly protectedGlobs: readonly string[];
   readonly checkRequired: boolean;
@@ -33,7 +35,7 @@ export interface MergeFileEvidence {
 }
 
 export interface MergePolicy {
-  readonly dashboardMerge?: Omit<MergeFileEvidence, "paths">;
+  readonly dashboardMerge?: Omit<MergeFileEvidence, "paths" | "regularPaths">;
   readonly revision: string | null;
   readonly requiredChecks: readonly string[];
   readonly reviewerApp: string | null;
@@ -78,6 +80,7 @@ export interface PullReadinessFacts {
     readonly headSha: string;
     readonly baseSha: string;
     readonly paths: readonly string[];
+    readonly regularPaths?: readonly string[];
     readonly files?: readonly {
       readonly path: string;
       readonly previousPath?: string;
