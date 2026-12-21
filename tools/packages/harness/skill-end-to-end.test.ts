@@ -16,6 +16,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
+import { FILE_IN_A_MANAGED_REPOSITORY } from "../../../packages/harness/src/skills/do-item/tracker.ts";
 import { git } from "../../plugin/artifact.ts";
 import { seed } from "../source-bindings/github-registry.ts";
 import { Estate, PERSON, records, UNMANAGED } from "./github-estate.ts";
@@ -174,6 +175,7 @@ describe.skipIf(skipsOnWindows("file-system", "the fixtures are POSIX"))(
       const refused = await fileIssue();
       expectSpawnExit(refused, 9, "filing an issue in a managed repository");
       expect(refused.stderr).toContain("authority-unverified:");
+      expect(refused.stderr).toContain(FILE_IN_A_MANAGED_REPOSITORY);
       expect(written).toEqual([]);
     }, 60_000);
 

@@ -102,7 +102,9 @@ Details in [CONTRIBUTING.md](CONTRIBUTING.md).
   After merge, [`/jig:followup`](plugin/skills/followup/SKILL.md) settles
   remaining arms (including Jig's `followup.arms` in `.config/jig.yaml`).
 - **File issues through `/jig:file-issue`** (or `do-item tracker create` after
-  `validate-labels.ts --check-tracker`), never `gh issue create`
+  `validate-labels.ts --check-tracker`), never `gh issue create`, except in
+  a repository a hub manages, where `tracker create` refuses and prints the
+  checks to run before `gh issue create`
   ([CONTRIBUTING.md § Filing issues](CONTRIBUTING.md#filing-issues-from-this-repository-maintainers)).
 - **Never edit a derived file by hand**; regenerate it.
 - **Tests** are type-checked, mutate the home directory, working directory or

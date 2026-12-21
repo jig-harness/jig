@@ -130,7 +130,9 @@
  * reason on stderr after the class: 5 `rate-limited` (`RATE-LIMITED until
  * <time>`), 6 `unreachable` (stderr adds "the request may have been applied"
  * when it left), 7 `too-costly`, 8 `server-fault`, 9 `unauthorized`,
- * 10 `not-found`, 11 `invalid`. 5 to 8 clear by waiting. A claim refused
+ * 10 `not-found`, 11 `invalid`. 5 to 8 clear by waiting. A `create` refused
+ * because a hub manages its repository then prints the way to file there
+ * instead (`FILE_IN_A_MANAGED_REPOSITORY`). A claim refused
  * part way may have written its first step; the dispatcher's stall check
  * then reports the item as claimed with no session.
  */
@@ -138,6 +140,7 @@
 import { jiraStateMaps } from "../../../../../plugin/shared/tracker/jira/state-maps.ts";
 import { readFile } from "node:fs/promises";
 import { EXIT_OF_CLASS } from "../../../../../plugin/shared/outbound/failure.ts";
+import { HUB_MANAGED } from "../../../../../plugin/shared/outbound/publication.ts";
 import { failureExit } from "../../shared/pickup/failure-exit.ts";
 
 export { EXIT_OF_CLASS };
@@ -848,7 +851,16 @@ function operationArguments(op: Operation, name: string, rest: string[]) {
   return { args, flags: new Set(flags) };
 }
 
-function reportFailure(error: unknown): number {
+/** What `create` adds when its repository is refused because a hub manages it: the way to file there instead, and what each step checks. */
+export const FILE_IN_A_MANAGED_REPOSITORY = [
+  "A hub manages this repository, so a local run files no issue in it. File it in the tracker yourself instead (on GitHub Issues: gh issue create), after these checks, which only read and still run here:",
+  "- jig skill file-issue validate-labels --check-tracker --type <type> --priority <priority> --size <size> <label>... checks its labels, type, priority and size against the taxonomy and the tracker;",
+  '- jig skill do-item tracker search "<text>" finds an issue it would duplicate;',
+  "- jig skill do-item tracker facet-stores names where its type, priority and size are kept, so you set each there.",
+  "Then jig skill file-issue check-fields check --issue <key> names any it still lacks, and writes nothing.",
+].join("\n");
+
+function reportFailure(error: unknown, operation?: string): number {
   if (isUsage(error)) return usage(error.message);
   if (error instanceof TrackerRequestError && error.code === "refused") {
     console.error(error.message);
@@ -856,12 +868,14 @@ function reportFailure(error: unknown): number {
   }
   const { code, line } = failureExit(error);
   console.error(line);
+  if (operation === "create" && line.includes(HUB_MANAGED))
+    console.error(FILE_IN_A_MANAGED_REPOSITORY);
   return code;
 }
 
 export async function main(argv: string[]): Promise<number> {
+  const [name, ...rest] = argv;
   try {
-    const [name, ...rest] = argv;
     if (name === "start") return await startCommand(rest, readStdin);
     const op = operationNamed(name);
     if (name === "claim") normalizeClaimOptions(rest);
@@ -871,6 +885,6 @@ export async function main(argv: string[]): Promise<number> {
     console.log(formatJson(out, op.indent === true && isPrettyJson()));
     return op.exitOf?.(out) ?? 0;
   } catch (error) {
-    return reportFailure(error);
+    return reportFailure(error, name);
   }
 }

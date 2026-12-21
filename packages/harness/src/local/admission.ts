@@ -15,6 +15,7 @@ import {
 } from "@jig/hub/source-bindings";
 import { hubOfPull } from "@jig/protocol/hub-mark";
 import { Defect } from "../../../../plugin/shared/errors.ts";
+import { HUB_MANAGED } from "../../../../plugin/shared/outbound/publication.ts";
 import { ok, type Outcome, type Refusal, refuse } from "../refusal.ts";
 import {
   closed,
@@ -119,10 +120,7 @@ async function recordProblem(
   });
   if (isRefusal(binding)) return unverified(where, binding.reason);
   if (binding.mode === "managed")
-    return unverified(
-      where,
-      "it is managed by a hub, so its work is the dispatcher's and not a local run's",
-    );
+    return unverified(where, `it is managed by a hub, ${HUB_MANAGED}`);
   return binding.proof === "namespace-never-enrolled"
     ? unverified(
         where,
@@ -160,7 +158,7 @@ async function hubProblem(
     if (hub !== undefined)
       return unverified(
         where,
-        `the hub ${hub} opened a pull request in it, so its work is the dispatcher's and not a local run's`,
+        `the hub ${hub} opened a pull request in it, ${HUB_MANAGED}`,
       );
   }
   return undefined;

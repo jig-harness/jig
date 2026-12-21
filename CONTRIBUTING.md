@@ -234,7 +234,16 @@ what it lacks. An issue filed with `gh issue create` by hand skips that
 check: the `issue-opened` workflow reads it again for two minutes once its
 run has started, and moves one still lacking a facet or a required label to
 triage with a comment naming what it lacks, unless it is started, closed or
-already in triage. The weekly `issue-fields` workflow
+already in triage. In a repository a hub manages, as this one is, both
+refuse to write (`authority-unverified`, `it is managed by a hub`), and
+`tracker create` prints the way to file there instead: check the labels
+and facets with `skill file-issue validate-labels --check-tracker --type
+<type> --priority <priority> --size <size> <label>...`, search for a duplicate with
+`skill do-item tracker search "<text>"` and read where each facet is kept
+with `skill do-item tracker facet-stores` (all three only read), then file
+with `gh issue create`, set the type, priority and size in those stores,
+and run `skill file-issue check-fields check --issue <key>`, which names a
+facet the issue still lacks and writes nothing. The weekly `issue-fields` workflow
 (`/jig:file-issue`'s sweep) catches one that loses a facet later. That
 workflow reads the stores with
 its own token, which a maintainer's local run does not stand for: after a

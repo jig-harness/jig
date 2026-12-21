@@ -34,13 +34,14 @@ reached through the harness as `skill do-item tracker`.
 
 Run every command from the root of the repository the issue belongs to, never
 from the skill directory: the scripts find the repository there. A `skill …`
-command runs in the
-[standalone harness](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md);
+command runs in the [standalone harness](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md);
 exit `4` from its launcher means that no verified harness is installed and
 nothing ran: report it, with the remedy it names. Before each write to the
 tracker it proves again that no hub manages the repository;
 `authority-unverified` means that this write was not sent: stop, report what
-was written before it, and do not send it another way.
+was written before it, and do not send it another way. Where a hub manages
+it, a refused `create` prints the supported way to file there instead and
+what each step checks: hand that and the drafted issue to the person filing.
 
 ### How to read the step markers
 
@@ -452,9 +453,8 @@ bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CL
 Each prints the new issue's key and URL. Exit `3` with `refused to file
 an issue with no …` names what the issue lacks, and nothing was written:
 add it to the issue's JSON, validate again (step 8) and file it. On any
-other failure, stop: report which
-issues were created (with their keys) and which were not, and do not retry
-blindly, which could file a copy.
+other failure, stop: report which issues were created (with their keys) and
+which were not, and do not retry blindly, which could file a copy.
 
 **The filing footprint** (**exact**), only when the issue follows a diff
 in this workspace (the change step 6 resolved from it) or the person filing

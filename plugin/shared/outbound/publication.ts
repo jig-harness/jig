@@ -42,6 +42,9 @@ export interface Publication {
 
 /** The stable code a refused publication carries, in its failure and at the start of its reason. */
 export const AUTHORITY_UNVERIFIED = "authority-unverified";
+/** What every refusal of a repository a hub manages says, so a caller can tell it from the other refusals. */
+export const HUB_MANAGED =
+  "so its work is the dispatcher's and not a local run's";
 export type PublicationRefusal = Failure<typeof AUTHORITY_UNVERIFIED>;
 
 /** Answers why the publication may not go ahead, or `null` when it may. */
