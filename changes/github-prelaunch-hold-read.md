@@ -1,4 +1,4 @@
 ### Fixed
 
-- The host's pre-launch GitHub issue read now refuses issues carrying `jig:hold`, any repository-configured dispatch hold label, the repository's CI hold label (`ci.hold_label` in `.config/jig.yaml`, defaulting to `ci:hold`), or an assignee, using the labels and assignees already returned by that read with no extra GitHub request.
-- A pre-launch refusal for an ineligible issue at the source releases the claim cleanly (`source-ineligible`) without spending the issue's attempt budget, so the issue can be offered again once the hold ends.
+- Before an agent starts on a GitHub issue, the host now refuses the issue when it carries `jig:hold`, the repository's configured dispatch hold label, or its CI hold label (`ci.hold_label` in `.config/jig.yaml`, `ci:hold` by default). It uses the labels that this read already returns, with no extra GitHub request. An assignee does not stop a start.
+- An issue refused this way goes back to the offers with its attempt unspent, so it can start once the hold ends.

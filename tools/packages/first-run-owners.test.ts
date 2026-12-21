@@ -251,7 +251,6 @@ test.skipIf(isSkipped)(
           body: "Say more.",
           repository_url: `https://api.${FORGE_HOST}/repos/${repo}`,
           labels: [],
-          assignees: [],
         });
         const other = join(cwd, "other-issue.json");
         writeFileSync(other, JSON.stringify(shown(OTHER.repo)));

@@ -57,7 +57,7 @@ import {
   attemptWorkspace,
   type Evidence,
   OUTPUT,
-  readBaseOpenIssue,
+  issueReads,
   type Workspace,
   workspaceDigest,
   WORKSPACE,
@@ -103,7 +103,11 @@ interface Assignment {
   /** The commit of the base branch whose settings prepare the workspace. */
   readonly base: string;
   /** What the source says now. Throws when the work may not start on it. */
-  readonly read: (signal: AbortSignal, timeoutMs: number) => Promise<Evidence>;
+  readonly read: (
+    signal: AbortSignal,
+    timeoutMs: number,
+    isRunning: boolean,
+  ) => Promise<Evidence>;
   /** Optional idempotent tracker claim before taking the initial snapshot. */
   readonly beforeRead?: (signal: AbortSignal) => Promise<void>;
   /** Its time starts when this is called. */
@@ -217,6 +221,7 @@ export function hostAttempts(
     true,
 ) {
   const { config, hub, slots, clock, log } = ports;
+  const readGithubIssue = issueReads(config);
   /** The runner each offered issue names. A changed issue is a new offer. */
   const wishes = new Map<string, { wish: string | undefined; route: Route }>();
 
@@ -282,7 +287,7 @@ export function hostAttempts(
       ? await linear
           .readIssue(workId, repo, limits, { openOnly: true })
           .then((issue) => ({ issue, labels: issue.labels, nativeType: null }))
-      : await readBaseOpenIssue(config, repo, target, limits);
+      : await readGithubIssue(repo, target, limits);
     const { issue, labels, nativeType } = source;
     const named = labels
       .filter((label) => label.startsWith(NAMES_RUNNER))
@@ -492,14 +497,14 @@ export function hostAttempts(
               linear.claim(offer, grant, signal),
           }
         : {}),
-      async read(signal, timeoutMs) {
+      async read(signal, timeoutMs, isRunning) {
         const limits = { signal, timeoutMs };
         return {
           tracker: linear
             ? await linear.readIssue(grant.workId, offer.repo, limits, {
                 openOnly: true,
               })
-            : (await readBaseOpenIssue(config, offer.repo, target, limits))
+            : (await readGithubIssue(offer.repo, target, limits, isRunning))
                 .issue,
         };
       },
@@ -805,20 +810,14 @@ export function hostAttempts(
       return "refused-before-launch";
     }
     const workspace: Workspace = workspaceOf(offer, grant);
-    const evidence = async (name: string, timeoutMs: number) =>
-      workspace.freeze(
-        name,
-        offer,
-        grant,
-        await assignment.read(signal, timeoutMs),
-        clock.now(),
-      );
     const { commit, base } = assignment;
     await workspace.create({ sha: commit, base }, signal);
     let reads = 0;
-    const read = (timeoutMs: number) => {
+    const read = async (timeoutMs: number, isRunning = false) => {
       reads += 1;
-      return evidence(String(reads), timeoutMs);
+      const name = String(reads);
+      const said = await assignment.read(signal, timeoutMs, isRunning);
+      return workspace.freeze(name, offer, grant, said, clock.now());
     };
     const prevented = new ProgramFailed("The attempt can no longer launch");
     let refusal: (() => Promise<void>) | undefined;
@@ -847,7 +846,7 @@ export function hostAttempts(
       process: session.name?.pid,
     });
     const beganAtMs = clock.now();
-    const refresh = async () => (await read(REFRESH_MS)).delivery;
+    const refresh = async () => (await read(REFRESH_MS, true)).delivery;
     const answer: Answer =
       mismatch || signal.aborted
         ? { kind: "ended" }

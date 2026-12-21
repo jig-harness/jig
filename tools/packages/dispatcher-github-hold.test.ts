@@ -1,5 +1,5 @@
-// Scope: verifies that the host's pre-launch GitHub issue read refuses held or
-// assigned issues using the shared hold-label rules without extra GitHub
+// Scope: verifies that the host's pre-launch GitHub issue read refuses held
+// issues using the shared hold-label rules without extra GitHub
 // requests, without spending an attempt, and leaving the issue ready to be
 // offered when the hold ends.
 import { afterAll, describe, expect, test } from "bun:test";
@@ -36,8 +36,8 @@ import { openRunners } from "../../packages/dispatcher/src/host/runners.ts";
 import { openSeats } from "../../packages/dispatcher/src/host/seats.ts";
 import { openSlots } from "../../packages/dispatcher/src/host/slot.ts";
 import {
+  issueReads,
   readBaseHoldLabels,
-  readBaseOpenIssue,
 } from "../../packages/dispatcher/src/host/workspace.ts";
 import { readReadiness } from "../../packages/hub/src/intake/github-readiness.ts";
 import { issueWork } from "../../packages/hub/src/program/issue-offers.ts";
@@ -136,6 +136,7 @@ if (process.argv[2] === "limits") {
   process.exit(0);
 }
 const rl = createInterface({ input: process.stdin });
+let order;
 for await (const line of rl) {
   if (!line.trim()) continue;
   const frame = JSON.parse(line);
@@ -153,16 +154,29 @@ for await (const line of rl) {
       },
     }) + "\\n");
   } else if (frame.kind === "pickup.execute") {
+    // Ask once what the issue says now, as a worker does before it proposes.
+    order = frame;
+    process.stdout.write(JSON.stringify({
+      kind: "worker.evidence.refresh",
+      v: 1,
+      id: "e".repeat(32),
+      payload: {
+        workId: frame.payload.workId,
+        attempt: frame.payload.attempt,
+        knownEvidenceRevision: 1,
+      },
+    }) + "\\n");
+  } else if (order) {
     process.stdout.write(JSON.stringify({
       kind: "worker.refused",
       v: 1,
       id: "f".repeat(32),
-      replyTo: frame.id,
+      replyTo: order.id,
       payload: {
-        workId: frame.payload.workId,
-        attempt: frame.payload.attempt,
+        workId: order.payload.workId,
+        attempt: order.payload.attempt,
         code: "outside-scope",
-        reason: "stub-ran",
+        reason: "stub-ran: " + frame.kind,
       },
     }) + "\\n");
     break;
@@ -292,18 +306,6 @@ describe("GitHub pre-launch issue read", () => {
       ["jig:hold", "ops:hold", "checks:held"],
       "checks:held",
     ],
-    [
-      "single assignee",
-      { assignee: { login: "alice" }, assignees: [] },
-      undefined,
-      "assigned to someone else",
-    ],
-    [
-      "assignees list",
-      { assignee: null, assignees: [{ login: "bob" }] },
-      undefined,
-      "assigned to someone else",
-    ],
   ])(
     "refuses an issue carrying %s with IssueIneligible",
     async (_case, edit, holds, expected) => {
@@ -313,29 +315,26 @@ describe("GitHub pre-launch issue read", () => {
     },
   );
 
-  test.each<[Record<string, unknown>]>([
-    [{ assignee: 42 }],
-    [{ assignees: [null] }],
-    [{ assignees: [{}] }],
-    [{ assignees: "alice" }],
-  ])("treats malformed assignee payload %j as ToolFailed", async (edit) => {
-    await expect(readWith(edit)).rejects.toBeInstanceOf(ToolFailed);
+  test.each<[string, Record<string, unknown>]>([
+    ["its one assignee", { assignees: [{ login: "alice" }] }],
+    ["two assignees", { assignees: [{ login: "alice" }, { login: "bob" }] }],
+    [
+      "a label the repository does not hold on",
+      { labels: [{ name: "ops:hold" }, { name: "holder" }] },
+    ],
+    // GitHub's labels are compared as the Hub compares them.
+    ["a hold label in another case", { labels: [{ name: "Jig:Hold" }] }],
+  ])("may start on an open issue with %s", async (_case, edit) => {
+    expect(await readWith(edit)).toMatchObject({ state: "open" });
   });
 
-  test("fails closed with ToolFailed when assignees is omitted", async () => {
-    const { assignees: _omitted, assignee: _single, ...partial } = baseIssue;
-    const file = join(scratch, `issue-${crypto.randomUUID()}.json`);
-    writeFileSync(file, JSON.stringify(partial));
-    const gh = makeScript("gh", `exec cat '${file}'`);
-    await expect(
-      readOpenIssue(gh, REPO, "12", {
-        signal: new AbortController().signal,
-        timeoutMs: 5_000,
-      }),
-    ).rejects.toThrow(ToolFailed);
+  test("takes an answer without labels for no answer", async () => {
+    await expect(readWith({ labels: undefined })).rejects.toBeInstanceOf(
+      ToolFailed,
+    );
   });
 
-  test("readBaseOpenIssue enforces limits.timeoutMs across queued clone access", async () => {
+  test("a pre-launch read enforces limits.timeoutMs across queued clone access", async () => {
     const repo = makeClone("slow-clone", {});
     const slowGit = makeScript("slow-git", "sleep 2");
     const file = join(scratch, `issue-${crypto.randomUUID()}.json`);
@@ -351,8 +350,7 @@ describe("GitHub pre-launch issue read", () => {
     ).catch(() => undefined);
     const started = performance.now();
     await expect(
-      readBaseOpenIssue(
-        { gh, git: slowGit, repositories: { [REPO]: repo.dir } },
+      issueReads({ gh, git: slowGit, repositories: { [REPO]: repo.dir } })(
         REPO,
         { itemId: "12", baseSha: repo.sha },
         { signal: new AbortController().signal, timeoutMs: 150 },
@@ -362,6 +360,29 @@ describe("GitHub pre-launch issue read", () => {
     controller.abort();
     await holdTurn;
   });
+});
+
+test("asks git once for the holds of a base commit, and not at all once the agent runs", async () => {
+  const repo = makeClone("asked-once", {});
+  const asked = join(scratch, "git-calls");
+  writeFileSync(asked, "");
+  const file = join(scratch, `issue-${crypto.randomUUID()}.json`);
+  writeFileSync(file, JSON.stringify(baseIssue));
+  const read = issueReads({
+    gh: makeScript("gh", `exec cat '${file}'`),
+    git: makeScript("git", `echo x >> '${asked}'\nexec git "$@"`),
+    repositories: { [REPO]: repo.dir },
+  });
+  const target = { itemId: "12", baseSha: repo.sha };
+  const limits = { signal: new AbortController().signal, timeoutMs: 5_000 };
+  await read(REPO, target, limits);
+  const once = readFileSync(asked, "utf8");
+  expect(once).not.toBe("");
+  await read(REPO, target, limits);
+  writeFileSync(file, JSON.stringify({ ...baseIssue, labels: ["jig:hold"] }));
+  await expect(read(REPO, target, limits)).rejects.toThrow("jig:hold");
+  await read(REPO, target, limits, true);
+  expect(readFileSync(asked, "utf8")).toBe(once);
 });
 
 describe("GitHub pickup refusal lifecycle with real Hub storage", () => {
@@ -506,14 +527,16 @@ exec cat "$f"`,
       },
     };
     let finished = 0;
+    const answers: unknown[] = [];
     const attempts = hostAttempts(
       {
         config,
         hub: hubClient,
         slots,
         ledger,
-        async finish() {
+        async finish({ answer }) {
           finished += 1;
+          answers.push(answer);
         },
         clock,
         log,
@@ -596,6 +619,7 @@ exec cat "$f"`,
       terminalsOf,
       launches: () => launches,
       finished: () => finished,
+      answers,
       async [Symbol.asyncDispose]() {
         await hub[Symbol.asyncDispose]();
         hubScratch[Symbol.dispose]();
@@ -656,15 +680,6 @@ exec cat "$f"`,
       },
       "checks:held",
     ],
-    [
-      "an assignee added after claim",
-      {
-        ...baseIssue,
-        assignee: { login: "alice" },
-        assignees: [{ login: "alice" }],
-      },
-      "assigned to someone else",
-    ],
   ])(
     "refuses %s before launch, spends no attempt, releases cleanly, and allows re-offer when cleared",
     async (_label, heldIssue, expectedReason) => {
@@ -717,6 +732,29 @@ exec cat "$f"`,
       expect(world.finished()).toBe(1);
     },
   );
+
+  test("starts on an assigned issue, and lets the agent finish when a hold comes while it runs", async () => {
+    const assigned = {
+      ...baseIssue,
+      assignee: { login: "alice" },
+      assignees: [{ login: "alice" }, { login: "bob" }],
+    };
+    await using world = await openHostWorld({}, [
+      assigned,
+      assigned,
+      { ...assigned, labels: [{ name: "jig:hold" }] },
+    ]);
+    const taken = await world.attempts.take(await world.nextOffer());
+    expect({ taken: typeof taken, events: world.events }).toMatchObject({
+      taken: "object",
+    });
+    if (typeof taken === "object") await taken.ended;
+    expect(world.launches()).toBe(1);
+    expect(world.ghCalls()).toBe(3);
+    // The Hub acts on the hold. The read for the running agent still answers.
+    expect(JSON.stringify(world.answers)).toContain("worker.evidence.updated");
+    expect(world.terminalsOf()).toEqual(["released:completed"]);
+  });
 
   test("a broken workspace setup still releases with refused-before-launch and spends the attempt", async () => {
     await using world = await openHostWorld(

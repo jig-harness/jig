@@ -106,36 +106,48 @@ export async function readBaseHoldLabels(
   return await readHoldLabels(inClone, base, signal);
 }
 
-/** Read an open GitHub issue against the hold labels configured at `baseSha`. */
-export async function readBaseOpenIssue(
+/** Reads open GitHub issues against the hold labels configured at the offer's
+ * base commit. Those cannot change, so git is asked once: again, after the
+ * claim, it would wait behind whatever another attempt does in the clone. */
+export function issueReads(
   config: Pick<HostConfig, "gh" | "git" | "repositories">,
-  repo: string,
-  { itemId, baseSha }: { readonly itemId: string; readonly baseSha: string },
-  limits: { signal: AbortSignal; timeoutMs: number },
 ) {
-  const deadline = AbortSignal.any([
-    limits.signal,
-    AbortSignal.timeout(limits.timeoutMs),
-  ]);
-  const started = performance.now();
-  const holdLabels = await readBaseHoldLabels(
-    config.git,
-    config.repositories[repo] ?? "",
-    baseSha,
-    deadline,
-    limits.timeoutMs,
-  );
-  const remaining = Math.max(
-    1,
-    Math.ceil(limits.timeoutMs - (performance.now() - started)),
-  );
-  return await readOpenIssueWithLabels(
-    config.gh,
-    repo,
-    itemId,
-    { signal: deadline, timeoutMs: remaining },
-    holdLabels,
-  );
+  const known = new Map<string, readonly string[]>();
+  return async (
+    repo: string,
+    { itemId, baseSha }: { readonly itemId: string; readonly baseSha: string },
+    limits: { signal: AbortSignal; timeoutMs: number },
+    /** The Hub acts on a hold that comes while the agent runs. */
+    isRunning = false,
+  ) => {
+    if (isRunning)
+      return await readOpenIssueWithLabels(config.gh, repo, itemId, limits, []);
+    const deadline = AbortSignal.any([
+      limits.signal,
+      AbortSignal.timeout(limits.timeoutMs),
+    ]);
+    const started = performance.now();
+    const base = `${repo}@${baseSha}`;
+    const holdLabels =
+      known.get(base) ??
+      (await readBaseHoldLabels(
+        config.git,
+        config.repositories[repo] ?? "",
+        baseSha,
+        deadline,
+        limits.timeoutMs,
+      ));
+    known.set(base, holdLabels);
+    const spentMs = performance.now() - started;
+    const timeoutMs = Math.max(1, Math.ceil(limits.timeoutMs - spentMs));
+    return await readOpenIssueWithLabels(
+      config.gh,
+      repo,
+      itemId,
+      { signal: deadline, timeoutMs },
+      holdLabels,
+    );
+  };
 }
 
 /** `registries` are those the host's owner added for the repository. */

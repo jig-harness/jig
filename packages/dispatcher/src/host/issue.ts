@@ -22,19 +22,19 @@ export const clip = (text: string, limit: number, mark = "") =>
     ? text.toWellFormed()
     : text.slice(0, limit - mark.length).toWellFormed() + mark;
 
-/** Why a GitHub pickup may not launch on the issue as GitHub shows it now. */
+/** Why a GitHub pickup may not launch on the issue as GitHub shows it now. An
+ * assignee is no reason: the Hub offers assigned issues too, and the host does
+ * not know which account the work is for. */
 function issueClaimRefusal(
   read: {
     readonly state: string;
     readonly labels: readonly string[];
-    readonly assignees: readonly string[];
   },
-  holdLabels: readonly string[] = DEFAULT_HOLD_LABELS,
+  holdLabels: readonly string[],
 ): string | undefined {
   if (read.state !== "open") return "The issue is closed";
   const hold = matchedHoldLabel(read.labels, holdLabels);
   if (hold) return `The issue has the label ${hold}`;
-  if (read.assignees.length > 0) return "The issue is assigned to someone else";
   return undefined;
 }
 
@@ -45,7 +45,8 @@ export async function readOpenIssue(
   return (await readOpenIssueWithLabels(...asked)).issue;
 }
 
-/** All raw labels for runner pins, alongside the bounded worker snapshot. */
+/** All raw labels for runner pins, alongside the bounded worker snapshot. An
+ * empty `holdLabels` asks only whether the issue is open. */
 export async function readOpenIssueWithLabels(
   gh: string,
   repo: string,
@@ -54,14 +55,8 @@ export async function readOpenIssueWithLabels(
   holdLabels: readonly string[] = DEFAULT_HOLD_LABELS,
 ) {
   const snapshot = await readIssue(gh, repo, itemId, limits);
-  if (!snapshot.assigneesKnown)
-    throw new ToolFailed("The forge's answer omitted assignees");
   const refusal = issueClaimRefusal(
-    {
-      state: snapshot.issue.state,
-      labels: snapshot.labels,
-      assignees: snapshot.assignees,
-    },
+    { state: snapshot.issue.state, labels: snapshot.labels },
     holdLabels,
   );
   if (refusal) throw new IssueIneligible(refusal);
@@ -77,8 +72,6 @@ function parsed(printed: string): unknown {
   }
 }
 
-type ForgeAssignee = string | { readonly login: string };
-
 interface ForgeIssue {
   readonly number: number;
   readonly state: string;
@@ -86,8 +79,6 @@ interface ForgeIssue {
   readonly body: string | null;
   readonly repository_url: string;
   readonly labels: readonly (string | { readonly name?: string })[];
-  readonly assignee?: ForgeAssignee | null;
-  readonly assignees?: readonly ForgeAssignee[];
   readonly pull_request?: object;
   readonly comments?: number;
   readonly type?: { readonly name?: unknown } | null;
@@ -99,22 +90,6 @@ const isLabel = (value: unknown): value is ForgeIssue["labels"][number] =>
     value !== null &&
     ["string", "undefined"].includes(typeof Reflect.get(value, "name")));
 
-const isAssignee = (value: unknown): value is ForgeAssignee =>
-  (typeof value === "string" && value.trim() !== "") ||
-  (typeof value === "object" &&
-    value !== null &&
-    !Array.isArray(value) &&
-    typeof Reflect.get(value, "login") === "string" &&
-    String(Reflect.get(value, "login")).trim() !== "");
-
-const hasValidAssignees = ({
-  assignee,
-  assignees,
-}: Record<string, unknown>): boolean =>
-  (assignee === undefined || assignee === null || isAssignee(assignee)) &&
-  (assignees === undefined ||
-    (Array.isArray(assignees) && assignees.every(isAssignee)));
-
 function isForgeIssue(value: unknown): value is ForgeIssue {
   if (typeof value !== "object" || value === null) return false;
   const issue = value as Record<string, unknown>;
@@ -125,8 +100,7 @@ function isForgeIssue(value: unknown): value is ForgeIssue {
     (issue.body === null || typeof issue.body === "string") &&
     typeof issue.repository_url === "string" &&
     Array.isArray(issue.labels) &&
-    issue.labels.every(isLabel) &&
-    hasValidAssignees(issue)
+    issue.labels.every(isLabel)
   );
 }
 
@@ -140,8 +114,6 @@ export async function readIssue(
 ): Promise<{
   readonly issue: Issue;
   readonly labels: readonly string[];
-  readonly assignees: readonly string[];
-  readonly assigneesKnown: boolean;
   readonly nativeType: string | null;
   readonly comments: number;
 }> {
@@ -178,21 +150,11 @@ export async function readIssue(
     title: clip(shown.title, TITLE_LIMIT) || "(no title)",
     body: clip(shown.body ?? "", BODY_LIMIT, CUT),
   };
-  const assignees = [
-    ...new Set(
-      [
-        ...(shown.assignees ?? []),
-        ...(shown.assignee ? [shown.assignee] : []),
-      ].map((user) => (typeof user === "string" ? user : user.login).trim()),
-    ),
-  ];
   const nativeType =
     typeof shown.type?.name === "string" ? shown.type.name : null;
   return {
     issue,
     labels,
-    assignees,
-    assigneesKnown: shown.assignees !== undefined,
     nativeType,
     comments: Number(shown.comments ?? 0),
   };
