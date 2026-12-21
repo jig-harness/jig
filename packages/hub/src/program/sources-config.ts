@@ -57,9 +57,16 @@ export interface SourcesConfig {
     readonly pickupLabel?: string;
     readonly app?: { readonly id: string; readonly privateKeyFile: string };
   };
-  readonly linear?: SourceAccess & {
+  readonly linear?: {
+    readonly webhookSecretFiles: readonly string[];
+    readonly tokenFile: string;
+    readonly callsPerHour: number;
     readonly organizationId: string;
     readonly teamIds: readonly string[];
+    /** An open Linear issue with this label may be offered without a command. */
+    readonly pickupLabel?: string;
+    /** Target GitHub repository ID per team ID, for Work and offers. */
+    readonly teamRepositories?: Readonly<Record<string, string>>;
   };
 }
 
@@ -67,14 +74,17 @@ const same = (value: string) => value;
 
 const ACCESS = ["webhookSecretFiles", "tokenFile", "callsPerHour"];
 
-function access(input: Record<string, unknown>): SourceAccess {
-  const { callsPerHour } = input;
+function callsPerHourOf(callsPerHour: unknown): number {
   if (
     !Number.isSafeInteger(callsPerHour) ||
     (callsPerHour as number) < 1 ||
     (callsPerHour as number) > MAX_CALLS_PER_HOUR
   )
     fail("Invalid callsPerHour");
+  return callsPerHour as number;
+}
+
+function access(input: Record<string, unknown>): SourceAccess {
   return {
     webhookSecretFiles: list(
       input.webhookSecretFiles,
@@ -84,7 +94,7 @@ function access(input: Record<string, unknown>): SourceAccess {
       same,
     ),
     tokenFile: path(input.tokenFile),
-    callsPerHour: callsPerHour as number,
+    callsPerHour: callsPerHourOf(input.callsPerHour),
   };
 }
 
@@ -140,18 +150,60 @@ function githubSource(value: unknown) {
   };
 }
 
+function teamRepositoriesOf(
+  value: unknown,
+  teamIds: readonly string[],
+): Readonly<Record<string, string>> {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    return fail("Invalid teamRepositories");
+  const entries = Object.entries(value as Record<string, unknown>);
+  if (entries.length === 0 || entries.length > MAX_SUBJECTS)
+    return fail("Invalid teamRepositories");
+  const mapped: Record<string, string> = {};
+  for (const [teamId, repoId] of entries) {
+    if (!teamIds.includes(contractId(teamId, "team ID")))
+      return fail("teamRepositories names an unconfigured team");
+    mapped[teamId] = contractId(repoId, "repositoryId");
+  }
+  return mapped;
+}
+
 function linearSource(value: unknown) {
-  exact(value, [...ACCESS, "organizationId", "teamIds"]);
+  const { webhookSecretFiles, pickupLabel, teamRepositories, ...source } =
+    Object(value) as Record<string, unknown>;
+  exact(source, ["tokenFile", "callsPerHour", "organizationId", "teamIds"]);
+  const teamIds = list(
+    source.teamIds,
+    "teamIds",
+    MAX_SUBJECTS,
+    (id) => contractId(id, "team ID"),
+    same,
+  );
+  const mapped =
+    teamRepositories === undefined
+      ? undefined
+      : teamRepositoriesOf(teamRepositories, teamIds);
+  if (pickupLabel !== undefined && mapped === undefined)
+    return fail("Linear pickupLabel requires teamRepositories");
   return {
-    ...access(value),
-    organizationId: contractId(value.organizationId, "organizationId"),
-    teamIds: list(
-      value.teamIds,
-      "teamIds",
-      MAX_SUBJECTS,
-      (id) => contractId(id, "team ID"),
-      same,
-    ),
+    webhookSecretFiles:
+      webhookSecretFiles === undefined
+        ? []
+        : list(
+            webhookSecretFiles,
+            "webhookSecretFiles",
+            MAX_WEBHOOK_SECRETS,
+            path,
+            same,
+          ),
+    tokenFile: path(source.tokenFile),
+    callsPerHour: callsPerHourOf(source.callsPerHour),
+    organizationId: contractId(source.organizationId, "organizationId"),
+    teamIds,
+    ...(pickupLabel === undefined
+      ? {}
+      : { pickupLabel: labelName(pickupLabel) }),
+    ...(mapped === undefined ? {} : { teamRepositories: mapped }),
   };
 }
 
@@ -226,6 +278,13 @@ export function readSources(value: unknown): SourcesConfig {
     )
   )
     return fail("No registry holds the Linear organization");
+  const knownRepos = new Set(
+    (config.github?.repositories ?? []).map(({ repositoryId }) => repositoryId),
+  );
+  for (const repoId of Object.values(config.linear?.teamRepositories ?? {})) {
+    if (!knownRepos.has(repoId))
+      return fail("teamRepositories names an unconfigured repository");
+  }
   return config;
 }
 
@@ -273,12 +332,12 @@ export interface SourceSecrets {
 }
 
 /** A credential as its file holds it now, also when it has ended. */
-const storedToken = (file: string): StoredToken =>
-  parseToken(readSecretFile(file)) ?? fail("Invalid source token");
+const storedToken = (file: string, mode?: number): StoredToken =>
+  parseToken(readSecretFile(file, mode)) ?? fail("Invalid source token");
 
 /** The token of a file, or undefined while it waits to be renewed. */
-export function readToken(file: string): string | undefined {
-  const stored = storedToken(file);
+export function readToken(file: string, mode?: number): string | undefined {
+  const stored = storedToken(file, mode);
   return endsWithin(stored, LAST_USE_MS) ? undefined : stored.token;
 }
 
@@ -310,11 +369,9 @@ function appToken({
 /** Read the webhook secrets, and prove that every token can be read. */
 export function readSourceSecrets(config: SourcesConfig): SourceSecrets {
   const { github, linear, registryTokenFile } = config;
-  for (const file of [
-    registryTokenFile,
-    ...[github, linear].flatMap((source) => source?.tokenFile ?? []),
-  ])
-    storedToken(file);
+  storedToken(registryTokenFile);
+  if (github) storedToken(github.tokenFile);
+  if (linear) storedToken(linear.tokenFile, 0o600);
   return {
     ...(github?.app === undefined
       ? {}

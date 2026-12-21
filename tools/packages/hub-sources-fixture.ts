@@ -254,6 +254,15 @@ const ANSWERS: Readonly<
       },
     },
   }),
+  JigLinearOpenIssues: () => ({
+    data: {
+      organization: { id: WORKSPACE },
+      team: {
+        id: TEAM,
+        issues: { nodes: [], pageInfo: noMore },
+      },
+    },
+  }),
 };
 
 const REPOSITORY: SourceSubject = {
