@@ -15,6 +15,7 @@ import { hostCard } from "./host-card.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import { diagnostic, ViewerError } from "./protocol.ts";
 import { hostFilterable, hostInScope, KeysetPages } from "./query.ts";
+import { RolloutSection } from "./rollout-section.ts";
 import { hostHref } from "./routes.ts";
 
 type CapacityPage = HostCapacityReply["payload"];
@@ -60,6 +61,7 @@ export class FleetHealth {
   readonly #facts = h("div", "health-facts-row");
   readonly #capacity = h("div", "");
   readonly #reports = h("div", "");
+  readonly #rollout: RolloutSection;
   readonly #details: HTMLElement;
   readonly #notice = notice("");
   readonly #hosts = h("div", "results-panel");
@@ -96,6 +98,7 @@ export class FleetHealth {
 
   constructor(viewer: LiveViewer, hostId?: string) {
     this.#viewer = viewer;
+    this.#rollout = new RolloutSection(viewer);
     this.#state = viewer.state;
     this.#hostId = hostId;
     // An earlier view's refused read still holds this one back.
@@ -159,6 +162,7 @@ export class FleetHealth {
           this.#reports,
         ),
       ),
+      this.#rollout.root,
       this.#details,
       howToRead(),
     );
@@ -226,6 +230,7 @@ export class FleetHealth {
     this.#signal = undefined;
     this.#healthSignal?.abort();
     this.#healthSignal = undefined;
+    this.#rollout.dispose();
     clearTimeout(this.#timer);
   }
 
@@ -326,6 +331,7 @@ export class FleetHealth {
     )
       this.#request();
     this.#refreshHealth();
+    this.#rollout.update(this.#state, readsHealth(this.#state));
     this.#render();
   }
 

@@ -523,7 +523,7 @@ signal, with expiry, provenance and protection against one member
 blocking everyone.
 
 A compatible provider harness could use a host-configured gateway such
-as [LiteLLM](https://www.litellm.ai/). Its [virtual keys](https://docs.litellm.ai/docs/proxy/virtual_keys)
+as [LiteLLM](../GLOSSARY.md#litellm). Its [virtual keys](https://docs.litellm.ai/docs/proxy/virtual_keys)
 can constrain parallel requests and spend. A session can make many
 requests or sit idle between them. Request counts cannot establish
 session exit, and a subscription client may never use the gateway.
