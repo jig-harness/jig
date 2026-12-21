@@ -45,6 +45,17 @@ const reserved = {
 const STANDING = closed({
   generation: safeInt(0),
   step: nullable(step),
+  /** The packages that the Hub checked against its approved transition, for the
+   * host and the process that this signed reply names. Null when no transition
+   * is under way, or when none of its steps was tested with them. */
+  selection: nullable(
+    closed({
+      transitionId: id,
+      sourceManifestDigest: digest,
+      targetManifestDigest: digest,
+      packages: closed(HOST_PACKAGES, HOST_OPTIONS),
+    }),
+  ),
   reservation: nullable(closed(reserved)),
 });
 export type HostStanding = ReadShape<typeof STANDING>;

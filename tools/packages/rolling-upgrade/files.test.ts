@@ -25,6 +25,7 @@ import {
   manifestOf,
   NOW,
   packageSet,
+  type PackageSet,
   releaseKey,
   revocationOf,
   stepsBetween,
@@ -168,6 +169,17 @@ test("a transition leads from its first release to its second one", () => {
     otherHosts: [hostSet({ ...old, harness: other.harness })],
   }));
   expect(problemOf({ steps: smuggled })).toContain(other.harness);
+  // Beside its first and its last step, too, only that release runs.
+  const beside = (at: number, packages: PackageSet) =>
+    steps.map((step, index) =>
+      index === at ? { ...step, otherHosts: [hostSet(packages)] } : step,
+    );
+  const mixed = { ...old, dispatcher: next.dispatcher };
+  expect(problemOf({ steps: beside(3, mixed) })).toBeUndefined();
+  expect(problemOf({ steps: beside(0, mixed) })).toContain(next.dispatcher);
+  expect(problemOf({ steps: beside(steps.length - 1, mixed) })).toContain(
+    old.harness,
+  );
 });
 
 test("a step cannot leave out a package that its release lists", () => {
@@ -294,6 +306,33 @@ test("an edge asks for the drain or the handover that it needs", () => {
   const none = "incomplete-evidence";
   expect(edited("dispatcher", { requiresDrain: false })).toBe(none);
   expect(edited("harness", { requiresDrain: true })).toBe("ok");
+  // Two kinds of host that swap their dispatchers each replace one.
+  const swapped = steps.map((step) =>
+    step.step === "tools"
+      ? {
+          ...step,
+          hosts: [
+            hostSet(next, next.integration),
+            hostSet({ ...next, dispatcher: old.dispatcher }),
+          ],
+        }
+      : step.step === "harness"
+        ? {
+            ...step,
+            hosts: [
+              hostSet({ ...next, dispatcher: old.dispatcher }, old.integration),
+              hostSet(next),
+            ],
+          }
+        : step,
+  );
+  const swap = (requiresDrain: boolean) =>
+    checked({
+      steps: swapped,
+      edges: edges.map((edge) => ({ ...edge, requiresDrain })),
+    });
+  expect(swap(true)).toBe("ok");
+  expect(swap(false)).toBe(none);
   expect(edited("writer", { requiresHubHandover: false })).toBe(none);
   expect(edited("harness", { requiresHubHandover: true })).toBe(none);
   // From the baseline to the dispatcher of the next release in one move.
@@ -317,8 +356,8 @@ test("an edge asks for the drain or the handover that it needs", () => {
 test("a host stands only at the steps whose own packages it runs", () => {
   const names = (set: RunningSet) =>
     standsAt(transition, set).map(({ step }) => step);
-  // It was tested beside the last step too, and has not come that far.
-  expect(namesOf(running())).toContain("tools");
+  // It was tested beside later steps too, and has not come that far.
+  expect(namesOf(running())).toContain("harness");
   expect(names(running())).toEqual(["writer", "front", "app", "poller"]);
   expect(names(running({ dispatcher: next.dispatcher }))).toEqual([
     "dispatcher",
@@ -391,6 +430,50 @@ test("a hello of version 2 is version 1 with the installed packages", () => {
     }),
   ).toBe(false);
   expect(isHelloV2Reply(hello)).toBe(false);
+});
+
+test("a reply to it names the packages that the Hub checked", () => {
+  const rollout = {
+    generation: 1,
+    step: "writer",
+    selection: {
+      transitionId: transition.transitionId,
+      sourceManifestDigest: transition.sourceManifestDigest,
+      targetManifestDigest: transition.targetManifestDigest,
+      packages: hostSet(old),
+    },
+    reservation: null,
+  };
+  const reply = {
+    kind: "host.hello",
+    v: 2,
+    id: "b".repeat(32),
+    replyTo: "a".repeat(32),
+    payload: {
+      instanceId: "hub",
+      hostId: "d".repeat(32),
+      incarnation: "c".repeat(32),
+      grantRevision: 1,
+      grantExpiresAtMs: NOW,
+      authorityGeneration: 1,
+      recoveryEpoch: 0,
+      quarantineActive: false,
+      quarantineEndsAtMs: null,
+      scope: { repositories: ["sample/widgets"], queues: ["default"] },
+      manifestDigest: transition.sourceManifestDigest,
+      serverTimeMs: NOW,
+      rollout,
+    },
+  };
+  expect(isHelloV2Reply(reply)).toBe(true);
+  const withRollout = (change: object) =>
+    isHelloV2Reply({
+      ...reply,
+      payload: { ...reply.payload, rollout: { ...rollout, ...change } },
+    });
+  expect(withRollout({ selection: null })).toBe(true);
+  expect(withRollout({ selection: undefined })).toBe(false);
+  expect(withRollout({ selection: { packages: hostSet(old) } })).toBe(false);
 });
 
 test("a switch reply names every package to install", () => {

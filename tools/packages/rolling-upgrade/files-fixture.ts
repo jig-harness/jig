@@ -89,12 +89,15 @@ export function stepsBetween(
       hostExchangeVersions: [1, 2],
       viewerExchangeVersions: [1],
       schemaVersions,
-      // Old hosts were tested beside each later step.
-      otherHosts: [
-        hostSet(source, source.integration),
-        hostSet(source, target.integration),
-        hostSet(source),
-      ],
+      // Old hosts were tested beside each step on the way, and the last step
+      // is the target release alone.
+      otherHosts: ["baseline", "tools"].includes(step)
+        ? []
+        : [
+            hostSet(source, source.integration),
+            hostSet(source, target.integration),
+            hostSet(source),
+          ],
     };
   });
 }

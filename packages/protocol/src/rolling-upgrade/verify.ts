@@ -1,7 +1,7 @@
 // Scope: whether a signed file of a rolling upgrade is believed: its shape, its
 // signature by a pinned key, and what its contents must prove.
 import { canonicalDigest } from "../effect-journal.ts";
-import { sameKind } from "./combination.ts";
+import { hostAt, sameKind } from "./combination.ts";
 import {
   type ComponentName,
   FRESHNESS_SCHEMA,
@@ -102,8 +102,12 @@ const REQUIRED_EVIDENCE = [
   "expiredSessionRejected",
 ] as const;
 
-const dispatchersOf = ({ hosts }: TransitionStep) =>
-  [...new Set(hosts.map(({ dispatcher }) => dispatcher))].toSorted().join();
+/** Whether a host of any kind gets another dispatcher. */
+const changesDispatcher = (from: TransitionStep, to: TransitionStep) =>
+  from.hosts.some((host) => {
+    const moved = hostAt(to, host);
+    return moved !== undefined && moved.dispatcher !== host.dispatcher;
+  });
 
 /** Whether an edge asks for what it changes: another Hub takes a handover, with
  * the hosts left as they are, and another dispatcher takes a drained host. */
@@ -121,7 +125,7 @@ function moveProblem(
     canonicalDigest(from.hosts) !== canonicalDigest(to.hosts)
   )
     return "changes the Hub and its hosts at once";
-  return dispatchersOf(from) !== dispatchersOf(to) && !requiresDrain
+  return changesDispatcher(from, to) && !requiresDrain
     ? "changes the dispatcher of a host that is not drained"
     : undefined;
 }
@@ -268,7 +272,8 @@ const leftOut = (
 
 /** Why a transition does not lead from one of these releases to the other. Its
  * first step runs all of the source and nothing else, its last all of the target,
- * and whatever runs between or beside them comes from one of the two. */
+ * the hosts beside them included, and what runs in between comes from one of the
+ * two. */
 export function releaseProblem(
   transition: Transition,
   source: VerifiedManifest,
@@ -289,15 +294,19 @@ export function releaseProblem(
       return `step ${step.step} leaves out the ${absent} that its release lists`;
   }
   for (const [at, step] of steps.entries()) {
-    const both = [source.manifest, target.manifest];
-    const own = both.slice(at === steps.length - 1 ? 1 : 0, at === 0 ? 1 : 2);
-    const from = (releases: readonly ReleaseManifest[]) => (named: Named) =>
-      !releases.some(({ components }) =>
-        components.some((listed) => isListed(listed, named)),
-      );
-    const foreign =
-      stepPackages(step).find(from(own)) ??
-      (step.otherHosts ?? []).flatMap(hostPackages).find(from(both));
+    const own = [source.manifest, target.manifest].slice(
+      at === steps.length - 1 ? 1 : 0,
+      at === 0 ? 1 : 2,
+    );
+    const foreign = [
+      ...stepPackages(step),
+      ...(step.otherHosts ?? []).flatMap(hostPackages),
+    ].find(
+      (named) =>
+        !own.some(({ components }) =>
+          components.some((listed) => isListed(listed, named)),
+        ),
+    );
     if (foreign)
       return `${foreign.component} ${foreign.digest} of step ${step.step} is not in the release it should come from`;
   }
