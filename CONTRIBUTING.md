@@ -1121,7 +1121,12 @@ A release goes like this:
    `plugin/` without a note that asks for a release). A `since:` the change
    adds names `next`.
 2. Merge it with green gates.
-3. The release workflow (`.github/workflows/release.yml`) then runs the
+3. Releases are paused: the workflow has no push trigger, so the note waits.
+   The next release is the smaller plugin, which
+   [ADR-0004](docs/adr/ADR-0004-change-notes-released-after-the-merge.md) keeps
+   off the release channels, while the `latest` job (step 5) moves the channel
+   to any tagged version; settle that before the trigger comes back. The
+   release workflow (`.github/workflows/release.yml`) then runs the
    `changelog` skill's release step on main, through the skill's action from
    this checkout (`./plugin/skills/changelog`), so Jig releases with the
    version being changed: it moves `version` in both manifests to the next
@@ -1173,8 +1178,8 @@ uses that environment, loads its code from current main and mints a separate
 read-only token of the same App; it changes no host settings. When the
 workflow cannot push (the App was uninstalled, its key revoked, or the ruleset
 no longer names it), the notes wait on `main` and nothing is lost: restore it,
-then run the workflow by hand (`gh workflow run release.yml`, or Run
-workflow on its Actions page). It writes every waiting note as one release.
+and the next push to `main` writes every waiting note as one release. While
+releases are paused (step 3), nothing does.
 `bun scripts/release.ts --dry-run` shows locally what the next run writes. A release cannot go through a pull request instead: the gates refuse a
 branch that moves the version or writes a release section, which only the
 release step may.

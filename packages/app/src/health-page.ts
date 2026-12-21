@@ -341,7 +341,7 @@ export function howToRead(): HTMLElement {
     h(
       "p",
       "",
-      "Days without evidence stay gaps rather than zero. Totals that also rest on work outside your grant are withheld, purged days are withdrawn, and stalled work stays Unknown until recorded.",
+      "Days without evidence stay gaps rather than zero. Totals that also rest on work outside your grant are withheld, and purged days are withdrawn. The Hub does not record stalled work yet, so this page leaves it out.",
     ),
   );
   return how;
