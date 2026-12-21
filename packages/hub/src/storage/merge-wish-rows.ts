@@ -165,3 +165,34 @@ export function currentMergeWish(
     };
   return wish;
 }
+
+/** The reason a sending host gave for leaving a merge waiting. It stays on the
+ * request until the merge goes on or another reason replaces it. */
+export function noteMergeWait(
+  db: Queries,
+  stored: StoredMergeWish,
+  reason: string,
+  host: string,
+  { epoch, nowMs }: { readonly epoch: number; readonly nowMs: number },
+): boolean {
+  const wish = currentMergeWish(stored, epoch, nowMs);
+  const waits =
+    wish.stage === "waiting" ||
+    (wish.stage === "sending" && (stored.send?.until ?? 0) <= nowMs);
+  if (
+    !waits ||
+    (wish.waitReason?.reason === reason && wish.waitReason.host === host)
+  )
+    return false;
+  writeMergeWish(db, {
+    ...stored,
+    wish: { ...stored.wish, waitReason: { reason, host } },
+  });
+  return true;
+}
+
+/** A merge that goes on, or ends, no longer waits for a reason. */
+export function withoutWait(wish: MergeWish): MergeWish {
+  const { waitReason: _, ...rest } = wish;
+  return rest;
+}

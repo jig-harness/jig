@@ -209,7 +209,10 @@ test("only the page, the viewer calls and the listed headers reach the Hub", asy
     "X-Jig-Viewer": "bob",
     "X-Forwarded-For": "192.0.2.1",
     "Tailscale-User-Name": "Alice",
+    "X-Jig-Account-Reasons": "1",
     "X-Jig-Host-Capacity-Reason": "1",
+    "X-Jig-Work-Run-Facts": "1",
+    "X-Jig-Merge-Wait-Reason": "1",
   });
   expect([page.status, await page.text()]).toEqual([200, "page"]);
   expect(page.headers.get("content-security-policy")).toBe(
@@ -223,8 +226,11 @@ test("only the page, the viewer calls and the listed headers reach the Hub", asy
   } = seen[0]?.headers ?? {};
   expect(headers).toEqual({
     host: "hub.example.test",
+    "x-jig-account-reasons": "1",
     "x-jig-front-secret": FRONT_SECRET,
     "x-jig-host-capacity-reason": "1",
+    "x-jig-work-run-facts": "1",
+    "x-jig-merge-wait-reason": "1",
     "x-jig-viewer": "alice@example.com",
   });
 });

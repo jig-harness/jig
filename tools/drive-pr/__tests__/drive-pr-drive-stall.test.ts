@@ -5,7 +5,7 @@
  */
 
 import { parkRecord } from "./park-record-fixture.ts";
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, setDefaultTimeout } from "bun:test";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import {
   existsSync,
@@ -43,6 +43,11 @@ const writeFixture = (f: Parameters<typeof rawFixture>[0]) =>
   rawFixture(f, scratchClean.dir);
 
 useDrivePrSuite();
+
+// These cases start many real processes, and the suite's 30s default is a
+// machine-speed assumption they cannot make: a starved runner needs longer.
+// This is the budget the suite's other driver cases declare.
+setDefaultTimeout(120_000);
 
 describe("drive.ts loop control", () => {
   it("a CI-repair pass that hits its own deadline still stops cleanly, not crashing on the new witness check", async () => {
@@ -324,7 +329,7 @@ describe("drive.ts loop control", () => {
     expect(r.stderr).not.toContain("hit --max-rounds");
     expect(r.stderr).toContain("What the passes decided");
     expect(r.stderr).toContain("Decided: stood down");
-  }, 120_000);
+  }, 240_000);
 
   // ── Spawn-boundary integration floor ──────────────────────────────────────
   // The twin of the stall-exit-14 test above, changing exactly one input: this

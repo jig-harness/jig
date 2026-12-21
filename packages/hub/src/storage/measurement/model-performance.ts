@@ -3,7 +3,7 @@
 import type { LaunchTarget } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
 import { type Queries, readQuery, storedInteger } from "../connection.ts";
-import { allOpenedPulls } from "../publication.ts";
+import { allOpenedPulls, startedRepairRounds } from "../publication.ts";
 import { settlementOf } from "../pull-settlement.ts";
 import { parseStoredJson } from "../records.ts";
 import { sourceItemOf } from "../work-id.ts";
@@ -75,19 +75,12 @@ function pullResult(
   const merged =
     outcome === "merged" ? true : outcome === "closed" ? false : null;
   // There is a measured zero only for pulls whose opening the Hub recorded.
-  const rounds = managed
-    ? db.all<{
-        count: bigint;
-        first: bigint | null;
-      }>(sql`SELECT count(DISTINCT attempt_no) AS count, min(json_extract(evidence,'$.startedAtMs')) AS first FROM effect
-    WHERE p='work' AND work_id=${pullId} AND effect_kind='launch' AND json_extract(evidence,'$.startedAtMs') IS NOT NULL
-    AND json_extract(target_body,'$.workflow') IN ('ci.repair','conflict.resolve','review.respond')`)[0]
-    : undefined;
+  const rounds = managed ? startedRepairRounds(db, pullId) : undefined;
   return {
     merged,
     rounds:
-      rounds && (rounds.first === null || !purged(pullId, Number(rounds.first)))
-        ? storedInteger(rounds.count, "repair rounds")
+      rounds && (rounds.firstAtMs === null || !purged(pullId, rounds.firstAtMs))
+        ? rounds.count
         : null,
   };
 }

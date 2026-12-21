@@ -532,7 +532,7 @@ export function decideWorkClaim(
 }
 
 /** Claim writes this attempt itself applied to an external tracker issue. */
-function appliedClaimFields(
+export function appliedClaimFields(
   tx: Queries,
   workId: string,
   attempt: number,

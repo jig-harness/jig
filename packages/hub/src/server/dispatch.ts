@@ -33,8 +33,9 @@ import {
   type ReplyContext,
   type ReplyCorrelation,
   replyTraceId,
+  withoutAccountReasons,
   withoutHostCapacityReason,
-  withoutViewerTiming,
+  viewerRowFields,
   withoutWorkRanOn,
 } from "./reply.ts";
 import {
@@ -323,11 +324,16 @@ async function dispatchMessage(
   if (!context.accepting()) throw new RequestRefusal("recovery-paused");
   const answer =
     local ?? (await replyForRoute(context, request, route.name, correlation));
-  const timed = request.workTiming ? answer : withoutViewerTiming(answer);
+  const withFields = viewerRowFields(answer, request);
   const withReason = request.hostCapacityReason
-    ? timed
-    : withoutHostCapacityReason(timed);
-  const reply = request.workRanOn ? withReason : withoutWorkRanOn(withReason);
+    ? withFields
+    : withoutHostCapacityReason(withFields);
+  const withPlace = request.workRanOn
+    ? withReason
+    : withoutWorkRanOn(withReason);
+  const reply = request.accountReasons
+    ? withPlace
+    : withoutAccountReasons(withPlace);
   checkReply(reply, route, correlation.replyTo);
   return tool
     ? {
@@ -417,9 +423,12 @@ async function authenticateRequest(
     workTiming:
       headers.get("accept") === WORK_TIMING_ACCEPT ||
       headers.get("accept") === VIEWER_ICONS_ACCEPT,
+    workRunFacts: headers.get("x-jig-work-run-facts") === "1",
     repoIcons: headers.get("accept") === VIEWER_ICONS_ACCEPT,
     hostCapacityReason: headers.get("x-jig-host-capacity-reason") === "1",
     workRanOn: headers.get("x-jig-work-ran-on") === "1",
+    accountReasons: headers.get("x-jig-account-reasons") === "1",
+    mergeWaitReason: headers.get("x-jig-merge-wait-reason") === "1",
     ...deliveryHint(listener, headers),
     message: undefined,
     rawBody,

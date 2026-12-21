@@ -60,10 +60,13 @@ const PASSED = [
   "content-type",
   "origin",
   "traceparent",
+  "x-jig-account-reasons",
   "x-jig-csrf",
   "x-jig-host-capacity-reason",
   "x-jig-instance-id",
+  "x-jig-merge-wait-reason",
   "x-jig-work-ran-on",
+  "x-jig-work-run-facts",
 ];
 const DEVICE_HEADERS = ["sec-ch-ua-mobile", "user-agent"];
 /** Read for the front's own answer and never passed on. */

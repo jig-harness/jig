@@ -73,6 +73,7 @@ import {
   refuse,
 } from "./refusal.ts";
 import { isolatedTool, type ToolId } from "./tools.ts";
+import type { PassedAnswer } from "./usage-meters.ts";
 
 /** Taken from the system's own directory, and only while root alone can change it. */
 const BUBBLEWRAP = "/usr/bin/bwrap";
@@ -512,6 +513,7 @@ async function wayFor(
   deadlineAtMs: number,
   model: string,
   forges: readonly string[],
+  onAnswer: ((answer: PassedAnswer) => void) | undefined,
 ): Promise<Outcome<OpenWay>> {
   const { tool } = prepared;
   if (tool.id === "codex") {
@@ -519,7 +521,9 @@ async function wayFor(
     if (!url.ok) return url;
     const look = await lookAtCodex(tool.program, from, deadlineAtMs);
     return look.state === "ok"
-      ? ok((socket) => openCodexGateway(socket, url.value, look.access))
+      ? ok((socket) =>
+          openCodexGateway(socket, url.value, look.access, undefined, onAnswer),
+        )
       : unusable(look);
   }
   if (tool.id === "antigravity") {
@@ -608,6 +612,7 @@ export async function isolate(
   deadlineAtMs: number,
   readOnly = false,
   model = "",
+  onAnswer?: (answer: PassedAnswer) => void,
 ): Promise<Outcome<Isolation>> {
   const { tool, workspace } = prepared;
   const problem = bubblewrapProblem();
@@ -623,6 +628,7 @@ export async function isolate(
     deadlineAtMs,
     model,
     forgeAddresses(record),
+    onAnswer,
   );
   if (!open.ok) return open;
   let close: (() => void) | undefined;

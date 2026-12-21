@@ -16,5 +16,6 @@ export function copyDatabase(
     return;
   }
   using db = new Database(databasePath, { readonly: true });
+  db.run("PRAGMA busy_timeout=1000");
   copy(db);
 }

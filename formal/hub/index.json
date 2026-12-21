@@ -1402,7 +1402,7 @@
       "kind": "merge.send",
       "version": 1,
       "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
-      "specSha256": "c221985b42d77b915ae3956fa880a535bb863e77d5ea4d08a5793971eea64463",
+      "specSha256": "2e58420c1204df9d79d420e63c907268f2e806fecd9ce1e201f8c86c5cab777b",
       "risk": "D",
       "disposition": "not-modeled",
       "rules": [],
@@ -1418,7 +1418,7 @@
       "specSha256": "fbc9a2f2ce475f99bcaa59de3ab58d8c7b143ee812b9bbe174ca388736f3cbe3",
       "disposition": "deferred",
       "rules": [],
-      "reason": "Deferred past cutover (after team features); its ordering and authority checks stay in the verification matrix until a model covers it.",
+      "reason": "Not one of the required rules; its ordering and authority checks stay in the verification matrix until a model covers it.",
       "issue": "#3690",
       "unchangedReason": "Scope moved from cutover to later; notification delivery semantics unchanged."
     },
@@ -1655,10 +1655,10 @@
       "version": 1,
       "risk": "C",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "820a7ce4313151e93fd715a162dee96c756feebbf39a1b4dbea8d799f08210f8",
+      "specSha256": "e6090762e5a4bc746e0c08cad09159168a9498395eb9ab4973b52bde20037ef9",
       "disposition": "modeled",
       "rules": ["dependency-recovery"],
-      "unchangedReason": "The dependency recovery model checks who may record a status through the active enrollment and incarnation. It represents offer admission without numeric slot counts."
+      "unchangedReason": "The dependency recovery model checks who may record a status through the active enrollment and incarnation. Why an account has no reading is display data, and an older Hub gets the same status without it."
     },
     {
       "id": "OP-HOST-04",
@@ -1698,10 +1698,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "bc263f988e7507830220a58d8b8ccd0a12fb32f14764357b52d6eaafd9599eda",
+      "specSha256": "8ec1b8e58c169311345d374286082374aa7a535c8946e1d5fbbbf7220f88e6e3",
       "disposition": "modeled",
       "rules": ["publication", "recovery", "review-pages"],
-      "unchangedReason": "Execution place adds optional measurement data, and an older Hub gets the same result without it. Follow-up approval is host policy. Result ownership, replay and publication transitions stay the same."
+      "unchangedReason": "Execution place, calls, turns and long cache writes are optional measurement data, and an older Hub gets the same result without them. A stopped attempt reports its usage after its lease is back, as any late result. Follow-up approval is host policy. Result ownership, replay and publication transitions stay the same."
     },
     {
       "id": "OP-HOST-08",
@@ -2088,10 +2088,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "6a6a842e06d0e14a24eb585c3b49815f3327414ddcbe8aa2968c32226ddc767a",
+      "specSha256": "07fa3a20c8d81eb40a2a9ed1e7230985b3a3cda6d85d29995dda349508e14e67",
       "disposition": "modeled",
       "rules": ["source-intake"],
-      "unchangedReason": "Viewer row timing is optional and its HTTP profile leaves source-binding models unchanged"
+      "unchangedReason": "Viewer row timing, model and repair rounds are optional and their HTTP opt-ins leave source-binding models unchanged"
     },
     {
       "id": "OP-VIEW-01",
@@ -2282,11 +2282,11 @@
       "version": 1,
       "risk": "D",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "8f9efb42fca38a2b7abf577833fc46b64970c5e3349e2c630a6a3900e3732d2a",
+      "specSha256": "b9f5f4f35e720073741f3705b49b64518db531557d8843435595a72dd5f9fa90",
       "disposition": "not-modeled",
       "rules": [],
       "reason": "Post-cutover extension: the matrix defers its checks until the extension is built.",
-      "unchangedReason": "The response is a read of scoped records and bounded presentation. It adds no effect admission transition."
+      "unchangedReason": "The read-only answer leaves the wait reason out for a viewer that did not ask for it; no decision or stored state changes."
     },
     {
       "id": "OP-VIEW-19",

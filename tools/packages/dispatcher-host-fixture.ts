@@ -461,6 +461,12 @@ export async function openExecutionHost(
       observedAtMs: scratch.clock.now(),
     }),
     calls: () => readLines<Call>(callsFile, names("call")),
+    /** Whether an attempt left what it used until now. */
+    hasUsage: () =>
+      existsSync(join(state, "attempts")) &&
+      readdirSync(join(state, "attempts")).some((name) =>
+        existsSync(join(state, "attempts", name, "usage.json")),
+      ),
     /** The attempt directories and worktrees that are left. */
     leftovers: () => [
       ...(existsSync(join(state, "attempts"))

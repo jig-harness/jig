@@ -216,6 +216,10 @@ function readBase(value: unknown) {
         manifestDigest: expectedManifestDigest,
       },
       registrySources: registrySources(sources),
+      pickupLabels: [
+        sources?.github?.pickupLabel,
+        sources?.linear?.pickupLabel,
+      ].filter((label) => label !== undefined),
     },
     recoveryLogPath:
       input.recoveryLogPath === undefined

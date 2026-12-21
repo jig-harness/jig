@@ -15,6 +15,7 @@ type Code =
   | "restore-required"
   | "registry-unavailable"
   | "backup-exists"
+  | "hub-busy"
   | "hub-unreachable"
   | "insecure-secret-file";
 
@@ -23,6 +24,8 @@ const restoreHint =
 
 const unsafeHint =
   "this database and the recovery log disagree, or the log is damaged. Stop the Hub, put a backup of this Hub at databasePath, then run: main.js restore <configuration>";
+
+const busyHint = "the Hub is busy writing; try again";
 
 const registryHint =
   "the binding of a configured source could not be read from its registry, so nothing was restored and the Hub stays closed. The lines above name each source. Make its registry reachable, replace the token in registryTokenFile, or take the source out of the configuration. That token only has to read: a restore needs no registry-write credential. Then run again: main.js restore <configuration>";
@@ -66,6 +69,9 @@ export class Refusal extends Error {
   }
   static unsafe(cause?: unknown) {
     return new Refusal("recovery-unsafe", cause, unsafeHint);
+  }
+  static busy(cause?: unknown, detail = busyHint) {
+    return new Refusal("hub-busy", cause, detail);
   }
   static log(fault: RecoveryLogFault, cause: unknown = fault) {
     const { code, path } = fault;

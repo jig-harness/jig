@@ -40,15 +40,15 @@ export const skipLongDriveFixture = skipsOnWindows(
 
 /**
  * Wait for actual pass readiness; the budget includes fixture startup, which
- * takes around 10 s on a loaded runner. The POSIX budget stays under the
- * suite's 30 s test timeout, so a pass that never starts fails on the
- * assertion.
+ * takes around 10 s on a loaded runner and past 25 s on a starved one. A
+ * caller whose own limit is 60 s or more fails on the assertion when a pass
+ * never starts.
  */
 export async function awaitFixtureMarker(marker: string): Promise<boolean> {
   const budgetMs = Number(
     byPlatform(
       "native Windows must launch the CLI and Git Bash fixture chain before a pass can announce itself",
-      { windows: "60000", posix: "25000" },
+      { windows: "60000", posix: "45000" },
     ),
   );
   const deadline = Date.now() + budgetMs;
@@ -61,7 +61,7 @@ export async function awaitFixturePidMarker(marker: string): Promise<boolean> {
   const budgetMs = Number(
     byPlatform(
       "native Windows must launch the CLI and Git Bash fixture chain before a pass can announce itself",
-      { windows: "60000", posix: "25000" },
+      { windows: "60000", posix: "45000" },
     ),
   );
   const deadline = Date.now() + budgetMs;

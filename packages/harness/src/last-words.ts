@@ -6,11 +6,14 @@ import type { AgentEnd } from "./agent.ts";
 import { type Fields, fields, parseJson } from "./shape.ts";
 import type { ToolId } from "./tools.ts";
 
-/** The result a tool printed as its last line, or nothing when that is no such line. */
+/** The last result a tool printed, which other events may follow, or nothing. */
 function resultLine(stdout: string): Fields {
-  const last = stdout.trimEnd().split("\n").at(-1) ?? "";
-  const line = parseJson(last, fields, "line");
-  return line.ok && line.value.type === "result" ? line.value : {};
+  for (const text of stdout.split("\n").reverse()) {
+    if (!text.includes('"result"')) continue;
+    const line = parseJson(text, fields, "line");
+    if (line.ok && line.value.type === "result") return line.value;
+  }
+  return {};
 }
 
 function filesIn(outputDir: string): string {

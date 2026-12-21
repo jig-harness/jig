@@ -27,6 +27,8 @@ interface Limits {
   readonly resetsAtMs?: number | undefined;
   readonly reason: string;
   readonly windows?: readonly LimitsWindow[] | undefined;
+  /** Set when the provider refuses to show this sign-in its usage. */
+  readonly cause?: "not-permitted" | undefined;
 }
 
 /** How long the native Antigravity client may take to say whether it is signed in. */
@@ -103,6 +105,14 @@ export async function limitsLine(
     resetsAtMs = null,
     reason,
     windows = [],
+    cause,
   } = await limitsOf(id, installed, env, fetchImpl);
-  return JSON.stringify({ schema: SCHEMA, state, resetsAtMs, reason, windows });
+  return JSON.stringify({
+    schema: SCHEMA,
+    state,
+    resetsAtMs,
+    reason,
+    windows,
+    ...(cause ? { cause } : {}),
+  });
 }

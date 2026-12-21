@@ -85,7 +85,10 @@ export async function follow(
   using _alone = holdAlone(join(config.state, `${config.instance}.lock`));
   // Found out now and not by the first attempt, which it would spend.
   await openGroup("check")?.clear(clock);
-  const hub = hostHub(state, clock);
+  const lifecycle = hostLifecycle(state, digest, clock, installed);
+  const hub = hostHub(state, clock, {
+    greet: (incarnation) => lifecycle.greet(incarnation).then(() => undefined),
+  });
   const shutdown = new AbortController();
   for (const signal of ["SIGTERM", "SIGINT"] as const)
     process.once(signal, () => shutdown.abort());
@@ -101,8 +104,7 @@ export async function follow(
         join(config.state, `${config.instance}.attempt.json`),
       ),
       async takeOver() {
-        const host = hostLifecycle(state, digest, clock, installed);
-        const { incarnation, rollout } = await host.restart();
+        const { incarnation, rollout } = await lifecycle.restart();
         hub.speakAs(incarnation);
         if (!installed) return;
         keepReport(config, { incarnation, installed });

@@ -43,7 +43,8 @@ import { hex, workIdOf } from "./hub-offer-fixture.ts";
 const SLOW = 90_000;
 const STAYS = {
   files: {
-    "a.patch": "diff --git a/x b/x\n",
+    "a.patch":
+      "diff --git a/x b/x\nnew file mode 100644\n--- /dev/null\n+++ b/x\n@@ -0,0 +1 @@\n+x\n",
     "pr.json": JSON.stringify({ title: "Add it", body: "Why.", draft: true }),
     "jig-result.json": JSON.stringify({
       schema: "jig-worker-result/v1",
@@ -698,8 +699,13 @@ describe.skipIf(noIsolation)("several attempts at once", () => {
         });
         expect(orders(world)).toEqual([]);
         expect(models(world)).toEqual([[workIdOf(21), 1, "claude-sonnet-5-5"]]);
-        await eventually("the Hub's word of it", () => walls(world).length > 1);
-        expect(walls(world)).toEqual([
+        await eventually(
+          "the Hub's word of it",
+          () => walls(world).at(-1)?.length === 1,
+        );
+        // Why the account has no reading may be told on its own, with the same walls.
+        const told = walls(world).map((wall) => JSON.stringify(wall));
+        expect([...new Set(told)].map((wall) => JSON.parse(wall))).toEqual([
           [],
           [{ provider: "codex", state: "exhausted", resetsAtMs }],
         ]);
