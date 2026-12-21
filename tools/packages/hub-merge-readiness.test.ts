@@ -755,3 +755,48 @@ test.skipIf(!postgresAddress)(
     expect(run.protectedPaths()).toBeUndefined();
   },
 );
+
+test.skipIf(!postgresAddress)(
+  "ordinary src/hooks files are unprotected once regular-file modes are verified, while symlinks there stay protected",
+  async () => {
+    await using run = await setup(true);
+    const regularHook = "src/hooks/useAuth.ts";
+    const symlinkHook = "src/hooks/useLink.ts";
+    const rootHook = "hooks/pre-commit";
+    run.mergeBase("6".repeat(40));
+    run.setFiles(
+      [regularHook, symlinkHook, rootHook].map((filename) => ({
+        filename,
+        status: "added",
+        additions: 1,
+        deletions: 0,
+      })),
+    );
+    run.trees.set(BASE_TREE, { sha: BASE_TREE, truncated: false, tree: [] });
+    run.trees.set(HEAD_TREE, {
+      sha: HEAD_TREE,
+      truncated: false,
+      tree: [
+        { path: regularHook, mode: "100644", type: "blob" },
+        { path: symlinkHook, mode: "120000", type: "blob" },
+        { path: rootHook, mode: "100644", type: "blob" },
+      ],
+    });
+    run.setReply(() =>
+      answer(
+        pull(),
+        "pull_requests:\n  merge:\n    check: none\n    protected_paths: []\n",
+      ),
+    );
+    await run.read();
+    expect(run.treeReads).toEqual([BASE_TREE, HEAD_TREE]);
+    expect(run.protectedPaths()).toEqual([rootHook, symlinkHook]);
+
+    // A truncated recursive tree with no `!` exclusions keeps source-hook paths
+    // protected rather than withholding merge evidence altogether.
+    run.trees.set(HEAD_TREE, { sha: HEAD_TREE, truncated: true, tree: [] });
+    run.forget();
+    await run.read();
+    expect(run.protectedPaths()).toEqual([rootHook, regularHook, symlinkHook]);
+  },
+);

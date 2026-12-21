@@ -1,10 +1,12 @@
 // A viewer may restore one spent claim slot after an attempt ends. The slot
 // and its request are recorded by the same recovered writer.
+import { matchedHoldLabel } from "@jig/protocol/hold-labels";
 import { holdsWork } from "./lapse.ts";
 import { madeEffect, managedPulls } from "./publication.ts";
 import { sql } from "drizzle-orm/sql";
 import { first, type Queries, refuse, storedInteger } from "./connection.ts";
 import { canonicalJson, repoPartition } from "./records.ts";
+import { repoHoldLabels } from "./repo-hold-labels.ts";
 import { readUpToDate } from "./source-reads.ts";
 import { sourceItemOf } from "./work-id.ts";
 
@@ -13,17 +15,25 @@ export const HOLD_LABEL = "jig:hold";
 function sourceIssue(tx: Queries, workId: string) {
   const ref = sourceItemOf(workId);
   if (!ref) return undefined;
-  const row = first<{ repo: string | null; closed: bigint; held: bigint }>(
+  const row = first<{ repo: string | null; closed: bigint }>(
     tx,
     sql`SELECT i.repo,
       (NOT (i.closed_ms IS NULL AND i.source_state IS NOT 'closed' AND
-        COALESCE(i.source_state='open' OR i.workflow IN ('backlogged','queued','in-progress'), 0))) AS closed,
-      EXISTS (SELECT 1 FROM item_facet f WHERE f.p=i.p AND f.item=i.item
-        AND f.facet='issue-label' AND f.value_text=${HOLD_LABEL}) AS held
+        COALESCE(i.source_state='open' OR i.workflow IN ('backlogged','queued','in-progress'), 0))) AS closed
       FROM source_item i WHERE i.p=${ref.partition} AND i.item=${ref.item}
       AND i.source_kind='issue'`,
   );
-  return row && { ...ref, ...row };
+  if (!row) return undefined;
+  const labels = tx
+    .all<{ value_text: string }>(
+      sql`SELECT value_text FROM item_facet WHERE p=${ref.partition}
+        AND item=${ref.item} AND facet='issue-label'`,
+    )
+    .map(({ value_text }) => value_text);
+  const holdLabels = repoHoldLabels(tx, row.repo);
+  const held =
+    holdLabels === null || matchedHoldLabel(labels, holdLabels) !== undefined;
+  return { ...ref, ...row, held };
 }
 
 interface PublicationObstacle {

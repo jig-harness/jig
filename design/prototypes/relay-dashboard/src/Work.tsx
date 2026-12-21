@@ -1,3 +1,6 @@
+import Picker from "./Picker";
+import RepoIcon from "./RepoIcon";
+import Activity from "./Activity";
 import { useEffect, useState } from "react";
 import {
   ArrowRight,
@@ -8,7 +11,13 @@ import {
   Search,
   Clock3,
 } from "lucide-react";
-import { type WorkItem, type PageProps, ID } from "./shared";
+import {
+  type WorkItem,
+  type PageProps,
+  ID,
+  shownPriority,
+  hasDiff,
+} from "./shared";
 import { priorities, visible, time } from "./model";
 import { useDemo } from "./Demo";
 import { MergeControl } from "./MergeControl";
@@ -36,9 +45,7 @@ function WorkState({ row, label }: { row: WorkItem; label: string }) {
 }
 const sum = (values: number[]) => values.reduce((a, b) => a + b, 0);
 const riskColor = (i: WorkItem) =>
-  ["red", "amber", "blue", "mint", "muted", "muted"][
-    priorities.indexOf(i.priority)
-  ];
+  ["red", "amber", "blue", "mint"][priorities.indexOf(i.priority)];
 function Spark({ row: r }: { row: WorkItem }) {
   if (!r.comments.length) return <>—</>;
   const unit = 99 / Math.max(14, r.comments.length);
@@ -238,8 +245,53 @@ function RoundPlot({ r }: { r: WorkItem }) {
     </div>
   );
 }
-function WorkDetail({ r, place }: { r: WorkItem; place: number }) {
+const reports: Record<number, [string, string, string, number]> = {
+  79: ["GPT-5.4", "atlas", "Build failed", 76],
+  48: ["Sonnet 4.6", "harbor", "Repair update", 2],
+  81: ["GPT-5.4", "spruce", "Review started", 6],
+  46: ["Opus 4.6", "harbor", "Asked for input", 224],
+  90: ["GPT-5.4", "atlas", "Review requested", 7],
+  92: ["GPT-5.4", "river", "Host report", 32],
+  65: ["Unassigned", "Unassigned", "Asked for input", 50],
+  83: ["Opus 4.6", "summit", "Checks passed", 8],
+  87: ["GPT-5.4", "spruce", "Review passed", 12],
+  88: ["Sonnet 4.6", "harbor", "Checks passed", 14],
+  42: ["GPT-5.4", "atlas", "Checks passed", 3],
+  89: ["Opus 4.6", "summit", "Review passed", 24],
+};
+function WorkReport({ r }: { r: WorkItem }) {
+  const [model, account, event, minutes] = reports[r.issue];
+  return (
+    <div className="wk-report">
+      <span>
+        Model <b>{model}</b>
+      </span>
+      <span>
+        Account <b>{account}</b>
+      </span>
+      <span>
+        Active <b>{time(r.duration[0])}</b>
+      </span>
+      <span>
+        Last contact{" "}
+        <b>
+          {event} · {time(minutes)} ago
+        </b>
+      </span>
+    </div>
+  );
+}
+function WorkMerge({ r }: { r: WorkItem }) {
   const { scene } = useDemo();
+  if (!r.pr || scene === "empty") return <p>{r.reason}</p>;
+  return (
+    <>
+      {r.state !== "Ready to merge" && <p>{r.reason}</p>}
+      <MergeControl r={r} />
+    </>
+  );
+}
+function WorkDetail({ r, place }: { r: WorkItem; place: number }) {
   return (
     <aside className="wk-detail">
       <a href="#work" className="wk-back">
@@ -247,6 +299,7 @@ function WorkDetail({ r, place }: { r: WorkItem; place: number }) {
       </a>
       <div className="wk-flex">
         <span className="eyebrow">
+          <RepoIcon repo={r.repo} />
           {r.repo} · {r.host}
         </span>
         <div>
@@ -254,14 +307,8 @@ function WorkDetail({ r, place }: { r: WorkItem; place: number }) {
         </div>
       </div>
       <h2>{r.title}</h2>
-      {r.pr && scene !== "empty" ? (
-        <>
-          {r.state !== "Ready to merge" && <p>{r.reason}</p>}
-          <MergeControl r={r} />
-        </>
-      ) : (
-        <p>{r.reason}</p>
-      )}
+      <WorkReport r={r} />
+      <WorkMerge r={r} />
       {place > 0 && (
         <a href={`#merge/${r.issue}`}>Preview merge order · Pick {place} →</a>
       )}
@@ -269,27 +316,40 @@ function WorkDetail({ r, place }: { r: WorkItem; place: number }) {
         <a href={`#inbox/${r.issue}`}>View decision →</a>
       )}
       {r.comments.length > 0 && <RoundPlot r={r} />}
-      <details>
-        <summary>
-          Change areas · {r.areas.length || "Unknown"}{" "}
-          {r.areas.length > 0 && (
+      {r.areas.length > 0 ? (
+        <details>
+          <summary>
+            Change areas · {r.areas.length}{" "}
+            {hasDiff(r) && (
+              <code>
+                +{r.plus} −{r.minus}
+              </code>
+            )}
+          </summary>
+          {r.areas.map((a) => (
+            <div key={a} className="wk-flex">
+              {a}
+              <span
+                style={{
+                  color: r.high.includes(a) ? "var(--amber)" : undefined,
+                }}
+              >
+                {r.high.includes(a) ? "High risk" : "No risk flag"}
+              </span>
+            </div>
+          ))}
+          <p>Area matches may overlap. Changed lines count once.</p>
+        </details>
+      ) : (
+        hasDiff(r) && (
+          <div className="wk-flex wk-lines">
+            Changed lines{" "}
             <code>
               +{r.plus} −{r.minus}
             </code>
-          )}
-        </summary>
-        {r.areas.map((a) => (
-          <div key={a} className="wk-flex">
-            {a}
-            <span
-              style={{ color: r.high.includes(a) ? "var(--amber)" : undefined }}
-            >
-              {r.high.includes(a) ? "High risk" : "No risk flag"}
-            </span>
           </div>
-        ))}
-        <p>Area matches may overlap. Changed lines count once.</p>
-      </details>
+        )
+      )}
       <details>
         <summary>Time since pickup · {time(sum(r.duration))}</summary>
         {r.duration.map((v, i) => (
@@ -306,6 +366,58 @@ type Props = PageProps & {
   status: (issue: number) => string | undefined;
   open: number;
 };
+function WorkHeader({
+  scope,
+  open,
+  nReady,
+}: Pick<Props, "scope" | "open"> & { nReady: number }) {
+  return (
+    <div className="wk-head">
+      <div>
+        <h1>{scope === "All" ? "All work" : `${scope} work`}</h1>
+        <p>
+          {scope === "All" ? "Across your repositories" : `${scope} dispatch`} ·{" "}
+          {scope === "All" || scope === "Pine" ? (
+            <span style={{ color: "var(--amber)" }}>Pine stale 32m</span>
+          ) : (
+            "Current reports"
+          )}{" "}
+          · Sample agent data
+        </p>
+      </div>
+      <div className="wk-quick">
+        <a href="#merge">
+          <GitMerge size={18} />
+          <b>{nReady}</b> Ready to merge <ArrowRight size={15} />
+        </a>
+        <a href="#inbox">
+          <Inbox size={18} />
+          <b>{open}</b> Open decisions <ArrowRight size={15} />
+        </a>
+      </div>
+    </div>
+  );
+}
+function WorkDiff({ item: i }: { item: WorkItem }) {
+  return (
+    <div className="wk-diff">
+      {hasDiff(i) && (
+        <code>
+          <span>+{i.plus}</span> −{i.minus}
+        </code>
+      )}
+      {i.areas.length > 0 && (
+        <small
+          style={{
+            color: i.high.length ? "var(--amber)" : undefined,
+          }}
+        >
+          {i.areas[0]} {i.areas.length > 1 && `+${i.areas.length - 1}`}
+        </small>
+      )}
+    </div>
+  );
+}
 let saved = { repo: "", search: "", sort: "priority" };
 export default function Work({
   items,
@@ -330,6 +442,8 @@ export default function Work({
     filters.repo,
     filters.sort,
   );
+  const hasPriority = rows.some((i) => shownPriority(i.priority));
+  const hasAreas = rows.some((i) => i.areas.length);
   const { board } = useDemo();
   const scopedMergeOrder = order.filter((issue) => {
     const candidate = ready.find((item) => item.issue === issue);
@@ -346,30 +460,12 @@ export default function Work({
       set({ ...filters, repo: "", search: "" });
   }, [selected]);
   return (
-    <div className={`wk ${selected ? "wk-selected" : ""}`}>
-      <div className="wk-head">
-        <div>
-          <h1>{scope === "All" ? "All work" : `${scope} work`}</h1>
-          <p>
-            {scope === "All" ? "Across your repositories" : `${scope} dispatch`}{" "}
-            ·{" "}
-            {scope === "All" || scope === "Pine" ? (
-              <span style={{ color: "var(--amber)" }}>Pine stale 32m</span>
-            ) : (
-              "Current reports"
-            )}
-          </p>
-        </div>
-        <div className="wk-quick">
-          <a href="#merge">
-            <GitMerge size={18} />
-            <b>{nReady}</b> Ready to merge <ArrowRight size={15} />
-          </a>
-          <a href="#inbox">
-            <Inbox size={18} />
-            <b>{open}</b> Open decisions <ArrowRight size={15} />
-          </a>
-        </div>
+    <div
+      className={`wk ${hasPriority ? "" : "wk-unranked"} ${selected ? "wk-selected" : ""}`}
+    >
+      <WorkHeader scope={scope} open={open} nReady={nReady} />
+      <div className="activity-wrap">
+        <Activity scope={scope} />
       </div>
       <div className="wk-layout">
         <div className="wk-list">
@@ -383,7 +479,7 @@ export default function Work({
                 onChange={(e) => change({ search: e.target.value })}
               />
             </label>
-            <select
+            <Picker
               aria-label="Repository"
               value={filters.repo}
               onChange={(e) => change({ repo: e.target.value })}
@@ -391,22 +487,24 @@ export default function Work({
               <option value="">All repositories</option>
               <option>core</option>
               <option>studio</option>
-            </select>
-            <select
+            </Picker>
+            <Picker
               aria-label="Sort order"
               value={filters.sort}
               onChange={(e) => change({ sort: e.target.value })}
             >
-              <option value="priority">Priority first</option>
+              <option value="priority">
+                {hasPriority ? "Priority first" : "Default order"}
+              </option>
               <option value="rounds">Most rounds</option>
               <option value="stall">Longest stall</option>
-            </select>
+            </Picker>
           </div>
           <div className="wk-cols wk-label eyebrow">
-            <span>Priority</span>
+            <span className="wk-p">{hasPriority && "Priority"}</span>
             <span>Change</span>
             <span>State</span>
-            <span>Diff · Area</span>
+            <span>{hasAreas ? "Diff · Area" : "Diff"}</span>
             <span>Rounds · New</span>
             <span>Elapsed</span>
           </div>
@@ -415,51 +513,43 @@ export default function Work({
               key={i.issue}
               className={`wk-cols wk-row ${row === i ? "wk-active" : ""}`}
             >
-              <span
-                className="wk-p"
-                style={{ color: `var(--${riskColor(i)})` }}
-              >
-                {["⇈", "▴", "◆", "▾", "○", "?"][priorities.indexOf(i.priority)]}{" "}
-                {i.priority}
+              <span className="wk-p">
+                {shownPriority(i.priority) && (
+                  <span style={{ color: `var(--${riskColor(i)})` }}>
+                    {["⇈", "▴", "◆", "▾"][priorities.indexOf(i.priority)]}{" "}
+                    {i.priority}
+                  </span>
+                )}
               </span>
               <div className="wk-name">
-                <a href={`#work/${i.issue}`}>{i.title}</a>
+                <a
+                  data-command-row
+                  aria-current={row === i}
+                  href={`#work/${i.issue}`}
+                >
+                  {i.title}
+                </a>
                 <div>
+                  <RepoIcon repo={i.repo} />
                   {i.repo} · <ID kind="pr" item={i} /> <ID item={i} />
                 </div>
               </div>
               <WorkState row={i} label={workLabel(i, board[i.issue], status)} />
-              <div className="wk-diff">
-                {i.areas.length ? (
-                  <>
-                    <code>
-                      <span>+{i.plus}</span> −{i.minus}
-                    </code>
-                    <small
-                      style={{
-                        color: i.high.length ? "var(--amber)" : undefined,
-                      }}
-                    >
-                      {i.areas[0]}{" "}
-                      {i.areas.length > 1 && `+${i.areas.length - 1}`}
-                    </small>
-                  </>
-                ) : (
-                  "—"
-                )}
-              </div>
+              <WorkDiff item={i} />
               <div className="wk-round">
-                {i.comments.length || ""} <Spark row={i} />
+                {i.comments.length > 0 && (
+                  <>
+                    {i.comments.length} <Spark row={i} />
+                  </>
+                )}
                 {!!i.comments.length && (
                   <small>
                     {sum(i.comments)} total · {i.threads.at(-1) ?? "?"} open
                   </small>
                 )}
               </div>
-              <span className="wk-time">
-                {time(sum(i.duration))}
-                <small>{time(i.duration[0])} active</small>
-              </span>
+              <span className="wk-time">{time(sum(i.duration))}</span>
+              <WorkReport r={i} />
             </div>
           ))}
           {!rows.length && (
@@ -489,4 +579,7 @@ export default function Work({
       </div>
     </div>
   );
+}
+export function resetFilters() {
+  saved = { repo: "", search: "", sort: "priority" };
 }

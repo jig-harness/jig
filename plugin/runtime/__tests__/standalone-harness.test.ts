@@ -652,6 +652,14 @@ printf "%$((${bytes} - \${#reply} - 1))s\\n" ''`;
     expect(home.starts).toEqual(["stdio", "run"]);
   });
 
+  test("the default deadline allows a slow handshake to finish", async () => {
+    // The fixture replies, then takes longer than two seconds to exit.
+    const home = install({ reply: `${READY}\nexec /bin/sleep 3` });
+    const { cwd, env } = home.place;
+    expect(await launch(RUN, { cwd, env })).toEqual({ ok: true, value: 7 });
+    expect(home.starts).toEqual(["stdio", "run"]);
+  }, 15_000);
+
   test.each([
     ["does not answer", "exec /bin/sleep 600"],
     ["answers and does not end", `${READY}\nexec /bin/sleep 600`],

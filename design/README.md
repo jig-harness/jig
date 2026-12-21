@@ -13,6 +13,9 @@ describes moves to the skill or module that implements it (a skill's README,
 a module's README and `mappings.md`), and the parts that were not built go
 back to the plan or are dropped.
 
+For the Hub, [compare released behavior, integration code and proposals](../docs/architecture/hub.md)
+before using a design as an operating procedure.
+
 ## Stages
 
 Jig runs [M6](../modules/M6-feature-delivery-pipeline/README.md)'s feature
@@ -76,6 +79,7 @@ with the review.
 | [The dispatch dashboard, including required phone access](dispatch-dashboard.md) and the [approved Hub and Dispatch prototype](prototypes/relay-dashboard/README.md) | 42 |
 | [The hub, a shared control plane for many dispatchers](control-plane.md) | 49 |
 | [The hosted hub](hosted-hub.md), with chapters on [interfaces and integrations](hub-interfaces.md), [protocol examples](hub-protocol-examples.md), [communication protocol (Stage 2)](hub-protocol/README.md), [Stage 3b dashboard inputs](hub-protocol/dashboard-ux-inputs.md), [data and deployment](hub-data.md), [reliability](hub-reliability.md) and [verification](hub-verification.md), with its [test-only controller inventory](hub-controllers/README.md) | 33, 42, 49, proposed extension |
+| [Expanding the hosted Hub after activation](post-hub.md), with [operations](post-hub-operations.md), [policy](post-hub-policy.md), [merge rules](post-hub-merge.md), [accounts and shared tools](post-hub-providers.md) and [notebooks](post-hub-experience.md) | 33, 42, 49, 59, 60 and 63, proposed extensions |
 | [Rolling upgrades after Hub activation](hub-rolling-upgrades.md) | 49, proposed extension |
 | [Hosted hub technology choices and experiments](hub-stack/README.md) covering [observability](hub-observability.md), [resilience](hub-resilience.md) and [application boundaries](hub-application.md) | 33, 42, 49, proposed extension |
 | [Mobile access and notifications for the hosted Hub](hub-mobile.md) | 33, 42, 49 and 63, PWA shell built; Web Push proposed |

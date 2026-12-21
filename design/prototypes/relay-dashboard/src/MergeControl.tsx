@@ -4,7 +4,7 @@ import {
   Clock3,
   ShieldAlert,
   GitMerge,
-  Fingerprint,
+  ArrowRight,
 } from "lucide-react";
 import {
   automatic,
@@ -43,9 +43,13 @@ function statusText(r: WorkItem, e: Entry) {
   const sha = head(r, e);
   switch (e.phase) {
     case "ready":
-      return "Merge check passed.";
+      return "An agent will recheck this commit before merging.";
     case "unchecked":
       return "An agent will check this commit. If it passes, it merges automatically.";
+    case "hub":
+      return `The Hub received a request for ${sha}. Waiting for the dispatcher.`;
+    case "dispatch":
+      return `The dispatcher assigned an agent to check ${sha}.`;
     case "checking":
       return `An agent is checking ${sha}. If it passes, it merges automatically. ${byline(e)}`;
     case "findings":
@@ -63,7 +67,7 @@ function statusText(r: WorkItem, e: Entry) {
     case "hold":
       return "A person must lift the hold before this can merge.";
     case "unknown":
-      return "The merge may have been sent. Checking GitHub.";
+      return "Waiting for GitHub to confirm whether the commit merged.";
     case "merged":
       return `GitHub confirmed ${r.issue === 83 ? "9f8e7d6" : "af1c" + r.pr}. Requested by ${e.by}.`;
     case "changed":
@@ -105,10 +109,6 @@ function Branch({ id }: { id: number }) {
 }
 
 type Prompt = { entry: Entry; tap: number; intent: Signal };
-function confirmLabel(unlock: boolean, needsUnlock: boolean, action: string) {
-  if (unlock) return "Simulate unlock";
-  return needsUnlock ? "Continue to unlock" : action;
-}
 function CommitSummary({ r, entry: e }: { r: WorkItem; entry: Entry }) {
   const pick = proof.find((p) => p.issue === r.issue);
   return (
@@ -117,7 +117,7 @@ function CommitSummary({ r, entry: e }: { r: WorkItem; entry: Entry }) {
       <strong>{r.title}</strong>
       <p>
         <code>{head(r, e)}</code> into <code>main</code>
-        {pick &&
+        {pick?.files &&
           " · " +
             pick.files?.length +
             (pick.files?.length === 1 ? " file" : " files")}
@@ -162,11 +162,7 @@ function ProtectedFiles({
     </section>
   );
 }
-function useConfirmationDialog(
-  tap: number,
-  unlock: boolean,
-  needsUnlock: boolean,
-) {
+function useConfirmationDialog(tap: number) {
   const ref = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
     const dialog = ref.current;
@@ -187,7 +183,7 @@ function useConfirmationDialog(
       const rect = footer.getBoundingClientRect();
       return tap >= rect.top - 36 && tap <= rect.bottom + 36;
     };
-    if (needsUnlock && overlaps()) {
+    if (tap > 0 && overlaps()) {
       dialog.style.marginBlock = "16px auto";
       if (overlaps()) dialog.style.marginBlock = "auto 16px";
       if (overlaps()) {
@@ -195,16 +191,14 @@ function useConfirmationDialog(
         dialog.classList.add("confirm-above");
       }
     }
-    if (unlock)
-      dialog.querySelector<HTMLButtonElement>("footer button")?.focus();
-  }, [tap, unlock, needsUnlock]);
+  }, [tap]);
   return ref;
 }
 function ConfirmationDetails({
   r,
   e,
   moved,
-  unlock,
+  enabling,
   read,
   ack,
   remember,
@@ -214,7 +208,7 @@ function ConfirmationDetails({
   r: WorkItem;
   e: Entry;
   moved: boolean;
-  unlock: boolean;
+  enabling: boolean;
   read: boolean;
   ack: (v: boolean) => void;
   remember: (v: number) => void;
@@ -225,29 +219,34 @@ function ConfirmationDetails({
     <p role="alert">
       This request changed. Close this window and review it again.
     </p>
-  ) : unlock ? (
-    <section>
-      <Fingerprint size={32} />
-      <p>Use your fingerprint, face or passkey to allow this request.</p>
-      <small>Demo only. No device unlock takes place.</small>
-    </section>
   ) : (
     <>
-      <p>{statusText(r, e)}</p>
+      <div className="relay-path">
+        <div aria-hidden="true">
+          Hub <ArrowRight size={14} /> Dispatcher <ArrowRight size={14} /> Agent
+        </div>
+        <p>
+          The Hub relays your request to the dispatcher. An agent checks this
+          commit and merges it only if the checks pass.
+        </p>
+        {enabling && <p>Switch off any time before the merge is sent.</p>}
+      </div>
       {e.protected && (
         <ProtectedFiles r={r} read={read} ack={ack} remember={remember} />
       )}
-      <label className="demo-push">
-        <input
-          type="checkbox"
-          checked={simulate}
-          onChange={(ev) => {
-            simulatePush(ev.target.checked);
-            remember(ev.target.getBoundingClientRect().top);
-          }}
-        />{" "}
-        Demo only · Simulate a new commit
-      </label>
+      {!enabling && (
+        <label className="demo-push">
+          <input
+            type="checkbox"
+            checked={simulate}
+            onChange={(ev) => {
+              simulatePush(ev.target.checked);
+              remember(ev.target.getBoundingClientRect().top);
+            }}
+          />{" "}
+          Demo only · Simulate a new commit
+        </label>
+      )}
     </>
   );
 }
@@ -260,24 +259,18 @@ function Confirmation({
   prompt: Prompt;
   close: () => void;
 }) {
-  const { board, send, phone, needsComputer, scene } = useDemo();
+  const { board, send, scene } = useDemo();
   const { intent, entry: e } = prompt;
 
   const [read, ack] = useState(false);
-  const [unlock, advance] = useState(false);
   const [simulate, simulatePush] = useState(false);
   const [tap, remember] = useState(prompt.tap);
-  const action = e.phase === "unchecked" ? "Check and merge" : "Merge";
-  const moved = board[r.issue] !== e || needsComputer(e) || scene === "offline";
-  // Only protected files ask a phone for its unlock (Phone B).
-  const needsUnlock = (useRef(phone).current || phone) && !!e.protected;
-  const ref = useConfirmationDialog(tap, unlock, needsUnlock);
-  function confirm(y: number) {
-    if (needsUnlock && !unlock) {
-      remember(y);
-      advance(true);
-      return;
-    }
+  const enabling = intent === "enable";
+  const action = enabling ? "Merge when ready" : "Request merge";
+  const moved = board[r.issue] !== e || scene === "offline";
+  const ref = useConfirmationDialog(tap);
+  function confirm() {
+    if (moved || (e.protected && !read)) return;
     send(r.issue, simulate ? "move" : intent);
     close();
   }
@@ -290,17 +283,15 @@ function Confirmation({
     >
       <div className="confirm-body">
         <span className="eyebrow">
-          {r.repo} · Pull request #{r.pr}
+          Demo · {r.repo} · Pull request #{r.pr}
         </span>
-        <h2 id="confirm-title">
-          {unlock ? "Unlock your phone" : action + "?"}
-        </h2>
+        <h2 id="confirm-title">{action}?</h2>
         <CommitSummary r={r} entry={e} />
         <ConfirmationDetails
           r={r}
           e={e}
           moved={moved}
-          unlock={unlock}
+          enabling={enabling}
           read={read}
           ack={ack}
           remember={remember}
@@ -315,12 +306,11 @@ function Confirmation({
         {!moved && (
           <button
             type="button"
-            key={String(unlock)}
             className="btn primary"
             disabled={e.protected && !read}
-            onClick={(ev) => confirm(ev.clientY)}
+            onClick={confirm}
           >
-            {confirmLabel(unlock, needsUnlock, action)}
+            {enabling ? "Switch on" : action}
           </button>
         )}
       </footer>
@@ -341,7 +331,7 @@ function Status({ r, e }: { r: WorkItem; e: Entry }) {
           ? CircleCheck
           : Clock3;
   return (
-    <div className="merge-status">
+    <div className="merge-status" role="status">
       <strong
         data-tone={
           Icon === ShieldAlert
@@ -368,7 +358,6 @@ type ControlProps = { e: Entry; act: (intent: Signal, y: number) => void };
 function RequestButton({ e, act }: ControlProps) {
   const { scene } = useDemo();
   const offline = scene === "offline";
-  const p = e.phase;
   return (
     <button
       type="button"
@@ -377,7 +366,7 @@ function RequestButton({ e, act }: ControlProps) {
       onClick={(ev) => act(e.protected ? "acknowledge" : "request", ev.clientY)}
     >
       <GitMerge size={17} />
-      {p === "unchecked" ? "Check and merge" : "Merge"}
+      Merge
     </button>
   );
 }
@@ -399,13 +388,12 @@ function MergeSwitch({ e, act }: ControlProps) {
   );
 }
 function Actions({ e, act }: ControlProps) {
-  const { scene, needsComputer } = useDemo();
+  const { scene } = useDemo();
   const p = e.phase;
   const offline = scene === "offline";
   const request = canRequest(p);
   const enable = canEnable(p) && !e.protected;
-  const stop = ["checking", "queued"].includes(p);
-  if (request && needsComputer(e)) return <p>Use a computer to merge.</p>;
+  const stop = ["hub", "dispatch", "checking", "queued"].includes(p);
   const toggle = enable || (e.auto && automatic(e));
   return (
     <>
@@ -418,7 +406,7 @@ function Actions({ e, act }: ControlProps) {
           disabled={offline}
           onClick={() => act("cancel", 0)}
         >
-          {p === "queued" ? "Cancel merge" : "Cancel check"}
+          {p === "checking" ? "Cancel check" : "Cancel request"}
         </button>
       )}
       {p === "hold" && (
@@ -444,7 +432,7 @@ export function MergeControl({ r }: { r: WorkItem }) {
   const focus = () =>
     requestAnimationFrame(() => root.current?.focus({ preventScroll: true }));
   function act(intent: Signal, y: number) {
-    if (intent === "request" || intent === "acknowledge")
+    if (intent === "request" || intent === "acknowledge" || intent === "enable")
       ask({ intent, tap: y, entry: e });
     else {
       send(id, intent);

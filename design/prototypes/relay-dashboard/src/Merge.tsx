@@ -1,3 +1,4 @@
+import RepoIcon from "./RepoIcon";
 import { useState, useRef, useEffect } from "react";
 import {
   Check,
@@ -12,7 +13,7 @@ import {
 import { useDemo, Picker } from "./Demo";
 import { head, MergeControl } from "./MergeControl";
 import { automatic, canRequest, labels, proof, pulls } from "./flow";
-import { ID, type PageProps, type WorkItem } from "./shared";
+import { shownPriority, ID, type PageProps, type WorkItem } from "./shared";
 import {
   assess,
   candidates,
@@ -135,6 +136,34 @@ export function Impact({
   );
 }
 
+function RankReason({
+  first,
+  compare,
+}: {
+  first: Candidate;
+  compare?: Candidate;
+}) {
+  if (!compare) return "in this view.";
+  const firstLabel = shownPriority(first.priority);
+  const otherLabel = shownPriority(compare.priority);
+  if (firstLabel && otherLabel && firstLabel !== otherLabel)
+    return (
+      <>
+        on issue priority ({firstLabel.toLowerCase()} before{" "}
+        {otherLabel.toLowerCase()}).
+      </>
+    );
+  if (firstLabel !== otherLabel) return "in this view.";
+  if (first.blocked.length !== compare.blocked.length)
+    return (
+      <>
+        on waiting pickups. {first.blocked.length} pickups depend on it vs{" "}
+        {compare.blocked.length} for <ID item={compare} kind="pr" />.
+      </>
+    );
+  return "on change size and waiting time.";
+}
+
 function Reason({
   first,
   selected,
@@ -154,30 +183,12 @@ function Reason({
       </h3>
       <p>
         <ID item={first} kind="pr" /> ranks first{" "}
-        {compare ? (
-          first.priority !== compare.priority ? (
-            <>
-              on issue priority ({first.priority.toLowerCase()} before{" "}
-              {compare.priority.toLowerCase()}).
-            </>
-          ) : first.blocked.length !== compare.blocked.length ? (
-            <>
-              on waiting pickups. Both changes are{" "}
-              {first.priority.toLowerCase()}, but {first.blocked.length} pickups
-              depend on it vs {compare.blocked.length} for{" "}
-              <ID item={compare} kind="pr" />.
-            </>
-          ) : (
-            <>on change size and waiting time.</>
-          )
-        ) : (
-          "in this view."
-        )}
+        <RankReason first={first} compare={compare} />
         {alternative &&
           assess(selected, [first, selected]).overlaps.length > 0 && (
             <>
               {" "}
-              Picking <ID item={selected} kind="pr" /> first puts the larger
+              Picking <ID item={selected} kind="pr" /> first puts the other
               change through another check.
             </>
           )}
@@ -195,8 +206,9 @@ function Reason({
         <p>
           Compare issue priority first, then the number of pickups waiting for
           each merge. Break ties by changed lines in high-risk areas, then total
-          additions and deletions, then longest ready. Unknown values sort last
-          in each comparison.
+          additions and deletions, then longest ready. Reported values sort
+          first in each comparison. A missing risk assessment does not establish
+          zero risk.
         </p>
         <p>
           A file in several high-risk areas counts once. Risk helps order
@@ -211,17 +223,20 @@ function Risk({ pick }: { pick: Candidate }) {
   return (
     <details className="mg-risk">
       <summary>
-        {pick.sensitive ?? "Unknown"} high-risk lines of {pick.churn} changed{" "}
+        {pick.sensitive !== null && <>{pick.sensitive} high-risk lines of </>}
+        {pick.churn} changed lines{" "}
         <span>
           +{pick.plus} −{pick.minus}
         </span>
       </summary>
-      <p>
-        {pick.high.length
-          ? `High risk · ${pick.high.join(", ")}`
-          : "No flagged area in this revision."}{" "}
-        Each file counts once.
-      </p>
+      {pick.sensitive !== null && (
+        <p>
+          {pick.high.length
+            ? `High risk · ${pick.high.join(", ")}`
+            : "No flagged area in this revision."}{" "}
+          Each file counts once.
+        </p>
+      )}
       {pick.files?.map((f) => (
         <div key={f.name}>
           <code>{f.name}</code>
@@ -260,17 +275,26 @@ function MergeList({
   const info = (r: WorkItem) => (
     <div className="mg-change">
       <a
+        data-command-row
         href={"#merge/" + r.issue}
         className="mg-target"
         aria-current={row.issue === r.issue ? "true" : undefined}
       >
         {r.title}
+        <span className="open-merge">
+          {canRequest(board[r.issue].phase) ? "Review merge" : "View details"}{" "}
+          <ChevronRight size={14} />
+        </span>
       </a>
       <div>
+        <RepoIcon repo={r.repo} />
         {r.repo} · <ID kind="pr" item={r} /> · <ID item={r} />
-        {initial.some((i) => i.issue === r.issue) && (
-          <span className={"mg-pri mg-" + r.priority}> · {r.priority}</span>
-        )}
+        {initial.some((i) => i.issue === r.issue) &&
+          shownPriority(r.priority) && (
+            <span className={"mg-pri mg-" + r.priority}>
+              · {shownPriority(r.priority)}
+            </span>
+          )}
       </div>
     </div>
   );
@@ -323,7 +347,7 @@ function MergeList({
           </div>
           {initial.map((r, i) => {
             const active = row.issue === r.issue;
-            const riskMax = Math.max(...initial.map((x) => x.churn));
+            const riskMax = Math.max(1, ...initial.map((x) => x.churn));
             return (
               <div
                 className={"mg-row mg-item" + (active ? " mg-on" : "")}
@@ -348,16 +372,24 @@ function MergeList({
                   ) : (
                     <>
                       <div>
-                        <b>{r.sensitive ?? "?"}</b> / {r.churn}
-                        <small> risk / total</small>
+                        {r.sensitive === null ? (
+                          <>{r.churn} lines</>
+                        ) : (
+                          <>
+                            <b>{r.sensitive}</b> / {r.churn}
+                            <small> risk / total</small>
+                          </>
+                        )}
                       </div>
                       <div className="mg-bar">
                         <i style={{ width: (100 * r.churn) / riskMax + "%" }} />
-                        <b
-                          style={{
-                            width: (100 * (r.sensitive ?? 0)) / riskMax + "%",
-                          }}
-                        />
+                        {r.sensitive !== null && (
+                          <b
+                            style={{
+                              width: (100 * r.sensitive) / riskMax + "%",
+                            }}
+                          />
+                        )}
                       </div>
                     </>
                   )}
@@ -425,7 +457,8 @@ function Selection({
             : "Pull request"}
         </span>
         <span>
-          {row.host} · {row.repo}
+          {row.host} · <RepoIcon repo={row.repo} />
+          {row.repo}
         </span>
       </div>
       <h2>{row.title}</h2>
@@ -440,12 +473,12 @@ function Selection({
             <p className="mg-simulation" role="status">
               Preview only. Nothing will be sent.
             </p>
-          ) : (
+          ) : entry.phase === "ready" ? (
             <div className="mg-check">
               <ShieldCheck size={17} /> {pick.tests} checks passed{" "}
               <Check size={15} /> Reviewed <Check size={15} /> Clear
             </div>
-          )}
+          ) : null}
           <Risk pick={pick} />
           {!offline && (
             <div className="mg-actions">
@@ -505,6 +538,11 @@ export default function Merge({
   const [snapshot] = useState(board);
   const detail = useRef<HTMLElement>(null);
   useEffect(() => {
+    if (
+      document.activeElement?.matches("[data-command-row]:focus-visible") &&
+      document.activeElement.getClientRects().length
+    )
+      return;
     if (selected && document.activeElement !== document.body)
       detail.current?.focus({ preventScroll: true });
   }, [selected, preview]);
@@ -513,6 +551,7 @@ export default function Merge({
     .sort(rank);
   const inScope = (r: WorkItem) => scope === "All" || r.host === scope;
   const sorted = all.filter(inScope);
+  const verified = sorted.filter((r) => board[r.issue].phase === "ready");
   // Reserve the original slots while results arrive. Re-rank on the next visit.
   const initial = proof
     .filter((r) => inScope(r) && canRequest(snapshot[r.issue].phase))
@@ -547,10 +586,10 @@ export default function Merge({
       <div className="mg-top">
         <div>
           <h1>
-            Ready to merge <span>{sorted.length}</span>
+            Ready to merge <span>{verified.length}</span>
           </h1>
           <p className="mg-lead">
-            Choose a pull request to see what would change.
+            Open a pull request to review the commit and request a merge.
           </p>
         </div>
       </div>

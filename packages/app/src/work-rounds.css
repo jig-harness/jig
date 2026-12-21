@@ -1,32 +1,33 @@
-.wr-section { margin-block: 14px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+.wr-section { margin-block-start: 14px; padding-block: 15px; border-block-start: 1px solid var(--line); font-size: 13px; }
 .wr-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap; }
-.wr-title { margin: 0; font-size: 14px; font-weight: 600; }
 .wr-note { margin: 6px 0 0; font-size: 12px; }
-.wr-key { display: flex; gap: 14px; margin-block: 8px 4px; font-size: 12px; color: var(--muted); }
-.wr-key-comments::before, .wr-key-threads::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-inline-end: 5px; border-radius: 2px; vertical-align: -1px; }
-.wr-key-comments::before { background: var(--accent); opacity: 0.75; }
-.wr-key-threads::before { border: 2px solid var(--warning); border-radius: 50%; background: var(--panel); box-sizing: border-box; }
-.wr-plot-wrap { width: 100%; overflow: hidden; }
-.wr-svg { display: block; width: 100%; height: auto; font-size: 11px; }
+.wr-key { display: flex; gap: 12px; margin-block: 12px 7px; font-size: 12px; color: var(--muted); }
+.wr-key > ::before { content: ""; display: inline-block; width: 9px; height: 9px; margin-inline-end: 6px; border-radius: 1px; background: var(--accent); }
+.wr-key-threads::before { border-radius: 50%; background: var(--warning); }
+.wr-svg { display: block; width: 100%; height: auto; font-size: 12px; text-anchor: middle; }
+.wr-svg text { fill: var(--muted); }
 .wr-active-band { fill: var(--accent); opacity: 0.1; }
-.wr-grid { stroke: var(--line); stroke-width: 1; }
-.wr-axis { fill: var(--muted); text-anchor: end; font-size: 10px; }
-.wr-row-label { fill: var(--muted); text-anchor: start; font-size: 10px; }
-.wr-round-num { fill: var(--muted); text-anchor: middle; font-size: 10px; }
-.wr-selected { fill: var(--accent); font-weight: 700; }
-.wr-bar { fill: var(--accent); opacity: 0.55; }
-.wr-bar-active { opacity: 0.95; }
-.wr-mark { text-anchor: middle; font-size: 12px; font-weight: 600; }
-.wr-fail { fill: var(--error); }
-.wr-warn { fill: var(--warning); }
-.wr-ok { fill: var(--muted); }
-.wr-muted { fill: var(--muted); }
+.wr-grid { stroke: var(--line); }
+.wr-axis { text-anchor: end; }
+.wr-row-label { text-anchor: start; }
+.wr-bar { fill: var(--accent); opacity: 0.6; }
+.wr-bar-active { opacity: 1; }
+.wr-svg .wr-selected { fill: var(--accent); }
+.wr-svg .wr-fail { fill: var(--error); }
+.wr-svg .wr-warn { fill: var(--warning); }
 .wr-thread-line { stroke: var(--warning); stroke-width: 1.8; fill: none; }
 .wr-thread-dot { fill: var(--panel); stroke: var(--warning); stroke-width: 1.6; }
 .wr-hit { fill: transparent; cursor: pointer; }
-.wr-caption { margin: 4px 0 8px; font-size: 11px; color: var(--muted); }
-.wr-step { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-block-end: 6px; font-size: 13px; }
-.wr-step-btn { padding: 3px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--raised); color: var(--text); font: inherit; cursor: pointer; }
+.wr-caption { margin: 4px 0 0; font-size: 12px; color: var(--muted); white-space: pre-wrap; }
+.wr-step { display: flex; align-items: center; justify-content: space-between; gap: 5px; padding-block: 10px; }
+.wr-step strong { font-weight: 600; }
+.wr-step-btn { display: grid; flex: none; width: 44px; height: 44px; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: var(--text); cursor: pointer; place-items: center; }
 .wr-step-btn:disabled { opacity: 0.4; cursor: default; }
-.wr-reading { font-size: 12px; color: var(--muted); line-height: 1.5; }
-.wr-reading b { color: var(--text); font-weight: 600; }
+.wr-reading { padding: 11px 13px; border-radius: 9px; background: var(--raised); line-height: 1.8; }
+.wr-reading b { font-weight: 600; }
+.wr-reading .wr-passed { color: var(--accent); }
+.wr-reading .wr-fail { color: var(--error); }
+.wr-reading .wr-warn { color: var(--warning); }
+@media (max-width: 820px) {
+  .wr-svg { font-size: 14px; }
+}

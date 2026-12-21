@@ -122,6 +122,25 @@ export const coveredByTakeover = (db: Queries, issue: string): boolean =>
     );
   });
 
+/** The open pull requests of these authors in one repository. The item knows a
+ * login without saying whether it is an app's, so this only says which ones to
+ * read whole; `isAuthor` decides. */
+export const authoredNumbers = (
+  partition: string,
+  authors: readonly string[],
+) =>
+  sql`SELECT CAST(pr_number AS TEXT) AS number FROM source_item
+    WHERE p=${partition} AND pr_number IS NOT NULL AND source_state='open'
+      AND lower(author) IN (SELECT value FROM json_each(${JSON.stringify(
+        authors.map((author) => author.toLowerCase().replace(/\[bot\]$/, "")),
+      )}))`;
+
+export const isAuthor = (
+  authors: readonly string[],
+  author: string | undefined,
+): boolean =>
+  authors.some((listed) => listed.toLowerCase() === author?.toLowerCase());
+
 export function recordTakeover(
   db: Queries,
   { partition, item }: SourceItemRef,
