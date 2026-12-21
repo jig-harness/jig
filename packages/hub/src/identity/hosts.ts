@@ -86,6 +86,9 @@ export function hostHandlers(
       const { message } = request;
       if (!isHostHelloRequest(message))
         throw new RequestRefusal("invalid-request");
+      // Version 1 names no other package, so nothing would stop its work later.
+      if (hub.withdrawsDispatcher(message.payload.packageDigest))
+        throw new RequestRefusal("version-incompatible");
       return reply(
         context,
         message,
