@@ -45,6 +45,21 @@ describe("the known families", () => {
     expect(runtimeModel(runtime, model)).toBe(model);
   });
 
+  it.each([
+    ["claude-opus-5-6", "opus", "strategic"],
+    ["claude-sonnet-5-6", "sonnet", "execution"],
+  ])(
+    "classifies the newer id %s with %s before the alias names it",
+    (model, alias, tier) => {
+      expect(familyOfModel("claude-code", model)).toMatchObject({
+        alias,
+        tier,
+      });
+      expect(familyOf("claude-code", alias)?.model).not.toBe(model);
+      expect(runtimeModel("claude-code", model)).toBe(model);
+    },
+  );
+
   it("has no list for another runtime", () => {
     expect(familiesOf("other")).toBeUndefined();
     expect(familiesOf("toString")).toBeUndefined();
