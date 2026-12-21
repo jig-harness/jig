@@ -46,7 +46,7 @@ models:
     suppliers:
       anthropic:
         ids: [claude-fable-5-2]
-        harnesses: [claude]
+        harnesses: [claude-code]
         price:
           value:
             currency: USD
@@ -105,7 +105,7 @@ models:
     suppliers:
       anthropic:
         ids: [claude-opus-5-5]
-        harnesses: [claude]
+        harnesses: [claude-code]
         price:
           value:
             currency: USD
@@ -163,7 +163,7 @@ models:
     suppliers:
       anthropic:
         ids: [claude-sonnet-5-5]
-        harnesses: [claude]
+        harnesses: [claude-code]
         price:
           value:
             currency: USD
@@ -223,7 +223,7 @@ models:
     suppliers:
       anthropic:
         ids: [claude-haiku-5-5]
-        harnesses: [claude]
+        harnesses: [claude-code]
         price:
           value:
             currency: USD
@@ -747,7 +747,7 @@ models:
           from: pricing
       openscale:
         ids: [deepseek/deepseek-v4.1-flash]
-        harnesses: [claude, opencode]
+        harnesses: [claude-code, opencode]
         price:
           value:
             currency: USD
