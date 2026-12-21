@@ -8,6 +8,12 @@ import {
   readFileSync,
 } from "node:fs";
 import { isAbsolute } from "node:path";
+import {
+  endsWithin,
+  LAST_USE_MS,
+  parseToken,
+  type StoredToken,
+} from "@jig/protocol/token-file";
 
 import {
   mergeSettings,
@@ -26,9 +32,11 @@ export interface PublisherSettings {
   /** Those of them whose review threads a repair round may resolve once it has
    * replied. In every other one it only replies. */
   readonly resolveThreads: readonly string[];
-  /** Wait for the owner's approval of each pull request. On unless turned off. */
+  /** Wait for the owner's approval of a pull request that changes a protected
+   * file, and of each round and follow-up. On unless turned off. */
   readonly approval: boolean;
   readonly merge?: MergeSettings;
+  /** The owner may give that approval in the dashboard. */
   readonly dashboardApproval?: boolean;
   /** Both addresses of one GitHub server, so that the repository it describes
    * is the one the push goes to. */
@@ -152,9 +160,33 @@ function readPrivate(path: string): string {
 export const readSettings = (path: string): PublisherSettings =>
   parseSettings(readPrivate(path));
 
-export function readToken(path: string): string {
-  const token = readPrivate(path).trim();
-  if (!/^[\x21-\x7e]{1,1024}$/.test(token))
+/** The token as its file holds it now, also when it has ended. */
+export function storedToken(path: string): StoredToken {
+  const stored = parseToken(readPrivate(path));
+  if (!stored)
     throw new SettingsProblem("The token file does not hold one forge token");
-  return token;
+  return stored;
 }
+
+/** The token, if it is good for `forMs` longer. */
+export function readToken(path: string, forMs = 0): string {
+  const stored = storedToken(path);
+  if (endsWithin(stored, forMs))
+    throw new SettingsProblem(
+      `The forge token ends at ${stored.endsAt}, and nothing has renewed it`,
+    );
+  return stored.token;
+}
+
+/** How the publisher uses its token file. */
+export const tokenUse = {
+  /** The token while it has not ended, and a check that it lasts long enough
+   * for a write to begin. */
+  of: (path: string) =>
+    Object.assign(() => readToken(path), {
+      lasts: () => void readToken(path, LAST_USE_MS),
+    }),
+  /** A token is renewed at any moment, and its file costs no request. */
+  pace: (error: unknown): "steady" | "growing" =>
+    error instanceof SettingsProblem ? "steady" : "growing",
+};

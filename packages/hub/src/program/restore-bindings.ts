@@ -54,6 +54,7 @@ export async function verifyBindings({
     fetch,
     clock,
     budget: governed.budget,
+    store: governed.store,
     requestId: randomUUID,
     governed,
     key: KEYS.registry,

@@ -16,6 +16,7 @@ import { mergeStatus } from "./merge-evidence.ts";
 import { SearchPalette } from "./palette.ts";
 import { PersonalWrites } from "./personal-write.ts";
 import { ViewerProtocol } from "./protocol.ts";
+import { QueueView } from "./queue-view.ts";
 import { relayHref, relayRoute, type Section } from "./routes.ts";
 import { destinations } from "./shortcuts.ts";
 import { onWake } from "./wake.ts";
@@ -41,6 +42,10 @@ const headings: Record<Section, readonly [title: string, hint: string]> = {
   merge: ["Ready to merge", "Choose a pull request to see what would change."],
   epic: ["Epic progress", "See progress and dependencies for an epic."],
   inbox: ["Inbox", ""],
+  queue: [
+    "Queue",
+    "Queued in the tracker. Dispatch checks eligibility at pickup.",
+  ],
   health: ["Factory health", "Capacity and holds you can see"],
   account: ["Account", "The accounts Relay acts with from this browser."],
 };
@@ -77,7 +82,7 @@ function listText({ view }: LiveState): string {
     rows && rows.size < listed
       ? `Showing the newest ${rows.size} of ${listed} items.`
       : "Showing all open work.";
-  return `${part} Updated every few seconds. Search, Merge, Inbox and Health appear once this Hub serves its live feeds.`;
+  return `${part} Updated every few seconds. Search, Merge, Inbox, Queue and Health appear once this Hub serves its live feeds.`;
 }
 
 function mountRelay(
@@ -126,6 +131,7 @@ function mountRelay(
   const gaps = h("span", "checking-text");
   guidance.append(hint, gaps);
   const quick = new QuickLinks();
+  const action = h("div", "page-action");
   const epics = link("Epic progress →", "#epic", "epic-entry");
   const allWork = link("← All work", "#work", "epic-entry");
   const condition = h("p", "connection-detail");
@@ -137,7 +143,7 @@ function mountRelay(
     "main",
     "app-main",
     allWork,
-    h("div", "page-heading", h("div", "", title, guidance), quick.root),
+    h("div", "page-heading", h("div", "", title, guidance), quick.root, action),
     condition,
     grid,
     epics,
@@ -163,7 +169,7 @@ function mountRelay(
   const opensFirst = () => ownPage.get(route.section)?.matches === false;
 
   function detailUpdate() {
-    if (route.section === "inbox" || route.section === "account") return;
+    if (["inbox", "queue", "account"].includes(route.section)) return;
     detail.update(
       state,
       route,
@@ -211,7 +217,14 @@ function mountRelay(
     detail.dispose();
     defaultSelection = undefined;
     pickLabel = undefined;
-    if (route.section === "inbox") {
+    action.replaceChildren();
+    if (route.section === "queue") {
+      const queue = new QueueView(state);
+      refresh = () => queue.update(state);
+      content = { dispose: () => undefined };
+      action.append(queue.action);
+      grid.replaceChildren(queue.root);
+    } else if (route.section === "inbox") {
       const view = new InboxView(state, writes);
       refresh = () => view.update(state, route.workId, opensFirst());
       content = view;

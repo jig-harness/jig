@@ -19,7 +19,11 @@ import type {
   ThreadTarget,
 } from "./effects.ts";
 import { attemptBranch } from "@jig/protocol/attempt-branch";
-import { previewOf } from "./dashboard-preview.ts";
+import {
+  previewOf,
+  protectedPaths,
+  requireUnguarded,
+} from "./dashboard-preview.ts";
 import {
   makeWrite,
   prepareFollowup,
@@ -58,7 +62,7 @@ import {
   type TrackerWrite,
   type Waiting,
 } from "./publications.ts";
-import { type PublisherSettings, readToken } from "./settings.ts";
+import { type PublisherSettings, tokenUse } from "./settings.ts";
 import { githubThreads, type ThreadPlace, type Written } from "./threads.ts";
 import { pushEffect, savedApproval } from "./recovery.ts";
 import {
@@ -144,7 +148,7 @@ const OUTCOMES = {
 export function createPublisher(options: PublisherOptions) {
   const { instanceId, directory, settings, effects, now, sleep } = options;
   const publications = openPublications(directory);
-  const token = () => readToken(settings.tokenFile);
+  const token = tokenUse.of(settings.tokenFile);
   const places = (repo: string) => ({
     git: gitRepository(
       repositoryDirectory(directory, repo),
@@ -200,7 +204,7 @@ export function createPublisher(options: PublisherOptions) {
           } catch (error) {
             const cause = causeOf(error);
             if (!cause) throw error;
-            await wait(cause, "growing");
+            await wait(cause, tokenUse.pace(error));
           }
         }
       },
@@ -263,15 +267,19 @@ export function createPublisher(options: PublisherOptions) {
       files: made.files,
       preparedAtMs,
     };
-    if (!settings.dashboardApproval || !settings.approval)
-      return publication.prepare(content);
-    const [config, diff] = await Promise.all([
-      git.publicationPolicy(),
-      git.publicationDiff(baseSha, made.sha),
-    ]);
-    const preview = previewOf(content, config, diff);
-    return publication.prepare({ ...content, ...(preview ? { preview } : {}) });
+    if (!settings.approval) return publication.prepare(content);
+    const config = await git.publicationPolicy(); // of the fetched base
+    const protectedFiles = protectedPaths(made.files, config);
+    const guarded = { ...content, protectedFiles };
+    if (!settings.dashboardApproval || protectedFiles.length === 0)
+      return publication.prepare(guarded);
+    const preview = previewOf(content, config, undefined);
+    return publication.prepare({ ...guarded, ...(preview ? { preview } : {}) });
   }
+
+  /** Whether the owner approves it first: a pickup only for a protected file. */
+  const asks = ({ protectedFiles: some }: Prepared) =>
+    settings.approval && (some === undefined || some.length > 0);
 
   /** What the remote shows of the push, if it shows that it happened. Somebody
    * may have pushed on top of it since. */
@@ -453,27 +461,19 @@ export function createPublisher(options: PublisherOptions) {
           if (publicationDecisionId)
             await requireRoundComparison(prepared, baseSha, places(repo));
           else await checkRoundBase(request, prepared);
-        } else if (publicationDecisionId) {
+        } else if (publicationDecisionId)
           await checkApprovedBase(request, prepared);
-        }
         return undefined;
       },
       async () => {
-        if (round && publicationDecisionId) {
-          const reason = await roundWriteRefusal(
-            prepared,
-            baseSha,
-            places(repo),
-          );
-          if (reason)
-            return {
-              refused: {
-                kind: "git-lease-rejected",
-                reason,
-                refusedAtMs: now(),
-              },
-            };
-        }
+        const reason =
+          round &&
+          publicationDecisionId &&
+          (await roundWriteRefusal(prepared, baseSha, places(repo)));
+        if (reason)
+          return {
+            refused: { kind: "git-lease-rejected", reason, refusedAtMs: now() },
+          };
         isSent = true;
         const result = await git.push(branch, from, commit);
         // Git sends a push again when the connection ends before the answer.
@@ -490,6 +490,9 @@ export function createPublisher(options: PublisherOptions) {
           };
         throw new Unanswered("The pushed branch is not there");
       },
+      !round && settings.approval && !asks(prepared)
+        ? () => requireUnguarded(git, prepared)
+        : undefined,
     );
   }
 
@@ -767,14 +770,13 @@ export function createPublisher(options: PublisherOptions) {
     prepared: Prepared,
   ) {
     const { claim, proposal } = request;
+    const asked = asks(prepared);
     const preview =
-      settings.dashboardApproval && settings.approval
-        ? prepared.preview
-        : undefined;
+      settings.dashboardApproval && asked ? prepared.preview : undefined;
     const result: WorkResult = {
       // The owner may turn the approval off while a proposal waits for it. That
       // is another report, and a key stands for one report.
-      idempotencyKey: `proposal:${prepared.id}${preview ? ":dashboard" : settings.approval ? "" : ":unasked"}`,
+      idempotencyKey: `proposal:${prepared.id}${preview ? ":dashboard" : asked ? "" : ":unasked"}`,
       workId: claim.workId,
       attempt: claim.attempt,
       leaseId: claim.leaseId,
@@ -782,7 +784,7 @@ export function createPublisher(options: PublisherOptions) {
       outcome: "proposed",
       evidenceRevision: claim.evidenceRevision,
       ...(prepared.patchDigest ? { patchDigest: prepared.patchDigest } : {}),
-      ...(settings.approval ? { approvalId: prepared.id } : {}),
+      ...(asked ? { approvalId: prepared.id } : {}),
       ...(preview ? { publicationPreview: preview } : {}),
       artifactDigests: proposal.artifacts.map(
         ({ artifactId, kind, digest, sizeBytes }) => ({
@@ -809,7 +811,7 @@ export function createPublisher(options: PublisherOptions) {
   ) {
     const { id, preview } = prepared;
     const cause = { for: "approval", reason: `approve ${id}` } as const;
-    while (settings.approval && !publication.approved(id)) {
+    while (asks(prepared) && !publication.approved(id)) {
       const decision =
         settings.dashboardApproval &&
         preview &&
@@ -974,7 +976,7 @@ export function createPublisher(options: PublisherOptions) {
             prepared.branch !== attemptBranch(claim.workId, claim.attempt)
           )
             throw person(publicationRefusals["destination-changed"]);
-          const work = { request, publication, pause, effects };
+          const work = { request, publication, pause, effects, token };
           await pause.answered(() => approvedHead(claim, prepared));
           for (;;) {
             const push = savedApproval(claim, publication, history())?.push;
@@ -1015,7 +1017,7 @@ export function createPublisher(options: PublisherOptions) {
      */
     publish: (request: PublishRequest) =>
       finish(request, (publication, pause) =>
-        carry({ request, publication, pause, effects }, request),
+        carry({ request, publication, pause, effects, token }, request),
       ),
 
     canResume(
