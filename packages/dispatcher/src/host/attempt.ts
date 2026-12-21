@@ -348,6 +348,14 @@ export function hostAttempts(
     return result;
   }
 
+  /** An answer that did not come may come later. Any other needs a person, who
+   * reads it in Work. */
+  function unroutable(workId: string, error: ProgramFailed): NotTaken {
+    if (error instanceof ToolFailed) return "refused-for-now";
+    place(workId, clip(error.message, REASON_LIMIT));
+    return "refused";
+  }
+
   function unavailableRunner(
     workId: string,
     wish: string | undefined,
@@ -912,9 +920,7 @@ export function hostAttempts(
         routing = await wishOf(offer);
       } catch (error) {
         if (!(error instanceof ProgramFailed)) throw error;
-        const mayPass = error instanceof ToolFailed;
-        if (!mayPass) place(offer.workId, clip(error.message, REASON_LIMIT));
-        return refuse(error.message, mayPass ? "refused-for-now" : "refused");
+        return refuse(error.message, unroutable(offer.workId, error));
       }
       const { wish, route } = routing;
       const seat = seats.take(wish, route);
