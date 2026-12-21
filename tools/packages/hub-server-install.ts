@@ -14,6 +14,7 @@ import {
   expectSpawnExit,
   expectSpawnExited,
 } from "../../lib/test-helpers/expect-spawn-exit.ts";
+import { withFileLock } from "../../plugin/shared/file-lock.ts";
 import { installEnv } from "./artifact-check.ts";
 import { buildPackage } from "./build-package.ts";
 import {
@@ -30,25 +31,43 @@ const root = join(import.meta.dirname, "..", "..");
 
 const protocol = join(root, "packages", "protocol");
 
-/** Generate the protocol when the checkout has none. */
-export async function prepareProtocol(): Promise<void> {
+function protocolComplete(): boolean {
   const generated = join(protocol, "generated");
   const manifest = join(generated, OUTPUTS_MANIFEST);
-  if (existsSync(manifest)) {
-    const outputs: unknown = JSON.parse(readFileSync(manifest, "utf8"));
-    if (
-      Array.isArray(outputs) &&
-      outputs.every(
-        (file) => typeof file === "string" && existsSync(join(generated, file)),
-      )
+  if (!existsSync(manifest)) return false;
+  const outputs: unknown = JSON.parse(readFileSync(manifest, "utf8"));
+  return (
+    Array.isArray(outputs) &&
+    outputs.every(
+      (file) => typeof file === "string" && existsSync(join(generated, file)),
     )
-      return;
-  }
-  await generateProtocol();
+  );
+}
+
+async function withProtocolLock(body: () => Promise<void>): Promise<void> {
+  const locked = await withFileLock(protocol, body, {
+    root: join(root, "node_modules", ".cache"),
+    name: "test-protocol",
+    waitMs: 35_000,
+  });
+  if (locked === null)
+    throw new HubFixtureError("Timed out waiting for protocol generation");
+}
+
+/** Generate the protocol when the checkout has none. */
+export async function prepareProtocol(): Promise<void> {
+  if (protocolComplete()) return;
+  await withProtocolLock(async () => {
+    if (!protocolComplete()) await generateProtocolFiles();
+  });
 }
 
 /** Generate the protocol from the checkout as it is. */
 export async function generateProtocol(): Promise<void> {
+  await withProtocolLock(generateProtocolFiles);
+}
+
+async function generateProtocolFiles(): Promise<void> {
   const generator = Bun.spawn(
     [process.execPath, "--no-env-file", "--no-install", "scripts/generate.ts"],
     {

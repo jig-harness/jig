@@ -115,6 +115,11 @@ function globalInputs(root: string): string[] {
   return names.filter((f) => existsSync(join(root, f))).sort();
 }
 
+/** Preserve the UTF-16 order used by existing evidence digests. */
+function compareInputNames(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 function packageHasher(root: string, packages: PackageInfo[]) {
   const byName = new Map(packages.map((p) => [p.name, p]));
   const pkgCache = new Map<string, string>();
@@ -138,8 +143,8 @@ function packageHasher(root: string, packages: PackageInfo[]) {
     seen.add(pkgName);
     const parts = [
       dirDigest(pkg.dir),
-      ...[...(pkg.bundledSources ?? [])].sort().map(dirDigest),
-      ...[...pkg.deps].sort().map(one),
+      ...[...(pkg.bundledSources ?? [])].sort(compareInputNames).map(dirDigest),
+      ...[...pkg.deps].sort(compareInputNames).map(one),
     ];
     seen.delete(pkgName);
     const digest = sha256(parts.join("\n"));
