@@ -2,6 +2,8 @@ import { describe, expect, it } from "bun:test";
 import type { ParkedItem } from "../../../packages/harness/src/skills/drive-pr/lib/state/schema.ts";
 import { parkAnswers } from "../../../packages/harness/src/skills/drive-pr/lib/driver/rearm.ts";
 import { parseThreadComments } from "../../../packages/harness/src/skills/drive-pr/lib/driver/park-answers.ts";
+import { verifyParkComments } from "../../../packages/harness/src/skills/drive-pr/lib/thread-comments.ts";
+import { repositoryAuthorTrust } from "../../../packages/harness/src/shared/trusted-authors.ts";
 import { humanVerdictNotice } from "../../../packages/harness/src/skills/drive-pr/lib/driver/human-answer-notice.ts";
 import { redactStrings } from "../../../plugin/shared/redact.ts";
 import { renderParkedDecision } from "../../../plugin/shared/decisions/park.ts";
@@ -224,6 +226,51 @@ describe("one park interpretation for local state and the published ledger", () 
         },
       }),
     ).toBeNull();
+  });
+
+  it("skips writer lookups for bot accounts in the full thread listing", async () => {
+    const node = {
+      url: "https://example.test/c",
+      authorAssociation: "NONE",
+      createdAt: "2026-11-10T10:00:00Z",
+      body: "answer PRRT_a: approve",
+    };
+    const thread = parseThreadComments({
+      data: {
+        node: {
+          comments: {
+            pageInfo: { hasNextPage: false },
+            nodes: [
+              { ...node, author: { login: "review", __typename: "Bot" } },
+              { ...node, author: { login: "owner", __typename: "Bot" } },
+              { ...node, author: { login: "alice", __typename: "User" } },
+              { ...node, author: { login: "legacy" } },
+            ],
+          },
+        },
+      },
+    });
+    if (thread === null) throw new Error("fixture thread unreadable");
+    const lookedUp: string[] = [];
+    const trust = repositoryAuthorTrust("example/repo", {
+      readPermission: async (_repo, login) => {
+        lookedUp.push(login);
+        return "write";
+      },
+      permissionStore: null,
+    });
+    const comments = await verifyParkComments(
+      thread.comments,
+      trust,
+      "owner[bot]",
+    );
+    expect(comments.map((comment) => comment.authorRepositoryWriter)).toEqual([
+      null,
+      true,
+      true,
+      true,
+    ]);
+    expect(lookedUp).toEqual(["alice", "legacy"]);
   });
 
   it("refuses a thread history with an unparseable timestamp", () => {
