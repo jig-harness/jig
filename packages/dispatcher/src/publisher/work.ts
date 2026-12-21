@@ -6,9 +6,14 @@ import type {
 } from "./effects.ts";
 import { comparisonMoved } from "./prepare-round.ts";
 import { PublicationProblem, Unanswered } from "./problem.ts";
+import type { PublicationClaim } from "./proposal.ts";
 import type { Publication, Waiting } from "./publications.ts";
 import type { ResumeRequest } from "./publish.ts";
-import { SettingsProblem } from "./settings.ts";
+import { SettingsProblem, tokenUse } from "./settings.ts";
+
+const RETRY_MS = 5_000;
+/** The longest pause between two tries of something that does not answer. */
+const LONGEST_MS = 300_000;
 
 /** A new delivery about the issue is read within seconds. Longer than this,
  * its facts have changed, and a person decides. */
@@ -142,6 +147,67 @@ export interface Work {
     readonly wait: (cause: Cause, pace: "steady" | "growing") => Promise<void>;
     readonly goOn: () => void;
     readonly answered: <T>(ask: () => Promise<T>) => Promise<T>;
+  };
+}
+
+export interface PauseOptions {
+  readonly now: () => number;
+  readonly sleep: (ms: number, signal?: AbortSignal) => Promise<unknown>;
+  readonly waits?: (
+    attempt: Pick<PublicationClaim, "workId" | "attempt">,
+    waiting: Cause,
+  ) => void;
+}
+
+/** The pauses of one publication: longer each time while the same thing is
+ * missing, and written down for its owner. */
+export function createPauses(
+  { claim, signal, wake }: Pick<ResumeRequest, "claim" | "signal" | "wake">,
+  publication: Publication,
+  options: PauseOptions,
+): Work["pause"] {
+  let current: Cause | undefined;
+  let nextMs = RETRY_MS;
+  function goOn() {
+    if (current) publication.goOn();
+    current = undefined;
+  }
+  /** `steady` is for what costs nothing to look at again. */
+  async function wait(cause: Cause, pace: "steady" | "growing") {
+    if (signal.aborted) throw new Interrupted();
+    if (current?.for !== cause.for || current.reason !== cause.reason) {
+      publication.wait({ ...cause, sinceMs: options.now() });
+      options.waits?.(claim, cause);
+      current = cause;
+      nextMs = RETRY_MS;
+    }
+    const woken = wake?.();
+    await options.sleep(
+      nextMs,
+      woken ? AbortSignal.any([signal, woken]) : signal,
+    );
+    if (signal.aborted) throw new Interrupted();
+    if (pace === "growing" && !woken?.aborted)
+      nextMs = Math.min(nextMs * 2, LONGEST_MS);
+  }
+  return {
+    wait,
+    goOn,
+    /** Repeat what changes nothing until it is answered. */
+    async answered<T>(ask: () => Promise<T>): Promise<T> {
+      for (let hasWaited = false; ; hasWaited = true) {
+        if (signal.aborted) throw new Interrupted();
+        try {
+          const answer = await ask();
+          if (hasWaited) goOn();
+          return answer;
+        } catch (error) {
+          const cause = causeOf(error);
+          if (!cause) throw error;
+          await wait(cause, tokenUse.pace(error));
+        }
+      }
+    },
   };
 }
 

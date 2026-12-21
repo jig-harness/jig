@@ -161,6 +161,8 @@ export interface Finished {
   readonly obstacle: KeptLease["obstacle"];
   /** Ask the hub about the lease now. */
   readonly recheck: KeptLease["renewNow"];
+  /** Aborts when a lease state change may unblock publication. */
+  readonly wake?: KeptLease["wakeSignal"];
 }
 
 export interface HostPorts {
@@ -220,6 +222,8 @@ type NotTaken = "refused" | "refused-for-now";
 export interface Taken {
   /** Ask the hub about its lease now. */
   readonly renewNow: () => void;
+  /** Wake any pause waiting on Hub or lease state. */
+  readonly wake?: () => void;
   /** Settles once its lease is given back. */
   readonly ended: Promise<void>;
 }
@@ -923,6 +927,7 @@ export function hostAttempts(
         signal,
         obstacle,
         recheck,
+        wake: lease.wakeSignal,
       });
     if (!signal.aborted) return "completed";
     if (signal.reason !== "host-shutdown") return "stopped";
@@ -963,7 +968,7 @@ export function hostAttempts(
         log("left-waiting", { workId: grant.workId, attempt: grant.attempt });
       seat.leave();
     }
-    return { renewNow: kept.renewNow, ended: run() };
+    return { renewNow: kept.renewNow, wake: kept.wake, ended: run() };
   }
 
   return {
