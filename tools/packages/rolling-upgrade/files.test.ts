@@ -70,22 +70,19 @@ test("a signed file is believed only as it was signed, by a pinned key", () => {
   ).toBe("invalid-artifact");
 });
 
-test("a release lists what every installation runs, for each platform", () => {
-  const codeWith = (change: Partial<typeof source>) =>
-    codeOf(verifyManifest(release.manifest({ ...source, ...change }), roots));
-  const without = (name: string) =>
-    source.components.filter(({ component }) => component !== name);
-  expect(codeWith({ components: without("harness") })).toBe("invalid-artifact");
-  expect(codeWith({ components: without("integration") })).toBe("ok");
-  const components = source.components.map((listed) =>
-    listed.component === "dispatcher"
-      ? { ...listed, platform: "linux-x64" }
-      : listed,
-  );
-  expect(codeWith({ components })).toBe("ok");
-  expect(
-    codeWith({ components, platforms: ["linux-x64", "darwin-arm64"] }),
-  ).toBe("invalid-artifact");
+test("a release lists what every installation runs", () => {
+  const codeWithout = (name: string) =>
+    codeOf(
+      verifyManifest(
+        release.manifest({
+          ...source,
+          components: source.components.filter((c) => c.component !== name),
+        }),
+        roots,
+      ),
+    );
+  expect(codeWithout("harness")).toBe("invalid-artifact");
+  expect(codeWithout("integration")).toBe("ok");
 });
 
 test("a signature made for one kind of file is none on another", () => {
@@ -142,9 +139,20 @@ test("a transition leads from its first release to its second one", () => {
   ] as const)
     expect(problemOf({}, [...releases])).toContain("not the manifests");
   const { steps } = transition;
-  // It would start, or end, with a package of the other release.
-  expect(problemOf({ steps: steps.slice(1) })).toContain(next.hub);
-  expect(problemOf({ steps: steps.slice(0, -1) })).toContain(old.plugin);
+  // It would start after the source release, or end before the target one.
+  expect(problemOf({ steps: steps.slice(1) })).toContain("leaves out the hub");
+  expect(problemOf({ steps: steps.slice(0, -1) })).toContain(
+    "leaves out the plugin",
+  );
+  // Its ends run every package of their release, and one of the other as well.
+  const extra = (at: number, plugin: string) =>
+    steps.map((step, index) =>
+      index === at ? { ...step, toolPlugins: { codex: plugin } } : step,
+    );
+  expect(problemOf({ steps: extra(0, next.plugin) })).toContain(next.plugin);
+  expect(problemOf({ steps: extra(steps.length - 1, old.plugin) })).toContain(
+    old.plugin,
+  );
   const other = packageSet("C");
   const smuggled = steps.map((step) => ({
     ...step,
@@ -160,29 +168,54 @@ test("a transition leads from its first release to its second one", () => {
   expect(problemOf({ steps: smuggled })).toContain(other.harness);
 });
 
-test("a package listed for one tool or platform is not listed for others", () => {
-  const only = (name: string, scope: object) =>
-    verified({
-      ...target,
-      components: target.components.map((listed) =>
-        listed.component === name ? { ...listed, ...scope } : listed,
+test("a step cannot leave out a package that its release lists", () => {
+  const { steps } = transition;
+  const without = (at: number) =>
+    steps.map((step, index) =>
+      index === at ? { ...step, front: "absent-optional" as const } : step,
+    );
+  expect(problemOf({ steps: without(steps.length - 1) })).toContain("front");
+  expect(problemOf({ steps: without(0) })).toContain("front");
+  expect(problemOf({ steps: without(3) })).toBeUndefined();
+});
+
+test("a plugin listed for one tool is not listed for others", () => {
+  const plugins = packageSet("codex");
+  const to = verified({
+    ...target,
+    components: [
+      ...target.components.map((listed) =>
+        listed.component === "plugin"
+          ? { ...listed, toolId: "claude-code" }
+          : listed,
       ),
-    });
-  const against = (to: ReturnType<typeof verified>, change = {}) =>
-    problemOf({ targetManifestDigest: to.digest, ...change }, [
-      verified(source),
-      to,
-    ]);
-  const steps = transition.steps.map((step, at, all) => ({
-    ...step,
-    toolPlugins: { codex: at === all.length - 1 ? next.plugin : old.plugin },
-  }));
-  const codex = only("plugin", { toolId: "codex" });
-  expect(against(only("plugin", {}), { steps })).toBeUndefined();
-  // The step's common plugin is for every tool, and this one is for one.
-  expect(against(codex, { steps })).toContain(next.plugin);
-  const elsewhere = only("dispatcher", { platform: "darwin-arm64" });
-  expect(against(elsewhere)).toContain(next.dispatcher);
+      {
+        component: "plugin" as const,
+        version: "1.2.0",
+        digest: plugins.plugin,
+        toolId: "codex",
+      },
+    ],
+  });
+  const lastWith = (toolPlugins: Record<string, string>) =>
+    problemOf(
+      {
+        targetManifestDigest: to.digest,
+        steps: transition.steps.map((step, at, all) =>
+          at === all.length - 1
+            ? { ...step, plugin: "absent-optional", toolPlugins }
+            : step,
+        ),
+      },
+      [verified(source), to],
+    );
+  const both = { "claude-code": next.plugin, codex: plugins.plugin };
+  expect(lastWith(both)).toBeUndefined();
+  expect(lastWith({ ...both, codex: next.plugin })).toContain("plugin");
+  expect(lastWith({ ...both, opencode: next.plugin })).toContain(
+    "is not in the release",
+  );
+  expect(lastWith({ "claude-code": next.plugin })).toContain("leaves out");
 });
 
 const running = (change: Partial<RunningSet> = {}): RunningSet => ({
@@ -228,21 +261,31 @@ test("a tool with a plugin of its own is held to that plugin", () => {
   expect(testedAt(own, { ...set, plugins: { codex: old.plugin } })).toEqual([]);
 });
 
-test("a package that a host lacks passes only where its absence was tested", () => {
-  const { evidence } = transition;
-  const present = {
-    ...transition,
-    evidence: { ...evidence, absentPackages: [] },
-  };
+test("a package that a host lacks passes only where that set lacked it", () => {
+  const steps = transition.steps.map((step) => ({
+    ...step,
+    testedWithout: [],
+    // Another set without a poller says nothing about this one.
+    otherHosts: [
+      {
+        dispatcher: next.dispatcher,
+        harness: old.harness,
+        plugin: old.plugin,
+        integration: old.integration,
+        testedWithout: ["integration" as const],
+      },
+    ],
+  }));
+  const present = { ...transition, steps };
   expect(testedAt(present, running())).toEqual([]);
   expect(
     testedAt(present, running({ integration: old.integration })),
   ).not.toEqual([]);
   expect(testedAt(transition, running({ plugins: {} }))).toEqual([]);
-  const none = transition.steps.map((step) => ({
+  const none = steps.map((step) => ({
     ...step,
     plugin: "absent-optional" as const,
-    otherHosts: [],
+    integration: "absent-optional" as const,
   }));
   expect(
     testedAt({ ...transition, steps: none }, running({ plugins: {} })),

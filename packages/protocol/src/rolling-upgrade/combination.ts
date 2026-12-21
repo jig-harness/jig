@@ -56,40 +56,40 @@ export const packagesOf = (set: RunningSet): readonly string[] => [
 
 type HostSet = Pick<
   TransitionStep,
-  "dispatcher" | "harness" | "plugin" | "integration" | "toolPlugins"
+  | "dispatcher"
+  | "harness"
+  | "plugin"
+  | "integration"
+  | "toolPlugins"
+  | "testedWithout"
 >;
-type Tested = Pick<Transition, "steps" | "platforms" | "evidence">;
-
-/** Whether this package, or its absence, is what was tested. A package that a
- * host lacks passes only where a step or the evidence says that it was absent:
- * the poller of a step runs on one host, and the others have none. */
-const isTested = (
-  { absentPackages }: Transition["evidence"],
-  component: "integration" | "plugin",
-  tested: TestedDigest,
-  installed: string | undefined,
-): boolean =>
-  installed === undefined
-    ? tested === "absent-optional" || absentPackages.includes(component)
-    : tested === installed;
+type Tested = Pick<Transition, "steps" | "platforms">;
 
 function isTestedHost(
-  evidence: Transition["evidence"],
   host: HostSet,
   { dispatcher, harness, integration, plugins }: RunningSet,
 ): boolean {
-  const { plugin, toolPlugins = {} } = host;
+  const { plugin, toolPlugins = {}, testedWithout = [] } = host;
+  /** A package that the host lacks passes only where this set was tested
+   * without it. */
+  const isTested = (
+    component: "integration" | "plugin",
+    tested: TestedDigest,
+    installed: string | undefined,
+  ) =>
+    installed === undefined
+      ? tested === "absent-optional" || testedWithout.includes(component)
+      : tested === installed;
   const tools = [
     ...new Set([...Object.keys(plugins), ...Object.keys(toolPlugins)]),
   ];
   return (
     host.dispatcher === dispatcher &&
     host.harness === harness &&
-    isTested(evidence, "integration", host.integration, integration) &&
+    isTested("integration", host.integration, integration) &&
     (tools.length > 0
       ? tools.every((tool) =>
           isTested(
-            evidence,
             "plugin",
             Object.hasOwn(toolPlugins, tool)
               ? (toolPlugins[tool] ?? plugin)
@@ -97,12 +97,12 @@ function isTestedHost(
             Object.hasOwn(plugins, tool) ? plugins[tool] : undefined,
           ),
         )
-      : isTested(evidence, "plugin", plugin, undefined))
+      : isTested("plugin", plugin, undefined))
   );
 }
 
 const matching = (
-  { steps, platforms, evidence }: Tested,
+  { steps, platforms }: Tested,
   set: RunningSet,
   hostsOf: (step: TransitionStep) => readonly HostSet[],
 ): readonly TransitionStep[] =>
@@ -112,7 +112,7 @@ const matching = (
       step.hub === set.hub &&
       step.hostExchangeVersions.includes(set.exchangeVersion) &&
       step.schemaVersions.includes(set.schemaVersion) &&
-      hostsOf(step).some((host) => isTestedHost(evidence, host, set)),
+      hostsOf(step).some((host) => isTestedHost(host, set)),
   );
 
 /** The steps at which this set was tested, as the step's own or beside it. None

@@ -77,12 +77,15 @@ export function stepsBetween(
       harness: source.harness,
       plugin: source.plugin,
       integration: source.integration,
+      testedWithout: ["integration" as const],
     };
     return {
       ...{ step, hub, app, front, dispatcher, harness, plugin, integration },
       hostExchangeVersions: [1, 2],
       viewerExchangeVersions: [1],
       schemaVersions,
+      // Only one host of a fleet runs the poller.
+      testedWithout: ["integration" as const],
       // Old hosts were tested beside each later step.
       otherHosts: [before, { ...before, integration: target.integration }],
     };
@@ -124,8 +127,6 @@ export function transitionOf(
       substitutedBinaryRejected: true,
       expiredSessionRejected: true,
       reverseAgainstTargetState: false,
-      // Only one host of a fleet runs the poller.
-      absentPackages: ["integration"],
       engines: ["sqlite"],
       platforms: ["linux-x64"],
       externalDependencies: [],

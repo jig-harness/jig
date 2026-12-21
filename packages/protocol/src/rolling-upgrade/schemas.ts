@@ -58,9 +58,10 @@ const signed = {
   }),
 };
 
+/** One package. It is the same files on every platform, so it has one digest. */
 const COMPONENT = closed(
   { component: oneOf(COMPONENT_NAMES), version: text(VERSION_PATTERN), digest },
-  { platform, toolId: text(TOOL) },
+  { toolId: text(TOOL) },
 );
 
 const MANIFEST = closed({
@@ -92,7 +93,13 @@ const hostSet = {
   plugin: TESTED,
   integration: TESTED,
 };
-const toolPlugins = recordOf(TOOL, TESTED, 16);
+const hostVariants = {
+  /** The plugin of a tool, where it differs from `plugin`. */
+  toolPlugins: recordOf(TOOL, TESTED, 16),
+  /** What a host may lack here, because this very set was tested without it: the
+   * poller runs on one host of a fleet, and the others have none. */
+  testedWithout: listOf(oneOf(["integration", "plugin"]), 0, 2),
+};
 
 /** One row of the design's table: what ran together when it was tested. */
 const STEP = closed(
@@ -107,10 +114,9 @@ const STEP = closed(
     schemaVersions: listOf(schemaVersion, 1, 16),
   },
   {
-    /** The plugin of a tool, where it differs from `plugin`. */
-    toolPlugins,
+    ...hostVariants,
     /** Hosts of another set that were tested beside this one. */
-    otherHosts: listOf(closed(hostSet, { toolPlugins }), 0, 32),
+    otherHosts: listOf(closed(hostSet, hostVariants), 0, 32),
   },
 );
 export type TransitionStep = ReadShape<typeof STEP>;
@@ -140,7 +146,6 @@ const EVIDENCE = closed({
   substitutedBinaryRejected: bool,
   expiredSessionRejected: bool,
   reverseAgainstTargetState: bool,
-  absentPackages: listOf(oneOf(COMPONENT_NAMES), 0, 16),
   engines: listOf(oneOf(["sqlite", "postgres"]), 1, 4),
   platforms: listOf(platform, 1, 16),
   /** What stands in front of the Hub and is not part of the signed set. */

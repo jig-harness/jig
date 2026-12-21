@@ -64,23 +64,6 @@ export interface VerifiedManifest {
  * absent, and a step then says so. */
 const REQUIRED = ["hub", "app", "dispatcher", "harness"] as const;
 
-/** A package that names no platform runs on each. */
-function missingComponent({
-  components,
-  platforms,
-}: ReleaseManifest): string | undefined {
-  for (const name of REQUIRED)
-    for (const wanted of platforms)
-      if (
-        !components.some(
-          ({ component, platform }) =>
-            component === name && (platform ?? wanted) === wanted,
-        )
-      )
-        return `${name} for ${wanted}`;
-  return undefined;
-}
-
 export function verifyManifest(
   input: unknown,
   roots: readonly TrustRoot[],
@@ -91,12 +74,13 @@ export function verifyManifest(
   const problem = believed(RELEASE_MANIFEST_SCHEMA, manifest, signature, roots);
   if (problem) return problem;
   const names = manifest.components.map(
-    ({ component, platform, toolId }) =>
-      `${component}/${platform ?? ""}/${toolId ?? ""}`,
+    ({ component, toolId }) => `${component}/${toolId ?? ""}`,
   );
   if (new Set(names).size !== names.length)
     return refuse("invalid-artifact", "it lists a component twice");
-  const missing = missingComponent(manifest);
+  const missing = REQUIRED.find(
+    (name) => !manifest.components.some(({ component }) => component === name),
+  );
   if (missing) return refuse("invalid-artifact", `it lists no ${missing}`);
   return ok({ manifest, digest: canonicalDigest(manifest) });
 }
@@ -230,41 +214,58 @@ const ownPackages = (step: TransitionStep): readonly Named[] =>
     ...hostPackages(step),
   ].filter(({ digest }) => digest !== "absent-optional");
 
-/** Whether a release lists a package for each platform of the transition. */
-const lists = (
-  { components }: ReleaseManifest,
-  platforms: readonly string[],
-  named: Named,
-): boolean =>
-  platforms.every((wanted) =>
-    components.some(
-      ({ component, digest, platform, toolId }) =>
-        component === named.component &&
-        digest === named.digest &&
-        (platform ?? wanted) === wanted &&
-        (toolId ?? named.toolId) === named.toolId,
-    ),
+const lists = ({ components }: ReleaseManifest, named: Named): boolean =>
+  components.some(
+    ({ component, digest, toolId }) =>
+      component === named.component &&
+      digest === named.digest &&
+      (toolId ?? named.toolId) === named.toolId,
   );
 
+/** A package that a release lists and the step of that release leaves out. */
+const leftOut = (
+  step: TransitionStep,
+  { components }: ReleaseManifest,
+): string | undefined =>
+  components.find(
+    ({ component, digest, toolId }) =>
+      !ownPackages(step).some(
+        (named) =>
+          named.component === component &&
+          named.digest === digest &&
+          (toolId === undefined ||
+            named.toolId === undefined ||
+            named.toolId === toolId),
+      ),
+  )?.component;
+
 /** Why a transition does not lead from one of these releases to the other. Its
- * first step runs only the source, its last only the target, and nothing else in
- * it, a host tested beside a step too, comes from anywhere else. */
+ * first step runs all of the source and nothing else, its last all of the target,
+ * and whatever runs between or beside them comes from one of the two. */
 export function releaseProblem(
   transition: Transition,
   source: VerifiedManifest,
   target: VerifiedManifest,
 ): string | undefined {
-  const { steps, platforms } = transition;
+  const { steps } = transition;
   if (
     source.digest !== transition.sourceManifestDigest ||
     target.digest !== transition.targetManifestDigest
   )
     return "these are not the manifests of its two releases";
+  for (const [step, { manifest }] of [
+    [steps[0], source],
+    [steps.at(-1), target],
+  ] as const) {
+    const absent = step && leftOut(step, manifest);
+    if (absent)
+      return `step ${step.step} leaves out the ${absent} that its release lists`;
+  }
   for (const [at, step] of steps.entries()) {
     const both = [source.manifest, target.manifest];
     const own = both.slice(at === steps.length - 1 ? 1 : 0, at === 0 ? 1 : 2);
     const from = (releases: readonly ReleaseManifest[]) => (named: Named) =>
-      !releases.some((release) => lists(release, platforms, named));
+      !releases.some((release) => lists(release, named));
     const foreign =
       ownPackages(step).find(from(own)) ??
       (step.otherHosts ?? []).flatMap(hostPackages).find(from(both));
