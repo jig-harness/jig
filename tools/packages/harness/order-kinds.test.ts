@@ -411,6 +411,53 @@ describe.skipIf(skipsIsolation("order kinds"))(
       });
     });
 
+    test.each([
+      [
+        "tracker-update",
+        WORK.followup,
+        {
+          updates: [
+            {
+              sourceInstanceId: "forge",
+              itemId: "12",
+              action: "comment",
+              comment: "Done.",
+            },
+          ],
+        },
+      ],
+      [
+        "review-reply",
+        WORK.review,
+        { replies: [{ ...THREAD, body: "Done." }] },
+      ],
+    ] as const)(
+      "corrects a syntax error in a listed %s without changing its decision",
+      async (kind, work, body) => {
+        const file = kind === "review-reply" ? "replies.json" : "update.json";
+        const good = planOf({
+          ...work,
+          files: { ...work.files, [file]: [kind, body] },
+        });
+        const invalid = planOf({
+          ...work,
+          files: {
+            ...work.files,
+            [file]: [kind, JSON.stringify(body).replace(/}$/, ",}")],
+          },
+        });
+        const { answer, ran } = await roundTrip(`correct-${kind}`, work, {
+          ...invalid,
+          correctedFiles: good.files,
+        });
+        expectSpawnExit(ran, 0, "syntax correction");
+        expect(
+          agentLog(suite).filter(({ event }) => event === "started"),
+        ).toHaveLength(2);
+        expect(answer?.kind).toBe(work.reply);
+      },
+    );
+
     test("a refused envelope still leaves its readable files for inspection", async () => {
       const { followup } = WORK;
       const initial = planOf(followup);

@@ -113,10 +113,13 @@ export type Secret = string | RegExp;
 function decodedStrings(bytes: Buffer): string[] | undefined {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(bytes.toString("utf8"));
+    parsed = Bun.JSONC.parse(bytes.toString("utf8"));
   } catch (error) {
     if (error instanceof RangeError) return undefined;
-    swallow(error, "a file that is no JSON has no escapes to decode");
+    swallow(
+      errorName(error),
+      "a file that is no JSON has no escapes to decode",
+    );
     return [];
   }
   try {

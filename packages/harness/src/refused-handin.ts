@@ -29,7 +29,7 @@ import {
   RESULT_SCHEMA,
   resultEnvelope,
 } from "./result.ts";
-import { fields, parseJson } from "./shape.ts";
+import { fields } from "./shape.ts";
 
 type StructuredKind = keyof typeof workerFileSchemas;
 type Decision =
@@ -47,22 +47,24 @@ function listedIn(envelope: RefusedHandIn["envelope"]) {
   return Array.isArray(artifacts) ? artifacts.slice(0, 32) : [];
 }
 
+/** Reads recoverable syntax for comparison only. Hand-in still requires JSON. */
+function readableJson(bytes: Buffer): unknown {
+  try {
+    return Bun.JSONC.parse(bytes.toString("utf8"));
+  } catch (error) {
+    swallow(
+      errorName(error),
+      "the refused file has no readable JSON decisions",
+    );
+    return undefined;
+  }
+}
+
 function decisionOf(kind: unknown, bytes: Buffer): Decision | undefined {
   if (kind === "patch") return { kind, digest: digestOf(bytes) };
   if (typeof kind !== "string" || !Object.hasOwn(workerFileSchemas, kind))
     return undefined;
-  try {
-    return {
-      kind: kind as StructuredKind,
-      value: JSON.parse(bytes.toString("utf8")),
-    };
-  } catch (error) {
-    swallow(
-      error,
-      "an unreadable JSON artifact has no decisions to carry forward",
-    );
-    return undefined;
-  }
+  return { kind: kind as StructuredKind, value: readableJson(bytes) };
 }
 
 function saveFiles(
@@ -79,7 +81,7 @@ function saveFiles(
     refuse("internal-defect", "the refused hand-in held the agent's sign-in");
   if (isDiscarded(outputDir, result.value, secrets)) return signIn();
   writeFileSync(join(directory, RESULT_FILE), result.value, { mode: 0o600 });
-  const parsed = parseJson(result.value.toString("utf8"), fields, "result");
+  const parsed = fields(readableJson(result.value), "result");
   const envelope = parsed.ok ? parsed.value : {};
   for (const [index, artifact] of listedIn(envelope).entries()) {
     const entry = fields(artifact, "artifact");
@@ -147,6 +149,7 @@ function keepsDecision(decision: Decision, made: Collected): boolean {
       ({ kind, digest }) => kind === "patch" && digest === decision.digest,
     );
   const corrected = made.contents.find(({ kind }) => kind === decision.kind);
+  if (decision.value === undefined && corrected === undefined) return true;
   return keepsWorkerFileDecision(
     decision.kind,
     decision.value,
