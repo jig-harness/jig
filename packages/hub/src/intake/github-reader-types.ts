@@ -17,6 +17,8 @@ export interface GithubRepository {
   readonly owner: string;
   readonly name: string;
   readonly baseBranch?: string;
+  /** The logins whose pull requests the Hub takes over once they need work. */
+  readonly takeOverAuthors?: readonly string[];
 }
 
 export interface GithubReaderOptions extends GovernedSource {
@@ -26,7 +28,8 @@ export interface GithubReaderOptions extends GovernedSource {
   readonly budgetFor?: (repositoryId: string, priority: boolean) => string;
   readonly deliveryBudgetKey?: string;
   readonly tracksReadiness?: (repo: string, number: number) => boolean;
-  /** Whether an owner handed the pull request of this work over to the Hub. */
+  /** Whether the Hub looks after the pull request of this work, or may do so,
+   * although none of its attempts opened it. */
   readonly isTakenOver?: (workId: string) => boolean;
   /** Whether a delivery said that this target's pickup or hold label changed. */
   readonly relabelled?: (target: SourceTarget) => boolean;

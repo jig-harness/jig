@@ -21,6 +21,7 @@ import { createDispatch } from "./dispatch.ts";
 import { checked, diagnostic, Refusal } from "./failure.ts";
 import { FAILURE_EVENT } from "./failure-fields.ts";
 import { takeTurns } from "./issue-offers.ts";
+import { startAdoptions } from "./adoptions.ts";
 import { startFollowups } from "./followups.ts";
 import { startLapses } from "./lapses.ts";
 import { startMeasurementUpkeep } from "./measurement-upkeep.ts";
@@ -37,6 +38,7 @@ import { mergeRepositories } from "./sources-config.ts";
 import { feedReads } from "../viewer/feed-reads.ts";
 import { publicationActions } from "../viewer/publication-actions.ts";
 import { healthTotalsHandler } from "../viewer/health-totals.ts";
+import { workRoundsHandler } from "../viewer/work-rounds.ts";
 import { rolloutStatusHandler } from "../viewer/rollout-status.ts";
 import { workDispatchActions } from "../viewer/work-dispatch.ts";
 import { workReadHandlers } from "../viewer/work-reads.ts";
@@ -279,6 +281,7 @@ async function serve(
     ...workReadHandlers(views),
     ...rolloutStatusHandler({ ...views, rollout }),
     ...healthTotalsHandler(views),
+    ...workRoundsHandler(views),
     ...optionalPushHandlers({
       ...views,
       config: pushConfig,
@@ -362,6 +365,11 @@ async function serve(
   };
   // Ends the held polls before the listeners wait for their requests.
   using _feed = feed;
+  const takeOver = createTakeOver({
+    storage: authority,
+    clock,
+    source: issueSource,
+  });
   await using _administration = await openAdministration(
     {
       databasePath: storage.databasePath,
@@ -380,11 +388,7 @@ async function serve(
         inTurn,
         source: issueSource,
       }),
-      takeOver: createTakeOver({
-        storage: authority,
-        clock,
-        source: issueSource,
-      }),
+      takeOver,
     },
     () =>
       logger.log({
@@ -406,6 +410,24 @@ async function serve(
       logger.log({ level: "error", event: "hub.defect", fields: { phase } }),
   });
   await using _pickups = startPickups(offering("pickups"));
+  await using _adoptions = startAdoptions({
+    storage: authority,
+    clock,
+    source: issueSource,
+    takeOver,
+    onAnswer: (workId, refused) =>
+      logger.log({
+        level: refused ? "warn" : "info",
+        event: refused ? "hub.pull-not-taken-over" : "hub.pull-taken-over",
+        fields: { workId, ...(refused ? { code: refused.code } : {}) },
+      }),
+    onDefect: () =>
+      logger.log({
+        level: "error",
+        event: "hub.defect",
+        fields: { phase: "adoptions" },
+      }),
+  });
   await using _rounds = startRounds(offering("rounds"));
   await using _followups = startFollowups(offering("followups"));
   await using _lapses = startLapses({
@@ -514,12 +536,15 @@ export async function run(command: "start" | "provision", args: string[]) {
               "pickups",
               "rounds",
               "followups",
+              "adoptions",
               "lapses",
               "push",
             ],
           },
           listener: { labels: ["host", "webhooks", "feed", "auth"] },
         },
+        "hub.pull-taken-over": { workId: "identifier" },
+        "hub.pull-not-taken-over": { workId: "identifier", code: "identifier" },
         "hub.attempt-lapsed": {
           hostId: "identifier",
           attempt: "finite",

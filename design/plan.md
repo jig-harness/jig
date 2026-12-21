@@ -19,10 +19,52 @@ here have a design in this folder ([README.md](README.md)).
 
 Now is the line that runs with nobody watching: a team's pull requests
 driven to merge-ready while a person keeps every decision that is theirs.
-First what keeps the line from stranding work, then one place to see and
+First the hosted Hub that runs Jig's own work, made safe for daily use. Then
+what keeps the line from stranding work, then one place to see and
 steer it with the related work and its correspondence together,
 then Orca, the dispatcher's first session runtime, then the accounts and agent
 programs a dispatched run may use.
+
+### 64. The hosted Hub in daily use
+
+The [hosted Hub](hosted-hub.md) runs Jig's own issues. What is left before
+it can be relied on, in this order:
+
+1. **Finished work is never lost**: after an edit of the issue
+   ([#4372](https://github.com/jig-harness/jig/issues/4372)), a restart
+   ([#4376](https://github.com/jig-harness/jig/issues/4376)) or an outage of
+   the Hub ([#4373](https://github.com/jig-harness/jig/issues/4373)).
+2. **One fault stops one item, not a host**: [#4374](https://github.com/jig-harness/jig/issues/4374),
+   [#4249](https://github.com/jig-harness/jig/issues/4249),
+   [#4375](https://github.com/jig-harness/jig/issues/4375),
+   [#3937](https://github.com/jig-harness/jig/issues/3937). A failure that
+   passes by itself spends no attempt:
+   [#4319](https://github.com/jig-harness/jig/issues/4319),
+   [#4274](https://github.com/jig-harness/jig/issues/4274),
+   [#4239](https://github.com/jig-harness/jig/issues/4239).
+3. **A person can run it from a phone**: the Inbox
+   ([#3990](https://github.com/jig-harness/jig/issues/3990)), several
+   merges on one base ([#4024](https://github.com/jig-harness/jig/issues/4024)),
+   an unknown write settled on the page
+   ([#4378](https://github.com/jig-harness/jig/issues/4378)).
+4. **Each delivered change shows its token cost**, compared with the old
+   line, before anything is tuned:
+   [#4370](https://github.com/jig-harness/jig/issues/4370),
+   [#3556](https://github.com/jig-harness/jig/issues/3556),
+   [#4234](https://github.com/jig-harness/jig/issues/4234).
+
+Done when the issues of all four points are closed, and one recorded week of
+normal use ([#4246](https://github.com/jig-harness/jig/issues/4246))
+loses no finished work, starts nothing twice and needs no command on the
+Hub's own machine.
+
+The program after activation follows in the order that
+[post-hub-operations.md](post-hub-operations.md) sets, which extends item 49.
+Production PostgreSQL
+([#3584](https://github.com/jig-harness/jig/issues/3584)) is its first
+infrastructure step. This order does not change the repository's
+[priorities record](../.config/priorities.yaml): upstream issues 0.5,
+headless mode 0.3, Pi support 0.2.
 
 ### 56. The epic planner: every epic planned, and its plan kept current
 
