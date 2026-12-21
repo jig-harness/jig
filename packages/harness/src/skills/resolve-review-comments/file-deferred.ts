@@ -270,9 +270,15 @@ export function entrySubject(entry: DeferredEntry): string {
  * The heading an entry opens with in the issue it is filed into. One issue
  * holds every finding of a pull request and type (`lib/tracker-defer-batch.ts`)
  * under the title that batch carries, so each finding is named by its heading.
+ *
+ * A `### <source>` heading also identifies a finding there
+ * (`headingEntryKey` in `lib/deferred-identity.ts`), so the subject follows a
+ * `Finding:` label: the key such a heading names holds a space, which no
+ * thread URL or summary key does, even when the subject is itself a URL or a
+ * link to one.
  */
-function entryHeading(entry: DeferredEntry): string {
-  return `### ${entrySubject(entry)}`;
+export function entryHeading(entry: DeferredEntry): string {
+  return `### Finding: ${entrySubject(entry)}`;
 }
 
 /**

@@ -3,7 +3,11 @@
  * prose, never the reviewer's markers or severity line.
  */
 import { describe, expect, test } from "bun:test";
-import { entrySubject } from "../../../../packages/harness/src/skills/resolve-review-comments/file-deferred.ts";
+import {
+  entryHeading,
+  entrySubject,
+} from "../../../../packages/harness/src/skills/resolve-review-comments/file-deferred.ts";
+import { hasEntry } from "../../../../packages/harness/src/skills/resolve-review-comments/lib/deferred-identity.ts";
 import {
   type DeferredEntry,
   deferredEntries,
@@ -84,5 +88,25 @@ describe("the subject of a deferred finding", () => {
     expect(entrySubject(entry("🟠 **high**\n\nThe cache is unbounded"))).toBe(
       "The cache is unbounded",
     );
+  });
+});
+
+describe("the heading of a deferred finding", () => {
+  /** Another finding's source: a review comment, and its summary key. */
+  const COMMENT = "https://github.com/o/r/pull/42#issuecomment-9";
+  const SUMMARY = "ai-review-backlog:issuecomment-9:abc123";
+
+  test("names a finding whose prose is another finding's source without keying it", () => {
+    for (const source of [COMMENT, SUMMARY]) {
+      const heading = entryHeading(entry(source));
+      expect(heading).toContain(source);
+      expect(hasEntry(heading, source)).toBe(false);
+    }
+  });
+
+  test("names a finding whose prose links another finding's source without keying it", () => {
+    const heading = entryHeading(entry(`[the other finding](<${COMMENT}>)`));
+    expect(heading).toContain(COMMENT);
+    expect(hasEntry(heading, COMMENT)).toBe(false);
   });
 });

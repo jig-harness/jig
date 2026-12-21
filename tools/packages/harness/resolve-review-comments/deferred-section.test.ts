@@ -383,7 +383,7 @@ describe("file-deferred.ts files each entry through the tracker", () => {
     expect(input.title).toBe("PR #42 bug review follow-ups");
     expect(input.body).toContain("Filed by `file-deferred.ts`");
     expect(input.body).toContain("reason 1");
-    expect(input.body).toContain("### Finding 1 is real.\n\nFiled by");
+    expect(input.body).toContain("### Finding: Finding 1 is real.\n\nFiled by");
   });
 
   test("a second run files nothing more", async () => {
