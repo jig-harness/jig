@@ -1378,8 +1378,9 @@ Only an issue with the pickup label starts here, so leave the label off instead.
 ## Take over a pull request
 
 The Hub looks after the pull requests that its attempts opened, and leaves every
-other one alone. To hand it one more, for example one that a person or a
-dependency bot opened, name it:
+other one alone unless you hand it over. You can name one, for example one that a
+person or a dependency bot opened, or
+[list authors](#take-over-what-listed-authors-open):
 
 ```sh
 bun main.js take-over hub.json example-owner/sample#12
@@ -1446,9 +1447,54 @@ A Hub of the release before ignores the takeovers. When you go back to one, it
 leaves those pull requests alone, and it can offer their issues again. The
 takeovers count again once you return.
 
-The [takeover suite](../../tools/packages/hub-takeover.test.ts) covers each
-refusal, repeated and simultaneous commands, and a Hub that dies on either side of
-the record.
+### Take over what listed authors open
+
+To have the Hub take over pull requests without a command, list the logins of
+their authors in the configuration, for each repository:
+
+```json
+{
+  "owner": "example-owner",
+  "ownerId": "501",
+  "name": "sample",
+  "repositoryId": "1001",
+  "takeOverAuthors": ["octocat", "dependabot[bot]", "renovate[bot]"]
+}
+```
+
+Nobody is listed until you do that. An app's login ends in `[bot]`; a person
+with the same name does not count as the app. The Hub reads the open pull
+requests of these authors as it reads its own, and takes one over once a repair
+round would be due: a conflict, a failed required check, a change request or an
+open review thread. Until then it records nothing, and a person merges it
+without a follow-up. From then on it stays with the Hub, also after you remove
+the login.
+
+The Hub reads the pull request once more before it takes it over, and the checks
+are those of the command. The log says `hub.pull-taken-over`, or
+`hub.pull-not-taken-over` with the reason as `code` when that changes. The codes are
+those of the table above, `held` when the issue behind it is held or stopped, and
+`no-work` or `other-author` when the last read shows that it needs nothing or
+that somebody else opened it. The Hub tries a refused one again after ten
+minutes. For `several-issues`, run the command with `--issue`. The Hub leaves a
+held pull request alone.
+
+At most three are repaired at once, the oldest first. While three pull requests
+that were taken over, in all repositories together, are under repair, the Hub
+adds none of these authors. One is under repair from its first round until the
+checks of its head are over and nothing asks for another round. It keeps its
+place while a round waits for your approval, and while the Hub has no recent
+read of it. A held one gives up its place once its attempt has ended, and so
+does one that used up its rounds. Those you name with the command are taken over
+at any time.
+
+A Hub of a release that does not know `takeOverAuthors` refuses to start with
+it. Remove the field before you go back.
+
+The [takeover suite](../../tools/packages/hub-takeover.test.ts) covers the
+refusals, repeated and simultaneous commands, and a Hub that dies on either side
+of the record. The [program suite](../../tools/packages/hub-takeover-program.test.ts)
+runs the installed Hub and host from the takeover to the follow-up.
 
 ## Repair the pull request
 
@@ -2023,6 +2069,9 @@ the Hub reads only the other.
   offered keeps its recorded base through publication, repair and settlement.
   The branch must exist and must be outside the namespace used for attempt
   branches.
+- **`takeOverAuthors`** is optional on each entry in `github.repositories`. It
+  lists up to 50 logins whose open pull requests the Hub
+  [takes over once they need work](#take-over-what-listed-authors-open).
 - **`pickupLabel`** is optional in `github` and in `linear`. An open issue with
   this label is [offered without a command](#offers-without-the-command). It is
   compared exactly, has at most 64 characters, and cannot be `jig:hold`.

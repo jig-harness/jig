@@ -8,6 +8,7 @@ import {
   type Server,
   type ServerResponse,
 } from "node:http";
+import { encoder, encodingFor } from "./compress.ts";
 import {
   isSignInPath,
   OFFER_PATH,
@@ -65,6 +66,8 @@ const PASSED = [
   "x-jig-work-ran-on",
 ];
 const DEVICE_HEADERS = ["sec-ch-ua-mobile", "user-agent"];
+/** Read for the front's own answer and never passed on. */
+const ACCEPT_ENCODING = "accept-encoding";
 const DEVICE_PATHS = ["/feed/work/publication/", "/feed/merge/"];
 const PAGE = new Set([
   "/",
@@ -156,16 +159,27 @@ function passOn(
       },
     },
     (answered) => {
-      reply.writeHead(
-        answered.statusCode ?? 502,
-        Object.fromEntries(
-          Object.entries(answered.headers).filter(
-            ([name]) => !CONNECTION.has(name),
-          ),
-        ),
+      const encoding = encodingFor(
+        path,
+        headers[ACCEPT_ENCODING],
+        answered.statusCode,
+        answered.headers,
       );
+      const kept = Object.entries(answered.headers).filter(
+        ([name]) =>
+          !CONNECTION.has(name) && !(encoding && name === "content-length"),
+      );
+      reply.writeHead(answered.statusCode ?? 502, {
+        ...Object.fromEntries(kept),
+        ...(encoding
+          ? { "content-encoding": encoding, vary: ACCEPT_ENCODING }
+          : {}),
+      });
       answered.on("error", () => reply.destroy());
-      answered.pipe(reply);
+      if (!encoding) return void answered.pipe(reply);
+      const encoded = encoder(encoding);
+      encoded.on("error", () => reply.destroy());
+      answered.pipe(encoded).pipe(reply);
     },
   );
   // The Hub can hold a change poll for 40 seconds. Bound the total time
@@ -192,7 +206,12 @@ export function serveThrough(
   way: WayIn,
 ): (incoming: IncomingMessage, reply: ServerResponse) => Promise<void> {
   const { host } = new URL(options.dashboardOrigin);
-  const single = new Set([...PASSED, ...DEVICE_HEADERS, ...way.trusted]);
+  const single = new Set([
+    ...PASSED,
+    ...DEVICE_HEADERS,
+    ...way.trusted,
+    ACCEPT_ENCODING,
+  ]);
   return async (incoming, reply) => {
     const headers = readOnce(incoming.rawHeaders, single);
     if (!headers) return answer(reply, 400, "A header came twice.");

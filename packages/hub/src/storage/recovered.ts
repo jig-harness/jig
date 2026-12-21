@@ -519,7 +519,7 @@ export async function recoverHubStorage(
         roundOfferOperations(writer.mutate, read, now, held),
         Object.assign(
           followupOfferOperations(writer.mutate, read, now, held),
-          takeOverOperations(writer.mutate, now, held),
+          takeOverOperations(writer.mutate, read, now, held),
           ownerPrioritiesOperations(writer.mutate, read, now),
           priorityFactOperations(read, now),
         ),
