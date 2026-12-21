@@ -207,8 +207,17 @@ test("an issue that the Hub has not read yet is the one behind it, and a cut lis
   };
   show(on.reads, { more: cut });
   await expect(on.takeOver()).rejects.toEqual(refusal("issues-unread"));
+  // Work on an issue that the list leaves out may run, whichever one is named.
+  await on.seedIssue();
+  await expect(on.takeOver({ issue: "12" })).rejects.toEqual(
+    refusal("issues-unread"),
+  );
+  expect(takeovers(on)).toEqual([]);
   show(on.reads, { more: CLOSES });
   expect(await on.takeOver()).toMatchObject({ issue: ISSUE_WORK });
+  // What is recorded already needs no list.
+  show(on.reads, { more: cut });
+  expect(await on.takeOver({ issue: "12" })).toMatchObject({ recorded: false });
 });
 
 test("labels that were not all read keep the Hub from taking over", async () => {

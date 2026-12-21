@@ -1263,7 +1263,7 @@ changes nothing. A refusal records nothing and names the reason:
 | `base-branch`, `other-base` | Its branch is one that other work is merged into, or it goes into another branch than the [managed one](#configuring-the-sources). |
 | `own-pull` | An attempt opened it, so the Hub looks after it already. |
 | `several-issues`, `issue-unknown` | More than one issue may be behind it, or the Hub knows no issue in this repository by the name you gave. |
-| `issues-unread` | GitHub did not list everything that it closes. Name the issue with `--issue`. |
+| `issues-unread` | GitHub did not list everything that it closes (the Hub reads up to 64), so work on one of those issues may run. Try again, or let it close fewer issues. |
 | `already-claimed`, `publication-unsettled` | A host works on it or on its issue, or nobody knows how an earlier write for one of them ended. |
 | `earlier-line-driven` | An earlier dispatcher drives it, or its record of that cannot be read. Stop that drive first. |
 | `earlier-line-asked` | The label `drive` or `rearm` asks an earlier dispatcher to drive it. |

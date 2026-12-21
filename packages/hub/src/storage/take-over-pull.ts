@@ -128,9 +128,6 @@ function issueBehind(
       ? issuesStated(db, item, branch, terms)
       : issuesNamed(db, repositoryId, named);
   if (issues.length > 1) return { refused: "several-issues", issues };
-  // A cut list of what it closes may leave the issue out.
-  if (named === undefined && item.families.comparison?.coverage !== "complete")
-    return { refused: "issues-unread" };
   const [issue] = issues;
   if (issue !== undefined) return { issue };
   return named === undefined
@@ -232,6 +229,9 @@ function decide(
   if ("refused" in behind) return answer(behind);
   const { issue } = behind;
   if (taken?.issue === issue) return answer({ taken });
+  // A cut list of what it closes may leave out an issue that is worked on.
+  if (item.families.comparison?.coverage !== "complete")
+    return answer({ refused: "issues-unread" });
   const line = earlierLineHold(facts, item.labels, nowMs);
   if (line) return answer({ refused: `earlier-line-${line}` });
   // Work on an issue that it states counts too when a person names another.
