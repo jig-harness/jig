@@ -2,6 +2,7 @@
 @import "./queue.css";
 @import "./account.css";
 @import "./picker.css";
+@import "./rollout.css";
 
 @font-face {
   font-family: Manrope;

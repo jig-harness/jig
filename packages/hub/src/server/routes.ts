@@ -15,6 +15,7 @@ import {
   isSwitchRequest,
   SWITCH_PATH,
 } from "@jig/protocol/rolling-upgrade-host";
+import { ROLLOUT_STATUS_ROUTE } from "@jig/protocol/rolling-upgrade-viewer";
 import { RequestRefusal } from "./refusal.ts";
 import { digestHex, isNonNegativeInteger } from "./startup.ts";
 import type { HubListener, HubPrincipal, WebhookSource } from "./types.ts";
@@ -145,6 +146,10 @@ function routeTables(): Record<HubListener, ListenerRoutes> {
     mountBinding(tables, audience as Audience, binding);
   }
   mountRollout(tables.host);
+  mountBinding(tables, "browser", {
+    name: "rollout",
+    routes: { [ROLLOUT_STATUS_ROUTE.name]: ROLLOUT_STATUS_ROUTE },
+  });
   for (const source of ["github", "linear"] as const) {
     addRoute(tables.webhooks, `/webhooks/${source}`, "POST", {
       audience: "native",

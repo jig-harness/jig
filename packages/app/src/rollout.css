@@ -1,0 +1,7 @@
+/* The rolling upgrade on Fleet Health. The build puts it in the place of its import in styles.css. */
+.rollout-section { margin-block-start: 18px; }
+.rollout-hosts { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(310px, 100%), 1fr)); gap: 18px; margin: 14px 0 0; padding: 0; list-style: none; }
+.rollout-host { min-width: 0; padding-block-start: 14px; border-block-start: 1px solid var(--line); }
+.rollout-host .health-heading { margin-block-end: 8px; }
+.rollout-host h3 { overflow-wrap: anywhere; font-size: 14px; }
+.rollout dd { overflow-wrap: anywhere; }

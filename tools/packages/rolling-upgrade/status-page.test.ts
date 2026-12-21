@@ -1,0 +1,154 @@
+// Scope: the status of a rolling upgrade as the dashboard asks a whole Hub for
+// it: who gets which part, and what a Hub answers that takes part in none.
+import { join } from "node:path";
+import { expect, test } from "bun:test";
+import { browser } from "../../../packages/app/src/__tests__/binding.ts";
+import { LiveViewer } from "../../../packages/app/src/live-viewer.ts";
+import { ViewerProtocol } from "../../../packages/app/src/protocol.ts";
+import { createFront } from "../../../packages/front/src/front.ts";
+import {
+  FRONT_SECRET,
+  ORIGIN,
+  type TestHub,
+} from "../hub-enrollment-fixture.ts";
+import {
+  asAlice,
+  ask,
+  bearer,
+  frame,
+  refused,
+  terms,
+} from "../hub-viewer-requests.ts";
+import { cliToken } from "../hub-work-fixture.ts";
+import { installed, next, old, openRollout } from "./hub-fixture.ts";
+
+const whole = {
+  ...terms,
+  capabilities: ["work.read", "health.read"],
+  fleetScope: "all",
+} as const;
+
+const askStatus = (
+  hub: TestHub,
+  headers: Record<string, string> = asAlice,
+  listener: "feed" | "auth" = "feed",
+) =>
+  ask(
+    hub,
+    listener,
+    "/feed/rollout/status",
+    headers,
+    frame("rollout.status", {}),
+  );
+
+test("the dashboard reads a halted rollout through the front as the operator sees it", async () => {
+  await using world = await openRollout();
+  const { hub, scratch, first, second, status } = world;
+  await hub.admin.allowViewer(whole);
+  expect(await world.begin()).toMatchObject({ ok: true });
+  // This host changes its packages by itself, which stops the rollout.
+  await second.hello(installed(next), "next");
+
+  const unix = join(scratch.directory, "front.sock");
+  const front = createFront({
+    hubUrl: hub.listeners.feed.origin,
+    dashboardOrigin: ORIGIN,
+    secret: FRONT_SECRET,
+  });
+  await new Promise<void>((resolve) => front.listen(unix, resolve));
+  const viewer = new LiveViewer(
+    new ViewerProtocol(browser, (wire, headers, signal) => {
+      headers.set("Origin", ORIGIN);
+      headers.set("X-Forwarded-Host", new URL(ORIGIN).host);
+      headers.set("Tailscale-User-Login", "alice@example.com");
+      return fetch(`http://localhost${wire.path}`, {
+        unix,
+        method: wire.method,
+        headers,
+        signal,
+        body: wire.body,
+      });
+    }),
+  );
+  try {
+    const live = Promise.withResolvers<void>();
+    viewer.subscribe(({ phase }) => {
+      if (phase === "live") live.resolve();
+    });
+    viewer.setActive(true);
+    await live.promise;
+    const read = await viewer.rollout(new AbortController().signal);
+    expect(read).toEqual(status());
+    expect(read).toMatchObject({
+      state: "halted",
+      approval: { by: "operator" },
+      hub: { digest: old.hub },
+    });
+    expect(read.stoppedBecause).toContain(second.hostId);
+    expect(read.installations.map(({ hostId }) => hostId).sort()).toEqual(
+      [first.hostId, second.hostId].sort(),
+    );
+  } finally {
+    viewer.dispose();
+    front.closeAllConnections();
+    await new Promise((resolve) => front.close(resolve));
+  }
+});
+
+test("who may not see the hosts gets no host, no count of them and no text that names one", async () => {
+  await using world = await openRollout();
+  const { hub, first, second } = world;
+  await hub.admin.allowViewer({ ...whole, fleetScope: "none" });
+  expect(await world.begin()).toMatchObject({ ok: true });
+  await second.hello(installed(next), "next");
+
+  const answer = await askStatus(hub);
+  expect(answer).toMatchObject({
+    status: 200,
+    payload: {
+      state: "halted",
+      transitionId: world.transition.transitionId,
+      approval: null,
+      stoppedBecause: null,
+      unavailable: 0,
+      upgraded: 0,
+      installations: [],
+    },
+  });
+  const text = JSON.stringify(answer);
+  for (const { hostId } of [first, second]) expect(text).not.toContain(hostId);
+  expect(text).not.toContain("operator");
+});
+
+test("only a signed-in person with access to health reads the status", async () => {
+  await using world = await openRollout();
+  const { hub } = world;
+  await hub.admin.allowViewer(terms);
+  expect(await askStatus(hub)).toEqual(refused(403, "outside-scope"));
+  await hub.admin.allowViewer(whole);
+  expect(await askStatus(hub, bearer(await cliToken(hub)))).toEqual(
+    refused(403, "outside-scope"),
+  );
+  expect((await askStatus(hub, {})).status).toBe(401);
+  expect(
+    await ask(
+      hub,
+      "feed",
+      "/feed/rollout/status",
+      asAlice,
+      frame("rollout.status", { hostId: "all" }),
+    ),
+  ).toEqual(refused(400, "invalid-request"));
+});
+
+test("a Hub that takes part answers before its first rollout, and another one does not know the question", async () => {
+  await using taking = await openRollout();
+  await taking.hub.admin.allowViewer(whole);
+  expect(await askStatus(taking.hub)).toMatchObject({
+    status: 200,
+    payload: { state: "idle", transitionId: null, hub: { digest: old.hub } },
+  });
+  await using plain = await openRollout({ rollout: false });
+  await plain.hub.admin.allowViewer(whole);
+  expect(await askStatus(plain.hub)).toEqual(refused(404, "not-found"));
+});
