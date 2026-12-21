@@ -159,7 +159,10 @@ export function createRolloutCommands(
     if (!rollout)
       throw new RefusedCommand(
         "not-configured",
-        "no release key is configured, so this Hub takes part in no rollout",
+        // The rules of a rollout under way are stored, so they still hold.
+        hub.rolloutSnapshot()?.transition
+          ? "a rollout is under way, so put `rollout` back in the configuration and end it with finish"
+          : "no release key is configured, so this Hub takes part in no rollout",
       );
     if (MOVES.has(action) && hub.quarantine().active)
       throw new RefusedCommand(

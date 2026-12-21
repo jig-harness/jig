@@ -1,4 +1,6 @@
+import { basename } from "node:path";
 import { administer, isAdministration } from "./program/administration-cli.ts";
+import { runBindSource } from "./program/bind-source.ts";
 import { run } from "./program/run.ts";
 import {
   isRecoveryCommand,
@@ -146,7 +148,10 @@ export {
 const bindings = { admin, browser, cli, host, integration, mcp };
 if (import.meta.main) {
   const steps = process.argv[2];
-  if (steps === "provision" && process.argv[4] === "--schema")
+  if (basename(process.argv[1] ?? "") === "bind-source")
+    await runBindSource(process.argv.slice(2));
+  else if (steps === "bind-source") await runBindSource(process.argv.slice(3));
+  else if (steps === "provision" && process.argv[4] === "--schema")
     returnSchema(process.argv.slice(3));
   else if (steps === "start" || steps === "provision")
     await run(steps, process.argv.slice(3));
