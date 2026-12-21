@@ -1,0 +1,70 @@
+# Operating the Hub
+
+Use this guide with the [installed Hub procedure](../../packages/hub/README.md)
+on `hub-1.0). The [architecture guide](../architecture/hub.md) explains
+which actors can read, launch and publish.
+
+## Give access
+
+1. [Provision the Hub](../../packages/hub/README.md#run-the-installed-hub)
+   under its service account and
+   [bind the source](../../packages/hub/README.md#binding-a-source).
+   Verify the binding before offering work.
+2. [Enroll the dispatcher](../../packages/hub/README.md#enroll-a-host) with
+   a Hub address, instance ID and key fingerprint received over a trusted
+   channel. Compare both host fingerprints before approving the requested
+   repository and queue scope. Leave a mismatched request unapproved.
+3. [Grant viewer access](../../packages/hub/README.md#let-a-viewer-in)
+   separately. Verify repository scope and capabilities in Relay. A viewer
+   who approves publishing or merges needs the capability for that action.
+
+## Choose a recovery log
+
+The workflow database is SQLite. The recovery log records decisions first
+so a restored database can replay decisions it missed. At provisioning,
+choose one log configuration in the installed Hub's settings.
+
+| Log | Configuration | Recovery boundary |
+| --- | --- | --- |
+| [Local SQLite](../../packages/hub/README.md#the-recovery-log-in-a-file) | Set `recoveryLogPath` to a separate file on a protected local disk. | Survives a lost or restored workflow database. Loss of the disk containing the log loses the instance. Keep the log and its companion files in place. |
+| [PostgreSQL](../../packages/hub/README.md#the-recovery-log-in-postgresql) | Set `recoveryUrlFile` and `recoveryOperatorUrlFile`. Prepare the log before startup. | Use separate writer and operator roles, a dedicated primary with durable commits and a required synchronous standby in an independent failure domain. Keep log storage and backups outside the Hub restore set. |
+
+## Recover managed work
+
+- **Hub unreachable.** Leave new managed launches and writes paused. Keep
+  local results and retry contact. Use Fleet Health after it returns to
+  check grants, leases and outstanding work.
+- **Publisher reply lost.** Check the original request, branch, revision and
+  source outcome. The publisher reconciles an admitted write before another
+  send is possible. Use the
+  [effect decision procedure](../../packages/hub/README.md#decide-an-effect-that-nothing-settles)
+  when evidence cannot settle it.
+- **Execution host gone.** An expired lease can end launch authority while
+  the original process still runs. Reconcile held work, surviving processes
+  and uncertain writes before assigning replacement work.
+- **Workflow database lost or restored.** Follow
+  [Back up and restore](../../packages/hub/README.md#back-up-and-restore).
+  Stop the old coordinator, preserve the current recovery log and run
+  `restore` before `start`. Check the new epoch, authority generation,
+  source bindings and quarantine, then confirm waiting owners. A healthy
+  readiness probe can coexist with quarantine and closed admissions.
+- **Recovery log irrecoverable.** Follow
+  [the lost-log procedure](../../packages/hub/README.md#after-the-recovery-log-is-lost).
+  Preserve evidence, exclude earlier writers and reestablish authority from
+  source evidence under a new instance and key. Never roll the database
+  and recovery log back together from a whole-machine snapshot.
+
+## Change the active installation
+
+When moving a repository from the old dispatcher, drain and stop the old
+writers and revoke their source write access before enabling the Hub.
+Reconcile uncertain actions, verify source bindings and keep admissions
+closed until authority and recovery checks pass. Preserve the signed package
+set, binding readback, grant scope and the first action's receipt, source
+outcome and Relay result. See
+[cutover checks](../../design/hub-storage/cutover.md) for the full sequence.
+
+Use the [signed rolling upgrade procedure](../../packages/hub/README.md#rolling-upgrades)
+on installations that enable it. Check the release transition and Fleet
+Health before proceeding to the next host. Qualify new scopes separately
+using the [post-activation plan](../../design/post-hub-operations.md).
