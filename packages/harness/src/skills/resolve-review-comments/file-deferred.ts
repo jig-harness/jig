@@ -100,8 +100,10 @@ import {
   type DeferredEntry,
   DeferredSectionError,
   deferredEntries,
+  entryReason,
   withFiledEntry,
 } from "../../shared/review-threads/deferred-section.ts";
+import { SEVERITY_FIELD } from "../../../../../plugin/shared/drive/severity-formats.ts";
 import {
   type DeferredReply,
   deferredReplies,
@@ -213,6 +215,39 @@ interface Plan {
   labelConflict?: (labels: string[]) => string | undefined;
 }
 
+/** An HTML comment, its opener escaped as the section quotes it or not. */
+const HTML_COMMENT = /(?:<|&lt;)!--.*?-->/g;
+
+/** `line` without HTML comments and Markdown emphasis or code marks. */
+function plain(line: string): string {
+  return line
+    .replace(HTML_COMMENT, "")
+    .replace(/[*_`]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * The title an entry is filed under: its first quoted line that is prose,
+ * past lines that are only HTML comments (a reviewer's markers) and the
+ * reviewer's severity line (`🟡 **medium** · …`); else the reason the entry
+ * records for its deferral.
+ */
+export function issueTitle(entry: DeferredEntry, pr: string): string {
+  const prose = entry.text
+    .split("\n")
+    .filter((l) => l.startsWith("> "))
+    .map((l) => l.slice(2).replace(HTML_COMMENT, "").trim())
+    .filter((l) => !SEVERITY_FIELD.test(l))
+    .map(plain)
+    .find((l) => l !== "");
+  const reason = entryReason(entry);
+  const subject =
+    prose ??
+    ((reason === null ? "" : plain(reason)) || "a deferred review finding");
+  return `Deferred from PR #${pr}: ${subject.length > 80 ? `${subject.slice(0, 79)}…` : subject}`;
+}
+
 /** The issue an entry becomes. */
 function issueFor(
   entry: DeferredEntry,
@@ -221,15 +256,8 @@ function issueFor(
   labels: string[],
   facets: Pick<NewIssue, "type" | "priority" | "size">,
 ): NewIssue {
-  const quote = entry.text
-    .split("\n")
-    .find((l) => l.startsWith("> ") && l.trim().length > 2);
-  const subject = (quote ?? "a deferred review finding")
-    .replace(/^>\s*/, "")
-    .replace(/[*_`]/g, "")
-    .trim();
   return {
-    title: `Deferred from PR #${pr}: ${subject.length > 80 ? `${subject.slice(0, 79)}…` : subject}`,
+    title: issueTitle(entry, pr),
     description: [
       `Filed by \`file-deferred.ts\` from [pull request #${pr}](${prUrl}), whose review deferred it there because no tracker adapter could file it at the time.`,
       "",
