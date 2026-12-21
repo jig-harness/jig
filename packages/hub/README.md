@@ -2548,8 +2548,10 @@ checks independent fencing, signatures and backup restore. The
 concurrent decisions, host restarts and burn escalation. The
 [partition suite](../../tools/design/hub-storage-partitions.test.ts) stops the
 Hub at each write of an addition and restores older backups. The
-[joined replay](../../tools/formal/check-hub-replay.ts) compares admission, lost
-replies and crashes with the recorded Lean and Quint cases at every step. The
+[joined replay](../../GLOSSARY.md#joined-gate)
+([`check-hub-replay.ts`](../../tools/formal/check-hub-replay.ts)) compares admission, lost
+replies and crashes with the recorded Lean and Quint cases at each step it
+replays, except what a layer declares it cannot observe. The
 [Quint replay](../../tools/formal/hub-storage-quint-replay.test.ts) exercises
 access and recovery using generated counterexamples.
 
