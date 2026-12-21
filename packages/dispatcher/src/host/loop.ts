@@ -273,6 +273,7 @@ export async function runHost(
       recoverNowAndThen();
       mergeNowAndThen();
       runners.lookAgain();
+      status.refresh();
       if (canRetry()) {
         missed = undefined;
         cursor = null;

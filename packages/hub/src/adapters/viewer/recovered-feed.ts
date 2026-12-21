@@ -31,6 +31,7 @@ import {
   type SnapshotRow,
   type WorkItem,
 } from "../../storage/index.ts";
+import { createHostCapacity, type FleetOptions } from "./host-capacity.ts";
 import { inConflict, isOpenPull } from "./merge-facts.ts";
 import { type BoundRepository, workRows } from "./work-rows.ts";
 
@@ -56,7 +57,8 @@ export interface RecoveredFeedOptions {
     | "snapshotPage"
     | "escalatedWork"
     | "quarantine"
-  >;
+  > &
+    FleetOptions["storage"];
   readonly repositories: readonly BoundRepository[];
   /** A secret of this Hub instance for nothing but these cursors. */
   readonly cursorKey: Uint8Array;
@@ -138,6 +140,13 @@ export function createRecoveredFeed({
   const { visible, rowOf } = workRows({ storage, repositories });
   const cursors = viewerCursors(cursorKey);
   const held = new Map<string, HeldBatch>();
+  const fleet = createHostCapacity({
+    storage,
+    repositories,
+    cursorKey,
+    recoveryEpoch,
+    now,
+  });
 
   const ownerOf = (access: ViewerAccess) => cursorOwner(access, recoveryEpoch);
 
@@ -173,6 +182,7 @@ export function createRecoveredFeed({
       ...summary,
       quarantineActive: storage.quarantine().active,
       activeHosts: access.visibleHostIds.length,
+      hosts: fleet.hosts(access).items,
       escalatedEffects: storage
         .escalatedWork()
         .filter((workId) => storage.workItem(workId, repositoryIds)).length,
@@ -466,6 +476,7 @@ export function createRecoveredFeed({
   });
 
   return {
+    hostCapacity: fleet.page,
     /** One page of a snapshot, read without waiting. Undefined asks the caller
      * to `keep` the rows first and to come back with the watermark. */
     snapshot(

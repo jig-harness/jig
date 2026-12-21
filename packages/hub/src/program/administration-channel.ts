@@ -113,6 +113,18 @@ const commands: Readonly<
       );
     return { status, attempts, ...approved };
   },
+  "rename-host": (operations, input) => {
+    const label = text(input, "label").trim();
+    if (
+      !label ||
+      Array.from(label).length > 128 ||
+      /[\p{Cc}\p{Cf}]/u.test(label)
+    )
+      throw new InvalidCommand(
+        "host name must contain 1 to 128 printable characters",
+      );
+    return operations.renameHost(text(input, "hostId"), label);
+  },
   grant: (operations, input) =>
     operations.changeGrant({
       hostId: text(input, "hostId"),

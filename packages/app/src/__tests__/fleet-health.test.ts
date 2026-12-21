@@ -795,3 +795,31 @@ test("Health routes carry a host identity and nothing else", () => {
   });
   expect(relayRoute("#health/%3Cimg%3E")).toEqual({ section: "health" });
 });
+
+test("an enrolled host without a slot report shows not reported", async () => {
+  const view = setup({
+    fleetScope: "all",
+    health: {
+      hosts: [
+        {
+          ...shared,
+          status: "offline",
+          lastSeenAtMs: 0,
+          totalSlots: null,
+          usedSlots: null,
+          availableSlots: null,
+        },
+      ],
+    },
+  });
+  try {
+    await view.settled();
+    const card = view.fleet.root.querySelector(".host-card");
+    expect(card).not.toBeNull();
+    expect(fact(card!, "Slots in use")).toBe("Not reported");
+    expect(fact(card!, "Slots available")).toBe("Not reported");
+    expect(card?.textContent).toContain("No report yet");
+  } finally {
+    view.fleet.dispose();
+  }
+});

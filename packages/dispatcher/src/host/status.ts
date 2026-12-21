@@ -9,6 +9,7 @@ import type { Skip } from "./runners.ts";
 import type { Seats } from "./seats.ts";
 
 const RETRY_MS = 5_000;
+const REPORT_MS = 30_000;
 /** As many as one sample may name. */
 const MOST_UNPLACED = 32;
 type Sample = HostStatusRequest["payload"];
@@ -23,13 +24,15 @@ export function statusReport(
   const unplaced = new Map<string, string>();
   let hasNews = false;
   let seq = 0;
+  let sampledAtMs = 0;
   let sending: Promise<void> | undefined;
 
   function sample(): Sample {
     seq += 1;
+    sampledAtMs = clock.now();
     return {
       hostSampleSeq: seq,
-      sampledAtMs: clock.now(),
+      sampledAtMs,
       ...counts(),
       degraded: skipped.length > 0,
       accountWalls: skipped.map(({ runner, why, untilMs }) => ({
@@ -78,6 +81,9 @@ export function statusReport(
 
   return {
     say,
+    refresh() {
+      if (clock.now() - sampledAtMs >= REPORT_MS) say(skipped);
+    },
     /** Tell the Hub why no runner takes the work, or that one does now. False
      * when it heard the same before. */
     place(workId: string, reason?: string): boolean {
