@@ -317,6 +317,32 @@ describe("the memory reading", () => {
     });
     expect(garbled.read()).toEqual({ freeBytes: 8_000_000 * 1024 });
   });
+
+  test("takes the lower limit of a group above the service's own", () => {
+    using host = machine({
+      "proc/meminfo": MEMINFO,
+      "proc/self/cgroup": "0::/system.slice/jig-host.service\n",
+      "sys/fs/cgroup/system.slice/memory.max": `${4 * GIB}\n`,
+      "sys/fs/cgroup/system.slice/memory.current": `${GIB}\n`,
+      [`${GROUP}/memory.max`]: "max\n",
+      [`${GROUP}/memory.current`]: `${GIB / 2}\n`,
+    });
+    expect(host.read()).toEqual({
+      freeBytes: 8_000_000 * 1024,
+      leftBytes: 3 * GIB,
+    });
+  });
+
+  test("keeps the machine's figure where the group has no memory file", () => {
+    using host = machine({
+      "proc/meminfo": MEMINFO,
+      "proc/self/cgroup": "0::/system.slice/jig-host.service\n",
+    });
+    expect(host.read()).toEqual({
+      freeBytes: 8_000_000 * 1024,
+      leftBytes: null,
+    });
+  });
 });
 
 describe("the memory settings", () => {

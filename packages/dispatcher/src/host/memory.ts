@@ -4,7 +4,7 @@
 // count at once; room raises it only after it lasted a few minutes. Running
 // agents are never ended for it: it only keeps new ones from starting.
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import type { HostClock } from "@jig/protocol/hub-client";
 
 export interface MemorySettings {
@@ -47,22 +47,36 @@ function field(
   return found ? Number(found[1]) : undefined;
 }
 
-/** What is left below the limit of this process's own cgroup (version 2),
- * null without one. Cache it could drop counts as free, as the kernel
- * reclaims it first. */
+/** What is left below one cgroup's limit, null without one (also when the
+ * memory controller gives it no file). Cache it could drop counts as free, as
+ * the kernel reclaims it first. */
+function leftBelow(group: string): number | null | undefined {
+  const text = readText(join(group, "memory.max"));
+  if (text === undefined) return undefined;
+  const max = text?.trim();
+  if (max === undefined || max === "max") return null;
+  const current = readText(join(group, "memory.current"))?.trim();
+  if (!/^\d+$/.test(max) || !current || !/^\d+$/.test(current))
+    return undefined;
+  const cache = field(readText(join(group, "memory.stat")), "inactive_file");
+  return Math.max(0, Number(max) - Math.max(0, Number(current) - (cache ?? 0)));
+}
+
+/** The least left below the limits of this process's own cgroup (version 2)
+ * and of each group above it, as a slice or a container may set the lower
+ * one; null without any. */
 function leftInGroup(root: string): number | null | undefined {
   const groups = readText(join(root, "proc/self/cgroup"));
   if (groups === undefined) return undefined;
   const own = groups?.match(/^0::(\/.*)$/m);
   if (!own) return null;
-  const group = join(root, "sys/fs/cgroup", own[1] ?? "");
-  const max = readText(join(group, "memory.max"))?.trim();
-  if (max === null || max === "max") return null;
-  const current = readText(join(group, "memory.current"))?.trim();
-  if (!max || !/^\d+$/.test(max) || !current || !/^\d+$/.test(current))
-    return undefined;
-  const cache = field(readText(join(group, "memory.stat")), "inactive_file");
-  return Math.max(0, Number(max) - Math.max(0, Number(current) - (cache ?? 0)));
+  let least: number | null = null;
+  for (let path = own[1] ?? "/"; ; path = posix.dirname(path)) {
+    const left = leftBelow(join(root, "sys/fs/cgroup", path));
+    if (left === undefined) return undefined;
+    if (left !== null) least = Math.min(least ?? left, left);
+    if (path === "/" || path === ".") return least;
+  }
 }
 
 /** Read the machine's memory under `root`, which only a test changes. */

@@ -958,8 +958,8 @@ MiB:
 ```
 
 Before each claim the host compares them with the machine's available memory
-and with what is left of its service's own limit (`MemoryMax`), whichever is
-less. From its claim until it has run for two minutes, an agent counts as if
+and with what is left of its service's own limit (`MemoryMax`) and of every
+control group above it, such as a slice or a container, whichever is least. From its claim until it has run for two minutes, an agent counts as if
 it used its share already. When the memory holds fewer agents than the slots, the host
 claims nothing more, Fleet Health shows it as limited by load and the Hub
 offers the work to another host. The host lowers the number at once and raises it only
