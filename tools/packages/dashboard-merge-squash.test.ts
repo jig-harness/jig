@@ -450,24 +450,25 @@ test("a ruleset that allows less than the repository wins in app and publisher m
 });
 
 test("settings changed between read and send never send a second method", async () => {
-  // 1. Settings change between read #1 (reserve) and read #2 (pre-send handoff):
-  // settles not-sent with zero PUT requests.
-  await using drift = await openHubWithPolicy();
-  await newWish(drift.hub, drift.headers, "drift-before-handoff");
-  const drifted = createStandIn({
-    mergeCommitAllowed: true,
-    squashMergeAllowed: true,
-  });
-  drifted.state.onGraphql = () => {
-    if (drifted.state.inspectReads === 2)
-      drifted.state.mergeCommitAllowed = false;
-  };
-  await drift.tick(drifted.forge);
-  expect(drifted.state.sentBodies).toHaveLength(0);
-  expect((await firstControl(drift.hub, drift.headers)).wish).toMatchObject({
-    stage: "ended",
-    endReason: "check-blocked",
-  });
+  // 1. Settings change between read #1 and read #2 (either selected or
+  // non-selected method): settles not-sent with zero PUT requests.
+  for (const field of ["mergeCommitAllowed", "squashMergeAllowed"] as const) {
+    await using drift = await openHubWithPolicy();
+    await newWish(drift.hub, drift.headers, `drift-${field}`);
+    const drifted = createStandIn({
+      mergeCommitAllowed: true,
+      squashMergeAllowed: true,
+    });
+    drifted.state.onGraphql = () => {
+      if (drifted.state.inspectReads === 2) drifted.state[field] = false;
+    };
+    await drift.tick(drifted.forge);
+    expect(drifted.state.sentBodies).toHaveLength(0);
+    expect((await firstControl(drift.hub, drift.headers)).wish).toMatchObject({
+      stage: "ended",
+      endReason: "check-blocked",
+    });
+  }
 
   // 2. Settings change after read #2, right before PUT /merge:
   // GitHub refuses with 405; publisher never sends a second time with another method.
@@ -701,24 +702,22 @@ test("older Hub and newer dispatcher agree in both upgrade orders (method stays 
   });
 
   // 3. Newer Hub + Older Dispatcher: older dispatcher computes mergeReadFingerprint
-  // without method fields, sends merge_method: "merge", and settles cleanly.
-  const mergePolicy = policyBlob(
-    "pull_requests:\n  merge:\n    check: none\n    method: merge\n",
-  );
-  await using newerHub = await openHubWithPolicy(mergePolicy);
+  // without method fields and ignores pull_requests.merge.method (always sends
+  // merge commits), yet agrees with the Hub's fingerprint even on method: squash.
+  await using newerHub = await openHubWithPolicy(policyWithMethod);
   const req2 = await newWish(
     newerHub.hub,
     newerHub.headers,
     "older-dispatcher",
   );
-  const olderPull = makePull(mergePolicy, true, "Ship widget");
   let olderSent = 0;
   const olderForge = {
     inspect: async () =>
       ({
         kind: "ready",
-        evidence: mergeReadFingerprint(olderPull),
+        evidence: mergeReadFingerprint(pull),
         method: "merge",
+        allowed: { merge: true, squash: true },
       }) as const,
     send: async () => {
       olderSent++;

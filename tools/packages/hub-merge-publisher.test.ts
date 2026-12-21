@@ -236,7 +236,12 @@ for (const lose of ["consume", "send"] as const) {
     let sends = 0;
     const forge = {
       inspect: async () =>
-        ({ kind: "ready", evidence: EVIDENCE, method: "merge" }) as const,
+        ({
+          kind: "ready",
+          evidence: EVIDENCE,
+          method: "merge",
+          allowed: { merge: true, squash: true },
+        }) as const,
       send: async (target: {
         headSha: string;
         requestId: string;
@@ -297,7 +302,12 @@ test("a host that slept after the consumption does not send when it wakes", asyn
   const forge = {
     inspect: async () => {
       if (++reads === 2) wall += 15 * 60_000;
-      return { kind: "ready", evidence: EVIDENCE, method: "merge" } as const;
+      return {
+        kind: "ready",
+        evidence: EVIDENCE,
+        method: "merge",
+        allowed: { merge: true, squash: true },
+      } as const;
     },
     send: async () => {
       sends++;

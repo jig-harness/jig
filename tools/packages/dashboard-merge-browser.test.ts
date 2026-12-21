@@ -38,7 +38,7 @@ const RAW = {
   mergeStateStatus: "CLEAN",
   labels: EMPTY,
   reviewThreads: { ...EMPTY, totalCount: 0 },
-  baseRef: { target: { oid: BASE, file: null } },
+  baseRef: { target: { oid: BASE } },
   headRef: { target: { oid: HEAD, statusCheckRollup: null } },
 };
 const POLICY = {
@@ -130,10 +130,13 @@ async function browserMerge(standing: boolean) {
   await using hub = await openWork(scratch, {
     relay: loadRelay(dir, digest),
   });
-  let raw = standing ? { ...RAW, mergeStateStatus: "BEHIND" } : RAW;
   const policy = standing
     ? { ...POLICY, text: `${POLICY.text}    when_ready: true\n` }
     : POLICY;
+  let raw = {
+    ...(standing ? { ...RAW, mergeStateStatus: "BEHIND" } : RAW),
+    baseRef: { target: { oid: BASE, file: { object: policy } } },
+  };
   const recordComparison = () =>
     keepPull(
       hub,
@@ -342,7 +345,10 @@ async function browserMerge(standing: boolean) {
         async () => (await toggle.getAttribute("aria-checked")) === "true",
       );
 
-      raw = RAW;
+      raw = {
+        ...RAW,
+        baseRef: { target: { oid: BASE, file: { object: policy } } },
+      };
       await recordComparison();
       const worker = publisherProcess(github.url.origin, ask);
       try {

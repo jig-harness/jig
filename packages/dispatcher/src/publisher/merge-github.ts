@@ -34,7 +34,7 @@ export interface MergeChoice {
   readonly method: MergeMethod;
   readonly title?: string;
 }
-interface AllowedMethods {
+export interface AllowedMethods {
   readonly merge: boolean;
   readonly squash: boolean;
 }
@@ -43,6 +43,7 @@ type Inspection =
       readonly kind: "ready";
       readonly evidence: string;
       readonly method: MergeMethod;
+      readonly allowed: AllowedMethods;
       readonly title?: string;
     }
   | { readonly kind: "access-ended" | "waiting" };
@@ -161,12 +162,18 @@ const asObject = (value: unknown): Json | undefined =>
     ? (value as Json)
     : undefined;
 
-/** Which merge methods every `pull_request` branch rule allows, or undefined
- * when a rule's parameters cannot be read. */
+/** Which merge methods every `pull_request` and `required_linear_history`
+ * branch rule allows, or undefined when any rule entry cannot be read. */
 function rulesetMethods(rules: readonly unknown[]): AllowedMethods | undefined {
   let merge = true;
   let squash = true;
-  for (const entry of rules.map(record)) {
+  for (const raw of rules) {
+    const entry = asObject(raw);
+    if (!entry || typeof entry.type !== "string") return undefined;
+    if (entry.type === "required_linear_history") {
+      merge = false;
+      continue;
+    }
     if (entry.type !== "pull_request") continue;
     const params =
       entry.parameters === undefined ? {} : asObject(entry.parameters);
@@ -217,7 +224,6 @@ function configuredMethod(
   if (baseTarget.file === null) return { ok: true };
   const file = asObject(baseTarget.file);
   if (!file) return { ok: false };
-  if (file.object === null) return { ok: true };
   const blob = asObject(file.object);
   if (
     !blob ||
@@ -232,12 +238,14 @@ function configuredMethod(
 }
 
 /** Decide the merge method before sending. A method must be allowed by both
- * the repository settings and every `pull_request` branch rule. */
+ * the repository settings and every applicable branch rule. */
 function chooseMethod(
   repo: Json,
   ruleset: AllowedMethods,
   configured: ReturnType<typeof configuredMethod>,
-): MergeMethod | undefined {
+):
+  | { readonly method: MergeMethod; readonly allowed: AllowedMethods }
+  | undefined {
   if (
     !configured.ok ||
     typeof repo.mergeCommitAllowed !== "boolean" ||
@@ -248,11 +256,16 @@ function chooseMethod(
     merge: repo.mergeCommitAllowed && ruleset.merge,
     squash: repo.squashMergeAllowed && ruleset.squash,
   };
-  if (configured.method)
-    return allowed[configured.method] ? configured.method : undefined;
-  if (allowed.merge) return "merge";
-  if (allowed.squash) return "squash";
-  return undefined;
+  const method = configured.method
+    ? allowed[configured.method]
+      ? configured.method
+      : undefined
+    : allowed.merge
+      ? "merge"
+      : allowed.squash
+        ? "squash"
+        : undefined;
+  return method ? { method, allowed } : undefined;
 }
 
 function readyInspection(
@@ -272,9 +285,9 @@ function readyInspection(
     head.statusCheckRollup === null
       ? []
       : nodes(record(head.statusCheckRollup).contexts);
-  const method = chooseMethod(repo, ruleset, configuredMethod(baseTarget));
+  const chosen = chooseMethod(repo, ruleset, configuredMethod(baseTarget));
   if (
-    !method ||
+    !chosen ||
     head.oid !== target.headSha ||
     !threads ||
     !labels ||
@@ -293,7 +306,8 @@ function readyInspection(
   return {
     kind: "ready",
     evidence: mergeReadFingerprint(pull),
-    method,
+    method: chosen.method,
+    allowed: chosen.allowed,
     ...(title ? { title } : {}),
   };
 }
@@ -412,10 +426,11 @@ async function branchGuard(
   );
   const policy = record(protection.body);
   const reviews = record(policy.required_pull_request_reviews);
+  const linear = record(policy.required_linear_history).enabled === true;
   return protection.status === 200 &&
     record(policy.enforce_admins).enabled === true &&
     bypassEmpty(reviews.bypass_pull_request_allowances)
-    ? { merge: true, squash: true }
+    ? { merge: !linear, squash: true }
     : undefined;
 }
 
@@ -506,6 +521,17 @@ export function mergeGithub(options: Github) {
   const repoOf = (target: Target) => `${options.api}/repos/${target.repo}`;
   const pullOf = (target: Target) =>
     `${repoOf(target)}/pulls/${target.prNumber}`;
+  // Remembers which method this process sent for a wish so a later `verify`
+  // poll in the same process still enforces the exact expected parent shape.
+  const sentMethods = new Map<string, MergeMethod>();
+  const rememberMethod = (requestId: string, method: MergeMethod) => {
+    sentMethods.delete(requestId);
+    sentMethods.set(requestId, method);
+    if (sentMethods.size > 256) {
+      const oldest = sentMethods.keys().next().value;
+      if (oldest !== undefined) sentMethods.delete(oldest);
+    }
+  };
   return {
     async inspect(target: Target, signal?: AbortSignal): Promise<Inspection> {
       const request = githubRequest(options, target.repo);
@@ -554,6 +580,7 @@ export function mergeGithub(options: Github) {
       choice: MergeChoice = { method: "merge" },
       signal?: AbortSignal,
     ): Promise<Settlement | undefined> {
+      rememberMethod(target.requestId, choice.method);
       const sent = await githubRequest(options, target.repo)(
         `${pullOf(target)}/merge`,
         "PUT",
@@ -576,6 +603,7 @@ export function mergeGithub(options: Github) {
       method?: MergeMethod,
       signal?: AbortSignal,
     ): Promise<Settlement | undefined> {
+      const expectedMethod = method ?? sentMethods.get(target.requestId);
       const request = githubRequest(options, target.repo);
       const read = await request(pullOf(target), "GET", undefined, signal);
       if (read.status !== 200) return undefined;
@@ -602,7 +630,7 @@ export function mergeGithub(options: Github) {
       return typeof message === "string" &&
         message.trimEnd().split(/\r?\n/).slice(-2).join("\n") ===
           trailer(target) &&
-        parentsMatch(body.parents, target, method)
+        parentsMatch(body.parents, target, expectedMethod)
         ? { kind: "merged", mergeCommitSha }
         : { kind: "contradicted" };
     },

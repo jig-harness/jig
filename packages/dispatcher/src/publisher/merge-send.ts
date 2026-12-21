@@ -8,7 +8,12 @@ import {
 import { randomId } from "@jig/protocol/hub-client";
 import type { HostHub } from "../host/hub.ts";
 import type { HostConfig } from "../host/config.ts";
-import { mergeGithub, type MergeMethod, type Target } from "./merge-github.ts";
+import {
+  type AllowedMethods,
+  mergeGithub,
+  type MergeMethod,
+  type Target,
+} from "./merge-github.ts";
 import { proveMergeIsolation } from "./merge-proof.ts";
 import type { MergeSettings } from "./merge-settings.ts";
 import { ownerOf, SettingsProblem } from "./owner-files.ts";
@@ -320,7 +325,11 @@ async function handoff(
   ask: Ask,
   target: Target,
   reservation: string,
-  read: { readonly evidence: string; readonly method: MergeMethod },
+  read: {
+    readonly evidence: string;
+    readonly method: MergeMethod;
+    readonly allowed: AllowedMethods;
+  },
   started: { readonly monotonic: number; readonly wall: number },
   signal: AbortSignal,
   log: Log,
@@ -347,6 +356,8 @@ async function handoff(
     final.kind !== "ready" ||
     final.evidence !== read.evidence ||
     final.method !== read.method ||
+    final.allowed.merge !== read.allowed.merge ||
+    final.allowed.squash !== read.allowed.squash ||
     performance.now() - started.monotonic > 25_000 ||
     now() - started.wall > 25_000 ||
     signal.aborted
