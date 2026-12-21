@@ -4818,16 +4818,20 @@ make, use the entry's term instead.
   ([capacity](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/skills/capacity/README.md)).
 - <a id="prompt-cache-prefix"></a>**Prompt-cache prefix** — the leading part
   of an agent prompt that stays the same from call to call: the harness
-  sends it, the model's prompt cache holds it, and a later call that opens
-  the same way reads it back instead of paying for it as uncached input
-  again (*token anatomy* names those stages). A value interpolated early in
-  the document, before the static body, invalidates the cache from that
-  point on, so every byte after it is billed as uncached input again; a
+  sends it and, where the model's provider caches it, an eligible later
+  call that opens the same way can read it back as a cache hit instead of
+  paying for it as uncached input again (*token anatomy* names those
+  stages). Whether a prefix is cached, and how a hit or input written to
+  the cache is billed, follow the provider's rules; caching has conditions
+  such as a minimum length and a retention time. A value interpolated early
+  in the document, before the static body, makes the prefix differ from
+  that point on, so a later call cannot read the bytes after it back and
+  the provider may bill them as uncached input or as a cache write again; a
   prompt therefore puts the values its calls differ by (invocation
   arguments, one reviewer's brief among several) at the end, after the text
   every call shares, which is also what lets parallel calls share one
-  prefix. *Avoid*: KV-cache prefix (that names the store an implementation
-  keeps, not the part of the prompt).
+  eligible prefix. *Avoid*: KV-cache prefix (that names the store an
+  implementation keeps, not the part of the prompt).
 - **Coupling ratio** — a window's total of a downstream stage (the
   dispatcher's re-arm, follow-up and takeover launches, or an external
   reviewer's reviews) divided by its total of pickups. It is a ratio of
