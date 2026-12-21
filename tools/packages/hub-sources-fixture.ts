@@ -1,8 +1,8 @@
-import { object } from "../../packages/hub/src/server/wire.ts";
 // Scope: what the installed Hub needs to run its intake in a test: source
 // secrets and a `sources` configuration, a registry on the fake GitHub that
 // binds one repository and one team to it, and a loopback server that answers
 // for both source APIs.
+import { object } from "../../packages/hub/src/server/wire.ts";
 import { Database } from "bun:sqlite";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -177,6 +177,20 @@ const repositoryAnswer = (fields: object) => ({
   },
 });
 
+function batchAnswer(
+  query: string,
+  pull: (number: number) => object | undefined,
+) {
+  const aliases = [
+    ...query.matchAll(/(pull\d+): pullRequest\(number: (\d+)\)/g),
+  ];
+  const fields = aliases.map(([, alias, number]) => {
+    const data = object(object(pull(Number(number)))?.data);
+    return [String(alias), object(data?.repository)?.pullRequest];
+  });
+  return repositoryAnswer(Object.fromEntries(fields));
+}
+
 interface SourceState {
   down: boolean;
   /** Answers for a GitHub App that gives out tokens. */
@@ -331,6 +345,18 @@ export async function openSources(
   };
   const answers = { ...ANSWERS };
 
+  function sourceAnswer(
+    operation: string,
+    query: string,
+    variables: Parameters<(typeof ANSWERS)[string]>[1],
+  ) {
+    return operation === "JigPullBatch"
+      ? batchAnswer(query, (number) =>
+          answers.JigPullReadiness?.(state, { number }),
+        )
+      : (answers[operation]?.(state, variables) ?? { data: null });
+  }
+
   async function answer(request: Request): Promise<Response> {
     const { pathname, search } = new URL(request.url);
     const [, host = "", ...path] = pathname.split("/");
@@ -359,29 +385,7 @@ export async function openSources(
     const operation = /^query (\w+)/.exec(query)?.[1] ?? "";
     asked.push(operation);
     if (state.down) return new Response("unavailable", { status: 503 });
-    if (operation === "JigPullBatch") {
-      const pulls = [
-        ...String(query).matchAll(/(pull\d+): pullRequest\(number: (\d+)\)/g),
-      ];
-      return Response.json(
-        repositoryAnswer(
-          Object.fromEntries(
-            pulls.map(([, alias, number]) => {
-              const answer = answers.JigPullReadiness?.(state, {
-                number: Number(number),
-              });
-              return [
-                String(alias),
-                object(object(object(answer)?.data)?.repository)?.pullRequest,
-              ];
-            }),
-          ),
-        ),
-      );
-    }
-    return Response.json(
-      answers[operation]?.(state, variables) ?? { data: null },
-    );
+    return Response.json(sourceAnswer(operation, query, variables));
   }
 
   const server = Bun.serve({
