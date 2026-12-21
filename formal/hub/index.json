@@ -1625,7 +1625,7 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "538cb10500d55301a36b027a65ae7f24a073da062582ecb365667adb30ec9d91",
+      "specSha256": "8e139a7b87446f0aeae014edcdcefd65c8c689a150f073946a434cf9ed416a83",
       "disposition": "modeled",
       "rules": [
         "instance-boundary",
