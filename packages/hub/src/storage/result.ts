@@ -5,6 +5,7 @@ import {
 import { matchesRoundPreview } from "./publication-round.ts";
 import { digestBytes } from "../recovery-log/integrity.ts";
 import { sql } from "drizzle-orm/sql";
+import { stripVTControlCharacters } from "node:util";
 import {
   changed,
   first,
@@ -27,6 +28,7 @@ import {
   grantStale,
   instanceGenerationMatches,
   type KeyedRequest,
+  type ReplayIdentity,
   replayIdentity,
   saveReplay,
 } from "./replay.ts";
@@ -123,14 +125,28 @@ function closeAttempt(
   previous: string | null,
 ) {
   const { workId, attempt, outcome } = result;
-  const proposal = proposalRecord(previous);
-  if (
+  const checkoutPrefix = "stale-revision: the workspace ";
+  const checkoutRefusal =
+    outcome === "failed" && result.summary?.startsWith(checkoutPrefix)
+      ? stripVTControlCharacters(
+          result.summary.slice("stale-revision: ".length),
+        )
+          .replace(/[\p{Cc}\p{Cf}]/gu, " ")
+          .slice(0, 512)
+      : undefined;
+  const roundComparisonMoved =
     outcome === "failed" &&
     result.roundComparisonMoved &&
-    workId.startsWith("pull:")
-  )
-    tx.run(sql`UPDATE attempt SET proposal=${canonicalJson({ ...proposal, roundComparisonMoved: true })}
+    workId.startsWith("pull:");
+  if (checkoutRefusal || roundComparisonMoved) {
+    const details = {
+      ...proposalRecord(previous),
+      ...(checkoutRefusal ? { checkoutRefusal } : {}),
+      ...(roundComparisonMoved ? { roundComparisonMoved: true } : {}),
+    };
+    tx.run(sql`UPDATE attempt SET proposal=${canonicalJson(details)}
       WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}`);
+  }
   tx.run(sql`UPDATE attempt SET terminal=${outcome}
     WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}`);
   tx.run(sql`UPDATE effect SET status='abandoned'
@@ -167,6 +183,19 @@ function checkResult({ result }: HostWorkResult) {
     throw new HubStorageError("invalid-input", "a token line ends too early");
 }
 
+function priorResult(
+  tx: Queries,
+  generation: number,
+  identity: ReplayIdentity,
+) {
+  if (!instanceGenerationMatches(tx, generation)) return grantStale;
+  const replay = checkReplay(tx, identity, "work");
+  if (replay.kind === "conflict") return conflict("key-reused");
+  if (replay.kind === "prior")
+    return { ...unchanged, value: replayedReceipt(replay.outcome) };
+  return undefined;
+}
+
 export function resultOperations(mutate: RecoveryMutation, now: () => number) {
   return {
     /**
@@ -194,12 +223,8 @@ export function resultOperations(mutate: RecoveryMutation, now: () => number) {
         ["directory"],
         (tx, opId) => {
           const { nowMs, authorityGeneration } = decidedNow(request, now);
-          if (!instanceGenerationMatches(tx, authorityGeneration))
-            return grantStale;
-          const replay = checkReplay(tx, identity, "work");
-          if (replay.kind === "conflict") return conflict("key-reused");
-          if (replay.kind === "prior")
-            return { ...unchanged, value: replayedReceipt(replay.outcome) };
+          const prior = priorResult(tx, authorityGeneration, identity);
+          if (prior) return prior;
           const stored = first<ReportedAttempt>(
             tx,
             sql`SELECT a.host_id,a.lease_id,a.generation,a.terminal,a.proposal,w.target,w.evidence_rev FROM attempt AS a

@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import {
   createHarness,
   TRACKER,
@@ -8,7 +8,9 @@ import {
   createGithubReader,
   createPullLister,
   createSourceRefresher,
+  type SourceReader,
 } from "../../packages/hub/src/intake/index.ts";
+import { unread } from "../../packages/hub/src/intake/read.ts";
 import {
   BASE,
   FORGE,
@@ -26,6 +28,8 @@ import {
   REPOSITORY,
   success,
 } from "./hub-read-fixture.ts";
+import type { SourceTarget } from "../../packages/hub/src/storage/index.ts";
+import { CLOCK_MS } from "./hub-server-data.ts";
 
 const targets = Array.from({ length: 40 }, (_, index) => {
   const number = index + 1;
@@ -206,3 +210,71 @@ test.each([
     expect(counts().requests).toBe(requests);
   },
 );
+
+describe("a managed pull's repair read with the background share spent", () => {
+  /** Only pull 2 is the Hub's own, and only its reads may use the reserve. */
+  function open() {
+    const database = openIntakeStorage();
+    let nowMs = CLOCK_MS;
+    const asked: string[] = [];
+    const refresher = createSourceRefresher({
+      storage: database.storage,
+      nowMs: () => nowMs,
+      readers: [
+        {
+          subjectOf: () => ({
+            kind: "repository",
+            forgeId: FORGE,
+            ownerId: REPOSITORY.ownerId,
+            repoId: REPOSITORY.repositoryId,
+          }),
+          isManaged: ({ target }: SourceTarget) => target === '["pull",2]',
+          async read({ target }, _signal, priority) {
+            asked.push(target);
+            return priority === "repair"
+              ? { ok: true, value: { kind: "absent", authorityGeneration: 1 } }
+              : unread("budget-exhausted", nowMs + 3_000_000);
+          },
+        } as Partial<SourceReader> as SourceReader,
+      ],
+    });
+    const pull = (number: number) => ({
+      partition: PULL.partition,
+      target: JSON.stringify(["pull", number]),
+    });
+    return {
+      ...database,
+      asked,
+      pull,
+      wait: (ms: number) => {
+        nowMs += ms;
+      },
+      pass: () => refresher.refreshPending(PULL.partition, { limit: 10 }),
+    };
+  }
+
+  test("does not wait behind another pull's background read", async () => {
+    const hub = open();
+    using _ = hub;
+    for (const number of [1, 2]) deliver(hub.storage, hub.pull(number));
+    await hub.pass();
+    expect(hub.asked).toEqual(['["pull",1]', '["pull",2]']);
+  });
+
+  test("still uses the reserve after a short hold ended", async () => {
+    const hub = open();
+    using _ = hub;
+    deliver(hub.storage, hub.pull(2));
+    const captured = hub.storage.captureSourceTarget(hub.pull(2));
+    hub.storage.recordCoverageGap({
+      ...hub.pull(2),
+      watermark: captured.watermark,
+      reason: "quota-wait",
+      observedAtMs: CLOCK_MS,
+      holdUntilAtMs: CLOCK_MS + 60_000,
+    });
+    expect(await hub.pass()).toEqual([]);
+    hub.wait(60_000);
+    expect(await hub.pass()).toMatchObject([{ result: { kind: "absent" } }]);
+  });
+});

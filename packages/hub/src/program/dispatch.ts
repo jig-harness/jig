@@ -5,6 +5,8 @@ import type { HubClock } from "../core/clock.ts";
 import {
   type GithubRepository,
   type RefreshResult,
+  ANOTHER_HUB,
+  REGISTRY_REQUIRED,
   UNCONFIRMED,
 } from "../intake/index.ts";
 import type { StoredEnrollment } from "../storage/enrollment-records.ts";
@@ -20,7 +22,12 @@ import {
   repoName,
   repositorySubject,
 } from "./issue-offers.ts";
-import { bindHint, confirmHint } from "./source-binding-commands.ts";
+import {
+  bindHint,
+  confirmHint,
+  anotherHubHint,
+  registryHint,
+} from "./source-binding-commands.ts";
 
 export interface DispatchOptions {
   readonly storage: RecoveredHubStorage;
@@ -100,6 +107,13 @@ function chosenHost(
   throw new RefusedCommand(chosen.why, NO_HOST[chosen.why]);
 }
 
+/** What the operator does about a source that waits for them. */
+const WAITS: ReadonlyMap<string, (owner: string) => string> = new Map([
+  [UNCONFIRMED, confirmHint],
+  [REGISTRY_REQUIRED, registryHint],
+  [ANOTHER_HUB, (owner: string) => anotherHubHint(owner)],
+]);
+
 async function boundRepository(
   source: IssueSource | undefined,
   repo: string,
@@ -114,6 +128,7 @@ async function boundRepository(
     );
   const answer = await source.scope.check(
     repositorySubject(source, repository),
+    true,
   );
   if (answer.kind === "outside")
     throw new RefusedCommand(
@@ -122,16 +137,15 @@ async function boundRepository(
         ? "the registry of its owner does not bind the repository to this Hub"
         : `the repository is not bound to this Hub. ${bindHint(repo)}`,
     );
-  if (answer.kind === "unavailable" && answer.cause === UNCONFIRMED)
-    throw new RefusedCommand(
-      UNCONFIRMED,
-      confirmHint(repository.owner.toLowerCase()),
-    );
-  if (answer.kind === "unavailable")
-    throw new RefusedCommand(
-      "binding-unverified",
-      `the binding of the repository could not be verified: ${answer.cause}`,
-    );
+  if (answer.kind === "unavailable") {
+    const hint = WAITS.get(answer.cause);
+    throw hint
+      ? new RefusedCommand(answer.cause, hint(repository.owner.toLowerCase()))
+      : new RefusedCommand(
+          "binding-unverified",
+          `the binding of the repository could not be verified: ${answer.cause}`,
+        );
+  }
   return { source, repository };
 }
 
@@ -172,7 +186,9 @@ export function createDispatch(options: DispatchOptions) {
 
     for (let tries = 1; ; tries += 1) {
       checkFree();
-      checkRead(await source.refresher.refresh({ partition, target }, signal));
+      checkRead(
+        await source.refresher.refresh({ partition, target }, signal, "pickup"),
+      );
       const { title, watermark } = startable(partition, target);
       if (!base.ok) {
         const reason =

@@ -24,93 +24,6 @@ steer it with the related work and its correspondence together,
 then Orca, the dispatcher's first session runtime, then the accounts and agent
 programs a dispatched run may use.
 
-### 33. The dispatcher: a tick that starts the execution line's stages
-
-Every stage of the execution line starts only when a person types it: an
-assigned item waits for someone to open a `do-item` session, a drive
-stopped by a usage limit or an answered park waits for someone to re-arm
-it, a converged pull request that its base later conflicts waits for
-someone to notice, a merge waits for someone to run its follow-up. Nothing watches the
-tracker or the pull requests for the next thing to start, so with nobody at
-the keyboard the line stops at the first stage boundary.
-[design/dark-factory-dispatch.md](dark-factory-dispatch.md) has how it
-works on `main`'s release: `jig dispatch` in `plugin/dispatch/`, a tick on a timer
-`jig dispatch install` writes, which keeps what it did in one SQLite
-database and nothing in memory between runs, reads the items assigned to the repository's
-factory identity in a dispatch state (through a new tracker-interface read,
-`assignedIssues(identity, states)`, and `assignedBy(key)` for who made the assignment, beside the unchanged pool query), the drive ledger on each
-pull request and the session runtime's list of running sessions; it
-reports every stage it would start with its evidence, and with `--apply`
-starts each one through a session runtime interface whose first
-implementation is Orca
-([ADR-0011](../docs/adr/ADR-0011-the-dispatcher-targets-orca-first.md)),
-within a cap per account, round-robin among the accounts without a usage
-wall, binding a headless pass to its account through the Orca profile's
-configuration directory. Each launch leaves a launch record that brings the
-stage's answer back to the next tick, and a merged pull request's
-follow-up is guarded by a marker comment on it. A stop only a person can
-settle (a park, a drive stopped on a failure, a stalled pickup) is notified
-once. It never merges, answers a park, re-arms a drive a person stopped,
-stops a driver that is making progress or passes a flag reserved for a
-person, and writes a receipt per tick. It takes over only a silent driver:
-one a launch started, on this machine or another host; one no launch
-started that ran on this host and whose run the host's drive database shows
-ended; or one no launch started whose holder the clone's drive doctor reads
-dead or wedged. Machine values in `~/.jig/dispatch.yaml`, a repository's
-in a `dispatch` section of `.config/jig.yaml`. Built in the design's order:
-the report, then re-arms within account caps with the timer, then pickups,
-then follow-ups and notifications, then control: a permanent outcome
-log, one row per ended launch with an outcome class from a
-closed list, a dashboard that filters it (`main`'s release `jig dispatch dashboard`, no
-report files, which grows into item 42's dashboard and keeps its command),
-drift from each stage's expectation reported and notified
-but never acted on, each recurring class recorded once a week as a
-reflection finding about the dispatcher, and one
-mechanical nudge (`steer`, "continue" after a usage limit resets) with no
-open-ended prompt, then the re-drive of a converged pull request the
-forge reports conflicting or whose head moved after the drive verified
-it, then Codex accounts admitted beside Claude Code's, the account's
-vendor choosing the agent a session runs in, then the pull requests that
-touch a change area the catalog marks `serialize: true` driven one at a
-time, the one closest to merge first and the rest held, with the conflict
-history report proposing which areas to mark; the re-arm step waits on the drive
-running in a session of its own, and the pickups start as headless
-`do-item` passes for the [people the host serves](../plugin/README.md#the-dispatcher).
-A park's notification carries the park's framed
-decision.
-
-What is open is checking it on a live host. Done when, on a host running
-Orca, an item assigned to the factory
-identity gets one workspace and one `do-item` session within one interval,
-a drive stopped on one account's usage limit is re-armed on another account
-by the next tick, a merged pull request gets one follow-up session, a park
-reaches a person's phone and its answer on the pull request re-arms the
-drive, every launch, refusal and notification is in the tick's
-receipts, every ended launch has a row with its outcome class in the
-outcome log, `main`'s release `jig dispatch dashboard` filtered to yesterday shows only
-yesterday's rows, a drive whose open threads rise across rounds is
-reported as drifting and notified once, a session waiting after its
-account's wall reopened gets exactly one "continue" nudge, a converged pull
-request that now conflicts with its base or whose head moved past the one
-the drive verified is re-armed once, one still at the verified head and
-mergeable is left alone, and one whose mergeability the forge is still
-computing is reported unplaced with no launch, a drive stopped on a Claude
-account's wall is re-armed on a Codex account with `CODEX_HOME` bound and
-the Claude variables absent, on a host that set `drive.codex_bypass`, and an
-account of a vendor with no documented
-pass command is reported and never launched, a Codex pass that outruns a
-positive `DRIVE_PR_PASS_TIMEOUT` is terminated, and a Codex account is
-reported and never launched while that deadline is `0` or on a host without
-that setting, and on a
-consumer repository three pull requests that touch one serialized area
-over a night are re-driven one at a time, the held ones carrying the
-`held` label until each leads.
-
-Also open: the plan for the refresh's [cadences](dark-factory-dispatch.md#refresh-cadences)
-(a local loop, a change probe for each service, the timer sweep as the
-reconcile), steps 13, 14 and 17 to 20 of the design's build order, which
-wait for a person's review before any step is filed.
-
 ### 56. The epic planner: every epic planned, and its plan kept current
 
 An epic's children run in parallel only when the epic carries an
@@ -394,8 +307,10 @@ approved Relay prototype in
 [`design/prototypes/relay-dashboard/`](prototypes/relay-dashboard/README.md)
 ([scorecard](prototypes/relay-dashboard.scorecard.md)) as the visual and
 interaction reference for both standalone Dispatch and Hub. What it will build:
-the dispatch dashboard (item 33) grown into one page, `jig dashboard` in
-`plugin/dashboard/`, with the Relay views (**Work**, combining dispatchers by
+the retired standalone dispatch dashboard grown into Relay (`packages/app` on
+`hub-1.0`, which already carries the **Work**, **Merge**, **Inbox**, and
+**Health** views; on `main`'s release, `jig dashboard` in `plugin/dashboard/`),
+with the Relay views (**Work**, combining dispatchers by
 default with priority, multiple change areas, per-round review history,
 freshness and gaps, activity intervals and each piece of work's detail and
 thread; **Merge**, with heavier-first ranking, local `Move first` and
@@ -665,39 +580,33 @@ are present and a dry run that still matches.
 
 Jig's tooling reaches [Orca](https://www.onorca.dev) in the workspace tool
 behind the launcher, `do-item`'s board updates and workspace names, the
-dispatcher's session runtime, and a plugin Orca loads: it wakes the
-dispatcher when an agent's status changes, refuses a launch into a worktree
-`jig gc` is removing, shows the dispatch line in Orca's status bar, and
-opens a panel on the person's inbox, where a park is answered.
+retired standalone dispatcher's session runtime, and a plugin Orca loads. The
+plugin still refuses a launch into a worktree `jig gc` is removing
+(`packages/harness/src/gc/kinds/worktree-guard.ts`); on `main`'s release, it
+also woke the standalone dispatcher when an agent's status changed, showed the
+dispatch line in Orca's status bar. The inbox panel still accepts a
+free-text answer to a parked decision.
 [design/orca-integration.md](orca-integration.md) has how it works, in
-classes built in order. Still open, one pull request per step, in
-parallel where nothing orders them: the
-dispatcher's account cap reading each account's usage from
-`orca account usage --json`, once Orca offers it
-([#1307](https://github.com/jig-harness/jig/issues/1307)); and, in the
-panel, picking a parked decision's answer as the dashboard does
-([jig-harness/orca-plugin#21](https://github.com/jig-harness/orca-plugin/issues/21))
-and a merge button on a merge-now entry that runs the pinned merge command
-as the person
-([#1308](https://github.com/jig-harness/jig/issues/1308)). The board and
-each piece of work open in the dashboard (item 42), which item 42's
+classes built in order. On `hub-1.0`, hosted Hub runner limits replace the
+retired standalone dispatcher's Orca-backed quota consumer
+([#1307](https://github.com/jig-harness/jig/issues/1307), superseded by Hub
+runner limits and [#4124](https://github.com/jig-harness/jig/issues/4124)),
+and Relay's Merge view replaces the Orca panel's pinned merge button
+([#1308](https://github.com/jig-harness/jig/issues/1308), whose local tick
+input was retired). Still open: in the panel, picking a parked decision's
+answer as the dashboard does
+([jig-harness/orca-plugin#21](https://github.com/jig-harness/orca-plugin/issues/21)).
+The board and each piece of work open in Relay (item 42), which item 42's
 "Open the dashboard" command for the plugin will open in Orca's own
-browser. Orca stays
-optional: every view of the dashboard works in any browser, and each thing
+browser. Orca stays optional: every view works in any browser, and each thing
 the plugin adds has a Herdr or plain-text equivalent. Also open: what Jig
 asks of Orca, filed by a person, each with its pull request offered: usage
 per account from the command line, an account named for each agent
-launch, a phone
-push only when an agent needs input, and a hook before a workspace's
-removal.
+launch, a phone push only when an agent needs input, and a hook before a
+workspace's removal.
 
-Done when the dispatcher's account cap reads `orca account
-usage --json` where Orca has it, an `unavailable` row holding its account;
-the panel shows a parked decision's options and choice as `jig ask` and
-the dashboard do, and a Send settles it; and a merge-now entry in the
-panel runs its pinned merge command on a person's click and on nothing
-else, a command that fails the strict forms runs nothing and says why, and
-an entry in another lane shows no button.
+Done when the panel shows a parked decision's options and choice and a Send
+settles it.
 
 ### 59. Provider accounts and an agent-harness interface
 
@@ -780,8 +689,9 @@ two weeks of the published build reviewing with no regression and
 The [hosted hub proposal](hosted-hub.md) connects this item with the
 dispatcher (33) and dashboard (42). At a coordinated cutover it would
 replace independent dispatch and the dashboard and outage rules below.
-The program lands on the `hub-1.0` program branch while `main` stays
-frozen, and replaces the old code in place
+The program lands on the `hub-1.0`
+[program branch](../GLOSSARY.md#program-branch) while `main` stays
+frozen, and [replaces the old code in place](../GLOSSARY.md#replace-in-place)
 ([ADR-0033](../docs/adr/ADR-0033-the-hosted-hub-replaces-code-in-place-on-a-program-branch.md)).
 The [design reviews](hosted-hub.md#what-to-review-before-planning-delivery)
 consider both database engines before implementation planning. Use
@@ -1227,7 +1137,7 @@ Done when the accepted design is built, every capability is placed in one
 layer and marked shipped or planned, the home page tells one loop from
 work item to merge-ready pull request with a person merging, the audit is
 one step away, and the site and parser gates pass. Unattended-operation
-claims stay in On the roadmap until item 33's live-host checks are recorded.
+claims stay in On the roadmap until the hosted hub's live checks are recorded.
 
 ### 38. One look for Jig's pages
 

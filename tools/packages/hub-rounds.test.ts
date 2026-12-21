@@ -102,8 +102,12 @@ const checked = (conclusion: string) => ({
   },
 });
 
-async function pullOnHub() {
-  const on = await attemptOnHub({ repositories, workId: ISSUE });
+async function pullOnHub(workId = ISSUE) {
+  const on = await attemptOnHub({
+    repositories,
+    workId,
+    forge: { sourceInstanceId: FORGE, repositoryId: String(REPO_ID) },
+  });
   const { hub, scratch, lease, enrollment } = on;
   const store = hub.hub;
   const ledger = on.open();
@@ -335,6 +339,16 @@ test("a round writes only to what it was offered for, and once", async () => {
     "resolve-thread",
     "reply-thread",
   ]);
+});
+
+test("a pull request that opened from an issue of another tracker gets rounds too", async () => {
+  await using on = await pullOnHub("issue:organization-1:team-1:issue-12");
+  await on.read({ "thread-1": 1 });
+  expect(on.due()).toEqual([ROUND]);
+  expect(await on.offer()).toMatchObject({ ok: true });
+  expect(await on.claim()).toMatchObject({ workId: ROUND });
+  // Another repository on the same forge has none of it.
+  expect(on.hub.hub.roundsToOffer(FORGE, "999")).toEqual([]);
 });
 
 test("an offered round ends when what it answers changes", async () => {

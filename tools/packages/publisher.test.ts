@@ -69,7 +69,7 @@ test("an attempt becomes one branch and one draft pull request", async () => {
       number: 41,
       title: "Say two",
       body: expect.stringMatching(
-        /^It says two now\.\n\n<!-- jig:publication [a-f0-9]{32} -->$/,
+        /^It says two now\.\n\n<!-- jig:publication [a-f0-9]{32} -->\n<!-- jig:hub [\w.-]+ -->$/,
       ),
       draft: true,
       head: BRANCH,
@@ -339,17 +339,24 @@ test("a branch that already has a pull request gets no second one", async () => 
   expect(host.forge.pulls).toHaveLength(1);
 });
 
-test("a pull request whose answer was lost is found, not opened again", async () => {
-  await using host = publisherScratch();
-  host.forge.loseAnswer = true;
-  expect(
-    await host
-      .start(trusting)
-      .publish(host.request(host.propose(host.patch()))),
-  ).toEqual(published);
-  expect(host.effects.proofOf("forge.write")).toMatchObject(shownPull(host));
-  expect(host.forge.pulls).toHaveLength(1);
-});
+test.each([
+  ["as it was written", (body: string) => body],
+  // The line that names the Hub is no proof, so its loss proves nothing.
+  ["without the Hub's name", (body: string) => body.replace(/\n.*$/, "")],
+])(
+  "a pull request whose answer was lost is found %s, not opened again",
+  async (_, edited) => {
+    await using host = publisherScratch();
+    Object.assign(host.forge, { loseAnswer: true, edited });
+    expect(
+      await host
+        .start(trusting)
+        .publish(host.request(host.propose(host.patch()))),
+    ).toEqual(published);
+    expect(host.effects.proofOf("forge.write")).toMatchObject(shownPull(host));
+    expect(host.forge.pulls).toHaveLength(1);
+  },
+);
 
 test("a branch that exists is never moved", async () => {
   await using host = publisherScratch();
