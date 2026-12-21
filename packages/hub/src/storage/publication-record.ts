@@ -54,6 +54,7 @@ export function publicationStarted(
     AND attempt_no=${attempt} AND effect_kind<>'launch'
     AND NOT (work_id LIKE 'issue:%' AND effect_kind='tracker.write')
     AND consumed_ms IS NOT NULL
+    AND (status<>'confirmed-absent' OR json_extract(evidence,'$.unusedAdmission') IS NOT 1)
     AND (${decisionId ?? null} IS NULL OR json_extract(target_body,'$.publicationDecisionId')=${decisionId ?? null}) LIMIT 1`,
   );
 }

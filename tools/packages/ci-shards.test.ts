@@ -55,7 +55,7 @@ test("gates.yml shards packages across the measured matrix and gates needs every
 test("every PostgreSQL test file under tools/packages runs in exactly one shard", () => {
   const discovered = discoverPostgresPackageTests(ROOT);
   const assigned = shardTestFiles();
-  expect(discovered.length).toBeGreaterThanOrEqual(12);
+  expect(discovered.length).toBeGreaterThanOrEqual(13);
   expect(new Set(assigned).size).toBe(assigned.length);
   expect([...assigned].sort((a, b) => a.localeCompare(b))).toEqual(discovered);
 });
@@ -89,10 +89,12 @@ test("partition check fails when a new PostgreSQL test file is unassigned or dup
   ];
   expect(validateShardPartition(dir, valid)).toEqual([]);
 
-  // Adding a new PostgreSQL test file without assigning it to a shard fails.
+  // Adding a new PostgreSQL test file via a local fixture without assigning it fails.
   writeFiles(dir, {
+    "tools/packages/local-pg-fixture.ts":
+      'import { provisionAnchor } from "./hub-program-install.ts"; export const isSkipped = !provisionAnchor;\n',
     "tools/packages/gamma.test.ts":
-      'import { provisionAnchor } from "./hub-program-install.ts"; void provisionAnchor;\n',
+      'import { isSkipped } from "./local-pg-fixture.ts"; void isSkipped;\n',
   });
   expect(validateShardPartition(dir, valid)).toEqual([
     "PostgreSQL test file is not assigned to any shard: tools/packages/gamma.test.ts",
@@ -161,20 +163,42 @@ test("workflow validation fails when a shard is omitted or gates drops packages 
   ).toBe(true);
 });
 
-const DYNAMIC_READINESS_CASES = new Set([
-  "GitHub returning 403 retires readiness",
-  "GitHub returning null retires readiness",
-]);
+const DYNAMIC_CASE_PATTERNS: ReadonlyArray<[RegExp, string]> = [
+  [
+    /^GitHub returning (?:403|null) retires readiness$/,
+    "`GitHub returning $" + "{missing} retires readiness`",
+  ],
+  [
+    /^review repair with a recorded base SHA: (?:advance|rewrite|retarget)$/,
+    '"review repair with a recorded base SHA: %s"',
+  ],
+  [
+    /^a conflict never launches an agent for a /,
+    '"a conflict never launches an agent for a %s"',
+  ],
+  [
+    /^a round waits when the live policy newly protects its file /,
+    '"a round waits when the live policy newly protects its file %s"',
+  ],
+  [
+    /^a repair against an advancing base pushes at most once when killed /,
+    '"a repair against an advancing base pushes at most once when killed %s"',
+  ],
+];
 
 function expectWalkthroughCasesExist(phase: ShardPhase): void {
-  const joined = phase.files
+  const sources = [
+    ...phase.files,
+    ...(phase.files.includes("tools/packages/repair-base.test.ts")
+      ? ["tools/packages/repair-base-cases.ts"]
+      : []),
+  ];
+  const joined = sources
     .map((file) => readFileSync(join(ROOT, file), "utf8"))
     .join("\n");
   for (const name of phase.requiredCases ?? []) {
-    const expected = DYNAMIC_READINESS_CASES.has(name)
-      ? "`GitHub returning $" + "{missing} retires readiness`"
-      : `"${name}"`;
-    expect(joined).toContain(expected);
+    const dynamic = DYNAMIC_CASE_PATTERNS.find(([re]) => re.test(name))?.[1];
+    expect(joined).toContain(dynamic ?? `"${name}"`);
   }
 }
 

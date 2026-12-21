@@ -23,7 +23,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, posix, resolve } from "node:path";
 import { cli } from "../../lib/cli.ts";
 import { isRecord } from "../../lib/record.ts";
 import { load as loadYaml } from "../../lib/vendor/js-yaml.mjs";
@@ -79,6 +79,34 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
           "resolve a conflict with the base in one merge commit, and never an outdated one",
           "resolve a conflict once when the Hub or the dispatcher is killed",
           "end a round when its pull request is merged, and follow the merge up",
+        ],
+      },
+    ],
+  },
+  {
+    name: "repair-base",
+    postgres: true,
+    phases: [
+      {
+        kind: "walkthrough",
+        parallel: 1,
+        files: ["tools/packages/repair-base.test.ts"],
+        requiredCases: [
+          "review repair with a recorded base SHA: advance",
+          "review repair with a recorded base SHA: rewrite",
+          "review repair with a recorded base SHA: retarget",
+          "a conflict never launches an agent for a stale offer",
+          "a conflict never launches an agent for a base advance during admission",
+          "a conflict never launches an agent for a retarget during admission",
+          "a round waits when the live policy newly protects its file during the agent run",
+          "a round waits when the live policy newly protects its file after push admission",
+          "a repair against an advancing base pushes at most once when killed before reservation",
+          "a repair against an advancing base pushes at most once when killed before consume",
+          "a repair against an advancing base pushes at most once when killed after consume",
+          "a repair against an advancing base pushes at most once when killed after handover",
+          "a repair against an advancing base pushes at most once when killed after push",
+          "a repair against an advancing base pushes at most once when killed before reconciliation",
+          "a repair against an advancing base pushes at most once when killed before reporting the result",
         ],
       },
     ],
@@ -148,15 +176,18 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
   },
 ];
 
-const POSTGRES_IMPORTS = new Set([
+const DIRECT_POSTGRES_IMPORTS = new Set([
   "postgresAddress",
   "provisionAnchor",
   "recoveryDatabase",
 ]);
 
-const RECOVERY_GATE_PREFIX = "tools/packages/hub-recovery-gate/";
+/** Fixture-only imports that always require PostgreSQL (excludes optional postgresAddress fallbacks). */
+const FIXTURE_POSTGRES_IMPORTS = new Set(["provisionAnchor"]);
 
 const PG_URL_ENV = "JIG_HUB_POSTGRES_TEST_URL";
+const RECOVERY_GATE_PREFIX = "tools/packages/hub-recovery-gate/";
+const PACKAGES_TOOLS_PREFIX = "tools/packages/";
 
 const isIdent = (node: unknown, name: string): boolean =>
   isRecord(node) && node.type === "Identifier" && node.name === name;
@@ -183,9 +214,13 @@ function isPostgresEnvRead(node: Record<string, unknown>): boolean {
   return isIdent(node.property, PG_URL_ENV);
 }
 
-/** Whether `node` imports a PostgreSQL fixture or reads `JIG_HUB_POSTGRES_TEST_URL`. */
-function hasPostgresUsage(node: unknown): boolean {
-  if (Array.isArray(node)) return node.some(hasPostgresUsage);
+/** Whether `node` imports one of `names` or reads `JIG_HUB_POSTGRES_TEST_URL`. */
+function hasPostgresUsage(
+  node: unknown,
+  imports: ReadonlySet<string>,
+): boolean {
+  if (Array.isArray(node))
+    return node.some((n) => hasPostgresUsage(n, imports));
   if (!isRecord(node)) return false;
   if (node.type === "ImportDeclaration" && Array.isArray(node.specifiers)) {
     const imported = node.specifiers.some(
@@ -194,23 +229,68 @@ function hasPostgresUsage(node: unknown): boolean {
         s.type === "ImportSpecifier" &&
         isRecord(s.imported) &&
         typeof s.imported.name === "string" &&
-        POSTGRES_IMPORTS.has(s.imported.name),
+        imports.has(s.imported.name),
     );
     if (imported) return true;
   }
-  return isPostgresEnvRead(node) || Object.values(node).some(hasPostgresUsage);
+  return (
+    isPostgresEnvRead(node) ||
+    Object.values(node).some((v) => hasPostgresUsage(v, imports))
+  );
 }
 
-/** Whether a test file under `tools/packages/` needs the `packages` PostgreSQL server. */
-function requiresPostgres(rel: string, source: string): boolean {
-  if (
-    !source.includes("JIG_HUB_POSTGRES_TEST_URL") &&
-    !source.includes("postgresAddress") &&
-    !source.includes("provisionAnchor") &&
-    !source.includes("recoveryDatabase")
-  )
-    return false;
-  return hasPostgresUsage(parseSync(rel, source).program);
+/** Local `.ts` imports under `tools/packages/` resolved relative to `rel`. */
+function localPackageImports(
+  root: string,
+  rel: string,
+  program: Record<string, unknown>,
+): string[] {
+  const body = Array.isArray(program.body) ? program.body : [];
+  const base = dirname(rel).replaceAll("\\", "/");
+  const out: string[] = [];
+  for (const stmt of body) {
+    if (!isRecord(stmt) || stmt.type !== "ImportDeclaration") continue;
+    const spec =
+      isRecord(stmt.source) && typeof stmt.source.value === "string"
+        ? stmt.source.value
+        : "";
+    if (!spec.startsWith(".")) continue;
+    const target = posix.normalize(`${base}/${spec}`);
+    if (
+      target.startsWith(PACKAGES_TOOLS_PREFIX) &&
+      !target.endsWith("hub-program-install.ts") &&
+      !target.endsWith("postgres-fixture.ts") &&
+      existsSync(join(root, target))
+    )
+      out.push(target);
+  }
+  return out;
+}
+
+/** Whether a test file (or a local fixture it imports) needs the `packages` PostgreSQL server. */
+function requiresPostgres(
+  root: string,
+  rel: string,
+  memo: Map<string, boolean>,
+  direct = true,
+  visiting = new Set<string>(),
+): boolean {
+  if (!direct && memo.has(rel)) return memo.get(rel) ?? false;
+  if (visiting.has(rel)) return false;
+  visiting.add(rel);
+  const source = readFileSync(join(root, rel), "utf8");
+  const program = parseSync(rel, source).program as unknown as Record<
+    string,
+    unknown
+  >;
+  const imports = direct ? DIRECT_POSTGRES_IMPORTS : FIXTURE_POSTGRES_IMPORTS;
+  const hit =
+    hasPostgresUsage(program, imports) ||
+    localPackageImports(root, rel, program).some((dep) =>
+      requiresPostgres(root, dep, memo, false, visiting),
+    );
+  if (!direct) memo.set(rel, hit);
+  return hit;
 }
 
 /** Every `.test.ts` file under `dir`, returned as posix paths relative to `root`. */
@@ -232,11 +312,10 @@ function walkTests(root: string, relDir: string): string[] {
  * PostgreSQL pair.
  */
 export function discoverPostgresPackageTests(root: string): string[] {
+  const memo = new Map<string, boolean>();
   return walkTests(root, "tools/packages")
     .filter((rel) => !rel.startsWith(RECOVERY_GATE_PREFIX))
-    .filter((rel) =>
-      requiresPostgres(rel, readFileSync(join(root, rel), "utf8")),
-    )
+    .filter((rel) => requiresPostgres(root, rel, memo))
     .sort((a, b) => a.localeCompare(b));
 }
 
