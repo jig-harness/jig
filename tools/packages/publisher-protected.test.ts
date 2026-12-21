@@ -3,7 +3,7 @@
 // branch's policy protects; then it waits for the owner's approval.
 import { expect, test } from "bun:test";
 import { strict as assert } from "node:assert";
-import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { effectDigest } from "../../packages/protocol/src/effect-journal.ts";
@@ -193,6 +193,27 @@ test("a file the base branch protects right before the push is not pushed unaske
   });
   expect(host.remote.branches()).not.toContain(BRANCH);
   expect(host.forge.pulls).toEqual([]);
+});
+
+test("a base branch that cannot be read right before the push is asked again", async () => {
+  await using host = publisherScratch();
+  const request = withPolicy(host, protecting(""));
+  const { bare } = host.remote;
+  host.effects.beforeHandOver = () => {
+    host.effects.beforeHandOver = undefined;
+    renameSync(bare, `${bare}.away`);
+  };
+  let waited = 0;
+  host.onWait(() => {
+    waited += 1;
+    renameSync(`${bare}.away`, bare);
+  });
+  expect(await host.start().publish(request)).toEqual({
+    state: "published",
+    pullRequest: 41,
+  });
+  expect(waited).toBe(1);
+  expect(host.forge.pulls).toHaveLength(1);
 });
 
 test("a restart after the push of an unasked pickup opens its draft", async () => {

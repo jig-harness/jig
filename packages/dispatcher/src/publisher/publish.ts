@@ -22,7 +22,7 @@ import { attemptBranch } from "@jig/protocol/attempt-branch";
 import {
   previewOf,
   protectedPaths,
-  unguardedRefusal,
+  requireUnguarded,
 } from "./dashboard-preview.ts";
 import {
   makeWrite,
@@ -467,11 +467,9 @@ export function createPublisher(options: PublisherOptions) {
       },
       async () => {
         const reason =
-          round && publicationDecisionId
-            ? await roundWriteRefusal(prepared, baseSha, places(repo))
-            : !round && settings.approval && !asks(prepared)
-              ? await unguardedRefusal(git, prepared)
-              : undefined;
+          round &&
+          publicationDecisionId &&
+          (await roundWriteRefusal(prepared, baseSha, places(repo)));
         if (reason)
           return {
             refused: { kind: "git-lease-rejected", reason, refusedAtMs: now() },
@@ -492,6 +490,9 @@ export function createPublisher(options: PublisherOptions) {
           };
         throw new Unanswered("The pushed branch is not there");
       },
+      !round && settings.approval && !asks(prepared)
+        ? () => requireUnguarded(git, prepared)
+        : undefined,
     );
   }
 

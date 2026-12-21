@@ -2,7 +2,7 @@ import type { PublicationPreview } from "@jig/protocol/contract";
 import { publicationPreviewBytes } from "@jig/protocol/publication-preview";
 import { digestOf } from "./proposal.ts";
 import type { ChangedFile, gitRepository } from "./git.ts";
-import { PublicationProblem, Unanswered } from "./problem.ts";
+import { PublicationProblem } from "./problem.ts";
 import type { Prepared } from "./publications.ts";
 
 const alwaysProtected = [
@@ -54,23 +54,19 @@ export function protectedPaths(
     .map(({ path }) => path);
 }
 
-/** Why a pickup prepared with no protected file may not be pushed unasked:
- * its base branch, as it is right before the push, protects one of them, or
- * cannot be read. Nobody approved that. */
-export async function unguardedRefusal(
+/** Nobody approved a pickup prepared with no protected file, so its base
+ * branch, as it is right before the push, may protect none of them either. A
+ * base that cannot be fetched is asked again. */
+export async function requireUnguarded(
   git: ReturnType<typeof gitRepository>,
   { baseBranch, baseSha, files }: Prepared,
-): Promise<string | undefined> {
-  try {
-    await git.prepare(baseBranch, baseSha);
-    if (protectedPaths(files, await git.publicationPolicy()).length === 0)
-      return undefined;
-  } catch (error) {
-    if (!(error instanceof PublicationProblem || error instanceof Unanswered))
-      throw error;
-    return error.message;
-  }
-  return "The base branch protects a changed file since the proposal was prepared";
+): Promise<void> {
+  await git.prepare(baseBranch, baseSha);
+  if (protectedPaths(files, await git.publicationPolicy()).length > 0)
+    throw new PublicationProblem(
+      "person",
+      "The base branch protects a changed file since the proposal was prepared",
+    );
 }
 
 export function previewOf(
