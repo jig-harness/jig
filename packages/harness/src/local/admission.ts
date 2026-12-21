@@ -40,6 +40,14 @@ const DISCOVERY_MS = 5_000;
 const unverified = (where: string, problem: string): Refusal =>
   refuse("authority-unverified", `${where}: ${problem}`);
 
+const managed = (where: string, problem: string): Refusal => ({
+  ...unverified(
+    where,
+    `${problem}, so its work is the dispatcher's and not a local run's`,
+  ),
+  managedTarget: true,
+});
+
 /** What a proof reads with. */
 export interface Admission {
   readonly github: GitHub;
@@ -119,10 +127,7 @@ async function recordProblem(
   });
   if (isRefusal(binding)) return unverified(where, binding.reason);
   if (binding.mode === "managed")
-    return unverified(
-      where,
-      "it is managed by a hub, so its work is the dispatcher's and not a local run's",
-    );
+    return managed(where, "it is managed by a hub");
   return binding.proof === "namespace-never-enrolled"
     ? unverified(
         where,
@@ -158,10 +163,7 @@ async function hubProblem(
     const { ref, repo } = part(head);
     const hub = part(repo).id === id ? hubOfPull(ref, body) : undefined;
     if (hub !== undefined)
-      return unverified(
-        where,
-        `the hub ${hub} opened a pull request in it, so its work is the dispatcher's and not a local run's`,
-      );
+      return managed(where, `the hub ${hub} opened a pull request in it`);
   }
   return undefined;
 }

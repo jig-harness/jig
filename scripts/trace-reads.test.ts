@@ -463,6 +463,127 @@ describe.skipIf(
     expect(stateFreeGit(["git", "rev-parse", "HEAD"])).toBe(false);
     expect(stateFreeGit(["bun", "diff", "--no-index"])).toBe(false);
   });
+
+  test("an immutable revision model covers only the commit and paths it declares", () => {
+    const revision = "760af669d64643a486cc4315aa521cc6b83f3087";
+    const model = { revision, paths: ["plugin/CONFIGURATION.md"] };
+    const read = (argv: string) => [
+      `1 execve("/usr/bin/git", [${argv}], 0x1 /* 1 var */) = 0`,
+      `1 openat(AT_FDCWD</repo>, "/repo/.git/HEAD", O_RDONLY) = 3`,
+    ];
+    const run = (argv: string, git: typeof model | undefined) =>
+      auditTrace(
+        parseTrace(read(argv).join("\n"), ROOT),
+        { ...inputs([]), git },
+        tree([]),
+        ROOT,
+        none,
+        ["/repo/.git"],
+      ).map((v) => v.path);
+    const spec = `${revision}:plugin/CONFIGURATION.md`;
+    const show = `"git", "--no-replace-objects", "show", "${spec}", "--"`;
+    const covered = [
+      show,
+      `"git", "--no-replace-objects", "cat-file", "blob", "${spec}"`,
+    ];
+    for (const argv of covered) expect(run(argv, model)).toEqual([]);
+    const reported = [
+      // Without the model.
+      [show, undefined],
+      // Replace refs could change what it reads.
+      [`"git", "show", "${spec}", "--"`, model],
+      // An abbreviation resolves against the current object database.
+      [
+        `"git", "--no-replace-objects", "show", "760af669d646:plugin/CONFIGURATION.md", "--"`,
+        model,
+      ],
+      // Another full commit, at the declared path.
+      [
+        `"git", "--no-replace-objects", "show", "0123456789abcdef0123456789abcdef01234567:plugin/CONFIGURATION.md", "--"`,
+        model,
+      ],
+      [
+        `"git", "--no-replace-objects", "show", "origin/main:plugin/CONFIGURATION.md", "--"`,
+        model,
+      ],
+      [
+        `"git", "--no-replace-objects", "show", "${revision}:plugin/README.md", "--"`,
+        model,
+      ],
+      // Options that change how git reads, at the declared commit and path.
+      [
+        `"git", "--no-replace-objects", "show", "--textconv", "${spec}", "--"`,
+        model,
+      ],
+      [
+        `"git", "--no-replace-objects", "show", "${spec}", "--", "plugin"`,
+        model,
+      ],
+      [
+        `"git", "--no-replace-objects", "cat-file", "--textconv", "${spec}"`,
+        model,
+      ],
+      [
+        `"git", "-C", "/other", "--no-replace-objects", "show", "${spec}", "--"`,
+        model,
+      ],
+      [
+        `"git", "--no-replace-objects", "-c", "core.attributesFile=/x", "show", "${spec}", "--"`,
+        model,
+      ],
+      [`"git", "--git-dir", "/other/.git", "show", "${spec}", "--"`, model],
+      // A model whose revision is not a full commit id.
+      [
+        `"git", "--no-replace-objects", "show", "760af669d646:plugin/CONFIGURATION.md", "--"`,
+        { ...model, revision: "760af669d646" },
+      ],
+    ] as const;
+    for (const [argv, git] of reported)
+      expect({ argv, paths: run(argv, git) }).toEqual({
+        argv,
+        paths: ["<git dir>/HEAD"],
+      });
+  });
+
+  test("a read is covered only when the trace shows every argument of its git", () => {
+    const revision = "760af669d64643a486cc4315aa521cc6b83f3087";
+    const model = { revision, paths: ["plugin/CONFIGURATION.md"] };
+    const spec = `${revision}:plugin/CONFIGURATION.md`;
+    const run = (argv: string) =>
+      auditTrace(
+        parseTrace(
+          [
+            `1 execve("/usr/bin/git", [${argv}], 0x1 /* 1 var */) = 0`,
+            `1 openat(AT_FDCWD</repo>, "/repo/.git/HEAD", O_RDONLY) = 3`,
+          ].join("\n"),
+          ROOT,
+        ),
+        { ...inputs([]), git: model },
+        tree([]),
+        ROOT,
+        none,
+        ["/repo/.git"],
+      );
+    const read = `"git", "--no-replace-objects", "show", "${spec}", "--"`;
+    // A bracket inside an argument does not end the argument list.
+    expect(run(`${read}, "a]b"`).map((v) => v.path)).toEqual([
+      "<git dir>/HEAD",
+    ]);
+    // An argument list strace cut short is reported, and covers nothing.
+    for (const cut of [`${read}, ...`, `${read}, "plu"...`])
+      expect(run(cut)).toEqual([
+        {
+          path: "",
+          problem:
+            "process 1 started a program whose arguments the trace did not show in full",
+        },
+        {
+          path: "<git dir>/HEAD",
+          problem:
+            "reads git's repository state, which the file model cannot bound",
+        },
+      ]);
+  });
 });
 
 const temps: string[] = [];

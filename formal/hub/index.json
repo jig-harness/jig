@@ -1402,12 +1402,12 @@
       "kind": "merge.send",
       "version": 1,
       "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
-      "specSha256": "d8bd4c9e87731a4aa2ad90a49a39ed557acbe434bf7bd23203b20c2c28048bae",
+      "specSha256": "c89a93d8c1f192f4c35a7c53353b59fceb0f5517ad5ec3dc6ffd7fa004ea60e1",
       "risk": "D",
       "disposition": "not-modeled",
       "rules": [],
       "reason": "The dashboard publisher has signed delivery and single-writer interleaving tests.",
-      "unchangedReason": "A host that sends no merges reports its isolation with a separate step that names no repository, so it never enters the signed single-writer consume path."
+      "unchangedReason": "The waiting step only records a reason on a waiting request and the next reservation drops it; a press stays valid when its base moves, but a reservation for the old base sends nothing and the press passes the same signed single-writer reserve and consume checks on the new base before any send."
     },
     {
       "id": "OP-EXT-01",
@@ -2086,10 +2086,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "6a6a842e06d0e14a24eb585c3b49815f3327414ddcbe8aa2968c32226ddc767a",
+      "specSha256": "07fa3a20c8d81eb40a2a9ed1e7230985b3a3cda6d85d29995dda349508e14e67",
       "disposition": "modeled",
       "rules": ["source-intake"],
-      "unchangedReason": "Viewer row timing is optional and its HTTP profile leaves source-binding models unchanged"
+      "unchangedReason": "Viewer row timing, model and repair rounds are optional and their HTTP opt-ins leave source-binding models unchanged"
     },
     {
       "id": "OP-VIEW-01",
@@ -2280,11 +2280,11 @@
       "version": 1,
       "risk": "D",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "8f9efb42fca38a2b7abf577833fc46b64970c5e3349e2c630a6a3900e3732d2a",
+      "specSha256": "b9f5f4f35e720073741f3705b49b64518db531557d8843435595a72dd5f9fa90",
       "disposition": "not-modeled",
       "rules": [],
       "reason": "Post-cutover extension: the matrix defers its checks until the extension is built.",
-      "unchangedReason": "The response is a read of scoped records and bounded presentation. It adds no effect admission transition."
+      "unchangedReason": "The read-only answer leaves the wait reason out for a viewer that did not ask for it; no decision or stored state changes."
     },
     {
       "id": "OP-VIEW-19",

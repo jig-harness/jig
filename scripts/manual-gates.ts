@@ -5,12 +5,16 @@ import { join } from "node:path";
 import { resolveBaseRef } from "../lib/base-ref.ts";
 import { repoFiles } from "../lib/files.ts";
 import { swallow } from "../plugin/shared/errors.ts";
-import { deepestProfile } from "../plugin/shared/change-areas/catalog.ts";
+import {
+  deepestProfile,
+  profileOf,
+} from "../plugin/shared/change-areas/catalog.ts";
 import {
   changedFilesFromWorktree,
   defaultGitRunner,
 } from "../plugin/shared/change-areas/resolve.ts";
 import {
+  areasOf,
   MAX_TEST_COMMAND_PATHS_LENGTH,
   outermost,
   ownTestDirs,
@@ -59,19 +63,27 @@ function manualSelection(
   if (!files.length)
     return { full: true, reason: `no changes against ${base}` };
   const doc = validDocument(root);
+  const deepest = deepestProfile(doc);
+  // The planner derives its checks from the declared profiles and throws
+  // without one; keep the run full and name that reason before planning.
+  if (deepest === undefined)
+    return { full: true, reason: "the catalog declares no validation profile" };
   const { validation, unmatched } = manualPlanChange(files, doc);
   if (unmatched.length)
     return { full: true, reason: "the change has paths outside the catalog" };
-  const deepest = deepestProfile(doc);
-  if (deepest !== undefined && selectsDeepest(validation, doc))
-    return {
-      full: true,
-      reason: `the change selects the ${deepest} profile`,
-    };
-  const documentationOnly = (file: string) =>
-    manualPlanChange([file], doc).validation.profiles.every(
-      (profile) => profile === "docs",
-    );
+  if (selectsDeepest(validation, doc))
+    return { full: true, reason: `the change selects the ${deepest} profile` };
+  // Each executable file is judged by the areas its own paths match, the
+  // same direct ownership the untested-file rule reads: a generator's source
+  // seeds its area for the generator's check, not as the file's test owner.
+  // An executable with no direct owner also needs the full run.
+  const documentationOnly = (file: string) => {
+    const owners = areasOf(file.replaceAll("\\", "/"), doc);
+    return owners.every((id) => {
+      const area = doc.areas[id];
+      return area !== undefined && profileOf(area, doc) === "docs";
+    });
+  };
   if (
     files.some(
       (file) =>

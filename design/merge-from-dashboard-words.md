@@ -29,6 +29,7 @@ Its message starts with "Switched on by Kit until 27 Dec." for the switch or
 | **Stage of a wish** | | | |
 | `waiting`, switch | Auto-merge on | Waiting for, then the reasons below | Merge when ready · On |
 | `waiting`, single press | In line | Waiting for the previous merge. An agent will check this commit next. | Cancel merge |
+| `waiting` with a host's reason | Held up | The reason in a short sentence and what to do, e.g. "A branch rule on GitHub is not met yet: a review, a check or an update from the base. Open the pull request on GitHub to see which." · A reason the page doesn't know names it and the host. | Cancel merge |
 | `checking` | Checking | An agent is checking b3af109. If it passes, it merges automatically. | Cancel check, or the switch |
 | `sending` · | In line | Next to merge. b3af109 is about to be sent. | Cancel merge, or the switch |
 | `verifying` | Checking GitHub | The merge may have been sent. Checking GitHub. | None |

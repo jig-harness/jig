@@ -19,7 +19,7 @@ import type {
   ThreadTarget,
 } from "./effects.ts";
 import { attemptBranch } from "@jig/protocol/attempt-branch";
-import { prepareGuarded, requireUnguarded } from "./dashboard-preview.ts";
+import { prepareGuarded } from "./dashboard-preview.ts";
 import {
   carryFollowup,
   prepareFollowup,
@@ -65,7 +65,10 @@ import {
   checkRoundBase,
   observePush,
   pushPrepared,
+  requireApprovedHead,
   requireRoundHead,
+  unaskedRecheck,
+  workflowPushProblem,
 } from "./push.ts";
 import {
   ApprovalEnded,
@@ -332,17 +335,12 @@ export function createPublisher(options: PublisherOptions) {
   }
 
   /** Unasked replies also check policy at handover. */
-  function recheckOf(prepared: Prepared, headSha: string) {
-    if (prepared.followup || !settings.approval || asks(prepared))
-      return undefined;
-    const services = places(prepared.repo);
-    return async () => {
-      await inTurn(prepared.repo, () =>
-        requireUnguarded(services.git, prepared),
-      );
-      await requireRoundComparison(prepared, headSha, services);
-    };
-  }
+  const recheckOf = (prepared: Prepared, headSha: string) =>
+    prepared.followup || !settings.approval || asks(prepared)
+      ? undefined
+      : unaskedRecheck(prepared, headSha, places(prepared.repo), (run) =>
+          inTurn(prepared.repo, run),
+        );
 
   const push = (
     work: Work,
@@ -356,6 +354,7 @@ export function createPublisher(options: PublisherOptions) {
       now,
       checkUnguarded: settings.approval && !asks(prepared),
       decision,
+      settings,
     });
 
   async function openPull(work: Work, prepared: Prepared, recovering = false) {
@@ -375,7 +374,7 @@ export function createPublisher(options: PublisherOptions) {
         )
           throw person(publicationRefusals["another-pull"]);
       }
-      await approvedHead(request.claim, prepared);
+      await requireApprovedHead(request.claim, prepared, places(prepared.repo));
     };
     const proof = await carryOut(
       work,
@@ -412,21 +411,6 @@ export function createPublisher(options: PublisherOptions) {
       recovering ? check : undefined,
     );
     return Number((proof as { forgeRecordId?: string }).forgeRecordId);
-  }
-
-  async function approvedHead(claim: PublicationClaim, prepared: Prepared) {
-    const { git, forge } = places(prepared.repo);
-    const defaultBranch = await forge.defaultBranch();
-    if (
-      prepared.branch === defaultBranch ||
-      prepared.baseBranch !== (claim.baseBranch ?? defaultBranch) ||
-      !(await git.head(prepared.baseBranch))
-    )
-      throw person(publicationRefusals["base-changed"]);
-    const head = await git.head(prepared.branch);
-    if (!head) throw person(publicationRefusals["branch-absent"]);
-    if (head !== prepared.commit)
-      throw person(publicationRefusals["branch-moved"]);
   }
 
   /** One answer to a thread, or false when GitHub or the hub refuses it. The
@@ -600,14 +584,21 @@ export function createPublisher(options: PublisherOptions) {
     pause: Work["pause"],
     prepared: Prepared,
   ) {
+    const blocked = await workflowPushProblem(
+      request.claim,
+      prepared,
+      settings,
+      places(prepared.repo).git,
+    );
     const result = proposalResult(
       request,
       prepared,
-      asks(prepared),
+      !blocked && asks(prepared),
       settings.dashboardApproval,
     );
     await pause.answered(() => options.report(result));
     request.proposed?.();
+    if (blocked) throw person(blocked);
   }
 
   async function approved(
@@ -840,7 +831,9 @@ export function createPublisher(options: PublisherOptions) {
               pullRequest: await openPull(work, prepared),
             };
           }
-          await pause.answered(() => approvedHead(claim, prepared));
+          await pause.answered(() =>
+            requireApprovedHead(claim, prepared, places(prepared.repo)),
+          );
           for (;;) {
             const push = savedApproval(claim, publication, history())?.push;
             if (push?.step === "applied" && push.reported) break;
@@ -859,7 +852,9 @@ export function createPublisher(options: PublisherOptions) {
             );
             await recover();
             await unobstructed(work);
-            await pause.answered(() => approvedHead(claim, prepared));
+            await pause.answered(() =>
+              requireApprovedHead(claim, prepared, places(prepared.repo)),
+            );
           }
           return {
             state: "published",

@@ -675,9 +675,10 @@ report states its verdict; and the default-harness ruling is recorded.
 
 Next starts with delegated merge. Then come what lets a
 second team adopt Jig, including a reference reviewer and the hub for a
-team on several hosts. The hub brings the line to a team's chat. Then come
-work that arrives complete, reviews that catch what gates cannot, doctrine,
-measurement and tooling for the developer machine.
+team on several hosts. Then come work that arrives complete and the
+features for teams, after which the hub brings the line to a team's chat.
+Then come reviews that catch what gates cannot, doctrine, measurement and
+tooling for the developer machine.
 
 ### 9. Delegated merge (`pull_requests.merge: auto-on-converged`)
 
@@ -836,50 +837,6 @@ unfinished follow-ups, the portability gate passes, and the 50-host load
 test passes on the process adapter. From the claims wave a stopped hub
 also suspends the non-repeatable owner duties a host cannot do without its
 lease, the one exception to a host working as it does today.
-
-### 54. The line in a team's chat
-
-The dispatcher tells a person what needs them on an Orca workspace card,
-and the dashboard shows it to whoever opens it, so a team that works in a
-chat tool learns that a pull request is ready to merge, or that a decision
-waits on it, only when someone looks; answering, asking where work stands
-or starting an item needs a terminal. [design/chat.md](chat.md) has how it
-works and
-[ADR-0022](../docs/adr/ADR-0022-a-chat-bridge-turns-a-click-into-one-request.md)
-the decision. What it will build, Slack first, other chat tools behind the
-same seams: notification channels, a port the tick sends each cause
-through, with today's Orca card as one channel and a suppression record
-per channel, notices staying an owner duty of the host; a Slack channel
-that posts ready to merge with its link and merge command, each framed
-decision with its options and copy lines, each stop only a person settles
-and the host's faults, in one thread per piece of work whose top message
-shows the board's column and whose replies are edited when their cause is
-settled anywhere, with channels, mentions, direct messages, quiet hours
-that hold mentions, and a daily digest; a chat bridge over Socket Mode
-that checks the chat user's workspace, mapping and write permission and
-turns a click on an option, an Answer in words form or a `/jig` command
-(`ask`, `needs`, `status`, `pickup`, `drive`, `hold`, `release`, and on a
-host `pause`, `resume`, `stop`) into one request through `jig send`'s
-writers, run as `jig chat serve` on a host that is not enrolled, posting
-under the host's credential, or inside the hub, posting under the bridge's
-own forge app identity that a repository lists and naming the person each
-chat user linked with `/jig link`; buttons under structured answers'
-guarded pick, none for the attested classes until the hub's bridge on a
-machine that runs no pass is accepted as proof that a person answered; and
-the Slack app's manifest, `jig chat setup` and
-`jig chat doctor`. Merging from the chat and a drive's mailbox through the
-hub are left out. One pull request per step, in the design's order; the
-hub's placement waits on the hub's first stage and the cross-host commands
-on its third (item 49).
-
-Done when, on a host with Slack configured, a parked drive posts its
-decision into its pull request's thread, a click on an option re-arms the
-drive with that choice and edits the reply to answered, an answer typed on
-the pull request instead edits the reply the same way, the pull request
-becoming ready posts one reply and moves the thread's top message to ready
-to merge, and `/jig ask` on the pull request answers with `jig ask`'s card;
-and, through a hub, an answer clicked in the chat is read by the host's
-re-arm as the linked person's.
 
 ### 62. Event-driven reactive remediation: [watched workflow](../GLOSSARY.md#watched-workflow) failures to draft fix or framed runbook
 
@@ -1063,6 +1020,53 @@ and regaining hub connectivity, sees their own host's `fleet`/`machine`
 capacity alongside shared `public` work on `/feed` without seeing any peer's
 private host, and `scripts/check-portability.ts`, `scripts/check-records-registry.ts`,
 listener-isolation checks, and planted-secret telemetry tests all pass.
+
+### 54. The line in a team's chat
+
+The dispatcher tells a person what needs them on an Orca workspace card,
+and the dashboard shows it to whoever opens it, so a team that works in a
+chat tool learns that a pull request is ready to merge, or that a decision
+waits on it, only when someone looks; answering, asking where work stands
+or starting an item needs a terminal. [design/chat.md](chat.md) has how it
+works and
+[ADR-0022](../docs/adr/ADR-0022-a-chat-bridge-turns-a-click-into-one-request.md)
+the decision. What it will build, Slack first, other chat tools behind the
+same seams: notification channels, a port the tick sends each cause
+through, with today's Orca card as one channel and a suppression record
+per channel, notices staying an owner duty of the host; a Slack channel
+that posts ready to merge with its link and merge command, each framed
+decision with its options and copy lines, each stop only a person settles
+and the host's faults, in one thread per piece of work whose top message
+shows the board's column and whose replies are edited when their cause is
+settled anywhere, with channels, mentions, direct messages, quiet hours
+that hold mentions, and a daily digest; a chat bridge over Socket Mode
+that checks the chat user's workspace, mapping and write permission and
+turns a click on an option, an Answer in words form or a `/jig` command
+(`ask`, `needs`, `status`, `pickup`, `drive`, `hold`, `release`, and on a
+host `pause`, `resume`, `stop`) into one request through `jig send`'s
+writers, run as `jig chat serve` on a host that is not enrolled, posting
+under the host's credential, or inside the hub, posting under the bridge's
+own forge app identity that a repository lists and naming the person each
+chat user linked with `/jig link`; buttons under structured answers'
+guarded pick, none for the attested classes until the hub's bridge on a
+machine that runs no pass is accepted as proof that a person answered; and
+the Slack app's manifest, `jig chat setup` and
+`jig chat doctor`. Merging from the chat and a drive's mailbox through the
+hub are left out. It follows the features for teams (item 63, then the
+[teams](https://github.com/jig-harness/jig/issues/3586) and
+[messaging](https://github.com/jig-harness/jig/issues/3588) stage of
+expanding the hosted Hub). One pull request per step, in the design's order;
+the hub's placement waits on the hub's first stage and the cross-host
+commands on its third (item 49).
+
+Done when, on a host with Slack configured, a parked drive posts its
+decision into its pull request's thread, a click on an option re-arms the
+drive with that choice and edits the reply to answered, an answer typed on
+the pull request instead edits the reply the same way, the pull request
+becoming ready posts one reply and moves the thread's top message to ready
+to merge, and `/jig ask` on the pull request answers with `jig ask`'s card;
+and, through a hub, an answer clicked in the chat is read by the host's
+re-arm as the linked person's.
 
 ### 26. `init`: setting a repository up for Jig
 

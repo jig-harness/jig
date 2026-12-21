@@ -46,7 +46,8 @@ import {
   mergeReachable,
 } from "./merge-isolation-inside.ts";
 import { ORDER_KINDS, verdictProblem } from "./orders.ts";
-import { readHandIn } from "./proposal.ts";
+import { cwdGitCommonDir, isCommitSha } from "./patch-check.ts";
+import { handInPatchProblem, readHandIn } from "./proposal.ts";
 import type { OrderName } from "./protocol.ts";
 import { stdio } from "./session.ts";
 import { outliveReaders } from "./stdout.ts";
@@ -240,29 +241,71 @@ async function runHostCommand(
   return run(name, args, place);
 }
 
+function checkHandInExtra(
+  orderKind: OrderName,
+  directory: string,
+  made: import("./artifacts.ts").Collected,
+  commitOrMerge: string | undefined,
+  owedArms: readonly string[],
+): string | undefined {
+  if (commitOrMerge === undefined) return undefined;
+  if (orderKind === "followup.execute")
+    return verdictProblem(commitOrMerge, owedArms, made);
+  if (!made.refs.some((ref) => ref.kind === "patch")) return undefined;
+  const commonDir = cwdGitCommonDir(process.cwd());
+  return commonDir
+    ? handInPatchProblem(
+        orderKind,
+        directory,
+        made,
+        commitOrMerge,
+        commonDir,
+        "/usr/bin/git",
+      )
+    : `not inside a git checkout to check the patch against ${commitOrMerge}`;
+}
+
+function validHandInExtra(
+  kind: OrderName,
+  commitOrMerge: string | undefined,
+  owedArms: readonly string[],
+): boolean {
+  if (commitOrMerge === undefined) return true;
+  if (kind === "followup.execute") return true;
+  return (
+    "patch" in ORDER_KINDS[kind].artifacts &&
+    owedArms.length === 0 &&
+    isCommitSha(commitOrMerge)
+  );
+}
+
 const COMMANDS: Readonly<
   Record<string, (args: readonly string[]) => number | Promise<number>>
 > = {
   stdio: () => stdio(place()),
-  "check-handin": ([kind, directory, mergeSha, ...owedArms]) => {
+  "check-handin": ([kind, directory, commitOrMerge, ...owedArms]) => {
     if (
       !kind ||
       !directory ||
       !Object.hasOwn(ORDER_KINDS, kind) ||
-      (mergeSha !== undefined && kind !== "followup.execute")
+      !validHandInExtra(kind as OrderName, commitOrMerge, owedArms)
     )
       return refused(
         refuse(
           "invalid-request",
-          "usage: jig check-handin <order-kind> <output-directory> [<merge-sha> <owed-arm>...]",
+          "usage: jig check-handin <order-kind> <output-directory> [<commit> | <merge-sha> <owed-arm>...]",
         ),
       );
-    const checked = readHandIn(kind as OrderName, directory);
+    const orderKind = kind as OrderName;
+    const checked = readHandIn(orderKind, directory);
     if (!checked.ok) return refused(checked);
-    const problem =
-      mergeSha === undefined
-        ? undefined
-        : verdictProblem(mergeSha, owedArms, checked.value.made);
+    const problem = checkHandInExtra(
+      orderKind,
+      directory,
+      checked.value.made,
+      commitOrMerge,
+      owedArms,
+    );
     if (problem !== undefined)
       return refused(refuse("proposal-mismatch", problem));
     print("Hand-in format is valid.");

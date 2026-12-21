@@ -222,13 +222,14 @@ export async function rehearseRestore(
   );
   if (!current.ok) diagnose(ports.onFailure, current.code);
   const expectedFence = verified(current);
-  verified(
-    await rehearseRecovery(storage, {
-      ...ports,
-      expectedFence,
-      reason: "restore",
-    }),
-  );
+  const result = await rehearseRecovery(storage, {
+    ...ports,
+    expectedFence,
+    reason: "restore",
+  });
+  // Another start opened the log meanwhile: the database is not at fault.
+  if (!result.ok && result.code === "stale-fence") throw Refusal.busy(result);
+  verified(result);
 }
 
 const failures =

@@ -49,6 +49,7 @@ import {
 import { guarded } from "../../../../../../plugin/shared/outbound/hold.ts";
 import {
   graphqlPublication,
+  ManagedPublication,
   publicationRefusal,
 } from "../../../../../../plugin/shared/outbound/publication.ts";
 import { retryRead } from "../../../../../../plugin/shared/outbound/retry.ts";
@@ -100,6 +101,7 @@ export class GitHubApiError extends OutboundError implements RetryAfter {
     opts: {
       code?: FailureClass;
       data?: unknown;
+      cause?: unknown;
       account?: string | undefined;
       until?: number | null;
       sent?: boolean;
@@ -341,6 +343,9 @@ async function ghOnce(
     },
   );
   if (cancelled(signal)) return abortedError(signal, true);
+  const refusal = r.held?.cause;
+  if (refusal instanceof ManagedPublication)
+    return managedError(refusal.message, repository);
   return ghRunAnswer(r, currentMs() - began);
 }
 
@@ -563,10 +568,24 @@ function receivedCutAnswer(
   return cutAnswer(named?.failure ?? status, bound);
 }
 
+/** The guard stopped the request before it was sent. */
+function managedError(
+  reason: string,
+  repository: string | null,
+): GitHubApiError {
+  return unsent(
+    new GitHubApiError(reason, {
+      code: "unauthorized",
+      cause: new ManagedPublication(reason, repository),
+    }),
+  );
+}
+
 /** `send`'s answer, or the refusal of a document that writes where that may not be done; then nothing is sent. */
 async function ifProven(
   payload: Payload,
   signal: AbortSignal,
+  repository: string | null,
   send: () => Promise<Posted>,
 ): Promise<Posted> {
   const publishes = graphqlPublication(payload.query, payload.variables, {
@@ -581,7 +600,10 @@ async function ifProven(
   return refusal === null
     ? send()
     : {
-        answer: new GitHubApiError(refusal.reason, { code: "unauthorized" }),
+        answer:
+          refusal.managedTarget === true
+            ? managedError(refusal.reason, repository)
+            : new GitHubApiError(refusal.reason, { code: "unauthorized" }),
         headers: null,
         text: "",
       };
@@ -691,6 +713,10 @@ async function governedPost(
     return unsent(abortedError(bound));
   }
   const { answer, headers, text } = await post();
+  if (answer instanceof GitHubApiError && unsentAnswers.has(answer)) {
+    governance.release(admitted.sentAt);
+    return answer;
+  }
   const failure = failureOfAnswer(answer);
   const until = governance.observe(headers, text, failure, admitted.sentAt);
   return until === null || !(answer instanceof GitHubApiError)
@@ -707,12 +733,13 @@ export function httpTransport(
   token: string,
   fetchImpl: typeof fetch = fetch,
   env: Record<string, string | undefined> = process.env,
+  home: string | null = null,
 ): GitHubTransport {
   if (!url.startsWith("https://") && !LOOPBACK.test(url))
     throw new GitHubApiError(
       `JIG_GITHUB_GRAPHQL_URL must be an https address, or http on a loopback address (got ${url})`,
     );
-  return (query, variables, signal, idempotent = false) =>
+  return (query, variables, signal, idempotent = false, target) =>
     call(
       (bound, deadlineAt) => {
         const governance = httpsGovernance(token, env);
@@ -731,15 +758,19 @@ export function httpTransport(
             governedPost(
               governance,
               () =>
-                ifProven({ query, variables }, bound, () =>
-                  postOnce(
-                    fetchImpl,
-                    url,
-                    token,
-                    { query, variables },
-                    bound,
-                    observation,
-                  ),
+                ifProven(
+                  { query, variables },
+                  bound,
+                  requestRepository(variables, target ?? home),
+                  () =>
+                    postOnce(
+                      fetchImpl,
+                      url,
+                      token,
+                      { query, variables },
+                      bound,
+                      observation,
+                    ),
                 ),
               bound,
               deadlineAt,
@@ -770,7 +801,7 @@ export function defaultTransport(
       "JIG_GITHUB_GRAPHQL_URL is set, so GH_TOKEN or GITHUB_TOKEN must hold a token for it",
       { code: "unauthorized" },
     );
-  return httpTransport(url, token, fetch, env);
+  return httpTransport(url, token, fetch, env, home);
 }
 
 /**

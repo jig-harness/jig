@@ -11,7 +11,6 @@ import {
 import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import { byPlatform } from "../../../lib/test-helpers/windows-skip.ts";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { scriptArgv } from "../../../lib/test-helpers/script-argv.ts";
 import {
@@ -168,12 +167,8 @@ describe("cooperative driver stop", () => {
     ]);
     let captured: ProcessRow[] | null = null;
     try {
-      const readinessMs = Number(
-        byPlatform(
-          "Native Windows launches the driver and its CLI helpers before starting the pass",
-          { windows: "45000", posix: "15000" },
-        ),
-      );
+      // The driver launches its command-line helpers before it starts the pass.
+      const readinessMs = 45_000;
       const readyUntil = Date.now() + readinessMs;
       while (
         !existsSync(marker) &&

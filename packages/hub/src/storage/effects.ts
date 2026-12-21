@@ -44,6 +44,7 @@ import {
   withinFollowup,
 } from "./followup.ts";
 import { grantContinues } from "./enrollment-records.ts";
+import { editedIssueAdmits, startWithdrawn } from "./edited-issue.ts";
 import { madeEffect } from "./publication.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import {
@@ -156,9 +157,10 @@ export function enrollmentEnded(
 function readyAttempt(
   db: Queries,
   input: EffectAttempt,
-  target?: EffectTarget,
+  target: EffectTarget,
+  pickupLabels: readonly string[],
 ) {
-  const publishing = target && publishes(input.workId, target);
+  const publishing = publishes(input.workId, target);
   const attempt = first<{
     expires_ms: bigint;
     grant_rev: bigint;
@@ -179,9 +181,7 @@ function readyAttempt(
   if (
     !attempt ||
     (attempt.boot !== input.boot &&
-      (!target ||
-        !publishing ||
-        !canTakeOver(db, input, target, attempt.proposal)))
+      (!publishing || !canTakeOver(db, input, target, attempt.proposal)))
   )
     return conflict("lease-lost");
   // A successor holds publication authority only. It cannot run the worker,
@@ -194,13 +194,33 @@ function readyAttempt(
       : !grantContinues(db, input, attempt.grant_rev)
   )
     return grantStale;
-  const evidence = currentAttemptEvidence(
+  const { workId, attempt: number, expectedEvidenceRevision, nowMs } = input;
+  /** An edit of the issue after the agent finished leaves its result standing,
+   * a withdrawn start does not. */
+  const resultEvidence = (found: ReturnType<typeof currentAttemptEvidence>) => {
+    if (found === "unread") return found;
+    if (startWithdrawn(db, workId, number)) return "stale";
+    if (found === "current") return found;
+    return editedIssueAdmits(
+      db,
+      workId,
+      number,
+      expectedEvidenceRevision,
+      nowMs,
+      pickupLabels,
+    )
+      ? "current"
+      : "stale";
+  };
+  const strict = currentAttemptEvidence(
     db,
-    input.workId,
-    input.attempt,
-    input.expectedEvidenceRevision,
-    input.nowMs,
+    workId,
+    number,
+    expectedEvidenceRevision,
+    nowMs,
   );
+  const finished = publishesChange(target) && attempt.proposal !== null;
+  const evidence = finished ? resultEvidence(strict) : strict;
   if (evidence !== "current")
     return conflict(
       evidence === "unread" ? "evidence-unread" : "stale-evidence",
@@ -208,12 +228,15 @@ function readyAttempt(
   return { ok: true, attempt } as const;
 }
 
+/** The one push of a change, and the draft that shows it. */
+const publishesChange = (target: EffectTarget) =>
+  opensPullRequest(target) || isGitPushTarget(target);
+
 /** What publishes a recorded result: the one push and the draft of an issue, or
  * the push, the answers to the review and the tracker writes of a pull request.
  * The tracker writes of an issue belong to its claim instead. */
 const publishes = (workId: string, target: EffectTarget) =>
-  opensPullRequest(target) ||
-  isGitPushTarget(target) ||
+  publishesChange(target) ||
   (workId.startsWith("pull:") &&
     (!!threadWrite(target) || isTrackerWrite(target)));
 
@@ -699,7 +722,10 @@ export function effectOperations(
   instanceId: string,
   sign: SignUnderFence,
   now: () => number,
+  pickupLabels: readonly string[] = [],
 ) {
+  const ready = (tx: Queries, input: EffectAttempt, target: EffectTarget) =>
+    readyAttempt(tx, input, target, pickupLabels);
   const issuable = new WeakSet<AdmissionReceipt>();
   return {
     reserveEffect(
@@ -769,7 +795,7 @@ export function effectOperations(
           if (!checked.ok) return checked;
           if (checked.replay.kind === "prior")
             return replayReservation(checked.replay.outcome);
-          const current = readyAttempt(tx, input, target);
+          const current = ready(tx, input, target);
           if (!current.ok) return current;
           if (
             !publicationMatches(
@@ -874,7 +900,7 @@ export function effectOperations(
         if (!checked.ok) return checked;
         const { effect } = checked;
         const target = parseStoredJson(effect.target_body) as EffectTarget;
-        const current = readyAttempt(tx, input, target);
+        const current = ready(tx, input, target);
         if (!current.ok) return current;
         const targetRefusal = checkAdmissionTarget(
           tx,

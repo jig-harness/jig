@@ -44,6 +44,8 @@ import {
   claimLinearIssue,
   observeLinearClaim,
   undoLinearClaim,
+  workerMayHaveStarted,
+  writtenClaim,
 } from "./linear-claim.ts";
 import { ProgramFailed, ToolFailed } from "./process.ts";
 import { roundOf } from "./round.ts";
@@ -264,12 +266,15 @@ export function hostEffects(
           }
         },
         async undoClaim(grant, record, ended, why) {
-          if (record.revision === undefined) return;
           const { workId, attempt } = grant;
+          const tries = ledger.history(workId, attempt);
+          const written = writtenClaim(record, tries);
+          if (written.revision === undefined || workerMayHaveStarted(tries))
+            return;
           const left = await undoLinearClaim(
             settings,
             grant,
-            record,
+            written,
             ended,
             why,
           );
@@ -279,9 +284,10 @@ export function hostEffects(
             ...left,
           });
         },
-        claim: (offer, grant, signal, record) =>
+        claim: (offer, grant, signal, record, save) =>
           claimLinearIssue({
             ...(record ? { record } : {}),
+            ...(save ? { save } : {}),
             settings,
             offer,
             grant,
