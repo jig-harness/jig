@@ -1,0 +1,162 @@
+// Scope: why an account has no reading, as the host finds it and tells it to
+// the Hub, also to one that does not know the reasons yet.
+import { afterAll, expect, test } from "bun:test";
+import {
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Runner } from "../../packages/dispatcher/src/host/config.ts";
+import { hostHub } from "../../packages/dispatcher/src/host/hub.ts";
+import {
+  CLAUDE_SIGN_IN,
+  openRunners,
+} from "../../packages/dispatcher/src/host/runners.ts";
+import { RequestRefusal } from "../../packages/hub/src/server/refusal.ts";
+import {
+  enrollmentScratch,
+  openHost,
+  openHub,
+} from "./hub-enrollment-fixture.ts";
+
+const scratch = mkdtempSync(join(tmpdir(), "jig-account-reasons-"));
+afterAll(() => rmSync(scratch, { recursive: true, force: true }));
+const { signal } = new AbortController();
+let nowMs = 1_000_000;
+const clock = { now: () => nowMs, sleep: () => Promise.resolve() };
+const RUNNER: Runner = {
+  name: "claude",
+  kind: "claude",
+  model: "claude-opus-5-5",
+  procedure: "do-item",
+  minutes: 5,
+  slots: 1,
+};
+const said = (cause?: string) =>
+  `echo '${JSON.stringify({ schema: "jig-runner-limits/v1", state: "unknown", resetsAtMs: null, reason: "Said so", cause })}'`;
+
+function harness(body: string) {
+  const program = join(scratch, "harness");
+  writeFileSync(program, `#!/bin/sh\n${body}\n`, { mode: 0o700 });
+  return { program, manifestDigest: "", packageDigest: "" };
+}
+
+test("each account says why it has no reading, and a refused sign-in is asked once", async () => {
+  const reads = join(scratch, "reason-reads");
+  writeFileSync(reads, "");
+  const file = join(scratch, "reason-claude.env");
+  writeFileSync(file, `${CLAUDE_SIGN_IN}=fixture-refused\n`, { mode: 0o600 });
+  const claude: Runner = { ...RUNNER, name: "claude", signIn: file };
+  const runners: Runner[] = [
+    claude,
+    { ...RUNNER, name: "codex", kind: "codex", signIn: join(scratch, "cx") },
+    { ...RUNNER, name: "agy", kind: "antigravity" },
+    {
+      ...RUNNER,
+      name: "flat",
+      baseUrl: "https://api.openscale.so/anthropic",
+    },
+    {
+      ...RUNNER,
+      name: "melious",
+      kind: "opencode",
+      baseUrl: "https://api.melious.ai/v1",
+    },
+    { ...RUNNER, name: "strange", baseUrl: "https://notopenscale.so/v1" },
+  ];
+  const seen = openRunners({
+    config: {
+      harness: harness(
+        `echo "$2" >> ${reads}; case "$2" in claude) ${said("not-permitted")};; *) ${said()};; esac`,
+      ),
+      runners,
+    },
+    unitSignIn: {},
+    clock,
+    log: () => undefined,
+    changed: () => undefined,
+  });
+  const why = () =>
+    seen
+      .accountBudgets()
+      .map(({ name, provider, noReading }) => [name, provider, noReading]);
+  const rest = [
+    ["agy", "google", "no-limit-published"],
+    ["flat", "openscale", "no-limit-published"],
+    ["melious", "melious", "no-limit-published"],
+    ["strange", "other", "no-limit-published"],
+  ];
+  expect(why()).toEqual([
+    ["claude", "anthropic", "not-read-yet"],
+    ["codex", "openai", "not-read-yet"],
+    ...rest,
+  ]);
+  const asked = () =>
+    readFileSync(reads, "utf8").split("\n").filter(Boolean).sort();
+  const started = nowMs;
+  try {
+    await seen.refreshBudgets(signal);
+    expect(asked()).toEqual(["claude", "codex"]);
+    expect(why()).toEqual([
+      ["claude", "anthropic", "not-permitted"],
+      ["codex", "openai", "read-failed"],
+      ...rest,
+    ]);
+    nowMs = started + 300_000;
+    await seen.refreshBudgets(signal);
+    expect(asked()).toEqual(["claude", "codex", "codex"]);
+    // Another sign-in in the file may be allowed to.
+    writeFileSync(`${file}.new`, `${CLAUDE_SIGN_IN}=fixture-other\n`, {
+      mode: 0o600,
+    });
+    renameSync(`${file}.new`, file);
+    nowMs = started + 600_000;
+    await seen.refreshBudgets(signal);
+    expect(asked()).toEqual(["claude", "claude", "codex", "codex", "codex"]);
+  } finally {
+    nowMs = started;
+  }
+});
+
+test("a Hub that knows no reasons still gets the slots and the accounts", async () => {
+  using scratch = enrollmentScratch();
+  const tried: string[] = [];
+  await using hub = await openHub(scratch, "old-reasons", {
+    status: (handle) => (input) => {
+      tried.push(JSON.stringify(input.message));
+      if (tried.at(-1)?.includes("noReading"))
+        throw new RequestRefusal("invalid-request");
+      return handle(input);
+    },
+  });
+  const host = openHost(scratch, hub);
+  await host.join();
+  const client = hostHub(host.state, scratch.clock);
+  await client.status({
+    hostSampleSeq: 1,
+    sampledAtMs: scratch.clock.now(),
+    availableSlots: 1,
+    activeAttempts: 0,
+    degraded: false,
+    usableSlots: 1,
+    accountBudgets: [
+      {
+        name: "Gateway",
+        provider: "openscale",
+        shared: false,
+        windows: [],
+        readAtMs: null,
+        limitUntilMs: null,
+        noReading: "no-limit-published",
+      },
+    ],
+  });
+  expect(tried).toHaveLength(2);
+  expect(tried[1]).toContain('"usableSlots":1');
+  expect(tried[1]).toContain("Gateway");
+  expect(client.acceptsExecutionPlace()).toBe(true);
+});

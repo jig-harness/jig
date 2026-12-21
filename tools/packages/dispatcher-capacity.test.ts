@@ -699,8 +699,13 @@ describe.skipIf(noIsolation)("several attempts at once", () => {
         });
         expect(orders(world)).toEqual([]);
         expect(models(world)).toEqual([[workIdOf(21), 1, "claude-sonnet-5-5"]]);
-        await eventually("the Hub's word of it", () => walls(world).length > 1);
-        expect(walls(world)).toEqual([
+        await eventually(
+          "the Hub's word of it",
+          () => walls(world).at(-1)?.length === 1,
+        );
+        // Why the account has no reading may be told on its own, with the same walls.
+        const told = walls(world).map((wall) => JSON.stringify(wall));
+        expect([...new Set(told)].map((wall) => JSON.parse(wall))).toEqual([
           [],
           [{ provider: "codex", state: "exhausted", resetsAtMs }],
         ]);
