@@ -1230,7 +1230,9 @@ directory) — plus `pull_requests.publish.protected_paths` in the committed
 or the default branch when none is recorded). Ordinary regular files inside
 `hooks/` folders below `src/` or `app/` (such as `src/hooks/useAuth.ts`) do not
 wait for approval unless matched by another rule; symbolic links and submodules
-there stay protected. Neither list can read a developer's local
+there stay protected (the publisher checks modes for every changed file, while
+dashboard merge verifies git tree modes on both sides for exemption candidates
+and keeps renamed paths protected). Neither list can read a developer's local
 `core.hooksPath`, so list any custom `core.hooksPath` under `src/` or `app/`,
 and any scripts or action helpers that branch-push workflows execute, in
 `pull_requests.publish.protected_paths` and

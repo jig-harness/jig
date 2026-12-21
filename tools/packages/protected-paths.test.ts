@@ -74,6 +74,7 @@ const PATH_TABLE: readonly PathCase[] = [
   { path: ".HUSKY/pre-push", expected: true, why: ".husky uppercase" },
   { path: "apps/web/.husky/commit-msg", expected: true, why: "nested .husky" },
   { path: ".huskyrc.json", expected: true, why: "husky v4 config" },
+  { path: ".huskyrc-local", expected: true, why: "husky v4 local config" },
   { path: ".HUSKYRC", expected: true, why: "husky v4 config uppercase" },
   {
     path: ".lefthook/pre-commit/check.sh",

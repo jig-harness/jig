@@ -388,7 +388,9 @@ or a path matched by `pull_requests.publish.protected_paths` in
 files inside `hooks/` folders below `src/` or `app/` (such as
 `src/hooks/useAuth.ts` or `apps/web/app/hooks/useSession.tsx`) are not
 protected by the fixed list; symbolic links, submodules, and malformed paths
-there stay protected. Because neither the Hub nor the publisher reads a
+there stay protected (the publisher checks modes for every changed file, while
+dashboard merge verifies git tree modes on both sides for exemption candidates
+and keeps renamed paths protected). Because neither the Hub nor the publisher reads a
 developer's local `core.hooksPath`, repositories that point `core.hooksPath`
 into `src/` or `app/`, or whose branch-push workflows invoke additional scripts
 or local action helper files outside the fixed list, should list them in

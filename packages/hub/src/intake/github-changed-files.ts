@@ -129,6 +129,11 @@ export function exceptionCandidates(
   });
 }
 
+export function isTruncatedTree(answer: unknown, treeId: string): boolean {
+  const tree = object(answer);
+  return tree?.sha === treeId && tree.truncated === true;
+}
+
 export function comparisonTree(answer: unknown, treeId: string) {
   const tree = object(answer);
   if (

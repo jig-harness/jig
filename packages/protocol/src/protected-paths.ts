@@ -62,7 +62,7 @@ const PROTECTED_FILENAMES = new Set([
 const PROTECTED_FILENAME_PATTERNS: readonly RegExp[] = [
   /^\.?lefthook(?:-local)?\.(?:ya?ml|toml|jsonc?)$/,
   /^\.pre-commit-(?:config|hooks)\.ya?ml$/,
-  /^\.huskyrc(?:\..+)?$/,
+  /^\.huskyrc.*$/,
   /^\.?simple-git-hooks\.(?:json|[cm]?js|ya?ml)$/,
 ];
 

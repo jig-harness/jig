@@ -133,8 +133,10 @@ git hook and hook-manager paths (`.git/**`, `.githooks/**`, `.husky/**`,
 (`.claude/**`, `.codex/**`, `.cursor/**`, `.gemini/**`, `.agents/**`,
 `.opencode/**`, and peers), and any `hooks/` directory except proven regular
 files in ordinary source folders below `src/` or `app/` (keeping standard git
-hook names, shell/batch scripts, symlinks, submodules, renames, hidden folders,
-and `plugin/`/`scripts/` ancestors protected). A check verifies that Jig's own
+hook names, shell/batch scripts, symlinks, submodules, hidden folders,
+and `plugin/`/`scripts/` ancestors protected; dashboard merge also keeps
+renamed paths and unverified truncated-tree entries protected, while the
+publisher checks old and new rename paths separately with each path's mode). A check verifies that Jig's own
 list contains the exclusions named in ADR-0030. While the list cannot be read,
 nothing merges.
 

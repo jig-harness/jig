@@ -791,5 +791,12 @@ test.skipIf(!postgresAddress)(
     await run.read();
     expect(run.treeReads).toEqual([BASE_TREE, HEAD_TREE]);
     expect(run.protectedPaths()).toEqual([rootHook, symlinkHook]);
+
+    // A truncated recursive tree with no `!` exclusions keeps source-hook paths
+    // protected rather than withholding merge evidence altogether.
+    run.trees.set(HEAD_TREE, { sha: HEAD_TREE, truncated: true, tree: [] });
+    run.forget();
+    await run.read();
+    expect(run.protectedPaths()).toEqual([rootHook, regularHook, symlinkHook]);
   },
 );

@@ -180,6 +180,21 @@ test("ordinary src/hooks and app/hooks source files publish without approval, wh
       guarded.request(guarded.propose(patch), { baseSha }),
     );
   }
+
+  // Moving a protected hook into src/hooks/ still changes the protected old path.
+  await using movedHook = publisherScratch();
+  movedHook.remote.commit(POLICY, "gates: { command: test }\n");
+  const movedBase = movedHook.remote.commit("hooks/pre-commit", "#!/bin/sh\n");
+  movedHook.remote.git("push", "--quiet", "origin", "main");
+  const movedTop = movedHook.remote.git("rev-parse", "--show-toplevel").trim();
+  mkdirSync(join(movedTop, "src", "hooks"), { recursive: true });
+  movedHook.remote.git("mv", "hooks/pre-commit", "src/hooks/useAuth.ts");
+  const movedPatch = movedHook.remote.git("diff", "--cached", "--binary", "-M");
+  movedHook.remote.git("reset", "--quiet", "--hard", movedBase);
+  await waitsForApproval(
+    movedHook,
+    movedHook.request(movedHook.propose(movedPatch), { baseSha: movedBase }),
+  );
 });
 
 test.each([
