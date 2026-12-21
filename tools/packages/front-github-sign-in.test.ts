@@ -196,6 +196,21 @@ test("another site, an unknown field, a stranger or a front without an App asks 
   expect(hubAsked).toBe(0);
 });
 
+test("a field named like a built-in property is refused, and the front keeps serving", async () => {
+  asked.length = 0;
+  using page = await front();
+  for (const name of ["constructor", "toString", "__proto__"]) {
+    const response = await page.post(
+      "/github/access-token",
+      // A computed name makes even `__proto__` a field of its own.
+      { grant_type: "refresh_token", [name]: "x" },
+    );
+    expect(response.status).toBe(400);
+  }
+  expect((await page.offer()).status).toBe(200);
+  expect(asked).toEqual([]);
+});
+
 test("the page learns whether the front knows the App", async () => {
   for (const [clientId, signIn] of [
     [CLIENT_ID, true],

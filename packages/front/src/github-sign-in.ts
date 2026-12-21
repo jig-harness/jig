@@ -54,7 +54,8 @@ const GITHUB_MS = 15_000;
 /** Where the page asks whether the front knows the App. */
 export const OFFER_PATH = "/github/app";
 
-export const isSignInPath = (path: string): boolean => path in PATHS;
+export const isSignInPath = (path: string): boolean =>
+  Object.hasOwn(PATHS, path);
 
 function reply(answer: ServerResponse, status: number, body: object): void {
   answer.writeHead(status, {
@@ -98,7 +99,10 @@ function formOf(
       fields.length === Object.keys(step).length &&
       fields.every(
         ([name, value]) =>
-          typeof value === "string" && step[name]?.test(value) === true,
+          typeof value === "string" &&
+          // The page chose the name: `constructor` is no field of a step.
+          Object.hasOwn(step, name) &&
+          step[name]?.test(value) === true,
       ),
   );
   return known
