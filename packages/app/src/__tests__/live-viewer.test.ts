@@ -473,8 +473,8 @@ test("a health refresh replaces the summary without losing feed rows", async () 
     expect(state.view?.health.degradedSources).toEqual(["forge"]);
     expect(state.view?.rows.size).toBe(1);
     expect(asked).toEqual([
-      { views: ["work", "merge", "inbox", "health"], limit: 50 },
-      { views: ["health"], limit: 50 },
+      { views: ["work", "merge", "inbox", "health"], limit: 200 },
+      { views: ["health"], limit: 200 },
     ]);
   } finally {
     viewer.dispose();

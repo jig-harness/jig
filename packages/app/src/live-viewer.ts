@@ -91,6 +91,10 @@ const busyText: ReadonlyMap<string, string> = new Map([
 ]);
 // Health carries no rows, so a longer health snapshot is a fault in the reply.
 const healthPages = 20;
+/** The most rows the contract lets one snapshot page carry. The Hub counts
+ * requests per person and minute, so small pages would spend that count on a
+ * few page loads of a long history. */
+const SNAPSHOT_ROWS = 200;
 /** How often the plain list is read again where the Hub serves no feed. */
 const LIST_MS = 5_000;
 /** A session the Hub refuses again at once is not opened again at once. */
@@ -332,7 +336,7 @@ export class LiveViewer {
         "viewer.snapshot",
         {
           views,
-          limit: 50,
+          limit: SNAPSHOT_ROWS,
           ...(cursor === undefined ? {} : { pageCursor: cursor }),
         },
         authority.capabilities,
