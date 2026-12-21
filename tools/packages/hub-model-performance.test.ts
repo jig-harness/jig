@@ -206,7 +206,7 @@ test("a share of few known outcomes is no result, however many attempts there ar
   });
 });
 
-test("the report reads the opened pulls once, not once for each pull", () => {
+test("the report reads the opened pulls once and the tokens of each attempt alone", () => {
   using db = new Database(":memory:");
   migrateHub(db);
   managedPulls(db, 5);
@@ -222,4 +222,12 @@ test("the report reads the opened pulls once, not once for each pull", () => {
   expect(
     queries.filter((query) => query.includes("branch_target")),
   ).toHaveLength(1);
+  // Each attempt finds its own token evidence, not everybody's.
+  const [tokens = ""] = queries.filter((query) => query.includes("token_line"));
+  const plan = db
+    .query<{ detail: string }, string[]>(`EXPLAIN QUERY PLAN ${tokens}`)
+    .all(PULL, "1");
+  expect(plan.map(({ detail }) => detail)).toContainEqual(
+    expect.stringMatching(/^SEARCH o USING INDEX work_history /),
+  );
 });

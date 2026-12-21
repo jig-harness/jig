@@ -98,10 +98,11 @@ const displayModel = (model: string) => (MODEL_ID.test(model) ? model : null);
 
 function observedModels(db: Queries, row: LaunchRow) {
   // The token lines belong to accepted reports for this attempt. Multiple
-  // models are kept together so the run never counts as several attempts.
+  // models are kept together so the run never counts as several attempts. The
+  // cross join makes SQLite start from the attempt, not from every token line.
   return db
     .all<{ model: string }>(sql`SELECT DISTINCT t.model FROM observation AS o
-    JOIN token_line AS t USING(p,source,event_id,revision)
+    CROSS JOIN token_line AS t USING(p,source,event_id,revision)
     WHERE o.p='work' AND o.work_id=${row.work_id} AND o.attempt_no=${row.attempt_no}
     AND o.parent_id IS NULL AND json_extract(o.details,'$.disputedBy') IS NULL
     AND NOT EXISTS (SELECT 1 FROM observation AS n WHERE n.p=o.p AND n.source=o.source
