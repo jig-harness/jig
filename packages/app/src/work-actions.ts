@@ -6,7 +6,7 @@ import { HubActions } from "./hub-actions.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import {
   dispatchFault,
-  hostedIssue,
+  hubDispatchIssue,
   type PersonalWrites,
 } from "./personal-write.ts";
 import { SendPanel } from "./send-panel.ts";
@@ -14,7 +14,7 @@ import { SendPanel } from "./send-panel.ts";
 /** Whether dispatch belongs on this row at all: an issue nobody has started. */
 function isDispatchable(row: ViewerRowUpdate, state: LiveState): boolean {
   if (row.issueKey === undefined || row.prNumber !== undefined) return false;
-  if (!hostedIssue(row))
+  if (!hubDispatchIssue(row))
     return row.workflowState === "queued" || row.workflowState === "backlogged";
   const { authority } = state;
   return (
@@ -47,7 +47,7 @@ export class WorkActions {
     this.#hub.update(state, row);
     this.#writes.lapse();
     const subject = row && this.#writes.dispatchSubject(row);
-    const hosted = row !== undefined && hostedIssue(row);
+    const hosted = row !== undefined && hubDispatchIssue(row);
     const offered =
       row !== undefined &&
       subject !== undefined &&

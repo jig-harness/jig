@@ -105,6 +105,8 @@ const hostedRow: ViewerRowUpdate = (() => {
 
 async function openHosted(options?: {
   locks?: LockManager;
+  row?: ViewerRowUpdate;
+  labelStatus?: string;
   onChange?: (kind: string, payload: unknown) => Promise<unknown>;
 }) {
   const fixture = await writesFixture({
@@ -114,15 +116,25 @@ async function openHosted(options?: {
   fixture.set({
     authority: { ...hello, githubPickupLabel: "jig:hub-pickup" },
   });
-  fixture.hub.row = hostedRow;
-  fixture.rows(hostedRow);
-  fixture.viewer.change = (async (kind: string, payload: unknown) => {
+  const row = options?.row ?? hostedRow;
+  fixture.hub.row = row;
+  fixture.rows(row);
+  fixture.viewer.change = (async (
+    kind: string,
+    payload: unknown,
+    _signal: AbortSignal,
+    onHeaders?: (headers: Headers) => void,
+  ) => {
     calls.push({ kind, payload: payload as Record<string, unknown> });
+    if (options?.labelStatus)
+      onHeaders?.(
+        new Headers({ "X-Jig-Linear-Pickup-Label": options.labelStatus }),
+      );
     if (options?.onChange) return await options.onChange(kind, payload);
     return appliedReply();
   }) as typeof fixture.viewer.change;
   const actions = new WorkActions(fixture.viewer, fixture.writes);
-  actions.update(fixture.state, hostedRow);
+  actions.update(fixture.state, row);
   const confirm = async () => {
     press(actions.root, "Dispatch");
     await until(() => !!find(actions.root, "Confirm dispatch"));
@@ -138,7 +150,7 @@ async function openHosted(options?: {
     });
     writes.bind(hello);
     const panel = new WorkActions(fixture.viewer, writes);
-    panel.update(fixture.state, hostedRow);
+    panel.update(fixture.state, row);
     return { writes, panel };
   };
   return { fixture, actions, calls, confirm, reload };
@@ -460,4 +472,72 @@ test("hosted Dispatch works without an unlocked browser GitHub token and survive
   const next = reload();
   expect(next.panel.root.textContent).toContain("Dispatched by the Hub");
   expect(find(next.panel.root, "Unlock to send")).toBeDefined();
+});
+
+const linearId = "b00757f0-2480-4491-93dc-902ada43d811";
+const linearRow = {
+  ...hostedRow,
+  workflowState: "backlogged" as const,
+  assignee: null,
+  issueKey: "ENG-42",
+  workId: `issue:workspace:team:${linearId}`,
+  issueRef: {
+    trackerInstanceId: "workspace",
+    namespace: "team",
+    issueId: linearId,
+    issueKey: "ENG-42",
+  },
+};
+
+test.each(["confirmed", "unconfirmed"])(
+  "Linear Dispatch uses the Hub without a personal token (%s)",
+  async (labelStatus) => {
+    const row = linearRow;
+    const { fixture, actions, calls, confirm, reload } = await openHosted({
+      row,
+      labelStatus,
+    });
+    try {
+      await confirm();
+      await until(
+        () =>
+          !!fixture.writes.outcome(fixture.writes.dispatchSubject(row)) &&
+          actions.root.textContent.includes(
+            labelStatus === "confirmed"
+              ? "Linear pickup label confirmed"
+              : "could not confirm the Linear pickup label",
+          ),
+      );
+      expect(calls).toMatchObject([
+        { kind: "work.dispatch", payload: { workId: row.workId } },
+      ]);
+      expect(find(actions.root, "Check GitHub")).toBeUndefined();
+      if (labelStatus === "unconfirmed") {
+        const { panel } = reload();
+        expect(panel.root.textContent).toContain(
+          "could not confirm the Linear pickup label",
+        );
+        panel.dispose();
+      }
+    } finally {
+      actions.dispose();
+    }
+  },
+);
+
+test.each([
+  ["effect-forbidden", "still in Linear’s Triage"],
+  ["exclusivity-held", "assigned to it in Linear"],
+  ["work-stopped", "A stop or hold is active"],
+  ["attempt-closed", "closed or already completed"],
+])("a Linear dispatch refused with %s says why", async (code, reason) => {
+  const { fixture, actions, confirm } = await openHosted({ row: linearRow });
+  fixture.viewer.change = () => Promise.reject(new ViewerRefusal(code));
+  try {
+    await confirm();
+    await until(() => actions.root.textContent.includes(reason));
+    expect(actions.root.textContent).toContain(reason);
+  } finally {
+    actions.dispose();
+  }
 });

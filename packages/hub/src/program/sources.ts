@@ -68,6 +68,10 @@ import {
   startSourceSchedule,
   type StoredScope,
 } from "../intake/index.ts";
+import {
+  createLinearPickupLabel,
+  createLinearStartCheck,
+} from "../intake/linear-pickup-label.ts";
 import { startDeliveryRepair } from "../intake/delivery-repair.ts";
 import type { HubAuth, HubHandlers } from "../server/types.ts";
 import { type RecoveredHubStorage, repoPartition } from "../storage/index.ts";
@@ -344,12 +348,13 @@ function mappedLinearSource(
     : undefined;
 }
 
-function buildLinearReader(
+function buildLinearSource(
   source: {
     governed: GovernedDependencies;
     key: string;
     scope: ReturnType<typeof createBoundScope>;
     transport: ReturnType<typeof createGraphqlTransport>["send"];
+    write: ReturnType<typeof createGraphqlTransport>["write"];
     quotaResetAtMs: ReturnType<typeof createGraphqlTransport>["quotaResetAtMs"];
     requestId: typeof randomUUID;
   },
@@ -359,7 +364,7 @@ function buildLinearReader(
   const teamRepositories = new Map(
     Object.entries(linear.teamRepositories ?? {}),
   );
-  return createLinearReader({
+  const reader = createLinearReader({
     ...source,
     organizationId: linear.organizationId,
     ...(teamRepositories.size > 0 ? { teamRepositories } : {}),
@@ -373,6 +378,16 @@ function buildLinearReader(
         }
       : {}),
   });
+  const mapping = mappedLinearSource(github, linear);
+  const labelIssue = linear.pickupLabel
+    ? createLinearPickupLabel(source, linear.organizationId, linear.pickupLabel)
+    : undefined;
+  const issues = mapping && {
+    ...mapping,
+    startOf: createLinearStartCheck(source, linear.organizationId),
+    ...(labelIssue ? { labelIssue } : {}),
+  };
+  return { reader, issues };
 }
 
 function optionalRepoIconStore(
@@ -492,6 +507,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
       key,
       scope,
       transport: transport.send,
+      write: transport.write,
       quotaResetAtMs: transport.quotaResetAtMs,
       requestId: randomUUID,
     };
@@ -544,24 +560,24 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
       ),
       github.repositories,
     );
-  const linearReader =
-    linear &&
-    buildLinearReader(
-      source("linear", KEYS.linear, () => {
-        try {
-          return readToken(linear.tokenFile, 0o600);
-        } catch (error) {
-          onDefect({
-            stage: "read",
-            partition: "work",
-            cause: faultKind(error),
-          });
-          return undefined;
-        }
-      }),
-      github,
-      linear,
-    );
+  const { reader: linearReader, issues: linearIssues } = linear
+    ? buildLinearSource(
+        source("linear", KEYS.linear, () => {
+          try {
+            return readToken(linear.tokenFile, 0o600);
+          } catch (error) {
+            onDefect({
+              stage: "read",
+              partition: "work",
+              cause: faultKind(error),
+            });
+            return undefined;
+          }
+        }),
+        github,
+        linear,
+      )
+    : {};
   const readers = [
     ...(githubReader ? [githubReader] : []),
     ...(linearReader ? [linearReader] : []),
@@ -702,7 +718,6 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
     forgeId: GITHUB_FORGE,
     ...(linear ? { linear } : {}),
   });
-  const linearIssues = mappedLinearSource(github, linear);
   return {
     webhook: createWebhookVerifier({ secrets, nowMs }),
     budgetHealth: githubBudget.health,

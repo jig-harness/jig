@@ -433,11 +433,12 @@ export class LiveViewer {
     kind: N,
     payload: ViewerCalls[N]["request"]["payload"],
     signal: AbortSignal,
+    onHeaders?: (headers: Headers) => void,
   ): Promise<Answer<N>> {
     const csrfToken = this.#authority?.csrfToken;
     if (csrfToken === undefined)
       return Promise.reject(new ViewerRefusal("csrf-failed"));
-    return this.#call(kind, payload, signal, csrfToken);
+    return this.#call(kind, payload, signal, csrfToken, onHeaders);
   }
 
   request(requestId: string, signal: AbortSignal) {
@@ -477,6 +478,7 @@ export class LiveViewer {
     payload: ViewerCalls[N]["request"]["payload"],
     signal: AbortSignal,
     csrfToken?: string,
+    onHeaders?: (headers: Headers) => void,
   ): Promise<Answer<N>> {
     const { authority, phase, scopeEpoch } = this.state;
     const connection = this.#loop;
@@ -492,6 +494,7 @@ export class LiveViewer {
         authority.capabilities,
         active,
         csrfToken,
+        onHeaders,
       );
       active.throwIfAborted();
       if (scopeEpoch !== this.#scopeEpoch) throw new ViewerError("superseded");

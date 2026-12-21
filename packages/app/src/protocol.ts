@@ -215,6 +215,7 @@ export class ViewerProtocol {
     capabilities: readonly string[],
     signal: AbortSignal,
     csrfToken?: string,
+    onHeaders?: (headers: Headers) => void,
   ): Promise<Reply<N>> {
     const [timeoutMs, responseBytes] = limits[kind];
     const id = `r-${randomHex(16)}`;
@@ -230,6 +231,7 @@ export class ViewerProtocol {
     if (csrfToken !== undefined) headers.set("x-jig-csrf", csrfToken);
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
     let status: number | undefined;
+    let answerHeaders: Headers | undefined;
     let asked = false;
     const client = createClient(
       this.#binding,
@@ -238,6 +240,7 @@ export class ViewerProtocol {
         asked = true;
         const response = await this.#transport(wire, headers, deadline);
         status = response.status;
+        answerHeaders = response.headers;
         return boundedBody(response, responseBytes);
       },
       { listener: "auth" },
@@ -257,6 +260,7 @@ export class ViewerProtocol {
       throw refusalOf(answer, unauthorized && csrfToken === undefined);
     if (status === undefined || status < 200 || status >= 300)
       throw new ViewerError(unauthorized ? "unauthorized" : "invalid-reply");
+    if (answerHeaders) onHeaders?.(answerHeaders);
     return answer as Reply<N>;
   }
 }

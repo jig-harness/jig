@@ -26,13 +26,14 @@ import {
   hostGrantMatches,
   parseStoredJson,
   quarantined,
+  trackerPartition,
 } from "./records.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import { type HeldSources, sourceIds } from "./source-bindings.ts";
 import { checkReplay, replayIdentity, saveReplay } from "./replay.ts";
 import { HOLD_LABEL } from "./retry.ts";
 import { sourceItemOperations } from "./source-items.ts";
-import type { SourceTarget } from "./source-model.ts";
+import type { SourceItemView, SourceTarget } from "./source-model.ts";
 import {
   offerEvidenceMatches,
   pickupBlocked,
@@ -130,6 +131,25 @@ function currentEvidenceRevision(
     : itemRevision;
 }
 
+/** A tracker names its states itself, so only their place in the workflow
+ * tells whether the issue is open. */
+function isClosed(item: SourceItemView, tracked: boolean): boolean {
+  if (!tracked) return item.state !== "open";
+  const { workflow, closedAtMs } = item;
+  return closedAtMs !== null || workflow === "done" || workflow === "cancelled";
+}
+
+function checkTrackerQueue({ workflow, assignee, presence }: SourceItemView) {
+  if (workflow === "in-progress" || assignee !== null)
+    return refuse("already-claimed");
+  if (
+    presence.assignee !== "null" ||
+    (workflow !== "queued" && workflow !== "backlogged")
+  )
+    return refuse("work-unavailable");
+  return undefined;
+}
+
 function checkIssueReady(
   tx: Queries,
   terms: OfferTerms,
@@ -141,13 +161,16 @@ function checkIssueReady(
     input.partition,
     input.target,
   );
-  if (!item) return refuse("not-found");
+  if (!item || item.repositoryId !== terms.publishTo.repositoryId)
+    return refuse("not-found");
   if (
     currentEvidenceRevision(tx, terms.workId, item.evidenceRevision) !==
     expectedEvidenceRevision
   )
     return refuse("stale-revision");
-  if (item.state !== "open") return refuse("attempt-closed");
+  const tracked =
+    input.partition !== trackerPartition(terms.publishTo.sourceInstanceId);
+  if (isClosed(item, tracked)) return refuse("attempt-closed");
   const { issueLabels, blockedBy } = item.families;
   if (!issueLabels || issueLabels.coverage === "unknown")
     return refuse("work-unavailable");
@@ -155,6 +178,10 @@ function checkIssueReady(
   if (!blockedBy || blockedBy.coverage === "unknown")
     return refuse("work-unavailable");
   if (pickupBlocked(tx, terms.inputs)) return refuse("effect-forbidden");
+  if (tracked) {
+    const unavailable = checkTrackerQueue(item);
+    if (unavailable) return unavailable;
+  }
   if (!offerEvidenceMatches(tx, input, true)) return refuse("stale-evidence");
   return undefined;
 }

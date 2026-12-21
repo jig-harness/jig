@@ -135,6 +135,8 @@ export function frameReply(
     }),
     bytes,
   };
+  if (reply.linearPickupLabel)
+    frame.headers.set("X-Jig-Linear-Pickup-Label", reply.linearPickupLabel);
   if (reply.clearSession)
     frame.headers.set(
       "Set-Cookie",

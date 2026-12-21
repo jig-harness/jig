@@ -77,6 +77,8 @@ export async function openReads(
     capacity?: number;
     resetAtMs?: number;
     nowMs?: () => number;
+    /** The repository each Linear team's issues belong to. */
+    teamRepositories?: ReadonlyMap<string, string>;
     /** The storage of a whole Hub, in place of one for the reads alone. */
     storage?: RecoveredHubStorage;
   } = {},
@@ -120,6 +122,9 @@ export async function openReads(
     createLinearReader({
       ...source,
       organizationId: WORKSPACE,
+      ...(options.teamRepositories
+        ? { teamRepositories: options.teamRepositories }
+        : {}),
       forge: {
         forgeId: FORGE,
         webOrigin: "https://forge.example",
