@@ -6,8 +6,10 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import { digestOf } from "../../../packages/harness/src/digest.ts";
 import { orderPrompt } from "../../../packages/harness/src/prompt.ts";
 import type { Order } from "../../../packages/harness/src/protocol.ts";
+import { correctionProblem } from "../../../packages/harness/src/refused-handin.ts";
 import { git } from "./git-fixture.ts";
 import { skipsIsolation } from "./isolated-host.ts";
 import {
@@ -87,6 +89,50 @@ describe("order text names the patch commit and workflow right", () => {
       noWorkflowPush: true,
     });
     expect(readOnly).not.toContain(".github/workflows/");
+  });
+
+  test("patchInvalid correction requires a replacement patch and cannot drop it on review.respond", () => {
+    const thread = {
+      threadId: "t1",
+      threadRevision: 2,
+      disposition: "fixed" as const,
+    };
+    const original = {
+      envelope: { threadOutcomes: [thread], summaryOutcomes: [] },
+      decisions: [
+        { kind: "patch" as const, digest: digestOf("old-wrong-patch") },
+      ],
+      patchInvalid: true as const,
+    };
+    const proposal = {
+      schema: "jig-worker-result/v1" as const,
+      summary: "Fixed.",
+      artifacts: [],
+      threadOutcomes: [thread],
+      summaryOutcomes: [],
+    };
+    const dropped = correctionProblem("review.respond", original, proposal, {
+      refs: [],
+      contents: [],
+    });
+    expect(dropped).toMatchObject({
+      ok: false,
+      code: "proposal-mismatch",
+      reason: expect.stringContaining("patch"),
+    });
+    const replaced = correctionProblem("review.respond", original, proposal, {
+      refs: [
+        {
+          artifactId: "p",
+          kind: "patch",
+          relativePath: "fix.patch",
+          digest: digestOf("new-valid-patch"),
+          sizeBytes: 15,
+        },
+      ],
+      contents: [],
+    });
+    expect(replaced).toBeUndefined();
   });
 });
 

@@ -37,6 +37,8 @@ export function tokenIssuer() {
     refusing: undefined as string | undefined,
     /** Leave the token out of the answer. */
     forgets: false,
+    /** Leave permissions out of the answer. */
+    omitPermissions: false,
     /** Runs when a token is made, before the answer says so. */
     made: (() => undefined) as () => Promise<void> | void,
   };
@@ -85,7 +87,10 @@ export function tokenIssuer() {
       const expires_at =
         Temporal.Instant.fromEpochMilliseconds(endsAtMs).toString();
       const permissions =
-        typeof asked === "object" && asked !== null && "permissions" in asked
+        !state.omitPermissions &&
+        typeof asked === "object" &&
+        asked !== null &&
+        "permissions" in asked
           ? (asked as { permissions?: unknown }).permissions
           : undefined;
       return Response.json(

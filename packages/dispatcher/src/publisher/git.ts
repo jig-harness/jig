@@ -45,7 +45,7 @@ export const workflowPaths = (
     ...new Set(
       files.map(({ path }) => path).filter((path) => isWorkflowPath(path)),
     ),
-  ].sort();
+  ].sort((a, b) => a.localeCompare(b));
 
 interface Ended {
   readonly code: number;

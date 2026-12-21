@@ -2338,8 +2338,9 @@ Set it up as root, on the machine that runs the Hub and the dispatcher:
    **Workflow files (`workflows` permission):** The publisher token omits
    `"workflows": "write"` by default, so an installation token cannot alter
    `.github/workflows/`. Beside each renewed token file, `renew-tokens` writes
-   `<file>.permissions` (mode `0600`, holding only the token's end time and
-   granted permissions, with no secret). The host reads that file locally
+   `<file>.permissions` (mode `0600`, holding only the token's end time, a
+   non-secret SHA-256 digest of the token, and the granted permissions, with no
+   secret). The host reads that file locally
    without extra GitHub requests: when `"workflows": "write"` is absent, each
    work order tells the agent it cannot deliver workflow changes, and the
    publisher refuses any proposal that touches `.github/workflows/` before

@@ -1,6 +1,5 @@
 // Scope: check whether the installation's forge token may push changes under
 // `.github/workflows` without spending an extra GitHub API request per run.
-import { createHash } from "node:crypto";
 import {
   closeSync,
   constants,
@@ -12,6 +11,7 @@ import {
   parseToken,
   parseTokenPermissions,
   permissionsFile,
+  tokenDigestOf,
 } from "@jig/protocol/token-file";
 import type { PublicationClaim } from "./proposal.ts";
 import {
@@ -29,9 +29,6 @@ const MAX_CACHED_SCOPES = 256;
 const MAX_NAMED_FILES = 5;
 const oauthScopesByDigest = new Map<string, readonly string[]>();
 
-const tokenDigest = (token: string): string =>
-  createHash("sha256").update(token).digest("hex");
-
 /** Record OAuth scopes observed on an existing GitHub REST response header. */
 export function rememberOAuthScopes(
   token: string,
@@ -42,7 +39,7 @@ export function rememberOAuthScopes(
     .split(",")
     .map((scope) => scope.trim().toLowerCase())
     .filter(Boolean);
-  const key = tokenDigest(token);
+  const key = tokenDigestOf(token);
   if (oauthScopesByDigest.size >= MAX_CACHED_SCOPES) {
     const oldest = oauthScopesByDigest.keys().next().value;
     if (oldest !== undefined) oauthScopesByDigest.delete(oldest);
@@ -87,7 +84,13 @@ export function workflowPushRightForFile(tokenFile: string): WorkflowPushRight {
   const metaRaw = readPrivateOptional(permissionsFile(tokenFile));
   const meta =
     metaRaw === undefined ? undefined : parseTokenPermissions(metaRaw);
-  if (meta && stored.endsAt && meta.endsAt.equals(stored.endsAt)) {
+  const digest = tokenDigestOf(stored.token);
+  if (
+    meta &&
+    stored.endsAt &&
+    meta.endsAt.equals(stored.endsAt) &&
+    meta.tokenDigest === digest
+  ) {
     return meta.permissions.workflows === "write"
       ? { state: "granted" }
       : { state: "missing", kind: "app" };
@@ -95,7 +98,7 @@ export function workflowPushRightForFile(tokenFile: string): WorkflowPushRight {
   if (stored.endsAt !== undefined || stored.token.startsWith("ghs_"))
     return { state: "missing", kind: "app" };
 
-  const scopes = oauthScopesByDigest.get(tokenDigest(stored.token));
+  const scopes = oauthScopesByDigest.get(digest);
   if (scopes !== undefined) {
     return scopes.includes("workflow")
       ? { state: "granted" }

@@ -19,6 +19,7 @@ import {
   parseToken,
   parseTokenPermissions,
   permissionsFile,
+  tokenDigestOf,
   type TokenPermissions,
 } from "../../packages/protocol/src/token-file.ts";
 import { prepareProtocol } from "./hub-server-install.ts";
@@ -119,6 +120,7 @@ test("each file gets a token of its own rights, privately, with its end", async 
     expect(existsSync(`${meta}.next`)).toBe(false);
     const parsedMeta = parseTokenPermissions(readFileSync(meta, "utf8"));
     expect(parsedMeta?.endsAt.epochMilliseconds).toBe(endsAtMs);
+    expect(parsedMeta?.tokenDigest).toBe(tokenDigestOf(token ?? ""));
     expect(parsedMeta?.permissions).toEqual(
       (asked as { permissions?: TokenPermissions }).permissions,
     );
@@ -168,6 +170,50 @@ test("each installation renews its own files, and one that fails leaves the othe
   issuer.refuses = undefined;
   expectSpawnExit(await both.renew(), 0);
   expect(held(hubFile)?.token).toBe(issuer.issued[1]?.token ?? "");
+});
+
+test("sidecar and auxiliary renewal paths cannot collide across token entries", async () => {
+  const dir = join(cwd, crypto.randomUUID());
+  mkdirSync(dir, { mode: 0o700 });
+  const base = join(dir, "publisher");
+  for (const colliding of [`${base}.permissions`, `${base}.lock`]) {
+    const bad = tokenRenewer(cwd, issuer, server.url.href, [
+      {
+        file: base,
+        repositories: ["sample"],
+        permissions: { contents: "write" },
+      },
+      {
+        file: colliding,
+        repositories: ["sample"],
+        permissions: { issues: "read" },
+      },
+    ]);
+    const ran = await bad.renew();
+    expectSpawnExit(ran, 1);
+    expect(ran.stderr.trim()).toBe("invalid-configuration");
+    expect(issuer.issued).toEqual([]);
+  }
+});
+
+test("omitted permissions in GitHub response records empty permissions instead of assuming requested rights", async () => {
+  issuer.omitPermissions = true;
+  const dir = join(cwd, crypto.randomUUID());
+  mkdirSync(dir, { mode: 0o700 });
+  const file = join(dir, "publisher");
+  const single = tokenRenewer(cwd, issuer, server.url.href, [
+    {
+      file,
+      repositories: ["sample"],
+      permissions: { contents: "write", workflows: "write" },
+    },
+  ]);
+  const ran = await single.renew();
+  expectSpawnExit(ran, 0);
+  const meta = parseTokenPermissions(
+    readFileSync(permissionsFile(file), "utf8"),
+  );
+  expect(meta?.permissions).toEqual({});
 });
 
 test("a token file belongs to one installation", async () => {

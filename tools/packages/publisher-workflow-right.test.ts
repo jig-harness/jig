@@ -34,18 +34,20 @@ function workflowPatch(
 function writeAppToken(
   tokenFile: string,
   permissions?: Readonly<Record<string, "read" | "write">>,
+  token = "ghs_installationtoken",
 ) {
   const endsAt = Temporal.Now.instant().add({ hours: 1 });
-  writeFileSync(tokenFile, `ghs_installationtoken\n${endsAt.toString()}\n`, {
+  writeFileSync(tokenFile, `${token}\n${endsAt.toString()}\n`, {
     mode: 0o600,
   });
   if (permissions !== undefined) {
     writeFileSync(
       permissionsFile(tokenFile),
-      permissionsText(endsAt, permissions),
+      permissionsText(token, endsAt, permissions),
       { mode: 0o600 },
     );
   }
+  return endsAt;
 }
 
 test("pickup changing .github/workflows without the workflows right is refused before any push", async () => {
@@ -271,4 +273,20 @@ test("local right checks support OAuth scope cache and publisher.json without ne
     workflows: "write",
   });
   expect(workflowPushMissingFromFile(publisherFile, REPO)).toBe(false);
+
+  // Sidecar bound to a different token with the same endsAt fails closed.
+  const sameEndsAt = writeAppToken(
+    host.tokenFile,
+    { contents: "write", workflows: "write" },
+    "ghs_old_token_with_workflows",
+  );
+  writeFileSync(
+    host.tokenFile,
+    `ghs_new_token_without_workflows\n${sameEndsAt.toString()}\n`,
+    { mode: 0o600 },
+  );
+  expect(workflowPushRightForFile(host.tokenFile)).toEqual({
+    state: "missing",
+    kind: "app",
+  });
 });

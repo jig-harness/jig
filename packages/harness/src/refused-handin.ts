@@ -176,11 +176,10 @@ function keepsDecision(
   patchInvalid?: true,
 ): boolean {
   if (decision.kind === "patch")
-    return (
-      patchInvalid === true ||
-      made.refs.some(
-        ({ kind, digest }) => kind === "patch" && digest === decision.digest,
-      )
+    return made.refs.some(
+      ({ kind, digest }) =>
+        kind === "patch" &&
+        (patchInvalid === true || digest === decision.digest),
     );
   const corrected = made.contents.find(({ kind }) => kind === decision.kind);
   if (decision.value === undefined && corrected === undefined) return true;
