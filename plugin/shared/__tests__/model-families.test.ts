@@ -70,15 +70,60 @@ describe("the known families", () => {
 
 describe("runtimeModel", () => {
   it("gives each runtime the model id the alias names, never the alias", () => {
-    expect(runtimeModel("claude-code", "opus")).toBe("claude-opus-5-5");
-    expect(runtimeModel("claude-code", "sonnet")).toBe("claude-sonnet-5-5");
-    expect(runtimeModel("codex", "sol")).toBe("gpt-6.2-sol");
+    expect(runtimeModel("claude-code", "opus", {})).toBe("claude-opus-5-5");
+    expect(runtimeModel("claude-code", "sonnet", {})).toBe("claude-sonnet-5-5");
+    expect(runtimeModel("codex", "sol", {})).toBe("gpt-6.2-sol");
   });
 
   it("passes a pinned id as written", () => {
-    expect(runtimeModel("claude-code", "claude-opus-5-6")).toBe(
+    expect(runtimeModel("claude-code", "claude-opus-5-6", {})).toBe(
       "claude-opus-5-6",
     );
+  });
+
+  it("gives Claude Code the model its environment's override names for the family", () => {
+    const env = {
+      ANTHROPIC_DEFAULT_OPUS_MODEL: " us.anthropic.claude-opus-x ",
+    };
+    expect(runtimeModel("claude-code", "opus", env)).toBe(
+      "us.anthropic.claude-opus-x",
+    );
+    expect(runtimeModel("claude-code", "sonnet", env)).toBe(
+      "claude-sonnet-5-5",
+    );
+  });
+
+  it.each(["CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX"])(
+    "keeps the alias for the provider to resolve while %s is set, whatever its value",
+    (name) => {
+      for (const value of ["1", "0"])
+        expect(runtimeModel("claude-code", "opus", { [name]: value })).toBe(
+          "opus",
+        );
+      expect(runtimeModel("claude-code", "opus", { [name]: "" })).toBe(
+        "claude-opus-5-5",
+      );
+    },
+  );
+
+  it("prefers the family's override to the provider's own mapping", () => {
+    expect(
+      runtimeModel("claude-code", "haiku", {
+        CLAUDE_CODE_USE_BEDROCK: "1",
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: "provider-haiku",
+      }),
+    ).toBe("provider-haiku");
+  });
+
+  it("leaves a pinned id and other runtimes to the list, whatever the environment says", () => {
+    const env = {
+      CLAUDE_CODE_USE_BEDROCK: "1",
+      ANTHROPIC_DEFAULT_OPUS_MODEL: "provider-opus",
+    };
+    expect(runtimeModel("claude-code", "claude-opus-5-6", env)).toBe(
+      "claude-opus-5-6",
+    );
+    expect(runtimeModel("codex", "sol", env)).toBe("gpt-6.2-sol");
   });
 });
 
@@ -99,8 +144,8 @@ describe("sameModel", () => {
     ["sonnet", "claude-sonnet-5-5-latest"],
     ["claude-3-5-haiku-20241022", "claude-3-5-haiku-latest"],
   ])("reads %s and %s as one model", (a, b) => {
-    expect(sameModel("claude-code", a, b)).toBe(true);
-    expect(sameModel("claude-code", b, a)).toBe(true);
+    expect(sameModel("claude-code", a, b, {})).toBe(true);
+    expect(sameModel("claude-code", b, a, {})).toBe(true);
   });
 
   it.each([
@@ -108,7 +153,15 @@ describe("sameModel", () => {
     ["sonnet", "opus"],
     ["claude-opus-5-5", "claude-opus-5"],
   ])("reads %s and %s as two models", (a, b) => {
-    expect(sameModel("claude-code", a, b)).toBe(false);
+    expect(sameModel("claude-code", a, b, {})).toBe(false);
+  });
+
+  it("reads an alias as the model its provider override names", () => {
+    const env = { ANTHROPIC_DEFAULT_OPUS_MODEL: "provider-opus" };
+    expect(sameModel("claude-code", "opus", "provider-opus", env)).toBe(true);
+    expect(sameModel("claude-code", "opus", "claude-opus-5-5", env)).toBe(
+      false,
+    );
   });
 
   it("reads Codex aliases through Codex's families", () => {

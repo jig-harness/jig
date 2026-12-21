@@ -2,21 +2,13 @@
 import { codexResponsesConfig } from "../../../../../plugin/shared/agent-harness/codex.ts";
 import { join } from "node:path";
 import { isMapping } from "../../../../../plugin/shared/config-layers.ts";
+import { CLAUDE_PROVIDER_SWITCHES } from "../../../../../plugin/shared/model-families.ts";
 import { readBoundedText } from "../driver-report.ts";
 import { attempt, ok } from "../../../../../plugin/shared/outcome.ts";
 import { type Checked, invalid } from "./values.ts";
 import { type Harness, isRoutingVariable } from "./provider-environment.ts";
 
 const SETTINGS_LIMIT = 1024 * 1024;
-
-const CLAUDE_PROVIDER_SWITCHES = new Set([
-  "CLAUDE_CODE_USE_ANTHROPIC_AWS",
-  "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
-  "CLAUDE_CODE_USE_BEDROCK",
-  "CLAUDE_CODE_USE_FOUNDRY",
-  "CLAUDE_CODE_USE_MANTLE",
-  "CLAUDE_CODE_USE_VERTEX",
-]);
 
 type EndpointRefusal = (value: unknown, setting: string) => string | null;
 

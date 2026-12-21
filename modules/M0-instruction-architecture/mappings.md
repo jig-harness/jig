@@ -426,7 +426,7 @@ against the vendor's current lineup and pricing before relying on them.
 | **Strategic** | Claude Opus (`opus`) | Sol (`sol`, `gpt-6.2-sol`) |
 | **Execution** | Claude Sonnet (`sonnet`) | Terra (`terra`, `gpt-6.1-terra`) |
 | **Scout** | Claude Haiku (`haiku`) | Luna (`luna`, `gpt-6-luna`) |
-| **Pin as** | a bare family alias ([below](#family-aliases-and-pins-in-claude-code)) | the undated model name, which points at the current snapshot, never a dated snapshot; where a runtime offers neither, one central name the repository maps to a release in a single place |
+| **Pin as** | a bare family alias in agent and skill metadata ([below](#family-aliases-and-pins-in-claude-code)); a launched CLI is given the id the alias names in Jig's list | the undated model name, which points at the current snapshot, never a dated snapshot; where a runtime offers neither, one central name the repository maps to a release in a single place |
 
 The `jig` plugin keeps these families, each with the model it names today
 and its tier, in one list,
@@ -486,7 +486,11 @@ checked 2026-10; re-check after a CLI upgrade.
   `ANTHROPIC_DEFAULT_OPUS_MODEL`, `ANTHROPIC_DEFAULT_SONNET_MODEL` and
   `ANTHROPIC_DEFAULT_HAIKU_MODEL` (and the equivalent for any other family it
   uses) to the intended releases. That is environment configuration, outside
-  what a repository's roster check can see.
+  what a repository's roster check can see. Jig's own launches follow it: a
+  family alias goes to the CLI as the id Jig's list names, unless the
+  launching environment sets that family's override (its value is given) or a
+  provider switch such as `CLAUDE_CODE_USE_BEDROCK` (the alias is given, for
+  the provider to resolve).
 - **Session model and pinned model.** The model chosen for a session
   (`/model`) runs the session and every skill that neither declares its own
   `model:` nor hands off to a pinned agent. The two ways to pin differ in how

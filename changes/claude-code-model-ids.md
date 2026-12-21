@@ -11,3 +11,8 @@ release: patch
   compares models however each is written (alias, id, dated id or `-latest`),
   so `--pass-model` names a different model only when it really is one. An
   Agent-tool delegation still takes the alias, the only form it accepts.
+- Through a third-party provider Claude Code's own environment still decides:
+  a family's `ANTHROPIC_DEFAULT_<FAMILY>_MODEL` in the environment Jig
+  launches it from is given instead of the id, and with a provider switch
+  such as `CLAUDE_CODE_USE_BEDROCK` set the alias is passed as written, for
+  the provider to resolve.

@@ -5,10 +5,13 @@
  * Jig repository). This is the one place a release updates when a vendor
  * ships a new model under a family.
  *
- * Each runtime is given the model the alias names here, never the alias:
+ * Each runtime is given the model the alias names here, not the alias:
  * Claude Code resolves `sonnet` to whatever its own release calls the latest
- * Sonnet, so an alias would let a client update move a route. A name outside
- * the list passes as written. A family's newer models are classified with it
+ * Sonnet, so an alias would let a client update move a route. Claude Code's
+ * environment still decides where it maps an alias itself (a provider's
+ * `ANTHROPIC_DEFAULT_<FAMILY>_MODEL`, or a third-party provider switch, under
+ * which an Anthropic model id may not exist). A name outside the list passes
+ * as written. A family's newer models are classified with it
  * before its alias names them, so a configuration may pin one to compare it
  * with the model in use.
  */
@@ -39,6 +42,12 @@ export interface RuntimeFamilies {
   takesAlias: boolean;
   /** Whether a delegated agent (Claude Code's Agent tool) takes only a family alias. */
   delegatesByAlias?: boolean;
+  /**
+   * Whether the runtime's own environment can map an alias to a model: Claude
+   * Code's `ANTHROPIC_DEFAULT_<FAMILY>_MODEL`, and its third-party provider
+   * switches, under which a family's model id may not exist.
+   */
+  aliasesFromEnvironment?: boolean;
   families: readonly ModelFamily[];
 }
 
@@ -46,6 +55,7 @@ const MODEL_FAMILIES: Readonly<Record<string, RuntimeFamilies>> = {
   "claude-code": {
     takesAlias: false,
     delegatesByAlias: true,
+    aliasesFromEnvironment: true,
     families: [
       { alias: "haiku", model: "claude-haiku-5-5", tier: "scout" },
       {
@@ -122,15 +132,57 @@ export function familyOfModel(
   );
 }
 
+/** Claude Code's switches to a third-party provider (Bedrock, Vertex AI and others). */
+export const CLAUDE_PROVIDER_SWITCHES: ReadonlySet<string> = new Set([
+  "CLAUDE_CODE_USE_ANTHROPIC_AWS",
+  "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
+  "CLAUDE_CODE_USE_BEDROCK",
+  "CLAUDE_CODE_USE_FOUNDRY",
+  "CLAUDE_CODE_USE_MANTLE",
+  "CLAUDE_CODE_USE_VERTEX",
+]);
+
+/** The environment a launched runtime inherits. */
+export type ModelEnvironment = Readonly<Record<string, string | undefined>>;
+
+/**
+ * The model the environment names for `alias`: its
+ * `ANTHROPIC_DEFAULT_<FAMILY>_MODEL` when set, else the alias itself while a
+ * provider switch is set (any value: Claude Code releases have read
+ * false-looking values differently), else `undefined`.
+ */
+function environmentModel(
+  alias: string,
+  env: ModelEnvironment,
+): string | undefined {
+  const pinned = env[`ANTHROPIC_DEFAULT_${alias.toUpperCase()}_MODEL`]?.trim();
+  if (pinned !== undefined && pinned !== "") return pinned;
+  for (const name of CLAUDE_PROVIDER_SWITCHES)
+    if ((env[name] ?? "") !== "") return alias;
+  return undefined;
+}
+
 /**
  * The model `runtime` is given for `alias`: the alias itself where the
- * runtime takes aliases or has no list, else the model the alias names
- * today; a name outside the list passes as written.
+ * runtime takes aliases or has no list; where the runtime's environment
+ * maps aliases (`aliasesFromEnvironment`), what `env` names for it; else
+ * the model the alias names today. A name outside the list passes as
+ * written.
  */
-export function runtimeModel(runtime: string, alias: string): string {
+export function runtimeModel(
+  runtime: string,
+  alias: string,
+  env: ModelEnvironment = process.env,
+): string {
   const known = familiesOf(runtime);
   if (known === undefined || known.takesAlias) return alias;
-  return familyOf(runtime, alias)?.model ?? alias;
+  const family = familyOf(runtime, alias);
+  if (family === undefined) return alias;
+  return (
+    (known.aliasesFromEnvironment === true
+      ? environmentModel(alias, env)
+      : undefined) ?? family.model
+  );
 }
 
 /** A model id's date (`-20241022`) or `-latest` suffix, which names the same model. */
@@ -138,12 +190,17 @@ const VERSION_SUFFIX = /-(?:\d{8}|latest)$/;
 
 /**
  * Whether `a` and `b` name one model for `runtime`, whichever way each is
- * written: a family alias, the model id it names, or that id with a date
- * or `-latest` suffix.
+ * written: a family alias, the model `runtimeModel` gives for it, or that
+ * id with a date or `-latest` suffix.
  */
-export function sameModel(runtime: string, a: string, b: string): boolean {
+export function sameModel(
+  runtime: string,
+  a: string,
+  b: string,
+  env: ModelEnvironment = process.env,
+): boolean {
   const id = (name: string) =>
-    (familyOf(runtime, name)?.model ?? name).replace(VERSION_SUFFIX, "");
+    runtimeModel(runtime, name, env).replace(VERSION_SUFFIX, "");
   return id(a) === id(b);
 }
 
