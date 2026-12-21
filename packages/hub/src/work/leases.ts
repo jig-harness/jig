@@ -26,6 +26,7 @@ type Refused = Extract<Decision, { ok: false }>;
 /** Each storage refusal a host can act on, by its name on the wire. */
 const REFUSED: Partial<Record<Refused["code"], RefusalCode>> = {
   "attempt-closed": "attempt-closed",
+  "combination-refused": "version-incompatible",
   "exclusive-target-conflict": "exclusivity-held",
   "grant-stale": "grant-stale",
   "grant-unavailable": "grant-stale",

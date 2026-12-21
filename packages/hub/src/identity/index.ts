@@ -11,6 +11,10 @@ import { effectHandlers } from "../effects/handlers.ts";
 import { administration } from "./administration.ts";
 import type { HubHandler } from "../server/types.ts";
 import { controlHandlers, type RepositoryOfWork } from "../work/controls.ts";
+import {
+  rolloutHostHandlers,
+  type RolloutOptions,
+} from "../rollout/host-handlers.ts";
 import { hostStatusHandlers } from "../work/host-status.ts";
 import { mergeHandlers, type MergeOptions } from "../work/merge-handlers.ts";
 import { resultHandlers } from "../work/results.ts";
@@ -30,12 +34,15 @@ export interface HubHandlerOptions extends HubIdentityOptions {
   readonly merge?: MergeOptions;
   /** What an offer asks for. Without it this Hub grants no claim. */
   readonly offeredTarget?: (offerId: string) => OfferedTarget | undefined;
+  /** Without it this Hub takes part in no rolling upgrade. */
+  readonly rollout?: RolloutOptions | undefined;
 }
 
 export async function createHubIdentity({
   repositoryOf = () => undefined,
   offeredTarget = () => undefined,
   merge,
+  rollout,
   ...options
 }: HubHandlerOptions) {
   const context = identityContext(options);
@@ -66,6 +73,7 @@ export async function createHubIdentity({
       host: {
         ...joinHandlers(context),
         ...hostHandlers(context),
+        ...rolloutHostHandlers(context, rollout),
         ...leaseHandlers({ ...context, offeredTarget }),
         ...effectHandlers(context),
         "merge.send": mergePublisherHandler(context, mergeOptions),
