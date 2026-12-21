@@ -1177,9 +1177,9 @@ tag run nothing from the repository. The external-precondition observer also
 uses that environment, loads its code from current main and mints a separate
 read-only token of the same App; it changes no host settings. When the
 workflow cannot push (the App was uninstalled, its key revoked, or the ruleset
-no longer names it), the notes wait on `main` and nothing is lost: restore it
-(and the trigger, while releases are paused), and the next push to `main`
-writes every waiting note as one release.
+no longer names it), the notes wait on `main` and nothing is lost: restore it,
+and the next push to `main` writes every waiting note as one release. While
+releases are paused (step 3), nothing does.
 `bun scripts/release.ts --dry-run` shows locally what the next run writes. A release cannot go through a pull request instead: the gates refuse a
 branch that moves the version or writes a release section, which only the
 release step may.
