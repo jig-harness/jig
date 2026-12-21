@@ -210,15 +210,25 @@ function dayButton(
   }
   const btn = h("button", "health-bar", bar, h("small", "", num));
   btn.type = "button";
+  btn.dataset.focus = `health-day-${day.dayStartMs}`;
+  btn.dataset.day = String(day.dayStartMs);
   btn.setAttribute("aria-pressed", String(selected));
   btn.setAttribute("aria-label", aria);
   btn.addEventListener("click", onSelect);
   return btn;
 }
 
+function detailNodes(day: HealthDayTotals): (Node | string)[] {
+  return [
+    h("b", "", `${utcDate.format(day.dayStartMs)} UTC`),
+    ` · ${formatDayMerges(day.merges)} · Cycle: ${formatCycle(day.cycleTimeMs)} · Agent: ${formatAgentHours(day.agentDurationMs)}`,
+  ];
+}
+
 export class HealthTotalsSection {
   readonly root = h("section", "health-card health-merged");
   readonly #viewer: LiveViewer;
+  readonly #detail = h("p", "health-day-detail");
   #scopeEpoch: number;
   #days: 7 | 14 = 7;
   #selectedDayMs: number | undefined;
@@ -230,6 +240,7 @@ export class HealthTotalsSection {
   constructor(viewer: LiveViewer) {
     this.#viewer = viewer;
     this.#scopeEpoch = viewer.state.scopeEpoch;
+    this.#detail.setAttribute("aria-live", "polite");
     paint(this.root, fallbackCard());
   }
 
@@ -262,12 +273,38 @@ export class HealthTotalsSection {
   #chooseWindow(days: 7 | 14): void {
     if (this.#days === days) return;
     this.#days = days;
+    this.#totals = undefined;
     this.#selectedDayMs = undefined;
     this.dispose();
     this.#readFrom = 0;
     this.#problem = undefined;
     if (this.#viewer.state.phase === "live") void this.#read();
     this.#render(this.#viewer.state);
+  }
+
+  #windowToggle(): HTMLElement {
+    return h(
+      "div",
+      "health-window",
+      ...([7, 14] as const).map((n) => {
+        const btn = h("button", "", `${n}d`);
+        btn.type = "button";
+        btn.dataset.focus = `health-window-${n}`;
+        btn.setAttribute("aria-pressed", String(this.#days === n));
+        btn.addEventListener("click", () => this.#chooseWindow(n));
+        return btn;
+      }),
+    );
+  }
+
+  #selectDay(day: HealthDayTotals): void {
+    this.#selectedDayMs = day.dayStartMs;
+    for (const button of this.root.querySelectorAll("button[data-day]"))
+      button.setAttribute(
+        "aria-pressed",
+        String(button.getAttribute("data-day") === String(day.dayStartMs)),
+      );
+    this.#detail.replaceChildren(...detailNodes(day));
   }
 
   async #read(): Promise<void> {
@@ -298,13 +335,37 @@ export class HealthTotalsSection {
     this.#render(state);
   }
 
+  #renderPending(phase: LiveState["phase"]): void {
+    if (!this.#reading && !this.#problem) {
+      paint(this.root, fallbackCard());
+      return;
+    }
+    const status =
+      phase === "live"
+        ? (this.#problem ?? `Loading ${this.#days}-day totals…`)
+        : "Not live. Waiting to reload totals.";
+    paint(this.root, [
+      h(
+        "div",
+        "health-heading",
+        h("h2", "", h("strong", "", "Unknown"), " merged PRs"),
+        h("div", "health-controls", this.#windowToggle()),
+      ),
+      h("p", "checking-text", status),
+      h(
+        "ul",
+        "health-readout",
+        h("li", "", "Average cycle · Unknown"),
+        h("li", "", "Agent hours · Unknown"),
+        h("li", "", "Stalled work · Unknown"),
+      ),
+    ]);
+  }
+
   #render({ phase }: LiveState): void {
     const totals = this.#totals;
-    if (!totals) {
-      const nodes = fallbackCard();
-      if (this.#problem && phase === "live")
-        nodes.splice(1, 0, h("p", "checking-text", this.#problem));
-      paint(this.root, nodes);
+    if (!totals || totals.days !== this.#days) {
+      this.#renderPending(phase);
       return;
     }
     const { series } = totals;
@@ -320,51 +381,26 @@ export class HealthTotalsSection {
     const headline =
       merges.kind === "measured" ? reported(merges.total) : stateLabel(merges);
 
-    const toggle = h(
-      "div",
-      "health-window",
-      ...([7, 14] as const).map((n) => {
-        const btn = h("button", "", `${n}d`);
-        btn.type = "button";
-        btn.setAttribute("aria-pressed", String(this.#days === n));
-        btn.addEventListener("click", () => this.#chooseWindow(n));
-        return btn;
-      }),
-    );
-
     const bars = h(
       "div",
       "health-bars",
       ...series.map((day) =>
-        dayButton(
-          day,
-          maxMerges,
-          selected?.dayStartMs === day.dayStartMs,
-          () => {
-            this.#selectedDayMs = day.dayStartMs;
-            this.#render(this.#viewer.state);
-          },
+        dayButton(day, maxMerges, selected?.dayStartMs === day.dayStartMs, () =>
+          this.#selectDay(day),
         ),
       ),
     );
     bars.setAttribute("role", "group");
     bars.setAttribute(
       "aria-label",
-      `Daily merged pull requests (${this.#days} days)`,
+      `Daily merged pull requests (${totals.days} days)`,
     );
 
     const note = windowNote(series, merges, cycle, hours);
     const problem =
       phase === "live" ? this.#problem : "Not live. Showing last report.";
-    const detail =
-      selected &&
-      h(
-        "p",
-        "health-day-detail",
-        h("b", "", `${utcDate.format(selected.dayStartMs)} UTC`),
-        ` · ${formatDayMerges(selected.merges)} · Cycle: ${formatCycle(selected.cycleTimeMs)} · Agent: ${formatAgentHours(selected.agentDurationMs)}`,
-      );
-    detail?.setAttribute("aria-live", "polite");
+    if (selected) this.#detail.replaceChildren(...detailNodes(selected));
+    else this.#detail.replaceChildren();
 
     paint(this.root, [
       h(
@@ -375,13 +411,13 @@ export class HealthTotalsSection {
           "div",
           "health-controls",
           h("span", "eyebrow", formatRange(series)),
-          toggle,
+          this.#windowToggle(),
         ),
       ),
       ...(problem ? [h("p", "checking-text", problem)] : []),
       ...(note ? [h("p", "muted", note)] : []),
       bars,
-      ...(detail ? [detail] : []),
+      ...(selected ? [this.#detail] : []),
       h(
         "ul",
         "health-readout",
