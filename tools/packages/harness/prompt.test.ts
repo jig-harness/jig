@@ -96,6 +96,21 @@ describe("how an agent is told to work", () => {
     },
   );
 
+  test.each(Object.keys(ORDER_KINDS))(
+    "only a review round explains when the replies of %s are published",
+    (kind) => {
+      const prompt = told(kind);
+      expect(
+        prompt.includes(
+          "Your replies are posted after any patch from the round has been pushed",
+        ),
+      ).toBe(kind === "review.respond");
+      expect(prompt.includes("Do not say the fix is unpushed")).toBe(
+        kind === "review.respond",
+      );
+    },
+  );
+
   test("a pickup's pull request says what was run", () => {
     expect(told("pickup.execute")).toContain(
       "This goes into the pull request's text",
