@@ -947,7 +947,7 @@ export async function runBindSource(args: readonly string[]): Promise<void> {
     const cli = parseCli(args);
     if (!cli) return;
     const { config, sources } = loadHubConfig(cli.configFile);
-    if (asksRunningHub(cli, args, sources))
+    if (cli.action === "confirm" || asksRunningHub(cli, args, sources))
       await administer("bind-source", [
         cli.configFile,
         cli.action,

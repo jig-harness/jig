@@ -16,24 +16,37 @@ const teamsInRegistry = (sources: SourcesConfig): boolean =>
     trackerNamespace: "",
   });
 
-/** The running Hub answers for a repository, and for what no named registry
- * holds. Every option but `--json` belongs to the registry's commands, so with
- * one of them nothing is ever written to the Hub's store. */
+const hasRegistryOption = (args: readonly string[]): boolean =>
+  args.some((arg) => arg.startsWith("--") && arg !== "--json");
+
+/** What each command goes by when none of the registry's options is given. A
+ * repository is bound in the running Hub alone, which refuses one that a named
+ * registry holds. */
+const ASKS_HUB: Readonly<
+  Record<string, (sources: SourcesConfig, target: string) => boolean>
+> = {
+  list: (sources) =>
+    !configuredSubjects(sources).every((subject) =>
+      inNamedRegistry(sources, subject),
+    ),
+  check: () => false,
+};
+
+const asksForSource = (sources: SourcesConfig, target: string): boolean =>
+  target.includes("/") || !teamsInRegistry(sources);
+
+/** Whether the running Hub carries out a command other than `confirm`, which is
+ * always its own. Every option but `--json` belongs to the
+ * registry's commands, so with one of them nothing is ever written to the Hub's
+ * store. */
 export function asksRunningHub(
   {
     action,
-    positionals: [target = ""],
+    positionals,
   }: { readonly action: string; readonly positionals: readonly string[] },
   args: readonly string[],
   sources: SourcesConfig,
 ): boolean {
-  if (action === "confirm") return true;
-  if (action === "check") return false;
-  if (args.some((arg) => arg.startsWith("--") && arg !== "--json"))
-    return false;
-  if (action === "list")
-    return !configuredSubjects(sources).every((subject) =>
-      inNamedRegistry(sources, subject),
-    );
-  return target.includes("/") || !teamsInRegistry(sources);
+  if (hasRegistryOption(args)) return false;
+  return (ASKS_HUB[action] ?? asksForSource)(sources, positionals[0] ?? "");
 }
