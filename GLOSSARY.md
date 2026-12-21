@@ -3629,10 +3629,15 @@ make, use the entry's term instead.
   restore must exclude attempts from earlier generations.
 - <a id="source-binding"></a>**Source binding** — the record of who may
   publish to a repository or tracker namespace: people working locally with
-  no hub, or one *hub instance* at an *authority generation*. It lives in a
-  protected, append-only registry repository the source's owner controls,
-  outside every checkout. Publication entry points must verify it before
-  publishing when they integrate the registry. See [who may publish](design/hosted-hub.md#who-may-publish).
+  no hub, or one *hub instance* at an *authority generation*. The hub keeps it
+  in its own store, or, for an owner who wants more protection, reads it from a
+  [binding registry](#binding-registry). Publication entry points must verify it
+  before publishing when they integrate the registry. See [who may publish](design/hosted-hub.md#who-may-publish).
+- <a id="binding-registry"></a>**Binding registry** — a protected Git
+  repository of a source's owner that says which hub works each source. Its
+  history can only grow, and it is outside every checkout and every hub, so a
+  second hub or an old backup reads there that a source is not its own. It is
+  optional. See [tighten security later](packages/hub/README.md#tighten-security-later).
 - <a id="checkpoint"></a>**Checkpoint** — a signed `checkpoint.json` at
   the root of a protected [source-binding](#source-binding) registry. It
   records every subject and the namespace declaration at `atCommit` in
@@ -3652,6 +3657,15 @@ make, use the entry's term instead.
   the tree it records, and the append-only history after it. A reader
   with a remembered head also checks that the head is still in that
   history. See the [registry guide](packages/hub/src/core/source-bindings/README.md#checkpoints-authority-and-continuity-proof).
+- <a id="rollout-generation"></a>**Rollout generation** — the increasing
+  number the [hosted hub](design/hub-rolling-upgrades.md) keeps per fleet
+  for one rolling upgrade batch. A switch or competing operator must
+  match its expected generation and step, so a stale or duplicate
+  authorization cannot advance it.
+- <a id="revocation-freshness"></a>**Revocation freshness** — the age of
+  the last verified revocation check against its operator-configured bound
+  in the [rolling upgrade proposal](design/hub-rolling-upgrades.md). When
+  it runs out, managed authorization expires until a fresh check succeeds.
 - <a id="work-order"></a>**Work order** — the bounded inputs a host gives a
   worker for one task in [managed mode](design/hosted-hub.md). The work
   identifier stays the same across retries. An **attempt** identifies one

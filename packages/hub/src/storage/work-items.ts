@@ -4,7 +4,7 @@
 import { publicationRefusals } from "@jig/protocol/publication-preview";
 import { sql } from "drizzle-orm/sql";
 import { first, type Queries, readQuery, storedInteger } from "./connection.ts";
-import { type SkippedRunner, skippedRunners } from "./host.ts";
+import { type SkippedRunner, hostWord } from "./host.ts";
 import { roundState, type RoundView } from "./drive-rounds.ts";
 import { type FollowupState, followupState } from "./followup.ts";
 import {
@@ -37,6 +37,7 @@ export interface WorkAttempt {
   readonly terminal: string | null;
   /** The model its agent runs. Absent until the agent was started. */
   readonly model?: string;
+  readonly runnerChoice?: string;
   readonly refusal?: string;
   /** Absent without proof that its agent started. */
   readonly agentRun?: AgentRun;
@@ -64,6 +65,8 @@ export interface WorkItem {
   readonly offeredTo?: {
     readonly hostId: string;
     readonly skipped: readonly SkippedRunner[];
+    /** Why none of its runners takes the work. */
+    readonly unplaced?: string;
   };
   readonly baseChanged?: true;
   readonly pullJudgment?: NonNullable<ReturnType<typeof pullJudgment>>;
@@ -140,6 +143,7 @@ export function workItemOperations(db: Queries, now: () => number) {
       proposal: string | null;
       generation: bigint;
       model: string | null;
+      runner_choice: string | null;
       refusal: string | null;
     }>(
       db,
@@ -148,6 +152,9 @@ export function workItemOperations(db: Queries, now: () => number) {
           (SELECT json_extract(e.target_body,'$.model') FROM effect AS e
             WHERE e.p=a.p AND e.work_id=a.work_id AND e.attempt_no=a.attempt_no
               AND e.effect_kind='launch' AND e.consumed_ms IS NOT NULL LIMIT 1) AS model,
+          (SELECT json_extract(e.target_body,'$.runnerChoice') FROM effect AS e
+            WHERE e.p=a.p AND e.work_id=a.work_id AND e.attempt_no=a.attempt_no
+              AND e.effect_kind='launch' AND e.consumed_ms IS NOT NULL LIMIT 1) AS runner_choice,
           (SELECT json_extract(c.arguments,'$.refusal') FROM control_request AS c
             WHERE c.p=a.p AND c.target=a.work_id AND c.action='hold' AND c.actor='hub'
             AND c.request_id LIKE 'refused:%' AND json_extract(c.arguments,'$.attempt')=a.attempt_no
@@ -177,6 +184,9 @@ export function workItemOperations(db: Queries, now: () => number) {
         leaseExpiresAtMs: storedInteger(row.expires_ms, "attempt.expires_ms"),
         terminal: row.terminal,
         ...(row.model === null ? {} : { model: row.model }),
+        ...(row.runner_choice == null
+          ? {}
+          : { runnerChoice: row.runner_choice }),
         ...(refusal ? { refusal } : {}),
         ...(agentRun ? { agentRun } : {}),
         ...(publication ? { publication } : {}),
@@ -195,7 +205,7 @@ export function workItemOperations(db: Queries, now: () => number) {
         offeredUntilMs: storedInteger(row.expires_ms, "offer.expires_ms"),
         offeredTo: {
           hostId: row.host_id,
-          skipped: skippedRunners(db, row.host_id, nowMs),
+          ...hostWord(db, row.host_id, workId, nowMs),
         },
       }
     );

@@ -1,7 +1,7 @@
 // Scope: the administrator's commands on the server: approve a join, look at
 // hosts and viewers, change their grants, issue a viewer token, revoke any of
-// them (OP-ID-03, OP-ID-09 and OP-ID-13), offer an issue, and decide an
-// unsettled effect (OP-EFF-04). The running Hub makes each decision.
+// them (OP-ID-03, OP-ID-09 and OP-ID-13), bind a source (OP-ID-11), offer an
+// issue, and decide an unsettled effect (OP-EFF-04). The running Hub makes each decision.
 import { readFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import { parseArgs } from "node:util";
@@ -20,6 +20,7 @@ const COMMANDS = [
   "token",
   "dispatch",
   "resolve-effect",
+  "bind-source",
 ] as const;
 type Command = (typeof COMMANDS)[number];
 
@@ -123,6 +124,18 @@ const messages: Record<
   dispatch: {
     takes: 1,
     message: (_values, [issue]) => ({ command: "dispatch", issue }),
+  },
+  "bind-source": {
+    takes: [1, 2],
+    message(_values, [verb = "", target]) {
+      if ((verb === "list") !== (target === undefined))
+        throw new Refusal(
+          "invalid-configuration",
+          undefined,
+          "expected bind-source <configuration> list, or bind or remove with a repository or team, or confirm with an owner",
+        );
+      return { command: `bind-source-${verb}`, target };
+    },
   },
   "resolve-effect": {
     takes: [0, 1],

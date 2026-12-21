@@ -16,6 +16,7 @@ import {
   readSources,
   readSourceSecrets,
   type SourceSecrets,
+  registrySources,
 } from "./sources-config.ts";
 
 function digest(value: unknown): string {
@@ -157,6 +158,7 @@ function readBase(value: unknown) {
         generation,
         manifestDigest: expectedManifestDigest,
       },
+      registrySources: registrySources(sources),
     },
     recoveryLogPath:
       input.recoveryLogPath === undefined

@@ -2,12 +2,17 @@ import { isAbsolute } from "node:path";
 import { existsSync } from "node:fs";
 import { createSystemClock } from "../adapters/system-clock.ts";
 import type { LogInput } from "../core/log-record.ts";
+import { subjectKey } from "../core/source-bindings/subjects.ts";
 import { writeBackup } from "../storage/backup.ts";
+import type { Queries } from "../storage/connection.ts";
+import { sourceBindingReads } from "../storage/source-bindings.ts";
 import { measurePackage } from "./artifacts.ts";
 import { type Config, readConfig } from "./config.ts";
 import { checked, diagnostic, primary, Refusal } from "./failure.ts";
 import { connectRecovery, connectRehearsal } from "./recovery.ts";
 import { verifyBindings } from "./restore-bindings.ts";
+import { unconfirmedOwners } from "./source-binding-commands.ts";
+import { configuredSubjects } from "./sources-config.ts";
 
 // Only closed codes, scrubbed causes and names from the operator's own
 // configuration reach this log, so a command prints them as they are.
@@ -35,6 +40,16 @@ async function backup(config: Config, target: string | undefined) {
   }
 }
 
+/** Which configured sources the restored store will answer for itself. */
+function keptAfter(sources: NonNullable<Config["sources"]>, db: Queries) {
+  const { storedSource } = sourceBindingReads(db);
+  return new Set(
+    configuredSubjects(sources)
+      .filter((subject) => storedSource(subject, 0))
+      .map(subjectKey),
+  );
+}
+
 /** Open the copy at the database path as a backup. Every source binding is
  * verified first. The new epoch, authority generation and quarantine are
  * committed before this returns, and it opens no listener. */
@@ -49,21 +64,29 @@ async function restore(config: Config) {
     throw new Refusal("unprovisioned-database");
   const clock = createSystemClock();
   let refusedSources: readonly string[] = [];
+  let kept: ReadonlySet<string> = new Set();
   await using restored = await connectRecovery(
     config.recovery,
     storage,
     clock,
     logger,
     "restore",
-    async () => {
-      if (!sources) return;
-      refusedSources = await verifyBindings({
-        config: sources,
-        instanceId: storage.instance.instanceId,
-        clock,
-        fetch: (url, init) => fetch(url, init),
-        log: logger.log,
-      });
+    {
+      // The log can hold an owner's first binding that the backup lacks.
+      onRehearsed(db) {
+        if (sources) kept = keptAfter(sources, db);
+      },
+      async beforeFence() {
+        if (!sources) return;
+        refusedSources = await verifyBindings({
+          config: sources,
+          instanceId: storage.instance.instanceId,
+          clock,
+          fetch: (url, init) => fetch(url, init),
+          log: logger.log,
+          keptHere: (subject) => kept.has(subjectKey(subject)),
+        });
+      },
     },
   );
   const { recoveryEpoch, quarantineEndsAtMs } = restored.recovery;
@@ -75,6 +98,9 @@ async function restore(config: Config) {
         authorityGeneration,
         quarantineEndsAtMs,
         refusedSources,
+        unconfirmedOwners: sources
+          ? unconfirmedOwners(sources, restored.authority)
+          : [],
       },
     }),
   );

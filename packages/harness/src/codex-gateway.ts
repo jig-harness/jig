@@ -274,6 +274,7 @@ export async function openCodexGateway(
   path: string,
   to: URL,
   access: CodexAccess,
+  onDenied?: (target: string) => void,
 ): Promise<Outcome<CodexGateway>> {
   let last: Refusal | undefined;
   /** The limit that is used up. From then on the harness answers as the service does without credits. */
@@ -295,6 +296,7 @@ export async function openCodexGateway(
     reply: ServerResponse,
   ): Promise<void> => {
     if (client.method !== "POST" || client.url !== ANSWERS) {
+      onDenied?.(`${client.method ?? "REQ"} ${client.url ?? "/"}`);
       reply.writeHead(403).end();
       return;
     }
@@ -314,7 +316,8 @@ export async function openCodexGateway(
   const close = await openUnixHttpServer(
     path,
     (client, reply) => void answer(client, reply),
-    (_request, socket) => {
+    (request, socket) => {
+      onDenied?.(request.url || "unknown");
       socket.on("error", () => socket.destroy());
       socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
     },

@@ -148,7 +148,7 @@ test("a non-nightly step may attribute audit records only to its own job leg nam
   for (const producer of [
     GATE_SET_PRODUCER,
     "formal proofs (linux)",
-    "packages (linux)",
+    `packages (linux, \${{ matrix.shard }})`,
   ] as const)
     expect(
       nightlyEnvAllowed(

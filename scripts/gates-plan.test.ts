@@ -59,6 +59,7 @@ test("the gate set prepares the protocol before the cheap stages", async () => {
     "bun scripts/check-licences.ts",
     "bun scripts/check-workflow-safety.ts",
     "bun scripts/check-workflow-conventions.ts",
+    "bun scripts/check-package-shards.ts",
     "bun scripts/check-schedules-declared.ts",
     "bun scripts/check-nightly-baseline.ts",
     "bun scripts/check-slow-tests-baseline.ts",
