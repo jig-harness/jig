@@ -447,7 +447,8 @@ the attempt's results, or on its own once a stopped attempt's lease is back. A
 count that the program does not state is left out, never 0, and `coverage`
 says `partial` when something can be missing: the run was stopped, or OpenCode
 started a sub-agent, whose usage it does not print. Antigravity states no
-number of calls. For OpenCode and Antigravity the model is the one that the
+number of calls, and Claude Code's is left out when its total holds more than
+the answers it printed, as after a sub-agent. For OpenCode and Antigravity the model is the one that the
 order names.
 
 What this does not close: the agent can read its own model sign-in, as any
