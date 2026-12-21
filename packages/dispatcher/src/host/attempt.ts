@@ -48,6 +48,7 @@ import {
 } from "./lease.ts";
 import { type Group, openGroup, ProgramFailed } from "./process.ts";
 import { LinearRateLimited } from "../publisher/problem.ts";
+import { workflowPushMissingFromFile } from "../publisher/workflow-right.ts";
 import { PROCEDURES, readRoundEvidence, roundOf } from "./round.ts";
 import { tierOf } from "./pickup-tier.ts";
 import { launchSelection, routedLaunch } from "./attempt-route.ts";
@@ -692,6 +693,9 @@ export function hostAttempts(
               signIn,
               group && { group, clock },
               config.git,
+              workflowPushMissingFromFile(config.publisherFile, offer.repo)
+                ? { JIG_NO_WORKFLOW_PUSH: "1" }
+                : undefined,
             );
           } catch (error) {
             if (!(error instanceof ProgramFailed)) throw error;
