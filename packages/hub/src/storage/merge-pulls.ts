@@ -247,6 +247,45 @@ export function liveMergeWish(
     : wish;
 }
 
+function fullMergeDetails(
+  { pull, work, origins }: Pull,
+  scope: MergeDecisionScope,
+) {
+  const judgment = pull.pullJudgment;
+  const changed = judgment?.changedFiles;
+  const inventory = changed?.files;
+  const releases = scope.access.capabilities.includes("work.operate")
+    ? [
+        ...new Map(
+          [work, pull, ...origins]
+            .filter(({ controls }) => controls.length)
+            .map(({ workId, item }) => [
+              workId,
+              { workId, evidenceRevision: item.evidenceRevision },
+            ]),
+        ).values(),
+      ].slice(0, 20)
+    : [];
+  return {
+    ...(releases.length ? { releases } : {}),
+    ...(changed &&
+    inventory &&
+    inventory.length <= 299 &&
+    judgment?.checkDetails
+      ? {
+          comparison: {
+            baseSha: changed.baseSha,
+            files: inventory.map(({ path, previousPath }) => ({
+              path,
+              ...(previousPath ? { previousPath } : {}),
+            })),
+            checks: [...judgment.checkDetails],
+          },
+        }
+      : {}),
+  };
+}
+
 export function describeMergePull(
   db: Queries,
   target: Pull,
@@ -274,6 +313,7 @@ export function describeMergePull(
     wish.stage !== "merged";
   return {
     ...identity,
+    ...(full ? fullMergeDetails(target, scope) : {}),
     workId: work.workId,
     evidenceRevision,
     ...(approval ? { baseRef: approval.baseRef } : {}),

@@ -50,11 +50,6 @@ const headings: Record<Section, readonly [title: string, hint: string]> = {
   account: ["Account", "The accounts Relay acts with from this browser."],
 };
 
-const nothingToMerge = [
-  "Nothing to merge",
-  "No pull requests are ready. Follow their progress in Work.",
-] as const;
-
 /** Leaves a text that did not change alone, so nothing announces it again. */
 function setText(node: HTMLElement, text: string): void {
   if (node.textContent !== text) node.textContent = text;
@@ -303,8 +298,7 @@ function mountRelay(
   function paintHeading(section: Section, ready: number, pulls: number) {
     const { view } = state;
     const merge = section === "merge" && view !== undefined;
-    const [name, summary] =
-      merge && !pulls ? nothingToMerge : headings[section];
+    const [name, summary] = headings[section];
     const counted = merge && pulls ? String(ready) : "";
     setText(heading, name);
     setText(count, counted);
