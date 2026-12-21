@@ -1326,6 +1326,11 @@ record with its revision, its objectives with their share of the lane, how many
 issues each one started since Monday, 00:00 UTC, and under `problems` what does
 not count.
 
+The dashboard's **Health** page shows the same in its **Priorities** card, with
+links to the started issues that your feed lists. Only a viewer of the whole
+fleet whose grant covers every repository that the Hub serves sees it, since the
+shares count over all of them.
+
 **The order.**
 
 | Goes | What | Counted in a share |
