@@ -58,10 +58,13 @@ normal use ([#4246](https://github.com/jig-harness/jig/issues/4246))
 loses no finished work, starts nothing twice and needs no command on the
 Hub's own machine.
 
-The program after activation follows in the order that the design for
-expanding the hosted Hub sets, under item 49. Production PostgreSQL
+The program after activation follows in the order that
+[post-hub-operations.md](post-hub-operations.md) sets, which extends item 49.
+Production PostgreSQL
 ([#3584](https://github.com/jig-harness/jig/issues/3584)) is its first
-infrastructure step.
+infrastructure step. This order does not change the repository's
+[priorities record](../.config/priorities.yaml): upstream issues 0.5,
+headless mode 0.3, Pi support 0.2.
 
 ### 56. The epic planner: every epic planned, and its plan kept current
 
