@@ -33,7 +33,7 @@ identifier for two purposes or infer authority from a display name.
 | `invocationId` | Layer 3 payload | Dispatcher / trusted publisher | Random 128-bit lowercase hex identifying one single handoff attempt for `effect.consume` | `^[a-f0-9]{32}$` | Single-use; journaled locally before `effect.consume`, burned unused or consumed once |
 | `grantRevision` | Layer 3 payload | Hub directory partition | Opaque strictly increasing integer (`>= 1`) per viewer grant and (separately) per host grant; persisted across restarts | Safe integer `1..9007199254740991` | Monotonic per principal; mirrored to partitions |
 | `scopeDigest` | Layer 3 payload & viewer cursor | Hub directory partition | Canonical `sha256:<hex>` hash of a viewer's sorted effective scope (repositories, hosts, capabilities and future team subtree) | `^sha256:[a-f0-9]{64}$` | Recomputed on every effective-scope change |
-| `authorityGeneration` | Layer 1 header + per-binding target + local work orders | Source owner / protected registry | Strictly increasing integer (`>= 1`) per hub instance / managed source binding; advanced on cutover, restore transfer or mode removal | Safe integer `1..9007199254740991` | Monotonic per source; persisted outside hub backups |
+| `authorityGeneration` | Layer 1 header + per-binding target + local work orders | Source owner / protected registry, or the hub's store | Strictly increasing integer (`>= 1`) per hub instance / managed source binding; advanced on cutover, restore transfer or mode removal | Safe integer `1..9007199254740991` | Monotonic per source; persisted outside hub backups, in the registry or the recovery log |
 | `recoveryEpoch` | Layer 1 header + `POST /v1/epoch` | Hub external recovery anchor | Strictly increasing integer (`>= 0`) per `instanceId`; incremented outside backup set on every restore before opening listeners | Safe integer `0..9007199254740991` | Monotonic per instance; invalidates all pre-restore signed proofs |
 | `incarnation` | Layer 1 header (and grant terms) | Enrolled host / integration runtime | Unique identifier of one local process-state boot; advanced via authenticated `host.hello` restart handshake while fencing prior incarnation | `^[A-Za-z0-9._-]{1,128}$` | Constant while process lives; superseded incarnation is fenced |
 | `cursor` | Layer 3 payload | Hub feed writer | Opaque base64url HMAC-signed token (max 4096 chars) binding `(instanceId, audience, caller, grantRevision, scopeDigest, filters, streamHeads)` | `^[A-Za-z0-9_-]{1,4096}$` | Expires on retention trim, restore or scope change; confers zero authority |
@@ -786,6 +786,16 @@ manual administrator re-approval:
   Its publication waits for approval or a release as long as it takes, and
   `lease.renew` from the same incarnation extends its lease also after it ran
   out during a hub outage. The attempt still holds its exclusive targets.
+- A restarted dispatcher can finish the saved publication of an issue with an
+  unexpired lease and a recorded proposal. A dispatcher that stops in order
+  keeps such a lease instead of releasing it. While the attempt has made no
+  push, the successor waits for the approval and may reserve that one push. After
+  the push it confirms the approved commit at the destination and uses the
+  publication mark to find a draft the forge already accepted. To reserve a
+  new draft, it needs the same attempt's proven push. Neither is admitted while
+  an effect of the attempt is unresolved. The reservation binds the lease to the
+  new incarnation for publication only, never for a worker. The Hub checks the
+  grant, evidence and active controls at admission as usual.
 - **During 6-minute quarantine or hub outage:** Because quarantine (6 minutes)
   matches/exceeds the 5-minute lease + 60-second drain, any running worker whose
   lease cannot be renewed before `leaseExpiresAtMs` is **not** silently
@@ -837,7 +847,9 @@ closed until **all six conditions** of the restore-open predicate hold:
    [hosted-hub.md § Recovery](../hosted-hub.md#changing-mode-and-recovering-authority) (`OP-EFF-06`)
    and verify every bound repository and tracker generation (`OP-ID-11`) before
    reopening admissions so pre-restore credentials or stale instances cannot
-   publish under the superseded generation.
+   publish under the superseded generation. A binding in the hub's own store has
+   nothing outside to verify: its owner stays paused after the restore until the
+   operator confirms that no other hub works for it.
 
 ## Grant-revision propagation order
 

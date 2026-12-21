@@ -4,7 +4,9 @@
 // on this machine's clock, so a hub whose clock differs changes nothing.
 import {
   type HostBatchReply,
+  type HostStatusRequest,
   isHostBatchReply,
+  isHostStatusReply,
   isLeaseReleaseReply,
   isLeaseRenewReply,
   isWorkGrantedReply,
@@ -91,6 +93,7 @@ export function hostHub(state: EnrollmentState, clock: HostClock) {
   return {
     client,
     self,
+    grantRevision: () => state.current().grantRevision,
     enablePublicationEvents() {
       publicationEvents = true;
     },
@@ -116,6 +119,10 @@ export function hostHub(state: EnrollmentState, clock: HostClock) {
         { deadlineMs: FEED_DEADLINE_MS, signal },
       );
       return payload;
+    },
+
+    async status(sample: HostStatusRequest["payload"]): Promise<void> {
+      await ask("/v1/status", "host.status", sample, isHostStatusReply);
     },
 
     async claim(claim: Claim): Promise<Grant> {

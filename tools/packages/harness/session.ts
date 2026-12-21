@@ -320,19 +320,28 @@ export const isolatedProcesses = (suite: Suite): string[] =>
 
 /** Let the stand-in finish its plan without signalling the surrounding sandbox. */
 export function signalIsolatedAgent(suite: Suite): void {
-  const pid = isolatedProcesses(suite).find(
-    (each) =>
-      startedWith(each, "cmdline").split("\0")[0] === suite.isolatedAgent,
-  );
+  const [pid] = isolatedAgents(suite);
   if (pid === undefined) throw new Defect("the isolated agent did not start");
-  process.kill(Number(pid), "SIGTERM");
+  process.kill(pid, "SIGTERM");
 }
 
-/** Whether the process that was asked to sleep exactly so long is still there. */
-export const isSleeping = (sleep: unknown): boolean =>
-  processes().some((pid) =>
+/** The stand-ins that run now, by this host's own numbers. */
+export const isolatedAgents = (suite: Suite): number[] =>
+  isolatedProcesses(suite)
+    .filter(
+      (pid) =>
+        startedWith(pid, "cmdline").split("\0")[0] === suite.isolatedAgent,
+    )
+    .map(Number);
+
+/** The host PID of the process that was asked to sleep exactly so long. */
+export const sleepingProcess = (sleep: unknown): string | undefined =>
+  processes().find((pid) =>
     startedWith(pid, "cmdline").includes(`\0${sleep}\0`),
   );
+
+export const isSleeping = (sleep: unknown): boolean =>
+  sleepingProcess(sleep) !== undefined;
 
 /** What the suite's agent wrote down since it was last planned. */
 export const agentLog = (suite: Suite): Fields[] => [

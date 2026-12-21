@@ -1,3 +1,4 @@
+import { mergePublisherOperations } from "./merge-publisher.ts";
 import { mergeWishOperations } from "./merge-wishes.ts";
 import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm/sql";
@@ -53,6 +54,8 @@ import {
 import { joinOperations } from "./joins.ts";
 import { measurementOperations } from "./measurement/index.ts";
 import { purgedThrough } from "./purged.ts";
+import { hostLoadOperations } from "./host-load.ts";
+import { lapseOperations } from "./lapse.ts";
 import { leaseOperations } from "./lease.ts";
 import {
   hostGrantMatches,
@@ -72,8 +75,13 @@ import {
   readPosition,
   recoverDatabase,
 } from "./recover.ts";
+import { rolloutFileOperations } from "./rollout-files.ts";
+import { rolloutHandoverOperations } from "./rollout-handover.ts";
+import { rolloutHostOperations } from "./rollout-switch.ts";
+import { rolloutOperations } from "./rollout.ts";
 import { followupOfferOperations } from "./followup-offers.ts";
 import { offerOperations } from "./offers.ts";
+import { outboundOperations } from "./outbound.ts";
 import { roundOfferOperations } from "./round-offers.ts";
 import { pickupOperations } from "./pickups.ts";
 import { operatorOperations } from "./operator-resolution.ts";
@@ -85,6 +93,11 @@ import { sourceItemOperations } from "./source-items.ts";
 import { pullReadinessOperations } from "./pull-readiness.ts";
 import { sourceListingOperations } from "./source-listing.ts";
 import { sourceReadOperations } from "./source-reads.ts";
+import {
+  heldSources,
+  sourceBindingOperations,
+  sourceBindingReads,
+} from "./source-bindings.ts";
 import { sourceOperations } from "./source.ts";
 import { deliveryRepairOperations } from "./delivery-repair.ts";
 import { viewerOperations } from "./viewers.ts";
@@ -453,6 +466,7 @@ export async function recoverHubStorage(
   const { read, fence, anchorHeads } = connection;
   const now = options.now ?? Date.now;
   const writer = coordinatorWriter(connection, options, now);
+  const held = heldSources(fence.recoveryEpoch, config.registrySources);
   const mutate: Mutate<Promise<Decision>> = writer.mutate;
   // A recovered Hub claims by request key, so the unkeyed claim is left out.
   const { claimWork: _unkeyed, ...work } = workOperations(read, mutate, now);
@@ -463,6 +477,8 @@ export async function recoverHubStorage(
     Object.assign(
       sourceOperations(read, mutate),
       deliveryRepairOperations(read, mutate, now),
+      sourceBindingReads(read),
+      sourceBindingOperations(writer.mutate, fence.recoveryEpoch, now),
     ),
     hostOperations(mutate, now),
   );
@@ -474,7 +490,10 @@ export async function recoverHubStorage(
       sourceListingOperations(read),
       pullReadinessOperations(read),
     ),
-    inventoryOperations(read, mutate),
+    Object.assign(
+      inventoryOperations(read, mutate),
+      outboundOperations(read, mutate),
+    ),
   );
   const connector = connectorWriter(writer.mutate, now);
   const connectors = Object.assign(
@@ -485,18 +504,31 @@ export async function recoverHubStorage(
   const decisions = Object.assign(
     work,
     Object.assign(
-      claimOperations(writer.mutate, now),
-      offerOperations(writer.mutate, read, now),
+      claimOperations(writer.mutate, now, held),
+      offerOperations(writer.mutate, read, now, held),
       resultOperations(writer.mutate, now),
       Object.assign(
         pickupOperations(writer.mutate, read, now),
-        roundOfferOperations(writer.mutate, read, now),
-        followupOfferOperations(writer.mutate, read, now),
-        leaseOperations(writer.mutate, now),
+        roundOfferOperations(writer.mutate, read, now, held),
+        followupOfferOperations(writer.mutate, read, now, held),
+        Object.assign(
+          leaseOperations(writer.mutate, now),
+          lapseOperations(writer.mutate, now),
+        ),
       ),
     ),
     controlOperations(writer.mutate, read, writer.serving, now, (failure) =>
       diagnose(options.onFailure, failure, appliedEntry(read, "work")),
+    ),
+  );
+  const load = hostLoadOperations(read, now);
+  const { feedAskedAt } = load;
+  const rollouts = Object.assign(
+    rolloutFileOperations(writer.mutate, now),
+    rolloutOperations(writer.mutate, read, feedAskedAt, now),
+    Object.assign(
+      rolloutHostOperations(writer.mutate, read, feedAskedAt, now),
+      rolloutHandoverOperations(writer.mutate, feedAskedAt, now),
     ),
   );
   const hosts = Object.assign(
@@ -508,6 +540,7 @@ export async function recoverHubStorage(
     Object.assign(
       workItemOperations(read, now),
       feedOperations(read, writer.keepDerived),
+      Object.assign(load, rollouts),
     ),
     {
       onDecision: writer.onDecision,
@@ -556,6 +589,7 @@ export async function recoverHubStorage(
         Object.assign(
           publicationDecisionOperations(writer.mutate, read, now),
           mergeWishOperations(writer.mutate, read, fence.recoveryEpoch, now),
+          mergePublisherOperations(writer.mutate, fence.recoveryEpoch, now),
         ),
         {
           addPartition: writer.addPartition,

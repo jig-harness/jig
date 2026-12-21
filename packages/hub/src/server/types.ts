@@ -194,6 +194,7 @@ export interface HubAuth {
 
 export interface HubRequest extends HubRateLimitRequest {
   readonly computerBrowser?: boolean;
+  readonly workTiming?: boolean;
   readonly query: string;
   readonly recoveryEpoch: number;
   /** The delivery ID a webhook source put in a header. No signature covers it,
@@ -246,6 +247,8 @@ export interface HubOptions {
   };
   /** Verified browser files keyed by absolute URL path. Enables local readiness. */
   readonly relay?: ReadonlyMap<string, Uint8Array>;
+  /** When false, `/sw.js` serves a self-unregistering kill-switch worker. */
+  readonly serviceWorker?: boolean | undefined;
   /** Sockets already listening on each address. The Hub takes them over
    * instead of binding, and closes them when it stops. */
   readonly reservations?: Readonly<Partial<Record<HubListener, NetServer>>>;

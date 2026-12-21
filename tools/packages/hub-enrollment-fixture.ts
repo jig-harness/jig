@@ -47,8 +47,15 @@ import {
   recoverHubStorage,
 } from "../../packages/hub/src/storage/index.ts";
 import { provision } from "../../packages/hub/src/storage/program.ts";
+import {
+  type InTurn,
+  type IssueSource,
+  takeTurns,
+} from "../../packages/hub/src/program/issue-offers.ts";
 import { publicationActions } from "../../packages/hub/src/viewer/publication-actions.ts";
+import { workDispatchActions } from "../../packages/hub/src/viewer/work-dispatch.ts";
 import { feedReads } from "../../packages/hub/src/viewer/feed-reads.ts";
+import { rolloutStatusHandler } from "../../packages/hub/src/viewer/rollout-status.ts";
 import {
   workReadHandlers,
   type WorkReadOptions,
@@ -108,6 +115,20 @@ function endFirstStartHold(databasePath: string) {
   db.run("UPDATE instance_root SET quarantine_until=1");
 }
 
+type Rollout = NonNullable<Parameters<typeof createHubIdentity>[0]["rollout"]> &
+  Pick<NonNullable<HubRecoveryOptions["start"]>, "cleanStop">;
+
+/** What one start of a Hub does when it takes part in rolling upgrades. */
+function rolloutStart(rollout?: Rollout) {
+  return {
+    rollout,
+    recovery: rollout ? { start: rollout } : {},
+    async settle(hub: RecoveredHubStorage) {
+      if (rollout) assert((await hub.settleHubStart(rollout.hubDigest)).ok);
+    },
+  };
+}
+
 export async function openHub(
   scratch: Scratch,
   instanceId: string,
@@ -139,8 +160,17 @@ export async function openHub(
     >;
     /** The page's files, as the Hub loads them from the built app. */
     readonly relay?: ReadonlyMap<string, Uint8Array>;
+    /** When false, `/sw.js` serves the self-unregistering kill switch. */
+    readonly serviceWorker?: boolean;
     /** The label that makes this Hub offer an issue by itself. */
     readonly githubPickupLabel?: string;
+    /** Optional source for direct viewer dispatch (`OP-VIEW-21`). */
+    readonly dispatchSource?: IssueSource | (() => IssueSource | undefined);
+    readonly inTurn?: InTurn;
+    /** What each start of a Hub that takes part in rolling upgrades runs. */
+    readonly rollout?: () => Rollout;
+    /** Leave the Hub's initial recovery quarantine active. */
+    readonly quarantine?: boolean;
   } = {},
 ) {
   const { dashboardOrigin = ORIGIN } = options;
@@ -149,7 +179,7 @@ export async function openHub(
     instance: { instanceId, generation: 1, manifestDigest: MANIFEST },
   };
   provision(config);
-  endFirstStartHold(config.databasePath);
+  if (!options.quarantine) endFirstStartHold(config.databasePath);
   const anchor = openLocalRecoveryAnchor(
     join(scratch.directory, `${instanceId}.anchor`),
     { instanceId, partitions: ["directory", "work"] },
@@ -163,6 +193,7 @@ export async function openHub(
     reason: "reconcile" | "restore" = "reconcile",
   ) {
     const coordinator = options.recovery?.coordinator ?? anchor;
+    const starting = rolloutStart(options.rollout?.());
     const fence = await coordinator.readCoordinator(instanceId);
     assert(fence.ok);
     const recovered = await recoverHubStorage(config, {
@@ -171,9 +202,11 @@ export async function openHub(
       expectedFence: fence.value,
       reason,
       now: scratch.clock.now,
+      ...starting.recovery,
     });
     assert(recovered.ok, JSON.stringify(recovered));
     const hub = recovered.value;
+    await starting.settle(hub);
     assert((await hub.resumeGrants()).ok);
     const repositories = options.repositories ?? [];
     const { repositoryOf } = createRecoveredWorkProjection({
@@ -190,6 +223,7 @@ export async function openHub(
       frontSecret: FRONT_SECRET,
       ...(options.forge ? { forge: options.forge } : {}),
       random,
+      rollout: starting.rollout,
       ...(options.dashboardApprovalHosts
         ? { dashboardApprovalHosts: options.dashboardApprovalHosts }
         : {}),
@@ -221,6 +255,7 @@ export async function openHub(
     const feed = feedReads(views);
     const viewReads = {
       ...workReadHandlers(views),
+      ...rolloutStatusHandler({ ...views, rollout: starting.rollout }),
       ...feed.handlers,
       ...(options.dashboardApprovalHosts
         ? publicationActions({
@@ -228,6 +263,16 @@ export async function openHub(
             repositoryOf,
             generation: config.instance.generation,
             verifiedHosts: options.dashboardApprovalHosts,
+          })
+        : {}),
+      ...(options.dispatchSource
+        ? workDispatchActions({
+            hub,
+            viewers: identity.viewers,
+            source: options.dispatchSource,
+            clock: { wallMs: scratch.clock.now },
+            random,
+            inTurn: options.inTurn ?? takeTurns(),
           })
         : {}),
     };
@@ -258,6 +303,7 @@ export async function openHub(
       dashboardOrigin,
       signingKey,
       ...(options.relay ? { relay: options.relay } : {}),
+      serviceWorker: options.serviceWorker,
       authority: hub,
       auth: identity.auth,
       handlers: {

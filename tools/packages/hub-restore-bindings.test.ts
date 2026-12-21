@@ -195,6 +195,7 @@ test("a record that cannot be trusted refuses its own source only, and a check t
     const logged: LogInput[] = [];
     const verify = (clock = createSystemClock()) =>
       verifyBindings({
+        keptHere: () => false,
         config,
         instanceId: "hub",
         clock,
@@ -239,7 +240,7 @@ test("a record that cannot be trusted refuses its own source only, and a check t
       "authority-unverified: verification-failed: ",
     );
     // Nobody can read the token any more.
-    rmSync(config.registryTokenFile);
+    rmSync(config.registryTokenFile ?? "");
     await stops();
   } finally {
     rmSync(dir, { recursive: true, force: true });

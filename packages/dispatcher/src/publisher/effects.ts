@@ -69,9 +69,9 @@ export interface ThreadTarget {
   readonly bindingAuthorityGeneration: number;
 }
 
-/** One thing that a follow-up writes to the issue of its merge. */
+/** One thing written to a tracker (follow-up settlement or pickup claim). */
 export type TrackerTarget = {
-  /** The forge and the number of the issue, as the hub names them. */
+  /** The forge or tracker organization and issue ID, as the hub names them. */
   readonly sourceInstanceId: string;
   readonly itemId: string;
   readonly bindingAuthorityGeneration: number;
@@ -84,7 +84,12 @@ export type TrackerTarget = {
   | { readonly action: "comment"; readonly bodyDigest: string }
   | {
       readonly action: "state-transition";
-      readonly targetState: "closed";
+      readonly targetState: string;
+      readonly bodyDigest: string;
+    }
+  | {
+      readonly action: "assign";
+      readonly assignee: string;
       readonly bodyDigest: string;
     }
 );
@@ -110,10 +115,12 @@ export type EffectOutcome =
 export interface PublisherEffects {
   /** Make one effect of the attempt. A repeated call returns what is known of
    * the first one and hands nothing over again. If `handOver` throws, nobody
-   * knows how it ended. */
+   * knows how it ended. If the read-only check throws, the ledger burns the
+   * unused admission before handing anything over. */
   perform(
     lease: AttemptLease,
     effect: PublishEffect,
     handOver: () => Promise<HandedOver>,
+    beforeHandOver?: () => Promise<void>,
   ): Promise<EffectOutcome>;
 }

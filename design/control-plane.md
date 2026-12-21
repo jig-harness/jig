@@ -425,12 +425,16 @@ also runs sessions:
   session user is, and in no group a session user is in. `jig install hub`
   installs it that way on a machine whose dispatcher is installed, and
   refuses to install it under the dispatcher's user.
-- **Its secrets are readable by that user alone.** The GitHub App's private
-  key, the webhook secrets, the tracker application's secret and the hub's
-  identity key sit in its settings file, mode 0600, owned by the hub's
+- **Its secrets are readable by that user alone.** The webhook secrets,
+  the tracker application's secret, the hub's identity key and the GitHub
+  token of the moment sit in files of mode 0600, owned by the hub's
   user and mounted read-only into the container; its database directory
   is mode 0700. `jig doctor hub` fails when either is readable by any
   other user.
+- **The GitHub App's private key is not among them.** Only a system unit of
+  the host has it. Its timer
+  [renews the hub's token](../packages/hub/README.md#renewing-the-github-tokens),
+  which ends after an hour.
 - **Only `/webhooks/` is public**, through the tunnel; `/v1/` and the feed
   listen as [Reaching the hub](#reaching-the-hub-only-the-webhook-path-is-public)
   says.
@@ -596,13 +600,15 @@ through the scheduling port.
   repositories it serves: one App webhook covers every repository of the
   installation, and the hub's reads count against the installation's own
   limits, not any person's. The App asks for these permissions and no
-  others: Metadata, Pull requests, Issues, Checks, Commit statuses and
-  Actions, each read-only. The App has no Contents or organization
-  Projects permission. The host reads repository files in its clone and
-  reads project-board queues directly. Pull requests read can still
-  expose changed code through a pull request's diff or patch, so a leaked App
-  key exposes the metadata and changed code those endpoints permit, but not
-  general repository-file access. What a host needs from a repository's own
+  others: Metadata, Contents, Pull requests, Issues, Checks, Commit statuses
+  and Actions, each read-only. Contents is for the
+  [source bindings](../packages/hub/src/core/source-bindings/README.md) and
+  the tip of each default branch. The App has no organization Projects
+  permission. The host reads repository files in its clone and reads
+  project-board queues directly. A leaked token shows the repositories'
+  code and metadata until it ends, at most an hour later. Where the same App
+  also gives the host's publisher its token, the App has Contents and Pull
+  requests write, and the hub's token still has neither. What a host needs from a repository's own
   files (its offer policy's name, say) the host reads in its clone and
   sends in `hello`. On Linear it is an OAuth application of the hub's own,
   authorized to act as the application rather than as a person, so it has
@@ -1631,6 +1637,7 @@ hosts announce ([Owner duties](#owner-duties)). The routine work:
   and at once on suspicion. The hub accepts two webhook secrets per source
   while one replaces the other (`jig hub rotate webhook <source>`), and
   GitHub holds two App keys at once, so neither rotation drops a delivery.
+  The App's key is replaced in the host's renewal unit, not in the hub.
 - **Recovering from a compromise**, in this order: stop the hub; revoke
   the App's private key on GitHub and make a new one; rotate every webhook
   secret; revoke the tracker application's tokens and rotate its secret;

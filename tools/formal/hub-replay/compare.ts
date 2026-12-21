@@ -36,9 +36,11 @@ export interface DecisionFacet {
     that stands for no model revision, so it never equals the model's. */
 export type Revision = number | string;
 
-/** What the Hub serves now: each host's enabled grant revision, the live
-    lease and each reservation's phase. */
+/** What the Hub serves now: whether a restore still holds admissions, each
+    host's enabled grant revision, the live lease and each reservation's phase. */
 export interface StateFacet {
+  /** A layer that keeps no quarantine of its own declares the field. */
+  quarantine?: boolean;
   grants: { host: number; enabled: Revision | null }[];
   lease: { attempt: number; host: number } | null;
   reservations: { id: number; phase: string }[];
@@ -124,18 +126,25 @@ const COMMITTING_KINDS = new Set([
   "admitted",
   "settled",
   "escalated",
+  "abandoned",
 ]);
-const GRANT_OPERATIONS = new Set(["grant.issue", "grant.revoke"]);
+/** Operations that write to the recovery log whenever they are accepted. */
+const COMMITTING_OPERATIONS = new Set([
+  "grant.issue",
+  "grant.revoke",
+  "lease.release",
+]);
 
 /** Whether the model's step committed a decision to the recovery log. */
 function commitsDecision(event: HubEvent, decision: HubDecision) {
   if (decision.kind === "refused") return false;
-  if (GRANT_OPERATIONS.has(event.op)) return true;
+  if (COMMITTING_OPERATIONS.has(event.op)) return true;
   return COMMITTING_KINDS.has(decision.kind);
 }
 
 function stateFacet(state: StateSummary): StateFacet {
   return {
+    quarantine: state.quarantine,
     grants: state.hosts.map((h) => ({
       host: h.host,
       enabled: h.enabledRevision,

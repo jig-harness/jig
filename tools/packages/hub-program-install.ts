@@ -20,6 +20,15 @@ import { within } from "./hub-server-inbox.ts";
 
 const root = join(import.meta.dirname, "../..");
 const loopback = { hostname: "127.0.0.1", port: 0 };
+/** Listeners on ports the system chooses, which no other process holds. */
+const freeListeners = {
+  listeners: {
+    webhooks: loopback,
+    host: loopback,
+    feed: loopback,
+    auth: loopback,
+  },
+};
 
 const ROLES = ["hub_writer", "recovery_operator"];
 
@@ -239,7 +248,13 @@ async function install(cwd: string) {
     error?: string,
     args?: readonly string[],
   ) {
-    const result = Bun.spawnSync(command(action, overrides, undefined, args), {
+    // A start reserves its listeners before most of its checks. The ports a
+    // killed Hub held are free for any process, so a refusal that is not about
+    // them is checked on ports nothing else holds.
+    const ports =
+      error && error !== "listener-bind-failed" ? freeListeners : {};
+    const configured = { ...ports, ...overrides };
+    const result = Bun.spawnSync(command(action, configured, undefined, args), {
       cwd,
       env,
       timeout: 15000,
@@ -363,32 +378,44 @@ async function install(cwd: string) {
 }
 
 /** The wall clock of the installed programs, set from outside them: a preload
- * shifts what each one reads by the offset in a file, at every reading, so a
- * running Hub sees a new offset too. Host and Hub share it, since their signed
- * requests have to agree on the time. */
+ * shifts what each one reads by the offset in a file, or stops it at the time
+ * there. It reads the file every time, so a running Hub sees a change too. Host
+ * and Hub share it, since their signed requests have to agree on the time. */
 function controlledClock(cwd: string) {
   const file = join(cwd, "clock-offset");
-  let offsetMs = 0;
-  const set = (ms: number) => {
-    offsetMs = ms;
-    writeFileSync(`${file}.next`, String(ms));
+  const real = () => Temporal.Now.instant().epochMilliseconds;
+  let now = real;
+  const write = (text: string) => {
+    writeFileSync(`${file}.next`, text);
     renameSync(`${file}.next`, file);
+  };
+  const set = (ms: number) => {
+    now = () => real() + ms;
+    write(String(ms));
+  };
+  /** Every program reads exactly this time until the next call. */
+  const freeze = (atMs: number) => {
+    now = () => atMs;
+    write(`=${atMs}`);
   };
   set(0);
   writeFileSync(
     join(cwd, "clock.js"),
     `const { readFileSync } = require("node:fs");
-const offset = () => Number(readFileSync(${JSON.stringify(file)}, "utf8"));
-const instant = Temporal.Now.instant.bind(Temporal.Now);
-Temporal.Now.instant = () => instant().add({ milliseconds: offset() });
-const now = Date.now;
-Date.now = () => now() + offset();
+const real = Date.now;
+const read = () => {
+  const text = readFileSync(${JSON.stringify(file)}, "utf8");
+  return text.startsWith("=") ? Number(text.slice(1)) : real() + Number(text);
+};
+Temporal.Now.instant = () => Temporal.Instant.fromEpochMilliseconds(read());
+Date.now = read;
 `,
   );
   return {
     preload: ["--preload", "./clock.js"],
     set,
-    now: () => Temporal.Now.instant().epochMilliseconds + offsetMs,
+    freeze,
+    now: () => now(),
   };
 }
 

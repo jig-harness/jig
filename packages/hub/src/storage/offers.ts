@@ -25,6 +25,7 @@ import {
   quarantined,
 } from "./records.ts";
 import type { RecoveryMutation } from "./recovered.ts";
+import { type HeldSources, sourceIds } from "./source-bindings.ts";
 import {
   hasRetrySlot,
   retryPublicationObstacle,
@@ -44,6 +45,7 @@ import {
   type WorkOffer,
 } from "./work.ts";
 import { sourceItemOf } from "./work-id.ts";
+import { viewerDispatchOperations } from "./viewer-dispatch.ts";
 
 /** One `work.offered` event as the feed sends it. */
 export type OfferedWork = WorkOfferedEvent["payload"];
@@ -70,6 +72,8 @@ export interface OfferTerms
     Omit<CheckedHost, "nowMs">,
     Pick<OfferedWork, "repo" | "actionKind"> {
   readonly lifetimeMs: number;
+  /** The pickup label that a dispatch from the dashboard adds afterwards. */
+  readonly addedLabel?: string;
   /** The repository that gets the branch of the attempt. */
   readonly publishTo: {
     readonly sourceInstanceId: string;
@@ -243,16 +247,13 @@ const heldTargets = (
   },
 ];
 
-function decide(tx: Queries, terms: OfferTerms, nowMs: number): Decision {
+function recordOffer(
+  tx: Queries,
+  terms: OfferTerms,
+  targets: WorkOffer["targets"],
+  nowMs: number,
+): Decision {
   const { workId, offerId, grantRevision, evidenceRevision } = terms;
-  if (quarantined(tx, nowMs)) return refuse("quarantine-active");
-  if (!hostGrantMatches(tx, "work", { ...terms, nowMs }))
-    return refuse("grant-unavailable");
-  const targets = heldTargets(tx, terms);
-  const free = obstacle(tx, { ...terms, targets }, nowMs);
-  if (!free.ok) return free;
-  if (!terms.inputs.every((input) => offerEvidenceMatches(tx, input, true)))
-    return refuse("stale-evidence");
   const evaluation = nextEvaluation(tx, terms);
   // A dependency can open again after the evaluator looked. A person's command
   // goes ahead all the same.
@@ -299,6 +300,24 @@ function decide(tx: Queries, terms: OfferTerms, nowMs: number): Decision {
   return stored;
 }
 
+function decide(
+  tx: Queries,
+  terms: OfferTerms,
+  nowMs: number,
+  held: HeldSources,
+): Decision {
+  if (quarantined(tx, nowMs)) return refuse("quarantine-active");
+  if (!hostGrantMatches(tx, "work", { ...terms, nowMs }))
+    return refuse("grant-unavailable");
+  const targets = heldTargets(tx, terms);
+  if (held(tx, sourceIds(targets))) return refuse("recovery-paused");
+  const free = obstacle(tx, { ...terms, targets }, nowMs);
+  if (!free.ok) return free;
+  if (!terms.inputs.every((input) => offerEvidenceMatches(tx, input, true)))
+    return refuse("stale-evidence");
+  return recordOffer(tx, terms, targets, nowMs);
+}
+
 function decodeEvent(delta: string, streamSeq: bigint): OfferedWork {
   const value = parseStoredJson(delta);
   if (typeof value !== "object" || value === null)
@@ -314,8 +333,15 @@ export function offerOperations(
   mutate: RecoveryMutation,
   read: Queries,
   now: () => number,
+  held: HeldSources,
 ) {
-  return {
+  const viewerDispatch = viewerDispatchOperations(mutate, read, now, {
+    held,
+    heldTargets,
+    obstacle,
+    recordOffer,
+  });
+  return Object.assign(viewerDispatch, {
     /** Refuses what `offerWork` would refuse before it looks at the source.
      * Reading an item again ends the offers made on its earlier evidence, so
      * a caller asks this first. */
@@ -330,7 +356,7 @@ export function offerOperations(
       safeInteger(terms.lifetimeMs, "offer lifetime", 1);
       const sources = offerBody(terms).inputs.map((input) => input.partition);
       return mutate("work", ["directory", ...sources], (tx) =>
-        decide(tx, terms, safeInteger(now(), "Hub clock")),
+        decide(tx, terms, safeInteger(now(), "Hub clock"), held),
       );
     },
 
@@ -383,5 +409,5 @@ export function offerOperations(
         return ready;
       });
     },
-  };
+  });
 }

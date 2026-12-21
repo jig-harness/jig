@@ -2,6 +2,7 @@
 // secrets and a `sources` configuration, a registry on the fake GitHub that
 // binds one repository and one team to it, and a loopback server that answers
 // for both source APIs.
+import { object } from "../../packages/hub/src/server/wire.ts";
 import { Database } from "bun:sqlite";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -176,10 +177,30 @@ const repositoryAnswer = (fields: object) => ({
   },
 });
 
+function batchAnswer(
+  query: string,
+  pull: (number: number) => object | undefined,
+) {
+  const aliases = [
+    ...query.matchAll(/(pull\d+): pullRequest\(number: (\d+)\)/g),
+  ];
+  const fields = aliases.map(([, alias, number]) => {
+    const data = object(object(pull(Number(number)))?.data);
+    return [String(alias), object(data?.repository)?.pullRequest];
+  });
+  return repositoryAnswer(Object.fromEntries(fields));
+}
+
 interface SourceState {
   down: boolean;
+  /** Answers for a GitHub App that gives out tokens. */
+  app?: (request: Request) => Promise<Response | undefined>;
+  /** The fixed token of the tests that a given one stands for now. */
+  standsFor: (authorization: string | null) => string | null;
   /** Runs before the registry answers, and may answer in its place. */
   registry?: () => Promise<Response | undefined>;
+  /** Answers a REST read made with the token of the GitHub source. */
+  rest?: (path: string) => Response | undefined;
   /** What the issue is at its source now, where that is not the sample. */
   issue: Record<string, unknown>;
   pull?: Parameters<typeof pullData>[0];
@@ -250,6 +271,15 @@ const ANSWERS: Readonly<
       },
     },
   }),
+  JigLinearOpenIssues: () => ({
+    data: {
+      organization: { id: WORKSPACE },
+      team: {
+        id: TEAM,
+        issues: { nodes: [], pageInfo: noMore },
+      },
+    },
+  }),
 };
 
 const REPOSITORY: SourceSubject = {
@@ -282,6 +312,19 @@ async function bind(
     const bound = await bindings.activate(subject, {
       instanceId,
       unresolvedSends: 0,
+      ...(subject.kind === "tracker"
+        ? {
+            trackerBinding: {
+              targetRepository: {
+                forgeId: LOCATION.forgeId,
+                ownerId: LOCATION.ownerId,
+                repoId: String(REPO_ID),
+              },
+              namespaceKey: "ENG",
+              namespaceName: "Engineering",
+            },
+          }
+        : {}),
     });
     if (isRefusal(bound)) throw new HubFixtureError(bound.reason);
   }
@@ -295,13 +338,29 @@ export async function openSources(
   const registry = githubRegistry();
   await bind(registry, instanceId);
   const asked: string[] = [];
-  const state: SourceState = { down: false, issue: {} };
+  const state: SourceState = {
+    down: false,
+    issue: {},
+    standsFor: (authorization) => authorization,
+  };
   const answers = { ...ANSWERS };
+
+  function sourceAnswer(
+    operation: string,
+    query: string,
+    variables: Parameters<(typeof ANSWERS)[string]>[1],
+  ) {
+    return operation === "JigPullBatch"
+      ? batchAnswer(query, (number) =>
+          answers.JigPullReadiness?.(state, { number }),
+        )
+      : (answers[operation]?.(state, variables) ?? { data: null });
+  }
 
   async function answer(request: Request): Promise<Response> {
     const { pathname, search } = new URL(request.url);
     const [, host = "", ...path] = pathname.split("/");
-    const token = request.headers.get("authorization");
+    const token = state.standsFor(request.headers.get("authorization"));
     const body = await request.text();
     const source = host === "api.linear.app" ? "linear" : "github";
     if (path.join("/") === "rate_limit") return Response.json({});
@@ -320,26 +379,26 @@ export async function openSources(
       );
     if (token !== `Bearer ${TOKENS[source]}`)
       return Response.json({ message: "Bad credentials" }, { status: 401 });
-    if (request.method === "GET") return Response.json({});
-    const operation = /^query (\w+)/.exec(JSON.parse(body).query)?.[1] ?? "";
+    if (request.method === "GET")
+      return state.rest?.(path.join("/")) ?? Response.json({});
+    const { query, variables } = JSON.parse(body);
+    const operation = /^query (\w+)/.exec(query)?.[1] ?? "";
     asked.push(operation);
     if (state.down) return new Response("unavailable", { status: 503 });
-    return Response.json(
-      answers[operation]?.(state, JSON.parse(body).variables) ?? { data: null },
-    );
+    return Response.json(sourceAnswer(operation, query, variables));
   }
 
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
-    fetch: appLog
-      ? (request) =>
-          new URL(request.url).pathname.startsWith(
-            "/api.github.com/app/hook/deliveries",
-          )
-            ? appLog(request)
-            : answer(request)
-      : answer,
+    fetch: async (request) =>
+      (await state.app?.(request)) ??
+      (appLog &&
+      new URL(request.url).pathname.startsWith(
+        "/api.github.com/app/hook/deliveries",
+      )
+        ? await appLog(request)
+        : await answer(request)),
   });
   return {
     registry,

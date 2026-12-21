@@ -32,12 +32,15 @@ import type { DriveRound } from "../drives/round.ts";
 import { roundHeld, roundRuns, roundStands } from "./drive-rounds.ts";
 import { type Followup, followupStands, issueControls } from "./followup.ts";
 import { retrySlotObstacle } from "./retry.ts";
+import { type HeldSources, offeredSources } from "./source-bindings.ts";
 import { offerEvidenceMatches, pickupBlocked } from "./source-reads.ts";
 import {
+  type ClaimedTrackerFields,
   type SourcePosition,
   sourceEvidenceMatches,
   startedEvidenceMatches,
 } from "./source.ts";
+import { madeEffect } from "./publication.ts";
 
 export { blockingControls, controlInForce } from "./controls-in-force.ts";
 
@@ -149,6 +152,8 @@ export function targetKey(target: ExclusiveTarget): TargetKey {
 export function offerBody(
   input: Pick<WorkOffer, "targets" | "inputs"> & {
     readonly automatic?: true;
+    /** The pickup label that a dispatch from the dashboard adds afterwards. */
+    readonly addedLabel?: string;
     /** The merge that a follow-up is bound to. */
     readonly followup?: Followup;
     /** What a repair of a pull request is bound to. */
@@ -200,6 +205,7 @@ export function offerBody(
     targets,
     inputs,
     ...(input.automatic ? { automatic: true } : {}),
+    ...(input.addedLabel ? { addedLabel: input.addedLabel } : {}),
     ...(input.followup ? { followup: input.followup } : {}),
     ...(input.round ? { round: input.round } : {}),
   } as const;
@@ -218,11 +224,15 @@ function storedTargetId(kind: string, id: unknown): id is string {
 }
 
 function validOfferFields(body: object): boolean {
-  const kind =
-    "round" in body || "followup" in body || "automatic" in body ? 4 : 3;
+  const kind = ["round", "followup", "automatic", "addedLabel"].some(
+    (field) => field in body,
+  )
+    ? 4
+    : 3;
   return (
     Object.keys(body).length === kind &&
     (!("automatic" in body) || body.automatic === true) &&
+    (!("addedLabel" in body) || isIdentifier(body.addedLabel)) &&
     (!("round" in body) ||
       (typeof body.round === "object" && body.round !== null)) &&
     (!("followup" in body) ||
@@ -234,10 +244,12 @@ const offerOptions = (
   body: object,
 ): {
   readonly automatic?: true;
+  readonly addedLabel?: string;
   readonly round?: DriveRound;
   readonly followup?: Followup;
 } => ({
   ...("automatic" in body ? { automatic: true } : {}),
+  ...("addedLabel" in body ? { addedLabel: body.addedLabel as string } : {}),
   ...("round" in body ? { round: body.round as DriveRound } : {}),
   ...("followup" in body ? { followup: body.followup as Followup } : {}),
 });
@@ -428,14 +440,14 @@ export function offeredEventRow(tx: Queries, offerId: string) {
 export function offerStands(
   tx: Queries,
   workId: string,
-  { inputs, round, followup }: ReturnType<typeof decodeOffer>,
+  { inputs, round, followup, addedLabel }: ReturnType<typeof decodeOffer>,
   nowMs: number,
   feedOffer = true,
 ): boolean {
   if (round) return roundStands(tx, workId, round, nowMs);
   if (followup) return followupStands(tx, workId, followup, nowMs);
   return inputs.every((position) =>
-    offerEvidenceMatches(tx, position, feedOffer),
+    offerEvidenceMatches(tx, position, feedOffer, addedLabel),
   );
 }
 
@@ -487,10 +499,18 @@ function claim(
   return { ...changed, attempt };
 }
 
-export function decideWorkClaim(tx: Queries, input: WorkClaim & ClaimEvidence) {
+export function decideWorkClaim(
+  tx: Queries,
+  input: WorkClaim & ClaimEvidence,
+  held: HeldSources,
+) {
   const offer = getOffer(tx, input.offerId);
   if (!offer) return refuse("work-unavailable");
   const body = decodeOffer(offer.payload);
+  // An offer outlives the quarantine of a restore, so one from before it waits
+  // for the operator's confirmation, as a new one does.
+  if (held(tx, offeredSources(offer.work_id, body.targets)))
+    return refuse("work-unavailable");
   if (body.inputs.some(({ partition }) => !readHead(tx, partition)))
     return refuse("missing-partition");
   if (body.automatic && pickupBlocked(tx, body.inputs))
@@ -498,6 +518,37 @@ export function decideWorkClaim(tx: Queries, input: WorkClaim & ClaimEvidence) {
   // The pull request of an earlier attempt may have been merged since.
   if (retrySlotObstacle(tx, offer.work_id)) return refuse("stale-evidence");
   return claim(tx, input, offer.payload, body, input, input.nowMs);
+}
+
+/** Claim writes this attempt itself applied to an external tracker issue. */
+function appliedClaimFields(
+  tx: Queries,
+  workId: string,
+  attempt: number,
+): ClaimedTrackerFields | undefined {
+  if (!workId.startsWith("issue:") || workId.startsWith("issue:github.com:"))
+    return undefined;
+  const rows = tx.all<{
+    action: string | null;
+    targetState: string | null;
+    assignee: string | null;
+  }>(
+    sql`SELECT json_extract(target_body,'$.action') AS action,
+      json_extract(target_body,'$.targetState') AS targetState,
+      json_extract(target_body,'$.assignee') AS assignee
+      FROM effect WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}
+        AND effect_kind='tracker.write' AND ${madeEffect}`,
+  );
+  if (!rows.length) return undefined;
+  const stateMoved =
+    rows.find((row) => row.action === "state-transition")?.targetState ??
+    undefined;
+  const assignedTo =
+    rows.find((row) => row.action === "assign")?.assignee ?? undefined;
+  return {
+    ...(stateMoved ? { stateMoved } : {}),
+    ...(assignedTo ? { assignedTo } : {}),
+  };
 }
 
 /** A settlement advances the work's evaluation while its attempt stays open,
@@ -519,13 +570,16 @@ export function currentAttemptEvidence(
       AND work_order.evidence_rev=${expectedRevision}`,
   );
   if (!record || workBlocked(tx, workId, record.target, nowMs)) return false;
-  const { inputs, round, followup } = decodeOffer(record.payload);
+  const { inputs, round, followup, addedLabel } = decodeOffer(record.payload);
   if (!inputs.every(({ partition }) => readHead(tx, partition) !== undefined))
     return false;
   if (round)
     return !roundHeld(tx, workId) && roundRuns(tx, { workId, attempt, round });
   if (followup) return !issueControls(tx, followup, nowMs).length;
-  return inputs.every((position) => startedEvidenceMatches(tx, position));
+  const claimed = appliedClaimFields(tx, workId, attempt);
+  return inputs.every((position) =>
+    startedEvidenceMatches(tx, position, { claimed, addedLabel }),
+  );
 }
 
 const ownerDrainMs = 60_000;

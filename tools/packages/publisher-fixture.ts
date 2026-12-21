@@ -99,34 +99,196 @@ interface Pull {
   readonly draft: boolean;
   readonly head: string;
   readonly base: string;
+  /** GitHub leaves this commit as it was when the base branch moves on. */
+  readonly recordedBase?: string;
+  readonly recordedHeadSha?: string;
+  readonly merged?: boolean;
+  readonly mergeCommitSha?: string;
+  readonly mergedAt?: string;
+  readonly commits?: number;
+  readonly files?: readonly (
+    | string
+    | { readonly filename: string; readonly previous_filename?: string }
+  )[];
+}
+
+interface TrackerIssue {
+  readonly number: number;
+  readonly title: string;
+  readonly body: string;
+  state: "open" | "closed";
+  readonly created_at: string;
+  updated_at: string;
 }
 
 /** The three answers of GitHub that the publisher reads. */
 function scriptedForge(headOf: (branch: string) => string) {
+  let stamp = 1_800_000_000_000;
+  const nextIso = () => {
+    stamp += 1_000;
+    return Temporal.Instant.fromEpochMilliseconds(stamp).toString();
+  };
   const script = {
     name: "Sample/Widgets",
     defaultBranch: "main",
     pulls: [] as Pull[],
+    issues: [] as TrackerIssue[],
+    issueComments: [] as { issue: number; body: string; updated_at: string }[],
     requests: [] as { method: string; path: string; authorization: string }[],
     /** Answer the next ones this way, before the pull request is made. */
     failing: [] as number[],
     /** Answer the next reads of the pull requests this way. */
     unread: [] as number[],
+    /** Answer the next reads of one pull request this way. */
+    unreadPull: [] as number[],
     /** Make the next pull request, and lose the answer. */
     loseAnswer: false,
     reviewThread: undefined as string | undefined,
     threadReplies: [] as string[],
+    threadResolved: false,
   };
   const listed = (pull: Pull) => ({
     number: pull.number,
-    state: "open",
+    body: pull.body,
+    title: pull.title,
+    state: pull.merged ? "closed" : "open",
+    ...(pull.merged
+      ? {
+          merged: true,
+          merge_commit_sha: pull.mergeCommitSha,
+          merged_at: pull.mergedAt ?? "2026-12-20T00:00:00Z",
+          commits: pull.commits ?? 1,
+        }
+      : {}),
     head: {
       ref: pull.head,
-      sha: headOf(pull.head),
+      sha: pull.merged
+        ? pull.mergeCommitSha
+        : (pull.recordedHeadSha ?? headOf(pull.head)),
       repo: { full_name: script.name },
     },
-    base: { ref: pull.base, sha: headOf(pull.base) },
+    base: { ref: pull.base, sha: pull.recordedBase ?? headOf(pull.base) },
   });
+  async function handleGraphql(request: Request) {
+    const { query, variables } = (await request.json()) as {
+      query: string;
+      variables: { id: string; body: string };
+    };
+    if (variables.id !== script.reviewThread)
+      return Response.json({ data: null, errors: [{ type: "NOT_FOUND" }] });
+    if (query.includes("mutation JigReply")) {
+      script.threadReplies.push(variables.body);
+      return Response.json({
+        data: {
+          made: { comment: { id: `reply-${script.threadReplies.length}` } },
+        },
+      });
+    }
+    if (query.includes("mutation JigResolve")) {
+      script.threadResolved = true;
+      return Response.json({
+        data: {
+          made: { thread: { id: variables.id, isResolved: true } },
+        },
+      });
+    }
+    return Response.json({
+      data: {
+        node: {
+          __typename: "PullRequestReviewThread",
+          isResolved: script.threadResolved,
+          comments: {
+            totalCount: 1 + script.threadReplies.length,
+            nodes: script.threadReplies.map((body, at) => ({
+              id: `reply-${at + 1}`,
+              body,
+              viewerDidAuthor: true,
+            })),
+          },
+          pullRequest: {
+            number: 41,
+            repository: { nameWithOwner: script.name },
+          },
+        },
+      },
+    });
+  }
+
+  async function handleIssues(
+    request: Request,
+    pathname: string,
+  ): Promise<Response | undefined> {
+    if (pathname === `/repos/${REPO}/issues`) {
+      if (request.method === "GET")
+        return Response.json([...script.issues].reverse());
+      const asked = (await request.json()) as { title: string; body: string };
+      const at = nextIso();
+      const created: TrackerIssue = {
+        number: script.issues.length + 100,
+        title: asked.title,
+        body: asked.body,
+        state: "open",
+        created_at: at,
+        updated_at: at,
+      };
+      script.issues.push(created);
+      return Response.json(created, { status: 201 });
+    }
+    const comments = /^\/repos\/[^/]+\/[^/]+\/issues\/(\d+)\/comments$/.exec(
+      pathname,
+    );
+    if (comments) {
+      const number = Number(comments[1]);
+      if (request.method === "GET")
+        return Response.json(
+          script.issueComments.filter((one) => one.issue === number),
+        );
+      const asked = (await request.json()) as { body: string };
+      const created = {
+        issue: number,
+        body: asked.body,
+        updated_at: nextIso(),
+      };
+      script.issueComments.push(created);
+      return Response.json(created, { status: 201 });
+    }
+    const issueMatch = /^\/repos\/[^/]+\/[^/]+\/issues\/(\d+)$/.exec(pathname);
+    if (!issueMatch) return undefined;
+    const found = script.issues.find(
+      ({ number }) => number === Number(issueMatch[1]),
+    );
+    if (!found) return Response.json({}, { status: 404 });
+    if (request.method === "PATCH") {
+      const asked = (await request.json()) as { state?: "open" | "closed" };
+      if (asked.state) found.state = asked.state;
+      found.updated_at = nextIso();
+    }
+    return Response.json(found);
+  }
+
+  function handlePullFiles(
+    request: Request,
+    pathname: string,
+    searchParams: URLSearchParams,
+  ): Response | undefined {
+    const pullFiles = /^\/repos\/[^/]+\/[^/]+\/pulls\/(\d+)\/files$/.exec(
+      pathname,
+    );
+    if (!pullFiles || request.method !== "GET") return undefined;
+    const found = script.pulls.find(
+      ({ number }) => number === Number(pullFiles[1]),
+    );
+    if (!found) return Response.json({}, { status: 404 });
+    const page = Number(searchParams.get("page") ?? "1");
+    const items =
+      page === 1
+        ? (found.files ?? []).map((entry) =>
+            typeof entry === "string" ? { filename: entry } : entry,
+          )
+        : [];
+    return Response.json(items);
+  }
+
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -137,42 +299,25 @@ function scriptedForge(headOf: (branch: string) => string) {
         path: pathname,
         authorization: request.headers.get("authorization") ?? "",
       });
-      if (pathname === "/graphql") {
-        const { query, variables } = (await request.json()) as {
-          query: string;
-          variables: { id: string; body: string };
-        };
-        if (variables.id !== script.reviewThread)
-          return Response.json({ data: null, errors: [{ type: "NOT_FOUND" }] });
-        if (query.includes("mutation JigReply")) {
-          script.threadReplies.push(variables.body);
-          return Response.json({
-            data: { made: { comment: { id: "reply-1" } } },
-          });
-        }
-        return Response.json({
-          data: {
-            node: {
-              __typename: "PullRequestReviewThread",
-              comments: { totalCount: 1, nodes: [] },
-              pullRequest: {
-                number: 41,
-                repository: { nameWithOwner: script.name },
-              },
-            },
-          },
-        });
-      }
+      if (pathname === "/graphql") return handleGraphql(request);
       if (pathname === `/repos/${REPO}`)
         return Response.json({
           full_name: script.name,
           default_branch: script.defaultBranch,
         });
+      const handled =
+        (await handleIssues(request, pathname)) ??
+        handlePullFiles(request, pathname, searchParams);
+      if (handled) return handled;
       const individual = script.pulls.find(
         ({ number }) => pathname === `/repos/${REPO}/pulls/${number}`,
       );
-      if (individual && request.method === "GET")
-        return Response.json(listed(individual));
+      if (individual && request.method === "GET") {
+        const status = script.unreadPull.shift();
+        return status
+          ? Response.json({}, { status })
+          : Response.json(listed(individual));
+      }
       if (pathname !== `/repos/${REPO}/pulls`)
         return Response.json({}, { status: 404 });
       const refused = request.method === "GET" && script.unread.shift();
@@ -211,6 +356,19 @@ export class Killed extends Error {}
 type Kind = PublishEffect["effectKind"];
 type Step = { step: "handed-over" | "applied" | "refused"; proof?: object };
 
+const slotOf = ({ effectKind, target }: PublishEffect): string =>
+  [
+    effectKind,
+    ...("action" in target ? [target.action] : []),
+    ...("threadId" in target && target.threadId ? [target.threadId] : []),
+    ...("titleDigest" in target && target.action === "create-followup"
+      ? [target.titleDigest]
+      : []),
+  ].join(":");
+
+const matchesSlot = (slot: string, target: string | undefined) =>
+  target !== undefined && (slot === target || slot.startsWith(`${target}:`));
+
 /** The host's ledger as far as the publisher can tell: it records that it
  * hands an effect over, hands it over once, and looks for a lost end. */
 function ledger(file: string, observer: () => Publisher) {
@@ -224,19 +382,22 @@ function ledger(file: string, observer: () => Publisher) {
     unheard: [] as string[],
     effects: [] as PublishEffect[],
     handOvers: [] as Kind[],
+    slots: [] as string[],
     beforeHandOver: undefined as (() => void) | undefined,
-    killBefore: undefined as Kind | undefined,
-    killAfter: undefined as Kind | undefined,
+    killBefore: undefined as string | undefined,
+    killAfter: undefined as string | undefined,
   };
-  const write = (kind: Kind, step: Step) => {
-    writeFileSync(file, JSON.stringify({ ...read(), [kind]: step }));
+  const write = (slot: string, step: Step) => {
+    writeFileSync(file, JSON.stringify({ ...read(), [slot]: step }));
   };
   const perform: PublisherEffects["perform"] = async (
     lease,
     effect,
     handOver,
+    beforeHandOver,
   ): Promise<EffectOutcome> => {
     const { effectKind: kind } = effect;
+    const slot = slotOf(effect);
     const { workId, attempt } = lease;
     const code = script.refusals.shift();
     if (code) return { state: "not-started", code, reported: true };
@@ -252,10 +413,10 @@ function ledger(file: string, observer: () => Publisher) {
           code: "crash-after-handoff",
           reported: true,
         };
-      write(kind, { step: "applied", proof: seen.applied });
+      write(slot, { step: "applied", proof: seen.applied });
       return { state: "applied", proof: seen.applied, reported: true };
     };
-    const known = read()[kind];
+    const known = read()[slot];
     if (known?.step === "handed-over") return settle();
     if (known?.proof)
       return { state: known.step, proof: known.proof, reported: true } as {
@@ -263,31 +424,37 @@ function ledger(file: string, observer: () => Publisher) {
         proof: object;
         reported: boolean;
       };
-    script.effects.push(effect);
-    write(kind, { step: "handed-over" });
-    if (script.killBefore === kind) throw new Killed();
-    script.handOvers.push(kind);
     script.beforeHandOver?.();
+    await beforeHandOver?.();
+    script.effects.push(effect);
+    write(slot, { step: "handed-over" });
+    if (matchesSlot(slot, script.killBefore)) throw new Killed();
+    script.handOvers.push(kind);
+    script.slots.push(slot);
     let ended: HandedOver;
     try {
       ended = await handOver();
     } catch {
       return settle();
     }
-    if (script.killAfter === kind) throw new Killed();
+    if (matchesSlot(slot, script.killAfter)) throw new Killed();
     const state = "applied" in ended ? "applied" : "refused";
     const proof = "applied" in ended ? ended.applied : ended.refused;
-    write(kind, { step: state, proof });
+    write(slot, { step: state, proof });
     return { state, proof, reported: true };
   };
   return Object.assign(script, {
     perform,
     /** The owner found that an effect did not happen. */
-    decideAbsent(kind: Kind) {
-      const { [kind]: _, ...others } = read();
+    decideAbsent(target: string) {
+      const others = Object.fromEntries(
+        Object.entries(read()).filter(([key]) => !matchesSlot(key, target)),
+      );
       writeFileSync(file, JSON.stringify(others));
     },
-    proofOf: (kind: Kind) => read()[kind]?.proof,
+    proofOf: (target: string) =>
+      Object.entries(read()).find(([key]) => matchesSlot(key, target))?.[1]
+        ?.proof,
   });
 }
 
@@ -561,3 +728,28 @@ export function publisherScratch() {
 }
 
 export type PublisherScratch = ReturnType<typeof publisherScratch>;
+
+/** A round of the attempt's pull request that only replies to a thread. */
+export function replyingRound(host: ReturnType<typeof publisherScratch>) {
+  host.remote.git("push", "--quiet", "origin", `HEAD:refs/heads/${BRANCH}`);
+  const replies = [{ threadId: "thread-1", threadRevision: 1, body: "Done." }];
+  const text = JSON.stringify({ replies });
+  writeFileSync(join(host.files, "replies.json"), text);
+  const answer = {
+    ...host.propose(""),
+    patchDigest: undefined,
+    artifacts: [
+      {
+        artifactId: "replies",
+        kind: "review-reply",
+        relativePath: "replies.json",
+        digest: digestOf(text),
+        sizeBytes: Buffer.byteLength(text),
+      },
+    ],
+    threadOutcomes: [
+      { threadId: "thread-1", threadRevision: 1, disposition: "replied" },
+    ],
+  } as Proposal;
+  return host.request(answer, { round: { prNumber: 41, branch: BRANCH } });
+}

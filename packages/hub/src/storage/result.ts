@@ -1,4 +1,7 @@
-import { publicationPreviewBytes } from "@jig/protocol/publication-preview";
+import {
+  publicationPreviewBytes,
+  publicationRefusals,
+} from "@jig/protocol/publication-preview";
 import { matchesRoundPreview } from "./publication-round.ts";
 import { digestBytes } from "../recovery-log/integrity.ts";
 import { sql } from "drizzle-orm/sql";
@@ -14,7 +17,7 @@ import {
   unchanged,
 } from "./connection.ts";
 import { foldWorkResult, type WorkResult } from "./measurement/report.ts";
-import { endHeldWishes } from "./merge-wish-rows.ts";
+import { endHeldWishes, endWishesAtNewGate } from "./merge-wish-rows.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import { publicationStarted, proposalRecord } from "./publication-record.ts";
 import { canonicalJson, decidedNow } from "./records.ts";
@@ -90,23 +93,21 @@ function recordProposal(
     matchesRoundPreview(tx, result, preview) &&
     preview.digest === digestBytes(publicationPreviewBytes(preview)) &&
     preview.protectedFiles.every((path) => preview.files.includes(path));
+  const approvalId = "approvalId" in result ? result.approvalId : undefined;
   const previous = proposalRecord(prior);
+  const asked = approvalId && previous?.approvalId === approvalId;
+  if (approvalId && !asked) endWishesAtNewGate(tx, result.workId, nowMs);
   const same =
     validPreview &&
-    "approvalId" in result &&
-    previous?.approvalId === result.approvalId &&
+    asked &&
     previous?.publicationPreview?.digest === preview.digest;
   const proposal = canonicalJson({
     ...(same && previous?.decision ? { decision: previous.decision } : {}),
     version: 1,
     evidenceRevision: result.evidenceRevision,
     recordedAtMs: nowMs,
-    ...(validPreview && "approvalId" in result && result.approvalId
-      ? { publicationPreview: preview }
-      : {}),
-    ...("approvalId" in result && result.approvalId
-      ? { approvalId: result.approvalId }
-      : {}),
+    ...(validPreview && approvalId ? { publicationPreview: preview } : {}),
+    ...(approvalId ? { approvalId } : {}),
   });
   tx.run(sql`UPDATE attempt SET patch_digest=${result.patchDigest ?? null},proposal=${proposal}
     WHERE p='work' AND work_id=${result.workId} AND attempt_no=${result.attempt}`);
@@ -143,8 +144,12 @@ function closeAttempt(
     WHERE p='work' AND work_id=${workId}`);
   // Only a person can decide what follows a refusal, and a release ends the hold.
   if (outcome === "refused") {
+    const refusal = Object.entries(publicationRefusals).find(
+      ([, message]) => message === result.summary,
+    )?.[0];
     tx.run(sql`INSERT INTO control_request(p,request_id,target,action,actor,revision,arguments)
-      VALUES ('work',${`refused:${opId}`},${workId},'hold','hub',1,'{}')`);
+      VALUES ('work',${`refused:${opId}`},${workId},'hold','hub',1,
+        ${canonicalJson(refusal ? { attempt, refusal } : {})})`);
     endHeldWishes(tx, workId, "hold");
   }
 }

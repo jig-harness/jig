@@ -59,7 +59,10 @@ export interface PublicationClaim {
   readonly round?: RoundClaim;
   /** The merged pull request that a follow-up settles. `baseSha` is then its
    * merge commit. Absent for any other work. */
-  readonly followup?: { readonly prNumber: number };
+  readonly followup?: {
+    readonly prNumber: number;
+    readonly issueWorkId?: string;
+  };
 }
 
 export const digestOf = (bytes: string | Uint8Array) =>
@@ -232,9 +235,9 @@ export function readRound(
     patch,
     replies: replies.map((reply) => ({
       ...reply,
-      // A thread that waits for a person, or was only answered, stays open.
+      // Older proposals can explicitly ask to leave a fixed thread open.
       resolve:
-        reply.resolve === true &&
+        reply.resolve !== false &&
         outcomes.get(reply.threadId)?.disposition === "fixed",
     })),
   };

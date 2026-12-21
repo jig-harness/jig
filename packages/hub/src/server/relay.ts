@@ -6,30 +6,91 @@ import type { ReplyFrame } from "./reply.ts";
 import type { HubListener, HubOptions } from "./types.ts";
 import { readHeaders, readTarget } from "./wire.ts";
 
-const assets = new Map([
-  ["/favicon.svg", "image/svg+xml; charset=utf-8"],
-  ["/license.third-party.txt", "text/plain; charset=utf-8"],
-  ["/manrope.ttf", "font/ttf"],
-  ["/relay.html", "text/html; charset=utf-8"],
-  ["/relay.js", "text/javascript; charset=utf-8"],
-  ["/styles.css", "text/css; charset=utf-8"],
-]);
+interface AssetSpec {
+  readonly type: string;
+  readonly cacheControl: string;
+  readonly policy: string;
+  readonly extraHeaders?: Readonly<Record<string, string>>;
+}
 
 // The browser applies this header and the page's own policy, so it has to
 // allow what the app calls (its GitHub client) and nothing wider.
 const policy =
-  "default-src 'self'; connect-src 'self' https://api.github.com; base-uri 'none'; frame-ancestors 'none'; object-src 'none'";
+  "default-src 'self'; connect-src 'self' https://api.github.com; worker-src 'self'; manifest-src 'self'; base-uri 'none'; frame-ancestors 'none'; object-src 'none'";
+const workerPolicy =
+  "default-src 'none'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; object-src 'none'";
 
-function frame(status: number, type: string, bytes: Buffer): ReplyFrame {
+const noStore = (type: string): AssetSpec => ({
+  type,
+  cacheControl: "no-store",
+  policy,
+});
+
+const iconAsset = (type: string): AssetSpec => ({
+  type,
+  cacheControl: "private, max-age=3600",
+  policy,
+  extraHeaders: { "X-Jig-Cacheable": "static" },
+});
+
+const workerSpec: AssetSpec = {
+  type: "text/javascript; charset=utf-8",
+  cacheControl: "no-store",
+  policy: workerPolicy,
+  extraHeaders: { "Service-Worker-Allowed": "/" },
+};
+
+const KILL_SWITCH_WORKER = Buffer.from(
+  [
+    'self.addEventListener("install", () => { self.skipWaiting(); });',
+    'self.addEventListener("activate", (event) => {',
+    "  event.waitUntil(",
+    "    self.caches.keys()",
+    '      .then((names) => Promise.all(names.filter((name) => name.startsWith("jig-relay-")).map((name) => self.caches.delete(name))))',
+    "      .catch(() => undefined)",
+    "      .then(() => self.registration.unregister())",
+    "  );",
+    "});",
+    "",
+  ].join("\n"),
+);
+
+const assets = new Map<string, AssetSpec>([
+  ["/apple-touch-icon.png", iconAsset("image/png")],
+  ["/favicon.svg", iconAsset("image/svg+xml; charset=utf-8")],
+  ["/icon-192.png", iconAsset("image/png")],
+  ["/icon-512.png", iconAsset("image/png")],
+  ["/icon-maskable-512.png", iconAsset("image/png")],
+  ["/license.third-party.txt", noStore("text/plain; charset=utf-8")],
+  [
+    "/manifest.webmanifest",
+    noStore("application/manifest+json; charset=utf-8"),
+  ],
+  ["/manrope.ttf", noStore("font/ttf")],
+  ["/relay.html", noStore("text/html; charset=utf-8")],
+  ["/relay.js", noStore("text/javascript; charset=utf-8")],
+  ["/styles.css", noStore("text/css; charset=utf-8")],
+  ["/sw.js", workerSpec],
+]);
+
+function frame(
+  status: number,
+  spec: AssetSpec,
+  bytes: Buffer,
+  extra?: Readonly<Record<string, string>>,
+): ReplyFrame {
   return {
     status,
     bytes,
     headers: new Headers({
-      "Content-Type": type,
+      "Content-Type": spec.type,
       "Content-Length": String(bytes.length),
-      "Cache-Control": "no-store",
+      "Cache-Control": spec.cacheControl,
+      "Referrer-Policy": "no-referrer",
       "X-Content-Type-Options": "nosniff",
-      "Content-Security-Policy": policy,
+      "Content-Security-Policy": spec.policy,
+      ...spec.extraHeaders,
+      ...extra,
     }),
   };
 }
@@ -42,7 +103,7 @@ async function readiness(context: DispatchContext, peer: string | undefined) {
     context.accepting() && (await context.authority?.ready()) !== false;
   return frame(
     ready ? 200 : 503,
-    "text/plain; charset=utf-8",
+    noStore("text/plain; charset=utf-8"),
     Buffer.from(ready ? `ready${holdNotice(context)}` : "not ready"),
   );
 }
@@ -54,6 +115,27 @@ function holdNotice(context: DispatchContext): string {
   return state.active
     ? `\nquarantine-active until ${quarantineEnd(state)}`
     : "";
+}
+
+function assetReply(
+  context: DispatchContext,
+  relay: NonNullable<HubOptions["relay"]>,
+  asset: string,
+): ReplyFrame | undefined {
+  if (asset === "/sw.js" && !context.serviceWorker) {
+    return frame(200, workerSpec, KILL_SWITCH_WORKER, {
+      "X-Jig-Service-Worker": "off",
+    });
+  }
+  const spec = assets.get(asset);
+  const data = relay.get(asset);
+  return spec && data
+    ? frame(
+        200,
+        spec,
+        Buffer.from(data.buffer, data.byteOffset, data.byteLength),
+      )
+    : undefined;
 }
 
 function viewerAsset(
@@ -70,16 +152,7 @@ function viewerAsset(
     authority.toLowerCase() !== new URL(context.dashboardOrigin).host
   )
     return;
-  const asset = path === "/" ? "/relay.html" : path;
-  const type = assets.get(asset);
-  const data = relay.get(asset);
-  if (type && data)
-    return frame(
-      200,
-      type,
-      Buffer.from(data.buffer, data.byteOffset, data.byteLength),
-    );
-  return undefined;
+  return assetReply(context, relay, path === "/" ? "/relay.html" : path);
 }
 
 /** Only installed browser files and a local probe bypass protocol dispatch. */

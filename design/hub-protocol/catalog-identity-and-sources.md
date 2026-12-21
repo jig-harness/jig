@@ -151,9 +151,19 @@ Detailed specifications for Boundaries 1, 2 and 3. See
 
 - **Disposition / Scope:** `new` · `cutover`
 - **Owner:** `dispatcher` / `harness` / `hub`
-- **Sender → Recipient / Audience:** Every publication entry point (hub, dispatcher, standalone local harness) → Owner-controlled forge/tracker mode registry · `outbound`
+- **Sender → Recipient / Audience:** Every publication entry point (hub, dispatcher, standalone local harness) → Owner-controlled forge/tracker mode registry · `outbound`; or the hub → its own store, with no request
 - **Hub instance / Subject:** Stable `(forgeId, repoId)` or `(trackerInstanceId, trackerNamespace, itemId)`
-- **Permission:** Read access to the organization's trusted forge/tracker mode registry
+- **Permission:** For a source that a registry binds, read access to that registry. For one that the hub's own store binds, none outside the hub: only the hub reads its store
+- **Where the answer is:** One place per source. A registry that the operator's
+  configuration names for the owner always decides alone, and a missing or
+  unreadable one fails closed. Without such an entry the hub's own store decides
+  for each owner it holds a binding of. For any other owner the hub looks for the
+  conventional registry below. A confirmed `404` there means that this hub does not serve the source; it is never
+  proof that the source is unmanaged. A store binding is a
+  `ModeRecord` as below, and holds only while its owner is confirmed for the
+  current `recoveryEpoch`: a restore ends the confirmation, and only an operator
+  gives it again. Other callers cannot read a hub's store
+  ([ADR-0035](../../docs/adr/ADR-0035-a-hub-keeps-its-bindings-until-an-owner-adds-a-registry.md)).
 - **Registry location, format and unambiguous proof of unmanaged status:**
   - **Discovery (never from repository checkout):** Each forge organization or
     personal namespace may host one protected, append-only registry repository
@@ -649,6 +659,16 @@ and disables the corresponding action. Never infer permission from a field.
   Treat `mergeCommand` as display text only. Never offer this merge, sent
   with a token the browser holds, on a phone. A merge the Hub carries out
   ([merge-from-dashboard.md](../merge-from-dashboard.md)) may be asked for there.
+- **Times.** `agentStartedAtMs` and `agentEndedAtMs` say when the agent of the
+  newest attempt ran, from the host's `launch-started` and `launch-exited`
+  proofs. A pull request without an attempt of its own tells of the attempt
+  that opened it. A grant or an admission is no start, so without the proof
+  the field is left out, never sent as zero. A start without an end is a
+  running agent only while `state` is `running`. `approvalAskedAtMs` says
+  since when a result waits for approval, and is left out once it does not.
+  Send all three only to a viewer who may see the attempt's host and whose
+  HTTP request accepts `application/json; profile="urn:jig:work-timing"`.
+  Readers may ask an earlier Hub with this header and receive rows without times.
 - **Inbox.** For an actionable `needs-decision` card, project `decision`
   with matching `occurrenceId` and `questionDigest`, the station address
   (`receiver`), decision `key`, typed `destination` (pull in the card's
@@ -906,7 +926,7 @@ Complete CLI exit-code table (`jig hub * --json` / `--jsonl`):
 - **Hub instance / Subject:** Listener-bound `instanceId` · one pull request of one `workId`
 - **Permission:** The `work.merge` viewer capability, which the build adds to `viewerCapability`; `work.operate` does not include it. `principalKind: human` through the person's own dashboard session. On `feed` the configured front must name the person, and on `auth` a Hub browser session cookie must vouch for them. A service token, a command-line token and an MCP token get `403 outside-scope`. The Hub refuses every wish (`403 effect-forbidden`) while a host that runs agents has not shown that they can neither read nor use such a session
 - **Preconditions:** Same-origin session with exact `Origin` and `X-Jig-Csrf`; `expectedHeadSha`, `expectedBaseRef` and `expectedEvidenceRevision` still current (`409 stale-revision`); `mode` still offered by the repository's policy (`409 stale-revision`); for a change to protected paths, `mode` is not `when-ready`, the browser's headers show a computer, `protectedPathsDigest` equals the digest shown, and the change has at most 50 protected paths, which is what one answer can show (`403 effect-forbidden`); a merge identity is set up (`403 effect-forbidden`); no live wish and no unresolved merge for this pull request (`409 exclusivity-held`); no hold or stop on the work (`409 work-stopped`); the head has not failed a merge check (`403 effect-forbidden`)
-- **State transition / Durable decision point:** Records one [merge wish](../../GLOSSARY.md#merge-wish) with its mode, head, base, actor, time limit and recovery epoch, and returns `request.recorded`. The [dashboard-authorized effect contract](../merge-from-dashboard.md#how-it-merges) requires `effect.reserve` and `effect.consume` against current wish authority and evidence
+- **State transition / Durable decision point:** Records one [merge wish](../../GLOSSARY.md#merge-wish) with its mode, head, base, actor, time limit and recovery epoch, and returns `request.recorded`. The [dashboard-authorized effect contract](../merge-from-dashboard.md#how-it-merges) requires reservation and consumption through `merge.send` against current wish authority and evidence
 - **Allowed effects:** Offers a merge check (`OP-WORK-11`) and then one dashboard-authorized merge at the wished head. A `when-ready` wish follows new heads that Jig itself pushed
 - **Transport / Route & Proof:** `POST /feed/merge/wish` (`feed`/`auth`)
 - **Limits, Timeouts & Retries:** Body max 8 KiB; 2s deadline; safe retry of an unanswered request with the same `idempotencyKey`. A request sent again after `stale-revision` has another payload and so takes a new key. A `merge` or `check-and-merge` wish ends after 1 hour, a `when-ready` wish after 7 days
@@ -920,7 +940,7 @@ Complete CLI exit-code table (`jig hub * --json` / `--jsonl`):
 - **Hub instance / Subject:** Listener-bound `instanceId` · the `requestId` of one merge wish
 - **Permission:** `work.merge` or `work.operate` on the repository, `principalKind: human`; anyone who may stop the work may withdraw another person's wish
 - **Preconditions:** Same-origin dashboard session with exact `Origin` and `X-Jig-Csrf`, using the same front or browser proof as `merge.wish`. No expected revision, so a moving pull request never blocks a withdrawal
-- **State transition / Durable decision point:** Ends the wish with the reason `withdrawn` and returns `request.recorded`. Withdrawal and `effect.consume` commit in the same partition, so one of them comes first: once the merge effect is consumed the answer is `409 already-consumed`. A wish that has already ended returns `request.recorded` again
+- **State transition / Durable decision point:** Ends the wish with the reason `withdrawn` and returns `request.recorded`. Withdrawal and consumption in `merge.send` commit in the same partition, so one of them comes first: once the merge effect is consumed the answer is `409 already-consumed`. A wish that has already ended returns `request.recorded` again
 - **Allowed effects:** Cancels a running merge check through `OP-WORK-10` and abandons an unconsumed reservation through `OP-EFF-08`
 - **Transport / Route & Proof:** `POST /feed/merge/withdraw` (`feed`/`auth`)
 - **Limits, Timeouts & Retries:** Body max 4 KiB; 2s deadline; safe retry with the same `idempotencyKey`
@@ -946,8 +966,8 @@ Complete CLI exit-code table (`jig hub * --json` / `--jsonl`):
 - **Owner:** `hub`
 - **Sender → Recipient / Audience:** Dashboard app → Hub · `feed` or `auth`
 - **Hub instance / Subject:** Listener-bound `instanceId` · one work item and attempt
-- **Permission:** A human dashboard principal with scoped `work.operate`. A bearer credential cannot decide. The installation enables these decisions only for hosts whose agent isolation has been verified against the dashboard.
-- **Preconditions:** Exact `Origin` and `X-Jig-Csrf`. The current unpublished proposal has the named digest, which covers its commit, title, body and review material. A protected change requires computer browser headers and acknowledgement of the protected files. Unknown or incomplete file evidence leaves approval on the host. A withdrawn or expired approval cannot authorize a push.
+- **Permission:** A human dashboard principal with repository-scoped `work.read` and `work.operate`. A bearer credential cannot decide. The installation enables these decisions only for hosts whose agent isolation has been verified against the dashboard.
+- **Preconditions:** Exact `Origin` and `X-Jig-Csrf`. The current unpublished proposal has the named digest, which covers its commit, title, body and review material. A protected change requires acknowledgement of the protected files. The same approval is available on phones and computers. Unknown or incomplete file evidence leaves approval on the host. A withdrawn or expired approval cannot authorize a push.
 - **State transition / Durable decision point:** Record approval or withdrawal with its actor and time in the work partition and return `request.recorded`. The host feed carries `work.publication.approved` to the host holding the proposal. The publisher binds its push to the decision and the Hub checks it again with effect consumption. Withdrawal is refused once the push is consumed. The original CLI approval remains available.
 - **Allowed effects:** One publication through the existing publisher effect ledger. No browser credential is sent to the host.
 - **Transport / Route & Proof:** `POST /feed/work/publication/decide` (`feed`/`auth`).
@@ -961,8 +981,22 @@ Complete CLI exit-code table (`jig hub * --json` / `--jsonl`):
 - **Sender → Recipient / Audience:** Dashboard app → Hub · `feed` or `auth`
 - **Hub instance / Subject:** Listener-bound `instanceId` · one work item
 - **Permission:** A human dashboard principal with scoped `work.read` and `work.operate`.
-- **State transition / Durable decision point:** Read the publisher's bounded preview and current decision. A preview contains the exact title, body, commit and complete path list. When Git cannot produce a bounded text diff, the preview omits the diff. The person can inspect the commit on the host.
+- **State transition / Durable decision point:** Read the publisher's bounded preview and current decision. A preview contains the exact title, body, commit, complete path list and the protected paths among them, with no diff. The dashboard lists the protected paths above the button, whose label says the result changes protected paths. Inspect the change in the pull request.
 - **Allowed effects:** Display only. The decision operation checks eligibility again.
 - **Transport / Route & Proof:** `POST /feed/work/publication/show` (`feed`/`auth`).
 - **Limits, Timeouts & Retries:** 2s deadline. Safe to read again after a feed update or decision.
 - **Coded failure modes:** `invalid-request`, `unauthorized`, `outside-scope`, `not-found`, `grant-stale`, `recovery-paused`, `internal-defect`.
+
+### `OP-VIEW-21` — `work.dispatch` (`v: 1`)
+
+- **Disposition / Scope:** `new` · `cutover`
+- **Owner:** `hub`
+- **Sender → Recipient / Audience:** Dashboard app → Hub · `feed` or `auth`
+- **Hub instance / Subject:** Listener-bound `instanceId` · one open GitHub issue as work
+- **Permission:** A human dashboard principal with scoped `work.operate` and `work.read` covering the issue's repository. A bearer credential cannot dispatch.
+- **Preconditions:** Exact `Origin` and `X-Jig-Csrf`. The issue's `expectedEvidenceRevision` matches the Hub's current revision, the Hub is not in recovery quarantine, no hold (`work.hold`, `work.stop`, or `jig:hold`), open blocker, active offer, open attempt, completion, published pull request, or exhausted attempt budget blocks the issue, and one eligible host is enrolled for its repository.
+- **State transition / Durable decision point:** Checks replay for `(principalId, OP-VIEW-21, idempotencyKey)` first so retries return the original `request.recorded` receipt and never create a second offer. Serializes on the Hub's offer turn (`inTurn`) and atomically records one pickup offer, its `work.offered` host-feed event, and the keyed replay receipt in the work partition. Uses already-committed trusted issue evidence and the last known repository base when the Hub's GitHub read budget is exhausted so no GitHub read is spent waiting. Relay sends this command first and adds `jig:hub-pickup` on GitHub second (`ADR-0023` v1.2, `ADR-0019` v1.3).
+- **Allowed effects:** One pickup offer on the enrolled host's feed. No forge write is performed by the Hub and no new credential is stored in the browser.
+- **Transport / Route & Proof:** `POST /feed/work/dispatch` (`feed`/`auth`).
+- **Limits, Timeouts & Retries:** 4 KiB request, 10s deadline. Safe retry with the same `idempotencyKey`.
+- **Coded failure modes:** `invalid-request`, `unauthorized`, `csrf-failed`, `outside-scope`, `grant-stale`, `not-found`, `stale-revision`, `work-stopped`, `effect-forbidden`, `exclusivity-held`, `attempt-closed`, `budget-exhausted`, `key-reused`, `quarantine-active`, `dependency-unavailable`, `rate-limited`, `hub-busy`, `recovery-paused`, `deadline-passed`, `internal-defect`.

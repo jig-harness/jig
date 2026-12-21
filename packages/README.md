@@ -59,7 +59,9 @@ The plugin keeps its own line (`v`) and lives in `plugin/`. Nothing in
 - Each consumer builds a self-contained artifact in `dist/`: one bundle
   (`main.js`, with the protocol inlined) and a manifest (`package.json`) with
   no scripts and no dependencies. The app also builds `favicon.svg`,
-  `relay.html`, `relay.js`, `styles.css`, its font (`manrope.ttf`) and the
+  `apple-touch-icon.png`, `icon-192.png`, `icon-512.png`,
+  `icon-maskable-512.png`, `manifest.webmanifest`, `relay.html`, `relay.js`,
+  `styles.css`, `sw.js`, its font (`manrope.ttf`) and the
   licences of the font and icons (`license.third-party.txt`) for the Hub to serve together on the viewer origin. Run
   `bun run --cwd packages/app build` from the repository root to produce
   them. Only those browser files belong on the viewer origin. Keep `main.js`
@@ -113,7 +115,7 @@ of it is published yet.
 | `jig run --request` | The same for another skill: one JSON request on standard input, one JSON answer on standard output. |
 | `jig skill [--cwd <directory>] <skill> <script> [arguments...]` | One [script of a skill](#the-skills-scripts), as the skill's text asks for it. |
 | `jig stdio` | One session of the worker protocol on standard input and output. |
-| `jig limits <tool>` | Says in one JSON line whether managed work on this tool's account could start now: `ok`, `rate-limited` (with the time it resets), `credential-revoked` or `unknown`. It starts no agent and exits 0 whatever the state; another exit code means that the installed set does not verify. Only `codex` can be asked. |
+| `jig limits <tool>` | Says in one JSON line whether managed work on this tool's account could start now: `ok`, `rate-limited` (with the time it resets), `credential-revoked` or `unknown`. It starts no agent and exits 0 whatever the state; another exit code means that the installed set does not verify. `windows` lists the used share and the reset time of each window that the account reports. `codex`, `claude`, `antigravity` and `opencode` can be asked. A Claude token from `claude setup-token` may not read usage, so its answer is `unknown`. |
 | `jig install ...` | Installs a release after checking its signature, then refreshes the machine files (below). `--bun <path>` names the Bun the `jig` command on `PATH` runs. |
 | `jig uninstall [--machine] [--yes]` | Says what removal would do; with `--machine --yes` it removes the gc job, the `jig` command and the Codex hook. The installed harness stays. |
 | `jig upgrade --release <folder> [--tool id=root,program]... [--bun path] [--json]` | Installs a newer release signed by the recorded key (the key, git, forges, dependency names and tools come from the record), then refreshes the machine files. Refuses with 4 when the installed set does not verify. |
@@ -123,6 +125,7 @@ of it is published yet.
 | `jig verify [--managed]` | Checks the installed set again; `--managed` checks the agent plugins as managed work does. |
 | `jig gc` | Resource collection: reports what agent sessions leave behind and, with `--collect`, removes what is finished. `jig gc install` schedules the daily job. |
 | `jig budget` | What the outbound calls and each provider account spent. |
+| `jig clients <update, rollback, prune, status, install-timer, uninstall-timer>` | [Keeps the agent clients current](#agent-clients-update-themselves), each one checked before it is used. Nothing runs by itself until `install-timer --yes`. |
 | `jig version` | Its version and protocol. |
 
 `jig gc` and `jig budget` are host-local commands: they run on one machine,
@@ -238,31 +241,20 @@ One session carries one order:
    standard input, with the snapshot named as untrusted data and the verified
    plugin's directory as the only place to read the procedure from. The
    instructions send the agent to the repository's own `AGENTS.md` (or
-   `CLAUDE.md`) first, name the sections of the procedure that are its part,
-   and ask for tests, the repository's own quick checks and a report of what
-   ran. They say which wins when these disagree: the order's rules, then the
+   `CLAUDE.md`) first and name the sections of the procedure that are its part.
+   For an order that changes code they also ask for tests, the repository's own
+   quick checks, a fix for every regression the change causes and a report of
+   what ran; a read-only order, a follow-up and an owner duty get none of these
+   steps. They say which wins when these disagree: the order's rules, then the
    repository's instructions, then the procedure; the issue never says how to
-   work ([`working-rules.ts`](harness/src/working-rules.ts)). It runs
-   without the settings, rules and MCP (Model Context Protocol) servers of
-   the person and of the checkout. Its output never reaches the session.
-   Managed Claude Code and Codex run on Linux in [an isolation the harness
-   builds and checks](#the-agents-isolation). An opt-in
-   native Antigravity CLI tool (`antigravity`, invoking `agy -p` `>= 1.5.30`
-   inside `--sandbox` with an ephemeral least-privilege read-only `--settings`
-   file, isolated `0700` user profile and verified native login) is disabled by
-   default and accepts only bounded read-only review orders on an isolated
-   Linux host, refusing any workspace mutation or patch artifact. The host
-   passes the dispatcher's admission of that one attempt in
-   `JIG_ANTIGRAVITY_ADMISSION`. The harness compares it with the order's work
-   item, attempt, repository, kind, model and profile, and checks that the
-   user's grant covers the order's deadline, before it runs the native client;
-   without a matching admission nothing starts. The dispatcher ends a running
-   attempt whose grant is revoked with `worker.cancel`. The harness verifies
-   the checkout and its Git metadata after the run. Writes elsewhere in the
-   file system and network access are denied by the native client's settings
-   and must also be closed by the host's isolation, since the harness cannot
-   see them. An owner duty is refused too: no duty has a complete typed output
-   contract yet.
+   work ([`working-rules.ts`](harness/src/working-rules.ts)). It runs without
+   the settings, rules and MCP (Model Context Protocol) servers of the person
+   and of the checkout. Its output never reaches the session.
+   Managed Claude Code, Codex, Antigravity and OpenCode run on Linux in [an isolation
+   the harness builds and checks](#the-agents-isolation). Antigravity takes
+   pickups and reviews; a review only reads, and one that changed the
+   workspace or proposes a patch is refused. An owner duty is refused too: no
+   duty has a complete typed output contract yet.
 4. The agent lists its files in `jig-result.json`. The harness measures each
    file itself, reads the structured ones against their schemas, and takes
    every identity from the order, so an agent cannot claim a digest, a commit
@@ -317,8 +309,8 @@ Without that file the harness says so on standard error and the guard alone
 ends the agent. Managed work starts on Linux alone, so on other systems there is
 nothing left to end. What none of them finds is one more reason for the
 boundary above. Outside all of this are the Antigravity client's short version
-and sign-in checks before an order starts, and the tool of a person's own
-`jig run`.
+and sign-in checks before an order starts, each ended after five seconds, and
+the tool of a person's own `jig run`.
 
 The next start looks for leftovers once, at the managed handshake. A session
 that has shaken hands does not look again.
@@ -365,14 +357,14 @@ uses [bubblewrap](https://github.com/containers/bubblewrap), a program that
 starts another one with its own view of the file system, processes and network.
 It must be installed at `/usr/bin/bwrap`, changeable by root alone, and the
 system must let it make user namespaces. There is no other way yet, so managed
-Claude Code and Codex are refused on macOS and Windows.
+Claude Code, Codex, Antigravity and OpenCode are refused on macOS and Windows.
 
 | The agent has | It does not have |
 | --- | --- |
 | The worktree and the output directory, to write | Any other worktree or the rest of the repository's checkout |
 | The snapshot, the plugin and the agent tool, to read | The person's home, and so no SSH key, `~/.config/gh`, agent settings or Git credential |
 | The system's programs in `/usr`, to read | Programs installed in the person's home, such as a runtime manager's |
-| A home and a `/tmp` of its own, in memory and gone afterwards | The sockets of systemd, D-Bus and containers |
+| A home and a `/tmp` of its own, gone afterwards (Antigravity's home holds its sign-in and is in the attempt's directory) | The sockets of systemd, D-Bus and containers, and so no keyring |
 | A git directory of its own, which reads all of the repository's objects | The repository's configuration, hooks and remotes, and the names of its other branches |
 | The address of its model | Any other address, a forge or a package registry included |
 | Its own processes | A process outside to see or to signal |
@@ -381,7 +373,7 @@ The objects are the repository's whole history: an agent that looks for them
 can read what other branches committed. It can stage and commit in its git
 directory, and nothing of that reaches the repository: the harness takes the
 patch from the output directory. It reaches its model through the harness,
-which connects it to that one host and port and refuses the rest. Dependencies
+which connects it to the model's hosts and ports and refuses the rest. Dependencies
 therefore have to be
 [installed before the handover](#installed-dependencies).
 
@@ -397,9 +389,12 @@ ends [when the harness is killed by force](#when-the-harness-is-killed), and the
 folder `jig-agent-<mark>` in the system's temporary directory, which holds the
 agent's git directory, is removed with it.
 
-Codex has a sandbox of its own for the commands it runs. It cannot be built
-inside this isolation, so the harness turns it off: the isolation is the
-boundary. Codex also needs the helper programs that its release puts beside
+Codex and Antigravity have a sandbox of their own for the commands they run.
+It cannot be built inside this isolation, so the harness turns it off: the
+isolation is the boundary. A read-only Antigravity review is told by its
+settings to run no command and write nothing but its output; the harness then
+compares the workspace and the git directory it was given with how they were.
+Other worktrees of the repository may change meanwhile. Codex also needs the helper programs that its release puts beside
 `codex` (`codex-code-mode-host` and `codex-exec-server`). The isolation shows
 them read-only, and the order is refused when one is missing.
 
@@ -410,7 +405,11 @@ else:
 - `CLAUDE_CODE_OAUTH_TOKEN`: a subscription account's token, from
   `claude setup-token`;
 - `ANTHROPIC_API_KEY`, or `ANTHROPIC_AUTH_TOKEN` with `ANTHROPIC_BASE_URL`
-  (an `https` address), for an account billed by use or a gateway.
+  (an `https` address), for an account billed by use or a gateway. When both
+  `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN` are set (and no sign-in of
+  another tool is present), the harness starts `claude-code` for the provider's
+  own model name (`execution.model`) and the model gateway admits only that
+  base address; without both, `execution.model` alone names the tool.
 
 For a dispatcher that runs as a systemd service, put the line
 `CLAUDE_CODE_OAUTH_TOKEN=...` into a file outside every checkout that only the
@@ -455,6 +454,88 @@ serves only once. So the agent never gets it:
   or fetch a file or picture from an address. This holds for every command the
   agent starts, not only for Codex.
 
+**The sign-in of Antigravity.** Google's terms let another program run the
+official client headless on a person's own seat, and forbid passing its model
+on to others or sharing the seat. So the native client keeps and renews its
+sign-in itself, and the harness never opens it:
+
+- **A directory of the hub's own.** `JIG_ANTIGRAVITY_HOME` in the harness's
+  environment names a directory with mode `0700`, outside every checkout,
+  that `agy login` was run in as the home. Sign in once, on the host, with no
+  session bus, so that the sign-in goes into its file and not into the
+  person's keyring beside their own:
+  `mkdir -m 700 <directory> && HOME=<directory> DBUS_SESSION_BUS_ADDRESS=unix:path=/dev/null/jig agy login --no-browser`.
+- **Moved into the attempt.** Before the agent starts, `agy login --status`
+  runs with that directory as its home and no session bus; a missing or
+  expired sign-in refuses the order as `credential-revoked` and nothing
+  starts. The harness then copies the sign-in file, and nothing else of the
+  directory, into a home of the attempt's own, which goes with the attempt.
+  Runs side by side renew their own copies. That holds while Google's
+  renewal token serves more than once, which no signed-in run has shown yet;
+  nothing is written back, so an agent cannot replace the runner's sign-in.
+- **Google's hosts alone.** The way out takes `cloudcode-pa.googleapis.com`,
+  `daily-cloudcode-pa.googleapis.com` and `oauth2.googleapis.com` on port 443
+  and refuses the rest, the client's telemetry and its updater included. `JIG_ANTIGRAVITY_HOSTS` lists others as
+  `host:port` separated by commas.
+
+The agent can read its sign-in, as with Claude Code. A result or file of its
+that holds a Google access or renewal token is refused, and the tokens are
+blanked in what the harness passes on from standard error. Antigravity names no limit
+before an agent starts: `jig limits antigravity` says `credential-revoked` when
+the sign-in is missing and `unknown` otherwise. Its result names no reset time.
+
+**The sign-in of OpenCode (and its border with the dispatcher).** A managed
+OpenCode runner serves a provider account through OpenCode 2.x inside the same
+checked isolation:
+
+- **Tool and model.** Install OpenCode with
+  `--tool opencode=<pluginRoot>,<program>`. In a work order, `execution.model`
+  alone names the tool in `<provider>/<model>[#<variant>]` form (for example
+  `opencode-go/glm-5.3` or `openrouter/anthropic/claude-sonnet-4`). Because
+  Claude Code (`claude-*`), Codex (`gpt-*`, `o[0-9]*`, `codex-*`) and
+  Antigravity (`gemini-*`) models never contain `/`, the pattern is disjoint
+  and no second protocol field is needed. When `execution.effort` is set, the
+  harness folds it into `-m <provider>/<model>#<effort>`.
+- **Base address and extra hosts.** `JIG_OPENCODE_BASE_URL` in the harness's
+  environment names the provider's base URL (`https://`, or `http://` only on
+  explicit loopback `127.x.x.x` or `[::1]`, with no credentials, query,
+  fragment, percent escapes or dot segments). Optional `JIG_OPENCODE_HOSTS`
+  lists additional `host:port` pairs separated by commas. The agent reaches
+  only the base URL's host and those listed hosts, and `CONNECT` refuses every
+  other host.
+- **Key file, never seen by the agent.** `JIG_OPENCODE_KEY_FILE` in the
+  harness's environment names an absolute path to a regular file outside every
+  checkout, owned by the harness's user, mode `0600`, not a symlink and with a
+  single hard link; its first line holds the provider's API key. The harness
+  reads the key outside the isolation, verifies from inside that the key file
+  cannot be reached, passes a placeholder key into OpenCode's inline
+  configuration pointing at the local gateway, and injects the real key at the
+  gateway on requests forwarded to `JIG_OPENCODE_BASE_URL` alone without
+  following redirects. As defense in depth, the key value is also blanked on
+  standard error and refused if found in an output file.
+- **Global policy pin and inline settings.** The harness mounts a read-only
+  `XDG_CONFIG_HOME` (`/run/jig/opencode-config`) holding `opencode/opencode.json`
+  in OpenCode 2.x's earliest-loaded global policy layer (so repository
+  `opencode.json` cannot outrank it), with `deny *` followed by
+  `allow <provider>` for `provider.use` (last matching rule wins within a
+  policy list) and denials for plugins and interactive/web tools (`websearch`,
+  `webfetch`, `question`), alongside last-wins `OPENCODE_CONFIG_CONTENT`
+  pinning `providers.<provider>.settings.baseURL` to the local gateway and
+  disabling sharing and updates. `OPENCODE_DISABLE_PROJECT_CONFIG` keeps
+  OpenCode from reading the checkout's own `opencode.json` and `.opencode`,
+  so none of its MCP servers starts.
+- **Limits and refusals.** `jig limits opencode` checks `JIG_OPENCODE_KEY_FILE`
+  (`credential-revoked` when missing or unusable). When `JIG_OPENCODE_BASE_URL`
+  names an OpenCode Go endpoint (`/zen/go/...`), it reads `/zen/go/v1/usage`
+  through the governed outbound transport and answers `ok`, `rate-limited`
+  (with `resetsAtMs`), `credential-revoked` or `unknown`. Any other provider
+  answers `unknown`. Pre-launch checks refuse OpenCode Go orders on
+  `rate-limited` or `credential-revoked`; in-run gateway and OpenCode JSON
+  error refusals map onto `unauthorized` (401 / `provider.auth` / `AuthError`)
+  and `budget-exhausted` (402 / 429 / `provider.quota` / `provider.rate-limit` /
+  `provider.go-limit`, with reset time when named). Token usage sums all
+  `step_finish` events under the model's provider prefix.
+
 **A reached limit.** It is an answer of its own and not a failed attempt. The
 session ends with `worker.refused`, and the reason names the time the limit
 resets when the service named one; Claude Code's result names none.
@@ -463,9 +544,9 @@ day, and `null` for no time.
 
 | Code | What happened |
 | --- | --- |
-| `rate-limited` | The Codex account's limit was reached before the agent started. |
+| `rate-limited` | The account's limit was reached before the agent started (Codex or OpenCode Go). |
 | `budget-exhausted` | The limit was reached while the agent ran. |
-| `credential-revoked` | Codex has no sign-in, or it could not be renewed. No agent started. |
+| `credential-revoked` | No usable sign-in, or it was refused before the agent started. |
 | `unauthorized` | The model's service refused the sign-in while the agent ran. |
 
 Only the usage the subscription includes counts before an agent starts: an
@@ -482,6 +563,63 @@ load code are not on it, and git and gh are pointed away from the person's
 configuration. Git may use no transport but local files
 (`GIT_ALLOW_PROTOCOL=file`). These variables are inherited, not enforced, so
 for such a tool the boundary is still the dispatcher's to set.
+
+### Agent clients update themselves
+
+`jig clients update` brings each installed Claude Code, Codex and Antigravity
+to its publisher's newest release, but only after a check. It is off until
+somebody installs its daily timer with `jig clients install-timer --yes`
+(without `--yes` it prints the units). A host that never does so keeps the
+programs that `jig install` pinned.
+
+**Where the trust comes from.** Every download goes over HTTPS to a fixed
+address, each redirect is checked against the publisher's hosts, and no byte
+of the client runs before its checksum matched. What that proves differs:
+
+| Client | Compared with | What it proves |
+| --- | --- | --- |
+| Claude Code | The SHA-256 in a manifest that the publisher signed with its key (checked with `gpg`, which must be installed). The key is downloaded, its fingerprint is written in the harness. | The holder of that key made this file for this version. Whoever controls the download server alone cannot replace it. |
+| Codex | The SHA-256 in the release's own list and in GitHub's record of the file. A Sigstore signature is checked only when the release has one and `cosign` is installed. | Without `cosign`: that the file is whole and is the one GitHub shows. The checksum comes from the same place as the file, so it is no protection against someone who can change the release. |
+| Antigravity | The SHA-512 in the publisher's manifest. There is no signature. | That the file is whole and is the one the manifest names. Whoever controls the manifest can replace both. |
+
+The `metadata.json` in a version's folder names what was checked. An archive
+with a link or a path outside its folder is refused. So is a release older than
+the client in use, unless `--version` asks for it.
+
+**The check.** The new client goes into a folder of its own below
+`<jig home>/harness/clients/`; the one in use is not touched. It then runs only
+inside bubblewrap: its sign-in status with no network and no desktop keyring,
+its version, and one small read-only order through the
+[agent's isolation](#the-agents-isolation), which must end with a result and a
+token count. That order uses the account, a few cents or a little of its
+allowance. The client gets what a managed agent of that tool gets, and for its
+sign-in status a read-only view of `CODEX_HOME`, or a copy of Antigravity's
+sign-in. The check writes no sign-in back, and blanks sign-ins in what it
+records.
+
+- The sign-in comes from the environment, as for `jig stdio`:
+  `CLAUDE_CODE_OAUTH_TOKEN`, `CODEX_HOME`, `JIG_ANTIGRAVITY_HOME`. The timer's
+  unit holds none, so give it a systemd drop-in with an `EnvironmentFile=`. One
+  account per tool is checked, not every account of the host.
+- `JIG_CLIENTS_MODEL_CLAUDE_CODE`, `JIG_CLIENTS_MODEL_CODEX` and
+  `JIG_CLIENTS_MODEL_ANTIGRAVITY` name another model for the small order.
+- Antigravity 1.6 asks Google when it is asked for its sign-in status, which
+  the check does not allow. Its updates are therefore refused for now, and it
+  stays on the pinned version.
+
+**The switch and the way back.** A client that passed is used from the next
+work order on; a running attempt keeps its own. A client that failed is not
+tried again until there is a newer version or `--force` is given, also when the
+check failed because a sign-in was missing. `jig clients rollback <tool>` goes
+back to the client before, and the timer then leaves the one you left alone.
+`--to <version>` picks another kept one. Clients unused for 14 days
+(`--prune-days`) are removed, never the one in use, the one before it or one of
+a running attempt.
+
+An installation that names a program with `--tool` puts that program back in
+use, and a harness release from before this command refuses an installation
+record that names a client's version. Install that release again to go back
+to it.
 
 ### Installed dependencies
 
@@ -561,7 +699,12 @@ program that is not the tested one is named on standard error and does not stop
 a local run; it would stop managed work.
 
 **What is proven.** The run starts only when every repository it can name
-beforehand is proven not to be managed by a hub:
+beforehand is proven not to be managed by a hub. The proof reads the owner's
+[registry](../GLOSSARY.md#binding-registry). A hub that keeps its
+[bindings in its own store](hub/README.md#binding-a-source) cannot be seen from
+here: in the repository of a personal account the run then starts, so do not run
+one on an issue that hub may pick up. In an organization's repository without a
+registry the run is refused. What is proven:
 
 - every remote of the checkout, for fetching and for publishing, as git
   rewrites its address, and every remote a branch names by address;
@@ -1050,8 +1193,9 @@ error and never free text. What lives there today follows
   stalled writer never blocks a caller.
 
 `hub/src/adapters/` holds what needs a platform: the system clock, the
-in-memory breaker store and budget (the isolated storage until the database
-adapters land), a plain JSON-lines writer on standard error and a writer that
+in-memory breaker store and budget (for tests, and for the check before a
+restore, which has no database yet), `recovered-outbound.ts`, which keeps the
+same breaker records and budget in the Hub's storage and recovery log, a plain JSON-lines writer on standard error and a writer that
 routes the same records through [LogTape](../GLOSSARY.md#logtape), which stays
 inside that one adapter. `window-budget.ts` gives each dependency its own number
 of requests an hour, `sources/` sends the Hub's governed requests to GitHub and

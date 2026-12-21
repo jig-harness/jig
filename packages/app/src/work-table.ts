@@ -4,29 +4,13 @@ import type { ViewerRowUpdate } from "@jig/protocol/contract";
 import { h } from "./dom.ts";
 import { age } from "./health-model.ts";
 import {
-  priorityName,
+  priorityMark,
   recordIdentity,
   recordTitle,
   statusBadges,
 } from "./record-presentation.ts";
 import { relayHref } from "./routes.ts";
-
-function priorityCell({ priority }: ViewerRowUpdate): HTMLElement {
-  const name = priorityName(priority);
-  if (!name) return h("span", "record-priority none");
-  const [glyph, label] = name;
-  const sign = h("span", "", glyph);
-  sign.setAttribute("aria-hidden", "true");
-  const cell = h(
-    "span",
-    `record-priority ${label.toLowerCase()}`,
-    sign,
-    " ",
-    label,
-    h("span", "sr-only", " priority"),
-  );
-  return cell;
-}
+import { lineTime } from "./work-time.ts";
 
 function diffCell(row: ViewerRowUpdate): HTMLElement {
   const { additions, deletions, changedFiles } = row;
@@ -100,7 +84,11 @@ export function tableRow(
   const title = recordTitle(row, relayHref("work", row.workId));
   if (active) title.setAttribute("aria-current", "true");
   const state = statusBadges(row, now, listed);
+  if ((row.autoMergeUntilMs ?? 0) > now)
+    state.prepend(h("span", "tag", "Auto-merge on"));
   if (row.isDraft) state.append(h("span", "tag", "Draft"));
+  const time = lineTime(row, now);
+  if (time) state.append(time);
   state.classList.add("record-state");
   const updated = h(
     "span",
@@ -113,7 +101,7 @@ export function tableRow(
   return h(
     "li",
     `work-row record-columns${active ? " selected" : ""}`,
-    priorityCell(row),
+    priorityMark(row.priority) ?? h("span", "record-priority none"),
     h("div", "record-name", title, recordIdentity(row)),
     state,
     diffCell(row),

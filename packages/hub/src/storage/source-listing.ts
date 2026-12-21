@@ -24,6 +24,7 @@ export interface ListedIssue {
   readonly updatedAtMs: number;
   /** All its labels, or null when the source did not list them all. */
   readonly labels: readonly string[] | null;
+  readonly priority?: number | null;
 }
 
 export interface IssueListing {
@@ -36,6 +37,8 @@ export interface IssueListing {
   /** The partition's position before the source was asked. What the Hub wrote
    * later is as new as the listing, so only a later update time counts. */
   readonly since: number;
+  /** When set, issues whose stored repository binding differs are re-read. */
+  readonly expectedRepositoryId?: string | null;
 }
 
 /** The update time of the newest trusted answer about a target. */
@@ -74,11 +77,24 @@ export function sourceListingOperations(db: Queries) {
       /** State and labels can change within the same source timestamp. */
       const changedFacts = (
         target: string,
-        labels: readonly string[] | null,
+        { labels, priority }: ListedIssue,
       ): boolean => {
         const item = items.sourceItem(p, target);
         if (!item || item.evidenceRevision > since) return false;
-        if (item.state === "closed") return true;
+        if (
+          item.state === "closed" ||
+          item.closedAtMs !== null ||
+          item.workflow === "done" ||
+          item.workflow === "cancelled"
+        )
+          return true;
+        if (
+          listing.expectedRepositoryId !== undefined &&
+          (item.repositoryId !== listing.expectedRepositoryId ||
+            latestGap(db, { partition: p, target })?.open)
+        )
+          return true;
+        if (priority !== undefined && priority !== item.priority) return true;
         const { issueLabels } = item.families;
         return (
           !!issueLabels &&
@@ -96,7 +112,7 @@ export function sourceListingOperations(db: Queries) {
           const known = confirmedUpdate(db, p, target);
           return known === undefined ||
             known < issue.updatedAtMs ||
-            changedFacts(target, issue.labels)
+            changedFacts(target, issue)
             ? [target]
             : [];
         });
@@ -104,7 +120,9 @@ export function sourceListingOperations(db: Queries) {
           ? db
               .all<{ item: string }>(
                 sql`SELECT item FROM source_item WHERE p=${p} AND source_kind='issue'
-                  AND source_state='open' AND evidence_rev<=${since}
+                  AND closed_ms IS NULL AND source_state IS NOT 'closed'
+                  AND workflow IS NOT 'done' AND workflow IS NOT 'cancelled'
+                  AND evidence_rev<=${since}
                   AND json_extract(item,'$[0]')=${namespace}
                   ORDER BY item`,
               )

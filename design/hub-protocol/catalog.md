@@ -116,6 +116,7 @@ Every operation entry in the sub-chapters specifies these mandatory fields:
 | `OP-VIEW-18` | `merge.show` | `new` | `later` | `read-idempotent` | App → Hub | `POST /feed/merge/show` (`feed`/`auth`) |
 | `OP-VIEW-19` | `work.publication.decide` | `new` | `cutover` | `keyed-replay` | App → Hub | `POST /feed/work/publication/decide` (`feed`/`auth`) |
 | `OP-VIEW-20` | `work.publication.show` | `new` | `cutover` | `read-idempotent` | App → Hub | `POST /feed/work/publication/show` (`feed`/`auth`) |
+| `OP-VIEW-21` | `work.dispatch` | `new` | `cutover` | `keyed-replay` | App → Hub | `POST /feed/work/dispatch` (`feed`/`auth`) |
 
 Repair-round publication binds the prepared patch and replies to the round's
 pull request, head and base. The viewer sees the round's assigned threads or
@@ -180,6 +181,7 @@ ends at the first consumption.
 | `OP-EFF-07` | `grant.propagate` | `new` | `cutover` | `state-idempotent` | Hub Directory → Partitions & Feeds | Internal ordered transaction + `grant.changed` / `scopeInvalidation` |
 | `OP-EFF-08` | `effect.abandon` | `new` | `cutover` | `keyed-replay` | Trusted Publisher / Dispatcher → Hub | `POST /v1/effect/abandon` (`host`) |
 | `OP-EFF-09` | `effect.escalate` | `new` | `cutover` | `keyed-replay` | Trusted Publisher / Dispatcher → Hub | `POST /v1/effect/escalate` (`host`) |
+| `OP-EFF-10` | `merge.send` | `new` | `later` | `at-most-once-no-retry` | Trusted Publisher → Hub | `POST /v1/merge/send` (`host`) |
 
 ### Boundary 7: Extensions
 

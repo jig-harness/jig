@@ -4,7 +4,7 @@
  * status report read from a checkout that is removed whatever it did.
  */
 import { describe, expect, test } from "bun:test";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { gitIdentityEnv, run } from "../../../../plugin/shared/proc.ts";
 import type { GitRunner } from "../../../../packages/harness/src/skills/followup/lib/facts.ts";
 import {
@@ -63,7 +63,8 @@ describe("the status report", () => {
   test("is read from a checkout of the integration branch, removed afterwards", async () => {
     const { root } = merged();
     let seen = "";
-    const read = await statusInCheckout(runnerIn(root), "main", async (dir) => {
+    const refs = { integrationRef: "main", policyRef: "main" };
+    const read = await statusInCheckout(runnerIn(root), refs, async (dir) => {
       seen = dir;
       return {
         code: 0,
@@ -81,6 +82,37 @@ describe("the status report", () => {
     expect(existsSync(`${seen}/changes/keep-order.md`)).toBe(false);
     expect(read).toMatchObject({ exit: 0, report: { configured: true } });
     expect(gitRun(root, "worktree", "list")).not.toContain(seen);
+  });
+
+  test("reads the integration branch's files under the policy branch's configuration", async () => {
+    const config = ".config/jig.yaml";
+    const reviewed = "changelog:\n  file: CHANGELOG.md\n";
+    const root = repository({ [config]: reviewed });
+    gitRun(root, "checkout", "-qb", "next");
+    write(root, config, "changelog: {}\n");
+    write(root, "changes/keep-order.md", "---\nrelease: patch\n---\n");
+    gitRun(root, "add", "-A");
+    gitRun(root, "commit", "-qm", "turn the changelog off (#7)");
+    const answered = await runnerIn(root)(["--version"]);
+    const seen: { config: string; note: boolean }[] = [];
+    const read = (policyRef: string) =>
+      statusInCheckout(
+        runnerIn(root),
+        { integrationRef: "next", policyRef },
+        async (dir) => {
+          seen.push({
+            config: readFileSync(`${dir}/${config}`, "utf8"),
+            note: existsSync(`${dir}/changes/keep-order.md`),
+          });
+          return { ...answered, stdout: "{}" };
+        },
+      );
+    expect(await read("main")).toMatchObject({ exit: 0, report: {} });
+    expect(seen).toEqual([{ config: reviewed, note: true }]);
+    const unread = await read("absent");
+    expect(unread.report).toBeNull();
+    expect(unread.stderr).toContain("absent");
+    expect(seen).toHaveLength(1);
   });
 });
 

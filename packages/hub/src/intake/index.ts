@@ -30,8 +30,11 @@ export {
 export {
   type BindingScopeOptions,
   createBindingScope,
+  createStoreScope,
   type ScopeAnswer,
   type SourceScope,
+  type StoredScope,
+  UNCONFIRMED,
 } from "./scope.ts";
 export type {
   GovernedSource,
@@ -57,6 +60,7 @@ export {
 export type { LinkedForge } from "./linear-facts.ts";
 export {
   createLinearReader,
+  type LinearReader,
   type LinearReaderOptions,
 } from "./linear-reader.ts";
 export { issueTarget, parseTarget } from "./targets.ts";

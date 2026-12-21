@@ -3,7 +3,9 @@
 // pull request, and then the next issue does. Whatever is killed, stopped or
 // held on the way, there are never two agents, two pushes or two pull requests.
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { writeSignIn } from "./harness/codex-account.ts";
 import { eventually, hasUserManager } from "./dispatcher-host-fixture.ts";
 import { type FirstRun, openFirstRun } from "./first-run-fixture.ts";
 import { skipsIsolation } from "./harness/isolated-host.ts";
@@ -15,6 +17,8 @@ import {
   signalIsolatedAgent,
   USAGE_LINE,
 } from "./harness/session.ts";
+import { TOKENS } from "./hub-sources-fixture.ts";
+import { tokenIssuer, tokenRenewer } from "./token-issuer-fixture.ts";
 import { SIGN_IN, startSuite, type Suite } from "./harness/suite.ts";
 import {
   type Program,
@@ -73,12 +77,14 @@ async function withFirstRun(
       walk: () => Promise<void>,
       options?: { crash: boolean },
     ) => Promise<unknown>,
+    program: Program,
   ) => Promise<void>,
   baseBranch?: string,
+  extra?: Parameters<typeof openFirstRun>[3],
 ) {
   await withProgram(async (program: Program) => {
     const { config, clock } = program;
-    await using world = await openFirstRun(suite, program);
+    await using world = await openFirstRun(suite, program, {}, extra);
     const { sources } = world;
     if (baseBranch !== undefined)
       for (const repo of sources.github.repositories)
@@ -88,23 +94,54 @@ async function withFirstRun(
     writeFileSync(config.recoveryOperatorUrlFile, anchor.operator);
     program.run("provision", { sources });
     clock.set(-HOLD_MS);
-    await run(world, (walk, options) =>
-      program.serve(
-        async (listeners) => {
-          world.hubIsAt(listeners);
-          clock.set(0);
-          await walk();
-        },
-        { ...world.apis.start, overrides: { sources }, ...options },
-      ),
+    await run(
+      world,
+      (walk, options) =>
+        program.serve(
+          async (listeners) => {
+            world.hubIsAt(listeners);
+            clock.set(0);
+            await walk();
+          },
+          { ...world.apis.start, overrides: { sources }, ...options },
+        ),
+      program,
     );
   });
 }
 
+const withLimitedCodex = (run: Parameters<typeof withFirstRun>[0]) => {
+  const signIn = join(suite.scratch, "limited-codex");
+  mkdirSync(signIn, { mode: 0o700 });
+  writeSignIn(signIn, {
+    limits: {
+      ordinaryUsageAllowed: false,
+      rateLimits: {
+        secondary: {
+          usedPercent: 100,
+          resetsAt: Math.ceil(Date.now() / 1_000) + 3600,
+        },
+      },
+    },
+  });
+  return withFirstRun(run, undefined, {
+    tools: ["claude-code", "codex"],
+    runner: {
+      name: "limited",
+      kind: "codex",
+      model: "gpt-6.2-sol",
+      procedure: "do-item",
+      minutes: 5,
+      slots: 1,
+      signIn,
+    },
+  });
+};
+
 test.skipIf(isSkipped)(
   "take an issue from dispatch to one draft pull request, and then the next issue",
   async () => {
-    await withFirstRun(async (world, serve) => {
+    await withLimitedCodex(async (world, serve) => {
       const { forge } = world;
       const waits = (issue: number) =>
         world
@@ -127,6 +164,19 @@ test.skipIf(isSkipped)(
         await world.dispatch(12);
         const proposal = await world.waiting(12, "approval");
         expect(started()).toBe(1);
+        expect(await world.event("started", 12)).toMatchObject({
+          runner: "claude",
+        });
+        const events = world.events();
+        const claim = events.findIndex(({ event }) => event === "claimed");
+        expect(events.slice(0, claim)).toContainEqual(
+          expect.objectContaining({
+            event: "runner-skipped",
+            runner: "limited",
+            why: "limit",
+          }),
+        );
+        expect(world.passedOver()).toEqual(["unsigned", "limited"]);
         expect(world.ghEnvironment()).not.toContain(SIGN_IN);
         await world.control("hold", 12);
         world.approve(proposal);
@@ -279,7 +329,7 @@ test.skipIf(isSkipped)(
         await world.event("released", 13);
         forge.afterPull = () => undefined;
         expect(world.proposals()).toEqual([]);
-        expect(await world.dispatch(13, 1)).toStartWith("already-published:");
+        expect(await world.dispatch(13, 1)).toStartWith("work-completed:");
         expect(world.effects(13)).toEqual([
           "1 launch settled",
           "1 git.push confirmed-applied",
@@ -288,8 +338,8 @@ test.skipIf(isSkipped)(
         expect(forge.pulls).toHaveLength(3);
         expect(started()).toBe(1);
 
-        // The harness dies while its agent works. The unit ends the agent, and
-        // the unit's next run proves that to the Hub.
+        // The harness dies while its agent works. The dispatcher ends what is
+        // left in the attempt's control group and tells the Hub.
         world.openIssue(14);
         plan(world, "The sample, once more.\n", true);
         await world.dispatch(14);
@@ -299,7 +349,7 @@ test.skipIf(isSkipped)(
         await world.event("released", 14);
         expect(isolatedProcesses(suite)).toEqual([]);
         expect(started()).toBe(1);
-        expect(world.attempts(14)).toEqual(["released:host-shutdown"]);
+        expect(world.attempts(14)).toEqual(["failed"]);
         expect(world.effects(14)).toEqual(["1 launch settled"]);
 
         // So nothing holds the issue, but its one attempt is spent.
@@ -320,6 +370,331 @@ test.skipIf(isSkipped)(
         );
         expect(forge.pushes).toBe(3);
       });
+    });
+  },
+  SLOW,
+);
+
+test.skipIf(isSkipped)(
+  "a result that waits for approval outlives a restart of the dispatcher",
+  async () => {
+    await withFirstRun(async (world, serve) => {
+      const { forge } = world;
+      await serve(async () => {
+        await world.enroll();
+        world.startUnit();
+        await world.event("following");
+
+        // It is approved after two restarts.
+        world.openIssue(12);
+        plan(world, "The sample, approved after.\n");
+        await world.dispatch(12);
+        await world.waiting(12, "approval");
+        await world.whileStopped(() => undefined);
+        await world.event("recovered", 12);
+        await world.waiting(12, "approval");
+        world.restartUnit();
+        await world.event("recovered", 12, 2);
+        const proposal = await world.waiting(12, "approval");
+        expect(world.locks(12).length).toBeGreaterThan(0);
+        expect(forge.pushes).toBe(0);
+        world.approve(proposal);
+        await world.event("released", 12);
+        expect(started()).toBe(1);
+
+        // It is approved while no dispatcher runs.
+        world.openIssue(13);
+        plan(world, "The sample, approved between.\n");
+        await world.dispatch(13);
+        const between = await world.waiting(13, "approval");
+        await world.whileStopped(() => world.approve(between));
+        await world.event("released", 13);
+
+        for (const issue of [12, 13]) {
+          expect(world.attempts(issue)).toEqual(["completed"]);
+          expect(world.effects(issue)).toEqual([
+            "1 launch settled",
+            "1 git.push confirmed-applied",
+            "1 forge.write confirmed-applied",
+          ]);
+        }
+        expect(started()).toBe(1);
+        expect(forge.pushes).toBe(2);
+        expect(forge.pulls).toHaveLength(2);
+        expect(world.unpublished()).toEqual([]);
+
+        // It is stopped while no dispatcher runs.
+        world.openIssue(14);
+        plan(world, "The sample, stopped between.\n");
+        await world.dispatch(14);
+        await world.waiting(14, "approval");
+        await world.whileStopped(() => world.control("stop", 14));
+        await world.event("released", 14);
+        expect(world.attempts(14)).toEqual(["released:stopped"]);
+        expect(forge.pushes).toBe(2);
+      });
+    });
+  },
+  SLOW,
+);
+
+const recoveryCuts = [
+  ["before the push was admitted", "beforeConsume", "published"],
+  ["before the push", "beforePush", "missing"],
+  ["after the push", "afterPush", "published"],
+  ["after the forge accepted the draft", "afterPull", "published"],
+  ["before the Hub heard of the draft", "beforeReport", "published"],
+  ["with the branch deleted", "afterPush", "missing"],
+  ["with the branch replaced", "afterPush", "moved"],
+  ["with a stop", "afterPush", "stopped"],
+  ["with a hold", "afterPush", "held"],
+  ["with an expired lease", "afterPush", "lost"],
+] as const;
+
+test.skipIf(isSkipped).each(recoveryCuts)(
+  "recover an approved attempt after SIGKILL %s",
+  async (name, cut, outcome) => {
+    const baseBranch = name === "after the push" ? "hub-1.0" : "main";
+    await withFirstRun(
+      async (world, serve) => {
+        if (baseBranch !== "main")
+          world.apis.state.branches = {
+            [baseBranch]: world.forge.fork(
+              baseBranch,
+              "The integration branch.\n",
+            ),
+          };
+        await serve(async () => {
+          await world.enroll();
+          world.startUnit();
+          await world.event("following");
+          const issue = 12;
+          const branch = "jig/issue-12-1";
+          const { forge } = world;
+          const priorBranches = forge.branches();
+          const kill = async () => {
+            expect(world.locks(issue).length).toBeGreaterThan(0);
+            process.kill(world.mainPid(), "SIGKILL");
+          };
+          if (cut === "beforePush")
+            forge.beforePush = async () => {
+              await kill();
+              // The request died before the forge accepted its write.
+              return false;
+            };
+          if (cut === "afterPush")
+            forge.afterPush = () => {
+              expect(world.locks(issue).length).toBeGreaterThan(0);
+              return world.duringRestart(async () => {
+                if (outcome === "missing") forge.replaceBranch(branch);
+                if (outcome === "moved")
+                  forge.replaceBranch(branch, forge.baseSha);
+                if (outcome === "stopped") await world.control("stop", issue);
+                if (outcome === "held") await world.control("hold", issue);
+                if (outcome === "lost") world.expireLease();
+              });
+            };
+          if (cut === "afterPull")
+            forge.afterPull = () => {
+              forge.hidePulls = true;
+              return kill();
+            };
+          if (cut === "beforeReport") world.killBeforePullReport();
+
+          world.openIssue(issue);
+          plan(world, "The approved change.\n", false, baseBranch);
+          await world.dispatch(issue);
+          const proposal = await world.waiting(issue, "approval");
+          if (cut === "beforeConsume") world.killRoundPushBefore("consume");
+          world.approve(proposal);
+          await world.event("recovered", issue);
+
+          if (cut === "afterPull") {
+            await world.waiting(issue, "decision");
+            expect(forge.pulls).toHaveLength(1);
+            expect(world.locks(issue).length).toBeGreaterThan(0);
+            forge.hidePulls = false;
+          }
+          if (outcome === "held") {
+            await world.waiting(issue, "release");
+            expect(forge.pulls).toEqual([]);
+            expect(world.locks(issue).length).toBeGreaterThan(0);
+            let heldAfterAdmission = false;
+            forge.beforePullRead = async () => {
+              if (
+                heldAfterAdmission ||
+                !world.effects(issue).includes("1 forge.write possibly-sent")
+              )
+                return;
+              heldAfterAdmission = true;
+              const expiry = world.leaseExpiry(issue);
+              await world.control("hold", issue);
+              await eventually(
+                "the dispatcher renews the held lease",
+                () => world.leaseExpiry(issue) > expiry,
+              );
+            };
+            await world.control("release", issue);
+            await eventually(
+              "the publisher waits after yielding the draft admission",
+              () =>
+                world.effects(issue).includes("1 forge.write confirmed-absent"),
+            );
+            expect(forge.pulls).toEqual([]);
+            await world.control("release", issue);
+          }
+          await world.event("released", issue);
+          expect(
+            world.events().filter(({ event }) => event === "started"),
+          ).toHaveLength(1);
+          expect(forge.pushes).toBe(cut === "beforePush" ? 0 : 1);
+
+          if (outcome === "published" || outcome === "held") {
+            expect(forge.pulls).toMatchObject([
+              { draft: true, head: branch, base: baseBranch },
+            ]);
+            expect(forge.branches()).toEqual([...priorBranches, branch].sort());
+            expect(world.attempts(issue)).toEqual(["completed"]);
+            expect(world.effects(issue)).toEqual([
+              "1 launch settled",
+              ...(cut === "beforeConsume" ? ["1 git.push abandoned"] : []),
+              "1 git.push confirmed-applied",
+              ...(outcome === "held" ? ["1 forge.write confirmed-absent"] : []),
+              "1 forge.write confirmed-applied",
+            ]);
+            expect(world.locks(issue)).toEqual([]);
+            return;
+          }
+
+          expect(forge.pulls).toEqual([]);
+          if (outcome === "missing" || outcome === "moved") {
+            expect(world.attempts(issue)).toEqual(["refused"]);
+            const shown = JSON.stringify(await world.work(issue));
+            expect(shown).toContain(
+              outcome === "missing"
+                ? "The approved branch is missing"
+                : "The approved branch no longer points to the approved commit",
+            );
+            expect(world.locks(issue).length).toBeGreaterThan(0);
+          } else {
+            expect(world.attempts(issue)).toEqual([
+              outcome === "stopped"
+                ? "released:stopped"
+                : "released:host-shutdown",
+            ]);
+            expect((await world.event("stopping", issue)).reason).toBe(
+              outcome === "stopped" ? "work-stopped" : "lease-expired",
+            );
+          }
+        });
+      },
+      baseBranch === "main" ? undefined : baseBranch,
+    );
+  },
+  SLOW,
+);
+
+/** Longer than the minute in which a token starts nothing more. */
+const TOKEN_MS = 75_000;
+
+test.skipIf(isSkipped)(
+  "outlive every token while a timer renews them, and wait when none does",
+  async () => {
+    await withFirstRun(async (world, serve, program) => {
+      const { apis, forge, sources } = world;
+      const app = tokenIssuer();
+      app.lifeMs = TOKEN_MS;
+      const files = {
+        registry: sources.registryTokenFile,
+        github: sources.github.tokenFile,
+        publisher: world.publisherToken,
+      };
+      const { renew } = tokenRenewer(
+        program.cwd,
+        app,
+        apis.start.env.JIG_TEST_SOURCES_URL,
+        Object.entries(files).map(([name, file]) => ({
+          file,
+          repositories: [name],
+          permissions: { contents: name === "publisher" ? "write" : "read" },
+        })),
+      );
+      /** What a token that still lives was made for. */
+      const purpose = (token: string) => {
+        const found = app.issued.find((one) => one.token === token);
+        return found && app.isLive(token)
+          ? (found.asked as { repositories: string[] }).repositories[0]
+          : undefined;
+      };
+      apis.state.app = app.answer;
+      apis.state.standsFor = (authorization) => {
+        if (authorization?.includes(TOKENS.linear)) return authorization;
+        const name = purpose(authorization?.replace("Bearer ", "") ?? "");
+        return name === "registry" || name === "github"
+          ? `Bearer ${TOKENS[name]}`
+          : null;
+      };
+      forge.isKnown = (token) => purpose(token) === "publisher";
+
+      const runs = [await renew()];
+      expect(runs[0]).toMatchObject({ exitCode: 0, stderr: "" });
+      const stop = new AbortController();
+      const timer = (async () => {
+        while (!stop.signal.aborted) {
+          await Bun.sleep(10_000);
+          runs.push(await renew());
+        }
+      })();
+      const logs = await serve(async () => {
+        await world.enroll();
+        world.startUnit();
+        await world.event("following");
+        world.openIssue(12);
+        plan(world, "The sample, and more.\n");
+        await world.dispatch(12);
+        const proposal = await world.waiting(12, "approval");
+
+        forge.afterPush = () => world.control("hold", 12);
+        world.approve(proposal);
+        await world.waiting(12, "release");
+        expect(forge.pushes).toBe(1);
+
+        // Nothing renews them now, between the push and the pull request.
+        app.refuses = 500;
+        await eventually(
+          "the end of the last",
+          () => app.issued.every(({ token }) => !app.isLive(token)),
+          TOKEN_MS,
+        );
+        await world.control("release", 12);
+        const { waiting } = await world.waiting(12, "forge");
+        expect(waiting?.reason).toMatch(/^The forge token ends at 20/);
+        await Bun.sleep(15_000);
+        expect(world.proposals()[0]?.waiting?.for).toBe("forge");
+        expect(forge.pulls).toEqual([]);
+
+        app.refuses = undefined;
+        await world.event("released", 12);
+        expect(world.attempts(12)).toEqual(["completed"]);
+        expect(world.effects(12)).toEqual([
+          "1 launch settled",
+          "1 git.push confirmed-applied",
+          "1 forge.write confirmed-applied",
+        ]);
+        expect(forge.pulls).toHaveLength(1);
+        expect(forge.pushes).toBe(1);
+      });
+      stop.abort();
+      await timer;
+      const failed = runs.filter(({ exitCode }) => exitCode !== 0);
+      expect(failed.length).toBeGreaterThan(0);
+      for (const { stderr } of failed) {
+        expect(stderr).toContain('"reason":"GitHub answered 500"');
+        expect(stderr).toMatch(/"currentTokenEndsAt":"20/);
+      }
+      expect(JSON.stringify([logs, runs, world.output()])).not.toMatch(
+        /ghs_|PRIVATE KEY|eyJ/,
+      );
     });
   },
   SLOW,

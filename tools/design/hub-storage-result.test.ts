@@ -10,6 +10,7 @@ import { effectDigest } from "../../packages/protocol/src/effect-journal.ts";
 import {
   accepted,
   branch,
+  grant,
   observation,
   trusted,
   unchanged,
@@ -26,6 +27,7 @@ import {
   reservationId,
   reserveLaunch,
   runner,
+  target,
 } from "./hub-storage-recovery-fixture.ts";
 
 const patchDigest = `sha256:${"7".repeat(64)}`;
@@ -82,8 +84,8 @@ const report = (
     result,
   });
 
-async function claimed(hub: RecoveredHubStorage) {
-  const claim = await offerToRunner(hub, runner);
+async function claimed(hub: RecoveredHubStorage, workId?: string) {
+  const claim = await offerToRunner(hub, runner, undefined, workId);
   expect(await hub.claimWork(claim)).toMatchObject(accepted);
   return claim;
 }
@@ -339,6 +341,93 @@ test("a proposal of a stopped or expired attempt is kept but cannot be published
       ok: false,
       code: ended === "stop" ? "stale-evidence" : "lease-lost",
     });
+  }
+});
+
+test("the next incarnation of a host may make the one push of an issue's recorded result", async () => {
+  const workId = "issue:github.com:1:12";
+  const successor = { boot: "boot-2", grantRevision: 2 };
+  const lost = { ok: false, code: "lease-lost" };
+  const pushed = (status: string) =>
+    `INSERT INTO effect(p,reservation,invocation,work_id,attempt_no,effect_kind,target_body,digest,expires_ms,consumed_ms,status,evidence)
+      VALUES ('work','${"9".repeat(32)}','${"7".repeat(32)}','${workId}',1,'git.push','{"repo":"sample/repository","branch":"other"}','other',890,205,'${status}','{}')`;
+  const cases = [
+    // [the work, whether its result is recorded, an earlier push, the answer]
+    [workId, true, undefined, accepted],
+    [workId, true, "definite-refusal", accepted],
+    [workId, true, "confirmed-applied", lost],
+    [workId, true, "possibly-sent", lost],
+    [workId, false, undefined, lost],
+    ["work-order", true, undefined, lost],
+  ] as const;
+  for (const [id, recorded, earlier, answer] of cases) {
+    using f = recoveryFixture();
+    using hub = await open(f);
+    const claim = await claimed(hub, id);
+    if (recorded)
+      expect(await report(hub, { ...proposal, workId: id })).toMatchObject(
+        accepted,
+      );
+    if (earlier) f.db.run(pushed(earlier));
+    const restarted = {
+      ...grant,
+      subject: runner.hostId,
+      revision: successor.grantRevision,
+      incarnation: successor.boot,
+    };
+    // The host's enrollment goes on under its new incarnation.
+    for (const { incarnation, revision } of [grant, restarted])
+      f.db.run(
+        `INSERT INTO event_record(p,family,entity,revision,binding,occurred_ms,body)
+          VALUES ('directory','enrollment','${runner.hostId}',${revision},'1',100,'{"boot":"${incarnation}","grantRevision":${revision}}')`,
+      );
+    expect(await hub.recordDirectoryGrant(restarted)).toEqual(accepted);
+    expect(
+      await hub.applyDirectoryGrant({ ...restarted, destination: "work" }),
+    ).toEqual(accepted);
+    const push = { ...pushOf(claim), ...successor };
+    expect(await hub.reserveEffect(push)).toMatchObject(answer);
+    if (answer === lost) continue;
+    // The lease is the successor's now, for this one push and no agent.
+    const other = {
+      effectKind: "git.push",
+      workId: id,
+      attempt: 1,
+      target: { ...pushTarget, expectedNewHeadSha: "5".repeat(40) },
+    } as const;
+    f.db.run(
+      `UPDATE effect SET status='confirmed-applied',consumed_ms=205,invocation='${"5".repeat(32)}' WHERE reservation='${reservationId}'`,
+    );
+    f.db.run("UPDATE exclusive_target SET reservation=NULL");
+    expect(
+      await hub.reserveEffect({
+        ...push,
+        ...other,
+        id: "other",
+        idempotencyKey: "other",
+        reservationId: "6".repeat(32),
+        effectDigest: effectDigest(other),
+      }),
+    ).toMatchObject({ ok: false, code: "effect-forbidden" });
+    expect(await hub.reserveEffect({ ...pushOf(claim), id: "late" })).toEqual(
+      expect.objectContaining({ ok: false }),
+    );
+    const launch = {
+      effectKind: "launch",
+      workId: id,
+      attempt: 1,
+      target,
+    } as const;
+    expect(
+      await hub.reserveEffect({
+        ...push,
+        ...launch,
+        id: "launch",
+        idempotencyKey: "launch",
+        reservationId: "8".repeat(32),
+        effectDigest: effectDigest(launch),
+      }),
+    ).toMatchObject({ ok: false, code: "effect-forbidden" });
   }
 });
 

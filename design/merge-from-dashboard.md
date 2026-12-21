@@ -1,10 +1,10 @@
 # Merging from the dashboard
 
 A person presses **Merge** in the hosted Hub's dashboard, and a trusted host
-merges that pull request at exactly the commit the person saw. Nothing
-here is built: the protocol has the messages
-([`OP-VIEW-16` to `OP-VIEW-18`](hub-protocol/catalog-identity-and-sources.md),
-[`OP-WORK-11`](hub-protocol/catalog-host-and-worker.md)) and no route serves them.
+merges that pull request at exactly the commit the person saw. The Hub's
+merge controls and requests use
+[`OP-VIEW-16` to `OP-VIEW-18`](hub-protocol/catalog-identity-and-sources.md)
+and [`OP-WORK-11`](hub-protocol/catalog-host-and-worker.md).
 
 ## What problem it solves
 
@@ -108,7 +108,11 @@ It ends, with the reason shown and nothing merged, when:
 - the merge check finds problems, or gives no verdict twice;
 - the repository's rules no longer allow it, or whoever asked may no longer
   merge;
-- 7 days pass, GitHub refuses three times, or the Hub is restored from a backup.
+- a required check fails or GitHub reports a conflict;
+- 7 days pass, GitHub refuses the merge, or the Hub is restored from a backup.
+
+Enable the switch per repository with `pull_requests.merge.when_ready: true`
+in `.config/jig.yaml` on the pull request's base branch.
 
 A single press (**Merge**, **Check and merge**) is for one commit: any new head
 ends it, and so does one hour. A bot's change request is something to wait for,
@@ -119,12 +123,17 @@ causes commit together, so no merge can slip between them.
 **Protected paths** are the paths no class may delegate: all of
 [ADR-0030](../docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md)'s
 exclusions. The Hub takes them from one list, the repository's
-`pull_requests.merge.protected_paths` on the default branch, which for Jig names
+`pull_requests.merge.protected_paths` on the pull request's base branch, which for Jig names
 the workflows, hooks, credential and provider files, merge code and
-`plugin/hub/**` that ADR-0030 lists. Four entries always apply and cannot be
-taken out: `.github/**`, `.config/**`, `CODEOWNERS` and `**/hooks/**`. A check keeps
-Jig's own list complete against ADR-0030. While the list cannot be read, nothing
-merges.
+`plugin/hub/**` that ADR-0030 lists. The fixed paths include `.github/**`,
+`.config/**`, `CODEOWNERS` at any depth and checked-in hook directories. A
+check verifies that Jig's own list contains the exclusions named in ADR-0030. While the list cannot
+be read, nothing merges.
+
+On `hub-1.0`, regular Markdown under `packages/hub`, `packages/front` and
+`packages/dispatcher` is excluded from the package-wide globs. The Hub
+checks the file modes at the comparison's merge base and head. Renames,
+unusual names and files with incomplete mode evidence keep their protection.
 
 There the switch is unavailable. The button stays, with a second look: the
 confirmation lists the paths and asks "I've read these files", and the request
@@ -179,8 +188,8 @@ the person's forge login on record. Both are checked again before sending.
 3. **Read again.** The publisher confirms the merge commit and settles the
    effect. A lost answer stays `verifying` until GitHub shows what happened;
    it is never sent twice. A result that contradicts the request pauses
-   merging there and asks for a person. A confirmed forge refusal can return
-   a switch to waiting for a fresh decision, with the three-refusal limit above.
+   merging there and asks for a person. A confirmed forge refusal ends the
+   switch. A preflight that sends nothing may try again with fresh evidence.
 4. **Follow up.** The usual follow-up runs, as after any merge.
 
 **Admission.** The publisher build defines a dashboard-authorized effect

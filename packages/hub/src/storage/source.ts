@@ -345,13 +345,21 @@ function observationMatchesDelta(
   }
 }
 
+/** Claim changes an open attempt itself applied to an external tracker issue,
+ * so a later poll observing those exact changes does not stale the attempt. */
+export interface ClaimedTrackerFields {
+  readonly stateMoved?: string;
+  readonly assignedTo?: string;
+}
+
 /** The facts of the trusted, complete read committed at this watermark,
- * without the time and revision at which it was read. */
+ * without the time and revision at which it was read, and without one label. */
 function trackerFacts(
   tx: Queries,
   p: string,
   target: string,
   watermark: number,
+  withoutLabel?: string,
 ): string | undefined {
   const obligation = first<{ delta: string }>(
     tx,
@@ -366,9 +374,15 @@ function trackerFacts(
     !backedByTrustedObservation(tx, p, target, delta)
   )
     return undefined;
+  const labels = sql`'$.observation.issueLabels'`;
+  const details =
+    withoutLabel === undefined
+      ? sql`details`
+      : sql`json_replace(details,${labels},json((SELECT json_group_array(value)
+        FROM (SELECT value FROM json_each(details,${labels}) WHERE value<>${withoutLabel} ORDER BY key))))`;
   return first<{ facts: string }>(
     tx,
-    sql`SELECT json_remove(details,'$.observation.observedAtMs','$.observation.sourceRevision') AS facts
+    sql`SELECT json_remove(${details},'$.observation.observedAtMs','$.observation.sourceRevision') AS facts
     FROM observation WHERE p=${p} AND source='tracker' AND binding=${target}
       AND event_id IN (${observationEntity("trusted", delta.entity)},${delta.entity})
       AND revision=${delta.sourceRevision}
@@ -376,14 +390,69 @@ function trackerFacts(
   )?.facts;
 }
 
+const OPEN_WORKFLOWS = new Set(["backlogged", "queued", "in-progress"]);
+
+function sameAfterClaim(
+  admittedRaw: string,
+  currentRaw: string,
+  claimed: ClaimedTrackerFields,
+): boolean {
+  const admitted = parseStoredJson(admittedRaw) as {
+    observation?: Record<string, unknown>;
+  };
+  const current = parseStoredJson(currentRaw) as {
+    observation?: Record<string, unknown>;
+  };
+  const aObs = admitted?.observation;
+  const cObs = current?.observation;
+  if (!aObs || !cObs) return false;
+  if (
+    cObs.closedAtMs !== null ||
+    !OPEN_WORKFLOWS.has(String(cObs.workflowState ?? ""))
+  )
+    return false;
+  if (claimed.stateMoved !== undefined && cObs.state !== claimed.stateMoved)
+    return false;
+  if (
+    claimed.assignedTo !== undefined &&
+    cObs.assigneeId !== claimed.assignedTo
+  )
+    return false;
+  const strip = (obs: Record<string, unknown>) => {
+    const copy = { ...obs };
+    if (claimed.stateMoved !== undefined) {
+      delete copy.state;
+      delete copy.workflowState;
+    }
+    if (claimed.assignedTo !== undefined) {
+      delete copy.assignee;
+      delete copy.assigneeId;
+    }
+    return copy;
+  };
+  return (
+    canonicalJson({ ...admitted, observation: strip(aObs) }) ===
+    canonicalJson({ ...current, observation: strip(cObs) })
+  );
+}
+
 /**
  * Whether work that has started may go on. The source must be as fully read as
  * for an offer, but a newer read of the same tracker item that states the same
- * facts, as after a comment, changes nothing the work was admitted on.
+ * facts, as after a comment or this attempt's own claim write, changes nothing
+ * the work was admitted on. Nor does `addedLabel`, the pickup label that follows
+ * a dispatch from the dashboard.
  */
 export function startedEvidenceMatches(
   tx: Queries,
   input: SourcePosition,
+  {
+    claimed,
+    addedLabel,
+  }: {
+    readonly claimed?: ClaimedTrackerFields | undefined;
+    readonly addedLabel?: string | undefined;
+  } = {},
 ): boolean {
   if (sourceEvidenceMatches(tx, input)) return true;
   const { partition, target, watermark } = input;
@@ -394,9 +463,15 @@ export function startedEvidenceMatches(
   )
     return false;
   const admitted = trackerFacts(tx, partition, target, watermark);
+  if (admitted === undefined) return false;
+  const same = (latest: string | undefined) =>
+    latest !== undefined &&
+    (admitted === latest ||
+      (claimed !== undefined && sameAfterClaim(admitted, latest, claimed)));
   return (
-    admitted !== undefined &&
-    admitted === trackerFacts(tx, partition, target, current)
+    same(trackerFacts(tx, partition, target, current)) ||
+    (addedLabel !== undefined &&
+      same(trackerFacts(tx, partition, target, current, addedLabel)))
   );
 }
 

@@ -2,20 +2,24 @@
 // until the order, its places, its evidence and its tool are checked; what
 // the agent leaves is proposed only when it is exactly what the order asked
 // for and the dispatcher confirms the evidence still stands.
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { agentEnv, MANAGED_MARK } from "./agent-env.ts";
+import { redactOAuthText } from "./antigravity.ts";
 import { type Agent, type AgentEnd, startAgent } from "./agent.ts";
-import {
-  ANTIGRAVITY_PERMISSION_RE,
-  ANTIGRAVITY_PROFILE_ENV,
-  createAntigravitySettingsFile,
-  redactOAuthText,
-} from "./antigravity.ts";
 import { checkoutRules, verifyCheckout } from "./checkout.ts";
+import {
+  appendAttemptClientVersion,
+  resolveToolClientVersion,
+} from "./clients/state.ts";
 import { confirm } from "./confirm.ts";
-import { gitMetadataDigest } from "./git-metadata.ts";
+import { gitViewDigest } from "./git-metadata.ts";
 import { type GuardedAttempt, guardedAttempt } from "./guard.ts";
 import { type Isolation, isolate, signInsOf, VERDICT } from "./isolation.ts";
+import {
+  createOpencodeUsageStream,
+  opencodeStdoutRefusal,
+  type OpencodeUsageStream,
+} from "./opencode.ts";
 import { ORDER_KINDS } from "./orders.ts";
 import { dyingWithHarness, startFailureOf } from "./parent-death.ts";
 import { lastWords } from "./last-words.ts";
@@ -33,7 +37,7 @@ import {
   refuse,
 } from "./refusal.ts";
 import { now, type Checkpoint, yieldInput } from "./time.ts";
-import { isolatedTool, TOOLS, type ToolId } from "./tools.ts";
+import { isolatedTool, readsOnly, TOOLS, type ToolId } from "./tools.ts";
 import { type VerifiedLaunch, verifyLaunch } from "./verify.ts";
 import {
   type Broken,
@@ -45,23 +49,21 @@ import {
 
 /** What is kept out of, and looked for in, what the tool writes on standard error. */
 function stderrRules(tool: ToolId, isolation: Isolation | undefined) {
-  if (isolation !== undefined) {
-    const secrets = signInsOf(tool, process.env);
-    return {
-      stderrWatch: VERDICT,
-      redactStderr: (text: string): string =>
+  if (isolation === undefined) return {};
+  const secrets = [
+    ...signInsOf(tool, process.env),
+    ...(isolation.secrets ?? []),
+  ];
+  // Antigravity's sign-in is never seen by the harness: its tokens are known by their shape.
+  const shaped =
+    tool === "antigravity" ? redactOAuthText : (text: string) => text;
+  return {
+    stderrWatch: VERDICT,
+    redactStderr: (text: string): string =>
+      shaped(
         secrets.reduce((said, one) => said.replaceAll(one, "[sign-in]"), text),
-    };
-  }
-  return tool === "antigravity"
-    ? { stderrWatch: ANTIGRAVITY_PERMISSION_RE, redactStderr: redactOAuthText }
-    : {};
-}
-
-/** What one launch is made with besides its order. */
-interface LaunchedWith {
-  readonly settingsFile?: string | undefined;
-  readonly isolation?: Isolation | undefined;
+      ),
+  };
 }
 
 function launch(
@@ -69,7 +71,8 @@ function launch(
   prepared: Prepared,
   { root, say }: Session,
   attempt: GuardedAttempt,
-  { settingsFile, isolation }: LaunchedWith,
+  isolation: Isolation | undefined,
+  usageStream: OpencodeUsageStream | undefined,
 ): Agent {
   const { tool, workspace, outputDir } = prepared;
   const { model, effort, deadlineAtMs } = order.payload.execution;
@@ -78,7 +81,7 @@ function launch(
     snapshot: join(root, order.payload.snapshot.snapshotRef),
     outputDir,
     pluginRoot: tool.pluginRoot,
-    readOnly: spec.readOnly === true,
+    readOnly: readsOnly(tool.id, order.kind),
     isIsolated: isolation !== undefined,
   });
   const remainingSec = Math.max(1, Math.ceil((deadlineAtMs - now()) / 1_000));
@@ -89,7 +92,7 @@ function launch(
     outputDir,
     pluginRoot: tool.pluginRoot,
     prompt: spec.promptOnStdin === false ? prompt : undefined,
-    settingsFile,
+    settingsFile: isolation?.settingsFile,
     timeoutSeconds: remainingSec,
   });
   const merge =
@@ -111,6 +114,9 @@ function launch(
     mark: attempt.mark,
     started: attempt.registered,
     input: spec.promptOnStdin === false ? "" : prompt,
+    ...(usageStream === undefined
+      ? {}
+      : { onStdoutChunk: (chunk: Buffer) => usageStream.write(chunk) }),
     ...stderrRules(tool.id, isolation),
   });
   attempt.started(agent);
@@ -170,35 +176,29 @@ async function runWatchedAgent(
   session: Session,
   attempt: GuardedAttempt,
   isolation: Isolation | undefined,
+  usageStream: OpencodeUsageStream | undefined,
 ): Promise<Awaited<ReturnType<typeof watch>>> {
-  const settings =
-    prepared.tool.id === "antigravity"
-      ? createAntigravitySettingsFile(attempt.directory, {
-          workspace: prepared.workspace,
-          outputDir: prepared.outputDir,
-          snapshotPath: join(session.root, order.payload.snapshot.snapshotRef),
-          pluginRoot: prepared.tool.pluginRoot,
-          profileDir: process.env[ANTIGRAVITY_PROFILE_ENV] ?? "",
-        })
-      : ok(undefined);
-  if (!settings.ok) return settings;
-  const agent = launch(order, prepared, session, attempt, {
-    settingsFile: settings.value,
+  const agent = launch(
+    order,
+    prepared,
+    session,
+    attempt,
     isolation,
-  });
+    usageStream,
+  );
   const end = await watch(agent, order, session);
   return "stdout" in end ? startFailureOf(end) : end;
 }
 
-/** What a read-only tool's run is compared with. */
+/** What a read-only run is compared with. */
 interface WorkspaceBefore {
-  /** The fingerprint of the git metadata, when the tool is read-only. */
+  /** The fingerprint of the git metadata the agent can change, when the run only reads. */
   readonly metadata: string | undefined;
   /** The digest of what was accepted below the installed dependency directories. */
   readonly dependencies: string;
 }
 
-/** Ensures a read-only tool left the checked-out worktree untouched. */
+/** Ensures a read-only run left the checked-out worktree untouched. */
 async function verifyReadOnlyWorkspace(
   order: Order,
   prepared: Prepared,
@@ -206,8 +206,9 @@ async function verifyReadOnlyWorkspace(
   checkpoint: Checkpoint,
   hadFailure: boolean,
   before: WorkspaceBefore,
+  gitView: string | undefined,
 ): Promise<Ending | undefined> {
-  if (TOOLS[prepared.tool.id].readOnly !== true || hadFailure) return undefined;
+  if (!readsOnly(prepared.tool.id, order.kind) || hadFailure) return undefined;
   const checked = await verifyCheckout(
     prepared.workspace,
     order,
@@ -229,10 +230,11 @@ async function verifyReadOnlyWorkspace(
       `read-only ${prepared.tool.id} attempt modified the workspace (an installed dependency directory changed)`,
     );
   const metadataBefore = before.metadata;
-  if (metadataBefore === undefined) return undefined;
-  // The worktree scan skips `.git`: its files, refs, config and hooks, and
-  // those of the repository it shares, are compared as a whole.
-  const after = await gitMetadataDigest(prepared.workspace, checkpoint);
+  if (metadataBefore === undefined || gitView === undefined) return undefined;
+  // The worktree scan skips `.git`: the git directory the agent was given is
+  // compared as a whole. Other worktrees of the repository may change the
+  // shared one meanwhile, which the agent could not reach.
+  const after = await gitViewDigest(prepared.workspace, gitView, checkpoint);
   if (!("ok" in after)) return after;
   if (!after.ok || after.value !== metadataBefore)
     return refuse(
@@ -253,12 +255,17 @@ function accountRefusal(
     return undefined;
   const heard = isolation?.refusal();
   if (heard !== undefined) return heard;
+  if (tool === "opencode") {
+    const reported = opencodeStdoutRefusal(stdout);
+    if (reported !== undefined) return reported;
+  }
   switch (TOOLS[tool].refusedWith?.(stdout)) {
     case 401:
       return refuse(
         "unauthorized",
         `the model's service refused the sign-in of ${tool} while the agent ran`,
       );
+    case 402:
     case 429:
       return limitReached(
         "budget-exhausted",
@@ -278,8 +285,16 @@ async function answerOf(
   end: Extract<Awaited<ReturnType<typeof watch>>, { stdout: unknown }>,
   startedAtMs: number,
   isolation: Isolation | undefined,
+  usageStream: OpencodeUsageStream | undefined,
 ): Promise<{ readonly reply: string } | Ending> {
-  const payload = proposalOf(order, prepared, end, startedAtMs);
+  const payload = proposalOf(
+    order,
+    prepared,
+    end,
+    startedAtMs,
+    isolation?.secrets,
+    usageStream === undefined ? undefined : { models: usageStream.finish() },
+  );
   if (!payload.ok)
     return accountRefusal(prepared.tool.id, end, isolation, payload) ?? payload;
   const body = replyBody(
@@ -319,12 +334,34 @@ async function attemptOrder(
   await yieldInput();
   const late = checkpoint();
   if (late !== undefined) return late;
+  const clientVersion = resolveToolClientVersion(prepared.value.tool);
   const attempt = guardedAttempt(
     session.attemptsDir,
     order.payload,
     session.say,
+    // Without a version there is no managed client, and nothing to record.
+    clientVersion === undefined
+      ? undefined
+      : {
+          tool: prepared.value.tool.id,
+          version: clientVersion,
+          programDigest: prepared.value.tool.programDigest,
+        },
   );
   if (!attempt.ok) return attempt;
+  if (clientVersion !== undefined) {
+    session.say(
+      `client ${prepared.value.tool.id} ${clientVersion} (${prepared.value.tool.programDigest})`,
+    );
+    appendAttemptClientVersion(dirname(dirname(session.attemptsDir)), {
+      workId: order.payload.workId,
+      attempt: order.payload.attempt,
+      tool: prepared.value.tool.id,
+      clientVersion,
+      programDigest: prepared.value.tool.programDigest,
+      startedAtMs: now(),
+    });
+  }
   try {
     return await runGuarded(
       order,
@@ -359,6 +396,8 @@ async function runGuarded(
           process.env,
           attempt.directory,
           order.payload.execution.deadlineAtMs,
+          readsOnly(prepared.tool.id, order.kind),
+          order.payload.execution.model,
         );
   // A stop that came while the isolation was made is the reason that counts.
   if (!isolation.ok) return checkpoint() ?? isolation;
@@ -387,11 +426,11 @@ async function runVerified(
   isolation: Isolation | undefined,
   checkpoint: Checkpoint,
 ): Promise<{ readonly reply: string } | Ending> {
-  // A read-only tool's git metadata is fingerprinted before the handoff, so
-  // that the run can be compared with it.
+  // The git metadata of a run that only reads is fingerprinted before the
+  // handoff, so that the run can be compared with it.
   const metadataBefore =
-    TOOLS[prepared.tool.id].readOnly === true
-      ? await gitMetadataDigest(prepared.workspace, checkpoint)
+    readsOnly(prepared.tool.id, order.kind) && isolation !== undefined
+      ? await gitViewDigest(prepared.workspace, isolation.gitView, checkpoint)
       : undefined;
   if (
     metadataBefore !== undefined &&
@@ -403,13 +442,21 @@ async function runVerified(
   const drift = verified.confirm(checkpoint);
   if (drift !== undefined) return drift;
   const startedAtMs = now();
+  const usageStream =
+    prepared.tool.id === "opencode"
+      ? createOpencodeUsageStream(order.payload.execution.model)
+      : undefined;
   const end = await runWatchedAgent(
     order,
     prepared,
     session,
     attempt,
     isolation,
+    usageStream,
   );
+  // An agent may wait for its account until the deadline. Then the account is
+  // why it has no result, and the dispatcher must hear so to pass it over.
+  if (end === LATE) return isolation?.refusal() ?? end;
   if (!("stdout" in end)) return end;
   if (isolation !== undefined) {
     const { tool, outputDir } = prepared;
@@ -428,9 +475,18 @@ async function runVerified(
           : undefined,
       dependencies: verified.dependencies,
     },
+    isolation?.gitView,
   );
   if (workspaceEnding !== undefined) return workspaceEnding;
-  return answerOf(order, prepared, session, end, startedAtMs, isolation);
+  return answerOf(
+    order,
+    prepared,
+    session,
+    end,
+    startedAtMs,
+    isolation,
+    usageStream,
+  );
 }
 
 /** Why this session takes no order at all. */

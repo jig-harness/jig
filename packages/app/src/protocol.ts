@@ -1,10 +1,23 @@
-import type { ErrorEnvelope } from "@jig/protocol/contract";
+import { type ErrorEnvelope, WORK_TIMING_ACCEPT } from "@jig/protocol/contract";
 import type { BrowserCalls } from "@jig/protocol/bindings/browser";
 import {
   type AudienceBinding,
   createClient,
   type Wire,
 } from "@jig/protocol/binding-runtime";
+import {
+  ROLLOUT_STATUS_ROUTE,
+  type RolloutStatusReply,
+  type RolloutStatusRequest,
+} from "@jig/protocol/rolling-upgrade-viewer";
+
+/** What the dashboard asks: the contract's browser calls and the rollout's. */
+export type ViewerCalls = BrowserCalls & {
+  "rollout.status": {
+    request: RolloutStatusRequest;
+    reply: RolloutStatusReply | ErrorEnvelope;
+  };
+};
 
 type Route =
   | "viewer.hello"
@@ -12,16 +25,21 @@ type Route =
   | "viewer.changes"
   | "work.list"
   | "work.show"
+  | "merge.show"
   | "work.publication.show"
   | "host.capacity"
   | "receipt.get"
   | "thread.get"
   | "request.show"
+  | "rollout.status"
   | "viewer.token.list"
   | Mutation;
 
 /** Calls that change Hub state, which carry the session's synchronizer token. */
 export type Mutation =
+  | "work.dispatch"
+  | "merge.wish"
+  | "merge.withdraw"
   | "work.publication.decide"
   | "work.retry"
   | "work.hold"
@@ -30,7 +48,7 @@ export type Mutation =
   | "viewer.token.issue"
   | "viewer.token.revoke";
 
-type Reply<N extends Route> = Exclude<BrowserCalls[N]["reply"], ErrorEnvelope>;
+type Reply<N extends Route> = Exclude<ViewerCalls[N]["reply"], ErrorEnvelope>;
 
 const limits: Record<
   Route,
@@ -41,12 +59,17 @@ const limits: Record<
   "viewer.changes": [40_000, 4_194_304],
   "work.list": [5_000, 1_048_576],
   "work.show": [5_000, 1_048_576],
+  "merge.show": [5_000, 1_048_576],
+  "merge.wish": [5_000, 16_384],
+  "merge.withdraw": [5_000, 16_384],
   "work.publication.show": [2_000, 1_048_576],
   "work.publication.decide": [5_000, 16_384],
+  "work.dispatch": [10_000, 16_384],
   "host.capacity": [2_000, 1_048_576],
   "receipt.get": [2_000, 524_288],
   "thread.get": [5_000, 1_048_576],
   "request.show": [2_000, 32_768],
+  "rollout.status": [5_000, 1_048_576],
   "viewer.token.list": [2_000, 1_048_576],
   "viewer.token.issue": [2_000, 65_536],
   "viewer.token.revoke": [2_000, 16_384],
@@ -148,21 +171,43 @@ function unreadable(
   return new Failure(code, undefined, undefined, result);
 }
 
+/** The browser binding with the rollout's status, which is refused as every
+ * other call is. */
+function withRollout({
+  name,
+  routes,
+}: AudienceBinding<BrowserCalls>): AudienceBinding<ViewerCalls> {
+  const refusals = (routes["viewer.hello"]?.replies ?? []).filter(
+    ({ kind }) => kind === "error",
+  );
+  const { replies } = ROLLOUT_STATUS_ROUTE;
+  return {
+    name,
+    routes: {
+      ...routes,
+      [ROLLOUT_STATUS_ROUTE.name]: {
+        ...ROLLOUT_STATUS_ROUTE,
+        replies: [...replies, ...refusals],
+      },
+    },
+  };
+}
+
 export class ViewerProtocol {
   readonly #transport: ViewerTransport;
-  readonly #binding: AudienceBinding<BrowserCalls>;
+  readonly #binding: AudienceBinding<ViewerCalls>;
 
   constructor(
     binding: AudienceBinding<BrowserCalls>,
     transport: ViewerTransport = send,
   ) {
-    this.#binding = binding;
+    this.#binding = withRollout(binding);
     this.#transport = transport;
   }
 
   async read<N extends Route>(
     kind: N,
-    payload: BrowserCalls[N]["request"]["payload"],
+    payload: ViewerCalls[N]["request"]["payload"],
     capabilities: readonly string[],
     signal: AbortSignal,
     csrfToken?: string,
@@ -170,6 +215,7 @@ export class ViewerProtocol {
     const [timeoutMs, responseBytes] = limits[kind];
     const id = `r-${randomHex(16)}`;
     const headers = new Headers({
+      accept: WORK_TIMING_ACCEPT,
       "content-type": "application/json",
       traceparent: `00-${randomHex(16)}-${randomHex(8)}-01`,
     });
@@ -188,7 +234,7 @@ export class ViewerProtocol {
       },
       { listener: "auth" },
     );
-    const request = { kind, v: 1, id, payload } as BrowserCalls[N]["request"];
+    const request = { kind, v: 1, id, payload } as ViewerCalls[N]["request"];
     const result = await client.call(kind, request);
     deadline.throwIfAborted();
     const unauthorized = status === 401 || status === 403;

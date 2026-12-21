@@ -5,6 +5,13 @@
 // report charges nothing more.
 import type { Outcome } from "./outcome.ts";
 
+/** How long one allowance of requests lasts. */
+export const BUDGET_WINDOW_MS = 3_600_000;
+
+/** A time this far ahead was written by a clock that ran ahead: the budget and
+ * the sources name none later. Waiting for it could close a source for years. */
+export const FAR_AHEAD_MS = 2 * BUDGET_WINDOW_MS;
+
 export type AttemptKind = "call" | "probe";
 
 export interface AttemptRequest {

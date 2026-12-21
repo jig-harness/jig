@@ -1,0 +1,109 @@
+// Scope: the saved approval and the exact push it authorized.
+import { effectDigest } from "@jig/protocol/effect-journal";
+import type { EffectTry } from "../effects/journal.ts";
+import type { PublishEffect } from "./effects.ts";
+import type { PublicationClaim } from "./proposal.ts";
+import type { Prepared, Publication } from "./publications.ts";
+
+function matchesPush(
+  claim: PublicationClaim,
+  prepared: Prepared,
+  effect: EffectTry,
+) {
+  const { request } = effect;
+  const { workId, attempt, leaseId } = claim;
+  if (
+    request.effectKind !== "git.push" ||
+    !("expectedNewHeadSha" in request.target) ||
+    !prepared.patchDigest ||
+    request.leaseId !== leaseId ||
+    !effect.invocationId
+  )
+    return false;
+  const expected = pushEffect(
+    claim,
+    prepared,
+    prepared.patchDigest,
+    request.target.publicationDecisionId,
+  );
+  return (
+    request.effectDigest === effectDigest({ ...expected, workId, attempt })
+  );
+}
+
+/** The approval is for this immutable record. Dashboard approval went
+ * through the Hub when the push was consumed, so use its journaled decision.
+ * A pickup with no protected file is published without one. */
+export function savedApproval(
+  claim: PublicationClaim,
+  publication: Publication,
+  history: readonly EffectTry[],
+) {
+  if (claim.round || claim.followup) return undefined;
+  const prepared = publication.prepared();
+  if (!prepared || prepared.round || prepared.followup) return undefined;
+  const push = history.findLast((effect) =>
+    matchesPush(claim, prepared, effect),
+  );
+  const dashboard =
+    push &&
+    "publicationDecisionId" in push.request.target &&
+    push.request.target.publicationDecisionId ===
+      publication.dashboardApproval(prepared.id) &&
+    ["handed-over", "applied", "uncertain"].includes(push.step);
+  // A pickup that changes no protected file needs nobody's approval. Only its
+  // push shows that the Hub had the proposal.
+  const unasked = push && prepared.protectedFiles?.length === 0;
+  return publication.approved(prepared.id) || dashboard || unasked
+    ? { prepared, push }
+    : undefined;
+}
+
+/** The steps of a try before its hand-over: nothing of it can have happened. */
+const UNSENT: readonly EffectTry["step"][] = [
+  "reserving",
+  "reserved",
+  "consuming",
+  "not-started",
+];
+
+/** A pickup whose result the Hub has and whose push was never handed over. A
+ * later process of this host may still wait for its approval and push it. */
+export function neverPushed(
+  claim: PublicationClaim,
+  publication: Publication,
+  history: readonly EffectTry[],
+) {
+  if (claim.round || claim.followup || publication.ended()) return undefined;
+  const prepared = publication.prepared();
+  return prepared?.patchDigest &&
+    publication.proposed(prepared.id) &&
+    !prepared.round &&
+    !prepared.followup &&
+    history.every(
+      ({ request, step }) =>
+        request.effectKind !== "git.push" || UNSENT.includes(step),
+    )
+    ? { prepared, patchDigest: prepared.patchDigest }
+    : undefined;
+}
+
+export function pushEffect(
+  claim: PublicationClaim,
+  { repo, branch, commit, baseSha, round }: Prepared,
+  patchDigest: string,
+  publicationDecisionId?: string,
+): Extract<PublishEffect, { effectKind: "git.push" }> {
+  return {
+    effectKind: "git.push",
+    target: {
+      repo,
+      branch,
+      expectedHeadSha: round ? baseSha : null,
+      expectedNewHeadSha: commit,
+      ...(publicationDecisionId ? { publicationDecisionId } : {}),
+      patchDigest,
+      bindingAuthorityGeneration: claim.authorityGeneration,
+    },
+  };
+}

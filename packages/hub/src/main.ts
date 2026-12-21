@@ -1,9 +1,14 @@
+import { basename } from "node:path";
 import { administer, isAdministration } from "./program/administration-cli.ts";
+import { runBindSource } from "./program/bind-source.ts";
 import { run } from "./program/run.ts";
 import {
   isRecoveryCommand,
   runRecoveryCommand,
 } from "./program/recovery-commands.ts";
+import { returnSchema } from "./program/schema-return.ts";
+import { signRelease } from "./program/rollout-cli.ts";
+import { renewTokens } from "./program/token-renewal.ts";
 // Import the installed bundle to start the Hub with a verified configuration,
 // export its composable viewer feed, and replay its protocol bindings for
 // package checks.
@@ -143,10 +148,17 @@ export {
 const bindings = { admin, browser, cli, host, integration, mcp };
 if (import.meta.main) {
   const steps = process.argv[2];
-  if (steps === "start" || steps === "provision")
+  if (basename(process.argv[1] ?? "") === "bind-source")
+    await runBindSource(process.argv.slice(2));
+  else if (steps === "bind-source") await runBindSource(process.argv.slice(3));
+  else if (steps === "provision" && process.argv[4] === "--schema")
+    returnSchema(process.argv.slice(3));
+  else if (steps === "start" || steps === "provision")
     await run(steps, process.argv.slice(3));
   else if (isRecoveryCommand(steps))
     await runRecoveryCommand(steps, process.argv.slice(3));
+  else if (steps === "sign-release") signRelease(process.argv.slice(3));
+  else if (steps === "renew-tokens") await renewTokens(process.argv.slice(3));
   else if (isAdministration(steps))
     await administer(steps, process.argv.slice(3));
   else if (steps === undefined)

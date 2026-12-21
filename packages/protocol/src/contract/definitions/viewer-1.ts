@@ -291,6 +291,15 @@ export const viewerPart1 = {
       ),
       evidenceRevision: Type.Ref("common.schema.json#/$defs/posSeq"),
       updatedAtMs: Type.Ref("common.schema.json#/$defs/epochMs"),
+      agentStartedAtMs: Type.Optional(
+        Type.Ref("common.schema.json#/$defs/epochMs"),
+      ),
+      agentEndedAtMs: Type.Optional(
+        Type.Ref("common.schema.json#/$defs/epochMs"),
+      ),
+      approvalAskedAtMs: Type.Optional(
+        Type.Ref("common.schema.json#/$defs/epochMs"),
+      ),
       priority: Type.Optional(
         OneOf([Type.Integer({ minimum: 0, maximum: 4 }), Type.Null()]),
       ),
@@ -369,6 +378,9 @@ export const viewerPart1 = {
         Type.Array(Type.Ref("common.schema.json#/$defs/blockerKind"), {
           maxItems: 16,
         }),
+      ),
+      autoMergeUntilMs: Type.Optional(
+        Type.Ref("common.schema.json#/$defs/epochMs"),
       ),
       mergeReadiness: Type.Optional(
         Type.Ref("common.schema.json#/$defs/mergeReadiness"),

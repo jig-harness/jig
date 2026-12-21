@@ -56,6 +56,26 @@ export function sourceLink(
   return h("span", "source-id", text);
 }
 
+/** Names a menu that has no visible label. Where a page may style its menus,
+ * the open one shows the name. */
+export function nameMenu(menu: HTMLSelectElement, name: string): void {
+  menu.setAttribute("aria-label", name);
+  const heading = h("div", "pick-heading", name);
+  heading.setAttribute("aria-hidden", "true");
+  menu.prepend(heading);
+}
+
+/** New choices for a menu, which keeps its name above them. */
+export function setChoices(
+  menu: HTMLSelectElement,
+  choices: readonly HTMLOptionElement[],
+): void {
+  menu.replaceChildren(
+    ...menu.querySelectorAll(":scope > .pick-heading"),
+    ...choices,
+  );
+}
+
 export function choice(value: string, label = value): HTMLOptionElement {
   const node = h("option", "", label);
   node.value = value;
@@ -83,6 +103,21 @@ export function timestamp(ms: number): HTMLSpanElement {
       ? displayTime.format(ms)
       : "Timestamp unavailable",
   );
+}
+
+/** Safari has no `closedby`, so a click beside the window is looked for. */
+export function closesOutside(dialog: HTMLDialogElement): void {
+  dialog.addEventListener("click", (event) => {
+    if (event.target !== dialog) return;
+    const { left, right, top, bottom } = dialog.getBoundingClientRect();
+    if (
+      event.clientX < left ||
+      event.clientX > right ||
+      event.clientY < top ||
+      event.clientY > bottom
+    )
+      dialog.close();
+  });
 }
 
 export function notice(text: string): HTMLElement {

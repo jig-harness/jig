@@ -176,7 +176,7 @@ export function buildArchive(
     .map((f) => (f.layer === "model" ? modelEntry(f, cases) : runEntry(f)));
   return {
     $comment:
-      "How far the contract stand-in and the real storage replay each case, and the failing trace of each seeded fault beside the passing replay of the same case. Regenerate with `bun tools/formal/check-hub-replay.ts --write`. A pass proves test readiness only: no Hub request handler exists yet.",
+      "How far the contract stand-in and the real storage replay each case, and the failing trace of each seeded fault beside the passing replay of the same case. Regenerate with `bun tools/formal/check-hub-replay.ts --write`. A pass covers the stand-in and the storage, not the request handlers of the Hub.",
     casesSha256: casesDigest(cases),
     coverage: coverageByCase(runs),
     faults: entries,

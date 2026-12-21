@@ -4,6 +4,7 @@ import type { DriveRoundContext } from "./round-context.ts";
 import {
   gitCallTimeoutSeconds,
   git,
+  gitOperationAdvice,
   unconcludedGitOpMarker,
   finalVerifyTimeoutSeconds,
 } from "../../../../../../../plugin/shared/drive/proc.ts";
@@ -114,9 +115,9 @@ export async function prepareConvergenceWorktree(
       `review converged after ${context.passes} round(s), but an unconcluded git operation is`,
     );
     console.error(
-      `present (${op.marker}) — resolve or abort it (git merge/cherry-pick/revert`,
+      `present (${op.marker}) — conclude or abort it (${gitOperationAdvice(op.marker)}),`,
     );
-    console.error("--abort), then re-run.");
+    console.error("then re-run.");
     return WORKTREE_UNCLEAN_EXIT;
   }
 

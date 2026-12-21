@@ -8,10 +8,13 @@
 # The drive-pr and procedures suites are long too, so each runs in its own job
 # (the catalog's separate suites, read by scripts/gates.ts; a few reached
 # drive-pr tests run in gate-set's test legs instead of starting every shard);
-# the workspace packages run in their own `packages` job with a Turborepo
-# cache, which then runs the installed Hub walkthrough against a PostgreSQL
-# primary and its synchronous standby; the website's checks, tests and build run
-# in the `checks` leg after the gate set, so they cost no job of their own.
+# the workspace packages run in their own sharded `packages` matrix job
+# (tools/packages/ci-shards.ts): the `boundary` shard runs the package checks
+# with a Turborepo cache and no PostgreSQL, and each PostgreSQL shard starts
+# its own primary and synchronous standby to run its share of the Hub
+# walkthrough, retry and checkpoint suites in parallel; the website's checks,
+# tests and build run in the `checks` leg after the gate set, so they cost no
+# job of their own.
 #
 # Which jobs and test legs a pull request runs comes from Jig's change-area
 # catalog (.config/change-areas.yaml, resolved by scripts/change-areas.ts):
@@ -259,7 +262,7 @@ jobs:
       # (scripts/trace-reads.ts), and a tests leg runs that audit's live test;
       # both need strace.
       - name: Install strace for the generated-file read audit
-        run: command -v strace || { sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends strace; }
+        run: command -v strace || bash .github/scripts/apt-install-ubuntu.sh strace
       - name: Run gate set
         env:
           # The leg's part of the gate set, and for a tests leg its share of
@@ -483,14 +486,28 @@ jobs:
           JIG_SELECTION_AUDIT_RESULTS: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && format('{0}/selection-audit-results', runner.temp) || '' }}
           JIG_SELECTION_AUDIT_PRODUCER: formal proofs (linux)
         run: bun run test tools/formal/check-formal.test.ts
-      # The bounded models fetch Quint's Rust evaluator and Apalache from
-      # GitHub releases, whose unauthenticated API is rate-limited. Keep the
-      # fetched tools between runs, keyed by the pinned versions in the index.
+      # The bounded models run Quint's Rust evaluator and Apalache from
+      # ~/.quint. Key the cache on the pinned tool versions rather than the
+      # whole model index so model or specification digest updates keep it warm.
+      - name: Read pinned Quint and Apalache versions
+        id: quint-tools
+        run: bun tools/formal/fetch-quint-evaluator.ts --github-outputs
       - name: Restore the pinned Quint and Apalache tools
+        id: quint-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.quint
-          key: quint-${{ runner.os }}-${{ hashFiles('formal/hub/index.json') }}
+          key: quint-${{ runner.os }}-${{ runner.arch }}-${{ steps.quint-tools.outputs.quint }}-${{ steps.quint-tools.outputs.apalache }}
+          restore-keys: |
+            quint-${{ runner.os }}-${{ runner.arch }}-
+      # Quint's binaryManager queries api.github.com without a token on a cold
+      # cache, which hits shared-runner rate limits. Pre-fetch the digest-pinned
+      # evaluator from the direct GitHub release download URL whenever ~/.quint
+      # lacks it.
+      - name: Fetch the pinned Quint Rust evaluator
+        env:
+          QUINT_CACHE_HIT: ${{ steps.quint-cache.outputs.cache-hit }}
+        run: bun tools/formal/fetch-quint-evaluator.ts
       # The bounded models need Java 21 (the runner's preinstalled Temurin) and
       # fetch the pinned Quint and Apalache. JIG_REQUIRE_APALACHE makes a
       # missing runtime fail the job instead of skipping the checks, and keeps
@@ -536,11 +553,19 @@ jobs:
           retention-days: 7
 
   packages:
-    name: packages (linux)
+    name: packages (linux, ${{ matrix.shard }})
     needs: areas
     if: ${{ contains(needs.areas.outputs.areas, '"packages"') && !contains(github.event.pull_request.labels.*.name, 'ci:hold') && !(github.event.label.name && github.event.label.name != 'ci:hold') }}
+    strategy:
+      # Every shard reports so one run surfaces boundary and PostgreSQL failures
+      # together; `gates` requires `packages`, so every shard must pass.
+      fail-fast: false
+      # Measured shards from tools/packages/ci-shards.ts: `boundary` needs no
+      # PostgreSQL, and each PostgreSQL shard gets its own pair.
+      matrix:
+        shard: [boundary, first-run, repair-rounds, repair-base, program]
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -548,22 +573,26 @@ jobs:
           # history (a pull request's own base, main's for a push), which a
           # shallow checkout does not have.
           fetch-depth: 0
-      - uses: jdx/mise-action@6612f0ef07ed2a736cd1e00a94a065522dd41195 # v5.2.5
-      - name: Cache Bun packages
+      - &packages-mise
+        uses: jdx/mise-action@6612f0ef07ed2a736cd1e00a94a065522dd41195 # v5.2.5
+      - &packages-bun-cache
+        name: Cache Bun packages
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.bun/install/cache
           key: bun-${{ runner.os }}-${{ hashFiles('mise.toml', 'bun.lock') }}
           restore-keys: |
             bun-${{ runner.os }}-
-      - name: Install locked dependencies, scripts off
+      - &packages-install
+        name: Install locked dependencies, scripts off
         id: install
         run: bun install --frozen-lockfile --ignore-scripts
       # Turborepo caches deterministic outputs (generate, typecheck, build)
       # only; tools/packages/cache-policy.ts forbids caching install-test,
       # replay or release-verify, and check.ts still verifies output digests on
-      # every cache hit.
+      # every cache hit. Only the boundary shard invokes Turborepo.
       - name: Cache Turborepo outputs
+        if: ${{ matrix.shard == 'boundary' }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: node_modules/.cache/turbo
@@ -583,11 +612,12 @@ jobs:
       # parent is the tip of the branch the change targets (main's for a change
       # to main, hub-1.0's for one to the program branch).
       - name: Run package boundary checks
+        if: ${{ matrix.shard == 'boundary' }}
         env:
           EVENT_NAME: ${{ github.event_name }}
           BEFORE_SHA: ${{ github.event.before }}
           JIG_SELECTION_AUDIT_RESULTS: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && format('{0}/selection-audit-results', runner.temp) || '' }}
-          JIG_SELECTION_AUDIT_PRODUCER: packages (linux)
+          JIG_SELECTION_AUDIT_PRODUCER: packages (linux, ${{ matrix.shard }})
         run: |
           if [ "$EVENT_NAME" = pull_request ]; then
             bun run packages --base HEAD^1
@@ -601,25 +631,25 @@ jobs:
               || { echo "::error::the previous tip $BEFORE_SHA is not an ancestor of the pushed tip (rewritten history), so obligations cannot be compared with it"; exit 1; }
             bun run packages --all --base "$BEFORE_SHA"
           fi
-      # The installed Hub walkthrough needs PostgreSQL with a synchronous
-      # standby, which the adapter requires before it starts. The script fails
-      # unless the standby is synchronous, so the test never runs without one.
-      # Both steps run after a failed boundary check so one run reports both.
+      # Each PostgreSQL shard needs its own primary and synchronous standby,
+      # which the adapter requires before it starts. The script fails unless
+      # the standby is synchronous, so the test never runs without one.
       - name: Start PostgreSQL primary and synchronous standby
         id: hub-postgres
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.shard != 'boundary' && steps.install.outcome == 'success' }}
         # The script's deadlines bound its waits, not a Docker call that hangs.
         timeout-minutes: 5
-        env:
+        env: &hub-postgres-env
           # renovate: datasource=docker depName=postgres
           HUB_POSTGRES_VERSION: 18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
         run: |
           url=$(tools/packages/start-hub-postgres.sh)
           echo "url=$url" >> "$GITHUB_OUTPUT"
-      # The first run starts the dispatcher's own unit and an isolated agent.
-      # The runner's user has no login session, so lingering keeps a service
-      # manager running.
-      - name: Allow the dispatcher's unit and isolated agents
+      # The walkthrough shards start the dispatcher's own unit and an isolated
+      # agent. The runner's user has no login session, so lingering keeps a
+      # service manager running.
+      - &hub-agents
+        name: Allow the dispatcher's unit and isolated agents
         if: ${{ !cancelled() && steps.hub-postgres.outcome == 'success' }}
         run: |
           set -euo pipefail
@@ -631,101 +661,88 @@ jobs:
             echo "XDG_RUNTIME_DIR=/run/user/$uid"
             echo "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus"
           } >> "$GITHUB_ENV"
-      - name: Run the installed Hub walkthrough on PostgreSQL
+      - name: Run this shard's walkthroughs on PostgreSQL
         if: ${{ !cancelled() && steps.hub-postgres.outcome == 'success' }}
         env:
+          PACKAGE_SHARD: ${{ matrix.shard }}
           JIG_REQUIRE_CONFINEMENT: "1"
           JIG_HUB_POSTGRES_TEST_URL: ${{ steps.hub-postgres.outputs.url }}
           JIG_SELECTION_AUDIT_RESULTS: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && format('{0}/selection-audit-results', runner.temp) || '' }}
-          JIG_SELECTION_AUDIT_PRODUCER: packages (linux)
+          JIG_SELECTION_AUDIT_PRODUCER: packages (linux, ${{ matrix.shard }})
         run: |
-          # An empty URL would skip the walkthrough and pass.
+          # An empty URL would skip the PostgreSQL tests and pass.
           : "${JIG_HUB_POSTGRES_TEST_URL:?the PostgreSQL setup step gave no URL}"
-          set -o pipefail
-          # The files provision this one database, so one runs after the other.
-          bun run test --parallel=1 ./tools/packages/hub-program.test.ts ./tools/packages/hub-sources-program.test.ts ./tools/packages/hub-connector-program.test.ts ./tools/packages/hub-dispatch-program.test.ts ./tools/packages/first-run.test.ts ./tools/packages/repair-rounds.test.ts ./tools/packages/after-merge.test.ts ./tools/packages/hub-merge-readiness.test.ts 2>&1 | tee "$RUNNER_TEMP/hub-program.out"
-          # The other cases need no database and would pass if one of these
-          # were skipped or renamed away.
-          for walk in \
-            "open Relay, try login and work, stop during a held request and restart" \
-            "take signed deliveries on the installed Hub, read their items and hold what it cannot read" \
-            "take an enrolled connector's reports on the installed Hub, and nothing its grant does not cover" \
-            "read the bound repository's work with the installed client and no host" \
-            "offer one issue to the enrolled host on the installed Hub, also after a restart" \
-            "take an issue from dispatch to one draft pull request, and then the next issue" \
-            "do nothing twice when the Hub, the dispatcher or the harness is killed" \
-            "settle a merge once and follow it up, also when nobody told the Hub" \
-            "write nothing twice when the host dies, and nothing after a stop or a revert" \
-            "leave the issue of a pull request closed without a merge to a person" \
-            "answer a review and repair the checks, one bounded round after the other" \
-            "repair a pull request once when the Hub or the dispatcher is killed" \
-            "resolve a conflict with the base in one merge commit, and never an outdated one" \
-            "resolve a conflict once when the Hub or the dispatcher is killed" \
-            "end a round when its pull request is merged, and follow the merge up" \
-            "readiness follows the tip of the base branch" \
-            "a check that is not required withholds nothing" \
-            "a head moving between pages retires the earlier readiness" \
-            "a rerun turning red changes readiness at the same head" \
-            "a newly unresolved thread blocks readiness" \
-            "a cut-short check page cannot keep a ready verdict" \
-            "GitHub returning 403 retires readiness" \
-            "GitHub returning null retires readiness" \
-            "a green reviewer check needs a witness for this head" \
-            "a Hub restart keeps the comparison and original readiness expiry"; do
-            grep -qE "^\(pass\) $walk \[[0-9.]+ms\]$" "$RUNNER_TEMP/hub-program.out" \
-              || { echo "::error::this PostgreSQL walkthrough did not run and pass: $walk"; exit 1; }
-          done
+          bun tools/packages/ci-shards.ts --run "$PACKAGE_SHARD" --phase walkthrough
       - name: Run every Hub retry case on PostgreSQL
-        if: ${{ !cancelled() && steps.hub-postgres.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.shard == 'program' && steps.hub-postgres.outcome == 'success' }}
         env:
+          PACKAGE_SHARD: ${{ matrix.shard }}
           JIG_HUB_POSTGRES_TEST_URL: ${{ steps.hub-postgres.outputs.url }}
           JIG_SELECTION_AUDIT_RESULTS: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && format('{0}/selection-audit-results', runner.temp) || '' }}
-          JIG_SELECTION_AUDIT_PRODUCER: packages (linux)
+          JIG_SELECTION_AUDIT_PRODUCER: packages (linux, ${{ matrix.shard }})
         run: |
           : "${JIG_HUB_POSTGRES_TEST_URL:?the PostgreSQL setup step gave no URL}"
-          set -o pipefail
-          report="$RUNNER_TEMP/hub-retry.out"
-          bun run test ./tools/packages/hub-retry.test.ts 2>&1 | tee "$report"
-          bun tools/packages/hub-retry-cases.ts "$report"
-      # Its own step, so a failed walkthrough does not skip it. These cases run
-      # against the same server, each in a database of its own.
+          bun tools/packages/ci-shards.ts --run "$PACKAGE_SHARD" --phase retry
       - name: Run the Hub's start from its checkpoint on PostgreSQL
-        if: ${{ !cancelled() && steps.hub-postgres.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.shard == 'program' && steps.hub-postgres.outcome == 'success' }}
         env:
+          PACKAGE_SHARD: ${{ matrix.shard }}
           JIG_HUB_POSTGRES_TEST_URL: ${{ steps.hub-postgres.outputs.url }}
           JIG_SELECTION_AUDIT_RESULTS: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && format('{0}/selection-audit-results', runner.temp) || '' }}
-          JIG_SELECTION_AUDIT_PRODUCER: packages (linux)
+          JIG_SELECTION_AUDIT_PRODUCER: packages (linux, ${{ matrix.shard }})
         run: |
-          # An empty URL would skip every case and pass.
           : "${JIG_HUB_POSTGRES_TEST_URL:?the PostgreSQL setup step gave no URL}"
-          set -o pipefail
-          bun run test ./tools/packages/recovery-log/postgres-checkpoint.test.ts ./tools/packages/recovery-log/hub-start.test.ts 2>&1 | tee "$RUNNER_TEMP/hub-checkpoint.out"
-          # A case that was skipped or renamed away would not fail the run, so
-          # each one is named here, whole: scripts/gates-packages-job.test.ts
-          # compares this list with the two files.
-          while IFS= read -r case; do
-            grep -qE "^\(pass\) $case( \[[0-9.]+ms\])?$" "$RUNNER_TEMP/hub-checkpoint.out" \
-              || { echo "::error::the PostgreSQL case '$case' did not run and pass"; exit 1; }
-          done <<'CASES'
-          a start reads from its checkpoint, pages a long log by page, and refuses a log that does not reach it
-          the chain below a checkpoint is refused for any column, payload or link that changed
-          a chain check that cannot finish refuses the start
-          a restore records its authority generation, and one that is not higher moves nothing
-          a start refuses a log that lost or changed anything below its checkpoint
-          a start that another start overtakes refuses before it serves
-          every pause logs its code, partition and entry once, and nothing else
-          a start verifies a log of 400,000 entries over a 10 ms round trip
-          a hole below the checkpoint stops the start before a restore would need it
-          a Hub that serves decides nothing more once its newest entry or payload is lost or changed
-          CASES
+          bun tools/packages/ci-shards.ts --run "$PACKAGE_SHARD" --phase checkpoint
       - name: Upload selection-audit failure records
         if: ${{ failure() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: selection-audit-results-packages
+          name: selection-audit-results-packages-${{ matrix.shard }}
           path: ${{ runner.temp }}/selection-audit-results
           if-no-files-found: ignore
           retention-days: 7
+
+  # The Hub's recovery gate takes over three minutes, so it runs only after a
+  # merge, beside the other jobs. A pull request still runs its suites on the
+  # log in a file, in the gate set. With an address set, the command itself
+  # fails when a case is skipped or a suite is missing.
+  recovery-gate:
+    name: recovery gate (linux)
+    if: ${{ github.event_name == 'push' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - *packages-mise
+      - *packages-bun-cache
+      - *packages-install
+      - name: Start PostgreSQL primary and synchronous standby
+        id: hub-postgres
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        timeout-minutes: 5
+        env: *hub-postgres-env
+        run: |
+          url=$(tools/packages/start-hub-postgres.sh)
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+      - *hub-agents
+      - name: Run the Hub's recovery gate on PostgreSQL
+        # The command stops a hung suite before this limit, so the evidence and
+        # the verdict are written. A whole run takes about three minutes.
+        timeout-minutes: 8
+        env:
+          JIG_REQUIRE_CONFINEMENT: "1"
+          JIG_HUB_POSTGRES_TEST_URL: ${{ steps.hub-postgres.outputs.url }}
+        run: |
+          : "${JIG_HUB_POSTGRES_TEST_URL:?the PostgreSQL setup step gave no URL}"
+          bun tools/packages/hub-recovery-gate.ts --within 420 --archive "$RUNNER_TEMP/hub-recovery-gate"
+      - name: Upload the recovery gate's evidence
+        if: ${{ !cancelled() && steps.hub-postgres.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hub-recovery-gate
+          path: ${{ runner.temp }}/hub-recovery-gate
+          if-no-files-found: warn
+          retention-days: 30
 
   # Only mirrors skip area resolution while the hold is off.
   mirror-runner:

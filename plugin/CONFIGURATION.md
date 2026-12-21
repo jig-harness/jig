@@ -323,6 +323,52 @@ Before opening, `do-item pr-plan` warns when a merge commit brings in commits fr
 a parent outside the planned base, naming those commits. Merges of the base
 produce no warning. A failed history or configured catalog read stops planning.
 
+### Publishing
+
+A finished pickup on the hosted Hub opens its draft pull request at once,
+unless it changes a file in the publisher's fixed approval list — automation
+and forge files that can act or alter gates on a push or checkout (`.github/**`,
+`.config/**`, any `CODEOWNERS` file, any `action.yml` or `action.yaml`,
+`.gitmodules`, and any symbolic link or submodule) plus checked-in hook paths
+(any `hooks/`, `.githooks/`, `.husky/` or `.lefthook/` directory, Lefthook's
+configuration files, and `.pre-commit-config.yaml`) and the settings from which
+an agent runs commands when it opens the checkout (`.claude/settings.json`,
+`.claude/settings.local.json`, `.codex/config.toml`, `.codex/hooks.json` and
+`.mcp.json`, in any directory) — or a path matched by
+`pull_requests.publish.protected_paths` in `.config/jig.yaml` on the branch the
+pull request goes into. Repositories whose branch-push workflows invoke
+additional scripts or local action helper files outside those paths should list
+them in `pull_requests.publish.protected_paths`.
+
+The publisher reads the committed regular file `.config/jig.yaml` on the base
+branch directly (never from the user layer or environment overrides). When
+`pull_requests.publish.protected_paths` is absent from a readable file, only
+the fixed list asks for the host owner's approval; when `.config/jig.yaml` is
+missing, a symlink, larger than 65,536 characters, or unreadable, or when
+`pull_requests` / `pull_requests.publish` has an unknown key, a `null`, more
+than 128 patterns, or a pattern that is empty, longer than 512 characters or
+malformed, every changed file asks for approval.
+`pull_requests.merge.protected_paths` guards merges only and does not affect
+publishing. A Jig release without this field refuses the whole `pull_requests`
+section when it finds it: add it to a branch only once every Jig that reads that
+branch knows it.
+
+| Field | Type | Default | Read by | What it is |
+|-------|------|---------|---------|------------|
+| `pull_requests.publish.protected_paths` | list of path globs | none (fixed list alone) | dispatch | Additional paths that ask for the host owner's approval before the hosted Hub's publisher pushes or opens a pull request |
+
+In the hosted Hub's publisher and dashboard merge lists, a quoted glob
+starting with `!` excludes matching regular files from configured protection.
+Exclusions take precedence over other configured globs regardless of order.
+For example, pair `"service/**"` with `"!service/**/*.md"` to exempt
+ordinary Markdown files in that directory. Fixed paths such as
+`.github/**`, `.config/**`, `CODEOWNERS` and checked-in hooks retain their
+protection. Exclusions require plain repository-relative paths and evidence
+of regular file modes. Dashboard merge keeps both rename paths under the
+positive globs. The publisher checks the old and new paths as separate
+changes, with the mode at each path. The legacy
+delegated-merge reader on `main` does not apply these exclusions.
+
 ### Delegated merge
 
 Delegated merge, where the dispatcher merges an eligible pull request through
@@ -339,9 +385,10 @@ records the decision.
 | Field | Type | What it is |
 |-------|------|------------|
 | `pull_requests.merge.mode` | `merge`, `shadow` | Whether the policy merges, or only records what it would do |
+| `pull_requests.merge.check` | `none`, `always` (default) | Whether the Hub requires a separate Jig check before it will send a dashboard merge |
 | `pull_requests.merge.identity.app_id` | positive integer | The dedicated GitHub App that makes the merge |
 | `pull_requests.merge.identity.installation_id` | positive integer | The App installation, which must select exactly the target repository |
-| `pull_requests.merge.protected_paths` | list of path globs | Paths that refuse a delegated merge |
+| `pull_requests.merge.protected_paths` | list of path globs | Paths that refuse a delegated merge or require confirmation to merge from the dashboard (does not affect publishing) |
 | `pull_requests.merge.classes` | ordered list | The classes of pull request the policy may merge, each with its selectors and checks |
 
 #### Shadow mode
@@ -888,7 +935,7 @@ it. Until then, opt in only to take part in that measurement.
 | `ci.hold_label` | label | No hold: every push runs full CI | drive-pr | A label the repository's workflows honour by skipping expensive jobs on intermediate pushes; the drive removes it once review converges. See the [drive-pr README](skills/drive-pr/README.md); the workflow side is [M13's CI hold](https://github.com/jig-harness/jig/blob/main/modules/M13-pipeline-economy/README.md#7-hold) |
 | `ci.hold_sentinels` | list of distinct check names | `[]` | drive-pr | Additional held-head checks whose failure means CI is held while `ci.hold_label` is present. The drive also recognises M13's held-head check shape. Held failures spend no repair pass; after the label is removed, the checks are judged normally. Read from the pull request's base branch; only the repository's file sets it |
 | `ci.advisory_checks` | list of distinct check names | `[]` | drive-pr | When every failing check on the converged head is listed, the drive spends no repair pass and parks once under `reviewer-posture`, offering **Fix the finding**, **Waive it**, or **Leave it to me**. A mixed failure still repairs the non-advisory checks. The key has no effect when `autonomy.park_classes` omits `reviewer-posture`; the configuration check warns. Read from the pull request's base branch; only the repository's file sets it |
-| `ci.log_command` | shell command | none: a failing commit status's log is read by hand from the page it links to | fix-ci | Reads the failed log of a commit status, for a CI service that reports as commit statuses and keeps its logs where only the repository knows how to reach them. The [repository commands chapter](protocol/repo-commands.md) gives its invocation, input, answer, exits and deadline. Its temporary default-branch copy holds tracked files only, so a command needing dependencies must install them or be self-contained; give `gh` an explicit repository because the copy has no Git directory. Repository file only. |
+| `ci.log_command` | shell command | none: a failing commit status's log is read by hand from the page it links to | fix-ci | Reads the failed log of a commit status, for a CI service that reports as commit statuses and keeps its logs where only the repository knows how to reach them. The [repository commands chapter](protocol/repo-commands.md) gives its invocation, input, answer, exits and deadline. Its temporary copy of the branch the work merges into holds tracked files only, so a command needing dependencies must install them or be self-contained; give `gh` an explicit repository because the copy has no Git directory. Repository file only. |
 | `ci.repair_skill` | skill name, bare or with its plugin (`ci-support`, `plugin:skill`) | none: the pass repairs with `fix-ci`'s procedure | drive-pr | The skill a drive's CI-repair pass loads before it repairs, such as the repository's own skill for its CI service; the pass receives it in `DRIVE_PR_ROUND_REPAIR_SKILL`. The audit reports a name that resolves to no skill installed for the repository or on the machine |
 
 ## `issue_tracker`
@@ -1034,9 +1081,9 @@ same), rather than running without the repository's routing and gates.
 | `do_item.execution_plan_block` | name | `execution-plan-v1` | do-item, dispatch | Name of the fenced block in an epic's description that holds its machine-readable execution plan. A claim never reads the plan block. `main`'s dispatcher reads the name from the default branch, for its queue and its launch checks, so changing it in a working tree does not change what the dispatcher selects until the change merges; the other readers of the plan use the working tree's value |
 | `do_item.arm_drive` | `auto`, `tab`, `background`, `print` | `auto` | do-item, drive-pr | How `/jig:do-item`'s § Arm the drive and `/jig:drive-pr`'s § Arm start the drive (both through drive-pr's `arm-drive.ts`). `auto`: in a terminal tab of the pull request's workspace where the session can open one (in an [Orca](https://www.onorca.dev) workspace on a macOS or Linux host), and with the session's background execution elsewhere, falling back to the background, and saying why, when Orca refuses the tab or the tab's drive is not listed in time. `tab`: a terminal tab, or a reported failure. `background`: the session's background execution. `print`: the command only, for a person to run. The tab is a fresh login shell of the user's, so `bun`, the agent's command (`claude` or `codex`) and the account or profile come from it, not from the session. The tab closes when the drive ends with nothing for a person, and stays open after a park or a failure until the pull request is armed again. A Windows host opens no tab, since Orca's tab there can run `cmd.exe` or PowerShell and the drive's command is quoted for a POSIX shell: `auto` arms in the background, and `tab` fails. The drive's pass command is the one of the agent tool the session runs in: a Codex session arms Codex's pass command in a tab or through its managed background command tool. Without that tool, the caller prints the command and reports the limitation; when the host ends children with the session, keep it alive until the drive ends or use an external terminal. A session of any other tool prints Claude Code's command whatever the setting, and so does a human checkpoint the run has no clearance for. On `main`'s release, a pass `jig dispatch` started runs with background tasks off and cannot spawn: where the setting leads to the background, it starts no drive, records its result with the pull request and reports the unstarted command, and the dispatcher drives a completed pickup through its ordinary admission checks; `dispatch.adopt` and the `drive` label are that dispatcher's background fallback, subject to `dispatch.labels.only_labeled`. On this line an arm starts the drive in the session (`spawn`) or prints the command (`print`) for a person, and an unstarted drive waits on that session or person |
 | `do_item.preflight_command` | shell command | none | do-item, work-batch, dispatch | The repository's own start rules, run by every claim of an item: by do-item, by work-batch for each member, and by a dispatched pickup. The [repository commands chapter](protocol/repo-commands.md) gives its invocation, input, answer, exits and deadline. A person clears a refusal by changing the item or command; a refusal for open blockers alone, which the command tags with a second output line `kind: blockers`, a person may also start ahead of with `claim --override-blockers "<reason>"` in an interactive session (see `do_item.override_label`). The dispatcher retries after the item's `updatedAt` moves; in a batch, only refused members are held, each at its own timestamp. |
-| `do_item.claim_from` | list of canonical states | none: the claim's own restrictions apply (no `in_progress`, `pr_open` or `blocked` item) | do-item, work-batch, dispatch | The states a claim may start work from. A claim of an item in any other state, or in a tracker status that maps to no canonical state (a side state such as a blocked or reopened status with its own name), is refused: nothing is written, and `claim` exits 3 with `"why": "state"`, naming the state and the allowed ones. It applies to `/jig:do-item` and `/jig:work-batch` claims alike. Unset, a claim keeps those own restrictions and is not limited to `dispatch.states`; `/jig:audit` warns when both are set and differ. It cannot list `in_progress` or `pr_open`: an item there is already someone's. Read from the default branch, as `do_item.preflight_command` is: a branch cannot change it until the change merges; when that branch cannot be read, a working tree that sets it refuses the claim. Repository file only |
-| `do_item.claim_marker` | `true`, `false` | `false` | do-item, work-batch, dispatch | A claim posts the claim marker on the item before it writes the item's assignee or state: a comment carrying the [tracker-claim marker](protocol/comment-markers.md#the-kinds-that-carry-markers) and its record (the attempt, the session, the host as a digest, the branch and the claimant; see [RECORDS.md](RECORDS.md)) and one line a person reads. It reads the item's markers back, and of the trusted markers posted within 10 minutes of its own the earliest wins: a claim that finds an earlier one, or cannot post or read back its own, removes its marker and refuses (exit 3, `"why": "marker"`) with nothing written to the item, and one that finds an earlier one after writing, or no longer finds its own, settles who holds the item from the chapter's outcome record each attempt posts when it ends (claimed, released or unresolved), without undoing its writes: it keeps the claim when its own marker still shows and every earlier attempt released (`"recovery": "reclaimed"`), stands down when one claimed (`"held"`, exit 4), and stands down `"unresolved"` (exit 4), leaving the item for a person, when no outcome shows within 90 seconds, its own marker is gone, or the markers cannot be read. Each attempt's outcome comment stays on the item. Set it wherever more than one host picks up from one queue: unset, claims serialize on one host only. Two claims whose read-backs each miss the other's marker can still both win. Read from the default branch, as `do_item.claim_from` is. Repository file only |
-| `do_item.override_label` | label | none: no label | do-item | The label a claim adds when a person starts the item ahead of its open blockers. A claim without `--work-batch` refuses an item with an open `blocked_by` relation, or one whose blocker cannot be read (exit 3, `"why": "blockers"`, nothing written, the blockers and the consequence in its JSON), in a dispatched session as in an interactive one; a person who decides to start it anyway claims again with `--override-blockers "<reason>"`, which only an interactive session takes (never with `JIG_LAUNCH` set or `--work-batch`). That clears the blocker refusal and a preflight refusal tagged `kind: blockers`, nothing else. Before it writes, the claim prints the open blockers and the consequence; once it lands, one comment records the person, the reason and the blockers, the claim marker carries them with `do_item.claim_marker`, the claim's JSON prints them as `"override"`, and this label is added where it is set. Jig never removes the label and never creates it: a label the repository does not have is reported and the claim stands. Read from the default branch, as `do_item.claim_from` is. Repository file only |
+| `do_item.claim_from` | list of canonical states | none: the claim's own restrictions apply (no `in_progress`, `pr_open` or `blocked` item) | do-item, work-batch, dispatch | The states a claim may start work from. A claim of an item in any other state, or in a tracker status that maps to no canonical state (a side state such as a blocked or reopened status with its own name), is refused: nothing is written, and `claim` exits 3 with `"why": "state"`, naming the state and the allowed ones. It applies to `/jig:do-item` and `/jig:work-batch` claims alike. Unset, a claim keeps those own restrictions and is not limited to `dispatch.states`; `/jig:audit` warns when both are set and differ. It cannot list `in_progress` or `pr_open`: an item there is already someone's. Read from the branch the item's work merges into, as `do_item.preflight_command` is: a branch cannot change it until the change merges. A known base that cannot be fetched or read refuses the claim; with no base known and an unreadable default branch, a working tree that sets it does. Repository file only |
+| `do_item.claim_marker` | `true`, `false` | `false` | do-item, work-batch, dispatch | A claim posts the claim marker on the item before it writes the item's assignee or state: a comment carrying the [tracker-claim marker](protocol/comment-markers.md#the-kinds-that-carry-markers) and its record (the attempt, the session, the host as a digest, the branch and the claimant; see [RECORDS.md](RECORDS.md)) and one line a person reads. It reads the item's markers back, and of the trusted markers posted within 10 minutes of its own the earliest wins: a claim that finds an earlier one, or cannot post or read back its own, removes its marker and refuses (exit 3, `"why": "marker"`) with nothing written to the item, and one that finds an earlier one after writing, or no longer finds its own, settles who holds the item from the chapter's outcome record each attempt posts when it ends (claimed, released or unresolved), without undoing its writes: it keeps the claim when its own marker still shows and every earlier attempt released (`"recovery": "reclaimed"`), stands down when one claimed (`"held"`, exit 4), and stands down `"unresolved"` (exit 4), leaving the item for a person, when no outcome shows within 90 seconds, its own marker is gone, or the markers cannot be read. Each attempt's outcome comment stays on the item. Set it wherever more than one host picks up from one queue: unset, claims serialize on one host only. Two claims whose read-backs each miss the other's marker can still both win. Read from the branch the item's work merges into, as `do_item.claim_from` is. Repository file only |
+| `do_item.override_label` | label | none: no label | do-item | The label a claim adds when a person starts the item ahead of its open blockers. A claim without `--work-batch` refuses an item with an open `blocked_by` relation, or one whose blocker cannot be read (exit 3, `"why": "blockers"`, nothing written, the blockers and the consequence in its JSON), in a dispatched session as in an interactive one; a person who decides to start it anyway claims again with `--override-blockers "<reason>"`, which only an interactive session takes (never with `JIG_LAUNCH` set or `--work-batch`). That clears the blocker refusal and a preflight refusal tagged `kind: blockers`, nothing else. Before it writes, the claim prints the open blockers and the consequence; once it lands, one comment records the person, the reason and the blockers, the claim marker carries them with `do_item.claim_marker`, the claim's JSON prints them as `"override"`, and this label is added where it is set. Jig never removes the label and never creates it: a label the repository does not have is reported and the claim stands. Read from the branch the item's work merges into, as `do_item.claim_from` is. Repository file only |
 | `do_item.post_merge_state` | `done`, `ops_pending`, `in_review` | `done` | do-item, work-batch, followup | The last state the post-merge rule moves a merged item to, for a team whose `done` means merged and verified by someone else. It applies wherever the rule applies: a standalone item, each sub-issue, an epic's roll-up (a parent whose children are all done is capped there), `/jig:work-batch after-merge`, and the post-merge follow-up. An item carrying the manual-operations label still parks at `ops_pending`. A value other than `done` needs `pull_requests.issue_link: refs`, since with `closes` the forge closes the item on merge whatever the skills do; the configuration reader refuses any other combination before a claim writes. A post-merge move to `done` (`do-item tracker transition <key> done --post-merge`) is then refused; a person's own `do-item tracker transition` without the flag still works |
 | `do_item.post_merge_closer` | text | A sentence saying a person closes the item | do-item, work-batch, followup | Who closes an item the post-merge rule leaves short of `done` (a role such as "the release lead"), for the closing comment. Checked whenever the section is read (a blank value is refused even under `done`), and used when `do_item.post_merge_state` is not `done` or when an item carrying the manual-operations label remains in `ops_pending` |
 | `do_item.work_types` | map from a work type to fields of its row in the depth table below | The table's defaults | do-item | How much each delivery station does for an item of each type. An entry overrides single fields and keeps the rest of the row; a type outside the default list must set every field. Refused: an entry for a type outside `issue_tracker.types`, an entry for `unknown`, a field the table does not have, and a value outside a field's set. do-item prints the type and its row when it picks up an item |
@@ -1696,13 +1743,14 @@ area's paths, the build tools and the database conventions.
 
 How the [followup](skills/followup/README.md) skill settles what a merge
 still owes. Without the section the skill runs every core arm that applies
-and the fixed authority table. The skill reads the section from the
-integration branch's committed `.config/jig.yaml` when the clone has that
-branch (the working tree's otherwise), so a pull request's own change to it
-does not decide that pull request's preview. The exception is a clone whose
-integration branch cannot be read: the skill then falls back to the layered
-configuration including the working tree, and a preview branch's own
-`followup` section can govern its own preview. An unknown key, arm, act or
+and the fixed authority table. The skill fetches the integration branch and
+reads the section from its committed `.config/jig.yaml`, so a pull
+request's own change to it does not decide that pull request's follow-up
+or preview. An integration branch no active rule requires a pull request
+on keeps the default branch's settings
+([the rule](protocol/repo-commands.md)). When the branch cannot be fetched
+or read, the follow-up stops and changes nothing; neither the working
+tree's file nor one `JIG_OVERLAY` names answers for it. An unknown key, arm, act or
 level is refused with a message naming the field, and so is a level that
 would loosen the fixed table.
 
@@ -2550,8 +2598,11 @@ pull_requests:
     - login: renovate[bot]
       update_types: [patch, minor, pin, lockfile]
     - dependabot[bot]
+  publish:                               # optional extra paths that wait for publish approval
+    protected_paths: ["scripts/ci/**"]
   merge:                                 # opt in on the default branch after provisioning the merge App
     mode: merge                          # or shadow: record what it would merge, merge nothing
+    check: always                        # require a Jig check before a dashboard send
     identity:
       app_id: 12345
       installation_id: 67890

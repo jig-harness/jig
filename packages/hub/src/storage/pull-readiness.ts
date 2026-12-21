@@ -25,6 +25,8 @@ import type {
   TrustedReadCommit,
 } from "./source-model.ts";
 
+import { standingObservation } from "./standing-merge.ts";
+
 const FAMILY = "pull-readiness";
 const FRESH_MS = 120_000;
 
@@ -68,6 +70,12 @@ export function recordPullReadiness(
     history.revision === comparison?.revision &&
     comparison.trust === "trusted";
   const verdict = judgePull(pull, pullReadiness, complete);
+  const standing = standingObservation(db, input.captured, {
+    pull,
+    verdict,
+    complete,
+    readiness: pullReadiness,
+  });
   const expiresAtMs = observedAtMs + FRESH_MS;
   const { nowMs } = decidedNow({ nowMs: observedAtMs }, now);
   // The feed wakes at this deadline for both a ready and a waiting verdict.
@@ -85,8 +93,10 @@ export function recordPullReadiness(
       expiresAtMs,
       facts: pullReadiness,
       headSha,
+      baseSha,
       baseRef: pull.approvalEvidence?.baseRef,
       verdict,
+      ...(standing ? { standing } : {}),
     },
   });
   // Keep the changed comparison so a merge wish can end even if the pull
@@ -164,7 +174,10 @@ function recordedVerdict(
 function fileFacts(
   value: unknown,
   item: SourceItemView,
-): Pick<PullJudgment, "changedFiles" | "files"> {
+): Pick<
+  PullJudgment,
+  "changedFiles" | "files" | "fingerprint" | "checkDetails" | "headBranch"
+> {
   const facts = value as PullReadinessFacts | undefined;
   const policy = facts?.policy;
   const changed = facts?.changedFiles;
@@ -178,7 +191,29 @@ function fileFacts(
   const dashboard = policy?.dashboardMerge;
   return {
     changedFiles: changed,
-    ...(dashboard ? { files: { ...dashboard, paths: changed.paths } } : {}),
+    ...(facts?.headBranch ? { headBranch: facts.headBranch } : {}),
+    ...(facts?.checks && facts.checks.length <= 100
+      ? {
+          checkDetails: facts.checks.map(({ name, required, status }) => ({
+            name,
+            required:
+              required || policy?.requiredChecks.includes(name) === true,
+            status,
+          })),
+        }
+      : {}),
+    ...(facts?.fingerprint ? { fingerprint: facts.fingerprint } : {}),
+    ...(dashboard
+      ? {
+          files: {
+            ...dashboard,
+            paths: changed.paths,
+            ...(changed.regularPaths
+              ? { regularPaths: changed.regularPaths }
+              : {}),
+          },
+        }
+      : {}),
   };
 }
 
@@ -187,15 +222,20 @@ function fileFacts(
 export function comparisonEnd(
   db: Queries,
   { partition, item }: Pick<SourceItemView, "partition" | "item">,
-  since: { evidenceRevision: number; headSha: string; baseRef: string },
+  since: {
+    evidenceRevision: number;
+    headSha: string;
+    baseRef: string;
+    baseSha?: string;
+  },
 ): "head-moved" | "base-changed" | "hold" | undefined {
-  const { evidenceRevision, headSha, baseRef } = since;
+  const { evidenceRevision, headSha, baseRef, baseSha } = since;
   return (
     first<{ reason: "head-moved" | "base-changed" | "hold" | null }>(
       db,
       sql`SELECT reason FROM (SELECT revision,CASE
         WHEN json_extract(body,'$.headSha')<>${headSha} THEN 'head-moved'
-        WHEN json_extract(body,'$.baseRef')<>${baseRef} THEN 'base-changed'
+        WHEN json_extract(body,'$.baseRef')<>${baseRef} OR json_extract(body,'$.baseSha')<>${baseSha ?? null} THEN 'base-changed'
         WHEN EXISTS (SELECT 1 FROM json_each(body,'$.verdict.reasons') WHERE value='hold') THEN 'hold'
       END AS reason FROM event_record
       WHERE p=${partition} AND entity=${item} AND family=${FAMILY}

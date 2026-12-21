@@ -99,6 +99,9 @@ export interface LedgerOptions {
   /** What the machine knows of its own restarts and the service's. A launch
    * must start its worker as a child of this process, or they prove nothing. */
   readonly runtime?: Runtime;
+  /** Additional configured runner models known to run in verified isolation
+   * (such as a custom-endpoint Claude Code runner's provider model). */
+  readonly isolatedModels?: ReadonlySet<string>;
 }
 
 const hex = () => randomBytes(16).toString("hex");
@@ -122,15 +125,23 @@ const PASSING = new Set([
   "recovery-paused",
   "quarantine-active",
   "deadline-passed",
+  "withdrawn-before-handoff",
   "never-reserved",
   "stale-revision",
 ]);
 
 /** The models whose agent the harness runs in an isolation, which it cannot
  * leave for another control group. Any other model counts as not isolated. */
-const ISOLATED_MODELS = /^claude-[a-z0-9.-]{1,64}$/;
-const isIsolated = ({ target }: Effect): boolean =>
-  "model" in target && ISOLATED_MODELS.test(target.model);
+const ISOLATED_MODELS: readonly RegExp[] = [
+  /^claude-[a-z0-9.-]{1,64}$/,
+  /^(?:gpt-|o[0-9]|codex-)[a-z0-9.-]{0,64}$/,
+  /^gemini-[a-z0-9.-]{1,64}$/,
+  /^[a-z][a-z0-9-]{0,63}\/[A-Za-z0-9._:+-]+(?:\/[A-Za-z0-9._:+-]+)*(?:#[A-Za-z0-9._:+-]+)?$/,
+];
+const isIsolated = ({ target }: Effect, extra?: ReadonlySet<string>): boolean =>
+  "model" in target &&
+  (extra?.has(target.model) === true ||
+    ISOLATED_MODELS.some((pattern) => pattern.test(target.model)));
 
 /** A try that never reached the hand-over, for a reason that passes. */
 const costsNothing = ({ step, code }: EffectTry): boolean =>
@@ -367,7 +378,10 @@ export function effectLedger(options: LedgerOptions) {
     const { incarnation: current } = options.identity();
     // This process sees the end of its own launches, and their exit code.
     if (!place || incarnation === current) return undefined;
-    const ended = runtime.ended(place, isIsolated(effect.request));
+    const ended = runtime.ended(
+      place,
+      place.isolated === true || isIsolated(effect.request),
+    );
     if (!ended) return undefined;
     const at = now();
     if (effect.step === "running" && started?.kind === "launch-started")
@@ -492,7 +506,7 @@ export function effectLedger(options: LedgerOptions) {
   async function admit(
     begun: EffectTry,
     digest: string,
-  ): Promise<{ admitted: boolean; effect: EffectTry }> {
+  ): Promise<{ expiresAtMs?: number; effect: EffectTry }> {
     let effect = begun;
     try {
       const { request } = begun;
@@ -526,18 +540,20 @@ export function effectLedger(options: LedgerOptions) {
         receipt.hostId === hostId &&
         receipt.incarnation === incarnation &&
         now() < receipt.receiptExpiresAtMs;
-      return { admitted, effect };
+      return {
+        effect,
+        ...(admitted ? { expiresAtMs: receipt.receiptExpiresAtMs } : {}),
+      };
     } catch (error) {
       const code = hubCode(error);
       const { step } = effect;
       if (step === "reserving" && error instanceof HubRefusal)
         return {
-          admitted: false,
           effect: journal.move(effect, "not-started", { code }),
         };
       if (step === "consuming")
-        return { admitted: false, effect: journal.burn(effect, now(), code) };
-      return { admitted: false, effect };
+        return { effect: journal.burn(effect, now(), code) };
+      return { effect };
     }
   }
 
@@ -581,12 +597,15 @@ export function effectLedger(options: LedgerOptions) {
     lease: AttemptLease,
     asked: Effect,
     handOver: (effect: EffectTry) => Promise<HandedOver>,
+    beforeHandOver?: () => Promise<void>,
+    beforeReserve?: () => Promise<void>,
   ): Promise<EffectOutcome> {
     const { workId, attempt } = lease;
     const slot = slotOf(asked);
     const digest = effectDigest({ ...asked, workId, attempt });
     const before = await earlier(journal.tries(workId, attempt, slot), digest);
     if (before) return before;
+    if (beforeReserve) await beforeReserve();
     const request = {
       ...asked,
       workId,
@@ -598,16 +617,29 @@ export function effectLedger(options: LedgerOptions) {
       effectDigest: digest,
     } as Reserve;
     const { incarnation } = options.identity();
-    const { admitted, effect } = await admit(
+    const { expiresAtMs, effect } = await admit(
       journal.begin(slot, incarnation, request),
       digest,
     );
-    if (!admitted) return outcome(await close(effect));
-    const spent = journal.spend(
-      effect,
-      now(),
-      slot === "launch" ? runtime.here() : undefined,
-    );
+    if (expiresAtMs === undefined) return outcome(await close(effect));
+    try {
+      if (beforeHandOver) await beforeHandOver();
+    } catch (error) {
+      // The durable journal still says consuming. Prove the admission unused
+      // before returning the check's failure to its caller.
+      await close(journal.burn(effect, now(), "withdrawn-before-handoff"));
+      throw error;
+    }
+    if (now() >= expiresAtMs)
+      return outcome(
+        await close(journal.burn(effect, now(), "deadline-passed")),
+      );
+    const here = slot === "launch" ? runtime.here() : undefined;
+    const place =
+      here && isIsolated(effect.request, options.isolatedModels)
+        ? { ...here, isolated: true }
+        : here;
+    const spent = journal.spend(effect, now(), place);
     let ended: EffectTry;
     try {
       const result = await handOver(spent);
@@ -629,7 +661,10 @@ export function effectLedger(options: LedgerOptions) {
       lease: AttemptLease,
       effect: Effect,
       handOver: (effect: EffectTry) => Promise<HandedOver>,
-    ) => inTurn(() => run(lease, effect, handOver)),
+      beforeHandOver?: () => Promise<void>,
+      beforeReserve?: () => Promise<void>,
+    ) =>
+      inTurn(() => run(lease, effect, handOver, beforeHandOver, beforeReserve)),
 
     /** The worker ended and nothing of it still runs. */
     exited: (
@@ -671,3 +706,5 @@ export function effectLedger(options: LedgerOptions) {
       journal.tries(workId, attempt),
   };
 }
+
+export type EffectLedger = ReturnType<typeof effectLedger>;

@@ -6,6 +6,7 @@ export const destinations = {
   w: "work",
   m: "merge",
   i: "inbox",
+  q: "queue",
   h: "health",
   a: "account",
 } as const satisfies Record<string, Section>;
@@ -16,6 +17,7 @@ export type Shortcut =
   | "help"
   | "search"
   | "goto"
+  | "epic"
   | "next"
   | "previous"
   | "escape"
@@ -42,6 +44,7 @@ const letters: Readonly<Record<string, Shortcut>> = {
   "/": "search",
   j: "next",
   k: "previous",
+  e: "epic",
 };
 
 function ignored(event: Key, target: HTMLElement | null): boolean {

@@ -51,11 +51,12 @@ function repairOver(entries: () => readonly Entry[]) {
   let scans = 0;
   const retried: string[] = [];
   const faults: string[] = [];
-  const governed = governance({ config: SOURCES, clock, recoveryEpoch: 1 });
+  const governed = governance({ config: SOURCES, clock });
   const log = createDeliveryLog({
     clock,
     governed,
     budget: governed.budget,
+    store: governed.store,
     key: KEYS.deliveries,
     requestId: () => crypto.randomUUID(),
     token: () => "app-token",

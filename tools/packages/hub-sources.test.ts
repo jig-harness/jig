@@ -44,6 +44,38 @@ function unanswered(signal: AbortSignal | null | undefined) {
   return promise;
 }
 
+const NULL_BODY_STATUSES = new Set([101, 204, 205, 304]);
+
+/** A response body stream that keeps the loopback flight counter held until the
+ * caller finishes reading or cancels it, so `settle` never lets scripted time
+ * outrun an in-progress stream read. */
+function trackedBody(
+  bytes: Uint8Array,
+  onDone: () => void,
+): ReadableStream<Uint8Array> {
+  let sent = false;
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    onDone();
+  };
+  return new ReadableStream({
+    pull(controller) {
+      if (!sent) {
+        sent = true;
+        if (bytes.byteLength > 0) controller.enqueue(bytes);
+        return;
+      }
+      controller.close();
+      release();
+    },
+    cancel() {
+      release();
+    },
+  });
+}
+
 type Changes = (
   sources: ReturnType<typeof sourcesConfig>,
 ) => Record<string, unknown>;
@@ -80,6 +112,17 @@ async function open(
       return { ok: true, changed: true };
     },
   } as unknown as RecoveredHubStorage;
+  let inFlight = 0;
+  let idle = Promise.withResolvers<void>();
+  idle.resolve();
+  const trackStart = () => {
+    if (inFlight === 0) idle = Promise.withResolvers<void>();
+    inFlight += 1;
+  };
+  const trackDone = () => {
+    inFlight -= 1;
+    if (inFlight === 0) idle.resolve();
+  };
   const intake = connectSources({
     config: readSources(change(sources)),
     secrets: SECRETS,
@@ -93,6 +136,8 @@ async function open(
         credential: new Headers(init.headers).get("authorization"),
       });
       if (options.silent) return unanswered(init.signal);
+      trackStart();
+      let bodyTracked = false;
       const { host, pathname, search } = new URL(url);
       return fetch(
         new URL(
@@ -100,12 +145,57 @@ async function open(
           apis.start.env.JIG_TEST_SOURCES_URL,
         ),
         init,
-      );
+      )
+        .then(async (response) => {
+          const bytes = new Uint8Array(await response.arrayBuffer());
+          const hasBody =
+            response.body !== null && !NULL_BODY_STATUSES.has(response.status);
+          let body: ReadableStream<Uint8Array> | null = null;
+          if (hasBody) {
+            bodyTracked = true;
+            body = trackedBody(bytes, trackDone);
+          }
+          return new Response(body, {
+            status: response.status,
+            statusText: response.statusText,
+            headers: response.headers,
+          });
+        })
+        .finally(() => {
+          if (!bodyTracked) trackDone();
+        });
     },
     onDefect: (defect) => defects.push(defect),
   });
+  /** Wait with a deadline for every in-flight loopback request to finish. */
+  async function settle(deadlineMs = 5_000) {
+    const end = performance.now() + deadlineMs;
+    for (;;) {
+      if (inFlight > 0) {
+        const remaining = end - performance.now();
+        if (remaining <= 0)
+          throw new Error(
+            `loopback still in flight after ${deadlineMs} ms: ${JSON.stringify(defects)}`,
+          );
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          await Promise.race([
+            idle.promise,
+            new Promise<void>((resolve) => {
+              timer = setTimeout(resolve, remaining);
+            }),
+          ]);
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      if (inFlight === 0) return;
+    }
+  }
   return {
     ...apis,
+    sources,
     db,
     clock,
     storage,
@@ -113,6 +203,22 @@ async function open(
     added,
     sent,
     intake,
+    settle,
+    /** A healthy registry check must finish before the next clock step, even
+     * when it is between requests. The settle deadline still bounds the wait. */
+    trackScopeChecks() {
+      const scope = intake.issues?.scope;
+      if (!scope) throw new Error("Missing GitHub source for scope checks");
+      const check = scope.check.bind(scope);
+      scope.check = async (subject) => {
+        trackStart();
+        try {
+          return await check(subject);
+        } finally {
+          trackDone();
+        }
+      };
+    },
     /** One verified delivery, as the listener hands it on. */
     deliver: (overrides: Record<string, unknown> = {}) => {
       const { body } = pullDelivery(overrides);
@@ -124,11 +230,12 @@ async function open(
     },
     /** Let the Hub's time pass until `check` holds. */
     async pass(check: () => boolean, limitMs: number) {
+      await settle();
       for (let passed = 0; passed < limitMs; passed += 1_000) {
         if (check()) return passed;
         await clock.advance(1_000);
         // The loopback answers take real time.
-        await Bun.sleep(5);
+        await settle();
       }
       throw new Error(
         `nothing after ${limitMs} ms: ${JSON.stringify(defects)}`,
@@ -203,6 +310,12 @@ test("the conventional registry is looked for again after a while", async () => 
   }
 });
 
+/** GitHub's answer when the owner has no registry by the convention. */
+const absentRegistry = ({ url }: Request) =>
+  url.endsWith("/repos/example-owner/.jig-hub-authority")
+    ? Response.json({ message: "Not Found" }, { status: 404 })
+    : undefined;
+
 /** Past the reuse of a verified answer and of a discovered registry. */
 const REDISCOVERY_MS = 361_000;
 
@@ -215,6 +328,13 @@ test.each([
       const head = repository.refs.get("refs/heads/main") ?? "";
       repository.refs.set("refs/heads/trunk", head);
       repository.defaultBranch = "trunk";
+    },
+  ],
+  [
+    "that cannot be seen any more",
+    "registry-undiscovered",
+    async ({ state }: OpenHub) => {
+      state.app = async (request) => absentRegistry(request);
     },
   ],
 ])(
@@ -247,11 +367,18 @@ describe("a registry with a signed checkpoint", () => {
     const hub = await open((sources) => {
       const ownerId = ownerOf(LOCATION.ownerId);
       const [repository] = sources.github.repositories;
+      const { tokenFile, ...github } = sources.github;
+      const { registryTokenFile, ...shared } = sources;
       return {
-        ...sources,
+        ...shared,
         ...(named ? {} : { registries: [], linear: undefined }),
         github: {
-          ...sources.github,
+          ...github,
+          // Each owner reads with its own token, its registry too.
+          owners: [
+            { ownerId: LOCATION.ownerId, tokenFile: registryTokenFile },
+            { ownerId: "9999", tokenFile },
+          ],
           repositories: [
             repository,
             { ...repository, ownerId: "9999", repositoryId: "1003" },
@@ -357,6 +484,42 @@ test("a conventional registry of another owner binds nothing", async () => {
   expect(hub.added).toEqual([]);
 });
 
+test("a source without a registry is read soon after the operator binds it", async () => {
+  await using hub = await open(
+    ({ registries: _, registryTokenFile: __, linear: ___, ...sources }) =>
+      sources,
+  );
+  hub.state.app = async (request) => absentRegistry(request);
+  let bound = false;
+  hub.storage.storedSource = () =>
+    bound
+      ? {
+          confirmed: true,
+          record: {
+            schemaVersion: 1,
+            mode: "managed",
+            pinnedInstanceId: INSTANCE,
+            authorityGeneration: 1,
+            updatedAtMs: 1,
+            priorDigest: null,
+          },
+        }
+      : undefined;
+  hub.storage.bindSource = async () => {
+    bound = true;
+    return { ok: true, changed: true };
+  };
+  await using _running = hub.intake.start();
+  await hub.pass(() => hub.defects.length > 0, 60_000);
+  expect(hub.defects[0]).toMatchObject({ stage: "scope", cause: "not-bound" });
+  expect(hub.asked).toEqual([]);
+
+  await hub.intake.bindings.bind("example-owner/sample", "operator");
+  // An unbound source is otherwise checked again after five minutes.
+  await hub.pass(() => hub.asked.includes("JigOpenIssues"), 60_000);
+  expect(hub.added).toEqual([REPO_PARTITION, ISSUE_PARTITION]);
+});
+
 test("a delivery finds the partitions of its source, or is sent again", async () => {
   {
     await using hub = await open();
@@ -370,7 +533,12 @@ test("a delivery finds the partitions of its source, or is sent again", async ()
   await expect((async () => await paused.deliver())()).rejects.toThrow(
     "The Hub cannot verify its recovery state",
   );
-  expect(paused.db.query("SELECT 1 FROM event_record").all()).toEqual([]);
+  // Verifying the binding took requests from the hour. The delivery left nothing.
+  expect(
+    paused.db
+      .query("SELECT 1 FROM event_record WHERE family<>'outbound-budget'")
+      .all(),
+  ).toEqual([]);
 });
 
 test("deliveries and a connector's reports at one time become one read", async () => {
@@ -424,6 +592,7 @@ test("a source that comes back is asked one question, then read again", async ()
   await hub.deliver();
   await using _running = hub.intake.start();
   await hub.pass(() => gap(hub.db).status === "open", 60_000);
+  await hub.settle();
   const { asked } = hub;
   // While the hold lasts nothing but its recovery check is sent.
   const before = asked.filter((name) => name.startsWith("JigPull")).length;
@@ -433,6 +602,33 @@ test("a source that comes back is asked one question, then read again", async ()
   );
   hub.state.down = false;
   await hub.pass(() => hasRow(hub.db), 1_200_000);
+  expect(gap(hub.db).status).toBe("closed");
+});
+
+test("a token that ended sends nothing, and the Hub reads again soon after its renewal", async () => {
+  await using hub = await open();
+  const { registryTokenFile, github } = hub.sources;
+  const renew = (seconds: number) => {
+    const end = Temporal.Now.instant().add({ seconds });
+    writeFileSync(registryTokenFile, `${TOKENS.registry}\n${end}\n`);
+    writeFileSync(github.tokenFile, `${TOKENS.github}\n${end}\n`);
+  };
+  await hub.deliver();
+  renew(-1);
+  hub.sent.length = 0;
+  // The answer of the delivery's own check is still good for a moment.
+  await using _running = hub.intake.start();
+  await hub.pass(() => gap(hub.db).status === "open", 60_000);
+  // Give each renewal check time to settle before the clock reaches the next.
+  for (let elapsed = 0; elapsed < 600_000; elapsed += 1_000) {
+    await hub.clock.advance(1_000);
+    await hub.settle();
+  }
+  expect(hub.sent).toEqual([]);
+
+  renew(3_600);
+  hub.trackScopeChecks();
+  await hub.pass(() => hasRow(hub.db), 120_000);
   expect(gap(hub.db).status).toBe("closed");
 });
 
@@ -447,4 +643,9 @@ test("a stop does not wait for a registry that never answers", async () => {
   // Far less than the time one request may take.
   await hub.pass(() => stopped, 3_000);
   await stop;
+  // The requests that the stop ended say nothing about the source, and a hold
+  // would still be there at the next start.
+  expect(
+    hub.db.query("SELECT 1 FROM event_record WHERE family='breaker'").all(),
+  ).toEqual([]);
 });

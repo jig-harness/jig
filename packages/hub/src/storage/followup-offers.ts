@@ -21,6 +21,7 @@ import {
   openedPullEffect,
   openedPullNumber,
   openingBase,
+  opensPullInRepo,
 } from "./publication.ts";
 import {
   canonicalJson,
@@ -29,6 +30,7 @@ import {
   quarantined,
 } from "./records.ts";
 import type { RecoveryMutation } from "./recovered.ts";
+import { type HeldSources, sourceId, sourceIds } from "./source-bindings.ts";
 import { latestWatermark } from "./source-reads.ts";
 import { insertOffer, offerBody, targetKey } from "./work.ts";
 import { sourceItemOf } from "./work-id.ts";
@@ -48,7 +50,12 @@ const isOffered = (tx: Queries, workId: string, nowMs: number) =>
     )
     .some((offer) => claimable(tx, offer, nowMs));
 
-function decide(tx: Queries, terms: FollowupTerms, nowMs: number): Decision {
+function decide(
+  tx: Queries,
+  terms: FollowupTerms,
+  nowMs: number,
+  held: HeldSources,
+): Decision {
   const { workId, offerId, hostId, boot, grantRevision } = terms;
   if (quarantined(tx, nowMs)) return refuse("quarantine-active");
   if (!hostGrantMatches(tx, "work", { ...terms, nowMs }))
@@ -61,6 +68,7 @@ function decide(tx: Queries, terms: FollowupTerms, nowMs: number): Decision {
   const { prNumber, mergeSha, issue } = followup;
   const [, sourceInstanceId = "", workspaceId = "", itemId = ""] =
     issue.split(":");
+  const [, forgeId = "", repositoryId = ""] = workId.split(":");
   // The same target as an attempt on the issue, so the two never overlap.
   const target = {
     kind: "tracker-assignment",
@@ -68,6 +76,8 @@ function decide(tx: Queries, terms: FollowupTerms, nowMs: number): Decision {
     workspaceId,
     itemId,
   } as const;
+  if (held(tx, [...sourceIds([target]), sourceId(forgeId, repositoryId)]))
+    return refuse("recovery-paused");
   const { kind, id } = targetKey(target);
   if (
     first(
@@ -116,6 +126,7 @@ function decide(tx: Queries, terms: FollowupTerms, nowMs: number): Decision {
       mergeSha,
       ...(baseBranch === undefined ? {} : { baseBranch }),
       owedArms: [...FOLLOWUP_ARMS],
+      ...(issue.startsWith("issue:github.com:") ? {} : { issueWorkId: issue }),
     },
     evidenceRevision,
     evaluationGeneration: evaluation,
@@ -129,6 +140,7 @@ export function followupOfferOperations(
   mutate: RecoveryMutation,
   read: Queries,
   now: () => number,
+  held: HeldSources,
 ) {
   return {
     /** The merged pull requests of a repository whose follow-up can be offered. */
@@ -138,7 +150,7 @@ export function followupOfferOperations(
         return read
           .all<{ number: string }>(
             sql`SELECT DISTINCT ${openedPullNumber} AS number FROM effect AS e
-              WHERE ${openedPullEffect} AND e.work_id LIKE ${`issue:${forgeId}:${repositoryId}:%`}`,
+              WHERE ${openedPullEffect} AND ${opensPullInRepo(forgeId, repositoryId)}`,
           )
           .map(({ number }) => `pull:${forgeId}:${repositoryId}:${number}`)
           .filter(
@@ -156,7 +168,7 @@ export function followupOfferOperations(
       const partition = sourceItemOf(workId)?.partition;
       if (!partition) return Promise.resolve(refuse("not-found"));
       return mutate("work", ["directory", partition], (tx) =>
-        decide(tx, terms, safeInteger(now(), "Hub clock")),
+        decide(tx, terms, safeInteger(now(), "Hub clock"), held),
       );
     },
   };

@@ -66,7 +66,6 @@ interface DecisionInput {
   readonly access: ViewerAccess;
   readonly generation: number;
   readonly nowMs: number;
-  readonly computer: boolean;
   readonly verifiedHosts: readonly string[];
   /** Runs while the same coordinator holds the directory and work locks. */
   readonly verify: () => boolean;
@@ -119,7 +118,6 @@ function mayDecide(
 ) {
   const {
     intent: { action, workId, protectedFilesRead },
-    computer,
     nowMs,
     generation,
   } = input;
@@ -137,7 +135,7 @@ function mayDecide(
   if (
     action === "approve" &&
     preview.protectedFiles.length &&
-    (!computer || !protectedFilesRead)
+    !protectedFilesRead
   )
     return refuse("effect-forbidden");
 
@@ -343,6 +341,9 @@ export function publicationDecisionOperations(
       });
     },
 
+    /** The approvals for this incarnation, which the caller has checked is the
+     * host's current one. An issue's result outlives the process that claimed
+     * it, so its approval goes to whichever runs now. */
     publicationEvents(
       hostId: string,
       boot: string,
@@ -360,7 +361,7 @@ export function publicationDecisionOperations(
           AND a.attempt_no=json_extract(s.delta,'$.payload.attempt')
           AND json_extract(a.proposal,'$.decision.id')=json_extract(s.delta,'$.id')
         WHERE s.p='work' AND s.audience='publication' AND s.binding=${hostId} AND s.revision=${generation}
-          AND a.boot=${boot} AND a.host_id=s.binding AND a.terminal IS NULL
+          AND (a.boot=${boot} OR a.work_id LIKE 'issue:%') AND a.host_id=s.binding AND a.terminal IS NULL
           AND json_extract(s.delta,'$.payload.expiresAtMs')>${now()} AND s.stream_seq>${after}
         ORDER BY s.stream_seq LIMIT ${limit}
       `)

@@ -129,7 +129,7 @@ async function extractBaseHooks(
   ];
   for (const [file, args] of spawned) {
     const done = spawnSync(file, args, { env, timeout: 60_000 });
-    if (done.status !== 0)
+    if (done.error || done.status !== 0)
       return failed(
         "hook-unrunnable",
         `could not extract ${HOOKS_DIR} from the base branch`,

@@ -4,7 +4,9 @@
 // build it (storage-rules.ts). The storage module is a constructor argument so a mutated build
 // can be replayed with the same cases.
 
+import { accessSync, constants, statfsSync } from "node:fs";
 import { isRecord } from "../../../lib/record.ts";
+import { swallow } from "../../../plugin/shared/errors.ts";
 import { recoveryFixture } from "../../design/hub-storage-recovery-fixture.ts";
 import type {
   HubEvent,
@@ -145,6 +147,39 @@ const HANDLERS: Partial<Record<Operation, Handler>> = {
       ctx,
     );
   },
+  "effect.abandon": async (w, ctx) =>
+    answer(
+      await w.abandon(ctx.index, need(ctx.step.event.reservation)),
+      "abandoned",
+      ctx,
+    ),
+  "lease.release": async (w, ctx) => {
+    const { event } = ctx.step;
+    const result = await w.release(
+      ctx.index,
+      need(event.leaseId),
+      need(event.host),
+    );
+    return result.ok
+      ? {
+          kind: "released",
+          exclusivityStillHeld: result.value.exclusivityStillHeld,
+        }
+      : refusal(STORAGE_ALIASES, result.code, ctx);
+  },
+  "restore.fence": async (w) => {
+    const unmoved = await w.restore();
+    return { kind: unmoved === undefined ? "ack" : `kept ${unmoved}` };
+  },
+  "restore.open": async (w, ctx) => {
+    const unconsumed = ctx.previous.reservations.some(
+      (r) => r.state === "reserved",
+    );
+    const now = w.reopened(unconsumed);
+    if (now === "held")
+      return refusal(STORAGE_ALIASES, "quarantine-active", ctx);
+    return { kind: now === "open" ? "ack" : now };
+  },
   "network.lose-reply": async (w, { step: { event } }) => {
     w.peer.loseReply(need(event.reservation));
     return { kind: "ack" };
@@ -212,7 +247,10 @@ class StorageSession implements Session {
     const effects = world.effectsSince(start);
     return {
       decision,
-      state: world.reader.readState(hostsOf(ctx.step.state, ctx.step.event)),
+      state: {
+        quarantine: world.quarantined(),
+        ...world.reader.readState(hostsOf(ctx.step.state, ctx.step.event)),
+      },
       durable: world.reader.readDurable(),
       effects,
     };
@@ -224,10 +262,25 @@ class StorageSession implements Session {
   }
 }
 
+/** These replays test logical crashes, so their SQLite and WAL files can
+ * live on Linux tmpfs without waiting for unrelated writes on the CI disk. */
+function replayScratchRoot(): string | undefined {
+  if (process.platform !== "linux") return undefined;
+  const root = "/dev/shm";
+  try {
+    accessSync(root, constants.W_OK | constants.X_OK);
+    if (statfsSync(root).type === 0x01021994) return root; // TMPFS_MAGIC
+  } catch (error) {
+    swallow(error, "Linux tmpfs is unavailable for replay scratch");
+  }
+  return undefined;
+}
+
 export function storageSubject(
   module: StorageModule,
   name = "storage",
 ): ReplaySubject {
+  const scratchRoot = replayScratchRoot();
   return {
     name,
     operations: STORAGE_OPERATIONS,
@@ -237,10 +290,12 @@ export function storageSubject(
     owedByContext: storageOwed,
     boundaryAt: storageBoundary,
     async open(replayCase: ReplayCase): Promise<Session> {
-      const fixture = recoveryFixture();
+      const fixture = recoveryFixture(scratchRoot);
       const world = new StorageWorld(module, fixture);
       try {
         await world.start(replayCase.initial);
+        if (replayCase.steps.some((s) => s.event.op === "restore.fence"))
+          world.backup();
       } catch (error) {
         world.close();
         fixture[Symbol.dispose]();

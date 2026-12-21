@@ -14,8 +14,10 @@ import type { Grant } from "./hub.ts";
 import { ProgramFailed, runTool } from "./process.ts";
 import { readSetup } from "./setup.ts";
 import type { Offer } from "./slot.ts";
+import { takeTurns } from "../turns.ts";
 
 const GIT_MS = 300_000;
+const inTurn = takeTurns();
 export const WORKSPACE = "workspace";
 export const OUTPUT = "output";
 
@@ -47,11 +49,15 @@ export function attemptWorkspace(
   registries: readonly string[],
 ) {
   // A hook of the repository would run as this host, outside every boundary.
+  // Several attempts share the clone, and git may not prune the worktrees of
+  // one while it adds another's.
   const inClone = (args: readonly string[], signal: AbortSignal) =>
-    runTool(git, ["-C", clone, "-c", "core.hooksPath=/dev/null", ...args], {
-      signal,
-      timeoutMs: GIT_MS,
-    });
+    inTurn(clone, () =>
+      runTool(git, ["-C", clone, "-c", "core.hooksPath=/dev/null", ...args], {
+        signal,
+        timeoutMs: GIT_MS,
+      }),
+    );
 
   /** Have a commit in the clone, from its origin if it must be. */
   async function have(sha: string, signal: AbortSignal) {
@@ -63,7 +69,20 @@ export function attemptWorkspace(
     }
   }
 
+  const checkout = (sha: string, signal: AbortSignal) =>
+    inClone(
+      ["worktree", "add", "--detach", join(root, WORKSPACE), sha],
+      signal,
+    );
+
   return {
+    /** Read repository routing from the offered commit without running setup. */
+    async checkout(sha: string, signal: AbortSignal) {
+      await have(sha, signal);
+      await checkout(sha, signal);
+      return join(root, WORKSPACE);
+    },
+
     /** Check out `sha` and prepare it. How is the word of `base`, the base
      * commit the order names, and never of `sha` when that is another one. */
     async create(
@@ -76,7 +95,7 @@ export function attemptWorkspace(
       if (base !== sha) await have(base, signal);
       const setup = await readSetup(inClone, base, signal);
       const at = join(root, WORKSPACE);
-      await inClone(["worktree", "add", "--detach", at, sha], signal);
+      await checkout(sha, signal);
       await prepareWorkspace(root, at, setup, signal, { registries });
     },
 

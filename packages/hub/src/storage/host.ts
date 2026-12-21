@@ -10,6 +10,7 @@ import {
   first,
   HubStorageError,
   type Mutate,
+  type Queries,
   refuse,
   storedInteger,
   unchanged,
@@ -20,6 +21,7 @@ import {
   decidedNow,
   hostGrantMatches,
   hostPartition,
+  parseStoredJson,
 } from "./records.ts";
 
 function recordHostObservation<Result>(
@@ -63,6 +65,45 @@ function recordHostObservation<Result>(
         FROM partition_head WHERE p=${partition}`);
     return changed;
   });
+}
+
+/** A runner that its host passes over. */
+export interface SkippedRunner {
+  readonly name: string;
+  /** When its account's limit ends, or null while its sign-in fails. */
+  readonly untilMs: number | null;
+}
+
+/** What a host says of an offered work now, by its newest word: the runners it
+ * passes over, and why none of them takes this one. */
+export function hostWord(
+  db: Queries,
+  hostId: string,
+  offered: string,
+  nowMs: number,
+): { skipped: SkippedRunner[]; unplaced?: string } {
+  const row = first<{ details: string }>(
+    db,
+    sql`SELECT details FROM observation WHERE p=${hostPartition(hostId)}
+      AND source='host-status' ORDER BY observed_ms DESC,revision DESC LIMIT 1`,
+  );
+  if (!row) return { skipped: [] };
+  const { payload } = parseStoredJson(row.details) as {
+    payload: HostStatusRequest["payload"];
+  };
+  const skipped = (payload.accountWalls ?? [])
+    .filter(
+      ({ state, resetsAtMs }) =>
+        state === "exhausted" && (resetsAtMs === null || resetsAtMs > nowMs),
+    )
+    .map(({ provider, resetsAtMs }) => ({
+      name: provider,
+      untilMs: resetsAtMs,
+    }));
+  const unplaced = payload.unplacedWork?.find(
+    ({ workId }) => workId === offered,
+  )?.reason;
+  return { skipped, ...(unplaced ? { unplaced } : {}) };
 }
 
 export function hostOperations<Result>(

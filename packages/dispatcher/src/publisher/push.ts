@@ -1,0 +1,135 @@
+// Scope: observe and send one prepared push under the publisher's effect ledger.
+import { previewOf, requireUnguarded } from "./dashboard-preview.ts";
+import type { AppliedProof } from "./effects.ts";
+import type { githubForge } from "./forge.ts";
+import type { gitRepository } from "./git.ts";
+import { requireRoundPush } from "./prepare-round.ts";
+import { PublicationProblem, Unanswered } from "./problem.ts";
+import type { PublicationClaim } from "./proposal.ts";
+import type { Prepared } from "./publications.ts";
+import { pushEffect } from "./recovery.ts";
+import { carryOut, person, type Work } from "./work.ts";
+
+type Git = ReturnType<typeof gitRepository>;
+type Forge = ReturnType<typeof githubForge>;
+type Alone = <T>(run: () => Promise<T>) => Promise<T>;
+
+export async function observePush(
+  git: Git,
+  { branch, baseSha, commit }: Prepared,
+  now: () => number,
+): Promise<AppliedProof | undefined> {
+  const head = await git.head(branch);
+  const isThere =
+    head === commit ||
+    (head !== undefined &&
+      head !== baseSha &&
+      (await git.contains(branch, head, commit)));
+  return isThere
+    ? {
+        kind: "git-push-applied",
+        observedCommitSha: commit,
+        observedAtMs: now(),
+      }
+    : undefined;
+}
+
+/** Older prepared rounds can lack a recorded comparison. */
+export async function checkRoundBase(
+  claim: PublicationClaim,
+  { branch, baseBranch, round }: Prepared,
+  forge: Forge,
+) {
+  if (round && (round.merges || claim.baseBranch !== undefined))
+    await forge.requireBase(round.prNumber, branch, baseBranch);
+}
+
+async function checkApprovedBase(
+  claim: PublicationClaim,
+  prepared: Prepared,
+  { git, forge, alone }: { git: Git; forge: Forge; alone: Alone },
+) {
+  const currentDefault = await forge.defaultBranch();
+  if (
+    prepared.branch === currentDefault ||
+    (claim.baseBranch === undefined && currentDefault !== prepared.baseBranch)
+  )
+    throw person("The default branch changed after the proposal was prepared");
+  const config = await alone(async () => {
+    await git.prepare(prepared.baseBranch, prepared.baseSha);
+    return await git.publicationPolicy();
+  });
+  if (
+    previewOf(prepared, config, prepared.preview?.diff)?.digest !==
+    prepared.preview?.digest
+  )
+    throw person("The protected files changed after the proposal was prepared");
+}
+
+export async function pushPrepared(
+  work: Work,
+  prepared: Prepared,
+  patchDigest: string,
+  options: {
+    git: Git;
+    forge: Forge;
+    alone: Alone;
+    now: () => number;
+    checkUnguarded: boolean;
+    decision: string | undefined;
+  },
+) {
+  const { claim } = work.request;
+  const { branch, commit, baseSha, round } = prepared;
+  const { git, forge, now, decision } = options;
+  const comparisonBase =
+    round?.comparisonBaseSha ??
+    prepared.preview?.round?.baseSha ??
+    claim.round?.comparisonBaseSha ??
+    round?.merges;
+  const check = () =>
+    round && comparisonBase
+      ? requireRoundPush(prepared, options, comparisonBase)
+      : checkRoundBase(claim, prepared, forge);
+  if (
+    round?.merges &&
+    (await git.parents(commit)).join() !== [baseSha, round.merges].join()
+  )
+    throw new PublicationProblem(
+      "failed",
+      "The commit does not merge the base branch into the pull request",
+    );
+
+  let sent = false;
+  await carryOut(
+    work,
+    pushEffect(claim, prepared, patchDigest, decision),
+    `Pushing ${branch}`,
+    async () => {
+      if ((round && sent) || (await observePush(git, prepared, now))) return;
+      if (round) await check();
+      else if (decision) await checkApprovedBase(claim, prepared, options);
+    },
+    async () => {
+      sent = true;
+      const result = await git.push(branch, round ? baseSha : null, commit);
+      // A repeated Git request after a lost reply still carries the old lease.
+      const proof = await observePush(git, prepared, now);
+      if (proof) return { applied: proof };
+      if (result.kind === "refused")
+        return {
+          refused: {
+            kind: "git-lease-rejected",
+            refusedAtMs: now(),
+            reason: result.reason || "The remote rejected the branch",
+          },
+        };
+      throw new Unanswered("The pushed branch is not there");
+    },
+    round
+      ? check
+      : options.checkUnguarded
+        ? () => options.alone(() => requireUnguarded(git, prepared))
+        : undefined,
+  );
+}

@@ -16,6 +16,7 @@ import {
   type FaultResult,
   contractFaults,
   modelFaults,
+  restoreFaults,
   STORAGE_FAULTS,
   storageFaults,
 } from "./faults.ts";
@@ -277,6 +278,7 @@ export async function runGate(options: GateOptions = {}): Promise<GateReport> {
       ...modelFaults(all),
       ...(await contractFaults(all, make)),
       ...(await storageFaults(root, all, storage)),
+      ...(await restoreFaults(root, all, storage)),
     ];
     return [
       ...Object.keys(STORAGE_FAULTS)

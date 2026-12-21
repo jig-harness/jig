@@ -82,7 +82,9 @@ export const REPOSITORY_ONLY_FIELDS: readonly string[] = [
   "workspace.setup_timeout_minutes",
   // The Ready predicate reads the list from the default branch alone.
   "pull_requests.trusted_automation",
+  "pull_requests.publish.protected_paths",
   "pull_requests.merge.mode",
+  "pull_requests.merge.check",
   "pull_requests.merge.identity.app_id",
   "pull_requests.merge.identity.installation_id",
   "pull_requests.merge.protected_paths",

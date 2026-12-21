@@ -219,11 +219,10 @@ published FAQ and Terms checked on 2026-12-19
 Antigravity CLI (`agy -p`, version `>= 1.5.30`) headlessly from another
 harness on a named user's own [eligible seat](../../GLOSSARY.md#personal-seat) is allowed, whereas proxying raw
 inference or sharing, pooling or reselling personal entitlements remains
-prohibited. The native Antigravity adapter (`antigravity`) implements the
-agent-harness interface for opt-in, bounded read-only workloads, and is not
-listed in the plugin's [pass registry](../../GLOSSARY.md#pass-registry) until that boundary enforces the read-only
-settings and the seat, scope, host and version
-[admission](../../GLOSSARY.md#antigravity-admission). Google sign-in stays
+prohibited. The standalone harness runs Antigravity through its native
+adapter. The plugin's [pass registry](../../GLOSSARY.md#pass-registry) does
+not include that adapter. The dispatcher checks the seat, scope, host and
+version for [admission](../../GLOSSARY.md#antigravity-admission). Google sign-in stays
 inside the native client's isolated user profile (`JIG_ANTIGRAVITY_HOME`),
 API-key, gateway, shared-account and personal-seat billing routes stay distinct
 with no silent fallback, and the rule that consumer Google OAuth logins never

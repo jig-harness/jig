@@ -15,6 +15,7 @@ import type {
 import { probeResult } from "./graphql-transport.ts";
 import {
   errorsOf,
+  type Fetch,
   type HttpAnswer,
   type HttpOptions,
   type HttpRequest,
@@ -30,7 +31,8 @@ const MAX_PAGES = 20;
 export interface RegistryApiOptions extends HttpOptions {
   readonly governed: GovernedDependencies;
   readonly key: string;
-  readonly token: () => string;
+  /** Undefined while the token has ended and is not renewed. */
+  readonly token: () => string | undefined;
 }
 
 type Bounds =
@@ -54,7 +56,7 @@ const CLASS: Readonly<Record<string, string>> = {
 
 /** The next page a `Link` header names: null after the last one, undefined when
  * the header names one that is not on GitHub's own API. */
-function nextPage(headers: Headers): string | null | undefined {
+export function nextPage(headers: Headers): string | null | undefined {
   const next = (headers.get("link") ?? "")
     .split(",")
     .find((link) => link.includes('rel="next"'));
@@ -73,23 +75,32 @@ export function createRegistryApi(options: RegistryApiOptions): {
     url: string,
     deadline: Deadline,
     graphql?: Fields,
-  ): HttpRequest => ({
-    key,
-    url,
-    headers: {
-      Accept: "application/vnd.github+json",
-      Authorization: `Bearer ${token()}`,
-      "X-GitHub-Api-Version": "2022-11-28",
-    },
-    ...(graphql === undefined ? {} : { graphql }),
-    deadline,
-  });
+  ): HttpRequest => {
+    const bearer = token();
+    return {
+      key,
+      url,
+      authorization: bearer && `Bearer ${bearer}`,
+      headers: {
+        Accept: "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+      },
+      ...(graphql === undefined ? {} : { graphql }),
+      deadline,
+    };
+  };
 
   async function call(
     url: string,
     { signal, deadlineAt }: Pick<Bounds, "signal" | "deadlineAt">,
     graphql?: Fields,
   ): Promise<Called<HttpAnswer>> {
+    let status = 0;
+    const noting: Fetch = async (address, init) => {
+      const response = await options.fetch(address, init);
+      ({ status } = response);
+      return response;
+    };
     const outcome = await governedCall<HttpAnswer>(governed, {
       key,
       cost: 1,
@@ -100,11 +111,20 @@ export function createRegistryApi(options: RegistryApiOptions): {
       }),
       requestId: requestId(),
       send: ({ deadline }) =>
-        sendRead(options, request(url, deadline, graphql)),
+        sendRead(
+          { ...options, fetch: noting },
+          request(url, deadline, graphql),
+        ),
     });
     if (outcome.ok) return outcome;
     const { code } = outcome.failure;
-    return failed(CLASS[code] ?? code, `the registry read ended: ${code}`);
+    // GitHub hides what a credential may not see behind the same answer.
+    return failed(
+      code === "access-missing" && status === 404
+        ? "not-found"
+        : (CLASS[code] ?? code),
+      `the registry read ended: ${code}`,
+    );
   }
 
   const api: GitHubApi = {

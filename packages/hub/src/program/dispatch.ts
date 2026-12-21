@@ -1,13 +1,17 @@
 // Scope: the administrator's `dispatch` command: read one issue now through the
-// governed source read and offer it to the one enrolled host. Every reason not
+// governed source read and offer it to one enrolled host that may take it. Every reason not
 // to offer it is refused by name, and nothing is recorded then.
 import type { HubClock } from "../core/clock.ts";
-import type { GithubRepository, RefreshResult } from "../intake/index.ts";
+import {
+  type GithubRepository,
+  type RefreshResult,
+  UNCONFIRMED,
+} from "../intake/index.ts";
 import type { StoredEnrollment } from "../storage/enrollment-records.ts";
 import type { RecoveredHubStorage } from "../storage/index.ts";
 import { RefusedCommand } from "./administration-input.ts";
+import { hostChoice, type NoHost } from "./host-choice.ts";
 import {
-  grantedHosts,
   HOLD_LABEL,
   type InTurn,
   type IssueSource,
@@ -16,6 +20,7 @@ import {
   repoName,
   repositorySubject,
 } from "./issue-offers.ts";
+import { bindHint, confirmHint } from "./source-binding-commands.ts";
 
 export interface DispatchOptions {
   readonly storage: RecoveredHubStorage;
@@ -50,6 +55,7 @@ const REASONS = {
   "already-published": "an attempt has published a pull request for this issue",
   "attempts-exhausted": "the issue has no attempts remaining",
   "stale-evidence": "the issue keeps changing; try again",
+  "recovery-paused": "the repository's binding ended meanwhile",
 } as const;
 
 function refused(code: string): RefusedCommand {
@@ -76,26 +82,22 @@ function checkRead(result: RefreshResult): void {
   }
 }
 
-/** The host an offer goes to. One Hub serves one host for now, so which one
- * is never a choice. */
-function onlyHost(
-  enrollments: readonly StoredEnrollment[],
+const NO_HOST: Record<NoHost, string> = {
+  "no-host": "no host is enrolled",
+  "outside-scope": "the grant of no enrolled host names this repository",
+  "grant-unavailable": REASONS["grant-unavailable"],
+  "hosts-busy": "every host that serves this repository has no free slot",
+};
+
+/** The host an offer goes to, or why none may take it now. */
+function chosenHost(
+  storage: RecoveredHubStorage,
   repo: string,
   nowMs: number,
 ): StoredEnrollment {
-  const [host, ...others] = grantedHosts(enrollments, nowMs);
-  if (!host) throw new RefusedCommand("no-host", "no host is enrolled");
-  if (others.length > 0)
-    throw new RefusedCommand(
-      "several-hosts",
-      "more than one host is enrolled; revoke all but one",
-    );
-  if (!host.scope.repositories.includes(repo))
-    throw new RefusedCommand(
-      "outside-scope",
-      "the grant of the enrolled host does not name this repository",
-    );
-  return host;
+  const chosen = hostChoice(storage, nowMs).pick(repo);
+  if (chosen.host) return chosen.host;
+  throw new RefusedCommand(chosen.why, NO_HOST[chosen.why]);
 }
 
 async function boundRepository(
@@ -116,7 +118,14 @@ async function boundRepository(
   if (answer.kind === "outside")
     throw new RefusedCommand(
       "not-bound",
-      "the repository is not bound to this Hub",
+      answer.bindings === "registry"
+        ? "the registry of its owner does not bind the repository to this Hub"
+        : `the repository is not bound to this Hub. ${bindHint(repo)}`,
+    );
+  if (answer.kind === "unavailable" && answer.cause === UNCONFIRMED)
+    throw new RefusedCommand(
+      UNCONFIRMED,
+      confirmHint(repository.owner.toLowerCase()),
     );
   if (answer.kind === "unavailable")
     throw new RefusedCommand(
@@ -146,7 +155,6 @@ export function createDispatch(options: DispatchOptions) {
 
   async function offer({ repo, number }: IssueName) {
     const { source, repository } = await boundRepository(options.source, repo);
-    const host = onlyHost(storage.enrollments(), repo, clock.wallMs());
     const issue = issueWork(source.forgeId, repository.repositoryId, number);
     const { partition, target } = issue.source;
     const { workId } = issue.work;
@@ -158,6 +166,7 @@ export function createDispatch(options: DispatchOptions) {
     }
 
     checkFree();
+    const host = chosenHost(storage, repo, clock.wallMs());
     const signal = AbortSignal.timeout(READ_MS);
     const base = await source.reader.base(repository, signal);
 

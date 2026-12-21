@@ -12,6 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import type { Runner } from "../../packages/dispatcher/src/host/config.ts";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { eventually } from "./dispatcher-host-fixture.ts";
 import { openForge } from "./first-run-forge.ts";
@@ -19,6 +20,7 @@ import {
   FORGE_HOST,
   homeEnv,
   installInto,
+  type InstalledWith,
   SIGN_IN,
   type Suite,
 } from "./harness/suite.ts";
@@ -75,6 +77,7 @@ export async function openFirstRun(
   suite: Suite,
   program: Program,
   publisher: object = {},
+  extra?: InstalledWith & { runner: Runner },
 ) {
   const { cwd, config, enrollment } = program;
   const at = (...parts: string[]) => join(cwd, ...parts);
@@ -85,7 +88,12 @@ export async function openFirstRun(
   forge.originIs(`https://${FORGE_HOST}/${REPO}.git`);
   apis.state.base = forge.baseSha;
   const issues = new Map<number, Record<string, unknown>>();
-  const home = await installInto(suite, `first-run-${crypto.randomUUID()}`);
+  const home = await installInto(
+    suite,
+    `first-run-${crypto.randomUUID()}`,
+    suite.release,
+    extra,
+  );
   expectSpawnExit(home.ran, 0, "jig install");
   const { harness, manifest } = home.record();
 
@@ -104,7 +112,10 @@ export async function openFirstRun(
     ...publisher,
   };
   secret("publisher.json", JSON.stringify(settings));
-  secret("agent.env", `CLAUDE_CODE_OAUTH_TOKEN=${SIGN_IN}\n`);
+  secret(
+    "agent.env",
+    `CLAUDE_CODE_OAUTH_TOKEN=${SIGN_IN}\nANTHROPIC_BASE_URL=${suite.model.url}\n`,
+  );
 
   // The owner's own `gh`, which the agent never sees, reads the issue.
   const gh = at("gh");
@@ -125,6 +136,17 @@ exec /bin/cat "${cwd}/issue-\${last##*/}.json"
   );
   chmodSync(gh, 0o755);
 
+  // The unsigned runner is skipped before a signed-in runner does the work.
+  const runners: Runner[] = ["unsigned", "claude"].map((name) => ({
+    name,
+    kind: "claude",
+    model: "claude-sonnet-5-5",
+    procedure: "do-item",
+    minutes: 5,
+    slots: 1,
+    ...(name === "unsigned" ? { signIn: at("no-sign-in.env") } : {}),
+  }));
+  if (extra) runners.splice(1, 0, extra.runner);
   const hostFile = at("host.json");
   writeFileSync(
     hostFile,
@@ -137,11 +159,8 @@ exec /bin/cat "${cwd}/issue-\${last##*/}.json"
         packageDigest: harness.digest,
       },
       repositories: { [REPO]: forge.clone },
-      execution: {
-        model: "claude-sonnet-5-5",
-        procedure: "do-item",
-        minutes: 5,
-      },
+      runners,
+      limit: 1,
       git: suite.git,
       gh,
     }),
@@ -160,9 +179,40 @@ exec /bin/cat "${cwd}/issue-\${last##*/}.json"
 
   // A minute between two renewals is three seconds here. No other time differs.
   const clock = at("renews-sooner.js");
+  const killBeforeReport = at("kill-before-pull-report");
+  const killPushAt = at("kill-push-at");
+  const restartGate = at("restart-gate");
   writeFileSync(
     clock,
     `delete process.env.BUN_OPTIONS;
+require(${JSON.stringify(at("clock.js"))});
+const { existsSync, readFileSync, unlinkSync } = require("node:fs");
+const restartGate = ${JSON.stringify(restartGate)};
+const restartBy = performance.now() + 20_000;
+while (existsSync(restartGate) && performance.now() < restartBy) await Bun.sleep(20);
+const fetch = globalThis.fetch;
+globalThis.fetch = Object.assign((url, options) => {
+  const marker = ${JSON.stringify(killPushAt)};
+  if (existsSync(marker)) {
+    const step = readFileSync(marker, "utf8");
+    const path = String(url);
+    const body = String(options?.body);
+    const before = step === "work/result"
+      ? path.endsWith("/v1/work/result") && body.includes('"resultKind":"terminal"')
+      : path.endsWith("/v1/effect/" + step) && (step === "consume" || body.includes("git-push-applied"));
+    if (before) {
+      unlinkSync(marker);
+      process.kill(process.pid, "SIGKILL");
+    }
+  }
+  if (String(url).endsWith("/v1/effect/reconcile") &&
+      String(options?.body).includes("forge-write-applied") &&
+      existsSync(${JSON.stringify(killBeforeReport)})) {
+    unlinkSync(${JSON.stringify(killBeforeReport)});
+    process.kill(process.pid, "SIGKILL");
+  }
+  return fetch(url, options);
+}, fetch);
 const wait = globalThis.setTimeout;
 globalThis.setTimeout = Object.assign(
   (run, ms, ...rest) => wait(run, ms === ${RENEW_MS} ? 3_000 : ms, ...rest),
@@ -193,6 +243,8 @@ globalThis.setTimeout = Object.assign(
       [
         "[Service]",
         ...variables,
+        // Model the user manager's default cwd using the disposable home.
+        ...(extra ? [`WorkingDirectory=${home.home}`] : []),
         "RestartSec=1",
         `StandardOutput=append:${output}`,
         `StandardError=append:${at("dispatcher.err")}`,
@@ -264,6 +316,8 @@ globalThis.setTimeout = Object.assign(
   type Item = number | string;
   const workIdOf = (item: Item) =>
     typeof item === "string" ? item : `issue:github.com:1001:${item}`;
+  const mainPid = () =>
+    Number(systemctl("show", "--property=MainPID", "--value", unit));
   const events = () =>
     existsSync(output) ? parsed(readFileSync(output, "utf8"), isEvent) : [];
 
@@ -282,6 +336,7 @@ globalThis.setTimeout = Object.assign(
     control,
     startUnit,
     sources: sourcesConfig(cwd, apis.registry),
+    publisherToken: settings.tokenFile,
     /** What git and gh were started with. */
     ghEnvironment: () => readFileSync(env, "utf8"),
     hubIsAt(listeners: { host: string; feed: string; webhooks: string }) {
@@ -334,9 +389,9 @@ globalThis.setTimeout = Object.assign(
       writeFileSync(
         at("owner.json"),
         JSON.stringify({
-          capabilities: ["work.read", "work.operate"],
+          capabilities: ["work.read", "work.operate", "fleet.read"],
           repositories: [REPO],
-          fleetScope: "none",
+          fleetScope: "all",
         }),
       );
       await programs().administer(["allow", OWNER, "--scope", "owner.json"]);
@@ -402,6 +457,18 @@ globalThis.setTimeout = Object.assign(
         );
         return found.length >= count && found.at(-1);
       }),
+    /** The runners the host passes over, as the Hub last heard. */
+    passedOver: () =>
+      readHub(config.databasePath, (db) =>
+        db
+          .query(
+            `SELECT json_extract(w.value,'$.provider') FROM observation AS o,
+              json_each(o.details,'$.payload.accountWalls') AS w
+              WHERE o.source='host-status' AND o.observed_ms=
+                (SELECT MAX(observed_ms) FROM observation WHERE source='host-status')`,
+          )
+          .values(),
+      ).flat(),
     /** Every attempt of an issue, by how it ended. */
     attempts: (issue: Item) =>
       readHub(config.databasePath, (db) =>
@@ -411,6 +478,16 @@ globalThis.setTimeout = Object.assign(
           )
           .values(workIdOf(issue)),
       ).flat(),
+    leaseExpiry: (issue: Item) =>
+      Number(
+        readHub(config.databasePath, (db) =>
+          db
+            .query(
+              "SELECT expires_ms FROM attempt WHERE work_id=? ORDER BY attempt_no DESC LIMIT 1",
+            )
+            .values(workIdOf(issue)),
+        ).flat()[0],
+      ),
     /** Every effect of an issue, by kind and state. */
     effects: (issue: Item) =>
       readHub(config.databasePath, (db) =>
@@ -420,14 +497,41 @@ globalThis.setTimeout = Object.assign(
           )
           .values(workIdOf(issue)),
       ).map((row) => row.join(" ")),
+    /** Everything the dispatcher wrote. */
+    output: () =>
+      readFileSync(output, "utf8") + readFileSync(at("dispatcher.err"), "utf8"),
+    async duringRestart(action: () => void | Promise<void>) {
+      writeFileSync(restartGate, "");
+      try {
+        process.kill(mainPid(), "SIGKILL");
+        await action();
+      } finally {
+        rmSync(restartGate, { force: true });
+      }
+    },
+    killBeforePullReport: () => writeFileSync(killBeforeReport, ""),
+    killRoundPushBefore: (step: "consume" | "reconcile" | "work/result") =>
+      writeFileSync(killPushAt, step),
+    expireLease: () => program.clock.set(310_000),
+    locks: (issue: Item) =>
+      readHub(config.databasePath, (db) =>
+        db
+          .query("SELECT resource_kind FROM exclusive_target WHERE work_id=?")
+          .values(workIdOf(issue)),
+      ),
     restartUnit: () => systemctl("restart", unit),
+    /** Stop the dispatcher in order, and start it after `action`. */
+    async whileStopped(action: () => unknown) {
+      systemctl("stop", unit);
+      await action();
+      systemctl("start", unit);
+    },
     /** The patches of attempts that ended before they were published. */
     unpublished: () =>
       [...new Bun.Glob("unpublished/*/a.patch").scanSync(state)].map((file) =>
         readFileSync(join(state, file), "utf8"),
       ),
-    mainPid: () =>
-      Number(systemctl("show", "--property=MainPID", "--value", unit)),
+    mainPid,
     async [Symbol.asyncDispose]() {
       Bun.spawnSync(["systemctl", "--user", "stop", unit]);
       // With a failed test these say how far the host came.

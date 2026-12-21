@@ -84,10 +84,7 @@ async function prepare(
     commented: seen,
   } as unknown as Tracker;
   const prepared = await prepareFollowup(CLAIM, 41, proposal, scratch, {
-    git: {
-      prepare: () => Promise.resolve(),
-      isReverted: async () => isReverted,
-    },
+    isReverted: async () => isReverted,
     tracker: shown,
     managedBase,
     directory: scratch,

@@ -1,4 +1,5 @@
 import { browser } from "@jig/protocol/bindings/browser";
+import { AccountCard, ProfileMenu } from "./account.ts";
 import { Activity } from "./activity.ts";
 import { CommandTokens } from "./command-tokens.ts";
 import { CredentialVault } from "./credential-vault.ts";
@@ -16,8 +17,14 @@ import { mergeStatus } from "./merge-evidence.ts";
 import { SearchPalette } from "./palette.ts";
 import { PersonalWrites } from "./personal-write.ts";
 import { ViewerProtocol } from "./protocol.ts";
+import { QueueView } from "./queue-view.ts";
 import { relayHref, relayRoute, type Section } from "./routes.ts";
 import { destinations } from "./shortcuts.ts";
+import {
+  clearDashboardServiceWorkerCache,
+  registerDashboardServiceWorker,
+  updateDashboardServiceWorker,
+} from "./sw-register.ts";
 import { onWake } from "./wake.ts";
 import { WorkActions } from "./work-actions.ts";
 import { WorkDetail } from "./work-detail.ts";
@@ -41,14 +48,13 @@ const headings: Record<Section, readonly [title: string, hint: string]> = {
   merge: ["Ready to merge", "Choose a pull request to see what would change."],
   epic: ["Epic progress", "See progress and dependencies for an epic."],
   inbox: ["Inbox", ""],
+  queue: [
+    "Queue",
+    "Queued in the tracker. Dispatch checks eligibility at pickup.",
+  ],
   health: ["Factory health", "Capacity and holds you can see"],
-  account: ["Account", "The accounts Relay acts with from this browser."],
+  account: ["Account", ""],
 };
-
-const nothingToMerge = [
-  "Nothing to merge",
-  "No pull requests are ready. Follow their progress in Work.",
-] as const;
 
 /** Leaves a text that did not change alone, so nothing announces it again. */
 function setText(node: HTMLElement, text: string): void {
@@ -77,7 +83,7 @@ function listText({ view }: LiveState): string {
     rows && rows.size < listed
       ? `Showing the newest ${rows.size} of ${listed} items.`
       : "Showing all open work.";
-  return `${part} Updated every few seconds. Search, Merge, Inbox and Health appear once this Hub serves its live feeds.`;
+  return `${part} Updated every few seconds. Search, Merge, Inbox, Queue and Health appear once this Hub serves its live feeds.`;
 }
 
 function mountRelay(
@@ -100,10 +106,12 @@ function mountRelay(
     unlock: deviceUnlock,
     phone: isPhone,
     address: () => location,
+    locks: navigator.locks,
   });
   const writes = new PersonalWrites(viewer, vault);
+  const profile = new ProfileMenu(themeControl(signal));
   const apple = /Mac|iPhone|iPad/.test(navigator.platform);
-  const frame = new Frame(themeControl(signal), apple ? "⌘ K" : "Ctrl K");
+  const frame = new Frame(profile.root, apple ? "⌘ K" : "Ctrl K");
   const { find } = frame;
   const letters = new LetterKeys(storage);
   /** A Hub without feeds has Work and no other list. */
@@ -125,6 +133,7 @@ function mountRelay(
   const gaps = h("span", "checking-text");
   guidance.append(hint, gaps);
   const quick = new QuickLinks();
+  const action = h("div", "page-action");
   const epics = link("Epic progress →", "#epic", "epic-entry");
   const allWork = link("← All work", "#work", "epic-entry");
   const condition = h("p", "connection-detail");
@@ -136,7 +145,7 @@ function mountRelay(
     "main",
     "app-main",
     allWork,
-    h("div", "page-heading", h("div", "", title, guidance), quick.root),
+    h("div", "page-heading", h("div", "", title, guidance), quick.root, action),
     condition,
     grid,
     epics,
@@ -155,6 +164,7 @@ function mountRelay(
   let state = viewer.state;
   let content: { root?: HTMLElement; dispose(): void } | undefined;
   let refresh: () => void;
+  let pickEpic = () => false;
   let defaultSelection: string | undefined;
   let pickLabel: string | undefined;
 
@@ -162,7 +172,7 @@ function mountRelay(
   const opensFirst = () => ownPage.get(route.section)?.matches === false;
 
   function detailUpdate() {
-    if (route.section === "inbox" || route.section === "account") return;
+    if (["inbox", "queue", "account"].includes(route.section)) return;
     detail.update(
       state,
       route,
@@ -191,7 +201,8 @@ function mountRelay(
       grid.replaceChildren(list.root, detail.root);
       return;
     }
-    const activity = new Activity(viewer);
+    const activity = new Activity(viewer, letters);
+    pickEpic = () => activity.pickEpic();
     refresh = () => {
       activity.update(state);
       list.update(state, route.workId, opensFirst());
@@ -207,10 +218,18 @@ function mountRelay(
 
   function rebuild() {
     content?.dispose();
+    pickEpic = () => false;
     detail.dispose();
     defaultSelection = undefined;
     pickLabel = undefined;
-    if (route.section === "inbox") {
+    action.replaceChildren();
+    if (route.section === "queue") {
+      const queue = new QueueView(state);
+      refresh = () => queue.update(state);
+      content = { dispose: () => undefined };
+      action.append(queue.action);
+      grid.replaceChildren(queue.root);
+    } else if (route.section === "inbox") {
       const view = new InboxView(state, writes);
       refresh = () => view.update(state, route.workId, opensFirst());
       content = view;
@@ -226,7 +245,9 @@ function mountRelay(
         storage,
         globalThis.navigator?.locks,
       );
+      const card = new AccountCard();
       refresh = () => {
+        card.update(state);
         credentials.update();
         tokens.update(state);
       };
@@ -237,6 +258,7 @@ function mountRelay(
         },
       };
       grid.replaceChildren(
+        card.root,
         h("div", "list-column", credentials.root, tokens.root),
       );
     } else mountRecords(route.section);
@@ -281,7 +303,9 @@ function mountRelay(
     quick.root.hidden = section !== "work" || listed || !view;
     quick.update(ready, waiting.total, waiting.at);
     epics.hidden = section !== "work" || listed;
-    allWork.hidden = section !== "epic";
+    profile.update(state, section === "account");
+    allWork.hidden = section !== "epic" && section !== "account";
+    setText(allWork, section === "account" ? "← Back to Work" : "← All work");
     main.dataset.section = section;
     main.toggleAttribute("data-open", workId !== undefined);
     paintHeading(section, ready, pulls.length);
@@ -290,8 +314,7 @@ function mountRelay(
   function paintHeading(section: Section, ready: number, pulls: number) {
     const { view } = state;
     const merge = section === "merge" && view !== undefined;
-    const [name, summary] =
-      merge && !pulls ? nothingToMerge : headings[section];
+    const [name, summary] = headings[section];
     const counted = merge && pulls ? String(ready) : "";
     setText(heading, name);
     setText(count, counted);
@@ -367,6 +390,7 @@ function mountRelay(
       find: () => {
         if (!find.hidden) palette.open();
       },
+      pickEpic: () => pickEpic(),
     },
     letters,
     signal,
@@ -379,13 +403,15 @@ function mountRelay(
     const prior = state;
     state = next;
     bindCredentials();
-    if (next.scopeEpoch !== prior.scopeEpoch) {
+    const scopeChanged = next.scopeEpoch !== prior.scopeEpoch;
+    if (scopeChanged) {
       palette.clear();
       const clear = relayHref(route.section);
       history.replaceState(history.state, "", clear);
       route = relayRoute(clear);
       rebuild();
     }
+    syncWorkerAfterState(prior, next, scopeChanged);
     palette.update(
       next,
       prior.dataVersion !== next.dataVersion || prior.phase !== next.phase,
@@ -478,5 +504,22 @@ function mountRelay(
   };
 }
 
+function syncWorkerAfterState(
+  prior: LiveState,
+  next: LiveState,
+  scopeChanged: boolean,
+): void {
+  const dropped = next.phase === "unavailable" && prior.phase !== "unavailable";
+  if (scopeChanged || dropped) void clearDashboardServiceWorkerCache();
+  if (
+    next.phase === "unavailable" &&
+    next.problem?.includes("(version-incompatible)")
+  )
+    void updateDashboardServiceWorker();
+}
+
 const root = document.getElementById("relay");
-if (root) mountRelay(root);
+if (root) {
+  mountRelay(root);
+  registerDashboardServiceWorker();
+}

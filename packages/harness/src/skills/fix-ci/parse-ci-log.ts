@@ -70,6 +70,7 @@ import {
 } from "../../../../../plugin/shared/outcome.ts";
 import { gitIdentityEnv, run } from "../../../../../plugin/shared/proc.ts";
 import { consumerRoot } from "../../../../../plugin/shared/consumer.ts";
+import { reviewedBranchOf } from "../../shared/drive/default-branch.ts";
 import {
   logCommandOf,
   logCommandSeconds,
@@ -200,11 +201,11 @@ export interface LogCommand {
 /** How `main` reaches `ci.log_command`; tests replace it. */
 export interface StatusLogs {
   /**
-   * The command, `null` when none is set; an `invalid-config` failure when
-   * it or its deadline is invalid, an `unreadable` one when the default
-   * branch that sets it cannot be read.
+   * The command the pull request's base branch `base` sets, `null` when none is set; an
+   * `invalid-config` failure when it or its deadline is invalid, an
+   * `unreadable` one when the branch that sets it cannot be read.
    */
-  settings(): Promise<Outcome<LogCommand | null>>;
+  settings(base: string): Promise<Outcome<LogCommand | null>>;
   /**
    * Each failing status's log, in order, or why the command could not give
    * one; one run of the command's files for all of them.
@@ -216,16 +217,19 @@ export interface StatusLogs {
 }
 
 const defaultStatusLogs: StatusLogs = {
-  async settings() {
+  async settings(base) {
     // The working tree's file says only whether a command is set at all:
-    // the one that runs is the default branch's.
+    // the one that runs is that of the branch the pull request merges into.
     const config = attempt("invalid-config", "the configuration", () =>
       ciRepairSettings(),
     );
     if (!config.ok) return config;
     if (!config.value.ok) return config.value;
     const root = consumerRoot();
-    const command = await logCommandOf(root, config.value.value.logCommand);
+    const command = await logCommandOf(root, config.value.value.logCommand, {
+      base,
+      reviewed: reviewedBranchOf(root),
+    });
     if (!command.ok) return command;
     if (command.value === null) return ok(null);
     const seconds = logCommandSeconds();
@@ -342,30 +346,44 @@ function jsonOrNull(text: string): unknown {
   }
 }
 
-/** A pull request's head branch and commit, or why they could not be read. */
-async function pullRequestHead(
+/** What one read of a pull request names: its head branch and commit, and its base branch. */
+interface PullRequestView {
+  branch: string;
+  sha: string;
+  base: string;
+}
+
+/** A pull request's branches and head commit, from one read, or why they could not be read. */
+async function pullRequestView(
   runner: Runner,
   pr: string,
-): Promise<{ branch: string; sha: string } | "not-found" | { error: string }> {
+): Promise<PullRequestView | "not-found" | { error: string }> {
   const r = await runner([
     "gh",
     "pr",
     "view",
     pr,
     "--json",
-    "headRefName,headRefOid",
+    "headRefName,headRefOid,baseRefName",
   ]);
   if (r.code !== 0 && PR_NOT_FOUND.test(r.stderr)) return "not-found";
   const view = r.code === 0 ? jsonOrNull(r.stdout) : null;
-  const { headRefName: branch, headRefOid: sha } = (view ?? {}) as Record<
-    string,
-    unknown
-  >;
-  if (typeof branch !== "string" || branch === "" || typeof sha !== "string")
+  const {
+    headRefName: branch,
+    headRefOid: sha,
+    baseRefName: base,
+  } = (view ?? {}) as Record<string, unknown>;
+  if (
+    typeof branch !== "string" ||
+    branch === "" ||
+    typeof sha !== "string" ||
+    typeof base !== "string" ||
+    base === ""
+  )
     return {
       error: `gh pr view ${pr} exited ${r.code} without a branch: ${r.stderr.trim() || head(r.stdout, 200)}`,
     };
-  return { branch, sha };
+  return { branch, sha, base };
 }
 
 /** The failing commit statuses on `sha`, an aborted build left out. */
@@ -440,18 +458,28 @@ async function currentBranch(runner: Runner): Promise<string> {
 
 /**
  * A pull request's failing statuses, each with its log; the exit code, its
- * reason printed, when they could not be read.
+ * reason printed, when they could not be read. `view` is the one read of the
+ * pull request all of it comes from; one retargeted while its base's
+ * command was read is refused before that command runs.
  */
 async function pullRequestStatuses(
   runner: Runner,
   logs: StatusLogs,
   io: Io,
-  sha: string,
+  pr: string,
+  { sha, base }: PullRequestView,
 ): Promise<StatusReading[] | number> {
-  const command = await logs.settings();
+  const command = await logs.settings(base);
   if (!command.ok) {
     io.err(`parse-ci-log: ${command.failure.reason}`);
     return command.failure.code === "invalid-config" ? 2 : 1;
+  }
+  const now = await pullRequestView(runner, pr);
+  if (typeof now === "string" || "error" in now || now.base !== base) {
+    io.err(
+      `parse-ci-log: PR #${pr} no longer reads as based on ${base}, whose settings were read: run this again`,
+    );
+    return 1;
   }
   const failing = await failingStatusesOn(runner, sha);
   if (!Array.isArray(failing)) {
@@ -484,7 +512,7 @@ async function branchToRead(
   logs: StatusLogs,
 ): Promise<{ branch: string; statuses: StatusReading[] | null } | number> {
   if (args.pr !== "") {
-    const pr = await pullRequestHead(runner, args.pr);
+    const pr = await pullRequestView(runner, args.pr);
     if (pr === "not-found") {
       io.out(nothingToParse(`PR #${args.pr} not found`));
       return 0;
@@ -493,7 +521,7 @@ async function branchToRead(
       io.err(`parse-ci-log: ${pr.error}`);
       return 1;
     }
-    const read = await pullRequestStatuses(runner, logs, io, pr.sha);
+    const read = await pullRequestStatuses(runner, logs, io, args.pr, pr);
     return typeof read === "number"
       ? read
       : { branch: pr.branch, statuses: read };

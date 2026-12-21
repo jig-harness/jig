@@ -13,7 +13,6 @@ import type { Boundary, OperationTable, Owed } from "./subject.ts";
 const OWED_RESERVATION = 3560;
 const OWED_LEASES = 3559;
 const OWED_SESSIONS = 3532;
-const OWED_RESTORE = 3534;
 
 const owed = (issue: number, reason: string) =>
   ({ mode: "owed", issue, reason }) as const;
@@ -25,19 +24,17 @@ export const STORAGE_OPERATIONS = {
   "grant.issue": { mode: "answered", appends: 2 },
   "host.hello": owed(
     OWED_SESSIONS,
-    "host sessions and incarnations have no storage operation",
+    "storage keeps host sessions with the enrollment, which this replay does not open",
   ),
-  "restore.fence": owed(
-    OWED_RESTORE,
-    "the restore fence has no storage operation",
-  ),
-  "restore.open": owed(
-    OWED_RESTORE,
-    "opening after a restore has no storage operation",
-  ),
+  // A restore moves the log's fence; it appends no entry.
+  "restore.fence": { mode: "answered" },
+  "restore.open": { mode: "answered" },
   "work.claim": { mode: "answered" },
-  "lease.renew": owed(OWED_LEASES, "lease renewal has no storage operation"),
-  "lease.release": owed(OWED_LEASES, "lease release has no storage operation"),
+  "lease.renew": owed(
+    OWED_LEASES,
+    "storage renews leases, and this replay does not ask it to yet",
+  ),
+  "lease.release": { mode: "answered" },
   "lease.expire": { mode: "driven" },
   "effect.reserve": { mode: "answered" },
   "effect.consume": { mode: "answered" },
@@ -51,7 +48,7 @@ export const STORAGE_OPERATIONS = {
   "host.launch": { mode: "driven" },
   "host.runtime-fence": owed(
     OWED_RESERVATION,
-    "runtime-fence evidence has no storage operation",
+    "storage settles from runtime-fence evidence, and this replay does not place a fence yet",
   ),
   "hub.verify-sender-exclusion": owed(
     OWED_RESERVATION,
@@ -71,10 +68,7 @@ export const STORAGE_OPERATIONS = {
   ),
   "effect.reconcile": { mode: "answered" },
   "effect.escalate": { mode: "answered" },
-  "effect.abandon": owed(
-    OWED_RESERVATION,
-    "abandoning a reservation has no storage operation",
-  ),
+  "effect.abandon": { mode: "answered" },
   "admin.effect.resolve": owed(
     OWED_RESERVATION,
     "storage answers operator resolution from the operator's proof fields without verifying them; the admission replay has no verified operator evidence to supply, and the host-revocation stage exercises the storage operation",
@@ -99,6 +93,14 @@ const noLongerUncertain = (previous: StateSummary, event: HubEvent) => {
 
 /** Storage refusal codes read as the model's, one table per operation. */
 export const STORAGE_ALIASES: AliasTable = {
+  "restore.open": [
+    {
+      from: "quarantine-active",
+      to: "recovery-paused",
+      reason:
+        "storage has no call that opens a restore: its quarantine state says whether admissions are held, and one still held is the model's refusal to open",
+    },
+  ],
   "work.claim": [
     {
       from: "exclusive-target-conflict",
@@ -231,21 +233,35 @@ function refusedSettlement(step: ReplayStep, previous: StateSummary) {
 export const storageBoundary = (step: ReplayStep, previous: StateSummary) =>
   withheldReceipt(step, previous) ?? refusedSettlement(step, previous);
 
-/** The model grants this claim after an earlier one. It allocates lease
-    identifiers in order from 0 and never reuses one, so a granted lease with a
-    later identifier follows an earlier granted claim. */
-const followsEarlierClaim = ({ event, decision, state }: ReplayStep) =>
-  event.op === "work.claim" &&
-  decision.kind === "claimed" &&
-  (state.lease?.id ?? 0) > 0;
+/** The model grants this claim after an earlier lease that its host did not
+    give back. It allocates lease identifiers in order from 0 and never reuses
+    one, so a granted lease with a later identifier follows an earlier one. */
+function followsUnreleasedLease(
+  { event, decision, state }: ReplayStep,
+  earlier: readonly ReplayStep[],
+) {
+  const granted =
+    event.op === "work.claim" &&
+    decision.kind === "claimed" &&
+    (state.lease?.id ?? 0) > 0;
+  const ended = earlier.findLast(
+    (step, index) =>
+      step.state.lease === null && earlier[index - 1]?.state.lease,
+  );
+  return granted && ended?.event.op !== "lease.release";
+}
 
-export function storageOwed(step: ReplayStep): Owed | undefined {
+export function storageOwed(
+  step: ReplayStep,
+  _previous: StateSummary,
+  earlier: readonly ReplayStep[],
+): Owed | undefined {
   const { event } = step;
-  if (followsEarlierClaim(step))
+  if (followsUnreleasedLease(step, earlier))
     return {
       issue: OWED_LEASES,
       reason:
-        "the model grants a claim after an earlier attempt ended; storage has no operation that ends an attempt",
+        "the model grants a claim as soon as a lease lapsed or its grant was revoked; storage keeps the earlier attempt and its target until the host gives the lease back or reports a result",
     };
   if (
     event.op === "effect.reconcile" &&
@@ -253,7 +269,7 @@ export function storageOwed(step: ReplayStep): Owed | undefined {
   )
     return {
       issue: OWED_RESERVATION,
-      reason: `${event.evidence} evidence has no storage operation`,
+      reason: `this replay does not send storage ${event.evidence} evidence yet`,
     };
   return undefined;
 }
@@ -275,6 +291,18 @@ export const STORAGE_GAPS: readonly FieldGap[] = [
 
 /** Records storage keeps another way than the model. */
 export const STORAGE_PROJECTIONS: readonly Projection[] = [
+  {
+    facets: ["decision"],
+    field: "restore.open",
+    reason:
+      "the model opens a restore once every reservation has a disposition and has no clock; storage also holds admissions for six minutes, so the replay asks at the end of those six minutes, and one millisecond earlier storage must still hold them",
+  },
+  {
+    facets: ["decision"],
+    field: "restore.open with a reservation nobody consumed",
+    reason:
+      "the model keeps such a reservation until it is abandoned; storage lets it expire before it reopens, so the replay asks at the last millisecond in which the reservation could still be consumed",
+  },
   {
     facets: ["state", "durable"],
     field: "attempt",

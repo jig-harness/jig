@@ -63,6 +63,8 @@ export interface GovernedSource {
   readonly scope: SourceScope;
   /** A new durable identity for one attempt. */
   readonly requestId: () => string;
+  /** Shared reset time from a provider's quota refusal. */
+  readonly quotaResetAtMs?: () => number | undefined;
   /** The budget units one page costs. */
   readonly pageCost?: number;
   readonly timeoutMs?: number;
@@ -146,22 +148,29 @@ export interface PageReader {
   page(request: PageRequest): Promise<ReadOutcome<SourcePage>>;
 }
 
+interface ReadOrigin {
+  readonly startedAtMs: number;
+  readonly authorityGeneration: number;
+}
+
 /**
  * Start one read of `subject`. All its pages share one deadline, and the scope
  * is verified before and after each of them: a source that left this Hub, or came back
- * under another authority generation, ends the read.
+ * under another authority generation, ends the read. A pull whose first page
+ * came in a batch keeps that evidence time and generation for its own reads.
  */
 export function startRead(
   source: GovernedSource,
   subject: SourceSubject,
   signal: AbortSignal | undefined,
+  origin?: ReadOrigin,
 ): PageReader {
   const { clock } = source.governed;
   const deadline = startDeadline(clock, {
     allowancesMs: [source.timeoutMs ?? READ_TIMEOUT_MS],
     ...(signal === undefined ? {} : { signal }),
   });
-  let generation: number | undefined;
+  let generation = origin?.authorityGeneration;
 
   /** The generation the source is served at, which no page may change. */
   async function verified(): Promise<ReadOutcome<number>> {
@@ -191,10 +200,12 @@ export function startRead(
   }
 
   return {
-    startedAtMs: clock.wallMs(),
+    startedAtMs: origin?.startedAtMs ?? clock.wallMs(),
     async page(request) {
       const served = await verified();
       if (!served.ok) return served;
+      const reset = source.quotaResetAtMs?.();
+      if (reset !== undefined) return unread("quota-wait", reset);
       let thrown: string | undefined;
       const call: CallRequest<SourceAnswer> = {
         key: source.key,

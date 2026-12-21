@@ -1,11 +1,12 @@
 import type { ViewerRowUpdate } from "@jig/protocol/contract";
-import { focusTarget, h, link, words } from "./dom.ts";
+import { closesOutside, focusTarget, h, link, words } from "./dom.ts";
 import { icon } from "./icons.ts";
 import type { LetterKeys } from "./keyboard.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import { diagnostic } from "./protocol.ts";
 import { lookupFilter } from "./query.ts";
 import { recordId } from "./record-presentation.ts";
+import { repoName } from "./repo.ts";
 import { relayHref } from "./routes.ts";
 import { type Destination, destinations } from "./shortcuts.ts";
 
@@ -56,18 +57,7 @@ export class SearchPalette {
     this.#showKeys();
     trigger.addEventListener("click", () => this.open());
     close.addEventListener("click", () => this.root.close());
-    this.root.addEventListener("click", (event) => {
-      if (event.target === this.root) {
-        const bounds = this.root.getBoundingClientRect();
-        if (
-          event.clientX < bounds.left ||
-          event.clientX > bounds.right ||
-          event.clientY < bounds.top ||
-          event.clientY > bounds.bottom
-        )
-          this.root.close();
-      }
-    });
+    closesOutside(this.root);
     this.root.addEventListener("close", () => {
       this.#cancel();
       this.#input.value = "";
@@ -143,7 +133,7 @@ export class SearchPalette {
     const more = h(
       "span",
       "",
-      "j / k Move through rows · g Go to · / Search · ? This window",
+      "j / k Move through rows · g Go to · / Search · e Choose an epic in Work · ? This window",
     );
     more.hidden = !letters.checked;
     letters.addEventListener("change", () => {
@@ -207,7 +197,9 @@ export class SearchPalette {
         relayHref("work", row.workId),
         "search-result",
       );
-      result.append(h("span", "mono", row.repoId, " · ", recordId(row)));
+      result.append(
+        h("span", "mono", repoName(row.repoId, true), " · ", recordId(row)),
+      );
       return h("li", "", result);
     });
     for (const epic of epicMatches) {

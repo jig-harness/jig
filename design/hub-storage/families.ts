@@ -33,6 +33,15 @@ export const EVENT_FAMILIES = {
     writers: ["OP-SRC-03", "OP-SRC-04", "OP-EXT-01", "OP-EXT-03"],
     readers: ["OP-ID-12"],
   },
+  "outbound-budget": {
+    name: "outbound-budget",
+    entity: "Registered outbound key, in the work partition",
+    binding: "Immutable registration",
+    body: "The start of the hour and the requests granted from its allowance so far",
+    bodyFields: ["windowStartAtMs", "grantedUnits"],
+    writers: ["OP-SRC-03", "OP-SRC-04", "OP-EXT-01", "OP-EXT-03"],
+    readers: ["OP-SRC-03", "OP-SRC-04", "OP-EXT-01", "OP-EXT-03"],
+  },
   "delivery-attempt": {
     name: "delivery-attempt",
     entity:
@@ -283,6 +292,24 @@ export const EVENT_FAMILIES = {
     ],
     writers: ["OP-SRC-08"],
     readers: ["OP-SRC-05", "OP-SRC-06", "OP-SRC-08"],
+  },
+  "source-binding": {
+    name: "source-binding",
+    entity: "Repository or tracker namespace, in the directory partition",
+    binding: "The owner's account or workspace, by its stable ID",
+    body: "One version of a source binding the hub keeps itself: the subject, the mode record linked to the version before it, and the operating-system actor",
+    bodyFields: ["subject", "record", "actor"],
+    writers: ["OP-ID-11"],
+    readers: ["OP-ID-11"],
+  },
+  "source-owner": {
+    name: "source-owner",
+    entity: "Forge account or tracker workspace, in the directory partition",
+    binding: "The owner's account or workspace, by its stable ID",
+    body: "The owner, the recovery epoch the operator last confirmed it in, and the operating-system actor",
+    bodyFields: ["owner", "recoveryEpoch", "actor"],
+    writers: ["OP-ID-11"],
+    readers: ["OP-ID-11"],
   },
   "chat-link": {
     name: "chat-link",

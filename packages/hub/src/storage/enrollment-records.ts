@@ -85,7 +85,14 @@ export interface StoredRevocation {
   readonly reason: RevocationReason;
 }
 
-type EventFamily = "join" | "enrollment" | "revocation" | "audit" | "viewer";
+type EventFamily =
+  | "join"
+  | "enrollment"
+  | "revocation"
+  | "audit"
+  | "viewer"
+  | "source-binding"
+  | "source-owner";
 
 function storedBody<T>(body: string, family: EventFamily): T {
   const value = parseStoredJson(body);
@@ -139,6 +146,29 @@ export const readJoin = (tx: Queries, joinId: string) =>
 
 export const readEnrollment = (tx: Queries, hostId: string) =>
   latestEvent<StoredEnrollment>(tx, "enrollment", hostId)?.record;
+
+/** Incarnation advances also increment the grant revision. Recover only
+ * through revisions that changed the incarnation and left the grant intact. */
+export function grantContinues(
+  tx: Queries,
+  { hostId, grantRevision }: { hostId: string; grantRevision: number },
+  originalRevision: bigint,
+): boolean {
+  if (originalRevision === BigInt(grantRevision)) return true;
+  return !!first(
+    tx,
+    sql`SELECT 1 FROM event_record AS original
+      WHERE original.p='directory' AND original.family='enrollment'
+        AND original.entity=${hostId} AND original.revision=${originalRevision}
+        AND original.revision<${grantRevision}
+        AND NOT EXISTS (
+          SELECT 1 FROM event_record AS e WHERE e.p=original.p AND e.family=original.family
+            AND e.entity=original.entity AND e.revision>original.revision AND e.revision<=${grantRevision}
+            AND json_remove(e.body,'$.boot','$.grantRevision')<>
+              json_remove(original.body,'$.boot','$.grantRevision')
+        )`,
+  );
+}
 
 /** The one revocation that ended this generation of the host's enrollment. */
 export function readRevocation(

@@ -12,6 +12,8 @@ import {
   test,
 } from "bun:test";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import {
   digestOfText,
   eventually,
@@ -32,6 +34,7 @@ import {
 import { startSuite, type Suite } from "./harness/suite.ts";
 import { signedBy } from "./hub-enrollment-fixture.ts";
 import { hex } from "./hub-offer-fixture.ts";
+import { DAY, releaseKey } from "./rolling-upgrade/files-fixture.ts";
 
 const SLOW = 60_000;
 const PATCH = "diff --git a/x b/x\n";
@@ -142,7 +145,7 @@ describe.skipIf(noIsolation)("the dispatcher's loop", () => {
       expect(launchesOf(world)).toEqual([[1, "settled"]]);
       expect(terminalOf(world)).toEqual(["released:completed"]);
       expect(world.leftovers()).toEqual([]);
-      expect(existsSync(world.slotFile)).toBe(false);
+      expect(world.slots()).toEqual([]);
     },
     SLOW,
   );
@@ -184,6 +187,30 @@ describe.skipIf(noIsolation)("the dispatcher's loop", () => {
   );
 
   test(
+    "an attempt that ends while the ledger is busy starts no agent",
+    async () => {
+      await using world = await openExecutionHost(suite, "busy");
+      writeFileSync(world.path("ledger-busy"), "");
+      const loop = world.start();
+      await loop.event("following");
+      await world.offer();
+      await eventually("the asked launch", () =>
+        world.calls().find(({ call }) => call === "perform"),
+      );
+      loop.child.kill("SIGTERM");
+      await loop.event("stopping");
+      rmSync(world.path("ledger-busy"));
+      await loop.ended(0);
+      expect(await loop.event("launch-refused")).toMatchObject({
+        state: "refused",
+      });
+      expect(agentLog(suite)).toEqual([]);
+      expect(terminalOf(world)).toEqual(["released:refused-before-launch"]);
+    },
+    SLOW,
+  );
+
+  test(
     "after kill -9 the attempt is given back and never started again",
     async () => {
       planAgent(suite, STAYS);
@@ -194,7 +221,7 @@ describe.skipIf(noIsolation)("the dispatcher's loop", () => {
       await agentEvent(suite, "staying");
       first.child.kill("SIGKILL");
       await first.child.exited;
-      expect(existsSync(world.slotFile)).toBe(true);
+      expect(world.slots()).toHaveLength(1);
       const second = world.start();
       expect(await second.event("recovered")).toMatchObject({
         workId: "work",
@@ -296,12 +323,11 @@ describe.skipIf(noIsolation)("the dispatcher's loop", () => {
       await using world = await openExecutionHost(suite, "withheld");
       const loop = world.start();
       await loop.event("following");
-      const offer = await world.offer({ evidence: 2 });
+      await world.offer({ evidence: 2 });
       expect(await loop.event("claim-refused")).toMatchObject({
         code: "stale-revision",
       });
-      const { streamSeq: _, ...served } = offer;
-      world.feed.push("work.offered", { ...served, evidenceRevision: 1 });
+      world.feed.amend({ evidenceRevision: 1 });
       await loop.event("released");
       expect(
         agentLog(suite).filter(({ event }) => event === "started"),
@@ -360,6 +386,75 @@ describe.skipIf(noIsolation)("the dispatcher's loop", () => {
         reason: expect.stringContaining("expects another release manifest"),
       });
       expect(terminalOf(world)).toEqual([]);
+    },
+    SLOW,
+  );
+
+  test.each([
+    ["with rolling upgrades", true, "reserved no step for this host"],
+    ["without them", false, "no rolling upgrade"],
+  ] as const)(
+    "a host tells a Hub %s what it runs, and works for it",
+    async (_which, isOn, answer) => {
+      const { root, freshness } = releaseKey();
+      const hubDigest = `sha256:${"b".repeat(64)}`;
+      const trust = { roots: [root], revocationMaxAgeMs: DAY };
+      await using world = await openExecutionHost(
+        suite,
+        `packages-${isOn}`,
+        {},
+        isOn
+          ? (dispatcher) => ({
+              ...{ trust, hubDigest, cleanStop: true },
+              compatible: new Set([dispatcher]),
+            })
+          : undefined,
+      );
+      if (isOn)
+        expect(
+          await world.hub.hub.addRolloutFiles({
+            ...{ trust, hubDigest, actor: "operator" },
+            files: [freshness([], world.clock.now())],
+          }),
+        ).toMatchObject({ ok: true });
+      world.reportPackages();
+      const loop = world.start();
+      const reported = await loop.event("packages-reported");
+      expect(reported).toMatchObject({
+        installed: {
+          harness: world.manifestDigest,
+          plugins: { "claude-code": expect.stringMatching(/^sha256:/) },
+        },
+        rollout: isOn
+          ? { generation: 0, step: null, selection: null, reservation: null }
+          : null,
+      });
+      const known = world.hub.hub.rolloutSnapshot()?.fleet;
+      expect(known?.map(({ installed }): unknown => installed)).toEqual(
+        isOn ? [reported.installed] : undefined,
+      );
+      await world.offer();
+      await loop.event("released");
+      expect(terminalOf(world)).toEqual(["released:completed"]);
+
+      const asked = Bun.spawn(
+        [
+          process.execPath,
+          "--no-env-file",
+          join(import.meta.dir, "../../packages/dispatcher/src/main.ts"),
+          "switch",
+          "--config",
+          world.configFile,
+        ],
+        { stdout: "pipe", stderr: "pipe" },
+      );
+      const [exitCode, stdout, stderr] = await Promise.all([
+        asked.exited,
+        asked.stdout.text(),
+        asked.stderr.text(),
+      ]);
+      expectSpawnExit({ exitCode, stdout, stderr }, 1, "dispatcher switch");
+      expect(stderr).toContain(answer);
     },
     SLOW,
   );
@@ -428,7 +523,7 @@ describe.skipIf(noIsolation)("the dispatcher's loop", () => {
   );
 
   test.skipIf(!hasUserManager)(
-    "the unit ends a process outside the harness before recovering the work",
+    "a process that the agent leaves behind is ended before the attempt goes on",
     async () => {
       planAgent(suite, { ...PICKUP, leaves: "an unmarked process" });
       await using world = await openExecutionHost(suite, "unit");
@@ -440,15 +535,12 @@ describe.skipIf(noIsolation)("the dispatcher's loop", () => {
       const { pid } = await eventually("a process in the unit", () =>
         world.calls().find(({ call }) => call === "unit-leftover"),
       );
-      expect(await unit.event("recovered")).toMatchObject({
-        attempt: 1,
-        phase: "launched",
-      });
+      await unit.event("ended");
       expect(isAlive(pid)).toBe(false);
       expect(isSleeping(sleep)).toBe(false);
       await unit.event("released");
-      expect(world.calls().map(({ call }) => call)).not.toContain("exited");
-      expect(terminalOf(world)).toEqual(["released:host-shutdown"]);
+      expect(launchesOf(world)).toEqual([[1, "settled"]]);
+      expect(terminalOf(world)).toEqual(["released:completed"]);
     },
     SLOW,
   );

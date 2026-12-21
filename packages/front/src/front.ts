@@ -8,8 +8,15 @@ import {
   type Server,
   type ServerResponse,
 } from "node:http";
+import {
+  isSignInPath,
+  OFFER_PATH,
+  type SignInOptions,
+  signInOffer,
+  signInStep,
+} from "./github-sign-in.ts";
 
-export interface FrontOptions {
+export interface FrontOptions extends SignInOptions {
   /** The Hub's `feed` listener. */
   readonly hubUrl: string;
   /** The address people open, which is also the Hub's `dashboardOrigin`. */
@@ -59,12 +66,18 @@ const DEVICE_HEADERS = ["sec-ch-ua-mobile", "user-agent"];
 const DEVICE_PATHS = ["/feed/work/publication/", "/feed/merge/"];
 const PAGE = new Set([
   "/",
+  "/apple-touch-icon.png",
   "/favicon.svg",
+  "/icon-192.png",
+  "/icon-512.png",
+  "/icon-maskable-512.png",
   "/license.third-party.txt",
+  "/manifest.webmanifest",
   "/manrope.ttf",
   "/relay.html",
   "/relay.js",
   "/styles.css",
+  "/sw.js",
 ]);
 /** They describe one connection, and the front has its own with the browser. */
 const CONNECTION = new Set(["connection", "keep-alive", "transfer-encoding"]);
@@ -188,6 +201,11 @@ export function serveThrough(
     // The page may have gone away while Tailscale was asked.
     if (reply.destroyed) return;
     if (!person) return answer(reply, 403, way.nobody);
+    const [asked = ""] = (incoming.url ?? "").split("?");
+    if (incoming.method === "POST" && isSignInPath(asked))
+      return signInStep(options, incoming, reply, asked, headers.origin);
+    if (incoming.method === "GET" && asked === OFFER_PATH)
+      return signInOffer(options, reply);
     const path = served(incoming.method, incoming.url);
     if (!path) return answer(reply, 404, "Not found.");
     return passOn(options, incoming, reply, path, headers, person);

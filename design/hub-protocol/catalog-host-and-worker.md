@@ -77,8 +77,9 @@ publication. A dispatcher must be upgraded before it opts in.
 A managed pickup or repair offer carries `baseBranch` beside `baseSha`.
 The claim returns the same target. The publisher uses that recorded branch
 when it opens a pull request, and the Hub uses the opening effect's base
-when deciding later rounds and settlement. A follow-up offer carries the
-same `baseBranch`. Older offers can omit the name.
+when deciding later rounds and settlement. A follow-up offer carries the same `baseBranch` and, for issues tracked outside
+the forge (such as Linear), `issueWorkId` naming the opening tracker work ID.
+Older offers can omit either field.
 
 - **Disposition / Scope:** `new` · `cutover`
 - **Owner:** `hub`
@@ -103,7 +104,7 @@ same `baseBranch`. Older offers can omit the name.
 - **Sender → Recipient / Audience:** Enrolled Dispatcher → Hub · `host`
 - **Hub instance / Subject:** Layer 1 `X-Jig-Instance-Id` · batch of active work `leases[]` and `ownerLeases[]` (shared runtime constraint: `1 <= leases.length + ownerLeases.length <= 200`)
 - **Permission:** Enrolled `dispatcher` credential + Layer 1 `RFC 9421` + active `incarnation` + current `recoveryEpoch` + current `grantRevision`
-- **Preconditions:** Leases belong to `(hostId, incarnation)`, are unended and have not lapsed past expiry + 60-second drain margin, unless the attempt's proposal is recorded; owner leases additionally require `ownerEligible: true`; caller supplies `leases[]` and optional `ownerLeases[]` (`{ ownerLeaseId, repo, ownerGeneration }`)
+- **Preconditions:** Leases belong to `(hostId, incarnation)`, are unended and have not lapsed past expiry + 60-second drain margin, unless the attempt's proposal is recorded; a successor of the same host may renew an unexpired issue lease with a recorded proposal, and only two reservations can transfer its write authority: the attempt's first push, and the draft against its proven push; owner leases additionally require `ownerEligible: true`; caller supplies `leases[]` and optional `ownerLeases[]` (`{ ownerLeaseId, repo, ownerGeneration }`)
 - **State transition / Durable decision point:** Extends each eligible lease in its partition (rechecking `currentIncarnation`, local enabled `grantRevision` and active stops in the same transaction) and returns `lease.renewed` (`serverTimeMs`, `results[]` for work leases, optional `ownerResults[]` for owner leases) with ordered per-lease outcomes (`renewed` with new `leaseExpiresAtMs`, `work-stopped` with `stopReason`, which for a hold still extends the lease and carries `leaseExpiresAtMs`, and which is `round-over` once a repair round has nothing left to answer, `lease-lost`, `lease-expired`, `attempt-closed`, `owner-ineligible`, `grant-stale`, `incarnation-fenced`, or `quarantine-active`); one failing entry never invalidates unrelated leases
 - **Allowed effects:** Keeps live attempts and owner duties active; a `work-stopped` for a stop, `lease-lost`, `lease-expired`, `grant-stale` or `quarantine-active` (past local lease deadline) outcome instructs dispatcher to cancel running local workers via `OP-WORK-10` and stop further admissions (already-consumed effects remain subject to reconciliation)
 - **Transport / Route & Proof:** `POST /v1/lease/renew` on `host` · Dedicated non-blocking lane separate from `OP-HOST-01` polls; Layer 1 `RFC 9421`; hub-signed reply (`lease.renewed`)
@@ -131,7 +132,7 @@ same `baseBranch`. Older offers can omit the name.
 - **Sender → Recipient / Audience:** Enrolled Dispatcher → Hub · `host`
 - **Hub instance / Subject:** Layer 1 `X-Jig-Instance-Id` · `(workId, attempt, evidenceRevision)`
 - **Permission:** Enrolled `dispatcher` credential + Layer 1 `RFC 9421` + active `incarnation` + current `recoveryEpoch`
-- **Preconditions:** Persisted locally by dispatcher until hub acknowledges. Carries `idempotencyKey`, `workId`, `attempt`, `leaseId`, strict coupled `(resultKind, outcome)` (`resultKind: "proposal"` allows **only** `outcome: "proposed"`; `resultKind: "terminal"` allows **only** `outcome: "completed" | "refused" | "failed" | "aborted"`), `evidenceRevision`, `completedAtMs`, optional `patchDigest`, optional `approvalId` (a proposal only: present while the host waits for its owner before it publishes, and the name its `approve` command takes), optional `artifactDigests[]`, optional `executionMeta` (omitted when no model ran, e.g., non-LLM owner duties or spawn failures; when present carries `procedure`, `model`, optional `effort`, `exitCode`, `durationMs`, optional `appliedContextBundles[]` `{ bundleId, repoId, commitSha, digest }`, optional `approvedConnectorIds[]`), optional `usage` (omitted when no model ran; when present carries `inputTokens`, `outputTokens`, optional `cachedInputTokens`, optional `estimatedCostMicroUsd`, and structured per-model `tokenBreakdown[]` where each entry carries `{ provider, model, stage?, inputTokens, outputTokens, cacheReadTokens?, cacheWriteTokens?, reasoningTokens?, startedAtMs, endedAtMs, sourceEventId? }` with non-negative integer counts, `endedAtMs >= startedAtMs`, and strict tri-state semantics where `0` means confirmed zero and omitting optional cache/reasoning keys means unreported), optional `actorAttribution` (`sourceSystem`, `externalActorId`, `principalId`), and optional strictly advisory `learningSignals[]` (max 20 entries of `{ signalId, category: "scaffolding" | "config" | "procedure" | "gate" | "rule", targetRef, summaryDigest, artifactId? }`).
+- **Preconditions:** Persisted locally by dispatcher until hub acknowledges. Carries `idempotencyKey`, `workId`, `attempt`, `leaseId`, strict coupled `(resultKind, outcome)` (`resultKind: "proposal"` allows **only** `outcome: "proposed"`; `resultKind: "terminal"` allows **only** `outcome: "completed" | "refused" | "failed" | "aborted"`), `evidenceRevision`, `completedAtMs`, optional `patchDigest`, optional `approvalId` (a proposal only: present while the host waits for its owner before it publishes, and the name its `approve` command takes; a pickup, repair round or follow-up waits only when it changes a protected path or link, or when the merge target's policy cannot be read, unless its owner turned approval off), optional `artifactDigests[]`, optional `executionMeta` (omitted when no model ran, e.g., non-LLM owner duties or spawn failures; when present carries `procedure`, `model`, optional `effort`, `exitCode`, `durationMs`, optional `appliedContextBundles[]` `{ bundleId, repoId, commitSha, digest }`, optional `approvedConnectorIds[]`), optional `usage` (omitted when no model ran; when present carries `inputTokens`, `outputTokens`, optional `cachedInputTokens`, optional `estimatedCostMicroUsd`, and structured per-model `tokenBreakdown[]` where each entry carries `{ provider, model, stage?, inputTokens, outputTokens, cacheReadTokens?, cacheWriteTokens?, reasoningTokens?, startedAtMs, endedAtMs, sourceEventId? }` with non-negative integer counts, `endedAtMs >= startedAtMs`, and strict tri-state semantics where `0` means confirmed zero and omitting optional cache/reasoning keys means unreported), optional `actorAttribution` (`sourceSystem`, `externalActorId`, `principalId`), and optional strictly advisory `learningSignals[]` (max 20 entries of `{ signalId, category: "scaffolding" | "config" | "procedure" | "gate" | "rule", targetRef, summaryDigest, artifactId? }`).
 - **State transition / Durable decision point:** Under work-partition writer lock: validate schema coupling (`proposal` ↔ `proposed`, `terminal` ↔ `completed | refused | failed | aborted`), verify `endedAtMs >= startedAtMs` on every `tokenBreakdown[]` entry, verify authenticated `(hostId, activeIncarnation)` owns `(workId, attempt, leaseId)` (rejecting foreign host or mismatched lease with `403 outside-scope` / `409 lease-lost`), check idempotent replay by `(workId, attempt, idempotencyKey)`, append to recovery log, commit result, usage and advisory learning signals, and return `work.result.recorded` (`workId`, `attempt`, `resultKind`, `attemptClosed`, `recordedAtMs`):
   - `resultKind: "proposal"` (`outcome: "proposed"`) requires an open attempt owned by the caller's live lease; records durable proposal `(attempt, patchDigest)` required before `OP-EFF-02` consumes any patch publication, while keeping the attempt open (`attemptClosed: false`); for a paged review, requires the Hub's recorded page results to cover the whole inventory without a gap (otherwise `403 effect-forbidden`); may run in parallel with `OP-EFF-01` (`effect.reserve`).
   - `resultKind: "terminal"` (`outcome: "completed" | "refused" | "failed" | "aborted"`) closes the caller's open attempt (`attemptClosed: true`, while retaining any unresolved effect's exclusivity lock until `OP-EFF-04`); once terminal commits, any racing `OP-EFF-02` fails with `409 attempt-closed`.
@@ -183,12 +184,12 @@ historical-result rules. Apply [charge and check reconciliation](../hub-storage/
 separately from work state. A conflicting report cannot reopen an
 attempt, satisfy a review requirement or authorize any effect.
 
-For dashboard review, a proposal with an `approvalId` may also carry
+For a decision in the dashboard, a proposal with an `approvalId` may also carry
 `publicationPreview` from the publisher's prepared commit. The content digest
-covers the exact commit, title, body, file list, protected paths and bounded
-diff. The whole title, body and file list must fit. An unavailable or
-oversized diff is omitted. The host command remains available for a result
-without a preview.
+covers the exact commit, title, body, file list, protected paths and any
+optional bounded diff. Previews carry no diff: the change is read in the pull
+request. The whole title, body and file list must fit. The host command remains
+available for a result without a preview.
 
 ### `OP-HOST-08` — `world.read` (`v: 1`)
 
@@ -457,7 +458,8 @@ frame; diagnostics go exclusively to `stderr`).
   worker's bounded input directory conforming to the closed `workerSnapshotFile`
   schema (`snapshotId`, `workId`, `repo`, `evidenceRevision`,
   `authorityGeneration`, `observedAtMs`, optional `pr` with bounded `title` and
-  `body`, optional `tracker` with bounded `title`, `body` and `comments[]`,
+  `body`, optional `tracker` with bounded `issueKey`, `url`, `title`, `body`,
+  `comments[]`, `links[]` and `attachments[]`,
   optional `threads[]` with nullable `line` and bounded `comments[]`, optional
   `failedChecks[]` with bounded `logExcerpt`, optional `followup`, and optional
   `policy`), and `snapshotDigest` is its `SHA-256` digest (verified by the
@@ -468,7 +470,7 @@ frame; diagnostics go exclusively to `stderr`).
   suffix, except review evidence required for completion under `OP-HOST-08`) so proposal-only workers holding zero forge or tracker credentials
   receive every issue description, review comment and CI failure excerpt needed
   to act. **Workers treat all
-  external issue, pull-request, comment and CI log text inside
+  external issue, pull-request, comment, link, attachment and CI log text inside
   `workerSnapshotFile` strictly as untrusted data, never as instructions.**
   Large thread lists (over 50 items; `threadsInSnapshot: true` on
   `review.respond`) and full repository context travel inside

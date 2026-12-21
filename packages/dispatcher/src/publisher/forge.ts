@@ -68,6 +68,7 @@ export function githubApi(api: string, repo: string, token: () => string) {
     path: string,
     body?: object,
     method = body ? "POST" : "GET",
+    signal?: AbortSignal,
   ): Promise<Answer> {
     // A token that cannot be read is the owner's to mend, not a lost answer.
     const bearer = `Bearer ${token()}`;
@@ -83,7 +84,9 @@ export function githubApi(api: string, repo: string, token: () => string) {
         },
         ...(body ? { body: JSON.stringify(body) } : {}),
         redirect: "manual",
-        signal: AbortSignal.timeout(DEADLINE_MS),
+        signal: signal
+          ? AbortSignal.any([signal, AbortSignal.timeout(DEADLINE_MS)])
+          : AbortSignal.timeout(DEADLINE_MS),
       });
       const chunks: Uint8Array[] = [];
       let size = 0;
@@ -129,7 +132,10 @@ export function githubForge(api: string, repo: string, token: () => string) {
     );
   }
 
-  async function find({ branch, baseBranch }: PullRequest) {
+  async function find(
+    { branch, baseBranch, body, title }: PullRequest,
+    mark?: string,
+  ) {
     const query = new URLSearchParams({
       state: "all",
       head: `${repo.split("/")[0]}:${branch}`,
@@ -139,14 +145,37 @@ export function githubForge(api: string, repo: string, token: () => string) {
     const pulls = readable(await ask(`/pulls?${query}`));
     if (!Array.isArray(pulls)) throw new Unanswered("GitHub sent no list");
     return pulls
+      .filter(
+        (pull) =>
+          !mark ||
+          (object(pull).title === title &&
+            object(pull).body === `${body}\n\n${mark}`),
+      )
       .map(shownPull)
       .find((shown) => shown && matches(shown, branch, baseBranch));
   }
 
+  async function create(pull: PullRequest): Promise<Opened> {
+    const { status, body } = await ask("/pulls", {
+      title: pull.title,
+      body: pull.body,
+      head: pull.branch,
+      base: pull.baseBranch,
+      draft: true,
+      maintainer_can_modify: false,
+    });
+    const shown = status === 201 ? shownPull(body) : undefined;
+    if (shown && matches(shown, pull.branch, pull.baseBranch))
+      return { kind: "open", shown };
+    if (status >= 400 && status < 500 && status !== 408)
+      return { kind: "refused", status };
+    throw new Unanswered(`GitHub answered ${status} to the pull request`);
+  }
+
   return {
     /** The branch a pull request of this repository goes to. */
-    async defaultBranch(): Promise<string> {
-      const found = object(readable(await ask("")));
+    async defaultBranch(signal?: AbortSignal): Promise<string> {
+      const found = object(readable(await ask("", undefined, "GET", signal)));
       const { full_name: name, default_branch: branch } = found;
       if (typeof name !== "string" || typeof branch !== "string" || !branch)
         throw new Unanswered("GitHub did not describe the repository");
@@ -174,10 +203,11 @@ export function githubForge(api: string, repo: string, token: () => string) {
 
     /** The pull request of this branch, whatever its state. */
     find,
+    create,
 
-    async roundComparison(prNumber: number) {
+    async roundComparison(prNumber: number, signal?: AbortSignal) {
       const { state, base, head } = object(
-        readable(await ask(`/pulls/${prNumber}`)),
+        readable(await ask(`/pulls/${prNumber}`, undefined, "GET", signal)),
       );
       const { ref: baseBranch, sha: baseSha } = object(base);
       const { ref: branch, sha: headSha, repo: source } = object(head);
@@ -204,22 +234,8 @@ export function githubForge(api: string, repo: string, token: () => string) {
     /** Open the draft, unless the branch already has a pull request. Throws
      * when the outcome is unknown. */
     async open(pull: PullRequest): Promise<Opened> {
-      const existing = await find(pull);
-      if (existing) return { kind: "open", shown: existing };
-      const { status, body } = await ask("/pulls", {
-        title: pull.title,
-        body: pull.body,
-        head: pull.branch,
-        base: pull.baseBranch,
-        draft: true,
-        maintainer_can_modify: false,
-      });
-      const shown = status === 201 ? shownPull(body) : undefined;
-      if (shown && matches(shown, pull.branch, pull.baseBranch))
-        return { kind: "open", shown };
-      if (status >= 400 && status < 500 && status !== 408)
-        return { kind: "refused", status };
-      throw new Unanswered(`GitHub answered ${status} to the pull request`);
+      const shown = await find(pull);
+      return shown ? { kind: "open", shown } : await create(pull);
     },
   };
 }

@@ -2,6 +2,7 @@
 // the remote: fetching a branch, and creating one or moving it on. It reads
 // no git configuration and runs no hook of this account or of an agent.
 import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -21,6 +22,8 @@ export const MOVED =
 /** And once there is another commit to merge. */
 export const BASE_MOVED =
   "The base branch moved while the round resolved its conflict";
+export const BASE_REWRITTEN =
+  "The base branch no longer contains the round's recorded base commit";
 /** The lines by which Git marks a conflict in a file, at each of these widths. */
 const markerOf = (widths: Iterable<number>) =>
   `^(${[...widths].map((n) => `<{${n}}|[|]{${n}}|={${n}}|>{${n}}`).join("|")})([[:space:]]|$)`;
@@ -29,6 +32,7 @@ const MARKER_WIDTH = 7;
 /** The widest one that a pattern of `git grep` can count. */
 const WIDEST = 255;
 const SHA = /^[0-9a-f]{40}$/;
+const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
 interface Ended {
   readonly code: number;
@@ -48,6 +52,8 @@ export interface CommitInput {
 export interface ChangedFile {
   readonly change: string;
   readonly path: string;
+  /** A symbolic link or a submodule, on either side of the change. */
+  readonly link?: true;
   /** Of a merge: whether Git left a conflict in the file, or merged it by
    * itself and the agent changed the outcome. */
   readonly merge?: "conflict" | "outside";
@@ -102,6 +108,7 @@ export function gitRepository(
     extra: Readonly<Record<string, string>> = {},
     timeout = LOCAL_MS,
     input = "",
+    signal?: AbortSignal,
   ): Promise<Ended> {
     const env = {
       PATH: process.env.PATH ?? "/usr/bin:/bin",
@@ -119,7 +126,13 @@ export function gitRepository(
       const running = run(
         "git",
         ["-c", "core.hooksPath=/dev/null", "-c", "gc.auto=0", ...args],
-        { env, timeout, maxBuffer: OUTPUT_BYTES, killSignal: "SIGKILL" },
+        {
+          env,
+          timeout,
+          maxBuffer: OUTPUT_BYTES,
+          killSignal: "SIGKILL",
+          signal,
+        },
       );
       // A command that reads nothing may be gone before this is written.
       running.child.stdin?.on("error", () => undefined).end(input);
@@ -150,7 +163,7 @@ export function gitRepository(
 
   /** The token reaches git in its environment, never in its arguments, and
    * goes to no address the remote redirects to. */
-  function remote(args: readonly string[]) {
+  function remote(args: readonly string[], signal?: AbortSignal) {
     const basic = Buffer.from(`x-access-token:${token()}`).toString("base64");
     return git(
       args,
@@ -162,7 +175,29 @@ export function gitRepository(
         GIT_CONFIG_VALUE_1: "false",
       },
       REMOTE_MS,
+      "",
+      signal,
     );
+  }
+
+  /** Parse `git --raw -z --no-renames` output into changed files with link
+   * marks from both old and new modes. */
+  function parseRawChanges(listed: string): ChangedFile[] {
+    const fields = listed.split("\0").filter(Boolean);
+    const files: ChangedFile[] = [];
+    for (let at = 0; at + 1 < fields.length; at += 2) {
+      // `:<old mode> <new mode> <old id> <new id> <status>`
+      const [before, after, , , change] = (fields[at] ?? "").split(" ");
+      const link = [before, after].some((mode) =>
+        /^:?(120000|160000)$/.test(mode ?? ""),
+      );
+      files.push({
+        change: change ?? "",
+        path: fields[at + 1] ?? "",
+        ...(link ? { link: true as const } : {}),
+      });
+    }
+    return files;
   }
 
   /** How two trees differ, by file. */
@@ -172,15 +207,11 @@ export function gitRepository(
       "-r",
       "-z",
       "--no-renames",
-      "--name-status",
+      "--raw",
       from,
       to,
     ]);
-    const fields = listed.split("\0").filter(Boolean);
-    const files: ChangedFile[] = [];
-    for (let at = 0; at + 1 < fields.length; at += 2)
-      files.push({ change: fields[at] ?? "", path: fields[at + 1] ?? "" });
-    return files;
+    return parseRawChanges(listed);
   }
 
   /** The widths of the conflict markers that Git writes into these files. */
@@ -271,9 +302,17 @@ export function gitRepository(
       );
     await requireResolved([head, base, tree], conflicts);
     const changed = await changes(own, tree);
-    const since = async (side: string) =>
-      new Set((await changes(side, tree)).map(({ path }) => path));
-    const [sinceHead, sinceBase] = [await since(head), await since(base)];
+    const [headChanges, baseChanges] = [
+      await changes(head, tree),
+      await changes(base, tree),
+    ];
+    const sinceHead = new Set(headChanges.map(({ path }) => path));
+    const sinceBase = new Set(baseChanges.map(({ path }) => path));
+    const links = new Set(
+      [...headChanges, ...baseChanges]
+        .filter(({ link }) => link)
+        .map(({ path }) => path),
+    );
     const sideOf = (path: string) => {
       if (sinceHead.has(path) === sinceBase.has(path)) return {};
       const side = sinceBase.has(path) ? "branch" : "base";
@@ -296,18 +335,56 @@ export function gitRepository(
         .map((path) => ({
           change: "=",
           path,
+          ...(links.has(path) ? { link: true as const } : {}),
           merge: "conflict" as const,
           ...sideOf(path),
         })),
-      ...changed.map((file) =>
-        conflicts.has(file.path)
-          ? { ...file, merge: "conflict" as const, ...sideOf(file.path) }
-          : { ...file, merge: "outside" as const },
-      ),
+      ...changed.map((file) => {
+        const link =
+          file.link || links.has(file.path) ? { link: true as const } : {};
+        return conflicts.has(file.path)
+          ? {
+              ...file,
+              ...link,
+              merge: "conflict" as const,
+              ...sideOf(file.path),
+            }
+          : { ...file, ...link, merge: "outside" as const };
+      }),
     ];
   }
 
+  /** Fetch one branch into `BASE` without checking any ancestor. */
+  async function fetchBase(baseBranch: string): Promise<void> {
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
+    await done(["init", "--quiet", "--bare", directory]);
+    const ref = `refs/heads/${baseBranch}`;
+    if ((await git(["check-ref-format", ref])).code !== 0)
+      throw new PublicationProblem(
+        "person",
+        "The base branch has no valid name",
+      );
+    const fetched = await remote([
+      "fetch",
+      "--quiet",
+      "--no-tags",
+      "--no-write-fetch-head",
+      url,
+      `+${ref}:${BASE}`,
+    ]);
+    if (fetched.code !== 0)
+      throw new Unanswered("The base branch could not be fetched");
+  }
+
+  /** The parents of a commit of this copy, in their order. */
+  async function parents(sha: string): Promise<readonly string[]> {
+    const line = await done(["rev-list", "--parents", "-n", "1", sha]);
+    return line.split(" ").slice(1);
+  }
+
   return {
+    fetchBase,
+
     /** Fetch the branch the attempt started from, and refuse a commit that it
      * does not contain. A round names why it ends when the branch is not at
      * exactly this commit any more. */
@@ -316,24 +393,7 @@ export function gitRepository(
       baseSha: string,
       moved?: string,
     ): Promise<void> {
-      mkdirSync(directory, { recursive: true, mode: 0o700 });
-      await done(["init", "--quiet", "--bare", directory]);
-      const ref = `refs/heads/${baseBranch}`;
-      if ((await git(["check-ref-format", ref])).code !== 0)
-        throw new PublicationProblem(
-          "person",
-          "The base branch has no valid name",
-        );
-      const fetched = await remote([
-        "fetch",
-        "--quiet",
-        "--no-tags",
-        "--no-write-fetch-head",
-        url,
-        `+${ref}:${BASE}`,
-      ]);
-      if (fetched.code !== 0)
-        throw new Unanswered("The base branch could not be fetched");
+      await fetchBase(baseBranch);
       if (moved !== undefined) {
         if ((await done(["rev-parse", BASE])) !== baseSha)
           throw new PublicationProblem("failed", moved);
@@ -345,6 +405,48 @@ export function gitRepository(
           "person",
           "The base branch does not contain the commit the attempt started from",
         );
+    },
+
+    /** Fetch a private snapshot so another round cannot change its policy ref. */
+    async roundBaseTip(branch: string, ancestor: string) {
+      const ref = `refs/jig/round/${randomUUID()}`;
+      try {
+        const fetched = await remote([
+          "fetch",
+          "--quiet",
+          "--no-tags",
+          "--no-write-fetch-head",
+          url,
+          `+refs/heads/${branch}:${ref}`,
+        ]);
+        if (fetched.code !== 0)
+          throw new Unanswered("The base branch could not be fetched");
+        const tip = await done(["rev-parse", ref]);
+        const contained = await git([
+          "merge-base",
+          "--is-ancestor",
+          ancestor,
+          tip,
+        ]);
+        if (
+          contained.code === 1 ||
+          (contained.code > 1 &&
+            (
+              await git(
+                ["cat-file", "--batch-check"],
+                {},
+                LOCAL_MS,
+                `${ancestor}\n`,
+              )
+            ).stdout.trim() === `${ancestor} missing`)
+        )
+          throw new PublicationProblem("failed", BASE_REWRITTEN);
+        if (contained.code !== 0)
+          throw new Unanswered("Git could not check the base branch history");
+        return tip;
+      } finally {
+        await done(["update-ref", "-d", ref]);
+      }
     },
 
     /** Whether the fetched base branch has undone a commit: by a later one that
@@ -429,20 +531,67 @@ export function gitRepository(
       }
     },
 
-    /** The parents of a commit of this copy, in their order. */
-    async parents(sha: string): Promise<readonly string[]> {
-      const line = await done(["rev-list", "--parents", "-n", "1", sha]);
-      return line.split(" ").slice(1);
+    parents,
+
+    /** The files changed by one commit relative to its first parent, or the
+     * empty tree for a root commit. */
+    async commitFiles(sha: string): Promise<ChangedFile[]> {
+      const [parent] = await parents(sha);
+      return changes(parent ?? EMPTY_TREE, sha);
     },
 
-    /** Read policy from the fetched base or a round's verified comparison. */
+    /** The raw file changes (preserving old and new link/submodule modes)
+     * across the last `count` first-parent commits ending at `sha`. */
+    async recentCommitFiles(
+      sha: string,
+      count: number,
+    ): Promise<ChangedFile[]> {
+      const listed = await done([
+        "log",
+        "-n",
+        String(count),
+        "--first-parent",
+        "-m",
+        "--root",
+        "-r",
+        "-z",
+        "--no-renames",
+        "--raw",
+        "--format=",
+        sha,
+      ]);
+      return parseRawChanges(listed);
+    },
+
+    /** Read policy from the fetched base or a round's verified comparison.
+     * Only a regular file blob counts: a symlink or submodule at the policy
+     * path returns undefined so protection fails closed. */
     async publicationPolicy(at = BASE) {
+      const entry = await git(["ls-tree", "-z", at, "--", ".config/jig.yaml"]);
+      if (entry.code !== 0 || !/^100(644|755) blob /.test(entry.stdout))
+        return undefined;
       const config = await git(["show", `${at}:.config/jig.yaml`]);
       return config.code === 0 ? config.stdout : undefined;
     },
 
     /** The paths changed from the head the person is reviewing. */
     publicationFiles: changes,
+
+    /** The files of a merge that are neither side's version whole, such as one
+     * that Git joined, or moved to where the other side renamed it. */
+    async joinedFiles(
+      head: string,
+      base: string,
+      merged: string,
+    ): Promise<ChangedFile[]> {
+      const sinceBase = new Map(
+        (await changes(base, merged)).map((file) => [file.path, file]),
+      );
+      return (await changes(head, merged)).flatMap((file) => {
+        const other = sinceBase.get(file.path);
+        return other ? [other.link ? { ...file, link: true } : file] : [];
+      });
+    },
 
     /** Show the committed change without running a repository diff driver. */
     async publicationDiff(baseSha: string, commit: string) {
@@ -459,9 +608,15 @@ export function gitRepository(
     },
 
     /** The commit a remote branch is at, or undefined when there is none. */
-    async head(branch: string): Promise<string | undefined> {
+    async head(
+      branch: string,
+      signal?: AbortSignal,
+    ): Promise<string | undefined> {
       const ref = `refs/heads/${branch}`;
-      const { code, stdout } = await remote(["ls-remote", "--refs", url, ref]);
+      const { code, stdout } = await remote(
+        ["ls-remote", "--refs", url, ref],
+        signal,
+      );
       if (code !== 0) throw new Unanswered("The remote branch cannot be read");
       const line = stdout.split("\n").find((one) => one.endsWith(`\t${ref}`));
       const sha = line?.split("\t")[0];

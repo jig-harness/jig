@@ -13,23 +13,19 @@ import {
   sourceLink,
   timestamp,
 } from "./dom.ts";
-import { isPhone } from "./device.ts";
+import { epicOfRow } from "./epic-progress.ts";
+import { MergeActions } from "./merge-actions.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import {
   currentApproval,
-  desktopCommand,
   type MergeStatus,
   mergeStatus,
 } from "./merge-evidence.ts";
-import {
-  mergeIdentity,
-  mergeImpact,
-  mergeProof,
-  mergeStanding,
-} from "./merge-detail.ts";
+import { mergeIdentity, mergeImpact, mergeProof } from "./merge-detail.ts";
 import { othersReady } from "./merge-order.ts";
+import { prose } from "./prose.ts";
 import { PublicationReview } from "./publication-review.ts";
-import { diagnostic } from "./protocol.ts";
+import { diagnostic, ViewerError } from "./protocol.ts";
 import { displayHost, visibleHosts } from "./query.ts";
 import {
   approvalSummary,
@@ -43,27 +39,13 @@ import {
   recordLinks,
   statusBadges,
 } from "./record-presentation.ts";
+import { repoName } from "./repo.ts";
 import { relayHref, type Route } from "./routes.ts";
 import type { WorkActions } from "./work-actions.ts";
+import { type TimeFact, tick, timeFacts } from "./work-time.ts";
 
 type Detail = WorkShowReply["payload"];
 type Extra = FeedReceiptGetReply["payload"] | FeedThreadGetReply["payload"];
-
-function commandFor(
-  state: LiveState,
-  row: ViewerRowUpdate,
-): string | undefined {
-  return desktopCommand(row, state.now, {
-    live:
-      state.phase === "live" &&
-      navigator.onLine &&
-      document.visibilityState === "visible",
-    phone: isPhone(),
-    canOperate:
-      state.authority?.principalKind === "human" &&
-      state.authority.capabilities.includes("work.operate"),
-  });
-}
 
 function extraSummary(item: Extra | undefined): string | undefined {
   if (!item) return undefined;
@@ -79,7 +61,7 @@ function extraDetails(extra: { item?: Extra; message?: string }): HTMLElement {
     "div",
     "extra-detail",
     h("strong", "", extraSummary(item) ?? message ?? "Loading detail…"),
-    item?.summary && h("p", "", item.summary),
+    item?.summary && prose(item.summary),
     item && "recordedAtMs" in item ? timestamp(item.recordedAtMs) : undefined,
   );
 }
@@ -116,8 +98,10 @@ function elsewhere(
     add("View in Work →", relayHref("work", row.workId));
   else if (state.view?.listed === undefined && inMergeQueue(status))
     add("View in Merge →", relayHref("merge", row.workId));
-  if (row.epicId && route.section !== "epic")
-    add("Epic progress →", relayHref("epic", undefined, row.epicId));
+  const epic =
+    route.section !== "epic" && epicOfRow(row, state.view?.rows.values() ?? []);
+  if (epic)
+    add(`Epic ${[...new Set([epic.key, epic.name])].join(" ")} →`, epic.href);
   links.hidden = links.childElementCount === 0;
   return links;
 }
@@ -128,17 +112,14 @@ function recordIntroduction(
   status: MergeStatus,
   state: LiveState,
 ): HTMLElement {
+  const host = hostText(row, state);
   return h(
     "div",
     "detail-intro",
     h(
       "div",
       "detail-identity",
-      h(
-        "span",
-        "eyebrow",
-        [row.repoId, hostText(row, state)].filter(Boolean).join(" · "),
-      ),
+      h("span", "eyebrow", repoName(row.repoId), host && ` · ${host}`),
       h(
         "span",
         "record-identity",
@@ -207,24 +188,36 @@ function sizeOf({ additions, deletions }: ViewerRowUpdate) {
 const STEADY_MS = 150;
 const steady = () => new Promise((resolve) => setTimeout(resolve, STEADY_MS));
 
+/** Whether two reads describe one version of an item. */
+function sameVersion(row: ViewerRowUpdate, other: ViewerRowUpdate): boolean {
+  return (
+    row.repoId === other.repoId &&
+    row.evidenceRevision === other.evidenceRevision &&
+    row.state === other.state &&
+    row.updatedAtMs === other.updatedAtMs &&
+    row.closedAtMs === other.closedAtMs
+  );
+}
+
 export class WorkDetail {
   readonly root = h("aside", "work-detail");
   readonly #body = h("div", "detail-body");
   readonly #viewer: LiveViewer;
   readonly #actions: WorkActions;
+  readonly #merge: MergeActions;
   readonly #publication: PublicationReview;
   #show: Detail | undefined;
   #extra: { key: string; item?: Extra; message?: string } | undefined;
   #showSignal: AbortController | undefined;
   #extraSignal: AbortController | undefined;
   #message: string | undefined;
-  #copyStatus = "";
   /** Which of the closed facts a person has opened, kept as records change. */
   readonly #opened = new Set<string>();
   #state: LiveState;
   #route: Route = { section: "work" };
   #pick = "";
   #id: string | undefined;
+  #leftFeed = false;
   /** When the last details were asked for. */
   #asked = Number.NEGATIVE_INFINITY;
   #key = "";
@@ -232,9 +225,15 @@ export class WorkDetail {
   constructor(viewer: LiveViewer, actions: WorkActions) {
     this.#viewer = viewer;
     this.#actions = actions;
+    this.#merge = new MergeActions(viewer);
     this.#publication = new PublicationReview(viewer);
     this.#body.tabIndex = -1;
-    this.root.append(this.#body, this.#publication.root, actions.root);
+    this.root.append(
+      this.#body,
+      this.#publication.root,
+      actions.root,
+      this.#merge.dialog,
+    );
     this.#state = viewer.state;
     this.root.tabIndex = -1;
     this.root.setAttribute("aria-label", "Work details");
@@ -249,40 +248,63 @@ export class WorkDetail {
     pick = "Pull request",
   ): void {
     const id = route.workId ?? defaultId;
-    const changed =
-      id !== this.#id ||
-      state.dataVersion !== this.#state.dataVersion ||
-      state.scopeEpoch !== this.#state.scopeEpoch;
+    const changed = this.#forget(state, id, route.section === "merge");
     const connected = state.phase === "live" && this.#state.phase !== "live";
-    if (changed) {
-      this.#show = undefined;
-      this.#extra = undefined;
-      this.#message = undefined;
-      this.#copyStatus = "";
-    }
     this.#state = state;
     this.#route = route;
     this.#pick = pick;
     this.#id = id;
-    if (changed || (state.phase !== "live" && this.#showSignal))
-      this.#cancelReads();
-    if (state.phase !== "live") {
-      this.#copyStatus = "";
-      this.#extraSignal?.abort();
-      this.#extraSignal = undefined;
-      if (this.#extra && !this.#extra.item) this.#extra = undefined;
-    }
-    if (id && state.phase === "live" && (changed || connected))
-      this.#request(id);
+    this.#updateReads(id, changed, connected);
     this.#render();
     const committed = id ? state.view?.rows.get(id) : undefined;
-    this.#actions.update(state, committed);
+    this.#actions.update(
+      state,
+      route.section !== "merge" ? committed : undefined,
+    );
     this.#publication.update(state, route, committed?.workId);
+  }
+
+  /** Drops what a change makes stale, and says whether anything changed. */
+  #forget(state: LiveState, id: string | undefined, follow: boolean): boolean {
+    const moved =
+      id !== this.#id || state.scopeEpoch !== this.#state.scopeEpoch;
+    const changed = moved || state.dataVersion !== this.#state.dataVersion;
+    const row = id ? state.view?.rows.get(id) : undefined;
+    const previous = id ? this.#state.view?.rows.get(id) : undefined;
+    // Keep an item opened by a direct link readable. Once its feed row
+    // disappears, wait for that row to return before asking again.
+    // Merge follows its pull request after a merge takes it out of the feed.
+    this.#leftFeed =
+      !follow && !moved && !row && (this.#leftFeed || previous !== undefined);
+    const shown = this.#show?.row;
+    if (
+      moved ||
+      this.#leftFeed ||
+      (row && shown && !sameVersion(row, shown)) ||
+      (row && previous && row.reason !== previous.reason)
+    )
+      this.#show = undefined;
+    if (changed) {
+      this.#extra = undefined;
+      this.#message = undefined;
+    }
+    return changed;
+  }
+
+  #updateReads(id: string | undefined, changed: boolean, connected: boolean) {
+    if (changed) this.#cancelReads();
+    if (this.#state.phase === "live") {
+      if (id && !this.#leftFeed && (changed || connected)) this.#request(id);
+      return;
+    }
+    this.#cancelReads();
+    if (this.#extra && !this.#extra.item) this.#extra = undefined;
   }
 
   dispose(): void {
     this.#cancelReads();
     this.#actions.dispose();
+    this.#merge.dispose();
     this.#publication.dispose();
   }
 
@@ -308,18 +330,14 @@ export class WorkDetail {
         if (controller.signal.aborted) return;
         this.#showSignal = undefined;
         const row = this.#state.view?.rows.get(id);
-        if (
-          !row ||
-          (row.repoId === show.row.repoId &&
-            row.evidenceRevision === show.row.evidenceRevision)
-        ) {
-          this.#show = show;
-        }
+        if (!row || sameVersion(row, show.row)) this.#show = show;
         this.#render();
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return;
         this.#showSignal = undefined;
+        if (error instanceof ViewerError && error.code === "not-found")
+          this.#show = undefined;
         this.#message = diagnostic(error, "Work details unavailable.");
         this.#render();
       });
@@ -413,53 +431,6 @@ export class WorkDetail {
     return area;
   }
 
-  #mergeCommand(command: string, row: ViewerRowUpdate): HTMLElement {
-    const preview = h("code", "command-text", command);
-    const copy = button("Copy command", "button primary");
-    copy.dataset.focus = "copy-merge";
-    const feedback = h("p", "muted", this.#copyStatus);
-    feedback.setAttribute("role", "status");
-    const permitted = () => {
-      const state = this.#viewer.state;
-      const current = state.view?.rows.get(row.workId);
-      return (
-        current &&
-        current.evidenceRevision === row.evidenceRevision &&
-        commandFor(state, current) === command
-      );
-    };
-    copy.addEventListener("click", () => {
-      if (!permitted()) return;
-      const selected = () => {
-        if (!permitted() || !preview.isConnected) return;
-        const range = document.createRange();
-        range.selectNodeContents(preview);
-        const selection = document.getSelection();
-        selection?.removeAllRanges();
-        selection?.addRange(range);
-        this.#copyStatus = "Command selected for copying.";
-        feedback.textContent = this.#copyStatus;
-      };
-      if (!navigator.clipboard) {
-        selected();
-        return;
-      }
-      void navigator.clipboard.writeText(command).then(() => {
-        if (!permitted() || !preview.isConnected) return;
-        this.#copyStatus = "Command copied.";
-        feedback.textContent = this.#copyStatus;
-      }, selected);
-    });
-    return h(
-      "section",
-      "desktop-command",
-      h("h3", "eyebrow", "Merge command"),
-      preview,
-      copy,
-      feedback,
-    );
-  }
-
   #heading(): HTMLElement {
     const { section, workId, epicId } = this.#route;
     // These have an item open beside their list, and nothing to close.
@@ -476,8 +447,8 @@ export class WorkDetail {
   }
 
   /** A fact under its name, open once a person asks for it. */
-  #fold(name: string, value: string, note: string): HTMLElement {
-    const summary = h("summary", "", `${name} · ${value}`);
+  #fold({ name, time, note }: TimeFact): HTMLElement {
+    const summary = h("summary", "", `${name} · `, time);
     summary.dataset.focus = `fold-${name}`;
     const fold = h("details", "detail-fold", summary, h("p", "muted", note));
     fold.open = this.#opened.has(name);
@@ -488,30 +459,15 @@ export class WorkDetail {
     return fold;
   }
 
-  /** What the design has a place for and no Hub reports yet. */
-  #unreported(row: ViewerRowUpdate): HTMLElement[] {
-    return [
-      ...(row.hostId
-        ? [
-            this.#fold(
-              "Time since pickup",
-              "Unknown",
-              "The Hub does not report when work was picked up, or how long it was active, stalled or waiting.",
-            ),
-          ]
-        : []),
-    ];
-  }
-
   /** A pull request as Merge shows it. Its history is a step away in Work. */
   #renderPull(
     row: ViewerRowUpdate,
     status: MergeStatus,
-    command: string | undefined,
     committed: boolean,
   ): void {
     const state = this.#state;
     const ready = status === "ready";
+    const host = hostText(row, state);
     const approval = approvalSummary(row, state, committed);
     const approved = approval?.textContent === approvedByForge;
     replaceWithFocus(
@@ -522,20 +478,11 @@ export class WorkDetail {
           "div",
           "detail-identity merge-pick eyebrow",
           h("span", "", this.#pick),
-          h(
-            "span",
-            "",
-            [hostText(row, state), row.repoId].filter(Boolean).join(" · "),
-          ),
+          h("span", "", host && `${host} · `, repoName(row.repoId)),
         ),
         h("h2", "", row.title ?? recordId(row)),
         mergeIdentity(row),
-        mergeStanding(
-          row,
-          status,
-          approved,
-          command ? this.#mergeCommand(command, row) : undefined,
-        ),
+        this.#merge.root,
         ready ? mergeProof(row, approved) : undefined,
         ready && approved ? undefined : approval,
         sizeOf(row),
@@ -557,21 +504,11 @@ export class WorkDetail {
   #renderRecord(
     row: ViewerRowUpdate,
     status: MergeStatus,
-    command: string | undefined,
     committed: boolean,
   ): void {
     const heading = this.#heading();
-    if (this.#route.section === "merge" && !inMergeQueue(status)) {
-      replaceWithFocus(
-        this.#body,
-        heading,
-        notice("This pull request has left the merge queue."),
-        link("View in Work", relayHref("work", row.workId), "button subtle"),
-      );
-      return;
-    }
     if (this.#route.section === "merge") {
-      this.#renderPull(row, status, command, committed);
+      this.#renderPull(row, status, committed);
       return;
     }
     const detail = this.#show;
@@ -580,7 +517,7 @@ export class WorkDetail {
       recordIntroduction(row, this.#route, status, this.#state),
       recordFacts(row, this.#state, committed, detail),
       ...[sizeOf(row)].filter((line) => line !== undefined),
-      ...this.#unreported(row),
+      ...timeFacts(row, this.#state.now).map((fact) => this.#fold(fact)),
       linkedRecords(row),
     ];
     if (detail?.approvalHistory)
@@ -603,6 +540,7 @@ export class WorkDetail {
     const id = this.#id;
     this.root.hidden = !id;
     if (!id) {
+      this.#merge.update(this.#state, undefined);
       this.#body.replaceChildren();
       this.#key = "";
       return;
@@ -611,10 +549,17 @@ export class WorkDetail {
     const fromFeed = state.view?.rows.get(id);
     const row = fromFeed ?? (state.view ? this.#show?.row : undefined);
     const status = row ? mergeStatus(row, state.now) : undefined;
-    const command =
-      fromFeed && this.#route.section === "merge"
-        ? commandFor(state, fromFeed)
-        : undefined;
+    this.#merge.update(
+      state,
+      this.#route.section === "merge" && row?.prNumber !== undefined
+        ? {
+            workId: row.workId,
+            repoId: row.repoId,
+            prNumber: row.prNumber,
+            url: row.url ?? null,
+          }
+        : undefined,
+    );
     const approval = row && currentApproval(row);
     const key = JSON.stringify([
       id,
@@ -627,16 +572,18 @@ export class WorkDetail {
       this.#pick,
       status,
       this.#affected(row),
-      command,
       (approval?.expiresAtMs ?? 0) > state.now,
       this.#show,
       this.#extra,
       this.#message,
       !!this.#showSignal,
     ]);
-    if (key === this.#key) return;
+    if (key === this.#key) {
+      tick(this.#body, state.now);
+      return;
+    }
     this.#key = key;
-    if (row) this.#renderRecord(row, status, command, fromFeed !== undefined);
+    if (row) this.#renderRecord(row, status, fromFeed !== undefined);
     else {
       const message =
         this.#message ??

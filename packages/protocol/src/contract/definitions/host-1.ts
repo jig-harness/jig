@@ -53,6 +53,10 @@ export const hostPart1 = {
           minItems: 1,
           maxItems: 16,
         }),
+        // Opening tracker work ID for issues tracked outside the forge (e.g. Linear).
+        issueWorkId: Type.Optional(
+          Type.Ref("common.schema.json#/$defs/subjectId"),
+        ),
       },
       { additionalProperties: false },
     ),
@@ -837,6 +841,13 @@ export const hostPart1 = {
     },
     { additionalProperties: false },
   ),
+  unplacedWorkSample: Type.Object(
+    {
+      workId: Type.Ref("common.schema.json#/$defs/subjectId"),
+      reason: Type.String({ minLength: 1, maxLength: 256 }),
+    },
+    { additionalProperties: false },
+  ),
   hostStatusRequest: Type.Object(
     {
       kind: Type.Literal("host.status"),
@@ -855,6 +866,11 @@ export const hostPart1 = {
           degraded: Type.Boolean(),
           accountWalls: Type.Optional(
             Type.Array(Type.Ref("#/$defs/accountWallSample"), { maxItems: 32 }),
+          ),
+          unplacedWork: Type.Optional(
+            Type.Array(Type.Ref("#/$defs/unplacedWorkSample"), {
+              maxItems: 32,
+            }),
           ),
           appliedConfigRevision: Type.Optional(
             Type.Ref("common.schema.json#/$defs/nonNegSeq"),

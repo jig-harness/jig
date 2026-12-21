@@ -1,5 +1,6 @@
+import { mergeReadFingerprint } from "@jig/protocol/merge-readiness";
 // The extra fields of the governed pull read. Head checks, mergeability and
-// default-branch policy are selected in the same response as the pull.
+// base-branch policy are selected in the same response as the pull.
 import type {
   MergePolicy,
   PullCheck,
@@ -10,7 +11,7 @@ import { object } from "../server/wire.ts";
 import { checkRun, commitStatus } from "./github-facts.ts";
 import { reviewedHead, type ReviewWitness } from "./github-review-witness.ts";
 import { members, wholeList } from "./graphql.ts";
-import { commitSha, instantMs, text, type Json } from "./values.ts";
+import { commitSha, instantMs, stableId, text, type Json } from "./values.ts";
 
 function strings(value: unknown): readonly string[] | undefined {
   return Array.isArray(value) &&
@@ -116,7 +117,13 @@ function dashboardMerge(root: Json): Pick<MergePolicy, "dashboardMerge"> {
   const paths =
     merge?.protected_paths === undefined ? [] : strings(merge.protected_paths);
   if (!paths || paths.length > 200) return {};
-  return { dashboardMerge: { protectedGlobs: paths, checkRequired: true } };
+  return {
+    dashboardMerge: {
+      protectedGlobs: paths,
+      checkRequired: merge?.check !== "none",
+      whenReady: merge?.when_ready === true,
+    },
+  };
 }
 
 function settings(value: unknown): Omit<MergePolicy, "revision"> | undefined {
@@ -278,7 +285,11 @@ export function readReadiness(
   const mergeable = pull.mergeable;
   const parsedPolicy = readPolicy(policy);
   const mergeSha = commitSha(object(pull.mergeCommit)?.oid);
+  const repositoryId = stableId(object(pull.headRepository)?.databaseId);
+  const name = text(pull.headRefName, 256);
   return {
+    ...(repositoryId && name ? { headBranch: { name, repositoryId } } : {}),
+    fingerprint: mergeReadFingerprint(pull),
     threadsComplete: completeThreads(pull.reviewThreads),
     checks: rollup === null ? [] : checks.complete ? checks.values : null,
     policy: parsedPolicy,

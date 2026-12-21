@@ -4,12 +4,17 @@
   "title": "Hosted Hub Protocol Boundary 6: Unified Effect Admission, Settlement, Escalation and Admin Resolution",
   "$defs": {
     "effectKind": {
-      "type": "string",
-      "enum": ["launch", "git.push", "forge.write", "tracker.write", "pr.merge"]
+      "enum": [
+        "launch",
+        "git.push",
+        "forge.write",
+        "tracker.write",
+        "pr.merge"
+      ],
+      "type": "string"
     },
     "launchTarget": {
       "type": "object",
-      "additionalProperties": false,
       "required": [
         "workflow",
         "model",
@@ -18,7 +23,6 @@
       ],
       "properties": {
         "workflow": {
-          "type": "string",
           "enum": [
             "pickup",
             "conflict.resolve",
@@ -26,12 +30,18 @@
             "ci.repair",
             "followup.execute",
             "owner.duty"
-          ]
+          ],
+          "type": "string"
         },
         "model": {
           "type": "string",
           "minLength": 1,
           "maxLength": 128
+        },
+        "runnerChoice": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
         },
         "workspaceDigest": {
           "$ref": "common.schema.json#/$defs/sha256Digest"
@@ -43,6 +53,7 @@
           "$ref": "#/$defs/reviewAssignment"
         }
       },
+      "additionalProperties": false,
       "dependentSchemas": {
         "reviewAssignment": {
           "properties": {
@@ -55,7 +66,6 @@
     },
     "reviewAssignment": {
       "type": "object",
-      "additionalProperties": false,
       "required": [
         "inventoryDigest",
         "offset",
@@ -99,6 +109,7 @@
           ]
         }
       },
+      "additionalProperties": false,
       "oneOf": [
         {
           "properties": {
@@ -125,7 +136,6 @@
     },
     "reviewPageResult": {
       "type": "object",
-      "additionalProperties": false,
       "required": ["assignmentDigest", "resultDigest"],
       "properties": {
         "assignmentDigest": {
@@ -134,11 +144,11 @@
         "resultDigest": {
           "$ref": "common.schema.json#/$defs/sha256Digest"
         }
-      }
+      },
+      "additionalProperties": false
     },
     "gitPushTarget": {
       "type": "object",
-      "additionalProperties": false,
       "required": [
         "repo",
         "branch",
@@ -169,11 +179,11 @@
         "publicationDecisionId": {
           "$ref": "common.schema.json#/$defs/idToken"
         }
-      }
+      },
+      "additionalProperties": false
     },
     "forgePrOpenTarget": {
       "type": "object",
-      "additionalProperties": false,
       "required": [
         "action",
         "repo",
@@ -185,6 +195,7 @@
       ],
       "properties": {
         "action": {
+          "type": "string",
           "const": "pr-open"
         },
         "repo": {
@@ -205,7 +216,8 @@
         "bindingAuthorityGeneration": {
           "$ref": "common.schema.json#/$defs/posSeq"
         }
-      }
+      },
+      "additionalProperties": false
     },
     "forgePrWriteTarget": {
       "type": "object",
@@ -256,7 +268,6 @@
     },
     "forgeRerunChecksTarget": {
       "type": "object",
-      "additionalProperties": false,
       "required": [
         "action",
         "repo",
@@ -269,6 +280,7 @@
       ],
       "properties": {
         "action": {
+          "type": "string",
           "const": "rerun-checks"
         },
         "repo": {
@@ -299,7 +311,8 @@
         "bindingAuthorityGeneration": {
           "$ref": "common.schema.json#/$defs/posSeq"
         }
-      }
+      },
+      "additionalProperties": false
     },
     "forgeWriteTarget": {
       "oneOf": [
@@ -318,7 +331,6 @@
       "oneOf": [
         {
           "type": "object",
-          "additionalProperties": false,
           "required": [
             "sourceInstanceId",
             "itemId",
@@ -335,6 +347,7 @@
               "$ref": "common.schema.json#/$defs/subjectId"
             },
             "action": {
+              "type": "string",
               "const": "assign"
             },
             "assignee": {
@@ -346,11 +359,11 @@
             "bindingAuthorityGeneration": {
               "$ref": "common.schema.json#/$defs/posSeq"
             }
-          }
+          },
+          "additionalProperties": false
         },
         {
           "type": "object",
-          "additionalProperties": false,
           "required": [
             "sourceInstanceId",
             "itemId",
@@ -367,6 +380,7 @@
               "$ref": "common.schema.json#/$defs/subjectId"
             },
             "action": {
+              "type": "string",
               "const": "state-transition"
             },
             "targetState": {
@@ -380,11 +394,11 @@
             "bindingAuthorityGeneration": {
               "$ref": "common.schema.json#/$defs/posSeq"
             }
-          }
+          },
+          "additionalProperties": false
         },
         {
           "type": "object",
-          "additionalProperties": false,
           "required": [
             "sourceInstanceId",
             "itemId",
@@ -401,16 +415,17 @@
               "$ref": "common.schema.json#/$defs/subjectId"
             },
             "action": {
+              "type": "string",
               "const": "label-set"
             },
             "labels": {
               "type": "array",
-              "maxItems": 64,
               "items": {
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 64
-              }
+              },
+              "maxItems": 64
             },
             "bodyDigest": {
               "$ref": "common.schema.json#/$defs/sha256Digest"
@@ -418,11 +433,11 @@
             "bindingAuthorityGeneration": {
               "$ref": "common.schema.json#/$defs/posSeq"
             }
-          }
+          },
+          "additionalProperties": false
         },
         {
           "type": "object",
-          "additionalProperties": false,
           "required": [
             "sourceInstanceId",
             "itemId",
@@ -438,6 +453,7 @@
               "$ref": "common.schema.json#/$defs/subjectId"
             },
             "action": {
+              "type": "string",
               "const": "comment"
             },
             "bodyDigest": {
@@ -446,11 +462,11 @@
             "bindingAuthorityGeneration": {
               "$ref": "common.schema.json#/$defs/posSeq"
             }
-          }
+          },
+          "additionalProperties": false
         },
         {
           "type": "object",
-          "additionalProperties": false,
           "required": [
             "sourceInstanceId",
             "itemId",
@@ -467,6 +483,7 @@
               "$ref": "common.schema.json#/$defs/subjectId"
             },
             "action": {
+              "type": "string",
               "const": "create-followup"
             },
             "titleDigest": {
@@ -480,23 +497,23 @@
             },
             "labels": {
               "type": "array",
-              "maxItems": 64,
               "items": {
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 64
-              }
+              },
+              "maxItems": 64
             },
             "bindingAuthorityGeneration": {
               "$ref": "common.schema.json#/$defs/posSeq"
             }
-          }
+          },
+          "additionalProperties": false
         }
       ]
     },
     "prMergeTarget": {
       "type": "object",
-      "additionalProperties": false,
       "required": [
         "repo",
         "prNumber",
@@ -521,13 +538,14 @@
           "$ref": "common.schema.json#/$defs/gitSha40"
         },
         "mergeMethod": {
-          "type": "string",
-          "enum": ["squash", "merge", "rebase"]
+          "enum": ["squash", "merge", "rebase"],
+          "type": "string"
         },
         "bindingAuthorityGeneration": {
           "$ref": "common.schema.json#/$defs/posSeq"
         }
-      }
+      },
+      "additionalProperties": false
     },
     "effectTarget": {
       "oneOf": [
@@ -556,13 +574,14 @@
     },
     "effectReserveRequest": {
       "type": "object",
-      "additionalProperties": false,
       "required": ["kind", "v", "id", "payload"],
       "properties": {
         "kind": {
+          "type": "string",
           "const": "effect.reserve"
         },
         "v": {
+          "type": "number",
           "const": 1
         },
         "id": {
@@ -572,7 +591,6 @@
           "oneOf": [
             {
               "type": "object",
-              "additionalProperties": false,
               "required": [
                 "idempotencyKey",
                 "workId",
@@ -604,6 +622,7 @@
                   "$ref": "common.schema.json#/$defs/posSeq"
                 },
                 "effectKind": {
+                  "type": "string",
                   "const": "launch"
                 },
                 "effectDigest": {
@@ -618,11 +637,11 @@
                 "target": {
                   "$ref": "#/$defs/launchTarget"
                 }
-              }
+              },
+              "additionalProperties": false
             },
             {
               "type": "object",
-              "additionalProperties": false,
               "required": [
                 "idempotencyKey",
                 "workId",
@@ -654,6 +673,7 @@
                   "$ref": "common.schema.json#/$defs/posSeq"
                 },
                 "effectKind": {
+                  "type": "string",
                   "const": "git.push"
                 },
                 "effectDigest": {
@@ -668,11 +688,11 @@
                 "target": {
                   "$ref": "#/$defs/gitPushTarget"
                 }
-              }
+              },
+              "additionalProperties": false
             },
             {
               "type": "object",
-              "additionalProperties": false,
               "required": [
                 "idempotencyKey",
                 "workId",
@@ -704,6 +724,7 @@
                   "$ref": "common.schema.json#/$defs/posSeq"
                 },
                 "effectKind": {
+                  "type": "string",
                   "const": "forge.write"
                 },
                 "effectDigest": {
@@ -718,11 +739,11 @@
                 "target": {
                   "$ref": "#/$defs/forgeWriteTarget"
                 }
-              }
+              },
+              "additionalProperties": false
             },
             {
               "type": "object",
-              "additionalProperties": false,
               "required": [
                 "idempotencyKey",
                 "workId",
@@ -754,6 +775,7 @@
                   "$ref": "common.schema.json#/$defs/posSeq"
                 },
                 "effectKind": {
+                  "type": "string",
                   "const": "tracker.write"
                 },
                 "effectDigest": {
@@ -768,11 +790,11 @@
                 "target": {
                   "$ref": "#/$defs/trackerWriteTarget"
                 }
-              }
+              },
+              "additionalProperties": false
             },
             {
               "type": "object",
-              "additionalProperties": false,
               "required": [
                 "idempotencyKey",
                 "workId",
@@ -804,6 +826,7 @@
                   "$ref": "common.schema.json#/$defs/posSeq"
                 },
                 "effectKind": {
+                  "type": "string",
                   "const": "pr.merge"
                 },
                 "effectDigest": {
@@ -818,21 +841,24 @@
                 "target": {
                   "$ref": "#/$defs/prMergeTarget"
                 }
-              }
+              },
+              "additionalProperties": false
             }
           ]
         }
-      }
+      },
+      "additionalProperties": false
     },
     "effectReservedReply": {
       "type": "object",
-      "additionalProperties": false,
       "required": ["kind", "v", "id", "replyTo", "payload"],
       "properties": {
         "kind": {
+          "type": "string",
           "const": "effect.reserved"
         },
         "v": {
+          "type": "number",
           "const": 1
         },
         "id": {
@@ -846,7 +872,6 @@
         },
         "payload": {
           "type": "object",
-          "additionalProperties": false,
           "required": [
             "reservationId",
             "workId",
@@ -878,13 +903,14 @@
             "serverTimeMs": {
               "$ref": "common.schema.json#/$defs/epochMs"
             }
-          }
+          },
+          "additionalProperties": false
         }
-      }
+      },
+      "additionalProperties": false
     },
     "journalChainEntry": {
       "type": "object",
-      "additionalProperties": false,
       "required": [
         "seq",
         "prevDigest",
@@ -902,8 +928,8 @@
           "$ref": "common.schema.json#/$defs/sha256Digest"
         },
         "entryKind": {
-          "type": "string",
-          "enum": ["consume-pending", "handoff-started", "burned-unused"]
+          "enum": ["consume-pending", "handoff-started", "burned-unused"],
+          "type": "string"
         },
         "reservationId": {
           "$ref": "common.schema.json#/$defs/hex128"
@@ -917,17 +943,19 @@
         "entryDigest": {
           "$ref": "common.schema.json#/$defs/sha256Digest"
         }
-      }
+      },
+      "additionalProperties": false
     },
     "effectConsumeRequest": {
       "type": "object",
-      "additionalProperties": false,
       "required": ["kind", "v", "id", "payload"],
       "properties": {
         "kind": {
+          "type": "string",
           "const": "effect.consume"
         },
         "v": {
+          "type": "number",
           "const": 1
         },
         "id": {
@@ -935,7 +963,6 @@
         },
         "payload": {
           "type": "object",
-          "additionalProperties": false,
           "required": [
             "workId",
             "attempt",
@@ -977,11 +1004,11 @@
             },
             "anchorExtension": {
               "type": "array",
-              "minItems": 1,
-              "maxItems": 256,
               "items": {
                 "$ref": "#/$defs/journalChainEntry"
-              }
+              },
+              "minItems": 1,
+              "maxItems": 256
             },
             "patchDigest": {
               "$ref": "common.schema.json#/$defs/sha256Digest"
@@ -992,19 +1019,22 @@
             "ownerGeneration": {
               "$ref": "common.schema.json#/$defs/posSeq"
             }
-          }
+          },
+          "additionalProperties": false
         }
-      }
+      },
+      "additionalProperties": false
     },
     "effectAdmittedReply": {
       "type": "object",
-      "additionalProperties": false,
       "required": ["kind", "v", "id", "replyTo", "payload"],
       "properties": {
         "kind": {
+          "type": "string",
           "const": "effect.admitted"
         },
         "v": {
+          "type": "number",
           "const": 1
         },
         "id": {
@@ -1018,7 +1048,6 @@
         },
         "payload": {
           "type": "object",
-          "additionalProperties": false,
           "required": [
             "instanceId",
             "reservationId",
@@ -1070,19 +1099,22 @@
             "evidenceDeadlineAtMs": {
               "$ref": "common.schema.json#/$defs/epochMs"
             }
-          }
+          },
+          "additionalProperties": false
         }
-      }
+      },
+      "additionalProperties": false
     },
     "effectRefusedReply": {
       "type": "object",
-      "additionalProperties": false,
       "required": ["kind", "v", "id", "replyTo", "payload"],
       "properties": {
         "kind": {
+          "type": "string",
           "const": "effect.refused"
         },
         "v": {
+          "type": "number",
           "const": 1
         },
         "id": {
@@ -1096,7 +1128,6 @@
         },
         "payload": {
           "type": "object",
-          "additionalProperties": false,
           "required": [
             "workId",
             "attempt",
@@ -1126,19 +1157,22 @@
             "currentHeadSha": {
               "$ref": "common.schema.json#/$defs/gitSha40"
             }
-          }
+          },
+          "additionalProperties": false
         }
-      }
+      },
+      "additionalProperties": false
     },
     "effectAbandonRequest": {
       "type": "object",
-      "additionalProperties": false,
       "required": ["kind", "v", "id", "payload"],
       "properties": {
         "kind": {
+          "type": "string",
           "const": "effect.abandon"
         },
         "v": {
+          "type": "number",
           "const": 1
         },
         "id": {
@@ -1146,7 +1180,6 @@
         },
         "payload": {
           "type": "object",
-          "additionalProperties": false,
           "required": [
             "idempotencyKey",
             "reservationId",
@@ -1168,27 +1201,30 @@
               "$ref": "common.schema.json#/$defs/posSeq"
             },
             "reason": {
-              "type": "string",
               "enum": [
                 "superseded-before-consume",
                 "work-stopped",
                 "worker-failed",
                 "host-shutdown"
-              ]
+              ],
+              "type": "string"
             }
-          }
+          },
+          "additionalProperties": false
         }
-      }
+      },
+      "additionalProperties": false
     },
     "effectAbandonReply": {
       "type": "object",
-      "additionalProperties": false,
       "required": ["kind", "v", "id", "replyTo", "payload"],
       "properties": {
         "kind": {
+          "type": "string",
           "const": "effect.abandoned"
         },
         "v": {
+          "type": "number",
           "const": 1
         },
         "id": {
@@ -1202,7 +1238,6 @@
         },
         "payload": {
           "type": "object",
-          "additionalProperties": false,
           "required": ["reservationId", "abandonedAtMs"],
           "properties": {
             "reservationId": {
@@ -1211,19 +1246,22 @@
             "abandonedAtMs": {
               "$ref": "common.schema.json#/$defs/epochMs"
             }
-          }
+          },
+          "additionalProperties": false
         }
-      }
+      },
+      "additionalProperties": false
     },
     "effectStatusRequest": {
       "type": "object",
-      "additionalProperties": false,
       "required": ["kind", "v", "id", "payload"],
       "properties": {
         "kind": {
+          "type": "string",
           "const": "effect.status"
         },
         "v": {
+          "type": "number",
           "const": 1
         },
         "id": {
@@ -1233,37 +1271,39 @@
           "oneOf": [
             {
               "type": "object",
-              "additionalProperties": false,
               "required": ["reservationId"],
               "properties": {
                 "reservationId": {
                   "$ref": "common.schema.json#/$defs/hex128"
                 }
-              }
+              },
+              "additionalProperties": false
             },
             {
               "type": "object",
-              "additionalProperties": false,
               "required": ["idempotencyKey"],
               "properties": {
                 "idempotencyKey": {
                   "$ref": "common.schema.json#/$defs/subjectId"
                 }
-              }
+              },
+              "additionalProperties": false
             }
           ]
         }
-      }
+      },
+      "additionalProperties": false
     },
     "effectStatusReply": {
       "type": "object",
-      "additionalProperties": false,
       "required": ["kind", "v", "id", "replyTo", "payload"],
       "properties": {
         "kind": {
+          "type": "string",
           "const": "effect.status"
         },
         "v": {
+          "type": "number",
           "const": 1
         },
         "id": {
@@ -1277,7 +1317,6 @@
         },
         "payload": {
           "type": "object",
-          "additionalProperties": false,
           "required": [
             "reservationId",
             "workId",
@@ -1304,7 +1343,6 @@
               "$ref": "#/$defs/effectKind"
             },
             "state": {
-              "type": "string",
               "enum": [
                 "reserved",
                 "abandoned",
@@ -1317,7 +1355,8 @@
                 "confirmed-absent",
                 "escalated",
                 "operator-resolved"
-              ]
+              ],
+              "type": "string"
             },
             "exclusivityHeld": {
               "type": "boolean"
@@ -1346,18 +1385,20 @@
             "serverTimeMs": {
               "$ref": "common.schema.json#/$defs/epochMs"
             }
-          }
+          },
+          "additionalProperties": false
         }
-      }
+      },
+      "additionalProperties": false
     },
     "appliedProof": {
       "oneOf": [
         {
           "type": "object",
-          "additionalProperties": false,
           "required": ["kind", "observedCommitSha", "observedAtMs"],
           "properties": {
             "kind": {
+              "type": "string",
               "const": "git-push-applied"
             },
             "observedCommitSha": {
@@ -1366,14 +1407,15 @@
             "observedAtMs": {
               "$ref": "common.schema.json#/$defs/epochMs"
             }
-          }
+          },
+          "additionalProperties": false
         },
         {
           "type": "object",
-          "additionalProperties": false,
           "required": ["kind", "forgeRecordId", "observedAtMs"],
           "properties": {
             "kind": {
+              "type": "string",
               "const": "forge-write-applied"
             },
             "forgeRecordId": {
@@ -1381,7 +1423,6 @@
             },
             "pullRequest": {
               "type": "object",
-              "additionalProperties": false,
               "required": ["repo", "baseBranch", "headBranch", "headCommitSha"],
               "properties": {
                 "repo": {
@@ -1396,19 +1437,21 @@
                 "headCommitSha": {
                   "$ref": "common.schema.json#/$defs/gitSha40"
                 }
-              }
+              },
+              "additionalProperties": false
             },
             "observedAtMs": {
               "$ref": "common.schema.json#/$defs/epochMs"
             }
-          }
+          },
+          "additionalProperties": false
         },
         {
           "type": "object",
-          "additionalProperties": false,
           "required": ["kind", "trackerRevision", "observedAtMs"],
           "properties": {
             "kind": {
+              "type": "string",
               "const": "tracker-write-applied"
             },
             "trackerRevision": {
@@ -1417,11 +1460,11 @@
             "observedAtMs": {
               "$ref": "common.schema.json#/$defs/epochMs"
             }
-          }
+          },
+          "additionalProperties": false
         },
         {
           "type": "object",
-          "additionalProperties": false,
           "required": [
             "kind",
             "mergeCommitSha",
@@ -1430,6 +1473,7 @@
           ],
           "properties": {
             "kind": {
+              "type": "string",
               "const": "pr-merge-applied"
             },
             "mergeCommitSha": {
@@ -1441,14 +1485,15 @@
             "observedAtMs": {
               "$ref": "common.schema.json#/$defs/epochMs"
             }
-          }
+          },
+          "additionalProperties": false
         },
         {
           "type": "object",
-          "additionalProperties": false,
           "required": ["kind", "workerRunId", "startedAtMs"],
           "properties": {
             "kind": {
+              "type": "string",
               "const": "launch-started"
             },
             "workerRunId": {
@@ -1457,11 +1502,11 @@
             "startedAtMs": {
               "$ref": "common.schema.json#/$defs/epochMs"
             }
-          }
+          },
+          "additionalProperties": false
         },
         {
           "type": "object",
-          "additionalProperties": false,
           "required": [
             "kind",
             "workerRunId",
@@ -1471,6 +1516,7 @@
           ],
           "properties": {
             "kind": {
+              "type": "string",
               "const": "launch-exited"
             },
             "workerRunId": {
@@ -1482,6 +1528,7 @@
               "maximum": 255
             },
             "zeroLiveProcesses": {
+              "type": "boolean",
               "const": true
             },
             "exitedAtMs": {
@@ -1490,23 +1537,23 @@
             "reviewPageResult": {
               "$ref": "#/$defs/reviewPageResult"
             }
-          }
+          },
+          "additionalProperties": false
         }
       ]
     },
     "refusalProof": {
       "type": "object",
-      "additionalProperties": false,
       "required": ["kind", "refusedAtMs", "reason"],
       "properties": {
         "kind": {
-          "type": "string",
           "enum": [
             "git-lease-rejected",
             "forge-http-rejected",
             "tracker-http-rejected",
             "launch-spawn-failed"
-          ]
+          ],
+          "type": "string"
         },
         "httpStatus": {
           "type": "integer",
@@ -1524,11 +1571,11 @@
           "minLength": 1,
           "maxLength": 256
         }
-      }
+      },
+      "additionalProperties": false
     },
     "localBurnAttestation": {
       "type": "object",
-      "additionalProperties": false,
       "required": [
         "kind",
         "instanceId",
@@ -1551,6 +1598,7 @@
       ],
       "properties": {
         "kind": {
+          "type": "string",
           "const": "local-burn-attestation"
         },
         "instanceId": {
@@ -1587,8 +1635,8 @@
           "$ref": "common.schema.json#/$defs/sha256Digest"
         },
         "checkpointKind": {
-          "type": "string",
-          "enum": ["hub-highwater", "os-monotonic-counter"]
+          "enum": ["hub-highwater", "os-monotonic-counter"],
+          "type": "string"
         },
         "checkpointSeq": {
           "$ref": "common.schema.json#/$defs/nonNegSeq"
@@ -1598,11 +1646,11 @@
         },
         "chainProof": {
           "type": "array",
-          "minItems": 1,
-          "maxItems": 256,
           "items": {
             "$ref": "#/$defs/journalChainEntry"
-          }
+          },
+          "minItems": 1,
+          "maxItems": 256
         },
         "burnedAtMs": {
           "$ref": "common.schema.json#/$defs/epochMs"
@@ -1610,11 +1658,11 @@
         "signature": {
           "$ref": "common.schema.json#/$defs/base64UrlToken"
         }
-      }
+      },
+      "additionalProperties": false
     },
     "runtimeFenceProof": {
       "type": "object",
-      "additionalProperties": false,
       "required": [
         "kind",
         "previousIncarnation",
@@ -1628,6 +1676,7 @@
       ],
       "properties": {
         "kind": {
+          "type": "string",
           "const": "runtime-fence"
         },
         "previousIncarnation": {
@@ -1643,12 +1692,12 @@
           "$ref": "common.schema.json#/$defs/subjectId"
         },
         "fenceKind": {
-          "type": "string",
           "enum": [
             "cgroup-exited",
             "job-object-closed",
             "process-group-terminated"
-          ]
+          ],
+          "type": "string"
         },
         "observedProcesses": {
           "type": "integer",
@@ -1661,11 +1710,11 @@
         "checkedAtMs": {
           "$ref": "common.schema.json#/$defs/epochMs"
         }
-      }
+      },
+      "additionalProperties": false
     },
     "destinationFencedProof": {
       "type": "object",
-      "additionalProperties": false,
       "required": [
         "kind",
         "fenceKind",
@@ -1674,15 +1723,16 @@
       ],
       "properties": {
         "kind": {
+          "type": "string",
           "const": "destination-fenced-guarantee"
         },
         "fenceKind": {
-          "type": "string",
           "enum": [
             "destination-token-revoked",
             "pr-closed-before-push",
             "branch-deleted-and-protected"
-          ]
+          ],
+          "type": "string"
         },
         "hubVerifiedAtMs": {
           "$ref": "common.schema.json#/$defs/epochMs"
@@ -1690,17 +1740,19 @@
         "hubVerificationDigest": {
           "$ref": "common.schema.json#/$defs/sha256Digest"
         }
-      }
+      },
+      "additionalProperties": false
     },
     "effectReconcileRequest": {
       "type": "object",
-      "additionalProperties": false,
       "required": ["kind", "v", "id", "payload"],
       "properties": {
         "kind": {
+          "type": "string",
           "const": "effect.reconcile"
         },
         "v": {
+          "type": "number",
           "const": 1
         },
         "id": {
@@ -1710,7 +1762,6 @@
           "oneOf": [
             {
               "type": "object",
-              "additionalProperties": false,
               "required": [
                 "idempotencyKey",
                 "reservationId",
@@ -1729,16 +1780,17 @@
                   "$ref": "common.schema.json#/$defs/hex128"
                 },
                 "resolution": {
+                  "type": "string",
                   "const": "confirmed-applied"
                 },
                 "appliedProof": {
                   "$ref": "#/$defs/appliedProof"
                 }
-              }
+              },
+              "additionalProperties": false
             },
             {
               "type": "object",
-              "additionalProperties": false,
               "required": [
                 "idempotencyKey",
                 "reservationId",
@@ -1757,16 +1809,17 @@
                   "$ref": "common.schema.json#/$defs/hex128"
                 },
                 "resolution": {
+                  "type": "string",
                   "const": "definite-refusal"
                 },
                 "refusalProof": {
                   "$ref": "#/$defs/refusalProof"
                 }
-              }
+              },
+              "additionalProperties": false
             },
             {
               "type": "object",
-              "additionalProperties": false,
               "required": [
                 "idempotencyKey",
                 "reservationId",
@@ -1785,6 +1838,7 @@
                   "$ref": "common.schema.json#/$defs/hex128"
                 },
                 "resolution": {
+                  "type": "string",
                   "const": "confirmed-absent"
                 },
                 "absenceEvidence": {
@@ -1800,21 +1854,24 @@
                     }
                   ]
                 }
-              }
+              },
+              "additionalProperties": false
             }
           ]
         }
-      }
+      },
+      "additionalProperties": false
     },
     "effectReconciledReply": {
       "type": "object",
-      "additionalProperties": false,
       "required": ["kind", "v", "id", "replyTo", "payload"],
       "properties": {
         "kind": {
+          "type": "string",
           "const": "effect.reconciled"
         },
         "v": {
+          "type": "number",
           "const": 1
         },
         "id": {
@@ -1828,7 +1885,6 @@
         },
         "payload": {
           "type": "object",
-          "additionalProperties": false,
           "required": [
             "reservationId",
             "invocationId",
@@ -1844,14 +1900,14 @@
               "$ref": "common.schema.json#/$defs/hex128"
             },
             "state": {
-              "type": "string",
               "enum": [
                 "running",
                 "settled",
                 "confirmed-applied",
                 "definite-refusal",
                 "confirmed-absent"
-              ]
+              ],
+              "type": "string"
             },
             "exclusivityReleased": {
               "type": "boolean"
@@ -1865,19 +1921,22 @@
             "recordedAtMs": {
               "$ref": "common.schema.json#/$defs/epochMs"
             }
-          }
+          },
+          "additionalProperties": false
         }
-      }
+      },
+      "additionalProperties": false
     },
     "effectEscalateRequest": {
       "type": "object",
-      "additionalProperties": false,
       "required": ["kind", "v", "id", "payload"],
       "properties": {
         "kind": {
+          "type": "string",
           "const": "effect.escalate"
         },
         "v": {
+          "type": "number",
           "const": 1
         },
         "id": {
@@ -1885,7 +1944,6 @@
         },
         "payload": {
           "type": "object",
-          "additionalProperties": false,
           "required": [
             "idempotencyKey",
             "reservationId",
@@ -1905,13 +1963,13 @@
               "$ref": "common.schema.json#/$defs/hex128"
             },
             "reason": {
-              "type": "string",
               "enum": [
                 "crash-after-handoff",
                 "ambiguous-network-timeout",
                 "post-merge-mismatch",
                 "local-journal-corrupt"
-              ]
+              ],
+              "type": "string"
             },
             "observedStateSummary": {
               "type": "string",
@@ -1921,19 +1979,22 @@
             "escalatedAtMs": {
               "$ref": "common.schema.json#/$defs/epochMs"
             }
-          }
+          },
+          "additionalProperties": false
         }
-      }
+      },
+      "additionalProperties": false
     },
     "effectEscalateReply": {
       "type": "object",
-      "additionalProperties": false,
       "required": ["kind", "v", "id", "replyTo", "payload"],
       "properties": {
         "kind": {
+          "type": "string",
           "const": "effect.escalated"
         },
         "v": {
+          "type": "number",
           "const": 1
         },
         "id": {
@@ -1947,7 +2008,6 @@
         },
         "payload": {
           "type": "object",
-          "additionalProperties": false,
           "required": [
             "reservationId",
             "invocationId",
@@ -1966,24 +2026,28 @@
               "$ref": "common.schema.json#/$defs/subjectId"
             },
             "exclusivityHeld": {
+              "type": "boolean",
               "const": true
             },
             "recordedAtMs": {
               "$ref": "common.schema.json#/$defs/epochMs"
             }
-          }
+          },
+          "additionalProperties": false
         }
-      }
+      },
+      "additionalProperties": false
     },
     "adminEffectResolveCommand": {
       "type": "object",
-      "additionalProperties": false,
       "required": ["kind", "v", "id", "payload"],
       "properties": {
         "kind": {
+          "type": "string",
           "const": "admin.effect.resolve"
         },
         "v": {
+          "type": "number",
           "const": 1
         },
         "id": {
@@ -1993,7 +2057,6 @@
           "oneOf": [
             {
               "type": "object",
-              "additionalProperties": false,
               "required": [
                 "idempotencyKey",
                 "reservationId",
@@ -2017,28 +2080,29 @@
                   "$ref": "common.schema.json#/$defs/hex128"
                 },
                 "resolution": {
+                  "type": "string",
                   "const": "operator-resolved"
                 },
                 "operatorId": {
                   "$ref": "common.schema.json#/$defs/subjectId"
                 },
                 "decision": {
+                  "type": "string",
                   "const": "applied"
                 },
                 "appliedEvidence": {
                   "type": "object",
-                  "additionalProperties": false,
                   "required": ["proofKind", "targetRef", "observedAtMs"],
                   "properties": {
                     "proofKind": {
-                      "type": "string",
                       "enum": [
                         "commit-sha",
                         "forge-record-id",
                         "tracker-revision",
                         "merge-sha",
                         "runtime-exit"
-                      ]
+                      ],
+                      "type": "string"
                     },
                     "targetRef": {
                       "type": "string",
@@ -2048,7 +2112,8 @@
                     "observedAtMs": {
                       "$ref": "common.schema.json#/$defs/epochMs"
                     }
-                  }
+                  },
+                  "additionalProperties": false
                 },
                 "externalCheckSummary": {
                   "type": "string",
@@ -2063,11 +2128,11 @@
                 "resolvedAtMs": {
                   "$ref": "common.schema.json#/$defs/epochMs"
                 }
-              }
+              },
+              "additionalProperties": false
             },
             {
               "type": "object",
-              "additionalProperties": false,
               "required": [
                 "idempotencyKey",
                 "reservationId",
@@ -2091,12 +2156,14 @@
                   "$ref": "common.schema.json#/$defs/hex128"
                 },
                 "resolution": {
+                  "type": "string",
                   "const": "operator-resolved"
                 },
                 "operatorId": {
                   "$ref": "common.schema.json#/$defs/subjectId"
                 },
                 "decision": {
+                  "type": "string",
                   "const": "absent"
                 },
                 "senderExclusionProof": {
@@ -2122,11 +2189,357 @@
                 "resolvedAtMs": {
                   "$ref": "common.schema.json#/$defs/epochMs"
                 }
-              }
+              },
+              "additionalProperties": false
             }
           ]
         }
-      }
+      },
+      "additionalProperties": false
+    },
+    "publisherMergeRequest": {
+      "type": "object",
+      "required": ["kind", "v", "id", "payload"],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "merge.send"
+        },
+        "v": {
+          "type": "number",
+          "const": 1
+        },
+        "id": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "payload": {
+          "oneOf": [
+            {
+              "type": "object",
+              "required": [
+                "step",
+                "identity",
+                "repositories",
+                "isolated",
+                "dashboardOrigin"
+              ],
+              "properties": {
+                "step": {
+                  "type": "string",
+                  "const": "poll"
+                },
+                "identity": {
+                  "enum": ["app", "publisher"],
+                  "type": "string"
+                },
+                "repositories": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "common.schema.json#/$defs/repoSlug"
+                  },
+                  "minItems": 1,
+                  "maxItems": 500,
+                  "uniqueItems": true
+                },
+                "isolated": {
+                  "type": "boolean"
+                },
+                "forRepository": {
+                  "$ref": "common.schema.json#/$defs/repoSlug"
+                },
+                "afterRequestId": {
+                  "$ref": "common.schema.json#/$defs/subjectId"
+                },
+                "dashboardOrigin": {
+                  "type": "string",
+                  "pattern": "^https://[^/]+$",
+                  "maxLength": 255
+                },
+                "frontSecretDigest": {
+                  "$ref": "common.schema.json#/$defs/sha256Digest"
+                }
+              },
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "required": ["step", "requestId", "evidence"],
+              "properties": {
+                "step": {
+                  "type": "string",
+                  "const": "reserve"
+                },
+                "requestId": {
+                  "$ref": "common.schema.json#/$defs/subjectId"
+                },
+                "evidence": {
+                  "$ref": "common.schema.json#/$defs/sha256Digest"
+                }
+              },
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "required": ["step", "requestId", "reservation", "evidence"],
+              "properties": {
+                "step": {
+                  "type": "string",
+                  "const": "consume"
+                },
+                "requestId": {
+                  "$ref": "common.schema.json#/$defs/subjectId"
+                },
+                "reservation": {
+                  "$ref": "common.schema.json#/$defs/hex128"
+                },
+                "evidence": {
+                  "$ref": "common.schema.json#/$defs/sha256Digest"
+                }
+              },
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "required": ["step", "requestId"],
+              "properties": {
+                "step": {
+                  "type": "string",
+                  "const": "access-ended"
+                },
+                "requestId": {
+                  "$ref": "common.schema.json#/$defs/subjectId"
+                }
+              },
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "required": ["step", "requestId", "reservation", "outcome"],
+              "properties": {
+                "step": {
+                  "type": "string",
+                  "const": "settle"
+                },
+                "requestId": {
+                  "$ref": "common.schema.json#/$defs/subjectId"
+                },
+                "reservation": {
+                  "$ref": "common.schema.json#/$defs/hex128"
+                },
+                "outcome": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "required": ["kind", "mergeCommitSha"],
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "const": "merged"
+                        },
+                        "mergeCommitSha": {
+                          "$ref": "common.schema.json#/$defs/gitSha40"
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "required": ["kind"],
+                      "properties": {
+                        "kind": {
+                          "enum": [
+                            "refused",
+                            "contradicted",
+                            "access-ended",
+                            "not-sent"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              },
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "publisherMergeReply": {
+      "type": "object",
+      "required": ["kind", "v", "id", "replyTo", "payload"],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "merge.send.reply"
+        },
+        "v": {
+          "type": "number",
+          "const": 1
+        },
+        "id": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "replyTo": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "payload": {
+          "oneOf": [
+            {
+              "type": "object",
+              "required": ["step"],
+              "properties": {
+                "step": {
+                  "type": "string",
+                  "const": "idle"
+                },
+                "nextRequestId": {
+                  "$ref": "common.schema.json#/$defs/subjectId"
+                }
+              },
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "required": ["step"],
+              "properties": {
+                "step": {
+                  "type": "string",
+                  "const": "settled"
+                }
+              },
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "required": ["step", "target"],
+              "properties": {
+                "step": {
+                  "type": "string",
+                  "const": "prepare"
+                },
+                "target": {
+                  "type": "object",
+                  "required": [
+                    "actionKind",
+                    "requestId",
+                    "repo",
+                    "repositoryId",
+                    "prNumber",
+                    "headSha",
+                    "baseSha",
+                    "baseRef",
+                    "forgeLogin"
+                  ],
+                  "properties": {
+                    "actionKind": {
+                      "type": "string",
+                      "const": "merge.send"
+                    },
+                    "requestId": {
+                      "$ref": "common.schema.json#/$defs/subjectId"
+                    },
+                    "repo": {
+                      "$ref": "common.schema.json#/$defs/repoSlug"
+                    },
+                    "repositoryId": {
+                      "$ref": "common.schema.json#/$defs/subjectId"
+                    },
+                    "prNumber": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 99999999
+                    },
+                    "headSha": {
+                      "$ref": "common.schema.json#/$defs/gitSha40"
+                    },
+                    "baseSha": {
+                      "$ref": "common.schema.json#/$defs/gitSha40"
+                    },
+                    "baseRef": {
+                      "$ref": "common.schema.json#/$defs/branchName"
+                    },
+                    "forgeLogin": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9-]{1,39}$",
+                      "maxLength": 39
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "required": ["step", "reservation", "target"],
+              "properties": {
+                "step": {
+                  "enum": ["reserved", "admitted", "verify"],
+                  "type": "string"
+                },
+                "reservation": {
+                  "$ref": "common.schema.json#/$defs/hex128"
+                },
+                "target": {
+                  "type": "object",
+                  "required": [
+                    "actionKind",
+                    "requestId",
+                    "repo",
+                    "repositoryId",
+                    "prNumber",
+                    "headSha",
+                    "baseSha",
+                    "baseRef",
+                    "forgeLogin"
+                  ],
+                  "properties": {
+                    "actionKind": {
+                      "type": "string",
+                      "const": "merge.send"
+                    },
+                    "requestId": {
+                      "$ref": "common.schema.json#/$defs/subjectId"
+                    },
+                    "repo": {
+                      "$ref": "common.schema.json#/$defs/repoSlug"
+                    },
+                    "repositoryId": {
+                      "$ref": "common.schema.json#/$defs/subjectId"
+                    },
+                    "prNumber": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 99999999
+                    },
+                    "headSha": {
+                      "$ref": "common.schema.json#/$defs/gitSha40"
+                    },
+                    "baseSha": {
+                      "$ref": "common.schema.json#/$defs/gitSha40"
+                    },
+                    "baseRef": {
+                      "$ref": "common.schema.json#/$defs/branchName"
+                    },
+                    "forgeLogin": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9-]{1,39}$",
+                      "maxLength": 39
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
     }
   }
 }

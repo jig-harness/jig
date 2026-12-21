@@ -73,7 +73,8 @@ export type SendResult<Value> =
         | "access-missing"
         | "invalid-reply"
         | "cancelled";
-      /** When a spent quota returns, if the dependency says so. */
+      /** When to ask again, if that is known: a spent quota returns then, or
+       * a token that ended may be renewed. */
       readonly resetAtMs?: number;
     };
 
@@ -890,9 +891,9 @@ export async function runProbe(
   return ok(withReconciliation(report.value, reconciliation));
 }
 
-async function settleOnBreaker(
+export async function settleOnBreaker(
   deps: GovernedDependencies,
-  request: ProbeRequest,
+  request: Pick<ProbeRequest, "key" | "currentFence">,
   claim: ProbeClaim,
   result: ProbeResult,
   sent: boolean,
@@ -955,8 +956,10 @@ type SchedulerFailureCode =
   | "deadline-passed"
   | "store-unavailable";
 
+type KeyDependencies = Omit<GovernedDependencies, "budget" | "trust">;
+
 async function transactKey<Answer>(
-  deps: GovernedDependencies,
+  deps: KeyDependencies,
   key: string,
   deadline: Deadline | undefined,
   decide: (
@@ -993,7 +996,7 @@ async function transactKey<Answer>(
 
 /** Reopen a key whose probe permit ran out (the scheduler's check on a timed wake). */
 export async function expireProbeLease(
-  deps: GovernedDependencies,
+  deps: KeyDependencies,
   key: string,
   deadline?: Deadline,
 ): Promise<Outcome<{ reopened: boolean }, SchedulerFailureCode>> {
@@ -1005,7 +1008,7 @@ export async function expireProbeLease(
 
 /** Move a key to a new recovery epoch after a restart or restore. */
 export async function recoverKey(
-  deps: GovernedDependencies,
+  deps: KeyDependencies,
   key: string,
   recoveryEpoch: number,
   deadline?: Deadline,

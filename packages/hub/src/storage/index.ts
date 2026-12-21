@@ -9,12 +9,15 @@ import {
 import { directoryOperations } from "./directory.ts";
 import { hostOperations } from "./host.ts";
 import { inventoryOperations } from "./inventory.ts";
+import { outboundOperations } from "./outbound.ts";
 import { sourceItemOperations } from "./source-items.ts";
 import { sourceListingOperations } from "./source-listing.ts";
 import { sourceReadOperations } from "./source-reads.ts";
+import { sourceBindingReads } from "./source-bindings.ts";
 import { sourceOperations } from "./source.ts";
 import { workOperations } from "./work.ts";
 
+export { subjectId } from "./source-bindings.ts";
 export {
   type Decision,
   HubStorageError,
@@ -48,8 +51,13 @@ export type {
 export function openHubStorage(config: ListenerStorageConfig) {
   const { sqlite, db } = connect(config);
   const mutate = gatedWriter(db);
+  const { breakerRecord, decideBreaker, grantOutbound } = outboundOperations(
+    db,
+    mutate,
+  );
   return {
     ...directoryOperations(db, mutate),
+    ...sourceBindingReads(db),
     ...sourceOperations(db, mutate),
     ...sourceReadOperations(db, mutate),
     ...sourceItemOperations(db),
@@ -58,6 +66,9 @@ export function openHubStorage(config: ListenerStorageConfig) {
     ...inventoryOperations(db, mutate),
     ...hostOperations(mutate),
     ...workOperations(db, mutate),
+    breakerRecord,
+    decideBreaker,
+    grantOutbound,
     startupSnapshot: () => startupSnapshot(sqlite),
     partitionHead: (partition: string) => readHead(db, partition),
     [Symbol.dispose]: () => sqlite.close(),
@@ -72,6 +83,12 @@ export type {
   ConnectorOutcome,
   ConnectorRequest,
 } from "./connector-write.ts";
+export type {
+  OutboundDecision,
+  OutboundGrant,
+  OutboundGrantAnswer,
+  OutboundKey,
+} from "./outbound.ts";
 export type {
   OfferedWork,
   OfferPosition,

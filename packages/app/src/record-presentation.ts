@@ -4,12 +4,15 @@ import type {
   ViewerRowUpdate,
 } from "@jig/protocol/contract";
 import { h, link, sourceLink, timestamp, words } from "./dom.ts";
+import { highlighted } from "./highlight.ts";
 import type { LiveState } from "./live-viewer.ts";
 import {
   currentApproval,
   type MergeStatus,
   mergeStatus,
 } from "./merge-evidence.ts";
+import { prose } from "./prose.ts";
+import { repoIcon, repoName } from "./repo.ts";
 
 export function recordId(row: ViewerRowUpdate): string {
   return (
@@ -70,12 +73,33 @@ export function priorityName(priority: number | null | undefined) {
   return ranks[(priority ?? 0) - 1];
 }
 
+/** The sign and name of a priority, or its sign alone where room is short. */
+export function priorityMark(
+  priority: number | null | undefined,
+  named = true,
+): HTMLElement | undefined {
+  const [glyph, label] = priorityName(priority) ?? [];
+  if (!glyph || !label) return undefined;
+  const sign = h("span", "", glyph);
+  sign.setAttribute("aria-hidden", "true");
+  const node = h(
+    "span",
+    `record-priority ${label.toLowerCase()}`,
+    sign,
+    named && ` ${label}`,
+    h("span", "sr-only", named ? " priority" : `${label} priority`),
+  );
+  if (!named) node.title = `${label} priority`;
+  return node;
+}
+
 /** The line under a title in a list: the repository, and the record's pages. */
 export function recordIdentity(row: ViewerRowUpdate): HTMLElement {
   return h(
     "div",
     "record-identity",
-    h("span", "", `${row.repoId} ·`),
+    repoName(row.repoId, true),
+    "·",
     ...recordLinks(row).map(({ text, url }) => {
       const page = sourceLink(text, url);
       // A repainted line must not take focus from its links.
@@ -123,15 +147,20 @@ export function isRunning(row: ViewerRowUpdate): boolean {
   return row.state === "running" ? !names : names === "human-decision";
 }
 
-const steps = ["Offered", "Running", "Approval", "Draft PR"] as const;
+const steps = ["Offered", "Running", "Draft PR"] as const;
+const approvalSteps = ["Offered", "Running", "Approval", "Draft PR"] as const;
 
 /** Which step of the way to a pull request an issue is at, if the Hub says. */
-function stepOf(row: ViewerRowUpdate): number | undefined {
+function stepOf(
+  row: ViewerRowUpdate,
+): { readonly names: readonly string[]; readonly at: number } | undefined {
   if (row.prNumber !== undefined) return undefined;
-  if (openedPulls(row).length) return 4;
-  if (row.state === "running") return 1;
-  if (row.state === "queued") return 0;
-  return ownState(row).names === "human-decision" ? 2 : undefined;
+  if (openedPulls(row).length) return { names: steps, at: steps.length };
+  if (row.state === "running") return { names: steps, at: 1 };
+  if (row.state === "queued") return { names: steps, at: 0 };
+  return ownState(row).names === "human-decision"
+    ? { names: approvalSteps, at: 2 }
+    : undefined;
 }
 
 /** The pull requests that attempts opened, rather than ones a person linked. */
@@ -143,14 +172,14 @@ function openedPulls(row: ViewerRowUpdate) {
 
 /** The way from an offer to a draft pull request, and how far the work is. */
 export function progress(row: ViewerRowUpdate): HTMLElement | undefined {
-  const at = stepOf(row);
-  if (at === undefined) return undefined;
+  const current = stepOf(row);
+  if (!current) return undefined;
   const list = h(
     "ol",
     "steps",
-    ...steps.map((name, index) => {
-      const item = h("li", index < at ? "done" : "", name);
-      if (index === at) item.setAttribute("aria-current", "step");
+    ...current.names.map((name, index) => {
+      const item = h("li", index < current.at ? "done" : "", name);
+      if (index === current.at) item.setAttribute("aria-current", "step");
       return item;
     }),
   );
@@ -165,26 +194,28 @@ export function progress(row: ViewerRowUpdate): HTMLElement | undefined {
   );
 }
 
-/** A command, or a time as the Hub writes it. Times are shown to the minute. */
-const marked = /`([^`]+)`|(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):\d\d(?:\.\d+)?Z/g;
+/** A time as the Hub writes it, which is shown to the minute. */
+const utcTime = /(\d{4}-\d\d-\d\dT\d\d:\d\d):\d\d(?:\.\d+)?Z/;
+
+function localTime(minute: string): HTMLElement {
+  const [year = 0, month = 1, day, hour, minutes] = minute
+    .split(/\D/)
+    .map(Number);
+  return timestamp(Date.UTC(year, month - 1, day, hour, minutes));
+}
 
 /** The Hub's reason, with each command ready to copy and times as local ones. */
 export function reasonText(reason: string): HTMLElement {
-  const text = h("p", "muted reason");
-  let end = 0;
-  for (const match of reason.matchAll(marked)) {
-    const [whole, command, ...time] = match;
-    text.append(reason.slice(end, match.index));
-    if (command !== undefined)
-      text.append(h("code", command.includes(" ") ? "command" : "", command));
-    else {
-      const [year = 0, month = 1, day, hour, minute] = time.map(Number);
-      text.append(timestamp(Date.UTC(year, month - 1, day, hour, minute)));
-    }
-    end = match.index + whole.length;
-  }
-  text.append(reason.slice(end));
-  return text;
+  return prose(reason, "muted reason", {
+    words: (text) =>
+      text
+        .split(utcTime)
+        .map((part, index) => (index % 2 ? localTime(part) : part)),
+    code: (code) =>
+      code.includes(" ")
+        ? h("code", "command", ...highlighted(code, "shell"))
+        : h("code", "", code),
+  });
 }
 
 const mergeLabels: Record<NonNullable<MergeStatus>, string> = {
@@ -420,6 +451,7 @@ export function linkedRecords(row: ViewerRowUpdate): HTMLElement {
         h(
           "li",
           "",
+          repoIcon(pull.repoId),
           sourceLink(`${pull.repoId} #${pull.prNumber}`, pull.url),
           pull.title && h("span", "", pull.title),
           h("span", "tag", words(pull.linkSource)),

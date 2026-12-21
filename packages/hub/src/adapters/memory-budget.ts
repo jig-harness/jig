@@ -1,5 +1,5 @@
-// Scope: the in-memory outbound budget, the isolated storage behind the shared budget port
-// until the hub's database adapters land. A reservation is charged when made; the first
+// Scope: the in-memory outbound budget: what one process has reserved, sent and refunded.
+// window-budget.ts gives each hour one, out of the blocks that were granted. A reservation is charged when made; the first
 // settlement keeps the charge when a request left the process (or might have) and refunds
 // it when none did; every later settlement of the same reservation is a no-op. The
 // balance is kept in one number, a named reset refills it when the supplied clock reaches

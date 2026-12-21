@@ -10,7 +10,7 @@ import type {
 } from "@jig/protocol/contract";
 import { HubRefusal } from "@jig/protocol/enrollment-failure";
 import { type HostClock, randomId } from "@jig/protocol/hub-client";
-import type { HostConfig } from "./config.ts";
+import type { HostConfig, Runner } from "./config.ts";
 import {
   type Answer,
   type CancelReason,
@@ -35,11 +35,26 @@ import {
   type FollowupTarget,
   readMerge,
 } from "./followup.ts";
-import { readOpenIssue } from "./issue.ts";
+import {
+  clip,
+  type Issue,
+  readIssueFields,
+  readOpenIssue,
+  readOpenIssueWithLabels,
+} from "./issue.ts";
 import { keepLease, type KeptLease, pause } from "./lease.ts";
-import { aloneInUnit, ProgramFailed } from "./process.ts";
+import { type Group, openGroup, ProgramFailed, ToolFailed } from "./process.ts";
 import { PROCEDURES, roundOf, roundReader } from "./round.ts";
-import type { Offer, Slot } from "./slot.ts";
+import { tierOf } from "./pickup-tier.ts";
+import {
+  outsideRoute,
+  REASON_LIMIT,
+  type Route,
+  stageOf,
+} from "./runner-choice.ts";
+import type { Runners } from "./runners.ts";
+import type { Seat, Seats } from "./seats.ts";
+import type { Offer, Slot, Slots } from "./slot.ts";
 import {
   attemptWorkspace,
   type Evidence,
@@ -53,7 +68,11 @@ const READ_MS = 20_000;
 /** The harness waits five seconds for its answer. */
 const REFRESH_MS = 4_000;
 const RETRY_MS = 5_000;
+/** A label of an issue that names the runner of its attempts. */
+const NAMES_RUNNER = "runner:";
 const READ_TRIES = 3;
+
+class RunnerLimited extends Error {}
 
 const WORKFLOWS: Readonly<
   Record<Offer["target"]["targetKind"], Workflow | undefined>
@@ -86,7 +105,13 @@ interface Assignment {
   readonly base: string;
   /** What the source says now. Throws when the work may not start on it. */
   readonly read: (signal: AbortSignal, timeoutMs: number) => Promise<Evidence>;
-  readonly order: (frozen: ReturnType<Workspace["freeze"]>) => Order;
+  /** Optional idempotent tracker claim before taking the initial snapshot. */
+  readonly beforeRead?: (signal: AbortSignal) => Promise<void>;
+  /** Its time starts when this is called. */
+  readonly order: (
+    frozen: ReturnType<Workspace["freeze"]>,
+    runner: Runner,
+  ) => Order;
 }
 
 /** The reservation of a launch and the host's record that it was spent. */
@@ -105,6 +130,8 @@ export interface LaunchLedger {
     handOver: () => Promise<
       { readonly applied: AppliedProof } | { readonly refused: RefusalProof }
     >,
+    beforeHandOver?: () => Promise<void>,
+    beforeReserve?: () => Promise<void>,
   ): Promise<{ readonly state: string; readonly code?: string }>;
   exited(
     workId: string,
@@ -137,12 +164,13 @@ export interface Finished {
 }
 
 export interface HostPorts {
+  readonly mergeTick?: (signal: AbortSignal) => Promise<void>;
   readonly publicationApproved?: (
     event: import("@jig/protocol/contract").WorkPublicationApprovedEvent,
   ) => void;
   readonly config: HostConfig;
   readonly hub: HostHub;
-  readonly slot: Slot;
+  readonly slots: Slots;
   /** Without one nothing can be started, so nothing is claimed. */
   readonly ledger?: LaunchLedger;
   /** Publish what an attempt proposed and tell the hub its result. Returns
@@ -150,12 +178,50 @@ export interface HostPorts {
   readonly finish: (finished: Finished) => Promise<void>;
   /** Why this host could not publish the work of an offer, or undefined. */
   readonly refuses?: (offer: Offer) => string | undefined;
+  /** Whether the next process of this host can publish a result that this one
+   * leaves behind. */
+  readonly outlives?: (held: Pick<Finished, "offer" | "grant">) => boolean;
   /** An attempt is over for this host, however it ended. */
   readonly over?: (grant: Grant) => void;
-  /** The agent's sign-in, for the harness alone. */
+  /** A refused conflict can be reported once any admitted launch is burned. */
+  readonly conflictRefusal?: (
+    offer: Offer,
+    grant: Grant,
+    signal: AbortSignal,
+    afterAdmission: boolean,
+  ) => Promise<(() => Promise<void>) | undefined>;
+  /** Optional Linear pickup reader and idempotent claim handler. */
+  readonly linear?: {
+    readonly readIssue: (
+      workId: string,
+      repo: string,
+      limits: { readonly signal: AbortSignal; readonly timeoutMs: number },
+      options: { readonly openOnly: boolean },
+    ) => Promise<Issue>;
+    readonly claim: (
+      offer: Offer,
+      grant: Grant,
+      signal: AbortSignal,
+    ) => Promise<void>;
+  };
+  /** Files of the dashboard's merges that no agent may reach. */
+  readonly mergePrivatePaths?: readonly string[];
+  /** The unit's sign-in for Claude Code, for the harness alone. */
   readonly signIn?: Readonly<Record<string, string>>;
   readonly clock: HostClock;
   readonly log: (event: string, details?: object) => void;
+}
+
+/** Why an offer was not taken. One that is refused for now is asked for again:
+ * the hub serves it once it can be claimed. */
+type NotTaken = "refused" | "refused-for-now";
+
+/** An attempt on its way. */
+export interface Taken {
+  /** Ask the hub about its lease now. */
+  readonly renewNow: () => void;
+  /** Settles once its lease is given back. */
+  readonly ended: Promise<void>;
 }
 
 /** Ask until the hub answers or `signal` ends. */
@@ -172,8 +238,22 @@ async function untilAnswered<T>(
     }
 }
 
-export function hostAttempts(ports: HostPorts, shutdown: AbortSignal) {
-  const { config, hub, slot, clock, log } = ports;
+/** Whether the work is an issue of Linear and not of GitHub. */
+const isLinear = (workId: string) =>
+  workId.startsWith("issue:") && !workId.startsWith("issue:github.com:");
+
+export function hostAttempts(
+  ports: HostPorts,
+  seats: Seats,
+  runners: Runners,
+  shutdown: AbortSignal,
+  /** Tells the Hub why no runner takes a work, or that one does. False when it
+   * knew that. */
+  place: (workId: string, reason?: string) => boolean = () => true,
+) {
+  const { config, hub, slots, clock, log } = ports;
+  /** The runner each offered issue names. A changed issue is a new offer. */
+  const wishes = new Map<string, { wish: string | undefined; route: Route }>();
 
   const rootOf = ({ leaseId }: Grant) => join(config.attempts, leaseId);
   const workspaceOf = (offer: Offer, grant: Grant) =>
@@ -184,31 +264,160 @@ export function hostAttempts(ports: HostPorts, shutdown: AbortSignal) {
       config.registries[offer.repo] ?? [],
     );
 
-  /** Why this host does not take an offer, or undefined. */
-  async function obstacle(offer: Offer): Promise<string | undefined> {
+  const workflowOf = (offer: Offer): Workflow | undefined =>
+    WORKFLOWS[offer.target.targetKind] ?? roundOf(offer)?.kind;
+
+  /** Why this host takes no such offer, or undefined. */
+  function unfit(offer: Offer): string | undefined {
     if (!ports.ledger) return "This build cannot reserve a launch";
-    const workflow = WORKFLOWS[offer.target.targetKind] ?? roundOf(offer)?.kind;
-    if (!workflow) return `This host does not take ${offer.actionKind} work`;
+    if (!workflowOf(offer))
+      return `This host does not take ${offer.actionKind} work`;
+    if (
+      offer.target.targetKind === "pickup" &&
+      isLinear(offer.workId) &&
+      !ports.linear
+    )
+      return "This host reads only GitHub issues for pickup";
     if (offer.contextBundles?.length || offer.requiredConnectors?.length)
       return "This host has no context bundles or connectors";
     if (!config.repositories[offer.repo])
       return "No checkout of the repository is set up on this host";
-    const refused = ports.refuses?.(offer);
-    if (refused) return refused;
+    return ports.refuses?.(offer);
+  }
+
+  async function harnessProblem(
+    workflow: Workflow,
+    signIn: SignIn,
+  ): Promise<string | undefined> {
     const scratch = mkdtempSync(join(tmpdir(), "jig-probe-"));
     try {
-      return await incompatibility(
-        config.harness,
-        scratch,
-        workflow,
-        ports.signIn,
-      );
+      return await incompatibility(config.harness, scratch, workflow, signIn);
     } finally {
       rmSync(scratch, { recursive: true, force: true });
     }
   }
 
-  async function claim(offer: Offer) {
+  /** Select from the issue's pin and the same route facts used by do-item. */
+  async function wishOf({
+    offerId,
+    workId,
+    repo,
+    target,
+    actionKind,
+  }: Offer): Promise<{ wish: string | undefined; route: Route }> {
+    if (target.targetKind !== "pickup") {
+      const stage = stageOf(target.targetKind, actionKind);
+      return { wish: undefined, route: { stage } };
+    }
+    const previous = wishes.get(offerId);
+    if (previous) return previous;
+    const limits = { signal: shutdown, timeoutMs: READ_MS };
+    const linear = isLinear(workId) ? ports.linear : undefined;
+    const source = linear
+      ? await linear
+          .readIssue(workId, repo, limits, { openOnly: true })
+          .then((issue) => ({ issue, labels: issue.labels, nativeType: null }))
+      : await readOpenIssueWithLabels(config.gh, repo, target.itemId, limits);
+    const { issue, labels, nativeType } = source;
+    const named = labels
+      .filter((label) => label.startsWith(NAMES_RUNNER))
+      .map((label) => label.slice(NAMES_RUNNER.length));
+    const [wish] = named;
+    if (named.length > 1)
+      throw new ProgramFailed("The issue names more than one runner");
+    const tier = config.runners.some(({ tiers }) => tiers !== undefined)
+      ? await tierOf(
+          config,
+          repo,
+          target.baseSha,
+          { ...issue, labels: [...labels], nativeType },
+          () =>
+            linear
+              ? Promise.resolve({})
+              : readIssueFields(config.gh, repo, target.itemId, limits),
+          shutdown,
+        )
+      : undefined;
+    const route: Route = { stage: "pickup", ...(tier ? { tier } : {}) };
+    if (wish !== undefined) {
+      const runner = config.runners.find(
+        (candidate) => candidate.name === wish,
+      );
+      if (!runner)
+        throw new ProgramFailed(`This host has no runner named ${wish}`);
+      const reason = outsideRoute(runner, route);
+      if (reason)
+        throw new ProgramFailed(`The issue pins ${wish}, but ${reason}`);
+    }
+    const result = { wish, route };
+    wishes.set(offerId, result);
+    return result;
+  }
+
+  /** An answer that did not come may come later. Any other needs a person, who
+   * reads it in Work. */
+  function unroutable(workId: string, error: ProgramFailed): NotTaken {
+    if (error instanceof ToolFailed) return "refused-for-now";
+    place(workId, clip(error.message, REASON_LIMIT));
+    return "refused";
+  }
+
+  function unavailableRunner(
+    workId: string,
+    wish: string | undefined,
+    route: Route,
+  ) {
+    const reason = seats.explain(wish, route);
+    if (reason && place(workId, reason))
+      log("runner-unavailable", { workId, reason });
+    return "no-runner" as const;
+  }
+
+  /** The sign-in of the seat's runner, after a move to another one if it
+   * cannot work now. Undefined when none can. */
+  async function signInAt(
+    seat: Seat,
+    signal: AbortSignal,
+  ): Promise<SignIn | undefined> {
+    for (;;) {
+      const signIn = await runners.ready(seat.runner(), signal);
+      if (signIn || !seat.move()) return signIn;
+    }
+  }
+
+  /** The same for an attempt that is claimed. It has started nothing, so it
+   * waits for a runner and is not given up. */
+  async function waitForSignIn(
+    { seat, grant }: Claimed,
+    signal: AbortSignal,
+  ): Promise<SignIn> {
+    for (let hasWaited = false; ; hasWaited = true) {
+      const signIn = await signInAt(seat, signal);
+      if (signIn || signal.aborted) return signIn ?? {};
+      const { workId, attempt } = grant;
+      if (!hasWaited) log("waiting-for-runner", { workId, attempt });
+      await pause(RETRY_MS, signal);
+    }
+  }
+
+  /** A runner that can work, and what the source says now. Another attempt may
+   * learn of the runner's limit while the source is read. */
+  async function readyToLaunch<T>(
+    claimed: Claimed,
+    signal: AbortSignal,
+    read: () => Promise<T>,
+  ): Promise<{ signIn: SignIn; frozen: T } | undefined> {
+    while (!signal.aborted) {
+      const signIn = await waitForSignIn(claimed, signal);
+      if (signal.aborted) break;
+      const frozen = await read();
+      if (signal.aborted) break;
+      if (runners.isUsable(claimed.seat.runner())) return { signIn, frozen };
+    }
+    return undefined;
+  }
+
+  async function claim(slot: Slot, offer: Offer) {
     const { offerId, workId, evaluationGeneration, grantRevision } = offer;
     const asked = {
       idempotencyKey: `claim:${randomId()}`,
@@ -219,7 +428,7 @@ export function hostAttempts(ports: HostPorts, shutdown: AbortSignal) {
       grantRevision,
     };
     slot.write({ phase: "claiming", offer, claim: asked });
-    return await askClaim(offer, asked);
+    return await askClaim(slot, offer, asked);
   }
 
   /** Ask for a claim that is on disk, as often as it takes: until the hub
@@ -227,9 +436,10 @@ export function hostAttempts(ports: HostPorts, shutdown: AbortSignal) {
    * a source again, as it does after each of its starts, it refuses a claim
    * that rests on that source and later serves the same offer again. */
   async function askClaim(
+    slot: Slot,
     offer: Offer,
     asked: Parameters<HostHub["claim"]>[0],
-  ): Promise<Grant | "refused" | "refused-for-now"> {
+  ): Promise<Grant | NotTaken> {
     try {
       const grant = await untilAnswered(() => hub.claim(asked), shutdown);
       slot.write({ phase: "granted", offer, grant });
@@ -244,7 +454,12 @@ export function hostAttempts(ports: HostPorts, shutdown: AbortSignal) {
   }
 
   /** Give the lease back. Until the hub heard it, the slot stays taken. */
-  async function release(offer: Offer, grant: Grant, reason: ReleaseReason) {
+  async function release(
+    slot: Slot,
+    offer: Offer,
+    grant: Grant,
+    reason: ReleaseReason,
+  ) {
     slot.write({ phase: "ending", offer, grant, reason });
     ports.over?.(grant);
     try {
@@ -276,17 +491,17 @@ export function hostAttempts(ports: HostPorts, shutdown: AbortSignal) {
     slot.clear();
   }
 
-  const execution = (procedure: string) => {
-    const { model, effort, minutes } = config.execution;
-    return {
-      workspaceRef: WORKSPACE,
-      outputDir: OUTPUT,
-      procedure,
-      model,
-      ...(effort ? { effort } : {}),
-      deadlineAtMs: clock.now() + minutes * 60_000,
-    };
-  };
+  const execution = (
+    { model, effort, minutes }: Runner,
+    procedure: string,
+  ) => ({
+    workspaceRef: WORKSPACE,
+    outputDir: OUTPUT,
+    procedure,
+    model,
+    ...(effort ? { effort } : {}),
+    deadlineAtMs: clock.now() + minutes * 60_000,
+  });
 
   function pickup(
     offer: Offer,
@@ -294,17 +509,28 @@ export function hostAttempts(ports: HostPorts, shutdown: AbortSignal) {
     target: Extract<Offer["target"], { targetKind: "pickup" }>,
   ): Assignment {
     const { itemId, baseSha } = target;
+    const linear = isLinear(grant.workId) ? ports.linear : undefined;
     return {
       workflow: "pickup",
       commit: baseSha,
       base: baseSha,
+      ...(linear
+        ? {
+            beforeRead: (signal: AbortSignal) =>
+              linear.claim(offer, grant, signal),
+          }
+        : {}),
       async read(signal, timeoutMs) {
         const limits = { signal, timeoutMs };
         return {
-          tracker: await readOpenIssue(config.gh, offer.repo, itemId, limits),
+          tracker: linear
+            ? await linear.readIssue(grant.workId, offer.repo, limits, {
+                openOnly: true,
+              })
+            : await readOpenIssue(config.gh, offer.repo, itemId, limits),
         };
       },
-      order: ({ delivery }) => ({
+      order: ({ delivery }, runner) => ({
         kind: "pickup.execute",
         payload: {
           workId: grant.workId,
@@ -314,7 +540,7 @@ export function hostAttempts(ports: HostPorts, shutdown: AbortSignal) {
           itemId,
           baseSha,
           snapshot: delivery,
-          execution: execution(config.execution.procedure),
+          execution: execution(runner, runner.procedure),
           publicationMode: "proposal-only",
         },
       }),
@@ -335,9 +561,15 @@ export function hostAttempts(ports: HostPorts, shutdown: AbortSignal) {
       base: mergeSha,
       async read(signal, timeoutMs) {
         const limits = { signal, timeoutMs };
-        return await readMerge(config, offer.repo, target, limits);
+        return await readMerge(
+          config,
+          offer.repo,
+          target,
+          limits,
+          ports.linear?.readIssue,
+        );
       },
-      order: ({ delivery }) => ({
+      order: ({ delivery }, runner) => ({
         kind: "followup.execute",
         payload: {
           workId,
@@ -348,7 +580,7 @@ export function hostAttempts(ports: HostPorts, shutdown: AbortSignal) {
           mergeSha,
           owedArms,
           snapshot: delivery,
-          execution: execution(FOLLOWUP_PROCEDURE),
+          execution: execution(runner, FOLLOWUP_PROCEDURE),
           publicationMode: "proposal-only",
         },
       }),
@@ -383,7 +615,7 @@ export function hostAttempts(ports: HostPorts, shutdown: AbortSignal) {
           }
         return found;
       },
-      order({ snapshot, delivery }) {
+      order({ snapshot, delivery }, runner) {
         const order = driveOrder(
           randomId(),
           offer,
@@ -391,7 +623,7 @@ export function hostAttempts(ports: HostPorts, shutdown: AbortSignal) {
             attempt,
             authorityGeneration,
             snapshot: delivery,
-            execution: execution(PROCEDURES[kind]),
+            execution: execution(runner, PROCEDURES[kind]),
           },
           snapshot,
         );
@@ -421,15 +653,47 @@ export function hostAttempts(ports: HostPorts, shutdown: AbortSignal) {
   /** Start the harness under the ledger. It has no order when this returns. The
    * handshake comes first, because the harness waits only two seconds for it. */
   async function launch(
-    offer: Offer,
-    grant: Grant,
+    { slot, offer, grant, seat }: Claimed,
     ledger: LaunchLedger,
-    { workflow, commit }: Assignment,
+    { workflow, commit, order: orderOf }: Assignment,
+    frozen: Parameters<Assignment["order"]>[0],
+    {
+      signIn,
+      signal,
+      beforeHandOver,
+    }: {
+      signIn: SignIn;
+      signal: AbortSignal;
+      beforeHandOver: () => Promise<void>;
+    },
   ) {
     const { workId, attempt, leaseId, grantRevision, evidenceRevision } = grant;
     const runId = randomId();
+    const runnerChoice = seat.reason();
     let session: HarnessSession | undefined;
+    let order: Order | undefined;
     let mismatch: string | undefined;
+    const verifyRunner = () => {
+      if (!runners.canLaunch(seat.runner())) throw new RunnerLimited();
+    };
+    const prepareReserve = async () => {
+      const runner = seat.runner();
+      verifyRunner();
+      // A slow ledger may have outlasted the governed reading. Reuse an
+      // answer still in its read window and ask again once that window ends.
+      if (
+        (runner.reserve || runner.quotaSource) &&
+        !(await runners.ready(runner, signal))
+      )
+        throw new RunnerLimited();
+    };
+    const notLaunched = (why: string) => ({
+      refused: {
+        kind: "launch-spawn-failed" as const,
+        refusedAtMs: clock.now(),
+        reason: why.slice(0, 256),
+      },
+    });
     const outcome = await ledger
       .perform(
         { workId, attempt, leaseId, grantRevision, evidenceRevision },
@@ -437,26 +701,33 @@ export function hostAttempts(ports: HostPorts, shutdown: AbortSignal) {
           effectKind: "launch",
           target: {
             workflow,
-            model: config.execution.model,
+            model: seat.runner().model,
+            ...(runnerChoice ? { runnerChoice } : {}),
             workspaceDigest: workspaceDigest(offer.repo, commit),
             bindingAuthorityGeneration: grant.authorityGeneration,
           },
         },
         async () => {
+          // The ledger may have been busy with another attempt meanwhile.
+          if (signal.aborted) return notLaunched("The attempt ended first");
           slot.write({ phase: "launched", offer, grant });
+          let group: Group | undefined;
           try {
+            order = orderOf(frozen, seat.runner());
+            group = openGroup(`attempt-${leaseId}`);
+            // Charge the turn before any worker can start, even if the host
+            // dies during the launch and the ledger must recover it.
+            seat.started();
             session = await startHarness(
               config.harness,
               rootOf(grant),
-              ports.signIn,
+              signIn,
+              group && { group, clock },
             );
           } catch (error) {
             if (!(error instanceof ProgramFailed)) throw error;
-            const refusedAtMs = clock.now();
-            const reason = error.message.slice(0, 256);
-            return {
-              refused: { kind: "launch-spawn-failed", refusedAtMs, reason },
-            };
+            await group?.clear(clock);
+            return notLaunched(error.message);
           }
           const { name } = session;
           if (name)
@@ -471,13 +742,18 @@ export function hostAttempts(ports: HostPorts, shutdown: AbortSignal) {
             },
           };
         },
+        async () => {
+          await beforeHandOver();
+          verifyRunner();
+        },
+        prepareReserve,
       )
       .catch(async (error: unknown) => {
         await session?.end();
         throw error;
       });
-    if (session && outcome.state === "running")
-      return { session, runId, mismatch };
+    if (session && order && outcome.state === "running")
+      return { session, order, runId, mismatch };
     await session?.end();
     const { state, code } = outcome;
     log("launch-refused", { workId, attempt, state, code });
@@ -510,17 +786,66 @@ export function hostAttempts(ports: HostPorts, shutdown: AbortSignal) {
     }
   }
 
-  /** Carry out a granted attempt, and say how its lease ends. */
+  /** Launch on a runner that can still work when its turn in the ledger comes,
+   * and on another one when it cannot. */
+  async function launchWhenReady(
+    claimed: Claimed,
+    ledger: LaunchLedger,
+    assignment: Assignment,
+    read: (timeoutMs: number) => Promise<ReturnType<Workspace["freeze"]>>,
+    {
+      signal,
+      beforeHandOver,
+    }: { signal: AbortSignal; beforeHandOver: () => Promise<void> },
+  ) {
+    let sourceClaimed = false;
+    while (!signal.aborted) {
+      const ready = await readyToLaunch(claimed, signal, async () => {
+        if (!sourceClaimed) {
+          await assignment.beforeRead?.(signal);
+          sourceClaimed = true;
+        }
+        return read(READ_MS);
+      });
+      if (!ready) return undefined;
+      const runner = claimed.seat.runner();
+      const signIn =
+        runner.reserve || runner.quotaSource
+          ? await runners.ready(runner, signal)
+          : ready.signIn;
+      if (!signIn) continue;
+      try {
+        return await launch(claimed, ledger, assignment, ready.frozen, {
+          signIn,
+          signal,
+          beforeHandOver,
+        });
+      } catch (error) {
+        if (!(error instanceof RunnerLimited)) throw error;
+      }
+    }
+    return undefined;
+  }
+
+  /** Carry out a granted attempt, and say how its lease ends. Undefined when
+   * the next process of this host carries its publication on. */
   async function work(
-    offer: Offer,
-    grant: Grant,
+    claimed: Claimed,
     ledger: LaunchLedger,
     halt: Halt,
     lease: KeptLease,
-  ): Promise<ReleaseReason> {
+  ): Promise<ReleaseReason | undefined> {
+    const { offer, grant, seat } = claimed;
     const { signal } = halt;
     const { workId, attempt } = grant;
     const assignment = assign(offer, grant);
+    const staleConflict = (afterAdmission: boolean) =>
+      ports.conflictRefusal?.(offer, grant, signal, afterAdmission);
+    const beforeSetup = await staleConflict(false);
+    if (beforeSetup) {
+      await beforeSetup();
+      return "refused-before-launch";
+    }
     const workspace: Workspace = workspaceOf(offer, grant);
     const evidence = async (name: string, timeoutMs: number) =>
       workspace.freeze(
@@ -532,23 +857,45 @@ export function hostAttempts(ports: HostPorts, shutdown: AbortSignal) {
       );
     const { commit, base } = assignment;
     await workspace.create({ sha: commit, base }, signal);
-    const order = assignment.order(await evidence("1", READ_MS));
-    if (signal.aborted) return "refused-before-launch";
-    const started = await launch(offer, grant, ledger, assignment);
-    if (!started) return "refused-before-launch";
-    const { session, runId, mismatch } = started;
-    log("started", { workId, attempt, process: session.name?.pid });
-    let reads = 1;
-    const refresh = async () => {
+    let reads = 0;
+    const read = (timeoutMs: number) => {
       reads += 1;
-      return (await evidence(String(reads), REFRESH_MS)).delivery;
+      return evidence(String(reads), timeoutMs);
     };
+    const prevented = new ProgramFailed("The attempt can no longer launch");
+    let refusal: (() => Promise<void>) | undefined;
+    const beforeHandOver = async () => {
+      refusal = await staleConflict(true);
+      if (refusal || signal.aborted) throw prevented;
+    };
+    const started = await launchWhenReady(claimed, ledger, assignment, read, {
+      signal,
+      beforeHandOver,
+    }).catch(async (error: unknown) => {
+      if (error !== prevented) throw error;
+      if (refusal) await refusal();
+      else log("launch-refused", { workId, attempt, state: "refused" });
+      return undefined;
+    });
+    if (!started) return "refused-before-launch";
+    const { session, order, runId, mismatch } = started;
+    const runner = seat.runner();
+    log("started", {
+      workId,
+      attempt,
+      runner: runner.name,
+      model: runner.model,
+      ...(seat.reason() ? { reason: seat.reason() } : {}),
+      process: session.name?.pid,
+    });
+    const refresh = async () => (await read(REFRESH_MS)).delivery;
     const answer: Answer =
       mismatch || signal.aborted
         ? { kind: "ended" }
         : await answerOrHalt(session, order, refresh, halt);
     const exitCode = await session.end();
-    await aloneInUnit(clock);
+    runners.learn(runner, answer);
+    seat.agentEnded();
     log("ended", { workId, attempt, answer: answer.kind, exitCode });
     await ledger.exited(workId, attempt, {
       kind: "launch-exited",
@@ -576,43 +923,32 @@ export function hostAttempts(ports: HostPorts, shutdown: AbortSignal) {
         obstacle,
         recheck,
       });
-    if (signal.aborted)
-      return signal.reason === "host-shutdown" ? "host-shutdown" : "stopped";
-    return "completed";
+    if (!signal.aborted) return "completed";
+    if (signal.reason !== "host-shutdown") return "stopped";
+    return ports.outlives?.({ offer, grant }) ? undefined : "host-shutdown";
   }
 
-  return {
-    /** Take an offer, unless something stands against it. True when it was
-     * claimed; the attempt is over by then. */
-    async take(
-      offer: Offer,
-      onRunning: (renewNow: () => void) => void,
-    ): Promise<"done" | "refused" | "refused-for-now"> {
-      const against = await obstacle(offer);
-      const { ledger } = ports;
-      if (against || !ledger) {
-        log("not-claimed", { workId: offer.workId, reason: against });
-        return "refused";
-      }
-      if (shutdown.aborted || config.isPaused()) return "refused";
-      const grant = await claim(offer);
-      if (typeof grant === "string") return grant;
-      const ended = new AbortController();
-      const { signal } = ended;
-      const stop = (why: CancelReason) => {
-        if (signal.aborted) return;
-        log("stopping", { workId: grant.workId, reason: why });
-        ended.abort(why);
-      };
-      const onShutdown = () => stop("host-shutdown");
-      shutdown.addEventListener("abort", onShutdown, { once: true });
-      if (shutdown.aborted) onShutdown();
-      let reason: ReleaseReason = "refused-before-launch";
+  /** Carry out a claimed attempt and give its lease back. */
+  function carryOut(claimed: Claimed, ledger: LaunchLedger): Taken {
+    const { slot, offer, grant, seat } = claimed;
+    const halted = new AbortController();
+    const { signal } = halted;
+    const stop = (why: CancelReason) => {
+      if (signal.aborted) return;
+      log("stopping", { workId: grant.workId, reason: why });
+      halted.abort(why);
+    };
+    const onShutdown = () => stop("host-shutdown");
+    shutdown.addEventListener("abort", onShutdown, { once: true });
+    if (shutdown.aborted) onShutdown();
+    const kept = keepLease(hub, clock, grant, stop);
+
+    async function run() {
+      let reason: ReleaseReason | undefined = "refused-before-launch";
       {
-        await using lease = keepLease(hub, clock, grant, stop);
-        onRunning(lease.renewNow);
+        await using lease = kept;
         try {
-          reason = await work(offer, grant, ledger, { signal, stop }, lease);
+          reason = await work(claimed, ledger, { signal, stop }, lease);
         } catch (error) {
           if (!(error instanceof ProgramFailed)) throw error;
           log("not-started", { workId: grant.workId, reason: error.message });
@@ -620,11 +956,69 @@ export function hostAttempts(ports: HostPorts, shutdown: AbortSignal) {
           shutdown.removeEventListener("abort", onShutdown);
         }
       }
-      await release(offer, grant, reason);
-      return "done";
+      // The slot stays on disk, where the next process finds it.
+      if (reason) await release(slot, offer, grant, reason);
+      else
+        log("left-waiting", { workId: grant.workId, attempt: grant.attempt });
+      seat.leave();
+    }
+    return { renewNow: kept.renewNow, ended: run() };
+  }
+
+  return {
+    /** Claim an offer for a free slot and start on it, unless something stands
+     * against it. `no-runner` says that it may be taken later. */
+    async take(offer: Offer): Promise<Taken | NotTaken | "no-runner"> {
+      const { ledger } = ports;
+      const refuse = (
+        reason: string | undefined,
+        how: NotTaken = "refused",
+      ) => {
+        log("not-claimed", { workId: offer.workId, reason });
+        return how;
+      };
+      const against = unfit(offer);
+      const workflow = workflowOf(offer);
+      if (against || !ledger || !workflow) return refuse(against);
+      let routing: Awaited<ReturnType<typeof wishOf>>;
+      try {
+        routing = await wishOf(offer);
+      } catch (error) {
+        if (!(error instanceof ProgramFailed)) throw error;
+        return refuse(error.message, unroutable(offer.workId, error));
+      }
+      const { wish, route } = routing;
+      const seat = seats.take(wish, route);
+      if (!seat) return unavailableRunner(offer.workId, wish, route);
+      let taken: Taken | undefined;
+      try {
+        const signIn = await signInAt(seat, shutdown);
+        if (!signIn) return unavailableRunner(offer.workId, wish, route);
+        place(offer.workId);
+        const problem = await harnessProblem(workflow, signIn);
+        if (problem) return refuse(problem);
+        if (shutdown.aborted || config.isPaused()) return "refused";
+        const slot = slots.open();
+        const grant = await claim(slot, offer);
+        if (typeof grant === "string") return grant;
+        taken = carryOut({ slot, offer, grant, seat }, ledger);
+        return taken;
+      } finally {
+        if (!taken) seat.leave();
+      }
     },
 
     askClaim,
     release,
   };
+}
+
+type SignIn = Readonly<Record<string, string>>;
+
+/** An attempt that the hub granted, and its place on this host. */
+interface Claimed {
+  readonly slot: Slot;
+  readonly offer: Offer;
+  readonly grant: Grant;
+  readonly seat: Seat;
 }

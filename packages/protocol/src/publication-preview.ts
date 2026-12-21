@@ -45,3 +45,15 @@ export function publicationPreviewBytes({
     ]);
   return new TextEncoder().encode(JSON.stringify(review));
 }
+
+/** Fixed messages that can be shown in Work and recorded in recovery state. */
+export const publicationRefusals = {
+  "branch-absent": "The approved branch is missing.",
+  "branch-moved":
+    "The approved branch no longer points to the approved commit.",
+  "base-changed": "The approved destination branch changed.",
+  "another-pull": "Another pull request uses the approved branch.",
+  "push-unproven": "There is no recorded push of the approved commit.",
+  "destination-changed":
+    "The saved approval does not match this publication's destination.",
+} as const;

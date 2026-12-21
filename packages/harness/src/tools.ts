@@ -6,20 +6,29 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 import {
-  ANTIGRAVITY_PROFILE_ENV,
+  ANTIGRAVITY_HOSTS_ENV,
   antigravityUsage,
   isAntigravityOrchestrator,
 } from "./antigravity.ts";
 import { MODEL_PORT } from "./model-gateway.ts";
+import {
+  OPENCODE_CONFIG_DIR,
+  OPENCODE_MODEL_RE,
+  opencodeModelArg,
+  opencodeUsage,
+} from "./opencode.ts";
+import type { OrderName } from "./protocol.ts";
 import { type Parsed, parseJson, whole, type Fields, fields } from "./shape.ts";
 
 /** What one model used, as the tool reported it. */
-interface ModelUsage {
+export interface ModelUsage {
+  readonly provider?: string | undefined;
   readonly model: string;
   readonly input: number;
   readonly output: number;
   readonly cacheRead?: number | undefined;
   readonly cacheWrite?: number | undefined;
+  readonly reasoning?: number | undefined;
 }
 
 /** A work order's launch: what the tool runs on and where it may write. */
@@ -69,8 +78,8 @@ interface Tool {
   readonly managed: Managed;
   /** Whether the prompt is passed on standard input (default true) or as a CLI flag. */
   readonly promptOnStdin?: boolean | undefined;
-  /** Restrict managed orders to read-only proposals without code patches or workspace edits. */
-  readonly readOnly?: boolean | undefined;
+  /** The kinds of managed work the tool only reads for: no patch, no edit of the workspace. */
+  readonly readOnly?: readonly OrderName[] | undefined;
   readonly order: (launch: OrderLaunch) => readonly string[];
   /** A person's own run of a skill from the plugin at `pluginRoot`; absent when the tool cannot be held to that plugin. */
   readonly skill?: (launch: SkillLaunch) => readonly string[];
@@ -311,17 +320,18 @@ const TABLE = {
   antigravity: {
     provider: "google-antigravity",
     models: /^gemini-[a-z0-9.-]{1,64}$/,
-    // Only the named user's isolated profile path is carried; API keys and
-    // gateway/ADC variables stay excluded so billing routes never cross.
-    account: [ANTIGRAVITY_PROFILE_ENV],
-    managed: { on: "the host" },
+    // No sign-in: the native client reads its own from the home the harness
+    // gives it (antigravity.ts), and no API key or gateway route applies.
+    account: [ANTIGRAVITY_HOSTS_ENV],
+    managed: { on: "isolation", signIn: [], settings: {} },
     promptOnStdin: false,
-    readOnly: true,
+    readOnly: ["review.respond"],
+    // Its own terminal sandbox needs a namespace inside the isolation, which
+    // allows none, so the isolation is the boundary, as for Codex.
     order: (launch) => [
       "--output-format",
       "json",
       "--no-server",
-      "--sandbox",
       "--disable-slash-commands",
       ...(launch.settingsFile === undefined
         ? []
@@ -342,6 +352,36 @@ const TABLE = {
     ],
     usage: antigravityUsage,
   },
+  opencode: {
+    provider: "opencode",
+    models: OPENCODE_MODEL_RE,
+    // Nothing: the harness reads the key file outside and adds the key in
+    // opencode-gateway.ts, so the isolated agent sees neither the file nor the key.
+    account: [],
+    managed: {
+      on: "isolation",
+      signIn: [],
+      settings: {
+        OPENCODE_DISABLE_CLAUDE_CODE_PROMPT: "1",
+        // The checkout's own opencode.json and .opencode would start its MCP servers.
+        OPENCODE_DISABLE_PROJECT_CONFIG: "1",
+        XDG_CONFIG_HOME: OPENCODE_CONFIG_DIR,
+      },
+    },
+    order: (launch) => [
+      "run",
+      "--standalone",
+      "--archived",
+      "--format",
+      "json",
+      "--title",
+      "jig work order",
+      "-m",
+      opencodeModelArg(launch.model, launch.effort),
+      "--auto",
+    ],
+    usage: opencodeUsage,
+  },
 } satisfies Readonly<Record<string, Tool>>;
 
 export type ToolId = keyof typeof TABLE;
@@ -355,6 +395,30 @@ export function isolatedTool(id: ToolId) {
   return managed.on === "isolation" ? managed : undefined;
 }
 
-/** The tool that runs `model`. */
-export const toolFor = (model: string): ToolId | undefined =>
-  TOOL_IDS.find((id) => TOOLS[id].models.test(model));
+/** Whether `tool` only reads for work of `kind`. */
+export const readsOnly = (tool: ToolId, kind: OrderName): boolean =>
+  TOOLS[tool].readOnly?.includes(kind) === true;
+
+/** A provider's model name when `claude-code` targets a custom `ANTHROPIC_BASE_URL`. */
+const CUSTOM_CLAUDE_MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,127}$/;
+
+/** The tool that runs `model`. Without a custom Anthropic-compatible endpoint,
+ * `model` alone picks the tool. With `ANTHROPIC_BASE_URL` and
+ * `ANTHROPIC_AUTH_TOKEN` set (and no conflicting tool sign-in), `claude-code`
+ * runs the provider's model name. */
+export function toolFor(
+  model: string,
+  env?: Readonly<Record<string, string | undefined>>,
+): ToolId | undefined {
+  if (env?.ANTHROPIC_BASE_URL && env?.ANTHROPIC_AUTH_TOKEN) {
+    if (
+      env.CLAUDE_CODE_OAUTH_TOKEN ||
+      env.JIG_OPENCODE_BASE_URL ||
+      env.JIG_OPENCODE_KEY_FILE ||
+      env.JIG_ANTIGRAVITY_HOME
+    )
+      return undefined;
+    return CUSTOM_CLAUDE_MODEL.test(model) ? "claude-code" : undefined;
+  }
+  return TOOL_IDS.find((id) => TOOLS[id].models.test(model));
+}

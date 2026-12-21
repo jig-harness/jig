@@ -4,6 +4,7 @@
 import type { ViewerRowUpdate } from "@jig/protocol/contract";
 import type { ViewerAccess } from "../../core/viewer/ports.ts";
 import type {
+  LinkedItems,
   RecoveredHubStorage,
   SourceItemView,
   WorkItem,
@@ -44,6 +45,24 @@ const ENDED = {
   closed: "Closed at its source.",
 } as const;
 
+/** Why the host of an open offer may not take it yet. A runner's name is the
+ * host's, so only whoever may see the host reads it. */
+function skippedText(
+  { offeredTo }: WorkItem,
+  visibleHostIds: readonly string[],
+): string[] {
+  if (!offeredTo || !visibleHostIds.includes(offeredTo.hostId)) return [];
+  const { skipped, unplaced } = offeredTo;
+  return [
+    ...(unplaced ? [unplaced] : []),
+    ...skipped.map(({ name, untilMs }) =>
+      untilMs === null
+        ? `Its host skips ${name}: the sign-in failed.`
+        : `Its host skips ${name} until ${time(untilMs)}: the limit is reached.`,
+    ),
+  ];
+}
+
 function sourceText(
   work: WorkItem,
   ended: ReturnType<typeof sourceEnd>,
@@ -63,6 +82,7 @@ function sourceText(
 function reasonOf(
   work: WorkItem,
   nowMs: number,
+  visibleHostIds: readonly string[],
   hostVisible: boolean,
 ): string[] {
   const { attempt, offeredUntilMs, order, item } = work;
@@ -79,6 +99,7 @@ function reasonOf(
     ...(offeredUntilMs === undefined
       ? []
       : [`Offered to a host until ${time(offeredUntilMs)}.`]),
+    ...skippedText(work, visibleHostIds),
     ...repairText(work),
     ...(baseRefusal ? [baseRefusal] : []),
     ...(idle &&
@@ -155,6 +176,9 @@ function mergeRow(work: WorkItem, repoId: string, nowMs: number): Partial<Row> {
   const readiness = readinessOf(work, nowMs);
   return {
     ...(target ? { mergeTarget: target } : {}),
+    ...(work.autoMergeUntilMs === undefined
+      ? {}
+      : { autoMergeUntilMs: work.autoMergeUntilMs }),
     ...approvalFacts(item, target),
     ...(readiness
       ? {
@@ -167,6 +191,38 @@ function mergeRow(work: WorkItem, repoId: string, nowMs: number): Partial<Row> {
               ? item.readinessExpiresAtMs
               : null,
         }
+      : {}),
+  };
+}
+
+/** When the agent of the newest attempt ran, and since when its result waits.
+ * A pull request without an attempt of its own tells of the one that opened
+ * it in this repository. Times are the host's, so only whoever may see it reads them. */
+function timesOf(
+  work: WorkItem,
+  { published }: LinkedItems,
+  repoId: string,
+  visibleHostIds: readonly string[],
+  nowMs: number,
+): Partial<Row> {
+  const { item, attempt } = work;
+  const opening =
+    item.kind === "pull"
+      ? published.findLast((link) => link.repoId === repoId)
+      : undefined;
+  const source = attempt ?? opening;
+  if (!source || !visibleHostIds.includes(source.hostId)) return {};
+  const { agentRun } = source;
+  const publication = attempt?.publication;
+  return {
+    ...(agentRun ? { agentStartedAtMs: agentRun.startedAtMs } : {}),
+    ...(agentRun?.endedAtMs === undefined
+      ? {}
+      : { agentEndedAtMs: agentRun.endedAtMs }),
+    ...(awaitsApproval(work, nowMs) &&
+    publication?.state === "waiting" &&
+    publication.askedAtMs !== undefined
+      ? { approvalAskedAtMs: publication.askedAtMs }
       : {}),
   };
 }
@@ -214,9 +270,13 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
         : []),
       ...blockersOf(work, nowMs),
     ];
-    const reason = fitted(reasonOf(work, nowMs, hostVisible), lastSentence);
+    const reason = fitted(
+      reasonOf(work, nowMs, visibleHostIds, hostVisible),
+      lastSentence,
+    );
     // A request to the Hub about this work names the revision it was judged at.
     const evidenceRevision = order?.evidenceRevision ?? item.evidenceRevision;
+    const linked = storage.linkedItems(item, visible(access));
     return {
       workId: work.workId,
       repoId,
@@ -225,12 +285,8 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
         ? { ciStatus: work.pullJudgment.checks ?? "unknown" }
         : {}),
       ...linkTo(work.workId, repoId),
-      ...linkFacts(
-        item,
-        storage.linkedItems(item, visible(access)),
-        nameOf,
-        visibleHostIds,
-      ),
+      ...linkFacts(item, linked, nameOf, visibleHostIds),
+      ...timesOf(work, linked, repoId, visibleHostIds, nowMs),
       ...mergeRow(work, repoId, nowMs),
       state: stateOf(work, nowMs, hostVisible),
       evidenceRevision,

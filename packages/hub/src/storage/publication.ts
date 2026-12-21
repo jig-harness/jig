@@ -1,7 +1,7 @@
 // Scope: how far an attempt's result has come on its way to a pull request,
 // read from what its host reported and from the effects the Hub admitted.
 import { sql } from "drizzle-orm/sql";
-import { first, type Queries } from "./connection.ts";
+import { first, type Queries, storedInteger } from "./connection.ts";
 import {
   approvalGrantCurrent,
   liveDecision,
@@ -14,7 +14,11 @@ import { sourceItemOf, workIdOf } from "./work-id.ts";
 
 /** `waiting` names the approval the owner of the host is asked for. */
 export type Publication =
-  | { readonly state: "waiting"; readonly approvalId: string }
+  | {
+      readonly state: "waiting";
+      readonly approvalId: string;
+      readonly askedAtMs?: number;
+    }
   | { readonly state: "publishing" }
   | { readonly state: "opened"; readonly pullNumber: number };
 
@@ -25,6 +29,7 @@ export type PublicationWithApproval = Publication & {
 /** A pull request that an attempt's host opened for some work. */
 export interface OpenedPull {
   readonly workId: string;
+  readonly attempt: number;
   readonly pullId: string;
   /** The repository as the host named it, `owner/name`. */
   readonly repoId: string;
@@ -41,12 +46,28 @@ export const openedPullNumber = sql`CASE e.status
 export const openedPullEffect = sql`e.p='work' AND e.effect_kind='forge.write'
   AND json_extract(e.target_body,'$.action')='pr-open' AND ${openedPullNumber} IS NOT NULL`;
 
+/** Matches `pr-open` effects whose offer targets `forge`/`repository`, whether
+ * the opening issue lives on that forge or an external tracker such as Linear. */
+export function opensPullInRepo(forge: string, repository: string) {
+  return sql`(e.work_id LIKE ${`issue:${forge}:${repository}:%`}
+    OR (e.work_id LIKE 'issue:%' AND e.work_id NOT LIKE ${`issue:${forge}:%`}
+      AND EXISTS (
+        SELECT 1 FROM attempt_recovery AS r
+        JOIN offer AS o ON o.p=r.p AND o.offer_id=r.offer_id
+        JOIN json_each(o.payload,'$.targets') AS t
+        WHERE r.p=e.p AND r.work_id=e.work_id AND r.attempt_no=e.attempt_no
+          AND json_extract(t.value,'$.kind')='branch'
+          AND json_extract(json_extract(t.value,'$.id'),'$[0]')=${forge}
+          AND json_extract(json_extract(t.value,'$.id'),'$[1]')=${repository}
+      )))`;
+}
+
 /** Matches the effect that opened the pull request of this work ID. */
 export function opensPull(workId: string) {
-  const [kind, forge, repository, number] = workId.split(":");
+  const [kind, forge = "", repository = "", number = ""] = workId.split(":");
   return kind === "pull"
     ? sql`${openedPullEffect} AND ${openedPullNumber}=${number}
-        AND e.work_id LIKE ${`issue:${forge}:${repository}:%`}`
+        AND ${opensPullInRepo(forge, repository)}`
     : sql`0`;
 }
 
@@ -80,6 +101,37 @@ export function matchesOpeningBase(
 export const madeEffect = sql`(status='confirmed-applied' OR (status='operator-resolved'
   AND json_extract(evidence,'$.operatorDecision.decision')='applied'))`;
 
+export interface AgentRun {
+  readonly startedAtMs: number;
+  /** Absent while it runs, and when nobody saw how it ended. */
+  readonly endedAtMs?: number;
+}
+
+/** When the agent of an attempt ran, as its host proved it. Undefined without
+ * proof of its start: a grant or an admission is none. */
+export function agentRunOf(
+  db: Queries,
+  workId: string,
+  attempt: number,
+): AgentRun | undefined {
+  const row = first<{ started: bigint; ended: bigint | null }>(
+    db,
+    sql`SELECT json_extract(evidence,'$.startedAtMs') AS started,
+        json_extract(evidence,'$.appliedProof.exitedAtMs') AS ended
+      FROM effect WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}
+        AND effect_kind='launch' AND json_extract(evidence,'$.startedAtMs') IS NOT NULL
+      ORDER BY started DESC LIMIT 1`,
+  );
+  return (
+    row && {
+      startedAtMs: storedInteger(row.started, "agent start"),
+      ...(row.ended === null
+        ? {}
+        : { endedAtMs: storedInteger(row.ended, "agent end") }),
+    }
+  );
+}
+
 const pullNumber = (recordId: string | null) =>
   recordId && /^[1-9]\d{0,14}$/.test(recordId) ? Number(recordId) : undefined;
 
@@ -98,7 +150,8 @@ export function publicationOf(
       WHERE ${openedPullEffect} AND e.work_id=${workId} AND e.attempt_no=${attempt}`,
   );
   const number = pullNumber(opened?.number ?? null);
-  const decision = proposalRecord(proposal)?.decision;
+  const stored = proposalRecord(proposal);
+  const decision = stored?.decision;
   const approvedBy =
     decision?.state === "approved" &&
     ((liveDecision(decision, nowMs, generation) &&
@@ -110,51 +163,100 @@ export function publicationOf(
     return { state: "opened", pullNumber: number, ...approvedBy };
   if (proposal === null) return undefined;
   const { approvalId } = parseStoredJson(proposal) as { approvalId?: unknown };
-  // The host asks for its first write only once its owner has approved.
+  // The host asks for its first publication write only once its owner has
+  // approved. A pickup attempt's pre-launch tracker claim is not publication.
   const asked = first(
     db,
     sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId}
       AND attempt_no=${attempt} AND effect_kind<>'launch'
+      AND NOT (work_id LIKE 'issue:%' AND effect_kind='tracker.write')
       AND (json_extract(target_body,'$.publicationDecisionId') IS NULL OR consumed_ms IS NOT NULL)
       LIMIT 1`,
   );
   return !asked && typeof approvalId === "string" && APPROVAL.test(approvalId)
-    ? { state: "waiting", approvalId, ...approvedBy }
+    ? {
+        state: "waiting",
+        approvalId,
+        ...(stored?.recordedAtMs === undefined
+          ? {}
+          : { askedAtMs: stored.recordedAtMs }),
+        ...approvedBy,
+      }
     : { state: "publishing", ...approvedBy };
 }
 
 /** The pull requests that attempts opened for this item, or the work for which
- * one opened it. Both are in one repository of one forge. */
+ * one opened it. Supports both forge-hosted issues and external tracker issues
+ * whose offer targeted a configured forge repository. */
 export function openedPulls(
   db: Queries,
   ref: SourceItemRef,
 ): readonly OpenedPull[] {
   const id = workIdOf(ref);
   if (id === undefined) return [];
-  const [kind, forge, repository, number] = id.split(":");
+  const [kind, forge = "", repository = "", number = ""] = id.split(":");
   const sought =
     kind === "pull"
-      ? sql`${openedPullNumber}=${number} AND e.work_id LIKE ${`issue:${forge}:${repository}:%`}`
+      ? sql`${openedPullNumber}=${number} AND ${opensPullInRepo(forge, repository)}`
       : sql`e.work_id=${id}`;
   return db
     .all<{
       work_id: string;
+      attempt_no: bigint;
       number: string | null;
       repo: string | null;
       host_id: string;
+      branch_target: string | null;
     }>(
-      sql`SELECT e.work_id,${openedPullNumber} AS number,json_extract(e.target_body,'$.repo') AS repo,a.host_id
+      sql`SELECT e.work_id,e.attempt_no,${openedPullNumber} AS number,json_extract(e.target_body,'$.repo') AS repo,a.host_id,
+          (SELECT json_extract(t.value,'$.id') FROM attempt_recovery AS r
+            JOIN offer AS o ON o.p=r.p AND o.offer_id=r.offer_id
+            JOIN json_each(o.payload,'$.targets') AS t
+            WHERE r.p=e.p AND r.work_id=e.work_id AND r.attempt_no=e.attempt_no
+              AND json_extract(t.value,'$.kind')='branch'
+              AND EXISTS (
+                SELECT 1 FROM partition_head AS ph
+                WHERE ph.p='repo:' || json_array(
+                  json_extract(json_extract(t.value,'$.id'),'$[0]'),
+                  json_extract(json_extract(t.value,'$.id'),'$[1]')
+                )
+              ) LIMIT 1) AS branch_target
         FROM effect AS e JOIN attempt AS a
           ON a.p=e.p AND a.work_id=e.work_id AND a.attempt_no=e.attempt_no
         WHERE ${openedPullEffect} AND ${sought} ORDER BY e.work_id,e.attempt_no`,
     )
-    .flatMap(({ work_id: workId, number: recordId, repo, host_id }) => {
-      const [, source, scope] = workId.split(":");
-      const opened = pullNumber(recordId);
-      const pullId = `pull:${source}:${scope}:${opened}`;
-      const found = kind === "pull" ? pullId === id : sourceItemOf(pullId);
-      return opened !== undefined && repo && found
-        ? [{ workId, pullId, repoId: repo, hostId: host_id }]
-        : [];
-    });
+    .flatMap(
+      ({
+        work_id: workId,
+        attempt_no,
+        number: recordId,
+        repo,
+        host_id,
+        branch_target,
+      }) => {
+        const attempt = storedInteger(attempt_no, "attempt.attempt_no", 1);
+        const [, workSource, workScope] = workId.split(":");
+        const branchParts = branch_target
+          ? (parseStoredJson(branch_target) as readonly unknown[])
+          : undefined;
+        const source =
+          kind === "pull"
+            ? forge
+            : typeof branchParts?.[0] === "string"
+              ? branchParts[0]
+              : workSource;
+        const scope =
+          kind === "pull"
+            ? repository
+            : typeof branchParts?.[1] === "string"
+              ? branchParts[1]
+              : workScope;
+        const opened = pullNumber(recordId);
+        const pullId = `pull:${source}:${scope}:${opened}`;
+        const found = kind === "pull" ? pullId === id : sourceItemOf(pullId);
+        return opened !== undefined && repo && found
+          ? [{ workId, attempt, pullId, repoId: repo, hostId: host_id }]
+          : [];
+      },
+    );
 }

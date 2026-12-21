@@ -54,20 +54,58 @@ function retiredLauncherPath(): string {
   return path;
 }
 
-/** References to `retired`, either from the artifact root or relative to `file`. */
-function retiredLauncherReferences(file: string, retired: string): string[] {
-  const text = readFileSync(file, "utf8");
-  const references = text.matchAll(/(?:^|[\s"'`])((?:\.{1,2}\/)[\w./-]+)/gm);
-  return [
-    ...(text.includes(retired) ? [retired] : []),
-    ...[...references]
-      .flatMap((match) => (match[1] === undefined ? [] : [match[1]]))
-      .filter(
-        (reference) =>
-          resolve(dirname(file), reference) === join(artifact, retired),
-      ),
-  ];
+/** References to `retired` from the artifact root, plugin root, or containing file. */
+function retiredLauncherReferences(
+  text: string,
+  file: string,
+  retired: string,
+): string[] {
+  const found = text.includes(retired) ? [retired] : [];
+  const pluginRelative = retired.slice("plugin/".length);
+  const target = join(artifact, retired);
+  const paths = text.matchAll(
+    /(?:^|[\s"'`(=])(\$(?:\w+|\{\w+\})\/)?([\w./-]+)/gm,
+  );
+  for (const [, shellRoot, path] of paths) {
+    if (
+      path !== undefined &&
+      (shellRoot === undefined
+        ? path === pluginRelative ||
+          (/^\.{1,2}\//.test(path) && resolve(dirname(file), path) === target)
+        : join(plugin, path) === target)
+    ) {
+      found.push(path);
+    }
+  }
+  return found;
 }
+
+test.each([
+  "runtime/launcher.ts",
+  'bun "$PLUGIN_DIR/runtime/launcher.ts"',
+  'bun "$PLUGIN_DIR/./runtime/launcher.ts"',
+  `bun "\${PLUGIN_DIR}/runtime/launcher.ts"`,
+  "plugin/runtime/launcher.ts",
+  'import "./launcher.ts"',
+  'import "../runtime/launcher.ts"',
+])("the retired launcher matcher detects %s", (text) => {
+  const file = join(plugin, "runtime", "example.ts");
+  expect(
+    retiredLauncherReferences(text, file, retiredLauncherPath()),
+  ).not.toEqual([]);
+});
+
+test.each([
+  "runtime/launcher.ts.bak",
+  'bun "$PLUGIN_DIR/other/runtime/launcher.ts"',
+  'bun "$PLUGIN_DIR/./launcher.ts"',
+  'import "../other/launcher.ts"',
+])("the retired launcher matcher allows %s", (text) => {
+  const file = join(plugin, "runtime", "example.ts");
+  expect(retiredLauncherReferences(text, file, retiredLauncherPath())).toEqual(
+    [],
+  );
+});
 
 test("the shipped artifact holds no host command or retired launcher", () => {
   for (const name of RETIRED_PATHS)
@@ -99,7 +137,7 @@ test("the catalog's retired plugin-cache launcher is absent, and nothing shipped
   expect(existsSync(join(ROOT, retired))).toBe(false);
   expect(existsSync(join(artifact, retired))).toBe(false);
   const naming = files(artifact).flatMap((path) =>
-    retiredLauncherReferences(path, retired).length
+    retiredLauncherReferences(readFileSync(path, "utf8"), path, retired).length
       ? [relative(artifact, path)]
       : [],
   );

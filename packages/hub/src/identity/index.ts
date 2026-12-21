@@ -2,10 +2,20 @@
 // ask of hosts and viewers, the handlers of the identity and effect requests,
 // and the administration that only the server's own account reaches.
 import { effectAdministration } from "../effects/administration.ts";
+import { mergePublisherHandler } from "../effects/merge-publisher-handlers.ts";
+import {
+  availablePublisher,
+  proofOf,
+} from "../storage/merge-publisher-proof.ts";
 import { effectHandlers } from "../effects/handlers.ts";
 import { administration } from "./administration.ts";
 import type { HubHandler } from "../server/types.ts";
 import { controlHandlers, type RepositoryOfWork } from "../work/controls.ts";
+import {
+  rolloutHostHandlers,
+  type RolloutOptions,
+} from "../rollout/host-handlers.ts";
+import { hostStatusHandlers } from "../work/host-status.ts";
 import { mergeHandlers, type MergeOptions } from "../work/merge-handlers.ts";
 import { resultHandlers } from "../work/results.ts";
 import { hostAuth } from "./authentication.ts";
@@ -24,12 +34,15 @@ export interface HubHandlerOptions extends HubIdentityOptions {
   readonly merge?: MergeOptions;
   /** What an offer asks for. Without it this Hub grants no claim. */
   readonly offeredTarget?: (offerId: string) => OfferedTarget | undefined;
+  /** Without it this Hub takes part in no rolling upgrade. */
+  readonly rollout?: RolloutOptions | undefined;
 }
 
 export async function createHubIdentity({
   repositoryOf = () => undefined,
   offeredTarget = () => undefined,
   merge,
+  rollout,
   ...options
 }: HubHandlerOptions) {
   const context = identityContext(options);
@@ -40,10 +53,19 @@ export async function createHubIdentity({
     viewers,
     repositoryOf,
   );
+  const mergeOptions: MergeOptions = {
+    repositories: merge?.repositories ?? [],
+    readiness: ({ repoId }, nowMs, epoch, db) => ({
+      identityReady: availablePublisher(repoId, nowMs, epoch, db),
+    }),
+    isolatedHost: (host, nowMs, epoch, db) =>
+      proofOf(db, host, nowMs, epoch) !== undefined,
+    ...merge,
+  };
   const merges: Readonly<Record<string, HubHandler>> = mergeHandlers(
     context,
     viewers,
-    merge,
+    mergeOptions,
   );
   return {
     auth: { ...hostAuth(context), ...viewers.auth },
@@ -51,9 +73,12 @@ export async function createHubIdentity({
       host: {
         ...joinHandlers(context),
         ...hostHandlers(context),
+        ...rolloutHostHandlers(context, rollout),
         ...leaseHandlers({ ...context, offeredTarget }),
         ...effectHandlers(context),
+        "merge.send": mergePublisherHandler(context, mergeOptions),
         ...resultHandlers(context),
+        ...hostStatusHandlers(context),
         ...worldHandlers(context),
       },
       auth: { ...auth, ...controls, ...merges },

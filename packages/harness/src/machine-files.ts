@@ -11,6 +11,7 @@ import { decodeJson, isRecord } from "../../../plugin/shared/guards.ts";
 import { exclusiveInstallLock } from "./shared/gc-lock.ts";
 import { run } from "../../../plugin/shared/proc.ts";
 import { personEnv } from "./agent-env.ts";
+import { CLIENTS_JOB_TARGET, refreshClientsJob } from "./clients/timer.ts";
 import { HOOK_TARGET, refreshCodexHook } from "./codex-hook.ts";
 import { GC_JOB_TARGET, refreshGcJob } from "./gc/refresh-job.ts";
 import { type InstallRequest, REFRESH_COMMAND } from "./install-args.ts";
@@ -112,13 +113,19 @@ export async function refreshMachineFiles(
   const { home, bun, record, stillCurrent } = request;
   return [
     await refreshGcJob(record.harness.path, stillCurrent),
+    await refreshClientsJob(home, record.harness.path, stillCurrent),
     await guarded("jig command", stillCurrent, () => refreshCommand(home, bun)),
     await hookStep(request),
   ];
 }
 
 const OUTCOMES = ["refreshed", "unchanged", "skipped", "failed"];
-const RESULT_TARGETS = [GC_JOB_TARGET, "jig command", HOOK_TARGET];
+const RESULT_TARGETS = [
+  GC_JOB_TARGET,
+  CLIENTS_JOB_TARGET,
+  "jig command",
+  HOOK_TARGET,
+];
 
 const isResults = (value: unknown): value is MachineResult[] =>
   Array.isArray(value) &&

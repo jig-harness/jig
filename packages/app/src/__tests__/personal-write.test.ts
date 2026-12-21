@@ -530,7 +530,7 @@ test("dispatch is one assignment in the tracker", async () => {
   expect(github.writes[0]?.init.body).toBe('{"assignees":["factory"]}');
 });
 
-test("hosted Dispatch labels a numeric GitHub issue with a closed dependency", async () => {
+test("hosted Dispatch sends work.dispatch to the Hub and labels a numeric GitHub issue with a closed dependency", async () => {
   const fixture = await writesFixture();
   const closedIssue = {
     trackerInstanceId: "github.com",
@@ -552,7 +552,7 @@ test("hosted Dispatch labels a numeric GitHub issue with a closed dependency", a
     blockedBy: [closedIssue],
   };
   delete row.workflowState;
-  const { github, writes, hub } = fixture;
+  const { github, writes, hub, viewer } = fixture;
   const openIssue: ViewerRowUpdate = {
     workId: "issue:github.com:1001:4",
     repoId: REPO,
@@ -562,32 +562,40 @@ test("hosted Dispatch labels a numeric GitHub issue with a closed dependency", a
     evidenceRevision: 1,
     updatedAtMs: NOW,
   };
-  expect(dispatchFault(row, fixture.state)).toContain("no GitHub pickup label");
+  // Direct Hub dispatch works even when no pickup label is configured.
+  expect(dispatchFault(row, fixture.state)).toBeUndefined();
   fixture.set({ authority: { ...hello, githubPickupLabel: "jig:pickup" } });
   hub.row = row;
   fixture.rows(row, openIssue);
   expect(dispatchFault(row, fixture.state)).toBe("Blocked by 4.");
   // The feed drops an issue that closes and still names it as a dependency.
   fixture.rows(row);
-
-  github.issueRepo = "wrong/repository";
-  expect(await refusal(writes.prepareDispatch(row, signal))).toContain(
-    "does not match",
-  );
-  github.issueRepo = REPO;
-  github.labels.push("jig:hold");
-  expect(await refusal(writes.prepareDispatch(row, signal))).toContain("hold");
-  github.labels.length = 0;
-  github.blockers.push("open");
-  expect(await refusal(writes.prepareDispatch(row, signal))).toContain(
-    "open dependency",
-  );
-  github.blockers[0] = "closed";
-  expect(github.writes).toEqual([]);
+  const dispatched: unknown[] = [];
+  viewer.change = (async (kind: string, payload: unknown) => {
+    dispatched.push({ kind, payload });
+    return {
+      requestId: "offer-1",
+      requestRevision: 1,
+      state: "applied",
+      recordedAtMs: NOW,
+      grantRevision: hello.grantRevision,
+      grantExpiresAtMs: hello.grantExpiresAtMs,
+      serverTimeMs: NOW,
+    };
+  }) as typeof viewer.change;
 
   const prepared = await writes.prepareDispatch(row, signal);
-  expect(prepared.write).toBe("Add label jig:pickup");
+  expect(prepared.write).toBe(
+    "Dispatch through the Hub, then add label jig:pickup as Person",
+  );
+  expect(github.writes).toEqual([]);
   await writes.send(prepared, signal);
+  expect(dispatched).toMatchObject([
+    {
+      kind: "work.dispatch",
+      payload: { workId: row.workId, expectedEvidenceRevision: 12 },
+    },
+  ]);
   expect(github.writes.map(({ url, init }) => [url, init.body])).toEqual([
     [
       "https://api.github.com/repositories/1001/issues/5/labels",

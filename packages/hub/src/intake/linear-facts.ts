@@ -32,12 +32,14 @@ export interface LinearContext {
   readonly teamId: string;
   readonly observedAtMs: number;
   readonly forge?: LinkedForge;
+  readonly repositoryId?: string;
 }
 
 type Found = Extract<TargetAnswer, { readonly kind: "found" }>;
 const MAX_MEMBERS = 64;
 
-const WORKFLOW = {
+export const LINEAR_WORKFLOW = {
+  triage: "backlogged",
   backlog: "backlogged",
   unstarted: "queued",
   started: "in-progress",
@@ -45,6 +47,8 @@ const WORKFLOW = {
   canceled: "cancelled",
   duplicate: "cancelled",
 } as const;
+
+const WORKFLOW = LINEAR_WORKFLOW;
 
 /** The part of a connection whose nodes pass `keep`. A hidden node stays in,
  * because it may be one of them. */
@@ -179,11 +183,15 @@ function attribution(creator: unknown) {
       } as const);
 }
 
+/** The labels of one Linear issue, if the answer holds them all. */
+export const linearLabels = (issue: Json) =>
+  wholeList(members(issue.labels, ({ name }) => text(name, 64), MAX_MEMBERS));
+
 export function linearFacts(
   issue: Json,
   context: LinearContext,
 ): Found | undefined {
-  const { organizationId, teamId, observedAtMs } = context;
+  const { organizationId, teamId, observedAtMs, repositoryId } = context;
   const labels = members(
     issue.labels,
     ({ name }) => text(name, 64),
@@ -207,6 +215,10 @@ export function linearFacts(
       nullable(issue.assignee, ({ displayName }) => text(displayName, 256)),
     ),
     ...stated(
+      "assigneeId",
+      nullable(issue.assignee, ({ id }) => stableId(id)),
+    ),
+    ...stated(
       "parentIssueId",
       nullable(issue.parent, ({ id }) => stableId(id)),
     ),
@@ -221,7 +233,15 @@ export function linearFacts(
     kind: "found",
     sourceUpdatedAtMs,
     coverage: whole ? "complete" : "partial",
-    reads: [{ kind: "tracker", observation }],
+    reads: [
+      {
+        kind: "tracker",
+        observation,
+        ...(repositoryId === undefined
+          ? {}
+          : { verifiedRepositoryId: repositoryId }),
+      },
+    ],
     links: pulls.links,
   };
 }

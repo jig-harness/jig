@@ -1,6 +1,7 @@
 // A viewer may restore one spent claim slot after an attempt ends. The slot
 // and its request are recorded by the same recovered writer.
-import { madeEffect } from "./publication.ts";
+import { holdsWork } from "./lapse.ts";
+import { madeEffect, openedPulls } from "./publication.ts";
 import { sql } from "drizzle-orm/sql";
 import { first, type Queries, refuse, storedInteger } from "./connection.ts";
 import { canonicalJson, repoPartition } from "./records.ts";
@@ -15,8 +16,8 @@ function sourceIssue(tx: Queries, workId: string) {
   const row = first<{ repo: string | null; closed: bigint; held: bigint }>(
     tx,
     sql`SELECT i.repo,
-      (i.source_state IS NOT 'open' OR i.closed_ms IS NOT NULL OR
-        i.workflow IN ('done','cancelled')) IS TRUE AS closed,
+      (NOT (i.closed_ms IS NULL AND i.source_state IS NOT 'closed' AND
+        COALESCE(i.source_state='open' OR i.workflow IN ('backlogged','queued','in-progress'), 0))) AS closed,
       EXISTS (SELECT 1 FROM item_facet f WHERE f.p=i.p AND f.item=i.item
         AND f.facet='issue-label' AND f.value_text=${HOLD_LABEL}) AS held
       FROM source_item i WHERE i.p=${ref.partition} AND i.item=${ref.item}
@@ -30,6 +31,33 @@ interface PublicationObstacle {
   readonly merged?: true;
 }
 
+function pullLocationFor(
+  tx: Queries,
+  workId: string,
+  publications: readonly { readonly number: string | null }[],
+) {
+  const issue = sourceIssue(tx, workId);
+  const openedByNumber = new Map(
+    (issue ? openedPulls(tx, issue) : []).map((one) => [
+      one.pullId.split(":").at(-1),
+      sourceItemOf(one.pullId),
+    ]),
+  );
+  const fallbackPartition =
+    issue?.repo &&
+    repoPartition(issue.partition.slice("tracker:".length), issue.repo);
+  return publications.map(({ number }) => {
+    const pullRef = number ? openedByNumber.get(number) : undefined;
+    const partition = pullRef?.partition ?? fallbackPartition;
+    if (!partition || !number || !/^[1-9]\d{0,7}$/.test(number))
+      return undefined;
+    return {
+      partition,
+      target: pullRef?.item ?? canonicalJson(["pull", Number(number)]),
+    };
+  });
+}
+
 /** A past publication is safe to retry only when its PR is known to be
  * closed without a merge. Missing or overtaken evidence leaves it blocked.
  * Every earlier attempt is closed here, so a reservation it never consumed can
@@ -41,8 +69,7 @@ export function retryPublicationObstacle(
   if (
     first(
       tx,
-      sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId}
-      AND status IN ('possibly-started','running','possibly-sent','escalated') LIMIT 1`,
+      sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId} AND ${holdsWork} LIMIT 1`,
     )
   )
     return { code: "publication-unsettled" };
@@ -53,17 +80,13 @@ export function retryPublicationObstacle(
       AND json_extract(target_body,'$.action')='pr-open' AND ${madeEffect}`,
   );
   if (!publications.length) return undefined;
-  const issue = sourceIssue(tx, workId);
-  const partition =
-    issue?.repo &&
-    repoPartition(issue.partition.slice("tracker:".length), issue.repo);
   let blocked = false;
-  for (const { number } of publications) {
-    if (!partition || !number || !/^[1-9]\d{0,7}$/.test(number)) {
+  for (const location of pullLocationFor(tx, workId, publications)) {
+    if (!location) {
       blocked = true;
       continue;
     }
-    const target = canonicalJson(["pull", Number(number)]);
+    const { partition, target } = location;
     const pull = first<{ source_state: string | null; trust: string | null }>(
       tx,
       sql`SELECT source_state,json_extract(family_revision,'$.state.trust') AS trust

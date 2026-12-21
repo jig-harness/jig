@@ -298,6 +298,59 @@ test("a row says whether its work is offered, running, held, stopped or ended", 
     evidenceRevision: 41,
     reason: `Offered to a host until ${at(5)}. ${history}`,
   });
+  // The newest word of the host says which of its runners cannot work.
+  const says = (
+    revision: number,
+    accountWalls: object[],
+    unplacedWork?: object[],
+  ) =>
+    storeWork(hub, (db) => {
+      db.run(
+        "INSERT INTO observation(p,source,event_id,revision,binding,occurred_ms,observed_ms,coverage,host_id,details) VALUES (?,'host-status','boot',?,'boot',?,?,'complete',?,?)",
+        [
+          `host:${HOST}`,
+          revision,
+          start,
+          start + revision,
+          HOST,
+          JSON.stringify({
+            version: 1,
+            payload: { accountWalls, unplacedWork },
+          }),
+        ],
+      );
+    });
+  const wall = { provider: "codex", state: "exhausted" };
+  const offered = `Offered to a host until ${at(5)}.`;
+  says(1, [
+    { ...wall, resetsAtMs: start + 3 * MINUTE },
+    { provider: "claude", state: "approaching", resetsAtMs: null },
+  ]);
+  await expectRow({
+    reason: `${offered} Its host skips codex until ${at(3)}: the limit is reached. ${history}`,
+  });
+  seen = [];
+  await expectRow({ reason: `${offered} ${history}` });
+  seen = [HOST];
+  says(2, [{ ...wall, resetsAtMs: null }]);
+  await expectRow({
+    reason: `${offered} Its host skips codex: the sign-in failed. ${history}`,
+  });
+  says(3, [{ ...wall, resetsAtMs: start }]);
+  await expectRow({ reason: `${offered} ${history}` });
+  const nobody = "No runner is available for repair.";
+  says(
+    4,
+    [],
+    [
+      { workId: "issue:other", reason: "Other work." },
+      { workId: ISSUE, reason: nobody },
+    ],
+  );
+  await expectRow({ reason: `${offered} ${nobody} ${history}` });
+  seen = [];
+  await expectRow({ reason: `${offered} ${history}` });
+  seen = [HOST];
   scratch.advance(5 * MINUTE);
   await expectRow({
     state: "waiting",
@@ -319,6 +372,31 @@ test("a row says whether its work is offered, running, held, stopped or ended", 
     },
     1,
   );
+  // A launch that was withdrawn before its start leaves the attempt another.
+  const launched = (id: string, model: string, minute: number) =>
+    storeWork(hub, (db) => {
+      const target = { model, runnerChoice: `Chose ${id}.` };
+      db.run(
+        "INSERT INTO effect VALUES ('work',?,?,1,?,'launch',?,'digest',?,'settled','{}',?)",
+        [
+          id,
+          ISSUE,
+          id.padEnd(32, "0"),
+          JSON.stringify(target),
+          start,
+          start + minute * MINUTE,
+        ],
+      );
+    });
+  launched("a", "gpt-6.2-sol", 5);
+  launched("b", "claude-opus-5-5", 6);
+  await expectRow(
+    {
+      reason: `Attempt 1 (Claude, claude-opus-5-5) is running; its lease ends at ${at(10)}. Chose b. ${history}`,
+    },
+    1,
+  );
+  storeWork(hub, (db) => db.run("DELETE FROM effect"));
   expect((await listed(hub)).ids).toEqual([ISSUE, PULL]);
   // The host and its lease show only to a viewer who may see hosts.
   seen = [];

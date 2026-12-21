@@ -1,5 +1,6 @@
-// Scope: the settings for personal GitHub tokens: which are kept, how they
-// are protected, and for how long an unlock lasts.
+// Scope: the settings for personal GitHub tokens: a sign-in through the Hub's
+// GitHub App or a pasted token, which are kept, how they are protected, and
+// for how long an unlock lasts.
 import type {
   Account,
   CredentialVault,
@@ -52,9 +53,20 @@ export class CredentialsView {
   readonly #cannotMerge = h("input");
   readonly #minutes = textInput("number");
   readonly #add = button("Test and keep", "button primary");
+  readonly #signIn = button("Sign in with GitHub", "button");
+  readonly #code = h("div", "sign-in-code");
   readonly #addForm: HTMLFormElement;
   readonly #mergeField: HTMLElement;
+  readonly #signInHint = h(
+    "p",
+    "muted",
+    "Sign in through the Hub's GitHub App: GitHub shows you as the author, and the sign-in renews itself.",
+  );
+  readonly #tokenLead = h("span", "");
   #key = "";
+  #signingIn = false;
+  /** Whether the front offers the sign-in, once it was asked. */
+  #offered: boolean | undefined;
 
   constructor(vault: CredentialVault, phone: () => boolean) {
     this.#vault = vault;
@@ -71,18 +83,13 @@ export class CredentialsView {
       "This token has no access to repository contents, so it cannot merge.",
     );
     this.#add.type = "submit";
+    this.#code.setAttribute("aria-live", "polite");
+    this.#signIn.addEventListener("click", () => void this.#signInFlow());
     this.#addForm = h(
       "form",
       "facet-grid",
-      h(
-        "p",
-        "muted",
-        "Use a fine-grained token with write access to issues and pull requests only. It goes to GitHub and never to the Hub. ",
-        sourceLink("Create one on GitHub", NEW_TOKEN),
-      ),
-      field("GitHub token", this.#token),
       field(
-        "Owners it answers for",
+        "Act for these owners",
         this.#owners,
         "Organizations or accounts, separated by commas. Leave empty for every other owner.",
       ),
@@ -91,6 +98,17 @@ export class CredentialsView {
         this.#dispatchTo,
         "The account your factory picks work up as. Leave empty to turn dispatch off.",
       ),
+      this.#signInHint,
+      this.#signIn,
+      this.#code,
+      h(
+        "p",
+        "muted",
+        this.#tokenLead,
+        " with write access to issues and pull requests only. It goes to GitHub and never to the Hub. ",
+        sourceLink("Create one on GitHub", NEW_TOKEN),
+      ),
+      field("GitHub token", this.#token),
       this.#mergeField,
       this.#add,
     );
@@ -122,6 +140,48 @@ export class CredentialsView {
     this.#cannotMerge.checked = false;
   }
 
+  /** Show the code to enter at GitHub, then keep the sign-in with the owners
+   * and dispatch chosen in the form. */
+  async #signInFlow(): Promise<void> {
+    this.#signingIn = true;
+    const code = await this.#vault.startSignIn();
+    if (code)
+      this.#code.replaceChildren(
+        h("p", "", "Enter this code at GitHub, then come back here:"),
+        h("strong", "", code.userCode),
+        sourceLink("Open github.com/login/device", code.verificationUri),
+      );
+    const kept =
+      code &&
+      (await this.#vault.finishSignIn(code, {
+        owners: this.#owners.value,
+        dispatchTo: this.#dispatchTo.value,
+      }));
+    this.#signingIn = false;
+    this.#code.replaceChildren();
+    if (!kept) return;
+    this.#owners.value = "";
+    this.#dispatchTo.value = "";
+  }
+
+  /** Offer the sign-in only where the front knows the Hub's App. */
+  async #askOffer(): Promise<void> {
+    this.#offered = false;
+    // Without an answer, the next change of the page asks again.
+    this.#offered = await this.#vault.signInOffered().catch(() => undefined);
+    this.#showSignIn();
+  }
+
+  #showSignIn(): void {
+    const hidden = !this.#offered || this.#phone();
+    this.#signInHint.hidden = hidden;
+    this.#signIn.hidden = hidden;
+    this.#code.hidden = hidden;
+    this.#tokenLead.textContent = hidden
+      ? "Use a fine-grained token"
+      : "Or use a fine-grained token of your own";
+  }
+
   /** Nothing typed may outlive a lock or the page. */
   clear(): void {
     this.#token.value = "";
@@ -144,7 +204,10 @@ export class CredentialsView {
     const writable = state.status === "empty" || state.status === "open";
     this.#addForm.hidden = !writable;
     if (!writable) this.clear();
+    if (writable && this.#offered === undefined) void this.#askOffer();
+    this.#showSignIn();
     this.#add.disabled = state.busy;
+    this.#signIn.disabled = state.busy;
     this.#mergeField.hidden = !phone;
     this.#cannotMerge.required = phone;
     this.#renderStatus(state);
@@ -188,7 +251,16 @@ export class CredentialsView {
     const { status, accounts, busy, problem, unlock } = state;
     const content: HTMLElement[] = [h("p", "", statusText[status])];
     if (problem) content.push(notice(problem));
-    if (busy) content.push(h("p", "muted", "Follow your device's prompts…"));
+    if (busy)
+      content.push(
+        h(
+          "p",
+          "muted",
+          this.#signingIn
+            ? "Signing in with GitHub…"
+            : "Follow your device's prompts…",
+        ),
+      );
     if (accounts.length)
       content.push(
         h(

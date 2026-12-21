@@ -16,11 +16,15 @@ import type { openHost, Scratch, TestHub } from "./hub-enrollment-fixture.ts";
 export const MINUTE = 60_000;
 export const hex = (digit: string) => digit.repeat(32);
 export const OFFER = hex("a");
+/** The work of an issue. The one that most tests offer is simply "work". */
+export const workIdOf = (item: number) =>
+  item === 12 ? "work" : `work-${item}`;
 
 type Host = ReturnType<typeof openHost>;
 
 /** Offers of one observed work item, each at the evaluation it names. */
-export async function workOffers({ hub }: TestHub, { clock }: Scratch) {
+export async function workOffers(running: TestHub, { clock }: Scratch) {
+  const { hub } = running;
   const partition = trackerPartition(observation.sourceInstanceId);
   await hub.addPartition(partition);
   await hub.addPartition(repoPartition("forge", "repository"));
@@ -36,21 +40,32 @@ export async function workOffers({ hub }: TestHub, { clock }: Scratch) {
 
   return async (
     host: Host,
-    edit: { offerId?: string; evaluation?: number } = {},
+    {
+      item = 12,
+      ...edit
+    }: { item?: number; offerId?: string; evaluation?: number } = {},
   ) => {
     const { hostId, incarnation, grantRevision } = host.state.current();
-    const recorded = await hub.recordWorkOffer({
+    const targets =
+      item === 12
+        ? [branch, assignment]
+        : [
+            { ...branch, ref: `refs/heads/jig/${item}` },
+            { ...assignment, itemId: `item-${item}` },
+          ];
+    // The Hub may have started again since.
+    const recorded = await running.hub.recordWorkOffer({
       hostId,
       boot: incarnation,
       grantRevision,
-      workId: "work",
+      workId: workIdOf(item),
       offerId: OFFER,
-      target: "item:12",
+      target: `item:${item}`,
       evidenceRevision: 1,
       evaluation: 1,
       remaining: 3,
       expiresAtMs: clock.now() + MINUTE,
-      targets: [branch, assignment],
+      targets,
       inputs: [position],
       ...edit,
     });

@@ -29,6 +29,8 @@ export interface ScheduleOptions extends WorkNotice {
   };
   /** Lists the open issues of a repository, when a source is one. */
   readonly lister?: IssueLister;
+  /** Lists the open issues of a Linear team, when a source is one. */
+  readonly linearLister?: IssueLister;
   readonly pulls?: IssueLister;
   /** Let each held dependency try its recovery check, if that is due. */
   readonly recover: (signal: AbortSignal) => Promise<void>;
@@ -38,6 +40,8 @@ export interface ScheduleOptions extends WorkNotice {
 export interface SourceSchedule extends AsyncDisposable {
   /** A delivery or a report was recorded: read what is stale soon. */
   wake(): void;
+  /** A binding changed: check the sources that are not served yet soon. */
+  rebind(): void;
   /** A connector listed a whole scope: ask about the rows it missed. */
   confirmMissing(scan: EnumeratedScan): void;
 }
@@ -89,6 +93,7 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
   );
   /** The sources no check has found served yet, with their next check. */
   const unbound = new Map(sources.map((source) => [source, 0]));
+  const bindAlarm = wakeable(clock);
   /** The partitions that have their refresh loop. */
   const read = new Set<string>();
   /** Settled for a source once it has been checked for the first time. */
@@ -138,7 +143,7 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
   async function bindLoop(): Promise<void> {
     while (!signal.aborted) {
       await bind();
-      await clock.sleep(IDLE_MS, signal);
+      await bindAlarm.wait(IDLE_MS, signal);
     }
     // A stop can come before the first check of a source.
     for (const { resolve } of checked.values()) resolve();
@@ -232,11 +237,17 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
     interval: number,
   ): Promise<void> {
     const { subject } = source;
-    if (!lister || subject.kind !== "repository") return;
-    const listed = {
-      partition: trackerPartition(subject.forgeId),
-      repositoryId: subject.repoId,
-    };
+    if (!lister) return;
+    const listed =
+      subject.kind === "repository"
+        ? {
+            partition: trackerPartition(subject.forgeId),
+            repositoryId: subject.repoId,
+          }
+        : {
+            partition: trackerPartition(subject.trackerInstanceId),
+            repositoryId: subject.trackerNamespace,
+          };
     while (!signal.aborted) {
       const wait = unbound.has(source)
         ? IDLE_MS
@@ -248,9 +259,14 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
   /** The loops of one source need its partitions, so its check comes first. */
   async function sourceLoops(source: ConfiguredSource): Promise<void> {
     await checked.get(source)?.promise;
+    const { subject } = source;
     await Promise.all([
-      listLoop(source, options.lister, LIST_MS),
-      listLoop(source, options.pulls, PULL_MS),
+      ...(subject.kind === "repository"
+        ? [
+            listLoop(source, options.lister, LIST_MS),
+            listLoop(source, options.pulls, PULL_MS),
+          ]
+        : [listLoop(source, options.linearLister, LIST_MS)]),
       ...source.scans.flatMap((target) => {
         const { partition } = target;
         // Sources on one tracker share a partition, which one loop serves.
@@ -300,6 +316,10 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
     },
     wake() {
       for (const alarm of alarms.values()) alarm.wake();
+    },
+    rebind() {
+      for (const source of unbound.keys()) unbound.set(source, 0);
+      bindAlarm.wake();
     },
     async [Symbol.asyncDispose]() {
       stopping.abort();

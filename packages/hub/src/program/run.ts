@@ -22,16 +22,21 @@ import { checked, diagnostic, Refusal } from "./failure.ts";
 import { FAILURE_EVENT } from "./failure-fields.ts";
 import { takeTurns } from "./issue-offers.ts";
 import { startFollowups } from "./followups.ts";
+import { startLapses } from "./lapses.ts";
 import { startMeasurementUpkeep } from "./measurement-upkeep.ts";
 import { startPickups } from "./pickups.ts";
 import { startRounds } from "./rounds.ts";
+import { createRolloutCommands, rolloutOptions } from "./rollout-commands.ts";
 import { reserveListeners } from "./ports.ts";
 import { provisionHub } from "./provision.ts";
 import { connectRecovery } from "./recovery.ts";
 import { armShutdownDeadline } from "./shutdown.ts";
 import { connectSources } from "./sources.ts";
+import { mergeRepositories } from "./sources-config.ts";
 import { feedReads } from "../viewer/feed-reads.ts";
 import { publicationActions } from "../viewer/publication-actions.ts";
+import { rolloutStatusHandler } from "../viewer/rollout-status.ts";
+import { workDispatchActions } from "../viewer/work-dispatch.ts";
 import { workReadHandlers } from "../viewer/work-reads.ts";
 
 // Starting never creates a database, and it never adopts one that provisioning
@@ -127,6 +132,7 @@ async function serve(
   // Refuse a wrong package before the anchor's fence moves for this start.
   if (packageDigest !== expectedPackageDigest)
     throw new Refusal("package-incompatible");
+  const hubDigest = `sha256:${packageDigest}`;
   const relay = checked("relay-incompatible", () =>
     loadRelay(config.relayPath, config.expectedRelayDigest),
   );
@@ -137,18 +143,17 @@ async function serve(
     storage,
     clock,
     logger,
+    "reconcile",
+    { hubDigest },
   );
   const { authority } = anchor;
+  const settled = await authority.settleHubStart(hubDigest);
+  if (!settled.ok) throw new Refusal("recovery-unavailable", settled);
   // A stop between a revocation and its last partition left work to finish.
   const resumed = await authority.resumeGrants();
   if (!resumed.ok) throw new Refusal("recovery-unavailable", resumed);
   const { sources, sourceSecrets } = config;
-  const repositories = (sources?.github?.repositories ?? []).map(
-    ({ repositoryId, owner, name }) => ({
-      repositoryId,
-      repoId: `${owner}/${name}`.toLowerCase(),
-    }),
-  );
+  const repositories = mergeRepositories(sources);
   const { repositoryOf } = createRecoveredWorkProjection({
     storage: authority,
     repositories,
@@ -165,6 +170,12 @@ async function serve(
           clock,
           fetch: (url, init) => fetch(url, init),
           onDefect,
+          onBudgetExhausted: ({ source, retryAtMs }) =>
+            logger.log({
+              level: "warn",
+              event: "hub.source-budget-exhausted",
+              fields: { source, retryAtMs },
+            }),
         })
       : undefined;
   const connectors = connectConnectors({
@@ -175,8 +186,10 @@ async function serve(
     onDefect,
   });
   const issueSource = intake?.issues;
+  const rollout = rolloutOptions(config, hubDigest);
   const identityOptions = {
     hub: authority,
+    rollout,
     // A restore moved the generation past the one in the configuration.
     instance: {
       ...storage.instance,
@@ -202,15 +215,25 @@ async function serve(
     repositories,
     now: clock.wallMs,
   };
+  const inTurn = takeTurns();
   const feed = feedReads(views);
   const viewReads = {
     ...workReadHandlers(views),
+    ...rolloutStatusHandler({ ...views, rollout }),
     ...feed.handlers,
     ...publicationActions({
       ...views,
       repositoryOf,
       verifiedHosts: identityOptions.dashboardApprovalHosts,
       generation: identityOptions.instance.generation,
+    }),
+    ...workDispatchActions({
+      hub: authority,
+      viewers: identity.viewers,
+      source: issueSource,
+      clock,
+      random: randomBytes,
+      inTurn,
     }),
   };
   using stop = termination(config.shutdownMs);
@@ -270,7 +293,6 @@ async function serve(
       if (!outcome.ok) throw Refusal.listener(outcome.failure);
     },
   };
-  const inTurn = takeTurns();
   // Ends the held polls before the listeners wait for their requests.
   using _feed = feed;
   await using _administration = await openAdministration(
@@ -281,6 +303,8 @@ async function serve(
     },
     {
       ...identity.administration,
+      bindings: intake?.bindings,
+      rollout: createRolloutCommands(authority, rollout, hubDigest),
       dispatch: createDispatch({
         storage: authority,
         clock,
@@ -311,6 +335,22 @@ async function serve(
   await using _pickups = startPickups(offering("pickups"));
   await using _rounds = startRounds(offering("rounds"));
   await using _followups = startFollowups(offering("followups"));
+  await using _lapses = startLapses({
+    storage: authority,
+    clock,
+    onLapse: ({ hostId, attempt, givenBack }) =>
+      logger.log({
+        level: "warn",
+        event: "hub.attempt-lapsed",
+        fields: { hostId, attempt, try: givenBack ? "given-back" : "spent" },
+      }),
+    onDefect: () =>
+      logger.log({
+        level: "error",
+        event: "hub.defect",
+        fields: { phase: "lapses" },
+      }),
+  });
   await using _upkeep = startMeasurementUpkeep({
     clock,
     storage: authority,
@@ -384,9 +424,15 @@ export async function run(command: "start" | "provision", args: string[]) {
               "pickups",
               "rounds",
               "followups",
+              "lapses",
             ],
           },
           listener: { labels: ["host", "webhooks", "feed", "auth"] },
+        },
+        "hub.attempt-lapsed": {
+          hostId: "identifier",
+          attempt: "finite",
+          try: { codes: ["given-back", "spent"] },
         },
         "hub.source": {
           stage: {
@@ -395,6 +441,10 @@ export async function run(command: "start" | "provision", args: string[]) {
           family: { labels: ["repository", "tracker", "work"] },
           fault: "identifier",
           detail: "identifier",
+        },
+        "hub.source-budget-exhausted": {
+          source: "identifier",
+          retryAtMs: "finite",
         },
         "hub.measurement": {
           family: { labels: ["repository", "tracker", "work"] },

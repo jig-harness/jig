@@ -51,6 +51,13 @@ export type RefreshPass = readonly (SourceTarget & {
 export interface SourceRefresher {
   /** Read one target again. Calls during a read share its result. */
   refresh(target: SourceTarget, signal?: AbortSignal): Promise<RefreshResult>;
+  /** Capture all targets before a shared read, then settle each fenced answer. */
+  refreshBatch(
+    targets: readonly SourceTarget[],
+    read: (
+      targets: readonly SourceTarget[],
+    ) => Promise<readonly ReadOutcome<TargetAnswer>[]>,
+  ): Promise<readonly RefreshResult[]>;
   /** Read a target once, if `captured` is still its newest evidence, and keep
    * the answer only while that holds. Undefined when it moved. */
   refreshUnmoved(
@@ -64,7 +71,7 @@ export interface SourceRefresher {
     answer: ReadOutcome<TargetAnswer>,
   ): Promise<RefreshResult | undefined>;
   /** One pass over the targets whose read is due. The storage leaves out those
-   * whose hold has not ended. A spent quota ends the pass. */
+   * whose hold has not ended. A spent quota ends the pass for its owner's. */
   refreshPending(
     partition: string,
     options: { readonly limit: number; readonly signal?: AbortSignal },
@@ -114,7 +121,7 @@ const OVERTAKEN: RefreshResult = {
   holdUntilAtMs: null,
 };
 
-/** One more read of any target would only meet the same spent quota. */
+/** One more read with the same credential would only meet the same spent quota. */
 const isSpent = (result: RefreshResult) =>
   result.kind === "unread" &&
   (result.reason === "quota-wait" || result.reason === "budget-exhausted");
@@ -199,6 +206,17 @@ export function createSourceRefresher(
       candidate.subjectOf(target.partition, targetNamespace(target)),
     );
 
+  /** Whose credential reads a target. The owners of one forge share a tracker
+   * partition, and each has a quota of its own. */
+  function quotaOf(target: SourceTarget): string {
+    const { partition } = target;
+    const subject = readerOf(target)?.subjectOf(
+      partition,
+      targetNamespace(target),
+    );
+    return subject?.kind === "repository" ? subject.ownerId : partition;
+  }
+
   /** Read until an answer holds. A comparison that moved between two pages and
    * a delivery that landed during the read both ask for another read. */
   async function readAndSettle(
@@ -273,39 +291,80 @@ export function createSourceRefresher(
     }
   }
 
-  function refresh(
+  function share(
     target: SourceTarget,
-    signal?: AbortSignal,
+    run: Parameters<typeof attempt<RefreshResult>>[1],
   ): Promise<RefreshResult> {
     const key = keyOf(target);
     const running = inFlight.get(key);
     if (running !== undefined) return running;
-    const started = attempt(target, (began) =>
-      readAndSettle(target, signal, began),
-    ).finally(() => inFlight.delete(key));
+    const started = attempt(target, run).finally(() => inFlight.delete(key));
     inFlight.set(key, started);
     return started;
   }
 
+  function refresh(target: SourceTarget, signal?: AbortSignal) {
+    return share(target, (began) => readAndSettle(target, signal, began));
+  }
+
+  async function refreshBatch(
+    targets: readonly SourceTarget[],
+    read: Parameters<SourceRefresher["refreshBatch"]>[1],
+  ) {
+    const idle = targets.filter((target) => !inFlight.has(keyOf(target)));
+    if (idle.length === 0) return [];
+    const captured = Promise.all(
+      idle.map((target) => storage.captureSourceTarget(target)),
+    );
+    const answers = captured.then(() => read(idle));
+    // When capture itself fails, no attempt reaches the shared read.
+    void answers.catch(() => undefined);
+    return Promise.all(
+      idle.map((target, index) =>
+        share(target, async (began) => {
+          const known = (await captured)[index];
+          if (!known) return OVERTAKEN;
+          began(known);
+          const answer = (await answers)[index];
+          return (answer && (await settle(known, answer))) ?? OVERTAKEN;
+        }),
+      ),
+    );
+  }
+
   return {
     refresh,
+    refreshBatch,
     refreshUnmoved: (captured, signal) =>
       attempt(captured, () => readUnmoved(captured, signal)),
     settle,
     async refreshPending(partition, { limit, signal }) {
       const results: RefreshPass[number][] = [];
-      const due = await storage.pendingSourceRefreshes(
-        partition,
-        Math.min(limit, MAX_PENDING),
-        nowMs(),
-      );
-      for (const { target } of due) {
-        if (signal?.aborted) break;
-        const pending = { partition, target };
-        const result = await refresh(pending, signal);
-        results.push({ ...pending, result });
-        // The targets behind it would only meet the same spent quota.
-        if (isSpent(result)) break;
+      const passed = new Set<string>();
+      const spent = new Set<string>();
+      /** Those that are due and that this pass has not come to yet. */
+      async function due(size: number) {
+        const page = await storage.pendingSourceRefreshes(
+          partition,
+          Math.min(size, MAX_PENDING),
+          nowMs(),
+        );
+        return page.filter(({ target }) => !passed.has(target));
+      }
+      for (let page = await due(limit); page.length > 0; ) {
+        for (const { target } of page) {
+          if (signal?.aborted || results.length === limit) return results;
+          passed.add(target);
+          const pending = { partition, target };
+          const quota = quotaOf(pending);
+          // It would only meet the same spent quota as the one before it.
+          if (spent.has(quota)) continue;
+          const result = await refresh(pending, signal);
+          results.push({ ...pending, result });
+          if (isSpent(result)) spent.add(quota);
+        }
+        // Another owner's may stand behind those of a spent quota.
+        page = spent.size > 0 ? await due(limit + passed.size) : [];
       }
       return results;
     },

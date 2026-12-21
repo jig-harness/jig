@@ -1,11 +1,15 @@
 // Scope: source items as work: each with its order, newest attempt, live offer
 // and the holds and stops in force. A read names the repositories it may see
 // first; an item outside them is found no more than one that does not exist.
+import { publicationRefusals } from "@jig/protocol/publication-preview";
 import { sql } from "drizzle-orm/sql";
 import { first, type Queries, readQuery, storedInteger } from "./connection.ts";
+import { type SkippedRunner, hostWord } from "./host.ts";
 import { roundState, type RoundView } from "./drive-rounds.ts";
 import { type FollowupState, followupState } from "./followup.ts";
 import {
+  type AgentRun,
+  agentRunOf,
   matchesOpeningBase,
   openedPulls,
   type PublicationWithApproval,
@@ -15,6 +19,7 @@ import { pullJudgment } from "./pull-readiness.ts";
 import { type Settlement, settlementOf } from "./pull-settlement.ts";
 import { keptEvents } from "./source-history.ts";
 import { sourceItemOperations } from "./source-items.ts";
+import { standingUntil } from "./standing-merge.ts";
 import { itemLinks } from "./source-links.ts";
 import type {
   SourceItemRef,
@@ -30,6 +35,12 @@ export interface WorkAttempt {
   readonly leaseExpiresAtMs: number;
   /** How it ended, or null while it is open. */
   readonly terminal: string | null;
+  /** The model its agent runs. Absent until the agent was started. */
+  readonly model?: string;
+  readonly runnerChoice?: string;
+  readonly refusal?: string;
+  /** Absent without proof that its agent started. */
+  readonly agentRun?: AgentRun;
   /** Absent until it has a result. */
   readonly publication?: PublicationWithApproval;
 }
@@ -50,9 +61,17 @@ export interface WorkItem {
   readonly attempt?: WorkAttempt;
   /** When the offer that a host may still claim ends. */
   readonly offeredUntilMs?: number;
+  /** The host of that offer, and the runners it passes over now. */
+  readonly offeredTo?: {
+    readonly hostId: string;
+    readonly skipped: readonly SkippedRunner[];
+    /** Why none of its runners takes the work. */
+    readonly unplaced?: string;
+  };
   readonly baseChanged?: true;
   readonly pullJudgment?: NonNullable<ReturnType<typeof pullJudgment>>;
   readonly controls: readonly ("hold" | "stop")[];
+  readonly autoMergeUntilMs?: number;
   /** The newest pull request that an attempt opened, once it has ended: this
    * item itself, or the one this issue led to. */
   readonly settled?: SettledPull;
@@ -79,6 +98,8 @@ export interface PublishedLink {
   readonly hostId: string;
   /** The pull request's repository as the host named it. */
   readonly repoId: string;
+  /** The run that led to the pull request. */
+  readonly agentRun?: AgentRun;
 }
 
 export interface LinkedItems {
@@ -121,10 +142,24 @@ export function workItemOperations(db: Queries, now: () => number) {
       terminal: string | null;
       proposal: string | null;
       generation: bigint;
+      model: string | null;
+      runner_choice: string | null;
+      refusal: string | null;
     }>(
       db,
       sql`SELECT attempt_no,host_id,expires_ms,granted_ms,terminal,proposal,
-        (SELECT generation FROM instance_root WHERE singleton=1) AS generation FROM attempt
+          (SELECT generation FROM instance_root WHERE singleton=1) AS generation,
+          (SELECT json_extract(e.target_body,'$.model') FROM effect AS e
+            WHERE e.p=a.p AND e.work_id=a.work_id AND e.attempt_no=a.attempt_no
+              AND e.effect_kind='launch' AND e.consumed_ms IS NOT NULL ORDER BY e.consumed_ms DESC LIMIT 1) AS model,
+          (SELECT json_extract(e.target_body,'$.runnerChoice') FROM effect AS e
+            WHERE e.p=a.p AND e.work_id=a.work_id AND e.attempt_no=a.attempt_no
+              AND e.effect_kind='launch' AND e.consumed_ms IS NOT NULL ORDER BY e.consumed_ms DESC LIMIT 1) AS runner_choice,
+          (SELECT json_extract(c.arguments,'$.refusal') FROM control_request AS c
+            WHERE c.p=a.p AND c.target=a.work_id AND c.action='hold' AND c.actor='hub'
+            AND c.request_id LIKE 'refused:%' AND json_extract(c.arguments,'$.attempt')=a.attempt_no
+            LIMIT 1) AS refusal
+        FROM attempt AS a
         WHERE p='work' AND work_id=${workId} ORDER BY attempt_no DESC LIMIT 1`,
     );
     if (!row) return undefined;
@@ -137,6 +172,10 @@ export function workItemOperations(db: Queries, now: () => number) {
       now(),
       storedInteger(row.generation, "authority generation", 1),
     );
+    const agentRun = agentRunOf(db, workId, number);
+    const refusal = Object.entries(publicationRefusals).find(
+      ([code]) => code === row.refusal,
+    )?.[1];
     return {
       grantedAtMs: storedInteger(row.granted_ms, "attempt.granted_ms"),
       attempt: {
@@ -144,18 +183,32 @@ export function workItemOperations(db: Queries, now: () => number) {
         hostId: row.host_id,
         leaseExpiresAtMs: storedInteger(row.expires_ms, "attempt.expires_ms"),
         terminal: row.terminal,
+        ...(row.model === null ? {} : { model: row.model }),
+        ...(row.runner_choice == null
+          ? {}
+          : { runnerChoice: row.runner_choice }),
+        ...(refusal ? { refusal } : {}),
+        ...(agentRun ? { agentRun } : {}),
         ...(publication ? { publication } : {}),
       },
     };
   }
 
-  function offeredUntil(workId: string, nowMs: number): number | undefined {
-    const row = first<{ expires_ms: bigint }>(
+  function openOffer(workId: string, nowMs: number) {
+    const row = first<{ expires_ms: bigint; host_id: string }>(
       db,
-      sql`SELECT expires_ms FROM offer WHERE p='work' AND work_id=${workId}
+      sql`SELECT expires_ms,host_id FROM offer WHERE p='work' AND work_id=${workId}
         AND status='pending' AND expires_ms>${nowMs} ORDER BY expires_ms DESC LIMIT 1`,
     );
-    return row && storedInteger(row.expires_ms, "offer.expires_ms");
+    return (
+      row && {
+        offeredUntilMs: storedInteger(row.expires_ms, "offer.expires_ms"),
+        offeredTo: {
+          hostId: row.host_id,
+          ...hostWord(db, row.host_id, workId, nowMs),
+        },
+      }
+    );
   }
 
   function orderOf(workId: string) {
@@ -201,6 +254,22 @@ export function workItemOperations(db: Queries, now: () => number) {
     };
   }
 
+  /** What only a pull request has: a base that moved, and a switch in force. */
+  function pullState(
+    workId: string,
+    ref: SourceItemRef,
+    { approval }: SourceItemView,
+    nowMs: number,
+  ): Pick<WorkItem, "autoMergeUntilMs" | "baseChanged"> {
+    const autoMergeUntilMs = standingUntil(db, workId, nowMs);
+    const baseChanged =
+      approval && !matchesOpeningBase(db, ref, approval.baseRef);
+    return {
+      ...(autoMergeUntilMs === undefined ? {} : { autoMergeUntilMs }),
+      ...(baseChanged ? { baseChanged: true } : {}),
+    };
+  }
+
   function load(
     workId: string,
     ref: SourceItemRef,
@@ -212,21 +281,16 @@ export function workItemOperations(db: Queries, now: () => number) {
     const nowMs = now();
     const ordered = orderOf(workId);
     const newest = newestAttempt(workId);
-    const offeredUntilMs = offeredUntil(workId, nowMs);
     const judgment = pullJudgment(db, item, nowMs);
     const settled = settledPull(ref, nowMs);
     const repair = roundState(db, workId, nowMs);
-    const baseChanged =
-      item.kind === "pull" &&
-      item.approval &&
-      !matchesOpeningBase(db, ref, item.approval.baseRef);
     return {
       workId,
       item,
       open: sourceOpen || newest?.attempt.terminal === null,
       changedAtMs: Math.max(sourceChangedMs, newest?.grantedAtMs ?? 0),
       ...(judgment ? { pullJudgment: judgment } : {}),
-      ...(baseChanged ? { baseChanged: true as const } : {}),
+      ...(item.kind === "pull" ? pullState(workId, ref, item, nowMs) : {}),
       ...(settled ? { settled } : {}),
       ...(repair
         ? {
@@ -239,7 +303,7 @@ export function workItemOperations(db: Queries, now: () => number) {
         : {}),
       ...(ordered ? { order: ordered.order } : {}),
       ...(newest ? { attempt: newest.attempt } : {}),
-      ...(offeredUntilMs === undefined ? {} : { offeredUntilMs }),
+      ...openOffer(workId, nowMs),
       controls: blockingControls(db, workId, ordered?.target ?? workId, nowMs),
     };
   }
@@ -372,12 +436,13 @@ export function workItemOperations(db: Queries, now: () => number) {
         const ref = { partition, item };
         const id = workIdOf(ref);
         const published = openedPulls(db, ref).flatMap(
-          ({ workId, pullId, hostId, repoId }): PublishedLink[] => {
+          ({ workId, attempt, pullId, hostId, repoId }): PublishedLink[] => {
+            const agentRun = agentRunOf(db, workId, attempt);
             const other = sourceItemOf(id === pullId ? workId : pullId);
             const peer = other && sourceItem(other.partition, other.item);
             return peer?.repositoryId &&
               repositoryIds.includes(peer.repositoryId)
-              ? [{ peer, hostId, repoId }]
+              ? [{ peer, hostId, repoId, ...(agentRun ? { agentRun } : {}) }]
               : [];
           },
         );

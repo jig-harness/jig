@@ -81,7 +81,7 @@ test("the installed Hub refuses an unsafe source configuration without quoting i
       keys({ ...key, ownerId: "9999" }),
       keys({ ...key, unexpected: true }),
       { ...sources, github: undefined, linear: undefined },
-      { ...sources, registries: [] },
+      { ...sources, registryTokenFile: undefined },
       { ...sources, registryTokenFile: "relative" },
       repositories({ repositoryId: tooLong }),
       repositories({ ownerId: tooLong }),
@@ -372,7 +372,8 @@ test.skipIf(!postgres)(
           });
       }, start);
 
-      // The rotation is over, and the hour's reads are spent on the scans.
+      // The rotation is over, and what the Hub sent before its crash and its
+      // restart has spent the smaller number of this hour.
       const spent = {
         ...sources,
         github: {
@@ -397,9 +398,6 @@ test.skipIf(!postgres)(
               status: 401,
               result: "unauthorized",
             });
-          await until("the one read of this hour", () =>
-            apis.asked.slice(before).some((name) => !name.includes("Linear")),
-          );
           expect(
             await send("github", pullDelivery({ action: "labeled" })),
           ).toEqual({ status: 202, result: "recorded" });
@@ -411,6 +409,9 @@ test.skipIf(!postgres)(
           expect(gap.holdUntilAtMs).toBeGreaterThan(
             Temporal.Now.instant().epochMilliseconds,
           );
+          expect(
+            apis.asked.slice(before).filter((name) => !name.includes("Linear")),
+          ).toEqual([]);
           // Repeats, an older event, the crash and the spent budget left the
           // facts as they were.
           expect(read(facts)).toEqual(known);

@@ -20,6 +20,7 @@ import { icon } from "./icons.ts";
 import { age } from "./health-model.ts";
 import { priorityName } from "./record-presentation.ts";
 import { tableHead, tableRow } from "./work-table.ts";
+import { tick } from "./work-time.ts";
 
 type ListPage = WorkListReply["payload"];
 const queueReadiness = ["ready", "checking", "blocked"] as const;
@@ -361,7 +362,7 @@ export class WorkList {
       replaceWithFocus(this.#list, ...groups, tableHead(), table);
       return;
     }
-    if (merging) groups.push(...mergeList(merging));
+    if (merging) groups.push(...mergeList(merging, this.#state.now));
     replaceWithFocus(this.#list, ...groups);
   }
 
@@ -388,12 +389,16 @@ export class WorkList {
       rows.map(({ row, status }) => [
         row.workId,
         row.evidenceRevision,
+        (row.autoMergeUntilMs ?? 0) > state.now,
         status,
         // An open page must not go on saying that this was a minute ago.
         this.#section === "work" && age(row.updatedAtMs, state.now),
       ]),
     ]);
-    if (key === this.#renderKey) return;
+    if (key === this.#renderKey) {
+      tick(this.#list, state.now);
+      return;
+    }
     this.#renderKey = key;
     const hosts = new Map(
       availableHosts.map((host) => [host.hostId, host.displayName]),

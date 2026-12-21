@@ -5,14 +5,32 @@ import type {
   PageInfo,
   ViewerRowUpdate,
 } from "@jig/protocol/contract";
-import { button, choice, h, link, paint, words } from "./dom.ts";
+import {
+  button,
+  choice,
+  h,
+  link,
+  nameMenu,
+  paint,
+  sourceLink,
+  words,
+} from "./dom.ts";
 import type { EpicIssue } from "./epic-graph.ts";
-import { busiest, type Epic, epicsOf, type Step } from "./epic-progress.ts";
+import { EpicPicker } from "./epic-picker.ts";
+import {
+  busiest,
+  type Epic,
+  epicsOf,
+  issueLabel,
+  type Step,
+} from "./epic-progress.ts";
 import { age, duration, loadKnown, reported } from "./health-model.ts";
 import { icon } from "./icons.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import { ViewerError } from "./protocol.ts";
 import { recentDays, visibleHosts } from "./query.ts";
+import { priorityMark } from "./record-presentation.ts";
+import { repoName } from "./repo.ts";
 import { relayHref } from "./routes.ts";
 
 /** Pages of recently closed work one read may take before it counts as partial. */
@@ -155,7 +173,7 @@ function marks(counts: readonly StepCount[]): HTMLElement[] {
 }
 
 const issueName = ({ issueKey, title }: EpicIssue) =>
-  [issueKey.replace(/^(?=\d+$)/, "#"), title].filter(Boolean).join(" ");
+  [issueLabel(issueKey), title].filter(Boolean).join(" ");
 
 function issueLink(issue: EpicIssue): HTMLAnchorElement {
   const anchor = link(issueName(issue), relayHref("work", issue.workId));
@@ -184,18 +202,22 @@ function waitItems({ waits, partialWaits }: Epic): HTMLElement[] {
 
 function picker(label: string): HTMLSelectElement {
   const node = h("select");
-  node.setAttribute("aria-label", label);
+  nameMenu(node, label);
   return node;
 }
 
-/** Sets the choices of a menu that a person may have open. */
-function offer(menu: HTMLSelectElement, epics: readonly Epic[], chosen = "") {
-  const key = JSON.stringify(epics.map(({ id, name }) => [id, name]));
-  if (menu.dataset.key !== key) {
-    menu.dataset.key = key;
-    menu.replaceChildren(...epics.map(({ id, name }) => choice(id, name)));
-  }
-  if (menu.value !== chosen) menu.value = chosen;
+/** Which epic it is: where it is kept, its ID, its rank, and its own page. */
+function epicFacts({ repoId, key, own, href }: Epic): HTMLElement[] {
+  const id = sourceLink(key, own?.url);
+  id.dataset.focus = "epic-source";
+  const open = link("Open epic →", href);
+  open.dataset.focus = "epic-open";
+  return [
+    repoId && repoName(repoId),
+    id,
+    priorityMark(own?.priority),
+    open,
+  ].filter((part) => !!part);
 }
 
 /** Whether an issue left the feed, which is how the feed tells that it closed. */
@@ -210,6 +232,7 @@ function issueLeft(prior: LiveState, next: LiveState): boolean {
 export class Activity {
   readonly root: HTMLElement;
   readonly #viewer: LiveViewer;
+  readonly #letters: { readonly on: boolean };
   readonly #toggle = button("", "act-toggle");
   readonly #toggleText = h("span");
   readonly #panels = h("div", "act-panels");
@@ -219,7 +242,8 @@ export class Activity {
   readonly #chartKey = h("div", "act-key");
   readonly #reports = h("ul");
   readonly #epics = h("section");
-  readonly #epic = picker("Select epic");
+  readonly #epic: EpicPicker;
+  readonly #about = h("div", "act-about");
   readonly #note = h("div", "act-note");
   readonly #marks = h("div", "act-blocks");
   readonly #steps = h("div", "act-key");
@@ -234,13 +258,20 @@ export class Activity {
   #due = true;
   #readAtMs = 0;
   #moved = 0;
+  /** Set while a failed read waits for its next try. */
+  #pausing = false;
   #known: readonly Epic[] = [];
   #epicsFrom: readonly unknown[] = [];
   #signal: AbortController | undefined;
   #timer: ReturnType<typeof setTimeout> | undefined;
 
-  constructor(viewer: LiveViewer) {
+  constructor(viewer: LiveViewer, letters: { readonly on: boolean }) {
     this.#viewer = viewer;
+    this.#letters = letters;
+    this.#epic = new EpicPicker((id) => {
+      this.#epicId = id;
+      this.#render();
+    });
     this.#state = viewer.state;
     this.#metric.append(
       choice("attempts", "Attempts"),
@@ -260,7 +291,8 @@ export class Activity {
       ),
     );
     this.#epics.append(
-      h("div", "act-top", h("h2", "", "Epic progress"), this.#epic),
+      h("div", "act-top", h("h2", "", "Epic progress"), this.#epic.root),
+      this.#about,
       this.#note,
       this.#marks,
       this.#steps,
@@ -274,10 +306,6 @@ export class Activity {
       this.#open(this.#panels.dataset.open !== "true"),
     );
     this.#metric.addEventListener("change", () => this.#render());
-    this.#epic.addEventListener("change", () => {
-      this.#epicId = this.#epic.value;
-      this.#render();
-    });
     this.update(viewer.state);
   }
 
@@ -285,6 +313,14 @@ export class Activity {
   #open(open: boolean): void {
     this.#panels.dataset.open = String(open);
     this.#toggle.setAttribute("aria-expanded", String(open));
+  }
+
+  /** Opens the menu of epics. Without an epic there is none. */
+  pickEpic(): boolean {
+    if (this.root.hidden || this.#epics.hidden) return false;
+    this.#open(true);
+    this.#epic.open();
+    return true;
   }
 
   update(state: LiveState): void {
@@ -306,6 +342,7 @@ export class Activity {
     this.#signal?.abort();
     this.#signal = undefined;
     clearTimeout(this.#timer);
+    this.#pausing = false;
     this.#due = true;
   }
 
@@ -316,7 +353,7 @@ export class Activity {
   }
 
   #refresh(): void {
-    if (!this.#due || this.#signal || !this.#serves()) return;
+    if (!this.#due || this.#signal || this.#pausing || !this.#serves()) return;
     if (this.#state.phase !== "live") return;
     this.#due = false;
     this.#readAtMs = this.#state.now;
@@ -346,8 +383,10 @@ export class Activity {
           this.#read = true;
           this.#whole = false;
         }
+        this.#pausing = true;
         this.#timer = setTimeout(
           () => {
+            this.#pausing = false;
             this.#due = true;
             this.#refresh();
           },
@@ -451,7 +490,8 @@ export class Activity {
     const epic = epics.find(({ id }) => id === this.#epicId) ?? busiest(epics);
     if (!epic) return false;
     this.#epicId = epic.id;
-    offer(this.#epic, epics, epic.id);
+    this.#epic.update(epics, epic.id, this.#whole, this.#letters.on);
+    paint(this.#about, epicFacts(epic));
     const total = epic.children.length;
     const noun = total === 1 ? "child" : "children";
     paint(this.#note, [

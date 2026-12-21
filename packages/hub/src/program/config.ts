@@ -1,5 +1,6 @@
 import { createPrivateKey, type KeyObject } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { readTrustRoot } from "@jig/protocol/rolling-upgrade";
 import { parseRecoveryConnection } from "../recovery-log/postgres.ts";
 import {
   bindAddress,
@@ -11,11 +12,13 @@ import type { HubListener } from "../server/types.ts";
 import { ConfigurationError, exact, path } from "./fields.ts";
 import { readConnectors } from "./connectors-config.ts";
 import { readSecretFile } from "./secret-file.ts";
+import type { RolloutTrust } from "../storage/rollout-files.ts";
 import {
   readRepositories,
   readSources,
   readSourceSecrets,
   type SourceSecrets,
+  registrySources,
 } from "./sources-config.ts";
 
 function digest(value: unknown): string {
@@ -65,6 +68,36 @@ function dashboardHosts(value: unknown): readonly string[] {
   return value;
 }
 
+function serviceWorkerOption(value: unknown): boolean {
+  if (value === undefined) return true;
+  if (typeof value !== "boolean")
+    throw new ConfigurationError("Invalid serviceWorker");
+  return value;
+}
+
+const HOUR = 3_600_000;
+
+/** The keys whose signed release files this Hub believes. A Hub that names none
+ * takes part in no rolling upgrade. */
+function readRollout(value: unknown): RolloutTrust | undefined {
+  if (value === undefined) return undefined;
+  exact(value, ["trustRoots", "revocationMaxAgeHours"]);
+  const { trustRoots, revocationMaxAgeHours: hours } = value;
+  if (!Array.isArray(trustRoots) || !trustRoots.length || trustRoots.length > 8)
+    throw new ConfigurationError("Invalid rollout trustRoots");
+  if (!isNonNegativeInteger(hours) || hours < 1 || hours > 24 * 30)
+    throw new ConfigurationError("Invalid rollout revocationMaxAgeHours");
+  const roots = trustRoots.map((written: unknown) => {
+    const read = readTrustRoot(typeof written === "string" ? written : "");
+    if (!read.ok)
+      throw new ConfigurationError(
+        `Invalid rollout trust root: ${read.reason}`,
+      );
+    return read.root;
+  });
+  return { roots, revocationMaxAgeMs: hours * HOUR };
+}
+
 /** The fields that only some Hubs have, apart from those every Hub needs. */
 function splitFields(value: unknown) {
   if (!value || typeof value !== "object")
@@ -75,6 +108,8 @@ function splitFields(value: unknown) {
     sources: sourceFields,
     connectors,
     dashboardApprovalHosts,
+    serviceWorker,
+    rollout,
     ...input
   } = value as Record<string, unknown>;
   const sources =
@@ -92,6 +127,8 @@ function splitFields(value: unknown) {
     input,
     recoveryFields,
     dashboardApprovalHosts: dashboardHosts(dashboardApprovalHosts),
+    serviceWorker: serviceWorkerOption(serviceWorker),
+    rollout: readRollout(rollout),
     trustsFront,
   };
 }
@@ -104,6 +141,8 @@ function readBase(value: unknown) {
     recoveryFields,
     trustsFront,
     dashboardApprovalHosts,
+    serviceWorker,
+    rollout,
   } = splitFields(value);
   exact(input, [
     ...(trustsFront ? ["frontSecretFile"] : []),
@@ -157,6 +196,7 @@ function readBase(value: unknown) {
         generation,
         manifestDigest: expectedManifestDigest,
       },
+      registrySources: registrySources(sources),
     },
     recoveryLogPath:
       input.recoveryLogPath === undefined
@@ -170,11 +210,13 @@ function readBase(value: unknown) {
     shutdownMs,
     sources,
     dashboardApprovalHosts,
+    rollout,
     connectors,
     server: {
       instanceId,
       authMode,
       dashboardOrigin,
+      serviceWorker,
       listeners: {
         webhooks: address(listeners.webhooks, "webhooks"),
         feed: address(listeners.feed, "feed"),

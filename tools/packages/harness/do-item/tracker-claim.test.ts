@@ -7,6 +7,10 @@
 import { describe, expect, it } from "bun:test";
 import { cli, FIXTURE } from "./claim-cli.ts";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
+import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
 import {
   type ClaimTracker,
   claimIssue,
@@ -589,6 +593,123 @@ describe("tracker.ts claim", () => {
       expect(out.writes).toEqual([]);
     });
 
+    describe("of the base the default branch routes the item to", () => {
+      const routed =
+        "pull_requests:\n  base_rules:\n    - when: {labels: [program]}\n      base: next\n";
+      const bases = {
+        next: preflight(`bun ${JSON.stringify(FIXTURE)} refuse`),
+      };
+      /**
+       * A `gh` whose forge applies the rule types `rules` to `next` (`null`:
+       * it fails), or `later` from the second time it is asked, and has the
+       * branch only where `exists`.
+       */
+      const forge = (
+        rules: string[] | null,
+        { later = rules, exists = true } = {},
+      ) => {
+        const dir = mkdtempSync(join(tmpdir(), "jig-claim-gh-"));
+        writeFakeProgram(
+          join(dir, "gh"),
+          `#!/usr/bin/env bun
+const { existsSync, writeFileSync } = require("node:fs");
+const args = process.argv.slice(2);
+const asked = ${JSON.stringify(join(dir, "asked"))};
+if (args[0] === "repo") console.log(JSON.stringify({ nameWithOwner: "acme/app", defaultBranchRef: { name: "main" } }));
+else if (${JSON.stringify(rules)} !== null && (args[1] ?? "").startsWith("repos/acme/app/rules/branches/next")) {
+  const rules = existsSync(asked) ? ${JSON.stringify(later ?? [])} : ${JSON.stringify(rules ?? [])};
+  writeFileSync(asked, "");
+  console.log(JSON.stringify(rules.map((type) => ({ type }))));
+} else if (${exists} && args[1] === "repos/acme/app/git/ref/heads/next")
+  console.log(JSON.stringify({ object: { sha: "a".repeat(40) } }));
+else { console.error("HTTP 500"); process.exit(1); }
+`,
+        );
+        return { PATH: `${dir}${delimiter}${process.env.PATH ?? ""}` };
+      };
+
+      it("runs it where the forge takes changes into that base by pull request only", async () => {
+        const out = await cli(["program"], [], undefined, {
+          committed: routed,
+          bases,
+          env: forge(["pull_request"]),
+        });
+        expectSpawnExit(out, 3);
+        expect(out.stderr).toContain("other repo");
+        expect(JSON.parse(out.stdout)).toMatchObject({ why: "preflight" });
+        expect(out.writes).toEqual([]);
+        // An item no rule routes stays on the default branch, which sets none.
+        const other = await cli([], [], undefined, {
+          committed: routed,
+          bases,
+          env: forge(["pull_request"]),
+        });
+        expectSpawnExit(other, 0);
+        expect(JSON.parse(other.stdout).outcome).toBe("claimed");
+      });
+
+      it("keeps the default branch's where the base takes direct pushes", async () => {
+        const out = await cli(["program"], [], undefined, {
+          committed: routed,
+          bases,
+          env: forge(["deletion"]),
+        });
+        expectSpawnExit(out, 0);
+        expect(JSON.parse(out.stdout).outcome).toBe("claimed");
+      });
+
+      it("takes the claim settings and the command from one snapshot of the base", async () => {
+        const out = await cli(["program"], [], undefined, {
+          committed: routed,
+          bases,
+          // Asked twice, the forge would send the command back to the default branch.
+          env: forge(["pull_request"], { later: ["deletion"] }),
+        });
+        expectSpawnExit(out, 3);
+        expect(out.stderr).toContain("other repo");
+        expect(JSON.parse(out.stdout)).toMatchObject({ why: "preflight" });
+        expect(out.writes).toEqual([]);
+      });
+
+      it("refuses, writing nothing, when the item is relabelled while the claim is checked", async () => {
+        const labels = ["program"];
+        let reads = 0;
+        const out = await cli(labels, [], undefined, {
+          committed: routed,
+          bases: { next: "" },
+          env: forge(["pull_request"]),
+          beforeReply: async (operation) => {
+            if (operation === "TrackerIssue" && ++reads === 2)
+              labels.splice(0, 1, "other");
+          },
+        });
+        expectSpawnExit(out, 3);
+        expect(out.stderr).toContain("changed while the claim was checked");
+        expect(out.writes).toEqual([]);
+      });
+
+      it("refuses, writing nothing, when the base does not exist, whose rules read as none", async () => {
+        const out = await cli(["program"], [], undefined, {
+          committed: routed,
+          bases: { other: "" },
+          env: forge([], { exists: false }),
+        });
+        expectSpawnExit(out, 3);
+        expect(out.stderr).toContain("the branch next of acme/app");
+        expect(out.writes).toEqual([]);
+      });
+
+      it("refuses, writing nothing, when the forge cannot say", async () => {
+        const out = await cli(["program"], [], undefined, {
+          committed: routed,
+          bases,
+          env: forge(null),
+        });
+        expectSpawnExit(out, 3);
+        expect(out.writes).toEqual([]);
+      });
+    });
+
     it("carries the item's updatedAt on a refusal, for the dispatcher's hold", async () => {
       const out = await run("refuse");
       expectSpawnExit(out, 3);
@@ -609,7 +730,7 @@ describe("tracker.ts claim", () => {
         overlay: preflight(`bun ${FIXTURE} ok`),
       });
       expectSpawnExit(out, 3);
-      expect(out.stderr).toContain("read from the default branch");
+      expect(out.stderr).toContain("read from the branch the work merges into");
       expect(out.writes).toEqual([]);
     });
   });

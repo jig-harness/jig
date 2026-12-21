@@ -96,6 +96,7 @@ table leaves out.
 | --- | --- | --- | --- | --- | --- |
 | `approval` | Pull, in its repository partition | The pull | The forge's approval evidence for one source revision: `decision`, `requirementsDigest` and `events` | `OP-SRC-06`, refreshed by `OP-SRC-03` | `OP-SRC-03`, `OP-SRC-06` and the approval columns of `source_item` and merge readiness |
 | `breaker` | Registered outbound key, in the work partition | Immutable registration | `recoveryEpoch`, `probeGeneration`, `backoffStep` and one `state` [hold state](#outbound-holds) | The hub's governed outbound calls, including `OP-SRC-03`, `OP-SRC-04`, `OP-EXT-01` and `OP-EXT-03` | Health holds in `health.check` (`OP-ID-12`) and the dashboard's Health view |
+| `outbound-budget` | Registered outbound key, in the work partition | Immutable registration | The `windowStartAtMs` of the hour and the `grantedUnits` taken from its allowance so far. Only the latest revision is kept | The hub's governed outbound calls, including `OP-SRC-03`, `OP-SRC-04`, `OP-EXT-01` and `OP-EXT-03` | The hub's governed outbound calls, before they [take another block](#outbound-holds) |
 | `delivery-attempt` | GitHub App, repository and delivery identifier, in the work partition, with the attempt count as the revision | The work partition | Empty | `OP-SRC-01` | `OP-SRC-01` |
 | `delivery-repair` | GitHub App and repository, in the work partition, with the reconciled delivery time as the revision | The work partition | Empty | `OP-SRC-01` | `OP-SRC-01` |
 | `delivery` | Authenticated payload identity, in the source's partition | The source target | The `bodyDigest` and authenticated `authenticatedIdentity` for deduplication, the `pendingRefresh` or `sealedBody`, and the unsigned `providerDeliveryId` retained only as a diagnostic hint | `OP-SRC-01`, `OP-SRC-02` | `OP-SRC-01`, `OP-SRC-02`, authenticated redelivery deduplication and the refresh queue |
@@ -116,6 +117,8 @@ table leaves out.
 | `inventory-scan` | Scan boundary ID, in the source partition | The canonical scope | The `scope`, `grantRevision`, `issuedTo` (the host of the connector that asked, or null for the Hub's own scan), `baselineEvidenceRevision`, `issuedAtMs`, `expiresAtMs` and, in the revision that closes the enumeration, `completedAtMs`. `settling` is `mark` or `remove` while rows that the scan missed are left, else null | `OP-SRC-08` | `OP-SRC-08` |
 | `inventory-page` | Scan boundary ID, in the source partition, with the page sequence as revision | The canonical scope | The `presentIds` one page named, the `totalPages` it declared and whether it makes the enumeration `complete` | `OP-SRC-08` | `OP-SRC-08` |
 | `inventory-deletion` | Item, in its source partition | The scan boundary ID | The `scanBoundaryId`, `grantRevision`, the last `sourceRevision` and `evidenceRevision` of the deleted row, `verifiedAtMs` and `hubVerificationDigest` | `OP-SRC-08` | `OP-SRC-08`, and `OP-SRC-05` and `OP-SRC-06`, whose older reports cannot bring the item back |
+| `source-binding` | Repository or tracker namespace, in the directory partition | The owner's account or workspace, by its stable ID | One version of a [source binding](../../GLOSSARY.md#source-binding) that the hub keeps itself: `subject`, `record` (a `ModeRecord`, linked to the version before it) and the operating-system `actor`. No version is removed, because each one proves the next | `OP-ID-11`, through the operator's `bind-source` command | `OP-ID-11`, and the hub's decisions that offer work or admit a merge |
+| `source-owner` | Forge account or tracker workspace, in the directory partition | The owner's account or workspace, by its stable ID | The `owner`, the `recoveryEpoch` the operator last confirmed it in, and the operating-system `actor` | `OP-ID-11`, through the operator's `bind-source` command | `OP-ID-11`, and the hub's decisions that offer work or admit a merge |
 | [`chat-link`](../../GLOSSARY.md#chat-link) | Chat user in a workspace, in the directory partition | The linked principal | The `workspaceId`, optional `enterpriseId`, `chatUserId`, verified `forgeLogin`, `principalId`, `linkedAtMs` and optional `revokedAtMs` | `OP-EXT-02` | `OP-EXT-02` |
 
 ### Delivery family lifecycle
@@ -142,27 +145,49 @@ decision.
 ### Outbound holds
 
 Keep [breaker decisions](../hub-resilience.md) in the work partition
-beside shared quota reservations, including for a credential shared by
+beside the granted quota, including for a credential shared by
 repositories. Use `event_record` family `breaker` with the registered key
-as entity, immutable registration as binding and a strictly increasing
-revision. Provision a closed record for each key. Decode the latest
-revision under the work writer lock with the ordinary decision and
-recovery rules below. Its versioned body holds the recovery epoch,
+as entity, the destination of its immutable registration as binding and a
+strictly increasing revision. A key without a record was never held, and
+only a lost log entry could hide one, which keeps recovery paused. Decode
+the latest revision under the work writer lock with the ordinary decision
+and recovery rules below. Its versioned body holds the recovery epoch,
 probe generation, backoff step and one of the following states.
 
 | State | Additional durable fields |
 | --- | --- |
 | Closed | None. Keep the generation through closure. |
-| Open | Cause, first hold time, trusted wait floor and chosen next probe time, or operator action required |
-| Half-open | Open history plus one owner, coordinator fence, expiry and budget reservation identity |
+| Open | Cause, first hold time and chosen next probe time |
+| Operator action required | Cause and first hold time |
+| Half-open | Open history plus one owner, coordinator fence and expiry |
 
-Commit the lease, quota reservation and Health change together.
-Settle spend once by reservation even for stale replies. Keep uncertain
-spend charged. Rebuild the due queue from verified revisions, never
-replay a send. Include all keys, closed generations and unresolved
-reservations in [restore and transfer](#restore-and-transfer). A missing
-or contradictory record blocks admission for that key. The bounded
-registration set permits a latest revision lookup per key by primary key.
+Two decisions for each outbound call would make every read wait for the
+recovery log twice. So grant the hour's allowance of a key in blocks, each
+by one decision in family `outbound-budget`, and spend a granted block from
+the memory of the process. A block is a twentieth of the hour's number,
+rounded up, and one request for a small number. A key then takes at most
+twenty decisions in an hour, unless the process restarted.
+
+- Charge the whole block when it is granted. The sends of an hour never
+  exceed its number, whatever is lost with the process.
+- Do not return what a stopped process left. A restart wastes at most one
+  block for each key, and the requests that were reserved and not yet sent.
+- Settle spend once by reservation, even for stale replies, in the process
+  that reserved it. Return unsent requests to its block and keep uncertain
+  spend charged.
+- When the clock went back by an hour over a restart, refuse until the latest
+  recorded hour begins. A recorded hour or due time two hours ahead or more
+  came from a wrong clock: open the current hour, and check a held key again
+  at a start, so that no source stays closed until that time.
+
+Append a block before the first send that it covers, and a probe's permit
+before its send. Rebuild the due queue from verified revisions, never
+replay a send. Include all keys, closed generations and granted blocks in
+[restore and transfer](#restore-and-transfer). After a restore move each
+key to the new recovery epoch before its first send. A damaged or
+contradictory record blocks admission for that key, and an earlier
+revision never stands in for it. The bounded registration set permits a
+latest revision lookup per key by primary key.
 
 ### Adding a partition
 

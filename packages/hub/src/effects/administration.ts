@@ -20,6 +20,22 @@ export function effectAdministration({ hub, forge, now }: IdentityContext) {
   }
   return {
     effect,
+    async acknowledgeMergeContradiction(
+      requestId: string,
+      actor: string,
+      checked: string,
+    ) {
+      const result = await hub.acknowledgeMergeContradiction(
+        requestId,
+        actor,
+        checked,
+      );
+      // This merge waits for no administrator, or not yet.
+      if (!result.ok && result.code === "effect-forbidden")
+        throw new RequestRefusal(result.code);
+      accepted(result);
+      return { requestId, acknowledged: true };
+    },
     escalatedEffects: () => Promise.all(hub.escalatedEffects().map(effect)),
     async resolveAbsent(decision: AbsentDecision) {
       accepted(

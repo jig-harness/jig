@@ -33,7 +33,7 @@ const resolvesConflict = ({ repair }: WorkItem) =>
   repair?.newest?.task === "conflict.resolve";
 /** Which round of its kind runs: each kind has a limit of its own. */
 const roundText = (work: WorkItem) =>
-  `${resolvesConflict(work) ? "Resolving a conflict" : "Repairing"}: round ${work.repair?.newest?.number ?? work.attempt?.number} of ${MAX_ROUNDS} is running`;
+  `${resolvesConflict(work) ? "Resolving a conflict" : "Repairing"}: round ${work.repair?.newest?.number ?? work.attempt?.number} of ${MAX_ROUNDS}`;
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 const FOLLOWUPS: Record<
@@ -76,6 +76,8 @@ const ROUND_WAITS: Record<
   reviewer:
     "The next repair round waits until the reviewer of this commit has finished.",
   "round-limit": `Jig used its ${MAX_ROUNDS} rounds for this, so a person takes over.`,
+  "comparison-refused":
+    "This comparison was refused. The next repair waits until the head or base changes.",
   "no-progress":
     "Two repair rounds in a row left the commit as it was, so a person takes over.",
 };
@@ -91,6 +93,23 @@ export function repairText({ repair }: WorkItem): string[] {
 
 export const time = (atMs: number) =>
   Temporal.Instant.fromEpochMilliseconds(atMs).toString();
+
+/** The agents by the models they run, as a host's harness chooses them. */
+const AGENTS: readonly (readonly [RegExp, string])[] = [
+  [/^claude-/, "Claude"],
+  [/^(?:gpt-|o[0-9]|codex-)/, "Codex"],
+  [/^gemini-/, "Antigravity"],
+  [/^[a-z][a-z0-9-]{0,63}\//, "OpenCode"],
+];
+
+/** Which agent and model the newest attempt runs, once that started. Only for
+ * a viewer who may see its host. */
+function agentOf({ attempt }: WorkItem): string {
+  const model = attempt?.model;
+  if (!model) return "";
+  const [, agent] = AGENTS.find(([models]) => models.test(model)) ?? [];
+  return ` (${agent ? `${agent}, ` : ""}${model})`;
+}
 
 export const isPublished = ({ attempt }: WorkItem): boolean =>
   attempt?.publication?.state === "opened";
@@ -163,19 +182,19 @@ function resultText(work: WorkItem): string[] {
         `Approved by ${publication.approvedBy.actor} at ${time(publication.approvedBy.atMs)}.`,
       ]
     : [];
-  const name = nameOf(work);
+  const name = nameOf(work) + agentOf(work);
   if (publication.state === "opened")
     return [
       ...approval,
-      `Attempt ${number} opened draft pull request #${publication.pullNumber}.`,
+      `Attempt ${number}${agentOf(work)} opened draft pull request #${publication.pullNumber}.`,
     ];
   if (work.controls.length) return [];
   if (publication.state === "publishing")
     return [...approval, `The host is publishing the result of ${name}.`];
   if (approval.length) return [...approval, "Waiting for its host to publish."];
   return [
-    `${capital(name)} waits for the owner's approval.`,
-    `In its host's dispatcher folder, \`proposals\` shows it and this publishes it: \`${DISPATCHER} approve ${publication.approvalId} --state <dir>\`.`,
+    `${capital(name)} waits for approval.`,
+    `In its dispatcher folder, see \`proposals\`, then run \`${DISPATCHER} approve ${publication.approvalId} --state <dir>\`.`,
     // The Hub does not know the directory, and other viewers must not see it.
     "<dir>: its `state`, or ~/.jig/dispatcher.",
   ];
@@ -186,16 +205,17 @@ function endText(
   terminal: string,
   hostVisible: boolean,
 ): string[] {
+  if (hostVisible && work.attempt?.refusal) return [work.attempt.refusal];
   if (hostVisible && isPublished(work)) return resultText(work);
   return [
     hostVisible && SHORT_CODE.test(terminal)
-      ? `${capital(nameOf(work))} ended: ${terminal}.`
+      ? `${capital(nameOf(work))}${agentOf(work)} ended: ${terminal}.`
       : `${capital(nameOf(work))} ended.`,
   ];
 }
 
 /** Where the newest attempt stands. */
-export function attemptText(
+function attemptStateText(
   work: WorkItem,
   nowMs: number,
   hostVisible: boolean,
@@ -219,6 +239,20 @@ export function attemptText(
   const running =
     work.item.kind === "pull" && !isFollowup(work)
       ? roundText(work)
-      : `${capital(name)} is running`;
-  return [hostVisible ? `${running}; its lease ends${lease}.` : `${running}.`];
+      : capital(name);
+  return [
+    hostVisible
+      ? `${running}${agentOf(work)} is running; its lease ends${lease}.`
+      : `${running} is running.`,
+  ];
+}
+
+export function attemptText(
+  work: WorkItem,
+  nowMs: number,
+  hostVisible: boolean,
+): string[] {
+  const state = attemptStateText(work, nowMs, hostVisible);
+  const choice = hostVisible && work.attempt?.runnerChoice;
+  return choice ? [...state, choice] : state;
 }

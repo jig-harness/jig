@@ -4,17 +4,19 @@ release: minor
 
 ### Added
 
-- Added the native Antigravity CLI adapter (`agy -p`, version `>= 1.5.30`)
-  behind the [agent-harness interface](../docs/adr/ADR-0026-the-agent-harness-is-an-interface.md)
-  (`plugin/shared/agent-harness/antigravity.ts`) without listing it in the
-  plugin's [pass registry](../GLOSSARY.md#pass-registry), and registered it as an opt-in, disabled-by-default
-  read-only tool in the [standalone harness](../packages/README.md#the-standalone-harness)
-  and host dispatcher [admission](../GLOSSARY.md#antigravity-admission) path (`packages/dispatcher/`). Admission
-  requires explicit repository and stage opt-in, a supported CLI version, an
-  eligible isolated Linux host, a named user, an authorized [personal seat](../GLOSSARY.md#personal-seat), and
-  an isolated per-user native profile (`JIG_ANTIGRAVITY_HOME`). The harness
-  starts the client only for the attempt that admission names, with a deadline
-  inside the user's grant (`JIG_ANTIGRAVITY_ADMISSION`). API-key,
+- The native Antigravity CLI adapter (`agy -p`, version `>= 1.5.30`)
+  runs in the [standalone harness](../packages/README.md#the-standalone-harness).
+  The plugin's [pass registry](../GLOSSARY.md#pass-registry) does not include
+  it. The standalone harness
+  runs it in the same checked isolation as Claude Code and Codex: a pickup
+  proposes a change, a review only reads. The native client keeps and renews
+  its own sign-in, from a directory of the Hub's own (`JIG_ANTIGRAVITY_HOME`),
+  reaches Google's model hosts alone, and never the person's keyring;
+  `jig limits antigravity` says whether it is signed in. The host dispatcher's
+  [admission path](../GLOSSARY.md#antigravity-admission) checks the CLI
+  version, repository and stage, named user and
+  [personal seat](../GLOSSARY.md#personal-seat) against
+  controlled fixtures. API-key,
   gateway, shared-account, and personal-seat billing routes stay distinct with
   no silent fallback, Google sign-in stays inside the native client with no raw
   OAuth tokens kept in logs or receipts, and disabling the route restores the

@@ -66,4 +66,23 @@ async function resolve(operations: Administration, input: Input) {
   });
 }
 
-export const effectCommands = { "resolve-effect": resolve };
+async function acknowledgeContradiction(
+  operations: Administration,
+  input: Input,
+) {
+  if (input.applied !== undefined || input.notApplied === true)
+    throw new InvalidCommand(
+      "A merge contradiction has its own acknowledgment",
+    );
+  return await operations.acknowledgeMergeContradiction(
+    text(input, "reservationId"),
+    text(input, "actor"),
+    words(input, "checked", "the result you verified on GitHub"),
+  );
+}
+export const effectCommands = {
+  "resolve-effect": (operations: Administration, input: Input) =>
+    input.mergeContradiction === true
+      ? acknowledgeContradiction(operations, input)
+      : resolve(operations, input),
+};
