@@ -21,6 +21,7 @@ import type { RecoveryMutation } from "./recovered.ts";
 import { parseStoredJson } from "./records.ts";
 import { conflict } from "./replay.ts";
 import { releaseSettledEffect } from "./settlement.ts";
+import { reconcileLaunchRuns } from "./measurement/cycle-upkeep.ts";
 
 /** One escalated effect, who decides it, and what they looked at. */
 export interface DecidedEffect {
@@ -205,6 +206,13 @@ export function operatorOperations(
               },
             },
           );
+          if (effect.effect_kind === "launch")
+            reconcileLaunchRuns(
+              tx,
+              effect.work_id,
+              Number(effect.attempt_no),
+              resolvedAtMs,
+            );
           return changed;
         },
         { evidence: () => words },

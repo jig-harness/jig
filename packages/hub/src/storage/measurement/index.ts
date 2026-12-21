@@ -25,6 +25,7 @@ import {
 } from "./charges.ts";
 import { purgeObject } from "./erased.ts";
 import { readHostMetrics } from "./host-metrics.ts";
+import { reconcileCycleTimes } from "./cycle-upkeep.ts";
 import { wrote } from "./model.ts";
 import { publishNextDay, publishNextMonth } from "./publish.ts";
 import { erasePurged } from "./purge.ts";
@@ -114,7 +115,12 @@ function upkeep(
   purge: RecoveryPurge,
   clock: () => number,
 ) {
-  const publishAndPurge = [publishNextDay, publishNextMonth, erasePurged];
+  const publishAndPurge = [
+    publishNextDay,
+    publishNextMonth,
+    reconcileCycleTimes,
+    erasePurged,
+  ];
   const scanCharges = chargeUpkeep();
   const expire = [trimEvidence, expireTotals];
   return {

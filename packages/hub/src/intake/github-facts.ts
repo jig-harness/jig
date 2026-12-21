@@ -134,7 +134,10 @@ function closingLinks(
 }
 
 /** The landed range and merge timestamp of a merged pull request. Left out
- * unless GitHub states the merge time, the merge commit, and its first parent. */
+ * unless GitHub states the merge time, the merge commit, and its first parent.
+ * GitHub GraphQL exposes only `mergeCommit.parents[0]` (exact for merge commits,
+ * squash merges, and single-commit rebases; GitHub does not report merge method
+ * or a separate pre-rebase base tip without extra inspection). */
 function landedChange(pull: Json) {
   if (pull.state !== "MERGED") return undefined;
   const occurredAtMs = instantMs(pull.mergedAt);
