@@ -376,6 +376,15 @@ export function passCommandNamesModel(argv: readonly string[]): boolean {
   return own !== null && PASS_MODEL_PATTERN.test(own.value);
 }
 
+/** Whether the pass's own pinned model is `model`, however either is written. */
+function keepsPinned(
+  runtime: string,
+  pinned: string | undefined,
+  model: string,
+): boolean {
+  return pinned !== undefined && sameModel(runtime, pinned, model);
+}
+
 /**
  * Apply an explicit CI-repair role to a registered pass command, keeping the
  * provider account's pinned `--model` (see the module header).
@@ -447,7 +456,7 @@ export function ciRepairPassModel(
   const pinned = own?.value;
   if (
     process.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS !== undefined &&
-    (pinned === undefined || !sameModel(harness.runtime, pinned, model))
+    !keepsPinned(harness.runtime, pinned, model)
   )
     throw new RoutingError(
       `${cell.field} cannot replace the model of a pass with a declared context window`,
