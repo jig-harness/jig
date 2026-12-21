@@ -49,6 +49,8 @@ export interface Runner extends RunnerQuota {
   readonly kind: Kind;
   readonly model: string;
   readonly effort?: Effort;
+  /** The provider's public name for reporting when the endpoint is custom. */
+  readonly supplier?: string;
   readonly procedure: string;
   /** How long one attempt may take. */
   readonly minutes: number;
@@ -355,6 +357,7 @@ function readRunner(value: unknown): Runner {
     "slots",
     "signIn",
     "baseUrl",
+    "supplier",
     "stages",
     "tiers",
     "weight",
@@ -400,6 +403,16 @@ function readRunner(value: unknown): Runner {
     ...execution,
     ...(signIn === undefined ? {} : { signIn }),
     ...(baseUrl === undefined ? {} : { baseUrl }),
+    ...(runner.supplier === undefined
+      ? {}
+      : {
+          supplier: text(
+            runner,
+            "supplier",
+            /^[a-z][a-z0-9-]{0,63}$/,
+            "a supplier name",
+          ),
+        }),
   };
 }
 

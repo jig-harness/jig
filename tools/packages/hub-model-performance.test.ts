@@ -111,4 +111,21 @@ test("compares only proved launches and updates their pull outcomes and repair c
   expect(JSON.stringify(report())).not.toMatch(
     /private-host|private-runner|example\/app/,
   );
+  run(db, ISSUE, 4, "pickup", 8);
+  db.run(
+    "UPDATE attempt SET terminal='released:host-shutdown' WHERE work_id=? AND attempt_no=4",
+    [ISSUE],
+  );
+  db.run(
+    `UPDATE effect SET target_body=json_set(target_body,'$.model','provider/model@revision')
+    WHERE work_id=? AND attempt_no=4`,
+    [ISSUE],
+  );
+  expect(
+    report().rows.find(({ model }) => model === "provider/model@revision"),
+  ).toMatchObject({
+    attempts: 1,
+    knownOutcomes: 0,
+    mergedShare: null,
+  });
 });

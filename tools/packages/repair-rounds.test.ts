@@ -293,7 +293,12 @@ test.skipIf(isSkipped)(
       const [repair, pickup] = host.runners;
       host.runners = [
         { ...pickup, stages: ["pickup"], effort: "low" },
-        { ...repair, stages: ["repair", "review"], effort: "medium" },
+        {
+          ...repair,
+          stages: ["repair", "review"],
+          effort: "medium",
+          supplier: "sample-supplier",
+        },
         { ...pickup, name: "followup", stages: ["followup"] },
       ];
       writeFileSync(hostFile, JSON.stringify(host));
@@ -362,7 +367,7 @@ test.skipIf(isSkipped)(
         );
         expect(routes.map((route) => JSON.parse(String(route)))).toEqual([
           { runner: "claude", supplier: "custom", effort: "low" },
-          { runner: "unsigned", supplier: "custom", effort: "medium" },
+          { runner: "unsigned", supplier: "sample-supplier", effort: "medium" },
         ]);
         const performance = JSON.parse(world.program.run("model-performance"));
         expect(performance).toMatchObject({

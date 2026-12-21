@@ -46,6 +46,7 @@ import { keepLease, type KeptLease, pause } from "./lease.ts";
 import { type Group, openGroup, ProgramFailed, ToolFailed } from "./process.ts";
 import { PROCEDURES, roundOf, roundReader } from "./round.ts";
 import { tierOf } from "./pickup-tier.ts";
+import { launchSelection } from "./attempt-route.ts";
 import {
   outsideRoute,
   REASON_LIMIT,
@@ -653,7 +654,7 @@ export function hostAttempts(
   /** Start the harness under the ledger. It has no order when this returns. The
    * handshake comes first, because the harness waits only two seconds for it. */
   async function launch(
-    { slot, offer, grant, seat, route }: Claimed,
+    { slot, offer, grant, seat }: Claimed,
     ledger: LaunchLedger,
     { workflow, commit, order: orderOf }: Assignment,
     frozen: Parameters<Assignment["order"]>[0],
@@ -669,8 +670,6 @@ export function hostAttempts(
   ) {
     const { workId, attempt, leaseId, grantRevision, evidenceRevision } = grant;
     const runId = randomId();
-    const runnerChoice = seat.reason();
-    const runner = seat.runner();
     let session: HarnessSession | undefined;
     let order: Order | undefined;
     let mismatch: string | undefined;
@@ -702,9 +701,7 @@ export function hostAttempts(
           effectKind: "launch",
           target: {
             workflow,
-            model: runner.model,
-            route: recordedRoute(runner, route, signIn),
-            ...(runnerChoice ? { runnerChoice } : {}),
+            ...launchSelection(seat, signIn),
             workspaceDigest: workspaceDigest(offer.repo, commit),
             bindingAuthorityGeneration: grant.authorityGeneration,
           },
@@ -1004,7 +1001,7 @@ export function hostAttempts(
         const slot = slots.open();
         const grant = await claim(slot, offer);
         if (typeof grant === "string") return grant;
-        taken = carryOut({ slot, offer, grant, seat, route }, ledger);
+        taken = carryOut({ slot, offer, grant, seat }, ledger);
         return taken;
       } finally {
         if (!taken) seat.leave();
@@ -1018,40 +1015,10 @@ export function hostAttempts(
 
 type SignIn = Readonly<Record<string, string>>;
 
-/** Record the supplier selection without retaining the endpoint or sign-in. */
-function supplierOf(runner: Runner, signIn: SignIn): string | undefined {
-  switch (runner.kind) {
-    case "codex":
-      return "openai";
-    case "antigravity":
-      return "google";
-    case "opencode":
-      return runner.model.split("/", 1)[0];
-    case "claude": {
-      const endpoint = signIn.ANTHROPIC_BASE_URL;
-      if (!endpoint) return "anthropic";
-      return URL.parse(endpoint)?.hostname === "api.melious.ai"
-        ? "melious"
-        : "custom";
-    }
-  }
-}
-
-function recordedRoute(runner: Runner, { tier }: Route, signIn: SignIn) {
-  const supplier = supplierOf(runner, signIn);
-  return {
-    runner: runner.name,
-    ...(runner.effort === undefined ? {} : { effort: runner.effort }),
-    ...(tier === undefined ? {} : { tier }),
-    ...(supplier === undefined ? {} : { supplier }),
-  };
-}
-
 /** An attempt that the hub granted, and its place on this host. */
 interface Claimed {
   readonly slot: Slot;
   readonly offer: Offer;
   readonly grant: Grant;
   readonly seat: Seat;
-  readonly route: Route;
 }

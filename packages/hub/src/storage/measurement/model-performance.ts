@@ -80,7 +80,7 @@ function pullResult(
 }
 
 const MODEL_ID =
-  /^[a-z0-9][a-z0-9._:+-]*(?:\/[a-z0-9][a-z0-9._:+-]*)*(?:#[a-z0-9._:+-]+)?$/i;
+  /^[a-z0-9][a-z0-9._:@+-]*(?:\/[a-z0-9][a-z0-9._:@+-]*)*(?:#[a-z0-9._:+-]+)?$/i;
 const displayModel = (model: string) => (MODEL_ID.test(model) ? model : null);
 
 function observedModels(db: Queries, row: LaunchRow) {
@@ -117,7 +117,7 @@ function attemptRecord(
     : {
         merged:
           target.workflow === "pickup" &&
-          row.terminal !== null &&
+          row.terminal === "released:completed" &&
           !Number(row.pending_pull)
             ? false
             : null,
