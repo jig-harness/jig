@@ -525,6 +525,11 @@ test.skipIf(isSkipped)(
             planFollowup(merged, issue, { stays: true });
             await world.label(issue);
             await agentEvent(suite, "staying");
+            const [snapshot = "{}"] = world.snapshots();
+            expect(JSON.parse(snapshot)).toMatchObject({
+              pr: { prNumber: pull },
+              threads: [],
+            });
             signalIsolatedAgent(suite);
             await world.event("released", pullId(pull));
             expect(world.attempts(pullId(pull))).toEqual(["completed"]);
@@ -533,11 +538,13 @@ test.skipIf(isSkipped)(
               comments: [`Merged for #${issue}.`],
             });
           }
-          expect(
+          const reads =
             world.apis.asked.filter(
               (operation) => operation === "JigFollowupThreads",
-            ),
-          ).toHaveLength(firstRead + 5);
+            ).length - firstRead;
+          // Admission can refresh the evidence once before the worker starts.
+          expect(reads).toBeGreaterThanOrEqual(5);
+          expect(reads).toBeLessThanOrEqual(10);
           expect(world.tracker.filed()).toHaveLength(5);
           expect(world.tracker.writes).toBe(15);
         });
