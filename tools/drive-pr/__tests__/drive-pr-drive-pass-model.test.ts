@@ -159,6 +159,39 @@ describe("the CI repair pass model", () => {
     });
   });
 
+  it("refuses to replace a pinned id by an alias under the pass command's own settings while a context window is declared", () => {
+    const argv = [
+      "claude",
+      "--model",
+      "claude-opus-5-5",
+      "--settings",
+      "provider.json",
+      ...CLAUDE_PASS.slice(1),
+    ];
+    const overlay = {
+      routing: {
+        subagents: { ci_repair: { "claude-code": "standard" } },
+        stages: { rearm: { models: { "claude-code": { standard: "opus" } } } },
+      },
+    };
+    const out = probeChild(
+      { CLAUDE_CODE_MAX_CONTEXT_TOKENS: "200000" },
+      `
+        const argv = ${JSON.stringify(argv)};
+        const overlay = () => (${JSON.stringify(overlay)});
+        try {
+          ciRepairPassModel(argv, overlay, "rearm");
+          process.stdout.write(JSON.stringify({ refused: false }));
+        } catch (error) {
+          process.stdout.write(JSON.stringify({ refused: String(error) }));
+        }
+      `,
+    );
+    expect(String(out.refused)).toContain(
+      "cannot replace the model of a pass with a declared context window",
+    );
+  });
+
   it("refuses a role on another provider than the admitted account", () => {
     const overlay = () => ({
       routing: {

@@ -391,13 +391,21 @@ function repairModel(
     : runtimeModel(runtime, written);
 }
 
-/** Whether the pass's own pinned model is `model`, however either is written. */
+/**
+ * Whether the pass's own pinned model is `model`: however either is written,
+ * or, where the command chooses its own settings (which may map an alias to
+ * another model), only when both are written alike.
+ */
 function keepsPinned(
   runtime: string,
   pinned: string | undefined,
   model: string,
+  argv: readonly string[],
 ): boolean {
-  return pinned !== undefined && sameModel(runtime, pinned, model);
+  if (pinned === undefined) return false;
+  return loadsOwnSettings(argv)
+    ? pinned === model
+    : sameModel(runtime, pinned, model);
 }
 
 /**
@@ -471,7 +479,7 @@ export function ciRepairPassModel(
   const pinned = own?.value;
   if (
     process.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS !== undefined &&
-    !keepsPinned(harness.runtime, pinned, model)
+    !keepsPinned(harness.runtime, pinned, model, argv)
   )
     throw new RoutingError(
       `${cell.field} cannot replace the model of a pass with a declared context window`,
