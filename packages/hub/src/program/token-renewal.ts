@@ -8,16 +8,18 @@ import { Database, SQLiteError } from "bun:sqlite";
 import { createPrivateKey, type KeyObject, sign } from "node:crypto";
 import {
   closeSync,
+  existsSync,
   fchownSync,
   fstatSync,
   fsyncSync,
   openSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import {
   parseToken,
   type StoredToken,
@@ -98,6 +100,17 @@ function installation(value: unknown): Installation {
   };
 }
 
+/** Where a file's renewal ends up, whichever way its directory is named. The
+ * file itself is replaced, so a link there leads nowhere else. */
+function destination(file: string): string {
+  const directory = dirname(resolve(file));
+  // A missing directory fails that file's own renewal.
+  return join(
+    existsSync(directory) ? realpathSync(directory) : directory,
+    basename(file),
+  );
+}
+
 /** One installation, or `installations` with one per owner. A file belongs to
  * one installation only. */
 function readConfig(file: string): RenewalConfig {
@@ -115,7 +128,9 @@ function readConfig(file: string): RenewalConfig {
           installation,
           ({ installationId }) => installationId,
         );
-  const files = listed.flatMap(({ tokens }) => tokens.map(({ file }) => file));
+  const files = listed.flatMap(({ tokens }) =>
+    tokens.map(({ file }) => destination(file)),
+  );
   if (new Set(files).size !== files.length)
     fail("A token file belongs to one installation");
   return { appId: contractId(appId, "appId"), installations: listed };

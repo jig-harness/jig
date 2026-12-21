@@ -9,10 +9,11 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { parseToken } from "../../packages/protocol/src/token-file.ts";
 import { prepareProtocol } from "./hub-server-install.ts";
@@ -157,22 +158,34 @@ test("each installation renews its own files, and one that fails leaves the othe
 });
 
 test("a token file belongs to one installation", async () => {
-  const twice = tokenRenewer(cwd, issuer, server.url.href, {
-    installations: ["4711", "4712"].map((installationId) => ({
-      installationId,
-      tokens: [
-        {
-          file: hubFile,
-          repositories: ["sample"],
-          permissions: { issues: "read" },
-        },
-      ],
-    })),
-  });
-  const ran = await twice.renew();
-  expectSpawnExit(ran, 1);
-  expect(issuer.issued).toEqual([]);
-  expect(held(hubFile)?.token).toBe(PERSONAL);
+  const linked = join(cwd, "linked");
+  symlinkSync(dirname(hubFile), linked);
+  // The same file, by its name, another spelling and a linked directory.
+  for (const second of [
+    hubFile,
+    `${dirname(hubFile)}/./${basename(hubFile)}`,
+    join(linked, basename(hubFile)),
+  ]) {
+    const twice = tokenRenewer(cwd, issuer, server.url.href, {
+      installations: [
+        ["4711", hubFile],
+        ["4712", second],
+      ].map(([installationId = "", file = ""]) => ({
+        installationId,
+        tokens: [
+          {
+            file,
+            repositories: ["sample"],
+            permissions: { issues: "read" },
+          },
+        ],
+      })),
+    });
+    const ran = await twice.renew();
+    expectSpawnExit(ran, 1);
+    expect(issuer.issued).toEqual([]);
+    expect(held(hubFile)?.token).toBe(PERSONAL);
+  }
 });
 
 test("a failed renewal leaves the token in use, and says when it ends", async () => {
