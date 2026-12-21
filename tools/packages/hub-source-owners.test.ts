@@ -125,6 +125,7 @@ async function open() {
     files,
     sent,
     intake,
+    storage,
     /** Read one pull request of `owner/sample`. */
     read: (owner: string) =>
       forge.rest({
@@ -455,4 +456,40 @@ describe("a configuration of several owners", () => {
     });
     expect(read).toThrow("No token file for GitHub owner 4242");
   });
+});
+
+test("priority binding checks spend the same durable allowance as their owner's reads", async () => {
+  await using hub = await open();
+  const nowMs = hub.clock.wallMs();
+  expect(
+    await hub.storage.grantOutbound({
+      key: `github-reads.${LOCATION.ownerId}`,
+      destination: "https://api.github.com/graphql",
+      windowStartAtMs: Math.floor(nowMs / 3_600_000) * 3_600_000,
+      nowMs,
+      limit: 1000,
+      atLeast: 1000,
+      block: 1000,
+    }),
+  ).toMatchObject({ ok: true, answer: { kind: "granted" } });
+  await hub.intake.issues?.scope.check(
+    {
+      kind: "repository",
+      forgeId: LOCATION.forgeId,
+      ownerId: LOCATION.ownerId,
+      repoId: "1001",
+    },
+    true,
+  );
+  expect(hub.sent).toHaveLength(0);
+  await hub.intake.issues?.scope.check(
+    {
+      kind: "repository",
+      forgeId: LOCATION.forgeId,
+      ownerId: OTHER.ownerId,
+      repoId: OTHER.repositoryId,
+    },
+    true,
+  );
+  expect(hub.sent.length).toBeGreaterThan(0);
 });

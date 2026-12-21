@@ -384,12 +384,17 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
   const registryFor = (priority: boolean) =>
     registryApis(config, KEYS.registry, (owner) => {
       const ownerId = owner.key.slice(KEYS.registry.length + 1);
+      const budgetKey =
+        priority && ownerId
+          ? reserveBudgetKey(ownerKey(config, KEYS.github, ownerId))
+          : undefined;
       return createRegistryApi({
         ...http,
         ...githubBudget.http(ownerId),
         governed,
         ...owner,
         priority,
+        ...(budgetKey === undefined ? {} : { budgetKey }),
       });
     });
   const registry = registryFor(false);
