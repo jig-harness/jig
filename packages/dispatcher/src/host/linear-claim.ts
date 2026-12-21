@@ -269,8 +269,6 @@ export async function undoLinearClaim(
   });
   if (why instanceof LinearClaimDeferred)
     return left("The claim goes on with the next offer");
-  if (ended.aborted && !STILL_HELD.has(ended.reason))
-    return left("The attempt no longer holds the issue");
   try {
     const client = linearClient(
       work.organizationId,
@@ -278,16 +276,17 @@ export async function undoLinearClaim(
       tokenUse.of(org.tokenFile),
     );
     const { teamId, itemId } = work;
-    const ended = await client.undoClaim(
+    const shown = await client.undoClaim(
       teamId,
       itemId,
       before,
       claimed,
       revision,
+      () => !ended.aborted || STILL_HELD.has(ended.reason),
     );
-    return ended === "undone"
+    return shown === "undone"
       ? undefined
-      : left("The issue was changed since the claim", ended.stateName);
+      : left("The issue was changed since the claim", shown.stateName);
   } catch (error) {
     return left(error instanceof Error ? error.message : String(error));
   }

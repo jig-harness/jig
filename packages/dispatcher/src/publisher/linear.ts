@@ -829,6 +829,7 @@ export function linearClient(
       before: ClaimedFields,
       claimed: Partial<ClaimedFields>,
       revision: number,
+      mayWrite: () => boolean,
     ): Promise<"undone" | ReadLinearIssue> {
       const read = await readIssue(teamId, itemId, {
         openOnly: false,
@@ -844,6 +845,8 @@ export function linearClient(
         [stateId, claimed.stateId].includes(read.stateId) &&
         [assigneeId, claimed.assigneeId].includes(read.assigneeId);
       if (!isOurs || read.updatedAtMs !== revision) return read;
+      if (!mayWrite())
+        throw new ProgramFailed("The attempt no longer holds the issue");
       const written = await mutate(
         UNDO_MUTATION,
         { id: itemId, input: { stateId, assigneeId } },

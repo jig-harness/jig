@@ -235,6 +235,7 @@ test("a claim is not taken back over a change that came with Linear's answer to 
   });
   linear.issues.set(ID, issue);
   const client = linearClient(ORG_A, linear.url, () => LINEAR_WRITE_KEY_A);
+  let isHeld = true;
   const undo = () =>
     client.undoClaim(
       TEAM_A,
@@ -242,10 +243,20 @@ test("a claim is not taken back over a change that came with Linear's answer to 
       { stateId: "st-todo", assigneeId: null },
       { stateId: "st-progress", assigneeId: VIEWER_A.id },
       Temporal.Instant.from(issue.updatedAt).epochMilliseconds,
+      () => isHeld,
     );
   expect(await undo()).toMatchObject({ assigneeId: "user-person" });
   expect(issue.assignee?.id).toBe("user-person");
   issue.assignee = VIEWER_A;
+  // The lease is lost while the issue is read.
+  linear.answerEarly(() => {
+    isHeld = false;
+    return undefined;
+  });
+  await expect(undo()).rejects.toThrow("no longer holds the issue");
+  expect(issue.state.id).toBe("st-progress");
+  linear.answerEarly(undefined);
+  isHeld = true;
   expect(await undo()).toBe("undone");
   expect(issue).toMatchObject({ state: { id: "st-todo" }, assignee: null });
 });
