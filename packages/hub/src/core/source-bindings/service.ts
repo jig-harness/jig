@@ -41,7 +41,11 @@ import { type Registry, readSubject } from "./verify.ts";
 export interface SourceBindings {
   /** Whether this registry holds `subject`, from its location alone (no read). */
   covers(subject: SourceSubject): boolean;
-  verify(subject: SourceSubject): Promise<VerifiedBinding | Refusal>;
+  /** A verification that `signal` stops reads nothing more and is refused. */
+  verify(
+    subject: SourceSubject,
+    signal?: AbortSignal,
+  ): Promise<VerifiedBinding | Refusal>;
   /** Each version of the subject's record, oldest first, back to the latest
    * checkpoint or to the first one. */
   history(subject: SourceSubject): Promise<readonly ModeRecord[] | Refusal>;
@@ -67,8 +71,10 @@ export interface SourceBindings {
   ): Promise<PublicationAllowed | Refusal>;
 }
 
-/** The `OP-ID-11` deadline for one verification. */
-const DEFAULT_DEADLINE_MS = 5_000;
+/** The `OP-ID-11` per-read deadline for one registry call. */
+const DEFAULT_READ_DEADLINE_MS = 5_000;
+/** The `OP-ID-11` total deadline for one verification pass across its reads. */
+const DEFAULT_DEADLINE_MS = 15_000;
 
 function requireNoUnresolvedSends(count: number): void {
   if (!isCount(count))
@@ -180,14 +186,21 @@ export function createSourceBindings(options: {
   location: RegistryLocation;
   nowMs: () => number;
   deadlineMs?: number;
+  readDeadlineMs?: number;
   /** Out-of-band trusted Ed25519 public keys authorized to sign registry checkpoints. */
   checkpointKeys?: readonly CheckpointPublicKey[];
 }): SourceBindings {
+  const deadlineMs = options.deadlineMs ?? DEFAULT_DEADLINE_MS;
+  const readDeadlineMs = Math.min(
+    options.readDeadlineMs ?? DEFAULT_READ_DEADLINE_MS,
+    deadlineMs,
+  );
   const registry: Registry = {
     store: options.store,
     location: options.location,
     nowMs: options.nowMs,
-    deadlineMs: options.deadlineMs ?? DEFAULT_DEADLINE_MS,
+    deadlineMs,
+    readDeadlineMs,
     checkpointKeys: copyCheckpointKeys(options.checkpointKeys),
     continuity: new Continuity(),
   };
@@ -195,8 +208,10 @@ export function createSourceBindings(options: {
     covers: (subject) =>
       subjectProblem(subject) === null &&
       coverageProblem(registry.location, subject) === null,
-    verify: (subject) =>
-      settle(async () => (await readSubject(registry, subject)).binding),
+    verify: (subject, signal) =>
+      settle(
+        async () => (await readSubject(registry, subject, signal)).binding,
+      ),
     history: (subject) =>
       settle(async () => (await readSubject(registry, subject)).versions),
     extend: (histories) =>
