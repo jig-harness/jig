@@ -38,15 +38,15 @@ export interface ReplayCandidate {
 
 /** Full-run evidence retrieved for a single historical commit on main. */
 export interface FullRunOutcome {
-  /** `error`: the lookup itself failed (see `error`), so the commit's run is unknown, not absent. */
-  status: "passed" | "failed" | "missing" | "error";
+  /** `error` means the lookup failed. `unknown` means the conclusion could not be classified. */
+  status: "passed" | "failed" | "missing" | "error" | "unknown";
   runUrl?: string;
   /** What the GitHub API said when a lookup of the run or its artifacts failed. */
   error?: string;
   failures?: AuditFailures;
   /** True when the full run failed but uploaded no selection-audit artifacts (e.g. non-test check or pre-audit run). */
   noArtifacts?: boolean;
-  /** Why the evidence is incomplete (download, extraction, parse or producer gaps). */
+  /** Why the evidence is incomplete (conclusion, download, extraction, parse or producer gaps). */
   evidenceGaps?: string[];
 }
 
@@ -227,6 +227,16 @@ export function replayCommits(
 }
 
 const API_DEADLINE_MS = 30_000;
+
+const FULL_RUN_CONCLUSIONS = new Map<string | null, "passed" | "failed">([
+  ["success", "passed"],
+  ["failure", "failed"],
+  ["cancelled", "failed"],
+  ["timed_out", "failed"],
+  ["action_required", "failed"],
+  ["startup_failure", "failed"],
+  ["stale", "failed"],
+]);
 
 interface WorkflowRunSummary {
   id: number;
@@ -450,8 +460,16 @@ export function githubFullRunFetcher(
     const completed = lookup.value;
     if (!completed) return { status: "missing" };
     const urlPart = completed.html_url ? { runUrl: completed.html_url } : {};
-    if (completed.conclusion === "success")
-      return { status: "passed", ...urlPart };
+    const status = FULL_RUN_CONCLUSIONS.get(completed.conclusion);
+    if (!status)
+      return {
+        status: "unknown",
+        ...urlPart,
+        evidenceGaps: [
+          `full run ${completed.id} has an unrecognised conclusion ${JSON.stringify(completed.conclusion)}`,
+        ],
+      };
+    if (status === "passed") return { status, ...urlPart };
     const listed = listAuditArtifacts(repository, completed.id, api);
     if (!listed.ok) return { status: "error", ...urlPart, error: listed.error };
     const artifacts = listed.value;
