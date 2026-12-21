@@ -52,6 +52,8 @@ export const ANTIGRAVITY_HOSTS_ENV = "JIG_ANTIGRAVITY_HOSTS";
 /** The model's service and the renewal of the sign-in. Telemetry and the updater are not among them. */
 const GOOGLE_HOSTS = [
   "cloudcode-pa.googleapis.com:443",
+  // Asked first by agy 1.6.0 and 1.6.1, which end without it.
+  "daily-cloudcode-pa.googleapis.com:443",
   "oauth2.googleapis.com:443",
 ];
 const HOST_PORT =
@@ -800,7 +802,7 @@ export function antigravityUsage(
 }
 
 const AUTH_RE =
-  /\b(?:authentication required|not signed in|sign[- ]?in (?:required|expired)|token expired|unauthenticated|401\b|invalid credentials|please run agy login)\b/i;
+  /\b(?:authentication required|not signed in|sign[- ]?in (?:required|expired)|token expired|invalid_grant|unauthenticated|401\b|invalid credentials|please run agy login)\b/i;
 const QUOTA_RE =
   /\b(?:429\b|resource_exhausted|quota exhausted|quota exceeded|rate limit(?:ed)?|too many requests|usage limit reached|out of prepaid ai credits|spending limit reached)\b/i;
 const TIMEOUT_RE =
