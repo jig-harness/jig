@@ -5,6 +5,7 @@
 @import "./prose.css";
 @import "./rollout.css";
 @import "./health-totals.css";
+@import "./work-rounds.css";
 @import "./repo.css";
 @import "./epic-picker.css";
 @import "./font.css";
@@ -673,7 +674,7 @@ fieldset:disabled .answer-option { cursor: auto; }
 .host-results { margin-block-start: 8px; }
 .health-alerts { display: grid; gap: 8px; }
 .health-alerts:empty { display: none; }
-.health-layout { display: grid; grid-template: auto 1fr / minmax(0, 2.6fr) minmax(0, 1fr); align-items: start; gap: 18px; }
+.health-layout { display: grid; grid-template: auto auto 1fr / minmax(0, 2.6fr) minmax(0, 1fr); align-items: start; gap: 18px; }
 .health-card, .host-card {
   display: grid;
   align-content: start;
@@ -702,7 +703,7 @@ fieldset:disabled .answer-option { cursor: auto; }
 .health-fact:nth-child(4) dd { font-size: 17px; text-align: start; }
 .health-fact strong { margin-block-start: 10px; }
 .health-fact > :is(.health-list, dl) { margin-block-start: 10px; }
-.health-capacity { grid-area: 1 / 2 / 3 / 3; align-self: stretch; }
+.health-capacity { grid-area: 1 / 2 / 4 / 3; align-self: stretch; }
 .health-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-block-end: 16px; }
 .health-figure, .health-card p.health-figure { font-size: 27px; font-weight: 600; line-height: 1.2; letter-spacing: -0.04em; }
 .capacity-sum { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 7px; color: var(--muted); }

@@ -199,6 +199,22 @@ export function nextRound(facts: RoundFacts): RoundDecision {
   return { kind: "round", round: { task, ...facts.pull, points, checks } };
 }
 
+/** Whether more work on the pull request may still come by itself: an attempt
+ * runs, a round is due or waits, or the checks of its head are not all over. */
+export function inRepair(facts: RoundFacts, decision: RoundDecision): boolean {
+  if (facts.working || decision.kind === "round" || decision.kind === "wait")
+    return true;
+  if (!facts.isOpen || facts.held || decision.kind === "person") return false;
+  const head = facts.readiness && headChecks(facts.readiness);
+  return (
+    !!head &&
+    (head.missing.length > 0 ||
+      [...head.required, ...head.reviewers].some(
+        ({ status }) => status === "pending",
+      ))
+  );
+}
+
 /** Whether a round has nothing left to repair: the forge can merge the same two
  * commits after all, or each of the checks it only repairs passed without it. */
 export function repairedItself(

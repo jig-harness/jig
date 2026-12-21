@@ -60,6 +60,8 @@ function readsHosts(state: LiveState): boolean {
 
 export class FleetHealth {
   readonly root: HTMLElement;
+  /** What the page's heading offers beside its title. */
+  readonly action: HTMLElement;
   readonly #viewer: LiveViewer;
   readonly #alerts = h("div", "health-alerts");
   readonly #totals: HealthTotalsSection;
@@ -105,6 +107,7 @@ export class FleetHealth {
   constructor(viewer: LiveViewer, hostId?: string) {
     this.#viewer = viewer;
     this.#totals = new HealthTotalsSection(viewer);
+    this.action = this.#totals.action;
     this.#rollout = new RolloutSection(viewer);
     this.#state = viewer.state;
     this.#hostId = hostId;
@@ -160,6 +163,7 @@ export class FleetHealth {
         "div",
         "health-layout",
         this.#totals.root,
+        this.#totals.trends,
         this.#facts,
         h(
           "section",
@@ -570,7 +574,7 @@ export class FleetHealth {
     this.#renderAlerts();
     const { authority, now, phase, view } = this.#state;
     const shown = view && readsHealth(this.#state) ? view.health : undefined;
-    this.#totals.root.hidden = !shown;
+    this.#totals.show(!!shown);
     this.#facts.hidden = !shown;
     const wholeFleet = authority?.fleetScope === "all";
     const first = this.#pages.index === 1;

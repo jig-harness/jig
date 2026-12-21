@@ -26,6 +26,7 @@ import {
 } from "./records.ts";
 import { readPosition } from "./recover.ts";
 import type { RecoveryMutation } from "./recovered.ts";
+import { sourceIneligibleUntil } from "./repo-hold-labels.ts";
 import { sourceItemOperations } from "./source-items.ts";
 import type { SourceItemRef, SourceItemView } from "./source-model.ts";
 import { latestWatermark, readUpToDate } from "./source-reads.ts";
@@ -140,6 +141,7 @@ function controlsOf(
   db: Queries,
   workId: string,
   target: string,
+  source: SourceItemRef,
   nowMs: number,
 ): Pick<PickupIssue, "stopped" | "hold"> {
   const controls = db.all<{ action: string; until: bigint | null }>(
@@ -151,13 +153,16 @@ function controlsOf(
   const ends = holds.flatMap(({ until }) =>
     until === null ? [] : [storedInteger(until, "hold deadline")],
   );
+  const ineligibleUntil = sourceIneligibleUntil(db, workId, source, nowMs);
+  const holdCount = holds.length + (ineligibleUntil === undefined ? 0 : 1);
+  if (ineligibleUntil !== undefined) ends.push(ineligibleUntil);
   return {
     stopped: holds.length < controls.length,
-    ...(holds.length === 0
+    ...(holdCount === 0
       ? {}
       : {
           hold: {
-            untilMs: ends.length < holds.length ? null : Math.max(...ends),
+            untilMs: ends.length < holdCount ? null : Math.max(...ends),
           },
         }),
   };
@@ -292,7 +297,7 @@ export function pickupOperations(
       watermark,
       current: readUpToDate(read, { partition, target: item }),
       blockers: blockersOf(read, { partition, item }),
-      ...controlsOf(read, workId, target, nowMs),
+      ...controlsOf(read, workId, target, { partition, item }, nowMs),
       ...evaluationOf(read, workId),
       ...openOffer(read, workId, nowMs),
       ...openAttempt(read, workId),

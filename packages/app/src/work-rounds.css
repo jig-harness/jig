@@ -1,0 +1,33 @@
+.wr-section { margin-block-start: 14px; padding-block: 15px; border-block-start: 1px solid var(--line); font-size: 13px; }
+.wr-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.wr-note { margin: 6px 0 0; font-size: 12px; }
+.wr-key { display: flex; gap: 12px; margin-block: 12px 7px; font-size: 12px; color: var(--muted); }
+.wr-key > ::before { content: ""; display: inline-block; width: 9px; height: 9px; margin-inline-end: 6px; border-radius: 1px; background: var(--accent); }
+.wr-key-threads::before { border-radius: 50%; background: var(--warning); }
+.wr-svg { display: block; width: 100%; height: auto; font-size: 12px; text-anchor: middle; }
+.wr-svg text { fill: var(--muted); }
+.wr-active-band { fill: var(--accent); opacity: 0.1; }
+.wr-grid { stroke: var(--line); }
+.wr-axis { text-anchor: end; }
+.wr-row-label { text-anchor: start; }
+.wr-bar { fill: var(--accent); opacity: 0.6; }
+.wr-bar-active { opacity: 1; }
+.wr-svg .wr-selected { fill: var(--accent); }
+.wr-svg .wr-fail { fill: var(--error); }
+.wr-svg .wr-warn { fill: var(--warning); }
+.wr-thread-line { stroke: var(--warning); stroke-width: 1.8; fill: none; }
+.wr-thread-dot { fill: var(--panel); stroke: var(--warning); stroke-width: 1.6; }
+.wr-hit { fill: transparent; cursor: pointer; }
+.wr-caption { margin: 4px 0 0; font-size: 12px; color: var(--muted); white-space: pre-wrap; }
+.wr-step { display: flex; align-items: center; justify-content: space-between; gap: 5px; padding-block: 10px; }
+.wr-step strong { font-weight: 600; }
+.wr-step-btn { display: grid; flex: none; width: 44px; height: 44px; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: var(--text); cursor: pointer; place-items: center; }
+.wr-step-btn:disabled { opacity: 0.4; cursor: default; }
+.wr-reading { padding: 11px 13px; border-radius: 9px; background: var(--raised); line-height: 1.8; }
+.wr-reading b { font-weight: 600; }
+.wr-reading .wr-passed { color: var(--accent); }
+.wr-reading .wr-fail { color: var(--error); }
+.wr-reading .wr-warn { color: var(--warning); }
+@media (max-width: 820px) {
+  .wr-svg { font-size: 14px; }
+}

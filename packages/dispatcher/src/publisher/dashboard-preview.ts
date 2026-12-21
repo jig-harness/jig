@@ -1,4 +1,5 @@
 import {
+  isFixedProtectedPath,
   isProtectedPath,
   protectionGlob,
   protectionRule,
@@ -11,26 +12,6 @@ import type { ChangedFile, gitRepository } from "./git.ts";
 import { PublicationProblem } from "./problem.ts";
 import type { Prepared, Publication } from "./publications.ts";
 import type { PublisherSettings } from "./settings.ts";
-
-/** Fixed approval list: files that can act on a push/checkout or alter gates,
- * plus common checked-in git hook paths and the settings from which an agent
- * runs commands when it opens the checkout. */
-const alwaysProtected = [
-  new Bun.Glob(".github/**"),
-  new Bun.Glob(".config/**"),
-  new Bun.Glob("**/CODEOWNERS"),
-  new Bun.Glob("**/hooks/**"),
-  new Bun.Glob("**/.githooks/**"),
-  new Bun.Glob("**/.husky/**"),
-  new Bun.Glob("**/.lefthook/**"),
-  new Bun.Glob("{lefthook,.lefthook}{,-local}.{yml,yaml,toml,json,jsonc}"),
-  new Bun.Glob(".pre-commit-config.yaml"),
-  new Bun.Glob("**/.claude/{settings,settings.local}.json"),
-  new Bun.Glob("**/.codex/{config.toml,hooks.json}"),
-  new Bun.Glob("**/.mcp.json"),
-  new Bun.Glob("**/action.{yml,yaml}"),
-  new Bun.Glob(".gitmodules"),
-];
 
 /** Known keys under `pull_requests` in `.config/jig.yaml`; unknown keys fail
  * closed so a misspelling like `pubish` never falls back to unguarded. */
@@ -176,8 +157,8 @@ export function protectedPaths(
         link ||
         isProtectedPath(
           path,
-          alwaysProtected.some((glob) => glob.match(path)),
-          true,
+          isFixedProtectedPath(path, !link),
+          !link,
           settings,
         ),
     )
