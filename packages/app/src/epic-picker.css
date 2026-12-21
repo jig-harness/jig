@@ -1,0 +1,65 @@
+/* The menu of epics in Work. The build puts this file in the place of its
+   import in styles.css. */
+.epic-pick { position: relative; flex: 0 1 auto; min-width: 0; max-width: 100%; }
+.epic-open {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 36px;
+  padding: 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--raised);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  text-align: start;
+}
+.epic-open:hover { border-color: var(--muted); }
+.epic-open[aria-expanded="true"] { border-color: var(--accent); }
+.epic-open .icon { flex: none; color: var(--muted); }
+.epic-open code { flex: none; color: var(--muted); font-weight: 500; }
+.epic-open kbd { padding: 1px 5px; border: 1px solid var(--line); border-radius: 5px; }
+.epic-name { overflow: hidden; margin-inline-end: auto; text-overflow: ellipsis; white-space: nowrap; }
+.epic-part { display: flex; flex: none; align-items: center; gap: 7px; color: var(--muted); font-size: 12px; font-weight: 550; font-variant-numeric: tabular-nums; }
+.epic-bar { display: flex; gap: 1px; width: 58px; height: 7px; overflow: hidden; border-radius: 3px; }
+.epic-bar i { min-width: 2px; }
+.epic-menu {
+  position: absolute;
+  z-index: 5;
+  inset-block-start: calc(100% + 6px);
+  inset-inline-end: 0;
+  width: min(460px, calc(100vw - 48px));
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: var(--panel);
+  box-shadow: 0 16px 42px #020e1a33, 0 3px 8px #020e1a14;
+}
+.epic-find { position: relative; }
+.epic-find .icon { position: absolute; inset: 12px auto auto 11px; color: var(--muted); }
+.epic-find input { width: 100%; min-height: 40px; padding-inline-start: 34px; }
+/* The ring is on the epic that Enter picks. */
+.epic-find input:focus-visible { border-color: var(--accent); outline: 0; }
+.act .epic-list { display: grid; gap: 2px; max-height: min(360px, 50dvh); margin: 6px 0 0; padding: 0; overflow: auto; overscroll-behavior: contain; list-style: none; }
+.act .epic-list[hidden] { display: none; }
+.act .epic-list li { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 8px 10px; border-radius: 8px; cursor: pointer; }
+.epic-list li:hover { background: var(--raised); }
+.epic-list li.active { background: var(--raised); outline: 2px solid var(--accent); outline-offset: -2px; }
+.epic-list li[aria-selected="true"] strong { color: var(--accent); }
+.epic-list strong { font-size: 14px; font-weight: 620; }
+.epic-about { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 9px; color: var(--muted); font-size: 12px; }
+.epic-menu > p { margin: 0; padding: 12px 10px; }
+.act-about { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 10px; color: var(--muted); font-size: 12px; }
+.act-about .source-link { font-family: var(--mono); }
+.act-about a:last-child { margin-inline-start: auto; color: var(--accent); font-weight: 620; }
+
+@media (max-width: 980px) {
+  .epic-pick { flex: 1 0 100%; }
+  .epic-open { min-height: 44px; }
+  .epic-open :is(.epic-part, kbd), .epic-list .epic-part { display: none; }
+  .epic-find input, .act .epic-list li { min-height: 44px; }
+  .epic-find .icon { inset-block-start: 14px; }
+  .epic-menu { inset-inline: 0; width: auto; }
+}

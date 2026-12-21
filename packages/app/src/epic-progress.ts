@@ -3,6 +3,7 @@
 import type { ViewerRowUpdate, WorkflowState } from "@jig/protocol/contract";
 import { collectIssues, type EpicIssue, issueIdentity } from "./epic-graph.ts";
 import { hostedIssue } from "./personal-write.ts";
+import { relayHref } from "./routes.ts";
 
 /** Where an issue stands. A tracker without a workflow says only that it is
  * open, so `open` and `unknown` are no state of any tracker. */
@@ -19,12 +20,22 @@ export interface EpicWait {
 export interface Epic {
   readonly id: string;
   readonly name: string;
+  /** What people call it by in its tracker. */
+  readonly key: string;
+  /** Its own record, where the viewer sees one. */
+  readonly own: ViewerRowUpdate | undefined;
+  /** Its repository, or that of all its children where it has no record. */
+  readonly repoId: string | undefined;
+  readonly href: string;
   readonly children: readonly EpicChild[];
   /** What must finish before a child can start, where both are visible. */
   readonly waits: readonly EpicWait[];
   /** Whether a child may wait for something these do not tell. */
   readonly partialWaits: boolean;
 }
+
+/** A forge's issue key is a bare number, which says little on its own. */
+export const issueLabel = (key: string) => key.replace(/^(?=\d+$)/, "#");
 
 const ended = (step: Step) => step === "done" || step === "cancelled";
 
@@ -64,27 +75,42 @@ function epicOf({ ref, epicId, parentIssueId }: EpicIssue) {
     : undefined;
 }
 
+type Named = Pick<Epic, "name" | "key" | "own" | "href">;
+
 /** An epic is called by its own issue's title, where the viewer sees it. The
  * ID of a parent alone says nothing to a person. */
-function nameOf(
+function identityOf(
   id: string,
   { epicId, ref }: EpicIssue,
   issues: ReadonlyMap<string, EpicIssue>,
-): string | undefined {
-  if (!epicId) return issues.get(id)?.title;
-  for (const issue of issues.values())
-    if (
-      issue.issueKey === epicId &&
-      issue.ref.namespace === ref.namespace &&
-      issue.ref.trackerInstanceId === ref.trackerInstanceId
-    )
-      return issue.title ?? epicId;
-  return epicId;
+): Named | undefined {
+  const issue = epicId
+    ? [...issues.values()].find(
+        ({ issueKey, ref: other }) =>
+          issueKey === epicId &&
+          other.namespace === ref.namespace &&
+          other.trackerInstanceId === ref.trackerInstanceId,
+      )
+    : issues.get(id);
+  const name = issue?.title ?? epicId;
+  if (!name) return undefined;
+  return {
+    name,
+    key: issueLabel(epicId ?? issue?.issueKey ?? ""),
+    own: issue?.row,
+    // Only a tracker that names its epics has a page for each.
+    href: epicId
+      ? relayHref("epic", undefined, epicId)
+      : relayHref("work", issue?.workId),
+  };
 }
+
+const common = (names: ReadonlySet<string | undefined>) =>
+  names.size === 1 ? [...names][0] : undefined;
 
 function epicFrom(
   id: string,
-  name: string,
+  named: Named,
   members: readonly EpicIssue[],
   issues: ReadonlyMap<string, EpicIssue>,
 ): Epic {
@@ -101,7 +127,9 @@ function epicFrom(
       step: step === "open" && found.waits.length ? "blocked" : step,
     } as const;
   });
-  return { id, name, children, waits, partialWaits };
+  const repoId =
+    named.own?.repoId ?? common(new Set(members.map(({ row }) => row?.repoId)));
+  return { id, ...named, repoId, children, waits, partialWaits };
 }
 
 /** The epics of these rows by name. One nobody can name is left out. */
@@ -118,10 +146,65 @@ export function epicsOf(rows: Iterable<ViewerRowUpdate>): Epic[] {
   const epics: Epic[] = [];
   for (const [id, members] of groups) {
     const [first] = members;
-    const name = first && nameOf(id, first, issues);
-    if (name) epics.push(epicFrom(id, name, members, issues));
+    const named = first && identityOf(id, first, issues);
+    if (named) epics.push(epicFrom(id, named, members, issues));
   }
   return epics.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** How many children are done, under way and still to do. */
+export function epicSteps({ children }: Epic) {
+  const count = (...steps: Step[]) =>
+    children.filter(({ step }) => steps.includes(step)).length;
+  const done = count("done");
+  const started = count("in-progress");
+  return {
+    done,
+    started,
+    todo: children.length - done - started - count("cancelled"),
+  };
+}
+
+/** The epic that a record is part of, itself or by an issue it is for. */
+export function epicOfRow(
+  row: ViewerRowUpdate,
+  rows: Iterable<ViewerRowUpdate>,
+): Named | undefined {
+  const { issues } = collectIssues(rows);
+  for (const issue of collectIssues([row]).issues.values()) {
+    const id = epicOf(issue);
+    const named = id && identityOf(id, issue, issues);
+    if (named) return named;
+  }
+  return undefined;
+}
+
+export interface EpicMatch {
+  readonly epic: Epic;
+  /** The child whose ID was asked for, where the epic itself does not match. */
+  readonly child?: EpicIssue;
+}
+
+/** The epics that a text finds: by name, ID or repository, or by the whole ID
+ * of an issue in them. The one with just that ID stands first. */
+export function findEpics(epics: readonly Epic[], text: string): EpicMatch[] {
+  const parts = text.toLowerCase().split(/\s+/).filter(Boolean);
+  const id = issueLabel(text.trim()).toLowerCase();
+  const matches: EpicMatch[] = [];
+  const holding: EpicMatch[] = [];
+  for (const epic of epics) {
+    const about = `${epic.key} ${epic.name} ${epic.repoId ?? ""}`.toLowerCase();
+    if (epic.key.toLowerCase() === id) matches.unshift({ epic });
+    else if (parts.every((part) => about.includes(part)))
+      matches.push({ epic });
+    else {
+      const child = epic.children.find(
+        ({ issue }) => issueLabel(issue.issueKey).toLowerCase() === id,
+      )?.issue;
+      if (child) holding.push({ epic, child });
+    }
+  }
+  return [...matches, ...holding];
 }
 
 /** The epic with the most left to do, which is the one to show first. */

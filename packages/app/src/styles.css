@@ -3,6 +3,8 @@
 @import "./account.css";
 @import "./picker.css";
 @import "./prose.css";
+@import "./repo.css";
+@import "./epic-picker.css";
 
 @font-face {
   font-family: Manrope;

@@ -340,6 +340,39 @@ test("the details say what the Hub does not report, and stay as opened", async (
   view.dispose();
 });
 
+test("the details lead to the epic of an item", async () => {
+  const ref = (key: string) => ({
+    trackerInstanceId: "github.com",
+    namespace: "1001",
+    issueId: key,
+    issueKey: key,
+  });
+  const child = {
+    ...issue,
+    issueKey: "12",
+    issueRef: ref("12"),
+    parentIssueId: "40",
+  };
+  const parent: ViewerRowUpdate = {
+    ...issue,
+    workId: "w40",
+    title: "Account access",
+    issueKey: "40",
+    issueRef: ref("40"),
+  };
+  const { view, show, fixture } = await details(child);
+  const links = () =>
+    [...view.root.querySelectorAll(".detail-links a")].map((node) => [
+      node.textContent,
+      node.getAttribute("href"),
+    ]);
+  show(fixture.rows(child));
+  expect(links()).toEqual([]);
+  show(fixture.rows(child, parent));
+  expect(links()).toEqual([["Epic #40 Account access →", "#work/w40"]]);
+  view.dispose();
+});
+
 test("the tabs count what waits, and only Work is left without feeds", () => {
   const frame = new Frame(h("label"), "Ctrl K");
   const at = {

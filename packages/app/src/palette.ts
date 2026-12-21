@@ -6,6 +6,7 @@ import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import { diagnostic } from "./protocol.ts";
 import { lookupFilter } from "./query.ts";
 import { recordId } from "./record-presentation.ts";
+import { repoName } from "./repo.ts";
 import { relayHref } from "./routes.ts";
 import { type Destination, destinations } from "./shortcuts.ts";
 
@@ -132,7 +133,7 @@ export class SearchPalette {
     const more = h(
       "span",
       "",
-      "j / k Move through rows · g Go to · / Search · ? This window",
+      "j / k Move through rows · g Go to · / Search · e Choose an epic · ? This window",
     );
     more.hidden = !letters.checked;
     letters.addEventListener("change", () => {
@@ -196,7 +197,9 @@ export class SearchPalette {
         relayHref("work", row.workId),
         "search-result",
       );
-      result.append(h("span", "mono", row.repoId, " · ", recordId(row)));
+      result.append(
+        h("span", "mono", repoName(row.repoId, true), " · ", recordId(row)),
+      );
       return h("li", "", result);
     });
     for (const epic of epicMatches) {
