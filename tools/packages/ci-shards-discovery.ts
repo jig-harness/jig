@@ -1,0 +1,633 @@
+/**
+ * AST-based discovery of PostgreSQL test files under `tools/packages/`.
+ *
+ * Detects direct `JIG_HUB_POSTGRES_TEST_URL` reads (including scoped env aliases),
+ * fixture imports (`provisionAnchor`, `postgresAddress`, `recoveryDatabase`),
+ * dynamic imports / `require()`, and transitive local helpers while excluding
+ * type-only imports and dual-backend SQLite-fallback fixtures.
+ */
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { dirname, join, posix } from "node:path";
+import { parseSync } from "oxc-parser";
+import { isRecord } from "../../lib/record.ts";
+import { Defect } from "../../plugin/shared/outcome.ts";
+import { literalText } from "../../scripts/import-graph.ts";
+import { TEST_FILE } from "../../scripts/test-reach.ts";
+
+const POSTGRES_FIXTURE_SOURCES: Readonly<Record<string, ReadonlySet<string>>> =
+  {
+    "tools/packages/hub-program-install.ts": new Set(["provisionAnchor"]),
+    "tools/packages/recovery-log/postgres-fixture.ts": new Set([
+      "postgresAddress",
+      "recoveryDatabase",
+    ]),
+  };
+
+/** Dual-backend helpers that fall back to SQLite when JIG_HUB_POSTGRES_TEST_URL is unset. */
+const DUAL_BACKEND_FIXTURES = new Set(["tools/packages/hub-offers-fixture.ts"]);
+
+// Bun's local ESM resolution order (matching scripts/import-graph.ts).
+const MODULE_EXTENSIONS = [
+  ".tsx",
+  ".jsx",
+  ".mts",
+  ".ts",
+  ".mjs",
+  ".js",
+  ".cts",
+  ".cjs",
+];
+
+const REMAPPED_EXTENSIONS: ReadonlyArray<readonly [string, readonly string[]]> =
+  [
+    [".js", [".ts", ".tsx"]],
+    [".jsx", [".ts", ".tsx"]],
+    [".mjs", [".mts"]],
+    [".cjs", [".cts"]],
+  ];
+
+const PG_URL_ENV = "JIG_HUB_POSTGRES_TEST_URL";
+const RECOVERY_GATE_PREFIX = "tools/packages/hub-recovery-gate/";
+
+type EnvCell = { isEnv: boolean; fnDepth: number };
+type EnvScope = Map<string, EnvCell>;
+
+const isIdent = (node: unknown, name: string): boolean =>
+  isRecord(node) && node.type === "Identifier" && node.name === name;
+
+const propKeyName = (node: unknown, computed: boolean): string | undefined => {
+  if (!isRecord(node)) return undefined;
+  if (computed) return node.type === "Literal" ? String(node.value) : undefined;
+  if (node.type === "Identifier" && typeof node.name === "string")
+    return node.name;
+  if (node.type === "Literal") return String(node.value);
+  return undefined;
+};
+
+const isEnvObject = (node: unknown, scope: EnvScope): boolean => {
+  if (
+    isRecord(node) &&
+    node.type === "Identifier" &&
+    typeof node.name === "string"
+  )
+    return scope.get(node.name)?.isEnv === true;
+  if (!isRecord(node) || node.type !== "MemberExpression") return false;
+  const root = isIdent(node.object, "process") || isIdent(node.object, "Bun");
+  return root && propKeyName(node.property, Boolean(node.computed)) === "env";
+};
+
+const hasPatternKey = (
+  pattern: Record<string, unknown>,
+  wanted: ReadonlySet<string>,
+): boolean =>
+  pattern.type === "ObjectPattern" &&
+  Array.isArray(pattern.properties) &&
+  pattern.properties.some(
+    (p) =>
+      isRecord(p) &&
+      p.type === "Property" &&
+      wanted.has(propKeyName(p.key, Boolean(p.computed)) ?? ""),
+  );
+
+const PG_URL_KEYS = new Set([PG_URL_ENV]);
+
+function patternChildren(pattern: Record<string, unknown>): unknown[] {
+  if (pattern.type === "RestElement") return [pattern.argument];
+  if (pattern.type === "AssignmentPattern") return [pattern.left];
+  if (pattern.type === "ObjectPattern" && Array.isArray(pattern.properties))
+    return pattern.properties
+      .filter(isRecord)
+      .map((p) => p.value ?? p.argument);
+  if (pattern.type === "ArrayPattern" && Array.isArray(pattern.elements))
+    return pattern.elements;
+  return [];
+}
+
+/** Mark every identifier bound by a destructuring or identifier pattern in `scope`. */
+function bindPattern(
+  pattern: unknown,
+  scope: EnvScope,
+  value: boolean,
+  fnDepth: number,
+): void {
+  if (!isRecord(pattern)) return;
+  if (pattern.type === "Identifier" && typeof pattern.name === "string") {
+    scope.set(pattern.name, { isEnv: value, fnDepth });
+    return;
+  }
+  for (const child of patternChildren(pattern))
+    bindPattern(child, scope, value, fnDepth);
+}
+
+/** Whether `node` reads `JIG_HUB_POSTGRES_TEST_URL` via member access or destructuring of `process.env` / `Bun.env` (or a live alias). */
+function isPostgresEnvRead(
+  node: Record<string, unknown>,
+  scope: EnvScope,
+): boolean {
+  if (node.type === "MemberExpression" && isEnvObject(node.object, scope))
+    return propKeyName(node.property, Boolean(node.computed)) === PG_URL_ENV;
+  return (
+    node.type === "VariableDeclarator" &&
+    isEnvObject(node.init, scope) &&
+    isRecord(node.id) &&
+    hasPatternKey(node.id, PG_URL_KEYS)
+  );
+}
+
+const JS_TS_MODULE = /\.(?:[cm]?[jt]s|[jt]sx)$/i;
+
+const isRegularFile = (path: string): boolean =>
+  statSync(path, { throwIfNoEntry: false })?.isFile() ?? false;
+
+function tryRemappedSource(root: string, joined: string): string | undefined {
+  for (const [fromExt, siblings] of REMAPPED_EXTENSIONS) {
+    if (!joined.endsWith(fromExt)) continue;
+    const stem = joined.slice(0, -fromExt.length);
+    for (const ext of siblings) {
+      const candidate = `${stem}${ext}`;
+      if (isRegularFile(join(root, candidate))) return candidate;
+    }
+  }
+  return undefined;
+}
+
+/** Resolve a relative JS/TS specifier (stripping queries/fragments, remapping JS->TS, and resolving directory indexes). */
+function resolveRelative(
+  root: string,
+  rel: string,
+  spec: string,
+): string | undefined {
+  if (!spec.startsWith(".")) return undefined;
+  const clean = spec.split(/[?#]/, 1)[0] ?? "";
+  const base = dirname(rel).replaceAll("\\", "/");
+  const joined = posix.normalize(`${base}/${clean}`);
+  if (joined.startsWith("..")) return undefined;
+  if (isRegularFile(join(root, joined)))
+    return JS_TS_MODULE.test(joined) ? joined : undefined;
+  for (const ext of MODULE_EXTENSIONS) {
+    const candidate = `${joined}${ext}`;
+    if (isRegularFile(join(root, candidate))) return candidate;
+  }
+  const remapped = tryRemappedSource(root, joined);
+  if (remapped) return remapped;
+  for (const ext of MODULE_EXTENSIONS) {
+    const candidate = `${joined}/index${ext}`;
+    if (isRegularFile(join(root, candidate))) return candidate;
+  }
+  return undefined;
+}
+
+function hasRuntimeSpecifier(
+  specifiers: unknown,
+  kindField: "importKind" | "exportKind",
+): boolean {
+  if (!Array.isArray(specifiers) || specifiers.length === 0) return true;
+  return specifiers.some((s) => isRecord(s) && s[kindField] !== "type");
+}
+
+const isModuleLink = (stmt: Record<string, unknown>): boolean =>
+  (stmt.type === "ImportDeclaration" &&
+    stmt.importKind !== "type" &&
+    hasRuntimeSpecifier(stmt.specifiers, "importKind")) ||
+  (stmt.type === "ExportNamedDeclaration" &&
+    stmt.exportKind !== "type" &&
+    isRecord(stmt.source) &&
+    hasRuntimeSpecifier(stmt.specifiers, "exportKind")) ||
+  (stmt.type === "ExportAllDeclaration" && stmt.exportKind !== "type");
+
+function specifierSourceName(s: Record<string, unknown>): string | undefined {
+  const ref =
+    s.type === "ImportSpecifier"
+      ? s.imported
+      : s.type === "ExportSpecifier"
+        ? s.local
+        : undefined;
+  return isRecord(ref) && typeof ref.name === "string" ? ref.name : undefined;
+}
+
+function inspectSpecifiers(
+  specifiers: readonly unknown[],
+  wanted: ReadonlySet<string>,
+  namespaces: Map<string, ReadonlySet<string>>,
+): boolean {
+  let hit = false;
+  for (const s of specifiers) {
+    if (!isRecord(s) || s.importKind === "type" || s.exportKind === "type")
+      continue;
+    const sourceName = specifierSourceName(s);
+    if (sourceName && wanted.has(sourceName)) hit = true;
+    if (
+      s.type === "ImportNamespaceSpecifier" &&
+      isRecord(s.local) &&
+      typeof s.local.name === "string"
+    )
+      namespaces.set(s.local.name, wanted);
+  }
+  return hit;
+}
+
+/** Every non-type relative import/re-export statement in `program` paired with its resolved repo path. */
+function moduleLinks(
+  root: string,
+  rel: string,
+  program: Record<string, unknown>,
+): Array<{ stmt: Record<string, unknown>; target: string }> {
+  const body = Array.isArray(program.body) ? program.body : [];
+  const out: Array<{ stmt: Record<string, unknown>; target: string }> = [];
+  for (const stmt of body) {
+    if (!isRecord(stmt) || !isModuleLink(stmt)) continue;
+    const spec =
+      isRecord(stmt.source) && typeof stmt.source.value === "string"
+        ? stmt.source.value
+        : "";
+    const target = resolveRelative(root, rel, spec);
+    if (target) out.push({ stmt, target });
+  }
+  return out;
+}
+
+/** Collect namespace-import aliases (`import * as ns from "<fixture>"`) and detect direct named imports. */
+function inspectImports(
+  links: ReadonlyArray<{ stmt: Record<string, unknown>; target: string }>,
+  sources: Readonly<Record<string, ReadonlySet<string>>>,
+): { directHit: boolean; namespaces: Map<string, ReadonlySet<string>> } {
+  const namespaces = new Map<string, ReadonlySet<string>>();
+  let directHit = false;
+  for (const { stmt, target } of links) {
+    const wanted = sources[target];
+    if (!wanted) continue;
+    if (
+      stmt.type === "ExportAllDeclaration" ||
+      (Array.isArray(stmt.specifiers) &&
+        inspectSpecifiers(stmt.specifiers, wanted, namespaces))
+    )
+      directHit = true;
+  }
+  return { directHit, namespaces };
+}
+
+/** Literal specifier from a dynamic `import(...)` or `require(...)` call, else `null`. */
+function runtimeLoadSpecifier(node: Record<string, unknown>): string | null {
+  if (node.type === "ImportExpression") return literalText(node.source);
+  if (
+    node.type === "CallExpression" &&
+    isIdent(node.callee, "require") &&
+    Array.isArray(node.arguments)
+  )
+    return literalText(node.arguments[0]);
+  return null;
+}
+
+/** Collect dynamic `import(...)` and `require(...)` literal specifiers anywhere in `node`. */
+function collectRuntimeLoads(
+  root: string,
+  rel: string,
+  node: unknown,
+  out: string[],
+): void {
+  if (Array.isArray(node)) {
+    for (const item of node) collectRuntimeLoads(root, rel, item, out);
+    return;
+  }
+  if (!isRecord(node)) return;
+  const spec = runtimeLoadSpecifier(node);
+  if (spec !== null) {
+    const target = resolveRelative(root, rel, spec);
+    if (target) out.push(target);
+  }
+  for (const val of Object.values(node))
+    collectRuntimeLoads(root, rel, val, out);
+}
+
+/** Whether `node` accesses `ns.<wanted>` or destructures `{ <wanted> } = ns` for an unshadowed namespace alias. */
+function isNamespaceAccess(
+  node: Record<string, unknown>,
+  namespaces: ReadonlyMap<string, ReadonlySet<string>>,
+  scope: EnvScope,
+): boolean {
+  if (
+    node.type === "MemberExpression" &&
+    isRecord(node.object) &&
+    node.object.type === "Identifier" &&
+    typeof node.object.name === "string" &&
+    !scope.has(node.object.name)
+  ) {
+    const wanted = namespaces.get(node.object.name);
+    const key = propKeyName(node.property, Boolean(node.computed));
+    return Boolean(wanted && key && wanted.has(key));
+  }
+  if (
+    node.type === "VariableDeclarator" &&
+    isRecord(node.init) &&
+    node.init.type === "Identifier" &&
+    typeof node.init.name === "string" &&
+    !scope.has(node.init.name) &&
+    isRecord(node.id)
+  ) {
+    const wanted = namespaces.get(node.init.name);
+    return Boolean(wanted && hasPatternKey(node.id, wanted));
+  }
+  return false;
+}
+
+const FUNCTION_NODES = new Set([
+  "FunctionDeclaration",
+  "FunctionExpression",
+  "ArrowFunctionExpression",
+]);
+
+const SCOPE_NODES = new Set([
+  "BlockStatement",
+  "FunctionDeclaration",
+  "FunctionExpression",
+  "ArrowFunctionExpression",
+  "CatchClause",
+  "ForStatement",
+  "ForInStatement",
+  "ForOfStatement",
+]);
+
+function enterScope(
+  node: Record<string, unknown>,
+  parent: EnvScope,
+  fnDepth: number,
+): EnvScope {
+  const child = new Map(parent);
+  if (Array.isArray(node.params))
+    for (const p of node.params) bindPattern(p, child, false, fnDepth);
+  if (isRecord(node.param)) bindPattern(node.param, child, false, fnDepth);
+  return child;
+}
+
+const BRANCH_NODES = new Set([
+  "IfStatement",
+  "ConditionalExpression",
+  "SwitchStatement",
+  "TryStatement",
+  "LogicalExpression",
+  "WhileStatement",
+  "DoWhileStatement",
+  "ForStatement",
+  "ForInStatement",
+  "ForOfStatement",
+]);
+
+/** Child properties of branch/loop nodes that execute unconditionally in the enclosing flow. */
+const UNCONDITIONAL_CHILD_KEYS: Readonly<Record<string, ReadonlySet<string>>> =
+  {
+    IfStatement: new Set(["test"]),
+    ConditionalExpression: new Set(["test"]),
+    SwitchStatement: new Set(["discriminant"]),
+    LogicalExpression: new Set(["left"]),
+    WhileStatement: new Set(["test"]),
+    ForStatement: new Set(["init", "test"]),
+    ForInStatement: new Set(["right"]),
+    ForOfStatement: new Set(["right"]),
+    TryStatement: new Set(["finalizer"]),
+  };
+
+function updateDeclaratorScope(
+  node: Record<string, unknown>,
+  scope: EnvScope,
+  fnDepth: number,
+): void {
+  if (
+    isRecord(node.id) &&
+    node.id.type === "Identifier" &&
+    typeof node.id.name === "string"
+  ) {
+    scope.set(node.id.name, { isEnv: isEnvObject(node.init, scope), fnDepth });
+    return;
+  }
+  bindPattern(node.id, scope, false, fnDepth);
+}
+
+function updateAssignmentScope(
+  name: string,
+  isEnv: boolean,
+  scope: EnvScope,
+  inBranch: boolean,
+  fnDepth: number,
+): void {
+  const cell = scope.get(name);
+  if (!cell) {
+    scope.set(name, { isEnv, fnDepth });
+    return;
+  }
+  const conditional = inBranch || cell.fnDepth < fnDepth;
+  if (!conditional) cell.isEnv = isEnv;
+  else if (isEnv) cell.isEnv = true;
+}
+
+function walkChildren(
+  node: Record<string, unknown>,
+  namespaces: ReadonlyMap<string, ReadonlySet<string>>,
+  scope: EnvScope,
+  inBranch: boolean,
+  fnDepth: number,
+  type: string,
+): boolean {
+  const isBranch = BRANCH_NODES.has(type);
+  const uncond = UNCONDITIONAL_CHILD_KEYS[type];
+  const entries = Object.entries(node);
+  if (type === "ForInStatement" || type === "ForOfStatement")
+    entries.sort(([a], [b]) => (a === "right" ? -1 : b === "right" ? 1 : 0));
+  return entries.some(([key, val]) => {
+    const childBranch = isBranch && !uncond?.has(key) ? true : inBranch;
+    return hasEnvOrNamespaceUsage(val, namespaces, scope, childBranch, fnDepth);
+  });
+}
+
+/** Whether `node` reads `JIG_HUB_POSTGRES_TEST_URL` or accesses a tracked namespace fixture in lexical scope. */
+function hasEnvOrNamespaceUsage(
+  node: unknown,
+  namespaces: ReadonlyMap<string, ReadonlySet<string>>,
+  scope: EnvScope,
+  inBranch = false,
+  fnDepth = 0,
+): boolean {
+  if (Array.isArray(node))
+    return node.some((n) =>
+      hasEnvOrNamespaceUsage(n, namespaces, scope, inBranch, fnDepth),
+    );
+  if (!isRecord(node)) return false;
+  const type = String(node.type);
+  const entersFn = FUNCTION_NODES.has(type);
+  const nextFnDepth = entersFn ? fnDepth + 1 : fnDepth;
+  const baseBranch = entersFn ? false : inBranch;
+  if (SCOPE_NODES.has(type)) {
+    const child = enterScope(node, scope, nextFnDepth);
+    return walkChildren(node, namespaces, child, baseBranch, nextFnDepth, type);
+  }
+  if (node.type === "VariableDeclarator") {
+    const hit =
+      isPostgresEnvRead(node, scope) ||
+      isNamespaceAccess(node, namespaces, scope) ||
+      hasEnvOrNamespaceUsage(
+        node.init,
+        namespaces,
+        scope,
+        baseBranch,
+        nextFnDepth,
+      );
+    updateDeclaratorScope(node, scope, nextFnDepth);
+    return hit;
+  }
+  if (node.type === "AssignmentExpression") {
+    const hit = hasEnvOrNamespaceUsage(
+      node.right,
+      namespaces,
+      scope,
+      baseBranch,
+      nextFnDepth,
+    );
+    if (
+      isRecord(node.left) &&
+      node.left.type === "Identifier" &&
+      typeof node.left.name === "string"
+    )
+      updateAssignmentScope(
+        node.left.name,
+        node.operator === "=" && isEnvObject(node.right, scope),
+        scope,
+        baseBranch,
+        nextFnDepth,
+      );
+    else if (
+      hasEnvOrNamespaceUsage(
+        node.left,
+        namespaces,
+        scope,
+        baseBranch,
+        nextFnDepth,
+      )
+    )
+      return true;
+    return hit;
+  }
+  return (
+    isPostgresEnvRead(node, scope) ||
+    isNamespaceAccess(node, namespaces, scope) ||
+    walkChildren(node, namespaces, scope, baseBranch, nextFnDepth, type)
+  );
+}
+
+type ModuleInfo = { usesPg: boolean; imports: string[] };
+
+/** Parse a TypeScript/JavaScript source file, recording syntax errors into `parseErrors`. */
+function parseFile(
+  root: string,
+  rel: string,
+  parseErrors: string[],
+): Record<string, unknown> | undefined {
+  const source = readFileSync(join(root, rel), "utf8");
+  const parsed = parseSync(rel, source);
+  if (parsed.errors.length > 0) {
+    const first = parsed.errors[0]?.message ?? "syntax error";
+    parseErrors.push(`cannot parse ${rel}: ${first}`);
+    return undefined;
+  }
+  return parsed.program as unknown as Record<string, unknown>;
+}
+
+/** Pure per-file analysis cached without cycle dependence: direct PG usage and transitive helper edges. */
+function analyzeModule(
+  root: string,
+  rel: string,
+  cache: Map<string, ModuleInfo>,
+  parseErrors: string[],
+): ModuleInfo {
+  const existing = cache.get(rel);
+  if (existing) return existing;
+  const program = parseFile(root, rel, parseErrors);
+  if (!program) {
+    const empty: ModuleInfo = { usesPg: false, imports: [] };
+    cache.set(rel, empty);
+    return empty;
+  }
+  const links = moduleLinks(root, rel, program);
+  const { directHit, namespaces } = inspectImports(
+    links,
+    POSTGRES_FIXTURE_SOURCES,
+  );
+  const runtimeLoads: string[] = [];
+  collectRuntimeLoads(root, rel, program, runtimeLoads);
+  const dynamicPgHit = runtimeLoads.some((t) => t in POSTGRES_FIXTURE_SOURCES);
+  const usesPg =
+    directHit ||
+    dynamicPgHit ||
+    hasEnvOrNamespaceUsage(program, namespaces, new Map());
+  const imports = [
+    ...links.map(({ target }) => target),
+    ...runtimeLoads,
+  ].filter(
+    (target) =>
+      !(target in POSTGRES_FIXTURE_SOURCES) &&
+      !DUAL_BACKEND_FIXTURES.has(target) &&
+      isRegularFile(join(root, target)),
+  );
+  const info: ModuleInfo = { usesPg, imports };
+  cache.set(rel, info);
+  return info;
+}
+
+/** Cycle-safe reachability: whether `start` or any transitive helper it loads needs PostgreSQL. */
+function requiresPostgres(
+  root: string,
+  start: string,
+  cache: Map<string, ModuleInfo>,
+  parseErrors: string[],
+): boolean {
+  const seen = new Set<string>([start]);
+  const queue = [start];
+  while (queue.length > 0) {
+    const cur = queue.shift();
+    if (!cur) break;
+    const info = analyzeModule(root, cur, cache, parseErrors);
+    if (info.usesPg) return true;
+    for (const dep of info.imports) {
+      if (seen.has(dep)) continue;
+      seen.add(dep);
+      queue.push(dep);
+    }
+  }
+  return false;
+}
+
+/** Every test file under `dir` matching Bun's canonical `TEST_FILE` pattern. */
+function walkTests(root: string, relDir: string): string[] {
+  const dir = join(root, relDir);
+  if (!existsSync(dir)) return [];
+  const out: string[] = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const rel = `${relDir}/${entry.name}`;
+    if (entry.isDirectory()) out.push(...walkTests(root, rel));
+    else if (TEST_FILE.test(entry.name)) out.push(rel);
+  }
+  return out;
+}
+
+/**
+ * Every test file under `tools/packages/` (outside `hub-recovery-gate/`, which
+ * runs in its own `recovery-gate` job) that needs the `packages` job's
+ * PostgreSQL pair, plus any parse errors encountered while scanning.
+ */
+export function scanPostgresPackageTests(root: string): {
+  files: string[];
+  parseErrors: string[];
+} {
+  const cache = new Map<string, ModuleInfo>();
+  const parseErrors: string[] = [];
+  const files = walkTests(root, "tools/packages")
+    .filter((rel) => !rel.startsWith(RECOVERY_GATE_PREFIX))
+    .filter((rel) => requiresPostgres(root, rel, cache, parseErrors))
+    .sort((a, b) => a.localeCompare(b));
+  return { files, parseErrors };
+}
+
+/** Discover PostgreSQL test files under `tools/packages/`; throws on syntax errors. */
+export function discoverPostgresPackageTests(root: string): string[] {
+  const { files, parseErrors } = scanPostgresPackageTests(root);
+  if (parseErrors.length > 0) throw new Defect(parseErrors.join("; "));
+  return files;
+}
