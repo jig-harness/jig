@@ -19,7 +19,7 @@ dependencies, on every change.
 | File | Role |
 |------|------|
 | `check-instruction-chain.ts` | `[--budget <bytes>] [--config <file>] [root]`: models Codex's `AGENTS.md` chain. For every directory with an instruction file, joins the chain from the root down (one file per directory, the first with content: `AGENTS.override.md`, then `AGENTS.md`, then the configured fallback names; a blank file is passed over) and fails each chain over budget, listing its files. Each chain uses the Codex configuration layered from the root down to its directory. Reports the largest chain |
-| `check-discovery-budget.ts` | `[--skills <dir>…] [--agents <dir>…] [--commands <dir>…] [--bare-skills <dir>…] [--namespace <plugin>] [--hard N] [--soft N] [--combined N] [--listing N] [--fail-soft]`: measures each skill's (`<dir>/<skill>/SKILL.md`), legacy command's (`<dir>/**/*.md`) and agent's (`<dir>/*.md`) description and the aggregate skill and command listing. `--namespace` prefixes the `--skills` names; `--bare-skills` folders are listed unprefixed in the same listing, for a repository's own skills beside an installed plugin's |
+| `check-discovery-budget.ts` | `[--skills <dir>…] [--agents <dir>…] [--commands <dir>…] [--bare-skills <dir>…] [--namespace <plugin>] [--hard N] [--soft N] [--combined N] [--listing N] [--agents-total N] [--fail-soft]`: measures each skill's (`<dir>/<skill>/SKILL.md`), legacy command's (`<dir>/**/*.md`) and agent's (`<dir>/*.md`) description, the aggregate skill and command listing, and the total agent description text. `--namespace` prefixes the `--skills` names; `--bare-skills` folders are listed unprefixed in the same listing, for a repository's own skills beside an installed plugin's |
 | `fixtures/` | A small repository with a fallback-named instruction file, and a skills and an agents folder, all within budget |
 
 Each script's header comment states what it measures, what it leaves out and
@@ -41,6 +41,7 @@ noted). Their self-tests sit beside them.
 | One description, soft target | 512 characters | Jig's choice: half the hard limit, room to say what the skill does and when to use it, since every character is paid in every session | reported; fails with `--fail-soft` |
 | Description plus `when_to_use` | 1,536 characters | Claude Code's per-entry cap | fails |
 | Aggregate skill listing | 8,000 characters | Claude Code: about 1% of a 200,000-token window at 4 characters a token | fails |
+| Aggregate agent descriptions | No cap | Repository's choice via `--agents-total N` | fails if a cap is set |
 
 Where the numbers come from, with the dates they were checked, is in
 [mappings.md](../../mappings.md#always-loaded-context-budgets).
@@ -96,8 +97,14 @@ namespace applied when given. Nested command names use colons (`a/b.md`
 becomes `a:b`). A missing description falls back to the first nonblank body
 line with leading heading markers removed, truncated to 97 UTF-16 units
 plus `...` when longer than 100 units. Commands may omit frontmatter; malformed
-metadata still fails. No runtime documents an aggregate allowance for agent
-descriptions, so their total is reported and not gated.
+metadata still fails.
+
+The check reports the total agent description text across all `--agents`
+folders. It counts UTF-16 code units, including ` - ` and `when_to_use`
+where present. No runtime documents an aggregate allowance for agent
+descriptions, so a repository can set its own cap with `--agents-total N`,
+where `N` is a positive integer. If the total exceeds the cap, the check
+exits 1 and lists the largest agent entries.
 
 Try it with the pinned Bun runtime:
 

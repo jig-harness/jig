@@ -309,6 +309,45 @@ test("agent files get the per-item caps; a README is not an agent", () => {
   expect(result.output).not.toContain("README.md");
 });
 
+test("the optional agent budget gates the total across agent directories", () => {
+  const first = dir();
+  const second = dir();
+  writeFileSync(join(first, "one.md"), "---\ndescription: One.\n---\n");
+  writeFileSync(
+    join(second, "two.md"),
+    "---\ndescription: Two.\nwhen_to_use: abc\n---\n",
+  );
+  const args = ["--agents", first, "--agents", second];
+
+  const reported = run(args);
+  expectSpawnExit(reported, 0);
+  expect(reported.output).toContain(
+    "agent descriptions 14 chars (reported, not gated)",
+  );
+
+  const at = run([...args, "--agents-total", "14"]);
+  expectSpawnExit(at, 0);
+  expect(at.output).toContain("agent descriptions 14 / 14 chars");
+
+  const over = run([...args, "--agents-total", "13"]);
+  expectSpawnExit(over, 1);
+  expect(over.output).toContain("agent descriptions 14 / 13 chars");
+  expect(over.output).toContain(
+    "agent description total is 1 chars over 13; largest entries: two 10, one 4",
+  );
+});
+
+test.each(["0", "1.5", "invalid"])(
+  "the agent budget rejects an invalid value: %s",
+  (value) => {
+    const result = run(["--agents", dir(), "--agents-total", value]);
+    expectSpawnExit(result, 2);
+    expect(result.output).toContain(
+      "--agents-total must be a positive integer",
+    );
+  },
+);
+
 test("a nested agent file the measurement does not reach fails the census", () => {
   const root = dir();
   writeFileSync(

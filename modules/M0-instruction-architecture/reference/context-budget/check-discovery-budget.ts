@@ -16,6 +16,8 @@
 //   --listing 8000    Claude Code's aggregate skill listing: about 1% of a
 //                     200,000-token context window at 4 characters a token.
 //                     Over it fails.
+//   --agents-total N  optional cap on the aggregate agent description text.
+//                     Over it fails.
 //
 // The listing cost of a skill is what Claude Code prints for it, counted in
 // UTF-16 code units as its calculator counts: "- " + name + ": " +
@@ -34,7 +36,7 @@
 // Agent files (`<dir>/*.md`, README.md excepted) get the same per-item caps,
 // since their descriptions are discovery text paid in every session too. No
 // runtime documents an aggregate allowance for agents, so their total is
-// reported and not gated.
+// reported by default. A repository can enforce its own with --agents-total.
 //
 // Frontmatter is parsed as YAML with Bun's built-in parser, so folded and
 // literal block descriptions are measured by their value, and so the check
@@ -53,7 +55,7 @@
 //
 // Usage: bun check-discovery-budget.ts [--skills <dir>]... [--agents <dir>]...
 //          [--bare-skills <dir>]... [--commands <dir>]... [--namespace <plugin>] [--hard N]
-//          [--soft N] [--combined N] [--listing N] [--fail-soft]
+//          [--soft N] [--combined N] [--listing N] [--agents-total N] [--fail-soft]
 //   --namespace    the plugin name a runtime prefixes to each --skills name
 //                  (`<plugin>:<skill>`), counted in the listing
 //   --bare-skills  skills listed by their bare name in the same session as
@@ -74,6 +76,7 @@ type Budgets = {
   soft: number;
   combined: number;
   listing: number;
+  agentsTotal: number | undefined;
   failSoft: boolean;
 };
 
@@ -94,7 +97,7 @@ type Item = {
 type Found = { label: string; file: string; fallbackName: string };
 
 const USAGE =
-  "usage: check-discovery-budget.ts [--skills <dir>]... [--agents <dir>]... [--commands <dir>]... [--bare-skills <dir>]... [--namespace <plugin>] [--hard N] [--soft N] [--combined N] [--listing N] [--fail-soft]";
+  "usage: check-discovery-budget.ts [--skills <dir>]... [--agents <dir>]... [--commands <dir>]... [--bare-skills <dir>]... [--namespace <plugin>] [--hard N] [--soft N] [--combined N] [--listing N] [--agents-total N] [--fail-soft]";
 
 const FRONTMATTER = /^---\r?\n([\s\S]*?\r?\n)?---(?:\r?\n|$)/;
 
@@ -374,7 +377,7 @@ class Corpus {
 function budgetsFrom(
   values: Record<string, string | string[] | boolean | undefined>,
 ): Budgets {
-  const read = (key: string, fallback: number): number => {
+  const read = (key: string, fallback?: number): number => {
     const value = Number(values[key] ?? fallback);
     if (!Number.isSafeInteger(value) || value <= 0)
       throw new Error(`--${key} must be a positive integer`);
@@ -385,6 +388,8 @@ function budgetsFrom(
     soft: read("soft", 512),
     combined: read("combined", 1536),
     listing: read("listing", 8000),
+    agentsTotal:
+      values["agents-total"] === undefined ? undefined : read("agents-total"),
     failSoft: values["fail-soft"] === true,
   };
 }
@@ -402,6 +407,7 @@ function parse(argv: string[]) {
       soft: { type: "string" },
       combined: { type: "string" },
       listing: { type: "string" },
+      "agents-total": { type: "string" },
       "fail-soft": { type: "boolean" },
     },
     allowPositionals: true,
@@ -452,18 +458,25 @@ function listingCost(listed: Item[]): number {
   );
 }
 
-function summarize(items: Item[], budgets: Budgets): void {
+function summarize(
+  items: Item[],
+  budgets: Budgets,
+  agentCount: number,
+  agentChars: number,
+): void {
   const skills = items.filter((i) => i.kind === "skill");
   const commands = items.filter((i) => i.kind === "command");
   const listed = items.filter((i) => i.kind !== "agent" && i.listing > 0);
   const scoped = listed.filter((i) => i.scoped).length;
-  const agents = items.filter((i) => i.kind === "agent");
-  const agentChars = agents.reduce((sum, i) => sum + i.combined, 0);
+  const agentBudget =
+    budgets.agentsTotal === undefined
+      ? `${agentChars} chars (reported, not gated)`
+      : `${agentChars} / ${budgets.agentsTotal} chars`;
   console.log(
-    `Discovery budget: ${skills.length} skill(s), ${listed.length} listed (${scoped} path-scoped), ${agents.length} agent(s)${commands.length ? `, ${commands.length} command(s)` : ""}`,
+    `Discovery budget: ${skills.length} skill(s), ${listed.length} listed (${scoped} path-scoped), ${agentCount} agent(s)${commands.length ? `, ${commands.length} command(s)` : ""}`,
   );
   console.log(
-    `  skill listing ${listingCost(listed)} / ${budgets.listing} chars; agent descriptions ${agentChars} chars (reported, not gated)`,
+    `  skill listing ${listingCost(listed)} / ${budgets.listing} chars; agent descriptions ${agentBudget}`,
   );
   for (const item of commands)
     console.log(
@@ -476,16 +489,20 @@ function summarize(items: Item[], budgets: Budgets): void {
     );
 }
 
+function largestEntries(items: Item[], field: "listing" | "combined"): string {
+  return [...items]
+    .sort((a, b) => b[field] - a[field])
+    .slice(0, 5)
+    .map((i) => `${i.name} ${i[field]}`)
+    .join(", ");
+}
+
 function listingFailures(items: Item[], budgets: Budgets): string[] {
   const listed = items.filter((i) => i.kind !== "agent" && i.listing > 0);
   const cost = listingCost(listed);
   if (cost <= budgets.listing) return [];
-  const largest = [...listed]
-    .sort((a, b) => b.listing - a.listing)
-    .slice(0, 5)
-    .map((i) => `${i.name} ${i.listing}`);
   return [
-    `skill listing is ${cost - budgets.listing} chars over ${budgets.listing}; largest entries: ${largest.join(", ")}`,
+    `skill listing is ${cost - budgets.listing} chars over ${budgets.listing}; largest entries: ${largestEntries(listed, "listing")}`,
   ];
 }
 
@@ -510,12 +527,19 @@ function itemFailures(item: Item, budgets: Budgets): string[] {
 }
 
 function report(corpus: Corpus, budgets: Budgets): number {
-  summarize(corpus.items, budgets);
+  const agents = corpus.items.filter((i) => i.kind === "agent");
+  const agentChars = agents.reduce((sum, i) => sum + i.combined, 0);
+  summarize(corpus.items, budgets, agents.length, agentChars);
   const failures = [
     ...corpus.errors,
     ...listingFailures(corpus.items, budgets),
     ...corpus.items.flatMap((item) => itemFailures(item, budgets)),
   ];
+  const cap = budgets.agentsTotal;
+  if (cap !== undefined && agentChars > cap)
+    failures.push(
+      `agent description total is ${agentChars - cap} chars over ${cap}; largest entries: ${largestEntries(agents, "combined")}`,
+    );
   for (const failure of failures) console.error(`FAIL ${failure}`);
   return failures.length ? 1 : 0;
 }
