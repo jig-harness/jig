@@ -18,7 +18,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { hostAttempts } from "../../packages/dispatcher/src/host/attempt.ts";
-import type { Runner } from "../../packages/dispatcher/src/host/config.ts";
 import { openSeats } from "../../packages/dispatcher/src/host/seats.ts";
 import { hostEffects } from "../../packages/dispatcher/src/host/publication.ts";
 import { shownWrite } from "../../packages/dispatcher/src/publisher/followup.ts";
@@ -679,7 +678,16 @@ describe("Linear end-to-end host lifecycle", () => {
       },
       openSeats(
         {
-          runners: [{ name: "claude", kind: "claude", slots: 1 } as Runner],
+          runners: [
+            {
+              name: "claude",
+              kind: "claude",
+              model: "claude-sonnet-5-5",
+              procedure: "do-item",
+              minutes: 45,
+              slots: 1,
+            },
+          ],
           limit: 1,
         },
         () => true,

@@ -6,6 +6,9 @@
   "dependencies": {
     "@jig/protocol": "workspace:*"
   },
+  "bundledSources": [
+    "plugin/shared"
+  ],
   "scripts": {
     "typecheck": "bun ../../tools/packages/task.ts typecheck",
     "build": "bun ../../tools/packages/task.ts build",

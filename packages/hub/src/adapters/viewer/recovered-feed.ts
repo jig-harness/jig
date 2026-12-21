@@ -32,6 +32,7 @@ import {
   type SnapshotRow,
   type WorkItem,
 } from "../../storage/index.ts";
+import { createHostCapacity, type FleetOptions } from "./host-capacity.ts";
 import { inConflict, isOpenPull } from "./merge-facts.ts";
 import { type BoundRepository, workRows } from "./work-rows.ts";
 
@@ -57,7 +58,8 @@ export interface RecoveredFeedOptions {
     | "snapshotPage"
     | "escalatedWork"
     | "quarantine"
-  >;
+  > &
+    FleetOptions["storage"];
   readonly repositories: readonly BoundRepository[];
   /** A secret of this Hub instance for nothing but these cursors. */
   readonly cursorKey: Uint8Array;
@@ -68,6 +70,10 @@ export interface RecoveredFeedOptions {
     repositoryIds: readonly string[],
   ) => ViewerHealthSummary["sourceBudgetWaits"];
 }
+
+const healthStampOf = (health: ViewerHealthSummary) =>
+  createHash("sha256").update(JSON.stringify(health)).digest("base64url");
+const watchesHealth = (views: readonly View[]) => views.includes("health");
 
 const PAGE = 50;
 /** Rows one snapshot may have. The Hub refuses more, and never cuts a list. */
@@ -87,7 +93,7 @@ interface FeedCursor {
   readonly query: Query;
   readonly position: FeedPosition;
   readonly streamSeq: number;
-  readonly budgetDigest?: string | undefined;
+  readonly healthStamp?: string;
 }
 
 interface PageCursor {
@@ -144,6 +150,13 @@ export function createRecoveredFeed({
   const { visible, rowOf } = workRows({ storage, repositories });
   const cursors = viewerCursors(cursorKey);
   const held = new Map<string, HeldBatch>();
+  const fleet = createHostCapacity({
+    storage,
+    repositories,
+    cursorKey,
+    recoveryEpoch,
+    now,
+  });
 
   const ownerOf = (access: ViewerAccess) => cursorOwner(access, recoveryEpoch);
 
@@ -163,23 +176,7 @@ export function createRecoveredFeed({
     (access.capabilities.includes("health.read") ||
       access.capabilities.includes("fleet.read"));
 
-  function budgetWaits(access: ViewerAccess, views: readonly View[]) {
-    const waits =
-      canSeeHealth(access, views) && budgetHealth?.(visible(access));
-    return waits && waits.length > 0 ? waits : undefined;
-  }
-
-  type Waits = ReturnType<typeof budgetWaits>;
-  const budgetDigest = (waits: Waits) =>
-    waits === undefined
-      ? undefined
-      : createHash("sha256").update(JSON.stringify(waits)).digest("hex");
-
-  function health(
-    access: ViewerAccess,
-    views: readonly View[],
-    sourceBudgetWaits: Waits,
-  ) {
+  function health(access: ViewerAccess, views: readonly View[]) {
     const summary: ViewerHealthSummary = {
       quarantineActive: false,
       activeHosts: 0,
@@ -188,11 +185,13 @@ export function createRecoveredFeed({
     };
     if (!canSeeHealth(access, views)) return summary;
     const repositoryIds = visible(access);
+    const sourceBudgetWaits = budgetHealth?.(repositoryIds);
     return {
       ...summary,
       ...(sourceBudgetWaits?.length ? { sourceBudgetWaits } : {}),
       quarantineActive: storage.quarantine().active,
       activeHosts: access.visibleHostIds.length,
+      hosts: fleet.hosts(access).items,
       escalatedEffects: storage
         .escalatedWork()
         .filter((workId) => storage.workItem(workId, repositoryIds)).length,
@@ -233,7 +232,7 @@ export function createRecoveredFeed({
     const rows = found.rows.slice(0, limit);
     const last = rows.at(-1);
     const hasMore = found.rows.length > limit;
-    const waits = budgetWaits(access, query.views);
+    const summary = health(access, query.views);
     return succeed({
       // Every page names the place the first one was read at, so following the
       // feed from it misses nothing that changed between the pages.
@@ -242,7 +241,7 @@ export function createRecoveredFeed({
         query,
         position: found.position,
         streamSeq: watermark,
-        budgetDigest: budgetDigest(waits),
+        healthStamp: healthStampOf(summary),
       }),
       page: {
         limit,
@@ -262,7 +261,7 @@ export function createRecoveredFeed({
       streamSeq: watermark,
       rows: rows.map(({ body }) => storedRow(body)),
       inbox: [],
-      health: health(access, query.views, waits),
+      health: summary,
     });
   }
 
@@ -452,19 +451,19 @@ export function createRecoveredFeed({
     const found = read(query, cursor.position, access);
     if (!found) return reset("cursor-expired", streamSeq);
     const { nowMs, position, deltas } = found;
-    const waits = budgetWaits(access, query.views);
-    const digest = budgetDigest(waits);
+    const summary = health(access, query.views);
+    const healthStamp = healthStampOf(summary);
     const healthDelta =
-      cursor.budgetDigest === digest
-        ? undefined
-        : health(access, query.views, waits);
+      watchesHealth(query.views) && healthStamp !== cursor.healthStamp
+        ? summary
+        : undefined;
     const cursorAt = (seq: number) =>
       feedCursor({
         owner,
         query,
         position,
         streamSeq: seq,
-        budgetDigest: digest,
+        healthStamp,
       });
     if (!deltas.length && !healthDelta)
       return {
@@ -502,6 +501,7 @@ export function createRecoveredFeed({
   });
 
   return {
+    hostCapacity: fleet.page,
     /** One page of a snapshot, read without waiting. Undefined asks the caller
      * to `keep` the rows first and to come back with the watermark. */
     snapshot(
@@ -553,8 +553,8 @@ export function createRecoveredFeed({
       if (!cursor || batchId !== undefined || !follows(cursor.owner, access))
         return undefined;
       if (
-        cursor.budgetDigest !==
-        budgetDigest(budgetWaits(access, cursor.query.views))
+        watchesHealth(cursor.query.views) &&
+        cursor.healthStamp !== healthStampOf(health(access, cursor.query.views))
       )
         return undefined;
       const found = read(cursor.query, since ?? cursor.position, access);

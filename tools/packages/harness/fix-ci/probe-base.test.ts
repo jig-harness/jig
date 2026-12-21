@@ -426,10 +426,10 @@ describe("probe-base", () => {
  * writes the JUnit report: the case the failure names passes or fails on
  * the base, while another case fails beside it.
  */
-const suite = (target: "pass" | "fail") => {
+const suite = (target: "pass" | "fail", report = "report.xml") => {
   const failure = '<failure message="expected 1999 to be 2000"/>';
   const xml = `<testsuites><testsuite name="total"><testcase name="total rounds to cents">${target === "fail" ? failure : ""}</testcase><testcase name="rejects negative totals">${failure}</testcase></testsuite></testsuites>`;
-  return `require("node:fs").writeFileSync("report.xml", ${JSON.stringify(xml)});\nconsole.log("${target.toUpperCase()} total rounds to cents\\nFAIL rejects negative totals");\nprocess.exitCode = 1;\n`;
+  return `require("node:fs").mkdirSync(require("node:path").dirname(${JSON.stringify(report)}), { recursive: true });\nrequire("node:fs").writeFileSync(${JSON.stringify(report)}, ${JSON.stringify(xml)});\nconsole.log("${target.toUpperCase()} total rounds to cents\\nFAIL rejects negative totals");\nprocess.exitCode = 1;\n`;
 };
 const TARGET = "total rounds to cents";
 
@@ -516,6 +516,15 @@ describe("probe-base with a JUnit report", () => {
     expectSpawnExit(r, 2);
     expect(r.stderr).toContain("wrote no JUnit report at report.xml");
     expect(readFileSync(outside, "utf8")).toBe(failingReport);
+  });
+
+  test("a report under a folder whose name begins with two dots is inside the worktree", () => {
+    publish(suite("fail", "..out/report.xml"), "the report sits under ..out");
+    const r = probe(TARGET, "..out/report.xml");
+    expectSpawnExit(r, 1);
+    const v = verdict(r.stdout);
+    expect(v.verdict).toBe("pre-existing");
+    expect(v.junit).toBe("..out/report.xml");
   });
 
   test("a report under a directory link that leads outside the worktree is no answer", () => {

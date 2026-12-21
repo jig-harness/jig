@@ -12,6 +12,7 @@ import {
 import {
   basename,
   dirname,
+  isAbsolute,
   join,
   posix,
   relative,
@@ -214,7 +215,9 @@ function resolveRelated(
   const path = relative(dirs.docs, resolve(dirs.root, target.slice(1)))
     .split(sep)
     .join("/");
-  return path.startsWith("..") ? "" : path;
+  return path === ".." || path.startsWith("../") || isAbsolute(path)
+    ? ""
+    : path;
 }
 
 /** The documents a document's `related:` names, itself left out. */
