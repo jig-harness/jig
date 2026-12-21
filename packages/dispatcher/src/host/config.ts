@@ -165,6 +165,11 @@ function readRepositories(value: unknown): Record<string, string> {
 const REGISTRY =
   /^(?=.{1,253}(?::|$))[a-z0-9]+(?:[.-]+[a-z0-9]+)*(?::[1-9]\d{0,4})?$/;
 
+/** Whether `host`, a host or `host:port`, is one that `registries` may name. */
+export function isRegistry(host: string): boolean {
+  return REGISTRY.test(host);
+}
+
 function readRegistries(
   value: unknown,
   repositories: Readonly<Record<string, string>>,

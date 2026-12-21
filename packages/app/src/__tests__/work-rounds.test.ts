@@ -103,6 +103,12 @@ test("WorkRoundsSection renders rounds plot, distinguishes measured zero from un
     expect(section.root.textContent).toContain("Round 3 of 3");
     expect(section.root.textContent).toContain("Unread new comments");
     expect(section.root.textContent).toContain("Checks unknown");
+    // An outcome that is not known looks neither passed nor failed.
+    const outcomes = () =>
+      [...section.root.querySelectorAll(".wr-reading span")].map(
+        (part) => part.className,
+      );
+    expect(outcomes()).toEqual(["", ""]);
 
     // Step back to Round 2 (measured 0 new comments, checks passed, no conflict).
     const prevBtn = () =>
@@ -115,6 +121,7 @@ test("WorkRoundsSection renders rounds plot, distinguishes measured zero from un
     expect(section.root.textContent).toContain("0 open threads");
     expect(section.root.textContent).toContain("Checks passed");
     expect(section.root.textContent).toContain("No conflict");
+    expect(outcomes()).toEqual(["wr-passed", "wr-passed"]);
 
     // Step back to Round 1 (4 new comments, 2 open threads, 1 failed check, conflict).
     prevBtn()?.click();
@@ -123,6 +130,7 @@ test("WorkRoundsSection renders rounds plot, distinguishes measured zero from un
     expect(section.root.textContent).toContain("2 open threads");
     expect(section.root.textContent).toContain("1 failed check");
     expect(section.root.textContent).toContain("Merge conflict");
+    expect(outcomes()).toEqual(["wr-fail", "wr-warn"]);
     // Reaching round 1 disables Previous and hands focus to Next.
     const nextBtn = section.root.querySelector<HTMLButtonElement>(
       "button[aria-label='Next round']",
@@ -166,6 +174,13 @@ test("WorkRoundsSection names withdrawn failures/conflicts and truncation", asyn
     expect(section.root.textContent).toContain(
       "Some rounds were withdrawn after evidence retention or purge.",
     );
+    // A withdrawn outcome is drawn as unknown, never as the failed mark.
+    const marks = [...section.root.querySelectorAll("svg .wr-mark")];
+    expect(marks.map((mark) => mark.textContent)).toEqual(["?", "·"]);
+    expect(section.root.querySelector("svg .wr-fail")).toBeNull();
+    expect(section.root.textContent).toContain(
+      "? Unread, withheld or withdrawn",
+    );
   } finally {
     section.dispose();
   }
@@ -198,6 +213,8 @@ test("WorkRoundsSection names withheld rounds and degrades cleanly on older Hubs
       "Some rounds rest on work outside your grant and are withheld.",
     );
     expect(section.root.textContent).toContain("New comments withheld");
+    // A withheld outcome is drawn without the conflict or failure colour.
+    expect(section.root.querySelector("svg .wr-fail, svg .wr-warn")).toBeNull();
 
     // Switching to another PR on an older Hub that answers 404 shows honest fallback.
     spy.mockRejectedValueOnce(new ViewerError("not-found"));
@@ -212,3 +229,47 @@ test("WorkRoundsSection names withheld rounds and degrades cleanly on older Hubs
     section.dispose();
   }
 });
+
+test.each([60, 500])(
+  "WorkRoundsSection keeps round numbers apart and inside the plot with %d rounds",
+  async (count) => {
+    const viewer = new LiveViewer(new ViewerProtocol(browser));
+    const state = liveState();
+    spyOn(viewer, "state", "get").mockReturnValue(state);
+    const measured = { kind: "measured", count: 1 } as const;
+    spyOn(viewer, "workRounds").mockResolvedValue(
+      makePayload(
+        Array.from({ length: count }, (_, i) => ({
+          round: 501 - count + i,
+          headSha: SHA1,
+          startedAtMs: NOW - HOUR,
+          endedAtMs: null,
+          newComments: measured,
+          openThreads: measured,
+          failures: measured,
+          conflicts: measured,
+        })),
+        { totalRounds: 500, truncated: true },
+      ),
+    );
+    const section = new WorkRoundsSection(viewer);
+    try {
+      section.update(state, "pull:github.com:123:7");
+      await until(() => section.root.querySelector("svg.wr-svg") !== null);
+      const labels = [
+        ...section.root.querySelectorAll("svg .wr-round-num"),
+      ].map((label) => ({
+        x: Number(label.getAttribute("x")),
+        half: (label.textContent ?? "").length * 4.5,
+      }));
+      expect(labels.length).toBeGreaterThan(3);
+      for (const [i, label] of labels.entries()) {
+        expect(label.x + label.half).toBeLessThanOrEqual(390);
+        const next = labels[i + 1];
+        if (next) expect(next.x - label.x).toBeGreaterThanOrEqual(30);
+      }
+    } finally {
+      section.dispose();
+    }
+  },
+);

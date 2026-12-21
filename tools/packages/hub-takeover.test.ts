@@ -496,16 +496,26 @@ test("only a host that says it carries such work on is offered it", async () => 
   expect(pick()).toMatchObject({ host: on.host() });
   await on.takeOver();
   expect(await on.offer("offerRound")).toMatchObject({ ok: true });
-  const offered = async (takesOver?: { takenOverPulls: true }) =>
-    (await on.feed.poll(null, takesOver)).events.length;
-  expect(await offered({ takenOverPulls: true })).toBe(1);
-  // An older one asks without the word, and an older process may come back.
-  expect(await offered()).toBe(0);
+  expect(
+    (await on.feed.poll(null, { takenOverPulls: true })).events,
+  ).toHaveLength(1);
+  // An older host can still take ordinary work while the takeover waits.
+  on.reads.answer("JigIssue", ({ variables }) =>
+    issueAnswer({ number: variables.number }),
+  );
+  const later = await on.dispatch({ repo: REPO, number: "13" });
+  const older = await on.feed.poll(null);
+  expect(older.events).toMatchObject([{ payload: { offerId: later.offerId } }]);
   expect(pick()).toEqual({ why: "hosts-outdated" });
   expect(await on.takeOver()).toMatchObject({
     recorded: false,
     waitsFor: "every host that serves this repository needs an update",
   });
+  const resumed = await on.feed.poll(older.cursor, { takenOverPulls: true });
+  expect(resumed.events).toMatchObject([{ payload: { workId: PULL_WORK } }]);
+  expect(
+    (await on.feed.poll(resumed.cursor, { takenOverPulls: true })).events,
+  ).toEqual([]);
 });
 
 test("a Hub that dies on either side of the record knows it once or not at all", async () => {

@@ -6,6 +6,7 @@ import {
   COMPARE_OPERATION,
   comparisonTree,
   exceptionCandidates,
+  isTruncatedTree,
   regularPaths,
   rememberComparison,
   TREE_OPERATION,
@@ -358,6 +359,8 @@ async function withFileModes(
   if (!baseTree || !headTree || headTarget?.oid !== inventory.headSha)
     return null;
 
+  const hasGlobExclusions = globs.some((glob) => glob.startsWith("!"));
+
   async function treeAt(head: string) {
     const reply = await session.pages.page({
       operation: TREE_OPERATION,
@@ -368,14 +371,24 @@ async function withFileModes(
         head,
       },
     });
-    return reply.ok ? comparisonTree(reply.value.data, head) : undefined;
+    if (!reply.ok) return { kind: "error" as const };
+    if (isTruncatedTree(reply.value.data, head))
+      return { kind: "truncated" as const };
+    const modes = comparisonTree(reply.value.data, head);
+    return modes
+      ? { kind: "tree" as const, modes }
+      : { kind: "error" as const };
   }
   const before = await treeAt(baseTree);
-  const after = before ? await treeAt(headTree) : undefined;
-  // A temporary gap withholds merge admission and preserves standing wishes.
-  return before && after
-    ? { ...inventory, regularPaths: regularPaths(candidates, before, after) }
-    : null;
+  if (before.kind === "error") return null;
+  if (before.kind === "truncated") return hasGlobExclusions ? null : inventory;
+  const after = await treeAt(headTree);
+  if (after.kind === "error") return null;
+  if (after.kind === "truncated") return hasGlobExclusions ? null : inventory;
+  return {
+    ...inventory,
+    regularPaths: regularPaths(candidates, before.modes, after.modes),
+  };
 }
 
 /** Whether a later look at an open pull still shows the comparison read. */
