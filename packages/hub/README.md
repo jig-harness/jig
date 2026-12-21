@@ -642,6 +642,12 @@ While a rollout is active:
 Afterwards `compatiblePackageDigests` alone says which dispatchers may sign in,
 so `finish` is refused until it names the new ones.
 
+The dashboard shows the same status under Fleet Health to a person whose access
+includes `health.read` or `fleet.read`. Who may not see the whole fleet sees the
+state and the next thing to do, without the approval or the reason for a halt,
+and no host or count of hosts beyond those they may see. The page only shows it: every decision stays with the commands. Without
+`rollout` in the configuration the page has no such section.
+
 ### Move a host
 
 A host takes part once its configuration names the harness's installation

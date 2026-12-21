@@ -20,11 +20,14 @@ function hasSwitch(pauseFile: string): boolean {
 export const isPausedBy = (pauseFile: string): boolean =>
   existsSync(pauseFile) || hasSwitch(pauseFile);
 
-/** Pause for one switch. What it returns ends this pause and no other. */
+/** Pause for one switch. What it returns ends this pause and no other. `resume`
+ * may have ended it before. */
 export function pauseForSwitch(pauseFile: string): () => void {
   const mine = join(switches(pauseFile), randomId());
   writePrivate(mine, "");
-  return () => removePrivate(mine);
+  return () => {
+    if (existsSync(mine)) removePrivate(mine);
+  };
 }
 
 export function endPauses(pauseFile: string) {
