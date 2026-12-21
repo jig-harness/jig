@@ -31,8 +31,10 @@ areas holding pickups, and admission were built. On `hub-1.0`, the
 standalone dispatcher (`plugin/dispatch/`) is retired: the Hub's eligibility
 layer retains overlap rules while neither `packages/hub` nor
 `packages/dispatcher` implements the legacy host `load.validation` forecast
-or `lockSlots` described below. Admission is parallel by default, and overlap
-is a cost weighed against waiting, never an absolute. The overlap bound
+or `lockSlots` described below. Admission is parallel by default, and by
+default overlap is a cost weighed against waiting rather than an absolute
+(an optional `holdTier3` policy in Hub eligibility can hold tier-3 pickups
+with an `overlap-bound` wait). The overlap bound
 replaced the retired per-epic width.
 
 ## How it works

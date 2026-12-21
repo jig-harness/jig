@@ -307,8 +307,10 @@ approved Relay prototype in
 [`design/prototypes/relay-dashboard/`](prototypes/relay-dashboard/README.md)
 ([scorecard](prototypes/relay-dashboard.scorecard.md)) as the visual and
 interaction reference for both standalone Dispatch and Hub. What it will build:
-the retired standalone dispatch dashboard grown into one page, `jig dashboard` in
-`plugin/dashboard/`, with the Relay views (**Work**, combining dispatchers by
+the retired standalone dispatch dashboard grown into Relay (`packages/app` on
+`hub-1.0`, which already carries the **Work**, **Merge**, **Inbox**, and
+**Health** views; on `main`'s release, `jig dashboard` in `plugin/dashboard/`),
+with the Relay views (**Work**, combining dispatchers by
 default with priority, multiple change areas, per-round review history,
 freshness and gaps, activity intervals and each piece of work's detail and
 thread; **Merge**, with heavier-first ranking, local `Move first` and
@@ -578,11 +580,12 @@ are present and a dry run that still matches.
 
 Jig's tooling reaches [Orca](https://www.onorca.dev) in the workspace tool
 behind the launcher, `do-item`'s board updates and workspace names, the
-retired standalone dispatcher's session runtime, and a plugin Orca loads: on
-`main`'s release it woke the dispatcher when an agent's status changed,
-refused a launch into a worktree `jig gc` is removing, showed the dispatch
-line in Orca's status bar, and opened a panel on the person's inbox, where a
-park is answered.
+retired standalone dispatcher's session runtime, and a plugin Orca loads. The
+plugin still refuses a launch into a worktree `jig gc` is removing
+(`packages/harness/src/gc/kinds/worktree-guard.ts`); on `main`'s release, it
+also woke the standalone dispatcher when an agent's status changed, showed the
+dispatch line in Orca's status bar, and opened a panel on the person's inbox,
+where a park is answered.
 [design/orca-integration.md](orca-integration.md) has how it works, in
 classes built in order. On `hub-1.0`, hosted Hub runner limits replace the
 retired standalone dispatcher's Orca-backed quota consumer

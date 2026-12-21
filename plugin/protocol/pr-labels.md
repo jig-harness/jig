@@ -12,7 +12,13 @@ automation.
 
 The labels are off until the repository sets `dispatch.labels.enabled`, and
 every name carries the repository's prefix, `dispatch.labels.prefix`
-(`jig:` by default, which the tables below show). The dispatcher
+(`jig:` by default, which the tables below show). **Compatibility boundary:**
+every `tick`-written projection in this chapter (reconciling state labels,
+granting or withdrawing `jig:ready`, and acting on `jig:drive`) belongs to
+`main`'s retired standalone dispatcher (`v0.442.5`). On `hub-1.0`, the
+hosted Hub tracks merge readiness directly and does not run a host tick or
+project `jig:ready`, so consumers on `hub-1.0` must not treat a legacy
+`jig:ready` label as a current Hub merge-readiness signal. The dispatcher
 on `main`'s release creates the set (`jig dispatch labels --yes`); this
 release has no such command, so without one a person creates each label
 on the [forge](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) (the service that hosts the
@@ -95,7 +101,7 @@ alone. `converged` kept saying only that the drive converged.
 
 <!-- /protocol:generated -->
 
-The tick grants it where every one of these holds on the head:
+On `main`'s release, the tick granted it where every one of these held on the head:
 
 - the forge reports no conflict with the base;
 - every required check completed green (required as the base branch's
@@ -110,19 +116,19 @@ The tick grants it where every one of these holds on the head:
   required;
 - no drive runs on it, on this clone or another.
 
-A pull request that only falls behind its base keeps the label, whether it
-is the one to update next or waits behind that one. `hold` does not withhold
-it; the CI hold label does. The tick withdraws it at the first tick at which
-a fact stops holding: a push to the head, a conflict, a failed required
+A pull request that only fell behind its base kept the label, whether it
+was the one to update next or waited behind that one. `hold` did not withhold
+it; the CI hold label did. The tick withdrew it at the first tick at which
+a fact stopped holding: a push to the head, a conflict, a failed required
 check, a new unresolved thread, a new park, a return to draft, or a drive
-that starts. After a push, only a read of the new head that finds the facts
-holding again keeps it: a new head whose checks still run, or whose
-mergeability the forge still computes, has not earned it. When the tick cannot read the facts (the forge's budget is
-kept for the drives, or the read fails), it grants nothing, withdraws the
-label only on what its listing of pull requests shows (a moved head, a
-conflict, a draft, an unresolved thread), and otherwise leaves it and reports
-it as not read with the age of the last reading. Granting it removes
-`parked`, `stale` and `driving`; `held` stays. A merged pull request loses
+that started. After a push, only a read of the new head that found the facts
+holding again kept it: a new head whose checks still ran, or whose
+mergeability the forge still computed, had not earned it. When the tick could not read the facts (the forge's budget was
+kept for the drives, or the read failed), it granted nothing, withdrew the
+label only on what its listing of pull requests showed (a moved head, a
+conflict, a draft, an unresolved thread), and otherwise left it and reported
+it as not read with the age of the last reading. Granting it removed
+`parked`, `stale` and `driving`; `held` stayed. A merged pull request lost
 it. The label changes nothing the dispatcher starts, and a delegated merge
 never arms on it.
 

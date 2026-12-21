@@ -679,8 +679,8 @@ excuses hook failures in that scope whose message contains the recorded text.
 `describe`, `test` or `it` titles as the test file or a file it imports
 declares them. The gate reads the source without running it, so a computed
 title or a shared helper nothing calls can keep an entry; the nightly reports
-such an entry as stale once its file's results no longer name it, provided
-the report is complete and no hook failed in that file.
+such an entry as stale once the report is complete, includes results for that
+file, has no failed hook in that file, and no longer names the entry.
 
 ### Where Jig's gates fall short
 

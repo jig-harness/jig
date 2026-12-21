@@ -33,7 +33,7 @@ them, and the plugin ships the skills.
 | 3 | Open | A pull request shaped by the repository's declared policy: draft or ready, its base, its size. Several small items from one area can share one. | `do-item`; [`work-batch`](plugin/skills/work-batch/README.md) for a batch |
 | 4 | Drive | Review rounds run unattended. Each round waits for the reviewers and gives every finding one recorded outcome. Then it fixes, verifies, pushes and resolves. An arbiter rules on contested findings. | [`drive-pr`](plugin/skills/drive-pr/README.md), [`resolve-review-comments`](plugin/skills/resolve-review-comments/README.md), the [`review-arbiter`](plugin/agents/review-arbiter.md) agent |
 | 5 | Repair | Red CI or a conflict with the base gets a bounded repair round, and the drive checks again. | `drive-pr` with [`resolve-conflicts`](plugin/skills/resolve-conflicts/SKILL.md); [`fix-ci`](plugin/skills/fix-ci/SKILL.md) run on its own |
-| 6 | Merge | A person merges by default. A repository may opt in to [delegated merge](plugin/CONFIGURATION.md#delegated-merge) at the certified head. | a person |
+| 6 | Merge | A person merges by default. On `main`'s release, a repository may opt in to [delegated merge](plugin/CONFIGURATION.md#delegated-merge) at the certified head. | a person |
 | 7 | Follow up | After a merge, the repository's follow-up settles what the merge owes. Deferred review findings become tracked follow-up items. | The repository's follow-up command, [`followup`](plugin/skills/followup/README.md) unless the repository names its own, started by a person or a scheduler of your own; on main's release, by the [dispatcher](plugin/README.md#the-dispatcher) |
 
 Follow-up items enter the line again at station 1, so the line is itself a
@@ -60,9 +60,9 @@ Every change follows the same pull-request loop, and the stations run it:
    request ready, and the reviewers that wait for that join. The loop ends
    when a later round settles with nothing left, every expected reviewer has
    reported on the current head, and the build is clean.
-4. **Merge.** A person merges by default once no conflict remains. Under an
-   approved opt-in policy, the dispatcher merges an eligible certified head.
-   The follow-up then updates the tracker.
+4. **Merge.** A person merges by default once no conflict remains. On `main`'s
+   release, an approved opt-in policy lets the standalone dispatcher merge an
+   eligible certified head. The follow-up then updates the tracker.
 
 On the roadmap:
 [hardening delegated merge against branch edits and settling merge labels](ROADMAP.md#9-delegated-merge-pull_requestsmerge-auto-on-converged).
@@ -208,9 +208,9 @@ never the dispatcher.
 
 ### What it never does
 
-- **Merge.** A person merges by default, here as at station 6. The
-  dispatcher merges only an eligible certified head under an approved
-  opt-in policy.
+- **Merge.** Never uninvited: a person merges by default, here as at station 6.
+  On `main`'s release, the standalone dispatcher merges only an eligible
+  certified head under an approved opt-in policy.
 - **Answer a parked question.** The question is a person's, and so is the
   answer.
 - **Start a second session on a claimed item.** A stalled pickup, or an item
@@ -374,7 +374,7 @@ Jig automates the stations and keeps these decisions with people:
 - The dilemmas `decide` escalates, and the review findings a drive marks for
   a person.
 - The answer to a parked question, and what to do about a stage that drifts.
-- The merge by default. A repository may opt in to
+- The merge by default. On `main`'s release, a repository may opt in to
   [delegated merge](plugin/CONFIGURATION.md#delegated-merge) at the
   certified head;
   [hardening that opt-in](ROADMAP.md#9-delegated-merge-pull_requestsmerge-auto-on-converged)

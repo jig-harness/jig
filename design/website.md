@@ -132,7 +132,7 @@ item 33). The skills themselves remain independent of Orca.
 | What runs by itself | One place to watch and steer the line | Planned: item 42. The local dashboard was removed on `hub-1.0`. |
 | What runs by itself | Hub across machines and dispatchers | The hosted hub is tracked in item 49. |
 | What runs by itself | Delegated merge | Opt-in [policy](../plugin/CONFIGURATION.md#delegated-merge) available. Enabling it on Jig is separate work under item 9 |
-| What runs by itself | Plain-process sessions, independent of a workspace runtime | Planned: [sessions design issue](https://github.com/jig-harness/jig/issues/1017) |
+| What runs by itself | Plain-process sessions, independent of a workspace runtime | Shipped on `main`'s frozen standalone dispatcher release (`v0.442.5`, [dispatched-sessions.md](dispatched-sessions.md)); retired on `hub-1.0` where the host dispatcher runs isolated harness attempts directly |
 | What a team gets | An audit of where it stands, and repository code statistics | Shipped: `audit`, `code-stats`; planned additions: items 8 and 20 |
 | What a team gets | Review in tiers and an arbiter for contested findings | Shipped: `review`, `change-areas`, `github-actions`, `review-arbiter`; more lenses planned: item 23; catalog-derived drive and CI checks planned: Later |
 | What a team gets | Lessons kept and significant misses turned into checks | Shipped: `reflect`, `review-reflections`, `promote-memory`, M8; Notion live verification planned: item 7; Jira reflection store planned: Later |

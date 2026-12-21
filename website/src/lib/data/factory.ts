@@ -169,7 +169,7 @@ export const NOT_BUILT: Record<string, Actor[]> = {
       kind: "todo",
       item: "9",
       text: "hardening delegated merge against branch edits and settling merge labels",
-      note: "opt-in certified-head merge exists; item 9 binds policy and labels at the forge",
+      note: "main's standalone dispatcher supports certified-head opt-in; item 9 binds policy and labels at the forge",
     },
   ],
 };

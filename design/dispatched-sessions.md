@@ -52,8 +52,9 @@ transcript when the run left no report. It amends
 These were the design constraints for `main`'s release (`v0.442.5`): a run's
 conclusion is kept in structured form (though the frozen `v0.442.5` wrapper
 still persisted bounded diagnostic output even for reported runs, as noted
-below; on `hub-1.0`, the hosted Hub removes attempt scratch directories and
-records only structured `work.result` payloads); the agent that did the work
+below; on `hub-1.0`, the host dispatcher removes attempt workspaces on a
+best-effort basis during lease release while the publisher sends structured
+`work.result` payloads separately); the agent that did the work
 writes the report, and no second agent summarises transcripts; the steward
 reads a transcript only when a run ended without a report; a run's tab
 closes on every exit; the process runtime is chosen in the host's
@@ -249,8 +250,10 @@ On `main`'s frozen release (`v0.442.5`), Jig kept no copy of a reported run's
 transcript, while the frozen wrapper still persisted bounded diagnostic output
 even when a closing report existed (with only the launch token stripped,
 rather than full transcript credential redaction), kept until launch-record
-cleanup (`receipts_days`). On `hub-1.0`, the hosted Hub deletes attempt
-scratch directories and reports only structured `work.result` payloads. On
+cleanup (`receipts_days`). On `hub-1.0`, the host dispatcher removes attempt
+workspaces on a best-effort basis during lease release (logging any failure
+without blocking lease release) while the publisher reports structured
+`work.result` payloads separately. On
 `main`'s release, the vendor's own
 transcript stays where the vendor writes it, under the account's
 configuration directory, for as long as the vendor keeps it; Jig never
@@ -425,7 +428,9 @@ in the tick changes but the new `endRun`. The implementation is
    end with the pickup's run.
 6. **The exit.** The wrapper records the exit and the closing report,
    writes the launch's end onto the shared claim, and ends; its unit or job
-   ends with it. With a report, it removes the spool; without one, it keeps
+   ends with it. With a report, it removes the spool while retaining the
+   bounded diagnostic output noted above until launch-record cleanup on
+   frozen `v0.442.5`; without a report, it keeps
    the spool and copies the transcript's end as above. There is no tab to
    close. A pass process the tick finds alive after its launch record ended
    is written to the outcome log as an `outlived` event, and reported; it is

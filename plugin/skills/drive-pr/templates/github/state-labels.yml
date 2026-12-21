@@ -8,13 +8,14 @@
 #
 # What it does: a drive that converged labels its pull request `converged`.
 # A commit pushed to the pull request after that leaves the converged head
-# behind, so this workflow replaces `converged` with `stale` on that push, at
-# once. On `main`'s retired standalone dispatcher (`v0.442.5`), the
-# dispatcher's tick confirmed or corrected that state and granted or restored
-# `ready` from facts read on the pull request's head, so this workflow also
-# removes `ready` on a push. On `hub-1.0`, the hosted Hub tracks merge
-# readiness without projecting `ready` from a host tick. A pull request with
-# neither label is left as it is.
+# behind, so this workflow replaces `converged` with `stale` on that push,
+# unless `converged` was applied strictly after the push. On `main`'s retired
+# standalone dispatcher (`v0.442.5`), the dispatcher's tick confirmed or
+# corrected that state and granted or restored `ready` from facts read on the
+# pull request's head, so this workflow also removes `ready` on a push unless
+# `ready` was applied strictly after the push. On `hub-1.0`, the hosted Hub
+# tracks merge readiness without projecting `ready` from a host tick. A pull
+# request with neither label is left as it is.
 #
 # Safety: it runs on `pull_request_target` so a pull request from a fork gets
 # a token that may write labels, and for that reason it checks nothing out and
