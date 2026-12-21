@@ -67,6 +67,11 @@ Every tracker read and write goes through the
 skill's tracker scripts, so the skill works with whichever tracker adapter
 the repository configured.
 
+If a hub manages a target, Jig stops the write. A refused creation gives
+you the configured issue repository and the read-only checks to run before
+filing by hand. The handoff includes the remaining confirmed drafts, any
+issue keys already created and the outstanding links.
+
 ## Set it up
 
 1. Write the repository's label taxonomy: start from

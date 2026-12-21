@@ -139,27 +139,27 @@ test("an uncertain merge blocks only its base and the next press needs the new c
     base: newBase,
     paths: ["widget.ts"],
   });
+  // A press stays valid until its turn: the new base alone does not end it.
+  // It is judged again on that base before it is offered, never before.
   expect((await reserve(next)).status).not.toBe(200);
   const [changed] = (await show(hub, headers, ["pull:github.com:1001:9"]))
     .items;
-  expect(changed?.wish).toMatchObject({
-    stage: "ended",
-    endReason: "base-changed",
-  });
-  expect(changed?.button).toBe("merge");
+  expect(changed?.wish).toMatchObject({ stage: "waiting", requestId: next });
+  expect(changed?.wish?.endReason).toBeUndefined();
   expect((await reserve(standing)).status).not.toBe(200);
   scratch.advance(1);
   await keep(hub, scratch.clock.now(), { base: newBase, paths: ["widget.ts"] });
+  // Single presses go before a switch on the same base.
   expect(
     await signed({ ...publisherPoll, afterRequestId: release }),
   ).toMatchObject({
     payload: {
       step: "prepare",
-      target: { requestId: standing, baseSha: newBase },
+      target: { requestId: next, baseSha: newBase },
     },
   });
-  const reconfirmed = await add(9, "main", newBase);
-  expect(await reserve(reconfirmed)).toMatchObject({ status: 200 });
+  expect(await reserve(next)).toMatchObject({ status: 200 });
+  expect((await reserve(standing)).status).not.toBe(200);
 
   // A base reset to the commit that a merge here replaced stays blocked. Any
   // new commit on the branch frees it.

@@ -27,6 +27,7 @@ import {
 import {
   createHubClient,
   type HostClock,
+  type HubClient,
   randomId,
   type RequestLimits,
 } from "@jig/protocol/hub-client";
@@ -76,9 +77,19 @@ export const isDisowned = (error: unknown): boolean =>
 /** When a hub that refused what an older one does not know is asked again. */
 const ASK_AGAIN_MS = 600_000;
 
-export function hostHub(state: EnrollmentState, clock: HostClock) {
+export interface HostHubOptions {
+  /** Re-greet the Hub as this process's own incarnation after a restore moves
+   * the recovery epoch, so `state` learns the new authority generation. */
+  readonly greet?: (incarnation: string) => Promise<void>;
+}
+
+export function hostHub(
+  state: EnrollmentState,
+  clock: HostClock,
+  options?: HostHubOptions,
+) {
   const opened = state.current();
-  const client = createHubClient(opened, clock, opened.recoveryEpoch);
+  const raw = createHubClient(opened, clock, opened.recoveryEpoch);
   let { incarnation } = opened;
   let publicationEvents = false;
   /** Whether the hub reads that this host carries on pull requests which were
@@ -87,10 +98,60 @@ export function hostHub(state: EnrollmentState, clock: HostClock) {
   let takesOver = true;
   let asksAgainAtMs = 0;
   let capacityReports = false;
+  let greeting: Promise<void> | undefined;
 
   // The key is read each time, because a rotation replaces it. The process is
   // not: one that the hub fenced must not go on under its successor's name.
   const self = () => signer(state.current(), incarnation);
+
+  const needsGreet = () =>
+    Boolean(options?.greet) && raw.epoch() > state.current().recoveryEpoch;
+
+  async function syncEpoch(): Promise<void> {
+    if (!needsGreet()) return;
+    greeting ??= Promise.resolve()
+      .then(() => options?.greet?.(incarnation))
+      .finally(() => {
+        greeting = undefined;
+      });
+    await greeting;
+  }
+
+  const client: HubClient = {
+    ...raw,
+    async signed(path, message, signerValue, isReply, limits) {
+      const ownSigner = signerValue.incarnation === incarnation;
+      await syncEpoch();
+      const activeSigner = ownSigner ? self() : signerValue;
+      try {
+        const reply = await raw.signed(
+          path,
+          message,
+          activeSigner,
+          isReply,
+          limits,
+        );
+        await syncEpoch();
+        return reply;
+      } catch (error) {
+        if (needsGreet()) await syncEpoch();
+        if (
+          ownSigner &&
+          error instanceof HubRefusal &&
+          error.code === "grant-stale" &&
+          state.current().authorityGeneration > activeSigner.authorityGeneration
+        )
+          return await raw.signed(
+            path,
+            { ...message, id: randomId() },
+            self(),
+            isReply,
+            limits,
+          );
+        throw error;
+      }
+    },
+  };
 
   function ask<Reply>(
     path: string,

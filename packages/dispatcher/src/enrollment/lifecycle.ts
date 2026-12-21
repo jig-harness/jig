@@ -93,10 +93,13 @@ export function hostLifecycle(
   /** What this host runs, if it takes part in rolling upgrades. */
   installed?: InstalledPackages,
 ) {
-  /** Say hello, optionally as the incarnation that replaces the current one. */
-  async function hello(enrollment: Enrollment) {
+  /** Say hello, optionally as the incarnation that replaces the current one.
+   * When `asIncarnation` is given, keep that process's own incarnation and
+   * never overwrite a successor's enrollment on disk. */
+  async function hello(enrollment: Enrollment, asIncarnation?: string) {
     const { nextIncarnation, ...settled } = enrollment;
-    const incarnation = nextIncarnation ?? enrollment.incarnation;
+    const incarnation =
+      asIncarnation ?? nextIncarnation ?? enrollment.incarnation;
     const client = createHubClient(enrollment, clock, enrollment.recoveryEpoch);
     const said = {
       hostMode: enrollment.role,
@@ -105,7 +108,7 @@ export function hostLifecycle(
       capabilities: [],
       // The approval decides. These commands take no ownership.
       ownerEligible: false,
-      ...(nextIncarnation
+      ...(asIncarnation === undefined && nextIncarnation
         ? { previousIncarnation: enrollment.incarnation }
         : {}),
     };
@@ -119,15 +122,17 @@ export function hostLifecycle(
         "unverified-reply",
         "The hub answered for another host",
       );
-    state.write({
-      ...settled,
-      incarnation,
-      recoveryEpoch: client.epoch(),
-      authorityGeneration: payload.authorityGeneration,
-      grantRevision: payload.grantRevision,
-      grantExpiresAtMs: payload.grantExpiresAtMs,
-      scope: payload.scope,
-    });
+    const latest = asIncarnation === undefined ? settled : state.current();
+    if (asIncarnation === undefined || latest.incarnation === incarnation)
+      state.write({
+        ...latest,
+        incarnation,
+        recoveryEpoch: client.epoch(),
+        authorityGeneration: payload.authorityGeneration,
+        grantRevision: payload.grantRevision,
+        grantExpiresAtMs: payload.grantExpiresAtMs,
+        scope: payload.scope,
+      });
     const { hostId, grantRevision, grantExpiresAtMs, scope } = payload;
     const { quarantineActive, recoveryEpoch } = payload;
     return {
@@ -198,6 +203,10 @@ export function hostLifecycle(
 
   return {
     status: () => hello(state.current()),
+
+    /** Greet the Hub as a running process's own incarnation, without fencing
+     * itself or impersonating a successor written to disk meanwhile. */
+    greet: (incarnation: string) => hello(state.current(), incarnation),
 
     /** Start a new incarnation. The hub fences the previous one before it
      * answers, so a copy of this host that still runs can do nothing more. */
