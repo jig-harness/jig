@@ -21,6 +21,7 @@ const WRITER = "authorAssociation author { __typename }";
 export const pullQuery = (
   operation: string,
   extraPull = "",
+  extraThreadComment = "",
 ) => `query ${operation}($owner: String!, $name: String!, $number: Int!, $threads: String, $history: String) {
   repository(owner: $owner, name: $name) {
     databaseId nameWithOwner
@@ -34,7 +35,7 @@ export const pullQuery = (
       labels(first: 64) { nodes { name } pageInfo { hasNextPage } }
       reviewRequests(first: 64) { nodes { requestedReviewer { ${REVIEWER} } } pageInfo { hasNextPage } }
       closingIssuesReferences(first: 64) { nodes { number repository { databaseId } } pageInfo { hasNextPage } }
-      reviewThreads(first: 100, after: $threads) { totalCount nodes { id isResolved comments(last: 50) { totalCount nodes { ${WRITER} } } } pageInfo { hasNextPage endCursor } }
+      reviewThreads(first: 100, after: $threads) { totalCount nodes { id isResolved comments(last: 50) { totalCount nodes { ${WRITER}${extraThreadComment} } } } pageInfo { hasNextPage endCursor } }
       timelineItems(first: 100, after: $history, itemTypes: [PULL_REQUEST_REVIEW, REVIEW_REQUESTED_EVENT, REVIEW_REQUEST_REMOVED_EVENT, REVIEW_DISMISSED_EVENT]) {
         nodes {
           __typename
@@ -49,9 +50,10 @@ export const pullQuery = (
   }
 }`;
 
-export const PULL_READINESS_QUERY = pullQuery(
-  "JigPullReadiness",
-  `mergeable mergeCommit { oid } headRefName headRepository { databaseId }
+export const pullReadinessQuery = (extraThreadComment = "") =>
+  pullQuery(
+    "JigPullReadiness",
+    `mergeable mergeCommit { oid } headRefName headRepository { databaseId }
     witnessComments: comments(first: 100) {
       nodes { body updatedAt author { __typename login } }
       pageInfo { hasNextPage }
@@ -78,7 +80,10 @@ export const PULL_READINESS_QUERY = pullQuery(
         }
       }
     } } }`,
-);
+    extraThreadComment,
+  );
+
+export const PULL_READINESS_QUERY = pullReadinessQuery();
 
 const FIELDS = [
   "number",
