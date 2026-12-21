@@ -16,11 +16,15 @@ import { type PublisherSettings, tokenUse } from "../publisher/settings.ts";
 import type { Grant } from "./hub.ts";
 import { pause } from "./lease.ts";
 import type { Written } from "../publisher/tracker.ts";
-import { watchPause } from "./pause.ts";
+import { isPausedBy } from "./pause.ts";
 import { ProgramFailed } from "./process.ts";
 import type { Offer } from "./slot.ts";
 
 const RETRY_MS = 2_000;
+const FIRST_BACKOFF_MS = 1_000;
+const MAX_BACKOFF_MS = 60_000;
+/** How soon a waiting pickup notices that the host was paused. */
+const PAUSE_CHECK_MS = 1_000;
 const PASSING = new Set([
   "hub-unreachable",
   "unverified-reply",
@@ -200,28 +204,35 @@ export async function claimLinearIssue(options: ClaimOptions): Promise<void> {
   return await retryLinearClaim(options, () => tryClaim(options));
 }
 
-/** A throttled pickup spends at most its original lease window waiting. */
+/** Wait, and say whether the work may go on after it: not once `signal` ends or
+ * the host is paused. */
+async function waited(ms: number, signal: AbortSignal, pauseFile?: string) {
+  const mayGoOn = () =>
+    !signal.aborted && !(pauseFile && isPausedBy(pauseFile));
+  const until = performance.now() + ms;
+  for (let left = ms; left > 0 && mayGoOn(); left = until - performance.now())
+    await pause(Math.min(left, PAUSE_CHECK_MS), signal);
+  return mayGoOn();
+}
+
+/** A throttled pickup spends at most its original lease window waiting. Each
+ * try reads the issue again before it writes, so it needs several requests, and
+ * Linear may name the wait for one. The pauses grow until enough are free. */
 export async function retryLinearClaim<T>(
   options: Pick<ClaimOptions, "grant" | "now" | "signal" | "pauseFile">,
   ask: (retried: boolean) => Promise<T>,
 ): Promise<T> {
   const { grant, now, signal, pauseFile } = options;
-  for (let retried = false; ; retried = true) {
+  for (let backoff = 0; ; backoff = Math.min(backoff * 2, MAX_BACKOFF_MS)) {
     try {
-      return await ask(retried);
+      return await ask(backoff > 0);
     } catch (error) {
       if (!(error instanceof LinearRateLimited)) throw error;
+      backoff ||= FIRST_BACKOFF_MS;
       const left = Math.max(0, grant.endsAtMs - now());
-      const wait = Math.max(250, error.retryAfterMs ?? RETRY_MS);
-      const drain = new AbortController();
-      const waiting = AbortSignal.any([signal, drain.signal]);
-      const unwatch = pauseFile && watchPause(pauseFile, () => drain.abort());
-      try {
-        await pause(Math.min(wait, left), waiting);
-      } finally {
-        if (unwatch) unwatch();
-      }
-      if (waiting.aborted || wait >= left || now() >= grant.endsAtMs)
+      const wait = Math.max(backoff, error.retryAfterMs ?? 0);
+      const mayGoOn = await waited(Math.min(wait, left), signal, pauseFile);
+      if (!mayGoOn || wait >= left || now() >= grant.endsAtMs)
         throw new LinearClaimDeferred(error.message);
     }
   }

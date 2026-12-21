@@ -30,6 +30,7 @@ const PROBE_QUERY = {
   linear: "query JigProbe { organization { id } }",
 } as const satisfies Record<SourceName, string>;
 
+const LINEAR_QUOTA_WINDOW_MS = 3_600_000;
 const FIRST_LINEAR_WAIT_MS = 2_000;
 const MAX_LINEAR_WAIT_MS = 60_000;
 
@@ -70,9 +71,15 @@ export function createGraphqlTransport(options: GraphqlTransportOptions): {
     if (answer.kind === "success") linearBackoffMs = FIRST_LINEAR_WAIT_MS;
     if (answer.kind !== "refused" || answer.code !== "quota-wait")
       return answer;
-    const nextReset = answer.resetAtMs ?? clock.wallMs() + linearBackoffMs;
-    linearBackoffMs = Math.min(linearBackoffMs * 2, MAX_LINEAR_WAIT_MS);
-    resetAtMs = Math.max(resetAtMs, nextReset);
+    const now = clock.wallMs();
+    const nextReset = answer.resetAtMs ?? now + linearBackoffMs;
+    // Readers that were under way together met one refusal, not several.
+    if (quotaResetAtMs() === undefined)
+      linearBackoffMs = Math.min(linearBackoffMs * 2, MAX_LINEAR_WAIT_MS);
+    resetAtMs = Math.max(
+      resetAtMs,
+      Math.min(nextReset, now + LINEAR_QUOTA_WINDOW_MS),
+    );
     return { ...answer, resetAtMs };
   }
 

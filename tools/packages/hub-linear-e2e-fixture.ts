@@ -555,7 +555,9 @@ export function startStandInLinearServer(
     return singleIssueReply(org, teamId, states, issueId, commentAfter);
   }
 
-  let answerEarly: ((query: string) => Response | undefined) | undefined;
+  let answerEarly:
+    | ((query: string) => Response | undefined | Promise<undefined>)
+    | undefined;
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -573,7 +575,7 @@ export function startStandInLinearServer(
         variables?: Record<string, unknown>;
       };
       const query = String(raw.query ?? "");
-      const early = answerEarly?.(query);
+      const early = await answerEarly?.(query);
       if (early) return early;
       const variables = raw.variables ?? {};
       if (query.trimStart().startsWith("mutation"))

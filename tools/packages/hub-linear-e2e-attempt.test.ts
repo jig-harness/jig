@@ -23,13 +23,18 @@ import {
   LINEAR_WRITE_KEY_A,
   makeLinearIssue,
   ORG_A,
+  REPO_ID,
   type StandInLinearIssue,
   startStandInLinearServer,
   TEAM_A,
   TEAM_OTHER,
   VIEWER_A,
 } from "./hub-linear-e2e-fixture.ts";
-import { openE2eWorld } from "./hub-linear-e2e-world.ts";
+import {
+  HOST_PACKAGE,
+  openE2eWorld,
+  runChildHost,
+} from "./hub-linear-e2e-world.ts";
 
 const clock = {
   now: () => Temporal.Now.instant().epochMilliseconds,
@@ -338,6 +343,87 @@ describe("Linear production hostAttempts integration", () => {
       state: "not-started",
       code: "stale-revision",
     });
+  }, 60_000);
+
+  test("a stop during a claim write waits for its answer and leaves no write that only a person can settle", async () => {
+    await using world = await openE2eWorld(false);
+    const issue = makeLinearIssue("lin-8");
+    world.linear.issues.set(issue.id, issue);
+    await world.offerPickup("lin-8");
+    const config = readHostConfig(world.hostConfigFile);
+    const state = openEnrollmentState(config.state, config.instance);
+    const hub = hostHub(state, clock);
+    const { hostId } = state.current();
+    const effects = hostEffects(config, hostId, hub, clock, () => undefined);
+    const { events } = await hub.feed(null, new AbortController().signal);
+    const offer = events.find((e) => e.kind === "work.offered")?.payload;
+    if (!offer) throw new Error("No work was offered");
+    const grant = await hub.claim({
+      idempotencyKey: "claim-then-stop",
+      workId: offer.workId,
+      offerId: offer.offerId,
+      expectedEvidenceRevision: offer.evidenceRevision,
+      evaluationGeneration: offer.evaluationGeneration,
+      grantRevision: offer.grantRevision,
+    });
+    const stopped = new AbortController();
+    world.linear.answerEarly(async (query) => {
+      if (!query.includes("issueUpdate")) return undefined;
+      stopped.abort("work-stopped");
+      await sleep(300);
+      return undefined;
+    });
+    await expect(
+      effects.linear?.claim(offer, grant, stopped.signal),
+    ).rejects.toThrow("Stopped while claiming");
+    expect(world.linear.mutations.stateUpdates).toBe(1);
+    expect(world.linear.mutations.assignUpdates).toBe(0);
+  }, 60_000);
+
+  test("a follow-up that the rate limit keeps from starting costs no try", async () => {
+    await using world = await openE2eWorld(false);
+    const issue = makeLinearIssue("lin-9");
+    world.linear.issues.set(issue.id, issue);
+    await world.offerPickup("lin-9");
+    const pickup = await runChildHost({
+      mode: "pickup",
+      configFile: world.hostConfigFile,
+      hostPackage: HOST_PACKAGE,
+      patchFile: world.patchFile,
+    });
+    expect(pickup.exitCode).toBe(0);
+    const [pull] = world.forge.pulls;
+    if (!pull) throw new Error("No pull request was opened");
+    world.tracker.merge(pull.number, "squash");
+    await world.recordMergedPr(pull.number);
+    const config = readHostConfig(world.hostConfigFile);
+    const hub = hostHub(
+      openEnrollmentState(config.state, config.instance),
+      clock,
+    );
+    const endOne = async (
+      reason: "tracker-rate-limited" | "refused-before-launch",
+    ) => {
+      await world.offerFollowup(pull.number);
+      const { events } = await hub.feed(null, new AbortController().signal);
+      const offer = events.findLast((e) => e.kind === "work.offered")?.payload;
+      if (!offer) throw new Error("No follow-up was offered");
+      const grant = await hub.claim({
+        idempotencyKey: `claim-${offer.offerId}`,
+        workId: offer.workId,
+        offerId: offer.offerId,
+        expectedEvidenceRevision: offer.evidenceRevision,
+        evaluationGeneration: offer.evaluationGeneration,
+        grantRevision: offer.grantRevision,
+      });
+      await hub.release(grant, reason);
+    };
+    for (let tries = 0; tries < 4; tries += 1)
+      await endOne("tracker-rate-limited");
+    for (let tries = 0; tries < 3; tries += 1)
+      await endOne("refused-before-launch");
+    // Every other end still counts, and three of them wait for a person.
+    expect(world.storage.followupsToOffer("github.com", REPO_ID)).toEqual([]);
   }, 60_000);
 
   test("a claim is refused with the reason, and writes nothing over what a person did after the offer", async () => {

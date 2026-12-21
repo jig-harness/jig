@@ -132,11 +132,17 @@ function windowResetOf(headers: Headers): number | null {
   return reset === null ? null : reset * 1_000;
 }
 
-/** Retry-After governs the wait. Linear refills during the window. */
+/** Retry-After governs the wait. Linear refills during the window, and a wait of
+ * zero would let its readers ask without a pause. */
 function resetOf(headers: Headers, nowMs: number, linearBackoffMs?: number) {
   const after = wholeNumber(headers, "retry-after");
-  if (after !== null && Number.isSafeInteger(nowMs + after * 1_000))
-    return nowMs + after * 1_000;
+  const named = nowMs + (after ?? 0) * 1_000;
+  if (
+    after !== null &&
+    Number.isSafeInteger(named) &&
+    (after > 0 || linearBackoffMs === undefined)
+  )
+    return named;
   const reset = windowResetOf(headers);
   if (linearBackoffMs === undefined) return reset;
   return Math.min(

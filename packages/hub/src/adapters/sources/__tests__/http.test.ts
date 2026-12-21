@@ -517,3 +517,55 @@ test("a secondary wait holds both APIs and does not charge prevented calls", asy
   await rest();
   expect(sent).toHaveLength(2);
 });
+
+describe("how long the Hub holds its Linear reads", () => {
+  /** The hold after `readers` at once met a refusal, twice in a row. */
+  async function holds(retryAfter: string | undefined, readers = 1) {
+    const governed = createHarness({ capacity: 100 });
+    const { clock, budget, store } = governed;
+    let passedMs = 0;
+    const wallMs = () => clock.wallMs() + passedMs;
+    const { send, quotaResetAtMs } = createGraphqlTransport({
+      fetch: async () =>
+        json({}, 429, retryAfter ? { "retry-after": retryAfter } : {}),
+      clock: { ...clock, wallMs },
+      budget,
+      store,
+      requestId: () => crypto.randomUUID(),
+      source: "linear",
+      key: TRACKER,
+      token: () => "example-token",
+    });
+    const refused = async () => {
+      await Promise.all(
+        Array.from({ length: readers }, () =>
+          send({
+            destination: GRAPHQL_URL.linear,
+            operation: "Sample",
+            query: "query Sample { viewer { id } }",
+            variables: {},
+            deadline: startDeadline(clock, { allowancesMs: [10_000] }),
+          }),
+        ),
+      );
+      return (quotaResetAtMs() ?? wallMs()) - wallMs();
+    };
+    const first = await refused();
+    passedMs += first;
+    return [first, await refused()];
+  }
+
+  test.each([
+    ["30", 1, [30_000, 30_000]],
+    // Without a wait that can be used, each refusal doubles a short one.
+    [undefined, 1, [2_000, 4_000]],
+    ["0", 1, [2_000, 4_000]],
+    ["-5", 1, [2_000, 4_000]],
+    ["Wed, 21 Oct 2037 07:28:00 GMT", 1, [2_000, 4_000]],
+    // No answer stops the reads for longer than the quota's own hour.
+    ["99999999", 1, [3_600_000, 3_600_000]],
+    [undefined, 8, [2_000, 4_000]],
+  ])("Retry-After %p, %i readers at once", async (after, readers, expected) => {
+    expect(await holds(after, readers)).toEqual(expected);
+  });
+});

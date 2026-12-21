@@ -667,7 +667,9 @@ export function linearClient(
   ): Promise<Written> {
     if (signal?.aborted)
       throw new ProgramFailed("Stopped before the Linear write");
-    const answer = await graphql(query, variables, signal && { signal });
+    // A stop waits for the answer: a write cut off under way may have happened,
+    // and only a person could settle it.
+    const answer = await graphql(query, variables);
     if (answer.status >= 400 && answer.status < 500 && answer.status !== 408)
       return { refused: answer.status };
     if (answer.status !== 200 || answer.hasErrors || !answer.data)
