@@ -27,8 +27,12 @@ import { resolveActor } from "../../../packages/harness/src/skills/drive-pr/lib/
 import { freshState } from "../../../packages/harness/src/skills/drive-pr/lib/state/schema.ts";
 import { worktreeLockName } from "../../../packages/harness/src/skills/drive-pr/lib/state/store.ts";
 import { readState, writeState } from "./state-rows.ts";
-import { checkRunOutput, type Fixture } from "./drive-pr-fixture-shape.ts";
-export type { Fixture } from "./drive-pr-fixture-shape.ts";
+import {
+  checkRunOutput,
+  type Fixture,
+  threadCommentNodes,
+} from "./drive-pr-fixture-shape.ts";
+export type { Fixture, FixtureThread } from "./drive-pr-fixture-shape.ts";
 // Imported, never restated: every fixture age below is derived from the
 // production floor, so raising it cannot silently leave a probe sitting
 // underneath it and passing vacuously.
@@ -703,50 +707,6 @@ export function useDrivePrSuite(): void {
 
 let fixtureSeq = 0;
 
-export type FixtureThread = NonNullable<Fixture["threads"]>[number];
-
-/**
- * A thread's GraphQL comment nodes. Default — no `comments` given — is the
- * single `a finding` comment every older fixture assumed, at the
- * thread's own permalink; an explicit list gets a permalink PER comment,
- * because the reconciliation sweep keys a re-hold on the qualifying comment's
- * own url and one url shared across a thread could not tell "the same reply"
- * from "a different one" (same reason reconcile-replied-threads.test.ts builds
- * its fixtures that way).
- */
-function threadCommentNodes(
-  t: FixtureThread,
-  originalCommitOid = HEAD,
-): Array<Record<string, unknown>> {
-  const cs: NonNullable<FixtureThread["comments"]> = t.comments ?? [
-    { authorAssociation: t.authorAssociation ?? "NONE", body: "a finding" },
-  ];
-  return cs.map((c, i) => {
-    const login =
-      c.author ??
-      (c.authorAssociation === "OWNER" ||
-      c.authorAssociation === "MEMBER" ||
-      c.authorAssociation === "COLLABORATOR"
-        ? "example-user-2"
-        : "example-review[bot]");
-    // A thread's `bot` names who opened it; a reply is typed as GitHub types
-    // its own author, so a person answering a bot's thread is a `User`.
-    const bot = c.bot ?? (i === 0 ? t.bot : login.endsWith("[bot]"));
-    return {
-      url:
-        t.comments === undefined
-          ? `https://example.invalid/${t.id}`
-          : `https://example.invalid/${t.id}/comment-${i}${c.id === undefined ? "" : `#discussion_r${c.id}`}`,
-      author: { login, __typename: bot ? "Bot" : "User" },
-      authorAssociation: c.authorAssociation ?? "NONE",
-      createdAt: new Date(Date.UTC(2026, 8, 10, 10, 0, i)).toISOString(),
-      lastEditedAt: null,
-      body: c.body,
-      originalCommit: { oid: originalCommitOid },
-    };
-  });
-}
-
 /**
  * Default `updated_at` for the fixture's sticky comment.
  *
@@ -1145,7 +1105,7 @@ export function writeFixture(
       writers.add(comment.user.login);
   }
   for (const thread of f.threads ?? []) {
-    const nodes = threadCommentNodes(thread);
+    const nodes = threadCommentNodes(thread, HEAD);
     for (const [index, node] of nodes.entries()) {
       if (
         thread.comments?.[index]?.authorRepositoryWriter ??
