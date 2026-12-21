@@ -56,7 +56,8 @@ export function sourceLink(
   return h("span", "source-id", text);
 }
 
-/** A menu's name. Where a page may style its menus, the open one shows it. */
+/** Names a menu that has no visible label. Where a page may style its menus,
+ * the open one shows the name. */
 export function nameMenu(menu: HTMLSelectElement, name: string): void {
   menu.setAttribute("aria-label", name);
   const heading = h("div", "pick-heading", name);
