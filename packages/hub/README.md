@@ -2450,6 +2450,24 @@ Set it up as root, on the machine that runs the Hub and the dispatcher:
    }
    ```
 
+   **Workflow files (`workflows` permission):** The publisher token omits
+   `"workflows": "write"` by default, so an installation token cannot alter
+   `.github/workflows/`. Beside each renewed token file, `renew-tokens` writes
+   `<file>.permissions` (mode `0600`, holding only the token's end time, a
+   non-secret SHA-256 digest of the token, and the granted permissions, with no
+   secret). The host reads that file locally
+   without extra GitHub requests: when `"workflows": "write"` is absent, each
+   work order tells the agent it cannot deliver workflow changes, and the
+   publisher refuses any proposal that touches `.github/workflows/` before
+   trying a push—naming the file, the missing right, and how a person takes the
+   kept patch from `unpublished/<lease>` and pushes it by hand. A conflict round
+   may still take the base branch's own workflow files over unchanged. Granting
+   **Workflows: Read and write** on the GitHub App and adding
+   `"workflows": "write"` to the publisher entry in `github-tokens.json` opens
+   pushing changes under `.github/workflows/` (still gated by protected-path
+   approval when approval is enabled); because workflows run on GitHub Actions
+   with access to repository secrets, granting it is an explicit owner choice.
+
    Each file gets the owner of its directory, and only that account can read it.
    So make one directory for each reader first, owned by the account that the
    Hub or the dispatcher runs as, which may be the same one:

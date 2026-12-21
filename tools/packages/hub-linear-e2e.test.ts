@@ -4,6 +4,7 @@
 // (3) Idempotent claim (state move / assignee), draft PR with issue key in title
 //     and commit to the team's mapped repo, and post-merge settlement (state +
 //     comment with PR link), each once, including after a SIGKILL at each write.
+import { strict as assert } from "node:assert";
 import { describe, expect, test } from "bun:test";
 import {
   chmodSync,
@@ -948,9 +949,9 @@ describe("Linear end-to-end host lifecycle", () => {
     expectSpawnExit(await spawnAndTrack(recoverInput), 0, "r3Resume2");
     expect(world.forge.pushes).toBe(1);
     expect(world.forge.pulls).toHaveLength(1);
+    world.expectMeasured(3);
     const [pull] = world.forge.pulls;
-    expect(pull).toBeDefined();
-    if (!pull) return;
+    assert(pull);
     expect(pull.title).toContain("ENG-42");
 
     // Kill 5: merge PR -> follow-up try 1 killed right after settlement comment.

@@ -861,6 +861,9 @@
         "outputTokens": { "$ref": "#/$defs/nonNegSeq" },
         "cachedInputTokens": { "$ref": "#/$defs/nonNegSeq" },
         "estimatedCostMicroUsd": { "$ref": "#/$defs/nonNegSeq" },
+        "longCacheWriteTokens": { "$ref": "#/$defs/nonNegSeq" },
+        "modelCalls": { "$ref": "#/$defs/nonNegSeq" },
+        "turns": { "$ref": "#/$defs/nonNegSeq" },
         "tokenBreakdown": {
           "type": "array",
           "minItems": 1,

@@ -1696,10 +1696,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "bc263f988e7507830220a58d8b8ccd0a12fb32f14764357b52d6eaafd9599eda",
+      "specSha256": "8ec1b8e58c169311345d374286082374aa7a535c8946e1d5fbbbf7220f88e6e3",
       "disposition": "modeled",
       "rules": ["publication", "recovery", "review-pages"],
-      "unchangedReason": "Execution place adds optional measurement data, and an older Hub gets the same result without it. Follow-up approval is host policy. Result ownership, replay and publication transitions stay the same."
+      "unchangedReason": "Execution place, calls, turns and long cache writes are optional measurement data, and an older Hub gets the same result without them. A stopped attempt reports its usage after its lease is back, as any late result. Follow-up approval is host policy. Result ownership, replay and publication transitions stay the same."
     },
     {
       "id": "OP-HOST-08",

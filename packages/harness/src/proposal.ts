@@ -6,6 +6,7 @@ import { classifyAntigravityFailure, GOOGLE_TOKENS } from "./antigravity.ts";
 import { collectArtifacts, isDiscarded } from "./artifacts.ts";
 import { CONTENT_CHECKS, ORDER_KINDS, proposalPayload } from "./orders.ts";
 import { isolationRefusal, signInsOf } from "./isolation.ts";
+import { patchApplyProblem } from "./patch-check.ts";
 import { fileBelow } from "./paths.ts";
 import type { Prepared } from "./prepare.ts";
 import type { Order } from "./protocol.ts";
@@ -20,6 +21,7 @@ import {
 import { correctionProblem, type RefusedHandIn } from "./refused-handin.ts";
 import { now } from "./time.ts";
 import { type ModelUsage, readsOnly, TOOLS } from "./tools.ts";
+import { startingCommit } from "./working-rules.ts";
 
 /** The tokens the tool reported, in the protocol's form. */
 function usageOf(
@@ -147,6 +149,30 @@ export function readHandIn(
   return made.ok ? ok({ proposal: proposal.value, made: made.value }) : made;
 }
 
+/** Check that a proposed patch applies cleanly to the order's starting commit. */
+export function handInPatchProblem(
+  kind: Order["kind"],
+  outputDir: string,
+  made: import("./artifacts.ts").Collected,
+  commit: string,
+  gitCommonDir: string,
+  gitProgram = process.env.JIG_CHECKOUT_GIT ?? "/usr/bin/git",
+): string | undefined {
+  const patchRef = made.refs.find((ref) => ref.kind === "patch");
+  if (!patchRef) return undefined;
+  const bytes = fileBelow(outputDir, patchRef.relativePath, "the patch file", {
+    most: 64 << 20,
+  });
+  if (!bytes.ok) return bytes.reason;
+  return patchApplyProblem(
+    gitCommonDir,
+    commit,
+    bytes.value,
+    kind === "conflict.resolve",
+    gitProgram,
+  );
+}
+
 /** The proposal the agent's files make, checked and measured. */
 export function proposalOf(
   order: Order,
@@ -156,6 +182,7 @@ export function proposalOf(
   extraSecrets: readonly string[] = [],
   streamedUsage?: { readonly models: readonly ModelUsage[] | undefined },
   original?: RefusedHandIn,
+  gitCommonDir?: string,
 ): Outcome<Readonly<Record<string, unknown>>> {
   const ended = endProblem(prepared.tool.id, end);
   if (ended !== undefined) return ended;
@@ -176,6 +203,18 @@ export function proposalOf(
     proposal,
   );
   if (readOnly !== undefined) return readOnly;
+  const commit = startingCommit(order);
+  const patchProblem =
+    gitCommonDir && commit
+      ? handInPatchProblem(
+          order.kind,
+          prepared.outputDir,
+          made,
+          commit,
+          gitCommonDir,
+        )
+      : undefined;
+  if (patchProblem !== undefined) return malformedHandIn(patchProblem, true);
   const changed =
     original && correctionProblem(order.kind, original, proposal, made);
   if (changed !== undefined) return changed;
