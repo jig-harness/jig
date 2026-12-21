@@ -1099,7 +1099,8 @@ seven days and follows repair pushes the Hub can prove for that pull request.
 Add a `merge` object to the private `publisher.json`. Set `dashboardOrigin`
 to the dashboard's HTTPS origin, `browserState` to the absolute path holding
 its browser authentication state, and `frontSecretFile` to the absolute path
-of the front's shared secret. Keep these paths and the merge token outside
+of the front's shared secret. On a host where no browser holds a dashboard
+session, such as a server, set `"browserState": "none"`. Keep these paths and the merge token outside
 agent workspaces, checkouts, and system mounts. The installed harness tests
 that the files and origin are unreachable from the agent namespace. A missing
 or stale report keeps new sends off.
@@ -1140,6 +1141,28 @@ owner gets no merge and the others go on. A merge token file that an agent
 could reach turns merging off for the whole host. The dispatcher's log says
 `merge-ready` or `merge-off` with the owner and the reason, at the start and at
 each change.
+
+Every enrolled dispatcher host must report its isolation, or the Hub offers
+no merge anywhere. A host that only runs agents gives that report without any
+merge credential:
+
+```json
+"merge": {
+  "send": false,
+  "dashboardOrigin": "https://jig.example.com",
+  "browserState": "none"
+}
+```
+
+Its harness proves that an agent there can reach neither the dashboard's
+origin nor `browserState`, and the host is never offered a merge. A token file,
+`frontSecretFile` or `identity` beside `"send": false` is refused, and the
+dispatcher does not start. Its log says `merge-isolated` or `merge-off` with
+the reason. `browserState` is one directory: keep the state of every browser
+on the host that holds a dashboard session under it, and put no copy of the
+front's secret there. The host is trusted for that statement. Install a Hub that knows this report before you set it: an older
+Hub refuses the report, and merging stays off. A host that sends merges beside
+it needs the merge App, as for any second host.
 
 For one dispatcher, one owner of repositories and one person with `work.merge`, the owner may set
 `"identity": "publisher"` and omit `merge.tokenFile` to reuse the existing

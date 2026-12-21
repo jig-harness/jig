@@ -111,10 +111,12 @@ test("each owner has its own merge token file", () => {
     tokenFiles: undefined,
     tokenFile: publish.sample,
   };
-  expect(settings({ tokenFile: files.sample }, one)?.tokenFiles).toEqual({
+  const filesOf = (merge: ReturnType<typeof settings>) =>
+    merge?.send ? merge.tokenFiles : undefined;
+  expect(filesOf(settings({ tokenFile: files.sample }, one))).toEqual({
     sample: files.sample,
   });
-  expect(settings({ identity: "publisher" }, one)?.tokenFiles).toEqual({
+  expect(filesOf(settings({ identity: "publisher" }, one))).toEqual({
     sample: publish.sample,
   });
   expect(() => settings({ tokenFile: publish.sample }, one)).toThrow(

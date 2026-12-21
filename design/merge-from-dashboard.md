@@ -278,6 +278,33 @@ dashboard as that person. What remains is a program the person runs outside
 Jig, which can already use their forge login
 ([ADR-0023 v1.1](../docs/adr/ADR-0023-browser-actions-use-a-local-unlock.md)).
 
+That needs a statement from each host, not the merge credentials. Two kinds of
+host give it:
+
+| | A host that sends merges | A host that only runs agents |
+| --- | --- | --- |
+| Settings | `merge` with the merge token files and the front's secret | `merge` with `"send": false`; a token file or the front's secret beside it is refused |
+| What the probe proves unreachable from an agent | the dashboard's origin, the browser's state, the front's secret, each merge token file | the dashboard's origin and the browser's state |
+| Report | a poll naming its repositories, with the digest of the front's current secret | a `report` naming no repository |
+| Counts for | every host's isolation, and sending | every host's isolation only |
+
+Both use the same probe, in the same kind of namespace as an agent. The Hub
+keeps either proof 90 seconds, bound to the host's boot, generation and grant.
+A host with no current proof turns merging off everywhere. A proof without
+repositories never passes `reserve`, `consume`, `settle` by another host, or
+`access-ended`, and no merge is offered to it. When no host sends, the
+dashboard offers no merge and says the Hub is not set up to merge.
+
+On either kind, `browserState` names the one directory that holds the private
+state of every browser on this host with a dashboard session, or `"none"`
+states that no browser on this host holds one. The
+probe then proves only the origin. The digest shows that a sending host checked
+the front's current secret. A host that says it sends nothing, or that no
+browser is there, is trusted for that statement as it is for `isolated: true`.
+Keeping every such browser's state under that directory, and every copy of
+the front's secret off a host that sends nothing, is the operator's duty: the
+probe proves nothing about a path it is not given.
+
 A device unlock ([#3574](https://github.com/jig-harness/jig/issues/3574)) plugs
 in at the confirmation, as a new optional field of `merge.wish`: a passkey
 answer the Hub verifies, to a challenge bound to the wish's head and key. It is
