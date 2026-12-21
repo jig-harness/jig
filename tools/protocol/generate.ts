@@ -75,10 +75,10 @@ function writeOutputs(root: string, outputs: readonly Output[]): string[] {
   const written: string[] = [];
   for (const output of outputs) {
     const full = join(root, output.path);
-    const expected = output.text;
-    if (existsSync(full) && readFileSync(full, "utf8") === expected) continue;
+    if (existsSync(full) && readFileSync(full, "utf8") === output.text)
+      continue;
     mkdirSync(dirname(full), { recursive: true });
-    writeFileSync(full, expected);
+    writeFileSync(full, output.text);
     written.push(output.path);
   }
   return written;

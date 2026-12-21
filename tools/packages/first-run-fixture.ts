@@ -245,7 +245,7 @@ globalThis.setTimeout = Object.assign(
         ...variables,
         // Model the user manager's default cwd using the disposable home.
         ...(extra ? [`WorkingDirectory=${home.home}`] : []),
-        "RestartSec=100ms",
+        "RestartSec=1",
         `StandardOutput=append:${output}`,
         `StandardError=append:${at("dispatcher.err")}`,
         "",

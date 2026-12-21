@@ -155,32 +155,17 @@ export async function fillLog(
     .unsafe(`DO $$
     DECLARE
       previous text := '${digestBytes(new Uint8Array())}';
-      prefix text := '21:jig-recovery-entry-v1'
-        || octet_length('${instanceId}') || ':${instanceId}'
-        || '4:work1:1';
       body bytea; body_digest text; transition text; made text;
-      si text; sp text; op text;
     BEGIN
       FOR i IN 1..${length} LOOP
-        si := i::text;
-        sp := (i - 1)::text;
-        op := 'op-' || si;
-        body := decode(repeat(md5(si), 75), 'hex');
+        body := decode(repeat(md5(i::text), 75), 'hex');
         body_digest := 'sha256:' || encode(sha256(body), 'hex');
-        transition := '{"kind":"sqlite-redo-v1","opId":"op-' || sp || '","serial":' || si || '}';
-        made := 'sha256:' || encode(sha256(convert_to(
-          prefix
-          || octet_length(si) || ':' || si
-          || octet_length(sp) || ':' || sp
-          || octet_length(previous) || ':' || previous
-          || '1:1'
-          || octet_length(op) || ':' || op
-          || '1:n'
-          || octet_length(body_digest) || ':' || body_digest
-          || octet_length(transition) || ':' || transition,
-          'UTF8')), 'hex');
+        transition := '{"kind":"sqlite-redo-v1","opId":"op-' || (i - 1) || '","serial":' || i || '}';
+        SELECT 'sha256:' || encode(sha256(convert_to(string_agg(octet_length(field) || ':' || field, '' ORDER BY n), 'UTF8')), 'hex') INTO made
+        FROM unnest(ARRAY['jig-recovery-entry-v1', '${instanceId}', 'work', '1', i::text, (i - 1)::text, previous, '1', 'op-' || i, 'n', body_digest, transition])
+          WITH ORDINALITY AS fields(field, n);
         INSERT INTO public.recovery_payload VALUES ('${instanceId}', body_digest, body);
-        INSERT INTO public.recovery_entry VALUES ('${instanceId}', 'work', i, 1, i - 1, previous, made, 1, op, NULL, body_digest, transition);
+        INSERT INTO public.recovery_entry VALUES ('${instanceId}', 'work', i, 1, i - 1, previous, made, 1, 'op-' || i, NULL, body_digest, transition);
         previous := made;
       END LOOP;
       UPDATE public.anchor_head SET seq = ${length}, digest = previous WHERE p = 'work';

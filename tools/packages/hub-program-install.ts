@@ -141,20 +141,15 @@ function logRows(stderr: string): LogRow[] {
 export type Program = Awaited<ReturnType<typeof install>>;
 
 async function install(cwd: string) {
+  await prepareProtocol();
   const relayPath = join(cwd, "relay");
   const installed = join(cwd, "hub");
-  await prepareProtocol();
-  const builds = [
-    buildPackage(root, "packages/app", relayPath),
-    buildPackage(root, "packages/hub", installed),
-    buildPackage(root, "packages/dispatcher", join(cwd, "dispatcher")),
-  ] as const;
-  const [relay, hub, dispatcher] = await Promise.all(builds).catch(
-    async (error) => {
-      // The scratch tree belongs to this test until every writer has stopped.
-      await Promise.allSettled(builds);
-      throw error;
-    },
+  const relay = await buildPackage(root, "packages/app", relayPath);
+  const hub = await buildPackage(root, "packages/hub", installed);
+  const dispatcher = await buildPackage(
+    root,
+    "packages/dispatcher",
+    join(cwd, "dispatcher"),
   );
   const config = {
     instanceId: "hub",
