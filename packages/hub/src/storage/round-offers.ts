@@ -22,7 +22,11 @@ import {
   nextEvaluation,
   type PendingOffer,
 } from "./offers.ts";
-import { openedPullEffect, openedPullNumber } from "./publication.ts";
+import {
+  openedPullEffect,
+  openedPullNumber,
+  opensPullInRepo,
+} from "./publication.ts";
 import {
   canonicalJson,
   type CheckedHost,
@@ -147,7 +151,7 @@ export function roundOfferOperations(
         return read
           .all<{ number: string }>(
             sql`SELECT DISTINCT ${openedPullNumber} AS number FROM effect AS e
-              WHERE ${openedPullEffect} AND e.work_id LIKE ${`issue:${forgeId}:${repositoryId}:%`}`,
+              WHERE ${openedPullEffect} AND ${opensPullInRepo(forgeId, repositoryId)}`,
           )
           .map(({ number }) => `pull:${forgeId}:${repositoryId}:${number}`)
           .filter(
