@@ -55,6 +55,8 @@ import { now } from "./time.ts";
 
 /** How long a whole pass over what earlier attempts left may take. */
 export const SETTLE_MS = 5_000;
+/** How old an earlier harness's claim directory is once its maker must be dead. */
+const STRANDED_MS = 1_000;
 /** How many attempts that were cut off are kept on record. */
 const KEPT_ENDED = 50;
 const ENDED_SCHEMA = "jig-harness-ended-attempt/v1";
@@ -103,6 +105,21 @@ function prune(dir: string): void {
 const foundNothing = ({ pids, directory }: Ended): boolean =>
   pids.length === 0 && directory === null;
 
+/** Enter the claim directory an earlier harness serializes on, so both
+ * versions can run side by side. The caller holds the kernel lock, so an old
+ * directory was left by a process that died. Its holder needs only
+ * microseconds. */
+function enterReclaim(reclaim: string): boolean {
+  try {
+    mkdirSync(reclaim);
+    return true;
+  } catch (error) {
+    if (errorName(error) !== "EEXIST") throw error;
+  }
+  const since = ifThere(() => statSync(reclaim).mtimeMs);
+  return since !== undefined && Math.abs(now() - since) >= STRANDED_MS;
+}
+
 /** Serialize the check and unlink of dead locks. The kernel releases this
  * lock when the reclaimer dies, so even SIGKILL cannot strand it. */
 function reclaimGoneLock(lock: string): void {
@@ -122,13 +139,19 @@ function reclaimGoneLock(lock: string): void {
           taken.stderr.trim() || "could not lock the attempts directory",
         )
       );
-    const current = ifThere(() => readFileSync(lock, "utf8"));
-    const owner =
-      current === undefined
-        ? undefined
-        : parseJson(current, processIdentity, "settling lock");
-    if (owner?.ok && standingOf(owner.value) === "gone")
-      rmSync(lock, { force: true });
+    const reclaim = `${lock}.reclaim`;
+    if (!enterReclaim(reclaim)) return;
+    try {
+      const current = ifThere(() => readFileSync(lock, "utf8"));
+      const owner =
+        current === undefined
+          ? undefined
+          : parseJson(current, processIdentity, "settling lock");
+      if (owner?.ok && standingOf(owner.value) === "gone")
+        rmSync(lock, { force: true });
+    } finally {
+      rmSync(reclaim, { recursive: true, force: true });
+    }
   } finally {
     closeSync(directory);
   }

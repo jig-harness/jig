@@ -13,6 +13,7 @@ import {
   readFileSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -169,6 +170,36 @@ describe.skipIf(process.platform !== "linux")("settling an attempt", () => {
       existsSync(`${file}.settling`),
       isAlive(pid),
     ]).toEqual([false, false, false]);
+  });
+
+  test("respects an earlier harness's reclaimer, and outlives one that was cut off", async () => {
+    const id = randomUUID();
+    const pid = marked(id);
+    const file = recorded(id, RECYCLED);
+    const reclaim = `${file}.settling.reclaim`;
+    writeFileSync(
+      `${file}.settling`,
+      JSON.stringify({ ...thisProcess(), ...RECYCLED }),
+    );
+    mkdirSync(reclaim);
+    expect((await settle(500))?.reason).toContain(
+      "reclaiming process that did not finish",
+    );
+    expect([existsSync(file), existsSync(reclaim), isAlive(pid)]).toEqual([
+      true,
+      true,
+      true,
+    ]);
+
+    const old = new Date(Date.now() - 60_000);
+    utimesSync(reclaim, old, old);
+    expect(await settle()).toBeUndefined();
+    expect([existsSync(file), existsSync(reclaim), isAlive(pid)]).toEqual([
+      false,
+      false,
+      false,
+    ]);
+    expect(readdirSync(attempts)).toEqual(["ended"]);
   });
 
   test("ends a surviving group after its recorded leader is gone", async () => {
