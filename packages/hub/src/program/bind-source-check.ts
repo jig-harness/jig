@@ -19,6 +19,8 @@ import { HOLD_LABEL } from "./issue-offers.ts";
 import type { SourcesConfig } from "./sources-config.ts";
 
 const CLOSED_TYPES = new Set(["completed", "canceled", "duplicate"]);
+const STATE_NAME = /^[^\p{Cc}]{1,64}$/u;
+const ASSIGNEE_ID = /^[^\p{Cc}]{1,128}$/u;
 
 interface PublisherTeamChecks {
   readonly repository: string;
@@ -34,17 +36,21 @@ export interface StateOverrides {
   readonly claimAssignee?: string | undefined;
 }
 
-export interface ResolvedClaimAssignee {
-  readonly id: string;
-  readonly displayName: string;
-  readonly configured: string;
-}
+export type ResolvedClaimAssignee =
+  | { readonly mode: "viewer" }
+  | {
+      readonly mode: "user";
+      readonly id: string;
+      readonly displayName: string;
+      readonly configured: string;
+    };
 
 export interface VerifiedLinearSetup {
   readonly organization: LinearOrgInfo;
   readonly team: LinearTeamInfo;
   readonly repository: GithubRepository;
   readonly pickupLabel: string | undefined;
+  readonly publisherChecked: boolean;
   readonly claimState: LinearStateInfo | undefined;
   readonly settleState: LinearStateInfo | undefined;
   readonly claimAssignee: ResolvedClaimAssignee | undefined;
@@ -104,6 +110,61 @@ export function resolveLinearTeam(
   );
 }
 
+function assertAllowedKeys(
+  rec: Record<string, unknown>,
+  allowed: readonly string[],
+  prefix: string,
+): void {
+  const unknown = Object.keys(rec).find((key) => !allowed.includes(key));
+  if (unknown !== undefined)
+    throw new BindSourceError(
+      `${prefix}.${unknown}`,
+      `Unknown setting ${prefix}.${unknown}.`,
+    );
+}
+
+function parsePublisherClaim(
+  rawClaim: unknown,
+  prefix: string,
+): { readonly claimState?: string; readonly claimAssignee?: string } {
+  if (rawClaim === undefined) return {};
+  const claim = object(rawClaim);
+  if (!claim)
+    throw new BindSourceError(
+      `${prefix}.claim`,
+      `${prefix}.claim must be a JSON object.`,
+    );
+  assertAllowedKeys(claim, ["state", "assignee"], `${prefix}.claim`);
+  const { state, assignee } = claim;
+  if (
+    state !== undefined &&
+    (typeof state !== "string" || !STATE_NAME.test(state.trim()))
+  )
+    throw new BindSourceError(
+      `${prefix}.claim.state`,
+      `${prefix}.claim.state must be a non-empty workflow state name or ID.`,
+    );
+  if (
+    assignee !== undefined &&
+    (typeof assignee !== "string" || !ASSIGNEE_ID.test(assignee.trim()))
+  )
+    throw new BindSourceError(
+      `${prefix}.claim.assignee`,
+      `${prefix}.claim.assignee must be "viewer" or a non-empty user ID.`,
+    );
+  if (state === undefined && assignee === undefined)
+    throw new BindSourceError(
+      `${prefix}.claim`,
+      `${prefix}.claim must set at least one of state or assignee.`,
+    );
+  return {
+    ...(state !== undefined ? { claimState: (state as string).trim() } : {}),
+    ...(assignee !== undefined
+      ? { claimAssignee: (assignee as string).trim() }
+      : {}),
+  };
+}
+
 /** Read only the non-secret Linear team settings from publisher.json (never touches tokenFile). */
 function readPublisherLinearTeam(
   file: string,
@@ -136,29 +197,35 @@ function readPublisherLinearTeam(
       `publisher.json is missing linear.${organizationId}.`,
     );
   const teams = object(org.teams);
+  const prefix = `publisher.json: linear.${organizationId}.teams.${teamId}`;
   const team = object(teams?.[teamId]);
   if (!team)
     throw new BindSourceError(
-      `publisher.json: linear.${organizationId}.teams.${teamId}`,
+      prefix,
       `publisher.json is missing linear.${organizationId}.teams.${teamId}.`,
     );
+  assertAllowedKeys(team, ["repository", "claim", "settleState"], prefix);
   if (typeof team.repository !== "string" || !team.repository.trim())
     throw new BindSourceError(
-      `publisher.json: linear.${organizationId}.teams.${teamId}.repository`,
+      `${prefix}.repository`,
       `Set linear.${organizationId}.teams.${teamId}.repository in publisher.json.`,
     );
-  const claim = object(team.claim);
-  const claimState =
-    typeof claim?.state === "string" ? claim.state.trim() : undefined;
-  const claimAssignee =
-    typeof claim?.assignee === "string" ? claim.assignee.trim() : undefined;
-  const settleState =
-    typeof team.settleState === "string" ? team.settleState.trim() : undefined;
+  const { settleState: rawSettle } = team;
+  if (
+    rawSettle !== undefined &&
+    (typeof rawSettle !== "string" || !STATE_NAME.test(rawSettle.trim()))
+  )
+    throw new BindSourceError(
+      `${prefix}.settleState`,
+      `${prefix}.settleState must be a non-empty workflow state name or ID.`,
+    );
+  const claim = parsePublisherClaim(team.claim, prefix);
   return {
     repository: team.repository.trim(),
-    ...(claimState ? { claimState } : {}),
-    ...(claimAssignee ? { claimAssignee } : {}),
-    ...(settleState ? { settleState } : {}),
+    ...claim,
+    ...(rawSettle !== undefined
+      ? { settleState: (rawSettle as string).trim() }
+      : {}),
     repositories,
   };
 }
@@ -234,23 +301,16 @@ function resolveConfiguredStates(options: {
 }
 
 async function resolveConfiguredAssignee(options: {
-  readonly workspace: LinearWorkspaceInfo;
   readonly organizationId: string;
   readonly teamId: string;
   readonly publisher: PublisherTeamChecks | undefined;
   readonly overrides: StateOverrides;
   readonly client: LinearCheckClient;
 }): Promise<ResolvedClaimAssignee | undefined> {
-  const { workspace, organizationId, teamId, publisher, overrides, client } =
-    options;
+  const { organizationId, teamId, publisher, overrides, client } = options;
   const configured = overrides.claimAssignee ?? publisher?.claimAssignee;
   if (configured === undefined) return undefined;
-  if (configured === "viewer")
-    return {
-      id: workspace.viewer.id,
-      displayName: workspace.viewer.displayName,
-      configured: "viewer",
-    };
+  if (configured === "viewer") return { mode: "viewer" };
   const setting =
     overrides.claimAssignee !== undefined
       ? "--claim-assignee"
@@ -261,7 +321,12 @@ async function resolveConfiguredAssignee(options: {
       setting,
       `Linear user "${configured}" in ${setting} was not found in the workspace.`,
     );
-  return { id: user.id, displayName: user.displayName, configured };
+  return {
+    mode: "user",
+    id: user.id,
+    displayName: user.displayName,
+    configured,
+  };
 }
 
 export async function validateLinearTeamSetup(options: {
@@ -353,7 +418,6 @@ export async function validateLinearTeamSetup(options: {
     overrides,
   });
   const claimAssignee = await resolveConfiguredAssignee({
-    workspace,
     organizationId: linear.organizationId,
     teamId: team.id,
     publisher,
@@ -366,6 +430,7 @@ export async function validateLinearTeamSetup(options: {
     team,
     repository,
     pickupLabel: linear.pickupLabel,
+    publisherChecked: publisher !== undefined,
     claimState,
     settleState,
     claimAssignee,
@@ -450,11 +515,15 @@ function assigneeReasons(
   issue: LinearCheckIssue,
   claimAssignee: ResolvedClaimAssignee | undefined,
 ): IssueExclusionReason[] {
-  if (
-    claimAssignee !== undefined &&
-    issue.assignee !== null &&
-    issue.assignee.id !== claimAssignee.id
-  )
+  if (claimAssignee === undefined || issue.assignee === null) return [];
+  if (claimAssignee.mode === "viewer")
+    return [
+      {
+        kind: "assignee",
+        detail: `assigned to ${issue.assignee.displayName} (${issue.assignee.id}); with claim.assignee "viewer" a read-only check cannot confirm the write token's user (leave unassigned or set claim.assignee to a user ID)`,
+      },
+    ];
+  if (issue.assignee.id !== claimAssignee.id)
     return [
       {
         kind: "assignee",

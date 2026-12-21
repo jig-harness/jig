@@ -265,11 +265,13 @@ function formatStates(setup: VerifiedLinearSetup) {
         }
       : null,
     assignee: setup.claimAssignee
-      ? {
-          configured: setup.claimAssignee.configured,
-          id: setup.claimAssignee.id,
-          displayName: setup.claimAssignee.displayName,
-        }
+      ? setup.claimAssignee.mode === "viewer"
+        ? { configured: "viewer", id: null, displayName: null }
+        : {
+            configured: setup.claimAssignee.configured,
+            id: setup.claimAssignee.id,
+            displayName: setup.claimAssignee.displayName,
+          }
       : null,
   };
 }
@@ -307,7 +309,15 @@ function printBindPlan(result: {
     );
   if (setup.claimAssignee)
     console.log(
-      `  assignee:     ${setup.claimAssignee.displayName} (${setup.claimAssignee.configured})`,
+      `  assignee:     ${
+        setup.claimAssignee.mode === "viewer"
+          ? "viewer (write token user; leave issues unassigned)"
+          : `${setup.claimAssignee.displayName} (${setup.claimAssignee.configured})`
+      }`,
+    );
+  if (!setup.publisherChecked)
+    console.log(
+      "  publisher:    not checked (pass --publisher <publisher.json> to verify claim/settle states and repository)",
     );
   console.log(
     `  binding:      ${before.mode}@${before.authorityGeneration} -> ${
@@ -327,6 +337,26 @@ async function openTeamWorkspace(sources: SourcesConfig, teamArg: string) {
   const workspace = await client.readWorkspace();
   const team = resolveLinearTeam(workspace.teams, teamArg);
   return { linear, client, workspace, team };
+}
+
+function emitJsonPlan(
+  action: "activate" | "remove",
+  instanceId: string,
+  team: LinearTeamInfo,
+  before: VerifiedBinding,
+  repository?: string,
+) {
+  console.error(
+    JSON.stringify({
+      event: "bind-source.plan",
+      action,
+      instanceId,
+      team,
+      ...(repository === undefined ? {} : { repository }),
+      before: bindingSummary(before, instanceId),
+      plannedGeneration: before.authorityGeneration + 1,
+    }),
+  );
 }
 
 async function handleBind(
@@ -400,6 +430,14 @@ async function handleBind(
       repoBinding,
       instanceId,
     });
+  else if (!cli.dryRun && action === "activate")
+    emitJsonPlan(
+      action,
+      instanceId,
+      setup.team,
+      before,
+      `${setup.repository.owner}/${setup.repository.name}`,
+    );
 
   let after: VerifiedBinding | undefined =
     action === "unchanged" ? before : undefined;
@@ -434,6 +472,7 @@ async function handleBind(
         repositoryId: setup.repository.repositoryId,
         binding: bindingSummary(repoBinding, instanceId),
       },
+      publisherChecked: setup.publisherChecked,
       states: formatStates(setup),
       before: bindingSummary(before, instanceId),
       after: after ? bindingSummary(after, instanceId) : null,
@@ -476,6 +515,48 @@ function verifyRemoveRepoArg(
     );
 }
 
+async function executeRemove(options: {
+  readonly cli: ParsedCli;
+  readonly service: SourceBindings;
+  readonly subject: SourceSubject;
+  readonly instanceId: string;
+  readonly team: LinearTeamInfo;
+  readonly before: VerifiedBinding;
+  readonly tokenSetting: string;
+  readonly nowMs: () => number;
+}): Promise<VerifiedBinding> {
+  const {
+    cli,
+    service,
+    subject,
+    instanceId,
+    team,
+    before,
+    tokenSetting,
+    nowMs,
+  } = options;
+  requireDrained(cli, "remove");
+  const removed = await service.remove(subject, {
+    instanceId,
+    expectedGeneration: before.authorityGeneration,
+    unresolvedSends: 0,
+    drainedRemoval: {
+      authorizedBy: userInfo().username || "operator",
+      drainedAtMs: nowMs(),
+    },
+  });
+  if (isRefusal(removed))
+    throw new BindSourceError(
+      tokenSetting,
+      `Could not remove Linear team binding (${removed.code}); check ${tokenSetting} write permission.`,
+    );
+  if (!cli.json)
+    console.log(
+      `Confirmed: removed binding for Linear team ${team.key} (${team.id}) (unmanaged at generation ${removed.authorityGeneration}).`,
+    );
+  return removed;
+}
+
 async function handleRemove(
   cli: ParsedCli,
   config: ProvisionConfig,
@@ -508,31 +589,24 @@ async function handleRemove(
   const action =
     before.mode === "unmanaged" ? ("unchanged" as const) : ("remove" as const);
   if (!cli.json) printRemovePlan(cli.dryRun, action, team, before);
+  else if (!cli.dryRun && action === "remove")
+    emitJsonPlan(action, instanceId, team, before);
 
-  let after: VerifiedBinding | undefined =
-    action === "unchanged" ? before : undefined;
-  if (!cli.dryRun && action === "remove") {
-    requireDrained(cli, "remove");
-    const removed = await service.remove(subject, {
-      instanceId,
-      expectedGeneration: before.authorityGeneration,
-      unresolvedSends: 0,
-      drainedRemoval: {
-        authorizedBy: userInfo().username || "operator",
-        drainedAtMs: nowMs(),
-      },
-    });
-    if (isRefusal(removed))
-      throw new BindSourceError(
-        tokenSetting,
-        `Could not remove Linear team binding (${removed.code}); check ${tokenSetting} write permission.`,
-      );
-    after = removed;
-    if (!cli.json)
-      console.log(
-        `Confirmed: removed binding for Linear team ${team.key} (${team.id}) (unmanaged at generation ${after.authorityGeneration}).`,
-      );
-  }
+  const after =
+    action === "unchanged"
+      ? before
+      : cli.dryRun
+        ? undefined
+        : await executeRemove({
+            cli,
+            service,
+            subject,
+            instanceId,
+            team,
+            before,
+            tokenSetting,
+            nowMs,
+          });
   if (!cli.json) return;
   console.log(
     JSON.stringify({
@@ -766,6 +840,7 @@ async function handleCheck(
       repositoryId: setup.repository.repositoryId,
     },
     pickupLabel: setup.pickupLabel ?? null,
+    publisherChecked: setup.publisherChecked,
     states: formatStates(setup),
     binding: {
       team: bindingSummary(trackerBinding, instanceId),
@@ -793,6 +868,14 @@ async function handleCheck(
   if (!report.binding.repository.boundToThisHub)
     console.log(
       `  note: repository ${report.repository.name} is not yet bound to ${instanceId}.`,
+    );
+  if (!report.publisherChecked)
+    console.log(
+      "  note: publisher.json was not checked (pass --publisher <file> to check claim.state, claim.assignee, and settleState).",
+    );
+  if (report.truncated)
+    console.log(
+      "  warning: issue listing hit the page limit; results are partial and some workspace issues were not inspected.",
     );
   console.log(`Would be offered (${report.offered.length}):`);
   for (const item of report.offered)

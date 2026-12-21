@@ -560,6 +560,11 @@ export function createLinearCheckClient(options: {
         after = pageCursor(conn);
         if (after === null) break;
       }
+      if (after !== null)
+        throw new BindSourceError(
+          "sources.linear",
+          `Linear returned more than ${LINEAR_MAX_PAGES} pages of teams; refusing partial team lookup.`,
+        );
       if (!organization?.id || !viewer?.id)
         throw new BindSourceError(
           "sources.linear.tokenFile",
@@ -591,6 +596,11 @@ export function createLinearCheckClient(options: {
         after = pageCursor(conn);
         if (after === null) break;
       }
+      if (after !== null)
+        throw new BindSourceError(
+          "sources.linear",
+          `Linear returned more than ${LINEAR_MAX_PAGES} pages of workflow states for team "${teamId}"; refusing partial state verification.`,
+        );
       return states;
     },
 

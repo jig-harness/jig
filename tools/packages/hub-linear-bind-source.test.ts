@@ -231,7 +231,7 @@ test("SIGKILL before updateRefs leaves old binding; SIGKILL after leaves new bin
   files = writeTestWorkspace(world);
   const initialHead = headOf(world);
 
-  // Case A: kill right BEFORE updateRefs runs -> old binding stays intact.
+  // Case A: kill right BEFORE updateRefs runs -> pre-write plan was already emitted and old binding stays intact.
   let child = spawnBindSourceCli(hub.main, world.url, [
     files.hubConfig,
     "bind",
@@ -240,13 +240,16 @@ test("SIGKILL before updateRefs leaves old binding; SIGKILL after leaves new bin
     "--registry-token",
     files.registryWriteTokenFile,
     "--drained",
+    "--json",
   ]);
   world.onBeforeUpdateRefs = () => {
     child.kill("SIGKILL");
     return true;
   };
+  const preKillStderr = await new Response(child.stderr).text();
   await child.exited;
   world.onBeforeUpdateRefs = undefined;
+  expect(preKillStderr).toContain('"event":"bind-source.plan"');
   expect(headOf(world)).toBe(initialHead);
   expect((await readTrackerBinding(world, TEAM_ENG_ID)).mode).toBe("unmanaged");
 
@@ -462,6 +465,71 @@ test("pre-write errors name the setting to change and never leak keys", async ()
   expectSpawnExit(notDrained, 1);
   expect(notDrained.stderr).toContain("--drained");
   expectNoSecrets(notDrained);
+  files.cleanup();
+
+  // 11. Malformed publisher.json claim/settleState values are refused (not silently ignored).
+  files = writeTestWorkspace(world, {
+    publisherTeam: {
+      repository: REPO_NAME,
+      claim: { state: 42 },
+      settleState: "Done",
+    },
+  });
+  const badClaimType = await runBindSourceCli(hub.main, world.url, [
+    files.hubConfig,
+    "bind",
+    TEAM_ENG_KEY,
+    REPO_NAME,
+    "--publisher",
+    files.publisherConfig,
+    "--dry-run",
+  ]);
+  expectSpawnExit(badClaimType, 1);
+  expect(badClaimType.stderr).toContain("claim.state");
+  files.cleanup();
+
+  files = writeTestWorkspace(world, {
+    publisherTeam: {
+      repository: REPO_NAME,
+      claim: {},
+      settleState: "Done",
+    },
+  });
+  const emptyClaim = await runBindSourceCli(hub.main, world.url, [
+    files.hubConfig,
+    "bind",
+    TEAM_ENG_KEY,
+    REPO_NAME,
+    "--publisher",
+    files.publisherConfig,
+    "--dry-run",
+  ]);
+  expectSpawnExit(emptyClaim, 1);
+  expect(emptyClaim.stderr).toContain(".claim");
+  files.cleanup();
+
+  // 12. Truncated workspace team listing (> 10 pages) fails closed instead of using partial data.
+  const originalTeams = world.linear.teams;
+  world.linear.teams = Array.from({ length: 25 }, (_, i) => ({
+    id:
+      i === 0
+        ? TEAM_ENG_ID
+        : `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`,
+    key: i === 0 ? TEAM_ENG_KEY : `T${i}`,
+    name: `Team ${i}`,
+    states: [...DEFAULT_TEAM_STATES],
+  }));
+  files = writeTestWorkspace(world);
+  const truncatedTeams = await runBindSourceCli(hub.main, world.url, [
+    files.hubConfig,
+    "bind",
+    TEAM_ENG_KEY,
+    REPO_NAME,
+    "--dry-run",
+  ]);
+  expectSpawnExit(truncatedTeams, 1);
+  expect(truncatedTeams.stderr).toContain("more than 10 pages");
+  world.linear.teams = originalTeams;
 });
 
 test("read-only check lists offered issues and classifies every exclusion reason (label, state, assignee, team, blocked)", async () => {
@@ -484,12 +552,12 @@ test("read-only check lists offered issues and classifies every exclusion reason
       assignee: null,
       labels: ["ready-for-hub"],
     },
-    // Offered: open, pickup label, assigned to viewer (matches claim.assignee: "viewer"), in claim.state.
+    // Not offered (assignee): assigned to read-key viewer, but under claim.assignee "viewer" read-only check cannot confirm the write token's user.
     {
       id: "iss-2",
       teamId: TEAM_ENG_ID,
       identifier: "ENG-2",
-      title: "Ready viewer issue",
+      title: "Assigned to read viewer",
       state: stProgress,
       assignee: VIEWER,
       labels: ["ready-for-hub"],
@@ -593,10 +661,11 @@ test("read-only check lists offered issues and classifies every exclusion reason
 
   const report = JSON.parse(checked.stdout);
   expect(report.team.id).toBe(TEAM_ENG_ID);
+  expect(report.publisherChecked).toBe(true);
   expect(report.binding.team.mode).toBe("unmanaged");
   expect(
     report.offered.map((i: { identifier: string }) => i.identifier),
-  ).toEqual(["ENG-1", "ENG-2"]);
+  ).toEqual(["ENG-1"]);
 
   const byKey = new Map<
     string,
@@ -609,6 +678,7 @@ test("read-only check lists offered issues and classifies every exclusion reason
       }) => [i.identifier, i],
     ),
   );
+  expect(byKey.get("ENG-2")?.reasons.map((r) => r.kind)).toContain("assignee");
   expect(byKey.get("ENG-3")?.reasons.map((r) => r.kind)).toContain("label");
   expect(byKey.get("ENG-4")?.reasons.map((r) => r.kind)).toContain("label");
   expect(byKey.get("ENG-5")?.reasons.map((r) => r.kind)).toContain("state");
@@ -631,7 +701,25 @@ test("read-only check lists offered issues and classifies every exclusion reason
   expect(human.stdout).toContain("ENG-1");
   expect(human.stdout).toContain("OPS-8");
   expect(human.stdout).toContain("assignee");
-  expect(human.stdout).toContain("not yet bound");
+  // Human-readable output also warns when results hit the page cap (> 125 issues) or --publisher is omitted.
+  world.linear.issues = Array.from({ length: 130 }, (_, i) => ({
+    id: `iss-bulk-${i}`,
+    teamId: TEAM_ENG_ID,
+    identifier: `ENG-${100 + i}`,
+    title: `Bulk issue ${i}`,
+    state: stTodo,
+    assignee: null,
+    labels: ["ready-for-hub"],
+  }));
+  const truncHuman = await runBindSourceCli(hub.main, world.url, [
+    files.hubConfig,
+    "check",
+    TEAM_ENG_KEY,
+    REPO_NAME,
+  ]);
+  expectSpawnExit(truncHuman, 0);
+  expect(truncHuman.stdout).toContain("publisher.json was not checked");
+  expect(truncHuman.stdout).toContain("hit the page limit");
 });
 
 test("another Hub holding the binding, renewed/expired registry tokens, insecure Linear token permissions, and check edge cases", async () => {
