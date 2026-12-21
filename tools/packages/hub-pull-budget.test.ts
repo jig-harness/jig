@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { memoryScratchRoot } from "../design/memory-scratch.ts";
 import {
   createHarness,
   TRACKER,
@@ -114,7 +115,8 @@ function standIn(delayMs = 0, broken?: "batch" | "slow batch" | "one pull") {
 }
 
 test("40 open pulls stay inside the hourly budget with fresh evidence", async () => {
-  using database = openIntakeStorage();
+  // Thousands of commits, none of which has to survive a crash.
+  using database = openIntakeStorage(memoryScratchRoot());
   const { storage } = database;
   const { reader, clock, counts } = standIn();
   const nowMs = clock.wallMs;
