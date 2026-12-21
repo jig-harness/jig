@@ -1,3 +1,4 @@
+import { object } from "../../packages/hub/src/server/wire.ts";
 // Scope: what the installed Hub needs to run its intake in a test: source
 // secrets and a `sources` configuration, a registry on the fake GitHub that
 // binds one repository and one team to it, and a loopback server that answers
@@ -351,11 +352,32 @@ export async function openSources(
     if (token !== `Bearer ${TOKENS[source]}`)
       return Response.json({ message: "Bad credentials" }, { status: 401 });
     if (request.method === "GET") return Response.json({});
-    const operation = /^query (\w+)/.exec(JSON.parse(body).query)?.[1] ?? "";
+    const { query, variables } = JSON.parse(body);
+    const operation = /^query (\w+)/.exec(query)?.[1] ?? "";
     asked.push(operation);
     if (state.down) return new Response("unavailable", { status: 503 });
+    if (operation === "JigPullBatch") {
+      const pulls = [
+        ...String(query).matchAll(/(pull\d+): pullRequest\(number: (\d+)\)/g),
+      ];
+      return Response.json(
+        repositoryAnswer(
+          Object.fromEntries(
+            pulls.map(([, alias, number]) => {
+              const answer = answers.JigPullReadiness?.(state, {
+                number: Number(number),
+              });
+              return [
+                String(alias),
+                object(object(object(answer)?.data)?.repository)?.pullRequest,
+              ];
+            }),
+          ),
+        ),
+      );
+    }
     return Response.json(
-      answers[operation]?.(state, JSON.parse(body).variables) ?? { data: null },
+      answers[operation]?.(state, variables) ?? { data: null },
     );
   }
 

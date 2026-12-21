@@ -195,18 +195,20 @@ async function setup(compareFiles = false) {
       return reply(variables);
     },
   });
-  const reader = createGithubReader({
-    forgeId: FORGE,
-    repositories: [repository],
-    scope,
-    governed: { ...governed, clock },
-    transport: transport.send,
-    key: TRACKER,
-    requestId: () => uniqueRequestId("readiness"),
-    comparisonFiles: compareFiles,
-    tracksReadiness: (repo, number) =>
-      hub.hub.tracksPullReadiness(repo, number),
-  });
+  const newReader = () =>
+    createGithubReader({
+      forgeId: FORGE,
+      repositories: [repository],
+      scope,
+      governed: { ...governed, clock },
+      transport: transport.send,
+      key: TRACKER,
+      requestId: () => uniqueRequestId("readiness"),
+      comparisonFiles: compareFiles,
+      tracksReadiness: (repo, number) =>
+        hub.hub.tracksPullReadiness(repo, number),
+    });
+  let reader = newReader();
   const read = () => {
     scratch.advance(1_000);
     const refresher = createSourceRefresher({
@@ -219,6 +221,7 @@ async function setup(compareFiles = false) {
       targets: () =>
         hub.hub.pullsToRead(PULL.partition, slug, scratch.clock.now()),
       refresher,
+      reader,
       onDefect: (defect) => {
         throw new Error(JSON.stringify(defect));
       },
@@ -266,6 +269,9 @@ async function setup(compareFiles = false) {
         ?.changedFiles,
     setFiles: (files: typeof compareAnswer.files) => {
       compareAnswer = { ...compareAnswer, files };
+      // The scripted forge changes the files of the same immutable commits.
+      // Use a cold reader to exercise the answer each time.
+      reader = newReader();
     },
     setComparison: (next: typeof comparison) => {
       comparison = next;
