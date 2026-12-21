@@ -1,5 +1,6 @@
 // A viewer may restore one spent claim slot after an attempt ends. The slot
 // and its request are recorded by the same recovered writer.
+import { holdsWork } from "./lapse.ts";
 import { madeEffect } from "./publication.ts";
 import { sql } from "drizzle-orm/sql";
 import { first, type Queries, refuse, storedInteger } from "./connection.ts";
@@ -41,8 +42,7 @@ export function retryPublicationObstacle(
   if (
     first(
       tx,
-      sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId}
-      AND status IN ('possibly-started','running','possibly-sent','escalated') LIMIT 1`,
+      sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId} AND ${holdsWork} LIMIT 1`,
     )
   )
     return { code: "publication-unsettled" };

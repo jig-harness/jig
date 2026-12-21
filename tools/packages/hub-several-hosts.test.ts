@@ -24,7 +24,7 @@ import {
 } from "./hub-offers-fixture.ts";
 import { eventually } from "./dispatcher-host-fixture.ts";
 import { REPO_ID } from "./hub-intake-fixture.ts";
-import { issueAnswer, list } from "./hub-read-fixture.ts";
+import { baseAnswer, issueAnswer, list } from "./hub-read-fixture.ts";
 import { PARTITION } from "./hub-offers-fixture.ts";
 
 const LEASE_MS = 60_000;
@@ -320,4 +320,93 @@ test("rounds and follow-ups go to the host of the work's last attempt", async ()
       expect.objectContaining({ workId: pull, hostId: idOf(last) }),
     ]);
   }
+});
+
+/** The pickup of issues with the label, of which the Hub has read these. */
+async function pickupsOf(
+  {
+    reads,
+    hub,
+    scratch,
+    source,
+    inTurn,
+  }: Awaited<ReturnType<typeof openOffers>>,
+  numbers: readonly number[],
+) {
+  const label = "pickup";
+  reads.answer("JigIssue", ({ variables }) =>
+    issueAnswer({
+      number: Number(variables.number),
+      url: `https://forge.example/${REPO}/issues/${variables.number}`,
+      labels: list([{ name: label }]),
+    }),
+  );
+  for (const number of numbers)
+    expect(
+      await reads.refresher.refresh({
+        partition: PARTITION,
+        target: issueTarget(String(REPO_ID), String(number)),
+      }),
+    ).toEqual({ kind: "refreshed" });
+  const { evaluate } = createPickups({
+    storage: hub.hub,
+    clock: { wallMs: scratch.clock.now, sleep: async () => "elapsed" as const },
+    random: randomBytes,
+    source,
+    label,
+    inTurn,
+  });
+  return () => evaluate(new AbortController().signal);
+}
+
+test("marked issues that wait for an absent host are looked at again", async () => {
+  const { offers, hosts } = await twoHosts();
+  await using _offers = offers;
+  const evaluate = await pickupsOf(offers, [12]);
+  const [first] = hosts;
+  if (!first) throw new Error("two hosts");
+  // A host that asks for its feed is no decision, so only the clock tells.
+  expect(await evaluate()).toBe(offers.scratch.clock.now() + 60_000);
+  await first.feed.poll(null);
+  await evaluate();
+  expect((await first.feed.poll(null)).events).toHaveLength(1);
+});
+
+test("offers of different passes never share the last free slot", async () => {
+  const { offers, hosts } = await twoHosts();
+  await using _offers = offers;
+  const evaluate = await pickupsOf(offers, [12]);
+  const [only] = hosts;
+  if (!only) throw new Error("two hosts");
+  await only.feed.poll(null);
+  let other: Promise<unknown> | undefined;
+  offers.reads.answer("JigBase", () => {
+    // A command takes the slot while the pickup reads the base branch.
+    other ??= offers.dispatch({ repo: REPO, number: "13" });
+    return baseAnswer();
+  });
+  await evaluate();
+  expect(await other).toMatchObject({ workId: expect.any(String) });
+  expect((await only.feed.poll(null)).events).toHaveLength(1);
+});
+
+test("a refusal to end lapsed attempts is reported", async () => {
+  let defects = 0;
+  const loop = startLapses({
+    storage: {
+      lapseAttempts: async () => ({ ok: false, code: "recovery-paused" }),
+    } as never,
+    clock: {
+      sleep: async () => {
+        await Bun.sleep(1);
+        return "elapsed" as const;
+      },
+    },
+    onLapse: () => undefined,
+    onDefect: () => {
+      defects += 1;
+    },
+  });
+  await eventually("the defect", () => defects || undefined);
+  await loop[Symbol.asyncDispose]();
 });

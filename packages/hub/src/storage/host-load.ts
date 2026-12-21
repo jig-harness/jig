@@ -13,6 +13,7 @@ import {
 } from "./connection.ts";
 import type { StoredEnrollment } from "./enrollment-records.ts";
 import { claimable, type PendingOffer } from "./offers.ts";
+import { opensPull } from "./publication.ts";
 import { hostGrantMatches, hostPartition, parseStoredJson } from "./records.ts";
 
 export interface HostLoad {
@@ -87,15 +88,20 @@ export function hostLoadOperations(read: Queries, now: () => number) {
       });
     },
 
-    /** The host of the work's latest attempt, which a later round or
-     * follow-up of the same work prefers. */
+    /** The host of the work's latest attempt, or of the one that opened the
+     * pull request, which a round or follow-up of it prefers. */
     lastHostOf: (workId: string): string | undefined =>
       readQuery(
         () =>
           first<{ host_id: string }>(
             read,
-            sql`SELECT host_id FROM attempt WHERE p='work' AND work_id=${workId}
-              ORDER BY attempt_no DESC LIMIT 1`,
+            sql`SELECT host_id FROM (
+                SELECT host_id,1 AS own,attempt_no FROM attempt
+                  WHERE p='work' AND work_id=${workId}
+                UNION ALL SELECT a.host_id,0,a.attempt_no FROM effect AS e
+                  JOIN attempt AS a ON a.p=e.p AND a.work_id=e.work_id
+                    AND a.attempt_no=e.attempt_no WHERE ${opensPull(workId)})
+              ORDER BY own DESC,attempt_no DESC LIMIT 1`,
           )?.host_id,
       ),
 

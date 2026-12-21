@@ -26,6 +26,7 @@ export function startLapses(options: LapseOptions): AsyncDisposable {
       try {
         const ended = await storage.lapseAttempts();
         if (ended.ok) ended.value.forEach(onLapse);
+        else onDefect();
       } catch {
         onDefect();
       }

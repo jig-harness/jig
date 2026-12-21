@@ -11,7 +11,7 @@
 import type { StoredEnrollment } from "../storage/enrollment-records.ts";
 import type { HostLoad } from "../storage/host-load.ts";
 import type { RecoveredHubStorage } from "../storage/index.ts";
-import { grantedHosts } from "./issue-offers.ts";
+import { grantedHosts, type InTurn } from "./issue-offers.ts";
 
 /** A host asks for its feed at least every 30 s while it runs. */
 const PRESENT_MS = 120_000;
@@ -36,14 +36,11 @@ type Storage = Pick<
   "enrollments" | "hostLoads" | "feedAskedAt"
 >;
 
-/**
- * The hosts as they are now, for the offers of one pass. Each offer made in
- * the pass counts against its host's slots before the storage records it.
- */
+/** The hosts as they are now. An offer is chosen for in its own turn, since
+ * another one may take the last free slot meanwhile. */
 export function hostChoice(storage: Storage, nowMs: number) {
   const hosts = grantedHosts(storage.enrollments(), nowMs);
   const loads = storage.hostLoads(hosts);
-  const taken = new Map<string, number>();
   const several = hosts.length > 1;
 
   const loadOf = (hostId: string): HostLoad =>
@@ -55,7 +52,7 @@ export function hostChoice(storage: Storage, nowMs: number) {
     };
   const free = (host: StoredEnrollment) => {
     const { held, waiting } = loadOf(host.hostId);
-    return host.totalSlots - held - waiting - (taken.get(host.hostId) ?? 0);
+    return host.totalSlots - held - waiting;
   };
   const present = ({ hostId }: StoredEnrollment) =>
     !several || (storage.feedAskedAt(hostId) ?? -Infinity) > nowMs - PRESENT_MS;
@@ -95,11 +92,34 @@ export function hostChoice(storage: Storage, nowMs: number) {
           .flatMap(({ scope }) => scope.repositories),
       );
     },
-    /** An offer to the host was recorded in this pass. */
-    took(hostId: string): void {
-      taken.set(hostId, (taken.get(hostId) ?? 0) + 1);
-    },
+    /** A host that could claim is passed over until it asks for its feed.
+     * That is no decision of the Hub, so whoever waits for it looks again. */
+    awaited: hosts.some((host) => loadOf(host.hostId).ready && !present(host)),
   };
 }
 
 export type HostChoices = ReturnType<typeof hostChoice>;
+
+/** Choose a host for one offer and record the offer, in one turn, so that no
+ * other offer takes the slot in between. Answers undefined when no host may
+ * take it now, else whether the offer was recorded. */
+export const offerToHost = (
+  {
+    storage,
+    clock,
+    inTurn,
+  }: {
+    readonly storage: Storage;
+    readonly clock: { readonly wallMs: () => number };
+    readonly inTurn: InTurn;
+  },
+  {
+    repo,
+    prefer,
+  }: { readonly repo: string; readonly prefer?: string | undefined },
+  offer: (host: StoredEnrollment) => Promise<{ readonly ok: boolean }>,
+): Promise<boolean | undefined> =>
+  inTurn(async () => {
+    const { host } = hostChoice(storage, clock.wallMs()).pick(repo, prefer);
+    return host ? (await offer(host)).ok : undefined;
+  });

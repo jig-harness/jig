@@ -3,7 +3,7 @@
 // after every decision of the Hub and offers it to a host that may take it.
 import type { HubClock } from "../core/clock.ts";
 import type { RecoveredHubStorage } from "../storage/index.ts";
-import { hostChoice } from "./host-choice.ts";
+import { hostChoice, offerToHost } from "./host-choice.ts";
 import {
   type InTurn,
   type IssueSource,
@@ -27,11 +27,11 @@ export interface FollowupOptions {
 }
 
 async function offerFollowups(
-  { storage, clock, random, inTurn }: FollowupOptions,
+  options: FollowupOptions,
   source: IssueSource,
 ): Promise<void> {
-  const choice = hostChoice(storage, clock.wallMs());
-  const served = choice.servedRepositories();
+  const { storage, clock, random } = options;
+  const served = hostChoice(storage, clock.wallMs()).servedRepositories();
   for (const repository of source.repositories) {
     const repo = repoName(repository);
     if (!served.has(repo)) continue;
@@ -44,21 +44,20 @@ async function offerFollowups(
       repositorySubject(source, repository),
     );
     if (bound.kind !== "served") continue;
-    for (const workId of due) {
-      const { host } = choice.pick(repo, storage.lastHostOf(workId));
-      if (!host) continue;
-      const offered = await inTurn(() =>
-        storage.offerFollowup({
-          workId,
-          hostId: host.hostId,
-          boot: host.boot,
-          grantRevision: host.grantRevision,
-          offerId: random(16).toString("hex"),
-          lifetimeMs: OFFER_MS,
-        }),
+    for (const workId of due)
+      await offerToHost(
+        options,
+        { repo, prefer: storage.lastHostOf(workId) },
+        ({ hostId, boot, grantRevision }) =>
+          storage.offerFollowup({
+            workId,
+            hostId,
+            boot,
+            grantRevision,
+            offerId: random(16).toString("hex"),
+            lifetimeMs: OFFER_MS,
+          }),
       );
-      if (offered.ok) choice.took(host.hostId);
-    }
   }
 }
 

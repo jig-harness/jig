@@ -12,6 +12,7 @@ import {
 import { sql } from "drizzle-orm/sql";
 import { first, type Queries } from "./connection.ts";
 import { blockingControls } from "./controls-in-force.ts";
+import { holdsWork } from "./lapse.ts";
 import { madeEffect, matchesOpeningBase, opensPull } from "./publication.ts";
 import { pullJudgment, readinessFacts } from "./pull-readiness.ts";
 import { canonicalJson, parseStoredJson } from "./records.ts";
@@ -159,7 +160,7 @@ export function roundState(db: Queries, workId: string, nowMs: number) {
     ),
     unsettled: !!first(
       db,
-      sql`SELECT 1 FROM effect WHERE ${among} AND ${UNSETTLED}`,
+      sql`SELECT 1 FROM effect WHERE ${among} AND ${holdsWork}`,
     ),
     ...(readiness ? { readiness } : {}),
     answered: answeredPoints(db, workId),

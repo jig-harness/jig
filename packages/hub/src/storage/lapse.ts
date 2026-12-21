@@ -19,6 +19,15 @@ import type { RecoveryMutation } from "./recovered.ts";
 export const LAPSE_GRACE_MS = 60_000;
 /** How an attempt ended that its host never gave back. */
 const LAPSED = "released:lease-lapsed";
+const UNSETTLED =
+  "status IN ('possibly-started','running','possibly-sent','escalated')";
+/** An `effect` that keeps its work from going on: one that may still act, or
+ * whose end only a person can say. The launch of a lapsed attempt does not:
+ * its host may never settle it, and what it started can reach no forge. */
+export const holdsWork = sql.raw(`${UNSETTLED} AND NOT (effect_kind='launch'
+  AND EXISTS (SELECT 1 FROM attempt AS lapsed WHERE lapsed.p=effect.p
+    AND lapsed.work_id=effect.work_id AND lapsed.attempt_no=effect.attempt_no
+    AND lapsed.terminal='${LAPSED}'))`);
 /** The most attempts ended in one decision. */
 const BATCH = 50;
 
@@ -39,8 +48,7 @@ const writeUnderWay = (tx: Queries, workId: string, attempt: number) =>
   first(
     tx,
     sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}
-      AND effect_kind<>'launch'
-      AND status IN ('possibly-started','running','possibly-sent','escalated') LIMIT 1`,
+      AND effect_kind<>'launch' AND ${sql.raw(UNSETTLED)} LIMIT 1`,
   ) !== undefined;
 
 /** A pull request's rounds and follow-up are offered by their own rules. Other

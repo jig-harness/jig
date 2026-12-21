@@ -482,7 +482,9 @@ take more joins again with more. A host that has not asked for its feed in the
 last two minutes is passed over too, so work does not wait on a host that went
 away. A single host is offered every issue and claims each as it can. Among
 the rest the Hub prefers, for a repair round or a follow-up, the host of the
-work's last attempt, and otherwise the host with the most free slots.
+pull request's last attempt, or of the attempt that opened it, and otherwise
+the host with the most free slots. It chooses in the same turn as it records
+the offer, so two offers never take one slot.
 
 A host can stop in the middle of an attempt. Every 30 seconds the Hub ends each
 attempt whose lease ran out more than a minute ago and that has no result
@@ -490,8 +492,9 @@ waiting for its owner, as `released:lease-lapsed`, and logs
 `hub.attempt-lapsed` with the host. The issue's spent attempt is given back the
 first time this happens to it, so another host takes it; after a second lapse
 it waits for `jig hub work retry`. The attempt's agent launch stays for its host
-to settle when it returns: an isolated agent reaches no forge, and the ended
-attempt can reserve no push, pull request or tracker write. A host that returns
+to settle when it returns, and keeps back no other round, follow-up or retry:
+an isolated agent reaches no forge, and the ended attempt can reserve no push,
+pull request or tracker write. A host that returns
 finds the attempt closed. An attempt whose result waits for its owner is never
 ended this way, because only its own host holds the change: a pull request is
 therefore published once, by that host.

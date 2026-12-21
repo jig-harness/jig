@@ -9,7 +9,7 @@ import {
 } from "../core/eligibility/index.ts";
 import type { GithubRepository, ManagedBase } from "../intake/index.ts";
 import type { PickupWork, RecoveredHubStorage } from "../storage/index.ts";
-import { type HostChoices, hostChoice } from "./host-choice.ts";
+import { type HostChoices, hostChoice, offerToHost } from "./host-choice.ts";
 import {
   type InTurn,
   type IssueSource,
@@ -46,7 +46,7 @@ const READ_MS = 20_000;
 const MAX_READS = 100;
 
 export function createPickups(options: PickupOptions) {
-  const { storage, clock, random, source, label, inTurn } = options;
+  const { storage, clock, random, source, label } = options;
   const { repositories } = source;
   const names = issueNames(source);
   const { partition } = names;
@@ -132,19 +132,15 @@ export function createPickups(options: PickupOptions) {
   }
 
   /** Offer one eligible issue to a host. Answers undefined when no host may
-   * take it now, else whether the offer was recorded. A slot frees, or a host
-   * comes back, without a decision of the Hub, so the caller tries again. */
-  async function offerIssue(
-    choice: HostChoices,
+   * take it now, else whether the offer was recorded. */
+  function offerIssue(
     issue: PickupWork["issues"][number],
     base: ManagedBase,
     wait: EligibilityResult["nextWaits"][string] | undefined,
   ): Promise<boolean | undefined> {
     const { repository, number, ...own } = names.resolve(issue.item.item);
     const repo = repoName(repository);
-    const { host } = choice.pick(repo);
-    if (!host) return undefined;
-    const { ok } = await inTurn(() =>
+    return offerToHost(options, { repo }, (host) =>
       storage.offerWork({
         ...pickupTerms(own, host, {
           offerId: random(16).toString("hex"),
@@ -159,8 +155,6 @@ export function createPickups(options: PickupOptions) {
         },
       }),
     );
-    if (ok) choice.took(host.hostId);
-    return ok;
   }
 
   /** Look again, evaluate, and record what came of it. Answers when stored
@@ -188,12 +182,8 @@ export function createPickups(options: PickupOptions) {
         failed = true;
         continue;
       }
-      const ok = await offerIssue(
-        choice,
-        issue,
-        base,
-        result.nextWaits[workId],
-      );
+      const ok = await offerIssue(issue, base, result.nextWaits[workId]);
+      // A slot frees without a decision of the Hub, so this looks again.
       if (ok === undefined) waiting.push(withoutHost(offer));
       else offered.push(workId);
       failed ||= !ok;
@@ -240,7 +230,8 @@ export function createPickups(options: PickupOptions) {
     );
     if (signal.aborted) return null;
     const { dueAtMs, failed } = await decide(choice, { ...before, bases });
-    const again = unsure || failed ? clock.wallMs() + RETRY_MS : null;
+    const again =
+      unsure || failed || choice.awaited ? clock.wallMs() + RETRY_MS : null;
     return dueAtMs === null || again === null
       ? (dueAtMs ?? again)
       : Math.min(dueAtMs, again);

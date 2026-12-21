@@ -2,8 +2,10 @@
 // grace, the Hub ends it, frees what only its launch held, and gives the work's
 // try back once. An attempt with a proposal waits for its own host.
 import { expect, test } from "bun:test";
+import { drizzle } from "drizzle-orm/bun-sqlite";
 import type { RecoveredHubStorage } from "../../packages/hub/src/storage/index.ts";
 import { LAPSE_GRACE_MS } from "../../packages/hub/src/storage/lapse.ts";
+import { retryPublicationObstacle } from "../../packages/hub/src/storage/retry.ts";
 import { assignment, branch } from "./hub-storage-fixture.ts";
 import {
   type Fixture,
@@ -85,6 +87,10 @@ test("an attempt whose host went away is ended once, after the grace", async () 
     targets: [0],
   });
   expect(await hub.lapseAttempts()).toMatchObject({ ok: true, value: [] });
+  // Nor does it keep a person from asking for another try.
+  expect(
+    retryPublicationObstacle(drizzle({ client: f.db }), "work-order"),
+  ).toBeUndefined();
   // The host that held it learns that it is over.
   expect(await renew(hub, LEASE_END + LAPSE_GRACE_MS)).toMatchObject({
     ok: true,
