@@ -41,6 +41,13 @@ import {
 } from "./ci-shards-manifest.ts";
 import { requiredRetryCases } from "./hub-retry-cases.ts";
 import { prepareProtocol } from "./hub-server-install.ts";
+import {
+  narrowPhaseForSelection,
+  planWalkthroughsForRepo,
+} from "./select-walkthroughs.ts";
+
+/** Optional git base ref for PR shard narrowing (unset/empty runs every phase file). */
+export const SHARD_BASE_ENV = "JIG_PACKAGE_SHARD_BASE";
 
 export {
   discoverPostgresPackageTests,
@@ -723,6 +730,27 @@ async function runPhase(
   }
 }
 
+function selectPhasesForRun(
+  root: string,
+  shardName: string,
+  phases: readonly ShardPhase[],
+  env: Record<string, string | undefined>,
+  phaseFilter?: PhaseKind,
+): ShardPhase[] {
+  const base = env[SHARD_BASE_ENV]?.trim();
+  if (!base) return [...phases];
+  const plan = planWalkthroughsForRepo(root, { base });
+  if (!plan || plan.all) return [...phases];
+  const narrowed = phases
+    .map((phase) => narrowPhaseForSelection(phase, plan))
+    .filter((phase): phase is ShardPhase => phase !== undefined);
+  if (narrowed.length === 0)
+    console.log(
+      `ci-shards: skipping ${shardName}${phaseFilter ? `/${phaseFilter}` : ""} (selected packages [${plan.packages.join(", ") || "none"}] do not reach this shard)`,
+    );
+  return narrowed;
+}
+
 /** Run the requested phase(s) of a named PostgreSQL shard; returns exit code (0 or 1). */
 export async function runShard(
   root: string,
@@ -750,9 +778,17 @@ export async function runShard(
     console.error(`shard '${shardName}' has no '${phaseFilter}' phase`);
     return 1;
   }
+  const selected = selectPhasesForRun(
+    root,
+    shardName,
+    phases,
+    env,
+    phaseFilter,
+  );
+  if (selected.length === 0) return 0;
   await prepareProtocol();
   let allOk = true;
-  for (const phase of phases) {
+  for (const phase of selected) {
     if (!(await runPhase(root, phase, env))) allOk = false;
   }
   return allOk ? 0 : 1;
