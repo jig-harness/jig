@@ -11,6 +11,7 @@ import {
   recordLinks,
   recordTitle,
 } from "./record-presentation.ts";
+import type { RepoIcons } from "./repo.ts";
 import { relayHref } from "./routes.ts";
 import { wallNow } from "./wall-time.ts";
 
@@ -69,12 +70,16 @@ function linesCell({ lines }: Candidate, most: number): HTMLElement {
   );
 }
 
-function change({ row, priority }: Candidate, selected: boolean): HTMLElement {
+function change(
+  { row, priority }: Candidate,
+  selected: boolean,
+  icons?: RepoIcons,
+): HTMLElement {
   const title = recordTitle(row, relayHref("merge", row.workId));
   const open = h("span", "open-merge", "View details", icon("open", 14));
   open.setAttribute("aria-hidden", "true");
   if (selected) title.setAttribute("aria-current", "true");
-  const identity = recordIdentity(row);
+  const identity = recordIdentity(row, icons);
   const label = priorityName(priority)?.[1];
   if (label)
     identity.append(
@@ -97,12 +102,13 @@ function suggestedRow(
   selected: boolean,
   most: number,
   now: number,
+  icons?: RepoIcons,
 ): HTMLLIElement {
   return h(
     "li",
     className("merge-columns", selected),
     h("span", "merge-rank", index + 1),
-    change(candidate, selected),
+    change(candidate, selected, icons),
     stateCell(candidate, now),
     linesCell(candidate, most),
     icon("open", 16),
@@ -127,6 +133,7 @@ export interface MergeListState {
   readonly ranked: boolean;
   /** Whether the order covers more than this page shows. */
   readonly paged: boolean;
+  readonly repoIcons?: RepoIcons | undefined;
 }
 
 /** The first that can merge now. One that stopped being ready keeps its place,
@@ -205,7 +212,7 @@ function reason({
     h(
       "p",
       "",
-      "The order never grants approval. Hosts still decide what runs.",
+      "The order never grants approval. Scheduling rules still decide what runs.",
     ),
   );
   how.querySelector("summary")?.setAttribute("data-focus", "merge-order");
@@ -227,7 +234,7 @@ export function mergeList(
   state: MergeListState,
   now = wallNow(),
 ): HTMLElement[] {
-  const { suggested, tracking, selected, ranked, paged } = state;
+  const { suggested, tracking, selected, ranked, paged, repoIcons } = state;
   const parts: HTMLElement[] = [];
   if (suggested.length) {
     const title = ranked ? "Suggested order" : "Your order";
@@ -249,7 +256,14 @@ export function mergeList(
       list(
         title,
         suggested.map((entry, index) =>
-          suggestedRow(entry, index, entry.row.workId === selected, most, now),
+          suggestedRow(
+            entry,
+            index,
+            entry.row.workId === selected,
+            most,
+            now,
+            repoIcons,
+          ),
         ),
       ),
     );
@@ -268,7 +282,7 @@ export function mergeList(
           return h(
             "li",
             className("merge-tracking", active),
-            change(entry, active),
+            change(entry, active, repoIcons),
             stateCell(entry, now),
             icon("open", 16),
           );

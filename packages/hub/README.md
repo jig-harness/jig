@@ -1728,9 +1728,17 @@ the Hub reads only the other.
   comparisons, and 200 in a warm hour. The previous poll needed 4,800. Allow
   extra requests for scans, longer review histories, new commits, deliveries,
   issue listings and publication.
+- **Linear's allowance.** With webhooks enabled and at least ten calls per
+  hour, listings can spend at most four fifths of `linear.callsPerHour`, rounded
+  up. Delivery reads get one tenth, rounded down, and can use spare listing
+  capacity. This leaves room for offer checks and explicit dispatch. With three
+  to nine calls per hour, two calls stay free of listings and one of those is for
+  deliveries. Polling-only installations continue to use the whole allowance.
 - **Choosing the GitHub allowance.** Start with `github.callsPerHour: 1200`
   for a Hub serving 40 managed pulls. The Hub gives one fifth of each owner's
-  allowance to reads needed for publication, pickup and repairs. Each configured
+  allowance to reads needed for publication, pickup and repairs. Deliveries
+  that change the pickup label or `jig:hold` have a share of the background
+  allowance before the rest is divided by repository. Each configured
   repository gets an equal share of the background requests. A small allowance
   pays for recovery checks even when one repository has used its share. Grants
   also count against the owner's total, including any requests charged before
@@ -3092,6 +3100,31 @@ The `onFailure` option of `recoverHubStorage` receives the cause when one of
 these requests or its lookup fails, including when the database is locked. It
 receives the cause of a pause once, not again for each request refused
 afterwards. The viewer receives only a general code.
+
+## Web Push notifications
+
+[Web Push](../../GLOSSARY.md#web-push) stays off until a per-hub
+[VAPID](../../GLOSSARY.md#vapid-voluntary-application-server-identification)
+key exists beside `signingKeyFile` (`<signingKeyFile>.vapid`, mode `0600`).
+A Hub without that file starts unchanged and creates no push store.
+
+To enable Web Push on a Hub, run once as the Hub's service account, then
+restart the Hub:
+
+```sh
+bun --no-env-file --no-install main.js push-init hub.json
+```
+
+The command writes `<signingKeyFile>.vapid` (mode `0600`, atomically via
+private staging file, outside SQLite and backups) and prints a JSON object
+with `path`, `publicKey`, and `created`—never the private key.
+Device subscriptions (capped at 10 per viewer) and delivery deduplication
+state live in `<databasePath>.push` (mode `0600`, excluded from backups so
+restores never resurrect revoked devices). Outbound deliveries run off the
+Hub's request path through `governedCall` with
+[DNS pinning](../../GLOSSARY.md#dns-pinning), HTTPS-only port-443 checks,
+private/loopback/link-local/metadata IP blocking, no redirects, and live
+grant/repository/host re-verification immediately before encryption.
 
 ## Slack notifications and [Socket Mode](../../GLOSSARY.md#socket-mode) chat bridge
 

@@ -35,6 +35,12 @@ const moved = ({ before, after }: RowWrite, columns: readonly string[]) =>
 const idOf = (partition: unknown, item: unknown) =>
   workIdOf({ partition: String(partition), item: String(item) });
 
+const statusMoved = ({ before, after }: RowWrite) =>
+  before?.status !== after?.status;
+
+const isEscalated = (write: RowWrite) =>
+  write.after?.status === "escalated" && statusMoved(write);
+
 export function feedChangeOf(
   writes: readonly RowWrite[],
 ): FeedChange | undefined {
@@ -69,20 +75,21 @@ export function feedChangeOf(
    * agent started and ended. The first write that is asked for ends the wait
    * for approval, and a pull request that was opened links two items. No other
    * step of an effect shows. */
-  function effect({ before, after }: RowWrite, row: StoredCells) {
+  function effect(write: RowWrite, row: StoredCells) {
+    const { before, after } = write;
     const asked = row.effect_kind !== "launch" && !before;
     const opened =
       row.effect_kind === "forge.write" &&
       ["confirmed-applied", "operator-resolved"].includes(
         String(after?.status),
       ) &&
-      before?.status !== after?.status;
+      statusMoved(write);
     const launched =
       row.effect_kind === "launch" &&
       row.consumed_ms !== null &&
-      before?.status !== after?.status;
-    if (asked || launched) work.add(String(row.work_id));
-    if (row.effect_kind === "git.push" && before?.status !== after?.status)
+      statusMoved(write);
+    if (asked || launched || isEscalated(write)) work.add(String(row.work_id));
+    if (row.effect_kind === "git.push" && statusMoved(write))
       items.add(String(row.work_id));
     if (opened) items.add(String(row.work_id));
   }

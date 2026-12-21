@@ -30,7 +30,7 @@ import { createRolloutCommands, rolloutOptions } from "./rollout-commands.ts";
 import { reserveListeners } from "./ports.ts";
 import { provisionHub } from "./provision.ts";
 import { connectRecovery } from "./recovery.ts";
-import { armShutdownDeadline } from "./shutdown.ts";
+import { armShutdownDeadline, listenerDrainMs } from "./shutdown.ts";
 import { connectSources } from "./sources.ts";
 import { mergeRepositories } from "./sources-config.ts";
 import { feedReads } from "../viewer/feed-reads.ts";
@@ -38,6 +38,14 @@ import { publicationActions } from "../viewer/publication-actions.ts";
 import { rolloutStatusHandler } from "../viewer/rollout-status.ts";
 import { workDispatchActions } from "../viewer/work-dispatch.ts";
 import { workReadHandlers } from "../viewer/work-reads.ts";
+import type { PushDeliveryHandle } from "../push/delivery.ts";
+import {
+  openOptionalPushStore,
+  optionalPushHandlers,
+  pushCleanupHooks,
+  pushRuntimeConfig,
+  startOptionalPushDelivery,
+} from "../push/runtime.ts";
 
 // Starting never creates a database, and it never adopts one that provisioning
 // did not finish: the operator provisions again, which completes it.
@@ -62,9 +70,15 @@ function requireProvisioned(storage: Config["storage"]) {
 
 // The installed Hub owns the process. Signals only wake the main task,
 // which disposes the listeners, recovery log, database and logger in order.
-function termination(shutdownMs: number) {
+function termination(
+  shutdownMs: number,
+  clock: Pick<ReturnType<typeof createSystemClock>, "monotonicMs">,
+) {
   const stopped = Promise.withResolvers<void>();
+  let startedAtMs: number | undefined;
   const notify = () => {
+    if (startedAtMs !== undefined) return;
+    startedAtMs = clock.monotonicMs();
     armShutdownDeadline(shutdownMs, () => {
       console.error(JSON.stringify({ event: "hub.shutdown-deadline" }));
       process.kill(process.pid, "SIGKILL");
@@ -75,6 +89,8 @@ function termination(shutdownMs: number) {
   for (const signal of signals) process.on(signal, notify);
   return {
     requested: stopped.promise,
+    drainMs: () =>
+      listenerDrainMs(shutdownMs, startedAtMs, clock.monotonicMs()),
     [Symbol.dispose]() {
       for (const signal of signals) process.off(signal, notify);
     },
@@ -185,8 +201,21 @@ async function serve(
     sources: intake,
     onDefect,
   });
-  const { issues: issueSource, budgetHealth, followupThreads } = intake ?? {};
+  const {
+    issues: issueSource,
+    budgetHealth,
+    followupThreads,
+    repoIcons,
+  } = intake ?? {};
   const rollout = rolloutOptions(config, hubDigest);
+  const pushConfig = pushRuntimeConfig(config.vapidKey);
+  using pushStore = openOptionalPushStore(
+    storage.databasePath,
+    storage.instance.instanceId,
+    pushConfig,
+  );
+  let pushDelivery: PushDeliveryHandle | undefined;
+  const getPushDelivery = () => pushDelivery;
   const identityOptions = {
     hub: authority,
     rollout,
@@ -207,6 +236,7 @@ async function serve(
     githubPickupLabel: issueSource?.pickupLabel,
     offeredTarget: authority.offeredTarget,
     merge: { repositories },
+    ...pushCleanupHooks(pushStore, getPushDelivery),
   };
   const identity = await createHubIdentity(identityOptions);
   const hostOffers = hostFeed(identityOptions);
@@ -217,10 +247,20 @@ async function serve(
     now: clock.wallMs,
   };
   const inTurn = takeTurns();
-  const feed = feedReads({ ...views, budgetHealth });
+  const feed = feedReads({
+    ...views,
+    budgetHealth,
+    repoIcons,
+  });
   const viewReads = {
     ...workReadHandlers(views),
     ...rolloutStatusHandler({ ...views, rollout }),
+    ...optionalPushHandlers({
+      ...views,
+      config: pushConfig,
+      store: pushStore,
+      getDelivery: getPushDelivery,
+    }),
     ...feed.handlers,
     ...publicationActions({
       ...views,
@@ -237,7 +277,7 @@ async function serve(
       inTurn,
     }),
   };
-  using stop = termination(config.shutdownMs);
+  using stop = termination(config.shutdownMs, clock);
   let webhookRefusals = 0;
   const result = await startHub({
     ...server,
@@ -288,9 +328,11 @@ async function serve(
   const hub = result.value;
   await using _shutdown = {
     async [Symbol.asyncDispose]() {
+      // Stop accepting new connections before waking held host polls so every
+      // reply closes its keep-alive socket, and bound draining by the budget left.
+      const stopping = hub.stop(stop.drainMs());
       hostOffers.stop();
-      // Reserve time to close both stores and drain the bounded logger.
-      const outcome = await hub.stop(Math.floor(config.shutdownMs * 0.8));
+      const outcome = await stopping;
       if (!outcome.ok) throw Refusal.listener(outcome.failure);
     },
   };
@@ -366,6 +408,23 @@ async function serve(
         },
       }),
   });
+  pushDelivery = startOptionalPushDelivery({
+    instanceId: storage.instance.instanceId,
+    dashboardOrigin: server.dashboardOrigin,
+    recoveryEpoch: anchor.recovery.recoveryEpoch,
+    storage: authority,
+    repositories,
+    clock,
+    config: pushConfig,
+    store: pushStore,
+    onDefect: () =>
+      logger.log({
+        level: "error",
+        event: "hub.defect",
+        fields: { phase: "push" },
+      }),
+  });
+  await using _push = pushDelivery;
   for (const [listener, url] of Object.entries(hub.listeners)) {
     logger.log({
       level: "info",
@@ -427,6 +486,7 @@ export async function run(command: "start" | "provision", args: string[]) {
               "rounds",
               "followups",
               "lapses",
+              "push",
             ],
           },
           listener: { labels: ["host", "webhooks", "feed", "auth"] },

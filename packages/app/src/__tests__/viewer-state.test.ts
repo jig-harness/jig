@@ -95,3 +95,26 @@ test("the evidence age caps a longer wire expiry", () => {
   expect(mergeStatus(row, NOW + 599_999)).toBe("ready");
   expect(mergeStatus(row, NOW + 600_000)).toBe("checking");
 });
+
+test("snapshot and batch assembly keep validated repoIcons and drop unsafe entries", () => {
+  const validSvg = `data:image/svg+xml;base64,${Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>', "utf8").toString("base64")}`;
+  const view = new SnapshotAssembly().add({
+    ...snapshot,
+    repoIcons: {
+      "example/app": validSvg,
+      "example/bad": "https://evil.example/x.svg",
+    },
+  });
+  if (typeof view === "string") throw new Error("snapshot did not commit");
+  expect(view.repoIcons?.get("example/app")).toBe(validSvg);
+  expect(view.repoIcons?.has("example/bad")).toBe(false);
+
+  const cleared = new BatchAssembly(view).add({
+    ...heartbeat,
+    cursor: "feed-icons-cleared",
+    streamSeq: 21,
+    repoIcons: {},
+  });
+  if (!("rows" in cleared)) throw new Error("batch did not commit");
+  expect(cleared.repoIcons?.size).toBe(0);
+});

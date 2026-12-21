@@ -5,6 +5,7 @@ test("a busy repository cannot spend the quiet repository's share or the reserve
   expect(githubShares(12, ["11", "12"])).toEqual({
     reserve: 3,
     probes: 1,
+    delivery: 0,
     repositories: { "11": 4, "12": 4 },
   });
 });

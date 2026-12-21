@@ -388,7 +388,7 @@ export class MergeActions {
       h(
         "p",
         "eyebrow",
-        repoName(shown.repoId),
+        repoName(shown.repoId, false, this.#state.view?.repoIcons),
         ` · Pull request #${shown.prNumber}`,
       ),
       h("h2", "", "Merge?"),

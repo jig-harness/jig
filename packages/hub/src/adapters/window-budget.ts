@@ -137,7 +137,12 @@ export function createWindowBudget({
     return reserved.ok
       ? {
           ok: true,
-          value: { ...reserved.value, id: `${slot} ${reserved.value.id}` },
+          value: {
+            ...reserved.value,
+            id: `${slot} ${reserved.value.id}`,
+            canSend: () =>
+              Math.floor(clock.wallMs() / WINDOW_MS) * WINDOW_MS === startAtMs,
+          },
         }
       : refused(reserved.failure.code, startAtMs + WINDOW_MS);
   }

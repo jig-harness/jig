@@ -26,7 +26,7 @@ function known(name: string) {
 }
 
 export function viewerAdministration(
-  { hub, now, random }: IdentityContext,
+  { hub, now, random, onViewerRevoked, onViewerGrantNarrowed }: IdentityContext,
   { directory, tokens }: ViewerSessions,
 ) {
   /** Wake held reads first, then carry the grant to every partition. */
@@ -67,6 +67,7 @@ export function viewerAdministration(
         ),
       );
       await confirm(named.principalId);
+      onViewerGrantNarrowed?.(named.principalId, scope.repositories);
       return view(viewer);
     },
 
@@ -79,6 +80,7 @@ export function viewerAdministration(
         await hub.revokeViewer(principalId, actor),
       );
       await confirm(principalId);
+      onViewerRevoked?.(principalId);
       return { ...view(viewer), alreadyRevoked: !changed };
     },
 
