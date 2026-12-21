@@ -2395,6 +2395,24 @@ make, use the entry's term instead.
   string (`review.sticky_marker`). It carries the reviewer's overall verdict
   and any findings it could not attach to a line
   ([configuration](plugin/CONFIGURATION.md)).
+- <a id="sticky-backlog"></a>**Sticky backlog** — the list of findings an
+  automated reviewer holds out of inline review and keeps in its *sticky
+  comment*, as an encoded list under the `ai-review-backlog` marker, so they
+  stay visible from one review to the next until answered. The sticky
+  comment is the whole summary; the backlog is only this list of entries,
+  each a *summary-only finding* the reviewer either *re-detects* or carries
+  forward ([reviewer contract](plugin/EXTENDING.md#sticky-backlog-re-detection)).
+- <a id="re-detection"></a>**Re-detection (backlog entry)** — a reviewer
+  checking a *sticky backlog* entry again in the review it is writing and
+  confirming the finding still holds at the commit it reviewed; it marks the
+  entry `re-detected` and records that commit as the entry's last confirmed
+  commit. An entry the reviewer forwards from an earlier review without
+  checking it again is **carried forward**: it keeps the commit at which it
+  was last confirmed, when that commit is known, and says nothing about the
+  current head. The drive treats such an entry as unverified; for a
+  blocking entry it checks the claim against the head itself before acting
+  on it, while an explicitly non-blocking entry needs no answer
+  ([drive-pr](plugin/skills/drive-pr/README.md)).
 - **Skip notice (reviewer)** — a block in the reviewer's *sticky comment*,
   found by a marker string (`review.skip_notice_marker`), saying it did not
   review a pushed commit, for example because the push left nothing to
