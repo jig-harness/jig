@@ -928,6 +928,10 @@ test("the hub records the proposal and the end that the publisher reports", asyn
     resultKind: "proposal",
     executionMeta,
   });
+  expect(host.reports[1]).toMatchObject({
+    resultKind: "terminal",
+    executionMeta,
+  });
   expect(
     db
       .query(
@@ -935,6 +939,13 @@ test("the hub records the proposal and the end that the publisher reports", asyn
       )
       .get(),
   ).toEqual({ place: "process" });
+  expect(
+    db
+      .query(
+        "SELECT json_extract(details, '$.execution.durationMs') AS durationMs FROM observation WHERE json_extract(details, '$.resultKind')='terminal'",
+      )
+      .get(),
+  ).toEqual({ durationMs: 42 });
 });
 
 test("an operator-resolved push gives publication recovery no authority", async () => {

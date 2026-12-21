@@ -51,6 +51,7 @@ export const PULL_REQUEST_KEYS = [
   "title_pattern",
   "base_rules",
   "commit_prefix",
+  "instructions",
   "trusted_automation",
 ] as const;
 

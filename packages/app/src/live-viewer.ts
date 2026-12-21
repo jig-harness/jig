@@ -52,6 +52,7 @@ type SessionRoute =
   | "viewer.snapshot"
   | "request.show"
   | "rollout.status"
+  | "health.totals"
   | "viewer.token.list"
   | "push.config"
   | Mutation;
@@ -535,6 +536,10 @@ export class LiveViewer {
 
   rollout(signal: AbortSignal) {
     return this.#call("rollout.status", {}, signal);
+  }
+
+  healthTotals(days: 7 | 14, signal: AbortSignal) {
+    return this.#call("health.totals", { days }, signal);
   }
 
   tokens(pageCursor: string | undefined, signal: AbortSignal) {

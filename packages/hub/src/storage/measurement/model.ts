@@ -61,6 +61,7 @@ export const MEASURES = {
   "required-pulls": "delivery",
   "review-events": "review",
   merges: "merge",
+  "cycle-time-ms": "merge",
   "check-runs": "check",
   "summary-findings": "finding",
   "review-threads": "thread",
