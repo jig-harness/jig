@@ -201,10 +201,16 @@ function freeTargets(tx: Queries, workId: string, attempt: number): boolean {
 }
 
 /** Restore the pickup budget only before any launch could have run. */
-function returnThrottledPickup(tx: Queries, workId: string, attempt: number) {
+function returnPickupBudget(
+  tx: Queries,
+  workId: string,
+  attempt: number,
+  reason: string,
+) {
   if (
     !workId.startsWith("issue:") ||
-    workId.startsWith("issue:github.com:") ||
+    (reason === "tracker-rate-limited" &&
+      workId.startsWith("issue:github.com:")) ||
     first(
       tx,
       sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId}
@@ -285,8 +291,11 @@ export function leaseOperations(mutate: RecoveryMutation, now: () => number) {
             tx.run(
               sql`UPDATE attempt SET terminal=${`released:${reason}`} WHERE p='work' AND lease_id=${leaseId}`,
             );
-            if (reason === "tracker-rate-limited")
-              returnThrottledPickup(tx, workId, attempt);
+            if (
+              reason === "tracker-rate-limited" ||
+              reason === "source-ineligible"
+            )
+              returnPickupBudget(tx, workId, attempt, reason);
           }
           const value: LeaseReleaseReceipt = {
             leaseId,

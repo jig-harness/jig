@@ -17,7 +17,7 @@ import type { Held, Offer } from "../../packages/dispatcher/src/host/slot.ts";
 import { hostUnit } from "../../packages/dispatcher/src/host/unit.ts";
 import type { HubHandler } from "../../packages/hub/src/server/types.ts";
 import { measureProgram } from "../../packages/protocol/src/package-digest.ts";
-import { git } from "../plugin/artifact.ts";
+import { git, gitEnv, runChecked } from "../plugin/artifact.ts";
 import {
   FORGE_HOST,
   homeEnv,
@@ -122,7 +122,11 @@ function createClone(
     writeFileSync(join(at, name), text);
   }
   run("add", ".");
-  run("commit", "-qm", "base");
+  // Hosts of one repository share its base, so it must not depend on the clock.
+  const date = "2026-01-01T00:00:00Z";
+  runChecked("git", ["-C", at, "commit", "-qm", "base"], {
+    env: gitEnv({ GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date }),
+  });
   // A hook that ran for the host's own git would leave this file.
   const hook = join(at, ".git", "hooks", "post-checkout");
   writeFileSync(hook, `#!/bin/sh\ntouch '${at}.hooked'\n`);
