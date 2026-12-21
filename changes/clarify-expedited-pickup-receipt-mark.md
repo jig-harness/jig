@@ -4,7 +4,8 @@ release: patch
 
 ### Changed
 
-- Correction to the 0.349.0 release notes: the dispatch receipt marks a
+- Correction to the 0.349.0 release notes: the standalone dispatcher's
+  receipt marks a
   pickup `expedited` only when its priority let it pass an overlap that
   would otherwise have placed it below tier 1 and neither its patience nor
   a promotion had already cleared it. Bypassing an open pull request hold

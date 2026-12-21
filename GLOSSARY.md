@@ -2186,20 +2186,23 @@ make, use the entry's term instead.
   admissible because the merge stays a person's
   ([drive-pr](plugin/skills/drive-pr/SKILL.md)).
 - **Transparent follow-up** — a review bot's comment after a reply the drive
-  is holding open until its fix is pushed, which carries no new finding: a
-  confirmation marked with the bot's confirmation marker, or a chat
+  is holding open until its fix is pushed, which carries no new finding. No
+  unquoted line of it opens with an outcome token, and it is either a
+  confirmation carrying the bot's confirmation marker, or a chat
   acknowledgement from a bot the effective reviewer-bot list names, carrying
-  its chat marker, with no outcome token and no severity line of the bot's
-  finding shape, and whose severity format is known to be its own (one
-  `review.severity_formats` declares, or a built-in one; not Jig's format
-  assumed for the configured reviewer). The effective list is `review.bots`
-  when set, an explicit list replacing the known reviewer app's default,
-  including an empty list, and otherwise the known reviewer app's bot login,
-  when `review.reviewer_app` names an app Jig knows. A bot outside the list,
-  or one without a severity format known to be its own, gets no transparent
-  chat acknowledgements, while its confirmation marker measured on its own
-  comments still applies. It is never triaged or answered, and the held
-  thread resolves over it; anything else is a new comment
+  its chat marker and no severity line of the bot's finding shape, whose
+  severity format is known to be its own (one `review.severity_formats`
+  declares, or a built-in one; not Jig's format assumed for the configured
+  reviewer). A CodeRabbit chat reply must also read as nothing but an
+  acknowledgement, because its marker appears on findings too. The effective
+  list is `review.bots` when set, an explicit list replacing the known
+  reviewer app's default, including an empty list, and otherwise the known
+  reviewer app's bot login, when `review.reviewer_app` names an app Jig
+  knows. A bot outside the list, or one without a severity format known to be
+  its own, gets no transparent chat acknowledgements, while a confirmation
+  marker measured on its own comments still applies. A transparent follow-up
+  is never triaged or answered, and the held thread resolves over it;
+  anything else is a new comment
   ([configuration](plugin/CONFIGURATION.md#review)).
 - <a id="ci-hold"></a>**CI hold** — an opt-in label on a pull request that the repository's
   continuous-integration workflows honour: while it is present they skip
@@ -4483,11 +4486,12 @@ make, use the entry's term instead.
   default): overlap admission never delays it, so it goes to tier 1 whatever
   its *overlap cost* or the *overlap bound*, and a *serialized area* does
   not hold it behind an open pull request (a pickup in flight or planned
-  ahead of it still holds it). The receipt marks it `expedited` only when
-  its priority let it pass an overlap that would otherwise have placed it
-  below tier 1 and neither its patience nor a promotion had already cleared
-  it; bypassing an open pull request hold in a serialized area alone leaves
-  no mark
+  ahead of it still holds it). The standalone dispatcher's receipt marks it
+  `expedited` only when its priority let it pass an overlap that would
+  otherwise have placed it below tier 1 and neither its patience nor a
+  promotion had already cleared it; bypassing an open pull request hold in a
+  serialized area alone leaves no mark there. The hosted *Hub* calls a pickup
+  expedited by its priority, whether or not it passed anything
   ([overlap-aware admission](design/overlap-aware-admission.md#expedited-pickups)).
 - **Validation capacity** — how many validation runs a host can finish
   within the time a pass can wait for its turn: the runs the machine-wide
@@ -4878,16 +4882,17 @@ make, use the entry's term instead.
   ([capacity](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/skills/capacity/README.md)).
 - <a id="prompt-cache-prefix"></a>**Prompt-cache prefix** — the leading part
   of an agent prompt that stays the same from call to call: the harness
-  sends it, the model's prompt cache holds it, and a later call that opens
-  the same way reads it back instead of paying for it as uncached input
-  again (*token anatomy* names those stages). A value interpolated early in
-  the document, before the static body, invalidates the cache from that
-  point on, so every byte after it is billed as uncached input again; a
-  prompt therefore puts the values its calls differ by (invocation
-  arguments, one reviewer's brief among several) at the end, after the text
-  every call shares, which is also what lets parallel calls share one
-  prefix. *Avoid*: KV-cache prefix (that names the store an implementation
-  keeps, not the part of the prompt).
+  sends it, the model's prompt cache may hold it, and a later call that opens
+  the same way can read it back instead of paying for it as uncached input
+  again (*token anatomy* names those stages). Whether it does, and what each
+  stage costs, depends on the provider, for example on a minimum length and
+  on how long the cache keeps it. A value interpolated early in the document,
+  before the static body, invalidates the cache from that point on, so no
+  byte after it is read back; a prompt therefore puts the values its calls
+  differ by (invocation arguments, one reviewer's brief among several) at the
+  end, after the text every call shares, which is also what lets parallel
+  calls share one prefix. *Avoid*: KV-cache prefix (that names the store an
+  implementation keeps, not the part of the prompt).
 - **Coupling ratio** — a window's total of a downstream stage (the
   dispatcher's re-arm, follow-up and takeover launches, or an external
   reviewer's reviews) divided by its total of pickups. It is a ratio of
