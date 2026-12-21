@@ -231,6 +231,17 @@ test("a switch that is stopped shows no permission and ends no other pause", asy
   expect(paused()).toBe(false);
 });
 
+test("a switch says why it failed after somebody resumed the host", async () => {
+  const { world, host } = await reserved();
+  await using _world = world;
+  host.turns.push(() => {
+    endPauses(host.config.pauseFile);
+    host.stop.abort();
+  });
+  expect(await host.ask().catch(String)).toContain("given up");
+  expect(host.config.isPaused()).toBe(false);
+});
+
 test("a switch that fails does not end the pause of one that was permitted", async () => {
   const { world, job, host } = await reserved();
   await using _world = world;
