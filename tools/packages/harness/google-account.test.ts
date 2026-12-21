@@ -27,7 +27,10 @@ afterEach(() => {
 });
 
 /** The gateway with a stand-in for Google's account service, and what reached either. */
-async function opened(hosts: { host: string; port: number }[] = []) {
+async function opened(
+  hosts: { host: string; port: number }[] = [],
+  mostMs?: number,
+) {
   const asked: { method: string; path: string; headers: Headers }[] = [];
   const google = Bun.serve({
     hostname: "127.0.0.1",
@@ -51,6 +54,7 @@ async function opened(hosts: { host: string; port: number }[] = []) {
     hosts,
     (target) => denied.push(target),
     new URL(`http://127.0.0.1:${google.port}${QUESTION}`),
+    mostMs,
   );
   if (!gateway.ok) throw new Error(gateway.reason);
   ends.push(gateway.value);
@@ -127,6 +131,18 @@ test("passes on no upload and no other request, also when the operator lists the
   expect(new Set(denied)).toEqual(new Set([`${HOST}:443`]));
 });
 
+test("ends a connection that asks nothing in time", async () => {
+  const { dir } = await opened([], 200);
+  const socket = connect(join(dir, "model.sock"));
+  socket.write(`CONNECT ${HOST}:443 HTTP/1.1\r\n\r\n`);
+  let said = "";
+  socket.on("data", (chunk) => (said += String(chunk)));
+  const started = performance.now();
+  await new Promise((resolve) => socket.once("close", resolve));
+  expect(said).toContain(" 200 ");
+  expect(performance.now() - started).toBeGreaterThan(150);
+});
+
 test("makes a certificate that vouches for its one host and for no other", () => {
   const { cert } = certificateFor(HOST);
   const read = new X509Certificate(cert);
@@ -149,7 +165,17 @@ test("says that the isolation refused an address, and which one", () => {
   expect(said?.code).toBe("dependency-unavailable");
   expect(said?.reason).toContain("isolation, not Google, refused");
   expect(said?.reason).toContain("new.googleapis.com:443");
+  for (const other of [
+    "play.googleapis.com:443",
+    "googleapis.com:443",
+    "new.googleapis.co:443",
+  ])
+    expect(refusedHostRefusal([other], forbidden)).toBeUndefined();
+  const expired = refuse(
+    "unauthorized",
+    "token expired; see https://new.googleapis.com/help",
+  );
   expect(
-    refusedHostRefusal(["play.googleapis.com:443"], forbidden),
+    refusedHostRefusal(["new.googleapis.com:443"], expired),
   ).toBeUndefined();
 });

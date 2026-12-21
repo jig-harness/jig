@@ -416,11 +416,7 @@ function entered(
       ],
     }),
     refusal: () => way.refusal?.(),
-    // The check inside asks for every forge, to see it refused.
-    refusedHosts: () =>
-      (way.refusedHosts?.() ?? []).filter(
-        (target) => !expected.forges.includes(target),
-      ),
+    refusedHosts: () => way.refusedHosts?.() ?? [],
     settingsFile: way.settingsFile,
     secrets: way.secrets,
     gitView: join(scratch, "git"),
@@ -513,6 +509,7 @@ async function wayFor(
   from: Environment,
   deadlineAtMs: number,
   model: string,
+  forges: readonly string[],
 ): Promise<Outcome<OpenWay>> {
   const { tool } = prepared;
   if (tool.id === "codex") {
@@ -529,7 +526,12 @@ async function wayFor(
     return ok(async (socket) => {
       const refused = new Set<string>();
       const close = await openGoogleGateway(socket, hosts.value, (target) => {
-        if (HOST_PORT.test(target) && refused.size < MOST_REFUSED)
+        // The check inside asks for every forge, to see it refused.
+        if (
+          HOST_PORT.test(target) &&
+          !forges.includes(target) &&
+          refused.size < MOST_REFUSED
+        )
           refused.add(target);
       });
       return close.ok
@@ -604,7 +606,14 @@ export async function isolate(
   const missing = helpersOf(tool).find((path) => !existsSync(path));
   if (missing !== undefined)
     return unavailable(`${tool.id} needs ${missing}, which is not there`);
-  const open = await wayFor(prepared, snapshotPath, from, deadlineAtMs, model);
+  const open = await wayFor(
+    prepared,
+    snapshotPath,
+    from,
+    deadlineAtMs,
+    model,
+    forgeAddresses(record),
+  );
   if (!open.ok) return open;
   let close: (() => void) | undefined;
   try {

@@ -71,9 +71,14 @@ export function refusedHostRefusal(
   refusedHosts: readonly string[],
   { reason }: Refusal,
 ): Refusal | undefined {
-  const named = refusedHosts.find((one) =>
-    reason.includes(one.slice(0, one.lastIndexOf(":"))),
-  );
+  // Go says of a proxy that refuses only its status: `Get "https://host/": Forbidden`.
+  const named = refusedHosts.find((one) => {
+    const host = one.slice(0, one.lastIndexOf(":")).replaceAll(".", "\\.");
+    return new RegExp(
+      `(?<![\\w.-])${host}(?![\\w-]|\\.\\w).*\\bForbidden\\b`,
+      "s",
+    ).test(reason);
+  });
   return named === undefined
     ? undefined
     : refuse(

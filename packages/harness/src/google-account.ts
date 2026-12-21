@@ -25,6 +25,8 @@ const CERTIFICATE_FILE = "account.pem";
 /** What a sign-in looks like. Any other value is not passed on. */
 const BEARER = /^Bearer [A-Za-z0-9._~+/=-]{1,4096}$/;
 const HEADER_BYTES = 8 * 1024;
+/** How long one connection for the question may last, from its first byte to its last. */
+const QUESTION_MS = 30_000;
 const DAY_MS = 86_400_000;
 
 /** One DER element: its tag, its length and what it holds. */
@@ -107,6 +109,7 @@ export async function openGoogleGateway(
   hosts: readonly ModelHost[],
   onDenied?: (target: string) => void,
   account: URL = ACCOUNT,
+  mostMs = QUESTION_MS,
 ): Promise<Outcome<() => void>> {
   const { key, cert } = certificateFor(ACCOUNT.hostname);
   const answer = (client: HttpRequest, reply: HttpResponse): void => {
@@ -142,7 +145,7 @@ export async function openGoogleGateway(
     { maxHeaderSize: HEADER_BYTES, tls: { key, cert } },
   );
   if (!end.ok) return end;
-  const own = { host: ACCOUNT.hostname, port: 443, socket };
+  const own = { host: ACCOUNT.hostname, port: 443, socket, mostMs };
   const close = await openGateway(path, [own, ...hosts], onDenied);
   if (!close.ok) {
     end.value();
