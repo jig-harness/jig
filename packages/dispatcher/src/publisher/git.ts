@@ -33,6 +33,20 @@ const MARKER_WIDTH = 7;
 /** The widest one that a pattern of `git grep` can count. */
 const WIDEST = 255;
 const SHA = /^[0-9a-f]{40}$/;
+const WORKFLOW_PATH = /^\.github\/workflows(\/|$)/i;
+
+/** Whether `path` lives under `.github/workflows` (which GitHub refuses without the `workflows` right). */
+const isWorkflowPath = (path: string): boolean => WORKFLOW_PATH.test(path);
+
+/** Sorted unique paths under `.github/workflows` in a set of changed files. */
+export const workflowPaths = (
+  files: readonly Pick<ChangedFile, "path">[],
+): string[] =>
+  [
+    ...new Set(
+      files.map(({ path }) => path).filter((path) => isWorkflowPath(path)),
+    ),
+  ].sort((a, b) => a.localeCompare(b));
 
 interface Ended {
   readonly code: number;
