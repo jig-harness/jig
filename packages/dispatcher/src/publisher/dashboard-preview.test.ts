@@ -92,6 +92,33 @@ test("publishing protects only the fixed list when pull_requests.publish.protect
   ).toEqual(["vendor/sub"]);
 });
 
+test("each file from which Lefthook or an agent runs commands in a checkout is protected", () => {
+  const files = [
+    "lefthook.toml",
+    "lefthook.json",
+    ".lefthook.jsonc",
+    "lefthook-local.yml",
+    ".lefthook-local.yaml",
+    ".claude/settings.json",
+    ".claude/settings.local.json",
+    "apps/web/.claude/settings.json",
+    ".codex/config.toml",
+    ".codex/hooks.json",
+    ".mcp.json",
+  ];
+  const others = [
+    ".claude/skills/a/SKILL.md",
+    "docs/lefthook.md",
+    "settings.json",
+  ];
+  expect(
+    protectedPaths(
+      [...files, ...others].map((path) => ({ path })),
+      "gates: {}\n",
+    ),
+  ).toEqual(files);
+});
+
 test("malformed or missing publish policy protects every changed file", () => {
   const files = [{ path: "README.md" }, { path: "src/app.ts" }];
   for (const bad of [

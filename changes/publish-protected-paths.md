@@ -17,8 +17,11 @@ release: minor
   act or alter gates on a push or checkout (`.github/**`, `.config/**`, any
   `CODEOWNERS`, any `action.yml` or `action.yaml`, `.gitmodules`, and any
   symbolic link or submodule) plus checked-in hook paths (any `hooks/`,
-  `.githooks/`, `.husky/` or `.lefthook/` directory,
-  `lefthook.{yml,yaml}`/`.lefthook.{yml,yaml}`, and `.pre-commit-config.yaml`) —
+  `.githooks/`, `.husky/` or `.lefthook/` directory, Lefthook's configuration
+  files, and `.pre-commit-config.yaml`) and the settings from which an agent runs
+  commands when it opens the checkout (`.claude/settings.json`,
+  `.claude/settings.local.json`, `.codex/config.toml`, `.codex/hooks.json` and
+  `.mcp.json`, in any directory) —
   plus `pull_requests.publish.protected_paths` when set on the base branch
   (absent means the fixed list alone; a missing, symlinked, unreadable or
   malformed `.config/jig.yaml` still protects every changed file).
@@ -26,5 +29,7 @@ release: minor
   **Consumer action:** advised at configuration. Before upgrading, copy any
   `pull_requests.merge.protected_paths` entries or workflow-invoked scripts that
   should still require publish approval into
-  `pull_requests.publish.protected_paths` on each base branch.
+  `pull_requests.publish.protected_paths` on each base branch. An older Jig
+  refuses `pull_requests.publish`, so upgrade every Jig that reads the branch
+  before the key lands there.
   **Detect:** `config:pull_requests.merge.protected_paths`.

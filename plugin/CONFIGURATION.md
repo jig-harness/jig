@@ -330,9 +330,11 @@ unless it changes a file in the publisher's fixed approval list — automation
 and forge files that can act or alter gates on a push or checkout (`.github/**`,
 `.config/**`, any `CODEOWNERS` file, any `action.yml` or `action.yaml`,
 `.gitmodules`, and any symbolic link or submodule) plus checked-in hook paths
-(any `hooks/`, `.githooks/`, `.husky/` or `.lefthook/` directory,
-`lefthook.yml`/`lefthook.yaml`/`.lefthook.yml`/`.lefthook.yaml`, and
-`.pre-commit-config.yaml`) — or a path matched by
+(any `hooks/`, `.githooks/`, `.husky/` or `.lefthook/` directory, Lefthook's
+configuration files, and `.pre-commit-config.yaml`) and the settings from which
+an agent runs commands when it opens the checkout (`.claude/settings.json`,
+`.claude/settings.local.json`, `.codex/config.toml`, `.codex/hooks.json` and
+`.mcp.json`, in any directory) — or a path matched by
 `pull_requests.publish.protected_paths` in `.config/jig.yaml` on the branch the
 pull request goes into. Repositories whose branch-push workflows invoke
 additional scripts or local action helper files outside those paths should list
@@ -347,7 +349,9 @@ missing, a symlink, larger than 65,536 characters, or unreadable, or when
 than 128 patterns, or a pattern that is empty, longer than 512 characters or
 malformed, every changed file asks for approval.
 `pull_requests.merge.protected_paths` guards merges only and does not affect
-publishing.
+publishing. A Jig release without this field refuses the whole `pull_requests`
+section when it finds it: add it to a branch only once every Jig that reads that
+branch knows it.
 
 | Field | Type | Default | Read by | What it is |
 |-------|------|---------|---------|------------|

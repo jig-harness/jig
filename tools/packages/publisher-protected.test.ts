@@ -132,6 +132,22 @@ test("a base branch with a readable config and no publish.protected_paths protec
   }
 });
 
+test.each([
+  ["deleted", ["rm"]],
+  ["moved out", ["mv"]],
+  ["made executable", ["update-index", "--chmod=+x"]],
+])("a protected file that is %s waits for approval", async (_, change) => {
+  await using host = publisherScratch();
+  host.remote.commit(POLICY, "gates: { command: test }\n");
+  const from = ".github/workflows/run.yml";
+  const baseSha = host.remote.commit(from, "on: push\n");
+  host.remote.git("push", "--quiet", "origin", "main");
+  host.remote.git(...change, from, ...(change[0] === "mv" ? ["run.yml"] : []));
+  const patch = host.remote.git("diff", "--cached", "--binary", "-M");
+  host.remote.git("reset", "--quiet", "--hard", baseSha);
+  await waitsForApproval(host, host.request(host.propose(patch), { baseSha }));
+});
+
 test("a submodule entry waits for approval even when publish.protected_paths is absent", async () => {
   await using host = publisherScratch();
   const baseSha = host.remote.commit(POLICY, "gates: { command: test }\n");
