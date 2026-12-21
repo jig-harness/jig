@@ -802,7 +802,7 @@ test("health counts only what the viewer may know, and too many rows are refused
   const feed = createRecoveredFeed({
     storage: {
       ...hub.hub,
-      openWorkItems: () => ({ items: [], total: 2_001, revision: 1 }),
+      openWorkItems: () => ({ items: [], total: 10_001, revision: 1 }),
     },
     repositories: [WIDGETS],
     cursorKey: new Uint8Array(32),

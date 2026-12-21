@@ -77,7 +77,10 @@ const watchesHealth = (views: readonly View[]) => views.includes("health");
 
 const PAGE = 50;
 /** Rows one snapshot may have. The Hub refuses more, and never cuts a list. */
-const MAX_ROWS = 2_000;
+const MAX_ROWS = 10_000;
+/** Changes one cursor may reach over. More end it, and a new snapshot is less
+ * to send. */
+const MAX_CHANGES = 2_000;
 /** Updates and removals in one part of a batch, as the contract allows. */
 const MAX_DELTAS = 200;
 const BATCH_LIFETIME_MS = 60_000;
@@ -441,7 +444,7 @@ export function createRecoveredFeed({
     const deltas = [...changes.work]
       .map((entry) => deltaOf(access, query, repositoryIds, entry, nowMs))
       .filter((delta) => delta !== undefined);
-    return deltas.length > MAX_ROWS
+    return deltas.length > MAX_CHANGES
       ? undefined
       : { nowMs, position: changes.position, deltas };
   }
