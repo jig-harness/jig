@@ -4,7 +4,7 @@
 import { execFile } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { devNull, EOL, tmpdir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { Malformed } from "./malformed.ts";
 import { errorName } from "./refusal.ts";
 import { type Checkpoint, checkPoint, Stopped } from "./time.ts";
@@ -33,6 +33,11 @@ function git(
   checkpoint?: Checkpoint,
   input?: string,
 ): Promise<string> {
+  const program = process.env.JIG_CHECKOUT_GIT ?? "/usr/bin/git";
+  if (!isAbsolute(program))
+    return Promise.reject(
+      new Malformed("has no absolute path to the configured Git executable"),
+    );
   const controller = new AbortController();
   const stopped = () => {
     try {
@@ -46,11 +51,11 @@ function git(
   return new Promise((resolve, reject) => {
     let ending: unknown;
     const child = execFile(
-      "git",
+      program,
       args,
       {
         cwd,
-        env,
+        env: { ...env, PATH: "/usr/bin:/bin" },
         timeout: 30_000,
         killSignal: "SIGKILL",
         maxBuffer: 64 << 20,
@@ -254,7 +259,6 @@ export async function checkoutConversions(
       `[core]\n\tattributesFile = ${devNull}\n`,
     );
     const env = {
-      PATH: process.env.PATH,
       GIT_DIR: gitDir,
       GIT_WORK_TREE: worktree,
       GIT_CONFIG_GLOBAL: devNull,
