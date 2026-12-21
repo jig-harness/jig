@@ -23,6 +23,7 @@ import {
   PREV,
   binDir,
   gitCleanEnv,
+  makeStalledSequencerRepo,
   makeUnresolvedMergeRepo,
   writeFixture,
   useDrivePrSuite,
@@ -297,6 +298,30 @@ describe("finish-round.ts", () => {
     expect(r.exitCode).toBe(3);
     expect(r.report.state).toBe("REFUSED_UNCLEAN");
     expect(String(r.report.reason)).toContain("MERGE_HEAD");
+    expect(r.pushed).toBe("");
+  });
+
+  it("refuses a multi-commit cherry-pick concluded at a stop with a bare commit, and pushes nothing", async () => {
+    const repo = makeStalledSequencerRepo(
+      `finish-round-sequencer-${++finishSequence.value}`,
+    );
+    expect(existsSync(join(repo.dir, ".git", "CHERRY_PICK_HEAD"))).toBe(false);
+    expect(existsSync(join(repo.dir, ".git", "sequencer", "todo"))).toBe(true);
+    Bun.spawnSync(
+      [
+        "git",
+        "remote",
+        "add",
+        "origin",
+        "git@github.com:example-org/example-repo.git",
+      ],
+      { cwd: repo.dir, env: gitCleanEnv(), stdout: "pipe", stderr: "pipe" },
+    );
+    const r = await finishRound({ repo });
+    expect(r.exitCode).toBe(3);
+    expect(r.report.state).toBe("REFUSED_UNCLEAN");
+    expect(String(r.report.reason)).toContain("sequencer/todo");
+    expect(String(r.report.reason)).toContain("git cherry-pick --continue");
     expect(r.pushed).toBe("");
   });
 

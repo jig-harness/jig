@@ -1,5 +1,6 @@
 import { bunChildEnv, probeStart } from "../bun-child.ts";
 import { inspectGitOperation } from "./git-operation.ts";
+export { gitOperationAdvice } from "./git-operation.ts";
 export { pidAlive } from "./pid-alive.ts";
 import { armProcessDeadline } from "../process-deadline.ts";
 import { shutdownRequested } from "../cleanup.ts";

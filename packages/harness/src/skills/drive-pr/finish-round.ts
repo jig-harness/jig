@@ -180,6 +180,7 @@ import {
 } from "../../shared/drive/outcome.ts";
 import { threadAwaitsAlert } from "./lib/scanner-sweep-guard.ts";
 import {
+  gitOperationAdvice,
   ciHoldTimeoutSeconds,
   ghCall,
   git,
@@ -1235,7 +1236,7 @@ export async function main(): Promise<number> {
     return done(
       3,
       "REFUSED_UNCLEAN",
-      `an unconcluded git operation is present (${op.marker}) — resolve or abort it (git merge/cherry-pick/revert --abort), then re-run`,
+      `an unconcluded git operation is present (${op.marker}) — conclude or abort it (${gitOperationAdvice(op.marker)}), then re-run`,
     );
   }
 
