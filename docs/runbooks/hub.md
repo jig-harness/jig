@@ -1,7 +1,7 @@
 # Operating the Hub
 
 Use this guide with the [installed Hub procedure](../../packages/hub/README.md)
-on `hub-1.0). The [architecture guide](../architecture/hub.md) explains
+on `hub-1.0`. The [architecture guide](../architecture/hub.md) explains
 which actors can read, launch and publish.
 
 ## Give access
@@ -44,10 +44,13 @@ choose one log configuration in the installed Hub's settings.
   and uncertain writes before assigning replacement work.
 - **Workflow database lost or restored.** Follow
   [Back up and restore](../../packages/hub/README.md#back-up-and-restore).
-  Stop the old coordinator, preserve the current recovery log and run
-  `restore` before `start`. Check the new epoch, authority generation,
-  source bindings and quarantine, then confirm waiting owners. A healthy
-  readiness probe can coexist with quarantine and closed admissions.
+  Stop the old coordinator and preserve the current recovery log. Put the
+  backup at the configured database location, or run `provision` to rebuild
+  the lost database when there is no backup. Run `restore` before `start`.
+  Check the new epoch, authority generation, source bindings and quarantine.
+  Once the Hub is serving, confirm waiting owners and restart dispatchers
+  so they learn the new generation. A healthy readiness probe can coexist
+  with quarantine and closed admissions.
 - **Recovery log irrecoverable.** Follow
   [the lost-log procedure](../../packages/hub/README.md#after-the-recovery-log-is-lost).
   Preserve evidence, exclude earlier writers and reestablish authority from
