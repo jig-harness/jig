@@ -164,6 +164,16 @@ describe("withOwnSettings", () => {
     });
   });
 
+  it("leaves another program's model alone", () => {
+    const codex = {
+      argv: ["codex", "-m", "gpt-6.2-sol", "exec", "--settings", "x"],
+      model: "gpt-6.2-sol",
+      source: "--pass-model: the model sol names",
+      alias: "sol",
+    };
+    expect(withOwnSettings(codex, codex.argv)).toEqual(codex);
+  });
+
   it("keeps the model and takes the final command where nothing else changes", () => {
     const pass = effectivePass(PASS, undefined, () => VIA_ALIAS);
     const argv = [...pass.argv, "--permission-mode", "default"];

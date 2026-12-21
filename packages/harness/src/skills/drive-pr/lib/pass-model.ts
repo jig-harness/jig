@@ -593,14 +593,19 @@ function ownModel(
 
 /**
  * `pass` once its final command `argv` is known (the pass arguments added):
- * where that command chooses its own settings, a model resolved from a
- * family alias goes back to the alias, for Claude Code to resolve under them.
+ * where a Claude Code command chooses its own settings, a model resolved
+ * from a family alias goes back to the alias, for Claude Code to resolve
+ * under them.
  */
 export function withOwnSettings(
   pass: EffectivePass,
   argv: readonly string[],
 ): EffectivePass {
-  if (pass.alias === undefined || !loadsOwnSettings(argv))
+  if (
+    pass.alias === undefined ||
+    harnessOfProgram(argv[0])?.runtime !== PASS_RUNTIME ||
+    !loadsOwnSettings(argv)
+  )
     return { ...pass, argv: [...argv] };
   return {
     argv: withModel(argv, pass.alias),
