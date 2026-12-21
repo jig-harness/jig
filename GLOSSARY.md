@@ -3629,10 +3629,15 @@ make, use the entry's term instead.
   restore must exclude attempts from earlier generations.
 - <a id="source-binding"></a>**Source binding** — the record of who may
   publish to a repository or tracker namespace: people working locally with
-  no hub, or one *hub instance* at an *authority generation*. It lives in a
-  protected, append-only registry repository the source's owner controls,
-  outside every checkout. Publication entry points must verify it before
-  publishing when they integrate the registry. See [who may publish](design/hosted-hub.md#who-may-publish).
+  no hub, or one *hub instance* at an *authority generation*. The hub keeps it
+  in its own store, or, for an owner who wants more protection, reads it from a
+  [binding registry](#binding-registry). Publication entry points must verify it
+  before publishing when they integrate the registry. See [who may publish](design/hosted-hub.md#who-may-publish).
+- <a id="binding-registry"></a>**Binding registry** — a protected Git
+  repository of a source's owner that says which hub works each source. Its
+  history can only grow, and it is outside every checkout and every hub, so a
+  second hub or an old backup reads there that a source is not its own. It is
+  optional. See [tighten security later](packages/hub/README.md#tighten-security-later).
 - <a id="checkpoint"></a>**Checkpoint** — a signed `checkpoint.json` at
   the root of a protected [source-binding](#source-binding) registry. It
   records every subject and the namespace declaration at `atCommit` in

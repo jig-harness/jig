@@ -32,7 +32,7 @@ retention. Neither a read nor replay of an outcome confers new authority.
 | `OP-ID-08` | `host.leave` | S | Signing identity and prior revocation | Directory leave tombstone, `revocation` and `audit` family events and propagation |
 | `OP-ID-09` | `admin.revoke` | S | Admin and host, viewer or token grant | Directory revoke, `revocation` and `audit` family events, block, invalidate tokens and propagate. For a host, also escalate its open work effects in the same entry, keeping their targets |
 | `OP-ID-10` | `policy.sync` | K | Current owner lease, boot and repository policy | Repository policy event, evidence and invalidation under owner fence |
-| `OP-ID-11` | `mode.verify` | R | Protected external mode registry | Verify pinned instance and generation before action |
+| `OP-ID-11` | `mode.verify` | R | Protected external mode registry, or the `source-binding` and `source-owner` event families of the directory | Verify pinned instance and generation before action |
 | `OP-ID-12` | `health.check` | R | Scoped job, breaker, quarantine and freshness state | Return scrubbed health including held scopes and recovery |
 | `OP-ID-12` | `POST /v1/health` | R | Host grant and signature | Return scoped health under the host reply signature |
 | `OP-ID-13` | `viewer.token.manage` | A | Issuer scope, cap, token and grace | Directory issue token and store hash, return raw secret once |
