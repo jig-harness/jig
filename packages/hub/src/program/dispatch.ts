@@ -10,7 +10,7 @@ import {
   UNCONFIRMED,
 } from "../intake/index.ts";
 import type { StoredEnrollment } from "../storage/enrollment-records.ts";
-import type { RecoveredHubStorage } from "../storage/index.ts";
+import type { OfferedWork, RecoveredHubStorage } from "../storage/index.ts";
 import { RefusedCommand } from "./administration-input.ts";
 import { hostChoice, type NoHost, offerToHost } from "./host-choice.ts";
 import {
@@ -22,6 +22,7 @@ import {
   repoName,
   repositorySubject,
   trackerBindingMatchesRepository,
+  trackerIssueWork,
   trackerSubject,
 } from "./issue-offers.ts";
 import {
@@ -49,6 +50,7 @@ export interface IssueName {
 
 /** The command line stops waiting after 30 s. */
 const READ_MS = 20_000;
+const REOFFER_RETRY_MS = 60_000;
 /** A delivery can overtake the read that the offer rests on. */
 const MAX_TRIES = 3;
 
@@ -156,28 +158,28 @@ async function boundRepository(
   return { source, repository };
 }
 
+/** What the Hub knows of the issue after the read, if it may start. */
+function startable(
+  storage: RecoveredHubStorage,
+  { partition, target }: ReturnType<typeof issueWork>["source"],
+) {
+  const { watermark } = storage.captureSourceTarget({ partition, target });
+  const item = storage.sourceItem(partition, target);
+  if (item?.state !== "open")
+    throw new RefusedCommand("closed", "the issue is not open");
+  // The item keeps its last known labels when a read could not see them all.
+  const { issueLabels } = item.families;
+  if (!issueLabels || issueLabels.coverage === "unknown")
+    throw unread("the issue's labels are not all visible");
+  if (item.labels.includes(HOLD_LABEL))
+    throw new RefusedCommand("held", `the issue has the label ${HOLD_LABEL}`);
+  return { title: item.title, watermark };
+}
+
 export function createDispatch(options: DispatchOptions) {
   const { storage, clock, random, inTurn } = options;
 
-  /** What the Hub knows of the issue after the read, if it may start. */
-  function startable(partition: string, target: string) {
-    const { watermark } = storage.captureSourceTarget({ partition, target });
-    const item = storage.sourceItem(partition, target);
-    if (item?.state !== "open")
-      throw new RefusedCommand("closed", "the issue is not open");
-    // The item keeps its last known labels when a read could not see them all.
-    const { issueLabels } = item.families;
-    if (!issueLabels || issueLabels.coverage === "unknown")
-      throw unread("the issue's labels are not all visible");
-    if (item.labels.includes(HOLD_LABEL))
-      throw new RefusedCommand("held", `the issue has the label ${HOLD_LABEL}`);
-    return { title: item.title, watermark };
-  }
-
-  async function offer(
-    { repo, number }: IssueName,
-    sourceAlreadyRead: boolean,
-  ) {
+  async function offer({ repo, number }: IssueName) {
     const { source, repository } = await boundRepository(options.source, repo);
     const issue = issueWork(source.forgeId, repository.repositoryId, number);
     const { partition, target } = issue.source;
@@ -196,15 +198,10 @@ export function createDispatch(options: DispatchOptions) {
 
     for (let tries = 1; ; tries += 1) {
       checkFree();
-      if (!sourceAlreadyRead)
-        checkRead(
-          await source.refresher.refresh(
-            { partition, target },
-            signal,
-            "pickup",
-          ),
-        );
-      const { title, watermark } = startable(partition, target);
+      checkRead(
+        await source.refresher.refresh({ partition, target }, signal, "pickup"),
+      );
+      const { title, watermark } = startable(storage, issue.source);
       if (!base.ok) {
         const reason =
           base.failure.cause ??
@@ -245,8 +242,7 @@ export function createDispatch(options: DispatchOptions) {
     }
   }
 
-  return (issue: IssueName, sourceAlreadyRead = false) =>
-    inTurn(() => offer(issue, sourceAlreadyRead));
+  return (issue: IssueName) => inTurn(() => offer(issue));
 }
 
 export type Dispatch = ReturnType<typeof createDispatch>;
@@ -256,12 +252,9 @@ export async function reofferDispatches(
   options: DispatchOptions,
   source: IssueSource,
   signal: AbortSignal,
-): Promise<void> {
+): Promise<number | null> {
   const { storage, clock, random } = options;
-  const dispatch = createDispatch({ ...options, source });
-  async function reoffer(
-    previous: ReturnType<RecoveredHubStorage["declinedDispatches"]>[number],
-  ) {
+  async function reoffer(previous: OfferedWork) {
     const { repo, workId, target } = previous;
     if (target.targetKind !== "pickup") return;
     const repository = source.repositories.find(
@@ -284,27 +277,93 @@ export async function reofferDispatches(
       stale = !result.ok && result.code === "stale-evidence";
       return result;
     });
-    const sourceTarget = issueWork(
-      source.forgeId,
-      repository.repositoryId,
-      target.itemId,
-    ).source;
-    if (
-      stale &&
-      workId.startsWith(`issue:${source.forgeId}:`) &&
-      storage.readUpToDate(sourceTarget)
-    ) {
-      // A newer source item needs the usual startability and managed base checks.
-      try {
-        await dispatch({ repo, number: target.itemId }, true);
-      } catch (error) {
-        if (!(error instanceof RefusedCommand)) throw error;
-      }
-    }
+    if (stale)
+      await renewDispatch(
+        options,
+        source,
+        repository,
+        repo,
+        workId,
+        target.itemId,
+        signal,
+      );
   }
-  for (const previous of storage.declinedDispatches()) {
-    if (signal.aborted) return;
-    await reoffer(previous);
+  let due = Infinity;
+  for (const { offer, dueAtMs } of storage.declinedDispatches()) {
+    if (signal.aborted) return null;
+    const nowMs = clock.wallMs();
+    if (dueAtMs <= nowMs) await reoffer(offer);
+    due = Math.min(due, dueAtMs > nowMs ? dueAtMs : nowMs + REOFFER_RETRY_MS);
+  }
+  return Number.isFinite(due) ? due : null;
+}
+
+function readDispatchIssue(
+  source: IssueSource,
+  repository: GithubRepository,
+  workId: string,
+  number: string,
+) {
+  const [, tracker, namespace] = workId.split(":");
+  if (tracker === source.forgeId)
+    return issueWork(tracker, repository.repositoryId, number);
+  if (!tracker || !namespace || tracker !== source.linear?.organizationId)
+    return undefined;
+  return trackerIssueWork(tracker, namespace, number, {
+    sourceInstanceId: source.forgeId,
+    repositoryId: repository.repositoryId,
+  });
+}
+
+/** Rebuild an offer whose tracker facts have changed, through normal admission. */
+async function renewDispatch(
+  options: DispatchOptions,
+  source: IssueSource,
+  repository: GithubRepository,
+  repo: string,
+  workId: string,
+  number: string,
+  signal: AbortSignal,
+) {
+  const { storage, random } = options;
+  const issue = readDispatchIssue(source, repository, workId, number);
+  if (
+    !issue ||
+    issue.work.workId !== workId ||
+    !storage.readUpToDate(issue.source)
+  )
+    return;
+  if (!storage.offerObstacle(issue.work).ok) return;
+  try {
+    const [, tracker, team] = workId.split(":");
+    const linear = tracker !== source.forgeId;
+    const { watermark } = linear
+      ? storage.captureSourceTarget(issue.source)
+      : startable(storage, issue.source);
+    const bounded = AbortSignal.any([signal, AbortSignal.timeout(READ_MS)]);
+    if (
+      linear &&
+      (!team ||
+        (await source.linear?.startOf?.(team, number, bounded)) !== "ready")
+    )
+      return;
+    const base = await source.reader.base(repository, bounded);
+    if (!base.ok) return;
+    await offerToHost(options, { repo, workId }, (host, lifetimeMs) =>
+      storage.offerWork({
+        ...pickupTerms(issue, host, {
+          offerId: random(16).toString("hex"),
+          watermark,
+          repo,
+          number,
+          ...base.value,
+        }),
+        lifetimeMs,
+        ...(linear ? { checkTrackerQueue: true } : {}),
+      }),
+    );
+  } catch (error) {
+    if (!(error instanceof RefusedCommand)) throw error;
   }
 }
 

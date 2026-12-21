@@ -476,15 +476,11 @@ export function startPickups(
   const { signal } = stopping;
 
   async function evaluateWaiting(from: IssueSource) {
-    await reofferDispatches(options, from, signal);
+    const retry = await reofferDispatches(options, from, signal);
     const due =
       githubLabel === undefined && linearLabel === undefined
         ? null
         : await evaluate(signal);
-    // A feed request changes presence without recording a decision.
-    const retry = storage.declinedDispatches().length
-      ? clock.wallMs() + RETRY_MS
-      : null;
     return earlier(due, retry);
   }
 

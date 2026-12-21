@@ -393,3 +393,33 @@ test("a dispatcher speaking to a Hub without the route can leave work to expire"
   offers.scratch.advance(600_001);
   expect((await offers.feed.poll(null)).events).toEqual([]);
 });
+
+test("an older dispatcher can let a replacement expire while the explicit dispatch stays due", async () => {
+  await using offers = await openOffers();
+  const { hub, host, feed, scratch } = offers;
+  await offers.join();
+  const second = openHost(scratch, hub, "old-second");
+  await second.join({ ...request, scope: SCOPE, totalSlots: 1 });
+  const other = feedOf(second, hub, scratch);
+  await feed.poll(null);
+  const { offerId } = await offers.dispatch(ISSUE);
+  await other.poll(null);
+  expect(await decline(offers, offerId)).toMatchObject({ status: 200 });
+  await using _scheduler = schedule(offers);
+  await eventually(
+    "the first replacement",
+    async () => (await other.poll(null)).events[0],
+  );
+  await host.restart();
+  await feed.poll(null);
+  scratch.advance(60_001);
+  const next = await eventually(
+    "the offer after replacement expiry",
+    async () => (await feed.poll(null)).events[0],
+    2_000,
+  );
+  expect(next.payload).toMatchObject({
+    workId: WORK_ID,
+    evaluationGeneration: 3,
+  });
+});

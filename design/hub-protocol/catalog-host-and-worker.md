@@ -460,7 +460,8 @@ decline is recorded, including for explicit dispatch, repair and follow-up.
 | Other reasons | The work changes or the host starts a new process. |
 
 A status sample that merely repeats the earlier facts leaves the decline in
-force. A single host can leave work waiting too. A duplicate decline returns
+force. A single host can leave work waiting too. An explicit dispatch stays due if
+a replacement offer expires before a claim. A duplicate decline returns
 its original recorded time. A late decline for a claimed, expired or
 superseded offer leaves the work as it is.
 

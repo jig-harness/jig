@@ -57,7 +57,10 @@ import {
   type WorkOffer,
 } from "./work.ts";
 import { sourceItemOf } from "./work-id.ts";
-import { viewerDispatchOperations } from "./viewer-dispatch.ts";
+import {
+  checkIssueReady,
+  viewerDispatchOperations,
+} from "./viewer-dispatch.ts";
 
 /** One `work.offered` event as the feed sends it. */
 export type OfferedWork = WorkOfferedEvent["payload"];
@@ -86,6 +89,7 @@ export interface OfferTerms
     Omit<CheckedHost, "nowMs">,
     Pick<OfferedWork, "repo" | "actionKind"> {
   readonly lifetimeMs: number;
+  readonly checkTrackerQueue?: true;
   /** The pickup label that a dispatch from the dashboard adds afterwards. */
   readonly addedLabel?: string;
   /** The repository that gets the branch of the attempt. */
@@ -328,7 +332,10 @@ function decide(
   if (!free.ok) return free;
   if (!terms.inputs.every((input) => offerEvidenceMatches(tx, input, true)))
     return refuse("stale-evidence");
-  return recordOffer(tx, terms, targets, nowMs);
+  const issueProblem = terms.checkTrackerQueue
+    ? checkIssueReady(tx, terms)
+    : undefined;
+  return issueProblem ?? recordOffer(tx, terms, targets, nowMs);
 }
 
 function decodeEvent(delta: string, streamSeq: bigint): OfferedWork {
@@ -348,13 +355,29 @@ type Reoffer = Omit<CheckedHost, "nowMs"> & {
   readonly lifetimeMs: number;
 };
 
+// A decline starts a retry of the explicit dispatch. Its last offer can then
+// expire on a dispatcher that never declines. A claim ends this retry.
+const waitingDispatch = sql`o.evaluation=w.evaluation
+  AND o.status IN ('declined','pending','invalidated')
+  AND json_type(o.payload,'$.automatic') IS NULL
+  AND json_type(o.payload,'$.round') IS NULL AND json_type(o.payload,'$.followup') IS NULL
+  AND EXISTS (SELECT 1 FROM offer d WHERE d.p=o.p AND d.work_id=o.work_id
+    AND d.status='declined' AND d.evaluation > COALESCE((
+      SELECT max(evaluation) FROM offer c WHERE c.p=o.p AND c.work_id=o.work_id AND c.status='claimed'
+    ), 0))`;
+
 function declinedOrder(tx: Queries, offerId: string) {
-  return first<{ payload: string; target: string; evaluation: bigint }>(
+  return first<{
+    payload: string;
+    target: string;
+    evaluation: bigint;
+    status: string;
+    expires_ms: bigint;
+  }>(
     tx,
-    sql`SELECT o.payload,w.target,w.evaluation
+    sql`SELECT o.payload,w.target,w.evaluation,o.status,o.expires_ms
       FROM offer o JOIN work_order w USING (p,work_id)
-      WHERE o.p='work' AND o.offer_id=${offerId}
-        AND o.status='declined' AND o.evaluation=w.evaluation`,
+      WHERE o.p='work' AND o.offer_id=${offerId} AND ${waitingDispatch}`,
   );
 }
 
@@ -368,6 +391,11 @@ function replaceDeclined(
   const { workId, evidenceRevision, streamSeq: _, ...original } = previous;
   const row = declinedOrder(tx, previous.offerId);
   if (!row) return refuse("stale-evidence");
+  if (
+    row.status === "pending" &&
+    storedInteger(row.expires_ms, "offer expiry") > nowMs
+  )
+    return refuse("already-offered");
   if (quarantined(tx, nowMs)) return refuse("quarantine-active");
   const host = { ...input, nowMs };
   if (!hostGrantMatches(tx, "work", host)) return refuse("grant-unavailable");
@@ -465,20 +493,29 @@ export function offerOperations(
     },
 
     /** Explicit dispatches have no label or duty loop to make their next offer. */
-    declinedDispatches(): readonly OfferedWork[] {
+    declinedDispatches() {
       return readQuery(() =>
         read
-          .all<{ delta: string; stream_seq: bigint }>(
-            sql`SELECT s.delta,s.stream_seq FROM offer o
-          JOIN work_order w USING (p,work_id)
-          JOIN stream_delta s ON s.p=o.p AND s.audience='dispatcher'
-            AND s.binding=o.host_id AND s.revision=o.evaluation AND json_extract(s.delta,'$.offerId')=o.offer_id
-          WHERE o.p='work' AND o.status='declined' AND o.evaluation=w.evaluation
-            AND json_type(o.payload,'$.automatic') IS NULL
-            AND json_type(o.payload,'$.round') IS NULL AND json_type(o.payload,'$.followup') IS NULL
-          ORDER BY s.stream_seq`,
+          .all<{
+            delta: string;
+            stream_seq: bigint;
+            status: string;
+            expires_ms: bigint;
+          }>(
+            sql`SELECT s.delta,s.stream_seq,o.status,o.expires_ms FROM offer o
+            JOIN work_order w USING (p,work_id)
+            JOIN stream_delta s ON s.p=o.p AND s.audience='dispatcher'
+              AND s.binding=o.host_id AND s.revision=o.evaluation
+              AND json_extract(s.delta,'$.offerId')=o.offer_id
+            WHERE o.p='work' AND ${waitingDispatch} ORDER BY s.stream_seq`,
           )
-          .map(({ delta, stream_seq }) => decodeEvent(delta, stream_seq)),
+          .map(({ delta, stream_seq, status, expires_ms }) => ({
+            offer: decodeEvent(delta, stream_seq),
+            dueAtMs:
+              status === "pending"
+                ? storedInteger(expires_ms, "offer expiry")
+                : 0,
+          })),
       );
     },
 

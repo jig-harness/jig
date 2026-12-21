@@ -149,10 +149,10 @@ function checkTrackerQueue({ workflow, assignee, presence }: SourceItemView) {
   return undefined;
 }
 
-function checkIssueReady(
+export function checkIssueReady(
   tx: Queries,
   terms: OfferTerms,
-  expectedEvidenceRevision: number,
+  expectedEvidenceRevision?: number,
 ): Extract<Decision, { ok: false }> | undefined {
   const [input] = terms.inputs;
   if (!input) return refuse("stale-evidence");
@@ -162,10 +162,12 @@ function checkIssueReady(
   );
   if (!item || item.repositoryId !== terms.publishTo.repositoryId)
     return refuse("not-found");
-  if (
-    currentEvidenceRevision(tx, terms.workId, item.evidenceRevision) !==
-    expectedEvidenceRevision
-  )
+  const evidence = currentEvidenceRevision(
+    tx,
+    terms.workId,
+    item.evidenceRevision,
+  );
+  if ((expectedEvidenceRevision ?? evidence) !== evidence)
     return refuse("stale-revision");
   const tracked =
     input.partition !== trackerPartition(terms.publishTo.sourceInstanceId);
@@ -177,12 +179,13 @@ function checkIssueReady(
   if (!blockedBy || blockedBy.coverage === "unknown")
     return refuse("work-unavailable");
   if (pickupBlocked(tx, terms.inputs)) return refuse("effect-forbidden");
-  if (tracked) {
-    const unavailable = checkTrackerQueue(item);
-    if (unavailable) return unavailable;
-  }
-  if (!offerEvidenceMatches(tx, input, true)) return refuse("stale-evidence");
-  return undefined;
+  const queueProblem = tracked ? checkTrackerQueue(item) : undefined;
+  return (
+    queueProblem ??
+    (offerEvidenceMatches(tx, input, true)
+      ? undefined
+      : refuse("stale-evidence"))
+  );
 }
 
 function knownBaseFromOffers(
