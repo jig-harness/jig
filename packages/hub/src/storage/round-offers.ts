@@ -30,7 +30,7 @@ import {
   quarantined,
 } from "./records.ts";
 import type { RecoveryMutation } from "./recovered.ts";
-import type { HeldSources } from "./source-bindings.ts";
+import { type HeldSources, sourceIds } from "./source-bindings.ts";
 import { latestWatermark } from "./source-reads.ts";
 import { targetKey, insertOffer, offerBody } from "./work.ts";
 import { sourceItemOf } from "./work-id.ts";
@@ -74,7 +74,7 @@ function decide(
     repositoryId,
     ref: `refs/heads/${branch}`,
   } as const;
-  if (held(tx, [repositoryId])) return refuse("recovery-paused");
+  if (held(tx, sourceIds([target]))) return refuse("recovery-paused");
   const { kind, id } = targetKey(target);
   if (
     first(

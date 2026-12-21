@@ -30,7 +30,7 @@ import {
   quarantined,
 } from "./records.ts";
 import type { RecoveryMutation } from "./recovered.ts";
-import type { HeldSources } from "./source-bindings.ts";
+import { type HeldSources, sourceId, sourceIds } from "./source-bindings.ts";
 import { latestWatermark } from "./source-reads.ts";
 import { insertOffer, offerBody, targetKey } from "./work.ts";
 import { sourceItemOf } from "./work-id.ts";
@@ -68,7 +68,7 @@ function decide(
   const { prNumber, mergeSha, issue } = followup;
   const [, sourceInstanceId = "", workspaceId = "", itemId = ""] =
     issue.split(":");
-  const [, , repositoryId = ""] = workId.split(":");
+  const [, forgeId = "", repositoryId = ""] = workId.split(":");
   // The same target as an attempt on the issue, so the two never overlap.
   const target = {
     kind: "tracker-assignment",
@@ -76,7 +76,8 @@ function decide(
     workspaceId,
     itemId,
   } as const;
-  if (held(tx, [workspaceId, repositoryId])) return refuse("recovery-paused");
+  if (held(tx, [...sourceIds([target]), sourceId(forgeId, repositoryId)]))
+    return refuse("recovery-paused");
   const { kind, id } = targetKey(target);
   if (
     first(
