@@ -8,7 +8,8 @@
   within 25 minutes of expiring without renewal (detecting a dead timer at least
   20 minutes before expiry).
 - When Web Push is enabled, viewers with `health.read` for an affected GitHub
-  owner receive one lock-screen-safe alarm notice on failure or a dead timer,
+  owner receive one lock-screen-safe alarm notice when renewals keep failing (35
+  minutes or less left on the token) or the timer is dead,
   and one all-clear notice after recovery without restarting the Hub. Existing
   Web Push subscriptions enable "A GitHub token renewal fails or recovers" on
   the Account page; new subscriptions include it by default.

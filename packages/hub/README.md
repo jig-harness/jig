@@ -2388,13 +2388,17 @@ A renewal run writes a non-secret status file beside each token,
 `checkedAt`, `endsAt` and, on failure, `reason`. A renewal that fails also
 prints `github-token-renewal-failed` with the installation, the file, the
 reason and `currentTokenEndsAt`, and the unit counts as failed. The other files
-are renewed all the same, those of other installations too.
+are renewed all the same, those of other installations too. A status file that
+cannot be written prints `github-token-status-not-written` and fails the unit,
+but the token is renewed.
 
 The Hub reads each configured GitHub owner's token expiry and `<file>.status.json`
 and reports them per owner on Relay's Health page (`tokenRenewals`, requested
-with `X-Jig-Token-Renewals: 1`). An alarm is raised immediately on a failed
-renewal or an unreadable token or status file, and also when a renewed token
-reaches 25 minutes before its end without a fresh renewal (so a stopped timer
+with `X-Jig-Token-Renewals: 1`). Health shows a failed renewal at once. The
+alarm follows when the token has 35 minutes or less left, so with a run every
+ten minutes one failed run sends nothing and the second in a row does. An
+unreadable token or status file raises it immediately, and so does a renewed
+token that reaches 25 minutes before its end without a fresh renewal (so a stopped timer
 raises the alarm at least 20 minutes before the token ends). When Web Push is
 enabled on the Hub, viewers with `health.read` for that owner receive one
 lock-screen-safe alarm notice; repeated failures send no duplicate. Once

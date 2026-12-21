@@ -10,7 +10,13 @@
 //    Hub restart clears Health and sends ONE all-clear notice.
 import { strict as assert } from "node:assert";
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createRegistry } from "../../packages/hub/src/core/breaker-registry.ts";
@@ -336,7 +342,25 @@ test("drill: stand-in GitHub revokes access -> Health + one Web Push alarm -> re
   expect(received.bob).toEqual([]);
   expect(received.carol).toEqual([]);
 
-  // Stand-in GitHub takes away access for owner 10 only.
+  // One run that fails with most of the hour left shows on Health, but sends
+  // nothing, and neither does the next good run: a flapping network is quiet.
+  issuer.refuses = 500;
+  issuer.refusing = "4711";
+  for (let flap = 0; flap < 2; flap += 1) {
+    issuer.refuses = 500;
+    expectSpawnExit(await renewer.renew(), 1);
+    expect((await health(asAlice)).tokenRenewals).toMatchObject([
+      { ownerId: "10", state: "failed", reason: "GitHub answered 500" },
+    ]);
+    await pushOf(hub).flush();
+    issuer.refuses = undefined;
+    expectSpawnExit(await renewer.renew(), 0);
+    await pushOf(hub).flush();
+  }
+  expect(received.alice).toEqual([]);
+
+  // Stand-in GitHub takes away access for owner 10 only, for several runs.
+  scratch.advance(27 * MINUTE);
   issuer.refuses = 403;
   issuer.refusing = "4711";
   expectSpawnExit(await renewer.renew(), 1);
@@ -538,6 +562,21 @@ test("edge cases: static PAT omitted, superseded failure cleared, separate regis
     },
   ]);
 
+  // A fresh failure of the other file, too early to alarm, hides no alarm.
+  writeFileSync(
+    `${tokenFile}.status.json`,
+    JSON.stringify({
+      ok: false,
+      checkedAt: Temporal.Instant.fromEpochMilliseconds(now).toString(),
+      endsAt: newerEnd.toString(),
+      reason: "GitHub answered 500",
+    }),
+    { mode: 0o600 },
+  );
+  expect(inspectTokenRenewals(cfg, now)).toMatchObject([
+    { ownerId: "10", state: "failed", alarmed: true },
+  ]);
+
   // Corrupt status file raises failed state.
   writeFileSync(`${registryFile}.status.json`, "{bad json", { mode: 0o600 });
   expect(inspectTokenRenewals(cfg, now)).toMatchObject([
@@ -604,6 +643,7 @@ test("regressions: static PAT recovery, stale alarm drop after outage, and separ
   await pushOf(hub).flush();
   expect(received.alice).toEqual([]);
 
+  scratch.advance(27 * MINUTE);
   // 1. Token alarm + work event ready in the same flush must NOT collapse into one mixed notice.
   issuer.refuses = 403;
   issuer.refusing = "4711";
@@ -652,8 +692,15 @@ test("regressions: static PAT recovery, stale alarm drop after outage, and separ
     path: "/#health",
   });
 
-  // 4. Sidecar write failure after replacing token must fail the renewal command.
+  // 4. A status that cannot be written leaves the renewal itself done and
+  // reported as done. The run still fails, so that systemd names it.
   rmSync(`${widgetTokenFile}.status.json`);
   mkdirSync(`${widgetTokenFile}.status.json`);
-  expectSpawnExit(await renewer.renew(), 1);
+  const before = readFileSync(widgetTokenFile, "utf8");
+  const ran = await renewer.renew();
+  expectSpawnExit(ran, 1);
+  expect(readFileSync(widgetTokenFile, "utf8")).not.toBe(before);
+  expect(ran.stdout.match(/"github-token-renewed"/g)).toHaveLength(2);
+  expect(ran.stderr).toContain("github-token-status-not-written");
+  expect(ran.stderr).not.toContain("github-token-renewal-failed");
 }, 30_000);

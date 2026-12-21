@@ -44,6 +44,11 @@ export const endsWithin = (
  * 20 minutes before expiry, with margin for sweep intervals and retries). */
 export const TOKEN_ALARM_LEAD_MS = 25 * 60_000;
 
+/** A failed run is shown at once, but raises the alarm only when the token has
+ * this long left. With a run every ten minutes one failure stays quiet, and the
+ * second in a row raises the alarm. */
+export const TOKEN_FAILURE_LEAD_MS = 35 * 60_000;
+
 /** The result written beside a renewed token file. Holds no secret. */
 export interface TokenRenewalStatus {
   readonly ok: boolean;

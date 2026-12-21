@@ -8,6 +8,7 @@ import {
   parseToken,
   parseTokenRenewalStatus,
   TOKEN_ALARM_LEAD_MS,
+  TOKEN_FAILURE_LEAD_MS,
   type TokenRenewalStatus,
   tokenStatusFile,
 } from "@jig/protocol/token-file";
@@ -120,7 +121,7 @@ function evaluateExpiring(
       checkedAtMs,
       endsAtMs,
       reason: status.reason ?? "Token renewal failed",
-      alarmed: true,
+      alarmed: endsAtMs - nowMs <= TOKEN_FAILURE_LEAD_MS,
     };
   }
   if (endsAtMs - nowMs <= leadMs) {
@@ -216,6 +217,7 @@ export function inspectTokenRenewals(
       ownerId,
       owner,
       ...summary,
+      alarmed: readings.some(({ alarmed }) => alarmed),
       repositoryIds: owned.map(({ repositoryId }) => repositoryId),
       repoIds: owned.map((repo) => `${repo.owner}/${repo.name}`.toLowerCase()),
     });
