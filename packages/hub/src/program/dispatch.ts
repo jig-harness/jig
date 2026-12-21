@@ -259,10 +259,11 @@ export async function reofferDispatches(
 ): Promise<void> {
   const { storage, clock, random } = options;
   const dispatch = createDispatch({ ...options, source });
-  for (const previous of storage.declinedDispatches()) {
-    if (signal.aborted) return;
+  async function reoffer(
+    previous: ReturnType<RecoveredHubStorage["declinedDispatches"]>[number],
+  ) {
     const { repo, workId, target } = previous;
-    if (target.targetKind !== "pickup") continue;
+    if (target.targetKind !== "pickup") return;
     const repository = source.repositories.find(
       (candidate) => repoName(candidate) === repo,
     );
@@ -270,8 +271,8 @@ export async function reofferDispatches(
       !repository ||
       !hostChoice(storage, clock.wallMs()).pick(repo, undefined, workId).host
     )
-      continue;
-    if (!(await stillBound(source, repository, workId))) continue;
+      return;
+    if (!(await stillBound(source, repository, workId))) return;
     let stale = false;
     await offerToHost(options, { repo, workId }, async (host, lifetimeMs) => {
       const result = await storage.reofferDispatch({
@@ -300,6 +301,10 @@ export async function reofferDispatches(
         if (!(error instanceof RefusedCommand)) throw error;
       }
     }
+  }
+  for (const previous of storage.declinedDispatches()) {
+    if (signal.aborted) return;
+    await reoffer(previous);
   }
 }
 

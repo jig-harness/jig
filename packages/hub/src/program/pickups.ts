@@ -442,12 +442,14 @@ export function createPickups(options: PickupOptions) {
     const { dueAtMs, failed } = await decide(choice, { ...before, bases });
     const again =
       unsure || failed || choice.awaited ? clock.wallMs() + RETRY_MS : null;
-    return dueAtMs === null || again === null
-      ? (dueAtMs ?? again)
-      : Math.min(dueAtMs, again);
+    return earlier(dueAtMs, again);
   }
 
   return { evaluate };
+}
+
+function earlier(due: number | null, retry: number | null): number | null {
+  return due === null || retry === null ? (due ?? retry) : Math.min(due, retry);
 }
 
 /** Evaluate after every decision of the Hub and at each stored deadline, until
@@ -473,6 +475,19 @@ export function startPickups(
   const stopping = new AbortController();
   const { signal } = stopping;
 
+  async function evaluateWaiting(from: IssueSource) {
+    await reofferDispatches(options, from, signal);
+    const due =
+      githubLabel === undefined && linearLabel === undefined
+        ? null
+        : await evaluate(signal);
+    // A feed request changes presence without recording a decision.
+    const retry = storage.declinedDispatches().length
+      ? clock.wallMs() + RETRY_MS
+      : null;
+    return earlier(due, retry);
+  }
+
   async function run(from: IssueSource): Promise<void> {
     let seen: number | undefined;
     let dueAtMs: number | null = null;
@@ -485,19 +500,7 @@ export function startPickups(
         ) {
           // Read before the evaluation, so one made during it counts as new.
           seen = decisions;
-          await reofferDispatches(options, from, signal);
-          const due =
-            githubLabel === undefined && linearLabel === undefined
-              ? null
-              : await evaluate(signal);
-          // A feed request changes presence without recording a decision.
-          const retry = storage.declinedDispatches().length
-            ? clock.wallMs() + RETRY_MS
-            : null;
-          dueAtMs =
-            due === null || retry === null
-              ? (due ?? retry)
-              : Math.min(due, retry);
+          dueAtMs = await evaluateWaiting(from);
         }
       } catch {
         dueAtMs = clock.wallMs() + RETRY_MS;

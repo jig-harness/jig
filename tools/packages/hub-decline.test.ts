@@ -171,6 +171,12 @@ test("an explicit decline hands off before expiry and only the other host can cl
     await claim({ ...offers, host: second }, next, "second-lease"),
   ).toMatchObject({ ok: true });
   expect((await feed.poll(null)).events).toEqual([]);
+  const hostId = offers.host.state.current().hostId;
+  expect(
+    hostChoice(hub.hub, scratch.clock.now()).pick(ISSUE.repo, hostId, WORK_ID),
+  ).toMatchObject({
+    host: { hostId },
+  });
 });
 
 test("late declines leave expired and claimed offers alone", async () => {

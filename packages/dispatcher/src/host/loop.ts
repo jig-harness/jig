@@ -210,29 +210,28 @@ export async function runHost(
     }
   }
 
+  async function takeOne(offer: Offer): Promise<boolean> {
+    const answer = await attempts.take(offer);
+    const free = seats.open();
+    const refusal =
+      typeof answer === "object" && "reason" in answer ? answer : undefined;
+    const taken = refusal ? await decline(offer, refusal) : answer;
+    if (taken === "refused-for-now") return true;
+    if (taken === "no-runner") {
+      missed ??= refusal?.reason === "draining" ? {} : { unless: free };
+      return false;
+    }
+    considered.add(offer.offerId);
+    if (typeof taken === "object" && "ended" in taken) void keepTrack(taken);
+    return false;
+  }
+
   async function takeFrom(offers: readonly Offer[]) {
     let isRefusedForNow = false;
     try {
       for (const offer of offers) {
         if (ending.aborted) break;
-        const answer = await attempts.take(offer);
-        const free = seats.open();
-        const retryWithRoom =
-          free === "" ||
-          (typeof answer === "object" &&
-            "reason" in answer &&
-            answer.reason === "draining");
-        const taken =
-          typeof answer === "object" && "reason" in answer
-            ? await decline(offer, answer)
-            : answer;
-        if (taken === "no-runner")
-          missed ??= retryWithRoom ? {} : { unless: free };
-        else if (taken === "refused-for-now") isRefusedForNow = true;
-        else {
-          considered.add(offer.offerId);
-          if (taken !== "refused") void keepTrack(taken);
-        }
+        isRefusedForNow = (await takeOne(offer)) || isRefusedForNow;
       }
       if (isRefusedForNow) {
         missed = {};
