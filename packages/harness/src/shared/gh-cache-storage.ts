@@ -91,8 +91,11 @@ export function writeJsonFile(
     writeFileSync(tmp, JSON.stringify(value), { mode: 0o600 });
     renameWithRetry(tmp, file);
     prune(dir, limit);
-  } catch {
-    // Best-effort: a cache that cannot be written costs a re-read, no more.
+  } catch (error) {
+    swallow(
+      error,
+      "could not write the GitHub cache entry, so it may be read again",
+    );
   }
 }
 

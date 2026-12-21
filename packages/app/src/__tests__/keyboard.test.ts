@@ -59,6 +59,7 @@ function page(
       },
       open: (href) => said.push(`open ${href}`),
       find: () => said.push("find"),
+      pickEpic: () => said.push("epic") > 0,
     },
     letters,
     end.signal,
@@ -126,6 +127,14 @@ test("an item on its own page keeps the rows behind it, and Escape leads back", 
   expect(said).toEqual(["find", "back"]);
   end.abort();
   expect(page("split").press("Escape")).toBe(false);
+});
+
+test("e opens the menu of epics where the list is", () => {
+  const { said, press, end } = page();
+  expect(press("e")).toBe(true);
+  end.abort();
+  expect(page("detail").press("e")).toBe(false);
+  expect(said).toEqual(["epic"]);
 });
 
 test("g names the pages that are there and waits for one letter", () => {

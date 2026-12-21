@@ -357,6 +357,18 @@ branch knows it.
 |-------|------|---------|---------|------------|
 | `pull_requests.publish.protected_paths` | list of path globs | none (fixed list alone) | dispatch | Additional paths that ask for the host owner's approval before the hosted Hub's publisher pushes or opens a pull request |
 
+In the hosted Hub's publisher and dashboard merge lists, a quoted glob
+starting with `!` excludes matching regular files from configured protection.
+Exclusions take precedence over other configured globs regardless of order.
+For example, pair `"service/**"` with `"!service/**/*.md"` to exempt
+ordinary Markdown files in that directory. Fixed paths such as
+`.github/**`, `.config/**`, `CODEOWNERS` and checked-in hooks retain their
+protection. Exclusions require plain repository-relative paths and evidence
+of regular file modes. Dashboard merge keeps both rename paths under the
+positive globs. The publisher checks the old and new paths as separate
+changes, with the mode at each path. The legacy
+delegated-merge reader on `main` does not apply these exclusions.
+
 ### Delegated merge
 
 Delegated merge, where the dispatcher merges an eligible pull request through

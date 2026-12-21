@@ -28,6 +28,7 @@ import {
 } from "./queue.ts";
 import { displayHost, visibleHosts } from "./query.ts";
 import { priorityName, recordId } from "./record-presentation.ts";
+import { repoName } from "./repo.ts";
 import { relayHref } from "./routes.ts";
 
 /** A longer list is cut, and says so: the page has a search to find the rest. */
@@ -422,7 +423,9 @@ export class QueueView {
       h(
         "div",
         "rq-issue",
-        h("code", "", `${row.repoId} ${recordId(row)}`),
+        repoName(row.repoId, true),
+        " ",
+        h("code", "", recordId(row)),
         priorityTag(row),
         h("h3", "", title),
       ),

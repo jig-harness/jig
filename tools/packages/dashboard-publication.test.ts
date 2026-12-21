@@ -134,7 +134,7 @@ async function openWorld() {
   };
 }
 
-test("Work accepts a desktop decision and the signed host feed leads to one exact push and draft", async () => {
+test("Work accepts a phone decision and the signed host feed leads to one exact push and draft", async () => {
   await using world = await openWorld();
   await using scratch = publisherScratch();
   const baseBranch = "hub-1.0";
@@ -240,10 +240,10 @@ test("Work accepts a desktop decision and the signed host feed leads to one exac
     world.sameOrigin(true);
     await world.waitForViewer();
     world.desktop(false);
-    await expect(world.decide(approval)).rejects.toMatchObject({
-      code: "effect-forbidden",
-    });
-    world.desktop(true);
+    expect(await world.show()).toMatchObject({ canApprove: true });
+    await expect(
+      world.decide({ ...approval, protectedFilesRead: false }),
+    ).rejects.toMatchObject({ code: "effect-forbidden" });
     await expect(
       world.decide({ ...approval, digest: digestOf("old result") }),
     ).rejects.toMatchObject({ code: "stale-revision" });

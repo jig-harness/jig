@@ -3,13 +3,9 @@
 @import "./account.css";
 @import "./picker.css";
 @import "./prose.css";
-
-@font-face {
-  font-family: Manrope;
-  src: url("./manrope.ttf") format("truetype");
-  font-weight: 200 800;
-  font-display: swap;
-}
+@import "./repo.css";
+@import "./epic-picker.css";
+@import "./font.css";
 
 :root {
   color-scheme: dark;

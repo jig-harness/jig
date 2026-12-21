@@ -1062,7 +1062,10 @@ file, only the fixed list applies; when `.config/jig.yaml` is missing, a
 symlink, unreadable or malformed, every changed file is protected. The policy is
 checked again right before an unasked write.
 `pull_requests.merge.protected_paths` guards merges only and does not gate
-publishing. `"approval": false` in the settings turns every wait off.
+publishing. In either list, a quoted leading `!` excludes matching regular
+files from the configured globs. Fixed protections and paths without reliable
+regular-file evidence stay protected. `"approval": false` in the publisher's
+settings turns every publishing wait off.
 
 On the host, these commands show and approve what waits:
 
@@ -1100,9 +1103,10 @@ a recorded approval if a dispatcher leaves the list.
 The viewer needs a human dashboard sign-in with `work.read` and
 `work.operate` scoped to the repository.
 
-Publishing protected paths from Work requires a computer. A result with too
-many files or too much title or body text still goes through the host's
-`approve` command.
+You can publish a result that changes protected paths from Work on a phone or
+computer. The paths appear above **Publish result that changes protected
+paths**. A result with too many files or too much title or body text still
+goes through the host's `approve` command.
 
 While an attempt waits, the host keeps its lease, and the attempt counts toward
 [the host's limit](#several-agents-at-once):
@@ -1173,8 +1177,10 @@ head as it was, the Hub offers no more and [Work](#follow-the-work) says that a
 person takes over. A round counts once it was claimed, also when its host
 stopped. A commit that someone else pushes lifts the second limit.
 
-A round replies and leaves the threads open. It also resolves the threads it
-fixed in each repository that `resolveThreads` in `publisher.json` names:
+In repositories named by `resolveThreads` in `publisher.json`, the publisher
+resolves a thread when the round reports it as fixed, the fix is on the branch,
+and the round has replied. A thread that was only answered, declined, or left
+for a person stays open.
 
 ```json
 {

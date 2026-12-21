@@ -38,7 +38,7 @@ function round(dispositions: Readonly<Record<string, string>>): Proposal {
     threadId,
     threadRevision: 1,
     body: "Said it.",
-    resolve: true,
+    ...(threadId === "one" ? {} : { resolve: threadId !== "four" }),
   }));
   const patch = measured("patch", "a patch");
   return {
@@ -59,12 +59,20 @@ function round(dispositions: Readonly<Record<string, string>>): Proposal {
 test("only a thread that the round fixed is resolved, whatever it asks for", () => {
   const { replies } = readRound(
     claim,
-    round({ one: "fixed", two: "replied", three: "needs-human" }),
+    round({
+      one: "fixed",
+      two: "replied",
+      three: "needs-human",
+      four: "fixed",
+      five: "deferred",
+    }),
     directory,
   );
   expect(replies.map(({ threadId, resolve }) => [threadId, resolve])).toEqual([
     ["one", true],
     ["two", false],
     ["three", false],
+    ["four", false],
+    ["five", false],
   ]);
 });
