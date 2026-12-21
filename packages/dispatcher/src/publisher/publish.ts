@@ -58,6 +58,7 @@ import {
   type TrackerWrite,
   type Waiting,
 } from "./publications.ts";
+import type { Measured } from "../host/usage.ts";
 import { proposalResult, terminalResult } from "./results.ts";
 import { type PublisherSettings, tokenUse } from "./settings.ts";
 import { githubThreads, type ThreadPlace, type Written } from "./threads.ts";
@@ -123,6 +124,8 @@ export interface ResumeRequest {
 
 export interface PublishRequest extends ResumeRequest {
   readonly executionMeta?: NonNullable<WorkResult["executionMeta"]>;
+  /** What the attempt used, for each of its reports. */
+  readonly measured?: Measured | undefined;
   readonly proposal: Proposal;
   /** Where the harness left the files the proposal names. */
   readonly files: string;
@@ -133,7 +136,7 @@ const RETRY_MS = 5_000;
 const LOOKS = 5;
 
 type CloseRequest = Pick<ResumeRequest, "claim" | "signal"> &
-  Pick<PublishRequest, "executionMeta">;
+  Pick<PublishRequest, "executionMeta" | "measured">;
 
 export function createPublisher(options: PublisherOptions) {
   const { instanceId, directory, settings, effects, now, sleep } = options;
@@ -752,7 +755,7 @@ export function createPublisher(options: PublisherOptions) {
 
   /** Close the attempt at the hub. An attempt that is over stays as it is. */
   async function close(
-    request: Pick<PublishRequest, "claim" | "executionMeta">,
+    request: Pick<PublishRequest, "claim" | "executionMeta" | "measured">,
     pause: Work["pause"],
     ended: EndedAt,
   ) {

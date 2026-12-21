@@ -436,6 +436,18 @@ blanks the value in what it passes on from standard error. If it finds the
 value in a result or artifact it discards the attempt's output and refuses
 the proposal. It also refuses usage that names the value as a model.
 
+**What an attempt used.** A dispatcher names a file in `JIG_ATTEMPT_USAGE`, and
+the harness keeps in it what the agent's program says it used: input without
+cached tokens, cache reads and writes, output with its reasoning, calls, turns
+and the model that answered. It writes after each answer, so the file is there
+when the attempt fails, is stopped or is killed. The dispatcher reports it with
+the attempt's results, or on its own once a stopped attempt's lease is back. A
+count that the program does not state is left out, never 0, and `coverage`
+says `partial` when something can be missing: the run was stopped, or OpenCode
+started a sub-agent, whose usage it does not print. Antigravity states no
+number of calls. For OpenCode and Antigravity the model is the one that the
+order names.
+
 What this does not close: the agent can read its own model sign-in, as any
 program can that uses one. It can send it only to the model's host, but could
 disguise it in a proposal. The harness does not look at what the agent sends to

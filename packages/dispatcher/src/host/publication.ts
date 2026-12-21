@@ -3,6 +3,7 @@
 // go through ONE ledger with one journal, so each is made at most once whatever
 // ends this process.
 import type { WorkPublicationApprovedEvent } from "@jig/protocol/contract";
+import { HubRefusal } from "@jig/protocol/enrollment-failure";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { hubEffects } from "../effects/hub.ts";
@@ -22,7 +23,7 @@ import {
 import { LinearRateLimited, Unanswered } from "../publisher/problem.ts";
 import type { PublicationClaim } from "../publisher/proposal.ts";
 import { publisherDirectory } from "../publisher/publications.ts";
-import { hubResults } from "../publisher/results.ts";
+import { hubResults, measuredResult } from "../publisher/results.ts";
 import {
   checkTokens,
   readSettings,
@@ -42,7 +43,10 @@ import {
 import { ProgramFailed, ToolFailed } from "./process.ts";
 import { roundOf } from "./round.ts";
 
-type Recovery = Omit<Finished, "answer" | "files" | "executionMeta">;
+type Recovery = Omit<
+  Finished,
+  "answer" | "files" | "executionMeta" | "measured"
+>;
 type Held = Pick<Recovery, "offer" | "grant">;
 export type ResumePublication = (
   held: Held,
@@ -52,6 +56,7 @@ type Effects = Pick<
   HostPorts,
   | "ledger"
   | "finish"
+  | "measure"
   | "refuses"
   | "conflictRefusal"
   | "over"
@@ -176,6 +181,7 @@ export function hostEffects(
         log("recovery-failed", { workId, attempt, effectKind, reason });
       }
   }
+  const report = hubResults(hub.client, hub.self);
   const publisher = createPublisher({
     instanceId,
     directory: publisherDirectory(state),
@@ -194,7 +200,7 @@ export function hostEffects(
           : { state: "not-started", code: "hub-unreachable", reported: false };
       },
     },
-    report: hubResults(hub.client, hub.self),
+    report,
     dashboardDecision: (prepared) => decisions.get(keyOf(prepared)),
     now,
     sleep,
@@ -375,6 +381,15 @@ export function hostEffects(
       approvalWaiters.delete(key);
       publisher.over({ workId, attempt });
     },
+    async measure(grant, measured) {
+      try {
+        await report(measuredResult(grant, measured));
+      } catch (error) {
+        // The attempt had closed with a report of its own.
+        if (!(error instanceof HubRefusal) || error.code !== "key-reused")
+          throw error;
+      }
+    },
     async finish(finished) {
       const claim = claimOf(finished);
       if (!claim) return;
@@ -382,6 +397,7 @@ export function hostEffects(
         answer,
         grant,
         executionMeta,
+        measured,
         files,
         signal,
         obstacle,
@@ -395,6 +411,7 @@ export function hostEffects(
               claim,
               proposal: answer.proposal,
               ...(executionMeta ? { executionMeta } : {}),
+              measured,
               files,
               lease: () => grant,
               obstacle,
@@ -407,6 +424,7 @@ export function hostEffects(
                 claim,
                 signal,
                 ...(executionMeta ? { executionMeta } : {}),
+                measured,
               },
               whyNothing(answer),
             );

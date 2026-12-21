@@ -133,6 +133,21 @@ describe.skipIf(noIsolation)("the dispatcher's loop", () => {
             patchDigest: digestOfText(PATCH),
           },
         },
+        measured: {
+          usage: {
+            inputTokens: 120,
+            outputTokens: 30,
+            cachedInputTokens: 7,
+            tokenBreakdown: [
+              { provider: "anthropic", model: "claude-sonnet-5-5" },
+            ],
+          },
+          runEvidence: {
+            runId: expect.stringMatching(/^run:./),
+            stage: "pickup.execute",
+            coverage: "complete",
+          },
+        },
       });
       // The base commit's content, not the branch's later one.
       expect(
@@ -153,12 +168,13 @@ describe.skipIf(noIsolation)("the dispatcher's loop", () => {
   test(
     "work the Hub stops is ended at once, and its lease given back",
     async () => {
-      planAgent(suite, STAYS);
+      planAgent(suite, { ...STAYS, saysFirst: USAGE_LINE });
       await using world = await openExecutionHost(suite, "stop");
       const loop = world.start();
       await loop.event("following");
       await world.offer();
       const { sleep } = await agentEvent(suite, "staying");
+      await eventually("its usage", world.hasUsage);
       await world.hub.hub.recordWorkControl({
         requestId: "control",
         target: "work",
@@ -182,6 +198,18 @@ describe.skipIf(noIsolation)("the dispatcher's loop", () => {
       expect(isSleeping(sleep)).toBe(false);
       expect(terminalOf(world)).toEqual(["released:stopped"]);
       expect(world.calls().map(({ call }) => call)).not.toContain("finish");
+      // What it used until then is told once its lease is back.
+      await eventually("its measure", () =>
+        world.calls().some(({ call }) => call === "measure"),
+      );
+      expect(world.calls().at(-1)).toMatchObject({
+        call: "measure",
+        attempt: 1,
+        measured: {
+          usage: { inputTokens: 120, outputTokens: 30 },
+          runEvidence: { coverage: "partial" },
+        },
+      });
     },
     SLOW,
   );

@@ -33,6 +33,7 @@ import {
 } from "./refusal.ts";
 import { type Fields, fields, parseJson } from "./shape.ts";
 import { now } from "./time.ts";
+import { lineReader, openAiUsed, type PassedAnswer } from "./usage-meters.ts";
 
 /** Where Codex with a ChatGPT account asks its model. The sign-in goes nowhere else. */
 const CHATGPT = "https://chatgpt.com/backend-api/codex";
@@ -253,6 +254,44 @@ export async function openUnixHttpServer(
   });
 }
 
+/** How an answer's event stream says that it ended. */
+const ENDS = /^response\.(?:completed|incomplete|failed)$/;
+
+/** Hears what one answer used from its last event, and once for each answer. */
+function hearUsage(
+  answer: IncomingMessage,
+  onAnswer: (answer: PassedAnswer) => void,
+): void {
+  let isHeard = false;
+  const tell = (said: PassedAnswer): void => {
+    if (isHeard) return;
+    isHeard = true;
+    onAnswer(said);
+  };
+  const read = lineReader(
+    (line) => {
+      if (!line.startsWith("data:") || !line.includes('"response.'))
+        return false;
+      const event = parseJson(line.slice(5), fields, "event");
+      if (!event.ok || !ENDS.test(String(event.value.type))) return false;
+      const response = fields(event.value.response, "response");
+      if (!response.ok) return false;
+      const usage = fields(response.value.usage, "usage");
+      const { model } = response.value;
+      tell({
+        used: openAiUsed(
+          usage.ok ? usage.value : undefined,
+          typeof model === "string" && model !== "" ? model : "unknown",
+        ),
+      });
+      return true;
+    },
+    () => undefined,
+  );
+  answer.on("data", (chunk: Buffer) => read(chunk));
+  answer.once("close", () => tell({}));
+}
+
 /** Passes one request on with the sign-in, and its answer back as it comes. */
 function pass(
   client: IncomingMessage,
@@ -261,6 +300,7 @@ function pass(
   to: URL,
   access: CodexAccess,
   heard: (refusal: Refusal | undefined, isUsedUp?: boolean) => void,
+  onAnswer?: (answer: PassedAnswer) => void,
 ): void {
   const headers: IncomingHttpHeaders = {
     ...only(client.headers, (name) => PASSED_ON.test(name)),
@@ -268,8 +308,10 @@ function pass(
     "chatgpt-account-id": access.account,
   };
   sendUpstreamHttp(to, "POST", headers, body, reply, (answer) => {
-    if (answer.statusCode === 200) heard(usedUp(answer.headers), true);
-    else {
+    if (answer.statusCode === 200) {
+      heard(usedUp(answer.headers), true);
+      if (onAnswer !== undefined) hearUsage(answer, onAnswer);
+    } else {
       let said = "";
       answer.setEncoding("utf8").on("data", (chunk: string) => {
         if (said.length < REFUSAL_BYTES) said += chunk;
@@ -285,6 +327,7 @@ export async function openCodexGateway(
   to: URL,
   access: CodexAccess,
   onDenied?: (target: string) => void,
+  onAnswer?: (answer: PassedAnswer) => void,
 ): Promise<Outcome<CodexGateway>> {
   let last: Refusal | undefined;
   /** The limit that is used up. From then on the harness answers as the service does without credits. */
@@ -320,7 +363,7 @@ export async function openCodexGateway(
         .end(limitBody(limit));
     else {
       asked += 1;
-      pass(client, body, reply, to, access, noteFor(asked));
+      pass(client, body, reply, to, access, noteFor(asked), onAnswer);
     }
   };
   const close = await openUnixHttpServer(

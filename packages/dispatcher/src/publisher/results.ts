@@ -14,6 +14,8 @@ import { digestOf, type PublicationClaim } from "./proposal.ts";
 import { comparisonMoved } from "./prepare-round.ts";
 import type { Ended, EndedAt, Prepared } from "./publications.ts";
 import type { PublishRequest } from "./publish.ts";
+import type { Grant } from "../host/hub.ts";
+import type { Measured } from "../host/usage.ts";
 
 /** What an attempt did to the pull request that its result names. */
 const OUTCOMES = {
@@ -26,13 +28,23 @@ const OUTCOMES = {
   WorkResultRequest["payload"]["outcome"]
 >;
 
+const endKey = ({
+  workId,
+  attempt,
+}: Pick<PublicationClaim, "workId" | "attempt">) =>
+  `end:${digestOf(workId).slice(-32)}:${attempt}`;
+
 /** Build the terminal result that closes an attempt at the Hub. */
 export function terminalResult(
-  { claim, executionMeta }: Pick<PublishRequest, "claim" | "executionMeta">,
+  {
+    claim,
+    executionMeta,
+    measured,
+  }: Pick<PublishRequest, "claim" | "executionMeta" | "measured">,
   { end, endedAtMs }: EndedAt,
 ): WorkResultRequest["payload"] {
   return {
-    idempotencyKey: `end:${digestOf(claim.workId).slice(-32)}:${claim.attempt}`,
+    idempotencyKey: endKey(claim),
     workId: claim.workId,
     attempt: claim.attempt,
     leaseId: claim.leaseId,
@@ -43,14 +55,38 @@ export function terminalResult(
       : {}),
     evidenceRevision: claim.evidenceRevision,
     ...(executionMeta ? { executionMeta } : {}),
+    ...measured,
     summary: summaryOf(claim, end),
     completedAtMs: endedAtMs,
   };
 }
 
+/** What an attempt used that was stopped before it could report. The key is
+ * that of its end, so an end that was recorded stands. */
+export function measuredResult(
+  { workId, attempt, leaseId, evidenceRevision }: Grant,
+  measured: Measured,
+): WorkResultRequest["payload"] {
+  const { tokenBreakdown } = measured.usage;
+  return {
+    idempotencyKey: endKey({ workId, attempt }),
+    workId,
+    attempt,
+    leaseId,
+    resultKind: "terminal",
+    outcome: "aborted",
+    evidenceRevision,
+    ...measured,
+    completedAtMs: Math.max(...tokenBreakdown.map((line) => line.endedAtMs)),
+  };
+}
+
 /** Build the keyed result once, so every retry sends the same payload. */
 export function proposalResult(
-  request: Pick<PublishRequest, "claim" | "proposal" | "executionMeta">,
+  request: Pick<
+    PublishRequest,
+    "claim" | "proposal" | "executionMeta" | "measured"
+  >,
   prepared: Prepared,
   asked: boolean,
   dashboardApproval: boolean | undefined,
@@ -79,6 +115,7 @@ export function proposalResult(
       }),
     ),
     usage: proposal.usage,
+    ...request.measured,
     ...(request.executionMeta ? { executionMeta: request.executionMeta } : {}),
     ...(proposal.learningSignals
       ? { learningSignals: proposal.learningSignals }
@@ -108,21 +145,42 @@ export function hubResults(client: HubClient, signer: () => HostSigner) {
     error instanceof HubRefusal && error.code === code;
 
   return async (payload: WorkResultRequest["payload"]): Promise<void> => {
-    try {
-      await send(payload);
-    } catch (error) {
-      const { executionMeta, ...legacy } = payload;
-      if (!executionMeta || !refusedAs(error, "invalid-request")) throw error;
-      // The Hub went back to a release that does not know where a run took
-      // place. The result counts more than its details.
+    const forms = [payload, ...olderForms(payload)];
+    for (const [index, form] of forms.entries())
       try {
-        await send(legacy);
-      } catch (again) {
+        await send(form);
+        return;
+      } catch (error) {
         // The key stands for this one report, so the Hub held it already.
-        if (!refusedAs(again, "key-reused")) throw again;
+        if (index > 0 && refusedAs(error, "key-reused")) return;
+        // The Hub went back to a release that does not know a part of it. The
+        // result counts more than its details.
+        if (index === forms.length - 1 || !refusedAs(error, "invalid-request"))
+          throw error;
       }
-    }
   };
+}
+
+/** The same report for Hubs before a part of it: without the newer counts, and
+ * without where the run took place. */
+function olderForms(
+  payload: WorkResultRequest["payload"],
+): WorkResultRequest["payload"][] {
+  const { usage, ...rest } = payload;
+  if (!usage) return withoutPlace(payload);
+  const { modelCalls, turns, longCacheWriteTokens, ...known } = usage;
+  const plain = { ...rest, usage: known };
+  const isNew = [modelCalls, turns, longCacheWriteTokens].some(
+    (count) => count !== undefined,
+  );
+  return [...(isNew ? [plain] : []), ...withoutPlace(plain)];
+}
+
+function withoutPlace({
+  executionMeta,
+  ...legacy
+}: WorkResultRequest["payload"]): WorkResultRequest["payload"][] {
+  return executionMeta ? [legacy] : [];
 }
 
 function didWhat({ attempt, round, followup }: PublicationClaim): string {

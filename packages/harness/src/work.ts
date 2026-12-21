@@ -5,6 +5,12 @@
 import { dirname, join } from "node:path";
 import { agentEnv, MANAGED_MARK } from "./agent-env.ts";
 import {
+  type AttemptUsage,
+  attemptUsage,
+  type MeteredRun,
+  USAGE_FILE,
+} from "./attempt-usage.ts";
+import {
   isSignInLost,
   redactOAuthText,
   refusedHostRefusal,
@@ -141,6 +147,7 @@ function launch(
   attempt: GuardedAttempt,
   isolation: Isolation | undefined,
   usageStream: OpencodeUsageStream | undefined,
+  metered: MeteredRun,
   prGuidance?: BasePrGuidance,
   correction?: Refusal,
 ): Agent {
@@ -187,9 +194,10 @@ function launch(
     mark: attempt.mark,
     started: attempt.registered,
     input: spec.promptOnStdin === false ? "" : prompt,
-    ...(usageStream === undefined
-      ? {}
-      : { onStdoutChunk: (chunk: Buffer) => usageStream.write(chunk) }),
+    onStdoutChunk: (chunk) => {
+      usageStream?.write(chunk);
+      metered.write(chunk);
+    },
     ...stderrRules(tool.id, isolation),
   });
   attempt.started(agent);
@@ -250,9 +258,11 @@ async function runWatchedAgent(
   attempt: GuardedAttempt,
   isolation: Isolation | undefined,
   usageStream: OpencodeUsageStream | undefined,
+  usage: AttemptUsage,
   prGuidance?: BasePrGuidance,
   correction?: Refusal,
 ): Promise<Awaited<ReturnType<typeof watch>>> {
+  const metered = usage.start();
   const agent = launch(
     order,
     prepared,
@@ -260,10 +270,12 @@ async function runWatchedAgent(
     attempt,
     isolation,
     usageStream,
+    metered,
     prGuidance,
     correction,
   );
   const end = await watch(agent, order, session);
+  metered.end("stdout" in end && end.signal === null);
   return "stdout" in end ? startFailureOf(end) : end;
 }
 
@@ -468,6 +480,12 @@ async function runGuarded(
   attempt: GuardedAttempt,
   checkpoint: Checkpoint,
 ): Promise<{ readonly reply: string } | Ending> {
+  const usage = attemptUsage(
+    order,
+    prepared.tool.id,
+    process.env[USAGE_FILE],
+    session.say,
+  );
   const isolation =
     isolatedTool(prepared.tool.id) === undefined
       ? ok(undefined)
@@ -481,9 +499,14 @@ async function runGuarded(
           order.payload.execution.deadlineAtMs,
           readsOnly(prepared.tool.id, order.kind),
           order.payload.execution.model,
+          usage.passed,
         );
   // A stop that came while the isolation was made is the reason that counts.
   if (!isolation.ok) return checkpoint() ?? isolation;
+  usage.hide([
+    ...signInsOf(prepared.tool.id, process.env),
+    ...(isolation.value?.secrets ?? []),
+  ]);
   try {
     const guidanceRead = pickupPrGuidance(
       order,
@@ -500,6 +523,7 @@ async function runGuarded(
       session,
       attempt,
       isolation.value,
+      usage,
       checkpoint,
       guidanceRead.value,
     );
@@ -516,6 +540,7 @@ async function runVerified(
   session: Session,
   attempt: GuardedAttempt,
   isolation: Isolation | undefined,
+  usage: AttemptUsage,
   checkpoint: Checkpoint,
   prGuidance: BasePrGuidance | undefined,
 ): Promise<{ readonly reply: string } | Ending> {
@@ -559,6 +584,7 @@ async function runVerified(
           attempt,
           isolation,
           usageStream,
+          usage,
           prGuidance,
           correction?.reason,
         ),
