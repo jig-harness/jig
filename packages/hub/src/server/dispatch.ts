@@ -75,6 +75,7 @@ export interface DispatchContext
   readonly handlers: HubHandlers;
   readonly lanes: ReturnType<typeof createLanes>;
   readonly challengeQuota: ReturnType<typeof createChallengeQuota>;
+  readonly serviceWorker: boolean;
   readonly accepting: () => boolean;
 }
 
