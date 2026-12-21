@@ -357,7 +357,6 @@ function readRunner(value: unknown): Runner {
     "slots",
     "signIn",
     "baseUrl",
-    "supplier",
     "stages",
     "tiers",
     "weight",
@@ -403,16 +402,6 @@ function readRunner(value: unknown): Runner {
     ...execution,
     ...(signIn === undefined ? {} : { signIn }),
     ...(baseUrl === undefined ? {} : { baseUrl }),
-    ...(runner.supplier === undefined
-      ? {}
-      : {
-          supplier: text(
-            runner,
-            "supplier",
-            /^[a-z][a-z0-9-]{0,63}$/,
-            "a supplier name",
-          ),
-        }),
   };
 }
 
@@ -549,10 +538,23 @@ function quotaOf(runner: Fields, kind: Kind): RunnerQuota {
 }
 
 function readRunnerWithQuota(value: unknown): Runner {
-  const { quotaSource, reserve, ...execution } = fields(value, "A runner");
+  const { quotaSource, reserve, supplier, ...execution } = fields(
+    value,
+    "A runner",
+  );
   const runner = readRunner(execution);
   return {
     ...runner,
     ...quotaOf({ ...execution, quotaSource, reserve }, runner.kind),
+    ...(supplier === undefined
+      ? {}
+      : {
+          supplier: text(
+            { supplier },
+            "supplier",
+            /^[a-z][a-z0-9-]{0,63}$/,
+            "a supplier name",
+          ),
+        }),
   };
 }
