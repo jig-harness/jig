@@ -334,11 +334,14 @@ export const isolatedAgents = (suite: Suite): number[] =>
     )
     .map(Number);
 
-/** Whether the process that was asked to sleep exactly so long is still there. */
-export const isSleeping = (sleep: unknown): boolean =>
-  processes().some((pid) =>
+/** The host PID of the process that was asked to sleep exactly so long. */
+export const sleepingProcess = (sleep: unknown): string | undefined =>
+  processes().find((pid) =>
     startedWith(pid, "cmdline").includes(`\0${sleep}\0`),
   );
+
+export const isSleeping = (sleep: unknown): boolean =>
+  sleepingProcess(sleep) !== undefined;
 
 /** What the suite's agent wrote down since it was last planned. */
 export const agentLog = (suite: Suite): Fields[] => [

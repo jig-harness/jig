@@ -1,6 +1,7 @@
 // Scope: what a person sees of a rolling upgrade: the rollout, this Hub, each
 // host and the next safe thing to do. A caller who may see only some hosts gets
-// their rows, and every count is made from those rows.
+// their rows, and every count is made from those rows. What a person wrote or
+// decided about the whole fleet can name a host, so that caller does not get it.
 import type { RolloutStatus } from "@jig/protocol/rolling-upgrade-viewer";
 import type { RecoveredHubStorage } from "../storage/recovered.ts";
 import { type FleetHost, serves } from "../storage/rollout-fleet.ts";
@@ -118,10 +119,13 @@ export const emptyStatus = (
 
 export function statusOf(
   snapshot: RolloutSnapshot,
-  mayRead: (host: FleetHost) => boolean = () => true,
+  /** The hosts this caller may see. Without it, the whole fleet. */
+  visible?: ReadonlySet<string>,
 ): RolloutStatus {
   const { state, transition, handover, nowMs } = snapshot;
-  const fleet = snapshot.fleet.filter(mayRead);
+  const fleet = snapshot.fleet.filter(
+    ({ enrollment }) => !visible || visible.has(enrollment.hostId),
+  );
   const installations = fleet.map((host) => rowOf(host, snapshot));
   const { approvedBy, approvedUntilMs, maxUnavailable } = state;
   return {
@@ -129,7 +133,7 @@ export function statusOf(
     state: state.state,
     transitionId: state.transitionId,
     approval:
-      approvedBy === null || approvedUntilMs === null
+      visible || approvedBy === null || approvedUntilMs === null
         ? null
         : { by: approvedBy, expiresAtMs: approvedUntilMs, maxUnavailable },
     overlapEndsAtMs: transition?.expiresAtMs ?? null,
@@ -141,7 +145,7 @@ export function statusOf(
         null,
     },
     handover: handover ? "prepared" : null,
-    stoppedBecause: state.because,
+    stoppedBecause: visible ? null : state.because,
     unavailable: transition
       ? fleet.filter((host) => !serves(host, nowMs)).length
       : 0,

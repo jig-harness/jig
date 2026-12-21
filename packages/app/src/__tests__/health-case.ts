@@ -6,6 +6,7 @@ import type {
   ViewerHealthSummary,
   ViewerHelloReply,
 } from "@jig/protocol/contract";
+import type { RolloutStatus } from "@jig/protocol/rolling-upgrade-viewer";
 import { FleetHealth } from "../fleet-health.ts";
 import { type LiveState, LiveViewer } from "../live-viewer.ts";
 import { ViewerError, ViewerProtocol } from "../protocol.ts";
@@ -87,6 +88,8 @@ export function setup(
     reply?: (pageCursor: string | undefined) => Reply | Promise<Reply>;
     hostId?: string;
     capacityFrom?: number;
+    /** Without it this Hub does not serve the status of a rolling upgrade. */
+    rollout?: (signal: AbortSignal) => Promise<RolloutStatus>;
   } = {},
 ) {
   const viewer = new LiveViewer(new ViewerProtocol(browser));
@@ -140,6 +143,9 @@ export function setup(
       };
     },
   );
+  const rollout = spyOn(viewer, "rollout").mockImplementation(
+    options.rollout ?? (() => Promise.reject(new ViewerError("not-found"))),
+  );
   const fleet = new FleetHealth(viewer, options.hostId);
   const text = () => fleet.root.textContent ?? "";
   const tags = () =>
@@ -150,6 +156,7 @@ export function setup(
     fleet,
     viewer,
     asked,
+    rollout,
     text,
     tags,
     state: () => state,
