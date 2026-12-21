@@ -40,6 +40,8 @@ export interface RoundClaim {
   readonly comparisonBaseSha?: string;
   /** The commit of the base branch that a conflict round merges into it. */
   readonly merges?: string;
+  /** An owner handed it over, so its branch has the name its author gave it. */
+  readonly takenOver?: true;
 }
 
 /** What the hub granted, as this host recorded it. */
@@ -61,7 +63,10 @@ export interface PublicationClaim {
    * merge commit. Absent for any other work. */
   readonly followup?: {
     readonly prNumber: number;
+    /** The issue of the merge. Absent when the branch names one of GitHub. */
     readonly issueWorkId?: string;
+    /** An owner handed the pull request over. */
+    readonly takenOver?: true;
   };
 }
 

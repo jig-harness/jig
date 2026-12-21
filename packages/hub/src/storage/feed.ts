@@ -12,7 +12,7 @@ import {
 } from "./connection.ts";
 import { FEED_DECISIONS, type FeedChange } from "./feed-changes.ts";
 import { readMergeWish, type StoredMergeWish } from "./merge-wish-rows.ts";
-import { openedPulls } from "./publication.ts";
+import { managedPulls } from "./publication.ts";
 import { parseStoredJson } from "./records.ts";
 import { readPosition } from "./recover.ts";
 import { controlInForce } from "./work.ts";
@@ -122,7 +122,7 @@ function linkedIds(db: Queries, workId: string): readonly string[] {
     )
     .map(workIdOf)
     .filter((id) => id !== undefined);
-  const opened = openedPulls(db, ref).map((found) =>
+  const opened = managedPulls(db, ref).map((found) =>
     found.pullId === workId ? found.workId : found.pullId,
   );
   return [...stated, ...opened];

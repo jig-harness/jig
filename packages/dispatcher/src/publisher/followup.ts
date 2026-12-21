@@ -6,6 +6,7 @@ import { carryOut, type Work } from "./work.ts";
 import type { AppliedProof, TrackerTarget } from "./effects.ts";
 import { inert } from "./inert.ts";
 import { parseLinearWorkId } from "./linear.ts";
+import type { githubForge } from "./forge.ts";
 import type { FollowupTracker } from "./linear-tracker.ts";
 import { type Marks, marksOf } from "./marks.ts";
 import { PublicationProblem, StateStays } from "./problem.ts";
@@ -30,6 +31,8 @@ interface Places {
   /** Whether the branch that was merged into has undone the merge since. */
   readonly isReverted: (baseBranch: string) => Promise<boolean>;
   readonly tracker: FollowupTracker;
+  /** Whether the earlier dispatcher line took this follow-up. */
+  readonly isTaken: () => Promise<boolean>;
   /** Where a change counts as delivered: the base the Hub recorded, or else
    * the default branch. */
   readonly managedBase: string;
@@ -45,6 +48,26 @@ interface Places {
 
 /** GitHub takes a little more than this in one comment or issue. */
 const TEXT_LIMIT = 60_000;
+
+const FOLLOWED_UP =
+  "The earlier dispatcher took the follow-up of this merge, so this one writes nothing more";
+
+const UNPROVEN =
+  "A comment says that the earlier dispatcher took this follow-up, and its author cannot write to the repository";
+
+/** Whether the earlier dispatcher line took the follow-up of a pull request
+ * that was taken over. */
+export const takenBy =
+  (
+    forge: Pick<ReturnType<typeof githubForge>, "earlierLine">,
+    followup: PublicationClaim["followup"],
+  ) =>
+  async () => {
+    if (!followup?.takenOver) return false;
+    const line = await forge.earlierLine(followup.prNumber);
+    if (line.followupUnproven) throw new PublicationProblem("failed", UNPROVEN);
+    return line.followedUp === true;
+  };
 
 const REVERTED =
   "The merge was reverted afterwards, so what this issue asks for is not in the code.";
@@ -137,7 +160,9 @@ async function filing(
       : filingOf(
           first,
           extra,
-          `#${issue}, merged in #${prNumber}`,
+          issue === String(prNumber)
+            ? `#${prNumber}`
+            : `#${issue}, merged in #${prNumber}`,
           marks.filed(first.title),
         ),
   };
@@ -300,6 +325,7 @@ export async function prepareFollowup(
     unfinished(shown, managedBase, state.issueKey),
     targetState,
   );
+  const isTaken = await places.isTaken();
   return {
     title: `Follow up on the merge of #${prNumber}`,
     body: comment.text,
@@ -315,12 +341,15 @@ export async function prepareFollowup(
         ...(filings.prior ? [receiptOf("create-followup", filings.prior)] : []),
         ...(isSaid ? [receiptOf("comment", isSaid)] : []),
       ],
-      writes: [
-        ...(filings.write ? [filings.write] : []),
-        ...(isSaid ? [] : [comment.write]),
-        ...close.writes,
-      ],
+      writes: isTaken
+        ? []
+        : [
+            ...(filings.write ? [filings.write] : []),
+            ...(isSaid ? [] : [comment.write]),
+            ...close.writes,
+          ],
       leftOut: [
+        ...(isTaken ? [FOLLOWED_UP] : []),
         ...refused,
         ...filings.leftOut,
         ...(isSaid
@@ -454,11 +483,11 @@ export async function carryFollowup(
     readonly token: Work["token"];
     readonly label: string;
     readonly now: () => number;
-    /** What must still hold right before each write. */
-    readonly recheck: (() => Promise<void>) | undefined;
+    /** Whether the earlier dispatcher line took it. Asked before each write. */
+    readonly isTaken: () => Promise<boolean>;
   },
 ) {
-  const { isReverted, tracker, token, label, now, recheck } = deps;
+  const { isReverted, tracker, token, label, now, isTaken } = deps;
   const wroteAt = (revision: number): AppliedProof => ({
     kind: "tracker-write-applied",
     trackerRevision: revision,
@@ -527,7 +556,9 @@ export async function carryFollowup(
                 },
               };
         },
-        recheck,
+        async () => {
+          if (await isTaken()) throw new StateStays(FOLLOWED_UP);
+        },
       );
     } catch (error) {
       // The refused write alone ends the follow-up here, and nothing else that

@@ -67,6 +67,7 @@ function linearFollowupTracker(
   route: LinearRoute,
   repo: string,
   githubToken: () => string,
+  takenOver: boolean,
 ) {
   const { ask, readable } = githubApi(settings.forge.api, repo, githubToken);
   const linearToken = tokenUse.of(route.org.tokenFile);
@@ -90,7 +91,7 @@ function linearFollowupTracker(
       if (
         pull.merged !== true ||
         pull.merge_commit_sha !== mergeSha ||
-        branchItem !== itemId ||
+        (!takenOver && branchItem !== itemId) ||
         typeof baseBranch !== "string"
       )
         throw new PublicationProblem(
@@ -169,7 +170,10 @@ export function linearAllowed(
 export function followupTrackerFor(
   settings: PublisherSettings,
   repo: string,
-  issueWorkId: string | undefined,
+  {
+    issueWorkId,
+    takenOver = false,
+  }: { readonly issueWorkId?: string; readonly takenOver?: boolean },
   githubToken: ReturnType<typeof tokenUse.of>,
 ): {
   readonly tracker: FollowupTracker;
@@ -183,11 +187,22 @@ export function followupTrackerFor(
     : undefined;
   if (!route)
     return {
-      tracker: githubTracker(settings.forge.api, repo, githubToken),
+      tracker: githubTracker(
+        settings.forge.api,
+        repo,
+        githubToken,
+        takenOver ? issueWorkId?.split(":").at(-1) : undefined,
+      ),
       token: githubToken,
       label: "GitHub",
     };
-  const linear = linearFollowupTracker(settings, route, repo, githubToken);
+  const linear = linearFollowupTracker(
+    settings,
+    route,
+    repo,
+    githubToken,
+    takenOver,
+  );
   return {
     tracker: linear,
     token: linear.token,

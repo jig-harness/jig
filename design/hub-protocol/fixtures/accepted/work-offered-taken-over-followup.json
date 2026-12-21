@@ -1,0 +1,27 @@
+{
+  "kind": "work.offered",
+  "v": 1,
+  "id": "ev-taken-02",
+  "payload": {
+    "streamSeq": 960,
+    "offerId": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0002",
+    "workId": "pull:github.com:1001:7",
+    "repo": "acme/app",
+    "actionKind": "followup.execute",
+    "target": {
+      "targetKind": "followup",
+      "prNumber": 7,
+      "mergeSha": "cccccccccccccccccccccccccccccccccccccccc",
+      "baseBranch": "main",
+      "owedArms": [
+        "execute"
+      ],
+      "issueWorkId": "issue:github.com:1001:7",
+      "takenOver": true
+    },
+    "evidenceRevision": 81,
+    "evaluationGeneration": 12,
+    "grantRevision": 5,
+    "offerExpiresAtMs": 1765900046000
+  }
+}

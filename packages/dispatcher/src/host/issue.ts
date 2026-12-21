@@ -111,6 +111,7 @@ export async function readIssue(
   repo: string,
   itemId: string,
   limits: { signal: AbortSignal; timeoutMs: number },
+  mayBePull = false,
 ): Promise<{
   readonly issue: Issue;
   readonly labels: readonly string[];
@@ -127,7 +128,7 @@ export async function readIssue(
   const shown = parsed(printed);
   if (!isForgeIssue(shown))
     throw new ToolFailed("The forge's answer cannot be read as an issue");
-  if (shown.pull_request)
+  if (shown.pull_request && !mayBePull)
     throw new ProgramFailed("The forge did not answer with an issue");
   // A forge answers for a moved issue from its new repository.
   if (

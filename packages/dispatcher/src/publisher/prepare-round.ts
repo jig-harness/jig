@@ -71,10 +71,10 @@ function repliesOf(
 async function roundParents(
   { forge, git, alone }: { forge: Forge; git: Git; alone: Alone },
   claim: PublicationClaim,
-  { branch, prNumber, merges }: Round,
+  { branch, prNumber, merges, takenOver }: Round,
   hasComparison: boolean,
 ) {
-  requireOwnBranch(branch);
+  if (!takenOver) requireOwnBranch(branch);
   const defaultBranch = await forge.defaultBranch();
   const baseBranch = claim.baseBranch ?? defaultBranch;
   if (branch === baseBranch || branch === defaultBranch)

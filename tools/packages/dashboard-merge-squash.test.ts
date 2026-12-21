@@ -924,6 +924,7 @@ test("follow-up and revert check work for a squashed merge commit", async () => 
         directory: trackerDir,
         origin: "https://github.com",
         isReverted: async () => await repo.isReverted(squashSha, 7),
+        isTaken: async () => false,
       },
     );
     expect(prepared.followup.issue).toBe("12");

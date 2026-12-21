@@ -426,6 +426,16 @@ globalThis.setTimeout = Object.assign(
     },
     dispatch: (issue: number, code?: number) =>
       programs().administer(["dispatch", `${REPO}#${issue}`], code),
+    /** Hand the Hub a pull request that none of its attempts opened. */
+    takeOver: (pull: number | string, code?: number, issue?: string) =>
+      programs().administer(
+        [
+          "take-over",
+          typeof pull === "string" ? pull : `${REPO}#${pull}`,
+          ...(issue === undefined ? [] : ["--issue", issue]),
+        ],
+        code,
+      ),
     /** The owner looked at the destination: the one open effect is not there. */
     async decideAbsent() {
       const { administer } = programs();

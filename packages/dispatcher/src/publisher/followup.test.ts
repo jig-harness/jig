@@ -92,6 +92,7 @@ async function prepare(
   } as unknown as Tracker;
   const prepared = await prepareFollowup(CLAIM, 41, proposal, scratch, {
     isReverted: async () => isReverted,
+    isTaken: async () => false,
     tracker: shown,
     managedBase,
     directory: scratch,

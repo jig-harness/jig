@@ -31,6 +31,7 @@ import { reserveListeners } from "./ports.ts";
 import { provisionHub } from "./provision.ts";
 import { connectRecovery } from "./recovery.ts";
 import { armShutdownDeadline, listenerDrainMs } from "./shutdown.ts";
+import { createTakeOver } from "./take-over.ts";
 import { connectSources } from "./sources.ts";
 import { mergeRepositories } from "./sources-config.ts";
 import { feedReads } from "../viewer/feed-reads.ts";
@@ -375,6 +376,11 @@ async function serve(
         clock,
         random: randomBytes,
         inTurn,
+        source: issueSource,
+      }),
+      takeOver: createTakeOver({
+        storage: authority,
+        clock,
         source: issueSource,
       }),
     },

@@ -86,6 +86,7 @@ import { followupOfferOperations } from "./followup-offers.ts";
 import { offerOperations } from "./offers.ts";
 import { outboundOperations } from "./outbound.ts";
 import { roundOfferOperations } from "./round-offers.ts";
+import { takeOverOperations } from "./take-over-pull.ts";
 import { pickupOperations } from "./pickups.ts";
 import { operatorOperations } from "./operator-resolution.ts";
 import { publicationDecisionOperations } from "./publication-decisions.ts";
@@ -514,7 +515,10 @@ export async function recoverHubStorage(
       Object.assign(
         pickupOperations(writer.mutate, read, now),
         roundOfferOperations(writer.mutate, read, now, held),
-        followupOfferOperations(writer.mutate, read, now, held),
+        Object.assign(
+          followupOfferOperations(writer.mutate, read, now, held),
+          takeOverOperations(writer.mutate, now, held),
+        ),
         Object.assign(
           leaseOperations(writer.mutate, now),
           lapseOperations(writer.mutate, now),

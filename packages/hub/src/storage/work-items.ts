@@ -11,14 +11,15 @@ import {
   type AgentRun,
   agentRunOf,
   matchesOpeningBase,
+  managedPulls,
   openedPullEffect,
   openedPullNumber,
-  openedPulls,
   type PublicationWithApproval,
   publicationOf,
 } from "./publication.ts";
 import { pullJudgment } from "./pull-readiness.ts";
 import { type Settlement, settlementOf } from "./pull-settlement.ts";
+import { everTaken } from "./pull-takeover.ts";
 import { keptEvents } from "./source-history.ts";
 import { type DeclineReason, lastDecline } from "./offer-declines.ts";
 import { sourceItemOperations } from "./source-items.ts";
@@ -99,10 +100,12 @@ export type LinkedItem = Omit<SourceLink, "peer"> & {
 };
 
 /** A peer that the Hub knows of only because an attempt opened the pull
- * request. Whoever may not see the attempt's host may not learn it. */
+ * request, or because an owner handed that over. Whoever may not see the
+ * attempt's host may not learn it. */
 export interface PublishedLink {
   readonly peer: SourceItemView;
-  readonly hostId: string;
+  /** Absent for a pull request that was handed over. */
+  readonly hostId?: string;
   /** The pull request's repository as the host named it. */
   readonly repoId: string;
   /** The run that led to the pull request. */
@@ -311,7 +314,7 @@ export function workItemOperations(db: Queries, now: () => number) {
     ref: SourceItemRef,
     nowMs: number,
   ): SettledPull | undefined {
-    const pullId = openedPulls(db, ref).at(-1)?.pullId;
+    const pullId = managedPulls(db, ref).at(-1)?.pullId;
     const pull = pullId === undefined ? undefined : sourceItemOf(pullId);
     const settlement = pull && settlementOf(db, pull);
     if (!pullId || !settlement || settlement.outcome === "reopened")
@@ -360,6 +363,7 @@ export function workItemOperations(db: Queries, now: () => number) {
     );
     const openers = new Set(opened.map(({ work_id }) => work_id));
     const numbers = new Set(opened.map(({ number }) => number));
+    const taken = everTaken(db);
     const attempted = ids("attempt");
     const offered = ids("offer");
     const orders = db.all<{ id: string; target: string }>(
@@ -381,9 +385,11 @@ export function workItemOperations(db: Queries, now: () => number) {
       ordered: (id: string) => ordered.has(id),
       offered: (id: string) => offered.has(id),
       controlled: (id: string) => controlled.has(id),
-      /** Whether an attempt opened a pull request for it, or opened it. */
+      /** Whether an attempt opened a pull request for it, or opened it, or one
+       * was taken over. */
       published: (id: string) =>
         openers.has(id) ||
+        taken.has(id) ||
         (id.startsWith("pull:") &&
           numbers.has(id.slice(id.lastIndexOf(":") + 1))),
     };
@@ -636,14 +642,24 @@ export function workItemOperations(db: Queries, now: () => number) {
         }
         const ref = { partition, item };
         const id = workIdOf(ref);
-        const published = openedPulls(db, ref).flatMap(
+        const published = managedPulls(db, ref).flatMap(
           ({ workId, attempt, pullId, hostId, repoId }): PublishedLink[] => {
-            const agentRun = agentRunOf(db, workId, attempt);
+            const agentRun =
+              attempt === undefined
+                ? undefined
+                : agentRunOf(db, workId, attempt);
             const other = sourceItemOf(id === pullId ? workId : pullId);
             const peer = other && sourceItem(other.partition, other.item);
             return peer?.repositoryId &&
               repositoryIds.includes(peer.repositoryId)
-              ? [{ peer, hostId, repoId, ...(agentRun ? { agentRun } : {}) }]
+              ? [
+                  {
+                    peer,
+                    repoId,
+                    ...(hostId === undefined ? {} : { hostId }),
+                    ...(agentRun ? { agentRun } : {}),
+                  },
+                ]
               : [];
           },
         );
