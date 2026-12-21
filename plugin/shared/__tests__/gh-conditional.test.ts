@@ -320,7 +320,7 @@ describe.skipIf(process.platform === "win32")("ghConditionalGet", () => {
          console.log(JSON.stringify(await ghConditionalGet(${JSON.stringify(path)})));`,
       ],
       {
-        env: { ...process.env, JIG_LOG: "debug", JIG_LOG_FORMAT: "text" },
+        env: { ...process.env, JIG_LOG: "debug", JIG_LOG_FORMAT: "json" },
         stdout: "pipe",
         stderr: "pipe",
         timeout: 20_000,
@@ -332,8 +332,19 @@ describe.skipIf(process.platform === "win32")("ghConditionalGet", () => {
       changed: true,
       body: JSON.stringify(body),
     });
-    expect(result.stderr.toString()).toContain(
-      "could not write the GitHub cache entry",
+    const diagnostics = result.stderr
+      .toString()
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    expect(diagnostics).toContainEqual(
+      expect.objectContaining({
+        message:
+          "could not write the GitHub cache entry, so it may be read again",
+        error: expect.objectContaining({
+          message: `EEXIST: file already exists, mkdir '${cacheDir}'`,
+        }),
+      }),
     );
   });
 
