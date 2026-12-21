@@ -396,6 +396,13 @@ test("a pull request of another repository is not taken for one of this", async 
   await ledger.perform(lease, launch, async () => ({
     applied: { kind: "launch-started", workerRunId: RUN, startedAtMs },
   }));
+  await ledger.exited(WORK, 1, {
+    kind: "launch-exited",
+    workerRunId: RUN,
+    exitCode: 0,
+    zeroLiveProcesses: true,
+    exitedAtMs: startedAtMs,
+  });
   await propose();
   await keepPull(hub, scratch.clock.now(), undefined, { repository: WIDGETS });
   await ledger.perform(lease, push, branch);
