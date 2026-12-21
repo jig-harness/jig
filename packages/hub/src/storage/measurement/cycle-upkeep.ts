@@ -34,6 +34,26 @@ export function reconcileLaunchRuns(
   );
 }
 
+function isCycleChanged(
+  total: {
+    readonly measure: string;
+    readonly boundary: string;
+    readonly stats: Parameters<typeof encodeStats>[0];
+  },
+  prior:
+    | {
+        readonly withdrawnAtMs: number | null;
+        readonly stats: Parameters<typeof encodeStats>[0];
+      }
+    | undefined,
+  trimmed: ReadonlySet<string>,
+): boolean {
+  if (total.measure !== "cycle-time-ms") return false;
+  if (trimmed.has(canonicalJson(["merge", total.boundary]))) return false;
+  if (prior?.withdrawnAtMs != null) return false;
+  return !prior || encodeStats(prior.stats) !== encodeStats(total.stats);
+}
+
 /** Boundaries on one settled day whose computed `cycle-time-ms` differs from
  * what is stored (skipping trimmed or already-withdrawn rows). */
 function changedCycleBoundaries(
@@ -49,15 +69,18 @@ function changedCycleBoundaries(
       sql`resolution='day' AND start_ms=${day} AND measure='cycle-time-ms'`,
     ).map((total) => [totalKey(total), total]),
   );
+  const now = dayTotals(tx, partition, day);
   const changed = new Set<string>();
-  for (const [key, total] of dayTotals(tx, partition, day)) {
-    if (total.measure !== "cycle-time-ms") continue;
-    if (trimmed.has(canonicalJson(["merge", total.boundary]))) continue;
-    const prior = held.get(key);
-    if (prior?.withdrawnAtMs != null) continue;
-    if (!prior || encodeStats(prior.stats) !== encodeStats(total.stats))
+  for (const [key, total] of now)
+    if (isCycleChanged(total, held.get(key), trimmed))
       changed.add(total.boundary);
-  }
+  for (const [key, prior] of held)
+    if (
+      prior.withdrawnAtMs == null &&
+      !now.has(key) &&
+      !trimmed.has(canonicalJson(["merge", prior.boundary]))
+    )
+      changed.add(prior.boundary);
   return [...changed];
 }
 

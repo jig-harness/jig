@@ -8,6 +8,7 @@ import {
 } from "../../packages/protocol/src/effect-journal.ts";
 import {
   ALPHA,
+  BETA,
   DAY_ONE,
   deliveryOf,
   HOUR,
@@ -151,4 +152,117 @@ test("late launch proof reconciles settled cycle-time-ms day and month totals", 
       missing: 0,
     }),
   ]);
+});
+
+test("cycle-time-ms carries contributing cross-repo launch boundary and withholds from narrowed viewers", async () => {
+  using f = recoveryFixture();
+  const m = await startedHub(f);
+  using _hub = m.hub;
+  const both = await m.grantReader(["owner/repository", "owner/other"]);
+  // Claim PR #7 on ALPHA with inputs spanning BOTH ALPHA and BETA.
+  const pullWork = deliveryOf("pull:forge:repository:7", "repository", "d");
+  await m.startAttempt(pullWork, 1, [ALPHA.pull, BETA.pull]);
+  const launchBase = {
+    ...runner,
+    authorityGeneration: 1,
+    workId: pullWork.workId,
+    attempt: 1,
+    leaseId: pullWork.leaseId,
+    reservationId: "5".repeat(32),
+    invocationId: "6".repeat(32),
+  };
+  const launchTarget = {
+    workflow: "ci.repair",
+    model: "model-a",
+    workspaceDigest: `sha256:${"2".repeat(64)}`,
+    bindingAuthorityGeneration: 1,
+  } as const;
+  expect(
+    await m.hub.reserveEffect({
+      ...launchBase,
+      id: "wire-res-cross-cycle",
+      idempotencyKey: "res:cross-cycle",
+      effectKind: "launch",
+      target: launchTarget,
+      effectDigest: effectDigest({
+        effectKind: "launch",
+        workId: pullWork.workId,
+        attempt: 1,
+        target: launchTarget,
+      }),
+      expectedEvidenceRevision: 1,
+      evidenceDeadlineAtMs: NOON + 4 * HOUR,
+      nowMs: NOON + HOUR,
+    }),
+  ).toMatchObject({ ok: true });
+  const link = chainLink(
+    1,
+    journalGenesis(journal),
+    "consume-pending",
+    "5".repeat(32),
+    "6".repeat(32),
+  );
+  expect(
+    await m.hub.consumeEffect({
+      ...launchBase,
+      journalTipSeq: link.seq,
+      journalTipDigest: link.entryDigest,
+      anchorExtension: [link],
+      id: "wire-con-cross-cycle",
+      expectedEvidenceRevision: 1,
+      nowMs: NOON + HOUR,
+    }),
+  ).toMatchObject({ ok: true });
+  expect(
+    await m.hub.settleEffect(
+      {
+        ...launchBase,
+        id: "wire-run-cross-cycle",
+        idempotencyKey: "run:cross-cycle",
+        nowMs: NOON + HOUR,
+      },
+      {
+        resolution: "confirmed-applied",
+        appliedProof: {
+          kind: "launch-started",
+          workerRunId: "worker-cross-1",
+          startedAtMs: NOON + HOUR,
+        },
+      },
+    ),
+  ).toMatchObject({ ok: true });
+  await m.readPull(ALPHA, {
+    state: "merged",
+    landed: {
+      eventId: "merge",
+      revision: 1,
+      occurredAtMs: NOON + 4 * HOUR,
+      beforeSha: sha("b"),
+      afterSha: sha("e"),
+    },
+  });
+
+  const wide = m.hub.measurementTotals(both, {
+    resolution: "day",
+    startMs: DAY_ONE,
+    measure: "cycle-time-ms",
+  });
+  assert(wide.ok);
+  expect(wide.groups.map((g) => g.value)).toEqual([
+    expect.objectContaining({
+      kind: "measured",
+      count: 1,
+      total: 3 * HOUR,
+      missing: 0,
+    }),
+  ]);
+
+  const onlyAlpha = await m.grantReader(["owner/repository"]);
+  const narrowed = m.hub.measurementTotals(onlyAlpha, {
+    resolution: "day",
+    startMs: DAY_ONE,
+    measure: "cycle-time-ms",
+  });
+  assert(narrowed.ok);
+  expect(narrowed.groups.map((g) => g.value)).toEqual([{ kind: "withheld" }]);
 });

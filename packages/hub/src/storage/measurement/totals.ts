@@ -141,9 +141,12 @@ function fromEvidence(
 ): Total[] {
   const { kind } = row;
   if (kind === "report") return [];
-  const own = boundaries.of(row);
-  const purge = purgeOf(tx, own, startMs);
+  const rowOwn = boundaries.of(row);
   return samplesOf(tx, row).flatMap((sample) => {
+    const own = sample.extraBoundary
+      ? union([rowOwn, sample.extraBoundary])
+      : rowOwn;
+    const purge = purgeOf(tx, own, startMs);
     const total = placed(kind, boundaryKey(own), sample);
     if (purge !== undefined) return [ended(total, purge)];
     if (!sample.countedIn) return [total];
