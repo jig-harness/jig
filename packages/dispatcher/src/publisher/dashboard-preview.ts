@@ -54,15 +54,44 @@ export function protectedPaths(
     .map(({ path }) => path);
 }
 
-/** Nobody approved a pickup prepared with no protected file, so its base
- * branch, as it is right before the push, may protect none of them either. A
+/** Merge two file lists by path, keeping any link mark from either side. */
+export function combineFiles(
+  primary: readonly ChangedFile[],
+  extra: readonly ChangedFile[],
+): ChangedFile[] {
+  const combined = new Map(primary.map((file) => [file.path, file]));
+  for (const file of extra) {
+    const existing = combined.get(file.path);
+    if (!existing) combined.set(file.path, file);
+    else if (file.link && !existing.link)
+      combined.set(file.path, { ...existing, link: true });
+  }
+  return [...combined.values()];
+}
+
+/** Nobody approved a result prepared with no protected file, so its merge
+ * target, as it is right before the write, may protect none of them either. A
  * base that cannot be fetched is asked again. */
 export async function requireUnguarded(
   git: ReturnType<typeof gitRepository>,
-  { baseBranch, baseSha, files }: Prepared,
+  { baseBranch, baseSha, commit, files, round, followup }: Prepared,
+  policyBranch?: string,
 ): Promise<void> {
-  await git.prepare(baseBranch, baseSha);
-  if (protectedPaths(files, await git.publicationPolicy()).length > 0)
+  if (round) {
+    if (round.comparisonBaseSha)
+      await git.prepare(baseBranch, round.comparisonBaseSha);
+    else await git.fetchBase(baseBranch);
+  } else if (followup) {
+    const branch = policyBranch ?? baseBranch;
+    if (branch === baseBranch) await git.prepare(branch, baseSha);
+    else await git.fetchBase(branch);
+  } else {
+    await git.prepare(baseBranch, baseSha);
+  }
+  const checked = round?.merges
+    ? combineFiles(files, await git.publicationFiles(baseSha, commit))
+    : files;
+  if (protectedPaths(checked, await git.publicationPolicy()).length > 0)
     throw new PublicationProblem(
       "person",
       "The base branch protects a changed file since the proposal was prepared",

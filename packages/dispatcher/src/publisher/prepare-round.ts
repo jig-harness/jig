@@ -1,5 +1,9 @@
 // Scope: prepare a repair round and check its comparison before publication.
-import { previewOf } from "./dashboard-preview.ts";
+import {
+  combineFiles,
+  previewOf,
+  protectedPaths,
+} from "./dashboard-preview.ts";
 import type { githubForge } from "./forge.ts";
 import {
   BASE_MOVED,
@@ -120,12 +124,8 @@ async function previewFiles(
   merges: string | undefined,
 ) {
   if (!merges) return { files };
-  const comparison = await git.publicationFiles(head, sha);
-  const combined = new Map(files.map((file) => [file.path, file]));
-  for (const file of comparison)
-    if (!combined.has(file.path)) combined.set(file.path, file);
   return {
-    files: [...combined.values()],
+    files: combineFiles(files, await git.publicationFiles(head, sha)),
     conflict: {
       outside: files
         .filter(({ merge }) => merge === "outside")
@@ -159,11 +159,15 @@ export async function prepareRound(
   const { repo, baseSha, workId, attempt } = claim;
   const { patch, replies } = readRound(claim, proposal, files);
   const patchDigest = patchDigestOf(proposal);
-  const dashboard =
-    settings.dashboardApproval === true &&
-    settings.approval &&
-    !!comparisonBaseSha;
-  const baseBranch = await roundParents(forge, git, claim, round, dashboard);
+  const hasComparison = settings.approval && !!comparisonBaseSha;
+  const dashboard = settings.dashboardApproval === true && hasComparison;
+  const baseBranch = await roundParents(
+    forge,
+    git,
+    claim,
+    round,
+    hasComparison,
+  );
   const preparedAtMs = now();
   const title = roundTitle(claim, "threadOutcomes" in proposal, baseBranch);
   const seconds = Math.floor(preparedAtMs / 1_000);
@@ -195,7 +199,7 @@ export async function prepareRound(
     },
     preparedAtMs,
   };
-  if (!dashboard) return publication.prepare(content);
+  if (!hasComparison) return publication.prepare(content);
   const policy = await comparisonPolicy(forge, git, {
     prNumber,
     branch,
@@ -204,10 +208,27 @@ export async function prepareRound(
     baseBranch: merges ? baseBranch : claim.baseBranch,
   });
   const fileReview = await previewFiles(git, baseSha, made, merges);
+  const protectedFiles = protectedPaths(fileReview.files, policy.config).sort();
+  const guarded = {
+    ...content,
+    baseBranch: policy.baseBranch,
+    protectedFiles,
+    round: {
+      ...content.round,
+      comparisonBaseSha,
+      ...(merges
+        ? {
+            comparisonFiles: fileReview.files.map(({ path }) => path).sort(),
+          }
+        : {}),
+    },
+  };
+  if (!dashboard || protectedFiles.length === 0)
+    return publication.prepare(guarded);
   const preview = previewOf(
-    { ...content, files: fileReview.files },
+    { ...guarded, files: fileReview.files },
     policy.config,
-    await git.publicationDiff(baseSha, made.sha),
+    undefined,
     {
       prNumber,
       headSha: baseSha,
@@ -218,14 +239,7 @@ export async function prepareRound(
       ...(fileReview.conflict ? { conflict: fileReview.conflict } : {}),
     },
   );
-  if (!preview) return publication.prepare(content);
-  return publication.prepare({
-    ...content,
-    preview,
-    round: merges
-      ? { ...content.round, comparisonFiles: preview.files }
-      : content.round,
-  });
+  return publication.prepare({ ...guarded, ...(preview ? { preview } : {}) });
 }
 
 export const comparisonMoved = (reason: string | undefined) =>
@@ -233,12 +247,25 @@ export const comparisonMoved = (reason: string | undefined) =>
   reason === BASE_MOVED ||
   reason === COMPARISON_BASE_MOVED;
 
+function comparisonOf(prepared: Prepared) {
+  const preview = prepared.preview?.round;
+  if (preview) return preview;
+  const { round } = prepared;
+  return round?.comparisonBaseSha
+    ? {
+        prNumber: round.prNumber,
+        baseSha: round.comparisonBaseSha,
+        baseBranch: prepared.baseBranch,
+      }
+    : undefined;
+}
+
 export async function requireRoundComparison(
   prepared: Prepared,
   headSha: string,
   { forge, git }: { forge: Forge; git: Git },
 ) {
-  const round = prepared.preview?.round;
+  const round = comparisonOf(prepared);
   if (!round)
     throw new PublicationProblem(
       "person",

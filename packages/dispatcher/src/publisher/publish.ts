@@ -211,6 +211,52 @@ export function createPublisher(options: PublisherOptions) {
     };
   }
 
+  function prepareGuarded(
+    publication: Publication,
+    content: Omit<Prepared, "id" | "version">,
+    config: string | undefined,
+  ) {
+    const protectedFiles = protectedPaths(content.files, config).sort();
+    const guarded = { ...content, protectedFiles };
+    if (!settings.dashboardApproval || protectedFiles.length === 0)
+      return publication.prepare(guarded);
+    const preview = previewOf(content, config, undefined);
+    return publication.prepare({ ...guarded, ...(preview ? { preview } : {}) });
+  }
+
+  async function prepareFollowupResult(
+    { claim, proposal, files }: PublishRequest,
+    publication: Publication,
+    placesInRepo: ReturnType<typeof places>,
+    baseBranch: string,
+    prNumber: number,
+  ): Promise<Prepared> {
+    const { git, tracker } = placesInRepo;
+    const { workId, attempt, repo, baseSha } = claim;
+    const place = { git, tracker, directory, managedBase: baseBranch };
+    const prepared = await prepareFollowup(
+      claim,
+      prNumber,
+      proposal,
+      files,
+      place,
+    );
+    const content = {
+      workId,
+      attempt,
+      repo,
+      forge: settings.forge,
+      baseSha,
+      commit: baseSha,
+      ...prepared,
+      files: await git.commitFiles(baseSha),
+      preparedAtMs: now(),
+    };
+    if (!settings.approval) return publication.prepare(content);
+    if (prepared.baseBranch !== baseBranch) await git.fetchBase(baseBranch);
+    return prepareGuarded(publication, content, await git.publicationPolicy());
+  }
+
   async function prepare(
     request: PublishRequest,
     publication: Publication,
@@ -226,23 +272,19 @@ export function createPublisher(options: PublisherOptions) {
         settings,
         now,
       });
-    const { git, forge, tracker } = placesInRepo;
+    const { git, forge } = placesInRepo;
     const defaultBranch = await forge.defaultBranch();
     const baseBranch = claim.baseBranch ?? defaultBranch;
     const { workId, attempt, followup } = claim;
+    if (followup)
+      return prepareFollowupResult(
+        request,
+        publication,
+        placesInRepo,
+        baseBranch,
+        followup.prNumber,
+      );
     const common = { workId, attempt, repo, forge: settings.forge, baseBranch };
-    if (followup) {
-      const place = { git, tracker, directory, managedBase: baseBranch };
-      const { prNumber } = followup;
-      return publication.prepare({
-        ...common,
-        baseSha,
-        commit: baseSha,
-        ...(await prepareFollowup(claim, prNumber, proposal, files, place)),
-        files: [],
-        preparedAtMs: now(),
-      });
-    }
     const draft = readProposal(claim, proposal, files);
     const { patch, patchDigest, title, body } = draft;
     const branch = attemptBranch(workId, attempt);
@@ -268,16 +310,10 @@ export function createPublisher(options: PublisherOptions) {
       preparedAtMs,
     };
     if (!settings.approval) return publication.prepare(content);
-    const config = await git.publicationPolicy(); // of the fetched base
-    const protectedFiles = protectedPaths(made.files, config);
-    const guarded = { ...content, protectedFiles };
-    if (!settings.dashboardApproval || protectedFiles.length === 0)
-      return publication.prepare(guarded);
-    const preview = previewOf(content, config, undefined);
-    return publication.prepare({ ...guarded, ...(preview ? { preview } : {}) });
+    return prepareGuarded(publication, content, await git.publicationPolicy());
   }
 
-  /** Whether the owner approves it first: a pickup only for a protected file. */
+  /** Whether the owner approves it first: only when a protected file changed. */
   const asks = ({ protectedFiles: some }: Prepared) =>
     settings.approval && (some === undefined || some.length > 0);
 
@@ -436,6 +472,17 @@ export function createPublisher(options: PublisherOptions) {
       );
   }
 
+  async function checkRound(
+    request: Pick<ResumeRequest, "claim">,
+    prepared: Prepared,
+    headSha: string,
+    publicationDecisionId?: string,
+  ) {
+    if (!publicationDecisionId) await checkRoundBase(request, prepared);
+    if (publicationDecisionId || prepared.round?.comparisonBaseSha)
+      await requireRoundComparison(prepared, headSha, places(prepared.repo));
+  }
+
   async function push(
     work: Work,
     prepared: Prepared,
@@ -446,6 +493,10 @@ export function createPublisher(options: PublisherOptions) {
     const { repo, branch, commit, baseSha, round } = prepared;
     const { git } = places(repo);
     const from = round ? baseSha : null;
+    const compare = !!(
+      round &&
+      (publicationDecisionId || round.comparisonBaseSha)
+    );
     let isSent = false;
     await requireMerge(prepared);
     await carryOut(
@@ -457,19 +508,15 @@ export function createPublisher(options: PublisherOptions) {
           ? pushed(prepared)
           : pushedOrDue(prepared));
         if (applied) return applied;
-        if (round) {
-          if (publicationDecisionId)
-            await requireRoundComparison(prepared, baseSha, places(repo));
-          else await checkRoundBase(request, prepared);
-        } else if (publicationDecisionId)
+        if (round)
+          await checkRound(request, prepared, baseSha, publicationDecisionId);
+        else if (publicationDecisionId)
           await checkApprovedBase(request, prepared);
         return undefined;
       },
       async () => {
         const reason =
-          round &&
-          publicationDecisionId &&
-          (await roundWriteRefusal(prepared, baseSha, places(repo)));
+          compare && (await roundWriteRefusal(prepared, baseSha, places(repo)));
         if (reason)
           return {
             refused: { kind: "git-lease-rejected", reason, refusedAtMs: now() },
@@ -490,7 +537,7 @@ export function createPublisher(options: PublisherOptions) {
           };
         throw new Unanswered("The pushed branch is not there");
       },
-      !round && settings.approval && !asks(prepared)
+      settings.approval && !asks(prepared)
         ? () => requireUnguarded(git, prepared)
         : undefined,
     );
@@ -596,22 +643,21 @@ export function createPublisher(options: PublisherOptions) {
         action === "reply-thread" ? "Replying to a thread" : "Resolving it",
         async () => {
           const applied = await seen();
-          if (!applied) {
-            if (publicationDecisionId)
-              await requireRoundComparison(
-                prepared,
-                prepared.commit,
-                places(repo),
-              );
-            else await checkRoundBase(work.request, prepared);
-          }
+          if (!applied)
+            await checkRound(
+              work.request,
+              prepared,
+              prepared.commit,
+              publicationDecisionId,
+            );
         },
         async () => {
           const before = await seen();
           if (before) return { applied: before };
-          const reason = publicationDecisionId
-            ? await roundWriteRefusal(prepared, prepared.commit, places(repo))
-            : undefined;
+          const reason =
+            publicationDecisionId || prepared.round?.comparisonBaseSha
+              ? await roundWriteRefusal(prepared, prepared.commit, places(repo))
+              : undefined;
           const written = reason ? { refused: reason } : await write();
           return "id" in written
             ? { applied: wroteAs(written.id) }
@@ -740,6 +786,9 @@ export function createPublisher(options: PublisherOptions) {
               },
             };
       },
+      settings.approval && !asks(prepared)
+        ? () => requireUnguarded(git, prepared, work.request.claim.baseBranch)
+        : undefined,
     );
   }
 

@@ -29,6 +29,7 @@ const MARKER_WIDTH = 7;
 /** The widest one that a pattern of `git grep` can count. */
 const WIDEST = 255;
 const SHA = /^[0-9a-f]{40}$/;
+const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
 interface Ended {
   readonly code: number;
@@ -283,9 +284,17 @@ export function gitRepository(
       );
     await requireResolved([head, base, tree], conflicts);
     const changed = await changes(own, tree);
-    const since = async (side: string) =>
-      new Set((await changes(side, tree)).map(({ path }) => path));
-    const [sinceHead, sinceBase] = [await since(head), await since(base)];
+    const [headChanges, baseChanges] = [
+      await changes(head, tree),
+      await changes(base, tree),
+    ];
+    const sinceHead = new Set(headChanges.map(({ path }) => path));
+    const sinceBase = new Set(baseChanges.map(({ path }) => path));
+    const links = new Set(
+      [...headChanges, ...baseChanges]
+        .filter(({ link }) => link)
+        .map(({ path }) => path),
+    );
     const sideOf = (path: string) => {
       if (sinceHead.has(path) === sinceBase.has(path)) return {};
       const side = sinceBase.has(path) ? "branch" : "base";
@@ -308,18 +317,56 @@ export function gitRepository(
         .map((path) => ({
           change: "=",
           path,
+          ...(links.has(path) ? { link: true as const } : {}),
           merge: "conflict" as const,
           ...sideOf(path),
         })),
-      ...changed.map((file) =>
-        conflicts.has(file.path)
-          ? { ...file, merge: "conflict" as const, ...sideOf(file.path) }
-          : { ...file, merge: "outside" as const },
-      ),
+      ...changed.map((file) => {
+        const link =
+          file.link || links.has(file.path) ? { link: true as const } : {};
+        return conflicts.has(file.path)
+          ? {
+              ...file,
+              ...link,
+              merge: "conflict" as const,
+              ...sideOf(file.path),
+            }
+          : { ...file, ...link, merge: "outside" as const };
+      }),
     ];
   }
 
+  /** Fetch one branch into `BASE` without checking any ancestor. */
+  async function fetchBase(baseBranch: string): Promise<void> {
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
+    await done(["init", "--quiet", "--bare", directory]);
+    const ref = `refs/heads/${baseBranch}`;
+    if ((await git(["check-ref-format", ref])).code !== 0)
+      throw new PublicationProblem(
+        "person",
+        "The base branch has no valid name",
+      );
+    const fetched = await remote([
+      "fetch",
+      "--quiet",
+      "--no-tags",
+      "--no-write-fetch-head",
+      url,
+      `+${ref}:${BASE}`,
+    ]);
+    if (fetched.code !== 0)
+      throw new Unanswered("The base branch could not be fetched");
+  }
+
+  /** The parents of a commit of this copy, in their order. */
+  async function parents(sha: string): Promise<readonly string[]> {
+    const line = await done(["rev-list", "--parents", "-n", "1", sha]);
+    return line.split(" ").slice(1);
+  }
+
   return {
+    fetchBase,
+
     /** Fetch the branch the attempt started from, and refuse a commit that it
      * does not contain. A round names why it ends when the branch is not at
      * exactly this commit any more. */
@@ -328,24 +375,7 @@ export function gitRepository(
       baseSha: string,
       moved?: string,
     ): Promise<void> {
-      mkdirSync(directory, { recursive: true, mode: 0o700 });
-      await done(["init", "--quiet", "--bare", directory]);
-      const ref = `refs/heads/${baseBranch}`;
-      if ((await git(["check-ref-format", ref])).code !== 0)
-        throw new PublicationProblem(
-          "person",
-          "The base branch has no valid name",
-        );
-      const fetched = await remote([
-        "fetch",
-        "--quiet",
-        "--no-tags",
-        "--no-write-fetch-head",
-        url,
-        `+${ref}:${BASE}`,
-      ]);
-      if (fetched.code !== 0)
-        throw new Unanswered("The base branch could not be fetched");
+      await fetchBase(baseBranch);
       if (moved !== undefined) {
         if ((await done(["rev-parse", BASE])) !== baseSha)
           throw new PublicationProblem("failed", moved);
@@ -441,10 +471,13 @@ export function gitRepository(
       }
     },
 
-    /** The parents of a commit of this copy, in their order. */
-    async parents(sha: string): Promise<readonly string[]> {
-      const line = await done(["rev-list", "--parents", "-n", "1", sha]);
-      return line.split(" ").slice(1);
+    parents,
+
+    /** The files changed by one commit relative to its first parent, or the
+     * empty tree for a root commit. */
+    async commitFiles(sha: string): Promise<ChangedFile[]> {
+      const [parent] = await parents(sha);
+      return changes(parent ?? EMPTY_TREE, sha);
     },
 
     /** Read policy from the fetched base or a round's verified comparison. */

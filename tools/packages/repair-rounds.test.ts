@@ -393,16 +393,12 @@ test.skipIf(isSkipped || !existsSync(chromiumPath))(
                   replyOf("PRRT_browser", "Clarified it."),
                 ]);
 
+                // A reply-only round changes no files, so it publishes without
+                // approval.
                 review.open("PRRT_reply", "What about the example?");
                 review.check("SUCCESS");
                 planAnswer(world, "PRRT_reply", "It still applies.");
                 await world.tell();
-                await world.waiting(PULL, "approval");
-                await openReview();
-                expect(await detail.textContent()).not.toContain(
-                  "protected paths",
-                );
-                await button("Publish").click();
                 await world.event("released", PULL, 2);
                 expect(forge.pushes).toBe(2);
                 expect(review.replies().at(-1)).toEqual(
@@ -541,11 +537,10 @@ test.skipIf(isSkipped)(
           replyOf("PRRT_two"),
         ]);
 
-        // The second round only replies.
+        // The second round only replies, so it needs no approval.
         planAnswer(world, "PRRT_two", "It is meant so.");
         review.check("SUCCESS");
         await world.tell();
-        await world.approveRound();
         await world.event("released", PULL, 2);
         expect(forge.pushes).toBe(2);
         expect(review.replies()).toEqual([

@@ -76,12 +76,34 @@ test("the steps show how far an issue is, and link the pull request", () => {
   const at = (row: ViewerRowUpdate) => {
     const root = progress(row);
     const step = root?.querySelector("[aria-current]")?.textContent;
-    return [step, root?.querySelectorAll(".done").length];
+    const names = [...(root?.querySelectorAll("li") ?? [])].map(
+      (item) => item.textContent,
+    );
+    const done = [...(root?.querySelectorAll("li.done") ?? [])].map(
+      (item) => item.textContent,
+    );
+    return { step, names, done };
   };
-  expect(at({ ...running, state: "queued" })).toEqual(["Offered", 0]);
-  expect(at(running)).toEqual(["Running", 1]);
-  expect(at(approval)).toEqual(["Approval", 2]);
-  expect(at(opened)).toEqual([undefined, 4]);
+  expect(at({ ...running, state: "queued" })).toEqual({
+    step: "Offered",
+    names: ["Offered", "Running", "Draft PR"],
+    done: [],
+  });
+  expect(at(running)).toEqual({
+    step: "Running",
+    names: ["Offered", "Running", "Draft PR"],
+    done: ["Offered"],
+  });
+  expect(at(approval)).toEqual({
+    step: "Approval",
+    names: ["Offered", "Running", "Approval", "Draft PR"],
+    done: ["Offered", "Running"],
+  });
+  expect(at(opened)).toEqual({
+    step: undefined,
+    names: ["Offered", "Running", "Draft PR"],
+    done: ["Offered", "Running", "Draft PR"],
+  });
   expect(progress(opened)?.querySelector("a")?.href).toBe(
     "https://github.com/example/app/pull/7",
   );
