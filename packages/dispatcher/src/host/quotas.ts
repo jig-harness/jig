@@ -11,7 +11,7 @@ export const DEFAULT_LIMIT_MS = 3_600_000;
 const LONGEST_MS = 31 * 86_400_000;
 const REUSE_MS = 60_000;
 
-export interface Window {
+interface Window {
   readonly name: string;
   readonly usedPercent: number;
   readonly resetsAtMs: number;
@@ -56,11 +56,8 @@ export function quotaSignIn(profile: string): string | undefined {
 }
 
 function credentialOf(runner: Runner): string {
-  const signIn =
-    runner.signIn ??
-    (runner.kind === "codex" ? process.env.CODEX_HOME : undefined);
-  const named = runner.quotaSource ?? signIn;
-  if (!named) return runner.name;
+  const named = runner.quotaSource ?? runner.signIn;
+  if (!named) return "unit-sign-in";
   try {
     return realpathSync(named);
   } catch {
@@ -68,8 +65,7 @@ function credentialOf(runner: Runner): string {
   }
 }
 
-export const accountOf = (runner: Runner) =>
-  `${runner.kind}:${credentialOf(runner)}`;
+const accountOf = (runner: Runner) => `${runner.kind}:${credentialOf(runner)}`;
 
 function isWindow(value: unknown): value is Window {
   if (!value || typeof value !== "object") return false;

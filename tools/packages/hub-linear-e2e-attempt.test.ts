@@ -189,6 +189,7 @@ describe("Linear production hostAttempts integration", () => {
       ),
       {
         isUsable: () => true,
+        canLaunch: () => true,
         ready: async () => ({}),
         learn: () => undefined,
       } as never,
@@ -427,6 +428,7 @@ describe("Linear production hostAttempts integration", () => {
       ),
       {
         isUsable: () => true,
+        canLaunch: () => true,
         ready: async () => ({}),
         learn: () => undefined,
       } as never,

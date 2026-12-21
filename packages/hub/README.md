@@ -671,7 +671,9 @@ For a Claude subscription, sign into Claude Code with `CLAUDE_CONFIG_DIR`
 pointing to the private quota directory on this host. The dispatcher reads the
 full sign-in's `.credentials.json` only for `jig limits claude`. Keep using the
 setup token for the agent itself. A quota reading is reused across runners
-that name the same sign-in source, within the probe's governed read budget.
+that name the same sign-in source. Before launch, the dispatcher checks the
+reserve against the shared reading, refreshing it after at most one minute or
+on window reset. Outside reports take effect even while a reading is fresh.
 When a window is absent or unreadable, dispatch continues.
 
 A consumer sharing a runner's account can report a reached limit from the host

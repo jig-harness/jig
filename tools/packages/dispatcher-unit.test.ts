@@ -42,6 +42,7 @@ import {
   openRunners,
   type Skip,
 } from "../../packages/dispatcher/src/host/runners.ts";
+import { reportLimit } from "../../packages/dispatcher/src/host/quotas.ts";
 import { openSeats } from "../../packages/dispatcher/src/host/seats.ts";
 import { hostUnit } from "../../packages/dispatcher/src/host/unit.ts";
 import {
@@ -537,6 +538,46 @@ describe("a runner that cannot work", () => {
     expect(await seen.ready(first, signal)).toMatchObject({
       [CLAUDE_SIGN_IN]: "fixture-worker-value",
     });
+  });
+
+  test("an outside wall remains when a longer sign-in skip is mended", async () => {
+    const state = { state: scratch, instance: "outside-shorter" };
+    const seen = openRunners({
+      config: { ...state, harness: harness("exit 2"), runners: [codex] },
+      unitSignIn: {},
+      clock,
+      log: () => undefined,
+      changed: () => undefined,
+    });
+    writeFileSync(auth, "{}");
+    seen.learn(codex, {
+      kind: "refused",
+      code: "credential-revoked",
+      reason: "Sign in again",
+    });
+    reportLimit(state, codex, nowMs, nowMs + 120_000);
+    expect(seen.canLaunch(codex)).toBe(false);
+    utimesSync(auth, 1, 1);
+    expect(seen.canLaunch(codex)).toBe(false);
+  });
+
+  test("an outside report applies to both runners using the same unit sign-in", () => {
+    const state = { state: scratch, instance: "outside-unit" };
+    const first: Runner = { ...RUNNER, kind: "claude" };
+    const second = { ...first, name: "same-unit" };
+    const seen = openRunners({
+      config: {
+        ...state,
+        harness: harness("exit 2"),
+        runners: [first, second],
+      },
+      unitSignIn: {},
+      clock,
+      log: () => undefined,
+      changed: () => undefined,
+    });
+    reportLimit(state, first, nowMs);
+    expect(seen.canLaunch(second)).toBe(false);
   });
 
   test("with a failed sign-in is used again once that is renewed", async () => {

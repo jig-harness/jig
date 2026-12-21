@@ -352,6 +352,38 @@ describe.skipIf(noIsolation)("several attempts at once", () => {
     );
 
     test(
+      "a report received in the launch queue moves a claim without a second launch",
+      async () => {
+        await using world = await openExecutionHost(suite, "limit-after-claim");
+        both(world, {});
+        const busy = world.path("ledger-busy");
+        writeFileSync(busy, "");
+        const loop = world.start();
+        await loop.event("following");
+        await offer(world, [21]);
+        await eventually(
+          "the launch reached the ledger",
+          () => called(world, "perform").length > 0,
+        );
+        const ran = Bun.spawnSync([
+          process.execPath,
+          join(import.meta.dir, "../../packages/dispatcher/src/main.ts"),
+          "report-limit",
+          "--config",
+          world.path("host.json"),
+          "--runner",
+          "codex",
+        ]);
+        expectSpawnExit(ran, 0, "report limit");
+        rmSync(busy);
+        expect(await loop.event("started")).toMatchObject({ runner: "claude" });
+        expect(called(world, "handed-over")).toHaveLength(1);
+        expect(models(world)).toEqual([[workIdOf(21), 1, "claude-sonnet-5-5"]]);
+      },
+      SLOW,
+    );
+
+    test(
       "holds a 40 percent weekly reserve before claiming and returns at reset",
       async () => {
         await using world = await openExecutionHost(suite, "weekly-reserve");

@@ -118,7 +118,7 @@ export interface LaunchLedger {
       { readonly applied: AppliedProof } | { readonly refused: RefusalProof }
     >,
     beforeHandOver?: () => Promise<void>,
-    beforeReserve?: () => void,
+    beforeReserve?: () => Promise<void>,
   ): Promise<{ readonly state: string; readonly code?: string }>;
   exited(
     workId: string,
@@ -584,8 +584,19 @@ export function hostAttempts(
     let session: HarnessSession | undefined;
     let order: Order | undefined;
     let mismatch: string | undefined;
-    const verifyRunner = () => {
+    const verifyRunner = async () => {
       if (!runners.canLaunch(seat.runner())) throw new RunnerLimited();
+    };
+    const prepareReserve = async () => {
+      const runner = seat.runner();
+      await verifyRunner();
+      // A slow ledger may have outlasted the governed reading. Reuse an
+      // answer still in its read window and ask again once that window ends.
+      if (
+        (runner.reserve || runner.quotaSource) &&
+        !(await runners.ready(runner, signal))
+      )
+        throw new RunnerLimited();
     };
     const notLaunched = (why: string) => ({
       refused: {
@@ -638,8 +649,8 @@ export function hostAttempts(
             },
           };
         },
-        async () => verifyRunner(),
         verifyRunner,
+        prepareReserve,
       )
       .catch(async (error: unknown) => {
         await session?.end();

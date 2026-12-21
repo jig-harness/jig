@@ -103,6 +103,20 @@ export async function follow(
   if (!isOver) process.exitCode = REPLACED;
 }
 
+function resetOf(reset: string | undefined, nowMs: number): number | undefined {
+  if (reset === undefined) return undefined;
+  try {
+    const at = Temporal.Instant.from(reset).epochMilliseconds;
+    if (at > nowMs) return at;
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error;
+  }
+  throw new EnrollmentFailure(
+    "invalid-arguments",
+    "--reset names a future instant",
+  );
+}
+
 function report(
   config: HostConfig,
   options: { runner?: string; reset?: string },
@@ -114,13 +128,7 @@ function report(
       "Name a configured runner with --runner",
     );
   const nowMs = clock.now();
-  const reset =
-    options.reset === undefined ? undefined : Date.parse(options.reset);
-  if (reset !== undefined && (!Number.isFinite(reset) || reset <= nowMs))
-    throw new EnrollmentFailure(
-      "invalid-arguments",
-      "--reset names a future instant",
-    );
+  const reset = resetOf(options.reset, nowMs);
   const untilMs = reportLimit(config, runner, nowMs, reset);
   log("runner-limit-reported", {
     runner: runner.name,

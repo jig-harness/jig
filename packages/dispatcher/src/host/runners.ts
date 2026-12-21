@@ -140,14 +140,13 @@ export function openRunners(options: RunnersOptions) {
   }
 
   function canLaunch(runner: Runner): boolean {
+    const usable = isUsable(runner);
     const skipped = skips.get(runner);
     const { state, instance } = config;
     const external =
       state && instance ? outsideLimit({ state, instance }, runner) : undefined;
-    if (
-      external !== undefined &&
-      external > Math.max(clock.now(), skipped?.untilMs ?? 0)
-    ) {
+    if (external === undefined || external <= clock.now()) return usable;
+    if (external > (skipped?.untilMs ?? 0))
       skip(
         runner,
         "limit",
@@ -155,8 +154,7 @@ export function openRunners(options: RunnersOptions) {
         external,
         0,
       );
-    }
-    return isUsable(runner);
+    return false;
   }
 
   /** What the harness can tell of the account without an agent. An older one
