@@ -7,6 +7,7 @@ import type { WorkerSnapshotFile } from "@jig/protocol/worker-files";
 import type { HostConfig } from "./config.ts";
 import { clip, CUT } from "./issue.ts";
 import { ProgramFailed, runTool } from "./process.ts";
+import { logExcerpt, type JobLog } from "./round-log.ts";
 import type { Offer } from "./slot.ts";
 
 export type World = WorldReadReply["payload"];
@@ -37,11 +38,8 @@ export function roundOf({ actionKind, target }: Offer) {
 }
 
 const BODY_LIMIT = 8_192;
-const LOG_LIMIT = 16_384;
 /** The log of a whole job, and the texts of every thread of a round. */
 const MAX_BYTES = 64 << 20;
-/** What is kept of a log after the last error it names. */
-const AFTER_ERROR = 2_048;
 const MAX_COMMENTS = 50;
 const MAX_OTHER_JOBS = 3;
 const PATH = /^(?!.*\.\.)[A-Za-z0-9._/-]{1,256}$/;
@@ -104,28 +102,13 @@ function threadOf(
   };
 }
 
-/** The lines of a log that name a failure. A test runner prints them long before
- * the error that ends its job. */
-function failuresIn(text: string, limit: number): string {
-  const lines = text.match(/^.*(?:\(fail\)|\bFAILED\b|\berror\b).*$/gim) ?? [];
-  const named = [...new Set(lines)].join("\n").slice(0, limit - 64);
-  return named && `[Lines that name a failure]\n${named}\n[The end]\n`;
-}
-
-/** What names a log's failures, and the part that leads to its last error. */
-function excerpt(log: string, limit = LOG_LIMIT): string {
-  const text = Bun.stripANSI(log).replace(
-    /^\uFEFF?\d{4}-\d\d-\d\dT[\d:.]+Z /gm,
-    "",
-  );
-  const error = text.lastIndexOf("##[error]");
-  const end =
-    error === -1 ? text.length : Math.min(text.length, error + AFTER_ERROR);
-  const isWhole = end <= limit;
-  const named = isWhole ? "" : failuresIn(text, Math.floor(limit / 4));
-  const start = isWhole ? 0 : end - limit + named.length;
-  return (named + text.slice(start, end)).toWellFormed().trim();
-}
+const failedSteps = (job: Json) =>
+  list(job.steps)
+    .filter(
+      ({ conclusion, name }) =>
+        conclusion === "failure" && typeof name === "string",
+    )
+    .map(({ name }) => String(name));
 
 export function roundReader(
   { gh }: Pick<HostConfig, "gh">,
@@ -172,11 +155,12 @@ export function roundReader(
 
   /** The log of a job, and of the jobs that failed in the same run: a required
    * check is often a last job that only says that another one failed. */
-  async function runLogs(id: string): Promise<string> {
+  async function runLogs(id: string, checkName: string): Promise<JobLog[]> {
     const own = await jobLog(id);
-    const job = await given(`repos/${repo}/actions/jobs/${id}`);
+    const printed = await given(`repos/${repo}/actions/jobs/${id}`);
+    const job = object(printed && JSON.parse(printed));
     // Somebody may have run the failed jobs again since.
-    const { run_id: run, run_attempt: tried } = object(job && JSON.parse(job));
+    const { run_id: run, run_attempt: tried } = job;
     const jobs =
       typeof run === "number" &&
       typeof tried === "number" &&
@@ -186,32 +170,45 @@ export function roundReader(
     const others = list(jobs && object(JSON.parse(jobs)).jobs)
       .filter((one) => one.conclusion === "failure" && String(one.id) !== id)
       .slice(0, MAX_OTHER_JOBS);
-    if (!others.length) return own;
-    const limit = Math.floor(LOG_LIMIT / (others.length + 1)) - 256;
-    const parts = [excerpt(own, limit)];
-    for (const { id: other, name } of others)
-      parts.push(
-        `[The job "${clip(String(name), 128)}" of the same run failed too]\n${excerpt(await jobLog(String(other)), limit)}`,
-      );
-    return parts.join("\n\n");
+    const logs: JobLog[] = [
+      {
+        log: own,
+        ...(others.length ? { name: checkName } : {}),
+        failedSteps: failedSteps(job),
+      },
+    ];
+    for (const other of others)
+      logs.push({
+        log: await jobLog(String(other.id)),
+        name: String(other.name),
+        failedSteps: failedSteps(other),
+      });
+    return logs;
   }
 
   /** What the check says of its failure. A log can be gone, and the check is
    * red all the same. */
-  async function logOf({ provider, runId }: FailedCheck): Promise<string> {
+  async function logOf({
+    provider,
+    runId,
+    checkName,
+  }: FailedCheck): Promise<string> {
     if (!/^\d+$/.test(runId)) return "";
-    if (provider === "github-actions") return await runLogs(runId);
+    if (provider === "github-actions")
+      return logExcerpt(await runLogs(runId, checkName));
     const { output } = object(
       JSON.parse(await api(`repos/${repo}/check-runs/${runId}`)),
     );
     const { title, summary, text } = object(output);
-    return [title, summary, text].filter(Boolean).join("\n\n");
+    return logExcerpt([
+      { log: [title, summary, text].filter(Boolean).join("\n\n") },
+    ]);
   }
 
   async function checkOf(check: FailedCheck): Promise<FailedCheck> {
     try {
-      const logExcerpt = excerpt(await logOf(check));
-      return logExcerpt ? { ...check, logExcerpt } : check;
+      const log = await logOf(check);
+      return log ? { ...check, logExcerpt: log } : check;
     } catch (error) {
       if (!(error instanceof ProgramFailed) || limits.signal.aborted)
         throw error;

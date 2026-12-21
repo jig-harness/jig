@@ -1,7 +1,13 @@
 // Scope: what a round's worker is given to read, and what is refused before one
 // starts. A script stands in for the host's gh.
 import { afterAll, expect, test } from "bun:test";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { roundReader, type World } from "./round.ts";
@@ -111,13 +117,14 @@ test("a round that differs from the offer does not start", async () => {
     await expect(read(world(more))).rejects.toThrow("another round");
 });
 
-test("a log is cut to what leads to its last error", async () => {
+test("a plain log keeps the last error's context and the eventual tail", async () => {
   const stamp = "2026-12-16T11:00:00.1234567Z ";
   const log = `${stamp}${"x".repeat(40_000)}\n${stamp}\u001b[31mIt broke\u001b[0m\n${stamp}##[error]Exit 1\n${"after\n".repeat(2_000)}`;
   const [check] = (await read(failed, [], log)).failedChecks ?? [];
   const { logExcerpt = "" } = check ?? {};
   expect(logExcerpt.length).toBeLessThanOrEqual(16_384);
-  expect(logExcerpt).toContain("xx\nIt broke\n##[error]Exit 1\nafter");
+  expect(logExcerpt).toContain("It broke\n##[error]Exit 1\nafter");
+  expect(logExcerpt).toContain("[Log tail]");
 });
 
 test("a log that is gone leaves the check without one", async () => {
@@ -127,9 +134,10 @@ test("a log that is gone leaves the check without one", async () => {
 /** Read a red check while gh is this script, with its path in $last. */
 function readWith(cases: string) {
   const gh = join(root, "gh");
+  writeFileSync(join(root, "requests"), "");
   writeFileSync(
     gh,
-    `#!/bin/sh\nfor last; do :; done\ncase "$*" in\n${cases}\nesac\nexit 1\n`,
+    `#!/bin/sh\nfor last; do :; done\nprintf '%s\\n' "$last" >> '${root}/requests'\ncase "$*" in\n${cases}\nesac\nexit 1\n`,
   );
   chmodSync(gh, 0o755);
   const limits = { signal: new AbortController().signal, timeoutMs: 5_000 };
@@ -154,7 +162,12 @@ test("a log with colors is read from a gh that asks to be told, and an older one
 test("a required check that only sums up brings the logs of the jobs that failed", async () => {
   const jobs = [
     { id: 12, name: "gates", conclusion: "failure" },
-    { id: 13, name: "tests", conclusion: "failure" },
+    {
+      id: 13,
+      name: "tests",
+      conclusion: "failure",
+      steps: [{ name: "Run tests", conclusion: "failure" }],
+    },
     { id: 14, name: "lint", conclusion: "success" },
   ];
   expect(
@@ -163,7 +176,17 @@ test("a required check that only sums up brings the logs of the jobs that failed
 */jobs/12) echo '{"run_id":5,"run_attempt":2}'; exit;;
 */runs/5/attempts/2/jobs*) echo '${JSON.stringify({ jobs })}'; exit;;`),
   ).toBe(
-    '##[error]tests(failure)\n\n[The job "tests" of the same run failed too]\n(fail) it adds',
+    "[Failed job: gates]\n##[error]tests(failure)\n\n[Failed job: tests]\nFailed step: Run tests\n(fail) it adds",
+  );
+  expect(
+    readFileSync(join(root, "requests"), "utf8").trim().split("\n"),
+  ).toEqual(
+    [
+      "actions/jobs/12/logs",
+      "actions/jobs/12",
+      "actions/runs/5/attempts/2/jobs?per_page=100",
+      "actions/jobs/13/logs",
+    ].map((path) => `repos/${REPO}/${path}`),
   );
 });
 
@@ -173,4 +196,100 @@ test("a long log still names the test that failed early in it", async () => {
   expect(check?.logExcerpt).toContain("(fail) it adds");
   expect(check?.logExcerpt).toEndWith("##[error]Exit 1");
   expect(check?.logExcerpt?.length).toBeLessThanOrEqual(16_384);
+});
+
+const passing = "✓ another test passed\n".repeat(1_000);
+const stamp = "2026-12-16T11:00:00.1234567Z ";
+
+test.each([
+  [
+    "Vitest",
+    "FAIL  src/cart.test.ts > cart > updates total\nAssertionError: expected 12 to be 15",
+    "FAIL  src/cart.test.ts > cart > updates total",
+    "AssertionError: expected 12 to be 15",
+  ],
+  [
+    "Jest",
+    "FAIL src/cart.test.js\n  ● cart › updates total\n\n    Expected: 15\n    Received: 12",
+    "● cart › updates total",
+    "Received: 12",
+  ],
+  [
+    "Bun test",
+    "error: expect(received).toBe(expected)\n\nExpected: 15\nReceived: 12\n\n(fail) cart > updates total [2.00ms]",
+    "(fail) cart > updates total",
+    "Expected: 15",
+  ],
+  [
+    "Playwright",
+    "  1) [chromium] › tests/cart.spec.ts:1:1 › updates total ───\n\n    Error: locator timed out",
+    "[chromium] › tests/cart.spec.ts:1:1 › updates total",
+    "Error: locator timed out",
+  ],
+  [
+    "TypeScript",
+    "src/cart.ts:22:3 - error TS2322: Type 'string' is not assignable to type 'number'.",
+    "src/cart.ts:22:3 - error TS2322",
+    "Type 'string' is not assignable",
+  ],
+  [
+    "ESLint",
+    "/workspace/src/cart.ts\n  22:3  error  Unexpected console statement  no-console",
+    "/workspace/src/cart.ts",
+    "Unexpected console statement",
+  ],
+  [
+    "pytest",
+    "========================== FAILURES ==========================\n______________________ test_total _______________________\n\n" +
+      "source context\n".repeat(25) +
+      "E       AssertionError: expected 15\n\n========================== short test summary info ==========================\n" +
+      "FAILED tests/test_cart.py::test_total",
+    "FAILED tests/test_cart.py::test_total",
+    "AssertionError: expected 15",
+  ],
+  [
+    "plain output",
+    "compiling cart\nerror: invalid input\nexit status 1",
+    "compiling cart",
+    "error: invalid input",
+  ],
+])(
+  "%s keeps the failure ahead of the actual end of a long log",
+  async (_, failure, name, message) => {
+    const log = (
+      passing +
+      failure +
+      "\n" +
+      passing +
+      "##[error]Exit 1\n" +
+      passing +
+      "cleanup complete"
+    )
+      .split("\n")
+      .map((line) => stamp + line)
+      .join("\r\n");
+    const [check] = (await read(failed, [], log)).failedChecks ?? [];
+    const excerpt = check?.logExcerpt ?? "";
+    expect(excerpt.split("[Log tail]")[0]).toContain(name);
+    expect(excerpt.split("[Log tail]")[0]).toContain(message);
+    expect(excerpt).toContain("[Log tail]");
+    expect(excerpt).toEndWith("cleanup complete");
+    expect(excerpt).not.toContain(stamp);
+    expect(excerpt.length).toBeLessThanOrEqual(16_384);
+  },
+);
+
+test("the snapshot uses failed step metadata from the existing job response and retains masks", async () => {
+  const job = {
+    steps: [
+      { name: "Set up job", conclusion: "success" },
+      { name: "Test with ***", conclusion: "failure" },
+    ],
+  };
+  const excerpt =
+    await excerptOf(`*/jobs/12/logs) printf '%s\\n' '##[error]Access denied for ***'; exit;;
+*/jobs/12) echo '${JSON.stringify(job)}'; exit;;`);
+  expect(excerpt).toStartWith("Failed step: Test with ***");
+  expect(excerpt).toContain("Access denied for ***");
+  expect(excerpt).not.toContain("Set up job");
 });
