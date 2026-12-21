@@ -668,7 +668,8 @@ For each host, after the Hub's administrator has reserved its step:
 1. `main.js switch --config host.json` stops new claims, waits until the host
    holds no work, and prints the one permission as `switch-permitted`. It names
    exactly the `packages` to install, and `expiresAtMs`. When the reservation
-   runs out first, or you stop the command, the host goes on as before.
+   runs out first, or you stop the command, the host goes on as before. A result
+   that waits for an approval is work too: approve it or stop it first.
 2. Install those packages as always: the harness and its plugins with
    `jig install --release`, and the dispatcher by replacing its directory. Put
    the new digests into the configuration.
