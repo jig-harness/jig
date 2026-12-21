@@ -50,6 +50,19 @@ function displayName(hostId: string, label: string) {
     : `Host ${hostId.slice(0, 8)}`;
 }
 
+function statusOf(
+  host: { status: string; boot: string },
+  sample: ReturnType<RecoveredHubStorage["hostCapacityFacts"]>["sample"],
+  nowMs: number,
+  quarantined: boolean,
+): HostCapacityEntry["status"] {
+  if (host.status === "revoked") return "revoked";
+  if (!sample || sample.boot !== host.boot || nowMs - sample.seen > STALE_MS)
+    return "offline";
+  if (quarantined) return "quarantined";
+  return sample.report.degraded ? "degraded" : "online";
+}
+
 export function createHostCapacity({
   storage,
   repositories,
@@ -81,9 +94,6 @@ export function createHostCapacity({
         storage.hostCapacityFacts(hostId, nowMs);
       const lastSeenAtMs = sample?.seen ?? 0;
       const report = sample?.report;
-      const live = Boolean(
-        sample && sample.boot === boot && nowMs - lastSeenAtMs <= STALE_MS,
-      );
       const activeAttemptCount = Math.min(
         200,
         attempts.filter(includesWork).length,
@@ -101,15 +111,7 @@ export function createHostCapacity({
       const common = {
         hostId,
         displayName: displayName(hostId, label ?? host.label),
-        status: (host.status === "revoked"
-          ? "revoked"
-          : !live
-            ? "offline"
-            : quarantined
-              ? "quarantined"
-              : report?.degraded
-                ? "degraded"
-                : "online") as HostCapacityEntry["status"],
+        status: statusOf(host, sample, nowMs, quarantined),
         lastSeenAtMs,
         incarnation: boot,
         packageSetStatus: "compatible" as const,
@@ -156,9 +158,10 @@ export function createHostCapacity({
       access: ViewerAccess,
     ) {
       const owner = ownerOf(access, recoveryEpoch);
-      const decoded = pageCursor && cursors.open(PURPOSE, pageCursor);
-      const saved =
-        decoded && decoded.ok ? (decoded.value as PageCursor) : undefined;
+      const decoded = pageCursor
+        ? cursors.open(PURPOSE, pageCursor)
+        : undefined;
+      const saved = decoded?.ok ? (decoded.value as PageCursor) : undefined;
       if (
         pageCursor &&
         (!saved ||

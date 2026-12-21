@@ -815,9 +815,9 @@ test("an enrolled host without a slot report shows not reported", async () => {
   try {
     await view.settled();
     const card = view.fleet.root.querySelector(".host-card");
-    expect(card).not.toBeNull();
-    expect(fact(card!, "Slots in use")).toBe("Not reported");
-    expect(fact(card!, "Slots available")).toBe("Not reported");
+    if (!card) throw new Error("Host card not rendered");
+    expect(fact(card, "Slots in use")).toBe("Not reported");
+    expect(fact(card, "Slots available")).toBe("Not reported");
     expect(card?.textContent).toContain("No report yet");
   } finally {
     view.fleet.dispose();
