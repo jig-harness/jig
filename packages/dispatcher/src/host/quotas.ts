@@ -71,17 +71,18 @@ export function quotaSignIn(
   }
 }
 
-function credentialOf(runner: Runner): string {
-  const named = runner.quotaSource ?? runner.signIn;
-  if (!named) return "unit-sign-in";
+function accountKey({ kind }: Runner, credential: string | undefined): string {
+  if (!credential) return `${kind}:unit-sign-in`;
   try {
-    return realpathSync(named);
+    return `${kind}:${realpathSync(credential)}`;
   } catch {
-    return resolve(named);
+    return `${kind}:${resolve(credential)}`;
   }
 }
 
-const accountOf = (runner: Runner) => `${runner.kind}:${credentialOf(runner)}`;
+/** Runners that are read through one sign-in share its reading. */
+const accountOf = (runner: Runner) =>
+  accountKey(runner, runner.quotaSource ?? runner.signIn);
 
 function isWindow(value: unknown): value is Window {
   if (!value || typeof value !== "object") return false;
@@ -154,9 +155,16 @@ export function sharedQuota(clock: { now(): number }) {
 }
 
 type ReportsConfig = Pick<HostConfig, "state" | "instance">;
-function reportFile(config: ReportsConfig, runner: Runner) {
-  const key = createHash("sha256").update(accountOf(runner)).digest("hex");
-  return join(config.state, `${config.instance}.limit-${key}`);
+/** A report counts for every runner with the same agent sign-in, and for every
+ * one with the same quota sign-in: either names the account. */
+function reportFiles(config: ReportsConfig, runner: Runner): string[] {
+  const { signIn, quotaSource } = runner;
+  const keys = [accountKey(runner, signIn)];
+  if (quotaSource) keys.push(accountKey(runner, quotaSource));
+  return keys.map((key) => {
+    const digest = createHash("sha256").update(key).digest("hex");
+    return join(config.state, `${config.instance}.limit-${digest}`);
+  });
 }
 
 function recorded(file: string): number | undefined {
@@ -167,7 +175,10 @@ function recorded(file: string): number | undefined {
 
 export function outsideLimit(config: ReportsConfig, runner: Runner) {
   try {
-    return recorded(reportFile(config, runner));
+    const until = reportFiles(config, runner).flatMap(
+      (file) => recorded(file) ?? [],
+    );
+    return until.length > 0 ? Math.max(...until) : undefined;
   } catch (error) {
     if (fileError(error)) return undefined;
     throw error;
@@ -181,12 +192,13 @@ export function reportLimit(
   resetsAtMs = atMs + DEFAULT_LIMIT_MS,
 ) {
   mkdirSync(config.state, { recursive: true, mode: 0o700 });
-  const file = reportFile(config, runner);
-  using _writer = holdAlone(`${file}.lock`);
-  const until = Math.max(
-    recorded(file) ?? 0,
-    Math.min(resetsAtMs, atMs + LONGEST_MS),
-  );
-  writePrivate(file, String(until));
+  const asked = Math.min(resetsAtMs, atMs + LONGEST_MS);
+  let until = asked;
+  for (const file of reportFiles(config, runner)) {
+    using _writer = holdAlone(`${file}.lock`);
+    const kept = Math.max(recorded(file) ?? 0, asked);
+    writePrivate(file, String(kept));
+    until = Math.max(until, kept);
+  }
   return until;
 }

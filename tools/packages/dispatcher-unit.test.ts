@@ -615,6 +615,39 @@ describe("a runner that cannot work", () => {
     expect(seen.canLaunch(codex)).toBe(false);
   });
 
+  test("an outside report stops every runner of the account, however it is named", () => {
+    const base: Runner = {
+      ...RUNNER,
+      kind: "claude",
+      signIn: "/srv/agent.env",
+    };
+    const quota = { quotaSource: "/srv/quota" };
+    const runners: Runner[] = [
+      { ...base, name: "both", ...quota },
+      { ...base, name: "agent" },
+      { ...base, name: "reader", signIn: "/srv/other.env", ...quota },
+      { ...base, name: "stranger", signIn: "/srv/stranger.env" },
+    ];
+    for (const [reported, walled] of [
+      ["both", ["both", "agent", "reader"]],
+      ["agent", ["both", "agent"]],
+    ] as const) {
+      const state = { state: scratch, instance: `outside-by-${reported}` };
+      const seen = openRunners({
+        config: { ...state, harness: harness("exit 2"), runners },
+        unitSignIn: {},
+        clock,
+        log: () => undefined,
+        changed: () => undefined,
+      });
+      const from = runners.find(({ name }) => name === reported);
+      if (!from) throw new Error("no such runner");
+      reportLimit(state, from, nowMs);
+      const stopped = runners.filter((runner) => !seen.canLaunch(runner));
+      expect(stopped.map(({ name }) => name)).toEqual([...walled]);
+    }
+  });
+
   test("an outside report applies to both runners using the same unit sign-in", () => {
     const state = { state: scratch, instance: "outside-unit" };
     const first: Runner = { ...RUNNER, kind: "claude" };
