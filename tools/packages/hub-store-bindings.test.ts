@@ -241,6 +241,17 @@ test("an offer decided after the binding ended is refused, whatever was found be
     code: "recovery-paused",
   });
   expect((await hub.hub.bindSource(change)).ok).toBe(true);
+  // A team of the same ID that is not bound any more is another source.
+  const team = {
+    ...change,
+    subject: {
+      kind: "tracker",
+      trackerInstanceId: "tracker-1",
+      trackerNamespace: String(REPO_ID),
+    },
+  } as const;
+  expect((await hub.hub.bindSource(team)).ok).toBe(true);
+  expect((await hub.hub.removeSource(team)).ok).toBe(true);
   await dispatch();
   // The offer is open now, so it is the removal that has to wait.
   expect(await hub.hub.removeSource(change)).toMatchObject({ ok: false });

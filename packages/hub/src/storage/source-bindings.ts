@@ -80,6 +80,16 @@ const ownerOf = (subject: SourceSubject): string =>
 const idOf = (subject: SourceSubject): string =>
   subject.kind === "repository" ? subject.repoId : subject.trackerNamespace;
 
+/** The one name of a source among those of every forge and tracker. */
+export const sourceId = (sourceInstanceId: string, id: string): string =>
+  canonicalJson([sourceInstanceId, id]);
+
+export const subjectId = (subject: SourceSubject): string =>
+  sourceId(
+    subject.kind === "repository" ? subject.forgeId : subject.trackerInstanceId,
+    idOf(subject),
+  );
+
 const readOwner = (db: Queries, owner: string) =>
   latestEvent<StoredOwner>(db, OWNER, owner);
 
@@ -101,10 +111,14 @@ const inEpoch = (stored: StoredOwner | undefined, epoch: number): boolean =>
 /** Whether one of these repositories or teams may start nothing now, because
  * this store says so: its binding was removed, or its owner is not confirmed
  * since a restore. One that the store never bound is not judged. */
-function heldBack(db: Queries, ids: readonly string[], epoch: number) {
+function heldBack(
+  db: Queries,
+  isMeant: (subject: SourceSubject) => boolean,
+  epoch: number,
+) {
   return latestEvents<StoredBinding>(db, BINDING).some(
     ({ subject, record }) =>
-      ids.includes(idOf(subject)) &&
+      isMeant(subject) &&
       (!isBound(record) ||
         !inEpoch(readOwner(db, ownerOf(subject))?.record, epoch)),
   );
@@ -115,7 +129,10 @@ export type HeldSources = (db: Queries, ids: readonly string[]) => boolean;
 /** The repositories and teams that work on these targets concerns. */
 export const sourceIds = (targets: readonly ExclusiveTarget[]) =>
   targets.map((target) =>
-    target.kind === "branch" ? target.repositoryId : target.workspaceId,
+    sourceId(
+      target.sourceInstanceId,
+      target.kind === "branch" ? target.repositoryId : target.workspaceId,
+    ),
   );
 
 /** Whether an offer for these repositories and teams has to wait. The caller asks inside the
@@ -126,7 +143,10 @@ export const heldSources =
   (db, ids) =>
     heldBack(
       db,
-      ids.filter((id) => !registrySources.includes(id)),
+      (subject) => {
+        const id = subjectId(subject);
+        return ids.includes(id) && !registrySources.includes(id);
+      },
       epoch,
     );
 
@@ -146,7 +166,12 @@ export function repositoryPaused(
     )
   )
     return false;
-  return heldBack(db, [repositoryId], epoch);
+  return heldBack(
+    db,
+    (subject) =>
+      subject.kind === "repository" && subject.repoId === repositoryId,
+    epoch,
+  );
 }
 
 /** Whether an offer, an attempt, an unsettled effect or a merge of the source is
