@@ -258,7 +258,7 @@ export async function undoLinearClaim(
   { workId }: Pick<Grant, "workId">,
   { before, claimed = {}, state, revision }: ClaimRecord,
   ended: AbortSignal,
-  why?: unknown,
+  _why?: unknown,
 ): Promise<{ readonly state: string; readonly reason: string } | undefined> {
   const work = parseLinearWorkId(workId);
   const org = work && settings.linear?.[work.organizationId];
@@ -267,8 +267,6 @@ export async function undoLinearClaim(
     state: shown ?? "assigned",
     reason,
   });
-  if (why instanceof LinearClaimDeferred)
-    return left("The claim goes on with the next offer");
   try {
     const client = linearClient(
       work.organizationId,
@@ -336,14 +334,20 @@ interface ClaimOptions {
   readonly pauseFile?: string;
   /** Filled in as the claim writes. */
   readonly record?: ClaimRecord;
+  /** Called after each change to `record`, so that it survives a killed host. */
+  readonly save?: () => void;
 }
 
 async function tryClaim(options: ClaimOptions): Promise<void> {
   const { settings, offer, grant, ledger, now, signal } = options;
   const { record = {} } = options;
+  const save = () => options.save?.();
   const recorded = async (write: Promise<Written>) => {
     const written = await write;
-    if ("revision" in written) record.revision = written.revision;
+    if ("revision" in written) {
+      record.revision = written.revision;
+      save();
+    }
     return written;
   };
   if (signal.aborted)
@@ -378,8 +382,10 @@ async function tryClaim(options: ClaimOptions): Promise<void> {
       });
       // The last read before the first write shows what there is to give back.
       const { stateId, assigneeId } = shown;
-      if (!reason && record.revision === undefined)
+      if (!reason && record.revision === undefined) {
         record.before = { stateId, assigneeId };
+        save();
+      }
       return reason;
     };
     const reason = refusal(read);
@@ -388,8 +394,9 @@ async function tryClaim(options: ClaimOptions): Promise<void> {
       ...(resolved ? { stateId: resolved.id } : {}),
       ...(assignee ? { assigneeId: assignee.id } : {}),
     };
+    if (resolved) record.state = resolved.name;
+    save();
     if (resolved) {
-      record.state = resolved.name;
       await performClaimWrite(
         ledger,
         grant,

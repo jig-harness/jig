@@ -105,6 +105,10 @@ export async function runHost(
       }
   }
 
+  /** Whether the lease of an attempt left by an earlier process may still be
+   * held, so a claim made without an agent may be taken back. */
+  const leaseStillHeld = (endsAtMs: number) => clock.now() < endsAtMs;
+
   /** End the attempts an earlier process held, except an approved
    * publication that was saved: that one goes on. */
   async function recover() {
@@ -132,7 +136,19 @@ export async function runHost(
       log("recovered", { workId, attempt, phase: held.phase });
       const resume = held.phase === "launched" && ports.resume?.(held);
       if (resume) resumePublication(slot, held, resume);
-      else await attempts.release(slot, held.offer, held.grant, reasonOf(held));
+      else {
+        if (
+          held.phase === "granted" &&
+          held.claim &&
+          leaseStillHeld(held.grant.endsAtMs)
+        )
+          await ports.linear?.undoClaim(
+            held.grant,
+            held.claim,
+            new AbortController().signal,
+          );
+        await attempts.release(slot, held.offer, held.grant, reasonOf(held));
+      }
     }
   }
 

@@ -7,6 +7,7 @@ import type { WorkOfferedEvent } from "@jig/protocol/contract";
 import { randomId } from "@jig/protocol/hub-client";
 import { readPrivate, removePrivate, writePrivate } from "../private-file.ts";
 import type { Claim, Grant, ReleaseReason } from "./hub.ts";
+import type { ClaimRecord } from "./linear-claim.ts";
 import type { ProcessName } from "./process.ts";
 
 export type Offer = WorkOfferedEvent["payload"];
@@ -15,7 +16,14 @@ export type Held =
   /** The hub was asked, or is about to be. */
   | { readonly phase: "claiming"; readonly offer: Offer; readonly claim: Claim }
   /** The hub granted the attempt, and nothing was started for it. */
-  | { readonly phase: "granted"; readonly offer: Offer; readonly grant: Grant }
+  | {
+      readonly phase: "granted";
+      readonly offer: Offer;
+      readonly grant: Grant;
+      /** What a Linear claim has written, so that the next host can take it
+       * back when this one was killed. */
+      readonly claim?: ClaimRecord;
+    }
   /** The harness may run. Until `process` is written it has no order. */
   | {
       readonly phase: "launched";

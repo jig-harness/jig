@@ -266,9 +266,10 @@ export function hostEffects(
             ...left,
           });
         },
-        claim: (offer, grant, signal, record) =>
+        claim: (offer, grant, signal, record, save) =>
           claimLinearIssue({
             ...(record ? { record } : {}),
+            ...(save ? { save } : {}),
             settings,
             offer,
             grant,

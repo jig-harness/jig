@@ -1969,12 +1969,14 @@ the Hub reads only the other.
   change then lets it go on. A person's ends it if it changes the state, the
   assignee, a label, the title, the priority, the parent or a blocker. A new
   description or comment does not, and the agent gets it. A claim that ends
-  before an agent starts gives the issue its earlier state and assignee back,
-  unless it was changed since. The host logs `claim-undone`, or `claim-left`
-  with the state it left. Such an end costs no attempt, but the third in a row
-  does, and the issue then waits for a person. A host that is killed during a
-  claim leaves the issue as it is: the attempt is not spent either, and the next
-  offer goes on with that claim.
+  before an agent starts—whether it was deferred, cut short by a rate limit,
+  or left by a killed host—gives the issue its earlier state and assignee
+  back, unless it was changed since. The host logs `claim-undone`, or
+  `claim-left` with the state it left. Such an end costs no attempt, but the
+  third in a row does, and the issue then waits for a person. A host that is
+  killed during a claim keeps what the claim wrote on disk, so the next host
+  puts it back too; the attempt is not spent either, and the next offer
+  claims the issue again.
 - **IDs** are the sources' stable IDs, of at most 128 characters. The Hub takes
   up to 50 repositories and 50 teams.
 
