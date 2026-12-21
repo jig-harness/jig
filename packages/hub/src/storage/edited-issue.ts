@@ -1,0 +1,41 @@
+// Scope: whether a finished pickup still publishes after a person edited its
+// issue while the agent worked. Before the launch the agent must see what the
+// issue says, so `currentAttemptEvidence` holds the work to every fact; once
+// the result is proposed, only a change that ends the work stops it.
+import { sql } from "drizzle-orm/sql";
+import { first, type Queries, readHead } from "./connection.ts";
+import { blockingControls } from "./controls-in-force.ts";
+import { editedEvidenceMatches } from "./source.ts";
+import { appliedClaimFields, decodeOffer } from "./work.ts";
+
+/** Whether the proposed result of a pickup may still be pushed and opened as a
+ * draft, although its issue was read again with other facts. The work must be
+ * neither held nor stopped, its sources still kept, and its issue open, without
+ * a hold label, and changed only in what a person edits. */
+export function editedIssueAdmits(
+  tx: Queries,
+  workId: string,
+  attempt: number,
+  expectedRevision: number,
+  nowMs: number,
+): boolean {
+  const record = first<{ payload: string; target: string }>(
+    tx,
+    sql`
+    SELECT offer.payload, work_order.target FROM attempt_recovery AS r
+    JOIN work_order ON work_order.p=r.p AND work_order.work_id=r.work_id
+    JOIN offer ON offer.p=r.p AND offer.offer_id=r.offer_id
+    WHERE r.p='work' AND r.work_id=${workId} AND r.attempt_no=${attempt}
+      AND work_order.evidence_rev=${expectedRevision}`,
+  );
+  if (!record || blockingControls(tx, workId, record.target, nowMs).length)
+    return false;
+  const { inputs, round, followup } = decodeOffer(record.payload);
+  if (round || followup) return false;
+  const claimed = appliedClaimFields(tx, workId, attempt);
+  return inputs.every(
+    (position) =>
+      readHead(tx, position.partition) !== undefined &&
+      editedEvidenceMatches(tx, position, { claimed }),
+  );
+}

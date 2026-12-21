@@ -44,6 +44,7 @@ import {
   withinFollowup,
 } from "./followup.ts";
 import { grantContinues } from "./enrollment-records.ts";
+import { editedIssueAdmits } from "./edited-issue.ts";
 import { madeEffect } from "./publication.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import {
@@ -190,14 +191,21 @@ function readyAttempt(
       : !grantContinues(db, input, attempt.grant_rev)
   )
     return grantStale;
+  const { workId, attempt: number, expectedEvidenceRevision, nowMs } = input;
   const evidence = currentAttemptEvidence(
     db,
-    input.workId,
-    input.attempt,
-    input.expectedEvidenceRevision,
-    input.nowMs,
+    workId,
+    number,
+    expectedEvidenceRevision,
+    nowMs,
   );
-  if (evidence !== "current")
+  // An edit of the issue after the agent finished leaves its result standing.
+  const edited =
+    evidence === "stale" &&
+    publishing !== undefined &&
+    attempt.proposal !== null &&
+    editedIssueAdmits(db, workId, number, expectedEvidenceRevision, nowMs);
+  if (evidence !== "current" && !edited)
     return conflict(
       evidence === "unread" ? "evidence-unread" : "stale-evidence",
     );

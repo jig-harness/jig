@@ -7,6 +7,7 @@ import {
   isTrackerObservation,
   type TrackerObservation,
 } from "@jig/protocol/contract";
+import { DEFAULT_HOLD_LABELS } from "@jig/protocol/hold-labels";
 import { sql } from "drizzle-orm/sql";
 import {
   changed,
@@ -490,6 +491,102 @@ export function startedEvidenceMatches(
     same(trackerFacts(tx, partition, target, current)) ||
     (addedLabel !== undefined &&
       same(trackerFacts(tx, partition, target, current, addedLabel)))
+  );
+}
+
+/** What a person may change in an issue while its agent works. None of it says
+ * that the work is no longer wanted. */
+const EDITABLE = [
+  "title",
+  "issueLabels",
+  "priority",
+  "assignee",
+  "assigneeId",
+  "parentIssueId",
+  "epicId",
+] as const;
+
+type Observed = Record<string, unknown>;
+
+const observed = (raw: string) =>
+  (parseStoredJson(raw) as { observation?: Observed } | undefined)?.observation;
+
+/** Whether the latest read of an issue still lets a finished result publish.
+ * The issue must be open, carry no hold label, and say what it said at the
+ * admission apart from what a person may edit and what the claim wrote. An
+ * edited fact still counts as stated or not: a fact the read no longer states
+ * is not known to be unchanged. */
+function stillAdmits(
+  admittedRaw: string,
+  currentRaw: string,
+  claims: ClaimedTrackerFields | undefined,
+  readRevision: number,
+  holdLabels: readonly string[],
+): boolean {
+  // A read older than the claim's state write shows the state before it.
+  const moved = claims?.stateMoved;
+  const stateMoved =
+    moved && moved.revision <= readRevision ? moved.value : undefined;
+  const admitted = observed(admittedRaw);
+  const current = observed(currentRaw);
+  if (!admitted || !current) return false;
+  const labels = Array.isArray(current.issueLabels) ? current.issueLabels : [];
+  if (
+    (current.closedAtMs !== undefined && current.closedAtMs !== null) ||
+    (current.workflowState !== undefined &&
+      !OPEN_WORKFLOWS.has(String(current.workflowState))) ||
+    labels.some((label) => holdLabels.includes(String(label))) ||
+    (stateMoved !== undefined && current.state !== stateMoved)
+  )
+    return false;
+  const kept = (raw: string, observation: Observed) => {
+    const copy: Observed = { ...observation };
+    for (const fact of EDITABLE) if (fact in copy) copy[fact] = true;
+    if (stateMoved !== undefined) {
+      delete copy.state;
+      delete copy.workflowState;
+    }
+    return canonicalJson({
+      ...(parseStoredJson(raw) as object),
+      observation: copy,
+    });
+  };
+  return kept(admittedRaw, admitted) === kept(currentRaw, current);
+}
+
+/**
+ * Whether a finished result may still be published although its issue was
+ * read again since the admission. The newer read must be as complete as for an
+ * offer. It may differ in the title, the labels, the priority, the assignee and
+ * the parent, which a person sorts while the agent works, and in what this
+ * attempt's claim wrote. A closed issue, one of `holdLabels`, or any other
+ * change stops the result.
+ */
+export function editedEvidenceMatches(
+  tx: Queries,
+  input: SourcePosition,
+  {
+    claimed,
+    holdLabels = DEFAULT_HOLD_LABELS,
+  }: {
+    readonly claimed?: ClaimedTrackerFields | undefined;
+    readonly holdLabels?: readonly string[];
+  } = {},
+): boolean {
+  if (sourceEvidenceMatches(tx, input)) return true;
+  const { partition, target, watermark } = input;
+  const current = appliedSource(tx, partition, target)?.watermark ?? 0;
+  if (
+    current <= watermark ||
+    !sourceEvidenceMatches(tx, { partition, target, watermark: current })
+  )
+    return false;
+  const admitted = trackerFacts(tx, partition, target, watermark)?.facts;
+  const latest = trackerFacts(tx, partition, target, current);
+  return (
+    admitted !== undefined &&
+    latest !== undefined &&
+    stillAdmits(admitted, latest.facts, claimed, latest.revision, holdLabels)
   );
 }
 
