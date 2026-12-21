@@ -239,7 +239,9 @@ const isKept = (value: unknown): value is KeptResult =>
   typeof value.proposal.attempt === "number" &&
   typeof value.proposal.summary === "string" &&
   Array.isArray(value.proposal.artifacts) &&
-  value.proposal.artifacts.every(isArtifact);
+  value.proposal.artifacts.every(isArtifact) &&
+  (!has(value.proposal, "threadOutcomes") ||
+    Array.isArray(value.proposal.threadOutcomes));
 
 const isWaiting = (value: unknown): value is Waiting =>
   has(value, "for", "reason", "sinceMs");

@@ -186,6 +186,7 @@ test("a kept result that is damaged or of another attempt is not published", asy
     text.replace('"attempt":1', '"attempt":2'),
     text.replace(/"artifacts":\[[^\]]*\]/, '"artifacts":null'),
     text.replace(/"relativePath":"[^"]*"/, '"relativePath":7'),
+    text.replace(/"threadOutcomes":\[[^\]]*\]/, '"threadOutcomes":null'),
   ]) {
     writeFileSync(path, damaged);
     expect(host.start().canResume(request, [])).toBe(false);

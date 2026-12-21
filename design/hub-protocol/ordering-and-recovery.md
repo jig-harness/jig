@@ -800,10 +800,11 @@ manual administrator re-approval:
   round's one push, its replies and resolutions, or the follow-up's tracker
   writes, each of which the effect journal and the destination show as made or
   not. A round whose branch moved meanwhile pushes nothing and ends `failed`
-  with the reason. Neither is admitted while
-  an effect of the attempt is unresolved. The reservation binds the lease to the
-  new incarnation for publication only, never for a worker. The Hub checks the
-  grant, evidence and active controls at admission as usual.
+  with the reason.
+- No write of a successor is admitted while an effect of the attempt is
+  unresolved. The reservation binds the lease to the new incarnation for
+  publication only, never for a worker. The Hub checks the grant, evidence and
+  active controls at admission as usual.
 - **During 6-minute quarantine or hub outage:** Because quarantine (6 minutes)
   matches/exceeds the 5-minute lease + 60-second drain, any running worker whose
   lease cannot be renewed before `leaseExpiresAtMs` is **not** silently
