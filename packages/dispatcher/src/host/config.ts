@@ -12,6 +12,7 @@ import {
 import { EnrollmentFailure } from "@jig/protocol/enrollment-failure";
 import { defaultStateDirectory } from "../enrollment/state.ts";
 import type { HarnessRelease } from "./harness.ts";
+import type { MemorySettings } from "./memory.ts";
 import { isPausedBy } from "./pause.ts";
 
 const EFFORTS = ["low", "medium", "high", "max"] as const;
@@ -91,6 +92,8 @@ export interface HostConfig {
   /** The most attempts this host holds at once, with those whose agent has
    * ended and whose result is not published yet. */
   readonly limit: number;
+  /** Without it the host's memory limits nothing. */
+  readonly memory?: MemorySettings;
   readonly git: string;
   readonly gh: string;
   /** Where each attempt gets a directory of its own. */
@@ -448,6 +451,24 @@ function readRunners(config: Fields): Pick<HostConfig, "runners" | "limit"> {
   };
 }
 
+/** At most 1 TiB, in MiB. */
+const MOST_MIB = 1_048_576;
+
+function readMemorySettings(value: unknown): MemorySettings {
+  const memory = fields(value, "memory", ["perAgentMiB", "keepFreeMiB"]);
+  const { keepFreeMiB = 0 } = memory;
+  if (
+    !Number.isInteger(keepFreeMiB) ||
+    Number(keepFreeMiB) < 0 ||
+    Number(keepFreeMiB) > MOST_MIB
+  )
+    throw invalid(`"keepFreeMiB" is a whole number from 0 to ${MOST_MIB}`);
+  return {
+    perAgentMiB: count(memory, "perAgentMiB", MOST_MIB),
+    keepFreeMiB: Number(keepFreeMiB),
+  };
+}
+
 export function parseHostConfig(value: unknown): HostConfig {
   const config = fields(value, "The configuration", [
     "instance",
@@ -459,6 +480,7 @@ export function parseHostConfig(value: unknown): HostConfig {
     "execution",
     "runners",
     "limit",
+    "memory",
     "git",
     "gh",
   ]);
@@ -484,6 +506,9 @@ export function parseHostConfig(value: unknown): HostConfig {
     repositories,
     registries: readRegistries(config.registries ?? {}, repositories),
     ...readRunners(config),
+    ...(config.memory === undefined
+      ? {}
+      : { memory: readMemorySettings(config.memory) }),
     git: path(config, "git"),
     gh: path(config, "gh"),
     attempts: join(state, "attempts"),

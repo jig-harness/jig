@@ -611,7 +611,7 @@ Clients branch strictly on `code`, never on human-readable `reason` prose.
 | `internal-defect` | `500` | No (alert operator) | No | Unexpected defect caught at unit defect boundary; carries `traceId`, never stack or internal detail (all listeners) |
 | `quarantine-active` | `503` | Yes, after `retryMs` | Yes | Hub is in post-restore or startup quarantine (minimum 6 minutes); accepts epoch, hello, status, held-state, feed/resync, work.result, lease.release, effect.status/abandon/reconcile/escalate, and admits no new grants or effects (`host`) |
 | `recovery-paused` | `503` | No (operator recovery required) | No | Independent recovery log or authorization ledger has a gap, missing payload or rollback mismatch; all admissions fail closed (`host`, `feed`, `auth`) |
-| `hub-busy` | `503` | Yes, after `retryMs` | Yes | Admission queue or database writer saturated; signed `retryMs` spreads reconnects (`host`, `feed`) |
+| `hub-busy` | `503` | Yes, after `retryMs` | Yes | Admission queue or database writer saturated, or the Hub has yet to read an announced change of the work an `effect.*` request rests on; signed `retryMs` spreads reconnects (`host`, `feed`) |
 | `dependency-unavailable` | `503` | Yes, after `retryMs` | Yes | Upstream forge, tracker or circuit-broken dependency unavailable; no unsafe fallback (`host`, `feed`, local harness) |
 | `deadline-passed` | `504` | Reconcile before retrying mutations | No | Unit deadline elapsed before durable commit confirmation (`host`, `feed`, local harness) |
 
