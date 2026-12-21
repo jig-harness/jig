@@ -539,8 +539,11 @@ The attempt's agent launch stays for its host to settle when it returns, and
 keeps back no other round, follow-up or retry: an isolated agent reaches no
 forge, and the ended attempt can reserve no push, pull request or tracker
 write. A host that returns finds the attempt closed. An attempt whose result
-waits for its owner is never ended this way, because only its own host holds
-the change: a pull request is therefore published once, by that host.
+waits for its owner is not ended this way, because only its own host holds
+the change: a pull request is therefore published once, by that host. If that
+host never returns, stop the work. The Hub then ends the attempt as
+`released:stopped` within the same time, and the issue can be tried again once
+you release the stop.
 
 Relay can approve results only while `dashboardApprovalHosts` names every
 active dispatcher host. Until a new host's ID is added there, the results of
@@ -737,10 +740,12 @@ upgrade from a version that ran one attempt at a time.
 Each step is on disk before it is taken, so a new dispatcher knows what the
 last one may have done. It never continues an agent: it ends what is left of
 each attempt and gives the leases back. Those attempts are spent, except one
-whose draft was [already on its way](#publish-what-an-attempt-made). This also
-ends a proposal that waits for approval, so restart the dispatcher when
-`proposals` prints nothing and the journal shows no `waiting` after the last
-`released`. What an agent proposed is never deleted before it is published: the
+whose draft was [already on its way](#publish-what-an-attempt-made) and one of
+an issue whose result waits for approval. That result keeps waiting, and you can
+approve it before, during or after the restart. The new dispatcher has to run
+within five minutes, because the lease ends then. A repair round or a follow-up
+that waits for approval still ends with a restart, so restart the dispatcher
+when `proposals` prints none of them. What an agent proposed is never deleted before it is published: the
 patch and the text stay in `unpublished/<lease>` in the dispatcher's directory,
 however the attempt ended. Delete them yourself. A dispatcher that the Hub fenced, because `restart` was run or another machine took its identity,
 ends with exit code 3 and is not started again by itself.
