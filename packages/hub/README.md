@@ -612,8 +612,9 @@ attempt and the other agents work on. Print and install the unit again after an
 upgrade from a version that ran one attempt at a time.
 
 Each step is on disk before it is taken, so a new dispatcher knows what the
-last one may have done. It never continues an attempt: it ends what is left of
-each and gives the leases back. Those attempts are spent. This also
+last one may have done. It never continues an agent: it ends what is left of
+each attempt and gives the leases back. Those attempts are spent, except one
+whose draft was [already on its way](#publish-what-an-attempt-made). This also
 ends a proposal that waits for approval, so restart the dispatcher when
 `proposals` prints nothing and the journal shows no `waiting` after the last
 `released`. What an agent proposed is never deleted before it is published: the
@@ -649,17 +650,40 @@ agent, with a number of slots:
 
 | Field | What it says |
 | --- | --- |
-| `name` | What the journal calls the runner. |
-| `kind` | The agent's program: `claude`. |
-| `model`, `effort`, `procedure`, `minutes` | As in `execution`. `effort` may be left out. |
-| `slots` | How many agents of this runner may run at once. |
+| `name` | What the journal and Work call the runner. |
+| `kind` | The agent's program: `claude` or `codex`. |
+| `model`, `effort`, `procedure`, `minutes` | As in `execution`. `effort` may be left out. The model must be one of the kind. |
+| `signIn` | Where the runner's sign-in is, as an absolute path. For `claude`, a private file like `agent.env`; without it, `agent.env` itself. For `codex`, the directory of a sign-in made for this host alone, never your own `~/.codex`; without it, the `CODEX_HOME` of the dispatcher's environment. |
+| `slots` | How many agents of this runner may run at once. All runners together have at most 200. |
 | `limit` | How many attempts the host holds at once, all runners together. Without it, the sum of the slots. |
 
-A new attempt takes the first runner in the list that has a free slot. The host
-looks again at the offers beyond the slots as soon as a slot is free. An offer
-ends after ten minutes. The Hub then replaces the offer of an issue with the
-[pickup label](#offers-without-the-command), so that issue keeps waiting. An
-issue that you offered with `dispatch` needs the command again.
+A new attempt takes the first runner in the list that has a free slot and can
+work. A later attempt of the same work chooses again, and so does each [repair
+round](#repair-the-pull-request) of its pull request, so they may run on another
+runner. The host looks again at the offers beyond the slots as soon as a slot is
+free. An offer ends after ten minutes. The Hub then replaces the offer of an
+issue with the [pickup label](#offers-without-the-command), so that issue keeps
+waiting. An issue that you offered with `dispatch` needs the command again.
+
+**To choose the runner of one issue**, give the issue the label `runner:<name>`
+before you dispatch it. Then it waits for that runner. The host does not claim an
+issue that names two runners, or one it does not have.
+
+**A runner that cannot work is skipped**: one whose account has reached its
+limit, until the time the limit ends, and one whose sign-in failed, until the
+sign-in changes. When nobody says how long, the host tries again after an hour.
+The journal says `runner-skipped` with the reason, and Work names the runner
+beside an issue that is offered. The host asks `jig limits` before each claim
+and again just before the start. An answer it cannot read stops nothing: then
+the host learns of the limit when an agent ends.
+
+An attempt moves to another runner only while no agent was started for it. When
+no runner can work, a claimed attempt keeps its lease and waits. An agent that
+meets the limit at work has spent its attempt: grant another one with `jig hub
+work retry`.
+
+Work shows each attempt and repair round with its agent and model, such as
+`Attempt 1 (Codex, gpt-6.2-sol) is running`, to whoever may see the host.
 
 An agent keeps its slot until nothing of it runs any more. An attempt whose
 proposal [waits for your approval](#publish-what-an-attempt-made) therefore

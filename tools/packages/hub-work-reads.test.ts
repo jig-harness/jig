@@ -298,6 +298,39 @@ test("a row says whether its work is offered, running, held, stopped or ended", 
     evidenceRevision: 41,
     reason: `Offered to a host until ${at(5)}. ${history}`,
   });
+  // The newest word of the host says which of its runners cannot work.
+  const says = (revision: number, accountWalls: object[]) =>
+    storeWork(hub, (db) => {
+      db.run(
+        "INSERT INTO observation(p,source,event_id,revision,binding,occurred_ms,observed_ms,coverage,host_id,details) VALUES (?,'host-status','boot',?,'boot',?,?,'complete',?,?)",
+        [
+          `host:${HOST}`,
+          revision,
+          start,
+          start + revision,
+          HOST,
+          JSON.stringify({ version: 1, payload: { accountWalls } }),
+        ],
+      );
+    });
+  const wall = { provider: "codex", state: "exhausted" };
+  const offered = `Offered to a host until ${at(5)}.`;
+  says(1, [
+    { ...wall, resetsAtMs: start + 3 * MINUTE },
+    { provider: "claude", state: "approaching", resetsAtMs: null },
+  ]);
+  await expectRow({
+    reason: `${offered} Its host skips codex until ${at(3)}: the limit is reached. ${history}`,
+  });
+  seen = [];
+  await expectRow({ reason: `${offered} ${history}` });
+  seen = [HOST];
+  says(2, [{ ...wall, resetsAtMs: null }]);
+  await expectRow({
+    reason: `${offered} Its host skips codex: the sign-in failed. ${history}`,
+  });
+  says(3, [{ ...wall, resetsAtMs: start }]);
+  await expectRow({ reason: `${offered} ${history}` });
   scratch.advance(5 * MINUTE);
   await expectRow({
     state: "waiting",
