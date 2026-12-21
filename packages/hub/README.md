@@ -309,6 +309,22 @@ itself, and its claims are refused as `grant-stale`: restart it once the Hub has
 started. The restore does not write to a registry, so the
 generation in a source's own record stays as its owner left it.
 
+### Go back to the release before schema 8
+
+The first `provision` of a release with rolling upgrades moves the database to
+schema 8, and the release before it refuses to open that. Take a backup before
+you provision. To go back, stop the Hub and give the older release its schema:
+
+```sh
+bun --no-env-file --no-install main.js provision hub.json --schema 7
+```
+
+This removes the empty tables of rolling upgrades and nothing else, and refuses
+while a Hub serves the database. The older release then starts as before, and
+its `restore` opens the older backup too. Both ways end when you first use
+`rollout add`: from then on the recovery log holds decisions that the older
+release cannot repeat. Go on with this release or a newer one.
+
 ### Walk through Relay
 
 1. Open the dashboard origin in a browser. The auth listener serves Relay
@@ -532,6 +548,87 @@ the first host too are approved on the host. A dashboard merge with
 `"identity": "publisher"` stops once a second host is enrolled; it needs the
 App. The [two-host suite](../../tools/packages/hub-several-hosts.test.ts)
 covers the choice, a host killed mid-attempt and the follow-ups.
+
+### Rolling upgrades
+
+A rolling upgrade moves the Hub and its hosts to the next release one after the
+other, while the others work. The Hub decides whether, when and in which order,
+and records what each host then runs. It installs nothing: your own commands do
+that. The [design](../../design/hub-rolling-upgrades.md) gives the reasons.
+
+It is off until the configuration names the key that signs your releases. A Hub
+without it stores nothing about releases and answers as before:
+
+```json
+"rollout": {
+  "trustRoots": ["-----BEGIN PUBLIC KEY-----\n...\n-----END PUBLIC KEY-----\n"],
+  "revocationMaxAgeHours": 168
+}
+```
+
+Four signed files describe a release. `sign-release` signs each one, on the
+machine that has the release key and never on the Hub:
+
+```sh
+bun main.js sign-release <manifest|transition|revocation|freshness> <body.json> <key file>
+```
+
+- A **release manifest** lists every package by its digest.
+- A **transition** lists the steps from one release to the next: which packages
+  ran together at each step when they were tested, and which edges between the
+  steps need a drained host or a new Hub.
+- A **revocation** withdraws a release, a package or a transition.
+- A **freshness statement** names every revocation, so that a missing one is
+  noticed. Bring a new one before `revocationMaxAgeHours` have passed.
+
+The commands ask the running Hub, like the others of the administrator:
+
+| Command: `main.js rollout hub.json …` | What it does |
+| --- | --- |
+| `status`, `log` | Show the rollout with the next thing to do, or its last decisions |
+| `add <file>…` | Check signed files and keep all of them, or none |
+| `start <transition> --hours <n> --max-unavailable <n>` | Approve the rollout for that long, with at most that many hosts out |
+| `prepare-hub <step>`, `abort-hub` | Close new claims for ten minutes so that you can replace the Hub, or open them again |
+| `reserve <step> <host>…` | Let these hosts move to the step |
+| `release-host <host>` | Give a reservation up |
+| `pause <reason>`, `resume <reason> --hours <n>` | Stop further moves, or approve them again |
+| `finish`, with `--leave <host>` for one that stays behind | End it, once the Hub and its hosts are at one end |
+
+While a rollout is active:
+
+- A host takes work, renews a lease and writes only with packages that a step
+  lists beside this Hub. A host that has not said what it runs gets no new work,
+  so `start` is refused until each host that is there has said it. What a host
+  says counts from the first `add` on.
+- One host goes to a step first. The Hub watches it for 15 minutes and waits for
+  one job that it completed, and only then lets others follow. Another host must
+  still serve each repository, unless you announce the pause with
+  `--announced-pause`.
+- A reserved host gets its permission, for at most 15 minutes. Where the
+  transition asks for a drained host, as for each new dispatcher, the host first
+  holds no attempt and no write with an open outcome. While the permission lasts
+  the host gets no new work, and `release-host` is refused. What it reports after
+  its next start settles the move. A host that changed its packages without a
+  permission halts the rollout.
+- A Hub that starts with the prepared package, within ten minutes and after a
+  clean stop, goes on at once. Any other start with that package waits out the
+  [quarantine](#opening-recovered-storage). Starts blocked for more than 30
+  seconds halt the rollout.
+- A revocation stops the packages it names with their next request, and halts a
+  rollout that leads to them. A revoked release stops the hosts that run all of
+  it. A revoked transition, or a revoked release at either end of it, stops the
+  hosts that run packages of both.
+- When the transition expires or the last freshness statement gets too old, no
+  new work begins, and hosts that run packages of both releases stop. A newer
+  statement lets them go on at once. After a transition has expired or was
+  revoked, `finish --leave <host>` for each host that stays behind ends the
+  rollout, and work goes on with what runs then. The same ends it after you
+  installed a Hub that no step lists: name every host.
+- Keep `rollout` in the configuration until `finish`. Without it these rules
+  still hold, and the commands that end them are refused.
+
+Afterwards `compatiblePackageDigests` alone says which dispatchers may sign in,
+so `finish` is refused until it names the new ones.
 
 ## Run work on a host
 

@@ -15,14 +15,14 @@ import { type IdentityContext, secretHash } from "./context.ts";
 import { checkKey, reply } from "./joins.ts";
 import { accepted } from "./refusals.ts";
 
-function enrolledCaller({ principal }: HubRequest) {
+export function enrolledCaller({ principal }: HubRequest) {
   if (principal.kind !== "host") throw new RequestRefusal("unauthorized");
   return principal;
 }
 
 /** What the host says it is may be less than its approval, never more. */
 function checkClaims(
-  { payload }: HostHelloRequest,
+  payload: HostHelloRequest["payload"],
   enrollment: StoredEnrollment,
 ) {
   const { hostKind, totalSlots } = payload;
@@ -37,46 +37,61 @@ function checkClaims(
     throw new RequestRefusal("outside-scope");
 }
 
+/** Make the caller's process the active one of its host and say where it stands.
+ * Both versions of the hello do this. */
+export async function hostHello(
+  { hub, instance, now }: IdentityContext,
+  request: HubRequest,
+  payload: HostHelloRequest["payload"],
+) {
+  const { credentialId, incarnation } = enrolledCaller(request);
+  const found = hub.findCredential(credentialId);
+  if (!found?.live) throw new RequestRefusal("credential-revoked");
+  checkClaims(payload, found.enrollment);
+  const { enrollment, ...advance } = accepted(
+    await hub.advanceIncarnation(
+      credentialId,
+      incarnation,
+      payload.previousIncarnation,
+    ),
+  );
+  const { hostId } = enrollment;
+  accepted(await hub.propagateGrant(hostId));
+  const { active, endsAtMs } = hub.quarantine();
+  return {
+    instanceId: instance.instanceId,
+    hostId,
+    incarnation,
+    ...("fencedIncarnation" in advance && advance.fencedIncarnation
+      ? { fencedIncarnation: advance.fencedIncarnation }
+      : {}),
+    grantRevision: enrollment.grantRevision,
+    grantExpiresAtMs: enrollment.grantExpiresAtMs,
+    authorityGeneration: instance.generation,
+    recoveryEpoch: hub.fence.recoveryEpoch,
+    quarantineActive: active,
+    quarantineEndsAtMs: endsAtMs,
+    scope: enrollment.scope,
+    manifestDigest: `sha256:${instance.manifestDigest}`,
+    serverTimeMs: now(),
+  };
+}
+
 export function hostHandlers(
   context: IdentityContext,
 ): Record<"host.hello" | "credential.refresh" | "host.leave", HubHandler> {
-  const { hub, instance, now } = context;
+  const { hub, instance } = context;
   return {
     async "host.hello"(request) {
       const { message } = request;
       if (!isHostHelloRequest(message))
         throw new RequestRefusal("invalid-request");
-      const { credentialId, incarnation } = enrolledCaller(request);
-      const found = hub.findCredential(credentialId);
-      if (!found?.live) throw new RequestRefusal("credential-revoked");
-      checkClaims(message, found.enrollment);
-      const { enrollment, ...advance } = accepted(
-        await hub.advanceIncarnation(
-          credentialId,
-          incarnation,
-          message.payload.previousIncarnation,
-        ),
+      return reply(
+        context,
+        message,
+        "host.hello",
+        await hostHello(context, request, message.payload),
       );
-      const { hostId } = enrollment;
-      accepted(await hub.propagateGrant(hostId));
-      const { active, endsAtMs } = hub.quarantine();
-      return reply(context, message, "host.hello", {
-        instanceId: instance.instanceId,
-        hostId,
-        incarnation,
-        ...("fencedIncarnation" in advance && advance.fencedIncarnation
-          ? { fencedIncarnation: advance.fencedIncarnation }
-          : {}),
-        grantRevision: enrollment.grantRevision,
-        grantExpiresAtMs: enrollment.grantExpiresAtMs,
-        authorityGeneration: instance.generation,
-        recoveryEpoch: hub.fence.recoveryEpoch,
-        quarantineActive: active,
-        quarantineEndsAtMs: endsAtMs,
-        scope: enrollment.scope,
-        manifestDigest: `sha256:${instance.manifestDigest}`,
-        serverTimeMs: now(),
-      });
     },
 
     async "credential.refresh"(request) {

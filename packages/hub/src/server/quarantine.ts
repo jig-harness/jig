@@ -11,6 +11,7 @@ import type { HubListener, HubOptions, HubReply } from "./types.ts";
 const QUARANTINE_OPERATIONS = new Set([
   "epoch.fetch",
   "host.hello",
+  "host.hello.v2",
   "host.status",
   "host.held-state",
   "host.feed",

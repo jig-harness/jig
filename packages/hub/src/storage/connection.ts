@@ -63,7 +63,11 @@ export type StorageRefusal =
   | "outside-scope"
   | "host-conflict"
   | "credential-revoked"
-  | "incarnation-fenced";
+  | "incarnation-fenced"
+  /** A rollout or a revocation does not allow the host's packages. */
+  | "combination-refused"
+  /** A rollout decision that cannot be made now. It says why. */
+  | "rollout-refused";
 
 /** Closed error classes thrown by the SQLite Hub storage adapter.
  * - `invalid-input`: caller supplied arguments outside the storage contract.

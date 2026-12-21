@@ -18,6 +18,7 @@ import {
 } from "./administration-input.ts";
 import type { Dispatch, IssueName } from "./dispatch.ts";
 import { effectCommands } from "./effect-commands.ts";
+import type { RolloutCommands } from "./rollout-commands.ts";
 import type { SourceBindingCommands } from "./source-binding-commands.ts";
 import { viewerCommands } from "./viewer-commands.ts";
 
@@ -48,6 +49,7 @@ function scopeIn(input: Input): HostScope {
 export type Operations = Administration & {
   readonly dispatch?: Dispatch;
   readonly bindings?: SourceBindingCommands | undefined;
+  readonly rollout?: RolloutCommands;
 };
 
 const ISSUE = /^([a-z0-9._-]+\/[a-z0-9._-]+)#([1-9]\d{0,8})$/;
@@ -85,6 +87,10 @@ const commands: Readonly<
   "bind-source-list": (operations) => bindingsOf(operations).list(),
   "bind-source-confirm": (operations, input) =>
     bindingsOf(operations).confirm(text(input, "target"), text(input, "actor")),
+  rollout: (operations, input) => {
+    if (!operations.rollout) throw new InvalidCommand("unknown command");
+    return operations.rollout(input);
+  },
   joins: (operations) => operations.joins(),
   hosts: (operations) => operations.hosts(),
   approve: async (operations, input) => {

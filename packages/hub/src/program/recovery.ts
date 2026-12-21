@@ -39,6 +39,8 @@ export interface RecoveryPorts {
   readonly onRehearsed?: NonNullable<HubRecoveryOptions["onRehearsed"]>;
   /** Runs after the rehearsal. What it refuses has changed nothing. */
   readonly beforeFence?: () => Promise<void>;
+  /** The package that starts, for a handover that was prepared to it. */
+  readonly hubDigest?: string;
 }
 
 function verified<T>(
@@ -120,6 +122,7 @@ export async function recoverAuthority(
     onFailure,
     onRehearsed,
     beforeFence,
+    hubDigest,
   }: RecoveryPorts,
   storage: ListenerStorageConfig,
   clock: HubClock,
@@ -149,6 +152,7 @@ export async function recoverAuthority(
     report("local-ahead");
     throw Refusal.olderLog(logPath);
   }
+  let cleanStop = false;
   if (reason === "reconcile") {
     const recorded = reported(await coordinator.readRun(instance.instanceId));
     if (
@@ -159,6 +163,7 @@ export async function recoverAuthority(
       report("restore-required");
       throw Refusal.restore();
     }
+    cleanStop = typeof recorded?.stoppedCommits === "number";
   }
   const options = {
     log,
@@ -166,6 +171,7 @@ export async function recoverAuthority(
     expectedFence,
     reason,
     now: clock.wallMs,
+    ...(hubDigest === undefined ? {} : { start: { hubDigest, cleanStop } }),
     ...(onFailure ? { onFailure } : {}),
   };
   verified(
@@ -269,7 +275,7 @@ export async function connectRecovery(
   clock: HubClock,
   logger: Logger,
   reason: Reason = "reconcile",
-  checks: Pick<RecoveryPorts, "onRehearsed" | "beforeFence"> = {},
+  checks: Pick<RecoveryPorts, "onRehearsed" | "beforeFence" | "hubDigest"> = {},
 ) {
   const connection = connect(source, logger);
   const { log, logPath } = connection;
