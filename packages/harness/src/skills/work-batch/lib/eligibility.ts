@@ -165,6 +165,22 @@ export function isKnownAreaLabel(label: string, policy: BatchPolicy): boolean {
   return policy.knownAreaLabels.includes(label.toLowerCase());
 }
 
+function isKnownContextLabel(label: string, policy: BatchPolicy): boolean {
+  return policy.knownContextLabels.includes(label.toLowerCase());
+}
+
+/** Whether an area-shaped label names an area or is context from the taxonomy. */
+export function isKnownAreaOrTaxonomyLabel(
+  label: string,
+  policy: BatchPolicy,
+): boolean {
+  return (
+    isKnownAreaLabel(label, policy) ||
+    (isContextLabel(label, policy) &&
+      policy.taxonomyContextLabels.includes(label.toLowerCase()))
+  );
+}
+
 type Check = (
   issue: PoolIssue,
   policy: BatchPolicy,
@@ -250,20 +266,16 @@ const contextReason: Check = (issue, policy) => {
   if (policy.contextPrefixes === null) return null;
   const context = issue.labels.filter((l) => isContextLabel(l, policy));
   if (context.length === 0) return { kind: "no-context-label" };
-  return context.some((l) =>
-    policy.knownContextLabels.includes(l.toLowerCase()),
-  )
+  return context.some((l) => isKnownContextLabel(l, policy))
     ? null
     : { kind: "unknown-context-label", labels: [...context].sort() };
 };
 
-// An area label nothing knows (a typo, a retired area) names no area, and the
-// batch ranks on the areas its items share. One known area label beside it
-// is enough: the typo is someone else's cleanup.
+// Taxonomy context labels can share an area prefix without naming an area.
 const areaReason: Check = (issue, policy) => {
   const areaShaped = areaShapedLabels(issue.labels, policy);
   return areaShaped.length > 0 &&
-    !areaShaped.some((l) => isKnownAreaLabel(l, policy))
+    !areaShaped.some((l) => isKnownAreaOrTaxonomyLabel(l, policy))
     ? { kind: "unknown-area-label", labels: [...areaShaped].sort() }
     : null;
 };
@@ -443,7 +455,7 @@ const DESCRIBE: Describers = {
   "no-context-label": (_r, policy) =>
     `no context label; add one starting with ${codes(policy.contextPrefixes ?? [])} and re-run`,
   "unknown-context-label": (r) =>
-    `context label(s) ${codes(r.labels)} name nothing the configuration knows; fix the label (or add it to the catalog, do_item.agents.codearea_areas or do_item.agents.labels) and re-run`,
+    `context label(s) ${codes(r.labels)} name nothing the configuration knows; fix the label (or add it to the label taxonomy, the catalog, do_item.agents.codearea_areas or do_item.agents.labels) and re-run`,
   "unknown-area-label": (r) =>
     `area label(s) ${codes(r.labels)} name no known area; fix the label (or add it to the catalog or do_item.agents.codearea_areas) and re-run`,
   "has-open-children": () => "an epic, or has open children",
