@@ -1,6 +1,7 @@
 import { basename } from "node:path";
 import { administer, isAdministration } from "./program/administration-cli.ts";
 import { runBindSource } from "./program/bind-source.ts";
+import { runPushInit } from "./program/push-cli.ts";
 import { run } from "./program/run.ts";
 import {
   isRecoveryCommand,
@@ -159,6 +160,7 @@ if (import.meta.main) {
     await runRecoveryCommand(steps, process.argv.slice(3));
   else if (steps === "sign-release") signRelease(process.argv.slice(3));
   else if (steps === "renew-tokens") await renewTokens(process.argv.slice(3));
+  else if (steps === "push-init") runPushInit(process.argv.slice(3));
   else if (isAdministration(steps))
     await administer(steps, process.argv.slice(3));
   else if (steps === undefined)

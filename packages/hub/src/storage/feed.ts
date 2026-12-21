@@ -11,6 +11,7 @@ import {
   storedInteger,
 } from "./connection.ts";
 import { FEED_DECISIONS, type FeedChange } from "./feed-changes.ts";
+import { readMergeWish, type StoredMergeWish } from "./merge-wish-rows.ts";
 import { openedPulls } from "./publication.ts";
 import { parseStoredJson } from "./records.ts";
 import { readPosition } from "./recover.ts";
@@ -338,5 +339,65 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
           )
           .map(({ work_id }) => work_id),
       ),
+
+    /** Escalated effect reservations for one work item (indexed O(1) lookup). */
+    escalatedEffectsOf: (workId: string): readonly string[] =>
+      readQuery(() =>
+        db
+          .all<{ reservation: string }>(
+            sql`SELECT reservation FROM effect
+                WHERE p='work' AND work_id=${workId} AND status='escalated'
+                ORDER BY reservation`,
+          )
+          .map(({ reservation }) => reservation),
+      ),
+
+    /** Stored merge wish for one pull request (primary-key O(1) lookup). */
+    mergeWishOf: (pullId: string): StoredMergeWish | undefined =>
+      readQuery(() => readMergeWish(db, pullId)),
+
+    /** Incrementally changed work IDs from `stream_delta` after `afterSerial`
+     * without scanning all items. Returns `undefined` if `afterSerial` fell
+     * behind the retained delta window. */
+    changedWorkSince: (
+      afterSerial: number,
+      limit: number,
+    ):
+      | {
+          readonly serial: number;
+          readonly work: ReadonlyMap<string, number>;
+          readonly truncated: boolean;
+        }
+      | undefined =>
+      readQuery(() => {
+        const current = serialNow();
+        if (!reaches(afterSerial, current)) return undefined;
+        const rows = db.all<{ stream_seq: bigint; delta: string }>(
+          sql`SELECT stream_seq, delta FROM stream_delta
+              WHERE p='work' AND audience='viewer' AND stream_seq>${afterSerial}
+              ORDER BY stream_seq LIMIT ${limit + 1}`,
+        );
+        const truncated = rows.length > limit;
+        const slice = truncated ? rows.slice(0, limit) : rows;
+        const work = new Map<string, number>();
+        let lastSerial = afterSerial;
+        for (const row of slice) {
+          const seq = storedInteger(row.stream_seq, "stream_delta.stream_seq");
+          lastSerial = Math.max(lastSerial, seq);
+          const change = parseStoredJson(row.delta) as unknown as FeedChange;
+          for (const workId of [
+            ...change.items,
+            ...change.work,
+            ...change.targets,
+          ]) {
+            work.set(workId, seq);
+          }
+        }
+        return {
+          serial: truncated ? lastSerial : current,
+          work,
+          truncated,
+        };
+      }),
   };
 }

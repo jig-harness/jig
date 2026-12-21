@@ -41,6 +41,18 @@ export interface HubIdentityOptions {
   readonly dashboardApprovalHosts?: readonly string[];
   /** Cryptographically random bytes for names, codes and secrets. */
   readonly random: (size: number) => Buffer;
+  /** Synchronous cleanup hooks invoked before acknowledging revocation,
+   * grant narrowing removing all repositories, or session logout. */
+  readonly onViewerRevoked?: (principalId: string) => void;
+  readonly onViewerGrantNarrowed?: (
+    principalId: string,
+    repositories: readonly string[],
+  ) => void;
+  readonly onSessionsEnded?: (
+    principalId: string,
+    sessionHash: string,
+    all: boolean,
+  ) => void;
 }
 
 export interface IdentityContext extends HubIdentityOptions {

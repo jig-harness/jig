@@ -38,6 +38,13 @@ import { publicationActions } from "../viewer/publication-actions.ts";
 import { rolloutStatusHandler } from "../viewer/rollout-status.ts";
 import { workDispatchActions } from "../viewer/work-dispatch.ts";
 import { workReadHandlers } from "../viewer/work-reads.ts";
+import {
+  openOptionalPushStore,
+  optionalPushHandlers,
+  pushCleanupHooks,
+  pushRuntimeConfig,
+  startOptionalPushDelivery,
+} from "../push/runtime.ts";
 
 // Starting never creates a database, and it never adopts one that provisioning
 // did not finish: the operator provisions again, which completes it.
@@ -187,6 +194,12 @@ async function serve(
   });
   const { issues: issueSource, budgetHealth, followupThreads } = intake ?? {};
   const rollout = rolloutOptions(config, hubDigest);
+  const pushConfig = pushRuntimeConfig(config.vapidKey);
+  using pushStore = openOptionalPushStore(
+    storage.databasePath,
+    storage.instance.instanceId,
+    pushConfig,
+  );
   const identityOptions = {
     hub: authority,
     rollout,
@@ -207,6 +220,7 @@ async function serve(
     githubPickupLabel: issueSource?.pickupLabel,
     offeredTarget: authority.offeredTarget,
     merge: { repositories },
+    ...pushCleanupHooks(pushStore),
   };
   const identity = await createHubIdentity(identityOptions);
   const hostOffers = hostFeed(identityOptions);
@@ -221,6 +235,11 @@ async function serve(
   const viewReads = {
     ...workReadHandlers(views),
     ...rolloutStatusHandler({ ...views, rollout }),
+    ...optionalPushHandlers({
+      ...views,
+      config: pushConfig,
+      store: pushStore,
+    }),
     ...feed.handlers,
     ...publicationActions({
       ...views,
@@ -366,6 +385,22 @@ async function serve(
         },
       }),
   });
+  await using _push = startOptionalPushDelivery({
+    instanceId: storage.instance.instanceId,
+    dashboardOrigin: server.dashboardOrigin,
+    recoveryEpoch: anchor.recovery.recoveryEpoch,
+    storage: authority,
+    repositories,
+    clock,
+    config: pushConfig,
+    store: pushStore,
+    onDefect: () =>
+      logger.log({
+        level: "error",
+        event: "hub.defect",
+        fields: { phase: "push" },
+      }),
+  });
   for (const [listener, url] of Object.entries(hub.listeners)) {
     logger.log({
       level: "info",
@@ -427,6 +462,7 @@ export async function run(command: "start" | "provision", args: string[]) {
               "rounds",
               "followups",
               "lapses",
+              "push",
             ],
           },
           listener: { labels: ["host", "webhooks", "feed", "auth"] },

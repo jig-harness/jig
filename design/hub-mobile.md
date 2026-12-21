@@ -20,7 +20,7 @@ This design extends [the hosted hub](hosted-hub.md),
 | Installable [Progressive Web App (PWA)](../GLOSSARY.md#progressive-web-app-pwa) shell ([web app manifest](../GLOSSARY.md#web-app-manifest), PNG icons 192/512/maskable and 180 Apple touch icon, standalone metadata, four-edge safe-area insets) | **Built** | `packages/app/src/{relay.html,manifest.webmanifest,styles.css,account.css,apple-touch-icon.png,icon-192.png,icon-512.png,icon-maskable-512.png}` |
 | Cache-safe [service worker](../GLOSSARY.md#service-worker) (`/sw.js`), server-side permanent kill switch (`"serviceWorker": false`), offline navigation fallback, and cache purge on scope change or revocation | **Built** | `packages/app/src/{sw-policy.ts,sw.ts,sw-register.ts,relay.ts}`, `tools/packages/build-package.ts`, `packages/hub/src/{program/artifacts.ts,program/config.ts,server/relay.ts}`, `packages/front/src/front.ts` |
 | Private-network sign-in through the trusted front (`authMode: "front"`) and browser-local GitHub credentials ([ADR-0019](../docs/adr/ADR-0019-the-dashboard-page-answers-as-the-person.md), [ADR-0023](../docs/adr/ADR-0023-browser-actions-use-a-local-unlock.md)) | **Built** | `packages/front/src/{front.ts,github-sign-in.ts}`, `packages/app/src/{credential-vault.ts,credentials-view.ts,github-sign-in.ts}` |
-| [Web Push](../GLOSSARY.md#web-push) notifications (per-hub [VAPID](../GLOSSARY.md#vapid-voluntary-application-server-identification) keys, device subscriptions, `push.*` operations, governed delivery, worker `push`/`notificationclick` handlers) | **Not built (design only)** | Specified below; tracked in [#4205](https://github.com/jig-harness/jig/issues/4205) |
+| [Web Push](../GLOSSARY.md#web-push) notifications (Hub: per-hub [VAPID](../GLOSSARY.md#vapid-voluntary-application-server-identification) key, device subscriptions, `push.*` operations, governed delivery; Dashboard: settings switch, worker `push`/`notificationclick`, ready-to-merge badge) | **Hub built; Dashboard next** | `packages/protocol/src/web-push.ts`, `packages/hub/src/{push/*,viewer/push-handlers.ts,program/push-cli.ts,server/routes.ts}` (tracked in [#4205](https://github.com/jig-harness/jig/issues/4205)) |
 | Hub-native browser authentication (`auth` listener `/auth/login`, GitHub OAuth, [OIDC](../GLOSSARY.md#oidc), `__Host-jig_session` cookies) | **Not built (design only)** | Specified in [hub-enterprise-auth.md](hub-enterprise-auth.md) |
 | Post-1.0 thin hosted-URL native shell | **Not built (deferred past Hub 1.0)** | Extension path below |
 
@@ -148,75 +148,96 @@ worse:
    `JIG_SW_CLEAR_CACHE` to the active worker and deletes `window.caches`
    whenever `scopeEpoch` advances or viewer access becomes `unavailable`.
 
-### Web Push notifications in Hub 1.0 (not built — design only)
+### Web Push notifications in Hub 1.0 (Hub built; Dashboard next)
 
 Web Push delivers native lock-screen alerts on Android browsers and on iOS
 16.4+ for home-screen PWAs without an app-store binary or central push server.
-Nothing in this section is implemented yet; the worker currently registers no
-`push` or `notificationclick` listeners.
+The Hub server side (`push-init`, local subscription store, `push.*` routes,
+and governed delivery) is built; the Dashboard settings toggle, service worker
+`push`/`notificationclick` handlers, and ready-to-merge badge land in the
+follow-up pull request.
 
 #### Key management and storage
 
 - Each Hub instance provisions one ECDSA P-256 VAPID key pair stored outside
-  SQLite beside the Hub's signing key (mode `0600`). Private VAPID keys never
-  enter SQLite or enrollment backups.
-- Device subscriptions live in the Hub's `directory` partition, keyed by
-  `(instanceId, viewer, subscriptionId)`, storing `sessionHash` (when bound
-  to a browser session), `endpoint`, `p256dh`, `authSecret`, `eventKinds`,
-  `createdAtMs`, `lastDeliveredAtMs`, and `failureCount`. Like browser
-  sessions, push subscriptions are ephemeral device state excluded from
-  enrollment backups so restores never resurrect revoked devices.
+  SQLite beside the Hub's signing key (`<signingKeyFile>.vapid`, mode `0600`)
+  through `push-init <configuration>`. Private VAPID keys are never printed
+  and never enter SQLite or enrollment backups. Web Push stays off until this
+  file exists; a Hub without it starts unchanged.
+- Device subscriptions, delivery deduplication markers, the incremental feed
+  cursor, and ready-PR counts live in a dedicated mode-`0600` local SQLite
+  store beside the Hub database (`<databasePath>.push`), outside `hub.sqlite`,
+  the recovery log, and SQLite backups so restores never resurrect revoked
+  devices and push state never contends with the Hub's recovery-logged writer.
+  Subscriptions are keyed by `(instanceId, viewer, subscriptionId)` (unique
+  per `(instanceId, viewer, endpoint)`), storing `sessionHash` (when bound to
+  a browser session), `grantRevision`, `endpoint`, `p256dh`, `authSecret`,
+  `eventKinds`, `createdAtMs`, `subscribedSerial`, `lastDeliveredAtMs`,
+  `failureCount`, and `nextRetryAtMs`.
 - Enforce a per-viewer cap on active subscriptions (10 devices per viewer),
-  rejecting excess registrations cleanly and pruning expired endpoints.
+  rejecting excess registrations cleanly (`budget-exhausted`, HTTP 409) and
+  pruning expired endpoints.
 
 #### Viewer operations
 
 All Web Push endpoints mount on the Hub's viewer listener (`feed` behind a
-trusted private front in `authMode: "front"`, and `auth` in `hub`/`both`),
-requiring an active authenticated viewer, exact `Origin` match and valid
-`X-Jig-Csrf` token:
+trusted private front in `authMode: "front"`, and `auth` in `hub`/`both`) as
+optional routes outside the frozen contract, requiring an active authenticated
+human browser viewer, exact `Origin` match, and valid `X-Jig-Csrf` token:
 
 | Operation | Route | Behavior |
 | --- | --- | --- |
-| `push.config` | `POST /feed/push/config` (or capability field in `viewer.hello`) | Returns `{ enabled, vapidPublicKey }` for the bound Hub instance. |
-| `push.subscribe` | `POST /feed/push/subscribe` | Validates HTTPS endpoint URL, `p256dh` / `auth` key lengths, allowed `eventKinds` (`need-parked`, `pr-ready`, `followup-failed`, `publication-waiting`), and egress policy before upserting the device subscription bound to `(instanceId, viewer, grantRevision)`. |
-| `push.unsubscribe` | `POST /feed/push/unsubscribe` | Deletes the caller's matching subscription immediately and idempotently. |
+| `push.config` | `POST /feed/push/config` | Returns `{ enabled, vapidPublicKey, maxDevices, activeCount, subscription }` for the bound Hub instance (returning only the caller's own matching `endpoint` summary, never another viewer's). |
+| `push.subscribe` | `POST /feed/push/subscribe` | Validates HTTPS-only port-443 endpoint URL, `p256dh` (65-byte P-256 point) / `auth` (16-byte) keys, allowed `eventKinds` (`need-parked`, `pr-ready`, `followup-failed`, `publication-waiting`), and egress policy with [DNS pinning](../GLOSSARY.md#dns-pinning) before upserting the device subscription bound to `(instanceId, viewer, grantRevision)`. |
+| `push.unsubscribe` | `POST /feed/push/unsubscribe` | Deletes the caller's own matching subscription (by `endpoint` or `subscriptionId`) immediately and idempotently. |
 
-Viewer revocation (`revoke hub.json viewer <viewer>`), future logout
+Viewer revocation (`revoke hub.json viewer <viewer>`), logout
 (`/auth/logout`, `/auth/logout-all`), and grant narrowing that removes all
-accessible repositories delete the affected subscriptions in the same
-transaction before acknowledging.
+accessible repositories delete the affected subscriptions synchronously before
+acknowledging.
 
 #### Governed delivery and payload safety
 
-- **Governed outbound transport.** Every Web Push send runs through the Hub's
-  [governed outbound transport](../docs/adr/ADR-0021-outbound-calls-are-governed.md)
-  with strict deadlines, per-endpoint rate limits, bounded concurrency and
-  circuit breakers ([hub-resilience.md](hub-resilience.md)). Resolve and pin
-  the push service destination immediately before each send; reject loopback,
-  link-local, metadata and private network address ranges, and forbid
-  redirects.
+- **Governed outbound transport.** Every Web Push send runs asynchronously off
+  the Hub's request and mutation path through `governedCall`
+  ([ADR-0021](../docs/adr/ADR-0021-outbound-calls-are-governed.md)) with
+  strict deadlines (10 s), per-endpoint and hub-wide hourly budgets, bounded
+  concurrency (4), and per-origin circuit breakers
+  ([hub-resilience.md](hub-resilience.md)). Resolve and pin the push service
+  destination via [DNS pinning](../GLOSSARY.md#dns-pinning) immediately before
+  each send; reject loopback, link-local, metadata, carrier-grade NAT/Tailscale, and
+  private network address ranges, connect TLS directly to the pinned IP with
+  SNI verification, and forbid redirects.
 - **Terminal cleanup.** Delete a subscription immediately on `404` or `410`
-  from the push service, or after consecutive delivery failures past the
-  bounded retry limit.
-- **Re-check grants before every send.** Immediately before encrypting a
-  notification, re-verify the viewer's active grants and repository access.
-  Never enqueue or emit a notification for a repository the viewer can no
-  longer read.
+  from the push service (without tripping the origin circuit breaker), or
+  after 5 consecutive delivery failures. Honor `429` `Retry-After` without
+  deleting the subscription or tripping the breaker.
+- **Re-check grants before every send.** Immediately before encrypting each
+  notification (`aes128gcm` Web Push encryption + ES256 VAPID JWT), re-verify
+  the viewer's active grant, browser session, repository access, and host
+  visibility (for `publication-waiting`). Never emit a notification for a
+  repository the viewer can no longer read.
 - **Audience-safe minimal payloads only.** Send only an opaque event kind, a
-  short title and status line, a deduplication tag, and a relative target path
-  (for example `/#inbox/<id>` or `/#merge/<id>`). Never place tokens, code
-  diffs, secret values, or raw comment bodies inside push payloads.
-- **Safe click routing.** When Web Push is added, the worker's
-  `notificationclick` handler accepts only same-origin relative paths starting
-  with `/` (rejecting `//`, `/\`, control characters and external origins),
-  falling back to `/` before focusing an existing window or opening a new one.
-  Clicking a notification navigates only; no push payload can authorize or
-  submit a write.
-- **Deduplication.** Derive each notification's delivery identity from the
-  underlying source transition (for example
-  `(instanceId, workId, revision, kind)`) so repeated webhooks or
-  reconciliation sweeps alert each device at most once.
+  fixed plain-English title and status line, an opaque hashed deduplication
+  tag, a relative target path (for example `/#merge/<id>` or `/#work/<id>`),
+  and an optional ready-to-merge count. Never place repository names, issue or
+  PR titles, tokens, code diffs, secret values, or comment bodies on the lock
+  screen.
+- **Safe click routing.** `isSafePushTargetPath` validates that click target
+  paths are strictly same-origin relative paths starting with `/` (rejecting
+  `//`, `/\`, backslashes, control characters, and external origins), falling
+  back to `/` in the service worker. Clicking a notification navigates only;
+  no push payload can authorize or submit a write.
+- **Incremental inspection, deduplication, burst summary, and backlog suppression.**
+  The delivery worker reads only changed work IDs from `stream_delta` after
+  its persisted cursor (never scanning all items per send). On first
+  switch-on, the cursor initializes to the current serial and each new
+  subscription records its starting serial so pre-existing backlog sends
+  nothing. Delivered transition keys persist in `<databasePath>.push` so
+  repeated webhooks, second sweeps, and Hub restarts send at most one notice
+  per device per transition (for `pr-ready`, once per verified `headSha`).
+  Multiple undelivered transitions for a device in one coalesced pass (for
+  example 200 parked decisions) collapse into one summary notification.
 
 ### Post-1.0 extension path: thin native shell over the Hub URL (not built)
 
@@ -250,11 +271,12 @@ shell over the exact same Hub-served dashboard without rewriting the UI:
    `/sw.js` static serving through Hub and front, server kill switch
    (`"serviceWorker": false`), offline fallback page, and Chromium phone
    verification.
-2. **Hub Web Push storage, VAPID provisioning and governed delivery (not built).**
-   External VAPID key storage, `push.config` / `push.subscribe` /
+2. **Hub Web Push storage, VAPID provisioning and governed delivery (Hub built; Dashboard next).**
+   External VAPID key storage (`push-init`), `push.config` / `push.subscribe` /
    `push.unsubscribe` operations, grant re-verification before send, egress
-   checks, deduplication, `404`/`410` cleanup, and worker `push` /
-   `notificationclick` handlers.
+   checks with DNS pinning, deduplication, burst summary, `404`/`410` cleanup
+   (built); Dashboard settings switch, worker `push`/`notificationclick`
+   handlers, and ready-to-merge badge (next pull request).
 3. **Live physical-phone verification (not built).** Verify Home Screen
    installation, safe-area rendering, offline fallback, foreground feed resume
    and Web Push delivery on iOS Safari (16.4+) and Android Chrome over real
