@@ -18,12 +18,16 @@ import {
 declare const __JIG_SW_CACHE_NAME__: string | undefined;
 
 interface CacheLike {
-  match(request: Request | string): Promise<Response | undefined>;
   put(request: Request | string, response: Response): Promise<void>;
 }
 
 interface CacheStorageLike {
   open(name: string): Promise<CacheLike>;
+  match(
+    request: Request,
+    options: { cacheName: string },
+  ): Promise<Response | undefined>;
+  has(name: string): Promise<boolean>;
   keys(): Promise<string[]>;
   delete(name: string): Promise<boolean>;
 }
@@ -121,23 +125,28 @@ async function deleteCaches(
   }
 }
 
+/** Only `install` creates the bucket. A purged or unregistered worker serves
+ * its open pages until they close, and `open` here would bring it back. */
 async function serveStaticAsset(
   worker: WorkerGlobalLike,
   cacheName: string,
   request: Request,
   url: URL,
 ): Promise<Response> {
-  let cache: CacheLike | undefined;
-  try {
-    cache = await worker.caches.open(cacheName);
-    const cached = await cache.match(request);
-    if (cached) return cached;
-  } catch {
-    cache = undefined;
-  }
+  const cached = await worker.caches
+    .match(request, { cacheName })
+    .catch(() => undefined);
+  if (cached) return cached;
   const response = await worker.fetch(request);
-  if (cache && shouldStoreResponse(url, response)) {
-    await cache.put(request, response.clone()).catch(() => undefined);
+  if (shouldStoreResponse(url, response)) {
+    try {
+      if (await worker.caches.has(cacheName)) {
+        const cache = await worker.caches.open(cacheName);
+        await cache.put(request, response.clone());
+      }
+    } catch {
+      // The network response still answers the page.
+    }
   }
   return response;
 }
