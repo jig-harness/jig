@@ -89,6 +89,15 @@ function installation() {
   };
 }
 
+async function expectLinked(records: readonly ModeRecord[]) {
+  for (const [index, record] of records.entries()) {
+    const before = records[index - 1];
+    expect(record.priorDigest).toBe(
+      before ? await sha256Hex(serializeModeRecord(before)) : null,
+    );
+  }
+}
+
 for (const place of PLACES)
   test(`a kill that leaves a decision ${place} leaves all of it or nothing`, async () => {
     using hub = installation();
@@ -115,14 +124,8 @@ for (const place of PLACES)
     });
 
     // Each version names the one before it, as a registry requires.
-    const records = hub.records();
-    expect(records).toHaveLength(3);
-    for (const [index, record] of records.entries()) {
-      const before = records[index - 1];
-      expect(record.priorDigest).toBe(
-        before ? await sha256Hex(serializeModeRecord(before)) : null,
-      );
-    }
+    expect(hub.records()).toHaveLength(3);
+    await expectLinked(hub.records());
 
     const paused = hub.restoreFrom(hub.copy());
     expect(paused.found).toMatchObject({ confirmed: false });
@@ -134,6 +137,43 @@ for (const place of PLACES)
     expect(hub.start().found.confirmed).toBe(landed);
     expect(hub.start("confirm").now.confirmed).toBe(true);
     expect(hub.records()).toHaveLength(3);
+  }, 60_000);
+
+for (const place of PLACES)
+  test(`a move into a registry or back that a kill leaves ${place} has one place that answers`, async () => {
+    using hub = installation();
+    const landed = place !== "unlogged";
+    hub.start("bind");
+    hub.start("to-registry", place);
+    expect(hub.start().found.inRegistry).toBe(landed ? true : undefined);
+    expect(hub.start("to-registry").outcome).toEqual({
+      ok: true,
+      changed: !landed,
+    });
+    // From here on the store takes no decision for the owner.
+    for (const action of ["bind", "remove", "confirm"] as const)
+      expect(hub.start(action).outcome).toEqual({
+        ok: false,
+        code: "person-required",
+      });
+    expect(hub.records()).toHaveLength(1);
+    // A restore does not bring the store's answer back.
+    expect(hub.restoreFrom(hub.copy()).found.inRegistry).toBe(true);
+
+    // The way back brings the registry's later versions with the answer.
+    hub.start("from-registry", place);
+    expect(hub.start().found.inRegistry).toBe(landed ? undefined : true);
+    expect(hub.records()).toHaveLength(landed ? 3 : 1);
+    if (!landed) hub.start("from-registry");
+    expect(hub.start().found).toMatchObject({
+      confirmed: true,
+      record: { mode: "managed", authorityGeneration: 3 },
+    });
+    await expectLinked(hub.records());
+    // A backup from before a move gets it from the log.
+    const copy = hub.copy();
+    hub.start("to-registry");
+    expect(hub.restoreFrom(copy).found.inRegistry).toBe(true);
   }, 60_000);
 
 test("a backup from before the first binding gets it from the log, and waits too", () => {
