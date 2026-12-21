@@ -139,10 +139,9 @@ export function createRepoIconStore({
     iconsFor(visible) {
       const icons: Record<string, string> = {};
       for (const { repositoryId, repoId } of visible) {
+        // Checked when it was read. Every feed read asks for it again.
         const icon = cache.get(repositoryId)?.icon;
-        if (icon !== null && icon !== undefined && isRepoIconDataUrl(icon)) {
-          icons[repoId] = icon;
-        }
+        if (icon) icons[repoId] = icon;
       }
       return icons;
     },

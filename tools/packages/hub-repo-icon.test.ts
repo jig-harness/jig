@@ -136,6 +136,38 @@ test("portable icon validators accept bounded SVG/PNG and reject unsafe inputs",
   expect(normalizeRepoIconPath("assets/logo.ico")).toBeNull();
 });
 
+test("an icon that is slow to check or to draw is refused, and masks of ordinary size are not", () => {
+  const svg = (body: string) =>
+    isSvgBytes(
+      Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg">${body}</svg>`),
+    );
+  const nested = (tag: string, attribute: string) =>
+    Array.from(
+      { length: 6 },
+      (_, level) =>
+        `<${tag} id="n${level + 1}">${`<rect ${attribute}="url(#n${level})"/>`.repeat(8)}</${tag}>`,
+    ).join("");
+  // Each level draws the one before again, which hangs a browser's page.
+  expect(svg('<g id="a"/><use href="#a"/>')).toBe(false);
+  expect(svg('<marker id="a"/><path marker-mid="url(#a)"/>')).toBe(false);
+  expect(svg(nested("mask", "mask"))).toBe(false);
+  expect(svg(nested("clipPath", "clip-path"))).toBe(false);
+  expect(svg(nested("pattern", "fill"))).toBe(false);
+  expect(
+    svg(
+      '<mask id="m"><rect fill="#fff"/></mask><g mask="url(#m)"><path d="M0 0"/></g>',
+    ),
+  ).toBe(true);
+  expect(svg("<style>.a{fill:url( '#g' )}</style><g/>")).toBe(true);
+  // An escape spells the same address in another way.
+  expect(
+    svg("<style>a{fill:u\\72l(\\68ttp:\\2f\\2f evil.example)}</style>"),
+  ).toBe(false);
+  const startMs = performance.now();
+  expect(svg(`<style>${"url(".repeat(16_000)}</style>`)).toBe(false);
+  expect(performance.now() - startMs).toBeLessThan(200);
+});
+
 test("reads conventional favicon.svg in one GraphQL call, including Jig's own favicon", async () => {
   const realFavicon = readFileSync(
     join(import.meta.dir, "../../favicon.svg"),
@@ -518,6 +550,24 @@ test("malformed, truncated, or binary .config/jig.yaml fails closed without fall
   });
 });
 
+test("a .config/jig.yaml nested too deep for the parser shows no icon and is read once", async () => {
+  using reads = await openReads({ capacity: 4 });
+  reads.answer("JigRepoIcon", () =>
+    repoReply({
+      config: {
+        byteSize: 40_000,
+        isBinary: false,
+        isTruncated: false,
+        text: "[".repeat(20_000) + "]".repeat(20_000),
+      },
+    }),
+  );
+  expect(await reads.github.repoIcon?.(REPOSITORY.repositoryId)).toEqual({
+    ok: true,
+    value: { baseSha: BASE, icon: null },
+  });
+});
+
 test("field errors other than NOT_FOUND and unavailable base fail as incomplete reads", async () => {
   using reads = await openReads({ capacity: 8 });
   const fallbackBlob = {
@@ -721,10 +771,19 @@ test("viewer feed bounds total repoIcons payload size with 50 near-64KiB icons a
   expect(snap?.ok).toBe(true);
   if (!snap?.ok) throw new Error("snapshot failed");
   const snapBytes = Buffer.byteLength(JSON.stringify(snap.value), "utf8");
-  expect(snapBytes).toBeLessThan(2_000_000);
+  // A phone with a slow connection has five seconds for this page.
+  expect(snapBytes).toBeLessThan(140_000);
   const includedCount = Object.keys(snap.value.repoIcons ?? {}).length;
   expect(includedCount).toBeGreaterThan(0);
   expect(includedCount).toBeLessThan(50);
+
+  // The first change brings the ones that the page had no room for.
+  const change = feed.changes({ cursor: snap.value.cursor }, browserAccess);
+  if (!change.ok) throw new Error("changes failed");
+  expect(Object.keys(change.value.repoIcons ?? {}).length).toBeGreaterThan(
+    includedCount,
+  );
+  expect(JSON.stringify(change.value).length).toBeLessThan(270_000);
 
   // An older dashboard that did not opt in receives no repoIcons at all.
   const olderSnap = feed.snapshot(

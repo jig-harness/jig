@@ -33,10 +33,17 @@ function numberOf(name: string): number {
   return hash;
 }
 
+/** The icons of one view that were checked. A list draws the same one often. */
+const checked = new WeakMap<RepoIcons, Map<string, boolean>>();
+
 function iconUriFor(repoId: string, icons?: RepoIcons): string | undefined {
-  if (!icons || icons.size === 0) return undefined;
-  const candidate = icons.get(repoId) ?? icons.get(repoId.toLowerCase());
-  return isRepoIconDataUrl(candidate) ? candidate : undefined;
+  const candidate = icons?.get(repoId) ?? icons?.get(repoId.toLowerCase());
+  if (!icons || candidate === undefined) return undefined;
+  const known = checked.get(icons) ?? new Map<string, boolean>();
+  checked.set(icons, known);
+  const safe = known.get(candidate) ?? isRepoIconDataUrl(candidate);
+  known.set(candidate, safe);
+  return safe ? candidate : undefined;
 }
 
 function generatedBadge(repoId: string): SVGSVGElement {

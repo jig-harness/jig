@@ -3,8 +3,11 @@
 // the client's response limit.
 import { createHash } from "node:crypto";
 
-/** Maximum serialized UTF-8 byte budget for `repoIcons` in one feed reply (1 MiB). */
-export const MAX_REPO_ICONS_BYTES = 1_048_576;
+/** Maximum serialized UTF-8 byte budget for `repoIcons` in one feed reply. */
+export const MAX_REPO_ICONS_BYTES = 262_144;
+/** What a first page may carry of them. A dashboard gives up on it after five
+ * seconds, on a slow phone too, so the rest follows with the first change. */
+export const MAX_PAGE_ICONS_BYTES = 131_072;
 /** Safe payload ceiling for a single feed reply, leaving headroom below 4 MiB. */
 export const MAX_FEED_REPLY_BYTES = 3_145_728;
 
@@ -13,12 +16,8 @@ export function jsonBytes(value: unknown): number {
 }
 
 function entryBytes(repoId: string, uri: string): number {
-  // Account for `"repoId":"uri",` inside the serialized JSON object.
-  return (
-    Buffer.byteLength(JSON.stringify(repoId), "utf8") +
-    Buffer.byteLength(JSON.stringify(uri), "utf8") +
-    2
-  );
+  // `"repoId":"uri",` of characters that take one byte and need no escape.
+  return repoId.length + uri.length + 6;
 }
 
 /**
@@ -49,10 +48,10 @@ export function boundRepoIcons(
   return selected;
 }
 
-/** Remaining icon byte budget for a feed reply given its base JSON payload. */
+/** Remaining icon byte budget for a first page given its base JSON payload. */
 export function iconHeadroom(basePayload: unknown): number {
   return Math.min(
-    MAX_REPO_ICONS_BYTES,
+    MAX_PAGE_ICONS_BYTES,
     Math.max(0, MAX_FEED_REPLY_BYTES - jsonBytes(basePayload) - 64),
   );
 }

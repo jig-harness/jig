@@ -170,7 +170,15 @@ const FORBIDDEN_SVG_ELEMENTS = new Set([
   "base",
   "audio",
   "video",
+  // These draw other parts again, so a few of them can draw without end.
+  "use",
+  "marker",
+  "feimage",
 ]);
+
+/** Elements whose content is drawn again by each element that names them. */
+const REDRAWN_SVG_ELEMENTS = new Set(["mask", "clippath", "pattern"]);
+const MAX_SVG_DRAWINGS = 1_000_000;
 
 const FORBIDDEN_URL_ATTRS = new Set([
   "src",
@@ -186,7 +194,7 @@ const XML_NAME_RE = /^[A-Za-z_][A-Za-z0-9._:-]*$/;
 const LOCAL_FRAGMENT_RE = /^#[A-Za-z0-9._:-]+$/;
 const UNSAFE_SCHEME_RE =
   /(?:javascript|vbscript|data|https?|ftp|file)\s*:|\/\//i;
-const CSS_URL_RE = /url\s*\(([^)]*)\)/gi;
+const LOCAL_CSS_URL_RE = /url\s*\(\s*(['"]?)#[A-Za-z0-9._:-]+\1\s*\)/gi;
 const NAMED_ENTITIES: Readonly<Record<string, string>> = {
   amp: "&",
   lt: "<",
@@ -216,21 +224,17 @@ function decodeXmlEntities(text: string): string {
 }
 
 function isSafeSvgCss(raw: string): boolean {
-  const css = decodeXmlEntities(raw).replace(/\/\*[\s\S]*?\*\//g, "");
-  if (/@import\b|expression\s*\(|(?:javascript|vbscript)\s*:/i.test(css))
+  const css = decodeXmlEntities(raw)
+    // A comment without an end reaches to the end, so this never rescans.
+    .replace(/\/\*[\s\S]*?(?:\*\/|$)/g, "")
+    .replace(LOCAL_CSS_URL_RE, " ");
+  // An escape could spell any of the words below in another way.
+  if (
+    /\\|url\s*\(|@import\b|expression\s*\(|(?:javascript|vbscript)\s*:/i.test(
+      css,
+    )
+  )
     return false;
-  CSS_URL_RE.lastIndex = 0;
-  for (
-    let match = CSS_URL_RE.exec(css);
-    match !== null;
-    match = CSS_URL_RE.exec(css)
-  ) {
-    const inner = (match[1] ?? "")
-      .trim()
-      .replace(/^(['"])(.*)\1$/, "$2")
-      .trim();
-    if (!LOCAL_FRAGMENT_RE.test(inner)) return false;
-  }
   return !UNSAFE_SCHEME_RE.test(css);
 }
 
@@ -244,7 +248,7 @@ function isSafeSvgAttribute(
   if (/^on[a-z]/.test(lower) || FORBIDDEN_URL_ATTRS.has(lower)) return false;
   if (lower === "xmlns" || lower.startsWith("xmlns:"))
     return ALLOWED_XMLNS.has(value);
-  if (lower === "href" || lower === "xlink:href")
+  if (lower === "href" || lower.endsWith(":href"))
     return LOCAL_FRAGMENT_RE.test(value);
   if (lower === "style") return isSafeSvgCss(value);
   if (
@@ -335,6 +339,8 @@ function localTagName(name: string): string {
 interface SvgScanState {
   readonly stack: string[];
   sawRoot: boolean;
+  elements: number;
+  redrawn: number;
 }
 
 function isValidTextChunk(chunk: string, stack: readonly string[]): boolean {
@@ -388,6 +394,8 @@ function stepOpenTag(
     state.sawRoot = true;
   }
   if (FORBIDDEN_SVG_ELEMENTS.has(local)) return null;
+  state.elements += 1;
+  if (REDRAWN_SVG_ELEMENTS.has(local)) state.redrawn += 1;
   const parsed = parseTagAttributes(local, text, nameEnd);
   if (parsed === null) return null;
   if (!parsed.selfClosing) state.stack.push(name);
@@ -404,8 +412,23 @@ function stepElementToken(
     : stepOpenTag(text, pos, state);
 }
 
+/** Whether the drawing stays small when masks, clips and patterns are nested as
+ * deep as they can be. One element names at most four of them: its mask, its
+ * clip, its fill and its stroke. */
+function drawsLittle({ elements, redrawn }: SvgScanState): boolean {
+  const levels = redrawn + 1;
+  return (
+    redrawn === 0 || ((4 * elements) / levels) ** levels <= MAX_SVG_DRAWINGS
+  );
+}
+
 function validateSvgText(text: string): boolean {
-  const state: SvgScanState = { stack: [], sawRoot: false };
+  const state: SvgScanState = {
+    stack: [],
+    sawRoot: false,
+    elements: 0,
+    redrawn: 0,
+  };
   let pos = 0;
   while (pos < text.length) {
     const lt = text.indexOf("<", pos);
@@ -419,12 +442,13 @@ function validateSvgText(text: string): boolean {
     if (next === null) return false;
     pos = next;
   }
-  return state.sawRoot && state.stack.length === 0;
+  return state.sawRoot && state.stack.length === 0 && drawsLittle(state);
 }
 
 /**
  * Whether `bytes` hold a bounded, well-formed UTF-8 SVG document with root
- * `<svg>`, no scripts or event handlers, and no external resource addresses.
+ * `<svg>`, no scripts or event handlers, no external resource addresses, and
+ * nothing that takes a browser long to draw.
  */
 export function isSvgBytes(bytes: Uint8Array): boolean {
   if (bytes.length === 0 || bytes.length > MAX_REPO_ICON_BYTES) return false;

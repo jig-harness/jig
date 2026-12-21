@@ -96,7 +96,9 @@ function parseConfigYaml(
   try {
     return { ok: true, value: Bun.YAML.parse(text) };
   } catch (error) {
-    if (error instanceof SyntaxError) return { ok: false };
+    // A file nested too deep ends the parser's stack, which is a RangeError.
+    if (error instanceof SyntaxError || error instanceof RangeError)
+      return { ok: false };
     throw error;
   }
 }
