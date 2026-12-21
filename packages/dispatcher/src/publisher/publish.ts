@@ -272,7 +272,10 @@ export function createPublisher(options: PublisherOptions) {
         place,
       );
       const merged = await followupFiles(
-        { git, tracker: githubTracker(settings.forge.api, repo, token) },
+        {
+          git,
+          tracker: githubTracker(settings.forge.api, repo, tokenOf(repo)),
+        },
         prNumber,
         baseSha,
         commits,
