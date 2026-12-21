@@ -2931,6 +2931,15 @@ export const AccountWallSample = Type.Object(
   { additionalProperties: false },
 );
 
+/** An offer that no runner of the host takes now, and why. */
+export const UnplacedWorkSample = Type.Object(
+  {
+    workId: SubjectId,
+    reason: Type.String({ minLength: 1, maxLength: 256 }),
+  },
+  { additionalProperties: false },
+);
+
 export const HostStatusRequest = RequestEnvelope(
   "host.status",
   Type.Object(
@@ -2943,6 +2952,7 @@ export const HostStatusRequest = RequestEnvelope(
       activeAttempts: Type.Integer({ minimum: 0, maximum: 200 }),
       degraded: Type.Boolean(),
       accountWalls: Type.Optional(Type.Array(AccountWallSample, { maxItems: 32 })),
+      unplacedWork: Type.Optional(Type.Array(UnplacedWorkSample, { maxItems: 32 })),
       appliedConfigRevision: Type.Optional(NonNegSeq),
       rejectedConfigRevision: Type.Optional(PosSeq),
       configStatus: Type.Optional(
@@ -4217,6 +4227,7 @@ const launchTargetFields = {
     Type.Literal("owner.duty"),
   ]),
   model: Type.String({ minLength: 1, maxLength: 128 }),
+  runnerChoice: Type.Optional(Type.String({ minLength: 1, maxLength: 512 })),
   workspaceDigest: Sha256Digest,
   bindingAuthorityGeneration: PosSeq,
 };

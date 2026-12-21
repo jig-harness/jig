@@ -9,6 +9,8 @@ import type { Skip } from "./runners.ts";
 import type { Seats } from "./seats.ts";
 
 const RETRY_MS = 5_000;
+/** As many as one sample may name. */
+const MOST_UNPLACED = 32;
 type Sample = HostStatusRequest["payload"];
 
 export function statusReport(
@@ -17,6 +19,8 @@ export function statusReport(
   ending: AbortSignal,
 ) {
   let skipped: readonly Skip[] = [];
+  /** Why no runner takes an offer, by its work, the newest last. */
+  const unplaced = new Map<string, string>();
   let hasNews = false;
   let seq = 0;
   let sending: Promise<void> | undefined;
@@ -34,6 +38,14 @@ export function statusReport(
         // No time ends a failed sign-in. Its owner does.
         resetsAtMs: why === "limit" ? untilMs : null,
       })),
+      ...(unplaced.size
+        ? {
+            unplacedWork: [...unplaced].map(([workId, reason]) => ({
+              workId,
+              reason,
+            })),
+          }
+        : {}),
     };
   }
 
@@ -64,6 +76,18 @@ export function statusReport(
 
   return {
     say,
+    /** Tell the Hub why no runner takes the work, or that one does now. False
+     * when it heard the same before. */
+    place(workId: string, reason?: string): boolean {
+      if (unplaced.get(workId) === reason) return false;
+      unplaced.delete(workId);
+      if (reason) unplaced.set(workId, reason);
+      const [oldest] = unplaced.keys();
+      if (oldest !== undefined && unplaced.size > MOST_UNPLACED)
+        unplaced.delete(oldest);
+      say(skipped);
+      return true;
+    },
     /** An attempt let go of its place. Only beside a runner that is passed
      * over does the Hub go by the attempts that are left. */
     freed() {

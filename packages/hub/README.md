@@ -580,9 +580,10 @@ While a rollout is active:
   one job that it completed, and only then lets others follow. Another host must
   still serve each repository, unless you announce the pause with
   `--announced-pause`.
-- A reserved host gets its permission once it holds no attempt and no write or
-  merge with an open outcome, and once another host serves its repositories. For
-  at most 15 minutes, and never past the approval, the transition or the last
+- A reserved host gets its permission once another host serves its repositories.
+  Where the transition asks for a drained host, as for each new dispatcher, the
+  host first holds no attempt and no write or merge with an open outcome. For at
+  most 15 minutes, and never past the approval, the transition or the last
   revocation check, it then gets no new work, and `release-host` is refused.
   What it reports after its next start settles the move. A host that changed its
   packages without a permission halts the rollout.
@@ -601,6 +602,8 @@ While a rollout is active:
   rollout, and work goes on with what runs then. A host that got its permission
   and never came back needs `release-host` first. The same ends it after you
   installed a Hub that no step lists: name every host.
+- Keep `rollout` in the configuration until `finish`. Without it these rules
+  still hold, and the commands that end them are refused.
 
 Afterwards `compatiblePackageDigests` alone says which dispatchers may sign in,
 so `finish` is refused until it names the new ones.
@@ -793,10 +796,16 @@ agent, with a number of slots:
 | `baseUrl` | The provider's HTTPS base address (required for `opencode`, optional for `claude` against an Anthropic-compatible endpoint, refused for `codex` and `antigravity`). Passed to that runner's harness alone. |
 | `signIn` | Where the runner's sign-in is, as an absolute path. For `claude` without `baseUrl`, a private file like `agent.env`; without it, `agent.env` itself. For `claude` with `baseUrl`, a required `0600` file whose first line holds the provider's API key (passed as `ANTHROPIC_AUTH_TOKEN`, with `ANTHROPIC_BASE_URL` set and `ANTHROPIC_API_KEY` empty). For `codex`, the directory of a sign-in made for this host alone, never your own `~/.codex`; without it, `CODEX_HOME` of the dispatcher's environment. For `antigravity`, a required `0700` directory of the host's own where `agy login` ran (never your own home); with `execution` alone, `JIG_ANTIGRAVITY_HOME` of the dispatcher's environment. For `opencode`, a required `0600` key file outside checkouts whose first line holds the provider's API key, passed as `JIG_OPENCODE_KEY_FILE`. |
 | `slots` | How many agents of this runner may run at once. All runners together have at most 200. |
+| `stages` | Kinds of work this runner serves. Choose from `pickup`, `repair` (check and conflict repair), `followup` and `review` (review-response rounds). Leave out to serve every kind, or `pickup` and `review` for `antigravity`, which takes no other. |
+| `tiers` | Pickup complexity tiers this runner serves. Choose from `simple`, `standard` and `complex`. Leave out to serve every tier. The host reads the same route as do-item from the offered commit. An unreadable route uses `complex`. |
+| `weight` | Relative share of eligible launches. When any runner names a weight, omitted weights count as 1. A weight of 0 holds the runner out, and at least one runner needs more. |
+| `stageCaps` | Maximum occupied slots for each named stage, for example `{"repair": 2}`. Other stages can use the runner's remaining slots. |
 | `limit` | How many attempts the host holds at once, all runners together. Without it, the sum of the slots. |
 
-A new attempt takes the first runner in the list that has a free slot and can
-work. A later attempt of the same work chooses again, and so does each [repair
+A new attempt takes the next eligible runner by weight, or in list order when
+no runner names a weight. The host keeps the weighted turn across restarts.
+Work and the host journal give the reason for the choice, and why no runner takes
+an offer. A later attempt of the same work chooses again, and so does each [repair
 round](#repair-the-pull-request) of its pull request, so they may run on another
 runner. The host looks again at the offers beyond the slots as soon as a slot is
 free. An offer ends after ten minutes. The Hub then replaces the offer of an
@@ -805,7 +814,8 @@ waiting. An issue that you offered with `dispatch` needs the command again.
 
 **To choose the runner of one issue**, give the issue the label `runner:<name>`
 before you dispatch it. Then it waits for that runner. The host does not claim an
-issue that names two runners, or one it does not have.
+issue that names two runners, one it does not have, or one held out by its stage,
+tier or weight.
 
 **A runner that cannot work is skipped**: one whose account has reached its
 limit, until the time the limit ends, and one whose sign-in failed, until the
@@ -1664,6 +1674,42 @@ it has several rulesets. So the Hub reuses a served answer for 16 seconds per
 configured source, and for at least a minute. A source that moves to another Hub
 can be served that much longer. A verification that found a source outside
 this Hub is reused for five seconds. An outage is never kept as an answer.
+
+#### Binding and checking Linear teams (`bind-source`)
+
+The installed Hub includes `bind-source` to inspect and manage Linear team
+bindings in the authority registry using the Linear read token alone (it never
+reads a Linear write key and never sends Linear mutations):
+
+```sh
+# Set these to the team key or UUID, target repository, and registry token file.
+team=ENG
+repository=example-owner/example-repository
+registry_token_file=/run/secrets/registry-writer.token
+
+# Check the current Linear workspace without writing.
+bun --no-env-file --no-install main.js bind-source hub.json check "$team" "$repository" --publisher publisher.json
+
+# Preview the binding change.
+bun --no-env-file --no-install main.js bind-source hub.json bind "$team" "$repository" --publisher publisher.json --registry-token "$registry_token_file" --dry-run
+
+# Drain work and stop the Hub and dispatcher before activating or removing a binding.
+bun --no-env-file --no-install main.js bind-source hub.json bind "$team" "$repository" --publisher publisher.json --registry-token "$registry_token_file" --drained
+bun --no-env-file --no-install main.js bind-source hub.json list
+bun --no-env-file --no-install main.js bind-source hub.json remove "$team" --registry-token "$registry_token_file" --drained
+```
+
+`check` lists current Linear matches, exclusions, and possible dispatcher
+claim refusals. The running Hub also checks stops, holds, running work, limits,
+and host readiness, so it may offer fewer issues. With `--json`, see
+`linearMatches`, `linearExclusions`, and `hubOfferLimitations`.
+
+`bind` pins the target repository by stable ID and records the Linear team's key
+and name. The Hub refuses a binding whose repository mapping changed, and
+`bind` and `check` report renamed or archived teams. `bind` and `remove` are
+idempotent when nothing drifted. They select each registry owner's credential
+and use a conditional ref swap. A mid-flight kill leaves either the old or the
+new binding intact.
 
 ### Recovering GitHub deliveries
 

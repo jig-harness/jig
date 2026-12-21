@@ -74,22 +74,24 @@ export interface SkippedRunner {
   readonly untilMs: number | null;
 }
 
-/** The runners a host passes over now, by the newest word of it. */
-export function skippedRunners(
+/** What a host says of an offered work now, by its newest word: the runners it
+ * passes over, and why none of them takes this one. */
+export function hostWord(
   db: Queries,
   hostId: string,
+  offered: string,
   nowMs: number,
-): SkippedRunner[] {
+): { skipped: SkippedRunner[]; unplaced?: string } {
   const row = first<{ details: string }>(
     db,
     sql`SELECT details FROM observation WHERE p=${hostPartition(hostId)}
       AND source='host-status' ORDER BY observed_ms DESC,revision DESC LIMIT 1`,
   );
-  if (!row) return [];
+  if (!row) return { skipped: [] };
   const { payload } = parseStoredJson(row.details) as {
     payload: HostStatusRequest["payload"];
   };
-  return (payload.accountWalls ?? [])
+  const skipped = (payload.accountWalls ?? [])
     .filter(
       ({ state, resetsAtMs }) =>
         state === "exhausted" && (resetsAtMs === null || resetsAtMs > nowMs),
@@ -98,6 +100,10 @@ export function skippedRunners(
       name: provider,
       untilMs: resetsAtMs,
     }));
+  const unplaced = payload.unplacedWork?.find(
+    ({ workId }) => workId === offered,
+  )?.reason;
+  return { skipped, ...(unplaced ? { unplaced } : {}) };
 }
 
 export function hostOperations<Result>(

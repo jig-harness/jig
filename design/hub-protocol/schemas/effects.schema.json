@@ -38,6 +38,11 @@
           "minLength": 1,
           "maxLength": 128
         },
+        "runnerChoice": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
         "workspaceDigest": {
           "$ref": "common.schema.json#/$defs/sha256Digest"
         },
