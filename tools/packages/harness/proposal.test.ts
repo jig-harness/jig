@@ -388,6 +388,34 @@ describe("an agent tool", () => {
       expect(toolFor(model)).toBeUndefined();
   });
 
+  test("picks claude-code for a provider model only when ANTHROPIC_BASE_URL and ANTHROPIC_AUTH_TOKEN agree", () => {
+    const customEnv = {
+      ANTHROPIC_BASE_URL: "https://provider.example/anthropic",
+      ANTHROPIC_AUTH_TOKEN: "provider-key",
+      ANTHROPIC_API_KEY: "",
+    };
+    expect(toolFor("vendor/model-v1", customEnv)).toBe("claude-code");
+    expect(toolFor("custom-model-1", customEnv)).toBe("claude-code");
+    expect(toolFor("--dangerous", customEnv)).toBeUndefined();
+    expect(
+      toolFor("custom-model-1", {
+        ANTHROPIC_BASE_URL: "https://provider.example/anthropic",
+      }),
+    ).toBeUndefined();
+    expect(
+      toolFor("vendor/model-v1", {
+        ...customEnv,
+        CLAUDE_CODE_OAUTH_TOKEN: "conflicting-oauth",
+      }),
+    ).toBeUndefined();
+    expect(
+      toolFor("vendor/model-v1", {
+        ...customEnv,
+        JIG_OPENCODE_KEY_FILE: "/srv/jig/opencode.key",
+      }),
+    ).toBeUndefined();
+  });
+
   test("does managed work without the host's configuration", () => {
     const launch = {
       model: "gpt-6",
