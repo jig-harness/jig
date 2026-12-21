@@ -354,4 +354,74 @@ describe("createBindingScope validity on slow passes and refusals", () => {
       cause: expect.stringContaining("deadline-passed"),
     });
   });
+
+  test("an older served pass started in the same millisecond cannot restore authority after a later refusal", async () => {
+    const nowMs = START_MS;
+    const staleServed = Promise.withResolvers<VerifiedBinding | Refusal>();
+    const scope = scopeWith(
+      () => staleServed.promise,
+      async () =>
+        authorityUnverified(
+          "registry-unprotected: branch main must block both non-fast-forward updates and deletion",
+        ),
+      () => nowMs,
+    );
+
+    const background = scope.check(REPO, false);
+    // Priority starts in the exact same millisecond as background.
+    expect(await scope.check(REPO, true)).toMatchObject({
+      kind: "unavailable",
+      cause: expect.stringContaining("registry-unprotected"),
+    });
+
+    staleServed.resolve(managed(1, START_MS));
+    expect(await background).toMatchObject({
+      kind: "unavailable",
+      cause: expect.stringContaining("registry-unprotected"),
+    });
+  });
+
+  test("an older served pass cannot restore authority after a withdrawal even once the 5 s outside cache expires", async () => {
+    let nowMs = START_MS;
+    const staleServed = Promise.withResolvers<VerifiedBinding | Refusal>();
+    let priorityCalls = 0;
+    const scope = scopeWith(
+      () => staleServed.promise,
+      async () => {
+        priorityCalls += 1;
+        return priorityCalls === 1
+          ? authorityUnverified(
+              "registry-unprotected: branch main must block both non-fast-forward updates and deletion",
+            )
+          : unmanaged(2, nowMs);
+      },
+      () => nowMs,
+    );
+
+    const background = scope.check(REPO, false);
+    nowMs += 1_000;
+    expect(await scope.check(REPO, true)).toMatchObject({
+      kind: "unavailable",
+      cause: expect.stringContaining("registry-unprotected"),
+    });
+    nowMs += 1_000;
+    expect(await scope.check(REPO, true)).toEqual({
+      kind: "outside",
+      bindings: "registry",
+    });
+
+    // Advance past the 5 s OUTSIDE_REUSE_MS cache window, still within forMs.
+    nowMs += 6_000;
+    staleServed.resolve(managed(1, START_MS));
+    expect(await background).toEqual({
+      kind: "outside",
+      bindings: "registry",
+    });
+    // Authority was not restored to cache; the next check verifies fresh.
+    expect(await scope.check(REPO, true)).toEqual({
+      kind: "outside",
+      bindings: "registry",
+    });
+    expect(priorityCalls).toBe(3);
+  });
 });

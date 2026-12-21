@@ -154,6 +154,13 @@ export function createStoreScope({
 interface KeptAnswer {
   readonly answer: ScopeAnswer;
   readonly askedAtMs: number;
+  readonly seq: number;
+}
+
+interface EndedAuthority {
+  readonly seq: number;
+  readonly atMs: number;
+  readonly answer: ScopeAnswer;
 }
 
 const isSlowPass = (answer: ScopeAnswer): boolean =>
@@ -175,16 +182,16 @@ const isValidAt = (
 
 function supersedesKept(
   answer: Extract<ScopeAnswer, { kind: "served" }>,
-  startedAtMs: number,
+  seq: number,
   current: KeptAnswer | undefined,
 ): boolean {
   if (current === undefined) return true;
-  if (current.answer.kind !== "served") return startedAtMs >= current.askedAtMs;
+  if (current.answer.kind !== "served") return seq >= current.seq;
   if (answer.authorityGeneration > current.answer.authorityGeneration)
     return true;
   return (
     answer.authorityGeneration === current.answer.authorityGeneration &&
-    startedAtMs >= current.askedAtMs
+    seq >= current.seq
   );
 }
 
@@ -196,14 +203,18 @@ export function createBindingScope(options: BindingScopeOptions): SourceScope {
       check: (subject, priority = false) => verify(options, subject, priority),
     };
   const { forMs, nowMs } = reuse;
+  let nextSeq = 0;
   const kept = new Map<string, KeptAnswer>();
-  const refused = new Map<
-    string,
-    { readonly atMs: number; readonly answer: ScopeAnswer }
-  >();
+  /** Monotonic ordering barrier for real refusals and withdrawals so an older
+   * in-flight pass cannot restore `served` authority after a newer end. */
+  const ended = new Map<string, EndedAuthority>();
   const asking = new Map<
     string,
-    Promise<{ readonly answer: ScopeAnswer; readonly startedAtMs: number }>
+    Promise<{
+      readonly answer: ScopeAnswer;
+      readonly startedAtMs: number;
+      readonly seq: number;
+    }>
   >();
 
   /** A priority check can proceed while a background check waits on its budget. */
@@ -212,12 +223,18 @@ export function createBindingScope(options: BindingScopeOptions): SourceScope {
     subject: SourceSubject,
     priority: boolean,
     startedAtMs: number,
-  ): Promise<{ readonly answer: ScopeAnswer; readonly startedAtMs: number }> {
+  ): Promise<{
+    readonly answer: ScopeAnswer;
+    readonly startedAtMs: number;
+    readonly seq: number;
+  }> {
     const lane = `${key} ${priority}`;
     const running = asking.get(lane);
     if (running !== undefined) return running;
+    nextSeq += 1;
+    const seq = nextSeq;
     const started = verify(options, subject, priority)
-      .then((answer) => ({ answer, startedAtMs }))
+      .then((answer) => ({ answer, startedAtMs, seq }))
       .finally(() => asking.delete(lane));
     asking.set(lane, started);
     return started;
@@ -227,16 +244,28 @@ export function createBindingScope(options: BindingScopeOptions): SourceScope {
     // Webhooks can name any number of sources, so answers past their time go.
     for (const [old, entry] of kept)
       if (!isValidAt(entry, atMs, forMs)) kept.delete(old);
-    for (const [old, entry] of refused) {
+    for (const [old, entry] of ended) {
       const age = atMs - entry.atMs;
-      if (age < 0 || age >= forMs) refused.delete(old);
+      if (age < 0 || age >= forMs) ended.delete(old);
     }
+  }
+
+  function recordEnd(
+    key: string,
+    seq: number,
+    atMs: number,
+    answer: ScopeAnswer,
+  ): void {
+    const prior = ended.get(key);
+    if (prior === undefined || seq >= prior.seq)
+      ended.set(key, { seq, atMs, answer });
   }
 
   function settleUnavailable(
     key: string,
     answer: Extract<ScopeAnswer, { kind: "unavailable" }>,
-    startedAtMs: number,
+    seq: number,
+    finishedAtMs: number,
     current: KeptAnswer | undefined,
   ): ScopeAnswer {
     // A single slow pass must not take away an authority verified a moment
@@ -244,9 +273,7 @@ export function createBindingScope(options: BindingScopeOptions): SourceScope {
     if (isSlowPass(answer))
       return current?.answer.kind === "served" ? current.answer : answer;
     kept.delete(key);
-    const prior = refused.get(key);
-    if (prior === undefined || startedAtMs >= prior.atMs)
-      refused.set(key, { atMs: startedAtMs, answer });
+    recordEnd(key, seq, finishedAtMs, answer);
     return answer;
   }
 
@@ -254,14 +281,15 @@ export function createBindingScope(options: BindingScopeOptions): SourceScope {
     key: string,
     answer: Extract<ScopeAnswer, { kind: "outside" }>,
     startedAtMs: number,
-    elapsed: number,
+    seq: number,
+    finishedAtMs: number,
     current: KeptAnswer | undefined,
   ): ScopeAnswer {
-    const prior = refused.get(key);
-    if (prior !== undefined && startedAtMs >= prior.atMs) refused.delete(key);
-    const fresher = current === undefined || startedAtMs >= current.askedAtMs;
+    recordEnd(key, seq, finishedAtMs, answer);
+    const elapsed = finishedAtMs - startedAtMs;
+    const fresher = current === undefined || seq >= current.seq;
     if (fresher && elapsed >= 0 && elapsed < OUTSIDE_REUSE_MS)
-      kept.set(key, { answer, askedAtMs: startedAtMs });
+      kept.set(key, { answer, askedAtMs: startedAtMs, seq });
     else kept.delete(key);
     return answer;
   }
@@ -270,28 +298,27 @@ export function createBindingScope(options: BindingScopeOptions): SourceScope {
     key: string,
     answer: Extract<ScopeAnswer, { kind: "served" }>,
     startedAtMs: number,
-    elapsed: number,
+    seq: number,
+    finishedAtMs: number,
     current: KeptAnswer | undefined,
   ): ScopeAnswer {
-    const priorRefusal = refused.get(key);
-    if (priorRefusal !== undefined && startedAtMs < priorRefusal.atMs)
-      return priorRefusal.answer;
+    const barrier = ended.get(key);
+    if (barrier !== undefined && seq < barrier.seq) return barrier.answer;
+    const elapsed = finishedAtMs - startedAtMs;
     if (elapsed < 0 || elapsed >= forMs)
       return current?.answer.kind === "served"
         ? current.answer
         : unavailable(
             "authority-unverified: deadline-passed: verification outlasted binding validity",
           );
-    refused.delete(key);
-    if (current?.answer.kind === "outside" && startedAtMs < current.askedAtMs)
-      return current.answer;
+    ended.delete(key);
     if (
       current?.answer.kind === "served" &&
       current.answer.authorityGeneration > answer.authorityGeneration
     )
       return current.answer;
-    if (supersedesKept(answer, startedAtMs, current))
-      kept.set(key, { answer, askedAtMs: startedAtMs });
+    if (supersedesKept(answer, seq, current))
+      kept.set(key, { answer, askedAtMs: startedAtMs, seq });
     return answer;
   }
 
@@ -299,15 +326,15 @@ export function createBindingScope(options: BindingScopeOptions): SourceScope {
     key: string,
     answer: ScopeAnswer,
     startedAtMs: number,
+    seq: number,
     finishedAtMs: number,
   ): ScopeAnswer {
     const current = kept.get(key);
     if (answer.kind === "unavailable")
-      return settleUnavailable(key, answer, startedAtMs, current);
-    const elapsed = finishedAtMs - startedAtMs;
+      return settleUnavailable(key, answer, seq, finishedAtMs, current);
     return answer.kind === "outside"
-      ? settleOutside(key, answer, startedAtMs, elapsed, current)
-      : settleServed(key, answer, startedAtMs, elapsed, current);
+      ? settleOutside(key, answer, startedAtMs, seq, finishedAtMs, current)
+      : settleServed(key, answer, startedAtMs, seq, finishedAtMs, current);
   }
 
   return {
@@ -316,7 +343,7 @@ export function createBindingScope(options: BindingScopeOptions): SourceScope {
       const askedAtMs = nowMs();
       const last = kept.get(key);
       if (isValidAt(last, askedAtMs, forMs)) return last.answer;
-      const { answer, startedAtMs } = await ask(
+      const { answer, startedAtMs, seq } = await ask(
         key,
         subject,
         priority,
@@ -324,7 +351,7 @@ export function createBindingScope(options: BindingScopeOptions): SourceScope {
       );
       const finishedAtMs = nowMs();
       prune(finishedAtMs);
-      return settle(key, answer, startedAtMs, finishedAtMs);
+      return settle(key, answer, startedAtMs, seq, finishedAtMs);
     },
   };
 }
