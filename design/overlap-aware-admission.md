@@ -292,8 +292,9 @@ patience, the longest waiter first, and may start past the bound once a
 slot is free. Only an expedited candidate goes ahead of it. A stream of new
 tier 1 work therefore cannot starve it: it is served after at most the work
 already promoted before it and the expedited work. Expedited work is the
-exception to that guarantee: with one slot a tick and a fresh expedited
-pickup each tick, the promoted waiter gets no slot until the expedited
+exception to that guarantee: with one slot a tick and a fresh
+[expedited pickup](../GLOSSARY.md#expedited-pickup) each tick, the
+promoted waiter gets no slot until the expedited
 arrivals stop, a tradeoff accepted because an expedited priority is the
 repository's statement that this work comes first. Its overlap
 patience does not apply again; the promotion lasts until it starts or stops

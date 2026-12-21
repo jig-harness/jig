@@ -4478,6 +4478,17 @@ make, use the entry's term instead.
   work, and like the *overlap cost* only orders: work over the bound still
   starts when nothing else can take a free slot
   ([overlap-aware admission](design/overlap-aware-admission.md#the-overlap-bound)).
+- <a id="expedited-pickup"></a>**Expedited pickup** — a pickup whose priority
+  the repository lists in `dispatch.overlap.expedite` (`[urgent]` by
+  default): overlap admission never delays it, so it goes to tier 1 whatever
+  its *overlap cost* or the *overlap bound*, and a *serialized area* does
+  not hold it behind an open pull request (a pickup in flight or planned
+  ahead of it still holds it). The receipt marks it `expedited` only when
+  its priority let it pass an overlap that would otherwise have placed it
+  below tier 1 and neither its patience nor a promotion had already cleared
+  it; bypassing an open pull request hold in a serialized area alone leaves
+  no mark
+  ([overlap-aware admission](design/overlap-aware-admission.md#expedited-pickups)).
 - **Validation capacity** — how many validation runs a host can finish
   within the time a pass can wait for its turn: the runs the machine-wide
   test lock lets through at once, times that wait, divided by how long one
