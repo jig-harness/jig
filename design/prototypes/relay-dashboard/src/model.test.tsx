@@ -14,7 +14,7 @@ test("work across visible hosts follows priority without changing input order", 
     visible(items, "All")
       .slice(0, 3)
       .map((i) => i.priority),
-  ).toEqual(["Urgent", "Urgent", "Urgent"]);
+  ).toEqual(["Urgent", "Urgent", "High"]);
   expect(visible(items, "Elm", "#176")[0].issue).toBe(48);
   expect(visible(items, "Cedar", "#176")).toHaveLength(0);
   expect(
@@ -137,4 +137,51 @@ test("merge wording describes waits, not released holds", () => {
     expect(text).not.toContain("Pickup holds to release");
   }
   expect(page).toContain("Waits");
+});
+function cards(rows: typeof items) {
+  return renderToStaticMarkup(
+    <Work
+      items={rows}
+      scope="All"
+      selected={undefined}
+      order={[]}
+      setScope={() => undefined}
+      setOrder={() => undefined}
+      open={0}
+      status={() => undefined}
+    />,
+  );
+}
+test("optional priority and areas drop from studio without dropping line counts", () => {
+  const html = cards(items.filter((r) => r.repo === "studio"));
+  expect(html).not.toContain("Priority first");
+  expect(html).not.toContain(">Priority<");
+  expect(html).not.toContain("Change areas");
+  expect(html).not.toContain("Diff · Area");
+  expect(html).toContain(">Diff<");
+  expect(html).toContain("+72");
+  expect(html).toContain("−14");
+});
+test("priorities with no evidence tie and follow the known ones", () => {
+  const base = items[0];
+  const rows = (["Unknown", "Low", "Unset", "High"] as const).map(
+    (priority) => ({ ...base, priority }),
+  );
+  expect(visible(rows, "All").map((r) => r.priority)).toEqual([
+    "High",
+    "Low",
+    "Unknown",
+    "Unset",
+  ]);
+  expect(visible(rows, "All", "unset")).toHaveLength(0);
+  expect(cards(rows)).not.toContain("Unset");
+});
+test("missing and zero diffs are distinct", () => {
+  for (const issue of [65, 92])
+    expect(cards(items.filter((i) => i.issue === issue))).not.toContain(
+      "+0</span>",
+    );
+  expect(
+    cards([{ ...items[0], areas: [], high: [], plus: 0, minus: 0 }]),
+  ).toContain("+0</span>");
 });

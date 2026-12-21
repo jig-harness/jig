@@ -1,0 +1,135 @@
+.personal,
+.pa-dialog {
+	border: 1px solid var(--line);
+	border-radius: 16px;
+	background: var(--panel);
+	padding: 24px;
+	color: var(--text);
+	min-width: 0;
+}
+.personal p {
+	margin: 6px 0 16px;
+}
+.pa-head,
+.pa-id,
+.pa-actions,
+.personal button,
+.pa-state strong {
+	display: flex;
+	align-items: center;
+	gap: 7px;
+	flex-wrap: wrap;
+}
+.pa-head {
+	justify-content: space-between;
+}
+.personal button {
+	border-radius: 9px;
+	min-height: 40px;
+	padding: 0 12px;
+	font-weight: 650;
+	font-size: 13px;
+	justify-content: center;
+}
+.personal button:hover {
+	background: var(--panel2);
+}
+.personal .pa-add,
+.personal .pa-retry {
+	border: 1px solid var(--line);
+	color: var(--mint);
+}
+.pa-row {
+	display: grid;
+	align-items: center;
+	grid-template-columns: 1fr 1.15fr minmax(145px, auto);
+	gap: 10px;
+	border-top: 1px solid var(--line);
+	padding: 12px 0;
+}
+.pa-id {
+	gap: 12px;
+	flex-wrap: nowrap;
+	overflow-wrap: anywhere;
+}
+.pa-id svg {
+	color: var(--blue);
+}
+.pa-row small {
+	display: block;
+	color: var(--muted);
+	font-size: 12px;
+	margin-top: 3px;
+}
+.pa-state strong {
+	font-size: 13px;
+	color: var(--mint);
+}
+.pa-state .pa-warning {
+	color: var(--amber);
+}
+.pa-actions {
+	justify-content: flex-end;
+}
+.pa-actions button[aria-label] {
+	color: var(--muted);
+}
+.pa-actions button[aria-label]:hover,
+.pa-actions .pa-remove {
+	color: var(--red);
+}
+.personal [role="status"] {
+	color: var(--mint);
+	font-size: 13px;
+}
+.pa-dialog {
+	width: min(420px, 94vw);
+	margin: auto;
+}
+.pa-dialog::backdrop {
+	background: #010a15aa;
+	backdrop-filter: blur(4px);
+}
+.pa-dialog label {
+	display: grid;
+	gap: 6px;
+	margin-top: 18px;
+}
+.pa-dialog p {
+	margin: 16px 0 24px;
+}
+@media (max-width: 920px) {
+	.personal {
+		padding: 16px;
+	}
+}
+@media (max-width: 600px) {
+	.pa-row {
+		grid-template-columns: 1fr auto;
+	}
+	.pa-actions {
+		grid-column: 1/-1;
+	}
+	.pa-state {
+		grid-column: 1;
+		grid-row: 2;
+	}
+	.pa-row .pa-actions {
+		grid-column: 2;
+		grid-row: 1/3;
+		flex-direction: column;
+		align-items: end;
+	}
+	.pa-head {
+		gap: 14px;
+	}
+	.personal p {
+		margin-top: 12px;
+	}
+	.pa-id svg {
+		display: none;
+	}
+	.pa-dialog {
+		padding: 16px;
+	}
+}

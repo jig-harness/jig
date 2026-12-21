@@ -13,6 +13,13 @@ Hub on a loopback port, and while the Hub is down another local account could
 open that port and receive the secret. Where others can sign in, keep the Hub
 behind a front that proves the Hub's identity first.
 
+The front compresses (Brotli or gzip, as the browser accepts) the page, its
+script, style and font, and the lists of work: on a phone's connection that
+is most of the wait. It never compresses a reply that carries a token, such
+as hello's or a new access token's, because compressing a secret beside text
+a stranger can choose, such as an issue title, would let the reply's length
+tell of it.
+
 There are two ways in. Behind Tailscale Serve the address is the machine's
 `ts.net` name, and Tailscale brings the certificate. Under
 [a name of your own](#use-a-name-of-your-own) the front serves HTTPS itself.

@@ -110,8 +110,20 @@ function access(input: Record<string, unknown>): SourceAccess {
   };
 }
 
+/** The most logins one repository names. */
+const MAX_AUTHORS = 50;
+const AUTHOR = /^[A-Za-z0-9][A-Za-z0-9_-]{0,99}(?:\[bot\])?$/;
+
+const author = (value: unknown): string =>
+  typeof value === "string" && AUTHOR.test(value)
+    ? value
+    : fail("Invalid login in takeOverAuthors");
+
 function repository(value: unknown): GithubRepository {
-  const { baseBranch, ...fields } = Object(value) as Record<string, unknown>;
+  const { baseBranch, takeOverAuthors, ...fields } = Object(value) as Record<
+    string,
+    unknown
+  >;
   exact(fields, ["owner", "ownerId", "name", "repositoryId"]);
   if (baseBranch !== undefined && typeof baseBranch !== "string")
     fail("Invalid repository baseBranch");
@@ -121,6 +133,17 @@ function repository(value: unknown): GithubRepository {
     name: forgeName(fields.name, "repository name"),
     repositoryId: contractId(fields.repositoryId, "repositoryId"),
     ...(baseBranch === undefined ? {} : { baseBranch }),
+    ...(takeOverAuthors === undefined
+      ? {}
+      : {
+          takeOverAuthors: list(
+            takeOverAuthors,
+            "takeOverAuthors",
+            MAX_AUTHORS,
+            author,
+            (login) => login.toLowerCase(),
+          ),
+        }),
   };
 }
 

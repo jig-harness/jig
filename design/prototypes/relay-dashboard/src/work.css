@@ -253,7 +253,7 @@
 	.wk-cols {
 		grid-template-columns: 0.8fr 1.8fr 1fr 1.2fr 1.1fr;
 	}
-	.wk-cols > :last-child {
+	.wk-cols > :nth-child(6) {
 		display: none;
 	}
 	.wk-layout {
@@ -414,5 +414,97 @@
 		display: inline-flex;
 		align-items: center;
 		min-height: 44px;
+	}
+}
+.wk-report {
+	grid-column: 1 / -1;
+	display: flex;
+	gap: 6px 22px;
+	flex-wrap: wrap;
+	color: var(--muted);
+	font-size: 12px;
+}
+.wk-report b {
+	color: var(--text);
+	font-weight: 650;
+	margin-left: 3px;
+}
+.wk-report span:first-child b {
+	color: var(--blue);
+}
+.wk-detail .wk-report {
+	margin: 14px 0;
+	padding: 12px 0;
+	border-block: 1px solid var(--line);
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 10px;
+}
+.wk-detail .wk-report b {
+	display: block;
+	margin: 0;
+	font-size: 13px;
+}
+@media (max-width: 780px) {
+	.wk-row {
+		padding-block: 16px;
+		border-bottom-color: color-mix(in srgb, var(--line) 75%, var(--muted));
+	}
+	.wk-row .wk-report {
+		display: grid;
+		grid-template-columns: auto auto auto;
+		justify-content: space-between;
+		gap: 6px;
+		padding: 8px 10px;
+		border-radius: 8px;
+		background: color-mix(in srgb, var(--muted) 9%, transparent);
+	}
+	.wk-row .wk-report span:last-child {
+		grid-column: 1 / -1;
+	}
+	.wk-row .wk-report span:not(:last-child) b {
+		display: block;
+		margin: 0;
+		font-size: 13px;
+	}
+	.wk-row .wk-time {
+		justify-content: flex-start;
+	}
+}
+.wk-lines {
+	padding: 10px 0;
+	border-top: 1px solid var(--line);
+}
+.wk-unranked .wk-p {
+	display: none;
+}
+@media (min-width: 781px) {
+	.wk-unranked .wk-cols {
+		grid-template-columns: 2.75fr 0.98fr 1.06fr 1.16fr 0.88fr;
+	}
+}
+@media (min-width: 1051px) and (max-width: 1270px) {
+	.wk-unranked .wk-cols {
+		grid-template-columns: 2.6fr 1fr 1.2fr 1.1fr;
+	}
+}
+@media (max-width: 780px) {
+	.wk-p:empty {
+		display: none;
+	}
+	.wk-p:empty + .wk-name + .wk-state {
+		grid-column: 1 / -1;
+		text-align: left;
+		display: flex;
+		align-items: center;
+		gap: 8px;
+	}
+	.wk-diff:empty {
+		display: none;
+	}
+}
+@media (max-width: 780px) {
+	.wk-round:empty {
+		display: none;
 	}
 }

@@ -144,7 +144,12 @@ worse:
    Authenticated refusals (`401`, `403`, `421`) and auth redirects pass
    through untouched. Never serve stale authenticated HTML or cached work rows
    as live state.
-7. **Immediate cache purge on scope change or revocation.** `relay.ts` posts
+7. **The last list is kept apart from the worker.** The page, not the worker,
+   keeps its last confirmed view in IndexedDB
+   ([ADR-0016 v1.15](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-21--the-dashboard-keeps-its-last-list-on-the-device-v115)),
+   checks it against the contract it was built with before showing it, and
+   shows it only as of its time. An older or newer worker never reads it.
+8. **Immediate cache purge on scope change or revocation.** `relay.ts` posts
    `JIG_SW_CLEAR_CACHE` to the active worker and deletes `window.caches`
    whenever `scopeEpoch` advances or viewer access becomes `unavailable`.
 

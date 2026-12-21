@@ -86,6 +86,10 @@ test("the installed Hub refuses an unsafe source configuration without quoting i
       repositories({ repositoryId: tooLong }),
       repositories({ ownerId: tooLong }),
       repositories({ name: "../other" }),
+      repositories({ takeOverAuthors: "octocat" }),
+      repositories({ takeOverAuthors: [] }),
+      repositories({ takeOverAuthors: ["@octocat"] }),
+      repositories({ takeOverAuthors: ["octocat", "Octocat"] }),
       { ...sources, linear: { ...linear, teamIds: [tooLong] } },
       { ...sources, linear: { ...linear, organizationId: tooLong } },
       { ...sources, linear: { ...linear, teamIds: ["team-1", "team-1"] } },
@@ -106,7 +110,10 @@ test("the installed Hub refuses an unsafe source configuration without quoting i
     }
     // The longest ID the contract carries is taken. Provisioning opens none of
     // the files the sources name.
-    const longest = repositories({ repositoryId: "r".repeat(128) });
+    const longest = repositories({
+      repositoryId: "r".repeat(128),
+      takeOverAuthors: ["octocat", "dependabot[bot]"],
+    });
     run("provision", {
       sources: {
         ...longest,

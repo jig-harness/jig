@@ -94,6 +94,11 @@ export type TargetAnswer =
       readonly reads: readonly TrustedRead[];
       readonly links: readonly LinkAssertion[];
       readonly pullReadiness?: TrustedReadCommit["pullReadiness"];
+      readonly repoHoldLabels?: {
+        readonly repositoryId: string;
+        readonly holdLabels: readonly string[] | null;
+        readonly observedAtMs: number;
+      };
     }
   /** The answer shows the enclosing repository or team, and not the item. */
   | { readonly kind: "absent"; readonly authorityGeneration: number };
