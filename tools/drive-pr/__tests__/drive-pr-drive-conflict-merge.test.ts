@@ -8,7 +8,7 @@
  */
 
 import { requireUnshimmedGit } from "../../../lib/test-helpers/unshimmed-git.ts";
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, setDefaultTimeout } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -96,6 +96,11 @@ const drive = (dir: string, agent: string[], rounds = "1") =>
   runDrive(CONFLICTING, ["--no-head-sync", "--", ...agent], dir, {
     env: { DRIVE_PR_CONFLICT_REPAIR_ROUNDS: rounds },
   });
+
+// These cases start many real processes, and the suite's 30s default is a
+// machine-speed assumption they cannot make: a starved runner needs longer.
+// This is the budget the suite's other driver cases declare.
+setDefaultTimeout(120_000);
 
 describe("the merge a conflict-resolve pass leaves open", () => {
   it("is aborted, whatever the pass exits, and the stop names what it held and a fix that works", async () => {
