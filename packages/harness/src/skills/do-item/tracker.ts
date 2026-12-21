@@ -132,15 +132,17 @@
  * when it left), 7 `too-costly`, 8 `server-fault`, 9 `unauthorized`,
  * 10 `not-found`, 11 `invalid`. 5 to 8 clear by waiting. A `create` refused
  * because a hub manages its repository then prints the way to file there
- * instead (`FILE_IN_A_MANAGED_REPOSITORY`). A claim refused
- * part way may have written its first step; the dispatcher's stall check
- * then reports the item as claimed with no session.
+ * instead. A claim refused part way may have written its first step; the
+ * dispatcher's stall check then reports the item as claimed with no session.
  */
 
 import { jiraStateMaps } from "../../../../../plugin/shared/tracker/jira/state-maps.ts";
 import { readFile } from "node:fs/promises";
-import { EXIT_OF_CLASS } from "../../../../../plugin/shared/outbound/failure.ts";
-import { HUB_MANAGED } from "../../../../../plugin/shared/outbound/publication.ts";
+import {
+  EXIT_OF_CLASS,
+  OutboundError,
+} from "../../../../../plugin/shared/outbound/failure.ts";
+import { ManagedPublication } from "../../../../../plugin/shared/outbound/publication.ts";
 import { failureExit } from "../../shared/pickup/failure-exit.ts";
 
 export { EXIT_OF_CLASS };
@@ -851,14 +853,20 @@ function operationArguments(op: Operation, name: string, rest: string[]) {
   return { args, flags: new Set(flags) };
 }
 
-/** What `create` adds when its repository is refused because a hub manages it: the way to file there instead, and what each step checks. */
-export const FILE_IN_A_MANAGED_REPOSITORY = [
-  "A hub manages this repository, so a local run files no issue in it. File it in the tracker yourself instead (on GitHub Issues: gh issue create), after these checks, which only read and still run here:",
-  "- jig skill file-issue validate-labels --check-tracker --type <type> --priority <priority> --size <size> <label>... checks its labels, type, priority and size against the taxonomy and the tracker;",
-  '- jig skill do-item tracker search "<text>" finds an issue it would duplicate;',
-  "- jig skill do-item tracker facet-stores names where its type, priority and size are kept, so you set each there.",
-  "Then jig skill file-issue check-fields check --issue <key> names any it still lacks, and writes nothing.",
-].join("\n");
+/** Handoff for a confirmed managed-target refusal of a GitHub issue filing. */
+function managedFiling(repository: string): string {
+  return [
+    "Hand the draft to the person filing it. Run these read-only checks from this checkout.",
+    'Use jig skill or replace jig with bun --no-env-file --config="<plugin-dir>/runtime/bunfig.toml" "<plugin-dir>/runtime/standalone-harness.ts" -- using the installed plugin directory.',
+    '- jig skill file-issue validate-labels --check-tracker --input "<draft.json>" checks the full draft, including labels, facets and parent placement.',
+    '- jig skill do-item tracker search -- "<text>" finds duplicate candidates. Try alternative phrasings, review plausible hits and add --include-closed before -- when the issue may have been closed.',
+    "- jig skill do-item tracker facet-stores shows where to set type, priority and size when applicable.",
+    "The person filing creates the issue in the configured repository using",
+    `  gh issue create --repo github.com/${repository}`,
+    "Attach the validated labels at creation with --label and set applicable facets in their stores.",
+    'Then jig skill file-issue check-fields check --issue "<key>" reports missing fields or labels without writing.',
+  ].join("\n");
+}
 
 function reportFailure(error: unknown, operation?: string): number {
   if (isUsage(error)) return usage(error.message);
@@ -868,8 +876,13 @@ function reportFailure(error: unknown, operation?: string): number {
   }
   const { code, line } = failureExit(error);
   console.error(line);
-  if (operation === "create" && line.includes(HUB_MANAGED))
-    console.error(FILE_IN_A_MANAGED_REPOSITORY);
+  if (
+    operation === "create" &&
+    error instanceof OutboundError &&
+    error.cause instanceof ManagedPublication &&
+    error.cause.repository !== null
+  )
+    console.error(managedFiling(error.cause.repository));
   return code;
 }
 

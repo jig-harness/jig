@@ -13,7 +13,7 @@
  * Portable: no `node:` or `bun:` import, because the hub's forge transport
  * loads it.
  */
-import { failed, type Failure } from "../outcome.ts";
+import { failed, type Failure, JigError } from "../outcome.ts";
 import { currentMs } from "../time.ts";
 import { apiRoute } from "./gh-route.ts";
 import { githubMutationTargets } from "./github-mutation-targets.ts";
@@ -42,10 +42,19 @@ export interface Publication {
 
 /** The stable code a refused publication carries, in its failure and at the start of its reason. */
 export const AUTHORITY_UNVERIFIED = "authority-unverified";
-/** What every refusal of a repository a hub manages says, so a caller can tell it from the other refusals. */
-export const HUB_MANAGED =
-  "so its work is the dispatcher's and not a local run's";
-export type PublicationRefusal = Failure<typeof AUTHORITY_UNVERIFIED>;
+export type PublicationRefusal = Failure<typeof AUTHORITY_UNVERIFIED> & {
+  readonly managedTarget?: true;
+};
+
+/** A managed-target refusal in an outbound error, with the write's destination when known. */
+export class ManagedPublication extends JigError<"managed-target"> {
+  readonly repository: string | null;
+
+  constructor(reason: string, repository: string | null = null) {
+    super("managed-target", reason);
+    this.repository = repository;
+  }
+}
 
 /** Answers why the publication may not go ahead, or `null` when it may. */
 export type PublicationGuard = (

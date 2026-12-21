@@ -36,12 +36,10 @@ Run every command from the root of the repository the issue belongs to, never
 from the skill directory: the scripts find the repository there. A `skill …`
 command runs in the [standalone harness](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md);
 exit `4` from its launcher means that no verified harness is installed and
-nothing ran: report it, with the remedy it names. Before each write to the
-tracker it proves again that no hub manages the repository;
-`authority-unverified` means that this write was not sent: stop, report what
-was written before it, and do not send it another way. Where a hub manages
-it, a refused `create` prints the supported way to file there instead and
-what each step checks: hand that and the drafted issue to the person filing.
+nothing ran: report it with its remedy. The harness proves authority before
+each write. On `authority-unverified`, stop, report prior writes and leave the
+refused write unsent. For a managed-target `create` refusal, give the person
+the printed checks and the [remaining filing plan](#10-write).
 
 ### How to read the step markers
 
@@ -450,11 +448,12 @@ with `"parent": "<PARENT-KEY>"`, each from its own JSON file:
 bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill do-item tracker create --input .context/scratch/file-issue/<n>.json
 ```
 
-Each prints the new issue's key and URL. Exit `3` with `refused to file
-an issue with no …` names what the issue lacks, and nothing was written:
-add it to the issue's JSON, validate again (step 8) and file it. On any
-other failure, stop: report which issues were created (with their keys) and
-which were not, and do not retry blindly, which could file a copy.
+Each success prints the new issue's key and URL. If exit `3` names something
+the draft lacks, add it, validate again (step 8) and file it.
+On any other failure, stop, report created keys and verify what remains before
+retrying. For a managed-target refusal, preserve the unfiled drafts and give
+the person the remaining confirmed drafts in parent-first order, created keys
+and outstanding parent links and relations.
 
 **The filing footprint** (**exact**), only when the issue follows a diff
 in this workspace (the change step 6 resolved from it) or the person filing
