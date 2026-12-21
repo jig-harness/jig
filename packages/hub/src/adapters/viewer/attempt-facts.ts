@@ -186,6 +186,7 @@ function endText(
   terminal: string,
   hostVisible: boolean,
 ): string[] {
+  if (hostVisible && work.attempt?.refusal) return [work.attempt.refusal];
   if (hostVisible && isPublished(work)) return resultText(work);
   return [
     hostVisible && SHORT_CODE.test(terminal)

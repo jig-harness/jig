@@ -119,6 +119,8 @@ function scriptedForge(headOf: (branch: string) => string) {
   };
   const listed = (pull: Pull) => ({
     number: pull.number,
+    body: pull.body,
+    title: pull.title,
     state: "open",
     head: {
       ref: pull.head,
@@ -235,6 +237,7 @@ function ledger(file: string, observer: () => Publisher) {
     lease,
     effect,
     handOver,
+    beforeHandOver,
   ): Promise<EffectOutcome> => {
     const { effectKind: kind } = effect;
     const { workId, attempt } = lease;
@@ -263,11 +266,12 @@ function ledger(file: string, observer: () => Publisher) {
         proof: object;
         reported: boolean;
       };
+    script.beforeHandOver?.();
+    await beforeHandOver?.();
     script.effects.push(effect);
     write(kind, { step: "handed-over" });
     if (script.killBefore === kind) throw new Killed();
     script.handOvers.push(kind);
-    script.beforeHandOver?.();
     let ended: HandedOver;
     try {
       ended = await handOver();

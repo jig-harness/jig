@@ -91,6 +91,7 @@ export function hostHub(state: EnrollmentState, clock: HostClock) {
   return {
     client,
     self,
+    grantRevision: () => state.current().grantRevision,
     enablePublicationEvents() {
       publicationEvents = true;
     },

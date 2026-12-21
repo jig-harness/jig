@@ -2,6 +2,11 @@
 // ask of hosts and viewers, the handlers of the identity and effect requests,
 // and the administration that only the server's own account reaches.
 import { effectAdministration } from "../effects/administration.ts";
+import { mergePublisherHandler } from "../effects/merge-publisher-handlers.ts";
+import {
+  availablePublisher,
+  proofOf,
+} from "../storage/merge-publisher-proof.ts";
 import { effectHandlers } from "../effects/handlers.ts";
 import { administration } from "./administration.ts";
 import type { HubHandler } from "../server/types.ts";
@@ -40,10 +45,19 @@ export async function createHubIdentity({
     viewers,
     repositoryOf,
   );
+  const mergeOptions: MergeOptions = {
+    repositories: merge?.repositories ?? [],
+    readiness: ({ repoId }, nowMs, epoch, db) => ({
+      identityReady: availablePublisher(repoId, nowMs, epoch, db),
+    }),
+    isolatedHost: (host, nowMs, epoch, db) =>
+      proofOf(db, host, nowMs, epoch) !== undefined,
+    ...merge,
+  };
   const merges: Readonly<Record<string, HubHandler>> = mergeHandlers(
     context,
     viewers,
-    merge,
+    mergeOptions,
   );
   return {
     auth: { ...hostAuth(context), ...viewers.auth },
@@ -53,6 +67,7 @@ export async function createHubIdentity({
         ...hostHandlers(context),
         ...leaseHandlers({ ...context, offeredTarget }),
         ...effectHandlers(context),
+        "merge.send": mergePublisherHandler(context, mergeOptions),
         ...resultHandlers(context),
         ...worldHandlers(context),
       },

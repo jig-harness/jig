@@ -321,6 +321,7 @@ export async function writesFixture(page: Partial<PageConditions> = {}) {
   viewer.inboxItem = async () => hub.item;
   Object.defineProperty(viewer, "show", {
     value: async () => ({ row: hub.row }),
+    writable: true,
   });
   const writes = new PersonalWrites(viewer, fixture.vault, {
     address: () => ({ protocol: "https:", hostname: "relay.example" }),

@@ -1,0 +1,78 @@
+/* The Queue page. The build puts it in the place of its import in styles.css. */
+.rq { min-width: 0; }
+.page-action:empty { display: none; }
+.page-action .button { white-space: nowrap; }
+.rq-tools, .rq-notice, .rq-facets, .rq-facets button, .rq-dep, .rq-grip, .rq-actions { display: flex; align-items: center; gap: 8px; }
+.rq-tools, .rq-notice { flex-wrap: wrap; justify-content: space-between; margin-block-end: 20px; }
+.rq-notice { padding: 14px 18px; border-radius: 10px; background: var(--raised); color: var(--accent); }
+.rq-notice p { margin-block-start: 5px; color: var(--muted); }
+.rq-facets { flex-wrap: wrap; gap: 3px; margin-inline-end: auto; }
+.rq :is(.rq-facets, .rq-actions) button { border: 1px solid transparent; border-radius: 7px; background: none; color: var(--muted); }
+.rq-facets button { padding: 9px 12px; font-weight: 620; }
+.rq-facets b, .rq-grip { font: 13px var(--mono); }
+.rq :is(.rq-facets button:is([aria-pressed="true"], :hover), .rq-actions button:hover) { background: var(--raised); color: var(--accent); }
+.rq-tools .query-find { margin: 0; }
+.rq-tools .query-find input { width: 210px; }
+.rq-tools :is(input, select) { min-height: 40px; }
+.rq-tools .query-find .icon { inset-block-start: 12px; }
+.rq-gap { margin-block-end: 14px; font-size: 13px; }
+.rq-grid { --rq-cols: minmax(0, 1fr) 145px 110px 76px; border: 1px solid var(--line); border-radius: 13px; background: var(--panel); }
+.rq-grid ol { margin: 0; padding: 0; list-style: none; }
+.rq-grid .rq-line { position: relative; display: grid; grid-template-columns: var(--rq-cols); align-items: center; gap: 18px; padding: 15px 20px; border: 0; color: var(--muted); font-size: 13px; }
+.rq-grid.preview .rq-line { grid-template-columns: 42px var(--rq-cols) 84px; }
+.rq-grid .rq-line.work-row { border-block-start: 1px solid var(--line); }
+.rq-grid .rq-line.over { background: var(--raised); box-shadow: inset 0 2px var(--accent); }
+.rq-grid .rq-head { font-size: 11px; }
+.rq-issue code { color: var(--blue); font-size: 13px; }
+.rq-issue h3 { margin-block-start: 3px; font-size: 16px; line-height: 1.38; letter-spacing: -0.015em; }
+.rq-issue .record-title { display: inline; font: inherit; font-weight: 630; }
+/* The whole line opens the issue. What a person moves it with stays on top. */
+.rq-grid:not(.preview) .record-title::after { position: absolute; inset: 0; content: ""; }
+.rq-priority { margin-inline-start: 10px; }
+.rq-host small { display: block; font-size: 12px; }
+.rq-grip { height: 40px; cursor: grab; }
+.rq-actions { gap: 4px; }
+.rq .rq-actions button { display: grid; width: 40px; height: 40px; padding: 0; border-color: var(--line); place-items: center; }
+.rq-actions button[aria-disabled="true"] { opacity: 0.35; cursor: default; }
+.rq-empty { padding: 40px; text-align: center; }
+.rq-empty h3 + .button { margin-block-start: 16px; }
+.rq-more { padding: 15px 20px; border-block-start: 1px solid var(--line); font-size: 13px; }
+
+@media (max-width: 1100px) {
+  .rq-facets { width: 100%; }
+  .rq-tools .query-find { flex: 1; }
+  .rq-tools .query-find input { width: 100%; }
+  .rq-grid { --rq-cols: minmax(0, 1fr) 128px 90px 64px; }
+  .rq-grid .rq-line { gap: 9px; padding: 14px; }
+}
+
+@media (max-width: 920px) {
+  .rq-grid .rq-head { display: none; }
+  .rq-grid .rq-line.work-row { display: flex; flex-wrap: wrap; gap: 9px 15px; border: 0; font-size: 12px; }
+  .rq-grid .rq-line + .rq-line.work-row { border-block-start: 1px solid var(--line); }
+  .rq-issue { order: 1; width: 100%; }
+  .rq-age { margin-inline-start: auto; }
+  .rq-host small { display: inline; }
+  .rq-host small::before { content: " · "; }
+  .rq-dep, .rq-actions { order: 2; }
+  .rq-actions { margin-inline-start: auto; }
+  .rq-grid.preview .rq-age { display: none; }
+}
+
+@media (max-width: 760px) {
+  .rq-tools :is(input, select) { min-height: 44px; }
+  .rq-tools .query-find .icon { inset-block-start: 14px; }
+}
+
+@media (max-width: 620px) {
+  [data-section="queue"] > .page-heading { flex-wrap: wrap; gap: 10px 12px; margin-block-end: 14px; }
+  [data-section="queue"] > .page-heading > div:first-child { display: contents; }
+  [data-section="queue"] .view-hint { order: 1; width: 100%; margin: 0; font-size: 13px; }
+  .rq-tools, .rq-notice { margin-block-end: 14px; }
+  .rq-tools .query-find { flex: 1 0 100%; }
+  .rq-tools select { flex: 1 1 0; min-width: 0; padding: 9px 5px; font-size: 13px; }
+  .rq-facets { justify-content: space-between; }
+  .rq-facets button { gap: 4px; min-height: 44px; padding: 10px 5px; font-size: 12px; }
+  .rq-issue h3 { font-size: 15px; }
+  .rq .rq-actions button { width: 44px; height: 44px; }
+}

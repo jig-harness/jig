@@ -19,7 +19,7 @@ import { type HostConfig, readHostConfig } from "./config.ts";
 import { hostHub } from "./hub.ts";
 import { runHost } from "./loop.ts";
 import { holdAlone, isInUnit, StillRunning } from "./process.ts";
-import { hostEffects } from "./publication.ts";
+import { hostEffects, type ResumePublication } from "./publication.ts";
 import { openSlot } from "./slot.ts";
 import { hostUnit, REPLACED } from "./unit.ts";
 
@@ -45,8 +45,14 @@ type Effects = (
   hostId: string,
 ) => Pick<
   HostPorts,
-  "ledger" | "finish" | "refuses" | "over" | "publicationApproved"
->;
+  | "ledger"
+  | "finish"
+  | "refuses"
+  | "over"
+  | "mergeTick"
+  | "mergePrivatePaths"
+  | "publicationApproved"
+> & { readonly resume?: ResumePublication };
 
 /** The name of the agent's sign-in in the unit's environment. */
 const SIGN_IN = "CLAUDE_CODE_OAUTH_TOKEN";
@@ -72,10 +78,20 @@ export async function follow(
   const shutdown = new AbortController();
   for (const signal of ["SIGTERM", "SIGINT"] as const)
     process.once(signal, () => shutdown.abort());
+  const hostEffects = effects(hub, clock, state.current().hostId);
   const isOver = await runHost(
     {
-      ...effects(hub, clock, state.current().hostId),
-      signIn,
+      ...hostEffects,
+      signIn: {
+        ...signIn,
+        ...(hostEffects.mergePrivatePaths
+          ? {
+              JIG_MERGE_PRIVATE_PATHS: JSON.stringify(
+                hostEffects.mergePrivatePaths,
+              ),
+            }
+          : {}),
+      },
       config,
       hub,
       slot: openSlot(join(config.state, `${config.instance}.attempt.json`)),

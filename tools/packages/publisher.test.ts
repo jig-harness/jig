@@ -7,6 +7,8 @@ import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
+import { DECIDED } from "../../packages/dispatcher/src/effects/journal.ts";
+import { effectDigest } from "../../packages/protocol/src/effect-journal.ts";
 import { gitRepository } from "../../packages/dispatcher/src/publisher/git.ts";
 import {
   digestOf,
@@ -69,7 +71,9 @@ test("an attempt becomes one branch and one draft pull request", async () => {
     {
       number: 41,
       title: "Say two",
-      body: "It says two now.",
+      body: expect.stringMatching(
+        /^It says two now\.\n\n<!-- jig:publication [a-f0-9]{32} -->$/,
+      ),
       draft: true,
       head: BRANCH,
       base: "main",
@@ -255,8 +259,7 @@ test("a stop received while the push is being admitted prevents the send", async
   host.effects.beforeHandOver = () => host.stop.abort();
   const request = host.request(host.propose(host.patch()));
   expect(await host.start(trusting).publish(request)).toBeUndefined();
-  expect(host.remote.branches()).toEqual(["main"]);
-  expect(host.forge.pulls).toEqual([]);
+  nothingPublished(host);
 });
 
 test.each([
@@ -780,6 +783,86 @@ test("a token that cannot be used is waited for until its owner mends it", async
   ).toEqual(published);
 });
 
+test("a token about to end starts no effect, and the renewed one goes on by itself", async () => {
+  await using host = publisherScratch();
+  const request = host.request(host.propose(host.patch()));
+  const endsIn = (seconds: number) =>
+    writeFileSync(
+      host.tokenFile,
+      `${TOKEN}\n${Temporal.Now.instant().add({ seconds })}\n`,
+    );
+  // One that has ended asks GitHub nothing. One that could end on the way to
+  // the remote may still read, and hands nothing over.
+  endsIn(-1);
+  let waits = 0;
+  host.onWait((count) => {
+    waits = count;
+    nothingPublished(host);
+    if (count <= 20) expect(host.forge.requests).toEqual([]);
+    else
+      expect(waitsFor(host)).toMatchObject({
+        for: "forge",
+        reason: expect.stringMatching(
+          /^The forge token ends at 20.*renewed it$/,
+        ),
+      });
+    if (count === 20) endsIn(50);
+    if (count === 40) endsIn(3_600);
+  });
+  expect(await host.start(trusting).publish(request)).toEqual(published);
+  expect(waits).toBe(40);
+  expect(host.effects.handOvers).toEqual(["git.push", "forge.write"]);
+});
+
+test("a wait for a renewed token looks at the destination again", async () => {
+  await using host = publisherScratch();
+  const request = host.request(host.propose(host.patch()));
+  const reads = () =>
+    host.forge.requests.filter(
+      ({ method, path }) => method === "GET" && path.endsWith("/pulls"),
+    ).length;
+  // The pull request's first look meets an outage, and then the token is short.
+  host.forge.unread.push(502);
+  const seen: number[] = [];
+  host.onWait((count) => {
+    seen.push(reads());
+    if (count === 1)
+      writeFileSync(
+        host.tokenFile,
+        `${TOKEN}\n${Temporal.Now.instant().add({ seconds: 50 })}\n`,
+      );
+    if (count === 4) writeFileSync(host.tokenFile, `${TOKEN}\n`);
+  });
+  expect(await host.start(trusting).publish(request)).toEqual(published);
+  const [first = 0] = seen;
+  expect(seen.slice(1, 4)).toEqual([first + 1, first + 2, first + 3]);
+});
+
+test("a token that runs short while the ledger admits a write is waited for, and the destination read again", async () => {
+  await using host = publisherScratch();
+  const request = host.request(host.propose(host.patch()));
+  let readsWhenShort: number | undefined;
+  host.effects.beforeHandOver = () => {
+    if (host.effects.handOvers.length !== 1 || readsWhenShort !== undefined)
+      return;
+    readsWhenShort = host.forge.requests.length;
+    const end = Temporal.Now.instant().add({ seconds: 50 });
+    writeFileSync(host.tokenFile, `${TOKEN}\n${end}\n`);
+  };
+  host.onWait((count) => {
+    expect(host.effects.handOvers).toEqual(["git.push"]);
+    if (count === 2) writeFileSync(host.tokenFile, `${TOKEN}\n`);
+  });
+  expect(await host.start(trusting).publish(request)).toEqual(published);
+  expect(host.effects.handOvers).toEqual(["git.push", "forge.write"]);
+  const after = host.forge.requests
+    .slice(readsWhenShort)
+    .map(({ method, path }) => `${method} ${path.split("/").at(-1)}`);
+  const looks = after.slice(0, after.indexOf("POST pulls"));
+  // The hand-over reads once itself; each wait for the token read before it.
+  expect(looks.filter((one) => one === "GET pulls").length).toBeGreaterThan(1);
+});
+
 test("an attempt that ended for its host leaves no proposal to approve", async () => {
   await using host = publisherScratch();
   const request = host.request(host.propose(host.patch()));
@@ -895,4 +978,52 @@ test("the hub records the proposal and the end that the publisher reports", asyn
   expect(db.query("SELECT terminal, patch_digest FROM attempt").all()).toEqual([
     { terminal: "completed", patch_digest: digestOf(host.patch()) },
   ]);
+});
+
+test("an operator-resolved push gives publication recovery no authority", async () => {
+  await using host = publisherScratch();
+  const request = host.request(host.propose(host.patch()));
+  host.onWait(() => {
+    const { id } = JSON.parse(host.cli("proposals").stdout);
+    expectSpawnExit(host.cli("approve", id), 0);
+  });
+  host.effects.killAfter = "git.push";
+  await expect(host.start().publish(request)).rejects.toThrow(Killed);
+  const target = host.effects.effects[0];
+  assert(target?.effectKind === "git.push");
+  const { workId, attempt, leaseId, evidenceRevision } = request.claim;
+  const effect = { ...target, workId, attempt };
+  host.onWait(() => {
+    throw new Error("Recovery waited for a decided push");
+  });
+  expect(
+    await host.start().resume(
+      request,
+      () => [
+        {
+          tryId: 1,
+          slot: "git.push",
+          incarnation: "previous",
+          request: {
+            ...effect,
+            leaseId,
+            expectedEvidenceRevision: evidenceRevision,
+            grantRevision: 1,
+            effectDigest: effectDigest(effect),
+            idempotencyKey: "push",
+          },
+          reservationId: "reservation",
+          invocationId: "invocation",
+          step: "uncertain",
+          proof: null,
+          started: null,
+          code: DECIDED,
+          place: null,
+          reported: true,
+        },
+      ],
+      async () => undefined,
+    ),
+  ).toMatchObject({ state: "person" });
+  expect(host.forge.pulls).toEqual([]);
 });

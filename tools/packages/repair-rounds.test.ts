@@ -353,7 +353,7 @@ test.skipIf(isSkipped || !existsSync(chromiumPath))(
                       ? await page.reload()
                       : await page.goto(work);
                   expect(loaded?.status()).toBe(200);
-                  await button("Review result").click({ timeout: 20_000 });
+                  await button("Publish").waitFor({ timeout: 20_000 });
                 };
                 review.open("PRRT_browser", "Please clarify the sample.");
                 review.check("FAILURE");
@@ -363,21 +363,15 @@ test.skipIf(isSkipped || !existsSync(chromiumPath))(
                 await world.tell();
                 await world.waiting(PULL, "approval");
                 await openReview();
-                expect(await detail.textContent()).toContain("Clarified it.");
-                expect(await detail.textContent()).toContain("Check gates");
+                // The pull request shows the change: Work lists only the
+                // protected paths it touches.
                 expect(await detail.textContent()).toContain(
-                  "Base integration",
+                  "This result changes protected paths:",
                 );
-                expect(await detail.textContent()).toContain(
-                  "Review item PRRT_browser",
+                expect(await detail.textContent()).not.toContain(
+                  "Clarified it.",
                 );
-                expect(await detail.textContent()).toContain(
-                  forge.head(BRANCH),
-                );
-                await detail.getByText("Change", { exact: true }).click();
-                expect(await detail.locator("pre").textContent()).toContain(
-                  "+The sample, clarified.",
-                );
+                expect(await detail.locator("pre, details").count()).toBe(0);
                 await page.route(
                   "**/feed/work/publication/decide",
                   async (route) => {
@@ -392,8 +386,7 @@ test.skipIf(isSkipped || !existsSync(chromiumPath))(
                   },
                   { times: 1 },
                 );
-                await detail.getByRole("checkbox").check();
-                await button("Approve result").click();
+                await button("Publish").click();
                 await world.event("released", PULL);
                 expect(forge.pushes).toBe(2);
                 expect(review.replies()).toEqual([
@@ -406,10 +399,10 @@ test.skipIf(isSkipped || !existsSync(chromiumPath))(
                 await world.tell();
                 await world.waiting(PULL, "approval");
                 await openReview();
-                expect(await detail.textContent()).toContain(
-                  "This round only replies",
+                expect(await detail.textContent()).not.toContain(
+                  "protected paths",
                 );
-                await button("Approve result").click();
+                await button("Publish").click();
                 await world.event("released", PULL, 2);
                 expect(forge.pushes).toBe(2);
                 expect(review.replies().at(-1)).toEqual(
@@ -421,11 +414,7 @@ test.skipIf(isSkipped || !existsSync(chromiumPath))(
                 await world.tell();
                 await world.waiting(PULL, "approval");
                 await openReview();
-                expect(await detail.textContent()).toContain(
-                  "Repair the failed checks",
-                );
-                await detail.getByRole("checkbox").check();
-                await button("Approve result").click();
+                await button("Publish").click();
                 await world.event("released", PULL, 3);
                 expect(forge.pushes).toBe(3);
                 expect(forge.show(`${BRANCH}:README.md`)).toBe(
@@ -438,8 +427,7 @@ test.skipIf(isSkipped || !existsSync(chromiumPath))(
                 await world.waiting(PULL, "approval");
                 await openReview();
                 const moved = forge.commit(BRANCH, "A different head.");
-                await detail.getByRole("checkbox").check();
-                await button("Approve result").click();
+                await button("Publish").click();
                 const finished = await world.event("finished", PULL, 4);
                 expect(finished?.reason).toContain("branch moved");
                 await page.reload({ waitUntil: "domcontentloaded" });
@@ -470,22 +458,10 @@ test.skipIf(isSkipped || !existsSync(chromiumPath))(
                 await world.tell();
                 await world.waiting(PULL, "approval");
                 await openReview();
-                expect(await detail.textContent()).toContain(
-                  "Merge integration into #41",
-                );
-                expect(await detail.textContent()).toContain(
-                  "EXTRA.md · Protected · Edited outside the conflict",
-                );
-                expect(await detail.textContent()).toContain(
-                  "SIDE.md · Protected · Conflict · Kept the base’s version",
-                );
-                expect(await detail.textContent()).toContain("BASE-NOTE.md");
-                await detail.getByText("Change", { exact: true }).click();
-                expect(await detail.locator("pre").textContent()).toContain(
-                  "+The sample, with the conflict resolved.",
-                );
-                await detail.getByRole("checkbox").check();
-                await button("Approve result").click();
+                const listed = await detail.locator("li").allTextContents();
+                for (const path of ["EXTRA.md", "SIDE.md", "BASE-NOTE.md"])
+                  expect(listed).toContain(path);
+                await button("Publish").click();
                 await world.event("released", PULL, 5);
                 expect(parents(world)).toEqual([conflictHead, conflictBase]);
                 expect(forge.pushes).toBe(4);

@@ -80,8 +80,11 @@ export function viewerScopeDigest(
   );
 }
 
-const readViewer = (tx: Queries, principalId: string) =>
+export const readViewer = (tx: Queries, principalId: string) =>
   latestEvent<StoredViewer>(tx, "viewer", principalId)?.record;
+
+export const readViewerGrants = (db: Queries) =>
+  latestEvents<StoredViewer>(db, "viewer");
 
 function writeViewer(
   tx: Queries,
@@ -437,7 +440,7 @@ function viewerReads(read: Queries, clock: () => number) {
   return {
     findViewer: (principalId: string) =>
       readQuery(() => readViewer(read, principalId)),
-    viewers: () => readQuery(() => latestEvents<StoredViewer>(read, "viewer")),
+    viewers: () => readQuery(() => readViewerGrants(read)),
 
     /** True when the work partition, where a viewer's request acts, and the
      * directory both hold exactly this revision. */

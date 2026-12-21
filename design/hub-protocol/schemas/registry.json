@@ -1,67 +1,6 @@
 {
   "$comment": "Single-source-of-truth operation registry mapping every OP-* operation ID, route, audience, direction, version, scope, idempotencyClass, alternate replies, sub-operations, feed events, and shared frames to canonical JSON Schema definitions.",
   "version": 1,
-  "sharedFrames": [
-    {
-      "name": "error",
-      "audience": "any",
-      "kind": "error",
-      "schemaRef": "common.schema.json#/$defs/errorEnvelope"
-    },
-    {
-      "name": "rfc9421HeaderContext",
-      "audience": "host",
-      "schemaRef": "common.schema.json#/$defs/rfc9421HeaderContext"
-    },
-    {
-      "name": "signedReplyHeaderContext",
-      "audience": "host",
-      "schemaRef": "common.schema.json#/$defs/signedReplyHeaderContext"
-    },
-    {
-      "name": "localBurnAttestation",
-      "audience": "host",
-      "kind": "local-burn-attestation",
-      "schemaRef": "effects.schema.json#/$defs/localBurnAttestation"
-    },
-    {
-      "name": "runtimeFenceProof",
-      "audience": "host",
-      "kind": "runtime-fence",
-      "schemaRef": "effects.schema.json#/$defs/runtimeFenceProof"
-    },
-    {
-      "name": "destinationFencedProof",
-      "audience": "host",
-      "kind": "destination-fenced-guarantee",
-      "schemaRef": "effects.schema.json#/$defs/destinationFencedProof"
-    },
-    {
-      "name": "reviewReplyArtifactContent",
-      "audience": "local",
-      "schemaRef": "worker.schema.json#/$defs/reviewReplyArtifactContent"
-    },
-    {
-      "name": "prDraftArtifactContent",
-      "audience": "local",
-      "schemaRef": "worker.schema.json#/$defs/prDraftArtifactContent"
-    },
-    {
-      "name": "followupVerdictArtifactContent",
-      "audience": "local",
-      "schemaRef": "worker.schema.json#/$defs/followupVerdictArtifactContent"
-    },
-    {
-      "name": "trackerUpdateArtifactContent",
-      "audience": "local",
-      "schemaRef": "worker.schema.json#/$defs/trackerUpdateArtifactContent"
-    },
-    {
-      "name": "workerSnapshotFile",
-      "audience": "local",
-      "schemaRef": "worker.schema.json#/$defs/workerSnapshotFile"
-    }
-  ],
   "operations": [
     {
       "opId": "OP-ID-01",
@@ -1893,6 +1832,20 @@
       "idempotencyClass": "keyed-replay"
     },
     {
+      "opId": "OP-EFF-10",
+      "kind": "merge.send",
+      "route": "POST /v1/merge/send",
+      "audience": "host",
+      "direction": "client-to-hub",
+      "version": 1,
+      "scope": "later",
+      "idempotencyClass": "at-most-once-no-retry",
+      "requestKind": "merge.send",
+      "requestSchemaRef": "effects.schema.json#/$defs/publisherMergeRequest",
+      "replyKind": "merge.send.reply",
+      "replySchemaRef": "effects.schema.json#/$defs/publisherMergeReply"
+    },
+    {
       "opId": "OP-EXT-18",
       "kind": "host.config.manage",
       "route": "POST /feed/fleet/hosts/:hostId/config",
@@ -2043,6 +1996,67 @@
       "idempotencyClass": "local-one-use-handoff",
       "requestSchemaRef": "worker.schema.json#/$defs/mergeCheckOrder",
       "replySchemaRef": "worker.schema.json#/$defs/mergeCheckProposedReply"
+    }
+  ],
+  "sharedFrames": [
+    {
+      "name": "error",
+      "audience": "any",
+      "kind": "error",
+      "schemaRef": "common.schema.json#/$defs/errorEnvelope"
+    },
+    {
+      "name": "rfc9421HeaderContext",
+      "audience": "host",
+      "schemaRef": "common.schema.json#/$defs/rfc9421HeaderContext"
+    },
+    {
+      "name": "signedReplyHeaderContext",
+      "audience": "host",
+      "schemaRef": "common.schema.json#/$defs/signedReplyHeaderContext"
+    },
+    {
+      "name": "localBurnAttestation",
+      "audience": "host",
+      "kind": "local-burn-attestation",
+      "schemaRef": "effects.schema.json#/$defs/localBurnAttestation"
+    },
+    {
+      "name": "runtimeFenceProof",
+      "audience": "host",
+      "kind": "runtime-fence",
+      "schemaRef": "effects.schema.json#/$defs/runtimeFenceProof"
+    },
+    {
+      "name": "destinationFencedProof",
+      "audience": "host",
+      "kind": "destination-fenced-guarantee",
+      "schemaRef": "effects.schema.json#/$defs/destinationFencedProof"
+    },
+    {
+      "name": "reviewReplyArtifactContent",
+      "audience": "local",
+      "schemaRef": "worker.schema.json#/$defs/reviewReplyArtifactContent"
+    },
+    {
+      "name": "prDraftArtifactContent",
+      "audience": "local",
+      "schemaRef": "worker.schema.json#/$defs/prDraftArtifactContent"
+    },
+    {
+      "name": "followupVerdictArtifactContent",
+      "audience": "local",
+      "schemaRef": "worker.schema.json#/$defs/followupVerdictArtifactContent"
+    },
+    {
+      "name": "trackerUpdateArtifactContent",
+      "audience": "local",
+      "schemaRef": "worker.schema.json#/$defs/trackerUpdateArtifactContent"
+    },
+    {
+      "name": "workerSnapshotFile",
+      "audience": "local",
+      "schemaRef": "worker.schema.json#/$defs/workerSnapshotFile"
     }
   ]
 }

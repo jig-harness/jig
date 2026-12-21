@@ -137,6 +137,7 @@ export interface Finished {
 }
 
 export interface HostPorts {
+  readonly mergeTick?: (signal: AbortSignal) => Promise<void>;
   readonly publicationApproved?: (
     event: import("@jig/protocol/contract").WorkPublicationApprovedEvent,
   ) => void;
@@ -153,6 +154,7 @@ export interface HostPorts {
   /** An attempt is over for this host, however it ended. */
   readonly over?: (grant: Grant) => void;
   /** The agent's sign-in, for the harness alone. */
+  readonly mergePrivatePaths?: readonly string[];
   readonly signIn?: Readonly<Record<string, string>>;
   readonly clock: HostClock;
   readonly log: (event: string, details?: object) => void;
@@ -189,6 +191,12 @@ export function hostAttempts(ports: HostPorts, shutdown: AbortSignal) {
     if (!ports.ledger) return "This build cannot reserve a launch";
     const workflow = WORKFLOWS[offer.target.targetKind] ?? roundOf(offer)?.kind;
     if (!workflow) return `This host does not take ${offer.actionKind} work`;
+    if (
+      offer.target.targetKind === "pickup" &&
+      offer.workId.startsWith("issue:") &&
+      !offer.workId.startsWith("issue:github.com:")
+    )
+      return "This host reads only GitHub issues for pickup";
     if (offer.contextBundles?.length || offer.requiredConnectors?.length)
       return "This host has no context bundles or connectors";
     if (!config.repositories[offer.repo])

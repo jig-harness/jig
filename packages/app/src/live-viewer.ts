@@ -41,6 +41,7 @@ type Phase =
 type DataRoute =
   | "work.list"
   | "work.show"
+  | "merge.show"
   | "work.publication.show"
   | "host.capacity"
   | "receipt.get"
@@ -372,6 +373,10 @@ export class LiveViewer {
     const result = await this.#query("work.show", { workId }, signal);
     if (result.row.workId !== workId) throw new ViewerError("not-found");
     return result;
+  }
+
+  merge(workId: string, signal: AbortSignal) {
+    return this.#call("merge.show", { workIds: [workId] }, signal);
   }
 
   async thread(payload: FeedThreadGetRequest["payload"], signal: AbortSignal) {

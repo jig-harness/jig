@@ -608,6 +608,7 @@ describe("the reading skills", () => {
       "pull_requests.stacking": policy.stacking,
       "pull_requests.mark_ready": policy.markReady,
       "pull_requests.merge.mode": "merge",
+      "pull_requests.merge.check": "always",
       "pull_requests.branch_name": policy.branchName,
       "pull_requests.issue_link": policy.issueLink,
       "drive.max_rounds": DEFAULT_MAX_ROUNDS,

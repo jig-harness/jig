@@ -392,6 +392,7 @@ export const checkRun = (id: number, name: string, conclusion: string) => ({
 export function linearIssue(overrides: Record<string, unknown> = {}) {
   return {
     id: "issue-42",
+    team: { id: TEAM },
     identifier: "ENG-42",
     title: "Sample issue",
     url: "https://tracker.example/issue/ENG-42",

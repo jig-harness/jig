@@ -1,15 +1,9 @@
-import { strict as assert } from "node:assert";
 import { expect, test } from "bun:test";
 import { renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { browser as binding } from "../../packages/protocol/src/bindings/browser.ts";
 import { cli } from "../../packages/protocol/src/bindings/cli.ts";
 import { mcp } from "../../packages/protocol/src/bindings/mcp.ts";
-import type {
-  MergeStatusReply,
-  MergeWishRequest,
-} from "../../packages/protocol/src/contract/entry.ts";
-import type { PullReadinessFacts } from "../../packages/hub/src/core/pull-readiness.ts";
 import { matchesGlob } from "../../packages/hub/src/core/eligibility/glob.ts";
 import { copyDatabase } from "../../packages/hub/src/storage/copy.ts";
 import { repoPartition } from "../../packages/hub/src/storage/index.ts";
@@ -18,7 +12,6 @@ import {
   enrollmentScratch,
   openHost,
   ORIGIN,
-  type TestHub,
 } from "./hub-enrollment-fixture.ts";
 import {
   asAlice,
@@ -30,146 +23,20 @@ import {
   signIn,
   terms,
 } from "./hub-viewer-requests.ts";
+import { cliToken, ISSUE, openWork, PULL } from "./hub-work-fixture.ts";
 import {
-  cliToken,
-  ISSUE,
-  keepPull,
-  openWork,
-  PULL,
-  storeWork,
-} from "./hub-work-fixture.ts";
-
-const HEAD = "a".repeat(40);
-const BASE = "b".repeat(40);
-const PROTECTED = ".github/workflows/build.yml";
-const DESKTOP = {
-  "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) Chrome/140",
-  "Sec-CH-UA-Mobile": "?0",
-};
-const PHONE = {
-  "User-Agent": "Mozilla/5.0 (Linux; Android) Chrome/140 Mobile",
-  "Sec-CH-UA-Mobile": "?1",
-};
-const mergeTerms = {
-  ...terms,
-  forgeLogin: "alice-github",
-  capabilities: ["work.read", "work.merge"],
-} as const;
-
-async function keep(
-  hub: TestHub,
-  at: number,
-  options: {
-    paths?: readonly string[];
-    prNumber?: number;
-    head?: string;
-    base?: string;
-    ref?: string;
-    hold?: boolean;
-    draft?: boolean;
-  } = {},
-) {
-  const {
-    paths,
-    prNumber = 7,
-    head = HEAD,
-    base = BASE,
-    ref = "main",
-    hold,
-    draft,
-  } = options;
-  const readiness: PullReadinessFacts = {
-    policy: {
-      revision: BASE,
-      requiredChecks: [],
-      reviewerApp: null,
-      reviewerPattern: null,
-      reviewWitness: null,
-      holdLabels: ["jig:hold"],
-      dashboardMerge: {
-        checkRequired: false,
-        protectedGlobs: ["sensitive/**"],
-      },
-    },
-    points: [],
-    checks: [],
-    mergeable: "MERGEABLE",
-    mergeState: "CLEAN",
-    threadsComplete: true,
-    reviewedHead: true,
-    ...(paths ? { changedFiles: { headSha: head, baseSha: base, paths } } : {}),
-  };
-  await keepPull(
-    hub,
-    at,
-    { coverage: "complete", events: [] },
-    {
-      closes: [ISSUE],
-      readiness,
-      facts: {
-        prNumber,
-        headSha: head,
-        baseSha: base,
-        isDraft: draft ?? false,
-        unresolvedThreadCount: 0,
-        pullLabels: hold ? ["jig:hold"] : [],
-        approvalEvidence: {
-          baseRef: ref,
-          coverage: "complete",
-          events: [],
-          forgeDecision: "none",
-        },
-      },
-    },
-  );
-}
-
-function browserPost(
-  hub: TestHub,
-  headers: Record<string, string>,
-  verb: string,
-  payload: object,
-) {
-  return ask(
-    hub,
-    "feed",
-    `/feed/merge/${verb}`,
-    headers,
-    frame(`merge.${verb}`, payload),
-  );
-}
-
-async function show(
-  hub: TestHub,
-  headers: Record<string, string>,
-  workIds = [PULL],
-) {
-  const reply = await browserPost(hub, headers, "show", { workIds });
-  expect(reply.status).toBe(200);
-  return reply.payload as unknown as MergeStatusReply["payload"];
-}
-
-async function firstControl(hub: TestHub, headers: Record<string, string>) {
-  const [control] = (await show(hub, headers)).items;
-  assert(control, "The requested pull has no merge control");
-  return control;
-}
-
-function wish(
-  evidence: number,
-  patch: Partial<MergeWishRequest["payload"]> = {},
-) {
-  return {
-    workId: PULL,
-    prNumber: 7,
-    mode: "merge",
-    expectedHeadSha: HEAD,
-    expectedBaseRef: "main",
-    expectedEvidenceRevision: evidence,
-    idempotencyKey: "wish-1",
-    ...patch,
-  } as const;
-}
+  HEAD,
+  BASE,
+  PROTECTED,
+  DESKTOP,
+  PHONE,
+  mergeTerms,
+  keep,
+  browserPost,
+  show,
+  firstControl,
+  wish,
+} from "./hub-merge-fixture.ts";
 
 test("only the browser binding carries merge wishes", () => {
   for (const kind of ["merge.wish", "merge.withdraw", "merge.show"]) {
@@ -532,150 +399,4 @@ test("auth requires a browser session and a failed check or hold removes the but
   expect(
     await ask(hub, "auth", "/feed/merge/wish", session.write, body),
   ).toMatchObject({ status: 200 });
-});
-
-const MOVES = [
-  ["another head", { head: "c".repeat(40) }, "head-moved"],
-  ["another base branch", { ref: "release" }, "base-changed"],
-  ["a hold label", { hold: true }, "hold"],
-] as const;
-
-for (const [name, move, endReason] of MOVES)
-  test(`${name} ends a wish for good, also once it is undone`, async () => {
-    using scratch = enrollmentScratch();
-    await using hub = await openWork(scratch, {
-      merge: { readiness: () => ({ identityReady: true }) },
-    });
-    await hub.admin.allowViewer(mergeTerms);
-    const paths = ["src/widget.ts"];
-    await keep(hub, scratch.clock.now(), { paths });
-    const row = await firstControl(hub, await browser(hub));
-    expect(
-      await browserPost(
-        hub,
-        await browser(hub),
-        "wish",
-        wish(row.evidenceRevision),
-      ),
-    ).toMatchObject({ status: 200 });
-    scratch.advance(1_000);
-    await keep(hub, scratch.clock.now(), { paths });
-    expect((await firstControl(hub, await browser(hub))).wish?.stage).toBe(
-      "waiting",
-    );
-    scratch.advance(1_000);
-    await keep(hub, scratch.clock.now(), { paths, ...move });
-    const ended = { stage: "ended", endReason };
-    expect((await firstControl(hub, await browser(hub))).wish).toMatchObject(
-      ended,
-    );
-    scratch.advance(1_000);
-    await keep(hub, scratch.clock.now(), { paths });
-    await hub.restart();
-    const undone = await firstControl(hub, await browser(hub));
-    expect(undone.wish).toMatchObject(ended);
-    expect(
-      await browserPost(
-        hub,
-        await browser(hub),
-        "wish",
-        wish(undone.evidenceRevision, { idempotencyKey: "wish-2" }),
-      ),
-    ).toMatchObject({ status: 200 });
-  });
-
-test("a hold the Hub records ends the wish, and lifting it does not revive it", async () => {
-  using scratch = enrollmentScratch();
-  await using hub = await openWork(scratch, {
-    merge: { readiness: () => ({ identityReady: true }) },
-  });
-  storeWork(hub, (db) =>
-    db.run(
-      "INSERT INTO work_order VALUES ('work',?,'refs/heads/main',41,1,NULL,2,'{}')",
-      [ISSUE],
-    ),
-  );
-  await hub.admin.allowViewer({
-    ...mergeTerms,
-    capabilities: ["work.read", "work.merge", "work.operate"],
-  });
-  await keep(hub, scratch.clock.now(), { paths: ["src/widget.ts"] });
-  const headers = await browser(hub);
-  const row = await firstControl(hub, headers);
-  expect(
-    await browserPost(
-      hub,
-      headers,
-      "wish",
-      wish(row.evidenceRevision, { workId: ISSUE }),
-    ),
-  ).toMatchObject({ status: 200 });
-  expect(
-    await hub.hub.recordWorkControl({
-      requestId: "hold-1",
-      revision: 1,
-      target: ISSUE,
-      action: "hold",
-      actor: "administrator",
-    }),
-  ).toMatchObject({ ok: true });
-  const ended = { stage: "ended", endReason: "hold" };
-  expect((await show(hub, headers, [ISSUE])).items[0]?.wish).toMatchObject(
-    ended,
-  );
-  expect(
-    await ask(
-      hub,
-      "feed",
-      "/feed/requests/release",
-      headers,
-      frame("work.release", {
-        workId: ISSUE,
-        idempotencyKey: "release-1",
-        expectedEvidenceRevision: 41,
-      }),
-    ),
-  ).toMatchObject({ status: 200 });
-  const [lifted] = (await show(hub, headers, [ISSUE])).items;
-  expect(lifted).toMatchObject({ button: "merge", wish: ended });
-});
-
-test("of two wishes at once one is recorded, and a withdrawal ends it once", async () => {
-  using scratch = enrollmentScratch();
-  await using hub = await openWork(scratch, {
-    merge: { readiness: () => ({ identityReady: true }) },
-  });
-  await hub.admin.allowViewer(mergeTerms);
-  await keep(hub, scratch.clock.now(), { paths: ["src/widget.ts"] });
-  const headers = await browser(hub);
-  const row = await firstControl(hub, headers);
-  const press = (idempotencyKey: string) =>
-    browserPost(
-      hub,
-      headers,
-      "wish",
-      wish(row.evidenceRevision, { idempotencyKey }),
-    );
-  const both = await Promise.all([press("one"), press("two")]);
-  expect(both.map(({ status }) => status).sort()).toEqual([200, 409]);
-  const requestId = (await firstControl(hub, headers)).wish?.requestId;
-  const [, next] = await Promise.all([
-    browserPost(hub, headers, "withdraw", {
-      workId: PULL,
-      requestId,
-      idempotencyKey: "withdraw",
-    }),
-    press("three"),
-  ]);
-  const last = (await firstControl(hub, headers)).wish;
-  expect(last).toMatchObject(
-    next.status === 200
-      ? { stage: "waiting" }
-      : { requestId, stage: "ended", endReason: "withdrawn" },
-  );
-  scratch.advance(3_600_000);
-  expect((await show(hub, await browser(hub))).items[0]?.wish).toMatchObject({
-    stage: "ended",
-    endReason: next.status === 200 ? "time-limit" : "withdrawn",
-  });
 });

@@ -16,10 +16,27 @@ export interface StoredMergeWish {
   readonly baseSha: string;
   readonly evidenceRevision: number;
   readonly protectedPathsDigest?: string;
+  readonly send?: {
+    readonly reservation: string;
+    readonly hostId: string;
+    readonly boot?: string;
+    readonly retryAfter?: number;
+    readonly preHandoffMisses?: number;
+    readonly acknowledged?: {
+      readonly actor: string;
+      readonly checked: string;
+      readonly atMs: number;
+    };
+    readonly evidence: string;
+    readonly revision: number;
+    readonly tries: number;
+    readonly until: number;
+    readonly identity: "app" | "publisher";
+  };
   readonly wish: MergeWish;
 }
 
-function readRow(
+export function readMergeWishRow(
   row: { body: string } | undefined,
 ): StoredMergeWish | undefined {
   if (!row) return undefined;
@@ -30,7 +47,7 @@ function readRow(
 }
 
 export function readMergeWish(db: Queries, pullId: string) {
-  return readRow(
+  return readMergeWishRow(
     first<{ body: string }>(
       db,
       sql`SELECT body FROM merge_wish WHERE p='work' AND pull_id=${pullId}`,
@@ -39,7 +56,7 @@ export function readMergeWish(db: Queries, pullId: string) {
 }
 
 export function wishByRequest(db: Queries, requestId: string) {
-  return readRow(
+  return readMergeWishRow(
     first<{ body: string }>(
       db,
       sql`SELECT body FROM merge_wish WHERE p='work' AND request_id=${requestId}`,
@@ -68,7 +85,7 @@ export function endHeldWishes(
       AND EXISTS (SELECT 1 FROM json_each(body,'$.heldBy') WHERE value=${target}
         OR value IN (SELECT work_id FROM work_order WHERE p='work' AND target=${target}))`);
   for (const row of rows) {
-    const stored = readRow(row);
+    const stored = readMergeWishRow(row);
     if (stored)
       writeMergeWish(db, {
         ...stored,

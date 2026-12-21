@@ -93,6 +93,10 @@ export interface Prepared {
   readonly round?: PreparedRound;
   readonly followup?: PreparedFollowup;
   readonly preparedAtMs: number;
+  /** Of a pull request that an attempt opens: its files that the base branch's
+   * policy protects. It waits for the owner's approval only when there is one.
+   * Without this list, as for a round or a follow-up, it always waits. */
+  readonly protectedFiles?: readonly string[];
   readonly preview?: PublicationPreview;
 }
 
@@ -143,6 +147,7 @@ const contentId = (content: Omit<Prepared, "id" | "version">) =>
     content.body,
     ...(content.round ? [content.round] : []),
     ...(content.followup ? [content.followup] : []),
+    ...(content.protectedFiles ? [content.protectedFiles] : []),
   ]);
 
 const has = <K extends string>(
@@ -176,8 +181,12 @@ function isPrepared(value: unknown): value is Prepared {
   );
 }
 
-const isApproval = (value: unknown): value is { readonly id: string } =>
-  has(value, "id") && typeof value.id === "string";
+const isApproval = (
+  value: unknown,
+): value is { readonly id: string; readonly decision?: string } =>
+  has(value, "id") &&
+  typeof value.id === "string" &&
+  (!has(value, "decision") || typeof value.decision === "string");
 
 const isWaiting = (value: unknown): value is Waiting =>
   has(value, "for", "reason", "sinceMs");
@@ -252,9 +261,16 @@ export function openPublications(root: string) {
         write(folder, "prepared", prepared);
         return prepared as Prepared;
       },
-      approved: (id: string) => read(folder, "approval", isApproval)?.id === id,
-      approve: (id: string, approvedAtMs: number) =>
-        write(folder, "approval", { id, approvedAtMs }),
+      approved(id: string) {
+        const approval = read(folder, "approval", isApproval);
+        return approval?.id === id && approval.decision === undefined;
+      },
+      dashboardApproval(id: string) {
+        const approval = read(folder, "approval", isApproval);
+        return approval?.id === id ? approval.decision : undefined;
+      },
+      approve: (id: string, approvedAtMs: number, decision?: string) =>
+        write(folder, "approval", { id, approvedAtMs, decision }),
       waitsFor: () => read(folder, "waiting", isWaiting),
       wait: (waiting: Waiting) => write(folder, "waiting", waiting),
       goOn: () =>

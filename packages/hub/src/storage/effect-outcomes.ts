@@ -87,7 +87,8 @@ function provesForgeWrite(
     pullRequest?.repo.toLowerCase() === target.repo.toLowerCase() &&
     pullRequest.headBranch === target.headBranch &&
     pullRequest.baseBranch === target.baseBranch &&
-    pullRequest.headCommitSha === pushedHead(tx, effect.work_id, target)
+    pullRequest.headCommitSha ===
+      pushedHead(tx, effect.work_id, target, Number(effect.attempt_no))
   );
 }
 

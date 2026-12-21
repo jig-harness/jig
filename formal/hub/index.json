@@ -1391,10 +1391,22 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
-      "specSha256": "03d2439e3f119bcfb93a4055d7b523327380c84f4271a249b726c4b378567cda",
+      "specSha256": "fbdaecbfb243ca5d9cca5e236723b4655115dff4a3105d45530a9b682542985c",
       "disposition": "modeled",
       "rules": ["publication"],
-      "unchangedReason": "The bounded models have no escalated state. The escalation that a revocation makes is in the Lean revocation model, which the joined replay runs against the Hub."
+      "unchangedReason": "The existing escalation is unchanged; its section now ends before the new hosted merge operation."
+    },
+    {
+      "id": "OP-EFF-10",
+      "kind": "merge.send",
+      "version": 1,
+      "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
+      "specSha256": "da4d81d943cf7286947ad9f0c5243c5c59a3168cbe7436bc34d6706fb62ba290",
+      "risk": "D",
+      "disposition": "not-modeled",
+      "rules": [],
+      "reason": "The dashboard publisher has signed delivery and single-writer interleaving tests.",
+      "unchangedReason": "The publisher pages offers under the same signed and single-writer consume contract."
     },
     {
       "id": "OP-EXT-01",
@@ -1660,10 +1672,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "aa85973c2a0980c890ba4864ecb5fd99aaf3a724a753be995128a96282f44d8c",
+      "specSha256": "eaa10839ac0f697af7242092414f349243638bc4c845d859adc81900b1c50981",
       "disposition": "modeled",
       "rules": ["access"],
-      "unchangedReason": "The bounded access model admits a renewal by its grant revision only, and that check is unchanged; it has neither lease times nor holds. The Lean admission model ends a lease at its expiry. The section now lets the same incarnation renew the lease of a recorded proposal later, while its attempt is still open and still holds its targets, so for the model that lease has not expired yet. A repair round that has nothing left to answer gets no renewal, which the models already allow as the end of a lease."
+      "unchangedReason": "The bounded access model checks the active grant on renewal. It has no publication state or grant history, so a successor renewing an unexpired issue proposal under unchanged grant terms leaves its grant check unchanged. The model still fences the retired incarnation."
     },
     {
       "id": "OP-HOST-06",
@@ -1681,10 +1693,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "454b90365a116583c0072c28c49c0c61bd9ce658210537db5de7bbb4e4efeebb",
+      "specSha256": "fde6683f2aa263a21c363e09fefba3a99f68196b748b5e63156a609af74cd3e6",
       "disposition": "modeled",
       "rules": ["publication", "recovery", "review-pages"],
-      "unchangedReason": "The preview is kept with the proposal. Dashboard approval adds a guard before the existing publication effect without changing the report and recovery transitions."
+      "unchangedReason": "Wording only: a pickup waits for approval only when it changes a protected path, and its preview carries no diff. The proposal fields and the decision and consumption checks the model covers are unchanged."
     },
     {
       "id": "OP-HOST-08",
@@ -2236,11 +2248,11 @@
       "version": 1,
       "risk": "D",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "07144d5747fe7cc9210cd8e77e7721b48bb482e626b2b1cff8fcfa4472ebc195",
+      "specSha256": "27772a6afb0e54b328ebb6f270cb38f9d8af1a84d5724b8cf43ab804db9791b9",
       "disposition": "not-modeled",
       "rules": [],
       "reason": "Post-cutover extension: the matrix defers its checks until the extension is built.",
-      "unchangedReason": "The browser grant, protected paths and exact comparison are exercised by the listener tests. The publisher effect model belongs with reserve and consume."
+      "unchangedReason": "This records the route used by the hosted publisher; the wish decision has the same modeled inputs."
     },
     {
       "id": "OP-VIEW-17",
@@ -2248,11 +2260,11 @@
       "version": 1,
       "risk": "D",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "17f5b39c64d9e62e24d9ebd02d3ebd1f78abcc95f18bbe8b92b70c0e458f505b",
+      "specSha256": "72c0cf8a85f876e49ebf4eb851c06738b3f2d21c689f66331b344b54cbfdd7e6",
       "disposition": "not-modeled",
       "rules": [],
       "reason": "Post-cutover extension: the matrix defers its checks until the extension is built.",
-      "unchangedReason": "Withdrawal and recording use the recovered work writer. The publisher effect will add the competing consume transition."
+      "unchangedReason": "This names the new hosted consume route; serialization of the wish and the consume is unchanged."
     },
     {
       "id": "OP-VIEW-18",
@@ -2285,12 +2297,12 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "919e8d3344e177782c29af13e72a375ff02c6a4ef8ba41833fd528e767b811d4",
+      "specSha256": "efcd97f5507e54f880b8895b90256a78699336603102b834bd6b544d681dfbfb",
       "disposition": "deferred",
       "rules": [],
       "reason": "The scoped preview is exercised through the real viewer route and still owes formal scope coverage.",
       "issue": "#4017",
-      "unchangedReason": "The new scoped read is recorded as a deferred formal obligation in this issue."
+      "unchangedReason": "Wording only: the preview's displayed content narrows to protected paths and a pickup carries no diff. The read stays display-only and its fields are unchanged."
     },
     {
       "id": "OP-WORK-01",
