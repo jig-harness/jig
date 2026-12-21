@@ -1,7 +1,3 @@
----
-release: patch
----
-
 ### Fixed
 
 - The glossary defines the [joined gate](../GLOSSARY.md#joined-gate), the

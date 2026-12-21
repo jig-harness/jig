@@ -733,22 +733,28 @@ make, use the entry's term instead.
 - <a id="joined-gate"></a>**Joined gate** (joined replay) — the check
   `bun tools/formal/check-hub-replay.ts`, which replays the hosted Hub's
   recorded Lean and Quint cases through the *contract subject* and the real
-  SQLite storage. At each step it compares the decision, the state the Hub
-  serves, the records that survive a crash and the step's effects with the
-  model, and it fails on a disagreement, on stale recorded evidence or on a
-  seeded fault it does not detect. See
+  SQLite storage. At each step a layer replays, it compares the decision,
+  the state the Hub serves, the records that survive a crash and the step's
+  effects with the model, leaving out only the facets and fields that layer
+  declares it cannot observe. It fails on an undeclared difference, on stale
+  recorded evidence or on a seeded fault it does not detect. A case stops
+  early at a *declared boundary*; one that reaches an operation a layer does
+  not have yet stops there and is reported as partial, with the issue that
+  owes it. See
   [replaying the same cases through every layer](formal/README.md#replaying-the-same-cases-through-every-layer).
 - <a id="contract-subject"></a>**Contract subject** — the test-only stand-in,
   built on the test-only route skeleton, that the *joined gate* replays the
-  recorded cases through while no Hub request handler exists. A pass through
-  it shows the tests are ready, never that a real handler is correct. It is
+  recorded cases through without calling the Hub's request handlers. A pass
+  through it shows the tests are ready, never that a real handler is correct. It is
   not an *independent contract case*, which is a hand-written expectation for
   one operation. See
   [replaying the same cases through every layer](formal/README.md#replaying-the-same-cases-through-every-layer).
 - <a id="declared-boundary"></a>**Declared boundary** — a step of a
-  *joined gate* case where storage must refuse what the model accepts: after
-  a revocation or a lease expiry storage withholds a receipt the model issues,
-  and after a revocation it refuses to settle or escalate an admitted effect
+  *joined gate* case where storage must refuse what the model accepts:
+  storage withholds a receipt the model issues once the grant revision of its
+  reservation is no longer the host's enabled one (revoked or superseded) or
+  the reservation's lease is no longer the current lease, and after a
+  revocation it refuses to settle or escalate an admitted effect
   the model still settles or escalates. At that step the gate requires
   storage's exact refusal, no effect and unchanged records, then stops the
   case. It is not the *boundary map*, which records the release lines of

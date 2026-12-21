@@ -246,7 +246,7 @@ refusal, no effect and unchanged records at that step, and stops the case there:
 
 | Boundary | The model | Storage |
 |---|---|---|
-| Receipt withheld | After a revocation or a lease expiry, the Hub still issues the receipt of an admission it committed before. | Refuses to sign it. The host sees a lost reply. |
+| Receipt withheld | After the reservation's grant revision stops being the host's enabled one (revoked or superseded), or its lease stops being the current lease (expired, released or replaced), the Hub still issues the receipt of an admission it committed before. | Refuses to sign it. The host sees a lost reply. |
 | Settlement refused after revocation | A burn attestation still settles the effect of a host whose grant is revoked, and the effect can still escalate. | Refuses `grant-stale`, since a settlement or an escalation must present the host's enabled grant. The effect keeps its exclusive target, and the host can settle it once it has a new grant. |
 
 The second boundary concerns a grant disabled on its own. The separate
