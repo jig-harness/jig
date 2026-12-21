@@ -4,4 +4,4 @@ release: patch
 
 ### Fixed
 
-- The spec resolver's deadline test starts its clock inside the adapter call, where the deadline's timer is already running, so a machine pause from before the timer was armed can no longer satisfy the bound it checks.
+- The spec resolver's deadline test checks the wait its timer was given instead of a measured time, so a pause of the machine can neither satisfy the check nor fail it.

@@ -2,7 +2,7 @@
  * What the spec resolver will not read or trust: a folder's files one by
  * one, code in the body, an adapter that hangs, and lists that share an id.
  */
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
@@ -774,29 +774,25 @@ test("an adapter that does not answer by the deadline is given up on, its signal
 test("a call without an expiry of its own ends once deadlineMs have passed", async () => {
   const { root } = scratchRepo("spec-safety-");
   let wasAborted = false;
-  let started = 0;
-  // Nothing but the hanging call is under the deadline, so a busy machine can
-  // only make the real timer late. The clock starts inside the call, where the
-  // deadline's timer is already running: a pause from before it was armed
-  // cannot stand in for the wait.
   const slow: SpecAdapter = {
     ...stub("slow", "slow"),
-    detect: (_root, signal) => {
-      started = performance.now();
-      return new Promise<never>(() => {
+    detect: (_root, signal) =>
+      new Promise<never>(() => {
         signal.addEventListener("abort", () => {
           wasAborted = true;
         });
-      });
-    },
+      }),
   };
+  // The hanging call ends only through the deadline's timer. The test reads the
+  // wait that timer was given, since a pause of the machine distorts any
+  // measured span.
+  using timers = spyOn(globalThis, "setTimeout");
   const result = await resolveSpec(issue(""), root, {
     registry: [slow],
     config: only("slow"),
     deadlineMs: 50,
   });
-  // A timer may fire a fraction of a millisecond early.
-  expect(performance.now() - started).toBeGreaterThan(45);
+  expect(timers.mock.calls.map(([, ms]) => ms)).toEqual([50]);
   expect(result.unresolved).toEqual([
     "slow adapter (could not tell whether its layout is present: no answer within 0.05 seconds)",
   ]);
