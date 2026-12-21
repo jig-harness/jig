@@ -105,6 +105,7 @@ export interface LaunchLedger {
     handOver: () => Promise<
       { readonly applied: AppliedProof } | { readonly refused: RefusalProof }
     >,
+    beforeHandOver?: () => Promise<void>,
   ): Promise<{ readonly state: string; readonly code?: string }>;
   exited(
     workId: string,
@@ -153,11 +154,13 @@ export interface HostPorts {
   readonly refuses?: (offer: Offer) => string | undefined;
   /** An attempt is over for this host, however it ended. */
   readonly over?: (grant: Grant) => void;
-  readonly refuseStaleConflict?: (
+  /** A refused conflict can be reported once any admitted launch is burned. */
+  readonly conflictRefusal?: (
     offer: Offer,
     grant: Grant,
     signal: AbortSignal,
-  ) => Promise<boolean>;
+    afterAdmission: boolean,
+  ) => Promise<(() => Promise<void>) | undefined>;
   /** The agent's sign-in, for the harness alone. */
   readonly mergePrivatePaths?: readonly string[];
   readonly signIn?: Readonly<Record<string, string>>;
@@ -438,6 +441,7 @@ export function hostAttempts(ports: HostPorts, shutdown: AbortSignal) {
     grant: Grant,
     ledger: LaunchLedger,
     { workflow, commit }: Assignment,
+    beforeHandOver: () => Promise<void>,
   ) {
     const { workId, attempt, leaseId, grantRevision, evidenceRevision } = grant;
     const runId = randomId();
@@ -484,6 +488,7 @@ export function hostAttempts(ports: HostPorts, shutdown: AbortSignal) {
             },
           };
         },
+        beforeHandOver,
       )
       .catch(async (error: unknown) => {
         await session?.end();
@@ -534,9 +539,13 @@ export function hostAttempts(ports: HostPorts, shutdown: AbortSignal) {
     const { signal } = halt;
     const { workId, attempt } = grant;
     const assignment = assign(offer, grant);
-    const staleConflict = () =>
-      ports.refuseStaleConflict?.(offer, grant, signal);
-    if (await staleConflict()) return "refused-before-launch";
+    const staleConflict = (afterAdmission: boolean) =>
+      ports.conflictRefusal?.(offer, grant, signal, afterAdmission);
+    const beforeSetup = await staleConflict(false);
+    if (beforeSetup) {
+      await beforeSetup();
+      return "refused-before-launch";
+    }
     const workspace: Workspace = workspaceOf(offer, grant);
     const evidence = async (name: string, timeoutMs: number) =>
       workspace.freeze(
@@ -550,9 +559,19 @@ export function hostAttempts(ports: HostPorts, shutdown: AbortSignal) {
     await workspace.create({ sha: commit, base }, signal);
     const order = assignment.order(await evidence("1", READ_MS));
     if (signal.aborted) return "refused-before-launch";
-    if ((await staleConflict()) || signal.aborted)
-      return "refused-before-launch";
-    const started = await launch(offer, grant, ledger, assignment);
+    const prevented = new ProgramFailed("The attempt can no longer launch");
+    let refusal: (() => Promise<void>) | undefined;
+    const check = async () => {
+      refusal = await staleConflict(true);
+      if (refusal || signal.aborted) throw prevented;
+    };
+    const started = await launch(offer, grant, ledger, assignment, check).catch(
+      async (error: unknown) => {
+        if (error !== prevented) throw error;
+        await refusal?.();
+        return undefined;
+      },
+    );
     if (!started) return "refused-before-launch";
     const { session, runId, mismatch } = started;
     log("started", { workId, attempt, process: session.name?.pid });

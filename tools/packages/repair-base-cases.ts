@@ -4,6 +4,7 @@ import { expect, test } from "bun:test";
 import assert from "node:assert/strict";
 import { agentEvent, signalIsolatedAgent } from "./harness/session.ts";
 import type { Suite } from "./harness/suite.ts";
+import { readHub } from "./hub-sources-fixture.ts";
 import {
   BRANCH,
   PULL,
@@ -80,6 +81,10 @@ export function repairBaseCases(getSuite: () => Suite) {
                 "The sample, repaired.",
               );
               expect(forge.pushes).toBe(2);
+              expect(review.replies()).toMatchObject([
+                { id: "PRRT_base", replies: ["Clarified it."] },
+              ]);
+              expect(world.attempts(PULL)).toEqual(["completed"]);
               expect(
                 world
                   .effects(PULL)
@@ -95,9 +100,15 @@ export function repairBaseCases(getSuite: () => Suite) {
     SLOW,
   );
 
-  test.skipIf(isSkipped)(
-    "a conflict whose recorded base is stale never launches an agent",
-    async () => {
+  test
+    .skipIf(isSkipped)
+    .each([
+      "stale offer",
+      "base advance during admission",
+      "retarget during admission",
+    ])(
+    "a conflict never launches an agent for a %s",
+    async (change) => {
       const suite = getSuite();
       await withPull(
         suite,
@@ -110,11 +121,34 @@ export function repairBaseCases(getSuite: () => Suite) {
               "README.md",
             );
             forge.recordedBase = review.recordedBase = old;
-            forge.commit(BASE_BRANCH, "More from the base.\n");
+            const advance = () =>
+              forge.commit(BASE_BRANCH, "More from the base.\n");
+            if (change === "stale offer") advance();
+            else
+              forge.beforeRoundRead = () => {
+                if (!world.effects(PULL).includes("1 launch possibly-started"))
+                  return;
+                forge.beforeRoundRead = () => undefined;
+                if (change === "base advance during admission") advance();
+                else {
+                  const pull = forge.pulls[0];
+                  assert(pull, "Missing pull request");
+                  forge.pulls[0] = { ...pull, base: "main" };
+                }
+              };
             planResolution(suite, "The sample, resolved.");
             await world.tell();
             await world.event("released", PULL);
-            expect(world.effects(PULL)).toEqual([]);
+            expect(world.effects(PULL)).toEqual(
+              change === "stale offer" ? [] : ["1 launch confirmed-absent"],
+            );
+            expect(
+              world
+                .events()
+                .filter(
+                  ({ event, workId }) => event === "started" && workId === PULL,
+                ),
+            ).toEqual([]);
             await world.tell();
             await world.says("head or base changes");
             expect(world.attempts(PULL)).toHaveLength(1);
@@ -128,9 +162,9 @@ export function repairBaseCases(getSuite: () => Suite) {
     SLOW,
   );
 
-  test.skipIf(isSkipped)(
-    "a round waits when the live policy newly protects its file",
-    async () => {
+  test.skipIf(isSkipped).each(["during the agent run", "after push admission"])(
+    "a round waits when the live policy newly protects its file %s",
+    async (when) => {
       const suite = getSuite();
       await withPull(
         suite,
@@ -142,18 +176,37 @@ export function repairBaseCases(getSuite: () => Suite) {
             planRepair(suite, world, "The protected repair.\n", true);
             await world.tell();
             await agentEvent(suite, "staying");
-            forge.beforeRoundRead = () => {
-              if (!world.effects(PULL).includes("1 git.push possibly-sent"))
-                return;
-              forge.beforeRoundRead = () => undefined;
+            const protect = () =>
               forge.commit(BASE_BRANCH, GUARD_README, ".config/jig.yaml");
-            };
+            if (when === "during the agent run") protect();
+            else
+              forge.beforeRoundRead = () => {
+                if (!world.effects(PULL).includes("1 git.push possibly-sent"))
+                  return;
+                forge.beforeRoundRead = () => undefined;
+                protect();
+              };
             signalIsolatedAgent(suite);
             const waiting = await world.waiting(PULL, "approval");
             expect(waiting.waiting?.reason).toContain(
               "now protects a changed file",
             );
             expect(forge.pushes).toBe(1);
+            if (when === "after push admission")
+              expect(world.effects(PULL)).toContain(
+                "1 git.push confirmed-absent",
+              );
+            expect(
+              readHub(
+                world.program.config.databasePath,
+                (db) =>
+                  db
+                    .query<{ id: string }, [string]>(
+                      "SELECT json_extract(proposal,'$.approvalId') AS id FROM attempt WHERE work_id=?",
+                    )
+                    .get(PULL)?.id,
+              ),
+            ).toBe(waiting.id);
             world.approve(waiting);
             await world.event("released", PULL);
             expect(forge.show(`${BRANCH}:README.md`)).toBe(

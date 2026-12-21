@@ -52,6 +52,7 @@ export function publicationStarted(
     tx,
     sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId}
     AND attempt_no=${attempt} AND effect_kind<>'launch' AND consumed_ms IS NOT NULL
+    AND (status<>'confirmed-absent' OR json_extract(evidence,'$.unusedAdmission') IS NOT 1)
     AND (${decisionId ?? null} IS NULL OR json_extract(target_body,'$.publicationDecisionId')=${decisionId ?? null}) LIMIT 1`,
   );
 }

@@ -88,8 +88,9 @@ async function comparisonTip(
     baseBranch: string;
     merges?: string | undefined;
   },
+  signal?: AbortSignal,
 ) {
-  const reference = await forge.roundComparison(expected.prNumber);
+  const reference = await forge.roundComparison(expected.prNumber, signal);
   if (
     reference.headSha !== expected.headSha ||
     reference.branch !== expected.branch
@@ -98,11 +99,33 @@ async function comparisonTip(
   if (reference.baseBranch !== expected.baseBranch)
     throw new PublicationProblem("failed", RETARGETED);
   if (expected.merges) {
-    if ((await git.head(expected.baseBranch)) !== expected.merges)
+    if ((await git.head(expected.baseBranch, signal)) !== expected.merges)
       throw new PublicationProblem("failed", BASE_MOVED);
     return expected.merges;
   }
   return await git.roundBaseTip(expected.baseBranch, expected.baseSha);
+}
+
+/** Re-read the conflict's pull request and exact base before starting its worker. */
+export async function checkConflictOffer(
+  { baseSha, baseBranch, round }: PublicationClaim,
+  { forge, git }: { forge: Forge; git: Git },
+  signal: AbortSignal,
+) {
+  if (!round?.merges) return;
+  await comparisonTip(
+    forge,
+    git,
+    {
+      prNumber: round.prNumber,
+      branch: round.branch,
+      headSha: baseSha,
+      baseSha: round.merges,
+      baseBranch: baseBranch ?? (await forge.defaultBranch(signal)),
+      merges: round.merges,
+    },
+    signal,
+  );
 }
 
 /** A conflict preview names the paths edited by the agent and also shows the
@@ -204,9 +227,25 @@ export async function prepareRound(
   });
   const config = await git.publicationPolicy(tip);
   const fileReview = await previewFiles(git, baseSha, made, merges);
+  const paths = protectedPaths(fileReview.files, config).sort();
+  const earlier =
+    !settings.approval && tip !== comparisonBaseSha
+      ? new Set(
+          protectedPaths(
+            fileReview.files,
+            await git.publicationPolicy(comparisonBaseSha),
+          ),
+        )
+      : undefined;
   const guarded = {
     ...content,
-    protectedFiles: protectedPaths(fileReview.files, config).sort(),
+    protectedFiles: paths,
+    round: {
+      ...content.round,
+      ...(earlier && paths.some((path) => !earlier.has(path))
+        ? { protectionChanged: true as const }
+        : {}),
+    },
   };
   if (!dashboard) return publication.prepare(guarded);
   const preview = previewOf(
@@ -228,8 +267,8 @@ export async function prepareRound(
     ...guarded,
     preview,
     round: merges
-      ? { ...content.round, comparisonFiles: preview.files }
-      : content.round,
+      ? { ...guarded.round, comparisonFiles: preview.files }
+      : guarded.round,
   });
 }
 

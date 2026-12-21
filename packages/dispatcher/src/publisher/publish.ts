@@ -29,9 +29,10 @@ import {
   writeOf,
 } from "./followup.ts";
 import { githubForge, type ShownPull } from "./forge.ts";
-import { BASE_MOVED, gitRepository, MOVED as BRANCH_MOVED } from "./git.ts";
+import { gitRepository, MOVED as BRANCH_MOVED } from "./git.ts";
 import { pullMark } from "./marks.ts";
 import {
+  checkConflictOffer,
   comparisonMoved,
   prepareRound,
   requireRoundComparison,
@@ -949,26 +950,33 @@ export function createPublisher(options: PublisherOptions) {
     resume,
 
     /** A conflict worker may only start from the exact tip it will merge. */
-    async refuseStaleConflict(
+    async conflictRefusal(
       request: Pick<PublishRequest, "claim" | "signal">,
+      afterAdmission: boolean,
     ) {
-      const { claim } = request;
-      const merges = claim.round?.merges;
-      if (!merges) return undefined;
-      const { forge, git } = places(claim.repo);
-      const stale = await pauses(request, publications.of(instanceId, claim))
-        .answered(
-          async () =>
-            (await git.head(
-              claim.baseBranch ?? (await forge.defaultBranch()),
-            )) !== merges,
-        )
-        .catch((error: unknown) => {
-          if (error instanceof Interrupted) return false;
-          throw error;
-        });
-      if (!stale) return undefined;
-      return finish(request, () => ({ state: "failed", reason: BASE_MOVED }));
+      const { claim, signal } = request;
+      const check = () =>
+        checkConflictOffer(
+          claim,
+          places(claim.repo),
+          AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+        );
+      try {
+        if (afterAdmission) await check();
+        else
+          await pauses(request, publications.of(instanceId, claim)).answered(
+            check,
+          );
+      } catch (error) {
+        if (signal.aborted || error instanceof Interrupted) return undefined;
+        if (!(error instanceof PublicationProblem)) throw error;
+        return () =>
+          finish(request, () => ({
+            state: error.ends,
+            reason: error.message,
+          }));
+      }
+      return undefined;
     },
 
     /** Close an attempt at the hub that has nothing to publish. */

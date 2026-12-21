@@ -10,6 +10,7 @@ import { openEffectJournal } from "../effects/journal.ts";
 import { effectLedger } from "../effects/ledger.ts";
 import { publisherMergeCycle } from "../publisher/merge-send.ts";
 import { createPublisher } from "../publisher/publish.ts";
+import { Unanswered } from "../publisher/problem.ts";
 import type { PublicationClaim } from "../publisher/proposal.ts";
 import { publisherDirectory } from "../publisher/publications.ts";
 import { hubResults } from "../publisher/results.ts";
@@ -18,6 +19,7 @@ import type { Finished, HostPorts } from "./attempt.ts";
 import type { HostConfig } from "./config.ts";
 import type { HostHub } from "./hub.ts";
 import { pause } from "./lease.ts";
+import { ProgramFailed } from "./process.ts";
 import { roundOf } from "./round.ts";
 
 type Recovery = Omit<Finished, "answer" | "files">;
@@ -31,7 +33,7 @@ type Effects = Pick<
   | "ledger"
   | "finish"
   | "refuses"
-  | "refuseStaleConflict"
+  | "conflictRefusal"
   | "over"
   | "mergeTick"
   | "mergePrivatePaths"
@@ -191,17 +193,26 @@ export function hostEffects(
       };
     },
     ledger: { ...ledger, recover },
-    async refuseStaleConflict(offer, grant, signal) {
+    async conflictRefusal(offer, grant, signal, afterAdmission) {
       const claim = claimOf({ offer, grant });
-      if (!claim?.round?.merges) return false;
-      const ended = await publisher.refuseStaleConflict({ claim, signal });
-      if (!ended) return false;
-      log("finished", {
-        workId: claim.workId,
-        attempt: claim.attempt,
-        ...ended,
-      });
-      return true;
+      if (!claim?.round?.merges) return undefined;
+      const record = await publisher
+        .conflictRefusal({ claim, signal }, afterAdmission)
+        .catch((error: unknown) => {
+          if (error instanceof Unanswered)
+            throw new ProgramFailed(error.message);
+          throw error;
+        });
+      if (!record) return undefined;
+      return async () => {
+        const ended = await record();
+        if (ended)
+          log("finished", {
+            workId: claim.workId,
+            attempt: claim.attempt,
+            ...ended,
+          });
+      };
     },
     refuses: ({ repo }) =>
       settings.repositories.includes(repo)
