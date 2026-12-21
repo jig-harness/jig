@@ -365,19 +365,35 @@ know, and an older dispatcher then waits for approval before it publishes.
 ### Publishing
 
 A finished pickup on the hosted Hub opens its draft pull request at once,
-unless it changes a file in the publisher's fixed approval list — automation
-and forge files that can act or alter gates on a push or checkout (`.github/**`,
-`.config/**`, any `CODEOWNERS` file, any `action.yml` or `action.yaml`,
-`.gitmodules`, and any symbolic link or submodule) plus checked-in hook paths
-(any `hooks/`, `.githooks/`, `.husky/` or `.lefthook/` directory, Lefthook's
-configuration files, and `.pre-commit-config.yaml`) and the settings from which
-an agent runs commands when it opens the checkout (`.claude/settings.json`,
-`.claude/settings.local.json`, `.codex/config.toml`, `.codex/hooks.json` and
-`.mcp.json`, in any directory) — or a path matched by
-`pull_requests.publish.protected_paths` in `.config/jig.yaml` on the branch the
-pull request goes into. Repositories whose branch-push workflows invoke
-additional scripts or local action helper files outside those paths should list
-them in `pull_requests.publish.protected_paths`.
+unless it changes a file in the shared fixed approval list — matched
+case-insensitively across automation and forge files that can act or alter
+gates on a push or checkout (`.github/**`, `.config/**`, any `CODEOWNERS` file,
+any `action.yml` or `action.yaml`, `.gitmodules`, and any symbolic link or
+submodule), git hooks and hook-manager files (`.git/**`, `.githooks/**`,
+`git-hooks/**`, `.husky/**`, `.huskyrc*`, `.lefthook/**`, `.lefthook-local/**`,
+Lefthook, `pre-commit`, Overcommit, `rusty-hook`, `cargo-husky`, and
+`simple-git-hooks` configuration files, plus any `hooks/` directory outside
+ordinary source folders below `src/` or `app/`, any bare `hooks` entry, any
+standard git hook filename or shell/batch script inside `hooks/`, and any
+`hooks/` directory under `plugin/`, `plugins/`, `scripts/`, or a hidden folder),
+and agent or editor folders and manifests that can run commands (`.claude/**`,
+`.claude-plugin/**`, `.codex/**`, `.codex-plugin/**`, `.cursor/**`,
+`.gemini/**`, `.agents/**`, `.agent/**`, `.opencode/**`, `opencode.json*`,
+`.windsurf/**`, `.cline/**`, `.clinerules/**`, `.roo/**`, `.kilocode/**`,
+`.kiro/**`, `.continue/**`, `.copilot/**`, `.amazonq/**`, `.aider/**`,
+`.amp/**`, `.factory/**`, `.goose/**`, `.junie/**`, `.trae/**`, `.augment/**`,
+`.antigravity/**`, `.vscode/**`, `.mcp.json`, and `hooks.json`, at any depth) —
+or a path matched by `pull_requests.publish.protected_paths` in
+`.config/jig.yaml` on the branch the pull request goes into. Ordinary regular
+files inside `hooks/` folders below `src/` or `app/` (such as
+`src/hooks/useAuth.ts` or `apps/web/app/hooks/useSession.tsx`) are not
+protected by the fixed list; symbolic links, submodules, and malformed paths
+there stay protected. Because neither the Hub nor the publisher reads a
+developer's local `core.hooksPath`, repositories that point `core.hooksPath`
+into `src/` or `app/`, or whose branch-push workflows invoke additional scripts
+or local action helper files outside the fixed list, should list them in
+`pull_requests.publish.protected_paths` and
+`pull_requests.merge.protected_paths`.
 
 The publisher reads the committed regular file `.config/jig.yaml` on the base
 branch directly (never from the user layer or environment overrides). When

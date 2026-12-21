@@ -1,6 +1,10 @@
 // The comparison is addressed by two immutable commits. The response is
 // useful only beside the pull and repository verification that enclosed it.
-import { canExceptPath, protectionGlob } from "@jig/protocol/protected-paths";
+import {
+  canExceptPath,
+  isSourceHookExemption,
+  protectionGlob,
+} from "@jig/protocol/protected-paths";
 import { matchesGlob } from "../core/eligibility/glob.ts";
 import type { PullReadinessFacts } from "../core/pull-readiness.ts";
 import { object } from "../server/wire.ts";
@@ -108,19 +112,21 @@ export function exceptionCandidates(
   const excludes = globs
     .filter((glob) => glob.startsWith("!"))
     .map((glob) => protectionGlob(glob));
-  if (!excludes.length) return [];
   const renamed = new Set(
     files.flatMap(({ path, previousPath }) =>
       previousPath ? [path, previousPath] : [],
     ),
   );
-  return files.filter(
-    ({ path }) =>
-      !renamed.has(path) &&
+  return files.filter(({ path }) => {
+    if (renamed.has(path)) return false;
+    if (isSourceHookExemption(path)) return true;
+    return (
+      excludes.length > 0 &&
       canExceptPath(path) &&
       excludes.some((glob) => matchesGlob(path, glob)) &&
-      includes.some((glob) => matchesGlob(path, glob)),
-  );
+      includes.some((glob) => matchesGlob(path, glob))
+    );
+  });
 }
 
 export function comparisonTree(answer: unknown, treeId: string) {

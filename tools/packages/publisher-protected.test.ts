@@ -128,6 +128,11 @@ test("a base branch with a readable config and no publish.protected_paths protec
     "tools/local/action.yaml",
     ".githooks/pre-push",
     ".husky/pre-commit",
+    ".claude/hooks/run.sh",
+    ".codex/hooks/run.sh",
+    ".cursor/hooks.json",
+    "hooks/pre-commit",
+    "scripts/hooks/pre-push",
     ".gitmodules",
     "CODEOWNERS",
   ]) {
@@ -135,6 +140,41 @@ test("a base branch with a readable config and no publish.protected_paths protec
     const baseSha = guarded.remote.commit(POLICY, "gates: { command: test }\n");
     guarded.remote.git("push", "--quiet", "origin", "main");
     const patch = patchFile(guarded, path, "name: run\n", baseSha);
+    await waitsForApproval(
+      guarded,
+      guarded.request(guarded.propose(patch), { baseSha }),
+    );
+  }
+});
+
+test("ordinary src/hooks and app/hooks source files publish without approval, while symlinks there wait", async () => {
+  for (const path of [
+    "src/hooks/useAuth.ts",
+    "apps/web/app/hooks/useSession.tsx",
+  ]) {
+    await using open = publisherScratch();
+    const baseSha = open.remote.commit(POLICY, "gates: { command: test }\n");
+    open.remote.git("push", "--quiet", "origin", "main");
+    const patch = patchFile(
+      open,
+      path,
+      "export const useHook = () => 1;\n",
+      baseSha,
+    );
+    await publishesAtOnce(open, open.request(open.propose(patch), { baseSha }));
+  }
+
+  for (const link of ["src/hooks/useAuth.ts", "src/hooks"]) {
+    await using guarded = publisherScratch();
+    const baseSha = guarded.remote.commit(POLICY, "gates: { command: test }\n");
+    guarded.remote.git("push", "--quiet", "origin", "main");
+    const top = guarded.remote.git("rev-parse", "--show-toplevel").trim();
+    mkdirSync(join(top, dirname(link)), { recursive: true });
+    symlinkSync("../.githooks", join(top, link));
+    guarded.remote.git("add", link);
+    const patch = guarded.remote.git("diff", "--cached", "--binary");
+    guarded.remote.git("reset", "--quiet", "--hard", baseSha);
+    guarded.remote.git("clean", "-dfq");
     await waitsForApproval(
       guarded,
       guarded.request(guarded.propose(patch), { baseSha }),

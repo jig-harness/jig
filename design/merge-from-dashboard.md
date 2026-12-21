@@ -125,10 +125,18 @@ causes commit together, so no merge can slip between them.
 exclusions. The Hub takes them from one list, the repository's
 `pull_requests.merge.protected_paths` on the pull request's base branch, which for Jig names
 the workflows, hooks, credential and provider files, merge code and
-`plugin/hub/**` that ADR-0030 lists. The fixed paths include `.github/**`,
-`.config/**`, `CODEOWNERS` at any depth and checked-in hook directories. A
-check verifies that Jig's own list contains the exclusions named in ADR-0030. While the list cannot
-be read, nothing merges.
+`plugin/hub/**` that ADR-0030 lists. Dashboard merges and the publisher share
+one case-insensitive fixed list: `.github/**`, `.config/**`, `CODEOWNERS` and
+`action.{yml,yaml}` at any depth, `.gitmodules`, `.mcp.json`, `hooks.json`,
+git hook and hook-manager paths (`.git/**`, `.githooks/**`, `.husky/**`,
+`.lefthook/**`, Lefthook and `pre-commit` files), agent and editor folders
+(`.claude/**`, `.codex/**`, `.cursor/**`, `.gemini/**`, `.agents/**`,
+`.opencode/**`, and peers), and any `hooks/` directory except proven regular
+files in ordinary source folders below `src/` or `app/` (keeping standard git
+hook names, shell/batch scripts, symlinks, submodules, renames, hidden folders,
+and `plugin/`/`scripts/` ancestors protected). A check verifies that Jig's own
+list contains the exclusions named in ADR-0030. While the list cannot be read,
+nothing merges.
 
 On `hub-1.0`, regular Markdown under `packages/hub`, `packages/front` and
 `packages/dispatcher` is excluded from the package-wide globs. The Hub
