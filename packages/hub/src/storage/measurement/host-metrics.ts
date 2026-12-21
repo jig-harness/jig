@@ -3,7 +3,7 @@
 // in that time, because nobody can tell any more what it removed.
 import type { HostMetrics24h } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
-import type { Queries } from "../connection.ts";
+import { first, type Queries } from "../connection.ts";
 import { canonicalJson, hostPartition, parseStoredJson } from "../records.ts";
 import {
   boundaryReader,
@@ -33,10 +33,58 @@ const finished = (tx: Queries, hostId: string, nowMs: number) =>
     ({ kind, details }) => kind === "run" && details.resultKind === "terminal",
   );
 
-/** The middle duration, or undefined as soon as one attempt states none. */
-function medianDuration(attempts: readonly Evidence[]): number | undefined {
+/** Every newest report of the attempt that this one ends. A host that proposes a
+ * result says there how long the agent ran and what it used, and its last
+ * report only how the attempt ended. */
+const reportsOfAttempt = (tx: Queries, last: Evidence): Reports =>
+  last.workId === null || last.attempt === null
+    ? [last]
+    : [
+        last,
+        ...readEvidence(
+          tx,
+          sql`o.p='work' AND o.work_id=${last.workId} AND o.attempt_no=${last.attempt}
+            AND o.source=${last.source} AND (o.event_id<>${last.eventId} OR o.run_id IS NOT ${last.runId}) AND ${newestSql}
+            ORDER BY ${countedSql} DESC`,
+        ).filter(({ kind }) => kind === "run"),
+      ];
+
+/** How long the agent of an attempt ran by the Hub's own record of its launch:
+ * a run that failed proposes nothing, so no report of it states a duration. */
+function launchedFor(
+  tx: Queries,
+  { workId, attempt }: Evidence,
+): number | undefined {
+  const launch = first<{ evidence: string; consumed_ms: bigint | null }>(
+    tx,
+    sql`SELECT evidence,consumed_ms FROM effect WHERE p='work' AND work_id=${workId}
+      AND attempt_no=${attempt} AND effect_kind='launch' AND consumed_ms IS NOT NULL
+      AND json_extract(evidence,'$.appliedProof.exitedAtMs') IS NOT NULL
+      ORDER BY consumed_ms DESC LIMIT 1`,
+  );
+  if (!launch) return undefined;
+  const evidence = fields(parseStoredJson(launch.evidence));
+  const endedAtMs = fields(evidence?.appliedProof)?.exitedAtMs;
+  const startedAtMs = evidence?.startedAtMs ?? Number(launch.consumed_ms);
+  return typeof endedAtMs === "number" && typeof startedAtMs === "number"
+    ? Math.min(DAY_MS, Math.max(0, endedAtMs - startedAtMs))
+    : undefined;
+}
+
+type Reports = readonly [last: Evidence, ...before: Evidence[]];
+
+/** The middle duration, or undefined as soon as nobody knows one of them. A day
+ * without an attempt has a zero, as the counts beside it say. */
+function medianDuration(
+  tx: Queries,
+  attempts: readonly Reports[],
+): number | undefined {
+  if (attempts.length === 0) return 0;
   const durations = attempts.map(
-    ({ details }) => fields(details.execution)?.durationMs,
+    (reports) =>
+      reports
+        .map(({ details }) => fields(details.execution)?.durationMs)
+        .find((ms) => typeof ms === "number") ?? launchedFor(tx, reports[0]),
   );
   if (!durations.every((ms) => typeof ms === "number")) return undefined;
   const sorted = durations.sort((a, b) => a - b);
@@ -111,11 +159,17 @@ function tokenSum<Name extends TokenCount>(
   return { [name]: sum } as { [N in Name]?: number };
 }
 
-/** Left out as soon as one attempt did not say which tokens it used. */
-function tokenSummary(tx: Queries, attempts: readonly Evidence[]) {
-  const used = attempts.map((attempt) => tokenLines(tx, attempt));
-  if (used.some((lines) => lines.length === 0)) return {};
-  const lines = used.flat();
+/** What the attempts that reported their tokens used together. A run that failed
+ * reports none, so a host with one failure would otherwise show nothing all day.
+ * Left out when no attempt reported any. */
+function tokenSummary(tx: Queries, attempts: readonly Reports[]) {
+  const lines = attempts.flatMap(
+    (reports) =>
+      reports
+        .map((report) => tokenLines(tx, report))
+        .find(({ length }) => length > 0) ?? [],
+  );
+  if (attempts.length > 0 && lines.length === 0) return {};
   const { inputTokens = 0 } = tokenSum(lines, "inputTokens");
   const { outputTokens = 0 } = tokenSum(lines, "outputTokens");
   return {
@@ -141,13 +195,11 @@ function metricsOf(
     attempts.every(
       (attempt) => !isDisputed(attempt) && maySee(sight, boundaries, attempt),
     );
-  const medianAttemptDurationMs = medianDuration(attempts);
+  if (!whole) return null;
+  const reports = attempts.map((attempt) => reportsOfAttempt(tx, attempt));
+  const medianAttemptDurationMs = medianDuration(tx, reports);
   const slotUtilizationPct = slotUse(tx, hostId, nowMs);
-  if (
-    !whole ||
-    medianAttemptDurationMs === undefined ||
-    slotUtilizationPct === undefined
-  )
+  if (medianAttemptDurationMs === undefined || slotUtilizationPct === undefined)
     return null;
   const ended = (outcome: string) =>
     attempts.filter(({ details }) => details.outcome === outcome).length;
@@ -157,7 +209,7 @@ function metricsOf(
     abortedAttempts: ended("aborted"),
     medianAttemptDurationMs,
     slotUtilizationPct,
-    ...tokenSummary(tx, attempts),
+    ...tokenSummary(tx, reports),
   };
 }
 

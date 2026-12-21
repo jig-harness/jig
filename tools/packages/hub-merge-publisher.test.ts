@@ -235,7 +235,13 @@ for (const lose of ["consume", "send"] as const) {
     };
     let sends = 0;
     const forge = {
-      inspect: async () => ({ kind: "ready", evidence: EVIDENCE }) as const,
+      inspect: async () =>
+        ({
+          kind: "ready",
+          evidence: EVIDENCE,
+          method: "merge",
+          allowed: { merge: true, squash: true },
+        }) as const,
       send: async (target: {
         headSha: string;
         requestId: string;
@@ -296,7 +302,12 @@ test("a host that slept after the consumption does not send when it wakes", asyn
   const forge = {
     inspect: async () => {
       if (++reads === 2) wall += 15 * 60_000;
-      return { kind: "ready", evidence: EVIDENCE } as const;
+      return {
+        kind: "ready",
+        evidence: EVIDENCE,
+        method: "merge",
+        allowed: { merge: true, squash: true },
+      } as const;
     },
     send: async () => {
       sends++;
@@ -688,11 +699,14 @@ test("the governed parser and real publisher bind the same forge snapshot", asyn
       }
       if (url.endsWith("/permission"))
         return Response.json({ permission: "write" });
+      if (url.includes("/rules/branches/")) return Response.json([]);
       return Response.json({
         data: {
           repository: {
             databaseId: 1001,
             nameWithOwner: "sample/widgets",
+            mergeCommitAllowed: true,
+            squashMergeAllowed: true,
             pullRequest: { ...clean, labels },
           },
         },
