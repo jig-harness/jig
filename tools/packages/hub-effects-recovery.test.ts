@@ -715,6 +715,19 @@ test("a worker that could leave the service, or a launch outside one, is held un
   }
 });
 
+test("an Antigravity gemini launch settles after a service restart without a reboot", async () => {
+  await using on = await attemptOnHub({ realTime: true });
+  const geminiLaunch = {
+    ...isolated,
+    target: { ...isolated.target, model: "gemini-4-neon-high" },
+  };
+  on.machine.service("run-1");
+  await killAt(on, geminiLaunch, "after sending");
+  await on.host.restart();
+  on.machine.service("run-2");
+  expect(await launchStays(on, geminiLaunch)).toBe(false);
+});
+
 for (const arrived of [true, false])
   test(`a fence that ${arrived ? "arrived without an answer" : "never arrived"} before another restart settles the launch after it`, async () => {
     await using on = await attemptOnHub({ realTime: true });

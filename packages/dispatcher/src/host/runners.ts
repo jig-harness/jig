@@ -17,8 +17,21 @@ const LONGEST_MS = 31 * 86_400_000;
 const LOOK_MS = 20_000;
 /** The name of Claude Code's sign-in in a file of environment variables. */
 export const CLAUDE_SIGN_IN = "CLAUDE_CODE_OAUTH_TOKEN";
-/** And the directory of Codex's. */
+/** And the directories of Codex's and Antigravity's. */
 const CODEX_HOME = "CODEX_HOME";
+const ANTIGRAVITY_HOME = "JIG_ANTIGRAVITY_HOME";
+const ANTIGRAVITY_TOKEN = join(
+  ".gemini",
+  "antigravity-cli",
+  "antigravity-oauth-token",
+);
+/** Sign-in variables taken out of the host process's environment at start so
+ * only the matching runner's harness receives each one. */
+export const SIGN_IN_VARS = [
+  CLAUDE_SIGN_IN,
+  CODEX_HOME,
+  ANTIGRAVITY_HOME,
+] as const;
 
 type Env = Readonly<Record<string, string>>;
 
@@ -38,16 +51,26 @@ const WHY: Readonly<Record<string, Skip["why"]>> = {
   unauthorized: "sign-in",
 };
 
-/** Codex without a sign-in of its own uses the one the unit names. */
-function signInFile({ kind, signIn }: Runner): string | undefined {
-  if (kind !== "codex") return signIn;
-  const home = signIn ?? process.env[CODEX_HOME];
-  return home && join(home, "auth.json");
+/** The file whose change signals that a failed sign-in was renewed. */
+function signInFile(
+  { kind, signIn }: Runner,
+  unitSignIn: Env,
+): string | undefined {
+  if (kind === "codex") {
+    const home = signIn ?? unitSignIn[CODEX_HOME] ?? process.env[CODEX_HOME];
+    return home && join(home, "auth.json");
+  }
+  if (kind === "antigravity") {
+    const home =
+      signIn ?? unitSignIn[ANTIGRAVITY_HOME] ?? process.env[ANTIGRAVITY_HOME];
+    return home && join(home, ANTIGRAVITY_TOKEN);
+  }
+  return signIn;
 }
 
 /** Changes whenever the owner, or the harness, renews the sign-in. */
-function stampOf(runner: Runner): string {
-  const file = signInFile(runner);
+function stampOf(runner: Runner, unitSignIn: Env): string {
+  const file = signInFile(runner, unitSignIn);
   if (!file) return "";
   const { mtimeMs = 0, ino = 0 } =
     statSync(file, { throwIfNoEntry: false }) ?? {};
@@ -112,7 +135,7 @@ export function openRunners(options: RunnersOptions) {
       Math.min(Math.max(resetsAtMs, nowMs + SHORTEST_MS), nowMs + LONGEST_MS),
     );
     const { name } = runner;
-    const stamp = stampOf(runner);
+    const stamp = stampOf(runner, unitSignIn);
     skips.set(runner, { runner: name, why, untilMs, stamp });
     const until = Temporal.Instant.fromEpochMilliseconds(untilMs).toString();
     log("runner-skipped", { runner: name, why, reason, until });
@@ -125,7 +148,8 @@ export function openRunners(options: RunnersOptions) {
     if (!skipped) return true;
     // A renewed sign-in mends a failed one. It does not end a limit.
     const isMended =
-      skipped.why === "sign-in" && stampOf(runner) !== skipped.stamp;
+      skipped.why === "sign-in" &&
+      stampOf(runner, unitSignIn) !== skipped.stamp;
     if (clock.now() < skipped.untilMs && !isMended) return false;
     skips.delete(runner);
     log("runner-back", { runner: runner.name });
@@ -156,8 +180,18 @@ export function openRunners(options: RunnersOptions) {
 
   function envOf(runner: Runner): Env | undefined {
     const { kind, signIn } = runner;
-    if (kind === "codex") return signIn ? { [CODEX_HOME]: signIn } : {};
-    if (!signIn) return unitSignIn;
+    if (kind === "codex") {
+      const home = signIn ?? unitSignIn[CODEX_HOME];
+      return home ? { [CODEX_HOME]: home } : {};
+    }
+    if (kind === "antigravity") {
+      const home = signIn ?? unitSignIn[ANTIGRAVITY_HOME];
+      return home ? { [ANTIGRAVITY_HOME]: home } : {};
+    }
+    if (!signIn) {
+      const token = unitSignIn[CLAUDE_SIGN_IN];
+      return token ? { [CLAUDE_SIGN_IN]: token } : {};
+    }
     try {
       return claudeSignIn(signIn);
     } catch (error) {

@@ -129,9 +129,14 @@ const PASSING = new Set([
 
 /** The models whose agent the harness runs in an isolation, which it cannot
  * leave for another control group. Any other model counts as not isolated. */
-const ISOLATED_MODELS = /^(?:claude-|gpt-|o[0-9]|codex-)[a-z0-9.-]{0,64}$/;
+const ISOLATED_MODELS: readonly RegExp[] = [
+  /^claude-[a-z0-9.-]{1,64}$/,
+  /^(?:gpt-|o[0-9]|codex-)[a-z0-9.-]{0,64}$/,
+  /^gemini-[a-z0-9.-]{1,64}$/,
+];
 const isIsolated = ({ target }: Effect): boolean =>
-  "model" in target && ISOLATED_MODELS.test(target.model);
+  "model" in target &&
+  ISOLATED_MODELS.some((pattern) => pattern.test(target.model));
 
 /** A try that never reached the hand-over, for a reason that passes. */
 const costsNothing = ({ step, code }: EffectTry): boolean =>

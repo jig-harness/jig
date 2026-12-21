@@ -96,6 +96,7 @@ export const time = (atMs: number) =>
 const AGENTS: readonly (readonly [RegExp, string])[] = [
   [/^claude-/, "Claude"],
   [/^(?:gpt-|o[0-9]|codex-)/, "Codex"],
+  [/^gemini-/, "Antigravity"],
 ];
 
 /** Which agent and model the newest attempt runs, once that started. Only for

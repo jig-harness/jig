@@ -2,6 +2,7 @@
 // expects, the checkouts it works from, and how a worker runs. Every program
 // is named by its absolute path.
 import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { EnrollmentFailure } from "@jig/protocol/enrollment-failure";
 import { defaultStateDirectory } from "../enrollment/state.ts";
@@ -14,7 +15,18 @@ type Effort = (typeof EFFORTS)[number];
 const KINDS = {
   claude: /^claude-[a-z0-9.-]{1,64}$/,
   codex: /^(?:gpt-|o[0-9]|codex-)[a-z0-9.-]{0,64}$/,
+  antigravity: /^gemini-[a-z0-9.-]{1,64}$/,
 } as const;
+const ANTIGRAVITY_FORBIDDEN_PROCEDURES = new Set([
+  "resolve-conflicts",
+  "conflict.resolve",
+  "fix-ci",
+  "ci.repair",
+  "followup",
+  "followup.execute",
+  "owner.duty",
+]);
+const UNSAFE_DIR = /[()*\p{Cc}]/u;
 type Kind = keyof typeof KINDS;
 const isKind = (value: unknown): value is Kind =>
   typeof value === "string" && Object.hasOwn(KINDS, value);
@@ -31,7 +43,7 @@ export interface Runner {
   readonly minutes: number;
   readonly slots: number;
   /** Where its sign-in is: a private file for Claude Code, and a directory for
-   * Codex. Without one, either gets the sign-in that the unit names. */
+   * Codex and Antigravity. Without one, it gets the sign-in that the unit names. */
   readonly signIn?: string;
 }
 
@@ -168,15 +180,36 @@ function readExecution(execution: Fields) {
   };
 }
 
+function checkAntigravity(procedure: string, signIn?: string) {
+  if (ANTIGRAVITY_FORBIDDEN_PROCEDURES.has(procedure))
+    throw invalid(
+      `"procedure" (${procedure}) is not supported by antigravity; use pickup or review`,
+    );
+  if (signIn === undefined) return;
+  if (
+    signIn !== signIn.trim() ||
+    signIn.endsWith("/") ||
+    signIn.split("/").includes("..") ||
+    UNSAFE_DIR.test(signIn) ||
+    signIn === homedir()
+  )
+    throw invalid(
+      '"signIn" for antigravity must be a private directory of the hub, not the person\'s home',
+    );
+}
+
 function readRunner(value: unknown): Runner {
   const allowed = ["name", "kind", "slots", "signIn", ...EXECUTION];
   const runner = fields(value, "A runner", allowed);
   const { kind } = runner;
   if (!isKind(kind))
-    throw invalid(`"kind" is ${Object.keys(KINDS).join(" or ")}`);
+    throw invalid(`"kind" is ${Object.keys(KINDS).join(", ")}`);
   const execution = readExecution(runner);
   if (!KINDS[kind].test(execution.model))
-    throw invalid(`${execution.model} is not a model of ${kind}`);
+    throw invalid(`"model" (${execution.model}) is not a model of ${kind}`);
+  const signIn =
+    runner.signIn === undefined ? undefined : path(runner, "signIn");
+  if (kind === "antigravity") checkAntigravity(execution.procedure, signIn);
   return {
     name: text(
       runner,
@@ -187,18 +220,23 @@ function readRunner(value: unknown): Runner {
     kind,
     slots: count(runner, "slots", MOST_SLOTS),
     ...execution,
-    ...(runner.signIn === undefined ? {} : { signIn: path(runner, "signIn") }),
+    ...(signIn === undefined ? {} : { signIn }),
   };
 }
 
-/** The runners and the limit. `execution` alone is one slot, on Codex for a
- * model of Codex and else on Claude Code. */
+/** The runners and the limit. `execution` alone is one slot, choosing the kind
+ * from its model. */
 function readRunners(config: Fields): Pick<HostConfig, "runners" | "limit"> {
   const { execution, runners: listed, limit } = config;
   if (listed === undefined) {
     if (limit !== undefined) throw invalid('"limit" belongs to "runners"');
     const only = readExecution(fields(execution, "execution", EXECUTION));
-    const kind = KINDS.codex.test(only.model) ? "codex" : "claude";
+    const kind: Kind = KINDS.codex.test(only.model)
+      ? "codex"
+      : KINDS.antigravity.test(only.model)
+        ? "antigravity"
+        : "claude";
+    if (kind === "antigravity") checkAntigravity(only.procedure);
     return {
       runners: [{ name: kind, kind, slots: 1, ...only }],
       limit: 1,

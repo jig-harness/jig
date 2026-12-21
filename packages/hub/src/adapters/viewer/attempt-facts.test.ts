@@ -41,3 +41,10 @@ test("the command that approves a round fits beside a long model's name", () => 
   expect(text).toContain(`main.js approve ${approvalId} `);
   expect(text.length).toBeLessThanOrEqual(256);
 });
+
+test("names Antigravity for gemini models", () => {
+  const work = round("gemini-4-neon-high");
+  expect(attemptText(work, 0, true)).toEqual([
+    "Repairing: round 5 of 5 (Antigravity, gemini-4-neon-high) is running; its lease ends at 1970-01-01T00:01:00Z.",
+  ]);
+});

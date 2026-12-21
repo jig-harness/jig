@@ -14,7 +14,7 @@ import {
   utimesSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import {
@@ -557,6 +557,70 @@ describe("a runner that cannot work", () => {
         await open("exit 2", runner, paths).runners.ready(runner, signal),
       ).toMatchObject(paths);
   });
+
+  test("isolates Antigravity sign-in, accepts unknown limits, and recovers when its token file changes", async () => {
+    const agyHome = join(scratch, "agy-home");
+    const tokenDir = join(agyHome, ".gemini", "antigravity-cli");
+    mkdirSync(tokenDir, { recursive: true });
+    const tokenFile = join(tokenDir, "antigravity-oauth-token");
+    writeFileSync(tokenFile, "token-1");
+    const antigravity = {
+      ...RUNNER,
+      name: "agy",
+      kind: "antigravity",
+      model: "gemini-4-neon-high",
+      signIn: agyHome,
+    } as unknown as Runner;
+    const claude: Runner = { ...RUNNER, name: "claude", kind: "claude" };
+    const told: (readonly Skip[])[] = [];
+    const makeRunners = (said: string) =>
+      openRunners({
+        config: {
+          harness: harness(said),
+          runners: [antigravity, codex, claude],
+        },
+        unitSignIn: {
+          [CLAUDE_SIGN_IN]: "of-the-unit",
+          CODEX_HOME: codexHome,
+          JIG_ANTIGRAVITY_HOME: join(scratch, "unit-agy"),
+        },
+        clock,
+        log: () => undefined,
+        changed: (skipped) => told.push(skipped),
+      });
+
+    const okRunners = makeRunners(limits("unknown", null));
+    const agyEnv = await okRunners.ready(antigravity, signal);
+    expect(agyEnv).toEqual({ JIG_ANTIGRAVITY_HOME: agyHome });
+    expect(agyEnv).not.toHaveProperty(CLAUDE_SIGN_IN);
+    expect(agyEnv).not.toHaveProperty("CODEX_HOME");
+
+    const claudeEnv = await okRunners.ready(claude, signal);
+    expect(claudeEnv).toEqual({ [CLAUDE_SIGN_IN]: "of-the-unit" });
+    expect(claudeEnv).not.toHaveProperty("JIG_ANTIGRAVITY_HOME");
+    expect(claudeEnv).not.toHaveProperty("CODEX_HOME");
+
+    const codexEnv = await okRunners.ready(codex, signal);
+    expect(codexEnv).toEqual({ CODEX_HOME: codexHome });
+    expect(codexEnv).not.toHaveProperty("JIG_ANTIGRAVITY_HOME");
+    expect(codexEnv).not.toHaveProperty(CLAUDE_SIGN_IN);
+
+    const revoked = makeRunners(limits("credential-revoked", null));
+    expect(await revoked.ready(antigravity, signal)).toBeUndefined();
+    expect(revoked.isUsable(antigravity)).toBe(false);
+    utimesSync(tokenFile, 2, 2);
+    expect(revoked.isUsable(antigravity)).toBe(true);
+
+    revoked.learn(antigravity, {
+      kind: "refused",
+      code: "budget-exhausted",
+      reason: "limit",
+      retryAtMs: nowMs + 600_000,
+    });
+    expect(revoked.isUsable(antigravity)).toBe(false);
+    utimesSync(tokenFile, 3, 3);
+    expect(revoked.isUsable(antigravity)).toBe(false);
+  });
 });
 
 describe("a configuration", () => {
@@ -596,6 +660,123 @@ describe("a configuration", () => {
     expect(
       parseHostConfig({ ...others, execution: codex }).runners[0],
     ).not.toHaveProperty("signIn");
+  });
+
+  test("names Antigravity for a gemini model in execution-only form and in runners", () => {
+    const { execution, ...others } = config;
+    const gemini = { ...execution, model: "gemini-4-neon-high" };
+    expect(parseHostConfig({ ...others, execution: gemini })).toMatchObject({
+      runners: [
+        { name: "antigravity", kind: "antigravity", slots: 1, ...gemini },
+      ],
+      limit: 1,
+    });
+    const agyRunner = {
+      name: "agy",
+      kind: "antigravity",
+      model: "gemini-4-neon-high",
+      procedure: "resolve-review-comments",
+      minutes: 45,
+      slots: 2,
+      signIn: "/srv/jig/antigravity",
+    };
+    expect(
+      parseHostConfig({ ...others, runners: [agyRunner] }).runners,
+    ).toEqual([agyRunner]);
+  });
+
+  test.each<[string, object, string]>([
+    [
+      "a wrong model on antigravity",
+      {
+        runners: [
+          {
+            ...RUNNER,
+            name: "agy",
+            kind: "antigravity",
+            model: "claude-sonnet-5-5",
+          },
+        ],
+      },
+      "model",
+    ],
+    [
+      "a relative signIn on antigravity",
+      {
+        runners: [
+          {
+            ...RUNNER,
+            name: "agy",
+            kind: "antigravity",
+            model: "gemini-4-neon-high",
+            signIn: "antigravity",
+          },
+        ],
+      },
+      "signIn",
+    ],
+    [
+      "the person's own home as antigravity signIn",
+      {
+        runners: [
+          {
+            ...RUNNER,
+            name: "agy",
+            kind: "antigravity",
+            model: "gemini-4-neon-high",
+            signIn: homedir(),
+          },
+        ],
+      },
+      "signIn",
+    ],
+    [
+      "a baseUrl on antigravity",
+      {
+        runners: [
+          {
+            ...RUNNER,
+            name: "agy",
+            kind: "antigravity",
+            model: "gemini-4-neon-high",
+            baseUrl: "https://provider.example/v1",
+          },
+        ],
+      },
+      "baseUrl",
+    ],
+    [
+      "an unsupported procedure on antigravity",
+      {
+        runners: [
+          {
+            ...RUNNER,
+            name: "agy",
+            kind: "antigravity",
+            model: "gemini-4-neon-high",
+            procedure: "fix-ci",
+          },
+        ],
+      },
+      "procedure",
+    ],
+    [
+      "followup procedure on antigravity in execution-only form",
+      {
+        execution: {
+          model: "gemini-4-neon-high",
+          procedure: "followup",
+          minutes: 30,
+        },
+      },
+      "procedure",
+    ],
+  ])("refuses %s naming the setting", (_what, edit, setting) => {
+    const { execution: _, ...others } = config;
+    const file = { ...others, ...edit };
+    expect(() => parseHostConfig(file)).toThrow(
+      new RegExp(`\\b${setting}\\b`, "i"),
+    );
   });
 
   test("with runners holds as many attempts as they have slots, or its limit", () => {
