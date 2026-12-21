@@ -57,7 +57,7 @@ export class Interrupted extends Error {
   override name = "Interrupted";
 }
 
-export class Stopped extends Error {
+class Stopped extends Error {
   override name = "Stopped";
 }
 
@@ -71,7 +71,7 @@ export const codeOf = (error: unknown) =>
 export type Cause = Omit<Waiting, "sinceMs">;
 
 /** What a call that failed without changing anything waits for. */
-export function causeOf(error: unknown): Cause | undefined {
+function causeOf(error: unknown): Cause | undefined {
   if (error instanceof Unanswered || error instanceof SettingsProblem)
     return { for: "forge", reason: error.message };
   const code = codeOf(error);
