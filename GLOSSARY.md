@@ -2517,6 +2517,16 @@ make, use the entry's term instead.
   reason wins. The catalog's Scout restriction still applies. *Avoid*: model
   level (a *maturity level*
   is something else).
+<a id="model-profile"></a>
+
+- **Model profile** — what Jig knows about one language model: its limits,
+  the effort levels it takes, its price at each supplier, its public scores
+  and what it is good and bad at, each fact with its source and the day
+  somebody read it. It informs the person who picks a model and never
+  chooses a *route* itself; the *model tier* shown beside it comes from the
+  families list. *Avoid*: confusing it with a harness profile, which says
+  how one agent program is driven
+  ([design](design/agent-routing.md#model-profiles)).
 - **Route** — the agent, *complexity tier* and reasoning effort chosen for the
   implementer of one piece of work at its pickup; derived from the item's
   *work type*, size, *flag labels* and the *change-area catalog*'s flags and
