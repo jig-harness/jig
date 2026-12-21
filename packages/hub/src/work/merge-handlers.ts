@@ -69,10 +69,8 @@ export function mergeHandlers(
   const command: HubHandler = async (request) => {
     const scope = scopeFor(request, options);
     const message = request.message as MergeCommand;
-    const { forgeLogin } = scope.access;
     const result = await hub.decideMergeWish(message, {
       ...scope,
-      ...(forgeLogin ? { forgeLogin } : {}),
       signal: request.signal,
       verify: () => verifyAccess(scope.access),
       newId: () => random(16).toString("hex"),
