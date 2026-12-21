@@ -117,9 +117,9 @@ export function enrollmentPrograms(
     const shown = await within(output.next(), 15_000);
     if (!shown?.value) throw new HubFixtureError(await errors);
     const notice = JSON.parse(shown.value);
-    expect(await administer(["joins"])).toContainEqual(
-      expect.objectContaining({ userCode: notice.userCode, status: "pending" }),
-    );
+    expect(await administer(["joins"])).toMatchObject([
+      { userCode: notice.userCode, status: "pending" },
+    ]);
     const approve = (keyFingerprint: string, code?: number) =>
       administer(
         [

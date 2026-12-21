@@ -151,6 +151,15 @@ test.each([
   90_000,
 );
 
+test("an error escaping the Hub command is fatal and logs only its category", async () => {
+  await withProgram(async ({ runBeside }) => {
+    const result = await runBeside("missing-private-marker.json");
+    expect(result.stderr).toBe(
+      '{"event":"hub.fatal","reason":"uncaughtException"}\n',
+    );
+  });
+}, 60_000);
+
 test("provision, start, decide, kill, start, back up and restore with the log in a file", async () => {
   await withProgram(async (program) => {
     const { run, serve, enrollment, clock } = program;

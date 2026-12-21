@@ -13,7 +13,7 @@ function killHub(reason: FatalReason) {
 }
 
 /** Install only for the executable, before any command can open SQLite. */
-export function guardHubExit(): Disposable {
+export function guardHubExit(): () => void {
   const exception = () => killHub("uncaughtException");
   const rejection = () => killHub("unhandledRejection");
   // An explicit exit bypasses disposal, even when called with code zero.
@@ -21,11 +21,9 @@ export function guardHubExit(): Disposable {
   process.prependListener("uncaughtException", exception);
   process.prependListener("unhandledRejection", rejection);
   process.prependListener("exit", exit);
-  return {
-    [Symbol.dispose]() {
-      process.off("exit", exit);
-      process.off("unhandledRejection", rejection);
-      process.off("uncaughtException", exception);
-    },
+  return () => {
+    process.off("exit", exit);
+    process.off("unhandledRejection", rejection);
+    process.off("uncaughtException", exception);
   };
 }

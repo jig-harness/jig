@@ -148,7 +148,7 @@ export {
 // messages through them and prints the results.
 const bindings = { admin, browser, cli, host, integration, mcp };
 if (import.meta.main) {
-  using _fatalExit = guardHubExit();
+  const removeFatalExit = guardHubExit();
   const steps = process.argv[2];
   if (basename(process.argv[1] ?? "") === "bind-source")
     await runBindSource(process.argv.slice(2));
@@ -178,4 +178,6 @@ if (import.meta.main) {
         results: runSteps(bindings, JSON.parse(readFileSync(steps, "utf8"))),
       }),
     );
+  // Keep the guard installed if a command throws out of the executable.
+  removeFatalExit();
 }
