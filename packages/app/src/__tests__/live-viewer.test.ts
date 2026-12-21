@@ -1000,3 +1000,42 @@ test("a page too large or too slow for the link is asked for again in smaller pa
     viewer.dispose();
   }
 }, 20_000);
+
+test("a page the Hub keeps refusing without a wait is asked for less and less often", async () => {
+  const asked: number[] = [];
+  const started = performance.now();
+  const viewer = new LiveViewer(
+    fixture((message, signal) => {
+      if (message.kind === "viewer.hello")
+        return respond(message, "viewer.hello", hello);
+      if (message.kind === "viewer.snapshot") {
+        if (message.payload.pageCursor === undefined)
+          return respond(message, "viewer.snapshot", {
+            ...snapshot,
+            page: { ...snapshot.page, hasMore: true, nextCursor: "page-two" },
+          });
+        asked.push(performance.now() - started);
+        return respond(
+          message,
+          "error",
+          { code: "hub-busy", reason: "The lane is full" },
+          503,
+        );
+      }
+      if (message.kind !== "viewer.changes") throw new Error("Unexpected read");
+      return message.payload.waitMs
+        ? pending(signal)
+        : respond(message, "viewer.batch", heartbeat);
+    }),
+  );
+  try {
+    viewer.setActive(true);
+    await until(viewer, ({ phase }) => phase === "busy");
+    await Bun.sleep(2_000);
+    // At 500 ms, then 1 s, then 2 s: not four times a second.
+    expect(asked.length).toBeGreaterThanOrEqual(2);
+    expect(asked.length).toBeLessThanOrEqual(3);
+  } finally {
+    viewer.dispose();
+  }
+});

@@ -103,6 +103,8 @@ interface SnapshotLoad {
   readonly resumable: boolean;
   /** Rows asked of each page, halved for a link that cannot carry them. */
   size: number;
+  /** Refusals in a row that the load waited out. */
+  waits: number;
 }
 
 /** What a failed snapshot page asks of its load, if anything but its end. */
@@ -353,7 +355,14 @@ export class LiveViewer {
   ): Promise<CommittedView> {
     const pages = new SnapshotAssembly();
     const scopeEpoch = this.#scopeEpoch;
-    const load = { views, authority, signal, resumable, size: SNAPSHOT_ROWS };
+    const load: SnapshotLoad = {
+      views,
+      authority,
+      signal,
+      resumable,
+      size: SNAPSHOT_ROWS,
+      waits: 0,
+    };
     let cursor: string | undefined;
     for (let page = 0; page < pageLimit; page += 1) {
       const { reply, sent } = await this.#snapshotPage(load, cursor);
@@ -390,6 +399,7 @@ export class LiveViewer {
           authority.capabilities,
           signal,
         );
+        load.waits = 0;
         return { reply, sent };
       } catch (error) {
         const failure = pageFailure(error, load, cursor);
@@ -400,8 +410,11 @@ export class LiveViewer {
         }
         this.#recordRefusal(error);
         this.#disconnected(error);
+        // Without a wait named by the Hub, each refusal doubles the pause.
+        const backoff = Math.min(20_000, 500 * 2 ** Math.min(load.waits, 6));
+        load.waits += 1;
         const remaining = this.#retryUntilLocal - this.#clock.mark();
-        await pause(Math.max(250, remaining), signal);
+        await pause(Math.max(backoff, remaining), signal);
         this.#phase = "catching-up";
         this.#problem = undefined;
         this.#diagnostic = undefined;
