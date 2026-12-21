@@ -76,11 +76,31 @@ function selectedSchema(kind: Kind, value: unknown) {
   };
 }
 
+/** Every field name of the schemas: the only names a refusal repeats. */
+const FIELD_NAMES = new Set<string>();
+JSON.stringify(workerFileSchemas, (key, value: unknown) => {
+  if (key === "properties")
+    for (const name of Object.keys(value as object)) FIELD_NAMES.add(name);
+  return value;
+});
+
+/** The path up to the first key that no schema has, which the agent chose. */
+function knownPath(path: string): string {
+  const parts = path.split("/").slice(1);
+  const own = parts.findIndex(
+    (part) => !FIELD_NAMES.has(part) && !/^\d{1,9}$/.test(part),
+  );
+  return (own < 0 ? parts : [...parts.slice(0, own), "(an unknown key)"])
+    .map((part) => `/${part}`)
+    .join("");
+}
+
 /** A schema path and rule, without quoting any of the agent's bytes. */
 export function workerFileProblem(kind: Kind, value: unknown): string {
   const [error] = Errors(references, selectedSchema(kind, value), value);
   if (!error) return "does not fit its schema";
-  const { instancePath, keyword, params } = error;
+  const { keyword, params } = error;
+  const instancePath = knownPath(error.instancePath);
   const missing =
     keyword === "required" && "requiredProperties" in params
       ? `/${(params.requiredProperties as string[])[0]}`
