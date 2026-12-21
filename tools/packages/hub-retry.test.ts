@@ -567,8 +567,10 @@ for (const state of [
       issueAnswer({ number: variables.number }),
     );
     const later = await offers.dispatch({ repo: REPO, number: "13" });
-    const suspended = await offers.feed.poll(null);
-    expect(suspended.events).toEqual([]);
+    const passed = await offers.feed.poll(null);
+    expect(passed.events).toMatchObject([
+      { payload: { offerId: later.offerId } },
+    ]);
     expect(await askForClaim(offers, served)).toMatchObject({
       status: 409,
       payload: { code: "offer-expired" },
@@ -576,25 +578,18 @@ for (const state of [
 
     if (state === "merged-after-offer") {
       await observePull(offers, "merged");
-      const remaining = await offers.feed.poll(suspended.cursor, {
-        maxEvents: 1,
-      });
-      expect(
-        remaining.events.map(
-          ({ kind, payload }) => kind === "work.offered" && payload.offerId,
-        ),
-      ).toEqual([later.offerId]);
+      expect((await offers.feed.poll(passed.cursor)).events).toEqual([]);
       expect(await askForClaim(offers, served)).toMatchObject({
         status: 409,
       });
     } else {
       await observePull(offers, "closed");
-      const resumed = await offers.feed.poll(suspended.cursor);
+      const resumed = await offers.feed.poll(passed.cursor);
       expect(
         resumed.events.map(
           ({ kind, payload }) => kind === "work.offered" && payload.offerId,
         ),
-      ).toEqual([retryOffer.offerId, later.offerId]);
+      ).toEqual([retryOffer.offerId]);
       expect((await claimFromListener(offers, resumed)).attempt).toBe(2);
     }
   });
