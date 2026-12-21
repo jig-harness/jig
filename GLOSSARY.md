@@ -2158,7 +2158,7 @@ make, use the entry's term instead.
   no known format has no transparent chat acknowledgements. It is never triaged or answered, and the held thread
   resolves over it; anything else is a new comment
   ([configuration](plugin/CONFIGURATION.md#review)).
-- **CI hold** — an opt-in label on a pull request that the repository's
+- <a id="ci-hold"></a>**CI hold** — an opt-in label on a pull request that the repository's
   continuous-integration workflows honour: while it is present they skip
   their expensive jobs and a required check fails or is cancelled (the
   *held-head check*); removing it runs every required check again on the
@@ -2186,7 +2186,7 @@ make, use the entry's term instead.
   counted into by a *PR drive loop* and by a review loop run by hand alike, so
   the drive's round budget, its *drive ledger* and the decline ladder's round
   read one number ([records](plugin/RECORDS.md#on-the-machine)).
-- **Mirror run** — the run a continuous-integration workflow makes for an
+- <a id="mirror-run"></a>**Mirror run** — the run a continuous-integration workflow makes for an
   event of a pull-request label other than the *CI hold*'s, where labels
   change too often for each event to run real CI: it skips the expensive
   jobs, cancels no other run, and its required check repeats the result of
