@@ -2837,6 +2837,9 @@
             "idempotencyKey": {
               "$ref": "common.schema.json#/$defs/subjectId"
             },
+            "expectedInboxId": {
+              "$ref": "common.schema.json#/$defs/subjectId"
+            },
             "reason": {
               "type": "string",
               "minLength": 1,
