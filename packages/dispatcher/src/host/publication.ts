@@ -33,7 +33,11 @@ import type { Finished } from "./finished.ts";
 import type { HostConfig } from "./config.ts";
 import type { HostHub } from "./hub.ts";
 import { pause } from "./lease.ts";
-import { claimLinearIssue, observeLinearClaim } from "./linear-claim.ts";
+import {
+  claimLinearIssue,
+  observeLinearClaim,
+  undoLinearClaim,
+} from "./linear-claim.ts";
 import { ProgramFailed, ToolFailed } from "./process.ts";
 import { roundOf } from "./round.ts";
 
@@ -240,8 +244,19 @@ export function hostEffects(
             );
           }
         },
-        claim: (offer, grant, signal) =>
+        async undoClaim(grant, record, mayWrite) {
+          if (record.revision === undefined) return;
+          const { workId, attempt } = grant;
+          const left = await undoLinearClaim(settings, grant, record, mayWrite);
+          log(left ? "claim-left" : "claim-undone", {
+            workId,
+            attempt,
+            ...left,
+          });
+        },
+        claim: (offer, grant, signal, record) =>
           claimLinearIssue({
+            ...(record ? { record } : {}),
             settings,
             offer,
             grant,

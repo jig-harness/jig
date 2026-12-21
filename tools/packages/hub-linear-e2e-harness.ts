@@ -1,0 +1,148 @@
+// Scope: the production attempt path of a host in the Linear test world, with a
+// stub harness in place of an agent.
+import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { openEnrollmentState } from "../../packages/dispatcher/src/enrollment/state.ts";
+import { hostAttempts } from "../../packages/dispatcher/src/host/attempt.ts";
+import { readHostConfig } from "../../packages/dispatcher/src/host/config.ts";
+import { hostHub } from "../../packages/dispatcher/src/host/hub.ts";
+import { hostEffects } from "../../packages/dispatcher/src/host/publication.ts";
+import { openSeats } from "../../packages/dispatcher/src/host/seats.ts";
+import { openSlots } from "../../packages/dispatcher/src/host/slot.ts";
+import { HubFixtureError } from "./hub-server-data.ts";
+import type { openE2eWorld } from "./hub-linear-e2e-world.ts";
+
+const clock = {
+  now: () => Temporal.Now.instant().epochMilliseconds,
+  sleep,
+};
+
+/** Executable stub harness that completes the stdio handshake, records the
+ * received pickup order, snapshot, and env, and returns a clean refusal so the
+ * attempt finishes deterministically without running a real model. */
+export function makeStubHarness(
+  dir: string,
+  packageDigest: string,
+  captureFile: string,
+): string {
+  const scriptPath = join(dir, "stub-harness-impl.ts");
+  const wrapperPath = join(dir, "stub-harness");
+  const script = `import { readFileSync, writeFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+
+const DIGEST = ${JSON.stringify(packageDigest)};
+const CAPTURE = ${JSON.stringify(captureFile)};
+
+const rl = createInterface({ input: process.stdin });
+for await (const line of rl) {
+  if (!line.trim()) continue;
+  const frame = JSON.parse(line);
+  if (frame.kind === "harness.handshake") {
+    process.stdout.write(JSON.stringify({
+      kind: "harness.handshake",
+      v: 1,
+      id: "a".repeat(32),
+      replyTo: frame.id,
+      payload: {
+        harnessDigest: DIGEST,
+        protocolVersion: 1,
+        supportedWorkflows: ["pickup", "followup.execute"],
+        ready: true,
+      },
+    }) + "\\n");
+  } else if (frame.kind === "pickup.execute") {
+    const snapPath = frame.payload.snapshot.snapshotRef;
+    const snapshot = JSON.parse(readFileSync(snapPath, "utf8"));
+    writeFileSync(CAPTURE, JSON.stringify({
+      order: { kind: frame.kind, payload: frame.payload },
+      snapshot,
+      envValues: Object.values(process.env),
+    }));
+    process.stdout.write(JSON.stringify({
+      kind: "worker.refused",
+      v: 1,
+      id: "f".repeat(32),
+      replyTo: frame.id,
+      payload: {
+        workId: frame.payload.workId,
+        attempt: frame.payload.attempt,
+        code: "outside-scope",
+        reason: "stub-captured",
+      },
+    }) + "\\n");
+    break;
+  }
+}
+`;
+  writeFileSync(scriptPath, script, { mode: 0o644 });
+  writeFileSync(
+    wrapperPath,
+    `#!/bin/sh\nexec "${process.execPath}" --no-env-file "${scriptPath}" "$@"\n`,
+    { mode: 0o755 },
+  );
+  chmodSync(wrapperPath, 0o755);
+  return wrapperPath;
+}
+
+/** A host that takes the offers of this world as in production. */
+export function openAttempts(world: Awaited<ReturnType<typeof openE2eWorld>>) {
+  const capture = join(world.dir, "worker-capture.json");
+  const raw = JSON.parse(readFileSync(world.hostConfigFile, "utf8"));
+  raw.harness.program = makeStubHarness(
+    world.dir,
+    raw.harness.packageDigest,
+    capture,
+  );
+  writeFileSync(world.hostConfigFile, JSON.stringify(raw));
+  const config = readHostConfig(world.hostConfigFile);
+  const state = openEnrollmentState(config.state, config.instance);
+  const hub = hostHub(state, clock);
+  const events: { event: string; details?: object }[] = [];
+  const log = (event: string, details?: object) => {
+    events.push({ event, ...(details ? { details } : {}) });
+  };
+  const effects = hostEffects(config, state.current().hostId, hub, clock, log);
+  const shutdown = new AbortController();
+  const attempts = hostAttempts(
+    {
+      ...effects,
+      config,
+      hub,
+      slots: openSlots(
+        join(config.state, `${config.instance}.attempts`),
+        join(config.state, `${config.instance}.attempt.json`),
+      ),
+      clock,
+      log,
+    },
+    openSeats(
+      config,
+      () => true,
+      () => undefined,
+    ),
+    {
+      isUsable: () => true,
+      canLaunch: () => true,
+      ready: async () => ({}),
+      learn: () => undefined,
+    } as never,
+    shutdown.signal,
+  );
+  return {
+    events,
+    shutdown,
+    agentRan: () => existsSync(capture),
+    /** Take the newest offer, and wait until its lease is given back. */
+    async takeNewest() {
+      const feed = await hub.feed(null, shutdown.signal);
+      const offer = feed.events.findLast((e) => e.kind === "work.offered");
+      if (offer?.kind !== "work.offered")
+        throw new HubFixtureError("No work was offered");
+      const taken = await attempts.take(offer.payload);
+      if (typeof taken === "string") throw new HubFixtureError(taken);
+      if ("reason" in taken) throw new HubFixtureError(taken.reason);
+      await taken.ended;
+    },
+  };
+}

@@ -37,8 +37,19 @@ import {
   readMergeWithThreads,
 } from "./followup.ts";
 import { type Issue, IssueIneligible, readIssueFields } from "./issue.ts";
-import { LinearClaimDeferred, retryLinearClaim } from "./linear-claim.ts";
-import { keepLease, type KeptLease, pause, untilAnswered } from "./lease.ts";
+import {
+  type ClaimRecord,
+  LinearClaimDeferred,
+  retryLinearClaim,
+} from "./linear-claim.ts";
+import {
+  changedMeanwhile,
+  keepLease,
+  type KeptLease,
+  pause,
+  untilAnswered,
+  untilRead,
+} from "./lease.ts";
 import { type Group, openGroup, ProgramFailed } from "./process.ts";
 import { LinearRateLimited } from "../publisher/problem.ts";
 import { PROCEDURES, roundOf, roundReader } from "./round.ts";
@@ -110,6 +121,8 @@ interface Assignment {
   ) => Promise<Evidence>;
   /** Optional idempotent tracker claim before taking the initial snapshot. */
   readonly beforeRead?: (signal: AbortSignal) => Promise<void>;
+  /** Take that claim back, because no agent starts. */
+  readonly undoClaim?: (mayWrite: boolean) => Promise<void>;
   /** Its time starts when this is called. */
   readonly order: (
     frozen: ReturnType<Workspace["freeze"]>,
@@ -184,6 +197,13 @@ export interface HostPorts {
       offer: Offer,
       grant: Grant,
       signal: AbortSignal,
+      record?: ClaimRecord,
+    ) => Promise<void>;
+    /** Take the claim back, and log what it leaves on the issue. */
+    readonly undoClaim: (
+      grant: Grant,
+      record: ClaimRecord,
+      mayWrite: boolean,
     ) => Promise<void>;
   };
   /** Files of the dashboard's merges that no agent may reach. */
@@ -453,6 +473,7 @@ export function hostAttempts(
   ): Assignment {
     const { itemId, baseSha } = target;
     const linear = isLinear(grant.workId) ? ports.linear : undefined;
+    const record: ClaimRecord = {};
     return {
       workflow: "pickup",
       commit: baseSha,
@@ -460,7 +481,9 @@ export function hostAttempts(
       ...(linear
         ? {
             beforeRead: (signal: AbortSignal) =>
-              linear.claim(offer, grant, signal),
+              linear.claim(offer, grant, signal, record),
+            undoClaim: (mayWrite: boolean) =>
+              linear.undoClaim(grant, record, mayWrite),
           }
         : {}),
       async read(signal, timeoutMs, isRunning) {
@@ -639,8 +662,9 @@ export function hostAttempts(
         reason: why.slice(0, 256),
       },
     });
-    const outcome = await routedLaunch(ledger, seat)
-      .perform(
+    const launching = routedLaunch(ledger, seat);
+    const ask = () =>
+      launching.perform(
         { workId, attempt, leaseId, grantRevision, evidenceRevision },
         {
           effectKind: "launch",
@@ -692,16 +716,20 @@ export function hostAttempts(
           verifyRunner();
         },
         prepareReserve,
-      )
-      .catch(async (error: unknown) => {
+      );
+    const outcome = await untilRead(ask, signal).catch(
+      async (error: unknown) => {
         await session?.end();
         throw error;
-      });
+      },
+    );
     if (session && order && outcome.state === "running")
       return { session, order, runId, mismatch };
     await session?.end();
     const { state, code } = outcome;
     log("launch-refused", { workId, attempt, state, code });
+    if (changedMeanwhile(outcome))
+      throw new IssueIneligible("The issue changed before the launch");
     return undefined;
   }
 
@@ -795,12 +823,18 @@ export function hostAttempts(
       signal,
       beforeHandOver,
     }).catch(async (error: unknown) => {
-      if (error !== prevented) throw error;
+      if (error !== prevented) {
+        await assignment.undoClaim?.(!(error instanceof LinearClaimDeferred));
+        throw error;
+      }
       if (refusal) await refusal();
       else log("launch-refused", { workId, attempt, state: "refused" });
       return undefined;
     });
-    if (!started) return "refused-before-launch";
+    if (!started) {
+      await assignment.undoClaim?.(true);
+      return "refused-before-launch";
+    }
     const { session, order, runId, mismatch } = started;
     const runner = seat.runner();
     log("started", {
@@ -890,7 +924,10 @@ export function hostAttempts(
                 ? "stopped"
                 : "tracker-rate-limited";
           else if (error instanceof IssueIneligible)
-            reason = "source-ineligible";
+            reason =
+              signal.reason === "work-stopped"
+                ? "stopped"
+                : "source-ineligible";
           log("not-started", { workId: grant.workId, reason: error.message });
         } finally {
           shutdown.removeEventListener("abort", onShutdown);

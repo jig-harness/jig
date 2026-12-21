@@ -58,6 +58,41 @@ export async function untilAnswered<T>(
     }
 }
 
+interface Asked {
+  readonly state: string;
+  readonly code?: string;
+}
+
+/** Whether a change of the issue keeps an effect from starting, or one that the
+ * Hub could not read in time. */
+export const changedMeanwhile = ({ state, code }: Asked) =>
+  state === "not-started" && (code === "stale-revision" || code === "hub-busy");
+
+/** How long an effect waits for the Hub to read a change of its issue. */
+const READ_WAIT_MS = 120_000;
+const READ_RETRY_MS = 2_000;
+
+/** Ask for an effect until the Hub has read what was announced of its issue.
+ * That may be this attempt's own write, or a person's change that ends it: the
+ * Hub decides once it has read it, so nothing is assumed here. */
+export async function untilRead<Outcome extends Asked>(
+  ask: () => Promise<Outcome>,
+  signal: AbortSignal,
+): Promise<Outcome> {
+  const until = performance.now() + READ_WAIT_MS;
+  for (;;) {
+    const outcome = await ask();
+    if (
+      outcome.state !== "not-started" ||
+      outcome.code !== "hub-busy" ||
+      signal.aborted ||
+      performance.now() >= until
+    )
+      return outcome;
+    await pause(READ_RETRY_MS, signal);
+  }
+}
+
 export function keepLease(
   hub: Pick<HostHub, "renew">,
   clock: HostClock,

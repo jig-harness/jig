@@ -4,7 +4,7 @@
 // organization is always refused. Credentials are never logged.
 import type { WorkerSnapshotFile } from "@jig/protocol/worker-files";
 import { createHash } from "node:crypto";
-import { clip, CUT } from "../host/issue.ts";
+import { clip, CUT, IssueIneligible } from "../host/issue.ts";
 import { ProgramFailed } from "../host/process.ts";
 import type {
   LinearOrgSettings,
@@ -25,6 +25,7 @@ type SnapshotAttachment = NonNullable<SnapshotTracker["attachments"]>[number];
 type Json = Readonly<Record<string, unknown>>;
 
 const DEADLINE_MS = 20_000;
+const UNDO_READ_MS = 5_000;
 const ANSWER_BYTES = 4 << 20;
 const TITLE_LIMIT = 256;
 const BODY_LIMIT = 32_768;
@@ -71,11 +72,19 @@ interface ReadLinearIssue {
   };
 }
 
+/** What a claim may change of an issue. */
+export type ClaimedFields = Pick<ReadLinearIssue, "stateId" | "assigneeId">;
+
 /** Why a pickup may not claim the issue as Linear shows it now. The Hub offered
  * what it last read, so a person may have acted on the issue since. */
 export function claimRefusal(
   read: ReadLinearIssue,
-  target: { readonly stateId?: string; readonly assigneeId?: string },
+  target: {
+    readonly stateId?: string;
+    readonly assigneeId?: string;
+    /** The claim has moved the issue to `stateId` already. */
+    readonly isMoved?: boolean;
+  },
 ): string | undefined {
   if (read.isClosed) return "The Linear issue is closed or trashed";
   if (read.issue.labels.includes(HOLD_LABEL))
@@ -88,7 +97,7 @@ export function claimRefusal(
     return "The Linear issue is assigned to someone else";
   if (
     target.stateId !== undefined &&
-    read.stateType === "started" &&
+    (read.stateType === "started" || target.isMoved) &&
     read.stateId !== target.stateId
   )
     return `The Linear issue is already in ${read.stateName}`;
@@ -245,6 +254,13 @@ const UPDATE_STATE_MUTATION = `mutation JigLinearUpdateState($id: String!, $stat
 
 const ASSIGN_MUTATION = `mutation JigLinearAssign($id: String!, $assigneeId: String!) {
   issueUpdate(id: $id, input: { assigneeId: $assigneeId }) {
+    success
+    issue { id updatedAt }
+  }
+}`;
+
+const UNDO_MUTATION = `mutation JigLinearUndoClaim($id: String!, $input: IssueUpdateInput!) {
+  issueUpdate(id: $id, input: $input) {
     success
     issue { id updatedAt }
   }
@@ -571,7 +587,7 @@ export function linearClient(
       throw new ProgramFailed("Linear issue has no workflow state");
     const isClosed = node.trashed === true || !OPEN_TYPES.has(stateType);
     if (options.openOnly && isClosed)
-      throw new ProgramFailed("The Linear issue is closed or trashed");
+      throw new IssueIneligible("The Linear issue is closed or trashed");
     const {
       snapshot: comments,
       raw: rawComments,
@@ -801,6 +817,41 @@ export function linearClient(
         "issue",
         signal,
       );
+    },
+
+    /** Give an issue the state and assignee it had, if nobody has changed it
+     * since the claim's last write, at `revision`. Linear's answer to that
+     * write can carry a later change, so the claimed fields are compared too.
+     * Returns what the issue shows when it was not done. */
+    async undoClaim(
+      teamId: string,
+      itemId: string,
+      before: ClaimedFields,
+      claimed: Partial<ClaimedFields>,
+      revision: number,
+    ): Promise<"undone" | ReadLinearIssue> {
+      const read = await readIssue(teamId, itemId, {
+        openOnly: false,
+        timeoutMs: UNDO_READ_MS,
+      });
+      if (
+        read.stateId === before.stateId &&
+        read.assigneeId === before.assigneeId
+      )
+        return "undone";
+      const { stateId, assigneeId } = before;
+      const isOurs =
+        [stateId, claimed.stateId].includes(read.stateId) &&
+        [assigneeId, claimed.assigneeId].includes(read.assigneeId);
+      if (!isOurs || read.updatedAtMs !== revision) return read;
+      const written = await mutate(
+        UNDO_MUTATION,
+        { id: itemId, input: { stateId, assigneeId } },
+        "issueUpdate",
+        "issue",
+      );
+      if ("revision" in written) return "undone";
+      throw new ProgramFailed("Linear refused to take the claim back");
     },
 
     async commented(teamId: string, itemId: string, mark: string) {
