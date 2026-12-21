@@ -330,6 +330,10 @@ export class PushSettings {
     this.#task.run((signal) => this.#syncKinds(next, signal));
   }
 
+  #isCancelled(signal: AbortSignal, epoch: number): boolean {
+    return signal.aborted || this.#epoch !== epoch;
+  }
+
   async #currentSubscription(): Promise<{
     readonly registration: PushRegistrationLike | undefined;
     readonly subscription: PushSubscriptionLike | null;
@@ -372,6 +376,7 @@ export class PushSettings {
   }
 
   async #load(signal: AbortSignal): Promise<void> {
+    const epoch = this.#epoch;
     this.#notice = undefined;
     const unsupported = unsupportedBrowserReason(this.#env);
     if (unsupported) {
@@ -382,13 +387,16 @@ export class PushSettings {
       return;
     }
     const { subscription } = await this.#currentSubscription();
+    if (this.#isCancelled(signal, epoch)) return;
     try {
       const reply = await this.#viewer.pushConfig(
         subscription?.endpoint,
         signal,
       );
+      if (this.#isCancelled(signal, epoch)) return;
       this.#applyConfig(reply, subscription);
     } catch (error) {
+      if (this.#isCancelled(signal, epoch)) return;
       if (error instanceof ViewerError && error.code === "not-found") {
         this.#hubState = "unsupported";
         this.#subscriptionId = undefined;
@@ -404,12 +412,15 @@ export class PushSettings {
     registration: PushRegistrationLike,
     existing: PushSubscriptionLike | null,
     vapidPublicKey: string,
+    signal: AbortSignal,
+    epoch: number,
   ): Promise<
     | {
         readonly subscription: PushSubscriptionLike;
         readonly createdNew: boolean;
       }
     | { readonly error: string }
+    | undefined
   > {
     const pushManager = registration.pushManager;
     if (!pushManager) {
@@ -421,6 +432,7 @@ export class PushSettings {
     let current = existing;
     if (current && !applicationServerKeyMatches(current, vapidPublicKey)) {
       const detached = await detachBrowserSubscription(current);
+      if (this.#isCancelled(signal, epoch)) return undefined;
       if (!detached) {
         return {
           error:
@@ -434,12 +446,17 @@ export class PushSettings {
       userVisibleOnly: true,
       applicationServerKey: decodeBase64Url(vapidPublicKey),
     });
+    if (this.#isCancelled(signal, epoch)) {
+      await detachBrowserSubscription(subscription);
+      return undefined;
+    }
     return { subscription, createdNew: true };
   }
 
   async #prepareEnable(
     signal: AbortSignal,
     desiredKinds: ReadonlySet<PushEventKind>,
+    epoch: number,
   ): Promise<PushEventKind[] | undefined> {
     const unsupported = unsupportedBrowserReason(this.#env);
     if (unsupported) {
@@ -455,12 +472,15 @@ export class PushSettings {
     }
     if (!this.#vapidPublicKey) {
       await this.#load(signal);
-      if (!this.#vapidPublicKey) return undefined;
+      if (this.#isCancelled(signal, epoch) || !this.#vapidPublicKey) {
+        return undefined;
+      }
     }
     const permission =
       this.#env.permission() === "granted"
         ? "granted"
         : await this.#env.requestPermission();
+    if (this.#isCancelled(signal, epoch)) return undefined;
     if (permission !== "granted") {
       this.#enabled = false;
       this.#notice =
@@ -475,12 +495,15 @@ export class PushSettings {
     createdNew: boolean,
     eventKinds: PushEventKind[],
     signal: AbortSignal,
+    epoch: number,
   ): Promise<void> {
     const keys = extractKeys(subscription);
     if (!keys) {
       this.#enabled = false;
       if (createdNew) await detachBrowserSubscription(subscription);
-      this.#notice = "This browser did not provide push encryption keys.";
+      if (!this.#isCancelled(signal, epoch)) {
+        this.#notice = "This browser did not provide push encryption keys.";
+      }
       return;
     }
     try {
@@ -488,6 +511,7 @@ export class PushSettings {
         { endpoint: subscription.endpoint, keys, eventKinds },
         signal,
       );
+      if (this.#isCancelled(signal, epoch)) return;
       this.#enabled = true;
       this.#subscriptionId = reply.subscriptionId;
       this.#activeCount = reply.activeCount;
@@ -495,6 +519,7 @@ export class PushSettings {
       this.#selected = new Set(reply.eventKinds);
       this.#notice = "Notifications are on for this device.";
     } catch (error) {
+      if (this.#isCancelled(signal, epoch)) return;
       this.#enabled = false;
       // Only roll back a fresh browser subscription on a definitive Hub
       // refusal (such as budget-exhausted); keep it on inconclusive transport
@@ -510,11 +535,13 @@ export class PushSettings {
     signal: AbortSignal,
     desiredKinds: ReadonlySet<PushEventKind> = this.#selected,
   ): Promise<void> {
+    const epoch = this.#epoch;
     this.#notice = undefined;
-    const eventKinds = await this.#prepareEnable(signal, desiredKinds);
+    const eventKinds = await this.#prepareEnable(signal, desiredKinds, epoch);
     if (!eventKinds || !this.#vapidPublicKey) return;
     const { registration, subscription: existing } =
       await this.#currentSubscription();
+    if (this.#isCancelled(signal, epoch)) return;
     if (!registration?.pushManager) {
       this.#enabled = false;
       this.#notice =
@@ -525,7 +552,10 @@ export class PushSettings {
       registration,
       existing,
       this.#vapidPublicKey,
+      signal,
+      epoch,
     );
+    if (!ensured || this.#isCancelled(signal, epoch)) return;
     if ("error" in ensured) {
       this.#enabled = false;
       this.#notice = ensured.error;
@@ -536,6 +566,7 @@ export class PushSettings {
       ensured.createdNew,
       eventKinds,
       signal,
+      epoch,
     );
   }
 
@@ -543,8 +574,10 @@ export class PushSettings {
     nextKinds: ReadonlySet<PushEventKind>,
     signal: AbortSignal,
   ): Promise<void> {
+    const epoch = this.#epoch;
     this.#notice = undefined;
     const { subscription } = await this.#currentSubscription();
+    if (this.#isCancelled(signal, epoch)) return;
     if (
       !subscription ||
       (this.#vapidPublicKey &&
@@ -564,6 +597,7 @@ export class PushSettings {
       { endpoint: subscription.endpoint, keys, eventKinds },
       signal,
     );
+    if (this.#isCancelled(signal, epoch)) return;
     this.#subscriptionId = reply.subscriptionId;
     this.#activeCount = reply.activeCount;
     this.#maxDevices = reply.maxDevices;
@@ -574,38 +608,28 @@ export class PushSettings {
   async #unsubscribeHub(
     selector: { readonly endpoint?: string; readonly subscriptionId?: string },
     signal: AbortSignal,
+    epoch: number,
   ): Promise<void> {
     try {
       const reply = await this.#viewer.pushUnsubscribe(selector, signal);
-      this.#activeCount = reply.activeCount;
+      if (!this.#isCancelled(signal, epoch)) {
+        this.#activeCount = reply.activeCount;
+      }
     } catch (error) {
+      if (this.#isCancelled(signal, epoch)) return;
       if (!(error instanceof ViewerError && error.code === "not-found")) {
         throw error;
       }
     }
   }
 
-  async #disable(
+  async #finishDisable(
+    subscription: PushSubscriptionLike | null,
+    browserReadFailed: boolean,
+    nextKinds: ReadonlySet<PushEventKind> | undefined,
     signal: AbortSignal,
-    nextKinds?: ReadonlySet<PushEventKind>,
+    epoch: number,
   ): Promise<void> {
-    this.#notice = undefined;
-    let subscription: PushSubscriptionLike | null = null;
-    let browserReadFailed = false;
-    try {
-      ({ subscription } = await this.#currentSubscription());
-    } catch (error) {
-      if (!this.#subscriptionId) throw error;
-      browserReadFailed = true;
-    }
-    if (subscription) {
-      await this.#unsubscribeHub({ endpoint: subscription.endpoint }, signal);
-    } else if (this.#subscriptionId) {
-      await this.#unsubscribeHub(
-        { subscriptionId: this.#subscriptionId },
-        signal,
-      );
-    }
     this.#enabled = false;
     this.#subscriptionId = undefined;
     if (nextKinds) this.#selected = new Set(nextKinds);
@@ -616,6 +640,7 @@ export class PushSettings {
     }
     if (subscription) {
       const detached = await detachBrowserSubscription(subscription);
+      if (this.#isCancelled(signal, epoch)) return;
       if (!detached) {
         this.#notice =
           "Notifications are off on this Hub, but the browser did not clear its push subscription. Try again or reload this page.";
@@ -623,6 +648,45 @@ export class PushSettings {
       }
     }
     this.#notice = "Notifications are off on this device.";
+  }
+
+  async #disable(
+    signal: AbortSignal,
+    nextKinds?: ReadonlySet<PushEventKind>,
+  ): Promise<void> {
+    const epoch = this.#epoch;
+    this.#notice = undefined;
+    let subscription: PushSubscriptionLike | null = null;
+    let browserReadFailed = false;
+    try {
+      ({ subscription } = await this.#currentSubscription());
+    } catch (error) {
+      if (this.#isCancelled(signal, epoch)) return;
+      if (!this.#subscriptionId) throw error;
+      browserReadFailed = true;
+    }
+    if (this.#isCancelled(signal, epoch)) return;
+    if (subscription) {
+      await this.#unsubscribeHub(
+        { endpoint: subscription.endpoint },
+        signal,
+        epoch,
+      );
+    } else if (this.#subscriptionId) {
+      await this.#unsubscribeHub(
+        { subscriptionId: this.#subscriptionId },
+        signal,
+        epoch,
+      );
+    }
+    if (this.#isCancelled(signal, epoch)) return;
+    await this.#finishDisable(
+      subscription,
+      browserReadFailed,
+      nextKinds,
+      signal,
+      epoch,
+    );
   }
 
   #statusMessage(): string | undefined {

@@ -766,6 +766,122 @@ describe("PushSettings", () => {
     expect(toggle.checked).toBe(false);
     expect(settings.root.textContent).toContain("Service worker is not ready");
   });
+
+  test("stops cleanly and detaches late browser subscriptions if disposed or scope changes during prompts", async () => {
+    // Case 1: scope changes while requestPermission() is pending -> never subscribes or mutates new scope.
+    let resolvePermission: ((p: NotificationPermission) => void) | undefined;
+    const hubSubCalls: PushSubscribeRequest["payload"][] = [];
+    let browserSubCalls = 0;
+    const permEnv: PushBrowserEnv = {
+      isSecureContext: true,
+      hasPushManager: true,
+      isAppleMobile: false,
+      isStandalone: false,
+      permission: () => "default",
+      requestPermission: () =>
+        new Promise((resolve) => {
+          resolvePermission = resolve;
+        }),
+      async getRegistration() {
+        return {
+          pushManager: {
+            async getSubscription() {
+              return null;
+            },
+            async subscribe() {
+              browserSubCalls += 1;
+              return makeFakeSubscription("https://push.example.test/sub/late")
+                .sub;
+            },
+          },
+        };
+      },
+    };
+    const viewer = makeFakeViewer({
+      async pushConfig() {
+        return {
+          enabled: true,
+          vapidPublicKey: VAPID_PUBLIC_KEY,
+          maxDevices: 10,
+          activeCount: 0,
+          subscription: null,
+        };
+      },
+      async pushSubscribe(payload) {
+        hubSubCalls.push(payload);
+        return {
+          subscriptionId: "sub_late",
+          eventKinds: payload.eventKinds,
+          activeCount: 1,
+          maxDevices: 10,
+        };
+      },
+    });
+    const settings1 = new PushSettings(viewer, permEnv);
+    settings1.update(humanLiveState(1));
+    await flush();
+    const toggle1 = settings1.root.querySelector<HTMLInputElement>(
+      'input[role="switch"]',
+    );
+    if (!toggle1) throw new Error("missing switch");
+    toggle1.checked = true;
+    toggle1.dispatchEvent(new window.Event("change"));
+    await flush();
+
+    // Scope changes while permission prompt is open!
+    settings1.update(humanLiveState(2));
+    resolvePermission?.("granted");
+    await flush();
+
+    expect(browserSubCalls).toBe(0);
+    expect(hubSubCalls).toHaveLength(0);
+    expect(toggle1.checked).toBe(false);
+
+    // Case 2: dispose() called while pushManager.subscribe() is in flight -> late subscription is detached immediately.
+    const lateSub = makeFakeSubscription(
+      "https://push.example.test/sub/late-sub",
+    );
+    let resolveSub: ((s: PushSubscriptionLike) => void) | undefined;
+    const subEnv: PushBrowserEnv = {
+      isSecureContext: true,
+      hasPushManager: true,
+      isAppleMobile: false,
+      isStandalone: false,
+      permission: () => "granted",
+      requestPermission: async () => "granted",
+      async getRegistration() {
+        return {
+          pushManager: {
+            async getSubscription() {
+              return null;
+            },
+            subscribe: () =>
+              new Promise((resolve) => {
+                resolveSub = resolve;
+              }),
+          },
+        };
+      },
+    };
+    const settings2 = new PushSettings(viewer, subEnv);
+    settings2.update(humanLiveState(1));
+    await flush();
+    const toggle2 = settings2.root.querySelector<HTMLInputElement>(
+      'input[role="switch"]',
+    );
+    if (!toggle2) throw new Error("missing switch");
+    toggle2.checked = true;
+    toggle2.dispatchEvent(new window.Event("change"));
+    await flush();
+
+    settings2.dispose();
+    resolveSub?.(lateSub.sub);
+    await flush();
+
+    expect(lateSub.wasUnsubscribed()).toBe(true);
+    expect(hubSubCalls).toHaveLength(0);
+    expect(toggle2.checked).toBe(false);
+  });
 });
 
 describe("ReadyBadge", () => {
