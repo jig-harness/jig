@@ -2,19 +2,29 @@
 // worker `push` and `notificationclick` handlers, and ready-to-merge count on
 // page title and app icon across two open windows — against a live Hub and
 // front proxy with zero real push service calls.
-import { expect, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
 import { strict as assert } from "node:assert";
 import { existsSync } from "node:fs";
 import { createServer, request as httpRequest } from "node:http";
 import { join } from "node:path";
 import type { BrowserWindow } from "happy-dom";
-import { chromium } from "playwright-core";
+import {
+  type Browser,
+  type BrowserContext,
+  chromium,
+  type Page,
+} from "playwright-core";
 import { skipsOnWindows } from "../../lib/test-helpers/windows-skip.ts";
 import { createFront } from "../../packages/front/src/front.ts";
-import { PUSH_CONFIG_PATH } from "../../packages/protocol/src/web-push.ts";
 import { loadRelay } from "../../packages/hub/src/program/artifacts.ts";
+import { PUSH_CONFIG_PATH } from "../../packages/protocol/src/web-push.ts";
 import { buildPackage } from "./build-package.ts";
-import { enrollmentScratch, FRONT_SECRET } from "./hub-enrollment-fixture.ts";
+import {
+  enrollmentScratch,
+  FRONT_SECRET,
+  type Scratch,
+  type TestHub,
+} from "./hub-enrollment-fixture.ts";
 import { prepareProtocol } from "./hub-server-install.ts";
 import {
   keepReadyPull,
@@ -33,9 +43,49 @@ declare const window: BrowserWindow & {
 const ROOT = join(import.meta.dirname, "../..");
 
 const chromiumPath =
+  process.env.JIG_TEST_CHROMIUM ??
+  process.env.JIG_CHROMIUM ??
   Bun.which("chromium") ??
   Bun.which("google-chrome") ??
   chromium.executablePath();
+
+const skipBrowser =
+  skipsOnWindows("file-system", "front uses a Unix socket") ||
+  !existsSync(chromiumPath);
+
+let relayScratch: Scratch | undefined;
+let builtRelay: ReturnType<typeof loadRelay> | undefined;
+let sharedBrowser: Browser | undefined;
+
+async function ensureSuiteReady() {
+  if (!builtRelay) {
+    await prepareProtocol();
+    relayScratch = enrollmentScratch({ realTime: true });
+    const relayDir = join(relayScratch.directory, "relay");
+    const { digest } = await buildPackage(ROOT, "packages/app", relayDir);
+    builtRelay = loadRelay(relayDir, digest);
+  }
+  if (!sharedBrowser) {
+    sharedBrowser = await chromium.launch({
+      executablePath: chromiumPath,
+      headless: true,
+    });
+  }
+  return { relay: builtRelay, browser: sharedBrowser };
+}
+
+afterAll(async () => {
+  await sharedBrowser?.close();
+  sharedBrowser = undefined;
+  relayScratch?.[Symbol.dispose]();
+  relayScratch = undefined;
+  builtRelay = undefined;
+});
+
+function relayBundle() {
+  assert(builtRelay, "expected Relay bundle built in ensureSuiteReady");
+  return builtRelay;
+}
 
 async function openServeProxy(
   assetsSocket: () => string,
@@ -110,6 +160,7 @@ function browserPushShimScript(
   auth: string,
 ): string {
   return `(() => {
+    if (location.origin === "null") return;
     window.__badgeCalls = [];
     Object.defineProperty(navigator, "setAppBadge", {
       configurable: true,
@@ -154,101 +205,236 @@ function browserPushShimScript(
   })();`;
 }
 
-test.skipIf(
-  skipsOnWindows("file-system", "front uses a Unix socket") ||
-    !existsSync(chromiumPath),
-)(
-  "Chromium toggles per-device Web Push, syncs ready-to-merge badge across two windows, and guards service-worker clicks",
-  async () => {
-    await prepareProtocol();
-    using scratch = enrollmentScratch({ realTime: true });
-    using scratchOff = enrollmentScratch({ realTime: true });
-    const relayDir = join(scratch.directory, "relay");
-    const { digest } = await buildPackage(ROOT, "packages/app", relayDir);
-    const relay = loadRelay(relayDir, digest);
-    const vapid = makeVapid(scratch.directory);
-    const device = makeDevice();
-    const fakeEndpoint = "https://fcm.googleapis.com/fcm/send/chromium-dev-1";
+async function openFrontsForHub(
+  dir: string,
+  hub: TestHub,
+  origin: string,
+  tag: string,
+) {
+  assert(hub.listeners.auth);
+  const assetsFront = await openFrontSocket(
+    join(dir, `assets-${tag}.sock`),
+    hub.listeners.auth.origin,
+    origin,
+  );
+  const feedFront = await openFrontSocket(
+    join(dir, `feed-${tag}.sock`),
+    hub.listeners.feed.origin,
+    origin,
+  );
+  return {
+    assetsFront,
+    feedFront,
+    close() {
+      assetsFront.close();
+      feedFront.close();
+    },
+  };
+}
 
-    let assetsSocket = "";
-    let feedSocket = "";
-    let signedIn = true;
-    let deliveries = 0;
-    const proxy = await openServeProxy(
-      () => assetsSocket,
-      () => feedSocket,
-      () => signedIn,
-    );
-    let hub = await openWork(scratch, {
-      relay,
-      dashboardOrigin: proxy.origin,
-      push: {
-        vapid,
-        lookup: PUBLIC_DNS,
-        coalesceMs: 20,
-        sendRaw: async () => {
-          deliveries += 1;
-          return { status: 201, retryAfterHeader: null };
-        },
+async function openPushHarness(
+  scratch: Scratch,
+  fakeEndpoint = "https://fcm.googleapis.com/fcm/send/chromium-dev-1",
+) {
+  const { relay, browser } = await ensureSuiteReady();
+  const vapid = makeVapid(scratch.directory);
+  const device = makeDevice();
+  let assetsSocket = "";
+  let feedSocket = "";
+  let signedIn = true;
+  let deliveries = 0;
+  const proxy = await openServeProxy(
+    () => assetsSocket,
+    () => feedSocket,
+    () => signedIn,
+  );
+  let hub = await openWork(scratch, {
+    relay,
+    dashboardOrigin: proxy.origin,
+    push: {
+      vapid,
+      lookup: PUBLIC_DNS,
+      coalesceMs: 20,
+      sendRaw: async () => {
+        deliveries += 1;
+        return { status: 201, retryAfterHeader: null };
       },
-    });
-    assert(hub.listeners.auth);
-    let assetsFront = await openFrontSocket(
-      join(scratch.directory, "assets-1.sock"),
-      hub.listeners.auth.origin,
-      proxy.origin,
-    );
-    let feedFront = await openFrontSocket(
-      join(scratch.directory, "feed-1.sock"),
-      hub.listeners.feed.origin,
-      proxy.origin,
-    );
-    assetsSocket = assetsFront.socketPath;
-    feedSocket = feedFront.socketPath;
+    },
+  });
+  let fronts = await openFrontsForHub(
+    scratch.directory,
+    hub,
+    proxy.origin,
+    "1",
+  );
+  assetsSocket = fronts.assetsFront.socketPath;
+  feedSocket = fronts.feedFront.socketPath;
 
-    const context = await chromium.launchPersistentContext(
-      join(scratch.directory, "chrome-profile"),
-      {
-        executablePath: chromiumPath,
-        headless: true,
-        viewport: { width: 390, height: 844 },
-        isMobile: true,
-        hasTouch: true,
-      },
-    );
-    try {
-      await context.addInitScript(
-        browserPushShimScript(
-          fakeEndpoint,
-          device.keys.p256dh,
-          device.keys.auth,
-        ),
-      );
-      const page1 = context.pages()[0] ?? (await context.newPage());
-      const pageErrors: string[] = [];
-      page1.on("pageerror", (err) => pageErrors.push(err.message));
+  const context = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    isMobile: true,
+    hasTouch: true,
+  });
+  await context.addInitScript(
+    browserPushShimScript(fakeEndpoint, device.keys.p256dh, device.keys.auth),
+  );
+  const page1 = await context.newPage();
+  const pageErrors: string[] = [];
+  page1.on("pageerror", (err) => pageErrors.push(err.message));
 
-      await page1.goto(`${proxy.origin}/`, { waitUntil: "domcontentloaded" });
-      await page1
-        .getByRole("heading", { name: "All work", exact: true })
-        .waitFor({ timeout: 10_000 });
-      await page1
-        .getByText("Live", { exact: true })
-        .waitFor({ timeout: 10_000 });
-
-      // Wait for real /sw.js registration & activation.
-      const swUrl = await page1.evaluate(async () => {
-        const nav = navigator as unknown as {
-          readonly serviceWorker: {
-            readonly ready: Promise<{
-              readonly active: { readonly scriptURL: string } | null;
-            }>;
-          };
-        };
-        const reg = await nav.serviceWorker.ready;
-        return reg.active?.scriptURL ?? "";
+  return {
+    proxy,
+    context,
+    page1,
+    pageErrors,
+    fakeEndpoint,
+    get hub() {
+      return hub;
+    },
+    get deliveries() {
+      return deliveries;
+    },
+    setSignedIn(next: boolean) {
+      signedIn = next;
+    },
+    async switchToNoVapidHub(scratchOff: Scratch) {
+      fronts.close();
+      await hub[Symbol.asyncDispose]();
+      hub = await openWork(scratchOff, {
+        relay: relayBundle(),
+        dashboardOrigin: proxy.origin,
       });
-      expect(swUrl).toBe(`${proxy.origin}/sw.js`);
+      fronts = await openFrontsForHub(
+        scratchOff.directory,
+        hub,
+        proxy.origin,
+        "2",
+      );
+      assetsSocket = fronts.assetsFront.socketPath;
+      feedSocket = fronts.feedFront.socketPath;
+    },
+    async close() {
+      await context.close();
+      fronts.close();
+      proxy.close();
+      await hub[Symbol.asyncDispose]();
+    },
+  };
+}
+
+async function openLiveHome(page: Page, origin: string) {
+  await page.goto(`${origin}/`, { waitUntil: "domcontentloaded" });
+  await page
+    .getByRole("heading", { name: "All work", exact: true })
+    .waitFor({ timeout: 10_000 });
+  await page.getByText("Live", { exact: true }).waitFor({ timeout: 10_000 });
+}
+
+async function waitForServiceWorkerReady(page: Page, origin: string) {
+  const swUrl = await page.evaluate(async () => {
+    const nav = navigator as unknown as {
+      readonly serviceWorker: {
+        readonly ready: Promise<{
+          readonly active: { readonly scriptURL: string } | null;
+        }>;
+      };
+    };
+    const reg = await nav.serviceWorker.ready;
+    return reg.active?.scriptURL ?? "";
+  });
+  expect(swUrl).toBe(`${origin}/sw.js`);
+}
+
+async function evaluateServiceWorkerPushAndClick(
+  context: BrowserContext,
+  origin: string,
+) {
+  const workers = context.serviceWorkers();
+  const sw = workers.find((w) => w.url() === `${origin}/sw.js`);
+  assert(sw, "expected activated /sw.js service worker");
+  return await sw.evaluate(async (expectedOrigin: string) => {
+    const shown: { title: string; options: unknown }[] = [];
+    const opened: string[] = [];
+    const navs: string[] = [];
+    const swSelf = globalThis as unknown as {
+      registration: {
+        showNotification: (t: string, o?: unknown) => Promise<void>;
+      };
+      clients: {
+        matchAll: () => Promise<
+          {
+            url: string;
+            navigate: (u: string) => Promise<unknown>;
+            focus: () => Promise<void>;
+          }[]
+        >;
+        openWindow: (u: string) => Promise<null>;
+      };
+      dispatchEvent: (e: Event) => boolean;
+    };
+    const origShow = swSelf.registration.showNotification;
+    const origMatch = swSelf.clients.matchAll;
+    const origOpen = swSelf.clients.openWindow;
+    swSelf.registration.showNotification = async (t, o) => {
+      shown.push({ title: t, options: o });
+    };
+    swSelf.clients.matchAll = async () => [];
+    swSelf.clients.openWindow = async (u: string) => {
+      opened.push(u);
+      return null;
+    };
+    try {
+      const pending: Promise<unknown>[] = [];
+      const pushEvent = new Event("push") as Event & {
+        data: { json: () => unknown };
+        waitUntil: (p: Promise<unknown>) => void;
+      };
+      pushEvent.data = {
+        json: () => ({
+          v: 1,
+          kind: "pr-ready",
+          title: "Ready to merge",
+          body: "A pull request is ready to merge.",
+          tag: "pr-ready:test",
+          path: "/#merge/pull%3Agithub.com%3A1001%3A99",
+          readyCount: 1,
+        }),
+      };
+      pushEvent.waitUntil = (p) => pending.push(p);
+      swSelf.dispatchEvent(pushEvent);
+      await Promise.all(pending);
+
+      const clickPending: Promise<unknown>[] = [];
+      const clickEvent = new Event("notificationclick") as Event & {
+        notification: { data: unknown; close: () => void };
+        waitUntil: (p: Promise<unknown>) => void;
+      };
+      clickEvent.notification = {
+        data: { path: "https://evil.example/steal" },
+        close: () => undefined,
+      };
+      clickEvent.waitUntil = (p) => clickPending.push(p);
+      swSelf.dispatchEvent(clickEvent);
+      await Promise.all(clickPending);
+
+      return { shown, opened, navs, expectedOrigin };
+    } finally {
+      swSelf.registration.showNotification = origShow;
+      swSelf.clients.matchAll = origMatch;
+      swSelf.clients.openWindow = origOpen;
+    }
+  }, origin);
+}
+
+test.skipIf(skipBrowser)(
+  "Chromium toggles per-device Web Push, renews on visit, and signs out cleanly",
+  async () => {
+    using scratch = enrollmentScratch({ realTime: true });
+    const harness = await openPushHarness(scratch);
+    const { proxy, context, page1, pageErrors, fakeEndpoint } = harness;
+    try {
+      await openLiveHome(page1, proxy.origin);
+      await waitForServiceWorkerReady(page1, proxy.origin);
 
       // Open Account and verify per-device switch + plain-word event kinds.
       await page1.getByRole("button", { name: /Profile for alice/ }).click();
@@ -285,7 +471,10 @@ test.skipIf(
       await toggle.click();
       await expect
         .poll(
-          () => pushOf(hub).store.countForViewer("front:alice:40example.com"),
+          () =>
+            pushOf(harness.hub).store.countForViewer(
+              "front:alice:40example.com",
+            ),
           { timeout: 5_000 },
         )
         .toBe(1);
@@ -299,7 +488,7 @@ test.skipIf(
       await expect
         .poll(
           () =>
-            pushOf(hub)
+            pushOf(harness.hub)
               .store.findForViewerEndpoint(
                 "front:alice:40example.com",
                 fakeEndpoint,
@@ -313,7 +502,10 @@ test.skipIf(
       await toggle.click();
       await expect
         .poll(
-          () => pushOf(hub).store.countForViewer("front:alice:40example.com"),
+          () =>
+            pushOf(harness.hub).store.countForViewer(
+              "front:alice:40example.com",
+            ),
           { timeout: 5_000 },
         )
         .toBe(0);
@@ -345,41 +537,44 @@ test.skipIf(
         .getByText("This device gets no more notices.")
         .waitFor({ timeout: 5_000 });
       expect(
-        pushOf(hub).store.countForViewer("front:alice:40example.com"),
+        pushOf(harness.hub).store.countForViewer("front:alice:40example.com"),
       ).toBe(0);
       await expect
         .poll(() => toggle.isChecked(), { timeout: 5_000 })
         .toBe(false);
       await profile.getByRole("button", { name: "Close profile" }).click();
-      signedIn = false;
+      harness.setSignedIn(false);
       expect((await context.request.get(proxy.origin)).status()).toBe(403);
-      await keepReadyPull(hub, scratch.clock.now(), {
+      await keepReadyPull(harness.hub, scratch.clock.now(), {
         prNumber: 98,
         headSha: "d".repeat(40),
         repository: WIDGETS,
       });
-      await pushOf(hub).flush();
-      expect(deliveries).toBe(0);
-      await keepPull(
-        hub,
-        scratch.clock.now() + 1_000,
-        { coverage: "complete", events: [] },
-        {
-          repository: WIDGETS,
-          facts: { prNumber: 98, headSha: "d".repeat(40), state: "merged" },
-        },
-      );
-      signedIn = true;
-      await page1.reload({ waitUntil: "domcontentloaded" });
-      await page1
-        .getByText("Live", { exact: true })
-        .waitFor({ timeout: 10_000 });
+      await pushOf(harness.hub).flush();
+      expect(harness.deliveries).toBe(0);
+      expect(pageErrors).toEqual([]);
+    } finally {
+      await harness.close();
+    }
+  },
+  60_000,
+);
+
+test.skipIf(skipBrowser)(
+  "Chromium syncs ready-to-merge badge across two windows without stale peer repaints clearing it",
+  async () => {
+    using scratch = enrollmentScratch({ realTime: true });
+    const harness = await openPushHarness(scratch);
+    const { proxy, context, page1, pageErrors } = harness;
+    let releasePage2Changes: (() => void) | undefined;
+    try {
+      await openLiveHome(page1, proxy.origin);
 
       // Open a second window whose long-poll /feed/changes requests are held
       // silent once live, proving page2's title and app icon badge update
       // solely via BroadcastChannel from page1 and stay aligned when cleared.
       const page2 = await context.newPage();
-      let releasePage2Changes: (() => void) | undefined;
+      page2.on("pageerror", (err) => pageErrors.push(err.message));
       const holdPage2Changes = new Promise<void>((resolve) => {
         releasePage2Changes = resolve;
       });
@@ -412,7 +607,7 @@ test.skipIf(
         .poll(() => page2BlockedLongPolls, { timeout: 5_000 })
         .toBeGreaterThanOrEqual(1);
 
-      await keepReadyPull(hub, scratch.clock.now(), {
+      await keepReadyPull(harness.hub, scratch.clock.now(), {
         prNumber: 99,
         headSha: "c".repeat(40),
         repository: WIDGETS,
@@ -424,18 +619,32 @@ test.skipIf(
         .poll(() => page2.evaluate(() => document.title), { timeout: 10_000 })
         .toBe("(1) Relay · Jig");
       expect(page2ChangesAfterLive).toBe(0);
+
+      // A UI repaint on the slower peer (navigating tabs while its own feed is
+      // still behind) must not clobber either window's title or app icon badge.
+      await page2.goto(`${proxy.origin}/#queue`);
+      await page2
+        .getByRole("heading", { name: "Queue", exact: true })
+        .waitFor({ timeout: 5_000 });
+      expect(await page1.evaluate(() => document.title)).toBe(
+        "(1) Relay · Jig",
+      );
+      expect(await page2.evaluate(() => document.title)).toBe(
+        "(1) Relay · Jig",
+      );
+
       const badgeAfterReady1 = await page1.evaluate(
         () => window.__badgeCalls ?? [],
       );
       const badgeAfterReady2 = await page2.evaluate(
         () => window.__badgeCalls ?? [],
       );
-      expect(badgeAfterReady1).toContain(1);
-      expect(badgeAfterReady2).toContain(1);
+      expect(badgeAfterReady1[badgeAfterReady1.length - 1]).toBe(1);
+      expect(badgeAfterReady2[badgeAfterReady2.length - 1]).toBe(1);
 
-      // Mark PR no longer ready (unresolved thread / no readiness) -> both windows clear to 0!
+      // Mark PR no longer ready (unresolved thread / no readiness) -> both windows clear to 0.
       await keepPull(
-        hub,
+        harness.hub,
         scratch.clock.now() + 1_000,
         { coverage: "complete", events: [] },
         {
@@ -464,117 +673,50 @@ test.skipIf(
       expect(badgeAfterClear2[badgeAfterClear2.length - 1]).toBe("clear");
       releasePage2Changes?.();
       await page2.close();
+      expect(pageErrors).toEqual([]);
+    } finally {
+      releasePage2Changes?.();
+      await harness.close();
+    }
+  },
+  60_000,
+);
+
+test.skipIf(skipBrowser)(
+  "Chromium guards service-worker push clicks and hides push when VAPID is absent",
+  async () => {
+    using scratch = enrollmentScratch({ realTime: true });
+    using scratchOff = enrollmentScratch({ realTime: true });
+    const harness = await openPushHarness(scratch);
+    const { proxy, context, page1, pageErrors } = harness;
+    try {
+      await openLiveHome(page1, proxy.origin);
+      await waitForServiceWorkerReady(page1, proxy.origin);
 
       // Verify real activated /sw.js handles `push` and rejects cross-origin `notificationclick`.
-      const workers = context.serviceWorkers();
-      const sw = workers.find((w) => w.url() === `${proxy.origin}/sw.js`);
-      assert(sw, "expected activated /sw.js service worker");
-      const swResult = await sw.evaluate(async (expectedOrigin: string) => {
-        const shown: { title: string; options: unknown }[] = [];
-        const opened: string[] = [];
-        const navs: string[] = [];
-        const swSelf = globalThis as unknown as {
-          registration: {
-            showNotification: (t: string, o?: unknown) => Promise<void>;
-          };
-          clients: {
-            matchAll: () => Promise<
-              {
-                url: string;
-                navigate: (u: string) => Promise<unknown>;
-                focus: () => Promise<void>;
-              }[]
-            >;
-            openWindow: (u: string) => Promise<null>;
-          };
-          dispatchEvent: (e: Event) => boolean;
-        };
-        const origShow = swSelf.registration.showNotification;
-        const origMatch = swSelf.clients.matchAll;
-        const origOpen = swSelf.clients.openWindow;
-        swSelf.registration.showNotification = async (t, o) => {
-          shown.push({ title: t, options: o });
-        };
-        swSelf.clients.matchAll = async () => [];
-        swSelf.clients.openWindow = async (u: string) => {
-          opened.push(u);
-          return null;
-        };
-        try {
-          const pending: Promise<unknown>[] = [];
-          const pushEvent = new Event("push") as Event & {
-            data: { json: () => unknown };
-            waitUntil: (p: Promise<unknown>) => void;
-          };
-          pushEvent.data = {
-            json: () => ({
-              v: 1,
-              kind: "pr-ready",
-              title: "Ready to merge",
-              body: "A pull request is ready to merge.",
-              tag: "pr-ready:test",
-              path: "/#merge/pull%3Agithub.com%3A1001%3A99",
-              readyCount: 1,
-            }),
-          };
-          pushEvent.waitUntil = (p) => pending.push(p);
-          swSelf.dispatchEvent(pushEvent);
-          await Promise.all(pending);
-
-          const clickPending: Promise<unknown>[] = [];
-          const clickEvent = new Event("notificationclick") as Event & {
-            notification: { data: unknown; close: () => void };
-            waitUntil: (p: Promise<unknown>) => void;
-          };
-          clickEvent.notification = {
-            data: { path: "https://evil.example/steal" },
-            close: () => undefined,
-          };
-          clickEvent.waitUntil = (p) => clickPending.push(p);
-          swSelf.dispatchEvent(clickEvent);
-          await Promise.all(clickPending);
-
-          return { shown, opened, navs, expectedOrigin };
-        } finally {
-          swSelf.registration.showNotification = origShow;
-          swSelf.clients.matchAll = origMatch;
-          swSelf.clients.openWindow = origOpen;
-        }
-      }, proxy.origin);
+      const swResult = await evaluateServiceWorkerPushAndClick(
+        context,
+        proxy.origin,
+      );
       expect(swResult.shown).toHaveLength(1);
       expect(swResult.shown[0]?.title).toBe("Ready to merge");
       expect(swResult.opened).toEqual([`${proxy.origin}/`]);
-      await page2.close();
 
-      // Switch to a Hub WITHOUT a VAPID key: the dashboard shows no switch.
-      assetsFront.close();
-      feedFront.close();
-      await hub[Symbol.asyncDispose]();
-      hub = await openWork(scratchOff, {
-        relay,
-        dashboardOrigin: proxy.origin,
-      });
-      assert(hub.listeners.auth);
-      assetsFront = await openFrontSocket(
-        join(scratchOff.directory, "assets-2.sock"),
-        hub.listeners.auth.origin,
-        proxy.origin,
-      );
-      feedFront = await openFrontSocket(
-        join(scratchOff.directory, "feed-2.sock"),
-        hub.listeners.feed.origin,
-        proxy.origin,
-      );
-      assetsSocket = assetsFront.socketPath;
-      feedSocket = feedFront.socketPath;
+      // Leave the old page before switching Hubs so its reconnecting loop
+      // cannot race with the fresh Hub's push.config response.
+      await page1.goto("about:blank");
+      await harness.switchToNoVapidHub(scratchOff);
 
       const answered = page1.waitForResponse(
         (response) => new URL(response.url()).pathname === PUSH_CONFIG_PATH,
         { timeout: 10_000 },
       );
-      await page1.reload({
+      await page1.goto(`${proxy.origin}/#account`, {
         waitUntil: "domcontentloaded",
       });
+      await page1
+        .getByText("Live", { exact: true })
+        .waitFor({ timeout: 10_000 });
       await answered;
       // A Hub that cannot send shows nothing that cannot work.
       await page1
@@ -582,11 +724,7 @@ test.skipIf(
         .waitFor({ state: "hidden", timeout: 10_000 });
       expect(pageErrors).toEqual([]);
     } finally {
-      await context.close();
-      assetsFront.close();
-      feedFront.close();
-      proxy.close();
-      await hub[Symbol.asyncDispose]();
+      await harness.close();
     }
   },
   60_000,

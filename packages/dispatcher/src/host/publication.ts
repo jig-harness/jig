@@ -78,12 +78,16 @@ function claimOf({ offer, grant }: Held): PublicationClaim | undefined {
   if (target.targetKind === "pickup")
     return { ...claim, baseSha: target.baseSha, baseBranch: target.baseBranch };
   if (target.targetKind === "followup") {
-    const { prNumber, mergeSha, baseBranch, issueWorkId } = target;
+    const { prNumber, mergeSha, baseBranch, issueWorkId, takenOver } = target;
     return {
       ...claim,
       baseSha: mergeSha,
       baseBranch,
-      followup: { prNumber, ...(issueWorkId ? { issueWorkId } : {}) },
+      followup: {
+        prNumber,
+        ...(issueWorkId ? { issueWorkId } : {}),
+        ...(takenOver ? { takenOver } : {}),
+      },
     };
   }
   const { kind, target: pull } = roundOf(offer) ?? {};
@@ -97,6 +101,7 @@ function claimOf({ offer, grant }: Held): PublicationClaim | undefined {
         branch: pull.branch,
         comparisonBaseSha: pull.baseSha,
         ...(kind === "conflict.resolve" ? { merges: pull.baseSha } : {}),
+        ...(pull.takenOver ? { takenOver: pull.takenOver } : {}),
       },
     }
   );

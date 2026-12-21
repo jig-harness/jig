@@ -61,7 +61,7 @@ export async function readMerge(
 async function read(
   { gh, state }: Pick<HostConfig, "gh" | "state">,
   repo: string,
-  { prNumber, mergeSha, owedArms, issueWorkId }: FollowupTarget,
+  { prNumber, mergeSha, owedArms, issueWorkId, takenOver }: FollowupTarget,
   limits: { readonly signal: AbortSignal; readonly timeoutMs: number },
   readLinear?: (
     workId: string,
@@ -87,7 +87,7 @@ async function read(
     if (
       merged !== true ||
       merge !== mergeSha ||
-      issueItemOfBranch(branch) !== linear.itemId
+      (!takenOver && issueItemOfBranch(branch) !== linear.itemId)
     )
       throw new ProgramFailed("The forge does not show the merge of the offer");
     if (!readLinear)
@@ -112,7 +112,10 @@ async function read(
       followup: { mergeSha, owedArms },
     };
   }
-  const itemId = issueOfBranch(branch);
+  // A pull request that was handed over without an issue stands for itself.
+  const itemId = takenOver
+    ? issueWorkId?.split(":").at(-1)
+    : issueOfBranch(branch);
   if (merged !== true || merge !== mergeSha || !itemId)
     throw new ProgramFailed("The forge does not show the merge of the offer");
   const { issue, comments: counted } = await readIssue(
@@ -120,6 +123,7 @@ async function read(
     repo,
     itemId,
     limits,
+    takenOver && itemId === String(prNumber),
   );
   const mergedAt = Temporal.Instant.from(text(pull.merged_at));
   // The last page may hold only a few of them, so the one before it counts too.

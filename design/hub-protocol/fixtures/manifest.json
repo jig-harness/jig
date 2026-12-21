@@ -2009,6 +2009,44 @@
         "pattern"
       ],
       "expectedInstancePath": "/payload/items/0/limitedBy"
+    },
+    {
+      "path": "accepted/host-feed-taken-over.json",
+      "schemaRef": "host.schema.json#/$defs/hostFeedRequest",
+      "expect": "accept",
+      "description": "A host says that it takes work on pull requests that Jig did not open"
+    },
+    {
+      "path": "rejected/host-feed-taken-over-invalid.json",
+      "schemaRef": "host.schema.json#/$defs/hostFeedRequest",
+      "expect": "reject",
+      "description": "Rejects a host that states the absence of a capability",
+      "expectedKeywords": [
+        "const"
+      ],
+      "expectedInstancePath": "/payload/takenOverPulls"
+    },
+    {
+      "path": "accepted/work-offered-taken-over-round.json",
+      "schemaRef": "host.schema.json#/$defs/workOfferedEvent",
+      "expect": "accept",
+      "description": "A repair round on a pull request that an owner handed over"
+    },
+    {
+      "path": "rejected/work-offered-taken-over-round-invalid.json",
+      "schemaRef": "host.schema.json#/$defs/workOfferedEvent",
+      "expect": "reject",
+      "description": "Rejects a taken-over mark that is not the constant",
+      "expectedKeywords": [
+        "const"
+      ],
+      "expectedInstancePath": "/payload/target/takenOver"
+    },
+    {
+      "path": "accepted/work-offered-taken-over-followup.json",
+      "schemaRef": "host.schema.json#/$defs/workOfferedEvent",
+      "expect": "accept",
+      "description": "The follow-up of a taken-over pull request that has no issue behind it"
     }
   ]
 }

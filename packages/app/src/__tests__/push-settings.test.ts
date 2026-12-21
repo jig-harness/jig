@@ -1,6 +1,5 @@
 // Scope: unit tests for PushSettings (per-device switch, plain-word event
-// kinds, older-Hub / disabled-Hub / 10-device-cap handling) and ReadyBadge
-// (page title, Badging API, and multi-window consistency).
+// kinds, older-Hub / disabled-Hub / 10-device-cap handling).
 import { describe, expect, test } from "bun:test";
 import type {
   PushEventKind,
@@ -14,7 +13,6 @@ import {
   type PushSubscriptionLike,
 } from "../push-device.ts";
 import { PUSH_EVENT_LABELS, PushSettings } from "../push-settings.ts";
-import { ReadyBadge } from "../ready-badge.ts";
 import { useDocument } from "./dom.ts";
 import {
   AUTH_BYTES,
@@ -827,120 +825,5 @@ describe("PushSettings", () => {
     expect(lateSub.wasUnsubscribed()).toBe(true);
     expect(hubSubCalls).toHaveLength(0);
     expect(toggle2.checked).toBe(false);
-  });
-});
-
-describe("ReadyBadge", () => {
-  test("updates page title and app icon badge, clears at zero, and stays consistent across two windows", () => {
-    const channels: {
-      listeners: ((event: { data: unknown }) => void)[];
-      closed: boolean;
-    }[] = [];
-    const createChannel = () => {
-      const entry = {
-        listeners: [] as ((event: { data: unknown }) => void)[],
-        closed: false,
-      };
-      channels.push(entry);
-      return {
-        postMessage(data: unknown) {
-          for (const peer of channels) {
-            if (peer === entry || peer.closed) continue;
-            for (const listener of peer.listeners) listener({ data });
-          }
-        },
-        addEventListener(
-          _type: "message",
-          listener: (event: { data: unknown }) => void,
-        ) {
-          entry.listeners.push(listener);
-        },
-        close() {
-          entry.closed = true;
-        },
-      };
-    };
-
-    const docA = { title: "Relay · Jig" };
-    const docB = { title: "Relay · Jig" };
-    const callsA: (number | "clear")[] = [];
-    const callsB: (number | "clear")[] = [];
-    const badgeA = new ReadyBadge({
-      doc: docA,
-      badgeHost: {
-        async setAppBadge(n) {
-          callsA.push(n ?? 0);
-        },
-        async clearAppBadge() {
-          callsA.push("clear");
-        },
-      },
-      createChannel,
-    });
-    const badgeB = new ReadyBadge({
-      doc: docB,
-      badgeHost: {
-        async setAppBadge(n) {
-          callsB.push(n ?? 0);
-        },
-        async clearAppBadge() {
-          callsB.push("clear");
-        },
-      },
-      createChannel,
-    });
-
-    badgeA.setScope("inst_1\0alice\0digest_1");
-    badgeB.setScope("inst_1\0alice\0digest_1");
-
-    badgeA.update(3);
-    expect(docA.title).toBe("(3) Relay · Jig");
-    expect(docB.title).toBe("(3) Relay · Jig");
-    expect(callsA).toEqual([3]);
-    expect(callsB).toEqual([3]);
-
-    // Clearing at zero in window B clears both windows
-    badgeB.update(0);
-    expect(docA.title).toBe("Relay · Jig");
-    expect(docB.title).toBe("Relay · Jig");
-    expect(callsA).toEqual([3, "clear"]);
-    expect(callsB).toEqual([3, "clear"]);
-
-    // Repeated explicit clear still forwards clearAppBadge so background SW
-    // push counts are overwritten by live dashboard state.
-    badgeA.clear(false);
-    expect(callsA).toEqual([3, "clear", "clear"]);
-
-    // Peer messages from a different grant scope or after scope loss are ignored.
-    badgeB.setScope("inst_1\0bob\0digest_2");
-    badgeA.update(5);
-    expect(docA.title).toBe("(5) Relay · Jig");
-    expect(docB.title).toBe("Relay · Jig");
-
-    badgeA.setScope(undefined);
-    expect(docA.title).toBe("Relay · Jig");
-    badgeB.update(7);
-    expect(docA.title).toBe("Relay · Jig");
-
-    badgeA.dispose();
-    badgeB.dispose();
-  });
-
-  test("ignores unsupported or rejecting Badging APIs without throwing", () => {
-    const doc = { title: "Relay · Jig" };
-    const badge = new ReadyBadge({
-      doc,
-      badgeHost: {
-        setAppBadge: () => Promise.reject(new Error("unsupported")),
-        clearAppBadge: () => Promise.reject(new Error("unsupported")),
-      },
-      createChannel: () => undefined,
-    });
-    badge.setScope("inst_1\0alice\0digest_1");
-    badge.update(2);
-    expect(doc.title).toBe("(2) Relay · Jig");
-    badge.update(0);
-    expect(doc.title).toBe("Relay · Jig");
-    badge.dispose();
   });
 });

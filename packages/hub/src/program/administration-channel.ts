@@ -20,6 +20,7 @@ import type { Dispatch, IssueName } from "./dispatch.ts";
 import { effectCommands } from "./effect-commands.ts";
 import type { RolloutCommands } from "./rollout-commands.ts";
 import type { SourceBindingCommands } from "./source-binding-commands.ts";
+import type { TakeOver } from "./take-over.ts";
 import { viewerCommands } from "./viewer-commands.ts";
 
 const MAX_BODY = 1_048_576;
@@ -48,6 +49,7 @@ function scopeIn(input: Input): HostScope {
 /** What the commands act on. */
 export type Operations = Administration & {
   readonly dispatch?: Dispatch;
+  readonly takeOver?: TakeOver;
   readonly bindings?: SourceBindingCommands | undefined;
   readonly rollout?: RolloutCommands;
   readonly modelPerformance?: () => unknown;
@@ -55,12 +57,38 @@ export type Operations = Administration & {
 
 const ISSUE = /^([a-z0-9._-]+\/[a-z0-9._-]+)#([1-9]\d{0,8})$/;
 
-function issueIn(input: Input): IssueName {
-  const [, repo, number] = ISSUE.exec(text(input, "issue").toLowerCase()) ?? [];
-  if (!repo || !number)
-    throw new InvalidCommand("name the issue as <owner>/<repository>#<number>");
-  return { repo, number };
+function numbered(value: string): IssueName | undefined {
+  const [, repo, number] = ISSUE.exec(value.toLowerCase()) ?? [];
+  return repo && number ? { repo, number } : undefined;
 }
+
+function nameIn(input: Input, field: string, what: string): IssueName {
+  const name = numbered(text(input, field));
+  if (!name)
+    throw new InvalidCommand(
+      `name the ${what} as <owner>/<repository>#<number>`,
+    );
+  return name;
+}
+
+const KEY = /^[A-Za-z][A-Za-z0-9]*-[1-9]\d*$/;
+
+/** The issue that a person names for a pull request: one of the same
+ * repository, or the key that its tracker gives it. */
+function issueBehind(input: Input, repo: string): string | undefined {
+  if (input.issue === undefined) return undefined;
+  const named = text(input, "issue");
+  if (KEY.test(named)) return named.toUpperCase();
+  const issue = numbered(named);
+  if (issue?.repo !== repo)
+    throw new InvalidCommand(
+      "name the issue as <owner>/<repository>#<number> in the repository of the pull request, or by its tracker key",
+    );
+  return issue.number;
+}
+
+const noSource = () =>
+  new RefusedCommand("not-bound", "no GitHub issue source is configured");
 
 function bindingsOf({ bindings }: Operations): SourceBindingCommands {
   if (!bindings)
@@ -78,12 +106,18 @@ const commands: Readonly<
     return operations.modelPerformance();
   },
   dispatch: (operations, input) => {
-    if (!operations.dispatch)
-      throw new RefusedCommand(
-        "not-bound",
-        "no GitHub issue source is configured",
-      );
-    return operations.dispatch(issueIn(input));
+    if (!operations.dispatch) throw noSource();
+    return operations.dispatch(nameIn(input, "issue", "issue"));
+  },
+  "take-over": (operations, input) => {
+    if (!operations.takeOver) throw noSource();
+    const pull = nameIn(input, "pull", "pull request");
+    const issue = issueBehind(input, pull.repo);
+    return operations.takeOver({
+      ...pull,
+      actor: text(input, "actor"),
+      ...(issue === undefined ? {} : { issue }),
+    });
   },
   ...effectCommands,
   "bind-source-bind": (operations, input) =>
@@ -160,7 +194,14 @@ const commands: Readonly<
 
 /** What gives a host or a viewer something new, work included. A quarantined Hub refuses it,
  * and still answers what it holds and revokes. */
-const ADMISSIONS = new Set(["approve", "grant", "allow", "token", "dispatch"]);
+const ADMISSIONS = new Set([
+  "approve",
+  "grant",
+  "allow",
+  "token",
+  "dispatch",
+  "take-over",
+]);
 
 class AdmissionsHeld extends Error {}
 
