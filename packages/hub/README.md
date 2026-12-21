@@ -1298,7 +1298,11 @@ changes nothing about the work. An attempt that a person must look at ends as
 
 A comment on the issue while the attempt runs does not stop it. A change to the
 facts the Hub keeps about the issue, such as its state, labels or assignee,
-does. The pickup label that follows a dispatch from the dashboard does not.
+does until the agent has finished. The pickup label that follows a dispatch from
+the dashboard does not. Once the result is proposed, another title, priority,
+parent, label or assignee no longer keeps it from its draft pull request.
+Closing the issue, a hold label, taking the pickup label off and taking a Linear
+issue back from the assignee that the claim gave it still do.
 
 ## Take over a pull request
 
