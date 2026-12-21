@@ -41,7 +41,13 @@ function fileError(error: unknown): boolean {
   );
 }
 
-export function quotaSignIn(profile: string): string | undefined {
+/** The access token of a full sign-in, for one read. Only Claude Code renews
+ * it, when it runs in that directory: a renewal here would take the sign-in
+ * away from it. So a token that has ended counts as none. */
+export function quotaSignIn(
+  profile: string,
+  nowMs: number,
+): string | undefined {
   try {
     const file = join(profile, ".credentials.json");
     const info = lstatSync(file);
@@ -52,6 +58,8 @@ export function quotaSignIn(profile: string): string | undefined {
       return undefined;
     const oauth = value.claudeAiOauth;
     if (!oauth || typeof oauth !== "object" || !("accessToken" in oauth))
+      return undefined;
+    if ("expiresAt" in oauth && Number(oauth.expiresAt) <= nowMs)
       return undefined;
     return typeof oauth.accessToken === "string"
       ? oauth.accessToken

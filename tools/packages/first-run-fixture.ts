@@ -104,7 +104,10 @@ export async function openFirstRun(
     ...publisher,
   };
   secret("publisher.json", JSON.stringify(settings));
-  secret("agent.env", `CLAUDE_CODE_OAUTH_TOKEN=${SIGN_IN}\n`);
+  secret(
+    "agent.env",
+    `CLAUDE_CODE_OAUTH_TOKEN=${SIGN_IN}\nANTHROPIC_BASE_URL=${suite.model.url}\n`,
+  );
 
   // The owner's own `gh`, which the agent never sees, reads the issue.
   const gh = at("gh");
@@ -167,17 +170,31 @@ exec /bin/cat "${cwd}/issue-\${last##*/}.json"
   // A minute between two renewals is three seconds here. No other time differs.
   const clock = at("renews-sooner.js");
   const killBeforeReport = at("kill-before-pull-report");
+  const killPushAt = at("kill-push-at");
   const restartGate = at("restart-gate");
   writeFileSync(
     clock,
     `delete process.env.BUN_OPTIONS;
 require(${JSON.stringify(at("clock.js"))});
-const { existsSync, unlinkSync } = require("node:fs");
+const { existsSync, readFileSync, unlinkSync } = require("node:fs");
 const restartGate = ${JSON.stringify(restartGate)};
 const restartBy = performance.now() + 20_000;
 while (existsSync(restartGate) && performance.now() < restartBy) await Bun.sleep(20);
 const fetch = globalThis.fetch;
 globalThis.fetch = Object.assign((url, options) => {
+  const marker = ${JSON.stringify(killPushAt)};
+  if (existsSync(marker)) {
+    const step = readFileSync(marker, "utf8");
+    const path = String(url);
+    const body = String(options?.body);
+    const before = step === "work/result"
+      ? path.endsWith("/v1/work/result") && body.includes('"resultKind":"terminal"')
+      : path.endsWith("/v1/effect/" + step) && (step === "consume" || body.includes("git-push-applied"));
+    if (before) {
+      unlinkSync(marker);
+      process.kill(process.pid, "SIGKILL");
+    }
+  }
   if (String(url).endsWith("/v1/effect/reconcile") &&
       String(options?.body).includes("forge-write-applied") &&
       existsSync(${JSON.stringify(killBeforeReport)})) {
@@ -481,6 +498,8 @@ globalThis.setTimeout = Object.assign(
       }
     },
     killBeforePullReport: () => writeFileSync(killBeforeReport, ""),
+    killRoundPushBefore: (step: "consume" | "reconcile" | "work/result") =>
+      writeFileSync(killPushAt, step),
     expireLease: () => program.clock.set(310_000),
     locks: (issue: Item) =>
       readHub(config.databasePath, (db) =>

@@ -1,0 +1,222 @@
+import { expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  parseHostConfig,
+  type Runner,
+} from "../../packages/dispatcher/src/host/config.ts";
+import { openSeats } from "../../packages/dispatcher/src/host/seats.ts";
+
+const runner = (name: string, fields: Partial<Runner> = {}): Runner => ({
+  name,
+  kind: "claude",
+  model: "claude-sonnet",
+  procedure: "do-item",
+  minutes: 45,
+  slots: 4,
+  ...fields,
+});
+
+test("routing skips runners outside the stage or pickup tier and explains why", () => {
+  const seats = openSeats(
+    {
+      runners: [
+        runner("simple", { stages: ["pickup"], tiers: ["simple"] }),
+        runner("frontier", { stages: ["pickup"], tiers: ["complex"] }),
+        runner("repair", { stages: ["repair"] }),
+      ],
+      limit: 8,
+    },
+    () => true,
+    () => undefined,
+  );
+  const repair = seats.take(undefined, { stage: "repair" });
+  expect(repair?.runner().name).toBe("repair");
+  expect(repair?.reason()).toContain("simple does not serve repair");
+  const pickup = seats.take(undefined, { stage: "pickup", tier: "complex" });
+  expect(pickup?.runner().name).toBe("frontier");
+  expect(pickup?.reason()).toContain("simple does not serve complex pickups");
+  expect(
+    seats.take("simple", { stage: "pickup", tier: "complex" }),
+  ).toBeUndefined();
+});
+
+test("a stage cap frees a slot for a different stage and clears when the agent ends", () => {
+  const seats = openSeats(
+    { runners: [runner("frontier", { stageCaps: { repair: 2 } })], limit: 6 },
+    () => true,
+    () => undefined,
+  );
+  const repair = () => seats.take(undefined, { stage: "repair" });
+  const first = repair();
+  expect(first).toBeDefined();
+  expect(repair()).toBeDefined();
+  expect(repair()).toBeUndefined();
+  expect(seats.take(undefined, { stage: "pickup" })?.runner().name).toBe(
+    "frontier",
+  );
+  first?.agentEnded();
+  expect(repair()).toBeDefined();
+});
+
+test("a 100/25/0 weighted replay survives a restart and spreads 100 launches", () => {
+  const state = mkdtempSync(join(tmpdir(), "jig-runner-routing-"));
+  try {
+    const config = {
+      runners: [
+        runner("a", { weight: 100 }),
+        runner("b", { weight: 25 }),
+        runner("c", { weight: 0 }),
+      ],
+      limit: 1,
+    };
+    const open = (file?: string) =>
+      openSeats(
+        config,
+        () => true,
+        () => undefined,
+        file,
+      );
+    const replay = (seats: ReturnType<typeof open>, count: number) =>
+      Array.from({ length: count }, () => {
+        const seat = seats.take(undefined, { stage: "pickup" });
+        if (!seat) throw new Error("expected a runner");
+        seat.started();
+        seat.leave();
+        return seat.runner().name;
+      });
+    const file = join(state, "turns.json");
+    const names = [...replay(open(file), 43), ...replay(open(file), 57)];
+    expect(names).toEqual(replay(open(), 100));
+    expect(names.filter((name) => name === "a").length).toBeGreaterThanOrEqual(
+      79,
+    );
+    expect(names.filter((name) => name === "a").length).toBeLessThanOrEqual(81);
+    expect(names).not.toContain("c");
+  } finally {
+    rmSync(state, { recursive: true, force: true });
+  }
+});
+
+const hostOf = (runners: readonly object[]) =>
+  parseHostConfig({
+    instance: "hub",
+    state: "/srv/jig",
+    harness: {
+      program: "/usr/local/bin/jig",
+      manifestDigest: `sha256:${"a".repeat(64)}`,
+      packageDigest: `sha256:${"a".repeat(64)}`,
+    },
+    repositories: { "acme/app": "/srv/app" },
+    runners,
+    git: "/usr/bin/git",
+    gh: "/usr/bin/gh",
+  });
+const written = (fields: object) => ({
+  name: "a",
+  kind: "claude",
+  model: "claude-sonnet",
+  procedure: "do-item",
+  minutes: 45,
+  slots: 2,
+  ...fields,
+});
+
+test.each([
+  ["stages", { stages: [] }],
+  ["stages", { stages: ["pickup", "pickup"] }],
+  ["stages", { stages: ["steward"] }],
+  ["tiers", { tiers: "simple" }],
+  ["tiers", { tiers: ["huge"] }],
+  ["weight", { weight: -1 }],
+  ["weight", { weight: 0.5 }],
+  ["weight", { weight: "1" }],
+  ["stageCaps", { stageCaps: { steward: 1 } }],
+  ["repair", { stageCaps: { repair: 0 } }],
+  ["repair", { stageCaps: { repair: 3 } }],
+  ["reserve", { reserve: { weekly: 101 } }],
+  ["monthly", { reserve: { monthly: 10 } }],
+  ["quotaSource", { quotaSource: "profile" }],
+  [
+    "quotaSource",
+    {
+      quotaSource: "/srv/profile",
+      baseUrl: "https://provider.example/v1",
+      signIn: "/srv/key",
+    },
+  ],
+])("a wrong %s is refused at start by its name: %j", (name, fields) => {
+  expect(() => hostOf([written(fields)])).toThrow(name);
+});
+
+test("a host whose runners all have weight 0 is refused, for it would take nothing", () => {
+  expect(() =>
+    hostOf([written({ weight: 0 }), written({ name: "b", weight: 0 })]),
+  ).toThrow("weight");
+  expect(
+    hostOf([written({ weight: 0 }), written({ name: "b" })]).runners,
+  ).toHaveLength(2);
+});
+
+test("Antigravity gets only the pickups and reviews that its harness takes", () => {
+  const gemini = {
+    kind: "antigravity",
+    model: "gemini-4-neon-high",
+    signIn: "/srv/jig/antigravity",
+  };
+  const { runners, limit } = hostOf([
+    written({ ...gemini, name: "agy" }),
+    written({ name: "claude" }),
+  ]);
+  const seats = openSeats(
+    { runners, limit },
+    () => true,
+    () => undefined,
+  );
+  const on = (stage: "pickup" | "repair" | "followup" | "review") =>
+    seats.take(undefined, { stage })?.runner().name;
+  expect([on("pickup"), on("review")]).toEqual(["agy", "agy"]);
+  expect([on("repair"), on("followup")]).toEqual(["claude", "claude"]);
+  expect(() =>
+    hostOf([written({ ...gemini, stages: ["pickup", "repair"] })]),
+  ).toThrow("stages");
+});
+
+test("why nobody takes the work fits in Work, what may pass first", () => {
+  const seats = openSeats(
+    {
+      runners: [
+        ...Array.from({ length: 8 }, (_, n) =>
+          runner(`frontier-account-${n}`, { stages: ["pickup"] }),
+        ),
+        runner("provider", { stages: ["repair"] }),
+      ],
+      limit: 9,
+    },
+    ({ name }) => name !== "provider",
+    () => undefined,
+  );
+  const reason = seats.explain(undefined, { stage: "repair" }) ?? "";
+  expect(reason.length).toBeLessThanOrEqual(180);
+  expect(reason).toStartWith(
+    "No runner is available for repair because provider is temporarily unavailable",
+  );
+});
+
+test("a runner whose reserve cannot be read is taken only when no other can be", () => {
+  const seats = openSeats(
+    {
+      runners: [runner("shared", { slots: 2 }), runner("own", { slots: 1 })],
+      limit: 3,
+    },
+    () => true,
+    () => undefined,
+    undefined,
+    ({ name }) => name === "shared",
+  );
+  const take = (name?: string) => seats.take(name, { stage: "repair" });
+  expect(take()?.runner().name).toBe("own");
+  expect(take()?.runner().name).toBe("shared");
+  expect(take("shared")?.runner().name).toBe("shared");
+});

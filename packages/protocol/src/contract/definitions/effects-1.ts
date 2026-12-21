@@ -22,6 +22,9 @@ export const effectsPart1 = {
         { type: "string" },
       ),
       model: Type.String({ minLength: 1, maxLength: 128 }),
+      runnerChoice: Type.Optional(
+        Type.String({ minLength: 1, maxLength: 512 }),
+      ),
       workspaceDigest: Type.Ref("common.schema.json#/$defs/sha256Digest"),
       bindingAuthorityGeneration: Type.Ref("common.schema.json#/$defs/posSeq"),
       reviewAssignment: Type.Optional(Type.Ref("#/$defs/reviewAssignment")),

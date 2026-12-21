@@ -11,6 +11,8 @@ export interface Place {
   readonly boot: string;
   /** The systemd service and which of its runs this is. */
   readonly unit?: { readonly group: string; readonly invocation: string };
+  /** Recorded at launch hand-over when the launch was known to run isolated. */
+  readonly isolated?: boolean;
 }
 
 export interface Runtime {
@@ -26,11 +28,15 @@ const isUnit = (value: unknown): value is Place["unit"] => {
 };
 
 export const isPlace = (value: unknown): value is Place => {
-  const { machine, boot, unit } = (value ?? {}) as Record<string, unknown>;
+  const { machine, boot, unit, isolated } = (value ?? {}) as Record<
+    string,
+    unknown
+  >;
   return (
     typeof machine === "string" &&
     typeof boot === "string" &&
-    (unit === undefined || isUnit(unit))
+    (unit === undefined || isUnit(unit)) &&
+    (isolated === undefined || typeof isolated === "boolean")
   );
 };
 

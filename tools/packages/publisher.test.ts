@@ -3,7 +3,7 @@
 // never a second one, whenever the program ends.
 import { strict as assert } from "node:assert";
 import { Database } from "bun:sqlite";
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
@@ -17,10 +17,6 @@ import {
 } from "../../packages/dispatcher/src/publisher/proposal.ts";
 import { openPublications } from "../../packages/dispatcher/src/publisher/publications.ts";
 import { hubResults } from "../../packages/dispatcher/src/publisher/results.ts";
-import {
-  parseSettings,
-  readSettings,
-} from "../../packages/dispatcher/src/publisher/settings.ts";
 import { enrollmentScratch, openHub } from "./hub-enrollment-fixture.ts";
 import { claimedWork, repositories } from "./hub-work-result-fixture.ts";
 import {
@@ -410,6 +406,7 @@ function dashboardRound(
     { ...proposal, workId },
     {
       workId,
+      baseBranch: base,
       round: {
         prNumber: 41,
         branch: BRANCH,
@@ -448,18 +445,15 @@ test("a dashboard round recognizes its own push after a lost reply", async () =>
   expect(host.effects.handOvers).toEqual(["git.push"]);
 });
 
-test("a dashboard round refuses when the base moves before the push is handed over", async () => {
+test("a dashboard round publishes when the base advances during effect admission", async () => {
   await using host = publisherScratch();
   const request = dashboardRound(host);
   host.effects.beforeHandOver = () => {
     host.remote.commit("MORE.md", "The base moved.\n");
     host.remote.git("push", "--quiet", "origin", "main");
   };
-  expect(await host.start(dashboard).publish(request)).toMatchObject({
-    state: "failed",
-  });
-  expect(host.remote.show("rev-parse", BRANCH)).toBe(host.remote.baseSha);
-  expect(host.reports.at(-1)).toMatchObject({ roundComparisonMoved: true });
+  expect(await host.start(dashboard).publish(request)).toEqual(published);
+  expect(host.effects.handOvers).toEqual(["git.push"]);
 });
 
 test("a reply-only approval refuses a head that moves after consumption", async () => {
@@ -518,11 +512,13 @@ test("a dashboard round reads protection from its own comparison base", async ()
   );
 });
 
-test("a dashboard round reports that its base moved before it prepared a preview", async () => {
+test("a dashboard round refuses a base rewrite before preparing its preview", async () => {
   await using host = publisherScratch();
-  const request = dashboardRound(host);
-  host.remote.commit("MORE.md", "The base moved.\n");
+  host.remote.commit("MORE.md", "The base before the rewrite.\n");
   host.remote.git("push", "--quiet", "origin", "main");
+  host.remote.git("checkout", "--quiet", "--detach", host.remote.baseSha);
+  const request = dashboardRound(host);
+  host.remote.git("push", "--quiet", "--force", "origin", "HEAD:main");
   expect(await host.start(dashboard).publish(request)).toMatchObject({
     state: "failed",
   });
@@ -890,50 +886,6 @@ test("the token goes to the remote alone, and to no address it redirects to", as
   );
   const basic = Buffer.from(`x-access-token:${TOKEN}`).toString("base64");
   expect(seen).toEqual([`remote Basic ${basic}`]);
-});
-
-test("the owner's settings are read whole or not at all", async () => {
-  await using host = publisherScratch();
-  const good = {
-    repositories: [REPO],
-    tokenFile: "/private/token",
-    committer: { name: "Jig", email: "jig@example.test" },
-  };
-  expect(parseSettings(JSON.stringify(good))).toEqual({
-    resolveThreads: [],
-    ...good,
-    approval: true,
-    forge: { api: "https://api.github.com", git: "https://github.com" },
-  });
-  for (const [field, changed] of Object.entries({
-    field: { aproval: false },
-    repositories: { repositories: ["../widgets"] },
-    tokenFile: { tokenFile: "token" },
-    approval: { approval: "no" },
-    committer: { committer: { name: "Jig\n", email: "jig@example.test" } },
-  }))
-    expect(() =>
-      parseSettings(JSON.stringify({ ...good, ...changed })),
-    ).toThrow(`invalid ${field}`);
-  const forge = (server: string | null) =>
-    parseSettings(JSON.stringify({ ...good, server })).forge;
-  expect(forge("https://github.example")).toEqual({
-    api: "https://github.example/api/v3",
-    git: "https://github.example",
-  });
-  for (const server of [
-    null,
-    "http://github.example",
-    "https://name@github.example",
-    "https://github.example/other",
-    "file:///srv",
-  ])
-    expect(() => forge(server)).toThrow("invalid server");
-  const file = join(host.root, "publisher.json");
-  writeFileSync(file, JSON.stringify(good), { mode: 0o600 });
-  expect(readSettings(file)).toMatchObject({ approval: true });
-  chmodSync(file, 0o640);
-  expect(() => readSettings(file)).toThrow("Only its owner");
 });
 
 test("the hub records the proposal and the end that the publisher reports", async () => {

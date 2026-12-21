@@ -69,7 +69,7 @@ export function currentRoundComparison(
   return (
     item?.state === "open" &&
     item.headSha === head &&
-    item.baseSha === round.baseSha &&
+    (!round.conflict || item.baseSha === round.baseSha) &&
     (item.approval?.baseRef === undefined ||
       item.approval.baseRef === round.baseBranch)
   );

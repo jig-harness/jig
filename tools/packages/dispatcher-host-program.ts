@@ -101,7 +101,12 @@ await follow(config, (hub, { now }) => {
           }
           return handed;
         },
-        beforeHandOver,
+        async () => {
+          note("admitted", { workId, attempt });
+          while (existsSync(join(dirname(file), "hand-over-busy")))
+            await Bun.sleep(20);
+          await beforeHandOver?.();
+        },
         beforeReserve,
       );
       note("performed", { attempt, ...outcome });

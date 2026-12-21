@@ -99,6 +99,9 @@ export interface LedgerOptions {
   /** What the machine knows of its own restarts and the service's. A launch
    * must start its worker as a child of this process, or they prove nothing. */
   readonly runtime?: Runtime;
+  /** Additional configured runner models known to run in verified isolation
+   * (such as a custom-endpoint Claude Code runner's provider model). */
+  readonly isolatedModels?: ReadonlySet<string>;
 }
 
 const hex = () => randomBytes(16).toString("hex");
@@ -129,9 +132,16 @@ const PASSING = new Set([
 
 /** The models whose agent the harness runs in an isolation, which it cannot
  * leave for another control group. Any other model counts as not isolated. */
-const ISOLATED_MODELS = /^(?:claude-|gpt-|o[0-9]|codex-)[a-z0-9.-]{0,64}$/;
-const isIsolated = ({ target }: Effect): boolean =>
-  "model" in target && ISOLATED_MODELS.test(target.model);
+const ISOLATED_MODELS: readonly RegExp[] = [
+  /^claude-[a-z0-9.-]{1,64}$/,
+  /^(?:gpt-|o[0-9]|codex-)[a-z0-9.-]{0,64}$/,
+  /^gemini-[a-z0-9.-]{1,64}$/,
+  /^[a-z][a-z0-9-]{0,63}\/[A-Za-z0-9._:+-]+(?:\/[A-Za-z0-9._:+-]+)*(?:#[A-Za-z0-9._:+-]+)?$/,
+];
+const isIsolated = ({ target }: Effect, extra?: ReadonlySet<string>): boolean =>
+  "model" in target &&
+  (extra?.has(target.model) === true ||
+    ISOLATED_MODELS.some((pattern) => pattern.test(target.model)));
 
 /** A try that never reached the hand-over, for a reason that passes. */
 const costsNothing = ({ step, code }: EffectTry): boolean =>
@@ -368,7 +378,10 @@ export function effectLedger(options: LedgerOptions) {
     const { incarnation: current } = options.identity();
     // This process sees the end of its own launches, and their exit code.
     if (!place || incarnation === current) return undefined;
-    const ended = runtime.ended(place, isIsolated(effect.request));
+    const ended = runtime.ended(
+      place,
+      place.isolated === true || isIsolated(effect.request),
+    );
     if (!ended) return undefined;
     const at = now();
     if (effect.step === "running" && started?.kind === "launch-started")
@@ -621,11 +634,12 @@ export function effectLedger(options: LedgerOptions) {
       return outcome(
         await close(journal.burn(effect, now(), "deadline-passed")),
       );
-    const spent = journal.spend(
-      effect,
-      now(),
-      slot === "launch" ? runtime.here() : undefined,
-    );
+    const here = slot === "launch" ? runtime.here() : undefined;
+    const place =
+      here && isIsolated(effect.request, options.isolatedModels)
+        ? { ...here, isolated: true }
+        : here;
+    const spent = journal.spend(effect, now(), place);
     let ended: EffectTry;
     try {
       const result = await handOver(spent);

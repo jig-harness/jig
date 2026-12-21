@@ -261,6 +261,7 @@ function accountRefusal(
         "unauthorized",
         `the model's service refused the sign-in of ${tool} while the agent ran`,
       );
+    case 402:
     case 429:
       return limitReached(
         "budget-exhausted",

@@ -651,16 +651,23 @@ agent, with a number of slots:
 | Field | What it says |
 | --- | --- |
 | `name` | What the journal and Work call the runner. |
-| `kind` | The agent's program: `claude` or `codex`. |
-| `model`, `effort`, `procedure`, `minutes` | As in `execution`. `effort` may be left out. The model must be one of the kind. |
-| `signIn` | Where the runner's sign-in is, as an absolute path. For `claude`, a private file like `agent.env`; without it, `agent.env` itself. For `codex`, the directory of a sign-in made for this host alone, never your own `~/.codex`; without it, the `CODEX_HOME` of the dispatcher's environment. |
+| `kind` | The agent's program: `claude`, `codex`, `antigravity` or `opencode`. |
+| `model`, `effort`, `procedure`, `minutes` | As in `execution`. `effort` may be left out. The model must be one of the kind (`<provider>/<model>` for `opencode`), except on a `claude` runner with `baseUrl`, which takes the provider's own model name. An `antigravity` runner takes pickup and review procedures only. |
+| `baseUrl` | The provider's HTTPS base address (required for `opencode`, optional for `claude` against an Anthropic-compatible endpoint, refused for `codex` and `antigravity`). Passed to that runner's harness alone. |
+| `signIn` | Where the runner's sign-in is, as an absolute path. For `claude` without `baseUrl`, a private file like `agent.env`; without it, `agent.env` itself. For `claude` with `baseUrl`, a required `0600` file whose first line holds the provider's API key (passed as `ANTHROPIC_AUTH_TOKEN`, with `ANTHROPIC_BASE_URL` set and `ANTHROPIC_API_KEY` empty). For `codex`, the directory of a sign-in made for this host alone, never your own `~/.codex`; without it, `CODEX_HOME` of the dispatcher's environment. For `antigravity`, a `0700` directory of the host's own where `agy login` ran (never your own home); without it, `JIG_ANTIGRAVITY_HOME` of the dispatcher's environment. For `opencode`, a required `0600` key file outside checkouts whose first line holds the provider's API key, passed as `JIG_OPENCODE_KEY_FILE`. |
 | `reserve` | Percentages kept for other consumers in the `short` and `weekly` windows. For example, `{"weekly": 40}` stops new launches at 60% used, until that window resets. |
-| `quotaSource` | For Claude subscriptions, the absolute path to a separate full Claude Code sign-in directory for the same account. Keep it outside every agent's mounted directories and separate from the runner's `signIn`. |
+| `quotaSource` | For Claude subscriptions, the absolute path to a separate full Claude Code sign-in directory for the same account. Keep it outside every agent's mounted directories and separate from the runner's `signIn`. Refused with `baseUrl`. |
 | `slots` | How many agents of this runner may run at once. All runners together have at most 200. |
+| `stages` | Kinds of work this runner serves. Choose from `pickup`, `repair` (check and conflict repair), `followup` and `review` (review-response rounds). Leave out to serve every kind, or `pickup` and `review` for `antigravity`, which takes no other. |
+| `tiers` | Pickup complexity tiers this runner serves. Choose from `simple`, `standard` and `complex`. Leave out to serve every tier. The host reads the same route as do-item from the offered commit. An unreadable route uses `complex`. |
+| `weight` | Relative share of eligible launches. When any runner names a weight, omitted weights count as 1. A weight of 0 holds the runner out, and at least one runner needs more. |
+| `stageCaps` | Maximum occupied slots for each named stage, for example `{"repair": 2}`. Other stages can use the runner's remaining slots. |
 | `limit` | How many attempts the host holds at once, all runners together. Without it, the sum of the slots. |
 
-A new attempt takes the first runner in the list that has a free slot and can
-work. A later attempt of the same work chooses again, and so does each [repair
+A new attempt takes the next eligible runner by weight, or in list order when
+no runner names a weight. The host keeps the weighted turn across restarts.
+Work and the host journal give the reason for the choice, and why no runner takes
+an offer. A later attempt of the same work chooses again, and so does each [repair
 round](#repair-the-pull-request) of its pull request, so they may run on another
 runner. The host looks again at the offers beyond the slots as soon as a slot is
 free. An offer ends after ten minutes. The Hub then replaces the offer of an
@@ -676,6 +683,12 @@ reserve against the shared reading, refreshing it after at most one minute or
 on window reset. Outside reports take effect even while a reading is fresh.
 When a window is absent or unreadable, dispatch continues.
 
+Only Claude Code renews that sign-in, when it runs with that directory. The
+dispatcher never does, so a sign-in that you also use stays yours. Its access
+ends after some hours without use. From then until Claude Code renews it, the
+runner gets work only when no other runner can take it, and the journal says
+`quota-unread`. So name a directory in which Claude Code runs regularly.
+
 A consumer sharing a runner's account can report a reached limit from the host
 using the dispatcher command `report-limit --config <file> --runner <name>`.
 Add `--reset <ISO timestamp>` when the service names its reset. Otherwise the
@@ -684,7 +697,8 @@ journal records that it came from an outside consumer.
 
 **To choose the runner of one issue**, give the issue the label `runner:<name>`
 before you dispatch it. Then it waits for that runner. The host does not claim an
-issue that names two runners, or one it does not have.
+issue that names two runners, one it does not have, or one held out by its stage,
+tier or weight.
 
 **A runner that cannot work is skipped**: one whose account has reached its
 limit, until the time the limit ends, and one whose sign-in failed, until the
@@ -799,12 +813,33 @@ file (`chmod 600`), `publisher.json` in the dispatcher's directory:
 }
 ```
 
-`tokenFile` is a private file that holds one GitHub token. Give the token write
+`tokenFile` is a private file that holds one GitHub token, for repositories
+of one owner. Give the token write
 access to the contents, pull requests and issues of these repositories and
 nothing else. The issues are for [the follow-up of a merge](#after-the-merge).
 The publisher reads the file again for each request, so a timer can
 [renew it](#renewing-the-github-tokens). `server`, such as `https://github.example.com`, names a GitHub Enterprise
 server.
+
+Repositories of several owners need a token for each owner, because a
+fine-grained token or an App installation belongs to one owner. Name them in
+`tokenFiles` in place of `tokenFile`, by owner in lower case:
+
+```json
+{
+  "repositories": ["acme/app", "acme-labs/tools"],
+  "tokenFiles": {
+    "acme": "/home/builder/.jig/acme-token",
+    "acme-labs": "/home/builder/.jig/acme-labs-token"
+  },
+  "committer": { "name": "Builder", "email": "builder@example.com" }
+}
+```
+
+Each push, pull request and comment uses the token of its repository's owner,
+and the publisher opens no other owner's file for it. Settings with an owner
+that has no file, two owners with one file or one token, a file for an owner with no
+repository, or one `tokenFile` for several owners are refused, and the dispatcher does not start.
 
 ### Send dashboard merges from this host
 
@@ -819,7 +854,8 @@ To enable Merge when ready, set `pull_requests.merge.when_ready: true` in
 `.config/jig.yaml` on the pull request's base branch. The switch expires after
 seven days and follows repair pushes the Hub can prove for that pull request.
 
-Add a `merge` object to the private `publisher.json`. Set `dashboardOrigin`
+Add a `merge` object to the private `publisher.json`, whose repositories must
+then all belong to one owner. Set `dashboardOrigin`
 to the dashboard's HTTPS origin, `browserState` to the absolute path holding
 its browser authentication state, and `frontSecretFile` to the absolute path
 of the front's shared secret. Keep these paths and the merge token outside
@@ -867,15 +903,17 @@ that a dashboard merge already replaced, its pull requests keep waiting for
 fresh facts. Any new commit on the branch frees them, such as one merge on
 GitHub.
 
-A finished pickup becomes its draft pull request at once: the pull request is
-where the change is checked, reviewed and gated by its merge. The publisher
-waits for the owner of the host only when the change touches a protected path,
-and before each repair round and follow-up. Protected paths are `.github/`,
-`.config/`, any `CODEOWNERS` file and any `hooks/` directory, plus
+A finished pickup, repair round or follow-up publishes at once: the pull
+request is where the change is checked, reviewed and gated by its merge. The
+publisher waits for the owner of the host only when the change touches a
+protected path (or any symbolic link or submodule). Protected paths are
+`.github/`, `.config/`, any `CODEOWNERS` file and any `hooks/` directory, plus
 `pull_requests.merge.protected_paths` in `.config/jig.yaml` on the branch the
-pull request goes into (the claim's managed base branch, otherwise the default
-branch). When that file is missing or cannot be read, every changed file is
-protected. `"approval": false` in the settings turns every wait off.
+pull request goes into (the merge target, or the default branch when none is
+recorded). What a conflict round only takes over from the base branch counts as
+none of its changes. When that file is missing or cannot be read, every changed file is
+protected, and the policy is checked again right before an unasked write.
+`"approval": false` in the settings turns every wait off.
 
 On the host, these commands show and approve what waits:
 
@@ -1421,8 +1459,41 @@ the Hub reads only the other.
   [renew a token that expires](#renewing-the-github-tokens). Read access to the
   repositories and teams is enough, and for the registry token read access to
   its metadata and contents, given an attestation.
+- **`owners`** in `github` takes the place of `tokenFile` when the
+  repositories belong to more than one GitHub owner, such as one person's
+  organizations reached through different accounts. Each entry names an
+  owner's `ownerId` and the `tokenFile` of that owner's credential, such as the
+  token of the App's installation on that owner. Leave out
+  `registryTokenFile` then: each owner's file also reads that owner's registry,
+  so give its token read access to `.jig-hub-authority` as well. A request for
+  one owner's repository or registry carries only that owner's token, and
+  each owner has its own breaker and budget, so one owner's outage or spent
+  hour holds none of the other's reads. An owner's reads and its registry
+  reads both count against that owner's GitHub limit (5,000 an hour or more
+  for an installation): the registry's budget of 4,500 is a ceiling, not a
+  share, so keep `callsPerHour` well inside what registry reads leave. Two
+  owners may not name the same file or hold the same token. A configuration
+  with a repository or a named registry of an owner that has no entry is
+  refused at startup, naming the owner's ID. One `tokenFile` serves the repositories of one owner only.
+  Up to 20 owners. A webhook delivery about a repository of an owner that is
+  not listed is refused, and an installation event is ignored; neither
+  leaves anything in storage.
+
+  ```json
+  "github": {
+    "webhookSecretFiles": ["/run/secrets/github-webhook"],
+    "owners": [
+      { "ownerId": "9001", "tokenFile": "/var/lib/jig-tokens/hub/example-owner" },
+      { "ownerId": "9002", "tokenFile": "/var/lib/jig-tokens/hub/second-owner" }
+    ],
+    "callsPerHour": 2000,
+    "repositories": ["…"]
+  }
+  ```
+
 - **`callsPerHour`** is the most requests the Hub sends to that source in an
-  hour of its clock. Verifying the bindings has its own budget of 4,500. A
+  hour of its clock, for each owner's credential. Verifying the bindings has
+  its own budget of 4,500. A
   restart or a restore does not start the hour again. After a jump of the clock
   the next hour starts only when its time can be trusted. Allow for the hourly
   scan, which reads each open pull request of a GitHub repository.
@@ -1531,7 +1602,13 @@ Set it up as root, on the machine that runs the Hub and the dispatcher:
 3. **The tokens to renew**, in `/etc/jig/github-tokens.json`. Each is limited to
    the repositories and permissions its reader needs, which the App must have.
    Every repository is named without its owner, and belongs to the one
-   installation:
+   installation. For the repositories of several owners, install the App on
+   each owner and list one entry per installation, each with its own files,
+   in `"installations": [{ "installationId": …, "tokens": [ … ] }]` in place of
+   `installationId` and `tokens`. A file belongs to one installation. Files
+   are renewed one after another, and one that meets a slow GitHub or a held
+   lock can take 45 seconds, so with more than six files raise
+   `TimeoutStartSec` below to a minute for each:
 
    ```json
    {
@@ -1609,11 +1686,13 @@ Set it up as root, on the machine that runs the Hub and the dispatcher:
    `systemctl enable --now jig-renew-tokens.timer`, name the new files in
    `hub.json` and `publisher.json`, and restart the Hub and the dispatcher
    once. `registryTokenFile` and `github.tokenFile` may be the same
-   file. Keep the personal tokens until this has run for a day: naming their
+   file; with `github.owners` each owner's file is both. Keep the personal tokens until this has run for a day: naming their
    files again is the way back.
 
-A renewal that fails prints `github-token-renewal-failed` with the file, the
-reason and `currentTokenEndsAt`, and the unit counts as failed. Watch
+A renewal that fails prints `github-token-renewal-failed` with the
+installation, the file, the reason and `currentTokenEndsAt`, and the unit
+counts as failed. The other files are renewed all the same, those of other
+installations too. Watch
 `systemctl --failed`, or name a unit that tells you in `OnFailure=`.
 `GitHub answered 401` means a wrong App ID or key, 404 a wrong installation,
 and 422 a repository or permission that the installation does not have. To see

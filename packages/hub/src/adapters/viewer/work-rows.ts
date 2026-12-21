@@ -51,11 +51,15 @@ function skippedText(
   visibleHostIds: readonly string[],
 ): string[] {
   if (!offeredTo || !visibleHostIds.includes(offeredTo.hostId)) return [];
-  return offeredTo.skipped.map(({ name, untilMs }) =>
-    untilMs === null
-      ? `Its host skips ${name}: the sign-in failed.`
-      : `Its host skips ${name} until ${time(untilMs)}: the limit is reached.`,
-  );
+  const { skipped, unplaced } = offeredTo;
+  return [
+    ...(unplaced ? [unplaced] : []),
+    ...skipped.map(({ name, untilMs }) =>
+      untilMs === null
+        ? `Its host skips ${name}: the sign-in failed.`
+        : `Its host skips ${name} until ${time(untilMs)}: the limit is reached.`,
+    ),
+  ];
 }
 
 function sourceText(

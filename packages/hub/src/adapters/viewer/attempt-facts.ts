@@ -76,6 +76,8 @@ const ROUND_WAITS: Record<
   reviewer:
     "The next repair round waits until the reviewer of this commit has finished.",
   "round-limit": `Jig used its ${MAX_ROUNDS} rounds for this, so a person takes over.`,
+  "comparison-refused":
+    "This comparison was refused. The next repair waits until the head or base changes.",
   "no-progress":
     "Two repair rounds in a row left the commit as it was, so a person takes over.",
 };
@@ -96,6 +98,8 @@ export const time = (atMs: number) =>
 const AGENTS: readonly (readonly [RegExp, string])[] = [
   [/^claude-/, "Claude"],
   [/^(?:gpt-|o[0-9]|codex-)/, "Codex"],
+  [/^gemini-/, "Antigravity"],
+  [/^[a-z][a-z0-9-]{0,63}\//, "OpenCode"],
 ];
 
 /** Which agent and model the newest attempt runs, once that started. Only for
@@ -211,7 +215,7 @@ function endText(
 }
 
 /** Where the newest attempt stands. */
-export function attemptText(
+function attemptStateText(
   work: WorkItem,
   nowMs: number,
   hostVisible: boolean,
@@ -241,4 +245,14 @@ export function attemptText(
       ? `${running}${agentOf(work)} is running; its lease ends${lease}.`
       : `${running} is running.`,
   ];
+}
+
+export function attemptText(
+  work: WorkItem,
+  nowMs: number,
+  hostVisible: boolean,
+): string[] {
+  const state = attemptStateText(work, nowMs, hostVisible);
+  const choice = hostVisible && work.attempt?.runnerChoice;
+  return choice ? [...state, choice] : state;
 }
