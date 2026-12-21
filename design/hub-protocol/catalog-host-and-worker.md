@@ -48,7 +48,8 @@ A dispatcher that takes work on pull requests that Jig did not open says so with
 `takenOverPulls: true`. The Hub offers such work to no other host, and its
 target then says `takenOver: true`, because another line named the branch. A
 Hub of an older release refuses the field with `invalid-request`. The dispatcher
-then asks without it, and asks with it again after any other failure.
+then asks without it, and asks with it again after ten minutes or after any
+other failure.
 
 ### `OP-HOST-02` — `host.ack` (`v: 1`)
 

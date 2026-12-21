@@ -46,8 +46,18 @@ export async function checkRoundBase(
 }
 
 /** The earlier dispatcher line can start a drive after the Hub's last read. The
- * push then waits until that is over, or until the Hub ends the round. */
-async function requireUndriven(forge: Forge, prNumber: number, nowMs: number) {
+ * push then waits until that is over, or until the Hub ends the round. The
+ * author's branch can also become the default one, which no round pushes to. */
+async function requireTakenOver(
+  forge: Forge,
+  { prNumber, branch }: { prNumber: number; branch: string },
+  nowMs: number,
+) {
+  if ((await forge.defaultBranch()) === branch)
+    throw new PublicationProblem(
+      "failed",
+      `${branch} is the default branch now, so no round pushes to it`,
+    );
   if (isDriven(await forge.earlierLine(prNumber), nowMs))
     throw new Unanswered(`The earlier dispatcher works on #${prNumber} now`);
 }
@@ -97,7 +107,11 @@ export async function pushPrepared(
     round?.merges;
   const check = async () => {
     if (claim.round?.takenOver)
-      await requireUndriven(forge, claim.round.prNumber, now());
+      await requireTakenOver(
+        forge,
+        { prNumber: claim.round.prNumber, branch },
+        now(),
+      );
     if (round && comparisonBase)
       await requireRoundPush(prepared, options, comparisonBase);
     else await checkRoundBase(claim, prepared, forge);

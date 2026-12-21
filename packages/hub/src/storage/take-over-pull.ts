@@ -92,8 +92,13 @@ function issuesStated(
   // The ID names the repository, so the Hub need not have read the issue yet.
   const closed = itemLinks(db, partition, item)
     .filter(
-      ({ relation, direction }) =>
-        relation === "closes" && direction !== "incoming",
+      ({ relation, direction, producers }) =>
+        relation === "closes" &&
+        direction !== "incoming" &&
+        producers.some(
+          ({ producer, factFamily }) =>
+            producer === forgeId && factFamily === "closing-references",
+        ),
     )
     .flatMap(({ peer }) => workIdOf(peer) ?? [])
     .filter((id) => id.startsWith(`issue:${forgeId}:${repositoryId}:`));

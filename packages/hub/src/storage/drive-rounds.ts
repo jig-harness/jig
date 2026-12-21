@@ -224,7 +224,9 @@ export function heldElsewhere(
 ): boolean {
   if (!takeoverOfWork(db, workId)) return false;
   const facts = readinessFacts(db, item, nowMs, mayBeOlder);
-  return !!facts && !!earlierLineHold(facts, item.labels, nowMs);
+  // Without a current read the work waits for that anyway. Without any read
+  // nobody knows, and a round that runs must not push.
+  return facts ? !!earlierLineHold(facts, item.labels, nowMs) : mayBeOlder;
 }
 
 /** Whether an offered round is still exactly the next one. */

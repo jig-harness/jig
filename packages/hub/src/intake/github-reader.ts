@@ -475,6 +475,7 @@ async function finishPull(
     const line = await readEarlierLine(
       session.pages,
       address(session.repository),
+      session.repository.repositoryId,
       found.item,
     );
     if (!line.ok) return line;

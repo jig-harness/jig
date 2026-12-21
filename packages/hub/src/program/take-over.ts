@@ -18,7 +18,7 @@ import {
   NO_HOST,
   READ_MS,
 } from "./dispatch.ts";
-import { hostChoice } from "./host-choice.ts";
+import { hostChoice, type NoHost } from "./host-choice.ts";
 import type { IssueSource } from "./issue-offers.ts";
 
 export interface TakeOverOptions {
@@ -127,7 +127,7 @@ export function createTakeOver({ storage, clock, source }: TakeOverOptions) {
     );
     return chosen.host || chosen.why === "hosts-busy"
       ? {}
-      : { waitsFor: NO_HOST[chosen.why] };
+      : { waitsFor: NO_HOST[chosen.why as NoHost] ?? chosen.why };
   }
 
   return async ({ repo, number, issue, actor }: TakeOverRequest) => {

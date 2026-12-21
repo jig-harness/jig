@@ -10,13 +10,14 @@ import { ok } from "../core/outcome.ts";
 import { object } from "../server/wire.ts";
 import { answerErrors, members, nextCursor, wholeList } from "./graphql.ts";
 import { type PageReader, type ReadOutcome, unread } from "./read.ts";
-import type { Json } from "./values.ts";
+import { type Json, stableId } from "./values.ts";
 
 /** A pull request with more comments than these pages hold is not judged. */
 const MAX_PAGES = 20;
 
 const COMMENTS_QUERY = `query JigPullComments($owner: String!, $name: String!, $number: Int!, $cursor: String) {
   repository(owner: $owner, name: $name) {
+    databaseId
     pullRequest(number: $number) {
       number
       comments(first: 100, after: $cursor) { nodes { body authorAssociation author { __typename } } pageInfo { hasNextPage endCursor } }
@@ -45,6 +46,7 @@ const commentsOf = (connection: unknown) =>
 export async function readEarlierLine(
   pages: PageReader,
   address: Readonly<Record<string, string>>,
+  repositoryId: string,
   pull: Json,
 ): Promise<ReadOutcome<EarlierLine | null>> {
   const first = object(pull.witnessComments);
@@ -63,13 +65,14 @@ export async function readEarlierLine(
       variables: { ...address, number, cursor },
     });
     if (!answer.ok) return answer;
-    const found = object(
-      object(object(answer.value.data)?.repository)?.pullRequest,
-    );
+    const repository = object(object(answer.value.data)?.repository);
+    const found = object(repository?.pullRequest);
     const next = nextCursor(found?.comments);
     const more = commentsOf(found?.comments);
     if (
       answerErrors(answer.value).length ||
+      // The name may belong to another repository by now.
+      stableId(repository?.databaseId) !== repositoryId ||
       found?.number !== number ||
       !more ||
       next === undefined

@@ -41,6 +41,7 @@ import {
   PULL,
   pullAnswer,
   REFRESHED,
+  success,
 } from "./hub-read-fixture.ts";
 
 const refusal = (code: string) => expect.objectContaining({ code });
@@ -224,6 +225,21 @@ test("labels that were not all read keep the Hub from taking over", async () => 
     },
   });
   await expect(on.takeOver()).rejects.toEqual(refusal("stale-evidence"));
+  expect(takeovers(on)).toEqual([]);
+});
+
+test("comments of another repository that took over the name do not count", async () => {
+  await using on = await openTakeover();
+  show(on.reads, { comments: Array(101).fill("Hello.") });
+  on.reads.answer("JigPullComments", () =>
+    success({
+      repository: {
+        databaseId: REPO_ID + 1,
+        pullRequest: { number: 7, comments: list([]) },
+      },
+    }),
+  );
+  await expect(on.takeOver()).rejects.toEqual(refusal("source-unread"));
   expect(takeovers(on)).toEqual([]);
 });
 
