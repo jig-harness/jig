@@ -30,14 +30,6 @@ export function share({ busyMs, slotMs }: HealthUsePeriod): string {
   return `${Math.round(pct)}%`;
 }
 
-/** Since when the figures count, when the Hub's records start inside the week. */
-function recordsStart(period: HealthUsePeriod, nowMs: number): string {
-  const hours = Math.round((nowMs - period.sinceMs) / 3_600_000);
-  if (hours >= 7 * 24) return "";
-  if (hours < 48) return ` The Hub's records start ${Math.max(1, hours)}h ago.`;
-  return ` The Hub's records start ${Math.round(hours / 24)} days ago.`;
-}
-
 function totalOf(
   hosts: readonly HealthUseHost[],
   pick: "day" | "week",
@@ -67,12 +59,14 @@ export function emptyReasons(use: HealthUsePayload): string[] {
       continue;
     }
     const usable = Math.min(host.usableSlots ?? host.slots, host.slots);
-    const held = host.slots - usable;
+    const room = Math.max(0, host.slots - host.busyNow);
+    const free = Math.min(room, host.availableSlots ?? 0);
+    const held = Math.min(room - free, host.slots - usable);
     if (held > 0)
       reasons.push(
         `${plural(held, "slot")} on ${host.label} ${limitWords[host.limitedBy ?? ""] ?? "held back by the host"}`,
       );
-    idle += Math.max(0, usable - host.busyNow);
+    idle += free;
   }
   if (use.waitingForApproval > 0)
     reasons.push(
@@ -111,9 +105,16 @@ function modelRow(host: HealthUseHost, model: HealthUseModel, open: boolean) {
   const key = `use-${host.hostId}-${model.model ?? "none"}`;
   const gauge = h("meter");
   gauge.min = 0;
-  gauge.max = Math.max(1, model.day.slotMs);
+  gauge.max = model.day.slotMs;
   gauge.value = model.day.busyMs;
-  gauge.setAttribute("aria-label", "Share of the last 24 hours busy");
+  gauge.setAttribute(
+    "aria-label",
+    "Share of observed slot time busy in the last 24 hours",
+  );
+  const modelShare = (period: HealthUsePeriod) =>
+    period.unmeasured > 0 ? "Unknown" : share(period);
+  const measured = model.day.slotMs > 0 && model.day.unmeasured === 0;
+  if (measured) gauge.setAttribute("aria-valuetext", modelShare(model.day));
   const detail = h("details", "account-budget");
   detail.dataset.account = key;
   detail.open = open;
@@ -121,8 +122,13 @@ function modelRow(host: HealthUseHost, model: HealthUseModel, open: boolean) {
     "summary",
     "",
     h("span", "budget-name", model.model ?? "Model not recorded"),
-    h("span", "budget-usage", gauge, h("span", "", `${share(model.day)} 24h`)),
-    h("span", "budget-timing", h("small", "", `${share(model.week)} 7d`)),
+    h(
+      "span",
+      "budget-usage",
+      ...(measured ? [gauge] : []),
+      h("span", "", `${modelShare(model.day)} 24h`),
+    ),
+    h("span", "budget-timing", h("small", "", `${modelShare(model.week)} 7d`)),
   );
   summary.dataset.focus = key;
   detail.append(
@@ -148,8 +154,13 @@ function modelRow(host: HealthUseHost, model: HealthUseModel, open: boolean) {
 function hostBlock(
   host: HealthUseHost,
   nowMs: number,
+  live: boolean,
   isOpen: (key: string) => boolean,
 ) {
+  const busy =
+    live && host.busyNow !== null
+      ? `${reported(host.busyNow)} of ${reported(host.slots)} slots busy now`
+      : "Slots busy now unknown";
   const report =
     host.reportedAtMs === null
       ? "no report yet"
@@ -157,7 +168,7 @@ function hostBlock(
   return h(
     "div",
     "use-host",
-    h("h3", "", `${host.label} · ${reported(host.slots)} slots`),
+    h("h3", "", `${host.label} · ${busy}`),
     h(
       "p",
       "muted",
@@ -262,27 +273,29 @@ export class HealthUseSection {
     const busy = known.reduce((sum, host) => sum + (host.busyNow ?? 0), 0);
     const day = totalOf(hosts, "day");
     const week = totalOf(hosts, "week");
-    const reasons = emptyReasons(use);
     const problem =
-      state.phase === "live"
-        ? this.#problem
-        : "Not live. Showing the last reading.";
+      state.phase === "live" ? this.#problem : "Showing the last reading.";
+    const reasons = problem ? [] : emptyReasons(use);
     return [
       h(
         "h2",
         "",
-        h("strong", "", `${reported(busy)} of ${reported(slots)}`),
-        " slots busy now",
+        ...(known.length > 0 && !problem
+          ? [
+              h("strong", "", `${reported(busy)} of ${reported(slots)}`),
+              " slots busy now",
+            ]
+          : ["Slots busy now unknown"]),
       ),
       ...(problem ? [h("p", "checking-text", problem)] : []),
       h(
         "p",
         "",
-        `Busy ${share(day)} of the slot time in the last 24 hours, ${share(week)} over 7 days.${recordsStart(week, serverTimeMs)}`,
+        `Busy ${share(day)} of observed slot time in the last 24 hours, ${share(week)} over 7 days. Gaps in host reports are excluded.`,
       ),
       ...(reasons.length > 0
         ? [
-            h("h3", "", "Why slots stand empty"),
+            h("h3", "", "Slot status"),
             h(
               "ul",
               "health-readout",
@@ -291,7 +304,7 @@ export class HealthUseSection {
           ]
         : []),
       ...hosts.map((host) =>
-        hostBlock(host, serverTimeMs, (key) => open.has(key)),
+        hostBlock(host, serverTimeMs, !problem, (key) => open.has(key)),
       ),
       ...(use.hostsLeftOut > 0
         ? [
@@ -305,7 +318,7 @@ export class HealthUseSection {
       h(
         "p",
         "muted",
-        "From the Hub’s own launch records, read once a minute. Accounts that run the same model share a row. A flat plan with no usage window, such as OpenScale, is measured by this busy share.",
+        "Busy slots include results still held for approval. Accounts that run the same model share a row.",
       ),
     ];
   }

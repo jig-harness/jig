@@ -61,23 +61,33 @@ test("Health opens with slot use at desktop and phone widths, in both themes", a
       ],
     );
   });
-  const tell = signedBy(
-    host,
-    hub.pin,
-    scratch.clock,
-    "/v1/status",
-    frame("host.status", {
-      hostSampleSeq: 1,
-      sampledAtMs: nowMs,
-      totalSlots: 4,
-      usableSlots: 2,
-      limitedBy: "accounts",
-      availableSlots: 1,
-      activeAttempts: 1,
-      degraded: false,
-    }),
-  );
-  expect((await tell()).status).toBe(200);
+  const tell = (hostSampleSeq: number) =>
+    signedBy(
+      host,
+      hub.pin,
+      scratch.clock,
+      "/v1/status",
+      frame("host.status", {
+        hostSampleSeq,
+        sampledAtMs: nowMs,
+        totalSlots: 4,
+        usableSlots: 2,
+        limitedBy: "accounts",
+        availableSlots: 1,
+        activeAttempts: 1,
+        degraded: false,
+      }),
+    )();
+  expect((await tell(1)).status).toBe(200);
+  storeWork(hub, (db) => {
+    db.run(
+      "UPDATE observation SET observed_ms=observed_ms-60000 WHERE source='host-status'",
+    );
+    db.run(
+      "UPDATE event_record SET occurred_ms=occurred_ms-60000 WHERE family='enrollment'",
+    );
+  });
+  expect((await tell(2)).status).toBe(200);
   await using health = await openHealth(hub);
   const { page } = health;
   const section = page.locator(".health-use");
@@ -117,6 +127,11 @@ test("Health opens with slot use at desktop and phone widths, in both themes", a
     ).toBe(true);
     const row = section.locator("details summary").first();
     expect(await row.textContent()).toContain("Model not recorded");
+    const accessible = await section.ariaSnapshot();
+    expect(accessible).toContain('heading "1 of 4 slots busy now"');
+    expect(accessible).toContain(
+      'meter "Share of observed slot time busy in the last 24 hours"',
+    );
     await row.focus();
     await page.keyboard.press("Enter");
     expect(

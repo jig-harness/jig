@@ -48,6 +48,7 @@ const payload: HealthUsePayload = {
       slots: 2,
       busyNow: 1,
       usableSlots: 2,
+      availableSlots: 1,
       limitedBy: null,
       reportedAtMs: NOW - 60_000,
       day: period(6 * HOUR, 2, 1),
@@ -60,6 +61,7 @@ const payload: HealthUsePayload = {
       slots: 2,
       busyNow: 0,
       usableSlots: 1,
+      availableSlots: 1,
       limitedBy: "accounts",
       reportedAtMs: NOW - 60_000,
       day: period(0, 2, 1),
@@ -103,13 +105,13 @@ test("Health opens with slot use for the whole fleet, by host and model", async 
     "1 of 4 slots busy now",
   );
   expect(section?.textContent).toContain(
-    "Busy 6% of the slot time in the last 24 hours, 2% over 7 days.",
+    "Busy 6% of observed slot time in the last 24 hours, 2% over 7 days.",
   );
-  expect(section?.textContent).toContain("Why slots stand empty");
+  expect(section?.textContent).toContain("Slot status");
   const row = section?.querySelector<HTMLDetailsElement>("details");
   expect(row?.querySelector("summary")?.textContent).toContain("flat-model");
   expect(row?.querySelector("meter")?.getAttribute("aria-label")).toBe(
-    "Share of the last 24 hours busy",
+    "Share of observed slot time busy in the last 24 hours",
   );
   expect(row?.textContent).toContain(
     "2.5M input and output tokens, from 3 of 3 runs.",
@@ -163,4 +165,20 @@ test("a host without a recent report is left out of the slots busy now", async (
     "spare: no report in the last 5 minutes, so its slots are not counted",
   );
   expect(section?.textContent).toContain("3 smaller hosts not listed.");
+});
+
+test("when every host is silent the current number is unknown", async () => {
+  const view = setup({
+    fleetScope: "all",
+    healthUse: async () => ({
+      ...payload,
+      hosts: payload.hosts.map((host) => ({ ...host, busyNow: null })),
+    }),
+  });
+  await view.settled();
+  view.change({});
+  await view.settled();
+  expect(view.fleet.root.querySelector(".health-use h2")?.textContent).toBe(
+    "Slots busy now unknown",
+  );
 });

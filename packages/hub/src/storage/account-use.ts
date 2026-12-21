@@ -1,11 +1,10 @@
-// Scope: how busy each enrolled host's slots were, per model, from the Hub's
-// own launch records. A launch is busy from its start until the host reported
-// it exited, or until now while its attempt is open; a launch that ended without
-// a recorded exit is counted as unmeasured, never as zero or as a guess.
+// Scope: host slot occupancy from the Hub's status records, and the share
+// attributable to each model from recorded launches in the observed periods.
 import type { HostStatusRequest } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
 import { first, type Queries, readQuery, storedInteger } from "./connection.ts";
 import { readEnrollments } from "./enrollment-records.ts";
+import { publicationOf } from "./publication.ts";
 import { hostPartition, parseStoredJson } from "./records.ts";
 
 const DAY_MS = 86_400_000;
@@ -40,6 +39,7 @@ export interface HostUse {
   readonly slots: number;
   readonly busyNow: number | null;
   readonly usableSlots: number | null;
+  readonly availableSlots: number | null;
   readonly limitedBy: string | null;
   readonly reportedAtMs: number | null;
   readonly day: UsePeriod;
@@ -55,6 +55,8 @@ export interface AccountUse {
 
 interface LaunchRow {
   readonly host_id: string;
+  readonly boot: string;
+  readonly status: string;
   readonly terminal: string | null;
   readonly proposed: bigint | number;
   readonly consumed_ms: bigint;
@@ -68,6 +70,7 @@ interface LaunchRow {
 /** One launch reduced to what the figures need. */
 export interface Launch {
   readonly hostId: string;
+  readonly boot?: string;
   readonly model: string | null;
   readonly kind: string;
   readonly result: string;
@@ -92,17 +95,22 @@ function launchOf(row: LaunchRow, nowMs: number): Launch {
     typeof evidence.startedAtMs === "number" ? evidence.startedAtMs : consumed;
   const exited = evidence.appliedProof?.exitedAtMs;
   const open = row.terminal === null;
+  const proposed = Number(row.proposed) > 0;
+  const running = open && !proposed && row.status === "running";
   return {
     hostId: row.host_id,
+    boot: row.boot,
     model: row.line_model ?? row.run_model,
     kind: keyOf(row.stage, "unknown"),
     result: open
-      ? Number(row.proposed) > 0
-        ? "waiting"
-        : "running"
+      ? proposed
+        ? "finished"
+        : running
+          ? "running"
+          : "pending"
       : keyOf(row.terminal, "other"),
     startMs,
-    endMs: typeof exited === "number" ? exited : open ? nowMs : undefined,
+    endMs: typeof exited === "number" ? exited : running ? nowMs : undefined,
     tokens: row.tokens === null ? undefined : Number(row.tokens),
   };
 }
@@ -110,10 +118,36 @@ function launchOf(row: LaunchRow, nowMs: number): Launch {
 const overlaps = ({ startMs, endMs }: Launch, fromMs: number, nowMs: number) =>
   (endMs ?? startMs) >= fromMs && startMs <= nowMs;
 
+interface CapacitySpan {
+  readonly boot: string;
+  readonly start: number;
+  readonly end: number;
+  readonly slots: number;
+  readonly busy: number;
+}
+
+function observedTime(
+  spans: readonly CapacitySpan[],
+  fromMs: number,
+  toMs: number,
+  field?: "slots" | "busy",
+  boot?: string,
+): number {
+  let time = 0;
+  for (const span of spans) {
+    if (span.start >= toMs) break;
+    if (boot !== undefined && span.boot !== boot) continue;
+    time +=
+      Math.max(0, Math.min(toMs, span.end) - Math.max(fromMs, span.start)) *
+      (field === undefined ? 1 : span[field]);
+  }
+  return time;
+}
+
 /** The busy time of launches inside [fromMs, nowMs], with the slot time there was. */
 export function periodOf(
   launches: readonly Launch[],
-  slots: number,
+  capacity: number | readonly CapacitySpan[],
   fromMs: number,
   nowMs: number,
 ): UsePeriod {
@@ -125,13 +159,22 @@ export function periodOf(
     const { startMs, endMs } = launch;
     count += 1;
     if (endMs === undefined) unmeasured += 1;
-    else
-      busyMs += Math.max(0, Math.min(endMs, nowMs) - Math.max(startMs, fromMs));
+    else {
+      const start = Math.max(startMs, fromMs);
+      const end = Math.min(endMs, nowMs);
+      busyMs +=
+        typeof capacity === "number"
+          ? Math.max(0, end - start)
+          : observedTime(capacity, start, end, undefined, launch.boot);
+    }
   }
   return {
     sinceMs: fromMs,
     busyMs: Math.round(busyMs),
-    slotMs: Math.max(0, slots * (nowMs - fromMs)),
+    slotMs:
+      typeof capacity === "number"
+        ? Math.max(0, capacity * (nowMs - fromMs))
+        : observedTime(capacity, fromMs, nowMs, "slots"),
     launches: count,
     unmeasured,
   };
@@ -146,15 +189,15 @@ const tally = (values: readonly string[]) => {
 function modelUse(
   model: string | null,
   own: readonly Launch[],
-  slots: number,
+  capacity: number | readonly CapacitySpan[],
   since: { readonly dayMs: number; readonly weekMs: number },
   nowMs: number,
 ): ModelUse {
   const counted = own.filter((launch) => launch.tokens !== undefined);
   return {
     model,
-    day: periodOf(own, slots, since.dayMs, nowMs),
-    week: periodOf(own, slots, since.weekMs, nowMs),
+    day: periodOf(own, capacity, since.dayMs, nowMs),
+    week: periodOf(own, capacity, since.weekMs, nowMs),
     kinds: tally(own.map((launch) => launch.kind)),
     results: tally(own.map((launch) => launch.result)),
     tokens: counted.reduce((sum, launch) => sum + (launch.tokens ?? 0), 0),
@@ -166,7 +209,7 @@ function modelUse(
  * `MAX_MODELS` the least busy models share one row that says how many. */
 export function modelsOf(
   launches: readonly Launch[],
-  slots: number,
+  capacity: number | readonly CapacitySpan[],
   since: { readonly dayMs: number; readonly weekMs: number },
   nowMs: number,
 ): ModelUse[] {
@@ -176,7 +219,7 @@ export function modelsOf(
   const groups = [...Map.groupBy(inWeek, (launch) => launch.model)]
     .map(([model, own]) => ({
       own,
-      use: modelUse(model, own, slots, since, nowMs),
+      use: modelUse(model, own, capacity, since, nowMs),
     }))
     .sort((a, b) => b.use.week.busyMs - a.use.week.busyMs);
   if (groups.length <= MAX_MODELS) return groups.map(({ use }) => use);
@@ -186,7 +229,7 @@ export function modelsOf(
     modelUse(
       `${rest.length} other models`,
       rest.flatMap(({ own }) => own),
-      slots,
+      capacity,
       since,
       nowMs,
     ),
@@ -196,8 +239,8 @@ export function modelsOf(
 function launches(read: Queries, sinceMs: number, nowMs: number): Launch[] {
   return read
     .all<LaunchRow>(sql`
-    SELECT a.host_id, a.terminal, a.proposal IS NOT NULL AS proposed,
-      e.consumed_ms, e.evidence,
+    SELECT a.host_id, a.boot, a.terminal, a.proposal IS NOT NULL AS proposed,
+      e.status, e.consumed_ms, e.evidence,
       (SELECT t.model FROM observation o JOIN token_line t USING(p,source,event_id,revision)
         WHERE o.p=e.p AND o.work_id=e.work_id AND o.attempt_no=e.attempt_no
         ORDER BY o.observed_ms DESC, t.ordinal LIMIT 1) AS line_model,
@@ -227,16 +270,38 @@ function launches(read: Queries, sinceMs: number, nowMs: number): Launch[] {
 
 type Status = HostStatusRequest["payload"];
 
-/** When the host first reported, as far back as the Hub keeps its reports. */
-function firstReport(read: Queries, hostId: string): number | undefined {
-  const at = first<{ at: bigint | null }>(
-    read,
-    sql`SELECT min(observed_ms) AS at FROM observation
-      WHERE p=${hostPartition(hostId)} AND source='host-status'`,
-  )?.at;
-  return at === null || at === undefined
-    ? undefined
-    : storedInteger(at, "first host status time");
+/** Only adjacent reports from the same incarnation establish slot time. */
+function capacityHistory(
+  read: Queries,
+  hostId: string,
+  since: number,
+  nowMs: number,
+) {
+  const rows = read.all<{
+    at: bigint;
+    boot: string;
+    slots: bigint | null;
+    busy: bigint;
+  }>(sql`
+    SELECT o.observed_ms AS at, o.event_id AS boot,
+      min(COALESCE(json_extract(o.details,'$.payload.totalSlots'), enrolled), enrolled) AS slots,
+      json_extract(o.details,'$.payload.activeAttempts') AS busy
+    FROM (SELECT o.*, o.rowid AS sequence,
+      (SELECT json_extract(e.body,'$.totalSlots') FROM event_record e
+        WHERE e.p='directory' AND e.family='enrollment' AND e.entity=${hostId}
+          AND e.occurred_ms<=o.observed_ms ORDER BY e.revision DESC LIMIT 1) AS enrolled
+      FROM observation o WHERE o.p=${hostPartition(hostId)} AND o.source='host-status'
+        AND o.observed_ms BETWEEN ${since - FRESH_MS} AND ${nowMs}) o
+    ORDER BY o.observed_ms,o.sequence`);
+  return rows.flatMap(({ at, boot, slots, busy }, index): CapacitySpan[] => {
+    const next = rows[index + 1];
+    if (!next || next.boot !== boot || slots === null) return [];
+    const start = Number(at);
+    const end = Number(next.at);
+    return end > start && end - start <= FRESH_MS
+      ? [{ boot, start, end, slots: Number(slots), busy: Number(busy) }]
+      : [];
+  });
 }
 
 function newestStatus(read: Queries, hostId: string, boot: string) {
@@ -253,6 +318,7 @@ function newestStatus(read: Queries, hostId: string, boot: string) {
     atMs: storedInteger(row.observed_ms, "host status time"),
     busyNow: payload.activeAttempts,
     usableSlots: payload.usableSlots ?? null,
+    availableSlots: payload.availableSlots,
     limitedBy: payload.limitedBy ?? null,
     totalSlots: payload.totalSlots,
   };
@@ -260,6 +326,30 @@ function newestStatus(read: Queries, hostId: string, boot: string) {
 
 function count(read: Queries, query: ReturnType<typeof sql>, field: string) {
   return storedInteger(first<{ n: bigint }>(read, query)?.n ?? 0n, field);
+}
+
+function waitingForApproval(read: Queries, nowMs: number): number {
+  return read
+    .all<{
+      work_id: string;
+      attempt_no: bigint;
+      generation: bigint;
+      proposal: string;
+    }>(
+      sql`SELECT work_id,attempt_no,generation,proposal FROM attempt WHERE p='work'
+      AND terminal IS NULL AND proposal IS NOT NULL`,
+    )
+    .filter(({ work_id, attempt_no, generation, proposal }) => {
+      const publication = publicationOf(
+        read,
+        work_id,
+        Number(attempt_no),
+        proposal,
+        nowMs,
+        Number(generation),
+      );
+      return publication?.state === "waiting" && !publication.approvedBy;
+    }).length;
 }
 
 export function accountUseOperations(read: Queries) {
@@ -281,25 +371,32 @@ export function accountUseOperations(read: Queries) {
             const status = newestStatus(read, hostId, boot);
             const fresh =
               status && nowMs - status.atMs <= FRESH_MS ? status : undefined;
-            const slots = status?.totalSlots ?? totalSlots;
+            const slots = Math.min(
+              status?.totalSlots ?? totalSlots,
+              totalSlots,
+            );
             const own = byHost.get(hostId) ?? [];
-            // Slot time counts from the host's first report the Hub keeps.
-            const keptFromMs = firstReport(read, hostId) ?? nowMs;
             const since = {
-              dayMs: Math.min(nowMs, Math.max(nowMs - DAY_MS, keptFromMs)),
-              weekMs: Math.min(nowMs, Math.max(nowMs - WEEK_MS, keptFromMs)),
+              dayMs: Math.max(0, nowMs - DAY_MS),
+              weekMs: Math.max(0, nowMs - WEEK_MS),
             };
+            const history = capacityHistory(read, hostId, since.weekMs, nowMs);
+            const observed = (from: number) => ({
+              ...periodOf(own, history, from, nowMs),
+              busyMs: observedTime(history, from, nowMs, "busy"),
+            });
             return {
               hostId,
               label,
               slots,
               busyNow: fresh?.busyNow ?? null,
               usableSlots: fresh?.usableSlots ?? null,
+              availableSlots: fresh?.availableSlots ?? null,
               limitedBy: fresh?.limitedBy ?? null,
               reportedAtMs: status?.atMs ?? null,
-              day: periodOf(own, slots, since.dayMs, nowMs),
-              week: periodOf(own, slots, since.weekMs, nowMs),
-              models: modelsOf(own, slots, since, nowMs),
+              day: observed(since.dayMs),
+              week: observed(since.weekMs),
+              models: modelsOf(own, history, since, nowMs),
             };
           });
         return {
@@ -310,12 +407,7 @@ export function accountUseOperations(read: Queries) {
               AND json_extract(eligibility,'$.waitingForHost')=1`,
             "work waiting for a host",
           ),
-          waitingForApproval: count(
-            read,
-            sql`SELECT count(*) AS n FROM attempt WHERE p='work'
-              AND terminal IS NULL AND proposal IS NOT NULL`,
-            "results waiting for approval",
-          ),
+          waitingForApproval: waitingForApproval(read, nowMs),
         };
       });
     },

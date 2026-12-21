@@ -167,7 +167,7 @@ test("health.use reads the Hub's launches for whole-fleet viewers only", async (
       frame("host.status", {
         hostSampleSeq,
         sampledAtMs: scratch.clock.now(),
-        totalSlots: 2,
+        totalSlots: 5,
         availableSlots: 1,
         activeAttempts: 1,
         degraded: false,
@@ -183,18 +183,26 @@ test("health.use reads the Hub's launches for whole-fleet viewers only", async (
     );
   }
   const use = hub.hub.accountUse(nowMs);
-  expect(use.waitingForApproval).toBe(1);
+  expect(use.waitingForApproval).toBe(0);
   expect(use.hosts).toHaveLength(1);
   expect(use.hosts[0]).toMatchObject({
     hostId: enrollment.hostId,
-    slots: 2,
+    slots: 4,
     busyNow: null,
-    day: { busyMs: HOUR / 2, slotMs: 2 * DAY, launches: 1, unmeasured: 0 },
-    week: { sinceMs: nowMs - 2 * DAY, slotMs: 4 * DAY },
-    models: [{ model: null, results: { waiting: 1 }, kinds: { unknown: 1 } }],
+    day: { busyMs: 0, slotMs: 0, launches: 1, unmeasured: 1 },
+    week: { slotMs: 0 },
+    models: [{ model: null, results: { finished: 1 }, kinds: { unknown: 1 } }],
   });
   expect((await report(2)).status).toBe(200);
   expect(hub.hub.accountUse(nowMs).hosts[0]?.busyNow).toBe(1);
+  {
+    using db = new Database(hub.config.databasePath, { readwrite: true });
+    db.run("UPDATE attempt SET proposal=? WHERE work_id=?", [
+      JSON.stringify({ approvalId: "a".repeat(24) }),
+      lease.workId,
+    ]);
+  }
+  expect(hub.hub.accountUse(nowMs).waitingForApproval).toBe(1);
 
   const ask = async () => {
     const res = await fetch(`${hub.listeners.feed?.origin}${HEALTH_USE_PATH}`, {
@@ -224,4 +232,51 @@ test("health.use reads the Hub's launches for whole-fleet viewers only", async (
   expect(whole.body.payload.hosts.map(({ hostId }) => hostId)).toEqual([
     enrollment.hostId,
   ]);
+});
+
+test("history measures reported occupancy across slot changes and skips silence and restarts", async () => {
+  await using setup = await attemptOnHub();
+  const { hub, enrollment, scratch } = setup;
+  const nowMs = scratch.clock.now();
+  const minute = 60_000;
+  using db = new Database(hub.config.databasePath, { readwrite: true });
+  db.run("UPDATE event_record SET occurred_ms=? WHERE family='enrollment'", [
+    nowMs - 21 * minute,
+  ]);
+  const record = db.prepare(`INSERT INTO observation
+    (p, source, event_id, revision, binding, observed_ms, coverage, details)
+    VALUES (?, 'host-status', ?, ?, ?, ?, 'complete', ?)`);
+  const put = (
+    ago: number,
+    boot: string,
+    revision: number,
+    totalSlots: number,
+    activeAttempts: number,
+  ) =>
+    record.run(
+      `host:${enrollment.hostId}`,
+      boot,
+      revision,
+      boot,
+      nowMs - ago * minute,
+      JSON.stringify({
+        payload: {
+          totalSlots,
+          activeAttempts,
+          availableSlots: totalSlots - activeAttempts,
+        },
+      }),
+    );
+  put(20, "old", 1, 1, 1);
+  put(19, "old", 2, 2, 0);
+  put(18, "old", 3, 2, 0);
+  put(17, enrollment.incarnation, 1, 4, 0);
+  put(2, enrollment.incarnation, 2, 5, 2);
+  put(1, enrollment.incarnation, 3, 5, 1);
+  expect(hub.hub.accountUse(nowMs).hosts[0]).toMatchObject({
+    slots: 4,
+    busyNow: 1,
+    day: { busyMs: 3 * minute, slotMs: 7 * minute },
+    week: { busyMs: 3 * minute, slotMs: 7 * minute },
+  });
 });

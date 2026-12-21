@@ -58,6 +58,7 @@ const HOST = closed({
   /** From the host's newest report; null when it has sent none. */
   busyNow: nullable(safeInt(0, 200)),
   usableSlots: nullable(safeInt(0, 200)),
+  availableSlots: nullable(safeInt(0, 200)),
   limitedBy: nullable(boundedString(1, 64)),
   reportedAtMs: nullable(safeInt(0)),
   day: PERIOD,
