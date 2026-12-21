@@ -68,24 +68,40 @@ function defaultChannel(name: string): BadgeChannelLike | undefined {
   return channel;
 }
 
-function parsePeerMessage(
-  data: unknown,
-): { readonly scopeKey: string; readonly count: number } | undefined {
+function parsePeerMessage(data: unknown):
+  | {
+      readonly scopeKey: string;
+      readonly count: number;
+      readonly streamSeq?: number;
+    }
+  | undefined {
   if (typeof data !== "object" || data === null) return undefined;
   const record = data as {
     type?: unknown;
     scopeKey?: unknown;
     count?: unknown;
+    streamSeq?: unknown;
   };
   if (record.type !== "ready-count") return undefined;
   if (typeof record.scopeKey !== "string" || record.scopeKey.length === 0)
     return undefined;
   if (typeof record.count !== "number" || !Number.isFinite(record.count))
     return undefined;
+  const streamSeq =
+    typeof record.streamSeq === "number" && Number.isFinite(record.streamSeq)
+      ? record.streamSeq
+      : undefined;
   return {
     scopeKey: record.scopeKey,
     count: normalizeReadyCount(record.count),
+    ...(streamSeq === undefined ? {} : { streamSeq }),
   };
+}
+
+function finiteSeq(streamSeq: number | undefined): number | undefined {
+  return typeof streamSeq === "number" && Number.isFinite(streamSeq)
+    ? streamSeq
+    : undefined;
 }
 
 /**
@@ -101,6 +117,9 @@ export class ReadyBadge {
   readonly #channel: BadgeChannelLike | undefined;
   #scopeKey: string | undefined;
   #count: number | undefined;
+  #appliedSeq: number | undefined;
+  #localCount: number | undefined;
+  #localSeq: number | undefined;
 
   constructor(env: ReadyBadgeEnv = {}) {
     this.#doc =
@@ -118,6 +137,14 @@ export class ReadyBadge {
       const peer = parsePeerMessage(event.data);
       if (!peer || this.#scopeKey === undefined) return;
       if (peer.scopeKey !== this.#scopeKey) return;
+      if (
+        peer.streamSeq !== undefined &&
+        this.#appliedSeq !== undefined &&
+        peer.streamSeq < this.#appliedSeq
+      ) {
+        return;
+      }
+      if (peer.streamSeq !== undefined) this.#appliedSeq = peer.streamSeq;
       this.#apply(peer.count, false, true);
     });
   }
@@ -127,20 +154,40 @@ export class ReadyBadge {
   setScope(scopeKey: string | undefined): void {
     if (this.#scopeKey === scopeKey) return;
     this.#scopeKey = scopeKey;
+    this.#resetTracking();
     if (scopeKey === undefined) this.#apply(0, false, true);
   }
 
   /** Applies the current ready-to-merge count and shares changes with sibling
    * tabs in the same authority scope. Always forwards explicit updates to the
-   * app icon so a delayed background push count is overwritten by live state. */
-  update(ready: number): void {
+   * app icon so a delayed background push count is overwritten by live state.
+   * Ignores repaints whose own feed sequence is older than a peer's update or
+   * whose local state did not change after a peer updated the badge. */
+  update(ready: number, streamSeq?: number): void {
     if (this.#scopeKey === undefined) return;
-    this.#apply(normalizeReadyCount(ready), true, true);
+    const count = normalizeReadyCount(ready);
+    const seq = finiteSeq(streamSeq);
+    const localUnchanged = this.#localCount === count && this.#localSeq === seq;
+    if (
+      seq !== undefined &&
+      this.#appliedSeq !== undefined &&
+      seq < this.#appliedSeq
+    ) {
+      this.#localCount = count;
+      this.#localSeq = seq;
+      return;
+    }
+    if (localUnchanged && this.#count !== count) return;
+    this.#localCount = count;
+    this.#localSeq = seq;
+    if (seq !== undefined) this.#appliedSeq = seq;
+    this.#apply(count, !localUnchanged, true, seq);
   }
 
   /** Unconditionally clears the page title prefix and app icon badge (even if
    * a background service worker push previously set a non-zero badge). */
   clear(broadcast = false): void {
+    this.#resetTracking();
     this.#apply(0, broadcast && this.#scopeKey !== undefined, true);
   }
 
@@ -148,7 +195,18 @@ export class ReadyBadge {
     this.#channel?.close();
   }
 
-  #apply(count: number, broadcast: boolean, forceBadge: boolean): void {
+  #resetTracking(): void {
+    this.#appliedSeq = undefined;
+    this.#localCount = undefined;
+    this.#localSeq = undefined;
+  }
+
+  #apply(
+    count: number,
+    broadcast: boolean,
+    forceBadge: boolean,
+    streamSeq?: number,
+  ): void {
     const changed = this.#count !== count;
     this.#count = count;
     if (this.#doc) {
@@ -162,6 +220,7 @@ export class ReadyBadge {
           type: "ready-count",
           scopeKey: this.#scopeKey,
           count,
+          ...(streamSeq === undefined ? {} : { streamSeq }),
         });
       } catch {
         // Ignore closed or restricted BroadcastChannel instances.

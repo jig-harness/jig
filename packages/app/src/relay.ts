@@ -308,7 +308,7 @@ function mountRelay(
     badge.setScope(
       `${auth.instanceId}\0${auth.principalId}\0${auth.scopeDigest}`,
     );
-    if (state.view) badge.update(ready);
+    if (state.view) badge.update(ready, state.view.streamSeq);
     else if (state.phase === "unavailable") badge.clear(false);
   }
 
