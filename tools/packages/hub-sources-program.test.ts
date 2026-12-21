@@ -211,7 +211,7 @@ test.skipIf(!postgres)(
       await using apis = await openSources(config.instanceId);
       const sources = sourcesConfig(cwd, apis.registry);
       const { github, linear } = sources;
-      const anchor = await provisionAnchor(postgres ?? "");
+      await using anchor = await provisionAnchor(postgres ?? "");
       writeFileSync(config.recoveryUrlFile, anchor.writer);
       writeFileSync(config.recoveryOperatorUrlFile, anchor.operator);
       run("provision", { sources });
@@ -460,7 +460,7 @@ test.skipIf(!postgres)(
         // This reads the work that a delivery made known.
         apis.openPulls([]);
         const overrides = { sources: sourcesConfig(cwd, apis.registry) };
-        const anchor = await provisionAnchor(postgres ?? "");
+        await using anchor = await provisionAnchor(postgres ?? "");
         writeFileSync(config.recoveryUrlFile, anchor.writer);
         writeFileSync(config.recoveryOperatorUrlFile, anchor.operator);
         run("provision", overrides);
@@ -677,7 +677,7 @@ test.skipIf(!postgres)(
         ...baseSources,
         github: { ...baseSources.github, app: { id: "42", privateKeyFile } },
       };
-      const anchor = await provisionAnchor(postgres ?? "");
+      await using anchor = await provisionAnchor(postgres ?? "");
       writeFileSync(config.recoveryUrlFile, anchor.writer);
       writeFileSync(config.recoveryOperatorUrlFile, anchor.operator);
       run("provision", { sources });
@@ -934,7 +934,7 @@ test.skipIf(!postgres)(
       // Nobody can read pull 6: its answer is about another one.
       apis.openPulls([6, 7]);
       const sources = sourcesConfig(cwd, apis.registry);
-      const anchor = await provisionAnchor(postgres ?? "");
+      await using anchor = await provisionAnchor(postgres ?? "");
       writeFileSync(config.recoveryUrlFile, anchor.writer);
       writeFileSync(config.recoveryOperatorUrlFile, anchor.operator);
       run("provision", { sources });
