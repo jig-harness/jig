@@ -102,7 +102,7 @@ export async function pushPrepared(
     pushEffect(claim, prepared, patchDigest, decision),
     `Pushing ${branch}`,
     async () => {
-      if (sent || (await observePush(git, prepared, now))) return;
+      if ((round && sent) || (await observePush(git, prepared, now))) return;
       if (round) await check();
       else if (decision) await checkApprovedBase(claim, prepared, options);
     },
