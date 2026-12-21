@@ -544,7 +544,6 @@ test("the command names each reason not to offer, and records nothing then", asy
   const [only] = enrollments();
   if (!only) throw new Error("the host is enrolled");
   for (const [code, hosts] of [
-    ["several-hosts", [only, only]],
     ["no-host", [{ ...only, role: "integration" }]],
     ["no-host", [{ ...only, status: "revoked" }]],
     ["no-host", [{ ...only, grantExpiresAtMs: 1 }]],

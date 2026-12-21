@@ -966,3 +966,17 @@ Complete CLI exit-code table (`jig hub * --json` / `--jsonl`):
 - **Transport / Route & Proof:** `POST /feed/work/publication/show` (`feed`/`auth`).
 - **Limits, Timeouts & Retries:** 2s deadline. Safe to read again after a feed update or decision.
 - **Coded failure modes:** `invalid-request`, `unauthorized`, `outside-scope`, `not-found`, `grant-stale`, `recovery-paused`, `internal-defect`.
+
+### `OP-VIEW-21` — `work.dispatch` (`v: 1`)
+
+- **Disposition / Scope:** `new` · `cutover`
+- **Owner:** `hub`
+- **Sender → Recipient / Audience:** Dashboard app → Hub · `feed` or `auth`
+- **Hub instance / Subject:** Listener-bound `instanceId` · one open GitHub issue as work
+- **Permission:** A human dashboard principal with scoped `work.operate` and `work.read` covering the issue's repository. A bearer credential cannot dispatch.
+- **Preconditions:** Exact `Origin` and `X-Jig-Csrf`. The issue's `expectedEvidenceRevision` matches the Hub's current revision, the Hub is not in recovery quarantine, no hold (`work.hold`, `work.stop`, or `jig:hold`), open blocker, active offer, open attempt, completion, published pull request, or exhausted attempt budget blocks the issue, and one eligible host is enrolled for its repository.
+- **State transition / Durable decision point:** Checks replay for `(principalId, OP-VIEW-21, idempotencyKey)` first so retries return the original `request.recorded` receipt and never create a second offer. Serializes on the Hub's offer turn (`inTurn`) and atomically records one pickup offer, its `work.offered` host-feed event, and the keyed replay receipt in the work partition. Uses already-committed trusted issue evidence and the last known repository base when the Hub's GitHub read budget is exhausted so no GitHub read is spent waiting. Relay sends this command first and adds `jig:hub-pickup` on GitHub second (`ADR-0023` v1.2, `ADR-0019` v1.3).
+- **Allowed effects:** One pickup offer on the enrolled host's feed. No forge write is performed by the Hub and no new credential is stored in the browser.
+- **Transport / Route & Proof:** `POST /feed/work/dispatch` (`feed`/`auth`).
+- **Limits, Timeouts & Retries:** 4 KiB request, 10s deadline. Safe retry with the same `idempotencyKey`.
+- **Coded failure modes:** `invalid-request`, `unauthorized`, `csrf-failed`, `outside-scope`, `grant-stale`, `not-found`, `stale-revision`, `work-stopped`, `effect-forbidden`, `exclusivity-held`, `attempt-closed`, `budget-exhausted`, `key-reused`, `quarantine-active`, `dependency-unavailable`, `rate-limited`, `hub-busy`, `recovery-paused`, `deadline-passed`, `internal-defect`.

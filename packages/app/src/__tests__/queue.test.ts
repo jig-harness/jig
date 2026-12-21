@@ -108,6 +108,19 @@ test("the pickup label queues a GitHub issue until its work has begun", () => {
   expect(queued(ready)).toBe(false);
 });
 
+test("an issue the Hub offered is queued before its label is there", () => {
+  const offered = issue(1, { state: "queued", issueLabels: [] });
+  for (const label of [LABEL, undefined])
+    for (const capabilities of [["work.read"], ["work.read", "work.operate"]]) {
+      const state = stateOf([offered], label);
+      const authority = { ...state.authority, capabilities };
+      expect(queueItems({ ...state, authority } as LiveState)).toHaveLength(1);
+    }
+  expect(
+    queueItems(stateOf([issue(1, { state: "running", issueLabels: [] })])),
+  ).toEqual([]);
+});
+
 test("another tracker says itself which issues are queued", () => {
   const other = issue(1, { workId: "linear-1", issueLabels: [] });
   const queued = (facts: Partial<ViewerRowUpdate>) =>

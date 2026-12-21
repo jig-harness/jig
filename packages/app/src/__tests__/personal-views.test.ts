@@ -259,7 +259,7 @@ test("Work offers dispatch beside a ready issue and names what blocks another", 
   fixture.rows(done, issue, blocked);
   const actions = new WorkActions(fixture.viewer, fixture.writes);
   actions.update(fixture.state, blocked);
-  expect(find(actions.root, "Dispatch")?.disabled).toBe(true);
+  expect(find(actions.root, "Dispatch")).toBeUndefined();
   expect(actions.root.textContent).toContain("Blocked by 7.");
   actions.update(fixture.state, issue);
   press(actions.root, "Dispatch");
@@ -457,6 +457,30 @@ test("a Hub that is recovering is named as the reason a request fails", async ()
   expect(text).toContain("the Hub takes no changes while it recovers");
   expect(text).toContain("It is never recorded twice.");
   expect(text).not.toContain("did not arrive");
+});
+
+test("the Hub token access menu follows the viewer's grant", async () => {
+  const { viewer, state, set } = await writesFixture();
+  const tokens = new CommandTokens(viewer);
+  const menu = tokens.root.querySelector<HTMLSelectElement>(
+    'select:has(option[value="read"])',
+  );
+  if (!menu) throw new Error("Access menu unavailable");
+  const authority = state.authority;
+  if (!authority) throw new Error("Viewer grant unavailable");
+  tokens.update(state);
+  menu.value = "operate";
+  tokens.update(
+    set({ authority: { ...authority, capabilities: ["work.read"] } }),
+  );
+  expect([...menu.options].map(({ value }) => value)).toEqual(["read"]);
+  expect(menu.value).toBe("read");
+  tokens.update(set({ authority }));
+  expect([...menu.options].map(({ value }) => value)).toEqual([
+    "read",
+    "operate",
+  ]);
+  tokens.dispose();
 });
 
 test("a Hub token lost in transit is found and revoked, never issued again", async () => {

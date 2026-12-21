@@ -116,6 +116,7 @@ Every operation entry in the sub-chapters specifies these mandatory fields:
 | `OP-VIEW-18` | `merge.show` | `new` | `later` | `read-idempotent` | App → Hub | `POST /feed/merge/show` (`feed`/`auth`) |
 | `OP-VIEW-19` | `work.publication.decide` | `new` | `cutover` | `keyed-replay` | App → Hub | `POST /feed/work/publication/decide` (`feed`/`auth`) |
 | `OP-VIEW-20` | `work.publication.show` | `new` | `cutover` | `read-idempotent` | App → Hub | `POST /feed/work/publication/show` (`feed`/`auth`) |
+| `OP-VIEW-21` | `work.dispatch` | `new` | `cutover` | `keyed-replay` | App → Hub | `POST /feed/work/dispatch` (`feed`/`auth`) |
 
 Repair-round publication binds the prepared patch and replies to the round's
 pull request, head and base. The viewer sees the round's assigned threads or

@@ -4,10 +4,12 @@ import { strict as assert } from "node:assert";
 import { randomBytes } from "node:crypto";
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
+import { LAPSE_GRACE_MS } from "../../packages/hub/src/storage/lapse.ts";
 import { effectDigest } from "../../packages/protocol/src/effect-journal.ts";
 import type { PublishEffect } from "../../packages/dispatcher/src/publisher/effects.ts";
 import {
   attemptOnHub,
+  launch,
   opened,
   PATCH,
   pullRequest,
@@ -386,6 +388,35 @@ test("a round needs a read after the one that the round before began from", asyn
   expect(on.due()).toEqual([]);
   await on.read({ "thread-1": 1 });
   expect(on.due()).toEqual([ROUND]);
+});
+
+test("a round whose host went away lapses and is offered again, its launch left open", async () => {
+  await using on = await pullOnHub();
+  const store = on.hub.hub;
+  await on.read({ "thread-1": 1 });
+  // Before the first round, the host is the one that opened the pull request.
+  expect(store.lastHostOf(ROUND)).toBe(on.enrollment.hostId);
+  expect(await on.offer()).toMatchObject({ ok: true });
+  const lease = await on.claim();
+  assert(typeof lease === "object", String(lease));
+  expect(
+    await on.ledger.perform(
+      lease,
+      { ...launch, target: { ...launch.target, workflow: "review.respond" } },
+      async () => {
+        throw new Error("the host stopped");
+      },
+    ),
+  ).toMatchObject({ state: "uncertain" });
+  on.scratch.advance(600_000 + LAPSE_GRACE_MS);
+  expect(await store.lapseAttempts()).toMatchObject({
+    ok: true,
+    value: [{ workId: ROUND, attempt: 1 }],
+  });
+  await on.read({ "thread-1": 1 });
+  expect(on.due()).toEqual([ROUND]);
+  expect(await on.offer()).toMatchObject({ ok: true });
+  expect(await on.claim()).toMatchObject({ attempt: 2 });
 });
 
 test("a held pull request gets no round", async () => {
