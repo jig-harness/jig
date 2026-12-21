@@ -326,6 +326,10 @@ const ENTRY_CHECKS: ((entry: Entry) => string | null)[] = [
   (e) =>
     e.type === "list" && !validItems(e.items) ? "a list needs items" : null,
   (e) =>
+    e.type !== "list" && e.items !== undefined
+      ? "items belong to a list field"
+      : null,
+  (e) =>
     e.exists !== undefined &&
     e.exists !== "required" &&
     e.exists !== "expected" &&

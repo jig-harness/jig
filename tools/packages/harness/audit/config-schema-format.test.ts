@@ -114,6 +114,15 @@ describe("the schema's own format", () => {
       ).toEqual([expect.stringContaining("must be a number ≥ 0 and ≤ 1")]);
   });
 
+  test.each([{ type: "string", min: 0 }, "integer"])(
+    "rejects items on a non-list field (%j)",
+    (items) => {
+      expect(() => parseSchema(withField({ type: "string", items }))).toThrow(
+        "config schema: a.b: items belong to a list field",
+      );
+    },
+  );
+
   const incompatibleBounds = [
     ["min", "string"],
     ["max", "string"],
