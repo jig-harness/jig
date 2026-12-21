@@ -209,7 +209,10 @@ async function serve(
     repoIcons,
   } = intake ?? {};
   const rollout = rolloutOptions(config, hubDigest);
-  const pushConfig = pushRuntimeConfig(config.vapidKey);
+  const pushConfig = pushRuntimeConfig(
+    config.vapidKey,
+    config.pushFrontTermDays,
+  );
   using pushStore = openOptionalPushStore(
     storage.databasePath,
     storage.instance.instanceId,
