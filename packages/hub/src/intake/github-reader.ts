@@ -25,15 +25,16 @@ import {
   commitFacts,
   type GithubContext,
   issueFacts,
-  issueLabels,
   pullFacts,
 } from "./github-facts.ts";
 import { baseAt, baseProblem } from "./github-base.ts";
 import { hubMarkOf } from "./github-hub-mark.ts";
+import { readRepositoryIcon } from "./github-repo-icon.ts";
 import {
   failedListedPriority,
   issuePriority,
   issuePriorityError,
+  listedIssue,
   priorityPolicyError,
   readIssuePriority,
 } from "./github-priority.ts";
@@ -96,13 +97,7 @@ import {
   scopeNamespace,
   targetNamespace,
 } from "./targets.ts";
-import {
-  commitSha,
-  instantMs,
-  itemNumber,
-  type Json,
-  stableId,
-} from "./values.ts";
+import { commitSha, itemNumber, type Json, stableId } from "./values.ts";
 
 export type {
   GithubReader,
@@ -697,26 +692,6 @@ async function listItems(
     : unread("incomplete-read");
 }
 
-function listedIssue(
-  node: unknown,
-  rank: ReturnType<typeof issuePriority>,
-  denied: boolean,
-) {
-  const issue = object(node);
-  const number = itemNumber(issue?.number);
-  const updatedAtMs = instantMs(issue?.updatedAt);
-  if (!issue || number === undefined || updatedAtMs === undefined) return [];
-  const priority = denied ? null : rank(issue);
-  return [
-    {
-      itemId: String(number),
-      updatedAtMs,
-      labels: issueLabels(issue) ?? null,
-      ...(priority === undefined ? {} : { priority }),
-    },
-  ];
-}
-
 async function listOpenIssues(
   { pages, repository }: Session,
   cursor: string | null,
@@ -945,6 +920,12 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
       return answer;
     },
     knownBase: (repository) => lastBase.get(baseKey(repository)),
+    async repoIcon(repositoryId, signal) {
+      const repository = byId.get(repositoryId);
+      return repository
+        ? await readRepositoryIcon(open(repository, signal).pages, repository)
+        : unread("outside-scope");
+    },
     async list(partition, scope, cursor, signal, openOnly) {
       const repository = repositoryOf(partition, scopeNamespace(scope));
       return repository

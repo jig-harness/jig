@@ -10,7 +10,7 @@ import {
 } from "./epic-progress.ts";
 import { icon } from "./icons.ts";
 import { priorityMark } from "./record-presentation.ts";
-import { repoIcon, repoName } from "./repo.ts";
+import { type RepoIcons, repoIcon, repoName } from "./repo.ts";
 
 /** A small bar of what is done, under way and to do, and how much is done.
  * Work that was cancelled is no part of it. */
@@ -55,6 +55,7 @@ export class EpicPicker {
   #chosen: string | undefined;
   #counted = false;
   #letter = false;
+  #icons: RepoIcons | undefined;
   #matches: readonly EpicMatch[] = [];
   /** The epic that Enter would pick. */
   #active: string | undefined;
@@ -117,18 +118,21 @@ export class EpicPicker {
     chosen: string,
     counted: boolean,
     letter: boolean,
+    icons?: RepoIcons,
   ): void {
     if (
       epics === this.#epics &&
       chosen === this.#chosen &&
       counted === this.#counted &&
-      letter === this.#letter
+      letter === this.#letter &&
+      icons === this.#icons
     )
       return;
     this.#epics = epics;
     this.#chosen = chosen;
     this.#counted = counted;
     this.#letter = letter;
+    this.#icons = icons;
     this.#showButton();
     if (this.#popup.hidden) return;
     this.#find();
@@ -176,7 +180,7 @@ export class EpicPicker {
 
   #sign({ repoId, own, key }: Epic): (Element | string)[] {
     return [
-      repoId && repoIcon(repoId),
+      repoId && repoIcon(repoId, this.#icons),
       priorityMark(own?.priority, false),
       h("code", "", key),
     ].filter((part) => !!part);
@@ -199,7 +203,7 @@ export class EpicPicker {
         h(
           "span",
           "epic-about",
-          repoId && repoName(repoId, true),
+          repoId && repoName(repoId, true, this.#icons),
           h("code", "", key),
           priorityMark(own?.priority),
         ),

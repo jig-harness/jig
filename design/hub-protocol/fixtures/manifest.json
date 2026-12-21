@@ -1885,6 +1885,20 @@
       "description": "A dashboard dispatch names the issue work ID, expected revision and idempotency key"
     },
     {
+      "path": "accepted/repo-icon-data-url.json",
+      "schemaRef": "viewer.schema.json#/$defs/viewerSnapshotReply",
+      "expect": "accept",
+      "description": "viewer.snapshot reply carrying a bounded base64 SVG data URI in repoIcons"
+    },
+    {
+      "path": "rejected/repo-icon-data-url-external.json",
+      "schemaRef": "viewer.schema.json#/$defs/viewerSnapshotReply",
+      "expect": "reject",
+      "expectedKeywords": ["pattern"],
+      "expectedInstancePath": "/payload/repoIcons/acme~1app",
+      "description": "viewer.snapshot repoIcons rejects external URLs"
+    },
+    {
       "path": "accepted/host-status-usable-slots.json",
       "schemaRef": "host.schema.json#/$defs/hostStatusRequest",
       "expect": "accept",

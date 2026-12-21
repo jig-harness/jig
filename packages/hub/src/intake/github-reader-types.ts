@@ -1,6 +1,7 @@
 import type { SourceTarget } from "../storage/source-model.ts";
 import type { FollowupThreads } from "./github-followup-threads.ts";
 import type { HubMark } from "./github-hub-mark.ts";
+import type { RepoIconResult } from "./github-repo-icon.ts";
 import type {
   GovernedSource,
   ReadOutcome,
@@ -72,4 +73,9 @@ export interface GithubReader extends SourceReader {
   ): Promise<ReadOutcome<ManagedBase>>;
   /** The last verified managed or default branch observed for `repository`. */
   knownBase?(repository: GithubRepository): ManagedBase | undefined;
+  /** Read the repository's visual icon (`repository.icon` or conventional path). */
+  repoIcon?(
+    repositoryId: string,
+    signal?: AbortSignal,
+  ): Promise<ReadOutcome<RepoIconResult>>;
 }

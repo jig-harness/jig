@@ -1,4 +1,8 @@
-import { type ErrorEnvelope, WORK_TIMING_ACCEPT } from "@jig/protocol/contract";
+import {
+  type ErrorEnvelope,
+  VIEWER_ICONS_ACCEPT,
+  WORK_TIMING_ACCEPT,
+} from "@jig/protocol/contract";
 import type { BrowserCalls } from "@jig/protocol/bindings/browser";
 import {
   type AudienceBinding,
@@ -193,6 +197,12 @@ function withRollout({
   };
 }
 
+/** Only the feed's replies may carry icons. */
+const acceptOf = (kind: Route) =>
+  kind === "viewer.snapshot" || kind === "viewer.changes"
+    ? VIEWER_ICONS_ACCEPT
+    : WORK_TIMING_ACCEPT;
+
 export class ViewerProtocol {
   readonly #transport: ViewerTransport;
   readonly #binding: AudienceBinding<ViewerCalls>;
@@ -216,7 +226,7 @@ export class ViewerProtocol {
     const [timeoutMs, responseBytes] = limits[kind];
     const id = `r-${randomHex(16)}`;
     const headers = new Headers({
-      accept: WORK_TIMING_ACCEPT,
+      accept: acceptOf(kind),
       "x-jig-host-capacity-reason": "1",
       "content-type": "application/json",
       traceparent: `00-${randomHex(16)}-${randomHex(8)}-01`,

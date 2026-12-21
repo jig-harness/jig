@@ -55,12 +55,14 @@ import {
   createIssueLister,
   createPullLister,
   createLinearReader,
+  createRepoIconStore,
   createSourceRefresher,
   createWebhookHandlers,
   createWebhookVerifier,
   type EnumeratedScan,
   faultKind,
   type IntakeDefect,
+  type RepoIconStore,
   type SourceSchedule,
   type SourceScope,
   startSourceSchedule,
@@ -136,6 +138,8 @@ export interface SourceIntake {
   /** The operator's commands on the bindings this Hub keeps itself. */
   readonly bindings: SourceBindingCommands;
   readonly budgetHealth: ReturnType<typeof githubSourceBudget>["health"];
+  /** Cached visual icons of configured GitHub repositories, for browser feeds. */
+  readonly repoIcons?: RepoIconStore | undefined;
   /** Start reading. The listeners must be open, so nothing runs for a Hub
    * that could not start. */
   start(): AsyncDisposable;
@@ -417,6 +421,20 @@ function buildLinearSource(
   return { reader, issues };
 }
 
+function optionalRepoIconStore(
+  github: SourcesConfig["github"],
+  githubReader: Parameters<typeof createRepoIconStore>[0]["reader"] | undefined,
+  nowMs: () => number,
+): RepoIconStore | undefined {
+  return github && githubReader
+    ? createRepoIconStore({
+        repositories: github.repositories,
+        reader: githubReader,
+        nowMs,
+      })
+    : undefined;
+}
+
 export function connectSources(options: SourceIntakeOptions): SourceIntake {
   const { config, secrets, instanceId, storage, clock, onDefect } = options;
   const nowMs = clock.wallMs;
@@ -654,6 +672,8 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
       },
     });
 
+  const repoIcons = optionalRepoIconStore(github, githubReader, nowMs);
+
   const appToken = secrets.githubAppToken;
   const app = github?.app;
   const repository = sources.find(
@@ -741,6 +761,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
   return {
     webhook: createWebhookVerifier({ secrets, nowMs }),
     budgetHealth: githubBudget.health,
+    repoIcons,
     followupThreads: githubReader?.followupThreads,
     ...(github === undefined
       ? {}
@@ -810,6 +831,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
         ...(lister ? { lister } : {}),
         ...(linearLister ? { linearLister } : {}),
         ...(pulls ? { pulls } : {}),
+        icons: repoIcons?.lister,
         recover,
       });
       const started = schedule;
