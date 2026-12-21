@@ -28,6 +28,8 @@ export interface Refusal {
   readonly code: RefusalCode;
   readonly reason: string;
   readonly malformedHandIn?: true;
+  /** Authority proof found a target managed by a hub. */
+  readonly managedTarget?: true;
   /** Of a reached limit: when it starts again, or undefined inside when nobody said. */
   readonly limit?: { readonly resetsAtMs: number | undefined };
 }

@@ -179,6 +179,8 @@ export async function openHub(
     readonly serviceWorker?: boolean;
     /** The label that makes this Hub offer an issue by itself. */
     readonly githubPickupLabel?: string;
+    /** The pickup labels that the storage knows from the configuration. */
+    readonly pickupLabels?: readonly string[];
     /** Optional source for direct viewer dispatch (`OP-VIEW-21`). */
     readonly dispatchSource?: IssueSource | (() => IssueSource | undefined);
     /** What Health says of the sources, for a Hub that reads them. */
@@ -200,6 +202,7 @@ export async function openHub(
   const config = {
     databasePath: join(scratch.directory, `${instanceId}.sqlite`),
     instance: { instanceId, generation: 1, manifestDigest: MANIFEST },
+    pickupLabels: options.pickupLabels ?? [],
   };
   provision(config);
   if (!options.quarantine) endFirstStartHold(config.databasePath);

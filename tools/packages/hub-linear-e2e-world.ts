@@ -86,6 +86,7 @@ export async function openE2eWorld(approval: boolean) {
   const scratch = enrollmentScratch({ realTime: true });
   const hub = await openHub(scratch, INSTANCE, {
     repositories: [{ repositoryId: REPO_ID, repoId: REPO }],
+    pickupLabels: ["ready-for-hub"],
   });
   const storage = hub.hub as unknown as RecoveredHubStorage;
   const clock = createScriptedClock({ wallMs: scratch.clock.now() });

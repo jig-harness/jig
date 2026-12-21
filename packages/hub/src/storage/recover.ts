@@ -457,10 +457,25 @@ async function collectReplay(
   return { missing, anchorHeads };
 }
 
-/** Compare the local positions with the independent log and list, in order,
- * what this database misses. It only reads. A rehearsal reads the log under
- * the fence that is still current. */
-async function planReplay(
+interface PlannedEntry {
+  readonly entry: RecoveryEntry;
+  readonly position: SerialPosition;
+}
+
+function walkChain(start: SerialPosition, items: readonly PlannedEntry[]) {
+  let position: SerialPosition = start;
+  for (const { entry, position: decided } of items) {
+    if (
+      decided.serial !== position.serial + 1 ||
+      decided.opId !== position.opId
+    )
+      return { gap: entry, position };
+    position = { serial: decided.serial, opId: entry.opId };
+  }
+  return { gap: undefined, position };
+}
+
+async function readPlanOnce(
   log: HostedRecoveryLog,
   fence: RecoveryFence,
   reason: HubRecoveryOptions["reason"],
@@ -498,21 +513,66 @@ async function planReplay(
     if (oldest) place.at(oldest.entry.partition, oldest.entry.seq);
     throw new RecoveryStopped("restore-required");
   }
-  let position: SerialPosition = start;
-  for (const { entry, position: decided } of missing) {
-    place.at(entry.partition, entry.seq);
-    if (
-      decided.serial !== position.serial + 1 ||
-      decided.opId !== position.opId
-    )
-      throw new RecoveryStopped("history-gap");
-    position = { serial: decided.serial, opId: entry.opId };
+  return { adopted, start, missing, anchorHeads };
+}
+
+/** Compare the local positions with the independent log and list, in order,
+ * what this database misses. It only reads. A rehearsal reads the log under
+ * the fence that is still current. */
+async function planReplay(
+  log: HostedRecoveryLog,
+  fence: RecoveryFence,
+  reason: HubRecoveryOptions["reason"],
+  local: LocalPositions,
+  current: RecoveryFence,
+  place: RecoveryPlace,
+) {
+  const first = await readPlanOnce(log, fence, reason, local, current, place);
+  const checked = walkChain(first.start, first.missing);
+  if (!checked.gap)
+    return {
+      adopted: first.adopted,
+      entries: first.missing.map(({ entry }) => entry),
+      position: checked.position,
+      anchorHeads: first.anchorHeads,
+    };
+  // A fenced recovery cannot race a live writer; reconcile allows at most one
+  // missing decision. Only a restore rehearsal may see a cross-partition gap
+  // from a live Hub writing between partition tail reads.
+  const rehearsing =
+    reason === "restore" &&
+    current.coordinatorFenceToken < fence.coordinatorFenceToken;
+  const cut = first.missing.at(-1)?.position.serial;
+  if (!rehearsing || cut === undefined) {
+    place.at(checked.gap.partition, checked.gap.seq);
+    throw new RecoveryStopped("history-gap");
+  }
+  // Re-read strictly after the first pass. Every decision up to `cut` was
+  // already committed before pass 1 finished, so any gap still present in that
+  // prefix is real log damage rather than concurrent writes across partitions.
+  const second = await readPlanOnce(log, fence, reason, local, current, place);
+  const whole = walkChain(second.start, second.missing);
+  if (!whole.gap)
+    return {
+      adopted: second.adopted,
+      entries: second.missing.map(({ entry }) => entry),
+      position: whole.position,
+      anchorHeads: second.anchorHeads,
+    };
+  const settled = second.missing.filter(
+    ({ position }) => position.serial <= cut,
+  );
+  const bounded = walkChain(second.start, settled);
+  if (bounded.gap || bounded.position.serial !== cut) {
+    const culprit = bounded.gap ?? checked.gap;
+    place.at(culprit.partition, culprit.seq);
+    throw new RecoveryStopped("history-gap");
   }
   return {
-    adopted,
-    entries: missing.map(({ entry }) => entry),
-    position,
-    anchorHeads,
+    adopted: second.adopted,
+    entries: settled.map(({ entry }) => entry),
+    position: bounded.position,
+    anchorHeads: second.anchorHeads,
   };
 }
 
