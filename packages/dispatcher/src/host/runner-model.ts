@@ -1,4 +1,8 @@
 import {
+  CLAUDE_CODE_RUNTIME,
+  CODEX_RUNTIME,
+} from "../../../../plugin/shared/agent-harness/port.ts";
+import {
   familyOf,
   familyOfModel,
 } from "../../../../plugin/shared/model-families.ts";
@@ -6,25 +10,31 @@ import type { Runner } from "./config.ts";
 
 // Providers can wrap an upstream model ID. Versioned vendor IDs include
 // historical forms such as claude-3-5-haiku-20241022.
-const CLAUDE =
-  /^claude-(?:\d+(?:[.-]\d+)*-)?([a-z]+)(?:-\d+(?:[.-]\d+)*)?(?:-latest)?$/;
-const GPT = /^gpt-\d+(?:\.\d+)*-([a-z]+)(?:-\d+(?:-\d+)*)?$/;
-
-function family(runtime: string, model: string, alias?: string) {
-  return familyOfModel(runtime, model) ?? familyOf(runtime, alias ?? model);
-}
+const CLAUDE_MODELS = [
+  CLAUDE_CODE_RUNTIME,
+  /^claude-(?:\d+(?:[.-]\d+)*-)?([a-z]+)(?:-\d+(?:[.-]\d+)*)?(?:-latest)?$/,
+] as const;
+const GPT_MODELS = [
+  CODEX_RUNTIME,
+  /^gpt-\d+(?:\.\d+)*-([a-z]+)(?:-\d+(?:-\d+)*)?$/,
+] as const;
+const MODEL_NAMES = {
+  claude: [CLAUDE_MODELS],
+  codex: [GPT_MODELS],
+  antigravity: [],
+  opencode: [CLAUDE_MODELS, GPT_MODELS],
+};
 
 export function runnerModelTier({ kind, model }: Runner) {
   const id =
     kind === "opencode"
       ? (model.split("#", 1)[0]?.split("/").at(-1) ?? "")
       : model;
-  if (kind === "claude" || kind === "opencode") {
-    const claude = family("claude-code", id, CLAUDE.exec(id)?.[1]);
-    if (claude) return claude.tier;
+  for (const [runtime, versioned] of MODEL_NAMES[kind]) {
+    const alias = versioned.exec(id)?.[1] ?? id;
+    const family = familyOfModel(runtime, id) ?? familyOf(runtime, alias);
+    if (family) return family.tier;
   }
-  if (kind === "codex" || kind === "opencode")
-    return family("codex", id, GPT.exec(id)?.[1])?.tier;
   return undefined;
 }
 
