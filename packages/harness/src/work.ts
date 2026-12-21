@@ -36,6 +36,7 @@ import { newId, type Order, readIncoming, replyBody } from "./protocol.ts";
 import { keepRefusedHandIn, type RefusedHandIn } from "./refused-handin.ts";
 import { resetText } from "./codex-sign-in.ts";
 import {
+  errorName,
   EXIT,
   exitCodeOf,
   limitReached,
@@ -43,7 +44,7 @@ import {
   type Refusal,
   refuse,
 } from "./refusal.ts";
-import { endingOf, now, type Checkpoint, yieldInput } from "./time.ts";
+import { now, type Checkpoint, Stopped, yieldInput } from "./time.ts";
 import {
   isolatedTool,
   readsOnly,
@@ -124,7 +125,12 @@ function pickupPrGuidance(
       );
     return { ok: true, value: guidance };
   } catch (error) {
-    return endingOf(error);
+    if (error instanceof Stopped) return error.ending;
+    // The text only helps to write the pull request: the work starts without it.
+    session.say(
+      `skipped pull-request guidance: it cannot be read (${errorName(error)})`,
+    );
+    return { ok: true, value: undefined };
   }
 }
 

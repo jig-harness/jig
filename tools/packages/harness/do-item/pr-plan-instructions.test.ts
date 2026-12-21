@@ -35,7 +35,10 @@ function gitRun(cwd: string, args: string[]): void {
   expectSpawnExit(r, 0, `git ${args.join(" ")}`);
 }
 
-function writeFiles(root: string, files: Record<string, string>): void {
+function writeFiles(
+  root: string,
+  files: Record<string, string | Buffer>,
+): void {
   for (const [rel, content] of Object.entries(files)) {
     const abs = join(root, rel);
     mkdirSync(join(abs, ".."), { recursive: true });
@@ -170,6 +173,7 @@ describe("do-item pr-plan base-commit templates and pull_requests.instructions",
       "secret.md": "SECRET\n",
       ".github/PULL_REQUEST_TEMPLATE/bug.md": "## Bug\n",
       ".github/PULL_REQUEST_TEMPLATE/feat.md": "## Feature\n",
+      ".github/PULL_REQUEST_TEMPLATE/latin.md": Buffer.from([0x52, 0xe9]),
       ".github/PULL_REQUEST_TEMPLATE/huge.md": `${"h".repeat(PR_GUIDANCE_MAX_BYTES + 10)}\n`,
     });
     mkdirSync(join(repo, "docs"), { recursive: true });
@@ -198,6 +202,10 @@ describe("do-item pr-plan base-commit templates and pull_requests.instructions",
     expect(plan.body.instructions).toBeUndefined();
     expect(plan.warnings.join("\n")).toContain("refused");
     expect(plan.warnings.join("\n")).toContain("huge.md");
+    expect(plan.warnings.join("\n")).toContain("latin.md was refused");
+    expect(plan.warnings).toContain(
+      "pull-request template .github/pull_request_template.md: a symbolic link or submodule is not read",
+    );
 
     // Oversized instructions file at base commit
     gitRun(repo, ["checkout", "-q", "main"]);

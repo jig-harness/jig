@@ -375,6 +375,13 @@ describe("base-commit pull-request guidance", () => {
     ]);
     expect(guidance.instructions).toBeUndefined();
     expect(guidance.refused.join("\n")).toContain("not a regular file");
+    for (const link of [
+      ".github/pull_request_template.md",
+      ".github/PULL_REQUEST_TEMPLATE/linked.md",
+    ])
+      expect(guidance.refused).toContain(
+        `${link}: a symbolic link or submodule is not read`,
+      );
 
     const prompt = pickupPrompt(baseSha, guidance);
     expect(prompt).not.toContain("SECRET CONTENT");
@@ -397,6 +404,76 @@ describe("base-commit pull-request guidance", () => {
     expect(guidance.templates).toEqual([]);
     expect(guidance.instructions).toBeUndefined();
     expect(guidance.refused.join("\n")).toContain("path inside the repository");
+    expect(guidance.refused).toContain(
+      ".github: a symbolic link or submodule is not read",
+    );
+  });
+
+  test("refuses a submodule in the template's place, and says why when the base cannot be read", () => {
+    const repo = initRepo();
+    writeFiles(repo, { "README.md": "hello\n" });
+    const linked = commitAll(repo, "linked commit");
+    const place = "docs/PULL_REQUEST_TEMPLATE";
+    git(repo, [
+      "update-index",
+      "--add",
+      "--cacheinfo",
+      `160000,${linked},${place}`,
+    ]);
+    git(repo, ["commit", "-q", "-m", "submodule"]);
+    const objects = new GitObjects(join(repo, ".git"));
+    const guidance = readBasePrGuidance(
+      objects,
+      git(repo, ["rev-parse", "HEAD"]),
+    );
+    expect(guidance.templates).toEqual([]);
+    expect(guidance.refused).toEqual([
+      `${place}: a symbolic link or submodule is not read`,
+    ]);
+
+    const missing = "a".repeat(40);
+    expect(readBasePrGuidance(objects, missing).refused).toEqual([
+      `the base commit ${missing} cannot be read`,
+    ]);
+  });
+
+  test("keeps the template when a setting's value unfolds to more than memory holds", () => {
+    const repo = initRepo();
+    const levels = ["a0: &a0 [x, x, x, x, x, x, x, x, x, x]"];
+    for (let level = 1; level < 9; level += 1)
+      levels.push(
+        `a${level}: &a${level} [${Array(10)
+          .fill(`*a${level - 1}`)
+          .join(", ")}]`,
+      );
+    writeFiles(repo, {
+      ".github/pull_request_template.md": "## Summary\n",
+      ".config/jig.yaml": `${levels.join("\n")}\npull_requests:\n  title_format: *a8\n  issue_link: *a8\n`,
+    });
+    const guidance = readBasePrGuidance(
+      new GitObjects(join(repo, ".git")),
+      commitAll(repo, "aliases"),
+    );
+    expect(guidance.templates).toHaveLength(1);
+    expect(guidance.refused).toEqual([
+      "pull_requests.title_format: invalid value (not text)",
+      "pull_requests.issue_link: invalid value (not text)",
+    ]);
+  });
+
+  test("bounds what the log says about a folder of many files", () => {
+    const repo = initRepo();
+    const files: Record<string, string> = {};
+    for (let i = 0; i < 300; i += 1)
+      files[`.github/PULL_REQUEST_TEMPLATE/${"n".repeat(200)}${i}.md`] = "x\n";
+    writeFiles(repo, files);
+    const { refused } = readBasePrGuidance(
+      new GitObjects(join(repo, ".git")),
+      commitAll(repo, "many files"),
+    );
+    expect(refused).toHaveLength(11);
+    expect(refused.at(-1)).toBe("and 270 more");
+    expect(refused.join("").length).toBeLessThan(4000);
   });
 
   test("gives multi-template selection rules without mixing for a template folder", () => {

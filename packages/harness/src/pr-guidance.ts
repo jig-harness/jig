@@ -4,6 +4,7 @@
 import { isMapping } from "../../../plugin/shared/config-layers.ts";
 import { swallow } from "../../../plugin/shared/errors.ts";
 import {
+  boundedReasons,
   discoverPrTemplates,
   ISSUE_LINKS,
   type IssueLink,
@@ -246,6 +247,12 @@ function checkTitlePatternSize(pattern: string, refused: string[]): boolean {
   return false;
 }
 
+/** Names an invalid setting's value without writing out a nested one: YAML aliases can make that larger than memory. */
+const invalidValue = (raw: unknown): string =>
+  typeof raw === "string"
+    ? `invalid value ${JSON.stringify(raw)}`
+    : "invalid value (not text)";
+
 function readTitleSettings(
   section: Record<string, unknown>,
   refused: string[],
@@ -260,9 +267,7 @@ function readTitleSettings(
       typeof rawFormat !== "string" ||
       !(TITLE_FORMATS as readonly string[]).includes(rawFormat)
     ) {
-      refused.push(
-        `pull_requests.title_format: invalid value ${JSON.stringify(rawFormat)}`,
-      );
+      refused.push(`pull_requests.title_format: ${invalidValue(rawFormat)}`);
       return {};
     }
     titleFormat = rawFormat as TitleFormat;
@@ -299,10 +304,7 @@ function readPrPolicySettings(
       (ISSUE_LINKS as readonly string[]).includes(rawLink)
     )
       issueLink = rawLink as IssueLink;
-    else
-      refused.push(
-        `pull_requests.issue_link: invalid value ${JSON.stringify(rawLink)}`,
-      );
+    else refused.push(`pull_requests.issue_link: ${invalidValue(rawLink)}`);
   }
   if (title.titleFormat === undefined && issueLink === undefined)
     return undefined;
@@ -334,12 +336,15 @@ function loadTemplates(
   refused: string[],
   checkpoint?: Checkpoint,
 ): BasePrTemplate[] {
-  const paths = discoverPrTemplates((dir) => {
-    const treeSha = resolveTreeDir(objects, rootTreeSha, dir, checkpoint);
-    return treeSha === undefined
-      ? null
-      : parseTree(objects, treeSha, checkpoint);
-  });
+  const paths = discoverPrTemplates(
+    (dir) => {
+      const treeSha = resolveTreeDir(objects, rootTreeSha, dir, checkpoint);
+      return treeSha === undefined
+        ? null
+        : parseTree(objects, treeSha, checkpoint);
+    },
+    (reason) => refused.push(reason),
+  );
   const templates: BasePrTemplate[] = [];
   let totalBytes = 0;
   let totalRendered = 0;
@@ -489,7 +494,12 @@ export function readBasePrGuidance(
 ): BasePrGuidance {
   const refused: string[] = [];
   const rootTreeSha = commitTreeSha(objects, baseCommit, checkpoint);
-  if (rootTreeSha === undefined) return { baseCommit, templates: [], refused };
+  if (rootTreeSha === undefined)
+    return {
+      baseCommit,
+      templates: [],
+      refused: [`the base commit ${baseCommit} cannot be read`],
+    };
   const templates = loadTemplates(objects, rootTreeSha, refused, checkpoint);
   const config = loadConfigGuidance(objects, rootTreeSha, refused, checkpoint);
   return {
@@ -499,7 +509,7 @@ export function readBasePrGuidance(
       ? {}
       : { instructions: config.instructions }),
     ...(config.policy === undefined ? {} : { policy: config.policy }),
-    refused,
+    refused: boundedReasons(refused),
   };
 }
 

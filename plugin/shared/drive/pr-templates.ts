@@ -39,18 +39,45 @@ export interface TemplateDirEntry {
   readonly kind: "file" | "dir" | "other";
 }
 
+/** Told of each path that would be a template or hold one, but is a symbolic link or a submodule. */
+type OnRefused = (reason: string) => void;
+
+const refusedEntry = (rel: string): string =>
+  `${rel}: a symbolic link or submodule is not read`;
+
+const MAX_REASONS = 10;
+const MAX_REASON_CHARS = 300;
+
+/** At most ten reasons of bounded length, then how many more there were: a folder of thousands of files is no reason for thousands of log lines. */
+export function boundedReasons(reasons: readonly string[]): string[] {
+  const shown = reasons
+    .slice(0, MAX_REASONS)
+    .map((reason) =>
+      reason.length > MAX_REASON_CHARS
+        ? `${reason.slice(0, MAX_REASON_CHARS)}…`
+        : reason,
+    );
+  return reasons.length > MAX_REASONS
+    ? [...shown, `and ${reasons.length - MAX_REASONS} more`]
+    : shown;
+}
+
 const byCodeUnit = (a: TemplateDirEntry, b: TemplateDirEntry): number =>
   a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
 
 function collectSubdirTemplates(
   rel: string,
   subEntries: readonly TemplateDirEntry[] | null,
+  onRefused?: OnRefused,
 ): string[] {
   if (subEntries === null) return [];
   const found: string[] = [];
-  for (const file of [...subEntries].sort(byCodeUnit))
-    if (/\.(md|txt)$/i.test(file.name) && file.kind === "file")
-      found.push(`${rel}/${file.name}`);
+  for (const file of [...subEntries].sort(byCodeUnit)) {
+    if (!/\.(md|txt)$/i.test(file.name)) continue;
+    if (file.kind === "file") found.push(`${rel}/${file.name}`);
+    else if (file.kind === "other")
+      onRefused?.(refusedEntry(`${rel}/${file.name}`));
+  }
   return found;
 }
 
@@ -58,18 +85,25 @@ function collectDirTemplates(
   dir: string,
   entries: readonly TemplateDirEntry[],
   listDir: (dir: string) => readonly TemplateDirEntry[] | null,
+  onRefused?: OnRefused,
 ): string[] {
   const found: string[] = [];
   for (const entry of [...entries].sort(byCodeUnit)) {
     const lower = entry.name.toLowerCase();
     const rel = dir === "" ? entry.name : `${dir}/${entry.name}`;
-    if (
+    if (entry.kind === "other") {
+      if (
+        /^pull_request_template(\.(md|txt))?$/.test(lower) ||
+        (PR_TEMPLATE_DIRS as readonly string[]).includes(rel)
+      )
+        onRefused?.(refusedEntry(rel));
+    } else if (
       lower === "pull_request_template.md" ||
       lower === "pull_request_template.txt"
     ) {
       if (entry.kind === "file") found.push(rel);
     } else if (lower === "pull_request_template" && entry.kind === "dir") {
-      found.push(...collectSubdirTemplates(rel, listDir(rel)));
+      found.push(...collectSubdirTemplates(rel, listDir(rel), onRefused));
     }
   }
   return found;
@@ -80,16 +114,17 @@ function collectDirTemplates(
  * paths: `pull_request_template.md` (or `.txt`, any letter case) in the root,
  * `.github/` or `docs/`, and every regular `.md` or `.txt` file in a
  * `PULL_REQUEST_TEMPLATE/` directory there. Symbolic links (`kind: "other"`)
- * are refused.
+ * and submodules are refused, and `onRefused` hears of each.
  */
 export function discoverPrTemplates(
   listDir: (dir: string) => readonly TemplateDirEntry[] | null,
+  onRefused?: OnRefused,
 ): string[] {
   const found: string[] = [];
   for (const dir of PR_TEMPLATE_DIRS) {
     const entries = listDir(dir);
     if (entries !== null)
-      found.push(...collectDirTemplates(dir, entries, listDir));
+      found.push(...collectDirTemplates(dir, entries, listDir, onRefused));
   }
   return found;
 }

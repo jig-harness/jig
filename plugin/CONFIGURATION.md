@@ -324,6 +324,44 @@ Before opening, `do-item pr-plan` warns when a merge commit brings in commits fr
 a parent outside the planned base, naming those commits. Merges of the base
 produce no warning. A failed history or configured catalog read stops planning.
 
+### Pull-request template and instructions
+
+An agent that opens a pull request, through `do-item` or the hosted Hub, writes
+its text by two files of your repository. Both are optional:
+
+- **The template** is GitHub's own pull-request template. Commit it, for example
+  as `.github/pull_request_template.md`; there is nothing to set. The agent
+  keeps its headings, fills them in, and ticks a box only for what it ran.
+- **The instructions** say in your own words how a pull request is written.
+  Commit a file and name it in `pull_requests.instructions`:
+
+  ```yaml
+  pull_requests:
+    instructions: docs/pr-instructions.md
+  ```
+
+  An example of `docs/pr-instructions.md`:
+
+  ```markdown
+  - Write the title as one plain sentence about what the user notices.
+  - Start the description with the problem, then the change.
+  - Say how to undo the change if it touches stored data.
+  - Name every new setting and its default.
+  - Keep the description under 300 words.
+  ```
+
+Both are read from the commit the work starts from, so a change to them counts
+once it is merged, and a pull request cannot bring its own. They shape the text
+only: they cannot allow a push or excuse a check. A file is left out, with the
+reason in the log or the plan's warnings, when it is a symbolic link, lies in a
+submodule, is larger than 32 KiB or is not UTF-8; the work goes on without it.
+Of a template folder, at most 20 files and 48 KiB are read. Write the path in
+the exact letter case Git has.
+
+Update the Jig plugin and every dispatcher before you add
+`pull_requests.instructions`: an older `do-item` refuses a setting it does not
+know, and an older dispatcher then waits for approval before it publishes.
+
 ### Publishing
 
 A finished pickup on the hosted Hub opens its draft pull request at once,

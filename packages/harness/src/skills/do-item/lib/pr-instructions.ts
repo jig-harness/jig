@@ -11,6 +11,7 @@ import {
 } from "../../../../../../plugin/shared/config-layers.ts";
 import { swallow } from "../../../../../../plugin/shared/errors.ts";
 import {
+  boundedReasons,
   discoverPrTemplates,
   parsePrInstructionsPath,
   PR_GUIDANCE_MAX_BYTES,
@@ -202,6 +203,8 @@ async function readBlobBounded(
     };
   if (blob.stdout.includes("\0"))
     return { status: "refused", reason: "contains NUL bytes" };
+  if (blob.stdout.includes("\uFFFD"))
+    return { status: "refused", reason: "not valid UTF-8" };
   return Buffer.byteLength(blob.stdout, "utf8") > maxBytes
     ? { status: "refused", reason: `exceeds ${maxBytes} bytes` }
     : { status: "ok", content: blob.stdout };
@@ -243,7 +246,10 @@ async function loadBaseTemplates(
     cache.set(dir, entries);
     await cacheTemplateSubdirs(root, dir, entries, cache);
   }
-  const paths = discoverPrTemplates((dir) => cache.get(dir) ?? null);
+  const paths = discoverPrTemplates(
+    (dir) => cache.get(dir) ?? null,
+    (reason) => warnings.push(`pull-request template ${reason}`),
+  );
   const templates: PlannedPrTemplate[] = [];
   let totalBytes = 0;
   let scanned = 0;
@@ -368,13 +374,15 @@ export async function readBasePrBodyGuidance(
     return { templates: [] };
   }
   const baseCommit = resolved.sha;
-  const loaded = await loadBaseTemplates(root, baseCommit, warnings);
+  const refused: string[] = [];
+  const loaded = await loadBaseTemplates(root, baseCommit, refused);
   const instructions = await loadBaseInstructions(
     root,
     baseCommit,
     baseLabel,
-    warnings,
+    refused,
   );
+  warnings.push(...boundedReasons(refused));
   return {
     templates: loaded.map((template) => template.path),
     ...(loaded.length === 0 ? {} : { baseCommit, templateContents: loaded }),
