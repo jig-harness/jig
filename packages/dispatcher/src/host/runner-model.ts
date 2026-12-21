@@ -26,10 +26,7 @@ const MODEL_NAMES = {
 };
 
 export function runnerModelTier({ kind, model }: Runner) {
-  const id =
-    kind === "opencode"
-      ? (model.split("#", 1)[0]?.split("/").at(-1) ?? "")
-      : model;
+  const id = model.split(/[#@]/, 1)[0]?.split("/").at(-1) ?? "";
   for (const [runtime, versioned] of MODEL_NAMES[kind]) {
     const alias = versioned.exec(id)?.[1] ?? id;
     const family = familyOfModel(runtime, id) ?? familyOf(runtime, alias);
