@@ -13,27 +13,44 @@ export function keepsView(storage: Flags): boolean {
   return storage.getItem(KEEP_KEY) !== "off";
 }
 
+function mark(storage: Flags): void {
+  try {
+    storage.setItem(ENDED_KEY, crypto.randomUUID());
+  } catch (error) {
+    // Full storage still lets go of a key, and that is a change too.
+    void error;
+    storage.removeItem(ENDED_KEY);
+  }
+}
+
 /** Whether this page may keep the list: the person lets it, and nobody has
- * signed out in any tab since the page opened. */
+ * signed out in any tab since the page opened. Without a mark whose change
+ * would tell it so, it keeps nothing. */
 export function keepingHere(storage: Flags): () => boolean {
+  if (storage.getItem(ENDED_KEY) === null) mark(storage);
   const ended = storage.getItem(ENDED_KEY);
-  return () => keepsView(storage) && storage.getItem(ENDED_KEY) === ended;
+  return () =>
+    ended !== null &&
+    keepsView(storage) &&
+    storage.getItem(ENDED_KEY) === ended;
 }
 
 /** A sign-out: no open tab keeps the list from now on. */
 export function endKeeping(storage: Flags): void {
-  try {
-    storage.setItem(ENDED_KEY, crypto.randomUUID());
-  } catch (error) {
-    // Full storage must not keep the sign-out from removing the list.
-    void error;
-  }
+  mark(storage);
 }
 
 /** The browser would not remove the list: this device keeps and shows none,
  * so nobody after the person sees it. */
 export function refuseKeeping(storage: Flags): void {
-  storage.setItem(KEEP_KEY, "off");
+  try {
+    storage.setItem(KEEP_KEY, "off");
+  } catch (error) {
+    // Full: the mark's room is enough for this.
+    void error;
+    storage.removeItem(ENDED_KEY);
+    storage.setItem(KEEP_KEY, "off");
+  }
 }
 
 /** Turns keeping off or on. Either way the list is removed first; keeping

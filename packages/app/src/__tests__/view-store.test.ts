@@ -415,13 +415,33 @@ test("a removal another page holds up counts as refused, so a sign-out ends", as
   expect(refused).toBe(1);
 });
 
-test("a sign-out goes on where the browser's storage is full", () => {
-  const full = {
-    getItem: () => null,
-    setItem: () => {
-      throw new DOMException("full", "QuotaExceededError");
+test("a sign-out stops the other tabs and forgetting holds where the browser's storage is full", () => {
+  const kept = new Map<string, string>();
+  let room = Number.POSITIVE_INFINITY;
+  const storage = {
+    getItem: (key: string) => kept.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      const others = [...kept].filter(([name]) => name !== key).flat();
+      if ([...others, key, value].join("").length > room)
+        throw new DOMException("full", "QuotaExceededError");
+      kept.set(key, value);
     },
-    removeItem: () => undefined,
+    removeItem: (key: string) => void kept.delete(key),
   };
-  expect(() => endKeeping(full)).not.toThrow();
+  const other = keepingHere(storage);
+  const third = keepingHere(storage);
+  expect(other()).toBe(true);
+  expect(third()).toBe(true);
+  room = [...kept].flat().join("").length;
+  refuseKeeping(storage);
+  expect(keepsView(storage)).toBe(false);
+  kept.clear();
+  room = Number.POSITIVE_INFINITY;
+  const tab = keepingHere(storage);
+  expect(tab()).toBe(true);
+  room = 0;
+  endKeeping(storage);
+  expect(tab()).toBe(false);
+  // Nothing could tell a page opened now of a sign-out, so it keeps nothing.
+  expect(keepingHere(storage)()).toBe(false);
 });

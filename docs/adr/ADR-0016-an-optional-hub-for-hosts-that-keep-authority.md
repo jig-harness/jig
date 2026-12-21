@@ -493,7 +493,7 @@ shows it at once and asks the Hub only for what changed since.
   list is gone. A removal that takes more than 10 seconds counts as
   refused. A connection the browser drops, as Safari does for a page in the
   background, is opened again. A sign-out in one tab stops every open tab
-  writing. Safari removes script-written storage of a site not used for 7 days
+  writing. A page that cannot store the mark by which it learns of that keeps nothing. Safari removes script-written storage of a site not used for 7 days
   of browsing unless the page is installed on the home screen. The list
   belongs to the browser profile: two people sharing one profile behind the
   same gateway would see each other's last list until hello, so they use
