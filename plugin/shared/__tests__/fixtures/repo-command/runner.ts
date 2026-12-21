@@ -8,18 +8,47 @@
  *   bun runner.ts settings <root> <section> <field>,<field>...
  *   bun runner.ts tree <root> <commit>
  *   bun runner.ts treewait <root> <commit>   (prints the copy's directory, then waits)
- * Prints the result as JSON.
+ * `setting` and `settings` read at the base `RUNNER_BASE` names, when set,
+ * for an item with the labels `RUNNER_LABELS` lists (comma-separated), when
+ * set, where the forge reviews the branches `RUNNER_REVIEWED` lists
+ * (comma-separated; `fail` cannot say; unset, no guard). Prints the result
+ * as JSON.
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { failed, ok } from "../../../outcome.ts";
 import {
-  defaultBranchSetting,
-  defaultBranchSettings,
+  type MergeTarget,
+  policyFields,
+  policySnapshot,
   runRepoCommand,
-  withDefaultBranchTree,
+  withPolicyTree,
 } from "../../../repo-command.ts";
 
 const [mode, a, b, c] = process.argv.slice(2);
+const labels = process.env.RUNNER_LABELS;
+const reviewed = process.env.RUNNER_REVIEWED;
+const target: MergeTarget = {
+  ...(reviewed === undefined
+    ? {}
+    : {
+        reviewed: async (branch: string) =>
+          reviewed === "fail"
+            ? failed("unreadable", "the forge did not answer")
+            : ok(reviewed.split(",").includes(branch)),
+      }),
+  ...(process.env.RUNNER_BASE === undefined
+    ? {}
+    : { base: process.env.RUNNER_BASE }),
+  ...(labels === undefined
+    ? {}
+    : {
+        itemLabels: async () => {
+          console.error("item labels asked");
+          return ok(labels === "" ? [] : labels.split(","));
+        },
+      }),
+};
 if (mode === "run")
   console.log(
     JSON.stringify(
@@ -34,7 +63,7 @@ if (mode === "run")
   );
 else if (mode === "tree") {
   let dir = "";
-  const out = await withDefaultBranchTree(a ?? ".", b ?? "", async (tree) => {
+  const out = await withPolicyTree(a ?? ".", b ?? "", async (tree) => {
     dir = tree;
     return {
       files: readdirSync(tree).sort(),
@@ -45,17 +74,18 @@ else if (mode === "tree") {
     JSON.stringify({ out, dir, removed: dir !== "" && !existsSync(dir) }),
   );
 } else if (mode === "treewait")
-  await withDefaultBranchTree(a ?? ".", b ?? "", async (tree) => {
+  await withPolicyTree(a ?? ".", b ?? "", async (tree) => {
     console.log(tree);
     await new Promise((resolve) => setTimeout(resolve, 60_000));
   });
-else if (mode === "settings")
-  console.log(
-    JSON.stringify(
-      await defaultBranchSettings(a ?? ".", b ?? "", (c ?? "").split(",")),
-    ),
+else {
+  const fields = (c ?? "").split(",");
+  const read = policyFields(
+    await policySnapshot(a ?? ".", target),
+    b ?? "",
+    fields,
   );
-else
-  console.log(
-    JSON.stringify(await defaultBranchSetting(a ?? ".", b ?? "", c ?? "")),
-  );
+  const value = (values: Record<string, unknown>) =>
+    mode === "settings" ? values : values[fields[0] ?? ""];
+  console.log(JSON.stringify(read.ok ? ok(value(read.value.values)) : read));
+}

@@ -3,15 +3,11 @@
  * `authority`, the acts it moves to a stricter level, `arms`, its own
  * arms (`repo-arms.ts`), and `release_item_labels`, the labels of the item
  * filed for a release that owes its tag. Read through the
- * shared configuration reader, from the integration branch's committed
- * file when the clone has it, so a pull request's own change to the section
- * does not decide how its preview is followed up; the working tree's
- * layers otherwise.
+ * shared configuration reader, from the file the follow-up's policy branch
+ * holds and never the working tree's, so a pull request's own change to the
+ * section does not decide how it is followed up.
  */
-import {
-  isMapping,
-  OVERLAY_RELPATH,
-} from "../../../../../plugin/shared/config-layers.ts";
+import { isMapping } from "../../../../../plugin/shared/config-layers.ts";
 import {
   layeredConfig,
   sourceIn,
@@ -187,53 +183,35 @@ export type ShowFile = (
   path: string,
 ) => Promise<string | null | undefined>;
 
-/** Where the configuration a run used came from. */
-export type ConfigOrigin = "integration branch" | "working tree";
-
-/** The variables that would set the repository's own arms: never read beside the integration branch's file. */
+/** The variables that would set the repository's own arms: never read beside the policy branch's file. */
 const REPOSITORY_ARM_ENV = /^JIG__FOLLOWUP(?:__ARMS.*)?$/i;
 
-/** `env` without the variables that declare the repository's arms. */
-function withoutArmVariables(
+/**
+ * `env` without the variables that replace what the reviewed file declares:
+ * the repository's arms, and `JIG_OVERLAY`, which names another file.
+ */
+function reviewedEnv(
   env: Record<string, string | undefined>,
 ): Record<string, string | undefined> {
   return Object.fromEntries(
-    Object.entries(env).filter(([name]) => !REPOSITORY_ARM_ENV.test(name)),
+    Object.entries(env).filter(
+      ([name]) => name !== "JIG_OVERLAY" && !REPOSITORY_ARM_ENV.test(name),
+    ),
   );
 }
 
 /**
- * The repository's merged configuration: its layers with the repository's
- * file as `ref` holds it, when `ref` is given, no `JIG_OVERLAY` names
- * another file, and the clone can read it; the working tree's layers
- * otherwise.
+ * The configuration a follow-up settles under: its layers with `text`, the
+ * policy branch's file (`null` when that branch has none), as the
+ * repository's own. The working tree's file never takes its place.
  */
-export async function runConfig(
+export function policyConfig(
   root: string,
-  ref: string | null,
-  show: ShowFile,
+  text: string | null,
   env: Record<string, string | undefined> = process.env,
-): Promise<
-  Outcome<
-    { values: Record<string, unknown>; origin: ConfigOrigin },
-    "config-invalid"
-  >
-> {
+): Outcome<Record<string, unknown>, "config-invalid"> {
   try {
-    if (ref !== null && !env.JIG_OVERLAY) {
-      const text = await show(ref, OVERLAY_RELPATH);
-      if (text !== undefined)
-        return ok({
-          // The command-bearing declarations come from the reviewed file:
-          // no environment variable replaces them.
-          values: layeredConfig(root, withoutArmVariables(env), text).values,
-          origin: "integration branch",
-        });
-    }
-    return ok({
-      values: layeredConfig(root, env).values,
-      origin: "working tree",
-    });
+    return ok(layeredConfig(root, reviewedEnv(env), text).values);
   } catch (error) {
     return failed(
       "config-invalid",

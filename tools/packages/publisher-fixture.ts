@@ -565,3 +565,28 @@ export function publisherScratch() {
 }
 
 export type PublisherScratch = ReturnType<typeof publisherScratch>;
+
+/** A round of the attempt's pull request that only replies to a thread. */
+export function replyingRound(host: ReturnType<typeof publisherScratch>) {
+  host.remote.git("push", "--quiet", "origin", `HEAD:refs/heads/${BRANCH}`);
+  const replies = [{ threadId: "thread-1", threadRevision: 1, body: "Done." }];
+  const text = JSON.stringify({ replies });
+  writeFileSync(join(host.files, "replies.json"), text);
+  const answer = {
+    ...host.propose(""),
+    patchDigest: undefined,
+    artifacts: [
+      {
+        artifactId: "replies",
+        kind: "review-reply",
+        relativePath: "replies.json",
+        digest: digestOf(text),
+        sizeBytes: Buffer.byteLength(text),
+      },
+    ],
+    threadOutcomes: [
+      { threadId: "thread-1", threadRevision: 1, disposition: "replied" },
+    ],
+  } as Proposal;
+  return host.request(answer, { round: { prNumber: 41, branch: BRANCH } });
+}
