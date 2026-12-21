@@ -474,9 +474,12 @@ export function startedEvidenceMatches(
   {
     claimed,
     addedLabel,
+    allowUnapplied = false,
   }: {
     readonly claimed?: ClaimedTrackerFields | undefined;
     readonly addedLabel?: string | undefined;
+    /** The newest read may still wait for the drain to carry it over. */
+    readonly allowUnapplied?: boolean | undefined;
   } = {},
 ): boolean {
   if (sourceEvidenceMatches(tx, input)) return true;
@@ -494,17 +497,19 @@ export function startedEvidenceMatches(
     (addedLabel !== undefined &&
       same(trackerFacts(tx, partition, target, at, addedLabel)));
   const current = appliedSource(tx, partition, target)?.watermark ?? 0;
-  if (
-    current > watermark &&
-    sourceEvidenceMatches(tx, { partition, target, watermark: current }) &&
-    standsAt(current)
-  )
-    return true;
-  // A read committed since the work partition applied the last one is still
-  // unread there. While it states the same facts, it leaves the offer and the
-  // attempt standing before the drain carries it over.
   const latest = latestSourceWatermark(tx, partition, target);
-  return latest > Math.max(watermark, current) && standsAt(latest);
+  // A read already applied to the work partition stands on its facts until the
+  // drain confirms it.
+  if (latest === current) return current >= watermark && standsAt(current);
+  // A read committed since the work partition applied the last one is still
+  // unread there. A feed offer leaves it standing before the drain carries it
+  // over while it states the same facts.
+  return (
+    allowUnapplied &&
+    latest > current &&
+    latest >= watermark &&
+    standsAt(latest)
+  );
 }
 
 export function sourceEvidenceMatches(

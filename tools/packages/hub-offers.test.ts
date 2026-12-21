@@ -599,6 +599,27 @@ test("an unchanged read keeps an offer and its claim standing before the drain",
   expect(await claim(offers, served)).toMatchObject({ ok: true });
 });
 
+test("an unchanged read stands for the offer and its claim between apply and confirm", async () => {
+  await using offers = await openOffers();
+  const { hub, reads, feed, dispatch } = offers;
+  await offers.join();
+  await dispatch();
+  const served = await feed.poll(null);
+  const target = { partition: PARTITION, target: TARGET };
+  const captured = await hub.hub.captureSourceTarget(target);
+  const answer = await reads.github.read(target, new AbortController().signal);
+  expect(await reads.refresher.settle(captured, answer)).toEqual({
+    kind: "refreshed",
+  });
+  const position = hub.hub.nextSourceInvalidation(PARTITION);
+  if (!position) throw new Error("the read left nothing to apply");
+  expect(await hub.hub.applySourceInvalidation(position)).toMatchObject({
+    ok: true,
+  });
+  expect((await feed.poll(null)).events).toEqual(served.events);
+  expect(await claim(offers, served)).toMatchObject({ ok: true });
+});
+
 test("a pending read that changes the issue still withholds the offer and its claim", async () => {
   await using offers = await openOffers();
   const { hub, reads, feed, dispatch } = offers;
