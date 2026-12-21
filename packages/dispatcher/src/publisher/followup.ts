@@ -346,8 +346,11 @@ export async function shownWrite(
     case "comment":
       return await tracker.commented(issue, write.mark, mergedAtMs);
     case "state-transition": {
-      const { isClosed, revision } = await tracker.issue(issue, write.state);
-      return isClosed ? revision : undefined;
+      const { isClosed, inTargetState, revision } = await tracker.issue(
+        issue,
+        write.state,
+      );
+      return (inTargetState ?? isClosed) ? revision : undefined;
     }
   }
 }

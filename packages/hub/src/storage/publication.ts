@@ -45,15 +45,16 @@ export const openedPullEffect = sql`e.p='work' AND e.effect_kind='forge.write'
  * the opening issue lives on that forge or an external tracker such as Linear. */
 export function opensPullInRepo(forge: string, repository: string) {
   return sql`(e.work_id LIKE ${`issue:${forge}:${repository}:%`}
-    OR EXISTS (
-      SELECT 1 FROM attempt_recovery AS r
-      JOIN offer AS o ON o.p=r.p AND o.offer_id=r.offer_id
-      JOIN json_each(o.payload,'$.targets') AS t
-      WHERE r.p=e.p AND r.work_id=e.work_id AND r.attempt_no=e.attempt_no
-        AND json_extract(t.value,'$.kind')='branch'
-        AND json_extract(json_extract(t.value,'$.id'),'$[0]')=${forge}
-        AND json_extract(json_extract(t.value,'$.id'),'$[1]')=${repository}
-    ))`;
+    OR (e.work_id LIKE 'issue:%' AND e.work_id NOT LIKE ${`issue:${forge}:%`}
+      AND EXISTS (
+        SELECT 1 FROM attempt_recovery AS r
+        JOIN offer AS o ON o.p=r.p AND o.offer_id=r.offer_id
+        JOIN json_each(o.payload,'$.targets') AS t
+        WHERE r.p=e.p AND r.work_id=e.work_id AND r.attempt_no=e.attempt_no
+          AND json_extract(t.value,'$.kind')='branch'
+          AND json_extract(json_extract(t.value,'$.id'),'$[0]')=${forge}
+          AND json_extract(json_extract(t.value,'$.id'),'$[1]')=${repository}
+      )))`;
 }
 
 /** Matches the effect that opened the pull request of this work ID. */
@@ -167,7 +168,12 @@ export function openedPulls(
             JOIN offer AS o ON o.p=r.p AND o.offer_id=r.offer_id
             JOIN json_each(o.payload,'$.targets') AS t
             WHERE r.p=e.p AND r.work_id=e.work_id AND r.attempt_no=e.attempt_no
-              AND json_extract(t.value,'$.kind')='branch' LIMIT 1) AS branch_target
+              AND json_extract(t.value,'$.kind')='branch'
+              AND EXISTS (
+                SELECT 1 FROM partition_head AS ph
+                WHERE ph.p='repo:' || json_extract(json_extract(t.value,'$.id'),'$[0]')
+                  || ':' || json_extract(json_extract(t.value,'$.id'),'$[1]')
+              ) LIMIT 1) AS branch_target
         FROM effect AS e JOIN attempt AS a
           ON a.p=e.p AND a.work_id=e.work_id AND a.attempt_no=e.attempt_no
         WHERE ${openedPullEffect} AND ${sought} ORDER BY e.work_id,e.attempt_no`,

@@ -8,6 +8,7 @@ import { describe, expect, test } from "bun:test";
 import {
   chmodSync,
   existsSync,
+  linkSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -15,19 +16,23 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { isWorkerSnapshotFile } from "../../packages/protocol/src/worker-files.ts";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { hostAttempts } from "../../packages/dispatcher/src/host/attempt.ts";
 import { hostEffects } from "../../packages/dispatcher/src/host/publication.ts";
+import { shownWrite } from "../../packages/dispatcher/src/publisher/followup.ts";
 import {
   linearClient,
   parseLinearWorkId,
+  withIssueKey,
 } from "../../packages/dispatcher/src/publisher/linear.ts";
+import { followupTrackerFor } from "../../packages/dispatcher/src/publisher/linear-tracker.ts";
 import {
   parseSettings,
   readSettings,
   SettingsProblem,
+  tokenUse,
 } from "../../packages/dispatcher/src/publisher/settings.ts";
+import { isWorkerSnapshotFile } from "../../packages/protocol/src/worker-files.ts";
 import {
   DEFAULT_STATES,
   LINEAR_WRITE_KEY_A,
@@ -144,26 +149,107 @@ describe("Linear publisher settings and credential scoping", () => {
         ),
       ).toThrow(SettingsProblem);
 
-      // Plain HTTP outside loopback is refused.
+      // Plain HTTP outside loopback AND non-Linear HTTPS hosts are refused.
+      for (const badEndpoint of [
+        "http://linear.example/graphql",
+        "https://evil.example/graphql",
+        "https://internal.service.local/graphql",
+        "https://user:pass@api.linear.app/graphql",
+      ]) {
+        expect(() =>
+          parseSettings(
+            JSON.stringify({
+              repositories: [REPO],
+              tokenFile: files.ghToken,
+              committer: { name: "Jig", email: "jig@example.test" },
+              linear: {
+                [ORG_A]: {
+                  tokenFile: files.linearTokenA,
+                  endpoint: badEndpoint,
+                  teams: { [TEAM_A]: { repository: REPO } },
+                },
+              },
+            }),
+          ),
+        ).toThrow(SettingsProblem);
+      }
+
+      // Path aliases (..) pointing to the same token file are refused at parse time.
       expect(() =>
         parseSettings(
           JSON.stringify({
-            repositories: [REPO],
+            repositories: [REPO, OTHER_REPO],
             tokenFile: files.ghToken,
             committer: { name: "Jig", email: "jig@example.test" },
             linear: {
               [ORG_A]: {
                 tokenFile: files.linearTokenA,
-                endpoint: "http://linear.example/graphql",
                 teams: { [TEAM_A]: { repository: REPO } },
+              },
+              [ORG_B]: {
+                tokenFile: join(
+                  files.dir,
+                  ".",
+                  "..",
+                  files.dir.split("/").pop() ?? "",
+                  "linear-a.token",
+                ),
+                teams: { [TEAM_B]: { repository: OTHER_REPO } },
               },
             },
           }),
         ),
       ).toThrow(SettingsProblem);
 
-      // Non-0600 Linear token file is refused when readSettings checks private files.
+      // Hard-linked files or duplicate token values across two orgs are refused in readSettings.
+      const hardLink = join(files.dir, "linear-a-hardlink.token");
+      linkSync(files.linearTokenA, hardLink);
       const settingsFile = join(files.dir, "publisher.json");
+      writeFileSync(
+        settingsFile,
+        JSON.stringify({
+          repositories: [REPO, OTHER_REPO],
+          tokenFile: files.ghToken,
+          committer: { name: "Jig", email: "jig@example.test" },
+          linear: {
+            [ORG_A]: {
+              tokenFile: files.linearTokenA,
+              teams: { [TEAM_A]: { repository: REPO } },
+            },
+            [ORG_B]: {
+              tokenFile: hardLink,
+              teams: { [TEAM_B]: { repository: OTHER_REPO } },
+            },
+          },
+        }),
+        { mode: 0o600 },
+      );
+      expect(() => readSettings(settingsFile)).toThrow(SettingsProblem);
+
+      const copySameToken = join(files.dir, "linear-copy.token");
+      writeFileSync(copySameToken, `${LINEAR_WRITE_KEY_A}\n`, { mode: 0o600 });
+      writeFileSync(
+        settingsFile,
+        JSON.stringify({
+          repositories: [REPO, OTHER_REPO],
+          tokenFile: files.ghToken,
+          committer: { name: "Jig", email: "jig@example.test" },
+          linear: {
+            [ORG_A]: {
+              tokenFile: files.linearTokenA,
+              teams: { [TEAM_A]: { repository: REPO } },
+            },
+            [ORG_B]: {
+              tokenFile: copySameToken,
+              teams: { [TEAM_B]: { repository: OTHER_REPO } },
+            },
+          },
+        }),
+        { mode: 0o600 },
+      );
+      expect(() => readSettings(settingsFile)).toThrow(SettingsProblem);
+
+      // Non-0600 Linear token file is refused when readSettings checks private files.
       chmodSync(files.linearTokenA, 0o644);
       writeFileSync(
         settingsFile,
@@ -326,6 +412,101 @@ describe("Linear pickup reader and org/team isolation", () => {
     const assign2 = await client.applyAssign(TEAM_A, "lin-42", "viewer");
     expect("revision" in assign2).toBe(true);
     expect(linear.mutations.assignUpdates).toBe(1);
+
+    // Long title whose key appears beyond char 256 still keeps key after clipping.
+    const longTitle = `${"a".repeat(270)} ENG-42`;
+    const prefixed = withIssueKey(longTitle, "ENG-42");
+    expect(prefixed.length).toBeLessThanOrEqual(256);
+    expect(prefixed.startsWith("ENG-42: ")).toBe(true);
+  });
+
+  test("paginates comments for recovery marks, fails closed past page cap, and checks exact target state on recovery", async () => {
+    await using pagedLinear = startStandInLinearServer({ commentPageSize: 2 });
+    const mark = "<!-- jig:followup mark-page-3 -->";
+    const comments = Array.from({ length: 5 }, (_, idx) => ({
+      id: `c-${idx + 1}`,
+      body: idx === 4 ? `Merged.\n${mark}` : `Earlier comment ${idx + 1}`,
+      createdAt: `2026-12-20T10:0${idx}:00.000Z`,
+      updatedAt: `2026-12-20T10:0${idx}:00.000Z`,
+      author: "Reviewer",
+    }));
+    const issue = makeLinearIssue("lin-paged", {
+      state: DEFAULT_STATES[3] as (typeof DEFAULT_STATES)[number], // Canceled
+      comments,
+    });
+    pagedLinear.issues.set(issue.id, issue);
+
+    const client = linearClient(
+      ORG_A,
+      pagedLinear.url,
+      () => LINEAR_WRITE_KEY_A,
+    );
+    expect(await client.commented(TEAM_A, "lin-paged", mark)).toBeNumber();
+
+    // Canceled is a closed state, NOT the configured target state "Done".
+    const files = makeTempFiles();
+    try {
+      const settings = parseSettings(
+        JSON.stringify({
+          repositories: [REPO],
+          tokenFile: files.ghToken,
+          committer: { name: "Jig", email: "jig@example.test" },
+          linear: {
+            [ORG_A]: {
+              tokenFile: files.linearTokenA,
+              endpoint: pagedLinear.url,
+              teams: {
+                [TEAM_A]: { repository: REPO, settleState: "Done" },
+              },
+            },
+          },
+        }),
+      );
+      const { tracker } = followupTrackerFor(
+        settings,
+        REPO,
+        `issue:${ORG_A}:${TEAM_A}:lin-paged`,
+        tokenUse.of(files.ghToken),
+      );
+      const observed = await shownWrite(
+        tracker,
+        {
+          prNumber: 1,
+          issue: "lin-paged",
+          issueWorkId: `issue:${ORG_A}:${TEAM_A}:lin-paged`,
+          mergedAtMs: 1_766_224_800_000,
+          writes: [{ action: "state-transition", state: "Done" }],
+          leftOut: [],
+        },
+        { action: "state-transition", state: "Done" },
+      );
+      expect(observed).toBeUndefined();
+    } finally {
+      files.cleanup();
+    }
+
+    // Fail closed if comments exceed MAX_COMMENT_PAGES without finding the mark.
+    await using deepLinear = startStandInLinearServer({ commentPageSize: 1 });
+    deepLinear.issues.set(
+      "lin-deep",
+      makeLinearIssue("lin-deep", {
+        comments: Array.from({ length: 22 }, (_, idx) => ({
+          id: `d-${idx}`,
+          body: `noise ${idx}`,
+          createdAt: "2026-12-20T10:00:00.000Z",
+          updatedAt: "2026-12-20T10:00:00.000Z",
+          author: "Reviewer",
+        })),
+      }),
+    );
+    const deepClient = linearClient(
+      ORG_A,
+      deepLinear.url,
+      () => LINEAR_WRITE_KEY_A,
+    );
+    await expect(
+      deepClient.commented(TEAM_A, "lin-deep", "<!-- missing -->"),
+    ).rejects.toThrow("more comment pages");
   });
 });
 

@@ -126,12 +126,14 @@ interface OrgConfig {
 export function startStandInLinearServer(
   options: {
     orgs?: readonly OrgConfig[];
+    commentPageSize?: number;
     onAfterMutation?: (
       kind: LinearMutationKind,
       details: { readonly issueId: string },
     ) => Promise<void> | void;
   } = {},
 ) {
+  const commentPageSize = options.commentPageSize ?? 50;
   const orgs = options.orgs ?? [
     {
       orgId: ORG_A,
@@ -166,7 +168,30 @@ export function startStandInLinearServer(
   };
   let onAfterMutation = options.onAfterMutation;
 
-  function issueNode(found: StandInLinearIssue) {
+  function pagedComments(
+    comments: readonly StandInLinearComment[],
+    after?: string,
+  ) {
+    const start = after && /^c:(\d+)$/.test(after) ? Number(after.slice(2)) : 0;
+    const slice = comments.slice(start, start + commentPageSize);
+    const nextIndex = start + slice.length;
+    const hasNextPage = nextIndex < comments.length;
+    return {
+      nodes: slice.map((c) => ({
+        id: c.id,
+        body: c.body,
+        createdAt: c.createdAt,
+        updatedAt: c.updatedAt,
+        user: { displayName: c.author, name: c.author },
+      })),
+      pageInfo: {
+        hasNextPage,
+        endCursor: hasNextPage ? `c:${nextIndex}` : null,
+      },
+    };
+  }
+
+  function issueNode(found: StandInLinearIssue, commentAfter?: string) {
     return {
       id: found.id,
       identifier: found.identifier,
@@ -186,16 +211,7 @@ export function startStandInLinearServer(
         nodes: found.labels.map((name) => ({ name })),
         pageInfo: { hasNextPage: false },
       },
-      comments: {
-        nodes: found.comments.map((c) => ({
-          id: c.id,
-          body: c.body,
-          createdAt: c.createdAt,
-          updatedAt: c.updatedAt,
-          user: { displayName: c.author, name: c.author },
-        })),
-        pageInfo: { hasNextPage: false },
-      },
+      comments: pagedComments(found.comments, commentAfter),
       attachments: {
         nodes: found.attachments.map((a) => ({
           id: a.id,
@@ -403,6 +419,18 @@ export function startStandInLinearServer(
     const states = org.teams[teamId];
     if (query.includes("JigProbe"))
       return Response.json({ data: { organization: { id: org.orgId } } });
+    if (query.includes("JigHostLinearUser")) {
+      const id = typeof variables.id === "string" ? variables.id : "";
+      const user =
+        id === org.viewer.id
+          ? org.viewer
+          : id
+            ? { id, displayName: `User ${id}` }
+            : null;
+      return Response.json({
+        data: { organization: { id: org.orgId }, user },
+      });
+    }
     if (query.includes("JigLinearOpenIssues"))
       return openIssuesReply(org, teamId, states);
     if (query.includes("JigLinearIssues")) {
@@ -431,6 +459,8 @@ export function startStandInLinearServer(
         ? found
         : undefined;
     const elsewhere = found && found.orgId === org.orgId ? found : undefined;
+    const commentAfter =
+      typeof variables.after === "string" ? variables.after : undefined;
     return Response.json({
       data: {
         organization: { id: org.orgId },
@@ -439,7 +469,9 @@ export function startStandInLinearServer(
           ? {
               id: teamId,
               states: { nodes: states },
-              issues: { nodes: inTeam ? [issueNode(inTeam)] : [] },
+              issues: {
+                nodes: inTeam ? [issueNode(inTeam, commentAfter)] : [],
+              },
             }
           : null,
         issues: {

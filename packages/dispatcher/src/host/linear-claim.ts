@@ -179,59 +179,66 @@ export async function claimLinearIssue(options: {
   const { work, org, team } = checked.route;
   const { claim } = team;
   if (!claim) return;
-  const token = tokenUse.of(org.tokenFile);
-  token.lasts();
-  const client = linearClient(work.organizationId, org.endpoint, token);
-  const read = await client.readIssue(work.teamId, work.itemId, {
-    openOnly: true,
-    signal,
-  });
-  if (claim.state) {
-    const resolved = resolveLinearState(read.teamStates, claim.state);
-    await performClaimWrite(
-      ledger,
-      grant,
-      {
-        effectKind: "tracker.write",
-        target: {
-          sourceInstanceId: work.organizationId,
-          itemId: work.itemId,
-          action: "state-transition",
-          targetState: resolved.name,
-          bodyDigest: digestOf(resolved.name),
-          bindingAuthorityGeneration: grant.authorityGeneration,
-        },
-      },
-      token,
-      () => client.applyState(work.teamId, work.itemId, resolved.name),
-      now,
+  try {
+    const token = tokenUse.of(org.tokenFile);
+    token.lasts();
+    const client = linearClient(work.organizationId, org.endpoint, token);
+    const read = await client.readIssue(work.teamId, work.itemId, {
+      openOnly: true,
       signal,
-    );
-  }
-  if (claim.assignee) {
-    const assigneeId = await client.resolveAssignee(
-      work.teamId,
-      work.itemId,
-      claim.assignee,
-    );
-    await performClaimWrite(
-      ledger,
-      grant,
-      {
-        effectKind: "tracker.write",
-        target: {
-          sourceInstanceId: work.organizationId,
-          itemId: work.itemId,
-          action: "assign",
-          assignee: assigneeId,
-          bodyDigest: digestOf(assigneeId),
-          bindingAuthorityGeneration: grant.authorityGeneration,
+    });
+    if (claim.state) {
+      const resolved = resolveLinearState(read.teamStates, claim.state);
+      await performClaimWrite(
+        ledger,
+        grant,
+        {
+          effectKind: "tracker.write",
+          target: {
+            sourceInstanceId: work.organizationId,
+            itemId: work.itemId,
+            action: "state-transition",
+            targetState: resolved.name,
+            bodyDigest: digestOf(resolved.name),
+            bindingAuthorityGeneration: grant.authorityGeneration,
+          },
         },
-      },
-      token,
-      () => client.applyAssign(work.teamId, work.itemId, assigneeId),
-      now,
-      signal,
+        token,
+        () => client.applyState(work.teamId, work.itemId, resolved.name),
+        now,
+        signal,
+      );
+    }
+    if (claim.assignee) {
+      const assignee = await client.resolveAssignee(
+        work.teamId,
+        work.itemId,
+        claim.assignee,
+      );
+      await performClaimWrite(
+        ledger,
+        grant,
+        {
+          effectKind: "tracker.write",
+          target: {
+            sourceInstanceId: work.organizationId,
+            itemId: work.itemId,
+            action: "assign",
+            assignee: assignee.displayName,
+            bodyDigest: digestOf(assignee.displayName),
+            bindingAuthorityGeneration: grant.authorityGeneration,
+          },
+        },
+        token,
+        () => client.applyAssign(work.teamId, work.itemId, assignee.id),
+        now,
+        signal,
+      );
+    }
+  } catch (error) {
+    if (error instanceof ProgramFailed) throw error;
+    throw new ProgramFailed(
+      error instanceof Error ? error.message : String(error),
     );
   }
 }

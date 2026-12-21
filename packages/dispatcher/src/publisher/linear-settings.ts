@@ -1,7 +1,7 @@
 // Scope: per-organization Linear settings inside publisher.json. One private
 // 0600 token file belongs to one organization, and each configured team maps to
 // one configured GitHub repository, with optional claim and settlement rules.
-import { isAbsolute } from "node:path";
+import { isAbsolute, resolve } from "node:path";
 import { SettingsProblem } from "./merge-settings.ts";
 
 const LINEAR_API = "https://api.linear.app/graphql";
@@ -57,10 +57,12 @@ function endpointOf(value: unknown): string {
   if (value === undefined) return LINEAR_API;
   if (typeof value !== "string") return fail("linear.endpoint");
   const url = URL.parse(value);
-  if (!url?.pathname || url.search || url.hash) fail("linear.endpoint");
+  if (!url?.pathname || url.search || url.hash || url.username || url.password)
+    fail("linear.endpoint");
+  if (url.href === LINEAR_API) return LINEAR_API;
   const local =
     url.protocol === "http:" && ["127.0.0.1", "[::1]"].includes(url.hostname);
-  if (!local && url.protocol !== "https:") return fail("linear.endpoint");
+  if (!local) return fail("linear.endpoint");
   return url.href;
 }
 
@@ -125,8 +127,9 @@ function parseOrg(
   const { tokenFile, endpoint, teams: rawTeams } = org;
   if (typeof tokenFile !== "string" || !isAbsolute(tokenFile))
     fail("linear.tokenFile");
-  if (tokenFiles.has(tokenFile)) fail("linear.tokenFile");
-  tokenFiles.add(tokenFile);
+  const normalizedTokenFile = resolve(tokenFile);
+  if (tokenFiles.has(normalizedTokenFile)) fail("linear.tokenFile");
+  tokenFiles.add(normalizedTokenFile);
   const teamEntries = Object.entries(record(rawTeams, "linear.teams"));
   if (teamEntries.length === 0) fail("linear.teams");
   const teams: Record<string, LinearTeamSettings> = {};
@@ -134,7 +137,11 @@ function parseOrg(
     if (!CONTRACT_ID.test(teamId)) fail("linear.teamId");
     teams[teamId] = teamOf(rawTeam, repositories);
   }
-  return { tokenFile, endpoint: endpointOf(endpoint), teams };
+  return {
+    tokenFile: normalizedTokenFile,
+    endpoint: endpointOf(endpoint),
+    teams,
+  };
 }
 
 export function linearSettings(

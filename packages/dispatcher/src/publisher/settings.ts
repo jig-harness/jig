@@ -146,8 +146,11 @@ export function parseSettings(text: string): PublisherSettings {
 }
 
 /** A file of this account that no one else can read, as the token and the
- * settings must be. */
-function readPrivate(path: string): string {
+ * settings must be. Returns contents plus canonical `(dev, ino)` identity. */
+function readPrivateWithIdentity(path: string): {
+  readonly text: string;
+  readonly identity: string;
+} {
   let file: number;
   try {
     file = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
@@ -155,21 +158,39 @@ function readPrivate(path: string): string {
     throw new SettingsProblem("A private file of the publisher cannot be read");
   }
   try {
-    const { mode, uid } = fstatSync(file);
+    const { mode, uid, dev, ino } = fstatSync(file);
     if ((mode & 0o077) !== 0 || uid !== process.getuid?.())
       throw new SettingsProblem(
         "Only its owner may have access to the publisher's private files: chmod 600 them",
       );
-    return readFileSync(file, "utf8");
+    return {
+      text: readFileSync(file, "utf8"),
+      identity: `${dev}:${ino}`,
+    };
   } finally {
     closeSync(file);
   }
 }
 
+const readPrivate = (path: string): string =>
+  readPrivateWithIdentity(path).text;
+
 export function readSettings(path: string): PublisherSettings {
   const settings = parseSettings(readPrivate(path));
-  for (const org of Object.values(settings.linear ?? {}))
-    storedToken(org.tokenFile);
+  const seenFiles = new Set<string>();
+  const seenTokens = new Set<string>();
+  for (const org of Object.values(settings.linear ?? {})) {
+    const { text, identity } = readPrivateWithIdentity(org.tokenFile);
+    const stored = parseToken(text);
+    if (!stored)
+      throw new SettingsProblem("The token file does not hold one forge token");
+    if (seenFiles.has(identity) || seenTokens.has(stored.token))
+      throw new SettingsProblem(
+        "Each Linear organization must use its own distinct token file and credential",
+      );
+    seenFiles.add(identity);
+    seenTokens.add(stored.token);
+  }
   return settings;
 }
 

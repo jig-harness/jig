@@ -25,6 +25,7 @@ const TITLE_LIMIT = 256;
 const BODY_LIMIT = 32_768;
 const COMMENT_LIMIT = 8_192;
 const LABEL_LIMIT = 64;
+const MAX_COMMENT_PAGES = 20;
 const OPEN_TYPES = new Set(["triage", "backlog", "unstarted", "started"]);
 const CLOSED_TYPES = new Set(["completed", "canceled", "duplicate"]);
 
@@ -40,21 +41,27 @@ export interface LinearWorkflowState {
   readonly type: string;
 }
 
-export interface ReadLinearIssue {
+interface ReadLinearIssue {
   readonly issue: SnapshotTracker;
   readonly issueKey: string;
   readonly stateId: string;
   readonly stateName: string;
   readonly stateType: string;
   readonly assigneeId: string | null;
+  readonly assigneeDisplayName: string | null;
   readonly updatedAtMs: number;
   readonly viewerId: string | null;
+  readonly viewerDisplayName: string | null;
   readonly teamStates: readonly LinearWorkflowState[];
   readonly comments: readonly {
     readonly id: string;
     readonly body: string;
     readonly updatedAtMs: number;
   }[];
+  readonly commentsPageInfo: {
+    readonly hasNextPage: boolean;
+    readonly endCursor: string | null;
+  };
 }
 
 export interface LinearRoute {
@@ -105,18 +112,19 @@ const linearAuthHeader = (token: string): string =>
 /** Ensure the verified Linear issue key appears in a PR/commit title. */
 export function withIssueKey(title: string, issueKey: string): string {
   const trimmed = title.trim();
+  const clipped = clip(trimmed, TITLE_LIMIT);
   const escaped = issueKey.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const pattern = new RegExp(
     `(?:^|[^A-Za-z0-9])${escaped}(?:$|[^A-Za-z0-9])`,
     "i",
   );
-  if (pattern.test(trimmed)) return clip(trimmed, TITLE_LIMIT);
+  if (pattern.test(clipped)) return clipped;
   return clip(`${issueKey}: ${trimmed}`, TITLE_LIMIT);
 }
 
 const HOST_ISSUE_QUERY = `query JigHostLinearIssue($team: String!, $issue: ID!) {
   organization { id }
-  viewer { id }
+  viewer { id displayName }
   team(id: $team) {
     id
     states(first: 64) { nodes { id name type } }
@@ -134,6 +142,7 @@ const HOST_ISSUE_QUERY = `query JigHostLinearIssue($team: String!, $issue: ID!) 
         labels(first: 64) { nodes { name } }
         comments(first: 50) {
           nodes { id body createdAt updatedAt user { displayName name } }
+          pageInfo { hasNextPage endCursor }
         }
         attachments(first: 32) {
           nodes { id title subtitle url }
@@ -147,6 +156,27 @@ const HOST_ISSUE_QUERY = `query JigHostLinearIssue($team: String!, $issue: ID!) 
       }
     }
   }
+}`;
+
+const HOST_COMMENTS_QUERY = `query JigHostLinearComments($team: String!, $issue: ID!, $after: String) {
+  organization { id }
+  team(id: $team) {
+    id
+    issues(filter: { id: { eq: $issue } }, includeArchived: true, first: 1) {
+      nodes {
+        id
+        comments(first: 50, after: $after) {
+          nodes { id body createdAt updatedAt user { displayName name } }
+          pageInfo { hasNextPage endCursor }
+        }
+      }
+    }
+  }
+}`;
+
+const HOST_USER_QUERY = `query JigHostLinearUser($id: String!) {
+  organization { id }
+  user(id: $id) { id displayName }
 }`;
 
 const UPDATE_STATE_MUTATION = `mutation JigLinearUpdateState($id: String!, $stateId: String!) {
@@ -199,6 +229,7 @@ function parseStates(value: unknown): LinearWorkflowState[] {
 function parseComments(value: unknown): {
   snapshot: SnapshotComment[];
   raw: { id: string; body: string; updatedAtMs: number }[];
+  pageInfo: { hasNextPage: boolean; endCursor: string | null };
 } {
   const snapshot: SnapshotComment[] = [];
   const raw: { id: string; body: string; updatedAtMs: number }[] = [];
@@ -216,7 +247,10 @@ function parseComments(value: unknown): {
       createdAtMs,
     });
   }
-  return { snapshot, raw };
+  const rawPage = obj(obj(value).pageInfo);
+  const hasNextPage = rawPage.hasNextPage === true;
+  const endCursor = str(rawPage.endCursor).trim() || null;
+  return { snapshot, raw, pageInfo: { hasNextPage, endCursor } };
 }
 
 function parseAttachments(value: unknown): SnapshotAttachment[] {
@@ -447,9 +481,11 @@ export function linearClient(
       (node.trashed === true || !OPEN_TYPES.has(stateType))
     )
       throw new ProgramFailed("The Linear issue is closed or trashed");
-    const { snapshot: comments, raw: rawComments } = parseComments(
-      node.comments,
-    );
+    const {
+      snapshot: comments,
+      raw: rawComments,
+      pageInfo: commentsPageInfo,
+    } = parseComments(node.comments);
     const { issue, issueKey } = buildSnapshotIssue(
       node,
       itemId,
@@ -464,24 +500,65 @@ export function linearClient(
       stateName,
       stateType,
       assigneeId: str(assignee.id) || null,
+      assigneeDisplayName: str(assignee.displayName) || null,
       updatedAtMs: epochMs(node.updatedAt),
       viewerId: str(viewer.id) || null,
+      viewerDisplayName: str(viewer.displayName) || null,
       teamStates: parseStates(team.states),
       comments: rawComments,
+      commentsPageInfo,
     };
   }
 
-  function resolveAssigneeId(
+  async function resolveAssigneeDetails(
     read: ReadLinearIssue,
     configured: string,
-  ): string {
-    if (configured !== "viewer") return configured;
-    if (!read.viewerId)
+  ): Promise<{ readonly id: string; readonly displayName: string }> {
+    if (configured === "viewer") {
+      if (!read.viewerId)
+        throw new PublicationProblem(
+          "person",
+          "Linear did not report the token's viewer ID for assignee",
+        );
+      return {
+        id: read.viewerId,
+        displayName: read.viewerDisplayName || read.viewerId,
+      };
+    }
+    const answer = await graphql(HOST_USER_QUERY, { id: configured });
+    if (answer.status !== 200 || answer.hasErrors || !answer.data)
       throw new PublicationProblem(
         "person",
-        "Linear did not report the token's viewer ID for assignee",
+        `Linear did not confirm assignee ${configured}`,
       );
-    return read.viewerId;
+    if (str(obj(answer.data.organization).id) !== organizationId)
+      throw new ProgramFailed(
+        "The Linear token belongs to another organization",
+      );
+    const user = obj(answer.data.user);
+    if (str(user.id) !== configured)
+      throw new PublicationProblem(
+        "person",
+        `Linear assignee ${configured} is not visible in organization ${organizationId}`,
+      );
+    return {
+      id: configured,
+      displayName: str(user.displayName) || configured,
+    };
+  }
+
+  async function nextCommentPage(
+    teamId: string,
+    itemId: string,
+    cursor: string,
+  ) {
+    const answer = await graphql(HOST_COMMENTS_QUERY, {
+      team: teamId,
+      issue: itemId,
+      after: cursor,
+    });
+    const { node } = verifiedTeamNode(answer, teamId, itemId);
+    return parseComments(node.comments);
   }
 
   async function mutate(
@@ -543,18 +620,19 @@ export function linearClient(
       teamId: string,
       itemId: string,
       configured: string,
-    ): Promise<string> {
+    ): Promise<{ readonly id: string; readonly displayName: string }> {
       const read = await readIssue(teamId, itemId, { openOnly: false });
-      return resolveAssigneeId(read, configured);
+      return await resolveAssigneeDetails(read, configured);
     },
 
     async observeAssign(
       teamId: string,
       itemId: string,
-      targetAssigneeId: string,
+      targetAssignee: string,
     ) {
       const read = await readIssue(teamId, itemId, { openOnly: false });
-      return read.assigneeId === targetAssigneeId
+      return read.assigneeId === targetAssignee ||
+        read.assigneeDisplayName === targetAssignee
         ? read.updatedAtMs
         : undefined;
     },
@@ -565,11 +643,11 @@ export function linearClient(
       configured: string,
     ): Promise<Written> {
       const read = await readIssue(teamId, itemId, { openOnly: false });
-      const targetId = resolveAssigneeId(read, configured);
-      if (read.assigneeId === targetId) return { revision: read.updatedAtMs };
+      const target = await resolveAssigneeDetails(read, configured);
+      if (read.assigneeId === target.id) return { revision: read.updatedAtMs };
       return await mutate(
         ASSIGN_MUTATION,
-        { id: itemId, assigneeId: targetId },
+        { id: itemId, assigneeId: target.id },
         "issueUpdate",
         "issue",
       );
@@ -577,7 +655,26 @@ export function linearClient(
 
     async commented(teamId: string, itemId: string, mark: string) {
       const read = await readIssue(teamId, itemId, { openOnly: false });
-      return read.comments.find((c) => c.body.includes(mark))?.updatedAtMs;
+      const firstHit = read.comments.find((c) => c.body.includes(mark));
+      if (firstHit) return firstHit.updatedAtMs;
+      let page = read.commentsPageInfo;
+      const seenCursors = new Set<string>();
+      for (let count = 1; page.hasNextPage; count += 1) {
+        if (count >= MAX_COMMENT_PAGES)
+          throw new Unanswered(
+            "Linear issue has more comment pages than this host can scan",
+          );
+        if (!page.endCursor || seenCursors.has(page.endCursor))
+          throw new Unanswered(
+            "Linear comment pagination did not advance with a valid cursor",
+          );
+        seenCursors.add(page.endCursor);
+        const next = await nextCommentPage(teamId, itemId, page.endCursor);
+        const hit = next.raw.find((c) => c.body.includes(mark));
+        if (hit) return hit.updatedAtMs;
+        page = next.pageInfo;
+      }
+      return undefined;
     },
 
     async comment(

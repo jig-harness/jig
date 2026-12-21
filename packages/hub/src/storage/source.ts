@@ -349,7 +349,7 @@ function observationMatchesDelta(
  * so a later poll observing those exact changes does not stale the attempt. */
 export interface ClaimedTrackerFields {
   readonly stateMoved?: string;
-  readonly assigned?: boolean;
+  readonly assignedTo?: string;
 }
 
 /** The facts of the trusted, complete read committed at this watermark,
@@ -406,13 +406,15 @@ function sameAfterClaim(
     return false;
   if (claimed.stateMoved !== undefined && cObs.state !== claimed.stateMoved)
     return false;
+  if (claimed.assignedTo !== undefined && cObs.assignee !== claimed.assignedTo)
+    return false;
   const strip = (obs: Record<string, unknown>) => {
     const copy = { ...obs };
     if (claimed.stateMoved !== undefined) {
       delete copy.state;
       delete copy.workflowState;
     }
-    if (claimed.assigned) delete copy.assignee;
+    if (claimed.assignedTo !== undefined) delete copy.assignee;
     return copy;
   };
   return (

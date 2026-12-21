@@ -510,9 +510,14 @@ function appliedClaimFields(
 ): ClaimedTrackerFields | undefined {
   if (!workId.startsWith("issue:") || workId.startsWith("issue:github.com:"))
     return undefined;
-  const rows = tx.all<{ action: string | null; targetState: string | null }>(
+  const rows = tx.all<{
+    action: string | null;
+    targetState: string | null;
+    assignee: string | null;
+  }>(
     sql`SELECT json_extract(target_body,'$.action') AS action,
-      json_extract(target_body,'$.targetState') AS targetState
+      json_extract(target_body,'$.targetState') AS targetState,
+      json_extract(target_body,'$.assignee') AS assignee
       FROM effect WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}
         AND effect_kind='tracker.write' AND ${madeEffect}`,
   );
@@ -520,10 +525,11 @@ function appliedClaimFields(
   const stateMoved =
     rows.find((row) => row.action === "state-transition")?.targetState ??
     undefined;
-  const assigned = rows.some((row) => row.action === "assign");
+  const assignedTo =
+    rows.find((row) => row.action === "assign")?.assignee ?? undefined;
   return {
     ...(stateMoved ? { stateMoved } : {}),
-    ...(assigned ? { assigned } : {}),
+    ...(assignedTo ? { assignedTo } : {}),
   };
 }
 

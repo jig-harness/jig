@@ -174,16 +174,23 @@ export function hostEffects(
           const checked = linearRoute(settings.linear, workId, repo);
           if ("refusal" in checked) throw new ProgramFailed(checked.refusal);
           const { work, org } = checked.route;
-          const client = linearClient(
-            work.organizationId,
-            org.endpoint,
-            tokenUse.of(org.tokenFile),
-          );
-          const read = await client.readIssue(work.teamId, work.itemId, {
-            ...options,
-            ...limits,
-          });
-          return read.issue;
+          try {
+            const client = linearClient(
+              work.organizationId,
+              org.endpoint,
+              tokenUse.of(org.tokenFile),
+            );
+            const read = await client.readIssue(work.teamId, work.itemId, {
+              ...options,
+              ...limits,
+            });
+            return read.issue;
+          } catch (error) {
+            if (error instanceof ProgramFailed) throw error;
+            throw new ProgramFailed(
+              error instanceof Error ? error.message : String(error),
+            );
+          }
         },
         claim: (offer, grant, signal) =>
           claimLinearIssue({ settings, offer, grant, ledger, now, signal }),

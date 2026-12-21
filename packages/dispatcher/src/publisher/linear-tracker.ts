@@ -107,6 +107,7 @@ function linearFollowupTracker(
       );
       return {
         isClosed: state.isClosed,
+        inTargetState: state.inTargetState,
         revision: state.revision,
         targetState: state.targetStateName,
         issueKey: state.issueKey,
@@ -184,6 +185,7 @@ export type FollowupTracker = Omit<Tracker, "issue" | "close"> & {
     targetState?: string,
   ) => Promise<{
     readonly isClosed: boolean;
+    readonly inTargetState?: boolean;
     readonly revision: number;
     readonly targetState?: string;
     readonly issueKey?: string;
