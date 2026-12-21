@@ -2,6 +2,7 @@
 // the remote: fetching a branch, and creating one or moving it on. It reads
 // no git configuration and runs no hook of this account or of an agent.
 import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -21,6 +22,8 @@ export const MOVED =
 /** And once there is another commit to merge. */
 export const BASE_MOVED =
   "The base branch moved while the round resolved its conflict";
+export const BASE_REWRITTEN =
+  "The base branch no longer contains the round's recorded base commit";
 /** The lines by which Git marks a conflict in a file, at each of these widths. */
 const markerOf = (widths: Iterable<number>) =>
   `^(${[...widths].map((n) => `<{${n}}|[|]{${n}}|={${n}}|>{${n}}`).join("|")})([[:space:]]|$)`;
@@ -105,6 +108,7 @@ export function gitRepository(
     extra: Readonly<Record<string, string>> = {},
     timeout = LOCAL_MS,
     input = "",
+    signal?: AbortSignal,
   ): Promise<Ended> {
     const env = {
       PATH: process.env.PATH ?? "/usr/bin:/bin",
@@ -122,7 +126,13 @@ export function gitRepository(
       const running = run(
         "git",
         ["-c", "core.hooksPath=/dev/null", "-c", "gc.auto=0", ...args],
-        { env, timeout, maxBuffer: OUTPUT_BYTES, killSignal: "SIGKILL" },
+        {
+          env,
+          timeout,
+          maxBuffer: OUTPUT_BYTES,
+          killSignal: "SIGKILL",
+          signal,
+        },
       );
       // A command that reads nothing may be gone before this is written.
       running.child.stdin?.on("error", () => undefined).end(input);
@@ -153,7 +163,7 @@ export function gitRepository(
 
   /** The token reaches git in its environment, never in its arguments, and
    * goes to no address the remote redirects to. */
-  function remote(args: readonly string[]) {
+  function remote(args: readonly string[], signal?: AbortSignal) {
     const basic = Buffer.from(`x-access-token:${token()}`).toString("base64");
     return git(
       args,
@@ -165,6 +175,8 @@ export function gitRepository(
         GIT_CONFIG_VALUE_1: "false",
       },
       REMOTE_MS,
+      "",
+      signal,
     );
   }
 
@@ -395,6 +407,48 @@ export function gitRepository(
         );
     },
 
+    /** Fetch a private snapshot so another round cannot change its policy ref. */
+    async roundBaseTip(branch: string, ancestor: string) {
+      const ref = `refs/jig/round/${randomUUID()}`;
+      try {
+        const fetched = await remote([
+          "fetch",
+          "--quiet",
+          "--no-tags",
+          "--no-write-fetch-head",
+          url,
+          `+refs/heads/${branch}:${ref}`,
+        ]);
+        if (fetched.code !== 0)
+          throw new Unanswered("The base branch could not be fetched");
+        const tip = await done(["rev-parse", ref]);
+        const contained = await git([
+          "merge-base",
+          "--is-ancestor",
+          ancestor,
+          tip,
+        ]);
+        if (
+          contained.code === 1 ||
+          (contained.code > 1 &&
+            (
+              await git(
+                ["cat-file", "--batch-check"],
+                {},
+                LOCAL_MS,
+                `${ancestor}\n`,
+              )
+            ).stdout.trim() === `${ancestor} missing`)
+        )
+          throw new PublicationProblem("failed", BASE_REWRITTEN);
+        if (contained.code !== 0)
+          throw new Unanswered("Git could not check the base branch history");
+        return tip;
+      } finally {
+        await done(["update-ref", "-d", ref]);
+      }
+    },
+
     /** Whether the fetched base branch has undone a commit: by a later one that
      * says so, or by the revert of its pull request. */
     async isReverted(sha: string, prNumber: number): Promise<boolean> {
@@ -554,9 +608,15 @@ export function gitRepository(
     },
 
     /** The commit a remote branch is at, or undefined when there is none. */
-    async head(branch: string): Promise<string | undefined> {
+    async head(
+      branch: string,
+      signal?: AbortSignal,
+    ): Promise<string | undefined> {
       const ref = `refs/heads/${branch}`;
-      const { code, stdout } = await remote(["ls-remote", "--refs", url, ref]);
+      const { code, stdout } = await remote(
+        ["ls-remote", "--refs", url, ref],
+        signal,
+      );
       if (code !== 0) throw new Unanswered("The remote branch cannot be read");
       const line = stdout.split("\n").find((one) => one.endsWith(`\t${ref}`));
       const sha = line?.split("\t")[0];

@@ -10,6 +10,7 @@ import type { HostConfig } from "../host/config.ts";
 import { mergeGithub, type Target } from "./merge-github.ts";
 import { proveMergeIsolation } from "./merge-proof.ts";
 import {
+  onlyTokenFile,
   type PublisherSettings,
   readToken,
   SettingsProblem,
@@ -41,7 +42,8 @@ export function publisherMergeCycle(
 ) {
   const merge = settings.merge;
   if (!merge) return undefined;
-  const tokenFile = merge.tokenFile ?? settings.tokenFile;
+  const publisherFile = onlyTokenFile(settings);
+  const tokenFile = merge.tokenFile ?? publisherFile;
   let proofAt = -Infinity;
   let isolated = false;
   let nextRepository = 0;
@@ -91,7 +93,7 @@ export function publisherMergeCycle(
     try {
       token = readToken(tokenFile);
       frontSecretDigest = `sha256:${createHash("sha256").update(readToken(merge.frontSecretFile)).digest("hex")}`;
-      if (merge.identity === "app" && token === readToken(settings.tokenFile))
+      if (merge.identity === "app" && token === readToken(publisherFile))
         throw new SettingsProblem(
           "The merge App must use a separate credential",
         );
