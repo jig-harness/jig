@@ -2,9 +2,7 @@
 // one-command rollback, retention pruning, client-version attempt recording,
 // SIGKILL crash safety at every step, and host systemd timer unit generation.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { createHash } from "node:crypto";
 import {
-  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -13,16 +11,14 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import {
-  createServer,
-  type IncomingMessage,
-  type Server,
-  type ServerResponse,
-} from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
+import {
+  attemptsDir,
+  recordAttempt,
+} from "../../../packages/harness/src/attempts.ts";
 import { directoryDigest } from "../../../packages/harness/src/clients/check-sandbox.ts";
 import {
   readAttemptClientVersions,
@@ -43,75 +39,18 @@ import {
 } from "../../../packages/harness/src/clients/update.ts";
 import { jobFiles } from "../../../packages/harness/src/gc/scheduler/scheduler.ts";
 import { readRecord } from "../../../packages/harness/src/installed.ts";
-import {
-  attemptsDir,
-  recordAttempt,
-} from "../../../packages/harness/src/attempts.ts";
 import { newMark } from "../../../packages/harness/src/marked.ts";
 import { recordPath } from "../../../packages/harness/src/record.ts";
 import { now } from "../../../packages/harness/src/time.ts";
+import {
+  type ClientTestFixture,
+  makeFakeAgy,
+  sha256Hex,
+  startClientTestFixture,
+} from "./clients-test-fixture.ts";
 import { skipsIsolation } from "./isolated-host.ts";
 import { Dispatcher, handshake, message, newAttempt } from "./session.ts";
-import {
-  homeEnv,
-  installInto,
-  runProgram,
-  startSuite,
-  type Suite,
-} from "./suite.ts";
-
-const sha512 = (bytes: Buffer | string): string =>
-  createHash("sha512").update(bytes).digest("hex");
-
-function tarGzOf(
-  dir: string,
-  entries: readonly string[],
-  outFile: string,
-): Buffer {
-  const ran = Bun.spawnSync(["tar", "-czf", outFile, "-C", dir, ...entries], {
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  expectSpawnExit(ran, 0, "creating tar.gz");
-  return readFileSync(outFile);
-}
-
-function makeFakeAgy(version: string, mode = "ok", stallFile?: string): string {
-  return `#!/bin/sh
-case "$1" in
-  --version) echo "antigravity ${version}"; exit 0 ;;
-  login) echo "Signed in"; exit 0 ;;
-esac
-OUT=""
-while [ "$#" -gt 0 ]; do
-  case "$1" in
-    --add-dir) OUT="$2"; shift 2 ;;
-    *) shift ;;
-  esac
-done
-if [ "${mode}" = "bad-settings" ]; then
-  echo "error: unknown value for agentMode" >&2
-  exit 2
-fi
-if [ "${mode}" = "stall" ]; then
-  ${stallFile ? `echo "CHECKING" > "${stallFile}"` : ""}
-  sleep 30
-  exit 0
-fi
-printf 'version=%s\\n' "${version}" > "$OUT/smoke.txt"
-cat > "$OUT/jig-result.json" <<'EOF'
-{
-  "schema": "jig-worker-result/v1",
-  "summary": "smoke review ok",
-  "artifacts": [{ "artifactId": "smoke", "kind": "log-summary", "relativePath": "smoke.txt" }],
-  "threadOutcomes": [],
-  "summaryOutcomes": []
-}
-EOF
-echo '{"status":"SUCCESS","usage":{"input_tokens":10,"output_tokens":5}}'
-exit 0
-`;
-}
+import { homeEnv, installInto, runProgram } from "./suite.ts";
 
 describe.skipIf(
   skipsOnWindows("file-system", "host units and client folders are POSIX"),
@@ -157,107 +96,22 @@ describe.skipIf(
 describe.skipIf(skipsIsolation("client-lifecycle"))(
   "end-to-end client updates, attempt-boundary switch, rollback, prune and crash recovery",
   () => {
-    let suite: Suite;
-    let scratch: string;
-    let agyProfile: string;
-    let routes = new Map<
-      string,
-      (req: IncomingMessage, res: ServerResponse) => void
-    >();
-    let publisher: Server;
-    let publisherUrl: string;
-    let mockModel: Server;
-    let mockModelPort: number;
+    let fx: ClientTestFixture;
 
     beforeAll(async () => {
-      suite = await startSuite({ managed: true });
-      scratch = realpathSync.native(
-        mkdtempSync(join(tmpdir(), "jig-clients-e2e-")),
-      );
-      agyProfile = join(scratch, "agy-profile");
-      mkdirSync(join(agyProfile, ".gemini", "antigravity-cli"), {
-        recursive: true,
-        mode: 0o700,
-      });
-      chmodSync(agyProfile, 0o700);
-      writeFileSync(
-        join(
-          agyProfile,
-          ".gemini",
-          "antigravity-cli",
-          "antigravity-oauth-token",
-        ),
-        '{"token":"test-only"}\n',
-        { mode: 0o600 },
-      );
-
-      publisher = createServer((req, res) => {
-        const handler = routes.get(req.url ?? "");
-        if (handler === undefined) {
-          res.writeHead(404).end("not found");
-          return;
-        }
-        handler(req, res);
-      });
-      await new Promise<void>((resolve) =>
-        publisher.listen(0, "127.0.0.1", resolve),
-      );
-      const pubAddr = publisher.address();
-      if (pubAddr === null || typeof pubAddr === "string")
-        throw new Error("expected TCP server");
-      publisherUrl = `http://127.0.0.1:${pubAddr.port}`;
-
-      mockModel = createServer((_req, res) => {
-        res.writeHead(200, { "content-type": "application/json" }).end("{}");
-      });
-      await new Promise<void>((resolve) =>
-        mockModel.listen(0, "127.0.0.1", resolve),
-      );
-      const modelAddr = mockModel.address();
-      if (modelAddr === null || typeof modelAddr === "string")
-        throw new Error("expected TCP server");
-      mockModelPort = modelAddr.port;
+      fx = await startClientTestFixture("jig-clients-e2e-");
     }, 60_000);
 
     afterAll(() => {
-      publisher?.close();
-      mockModel?.close();
-      suite?.stop();
-      if (scratch !== undefined)
-        rmSync(scratch, { recursive: true, force: true });
+      fx?.stop();
     });
 
-    function publishAgy(version: string, mode = "ok", stallFile?: string) {
-      const dir = join(
-        scratch,
-        `pkg-agy-${version}-${mode}-${Math.random().toString(16).slice(2)}`,
-      );
-      mkdirSync(dir, { recursive: true });
-      writeFileSync(
-        join(dir, "antigravity"),
-        makeFakeAgy(version, mode, stallFile),
-        { mode: 0o755 },
-      );
-      const archive = tarGzOf(dir, ["antigravity"], join(dir, "cli.tar.gz"));
-      routes.set("/manifests/linux_amd64.json", (_req, res) =>
-        res.end(
-          JSON.stringify({
-            version,
-            url: `${publisherUrl}/agy/${version}.tar.gz`,
-            sha512: sha512(archive),
-          }),
-        ),
-      );
-      routes.set(`/agy/${version}.tar.gz`, (_req, res) => res.end(archive));
-      return archive;
-    }
-
     test("updates into new versioned folder, leaves old byte-identical, skips refused version until newer or --force, rolls back in one command, and prunes safely", async () => {
-      routes = new Map();
+      fx.routes.clear();
       const installed = await installInto(
-        suite,
+        fx.suite,
         "lifecycle-host",
-        suite.release,
+        fx.suite.release,
         {
           tools: ["claude-code", "codex"],
         },
@@ -275,7 +129,7 @@ describe.skipIf(skipsIsolation("client-lifecycle"))(
       const rec = installed.record();
       const firstTool = rec.tools[0];
       if (!firstTool) throw new Error("expected tool");
-      const v160BinDigest = `sha256:${createHash("sha256").update(readFileSync(v160Bin)).digest("hex")}`;
+      const v160BinDigest = `sha256:${sha256Hex(readFileSync(v160Bin))}`;
       const patchedRec = {
         ...rec,
         tools: [
@@ -295,8 +149,8 @@ describe.skipIf(skipsIsolation("client-lifecycle"))(
 
       const env = {
         ...process.env,
-        JIG_ANTIGRAVITY_HOME: agyProfile,
-        JIG_ANTIGRAVITY_HOSTS: `127.0.0.1:${mockModelPort}`,
+        JIG_ANTIGRAVITY_HOME: fx.agyProfile,
+        JIG_ANTIGRAVITY_HOSTS: `127.0.0.1:${fx.mockModelPort}`,
       };
       const place = {
         recordPath: recPath,
@@ -305,14 +159,14 @@ describe.skipIf(skipsIsolation("client-lifecycle"))(
       };
 
       // 1. Update from 1.6.0 -> 1.6.1
-      publishAgy("1.6.1", "ok");
+      fx.publishAgy("1.6.1", "ok");
       const up1 = await updateClients({
         home,
         place,
         tools: ["antigravity"],
         env,
         allowLoopbackSource: true,
-        sources: { antigravityBaseUrl: publisherUrl },
+        sources: { antigravityBaseUrl: fx.publisherUrl },
       });
       expect(up1.ok).toBe(true);
       if (!up1.ok) return;
@@ -333,14 +187,14 @@ describe.skipIf(skipsIsolation("client-lifecycle"))(
       // 2. Failing candidate 1.6.2 (settings refusal): stays on 1.6.1, records refusal, skips retry until newer or --force
       const v161Dir = join(toolVersionsDir(home, "antigravity"), "1.6.1");
       const v161Digest = directoryDigest(v161Dir);
-      publishAgy("1.6.2", "bad-settings");
+      fx.publishAgy("1.6.2", "bad-settings");
       const upBad = await updateClients({
         home,
         place,
         tools: ["antigravity"],
         env,
         allowLoopbackSource: true,
-        sources: { antigravityBaseUrl: publisherUrl },
+        sources: { antigravityBaseUrl: fx.publisherUrl },
       });
       expect(upBad.ok).toBe(true);
       if (!upBad.ok) return;
@@ -365,21 +219,21 @@ describe.skipIf(skipsIsolation("client-lifecycle"))(
         tools: ["antigravity"],
         env,
         allowLoopbackSource: true,
-        sources: { antigravityBaseUrl: publisherUrl },
+        sources: { antigravityBaseUrl: fx.publisherUrl },
       });
       expect(upSkip.ok).toBe(true);
       if (upSkip.ok)
         expect(upSkip.value.results[0]?.status).toBe("skipped-refused");
 
       // 3. Newer passing candidate 1.6.3 succeeds and supersedes 1.6.1 (previous = 1.6.1; kept has 1.6.0, 1.6.1, 1.6.3)
-      publishAgy("1.6.3", "ok");
+      fx.publishAgy("1.6.3", "ok");
       const up3 = await updateClients({
         home,
         place,
         tools: ["antigravity"],
         env,
         allowLoopbackSource: true,
-        sources: { antigravityBaseUrl: publisherUrl },
+        sources: { antigravityBaseUrl: fx.publisherUrl },
       });
       expect(up3.ok).toBe(true);
       if (up3.ok) expect(up3.value.results[0]?.status).toBe("updated");
@@ -438,10 +292,15 @@ describe.skipIf(skipsIsolation("client-lifecycle"))(
     }, 60_000);
 
     test("SIGKILL during download or check leaves active client byte-identical and next run recovers", async () => {
-      routes = new Map();
-      const installed = await installInto(suite, "kill-host", suite.release, {
-        tools: ["claude-code", "codex"],
-      });
+      fx.routes.clear();
+      const installed = await installInto(
+        fx.suite,
+        "kill-host",
+        fx.suite.release,
+        {
+          tools: ["claude-code", "codex"],
+        },
+      );
       expectSpawnExit(installed.ran, 0, "jig install");
       const home = join(installed.home, ".jig");
       const recPath = installed.recordFile;
@@ -454,7 +313,7 @@ describe.skipIf(skipsIsolation("client-lifecycle"))(
       const v160Bin = join(v160Dir, "agy");
       writeFileSync(v160Bin, makeFakeAgy("1.6.0"), { mode: 0o555 });
       const v160DigestBefore = directoryDigest(v160Dir);
-      const v160BinDigest = `sha256:${createHash("sha256").update(readFileSync(v160Bin)).digest("hex")}`;
+      const v160BinDigest = `sha256:${sha256Hex(readFileSync(v160Bin))}`;
       const patchedRec = {
         ...rec,
         tools: [
@@ -478,16 +337,16 @@ describe.skipIf(skipsIsolation("client-lifecycle"))(
       const dlStartedP = new Promise<void>((r) => {
         downloadStarted = r;
       });
-      routes.set("/manifests/linux_amd64.json", (_req, res) =>
+      fx.routes.set("/manifests/linux_amd64.json", (_req, res) =>
         res.end(
           JSON.stringify({
             version: "1.6.5",
-            url: `${publisherUrl}/agy/stall.tar.gz`,
+            url: `${fx.publisherUrl}/agy/stall.tar.gz`,
             sha512: "a".repeat(128),
           }),
         ),
       );
-      routes.set("/agy/stall.tar.gz", (_req, res) => {
+      fx.routes.set("/agy/stall.tar.gz", (_req, res) => {
         res.writeHead(200, { "content-length": "100000" });
         res.write("partial-bytes");
         downloadStarted();
@@ -509,11 +368,11 @@ describe.skipIf(skipsIsolation("client-lifecycle"))(
              tools: ["antigravity"],
              env: {
                ...process.env,
-               JIG_ANTIGRAVITY_HOME: ${JSON.stringify(agyProfile)},
-               JIG_ANTIGRAVITY_HOSTS: "127.0.0.1:${mockModelPort}",
+               JIG_ANTIGRAVITY_HOME: ${JSON.stringify(fx.agyProfile)},
+               JIG_ANTIGRAVITY_HOSTS: "127.0.0.1:${fx.mockModelPort}",
              },
              allowLoopbackSource: true,
-             sources: { antigravityBaseUrl: ${JSON.stringify(publisherUrl)} },
+             sources: { antigravityBaseUrl: ${JSON.stringify(fx.publisherUrl)} },
            });`,
         ],
         { stdout: "pipe", stderr: "pipe" },
@@ -527,7 +386,7 @@ describe.skipIf(skipsIsolation("client-lifecycle"))(
       expect(readFileSync(recPath, "utf8")).toBe(recBytesBefore);
 
       // Next run recovers cleanly and updates to 1.6.6
-      publishAgy("1.6.6", "ok");
+      fx.publishAgy("1.6.6", "ok");
       const recovered = await updateClients({
         home,
         place: {
@@ -538,11 +397,11 @@ describe.skipIf(skipsIsolation("client-lifecycle"))(
         tools: ["antigravity"],
         env: {
           ...process.env,
-          JIG_ANTIGRAVITY_HOME: agyProfile,
-          JIG_ANTIGRAVITY_HOSTS: `127.0.0.1:${mockModelPort}`,
+          JIG_ANTIGRAVITY_HOME: fx.agyProfile,
+          JIG_ANTIGRAVITY_HOSTS: `127.0.0.1:${fx.mockModelPort}`,
         },
         allowLoopbackSource: true,
-        sources: { antigravityBaseUrl: publisherUrl },
+        sources: { antigravityBaseUrl: fx.publisherUrl },
       });
       expect(recovered.ok).toBe(true);
       if (recovered.ok)
@@ -558,7 +417,7 @@ describe.skipIf(skipsIsolation("client-lifecycle"))(
       const v166Dir = join(toolVersionsDir(home, "antigravity"), "1.6.6");
       const v166Digest = directoryDigest(v166Dir);
       const recBeforeCheckKill = readFileSync(recPath, "utf8");
-      publishAgy("1.6.7", "stall");
+      fx.publishAgy("1.6.7", "stall");
       const v167Meta = join(
         toolVersionsDir(home, "antigravity"),
         "1.6.7",
@@ -580,11 +439,11 @@ describe.skipIf(skipsIsolation("client-lifecycle"))(
              tools: ["antigravity"],
              env: {
                ...process.env,
-               JIG_ANTIGRAVITY_HOME: ${JSON.stringify(agyProfile)},
-               JIG_ANTIGRAVITY_HOSTS: "127.0.0.1:${mockModelPort}",
+               JIG_ANTIGRAVITY_HOME: ${JSON.stringify(fx.agyProfile)},
+               JIG_ANTIGRAVITY_HOSTS: "127.0.0.1:${fx.mockModelPort}",
              },
              allowLoopbackSource: true,
-             sources: { antigravityBaseUrl: ${JSON.stringify(publisherUrl)} },
+             sources: { antigravityBaseUrl: ${JSON.stringify(fx.publisherUrl)} },
            });`,
         ],
         { stdout: "pipe", stderr: "pipe" },
@@ -644,13 +503,13 @@ describe.skipIf(skipsIsolation("client-lifecycle"))(
 
       // CLI smoke: `jig clients status --json`, `install-timer` preview, and managed-worker refusal
       const cleanEnv = {
-        ...homeEnv(suite, installed.home),
+        ...homeEnv(fx.suite, installed.home),
         JIG_HOME: home,
       };
       const statusRun = await runProgram(
         rec.harness.path,
         ["clients", "status", "--json"],
-        { cwd: scratch, env: cleanEnv },
+        { cwd: fx.scratch, env: cleanEnv },
       );
       expectSpawnExit(statusRun, 0, "jig clients status --json");
       const statusJson = JSON.parse(statusRun.stdout) as {
@@ -663,7 +522,7 @@ describe.skipIf(skipsIsolation("client-lifecycle"))(
       const previewRun = await runProgram(
         rec.harness.path,
         ["clients", "install-timer", "--hour", "4"],
-        { cwd: scratch, env: cleanEnv },
+        { cwd: fx.scratch, env: cleanEnv },
       );
       expectSpawnExit(previewRun, 0, "jig clients install-timer preview");
       expect(previewRun.stdout).toContain("Preview only");
@@ -671,18 +530,18 @@ describe.skipIf(skipsIsolation("client-lifecycle"))(
       const managedRefusal = await runProgram(
         rec.harness.path,
         ["clients", "status"],
-        { cwd: scratch, env: { ...cleanEnv, JIG_MANAGED_WORKER: "1" } },
+        { cwd: fx.scratch, env: { ...cleanEnv, JIG_MANAGED_WORKER: "1" } },
       );
       expectSpawnExit(managedRefusal, 1, "managed worker refused");
       expect(managedRefusal.stderr).toContain("effect-forbidden");
     }, 60_000);
 
     test("switches between real jig stdio attempts: in-flight attempt keeps old version, next gets new, and both record clientVersion", async () => {
-      routes = new Map();
+      fx.routes.clear();
       const installed = await installInto(
-        suite,
+        fx.suite,
         "boundary-host",
-        suite.release,
+        fx.suite.release,
         {
           tools: ["claude-code", "codex"],
         },
@@ -754,7 +613,7 @@ exit 0
         },
       );
       const v1DirDigest = directoryDigest(v1Dir);
-      const v1BinDigest = `sha256:${createHash("sha256").update(readFileSync(v1Bin)).digest("hex")}`;
+      const v1BinDigest = `sha256:${sha256Hex(readFileSync(v1Bin))}`;
       const seededRec = {
         ...rec,
         tools: rec.tools.map((t) =>
@@ -777,14 +636,14 @@ exit 0
       mkdirSync(v2Dir, { recursive: true, mode: 0o755 });
       const v2Bin = join(v2Dir, "claude");
       writeFileSync(v2Bin, makeClaude("2.1.200"), { mode: 0o555 });
-      const v2BinDigest = `sha256:${createHash("sha256").update(readFileSync(v2Bin)).digest("hex")}`;
+      const v2BinDigest = `sha256:${sha256Hex(readFileSync(v2Bin))}`;
 
       const signInEnv = { ANTHROPIC_API_KEY: "test-key" };
 
       // Start Attempt #1 on v2.1.100
-      const attempt1 = newAttempt(suite, "boundary-1");
+      const attempt1 = newAttempt(fx.suite, "boundary-1");
       const session1 = new Dispatcher(
-        suite,
+        fx.suite,
         installed,
         attempt1.root,
         signInEnv,
@@ -841,9 +700,9 @@ exit 0
       await session1.ended();
 
       // Start Attempt #2 after the switch -> must run v2.1.200!
-      const attempt2 = newAttempt(suite, "boundary-2");
+      const attempt2 = newAttempt(fx.suite, "boundary-2");
       const session2 = new Dispatcher(
-        suite,
+        fx.suite,
         installed,
         attempt2.root,
         signInEnv,

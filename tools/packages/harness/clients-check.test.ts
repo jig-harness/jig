@@ -39,6 +39,11 @@ case "$1" in
     exit 0
     ;;
   login)
+    if [ "${mode}" = "keyring-unlink" ]; then
+      rm -f "$XDG_RUNTIME_DIR/bus" 2>/dev/null || true
+      python3 -c 'import os, socket; s = socket.socket(socket.AF_UNIX); s.connect(os.environ["XDG_RUNTIME_DIR"] + "/bus"); s.close()' 2>/dev/null || true
+      exit 0
+    fi
     if [ "${mode}" = "keyring-bus" ]; then
       python3 -c 'import os, socket; s = socket.socket(socket.AF_UNIX); s.connect(os.environ["XDG_RUNTIME_DIR"] + "/bus"); s.close()' 2>/dev/null || true
       exit 0
@@ -456,11 +461,25 @@ describe.skipIf(skipsIsolation("client-checks"))(
         forges: [{ host: "github.com", apiBase: "https://api.github.com" }],
         env: baseEnv("antigravity"),
       });
-      expect(busRes.ok).toBe(false);
-      if (!busRes.ok) {
-        expect(busRes.check).toBe("sign-in");
-        expect(busRes.reason).toContain("desktop keyring");
-      }
+      expect(busRes).toMatchObject({ ok: false, check: "sign-in" });
+      if (!busRes.ok) expect(busRes.reason).toContain("desktop keyring");
+
+      const unlinkBin = writeCandidate(
+        join(scratch, "cand-agy-keyring-unlink"),
+        "agy",
+        agyScript("keyring-unlink"),
+      );
+      const unlinkRes = await checkCandidate({
+        tool: "antigravity",
+        version: "1.6.2",
+        program: unlinkBin,
+        pluginRoot,
+        harnessPath: installedHarness,
+        forges: [{ host: "github.com", apiBase: "https://api.github.com" }],
+        env: baseEnv("antigravity"),
+      });
+      expect(unlinkRes).toMatchObject({ ok: false, check: "sign-in" });
+      if (!unlinkRes.ok) expect(unlinkRes.reason).toContain("desktop keyring");
 
       const secondBin = writeCandidate(
         join(scratch, "cand-agy-second-unsigned"),

@@ -184,17 +184,12 @@ export function mountToBwrapArgs(m: ShownMount): string[] {
   return [m.access === "writable" ? "--bind" : "--ro-bind", m.from, m.at];
 }
 
-/** Runs `program` inside an unprivileged, network-isolated bubblewrap sandbox. */
-export function runCandidateSandboxed(
+/** Builds the common read-only system, device, /tmp and executable mounts for a sandboxed tool. */
+function baseSandboxMounts(
   tool: ToolId,
   program: string,
-  args: readonly string[],
-  options: {
-    readonly env: Record<string, string>;
-    readonly extraMounts?: readonly ShownMount[] | undefined;
-    readonly timeoutMs: number;
-  },
-): Promise<SubprocessOutput> {
+  requireExistingHelpers: boolean,
+): { readonly links: string[]; readonly base: ShownMount[] } {
   const isLink = (p: string) => lstatSync(p).isSymbolicLink();
   const presentTops = SYSTEM_TOPS.filter((p) => existsSync(p));
   const links = presentTops.filter(isLink);
@@ -209,8 +204,8 @@ export function runCandidateSandboxed(
   });
   const helpers = (isolatedTool(tool)?.helpers ?? [])
     .map((name) => join(dirname(program), name))
-    .filter((p) => existsSync(p));
-  const mounts: ShownMount[] = [
+    .filter((p) => !requireExistingHelpers || existsSync(p));
+  const base: ShownMount[] = [
     ...tops,
     ...SYSTEM_FILES.filter((p) => existsSync(p)).map((at) => ro(at)),
     { at: "/proc", access: "processes" },
@@ -218,8 +213,23 @@ export function runCandidateSandboxed(
     { at: "/tmp", access: "scratch" },
     ro(program),
     ...helpers.map((h) => ro(h)),
-    ...(options.extraMounts ?? []),
   ];
+  return { links, base };
+}
+
+/** Runs `program` inside an unprivileged, network-isolated bubblewrap sandbox. */
+export function runCandidateSandboxed(
+  tool: ToolId,
+  program: string,
+  args: readonly string[],
+  options: {
+    readonly env: Record<string, string>;
+    readonly extraMounts?: readonly ShownMount[] | undefined;
+    readonly timeoutMs: number;
+  },
+): Promise<SubprocessOutput> {
+  const { links, base } = baseSandboxMounts(tool, program, true);
+  const mounts: ShownMount[] = [...base, ...(options.extraMounts ?? [])];
   const bwrapArgs = [
     "--unshare-all",
     "--unshare-user",
@@ -315,27 +325,14 @@ export function buildIsolationMounts(
   isoScratch: string,
   settingsDir: string | undefined,
 ): { readonly links: string[]; readonly shown: ShownMount[] } {
-  const isLink = (p: string) => lstatSync(p).isSymbolicLink();
-  const presentTops = SYSTEM_TOPS.filter((p) => existsSync(p));
-  const links = presentTops.filter(isLink);
-  const tops: ShownMount[] = [
-    "/usr",
-    ...presentTops.filter((p) => !isLink(p)),
-  ].map((at) => ({ at, access: "system", from: at }));
+  const { links, base } = baseSandboxMounts(tool, program, false);
   const ro = (at: string, from = at): ShownMount => ({
     at,
     access: "read-only",
     from,
   });
-  const helpers = (isolatedTool(tool)?.helpers ?? []).map((name) =>
-    join(dirname(program), name),
-  );
   const shown: ShownMount[] = [
-    ...tops,
-    ...SYSTEM_FILES.filter((p) => existsSync(p)).map((at) => ro(at)),
-    { at: "/proc", access: "processes" },
-    { at: "/dev", access: "devices" },
-    { at: "/tmp", access: "scratch" },
+    ...base,
     tool === "antigravity"
       ? { at: AGENT_HOME, access: "writable", from: join(isoScratch, "home") }
       : { at: AGENT_HOME, access: "scratch" },
@@ -343,8 +340,6 @@ export function buildIsolationMounts(
     ro(HARNESS, harnessPath),
     ro(GATEWAY, join(isoScratch, "model.sock")),
     ro(OBJECTS, join(workspace, ".git", "objects")),
-    ro(program),
-    ...helpers.map((h) => ro(h)),
     ro(pluginRoot),
     ro(snapshotPath),
     { at: workspace, access: "writable", from: workspace },

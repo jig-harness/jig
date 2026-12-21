@@ -1,27 +1,18 @@
 // Scope: security and data-integrity hardening tests for managed agent client
 // updates: preserving rollback for unmanaged initial binaries, refusing to
 // prune unmanaged directories, failing closed when an attempt record is
-// corrupt, persisting verification refusals, propagating state persistence
-// errors, and coordinating switches with `exclusiveInstallLock`.
+// corrupt, persisting verification refusals, propagating post-switch state
+// persistence errors with rollback, switching away from tampered active helper
+// layouts, and coordinating switches with `exclusiveInstallLock`.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { createHash } from "node:crypto";
 import {
   chmodSync,
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
-  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
-import {
-  createServer,
-  type IncomingMessage,
-  type Server,
-  type ServerResponse,
-} from "node:http";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { attemptsDir } from "../../../packages/harness/src/attempts.ts";
@@ -29,6 +20,7 @@ import { switchInstallationTool } from "../../../packages/harness/src/clients/st
 import {
   MS_PER_DAY,
   statePath,
+  toolVersionsDir,
 } from "../../../packages/harness/src/clients/types.ts";
 import {
   pruneClientVersions,
@@ -36,157 +28,40 @@ import {
   rollbackClient,
   updateClients,
 } from "../../../packages/harness/src/clients/update.ts";
-import { newMark } from "../../../packages/harness/src/marked.ts";
 import { readRecord } from "../../../packages/harness/src/installed.ts";
+import { newMark } from "../../../packages/harness/src/marked.ts";
 import { exclusiveInstallLock } from "../../../packages/harness/src/shared/gc-lock.ts";
 import { now } from "../../../packages/harness/src/time.ts";
+import {
+  type ClientTestFixture,
+  makeFakeAgy,
+  sha256Hex,
+  startClientTestFixture,
+} from "./clients-test-fixture.ts";
 import { skipsIsolation } from "./isolated-host.ts";
-import { installInto, startSuite, type Suite } from "./suite.ts";
-
-const sha512 = (bytes: Buffer | string): string =>
-  createHash("sha512").update(bytes).digest("hex");
-
-function tarGzOf(
-  dir: string,
-  entries: readonly string[],
-  outFile: string,
-): Buffer {
-  const ran = Bun.spawnSync(["tar", "-czf", outFile, "-C", dir, ...entries], {
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  expectSpawnExit(ran, 0, "creating tar.gz");
-  return readFileSync(outFile);
-}
-
-function makeFakeAgy(version: string): string {
-  return `#!/bin/sh
-case "$1" in
-  --version) echo "antigravity ${version}"; exit 0 ;;
-  login) echo "Signed in"; exit 0 ;;
-esac
-OUT=""
-while [ "$#" -gt 0 ]; do
-  case "$1" in
-    --add-dir) OUT="$2"; shift 2 ;;
-    *) shift ;;
-  esac
-done
-printf 'version=%s\\n' "${version}" > "$OUT/smoke.txt"
-cat > "$OUT/jig-result.json" <<'EOF'
-{
-  "schema": "jig-worker-result/v1",
-  "summary": "smoke review ok",
-  "artifacts": [{ "artifactId": "smoke", "kind": "log-summary", "relativePath": "smoke.txt" }],
-  "threadOutcomes": [],
-  "summaryOutcomes": []
-}
-EOF
-echo '{"status":"SUCCESS","usage":{"input_tokens":10,"output_tokens":5}}'
-exit 0
-`;
-}
+import { installInto } from "./suite.ts";
 
 describe.skipIf(skipsIsolation("client-hardening"))(
   "client update hardening",
   () => {
-    let suite: Suite;
-    let scratch: string;
-    let agyProfile: string;
-    let routes = new Map<
-      string,
-      (req: IncomingMessage, res: ServerResponse) => void
-    >();
-    let publisher: Server;
-    let publisherUrl: string;
-    let mockModel: Server;
-    let mockModelPort: number;
+    let fx: ClientTestFixture;
 
     beforeAll(async () => {
-      suite = await startSuite({ managed: true });
-      scratch = realpathSync.native(
-        mkdtempSync(join(tmpdir(), "jig-clients-harden-")),
-      );
-      agyProfile = join(scratch, "agy-profile");
-      mkdirSync(join(agyProfile, ".gemini", "antigravity-cli"), {
-        recursive: true,
-        mode: 0o700,
-      });
-      chmodSync(agyProfile, 0o700);
-      writeFileSync(
-        join(
-          agyProfile,
-          ".gemini",
-          "antigravity-cli",
-          "antigravity-oauth-token",
-        ),
-        '{"token":"test-only"}\n',
-        { mode: 0o600 },
-      );
-
-      publisher = createServer((req, res) => {
-        const handler = routes.get(req.url ?? "");
-        if (handler === undefined) {
-          res.writeHead(404).end("not found");
-          return;
-        }
-        handler(req, res);
-      });
-      await new Promise<void>((resolve) =>
-        publisher.listen(0, "127.0.0.1", resolve),
-      );
-      const pubAddr = publisher.address();
-      if (pubAddr === null || typeof pubAddr === "string")
-        throw new Error("expected TCP server");
-      publisherUrl = `http://127.0.0.1:${pubAddr.port}`;
-
-      mockModel = createServer((_req, res) => {
-        res.writeHead(200, { "content-type": "application/json" }).end("{}");
-      });
-      await new Promise<void>((resolve) =>
-        mockModel.listen(0, "127.0.0.1", resolve),
-      );
-      const modelAddr = mockModel.address();
-      if (modelAddr === null || typeof modelAddr === "string")
-        throw new Error("expected TCP server");
-      mockModelPort = modelAddr.port;
+      fx = await startClientTestFixture("jig-clients-harden-");
     }, 60_000);
 
     afterAll(() => {
-      publisher?.close();
-      mockModel?.close();
-      suite?.stop();
-      if (scratch !== undefined)
-        rmSync(scratch, { recursive: true, force: true });
+      fx?.stop();
     });
 
-    function publishAgy(version: string) {
-      const dir = join(
-        scratch,
-        `pkg-agy-${version}-${Math.random().toString(16).slice(2)}`,
+    test("preserves rollback for unmanaged initial binary, never prunes unmanaged dirs, refuses prune on corrupt attempt, persists verify refusal, rolls back on state write failure, repairs tampered active helpers, and locks switches", async () => {
+      fx.routes.clear();
+      const installed = await installInto(
+        fx.suite,
+        "harden-host",
+        fx.suite.release,
+        { tools: ["claude-code", "codex"] },
       );
-      mkdirSync(dir, { recursive: true });
-      writeFileSync(join(dir, "antigravity"), makeFakeAgy(version), {
-        mode: 0o755,
-      });
-      const archive = tarGzOf(dir, ["antigravity"], join(dir, "cli.tar.gz"));
-      routes.set("/manifests/linux_amd64.json", (_req, res) =>
-        res.end(
-          JSON.stringify({
-            version,
-            url: `${publisherUrl}/agy/${version}.tar.gz`,
-            sha512: sha512(archive),
-          }),
-        ),
-      );
-      routes.set(`/agy/${version}.tar.gz`, (_req, res) => res.end(archive));
-    }
-
-    test("preserves rollback for unmanaged initial binary, never prunes unmanaged dirs, refuses prune on corrupt attempt, persists verify refusal, propagates state write failure, and locks switches", async () => {
-      routes = new Map();
-      const installed = await installInto(suite, "harden-host", suite.release, {
-        tools: ["claude-code", "codex"],
-      });
       expectSpawnExit(installed.ran, 0, "jig install");
       const home = join(installed.home, ".jig");
       const recPath = installed.recordFile;
@@ -194,13 +69,13 @@ describe.skipIf(skipsIsolation("client-hardening"))(
       const firstTool = rec.tools[0];
       if (!firstTool) throw new Error("expected tool");
 
-      const userBinDir = join(scratch, "harden-user-bin");
+      const userBinDir = join(fx.scratch, "harden-user-bin");
       mkdirSync(userBinDir, { recursive: true, mode: 0o755 });
       const origBin = join(userBinDir, "agy");
       const siblingTool = join(userBinDir, "other-user-tool");
       writeFileSync(origBin, makeFakeAgy("1.6.0"), { mode: 0o555 });
       writeFileSync(siblingTool, "#!/bin/sh\necho keep-me\n", { mode: 0o755 });
-      const origDigest = `sha256:${createHash("sha256").update(readFileSync(origBin)).digest("hex")}`;
+      const origDigest = `sha256:${sha256Hex(readFileSync(origBin))}`;
       const seededRec = {
         ...rec,
         tools: [
@@ -219,8 +94,10 @@ describe.skipIf(skipsIsolation("client-hardening"))(
 
       const env = {
         ...process.env,
-        JIG_ANTIGRAVITY_HOME: agyProfile,
-        JIG_ANTIGRAVITY_HOSTS: `127.0.0.1:${mockModelPort}`,
+        JIG_ANTIGRAVITY_HOME: fx.agyProfile,
+        JIG_ANTIGRAVITY_HOSTS: `127.0.0.1:${fx.mockModelPort}`,
+        CODEX_HOME: fx.codexHome,
+        JIG_CODEX_URL: `http://127.0.0.1:${fx.mockModelPort}/codex`,
       };
       const place = {
         recordPath: recPath,
@@ -229,14 +106,14 @@ describe.skipIf(skipsIsolation("client-hardening"))(
       };
 
       // 1. First update from unmanaged binary -> 1.6.1 preserves rollback to origBin
-      publishAgy("1.6.1");
+      fx.publishAgy("1.6.1");
       const up1 = await updateClients({
         home,
         place,
         tools: ["antigravity"],
         env,
         allowLoopbackSource: true,
-        sources: { antigravityBaseUrl: publisherUrl },
+        sources: { antigravityBaseUrl: fx.publisherUrl },
       });
       expect(up1.ok).toBe(true);
       const rolled = await rollbackClient({ home, place, tool: "antigravity" });
@@ -244,25 +121,31 @@ describe.skipIf(skipsIsolation("client-hardening"))(
       if (rolled.ok) expect(rolled.value.program).toBe(origBin);
 
       // Switch forward through 1.6.1 -> 1.6.2, then prune far in the future: userBinDir survives
-      const up1Again = await updateClients({
-        home,
-        place,
-        tools: ["antigravity"],
-        env,
-        allowLoopbackSource: true,
-        sources: { antigravityBaseUrl: publisherUrl },
-      });
-      expect(up1Again.ok).toBe(true);
-      publishAgy("1.6.2");
-      const up2 = await updateClients({
-        home,
-        place,
-        tools: ["antigravity"],
-        env,
-        allowLoopbackSource: true,
-        sources: { antigravityBaseUrl: publisherUrl },
-      });
-      expect(up2.ok).toBe(true);
+      expect(
+        (
+          await updateClients({
+            home,
+            place,
+            tools: ["antigravity"],
+            env,
+            allowLoopbackSource: true,
+            sources: { antigravityBaseUrl: fx.publisherUrl },
+          })
+        ).ok,
+      ).toBe(true);
+      fx.publishAgy("1.6.2");
+      expect(
+        (
+          await updateClients({
+            home,
+            place,
+            tools: ["antigravity"],
+            env,
+            allowLoopbackSource: true,
+            sources: { antigravityBaseUrl: fx.publisherUrl },
+          })
+        ).ok,
+      ).toBe(true);
       const prunedUnmanaged = await pruneClientVersions(home, place, {
         pruneDays: 1,
         nowMs: now() + 30 * MS_PER_DAY,
@@ -271,7 +154,7 @@ describe.skipIf(skipsIsolation("client-hardening"))(
       expect(existsSync(userBinDir)).toBe(true);
       expect(existsSync(siblingTool)).toBe(true);
 
-      // 2. Corrupt attempt record in attemptsDir refuses pruning (fail closed)
+      // 2. Corrupt attempt record refuses pruning (fail closed)
       const attDir = attemptsDir(recPath);
       mkdirSync(attDir, { recursive: true, mode: 0o700 });
       const badMark = newMark();
@@ -285,16 +168,16 @@ describe.skipIf(skipsIsolation("client-hardening"))(
       rmSync(corruptAttempt, { force: true });
 
       // 3. Publisher verification failure records refusal in state.json & report
-      routes.set("/manifests/linux_amd64.json", (_req, res) =>
+      fx.routes.set("/manifests/linux_amd64.json", (_req, res) =>
         res.end(
           JSON.stringify({
             version: "1.6.8",
-            url: `${publisherUrl}/agy/bad-hash.tar.gz`,
+            url: `${fx.publisherUrl}/agy/bad-hash.tar.gz`,
             sha512: "f".repeat(128),
           }),
         ),
       );
-      routes.set("/agy/bad-hash.tar.gz", (_req, res) =>
+      fx.routes.set("/agy/bad-hash.tar.gz", (_req, res) =>
         res.end(Buffer.from("corrupted-payload")),
       );
       const badVerify = await updateClients({
@@ -303,7 +186,7 @@ describe.skipIf(skipsIsolation("client-hardening"))(
         tools: ["antigravity"],
         env,
         allowLoopbackSource: true,
-        sources: { antigravityBaseUrl: publisherUrl },
+        sources: { antigravityBaseUrl: fx.publisherUrl },
       });
       expect(badVerify.ok).toBe(true);
       if (badVerify.ok) {
@@ -320,10 +203,10 @@ describe.skipIf(skipsIsolation("client-hardening"))(
         expect(agyRep?.refused?.check).toBe("verify");
       }
 
-      // 4. Persistence failure when saving state.json AFTER readClientState & switch must propagate and roll back installation.json
-      publishAgy("1.6.9");
-      const orig169 = routes.get("/agy/1.6.9.tar.gz");
-      routes.set("/agy/1.6.9.tar.gz", (req, res) => {
+      // 4. Persistence failure when saving state.json AFTER readClientState & switch rolls back installation.json
+      fx.publishAgy("1.6.9");
+      const orig169 = fx.routes.get("/agy/1.6.9.tar.gz");
+      fx.routes.set("/agy/1.6.9.tar.gz", (req, res) => {
         rmSync(statePath(home), { force: true });
         mkdirSync(statePath(home), { recursive: true, mode: 0o700 });
         orig169?.(req, res);
@@ -334,7 +217,7 @@ describe.skipIf(skipsIsolation("client-hardening"))(
         tools: ["antigravity"],
         env,
         allowLoopbackSource: true,
-        sources: { antigravityBaseUrl: publisherUrl },
+        sources: { antigravityBaseUrl: fx.publisherUrl },
       });
       expect(failSave.ok).toBe(false);
       rmSync(statePath(home), { recursive: true, force: true });
@@ -347,8 +230,56 @@ describe.skipIf(skipsIsolation("client-hardening"))(
         expect(agyAfterFail?.clientVersion).toBe("1.6.2");
       }
 
-      // 5. Concurrent exclusiveInstallLock contention refuses switchInstallationTool cleanly
-      const lockRoot = join(scratch, "install-lock-contention");
+      // 5. Altered helper in active Codex directory is NOT treated as up-to-date: switches to clean suffixed dir
+      fx.publishCodex("0.180.0");
+      const upCodex = await updateClients({
+        home,
+        place,
+        tools: ["codex"],
+        env,
+        allowLoopbackSource: true,
+        sources: { codexApiBaseUrl: fx.publisherUrl },
+      });
+      expect(upCodex.ok).toBe(true);
+      if (upCodex.ok) expect(upCodex.value.results[0]?.status).toBe("updated");
+      const canonicalHelper = join(
+        toolVersionsDir(home, "codex"),
+        "0.180.0",
+        "bin",
+        "codex-exec-server",
+      );
+      chmodSync(canonicalHelper, 0o755);
+      writeFileSync(canonicalHelper, "#!/bin/sh\necho tampered\n", {
+        mode: 0o555,
+      });
+      const repairCodex = await updateClients({
+        home,
+        place,
+        tools: ["codex"],
+        env,
+        allowLoopbackSource: true,
+        sources: { codexApiBaseUrl: fx.publisherUrl },
+      });
+      expect(repairCodex.ok).toBe(true);
+      if (repairCodex.ok)
+        expect(repairCodex.value.results[0]?.status).toBe("updated");
+      const recAfterCodex = readRecord(recPath, place.caller);
+      expect(recAfterCodex.ok).toBe(true);
+      if (recAfterCodex.ok) {
+        const codexTool = recAfterCodex.value.tools.find(
+          (t) => t.id === "codex",
+        );
+        expect(codexTool?.program).not.toContain("/0.180.0/bin/codex");
+        expect(
+          readFileSync(
+            join(codexTool?.program ?? "", "..", "codex-exec-server"),
+            "utf8",
+          ),
+        ).toBe("#!/bin/sh\nexit 0\n");
+      }
+
+      // 6. Concurrent exclusiveInstallLock contention refuses switchInstallationTool cleanly
+      const lockRoot = join(fx.scratch, "install-lock-contention");
       await exclusiveInstallLock(async () => {
         const contended = await switchInstallationTool(
           place,

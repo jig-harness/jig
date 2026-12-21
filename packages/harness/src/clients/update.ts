@@ -461,6 +461,7 @@ async function updateOneTool(
   const currentVersion =
     reconciled.active?.version ?? resolveToolClientVersion(tool);
   if (
+    cand.program === tool.program &&
     cand.programDigest === tool.programDigest &&
     currentVersion === cand.version
   ) {

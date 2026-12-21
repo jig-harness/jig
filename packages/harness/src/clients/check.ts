@@ -161,7 +161,7 @@ function signInArgsAndEnv(
   };
   const trapMount: ShownMount = {
     at: runtimeDir,
-    access: "writable",
+    access: "read-only",
     from: runtimeDir,
   };
   if (tool === "antigravity") {
