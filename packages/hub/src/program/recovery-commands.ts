@@ -1,10 +1,11 @@
 import { isAbsolute } from "node:path";
 import { existsSync } from "node:fs";
+import { setTimeout as sleep } from "node:timers/promises";
 import { createSystemClock } from "../adapters/system-clock.ts";
 import type { LogInput } from "../core/log-record.ts";
 import { subjectKey } from "../core/source-bindings/subjects.ts";
 import { writeBackup } from "../storage/backup.ts";
-import type { Queries } from "../storage/connection.ts";
+import { contention, type Queries } from "../storage/connection.ts";
 import { sourceBindingReads } from "../storage/source-bindings.ts";
 import { measurePackage } from "./artifacts.ts";
 import { type Config, readConfig } from "./config.ts";
@@ -21,6 +22,16 @@ const logger = {
     console.error(JSON.stringify({ event, ...fields })),
 };
 
+const BACKUP_TRIES = 4;
+const BACKUP_RETRY_MS = 200;
+
+function isBackupContention(error: unknown): boolean {
+  const failure = primary(error);
+  if (failure instanceof Refusal)
+    return failure.code === "hub-busy" || failure.code === "log-busy";
+  return contention(failure) !== undefined;
+}
+
 /** Write a backup that `restore` can open, as a rehearsal proves first. */
 async function backup(config: Config, target: string | undefined) {
   if (!target || !isAbsolute(target))
@@ -30,13 +41,23 @@ async function backup(config: Config, target: string | undefined) {
       "give the backup an absolute path",
     );
   if (existsSync(target)) throw new Refusal("backup-exists");
-  try {
-    await writeBackup(config.storage, target, (copy) =>
-      connectRehearsal(config.recovery, copy, logger),
-    );
-  } catch (error) {
-    if (primary(error) instanceof Refusal) throw error;
-    throw new Refusal("storage-unavailable", error);
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await writeBackup(config.storage, target, (copy) =>
+        connectRehearsal(config.recovery, copy, logger),
+      );
+      return;
+    } catch (error) {
+      if (isBackupContention(error)) {
+        if (attempt < BACKUP_TRIES) {
+          await sleep(BACKUP_RETRY_MS * attempt);
+          continue;
+        }
+        throw Refusal.busy(error);
+      }
+      if (primary(error) instanceof Refusal) throw error;
+      throw new Refusal("storage-unavailable", error);
+    }
   }
 }
 

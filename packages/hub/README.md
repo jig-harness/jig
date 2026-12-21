@@ -208,7 +208,9 @@ Take a backup with the `backup` command. The Hub may keep serving. The command
 writes the committed state to a new file that only the service account can
 read, and refuses a file that exists. First it rehearses the restore of that
 file, which reads every entry of the recovery log: a log that lost or changed
-an entry is found now, not when you need the backup. Encrypt the file and
+an entry is found now, not when you need the backup. If the Hub is too busy
+writing or restarts during the backup, `backup` refuses as `hub-busy` without
+writing the file; try again. Encrypt the file and
 store it away from the Hub machine.
 The backup does not contain the recovery log, and cannot be restored without it.
 
@@ -319,12 +321,12 @@ once the registry binds it to this Hub.
 The new authority generation ends every attempt from before the restore: the
 Hub admits no further effect of it. The restore also ends every offer that still
 waited for a host in the backup. Issues with the pickup label are offered again
-after the quarantine; repeat `dispatch` for any other. A host
-learns the new generation when it greets the Hub again, and can then settle the
-effects it had already started. A running dispatcher does not greet again by
-itself, and its claims are refused as `grant-stale`: restart it once the Hub has
-started. The restore does not write to a registry, so the
-generation in a source's own record stays as its owner left it.
+after the quarantine; repeat `dispatch` for any other. A running dispatcher
+greets the Hub again by itself as soon as it sees the new recovery epoch, learns
+the new generation, settles any effects it had already started, and claims new
+work once the quarantine ends; no dispatcher restart is needed. The restore
+does not write to a registry, so the generation in a source's own record stays
+as its owner left it.
 
 ### Go back to the release before schema 8
 

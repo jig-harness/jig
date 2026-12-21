@@ -413,6 +413,7 @@ export function readStored<T>(
           safeIntegers: true,
         });
     const stored = sqlite;
+    if (!copy) stored.run("PRAGMA busy_timeout=1000");
     return stored
       .transaction(() => {
         verifyDatabase(

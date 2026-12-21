@@ -363,6 +363,7 @@ export async function runHost(
       try {
         const batch = await hub.feed(cursor, signal);
         ({ cursor } = batch);
+        if (batch.reset) for (const { renewNow } of open) renewNow();
         receive(batch.events);
       } catch (error) {
         if (signal.aborted) continue;

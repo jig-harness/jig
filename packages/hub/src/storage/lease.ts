@@ -114,9 +114,9 @@ function renewalMatches(
 ) {
   return (
     checkedGenerationAndGrant(tx, input) &&
+    lease.generation === BigInt(input.authorityGeneration) &&
     (recovering
-      ? lease.generation === BigInt(input.authorityGeneration) &&
-        grantContinues(tx, input, lease.grant_rev)
+      ? grantContinues(tx, input, lease.grant_rev)
       : lease.grant_rev === BigInt(input.grantRevision)) &&
     !combinationProblem(tx, input, "continue")
   );
