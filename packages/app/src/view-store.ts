@@ -83,6 +83,9 @@ const CHUNK = 250;
 const IN_PLACE = 500;
 /** A list is written at most this often while it changes. */
 const WRITE_MS = 10_000;
+/** A removal that takes longer counts as refused: a page the browser froze
+ * may hold the lock, and a sign-out must not wait for it. */
+const CLEAR_MS = 10_000;
 /** A list older than this is not shown. Safari removes it after 7 days of use
  * without a visit anyway, unless the page is installed. */
 const MAX_AGE_MS = 7 * 86_400_000;
@@ -283,6 +286,7 @@ export interface ViewStoreOptions {
    * device keeps and shows none. */
   readonly refuse?: () => void;
   readonly writeMs?: number;
+  readonly clearMs?: number;
   readonly now?: () => number;
 }
 
@@ -297,6 +301,7 @@ export class ViewStore {
   readonly #allowed: () => boolean;
   readonly #refuse: () => void;
   readonly #writeMs: number;
+  readonly #clearMs: number;
   readonly #now: () => number;
   readonly #writer = randomId();
   #written: Written | undefined;
@@ -313,6 +318,7 @@ export class ViewStore {
     this.#allowed = options.allowed ?? (() => true);
     this.#refuse = options.refuse ?? (() => undefined);
     this.#writeMs = options.writeMs ?? WRITE_MS;
+    this.#clearMs = options.clearMs ?? CLEAR_MS;
     this.#now = options.now ?? deviceNow;
   }
 
@@ -366,8 +372,15 @@ export class ViewStore {
     this.#written = undefined;
     const records = this.#records;
     if (!records) return Promise.resolve();
-    const cleared = this.#queue
-      .then(() => records.exclusive(() => records.clear()))
+    let timer: ReturnType<typeof setTimeout>;
+    const late = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error("blocked")), this.#clearMs);
+    });
+    const removed = this.#queue.then(() =>
+      records.exclusive(() => records.clear()),
+    );
+    const cleared = Promise.race([removed, late])
+      .finally(() => clearTimeout(timer))
       .catch((error: unknown) => {
         this.#refuse();
         throw error;

@@ -9,6 +9,35 @@ import { ViewerError } from "./protocol.ts";
 import type { CommittedView } from "./viewer-state.ts";
 
 type Authority = ViewerHelloReply["payload"];
+export type Phase =
+  | "connecting"
+  | "catching-up"
+  | "live"
+  | "busy"
+  | "offline"
+  | "unavailable";
+export interface LiveState {
+  readonly authority: Authority | undefined;
+  readonly view: CommittedView | undefined;
+  /** The rows are the ones this device kept, and the Hub has not yet said
+   * what changed since. */
+  readonly kept?: boolean;
+  /** Rows of a new snapshot read so far, while it is read. */
+  readonly progress?:
+    | { readonly received: number; readonly total: number | undefined }
+    | undefined;
+  /** When this browser last knew the rows to be the Hub's newest, by its own
+   * clock, and whether they still are. A row nobody confirms may be history. */
+  readonly confirmedAtMs: number | undefined;
+  readonly current: boolean;
+  readonly phase: Phase;
+  readonly problem: string | undefined;
+  /** Privacy-safe failure detail retained for operators, not the status text. */
+  readonly diagnostic: string | undefined;
+  readonly now: number;
+  readonly scopeEpoch: number;
+  readonly dataVersion: number;
+}
 
 /** The scope fields a reply carries, checked against the session's. */
 export type ScopeStamp = Partial<
@@ -48,13 +77,23 @@ export const lostAuthority = new Set([
   "grant-changed",
   "instance-mismatch",
 ]);
-export const lostCursor = new Set([
+const lostCursor = new Set([
   "cursor-expired",
   "cursor-invalid",
   "invalid-cursor",
   "snapshot-sequence",
   "feed-sequence",
 ]);
+/** Whether a new snapshot has to take the cursor's place. A reload goes on
+ * from a cursor `fromDevice` again, so an answer to it that cannot be read
+ * ends it too. */
+export function endsCursor(error: unknown, fromDevice: boolean): boolean {
+  return (
+    error instanceof ViewerError &&
+    (lostCursor.has(error.code) ||
+      (fromDevice && error.code === "invalid-reply"))
+  );
+}
 /** The Hub answered, and asked to be left alone for a while. */
 export const busyText: ReadonlyMap<string, string> = new Map([
   ["hub-busy", "The Hub is busy. Relay tries again by itself."],

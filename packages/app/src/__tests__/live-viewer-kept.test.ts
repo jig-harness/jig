@@ -470,3 +470,27 @@ test("forgetting the device takes a kept list off the screen before hello", asyn
     viewer.dispose();
   }
 });
+
+test("an unreadable answer to the kept cursor ends it for a new snapshot", async () => {
+  const { viewer, reads } = viewerWith(keptList(), (message, signal) => {
+    if (message.kind === "viewer.hello")
+      return respond(message, "viewer.hello", hello);
+    if (message.kind === "viewer.snapshot")
+      return respond(message, "viewer.snapshot", snapshot);
+    if (message.kind !== "viewer.changes") throw new Error("Unexpected read");
+    if (message.payload.cursor === "feed-kept") return new Response("{}");
+    if (message.payload.waitMs) return pending(signal);
+    return respond(message, "viewer.batch", heartbeat);
+  });
+  try {
+    viewer.setActive(true);
+    const live = await until(viewer, (state) => state.phase === "live");
+    expect(live.kept).toBe(false);
+    expect([...(live.view?.rows.keys() ?? [])]).toEqual([ready.workId]);
+    expect(reads.filter((read) => read.kind === "viewer.snapshot").length).toBe(
+      1,
+    );
+  } finally {
+    viewer.dispose();
+  }
+});

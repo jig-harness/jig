@@ -36,7 +36,9 @@ import {
 } from "./kept-start.ts";
 import {
   lostAuthority,
-  lostCursor,
+  endsCursor,
+  type LiveState,
+  type Phase,
   busyText,
   type SnapshotLoad,
   pageFailure,
@@ -54,14 +56,9 @@ import {
 } from "./viewer-rules.ts";
 import { deviceNow } from "./wall-time.ts";
 
+export type { LiveState };
+
 type Authority = ViewerHelloReply["payload"];
-type Phase =
-  | "connecting"
-  | "catching-up"
-  | "live"
-  | "busy"
-  | "offline"
-  | "unavailable";
 type DataRoute =
   | "work.list"
   | "work.show"
@@ -92,28 +89,6 @@ const SNAPSHOT_ROWS = 200;
 const LIST_MS = 5_000;
 /** A session the Hub refuses again at once is not opened again at once. */
 const SESSION_MS = 5_000;
-export interface LiveState {
-  readonly authority: Authority | undefined;
-  readonly view: CommittedView | undefined;
-  /** The rows are the ones this device kept, and the Hub has not yet said
-   * what changed since. */
-  readonly kept?: boolean;
-  /** Rows of a new snapshot read so far, while it is read. */
-  readonly progress?:
-    | { readonly received: number; readonly total: number | undefined }
-    | undefined;
-  /** When this browser last knew the rows to be the Hub's newest, by its own
-   * clock, and whether they still are. A row nobody confirms may be history. */
-  readonly confirmedAtMs: number | undefined;
-  readonly current: boolean;
-  readonly phase: Phase;
-  readonly problem: string | undefined;
-  /** Privacy-safe failure detail retained for operators, not the status text. */
-  readonly diagnostic: string | undefined;
-  readonly now: number;
-  readonly scopeEpoch: number;
-  readonly dataVersion: number;
-}
 
 export class LiveViewer {
   readonly #protocol: ViewerProtocol;
@@ -701,8 +676,7 @@ export class LiveViewer {
 
   /** Keeps the rows, as ones that nobody confirms, until a new snapshot. */
   #restarts(error: unknown): boolean {
-    if (!(error instanceof ViewerError) || !lostCursor.has(error.code))
-      return false;
+    if (!endsCursor(error, this.#start.kept && !!this.#authority)) return false;
     this.#staged = undefined;
     this.#superseded = true;
     this.#current = false;

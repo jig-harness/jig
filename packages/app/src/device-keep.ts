@@ -22,7 +22,12 @@ export function keepingHere(storage: Flags): () => boolean {
 
 /** A sign-out: no open tab keeps the list from now on. */
 export function endKeeping(storage: Flags): void {
-  storage.setItem(ENDED_KEY, crypto.randomUUID());
+  try {
+    storage.setItem(ENDED_KEY, crypto.randomUUID());
+  } catch (error) {
+    // Full storage must not keep the sign-out from removing the list.
+    void error;
+  }
 }
 
 /** The browser would not remove the list: this device keeps and shows none,

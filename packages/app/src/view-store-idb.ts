@@ -11,6 +11,8 @@ const ROWS = "rows";
 const HEAD_KEY = "view";
 /** A database that does not open by then is treated as none. */
 const OPEN_MS = 1_500;
+/** A start waits less: one that hangs must not hold back the first list. */
+const READ_OPEN_MS = 500;
 
 function finished(tx: IDBTransaction): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -18,6 +20,14 @@ function finished(tx: IDBTransaction): Promise<void> {
     tx.onabort = () => reject(tx.error ?? new Error("aborted"));
     tx.onerror = () => reject(tx.error);
   });
+}
+
+function within<T>(work: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout>;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error("blocked")), ms);
+  });
+  return Promise.race([work, late]).finally(() => clearTimeout(timer));
 }
 
 function openDatabase(factory: IDBFactory): Promise<IDBDatabase> {
@@ -45,9 +55,19 @@ function openDatabase(factory: IDBFactory): Promise<IDBDatabase> {
 
 const genRange = (gen: string) => IDBKeyRange.bound([gen], [gen, []]);
 
+/** Some browsers throw where a site may store nothing. */
+function ownFactory(): IDBFactory | undefined {
+  try {
+    return globalThis.indexedDB;
+  } catch (error) {
+    void error;
+    return undefined;
+  }
+}
+
 /** The browser's own database, or undefined where it has none. */
 export function indexedRecords(
-  factory: IDBFactory | undefined = globalThis.indexedDB,
+  factory: IDBFactory | undefined = ownFactory(),
   locks: LockManager | undefined = globalThis.navigator?.locks,
 ): KeptRecords | undefined {
   // Without a lock across tabs, two could write at once: keep nothing.
@@ -60,19 +80,39 @@ export function indexedRecords(
     });
     return opened;
   };
+  async function once(
+    database: IDBDatabase,
+    mode: IDBTransactionMode,
+    work: (tx: IDBTransaction) => void,
+  ): Promise<void> {
+    const tx = database.transaction([HEADS, ROWS], mode);
+    const end = finished(tx);
+    work(tx);
+    await end;
+  }
+  /** One transaction. A browser may drop an open connection, as WebKit does
+   * for a page in the background, so a step that fails is tried once more on
+   * a new one. Each step may be repeated. */
   async function step(
     mode: IDBTransactionMode,
     work: (tx: IDBTransaction) => void,
   ): Promise<void> {
-    const tx = (await db()).transaction([HEADS, ROWS], mode);
-    const end = finished(tx);
-    work(tx);
-    await end;
+    const connection = db();
+    const database = await connection;
+    try {
+      await once(database, mode, work);
+    } catch (error) {
+      void error;
+      database.close();
+      if (opened === connection) opened = undefined;
+      await once(await db(), mode, work);
+    }
   }
   return {
     async read() {
       let head: KeptHead | undefined;
       let rows: ViewerRowUpdate[] = [];
+      await within(db(), READ_OPEN_MS);
       await step("readonly", (tx) => {
         const asked = tx.objectStore(HEADS).get(HEAD_KEY);
         asked.onsuccess = () => {

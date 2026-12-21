@@ -401,3 +401,27 @@ test("a list read while another tab signs out is not shown", async () => {
   };
   expect(await page.load()).toBeUndefined();
 });
+
+test("a removal another page holds up counts as refused, so a sign-out ends", async () => {
+  const { records } = memoryRecords();
+  let refused = 0;
+  const store = new ViewStore(
+    { ...records, exclusive: () => new Promise<never>(() => undefined) },
+    { clearMs: 20, refuse: () => (refused += 1) },
+  );
+  expect(await store.clear().catch((error: Error) => error.message)).toBe(
+    "blocked",
+  );
+  expect(refused).toBe(1);
+});
+
+test("a sign-out goes on where the browser's storage is full", () => {
+  const full = {
+    getItem: () => null,
+    setItem: () => {
+      throw new DOMException("full", "QuotaExceededError");
+    },
+    removeItem: () => undefined,
+  };
+  expect(() => endKeeping(full)).not.toThrow();
+});
