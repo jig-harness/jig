@@ -150,7 +150,8 @@ test.skipIf(!postgres)(
           );
 
         /** After a restart whose issue read `hold` keeps, the offer in `batch`
-         * is refused until the read is released, and granted once it is in. */
+         * still stands: nothing new was read. It is granted once the read is in
+         * the work partition. */
         async function claimOnce(
           batch: Awaited<ReturnType<typeof poll>>,
           hold: ReturnType<typeof issueReadHold>,
@@ -181,14 +182,13 @@ test.skipIf(!postgres)(
               },
             });
           await within("the restart's issue read", hold.heard);
-          // The offer's evidence has not moved; the read is still to come.
+          // The offer's evidence has not moved; the read is still to come, and
+          // the feed still serves the offer.
           expect({
             offered: evidenceRevision,
             current: currentRevision(workId),
           }).toEqual({ offered: evidenceRevision, current: evidenceRevision });
-          expect(await claim(`claim-${offerId}`)).toMatchObject({
-            payload: { code: "stale-revision" },
-          });
+          expect((await poll(null)).events).toEqual(batch.events);
           hold.release();
           const read = await once(
             "the offer after the read",
@@ -197,7 +197,12 @@ test.skipIf(!postgres)(
           );
           expect(read.events).toEqual(batch.events);
           await until("the read in the work partition", () => !readPending());
-          const granted = await claim(`claim-${offerId}`);
+          // A read committed after that check is refused until it is in.
+          const granted = await once(
+            "the claim after the read",
+            () => claim(`claim-${offerId}`),
+            ({ payload }) => payload.code === "stale-revision",
+          );
           expect(granted).toMatchObject({
             status: 200,
             kind: "work.granted",
