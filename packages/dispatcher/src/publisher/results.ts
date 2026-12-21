@@ -107,18 +107,6 @@ export function hubResults(client: HubClient, signer: () => HostSigner) {
   const refusedAs = (error: unknown, code: string) =>
     error instanceof HubRefusal && error.code === code;
 
-  async function sendFallback(payload: WorkResultRequest["payload"]) {
-    try {
-      await send(payload);
-      return true;
-    } catch (again) {
-      // The key stands for this one report, so the Hub held it already.
-      if (refusedAs(again, "key-reused")) return true;
-      if (refusedAs(again, "invalid-request")) return false;
-      throw again;
-    }
-  }
-
   return async (payload: WorkResultRequest["payload"]): Promise<void> => {
     try {
       await send(payload);
@@ -126,14 +114,13 @@ export function hubResults(client: HubClient, signer: () => HostSigner) {
       const { executionMeta, ...legacy } = payload;
       if (!executionMeta || !refusedAs(error, "invalid-request")) throw error;
       // The Hub went back to a release that does not know where a run took
-      // place. Keep durationMs without `place` first; fall back to omitting
-      // executionMeta only if the Hub refuses that too.
-      if (executionMeta.place !== undefined) {
-        const { place: _place, ...withoutPlace } = executionMeta;
-        if (await sendFallback({ ...legacy, executionMeta: withoutPlace }))
-          return;
+      // place. The result counts more than its details.
+      try {
+        await send(legacy);
+      } catch (again) {
+        // The key stands for this one report, so the Hub held it already.
+        if (!refusedAs(again, "key-reused")) throw again;
       }
-      if (!(await sendFallback(legacy))) throw error;
     }
   };
 }

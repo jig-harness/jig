@@ -843,8 +843,8 @@ test("dispatcher sends executionMeta on failed terminal results and strips place
   const fakeClient = {
     async signed(_path: string, message: WorkResultRequest) {
       sent.push(message.payload);
-      if (message.payload.executionMeta?.place !== undefined)
-        throw new HubRefusal("invalid-request", "unknown field: place");
+      if (message.payload.executionMeta !== undefined)
+        throw new HubRefusal("invalid-request", "unknown field: executionMeta");
       return {
         kind: "work.result.recorded",
         v: 1,
@@ -866,10 +866,5 @@ test("dispatcher sends executionMeta on failed terminal results and strips place
   await report(first);
   expect(sent).toHaveLength(2);
   expect(sent[0]?.executionMeta).toEqual(executionMeta);
-  expect(sent[1]?.executionMeta).toEqual({
-    procedure: "pickup",
-    model: "example-model",
-    exitCode: 1,
-    durationMs: 750,
-  });
+  expect(sent[1]?.executionMeta).toBeUndefined();
 });
