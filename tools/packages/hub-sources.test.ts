@@ -204,6 +204,21 @@ async function open(
     sent,
     intake,
     settle,
+    /** A healthy registry check must finish before the next clock step, even
+     * when it is between requests. The settle deadline still bounds the wait. */
+    trackScopeChecks() {
+      const scope = intake.issues?.scope;
+      if (!scope) throw new Error("Missing GitHub source for scope checks");
+      const check = scope.check.bind(scope);
+      scope.check = async (subject) => {
+        trackStart();
+        try {
+          return await check(subject);
+        } finally {
+          trackDone();
+        }
+      };
+    },
     /** One verified delivery, as the listener hands it on. */
     deliver: (overrides: Record<string, unknown> = {}) => {
       const { body } = pullDelivery(overrides);
@@ -556,6 +571,7 @@ test("a token that ended sends nothing, and the Hub reads again soon after its r
   expect(hub.sent).toEqual([]);
 
   renew(3_600);
+  hub.trackScopeChecks();
   await hub.pass(() => hasRow(hub.db), 120_000);
   expect(gap(hub.db).status).toBe("closed");
 });
