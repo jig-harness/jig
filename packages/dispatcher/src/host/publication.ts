@@ -36,8 +36,10 @@ import type { HostHub } from "./hub.ts";
 import { pause } from "./lease.ts";
 import {
   claimLinearIssue,
+  claimRevision,
   observeLinearClaim,
   undoLinearClaim,
+  workerMayHaveStarted,
 } from "./linear-claim.ts";
 import { ProgramFailed, ToolFailed } from "./process.ts";
 import { roundOf } from "./round.ts";
@@ -251,12 +253,14 @@ export function hostEffects(
           }
         },
         async undoClaim(grant, record, ended, why) {
-          if (record.revision === undefined) return;
           const { workId, attempt } = grant;
+          const tries = ledger.history(workId, attempt);
+          const revision = claimRevision(record, tries);
+          if (revision === undefined || workerMayHaveStarted(tries)) return;
           const left = await undoLinearClaim(
             settings,
             grant,
-            record,
+            { ...record, revision },
             ended,
             why,
           );

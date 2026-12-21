@@ -30,6 +30,9 @@ export type Held =
       readonly offer: Offer;
       readonly grant: Grant;
       readonly process?: ProcessName;
+      /** The claim, kept until a worker is known to have started: the launch
+       * ledger says whether one did. */
+      readonly claim?: ClaimRecord;
     }
   /** Nothing of the attempt runs any more, and the hub is to be told. */
   | {
@@ -38,6 +41,13 @@ export type Held =
       readonly grant: Grant;
       readonly reason: ReleaseReason;
     };
+
+/** What is held as a launch starts: a claim stays until a worker started. */
+export const launchedHeld = (
+  offer: Offer,
+  grant: Grant,
+  claim: ClaimRecord | undefined,
+): Held => ({ phase: "launched", offer, grant, ...(claim ? { claim } : {}) });
 
 const PHASES = ["claiming", "granted", "launched", "ending"];
 

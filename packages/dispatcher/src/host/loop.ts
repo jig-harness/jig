@@ -7,8 +7,15 @@ import { SettingsProblem } from "../publisher/settings.ts";
 import type { Decline } from "./attempt-refusal.ts";
 import { type HostPorts, hostAttempts, type Taken } from "./attempt.ts";
 import { type CancelReason, CLEANUP_MS } from "./harness.ts";
-import { isDisowned, mayAnswerLater, type ReleaseReason } from "./hub.ts";
-import { keepLease, pause } from "./lease.ts";
+import {
+  type Grant,
+  isDisowned,
+  mayAnswerLater,
+  type ReleaseReason,
+  type Renewal,
+} from "./hub.ts";
+import { keepLease, pause, untilAnswered } from "./lease.ts";
+import type { ClaimRecord } from "./linear-claim.ts";
 import { endLeftover } from "./process.ts";
 import type { ResumePublication } from "./publication.ts";
 import { type MemoryReading, memoryRoom, readMemory } from "./memory.ts";
@@ -20,6 +27,8 @@ import { statusReport } from "./status.ts";
 
 const RETRY_MS = 5_000;
 const RECOVER_MS = 60_000;
+/** What a renewal says once an attempt is no longer its host's. */
+const GONE = new Set<Renewal["status"]>(["lease-lost", "attempt-closed"]);
 
 type Feed = Awaited<ReturnType<HostPorts["hub"]["feed"]>>;
 
@@ -105,9 +114,20 @@ export async function runHost(
       }
   }
 
-  /** Whether the lease of an attempt left by an earlier process may still be
-   * held, so a claim made without an agent may be taken back. */
-  const leaseStillHeld = (endsAtMs: number) => clock.now() < endsAtMs;
+  /** Take back a claim that an earlier process left without an agent, but
+   * only while the Hub still counts the attempt as this host's: until it is
+   * released or lapses, no other attempt may take the issue. The lease of the
+   * earlier process is fenced and cannot be renewed, so the Hub's answer to a
+   * renewal is what says so, and not the grant's first end. */
+  async function giveBack(grant: Grant, claim: ClaimRecord | undefined) {
+    const linear = ports.linear;
+    if (!claim || !linear) return;
+    const renewal = await untilAnswered(() => hub.renew(grant), ending).catch(
+      () => undefined,
+    );
+    if (!renewal || GONE.has(renewal.status)) return;
+    await linear.undoClaim(grant, claim, ending);
+  }
 
   /** End the attempts an earlier process held, except an approved
    * publication that was saved: that one goes on. */
@@ -137,16 +157,7 @@ export async function runHost(
       const resume = held.phase === "launched" && ports.resume?.(held);
       if (resume) resumePublication(slot, held, resume);
       else {
-        if (
-          held.phase === "granted" &&
-          held.claim &&
-          leaseStillHeld(held.grant.endsAtMs)
-        )
-          await ports.linear?.undoClaim(
-            held.grant,
-            held.claim,
-            new AbortController().signal,
-          );
+        if (held.phase !== "ending") await giveBack(held.grant, held.claim);
         await attempts.release(slot, held.offer, held.grant, reasonOf(held));
       }
     }

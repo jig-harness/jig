@@ -6,6 +6,7 @@ import { randomBytes } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { runHost } from "../../packages/dispatcher/src/host/loop.ts";
 import { pauseForSwitch } from "../../packages/dispatcher/src/host/pause.ts";
+import type { Grant } from "../../packages/dispatcher/src/host/hub.ts";
 import type { ClaimRecord } from "../../packages/dispatcher/src/host/linear-claim.ts";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { createPickups } from "../../packages/hub/src/program/pickups.ts";
@@ -279,6 +280,84 @@ test("a host that is killed after a claim's first write puts the claim back befo
   expect(world.issue).toMatchObject({ state: PROGRESS, assignee: VIEWER_A });
   expect(world.linear.mutations.stateUpdates).toBe(3);
   expect(world.linear.mutations.assignUpdates).toBe(2);
+}, 40_000);
+
+/** Claim in a slot as a host that is killed after the state write, then start
+ * the next host and wait until it has given the attempt back. */
+async function killedAfterState(
+  world: ClaimWorld,
+  {
+    endsAtMs,
+    beforeRestart,
+    unsaved = false,
+    launched = false,
+  }: {
+    readonly endsAtMs?: number;
+    readonly beforeRestart?: (grant: Grant) => Promise<unknown>;
+    /** The host dies after Linear took the write and before it saved the answer. */
+    readonly unsaved?: boolean;
+    /** The host dies once it wrote that it launches, before any worker started. */
+    readonly launched?: boolean;
+  } = {},
+) {
+  const { ports } = world.host;
+  const { offer, grant } = await world.host.claimNewest();
+  const slot = ports.slots.open();
+  const record: ClaimRecord = {};
+  const saved = { ...grant, ...(endsAtMs === undefined ? {} : { endsAtMs }) };
+  const save = () => {
+    if (unsaved && record.revision !== undefined) return;
+    slot.write({ phase: "granted", offer, grant: saved, claim: record });
+  };
+  save();
+  const killed = new AbortController();
+  after(world, "claim-state", () => killed.abort());
+  await expect(
+    ports.linear?.claim(offer, grant, killed.signal, record, save),
+  ).rejects.toThrow("Stopped");
+  expect(world.issue).toMatchObject({ state: PROGRESS, assignee: null });
+  if (launched)
+    slot.write({ phase: "launched", offer, grant: saved, claim: record });
+  await beforeRestart?.(grant);
+  const stop = new AbortController();
+  const next = runHost(
+    { ...ports, takeOver: world.host.takeOver },
+    stop.signal,
+  );
+  await until(() => released(world) !== undefined);
+  stop.abort();
+  await next;
+}
+
+test("a killed host's claim is put back after the grant's first end while the Hub still counts the attempt as its host's", async () => {
+  await using world = await openClaimWorld();
+  await killedAfterState(world, { endsAtMs: 0 });
+  expect(world.issue).toMatchObject({ state: TODO, assignee: null });
+  expect(logged(world, "claim-undone")).toBe(true);
+}, 40_000);
+
+test("a killed host's claim is put back when it died launching before any worker started", async () => {
+  await using world = await openClaimWorld();
+  await killedAfterState(world, { launched: true });
+  expect(world.issue).toMatchObject({ state: TODO, assignee: null });
+  expect(logged(world, "claim-undone")).toBe(true);
+}, 40_000);
+
+test("a killed host's claim stays once the Hub released the attempt", async () => {
+  await using world = await openClaimWorld();
+  await killedAfterState(world, {
+    beforeRestart: (grant) => world.host.hub.release(grant, "host-shutdown"),
+  });
+  expect(world.issue).toMatchObject({ state: PROGRESS, assignee: null });
+  expect(logged(world, "claim-undone")).toBe(false);
+  expect(world.linear.mutations.stateUpdates).toBe(1);
+}, 40_000);
+
+test("a killed host's claim is put back when Linear took its write and the host never saved the answer", async () => {
+  await using world = await openClaimWorld();
+  await killedAfterState(world, { unsaved: true });
+  expect(world.issue).toMatchObject({ state: TODO, assignee: null });
+  expect(logged(world, "claim-undone")).toBe(true);
 }, 40_000);
 
 test.each([

@@ -59,7 +59,7 @@ import {
 import { outsideRoute, type Route, stageOf } from "./runner-choice.ts";
 import type { Runners } from "./runners.ts";
 import type { Seat, Seats } from "./seats.ts";
-import type { Offer, Slot, Slots } from "./slot.ts";
+import { launchedHeld, type Offer, type Slot, type Slots } from "./slot.ts";
 import {
   attemptWorkspace,
   type Evidence,
@@ -119,6 +119,7 @@ interface Assignment {
   readonly beforeRead?: (signal: AbortSignal) => Promise<void>;
   /** Take that claim back, because no agent starts. */
   readonly undoClaim?: (ended: AbortSignal, why?: unknown) => Promise<void>;
+  readonly claim?: ClaimRecord;
   /** Its time starts when this is called. */
   readonly order: (
     frozen: ReturnType<Workspace["freeze"]>,
@@ -485,6 +486,7 @@ export function hostAttempts(
               linear.claim(offer, grant, signal, record, save),
             undoClaim: (ended: AbortSignal, why?: unknown) =>
               linear.undoClaim(grant, record, ended, why),
+            claim: record,
           }
         : {}),
       async read(signal, timeoutMs, isRunning) {
@@ -626,7 +628,7 @@ export function hostAttempts(
   async function launch(
     { slot, offer, grant, seat }: Claimed,
     ledger: LaunchLedger,
-    { workflow, commit, order: orderOf }: Assignment,
+    { workflow, commit, order: orderOf, claim }: Assignment,
     given: Parameters<Assignment["order"]>[0],
     {
       signIn,
@@ -684,7 +686,7 @@ export function hostAttempts(
         async () => {
           // The ledger may have been busy with another attempt meanwhile.
           if (signal.aborted) return notLaunched("The attempt ended first");
-          slot.write({ phase: "launched", offer, grant });
+          slot.write(launchedHeld(offer, grant, claim));
           let group: Group | undefined;
           try {
             order = orderOf(frozen, seat.runner());

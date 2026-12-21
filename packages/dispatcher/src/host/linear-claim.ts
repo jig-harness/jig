@@ -1,6 +1,7 @@
 // Scope: idempotent Linear pickup claim (state move and/or assignee) through
 // the host's shared effect ledger, taking a claim back that ends before an agent
 // starts, plus recovery observation without a prepared publication record.
+import type { EffectTry, Step } from "../effects/journal.ts";
 import { type EffectLedger, linearRateRefusal } from "../effects/ledger.ts";
 import type { AppliedProof, TrackerTarget } from "../publisher/effects.ts";
 import {
@@ -231,6 +232,33 @@ export interface ClaimRecord {
   revision?: number;
 }
 
+/** The issue's update time after the claim's last write. The journal keeps
+ * it too, also of a write whose answer a killed host never saved: recovery
+ * observes such a write on Linear and records its revision there. */
+export function claimRevision(
+  { revision }: ClaimRecord,
+  tries: readonly EffectTry[],
+): number | undefined {
+  const written = tries.flatMap(({ request, proof }) =>
+    request.effectKind === "tracker.write" &&
+    proof?.kind === "tracker-write-applied"
+      ? [proof.trackerRevision]
+      : [],
+  );
+  return written.length > 0 ? Math.max(revision ?? 0, ...written) : revision;
+}
+
+/** How a launch ends that started no worker. */
+const NO_WORKER = new Set<Step>(["refused", "absent", "not-started"]);
+
+/** Whether a worker of the attempt may have started, so that its claim stays:
+ * a launch that a killed host left is settled by the ledger's recovery. */
+export const workerMayHaveStarted = (tries: readonly EffectTry[]) =>
+  tries.some(
+    ({ request, step }) =>
+      request.effectKind === "launch" && !NO_WORKER.has(step),
+  );
+
 /** Claim the issue, or say why no agent may start on it. */
 export async function claimLinearIssue(options: ClaimOptions): Promise<void> {
   try {
@@ -340,14 +368,11 @@ interface ClaimOptions {
 
 async function tryClaim(options: ClaimOptions): Promise<void> {
   const { settings, offer, grant, ledger, now, signal } = options;
-  const { record = {} } = options;
-  const save = () => options.save?.();
+  const { record = {}, save = () => undefined } = options;
   const recorded = async (write: Promise<Written>) => {
     const written = await write;
-    if ("revision" in written) {
-      record.revision = written.revision;
-      save();
-    }
+    if ("revision" in written) record.revision = written.revision;
+    save();
     return written;
   };
   if (signal.aborted)
@@ -394,9 +419,10 @@ async function tryClaim(options: ClaimOptions): Promise<void> {
       ...(resolved ? { stateId: resolved.id } : {}),
       ...(assignee ? { assigneeId: assignee.id } : {}),
     };
-    if (resolved) record.state = resolved.name;
     save();
     if (resolved) {
+      record.state = resolved.name;
+      save();
       await performClaimWrite(
         ledger,
         grant,
