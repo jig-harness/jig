@@ -478,7 +478,11 @@ test("the signed escalation preserves exclusivity at the pending Inbox projectio
     evidenceRevision: 1,
   };
   recordProposal(hub, lease);
-  await hub.admin.allowViewer(terms);
+  await hub.admin.allowViewer({
+    ...terms,
+    capabilities: [...terms.capabilities, "fleet.read"],
+    fleetScope: "all",
+  });
 
   let escalated: EffectEscalateReply["payload"] | undefined;
   using ledger = openLedger(

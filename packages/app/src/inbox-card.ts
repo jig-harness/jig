@@ -68,13 +68,19 @@ export function titleOf({ decision, summary }: ViewerInboxItem): string {
   return decision?.framing.call.question ?? summary;
 }
 
-function kindOf({ decision, category, inboxId }: ViewerInboxItem): string {
+function kindOf({
+  decision,
+  category,
+  inboxId,
+  summary,
+}: ViewerInboxItem): string {
   if (category === "needs-decision")
     return words(decision?.framing.class ?? "Decision");
-  if (category === "escalated-effect")
-    return inboxId.startsWith("merge-escalation:")
-      ? "Unknown merge"
-      : "Unknown write";
+  if (category === "escalated-effect") {
+    if (inboxId.startsWith("merge-escalation:")) return "Unknown merge";
+    if (summary.startsWith("Agent launch ")) return "Unknown launch";
+    return "Unknown write";
+  }
   if (category === "review-ready") return "Needs approval";
   if (category === "merge-ready") return "Ready to merge";
   if (inboxId.startsWith("round:")) return "Repair handed off";
@@ -83,10 +89,18 @@ function kindOf({ decision, category, inboxId }: ViewerInboxItem): string {
 }
 
 /** Plain-language next step for Inbox items that are not structured questions. */
-export function guidanceOf({ category, inboxId }: ViewerInboxItem): string {
+export function guidanceOf({
+  category,
+  inboxId,
+  summary,
+}: ViewerInboxItem): string {
   switch (category) {
     case "escalated-effect":
-      return "Jig could not confirm whether this write succeeded. Check the destination on GitHub before resolving it with the Hub’s resolve-effect command.";
+      if (inboxId.startsWith("merge-escalation:"))
+        return "Jig could not confirm whether this merge completed on GitHub. Open it in Merge to check GitHub and acknowledge the outcome.";
+      if (summary.startsWith("Agent launch "))
+        return "Jig could not confirm whether this agent stopped. Wait for its host to reconnect and verify it, or revoke the host and resolve it with the Hub’s resolve-effect command.";
+      return "Jig could not confirm whether this write succeeded. Check the destination on GitHub or your tracker before resolving it with the Hub’s resolve-effect command.";
     case "review-ready":
       return "Open this item in Work to inspect the prepared changes and approve or reject publication.";
     case "merge-ready":
@@ -158,7 +172,8 @@ export function cardHead(item: ViewerInboxItem): HTMLElement {
 
 function actionLink(item: ViewerInboxItem): HTMLAnchorElement {
   const [label, section] =
-    item.category === "merge-ready"
+    item.category === "merge-ready" ||
+    item.inboxId.startsWith("merge-escalation:")
       ? (["Open in Merge", "merge"] as const)
       : item.category === "review-ready"
         ? (["Review in Work", "work"] as const)

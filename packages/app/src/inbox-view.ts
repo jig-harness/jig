@@ -37,6 +37,9 @@ const PENDING =
 const UNCOVERED_QUESTIONS =
   "Not covered yet. This Hub does not collect agent questions yet, so open questions are not shown here.";
 const PARTIAL_EMPTY = "Unknown while source coverage is partial.";
+const INBOX_TRUNCATED = "inbox:truncated";
+const TRUNCATED_NOTICE =
+  "Showing the first 200 waiting items by priority. Open Work or Merge to see additional lower-priority items.";
 
 type Group = {
   readonly id: "answers" | "actions" | "outcomes";
@@ -130,9 +133,10 @@ export class InboxView {
   /** The item that stands open without a choice, kept while it is here so
    * that an answer's receipt is not replaced by the next item. */
   #first: string | undefined;
-  /** The Hub has sent a framed question. One that sends none at all does not
-   * cover structured questions yet. */
+  /** The Hub has sent a framed question in the current scope epoch. One that
+   * sends none at all does not cover structured questions yet. */
   #asks = false;
+  #scopeEpoch = 0;
   readonly #top = h("div", "detail-top");
   readonly #back = link("← Inbox", relayHref("inbox"), "detail-back");
   readonly #stage = h("span", "");
@@ -143,6 +147,7 @@ export class InboxView {
 
   constructor(state: LiveState, writes: PersonalWrites) {
     this.#state = state;
+    this.#scopeEpoch = state.scopeEpoch;
     this.#writes = writes;
     this.#send = new SendPanel(writes);
     this.root.tabIndex = -1;
@@ -157,6 +162,10 @@ export class InboxView {
     opensFirst = false,
   ): void {
     this.#state = state;
+    if (state.scopeEpoch !== this.#scopeEpoch) {
+      this.#scopeEpoch = state.scopeEpoch;
+      this.#asks = false;
+    }
     const all = [...(state.view?.inbox.values() ?? [])];
     this.#asks ||= all.some(({ category }) => category === "needs-decision");
     const open = all
@@ -180,7 +189,9 @@ export class InboxView {
     const actions = open
       .filter((entry) => !isDecision(entry))
       .sort((a, b) => byUrgency(a.item, b.item));
-    const degraded = (state.view?.health.degradedSources.length ?? 0) > 0;
+    const degradedAll = state.view?.health.degradedSources ?? [];
+    const truncated = degradedAll.includes(INBOX_TRUNCATED);
+    const degraded = degradedAll.some((source) => source !== INBOX_TRUNCATED);
     const actionsFirst = actions.length > 0 && questions.length === 0;
     const entries = actionsFirst
       ? [...actions, ...questions, ...outcomes]
@@ -211,7 +222,7 @@ export class InboxView {
       title: "Needs your action",
       sign: "warning",
       entries: actions,
-      known: !degraded,
+      known: !degraded && !truncated,
       ...(actions.length === 0 && degraded ? { empty: PARTIAL_EMPTY } : {}),
     };
     const outcomesGroup: Group = {
@@ -250,15 +261,20 @@ export class InboxView {
       return;
     }
     const degraded = view.health.degradedSources;
-    const warning = degraded.length
-      ? [
-          notice(
-            `Source coverage is partial (${degraded.join(", ")}). Items waiting there may be missing.`,
-          ),
-        ]
-      : [];
+    const truncated = degraded.includes(INBOX_TRUNCATED);
+    const sources = degraded.filter((source) => source !== INBOX_TRUNCATED);
+    const warnings = [
+      ...(truncated ? [notice(TRUNCATED_NOTICE)] : []),
+      ...(sources.length
+        ? [
+            notice(
+              `Source coverage is partial (${sources.join(", ")}). Items waiting there may be missing.`,
+            ),
+          ]
+        : []),
+    ];
     paint(this.root, [
-      ...warning,
+      ...warnings,
       ...groups
         .filter(({ entries, empty }) => entries.length || empty)
         .map(({ id, title, sign, entries, empty, known = true }) =>

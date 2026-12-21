@@ -46,7 +46,9 @@ import {
 } from "./icon-budget.ts";
 import {
   createInboxItems,
+  INBOX_TRUNCATED,
   inboxItemHash,
+  type InboxSnapshot,
   inboxStampOf,
   type InboxStorage,
 } from "./inbox-items.ts";
@@ -225,10 +227,19 @@ export function createRecoveredFeed({
     access: ViewerAccess,
     query: Query,
     nowMs: number,
-  ): readonly ViewerInboxItem[] {
+  ): InboxSnapshot {
     return watchesInbox(query.views)
       ? inboxSource.items(access, within(access, query), nowMs)
-      : [];
+      : { items: [], truncated: false };
+  }
+
+  function withTruncation(
+    degradedSources: readonly string[],
+    truncated: boolean,
+  ): string[] {
+    if (!truncated || degradedSources.includes(INBOX_TRUNCATED))
+      return [...degradedSources];
+    return [...degradedSources.slice(0, 63), INBOX_TRUNCATED];
   }
 
   const ownerOf = (access: ViewerAccess) => cursorOwner(access, recoveryEpoch);
@@ -281,7 +292,7 @@ export function createRecoveredFeed({
     return Object.keys(bounded).length > 0 ? bounded : undefined;
   }
 
-  function health(access: ViewerAccess, query: Query) {
+  function health(access: ViewerAccess, query: Query, inboxTruncated = false) {
     const { views } = query;
     const summary: ViewerHealthSummary = {
       quarantineActive: false,
@@ -302,25 +313,32 @@ export function createRecoveredFeed({
           now(),
         ),
       );
+    const truncated = watchesInbox(views) && inboxTruncated;
     if (!canSeeHealth(access, views)) {
-      if (
+      const baseDegraded =
         watchesInbox(views) &&
         access.capabilities.includes("health.read") &&
         sourceHealth
-      ) {
-        const { degradedSources } = sourceHealth(within(access, query));
-        return { ...summary, degradedSources };
-      }
-      return summary;
+          ? sourceHealth(within(access, query)).degradedSources
+          : summary.degradedSources;
+      return {
+        ...summary,
+        degradedSources: withTruncation(baseDegraded, truncated),
+      };
     }
     const repositoryIds = visible(access);
     const sourceBudgetWaits = budgetHealth?.(repositoryIds);
+    const source = access.capabilities.includes("health.read")
+      ? sourceHealth?.(repositoryIds)
+      : undefined;
     return {
       ...summary,
       ...(sourceBudgetWaits?.length ? { sourceBudgetWaits } : {}),
-      ...(access.capabilities.includes("health.read")
-        ? sourceHealth?.(repositoryIds)
-        : {}),
+      ...(source ?? {}),
+      degradedSources: withTruncation(
+        source?.degradedSources ?? summary.degradedSources,
+        truncated,
+      ),
       quarantineActive: storage.quarantine().active,
       activeHosts: access.visibleHostIds.length,
       hosts: fleet.hosts(access).items,
@@ -337,13 +355,20 @@ export function createRecoveredFeed({
     const position = storage.feedPosition(nowMs);
     const inbox = inboxFor(access, query, nowMs);
     const inboxStamp = watchesInbox(query.views)
-      ? inboxStampOf(inbox)
+      ? inboxStampOf(inbox.items)
       : undefined;
-    if (inboxStamp !== undefined) rememberInbox(inboxStamp, inbox);
-    const stamp = inboxStamp !== undefined ? { inboxStamp } : {};
+    if (inboxStamp !== undefined) rememberInbox(inboxStamp, inbox.items);
+    const inboxMeta =
+      inboxStamp !== undefined
+        ? {
+            inboxStamp,
+            inbox: inbox.items,
+            inboxTruncated: inbox.truncated,
+          }
+        : {};
     // Health and the Inbox have no rows, and Health is asked for often.
     if (!query.views.some((view) => view === "work" || view === "merge"))
-      return { position, rows: [], ...stamp };
+      return { position, rows: [], ...inboxMeta };
     const found = storage.openWorkItems(within(access, query), MAX_ROWS);
     if (found.total > MAX_ROWS) return undefined;
     const rows = found.items
@@ -355,7 +380,7 @@ export function createRecoveredFeed({
         workId: row.workId,
         body: JSON.stringify(row),
       }));
-    return { position, rows, ...stamp };
+    return { position, rows, ...inboxMeta };
   }
 
   function page(
@@ -368,6 +393,8 @@ export function createRecoveredFeed({
       readonly total: number;
       readonly position: FeedPosition;
       readonly inboxStamp?: string;
+      readonly inbox?: readonly ViewerInboxItem[];
+      readonly inboxTruncated?: boolean;
     },
     includeIcons: boolean,
     allowIcons: boolean,
@@ -376,22 +403,29 @@ export function createRecoveredFeed({
     const rows = found.rows.slice(0, limit);
     const last = rows.at(-1);
     const hasMore = found.rows.length > limit;
-    const summary = health(access, query);
-    const availableIcons = iconsOf(access, query, allowIcons);
     let inboxStamp = found.inboxStamp;
     let inbox: readonly ViewerInboxItem[] = [];
+    const inboxTruncated = found.inboxTruncated ?? false;
     if (watchesInbox(query.views)) {
-      const remembered =
-        inboxStamp === undefined ? undefined : seenInbox.get(inboxStamp);
-      if (remembered) {
-        inbox = includeIcons ? remembered.items : [];
+      if (found.inbox !== undefined) {
+        inboxStamp ??= inboxStampOf(found.inbox);
+        rememberInbox(inboxStamp, found.inbox);
+        inbox = includeIcons ? found.inbox : [];
       } else {
-        const fresh = inboxFor(access, query, found.position.atMs);
-        inboxStamp = inboxStampOf(fresh);
-        rememberInbox(inboxStamp, fresh);
-        inbox = includeIcons ? fresh : [];
+        const remembered =
+          inboxStamp === undefined ? undefined : seenInbox.get(inboxStamp);
+        if (remembered) {
+          inbox = includeIcons ? remembered.items : [];
+        } else {
+          return refuse(
+            "cursor-invalid",
+            "No such page of this snapshot is kept.",
+          );
+        }
       }
     }
+    const summary = health(access, query, inboxTruncated);
+    const availableIcons = iconsOf(access, query, allowIcons);
     const base = {
       page: {
         limit,
@@ -518,7 +552,7 @@ export function createRecoveredFeed({
     }
     const built = build(access, query);
     if (!built) return tooMany();
-    const { rows, position, inboxStamp } = built;
+    const { rows, position, inboxStamp, inbox, inboxTruncated } = built;
     return rows.length > limit
       ? undefined
       : page(
@@ -531,6 +565,8 @@ export function createRecoveredFeed({
             position,
             total: rows.length,
             ...(inboxStamp !== undefined ? { inboxStamp } : {}),
+            ...(inbox !== undefined ? { inbox } : {}),
+            ...(inboxTruncated !== undefined ? { inboxTruncated } : {}),
           },
           true,
           allowIcons,
@@ -694,16 +730,22 @@ export function createRecoveredFeed({
   ):
     | {
         readonly inboxStamp: string | undefined;
+        readonly truncated: boolean;
         readonly updates: readonly ViewerInboxItem[];
         readonly removals: readonly string[];
       }
     | undefined {
     if (!watchesInbox(cursor.query.views))
-      return { inboxStamp: undefined, updates: [], removals: [] };
-    const current = inboxFor(access, cursor.query, nowMs);
+      return {
+        inboxStamp: undefined,
+        truncated: false,
+        updates: [],
+        removals: [],
+      };
+    const { items: current, truncated } = inboxFor(access, cursor.query, nowMs);
     const nextStamp = inboxStampOf(current);
     if (nextStamp === cursor.inboxStamp)
-      return { inboxStamp: nextStamp, updates: [], removals: [] };
+      return { inboxStamp: nextStamp, truncated, updates: [], removals: [] };
     const prior =
       cursor.inboxStamp === undefined
         ? undefined
@@ -715,7 +757,7 @@ export function createRecoveredFeed({
     );
     const removals = [...prior.keys()].filter((id) => !currentIds.has(id));
     rememberInbox(nextStamp, current);
-    return { inboxStamp: nextStamp, updates, removals };
+    return { inboxStamp: nextStamp, truncated, updates, removals };
   }
 
   function changesFrom(
@@ -730,7 +772,7 @@ export function createRecoveredFeed({
     const { nowMs, position, deltas } = found;
     const inbox = inboxDiff(cursor, access, nowMs);
     if (!inbox) return reset("cursor-expired", streamSeq);
-    const summary = health(access, query);
+    const summary = health(access, query, inbox.truncated);
     const healthStamp = healthStampOf(summary);
     const healthDelta =
       watchesHealth(query.views) && healthStamp !== cursor.healthStamp
@@ -850,15 +892,15 @@ export function createRecoveredFeed({
       const cursor = opened<FeedCursor>("viewer.changes", sent);
       if (!cursor || batchId !== undefined || !follows(cursor.owner, access))
         return undefined;
-      if (
-        watchesHealth(cursor.query.views) &&
-        cursor.healthStamp !== healthStampOf(health(access, cursor.query))
-      )
+      const inbox = watchesInbox(cursor.query.views)
+        ? inboxFor(access, cursor.query, now())
+        : undefined;
+      if (inbox && cursor.inboxStamp !== inboxStampOf(inbox.items))
         return undefined;
       if (
-        watchesInbox(cursor.query.views) &&
-        cursor.inboxStamp !==
-          inboxStampOf(inboxFor(access, cursor.query, now()))
+        watchesHealth(cursor.query.views) &&
+        cursor.healthStamp !==
+          healthStampOf(health(access, cursor.query, inbox?.truncated ?? false))
       )
         return undefined;
       if (

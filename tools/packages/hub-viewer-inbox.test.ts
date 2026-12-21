@@ -17,11 +17,7 @@ import {
   type WorkResultRequest,
 } from "../../packages/protocol/src/contract/entry.ts";
 import type { PullReadinessFacts } from "../../packages/hub/src/core/pull-readiness.ts";
-import {
-  repoPartition,
-  sourceItemOf,
-  trackerPartition,
-} from "../../packages/hub/src/storage/index.ts";
+import { sourceItemOf } from "../../packages/hub/src/storage/index.ts";
 import { assignment, branch } from "../design/hub-storage-fixture.ts";
 import { openLedger, PATCH, push } from "./hub-effects-fixture.ts";
 import {
@@ -320,6 +316,11 @@ async function escalatePush(
 test("escalated write appears with item name in snapshot and changes, and leaves when resolved", async () => {
   using scratch = enrollmentScratch();
   await using hub = await openWork(scratch);
+  await hub.admin.allowViewer({
+    ...terms,
+    capabilities: [...terms.capabilities, "fleet.read"],
+    fleetScope: "all",
+  });
   const enrolled = await enrollHost(hub, scratch);
   const { hostId, boot } = enrolled;
 
@@ -801,9 +802,11 @@ test("viewer without repository grant sees no item and no count of hidden items,
   const aliceSnap = await snapshot(hub, { views: ["inbox"] });
   expect(aliceSnap.inbox).toEqual([]);
 
-  // Grant Alice both repositories -> sees the secret items.
+  // Grant Alice both repositories and fleet visibility -> sees the secret items.
   await hub.admin.allowViewer({
     ...terms,
+    capabilities: [...terms.capabilities, "fleet.read"],
+    fleetScope: "all",
     repositories: [WIDGETS.repoId, SECRETS.repoId],
   });
   const wideSnap = await snapshot(hub, { views: ["inbox"] });
@@ -994,6 +997,3 @@ test("repair round handed to a person appears in inbox and leaves when PR closes
   expect(removed.inboxRemovals).toContain(roundInboxId);
   expect((await snapshot(hub, { views: ["inbox"] })).inbox).toEqual([]);
 });
-
-void repoPartition;
-void trackerPartition;

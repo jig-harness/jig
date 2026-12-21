@@ -474,3 +474,109 @@ test("degraded sources are shown as partial coverage rather than zero items", as
   ).not.toContain("Needs your answer · 0");
   view.dispose();
 });
+
+test("escalated merge, agent launch, and write each give their accurate next step", async () => {
+  const items: ViewerInboxItem[] = [
+    {
+      inboxId: "merge-escalation:req-1",
+      workId: "pull:github.com:1:12",
+      repoId: REPO,
+      category: "escalated-effect",
+      summary: "Merge outcome unknown for PR #12 · Ship export",
+      createdAtMs: NOW - 10 * 60_000,
+    },
+    {
+      inboxId: "effect:launch-1",
+      workId: "issue:github.com:1:13",
+      repoId: REPO,
+      category: "escalated-effect",
+      summary: "Agent launch outcome unknown for #13 · Fix queue",
+      createdAtMs: NOW - 8 * 60_000,
+    },
+    {
+      inboxId: "effect:push-1",
+      workId: "issue:github.com:1:14",
+      repoId: REPO,
+      category: "escalated-effect",
+      summary: "Branch push outcome unknown for #14 · Auth fix",
+      createdAtMs: NOW - 5 * 60_000,
+    },
+  ];
+  const { view, show } = await open(items);
+
+  // Merge escalation points to Merge and does not tell the owner to run resolve-effect.
+  show(true, "merge-escalation:req-1");
+  expect(view.detail.querySelector(".open-work")?.getAttribute("href")).toBe(
+    relayHref("merge", "pull:github.com:1:12"),
+  );
+  expect(view.detail.querySelector(".open-work")?.textContent).toContain(
+    "Open in Merge",
+  );
+  const mergeGuidance =
+    view.detail.querySelector(".inbox-guidance")?.textContent ?? "";
+  expect(mergeGuidance).toContain("Merge");
+  expect(mergeGuidance).not.toContain("resolve-effect");
+
+  // Agent launch names its host-reconnect / revoke path rather than a plain write check.
+  show(true, "effect:launch-1");
+  expect(view.detail.querySelector(".eyebrow")?.textContent).toBe(
+    "Unknown launch",
+  );
+  expect(view.detail.querySelector(".inbox-guidance")?.textContent).toContain(
+    "reconnect",
+  );
+
+  // Ordinary write still points to destination check + resolve-effect.
+  show(true, "effect:push-1");
+  expect(view.detail.querySelector(".inbox-guidance")?.textContent).toContain(
+    "resolve-effect",
+  );
+  view.dispose();
+});
+
+test("truncated Inbox warns clearly and does not display a misleading complete count", async () => {
+  const fixture = await writesFixture();
+  const { view: seen } = fixture.state;
+  if (!seen) throw new Error("No view");
+  const item: ViewerInboxItem = {
+    inboxId: "effect:res-1",
+    workId: "issue:github.com:1:2",
+    repoId: REPO,
+    category: "escalated-effect",
+    summary: "Branch push outcome unknown for #2 · Auth fix",
+    createdAtMs: NOW - 5 * 60_000,
+  };
+  fixture.set({
+    view: {
+      ...seen,
+      inbox: new Map([[item.inboxId, item]]),
+      health: { ...seen.health, degradedSources: ["inbox:truncated"] },
+    },
+  });
+  const view = new InboxView(fixture.state, fixture.writes);
+  view.update(fixture.state, undefined, true);
+  expect(view.root.textContent).toContain("first 200");
+  expect(
+    [...view.root.querySelectorAll("h2")].map((h) => h.textContent),
+  ).toContain("Needs your action");
+  expect(
+    [...view.root.querySelectorAll("h2")].map((h) => h.textContent),
+  ).not.toContain("Needs your action · 1");
+  view.dispose();
+});
+
+test("switching scope resets question-coverage latch so empty inbox does not claim zero", async () => {
+  const { fixture, view, show, said } = await open([question]);
+  const { view: seen } = fixture.state;
+  if (!seen) throw new Error("No view");
+  fixture.set({
+    scopeEpoch: fixture.state.scopeEpoch + 1,
+    view: { ...seen, inbox: new Map() },
+  });
+  show();
+  expect(said(view.root, "h2")[0]).toBe("Needs your answer");
+  expect(said(view.root, "section:first-child p")).toEqual([
+    "Not covered yet. This Hub does not collect agent questions yet, so open questions are not shown here.",
+  ]);
+  view.dispose();
+});

@@ -1,6 +1,7 @@
 // Scope: what a viewer's feed reads: where it stands, which work changed since
 // then, and the copied rows of a snapshot that needs more than one page. The
 // caller applies the viewer's scope to every row it builds from them.
+import type { ViewerInboxItem } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
 import {
   type Decision,
@@ -17,7 +18,6 @@ import {
   type StoredMergeWish,
 } from "./merge-wish-rows.ts";
 import { managedPulls } from "./publication.ts";
-import { everTaken } from "./pull-takeover.ts";
 import { parseStoredJson } from "./records.ts";
 import { readPosition } from "./recover.ts";
 import { controlInForce } from "./work.ts";
@@ -61,6 +61,8 @@ export interface SnapshotContent {
   readonly repositoryIds: readonly string[];
   readonly rows: readonly SnapshotRow[];
   readonly inboxStamp?: string;
+  readonly inbox?: readonly ViewerInboxItem[];
+  readonly inboxTruncated?: boolean;
 }
 
 export interface SnapshotPage {
@@ -68,6 +70,8 @@ export interface SnapshotPage {
   readonly total: number;
   readonly position: FeedPosition;
   readonly inboxStamp?: string;
+  readonly inbox?: readonly ViewerInboxItem[];
+  readonly inboxTruncated?: boolean;
 }
 
 type KeepDerived = <T>(
@@ -86,9 +90,15 @@ const owned = (key: SnapshotKey) =>
 function storedHeader(body: string): {
   readonly position: FeedPosition;
   readonly inboxStamp?: string;
+  readonly inbox?: readonly ViewerInboxItem[];
+  readonly inboxTruncated?: boolean;
 } {
   const value = parseStoredJson(body) as
-    | (Partial<FeedPosition> & { readonly inboxStamp?: unknown })
+    | (Partial<FeedPosition> & {
+        readonly inboxStamp?: unknown;
+        readonly inbox?: unknown;
+        readonly inboxTruncated?: unknown;
+      })
     | null;
   if (typeof value?.serial !== "number" || typeof value.atMs !== "number")
     throw new HubStorageError("invalid-database", "invalid stored feed place");
@@ -96,6 +106,12 @@ function storedHeader(body: string): {
     position: { serial: value.serial, atMs: value.atMs },
     ...(typeof value.inboxStamp === "string"
       ? { inboxStamp: value.inboxStamp }
+      : {}),
+    ...(Array.isArray(value.inbox)
+      ? { inbox: value.inbox as readonly ViewerInboxItem[] }
+      : {}),
+    ...(typeof value.inboxTruncated === "boolean"
+      ? { inboxTruncated: value.inboxTruncated }
       : {}),
   };
 }
@@ -317,7 +333,14 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
       build: () => SnapshotContent,
     ) {
       return keepDerived((tx) => {
-        const { position, repositoryIds, rows, inboxStamp } = build();
+        const {
+          position,
+          repositoryIds,
+          rows,
+          inboxStamp,
+          inbox,
+          inboxTruncated,
+        } = build();
         tx.run(
           sql`DELETE FROM query_snapshot WHERE p='work' AND valid_until<=${nowMs}`,
         );
@@ -332,10 +355,17 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
           nowMs,
           storedInteger(last?.watermark ?? 0, "snapshot watermark") + 1,
         );
+        const headerBody = JSON.stringify({
+          ...position,
+          repositoryIds,
+          ...(inboxStamp !== undefined ? { inboxStamp } : {}),
+          ...(inbox !== undefined ? { inbox } : {}),
+          ...(inboxTruncated !== undefined ? { inboxTruncated } : {}),
+        });
         tx.run(sql`INSERT INTO query_snapshot (p,principal,grant_rev,scope_digest,audience,
             operation,query_digest,watermark,stream_heads,valid_until)
           VALUES ('work',${key.principalId},${key.grantRevision},${key.scopeDigest},${key.audience},
-            'viewer.snapshot',${key.queryDigest},${watermark},${JSON.stringify({ ...position, repositoryIds, ...(inboxStamp !== undefined ? { inboxStamp } : {}) })},${nowMs + SNAPSHOT_LIFETIME_MS})`);
+            'viewer.snapshot',${key.queryDigest},${watermark},${headerBody},${nowMs + SNAPSHOT_LIFETIME_MS})`);
         for (const { sort, workId, body } of rows)
           tx.run(sql`INSERT INTO query_row (p,watermark,sort_tuple,stable_id,body)
             VALUES ('work',${watermark},${sort},${workId},${body})`);
@@ -371,7 +401,9 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
               AND (sort_tuple,stable_id)>(${after.sort},${after.workId})
             ORDER BY sort_tuple,stable_id LIMIT ${limit}`,
         );
-        const { position, inboxStamp } = storedHeader(header.stream_heads);
+        const { position, inboxStamp, inbox, inboxTruncated } = storedHeader(
+          header.stream_heads,
+        );
         return {
           rows: rows.map(({ sort_tuple, stable_id, body }) => ({
             sort: sort_tuple,
@@ -381,6 +413,8 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
           total: storedInteger(header.total, "snapshot row count"),
           position,
           ...(inboxStamp !== undefined ? { inboxStamp } : {}),
+          ...(inbox !== undefined ? { inbox } : {}),
+          ...(inboxTruncated !== undefined ? { inboxTruncated } : {}),
         };
       });
     },
@@ -426,49 +460,121 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
           .filter((wish): wish is StoredMergeWish => wish !== undefined),
       ),
 
-    /** Candidate work IDs that may produce an Inbox item, without scanning
-     * idle backlog issues. Callers still scope each item via `workItem`. */
+    /** Candidate work IDs within `repositoryIds` that may produce an Inbox
+     * item, without scanning idle backlog issues or unrelated repositories. */
     inboxCandidateWorkIds: (
       repositoryIds: readonly string[],
       nowMs: number,
     ): readonly string[] =>
       readQuery(() => {
         if (repositoryIds.length === 0) return [];
+        const repos = list(repositoryIds);
+        const inRepos = (
+          workIds: readonly string[],
+          openIssueOnly = false,
+        ): string[] => {
+          const pairs = workIds
+            .map((id) => sourceItemOf(id))
+            .filter((ref) => ref !== undefined)
+            .map(({ partition, item }) => [partition, item]);
+          if (pairs.length === 0) return [];
+          const openFilter = openIssueOnly
+            ? sql`AND source_kind='issue' AND closed_ms IS NULL AND source_state IS NOT 'closed' AND (workflow IS NULL OR workflow NOT IN ('done','cancelled'))`
+            : sql``;
+          return db
+            .all<{ partition: string; item: string }>(
+              sql`SELECT p AS partition, item FROM source_item
+                  WHERE repo IN (SELECT value FROM json_each(${repos}))
+                    ${openFilter}
+                    AND (p, item) IN (
+                      SELECT json_extract(value,'$[0]'), json_extract(value,'$[1]')
+                      FROM json_each(${JSON.stringify(pairs)})
+                    )`,
+            )
+            .map(workIdOf)
+            .filter((id): id is string => id !== undefined);
+        };
         const openPulls = db
           .all<{ partition: string; item: string }>(
             sql`SELECT p AS partition, item FROM source_item
-                WHERE p LIKE 'repo:%' AND source_kind='pull'
+                WHERE p>='repo:' AND p<'repo;' AND source_kind='pull'
                   AND closed_ms IS NULL AND source_state IS NOT 'closed' AND source_state IS NOT 'merged'
-                  AND repo IN (SELECT value FROM json_each(${list(repositoryIds)}))`,
+                  AND repo IN (SELECT value FROM json_each(${repos}))`,
           )
           .map(workIdOf)
           .filter((id): id is string => id !== undefined);
-        const waiting = db
-          .all<{ work_id: string }>(
-            sql`SELECT DISTINCT work_id FROM attempt
-                WHERE p='work' AND terminal IS NULL AND proposal IS NOT NULL AND expires_ms>${nowMs}`,
+        const waiting = inRepos(
+          db
+            .all<{ work_id: string }>(
+              sql`SELECT DISTINCT work_id FROM attempt
+                  WHERE p='work' AND terminal IS NULL AND proposal IS NOT NULL AND expires_ms>${nowMs}`,
+            )
+            .map(({ work_id }) => work_id),
+        );
+        const failedFollowups = inRepos(
+          db
+            .all<{ work_id: string }>(
+              sql`SELECT a.work_id
+                  FROM attempt AS a
+                  JOIN attempt_recovery AS r ON r.p=a.p AND r.work_id=a.work_id AND r.attempt_no=a.attempt_no
+                  JOIN offer AS o ON o.p=r.p AND o.offer_id=r.offer_id
+                  WHERE a.p='work' AND a.work_id LIKE 'pull:%'
+                    AND json_extract(o.payload,'$.followup') IS NOT NULL
+                  GROUP BY a.work_id
+                  HAVING SUM(CASE WHEN a.terminal='completed' OR a.terminal IS NULL THEN 1 ELSE 0 END)=0
+                     AND SUM(CASE WHEN a.terminal IS NOT NULL AND a.terminal<>'released:tracker-rate-limited' THEN 1 ELSE 0 END)>=3`,
+            )
+            .map(({ work_id }) => work_id),
+        );
+        const exhausted = inRepos(
+          db
+            .all<{ work_id: string }>(
+              sql`SELECT work_id FROM work_order
+                  WHERE p='work' AND remaining=0 AND work_id LIKE 'issue:%'`,
+            )
+            .map(({ work_id }) => work_id),
+          true,
+        );
+        const takenMerged = db
+          .all<{ partition: string; item: string }>(
+            sql`SELECT DISTINCT e.p AS partition, e.entity AS item
+                FROM event_record AS e
+                JOIN source_item AS i ON i.p=e.p AND i.item=e.entity
+                WHERE e.p>='repo:' AND e.p<'repo;' AND e.family='pull-takeover'
+                  AND i.repo IN (SELECT value FROM json_each(${repos}))
+                  AND EXISTS (
+                    SELECT 1 FROM event_record AS s
+                    WHERE s.p=e.p AND s.family='pull-settlement' AND s.entity=e.entity
+                      AND json_extract(s.body,'$.outcome')='merged'
+                  )`,
           )
-          .map(({ work_id }) => work_id);
-        const pullAttempts = db
-          .all<{ work_id: string }>(
-            sql`SELECT DISTINCT work_id FROM attempt
-                WHERE p='work' AND work_id LIKE 'pull:%'`,
-          )
-          .map(({ work_id }) => work_id);
-        const exhausted = db
-          .all<{ work_id: string }>(
-            sql`SELECT work_id FROM work_order
-                WHERE p='work' AND remaining=0`,
-          )
-          .map(({ work_id }) => work_id);
-        const taken = [...everTaken(db)].filter((id) => id.startsWith("pull:"));
+          .map(workIdOf)
+          .filter((id): id is string => id !== undefined);
+        const completedTaken = takenMerged.length
+          ? new Set(
+              db
+                .all<{ work_id: string }>(
+                  sql`SELECT DISTINCT a.work_id
+                      FROM attempt AS a
+                      JOIN attempt_recovery AS r ON r.p=a.p AND r.work_id=a.work_id AND r.attempt_no=a.attempt_no
+                      JOIN offer AS o ON o.p=r.p AND o.offer_id=r.offer_id
+                      WHERE a.p='work' AND a.terminal='completed'
+                        AND json_extract(o.payload,'$.followup') IS NOT NULL
+                        AND a.work_id IN (SELECT value FROM json_each(${list(takenMerged)}))`,
+                )
+                .map(({ work_id }) => work_id),
+            )
+          : new Set<string>();
+        const takenPending = takenMerged.filter(
+          (id) => !completedTaken.has(id),
+        );
         return [
           ...new Set([
             ...openPulls,
             ...waiting,
-            ...pullAttempts,
+            ...failedFollowups,
             ...exhausted,
-            ...taken,
+            ...takenPending,
           ]),
         ];
       }),

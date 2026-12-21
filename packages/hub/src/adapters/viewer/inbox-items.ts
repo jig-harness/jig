@@ -14,6 +14,14 @@ import type { BoundRepository } from "./work-rows.ts";
 /** Maximum Inbox items carried in one snapshot or batch part by the contract. */
 const MAX_INBOX = 200;
 
+/** Degraded-source marker emitted when more than `MAX_INBOX` items wait. */
+export const INBOX_TRUNCATED = "inbox:truncated";
+
+export interface InboxSnapshot {
+  readonly items: readonly ViewerInboxItem[];
+  readonly truncated: boolean;
+}
+
 const MAX_SUMMARY = 256;
 const MAX_SUBJECT_ID = 128;
 const SUBJECT_ID = /^[A-Za-z0-9._:/-]+$/;
@@ -118,6 +126,7 @@ export function createInboxItems({
     repoNames.get(work.item.repositoryId ?? "");
 
   function escalatedEffectEntries(
+    access: ViewerAccess,
     repositoryIds: readonly string[],
     works: Map<string, WorkItem | undefined>,
   ): RankedItem[] {
@@ -129,7 +138,11 @@ export function createInboxItems({
     const entries: RankedItem[] = [];
     for (const reservationId of storage.escalatedEffects()) {
       const described = storage.describedEffect(reservationId);
-      if (described?.state !== "escalated") continue;
+      const hostVisible =
+        described !== undefined &&
+        (access.visibleHostIds.includes(described.hostId) ||
+          (described.hostRevoked && access.fleetScope === "all"));
+      if (described?.state !== "escalated" || !hostVisible) continue;
       const work = load(described.workId);
       const repoId = work && repoOf(work);
       if (!work || !repoId) continue;
@@ -337,16 +350,17 @@ export function createInboxItems({
 
   return {
     /** All visible Inbox items for `access` within `repositoryIds`, sorted by
-     * urgency rank, then oldest first, bounded to the protocol limit. */
+     * urgency rank, then oldest first, bounded to the protocol limit with an
+     * explicit `truncated` flag when more items exist. */
     items(
       access: ViewerAccess,
       repositoryIds: readonly string[],
       nowMs: number,
-    ): readonly ViewerInboxItem[] {
-      if (!repositoryIds.length) return [];
+    ): InboxSnapshot {
+      if (!repositoryIds.length) return { items: [], truncated: false };
       const works = new Map<string, WorkItem | undefined>();
       const entries: RankedItem[] = [
-        ...escalatedEffectEntries(repositoryIds, works),
+        ...escalatedEffectEntries(access, repositoryIds, works),
       ];
       const merges = escalatedMergeEntries(repositoryIds, works);
       entries.push(...merges.entries);
@@ -370,7 +384,10 @@ export function createInboxItems({
           a.item.createdAtMs - b.item.createdAtMs ||
           (a.item.inboxId < b.item.inboxId ? -1 : 1),
       );
-      return entries.slice(0, MAX_INBOX).map(({ item }) => item);
+      return {
+        items: entries.slice(0, MAX_INBOX).map(({ item }) => item),
+        truncated: entries.length > MAX_INBOX,
+      };
     },
   };
 }

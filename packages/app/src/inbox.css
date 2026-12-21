@@ -1,7 +1,7 @@
-.inbox-stage[data-stage="Needs check"] {
+.inbox-stage.inbox-stage[data-stage="Needs check"] {
   color: var(--error);
 }
-.inbox-stage[data-stage="Ready"] {
+.inbox-stage.inbox-stage[data-stage="Ready"] {
   color: var(--accent);
 }
 .inbox-guidance {
