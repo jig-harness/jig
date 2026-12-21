@@ -90,11 +90,12 @@ export const pullReadinessQuery = (extraThreadComment = "") =>
 export const PULL_READINESS_QUERY = pullReadinessQuery();
 
 /** What the publisher reads before it merges. The merge App has no access to
- * issues, and the fingerprint does not cover them. */
+ * issues, and the fingerprint does not cover them or the repository's allowed
+ * merge methods. */
 export const MERGE_SEND_QUERY = PULL_READINESS_QUERY.replace(
-  CLOSING_ISSUES,
-  "",
-);
+  "databaseId nameWithOwner",
+  "databaseId nameWithOwner mergeCommitAllowed squashMergeAllowed",
+).replace(CLOSING_ISSUES, "");
 
 const FIELDS = [
   "number",
