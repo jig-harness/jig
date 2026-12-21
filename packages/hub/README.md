@@ -1123,8 +1123,17 @@ publisher token. This setting gives up GitHub's branch rules as an independent
 guard when the account can bypass them. The publisher requires GitHub to
 report the exact comparison as `CLEAN` before a send.
 
+The publisher makes a merge commit, or a squash where the repository or a
+ruleset allows only that. A repository that allows both names its choice in
+`pull_requests.merge.method` on the base branch. The confirmation in the
+dashboard does not name the method. When no method is usable, for example
+because the setting has another value or names one that GitHub does not allow,
+nothing is sent, the request keeps waiting until it expires, and the
+dispatcher's log says `merge-waiting` with the reason.
+
 GitHub's write pins the head. The publisher checks the base just before the
-write and checks both parents on read-back. If the base moves between the read
+write and checks the parents on read-back: the base and the head of a merge
+commit, the base alone of a squash. If the base moves between the read
 and the write, read-back can detect it after the merge.
 
 An unanswered send stays in Verifying. The publisher reads the pull request

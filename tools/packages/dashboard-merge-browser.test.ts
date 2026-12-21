@@ -130,10 +130,13 @@ async function browserMerge(standing: boolean) {
   await using hub = await openWork(scratch, {
     relay: loadRelay(dir, digest),
   });
-  let raw = standing ? { ...RAW, mergeStateStatus: "BEHIND" } : RAW;
   const policy = standing
     ? { ...POLICY, text: `${POLICY.text}    when_ready: true\n` }
     : POLICY;
+  let raw = {
+    ...(standing ? { ...RAW, mergeStateStatus: "BEHIND" } : RAW),
+    baseRef: { target: { oid: BASE, file: { object: policy } } },
+  };
   const recordComparison = () =>
     keepPull(
       hub,
@@ -194,6 +197,8 @@ async function browserMerge(standing: boolean) {
             repository: {
               nameWithOwner: "sample/widgets",
               databaseId: 1001,
+              mergeCommitAllowed: true,
+              squashMergeAllowed: true,
               pullRequest: raw,
               policy,
             },
@@ -201,6 +206,7 @@ async function browserMerge(standing: boolean) {
         });
       if (path.endsWith("/permission"))
         return Response.json({ permission: "write" });
+      if (path.includes("/rules/branches/")) return Response.json([]);
       if (request.method === "PUT") {
         writes.push(await request.json());
         handedOff.resolve();
@@ -339,7 +345,10 @@ async function browserMerge(standing: boolean) {
         async () => (await toggle.getAttribute("aria-checked")) === "true",
       );
 
-      raw = RAW;
+      raw = {
+        ...RAW,
+        baseRef: { target: { oid: BASE, file: { object: policy } } },
+      };
       await recordComparison();
       const worker = publisherProcess(github.url.origin, ask);
       try {
