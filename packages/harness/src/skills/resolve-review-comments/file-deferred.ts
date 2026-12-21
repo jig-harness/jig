@@ -102,6 +102,7 @@ import {
   deferredEntries,
   withFiledEntry,
 } from "../../shared/review-threads/deferred-section.ts";
+import { entryHeading } from "./lib/entry-heading.ts";
 import {
   type DeferredReply,
   deferredReplies,
@@ -213,24 +214,21 @@ interface Plan {
   labelConflict?: (labels: string[]) => string | undefined;
 }
 
-/** The issue an entry becomes. */
+/**
+ * The entry an issue gains for `entry`; the issue's title is its batch's
+ * (`lib/tracker-defer-batch.ts`).
+ */
 function issueFor(
   entry: DeferredEntry,
   pr: string,
   prUrl: string,
   labels: string[],
   facets: Pick<NewIssue, "type" | "priority" | "size">,
-): NewIssue {
-  const quote = entry.text
-    .split("\n")
-    .find((l) => l.startsWith("> ") && l.trim().length > 2);
-  const subject = (quote ?? "a deferred review finding")
-    .replace(/^>\s*/, "")
-    .replace(/[*_`]/g, "")
-    .trim();
+): Omit<NewIssue, "title"> {
   return {
-    title: `Deferred from PR #${pr}: ${subject.length > 80 ? `${subject.slice(0, 79)}…` : subject}`,
     description: [
+      entryHeading(entry),
+      "",
       `Filed by \`file-deferred.ts\` from [pull request #${pr}](${prUrl}), whose review deferred it there because no tracker adapter could file it at the time.`,
       "",
       entry.text,
@@ -423,7 +421,7 @@ async function readyHeld(
     pr,
     type,
     identity: identityLine(entry),
-    text: `${entry.text}\n\n${identityLine(entry)}\n${textLine(entry)}`,
+    text: `${entryHeading(entry)}\n\n${entry.text}\n\n${identityLine(entry)}\n${textLine(entry)}`,
     category: entry.category ?? "unknown",
     priority: severityPriority(entry.severity ?? "unknown"),
     size: context.plan?.facets.size,

@@ -73,13 +73,22 @@ export function slotMeter(used: number, total: number): HTMLElement {
 
 function capacity(host: HostCapacityEntry, context: HostCardContext) {
   const known = loadKnown(host);
-  const load = (value: number) =>
-    known ? reported(value) : `Unknown (last report ${reported(value)})`;
+  const load = (value: number | null) =>
+    known || value === null
+      ? reported(value)
+      : `Unknown (last report ${reported(value)})`;
   return [
-    context.wholeFleet && known && slotMeter(host.usedSlots, host.totalSlots),
+    context.wholeFleet &&
+      known &&
+      host.usedSlots !== null &&
+      host.totalSlots !== null &&
+      slotMeter(host.usedSlots, host.totalSlots),
     facts(
       ["Slots in use", load(host.usedSlots)],
-      ["Slots available", load(host.availableSlots)],
+      [
+        context.wholeFleet ? "Slots available" : "Slots unused by visible work",
+        load(host.availableSlots),
+      ],
       ["Total slots", reported(host.totalSlots)],
       ["Active attempts", load(host.activeAttemptCount)],
       [
@@ -212,7 +221,9 @@ export function hostCard(
     h(
       "p",
       "muted",
-      `Last report ${lastReport} ago · `,
+      host.totalSlots === null
+        ? "No report yet · "
+        : `Last report ${lastReport} ago · `,
       h("span", "mono", host.incarnation),
     ),
     h(

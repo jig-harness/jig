@@ -13,7 +13,7 @@
 
 import { accessSync, constants, existsSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, isAbsolute, join, relative, resolve } from "node:path";
+import nodePath, { delimiter, join } from "node:path";
 import { swallow } from "../errors.ts";
 import { currentMs } from "../time.ts";
 import {
@@ -67,9 +67,22 @@ export function resetDirectFetchAuthCache(): void {
   tokenInFlight.clear();
 }
 
-function isWithinDir(filePath: string, root: string): boolean {
-  const rel = relative(resolve(root), resolve(filePath));
-  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+/**
+ * Whether `filePath` is `root` or lies under it, by its spelling alone. Only a
+ * whole `..` segment, or another drive or share, leads out: a child's name may
+ * begin with two dots. `path` is the platform's own rules unless a test names
+ * the other platform's.
+ */
+export function isWithinDir(
+  filePath: string,
+  root: string,
+  path: typeof nodePath = nodePath,
+): boolean {
+  const rel = path.relative(path.resolve(root), path.resolve(filePath));
+  return (
+    rel === "" ||
+    (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel))
+  );
 }
 
 function isFakeGhPath(ghPath: string | null, env: Env): boolean {

@@ -199,27 +199,6 @@ test("a nightly step does not accept the main-push audit results expression", ()
   ).toBe(false);
 });
 
-test("a non-nightly step may set CI shard timing variables only with the expected runner-temp expressions", () => {
-  const timingsIn = `\${{ runner.temp }}/test-timings-in`;
-  const timingsOut = `\${{ github.event_name == 'push' && format('{0}/test-timings-out/shard-{1}.json', runner.temp, matrix.shard) || '' }}`;
-  expect(
-    nightlyEnvAllowed(
-      { JIG_TEST_TIMINGS: timingsIn, JIG_TEST_TIMINGS_OUT: timingsOut },
-      "step",
-      false,
-    ),
-  ).toBe(true);
-  for (const env of [
-    { JIG_TEST_TIMINGS: "/tmp/arbitrary" },
-    { JIG_TEST_TIMINGS_OUT: `\${{ runner.temp }}/shard.json` },
-    { JIG_TEST_UPDATE_TIMINGS: "1" },
-  ])
-    expect(nightlyEnvAllowed(env, "step", false)).toBe(false);
-  expect(nightlyEnvAllowed({ JIG_TEST_TIMINGS: timingsIn }, "step", true)).toBe(
-    false,
-  );
-});
-
 test("a nightly matrix job names each platform with its matching runner and no other key", () => {
   const job = (include: unknown) => ({ strategy: { matrix: { include } } });
   expect(

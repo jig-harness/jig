@@ -21,6 +21,14 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { cli } from "../../lib/cli.ts";
 import { isRecord } from "../../lib/record.ts";
+import { spawnRooted } from "../../lib/tree-root.ts";
+import {
+  packageCasePattern,
+  type PackageTestBatch,
+  planPackageHalves,
+  validatePackageHalves,
+  withDiscoveredPackageTests,
+} from "./ci-shard-halves.ts";
 import { load as loadYaml } from "../../lib/vendor/js-yaml.mjs";
 import {
   caseResult,
@@ -42,12 +50,9 @@ import {
 import { requiredRetryCases } from "./hub-retry-cases.ts";
 import { prepareProtocol } from "./hub-server-install.ts";
 import {
-  narrowPhaseForSelection,
-  planWalkthroughsForRepo,
-} from "./select-walkthroughs.ts";
-
-/** Optional git base ref for PR shard narrowing (unset/empty runs every phase file). */
-export const SHARD_BASE_ENV = "JIG_PACKAGE_SHARD_BASE";
+  PACKAGE_UNIT_LOG,
+  stopPackageTestUnits,
+} from "./package-test-units.ts";
 
 export {
   discoverPostgresPackageTests,
@@ -129,7 +134,7 @@ function validateOneShard(
 /** Validate that `shards` partitions every PostgreSQL test file under `root` exactly once. */
 export function validateShardPartition(
   root: string,
-  shards: readonly PackageShard[] = PACKAGE_SHARDS,
+  shards?: readonly PackageShard[],
 ): string[] {
   const { files: found, parseErrors } = scanPostgresPackageTests(root);
   const problems = [...parseErrors];
@@ -137,14 +142,23 @@ export function validateShardPartition(
   const seen = new Map<string, string>();
   const discovered = new Set(found);
 
-  for (const shard of shards) {
+  for (const shard of shards ?? PACKAGE_SHARDS) {
     if (names.has(shard.name)) problems.push(`duplicate shard: ${shard.name}`);
     names.add(shard.name);
     validateOneShard(root, shard, discovered, seen, problems);
   }
 
+  const planned = shards ?? withDiscoveredPackageTests(PACKAGE_SHARDS, found);
+  const assigned = new Set(shardTestFiles(planned));
+  for (const shard of planned) {
+    if (!shard.postgres) continue;
+    const halves = planPackageHalves(shard.phases);
+    problems.push(...validatePackageHalves(shard.phases, halves));
+    if (!shards && halves.some((half) => half.length === 0))
+      problems.push(`shard '${shard.name}' must run tests in both halves`);
+  }
   for (const file of discovered) {
-    if (!seen.has(file))
+    if (!assigned.has(file))
       problems.push(
         `PostgreSQL test file is not assigned to any shard: ${file}`,
       );
@@ -249,6 +263,13 @@ function validateInstallStep(
     );
   if (install?.["continue-on-error"] !== undefined)
     problems.push("packages install step must not set continue-on-error");
+  if (
+    shellLines(install?.run).join("\n") !==
+    "bun install --frozen-lockfile --ignore-scripts"
+  )
+    problems.push(
+      "packages install step must use the lockfile with scripts disabled",
+    );
   validateShell(install?.shell, "packages install step", problems);
   return installIdx;
 }
@@ -328,91 +349,91 @@ function validatePostgresSetupStep(
 }
 
 const PG_URL_GUARD_LINE = /^:\s*"\$\{JIG_HUB_POSTGRES_TEST_URL:\?[^}]+\}"$/;
-const PHASE_FLAG_RE = /--phase(?:\s+|=)(?:"([^"]+)"|'([^']+)'|(\S+))/;
-const PHASE_KINDS: readonly PhaseKind[] = [
-  "walkthrough",
-  "retry",
-  "checkpoint",
-];
+const SHARD_RUN = 'bun tools/packages/ci-shards.ts --run "$PACKAGE_SHARD"';
 
-type PhaseStepMatch = { step: WorkflowStep; idx: number; lines: string[] };
+const HUB_AGENTS_BOOTSTRAP = [
+  "set -euo pipefail",
+  "bash .github/scripts/allow-bubblewrap-userns.sh",
+  "uid=$(id -u)",
+  'sudo loginctl enable-linger "$(id -un)"',
+  'sudo systemctl start "user@$uid.service"',
+  "{",
+  'echo "XDG_RUNTIME_DIR=/run/user/$uid"',
+  'echo "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus"',
+  '} >> "$GITHUB_ENV"',
+].join("\n");
 
-/** Index every step in `packages` whose executable script invokes `ci-shards.ts` by its parsed `--phase` argument. */
-function collectShardRunnerSteps(
+function validatePackageRunSteps(
   steps: readonly WorkflowStep[],
-  problems: string[],
-): Map<string, PhaseStepMatch[]> {
-  const byPhase = new Map<string, PhaseStepMatch[]>();
-  for (const [idx, step] of steps.entries()) {
-    const lines = shellLines(step.run);
-    const runnerLines = lines.filter((line) => line.includes("ci-shards.ts"));
-    if (runnerLines.length === 0) continue;
-    if (runnerLines.length > 1) {
-      problems.push(
-        `packages step #${idx + 1} invokes ci-shards.ts multiple times`,
-      );
-      continue;
-    }
-    const m = PHASE_FLAG_RE.exec(runnerLines[0] ?? "");
-    const phase = m?.[1] ?? m?.[2] ?? m?.[3];
-    if (!phase) {
-      problems.push(
-        `packages step #${idx + 1} invokes ci-shards.ts without a --phase flag`,
-      );
-      continue;
-    }
-    const bucket = byPhase.get(phase) ?? [];
-    bucket.push({ step, idx, lines });
-    byPhase.set(phase, bucket);
-  }
-  return byPhase;
-}
-
-function validatePhaseStep(
-  matches: readonly PhaseStepMatch[],
-  pgIdx: number,
-  kind: PhaseKind,
-  expectedIf: string,
+  runner: WorkflowStep,
   problems: string[],
 ): void {
-  const expectedCmd = `bun tools/packages/ci-shards.ts --run "$PACKAGE_SHARD" --phase ${kind}`;
-  if (matches.length !== 1) {
+  const bootstrap = steps.find((candidate) => candidate.id === "hub-agents");
+  if (
+    bootstrap &&
+    shellLines(bootstrap.run).join("\n") !== HUB_AGENTS_BOOTSTRAP
+  )
     problems.push(
-      `packages job must have exactly one step executing '${expectedCmd}' (found ${matches.length})`,
+      "packages bootstrap step must only prepare the user service manager and isolation",
+    );
+  const allowed = new Set([
+    runner,
+    steps.find((candidate) => candidate.id === "install"),
+    steps.find((candidate) => candidate.id === "hub-postgres"),
+    bootstrap,
+    steps.find((candidate) => candidate.name === "Run package boundary checks"),
+  ]);
+  for (const candidate of steps) {
+    if (candidate.run !== undefined && !allowed.has(candidate))
+      problems.push("packages job has an unexpected executable step");
+  }
+}
+
+function validateShardRunnerStep(
+  steps: readonly WorkflowStep[],
+  pgIdx: number,
+  problems: string[],
+): void {
+  const matches = steps.filter((step) => step.id === "package-tests");
+  const [step] = matches;
+  if (matches.length !== 1 || !step) {
+    problems.push(
+      `packages job must have exactly one step executing '${SHARD_RUN}' (found ${matches.length})`,
     );
     return;
   }
-  const found = matches[0];
-  if (!found) return;
-  const { step, idx, lines } = found;
+  validatePackageRunSteps(steps, step, problems);
+  const idx = steps.indexOf(step);
+  const lines = shellLines(step.run);
+  const expectedIf = `${EXPR_OPEN} !cancelled() && steps.hub-postgres.outcome == 'success' }}`;
   if (pgIdx >= 0 && idx <= pgIdx)
-    problems.push(`packages ${kind} step must run after hub-postgres`);
+    problems.push(`packages test step must run after hub-postgres`);
   if (step["continue-on-error"] !== undefined)
-    problems.push(`packages ${kind} step must not set continue-on-error`);
-  validateShell(step.shell, `packages ${kind} step`, problems);
+    problems.push(`packages test step must not set continue-on-error`);
+  validateShell(step.shell, `packages test step`, problems);
   if (step.if !== expectedIf)
-    problems.push(`packages ${kind} step if must be ${expectedIf}`);
+    problems.push(`packages test step if must be ${expectedIf}`);
   if (String(step.run ?? "").includes(EXPR_OPEN))
-    problems.push(`packages ${kind} step must pass expressions via env:`);
+    problems.push(`packages test step must pass expressions via env:`);
   if (
     lines.length !== 2 ||
     !PG_URL_GUARD_LINE.test(lines[0] ?? "") ||
-    lines[1] !== expectedCmd
+    lines[1] !== SHARD_RUN
   )
     problems.push(
-      `packages ${kind} step must guard JIG_HUB_POSTGRES_TEST_URL and run only '${expectedCmd}'`,
+      `packages test step must guard JIG_HUB_POSTGRES_TEST_URL and run only '${SHARD_RUN}'`,
     );
   const env = isRecord(step.env) ? step.env : {};
   if (env.PACKAGE_SHARD !== `${EXPR_OPEN} matrix.shard }}`)
     problems.push(
-      `packages ${kind} step must set PACKAGE_SHARD from matrix.shard`,
+      `packages test step must set PACKAGE_SHARD from matrix.shard`,
     );
   if (
     env.JIG_HUB_POSTGRES_TEST_URL !==
     `${EXPR_OPEN} steps.hub-postgres.outputs.url }}`
   )
     problems.push(
-      `packages ${kind} step must set JIG_HUB_POSTGRES_TEST_URL from hub-postgres`,
+      `packages test step must set JIG_HUB_POSTGRES_TEST_URL from hub-postgres`,
     );
 }
 
@@ -512,30 +533,10 @@ function validateSummaryGatesJob(
   validateVerdictScript(shellLines(req.run), problems);
 }
 
-function expectedPhaseIf(
-  shards: readonly PackageShard[],
-  kind: PhaseKind,
-  problems: string[],
-): string | undefined {
-  const pgShards = shards.filter((s) => s.postgres);
-  const owners = pgShards
-    .filter((s) => s.phases.some((p) => p.kind === kind))
-    .map((s) => s.name);
-  if (owners.length === 0) return undefined;
-  if (owners.length === pgShards.length)
-    return `${EXPR_OPEN} !cancelled() && steps.hub-postgres.outcome == 'success' }}`;
-  if (owners.length === 1)
-    return `${EXPR_OPEN} !cancelled() && matrix.shard == '${owners[0]}' && steps.hub-postgres.outcome == 'success' }}`;
-  problems.push(
-    `phase '${kind}' is owned by subset ${JSON.stringify(owners)}; expected all PostgreSQL shards or one shard`,
-  );
-  return undefined;
-}
-
 /** Validate `.github/workflows/gates.yml` against `shards` and the `gates` summary job. */
 export function validateWorkflowShards(
   root: string,
-  shards: readonly PackageShard[] = PACKAGE_SHARDS,
+  shards?: readonly PackageShard[],
   workflowRel = ".github/workflows/gates.yml",
 ): string[] {
   const problems = validateShardPartition(root, shards);
@@ -549,26 +550,13 @@ export function validateWorkflowShards(
 
   validatePackagesStrategy(
     pkg,
-    shards.map((s) => s.name),
+    (shards ?? PACKAGE_SHARDS).map((s) => s.name),
     problems,
   );
   const steps = (pkg.steps ?? []).filter(isRecord);
   validateBoundaryStep(steps, problems);
   const pgIdx = validatePostgresSetupStep(steps, problems);
-  const byPhase = collectShardRunnerSteps(steps, problems);
-  for (const phase of byPhase.keys()) {
-    if (!PHASE_KINDS.includes(phase as PhaseKind))
-      problems.push(`packages job invokes unknown ci-shards phase '${phase}'`);
-  }
-  for (const kind of PHASE_KINDS) {
-    const cond = expectedPhaseIf(shards, kind, problems);
-    const matches = byPhase.get(kind) ?? [];
-    if (cond) validatePhaseStep(matches, pgIdx, kind, cond, problems);
-    else if (matches.length > 0)
-      problems.push(
-        `packages job invokes unowned phase '${kind}' (${matches.length} step(s))`,
-      );
-  }
+  validateShardRunnerStep(steps, pgIdx, problems);
 
   validateSummaryGatesJob(wf.jobs?.gates, problems);
   return problems;
@@ -611,25 +599,66 @@ function resolveCaseFile(
   return [...files][0];
 }
 
+type SplitCaseInventory = Map<string, string[]>;
+
 function collectPassedByFile(
   report: ReturnType<typeof parseJunitReport>,
+  phase: PackageTestBatch,
   root: string,
   problems: string[],
+  inventory?: SplitCaseInventory,
 ): Map<string, Set<string>> {
+  const pattern = phase.selection && packageCasePattern(phase.selection);
   const passedByFile = new Map<string, Set<string>>();
   for (const c of report.cases) {
     const file = resolveCaseFile(c, report.suites, root, problems);
     if (!file) continue;
-    const verdict = caseResult(c);
-    if (verdict !== "passed") {
-      problems.push(`${file}: case '${c.name}' ${verdict} (expected passed)`);
+    if (!phase.files.includes(file)) {
+      problems.push(`${file}: unexpected file in JUnit report`);
       continue;
     }
+    const name = pattern ? bunCaseName(report, c) : c.name;
+    if (pattern && inventory) {
+      const names = inventory.get(file) ?? [];
+      names.push(name);
+      inventory.set(file, names);
+    }
+    if (!selectedCasePassed(file, name, caseResult(c), pattern, problems))
+      continue;
     const set = passedByFile.get(file) ?? new Set<string>();
-    set.add(c.name);
+    set.add(name);
     passedByFile.set(file, set);
   }
   return passedByFile;
+}
+
+function selectedCasePassed(
+  file: string,
+  name: string,
+  verdict: ReturnType<typeof caseResult>,
+  pattern: RegExp | undefined,
+  problems: string[],
+): boolean {
+  if (pattern && !pattern.test(name)) {
+    if (verdict !== "skipped")
+      problems.push(`${file}: unselected case '${name}' ${verdict}`);
+    return false;
+  }
+  if (verdict === "passed") return true;
+  problems.push(`${file}: case '${name}' ${verdict} (expected passed)`);
+  return false;
+}
+
+// Bun's name filter joins the enclosing describe names and the test name
+// with spaces. The JUnit suite tree preserves the enclosing names in order.
+function bunCaseName(
+  report: ReturnType<typeof parseJunitReport>,
+  testCase: ReturnType<typeof parseJunitReport>["cases"][number],
+): string {
+  return [
+    ...testCase.suites.slice(1).map((index) => report.suites[index]?.name),
+    testCase.name,
+  ].join(" ");
 }
 
 function checkRequiredCases(
@@ -656,14 +685,15 @@ function checkRequiredCases(
 /**
  * Verify a phase's JUnit XML report:
  * - well-formed JUnit XML;
- * - zero skipped or failed test cases anywhere in the phase;
+ * - zero skipped or failed cases selected by this batch;
  * - every file in `phase.files` executed at least one passing case;
  * - every required `(file, name)` pair passed inside that exact file.
  */
 export function verifyPhaseJunit(
-  phase: ShardPhase,
+  phase: PackageTestBatch,
   junitXml: string,
   root: string,
+  inventory?: SplitCaseInventory,
 ): string[] {
   let report: ReturnType<typeof parseJunitReport>;
   try {
@@ -676,7 +706,13 @@ export function verifyPhaseJunit(
     return [`unreadable JUnit report: ${why}`];
   }
   const problems: string[] = [];
-  const passedByFile = collectPassedByFile(report, root, problems);
+  const passedByFile = collectPassedByFile(
+    report,
+    phase,
+    root,
+    problems,
+    inventory,
+  );
 
   for (const file of phase.files) {
     if ((passedByFile.get(file)?.size ?? 0) === 0)
@@ -687,68 +723,127 @@ export function verifyPhaseJunit(
   return problems;
 }
 
-async function runPhase(
+const HALF_TIMEOUT_SECONDS = 540;
+
+async function runBatch(
   root: string,
-  phase: ShardPhase,
+  batch: PackageTestBatch,
   env: Record<string, string | undefined>,
+  half: string,
+  timeoutSeconds: number,
+  inventory: SplitCaseInventory,
 ): Promise<boolean> {
+  const prefix = env.GITHUB_ACTIONS ? "::error::" : "error: ";
+  const label = `${half} (${batch.files.join(", ")})`;
   const dir = mkdtempSync(join(tmpdir(), "jig-shard-junit-"));
+  const junitPath = join(dir, "junit.xml");
+  const unitLog = join(dir, "units");
+  const pattern = batch.selection && packageCasePattern(batch.selection);
+  console.log(`${label}: starting`);
   try {
-    const junitPath = join(dir, "junit.xml");
-    const args = [
-      process.execPath,
-      "run",
-      "test",
-      ...(phase.parallel ? [`--parallel=${phase.parallel}`] : []),
-      ...phase.files.map((file) => `./${file}`),
-    ];
-    const proc = Bun.spawn(args, {
-      cwd: root,
-      env: { ...env, [JUNIT_COPY_ENV]: junitPath },
-      stdout: "inherit",
-      stderr: "inherit",
-    });
-    const exitCode = await proc.exited;
-    let ok = exitCode === 0;
-    const prefix = env.GITHUB_ACTIONS ? "::error::" : "error: ";
+    const tree = spawnRooted(
+      [
+        process.execPath,
+        "run",
+        "test",
+        "--parallel=1",
+        ...(pattern ? [`--test-name-pattern=${pattern.source}`] : []),
+        ...batch.files.map((file) => `./${file}`),
+      ],
+      {
+        cwd: root,
+        env: {
+          ...env,
+          [JUNIT_COPY_ENV]: junitPath,
+          [PACKAGE_UNIT_LOG]: unitLog,
+        },
+        stdout: "inherit",
+        stderr: "inherit",
+        timeoutSec: timeoutSeconds,
+      },
+    );
+    const done = await tree.ended;
+    const timedOut = tree.timedOut();
+    tree.end("SIGKILL");
+    const exited = await tree.rootExited();
+    const cleanupError = tree.cleanupError();
+    tree.release();
+    if (!exited || cleanupError) {
+      console.error(
+        `${prefix}${label}: process cleanup failed${cleanupError ? ` (${cleanupError})` : ""}`,
+      );
+      return false;
+    }
+    if (timedOut) {
+      console.error(
+        `${prefix}${label}: half exceeded its deadline and was terminated`,
+      );
+      return false;
+    }
     if (!existsSync(junitPath)) {
-      console.error(`${prefix}phase ${phase.kind} produced no JUnit report`);
+      console.error(`${prefix}${label}: no JUnit report (exit ${done.code})`);
       return false;
     }
     const problems = verifyPhaseJunit(
-      phase,
+      batch,
       readFileSync(junitPath, "utf8"),
       root,
+      inventory,
     );
-    for (const problem of problems) {
-      console.error(`${prefix}${problem}`);
-      ok = false;
-    }
-    return ok;
+    for (const problem of problems)
+      console.error(`${prefix}${label}: ${problem}`);
+    if (!done.reported || done.code !== 0)
+      console.error(
+        `${prefix}${label}: test command did not pass (exit ${done.code})`,
+      );
+    return done.reported && done.code === 0 && problems.length === 0;
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    try {
+      await stopPackageTestUnits(unitLog, root);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   }
 }
 
-function selectPhasesForRun(
+async function runHalf(
   root: string,
-  shardName: string,
-  phases: readonly ShardPhase[],
+  batches: readonly PackageTestBatch[],
   env: Record<string, string | undefined>,
-  phaseFilter?: PhaseKind,
-): ShardPhase[] {
-  const base = env[SHARD_BASE_ENV]?.trim();
-  if (!base) return [...phases];
-  const plan = planWalkthroughsForRepo(root, { base });
-  if (!plan || plan.all) return [...phases];
-  const narrowed = phases
-    .map((phase) => narrowPhaseForSelection(phase, plan))
-    .filter((phase): phase is ShardPhase => phase !== undefined);
-  if (narrowed.length === 0)
-    console.log(
-      `ci-shards: skipping ${shardName}${phaseFilter ? `/${phaseFilter}` : ""} (selected packages [${plan.packages.join(", ") || "none"}] do not reach this shard)`,
-    );
-  return narrowed;
+  half: string,
+  inventory: SplitCaseInventory,
+  timeoutSeconds: number,
+): Promise<boolean> {
+  const deadline = performance.now() + timeoutSeconds * 1000;
+  let ok = true;
+  for (const batch of batches) {
+    const remaining = (deadline - performance.now()) / 1000;
+    if (remaining <= 0) {
+      console.error(
+        `${half}: half exceeded ${timeoutSeconds}s before starting ${batch.files.join(", ")}`,
+      );
+      return false;
+    }
+    if (!(await runBatch(root, batch, env, half, remaining, inventory)))
+      ok = false;
+  }
+  return ok;
+}
+
+function splitCaseMismatches(
+  first: SplitCaseInventory,
+  second: SplitCaseInventory,
+): string[] {
+  const differences: string[] = [];
+  for (const file of new Set([...first.keys(), ...second.keys()])) {
+    const names = (inventory: SplitCaseInventory) =>
+      inventory.get(file)?.toSorted().join("\0");
+    if (names(first) !== names(second))
+      differences.push(
+        `${file}: the two package halves reported different test case inventories`,
+      );
+  }
+  return differences;
 }
 
 /** Run the requested phase(s) of a named PostgreSQL shard; returns exit code (0 or 1). */
@@ -757,6 +852,7 @@ export async function runShard(
   shardName: string,
   env: Record<string, string | undefined> = process.env,
   phaseFilter?: PhaseKind,
+  timeoutSeconds = HALF_TIMEOUT_SECONDS,
 ): Promise<number> {
   const shard = PACKAGE_SHARDS.find((s) => s.name === shardName);
   if (!shard) {
@@ -771,27 +867,58 @@ export async function runShard(
     console.error("JIG_HUB_POSTGRES_TEST_URL is empty or unset");
     return 1;
   }
+  const discovered =
+    shard.name === "program" ? discoverPostgresPackageTests(root) : [];
+  const planned = withDiscoveredPackageTests(PACKAGE_SHARDS, discovered);
+  const allPhases =
+    planned.find((candidate) => candidate.name === shardName)?.phases ??
+    shard.phases;
   const phases = phaseFilter
-    ? shard.phases.filter((p) => p.kind === phaseFilter)
-    : shard.phases;
+    ? allPhases.filter((phase) => phase.kind === phaseFilter)
+    : allPhases;
   if (phases.length === 0) {
     console.error(`shard '${shardName}' has no '${phaseFilter}' phase`);
     return 1;
   }
-  const selected = selectPhasesForRun(
-    root,
-    shardName,
-    phases,
-    env,
-    phaseFilter,
-  );
-  if (selected.length === 0) return 0;
-  await prepareProtocol();
-  let allOk = true;
-  for (const phase of selected) {
-    if (!(await runPhase(root, phase, env))) allOk = false;
+  const halves = planPackageHalves(phases);
+  const problems = validatePackageHalves(phases, halves);
+  if (problems.length > 0) {
+    for (const problem of problems) console.error(`${shardName}: ${problem}`);
+    return 1;
   }
-  return allOk ? 0 : 1;
+  await prepareProtocol();
+  return await runHalves(root, shardName, halves, env, timeoutSeconds);
+}
+
+async function runHalves(
+  root: string,
+  shardName: string,
+  halves: ReturnType<typeof planPackageHalves>,
+  env: Record<string, string | undefined>,
+  timeoutSeconds: number,
+): Promise<number> {
+  const first: SplitCaseInventory = new Map();
+  const second: SplitCaseInventory = new Map();
+  const done = await Promise.allSettled([
+    runHalf(root, halves[0], env, `${shardName} half 1`, first, timeoutSeconds),
+    runHalf(
+      root,
+      halves[1],
+      env,
+      `${shardName} half 2`,
+      second,
+      timeoutSeconds,
+    ),
+  ]);
+  for (const [index, result] of done.entries()) {
+    if (result.status === "rejected")
+      console.error(`${shardName} half ${index + 1}: ${String(result.reason)}`);
+  }
+  if (!done.every((result) => result.status === "fulfilled" && result.value))
+    return 1;
+  const mismatches = splitCaseMismatches(first, second);
+  for (const detail of mismatches) console.error(`${shardName}: ${detail}`);
+  return mismatches.length === 0 ? 0 : 1;
 }
 
 /** Validate the workflow shard contract and print a one-line status summary. */
@@ -802,7 +929,7 @@ export function checkPackageShards(root = ".", label = "ci-shards"): number {
     return 1;
   }
   console.log(
-    `${label}: OK — ${PACKAGE_SHARDS.length} shards cover all ${shardTestFiles().length} PostgreSQL test files`,
+    `${label}: OK — ${PACKAGE_SHARDS.length} shards cover every PostgreSQL test file`,
   );
   return 0;
 }

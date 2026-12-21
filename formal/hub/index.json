@@ -1304,9 +1304,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
-      "specSha256": "829054d127b1617d82d8735ed02a8e494ebcbc972d931e18ddaff9dd16635847",
+      "specSha256": "136917510c6d89742160ebe31a0789360f4b647390c69f2a753245d82f8e6081",
       "disposition": "modeled",
-      "rules": ["access", "publication", "recovery", "review-pages"]
+      "rules": ["access", "publication", "recovery", "review-pages"],
+      "unchangedReason": "The route fields carry optional measurements. The model binds the abstract effect to the same attempt, lease and target and uses the same admission and recovery transitions."
     },
     {
       "id": "OP-EFF-02",
@@ -1579,10 +1580,11 @@
       "version": 1,
       "risk": "D",
       "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
-      "specSha256": "84456253e9086b806fa76e52c8f228eb63012bdbacc8ebd92846d529b2b5749f",
+      "specSha256": "58ee5b66a445fa09295ecf477ca4962e0d39a679daed7efab90f2b8ed37e49f3",
       "disposition": "not-modeled",
       "rules": [],
-      "reason": "Post-cutover extension: the matrix defers its checks until the extension is built."
+      "reason": "Post-cutover extension: the matrix defers its checks until the extension is built.",
+      "unchangedReason": "Only a glossary link was added to the section; the operation is deferred past cutover and has no model."
     },
     {
       "id": "OP-EXT-17",
@@ -1651,9 +1653,10 @@
       "version": 1,
       "risk": "C",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "107ae3d21c20e20952330d3a4218affb88c3b8d5ce98972705a6bc57486ae0fb",
+      "specSha256": "4d721d2ac282205e9cd9825a389e1df8dd0773ac9f847bbbb7a882b44bf5dd03",
       "disposition": "modeled",
-      "rules": ["dependency-recovery"]
+      "rules": ["dependency-recovery"],
+      "unchangedReason": "Account observations add advisory telemetry. The enrolled host and incarnation still control who may record a sample."
     },
     {
       "id": "OP-HOST-04",
@@ -1693,10 +1696,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "ffd05b974208fa62fe7d4fe851d1151007864e6809d04eace194dbf3dadbec2c",
+      "specSha256": "22c999d3772d1efb2a94e66827ba41a3cdf58524da3a970f1c499c8af5317447",
       "disposition": "modeled",
       "rules": ["publication", "recovery", "review-pages"],
-      "unchangedReason": "Publisher approval gating for repair rounds and follow-ups is host policy; Hub work.result transitions are unchanged."
+      "unchangedReason": "Explicit follow-up approval is host policy. The Hub records the terminal settlement summary alongside the existing proposal, with the same result and publication transitions in the models."
     },
     {
       "id": "OP-HOST-08",
@@ -2105,9 +2108,10 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "537758e0e486168d17e15042ee060cb2518b97f7a650da154f76aaad9227e3a2",
+      "specSha256": "c0202919625dc1197b062bdc5801bb499bca226df202ee4515c70cc006ae2d15",
       "disposition": "modeled",
-      "rules": ["instance-boundary"]
+      "rules": ["instance-boundary"],
+      "unchangedReason": "Account and wait data use the same grant and repository intersection already represented in the viewer model. Accounts need fleet access to every host."
     },
     {
       "id": "OP-VIEW-03",
@@ -2238,11 +2242,12 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "69ae1c095a904f43c83d6a8b3bb5e4e311c7299cc6735cd6ce820efa9ec99ff1",
+      "specSha256": "829a65b5fe5128fb4290be86450b569bf9f6708b3f25104178582a5faf6bf4c6",
       "disposition": "deferred",
       "rules": [],
       "reason": "Not one of the required rules; its ordering and authority checks stay in the verification matrix until a model covers it.",
-      "issue": "#3690"
+      "issue": "#3690",
+      "unchangedReason": "The host list still filters by the live grant before reply. Null slot counts and the repository names left out are display data that no model rule reads."
     },
     {
       "id": "OP-VIEW-16",

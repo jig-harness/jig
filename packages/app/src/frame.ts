@@ -32,11 +32,20 @@ export interface FrameState {
   readonly listed: boolean;
   readonly ready: number;
   readonly decisions: number;
+  readonly capacityWaiting?: boolean;
 }
 
 function setCurrent(node: HTMLAnchorElement, current: boolean): void {
   if (current) node.setAttribute("aria-current", "page");
   else node.removeAttribute("aria-current");
+}
+
+function showCapacityWait(count: HTMLElement, waiting: boolean): void {
+  if (count.hidden === !waiting) return;
+  count.hidden = !waiting;
+  if (waiting)
+    count.append("!", h("span", "sr-only", " Work waits for account capacity"));
+  else count.replaceChildren();
 }
 
 export class Frame {
@@ -56,6 +65,7 @@ export class Frame {
     nav.setAttribute("aria-label", "Relay");
     for (const [section, label] of tabs) {
       const count = h("b", `count ${section}`);
+      if (section === "health") count.hidden = true;
       const node = link("", relayHref(section));
       node.append(icon(section, 19), label, count);
       nav.append(node);
@@ -95,6 +105,10 @@ export class Frame {
     for (const [name, { node, count }] of this.#tabs) {
       node.hidden = listed && name !== "work";
       setCurrent(node, name === shown);
+      if (name === "health") {
+        showCapacityWait(count, state.capacityWaiting ?? false);
+        continue;
+      }
       const [number, words] = waiting[name] ?? [0, ""];
       const said = number ? `${number}${words}` : "";
       count.hidden = !said;

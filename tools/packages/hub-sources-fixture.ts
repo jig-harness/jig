@@ -436,6 +436,21 @@ export async function openSources(
         const baseRef = { target: { oid: pull.baseRefOid, file: null } };
         return repositoryAnswer({ pullRequest: { ...pull, baseRef } });
       };
+      answers.JigFollowupThreads = (_state, { number = 0 }) => {
+        const pull = read(number);
+        return repositoryAnswer({
+          pullRequest: pull && {
+            number,
+            merged: pull.state === "MERGED",
+            mergeCommit: pull.mergeCommit,
+            reviewThreads: pull.followupThreads ?? {
+              nodes: [],
+              totalCount: 0,
+              pageInfo: noMore,
+            },
+          },
+        });
+      };
       answers.JigPulls = () =>
         repositoryAnswer({
           pullRequests: {

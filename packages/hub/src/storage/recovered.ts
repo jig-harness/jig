@@ -43,6 +43,7 @@ import { requestReasonOperations } from "./request-reason.ts";
 import { propagateGrant, resumeGrants } from "./grant-propagation.ts";
 import { feedChangeOf, recordFeedChange } from "./feed-changes.ts";
 import { feedOperations } from "./feed.ts";
+import { accountBudgetOperations } from "./account-budgets.ts";
 import { hostOperations } from "./host.ts";
 import { connectorWriter } from "./connector-write.ts";
 import { connectorScanOperations, inventoryOperations } from "./inventory.ts";
@@ -53,7 +54,9 @@ import {
 } from "./hosts.ts";
 import { joinOperations } from "./joins.ts";
 import { measurementOperations } from "./measurement/index.ts";
+import { modelPerformanceOperations } from "./measurement/model-performance.ts";
 import { purgedThrough } from "./purged.ts";
+import { hostCapacityStorage } from "./host-capacity.ts";
 import { hostLoadOperations } from "./host-load.ts";
 import { lapseOperations } from "./lapse.ts";
 import { leaseOperations } from "./lease.ts";
@@ -480,7 +483,7 @@ export async function recoverHubStorage(
       sourceBindingReads(read),
       sourceBindingOperations(writer.mutate, fence.recoveryEpoch, now),
     ),
-    hostOperations(mutate, now),
+    Object.assign(hostOperations(mutate, now), accountBudgetOperations(read)),
   );
   const sources = Object.assign(
     intake,
@@ -540,7 +543,11 @@ export async function recoverHubStorage(
     Object.assign(
       workItemOperations(read, now),
       feedOperations(read, writer.keepDerived),
-      Object.assign(load, rollouts),
+      Object.assign(
+        load,
+        rollouts,
+        hostCapacityStorage(read, writer.mutate, now),
+      ),
     ),
     {
       onDecision: writer.onDecision,
@@ -583,7 +590,12 @@ export async function recoverHubStorage(
   return success(
     Object.assign(
       connectors,
-      Object.assign(decisions, effects, measured),
+      Object.assign(
+        decisions,
+        effects,
+        measured,
+        modelPerformanceOperations(read, now),
+      ),
       Object.assign(
         hosts,
         Object.assign(

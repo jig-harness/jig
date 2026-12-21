@@ -4,9 +4,8 @@
 // build it (storage-rules.ts). The storage module is a constructor argument so a mutated build
 // can be replayed with the same cases.
 
-import { accessSync, constants, statfsSync } from "node:fs";
 import { isRecord } from "../../../lib/record.ts";
-import { swallow } from "../../../plugin/shared/errors.ts";
+import { memoryScratchRoot } from "../../design/memory-scratch.ts";
 import { recoveryFixture } from "../../design/hub-storage-recovery-fixture.ts";
 import type {
   HubEvent,
@@ -262,25 +261,12 @@ class StorageSession implements Session {
   }
 }
 
-/** These replays test logical crashes, so their SQLite and WAL files can
- * live on Linux tmpfs without waiting for unrelated writes on the CI disk. */
-function replayScratchRoot(): string | undefined {
-  if (process.platform !== "linux") return undefined;
-  const root = "/dev/shm";
-  try {
-    accessSync(root, constants.W_OK | constants.X_OK);
-    if (statfsSync(root).type === 0x01021994) return root; // TMPFS_MAGIC
-  } catch (error) {
-    swallow(error, "Linux tmpfs is unavailable for replay scratch");
-  }
-  return undefined;
-}
-
 export function storageSubject(
   module: StorageModule,
   name = "storage",
 ): ReplaySubject {
-  const scratchRoot = replayScratchRoot();
+  // Logical crashes only, so nothing here has to reach a disk.
+  const scratchRoot = memoryScratchRoot();
   return {
     name,
     operations: STORAGE_OPERATIONS,

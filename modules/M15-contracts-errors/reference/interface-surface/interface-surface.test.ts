@@ -799,7 +799,12 @@ const TWO_LOOSE = ONE_LOOSE.replace(
  * A scratch repository: `main` holds `base` (a contract, or none), and
  * `feature` branches from it and holds `head`.
  */
-function scenario(name: string, base: string | null, head: string): string {
+function scenario(
+  name: string,
+  base: string | null,
+  head: string,
+  contract = "api/openapi.yaml",
+): string {
   const root = join(scratch, name);
   mkdirSync(root, { recursive: true });
   const git = (...args: string[]) => {
@@ -811,7 +816,7 @@ function scenario(name: string, base: string | null, head: string): string {
     );
   };
   const commit = (content: string, message: string) => {
-    const path = join(root, "api/openapi.yaml");
+    const path = join(root, contract);
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, content);
     git("add", "-A");
@@ -891,3 +896,25 @@ test("a contract absent at the base, a base that names no commit, and a path out
   expectSpawnExit(outside, 2);
   expect(outside.stderr).toContain("outside the repository");
 });
+
+test("a contract under a folder whose name begins with two dots is inside the repository", () => {
+  const root = scenario("dotted", ONE_LOOSE, TWO_LOOSE, "..api/openapi.yaml");
+  const result = run(countGate, ["--base", "main", "..api/openapi.yaml"], root);
+  expectSpawnExit(result, 1);
+  expect(result.stderr).toContain("must not exceed 1 at the base");
+});
+
+test.skipIf(process.platform === "win32")(
+  "a backslash in a folder's name is part of the name, not a separator",
+  () => {
+    // A decoy at the slash spelling holds a higher count at the base.
+    const decoy = join(scratch, "backslash", "..api/local/openapi.yaml");
+    mkdirSync(dirname(decoy), { recursive: true });
+    writeFileSync(decoy, TWO_LOOSE);
+    const contract = "..api\\local/openapi.yaml";
+    const root = scenario("backslash", ONE_LOOSE, TWO_LOOSE, contract);
+    const result = run(countGate, ["--base", "main", contract], root);
+    expectSpawnExit(result, 1);
+    expect(result.stderr).toContain("must not exceed 1 at the base");
+  },
+);

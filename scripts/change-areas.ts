@@ -67,7 +67,14 @@ export const CATALOG = ".config/change-areas.yaml";
  * it does not select: the branch's push run runs the whole suite.
  */
 export const NARROWED_ON_BASE: Readonly<Record<string, readonly string[]>> = {
-  "hub-1.0": ["bun.lock", CATALOG, "scripts/gates.ts"],
+  "hub-1.0": [
+    "bun.lock",
+    CATALOG,
+    "scripts/gates.ts",
+    // Bun lists packages/ during lockfile verification. Keep that generated
+    // check due while giving the prose overview only its own test routing.
+    "packages/README.md",
+  ],
 };
 
 /** The files a run narrows: those listed for the pull request's base branch. */

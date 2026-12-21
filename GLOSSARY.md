@@ -2186,12 +2186,23 @@ make, use the entry's term instead.
   admissible because the merge stays a person's
   ([drive-pr](plugin/skills/drive-pr/SKILL.md)).
 - **Transparent follow-up** — a review bot's comment after a reply the drive
-  is holding open until its fix is pushed, which carries no new finding: a
-  confirmation marked with the bot's confirmation marker, or a chat
-  acknowledgement from a bot `review.bots` lists whose severity format is
-  known, with no outcome token and no line matching that format; a bot with
-  no known format has no transparent chat acknowledgements. It is never triaged or answered, and the held thread
-  resolves over it; anything else is a new comment
+  is holding open until its fix is pushed, which carries no new finding. No
+  unquoted line of it opens with an outcome token, and it is either a
+  confirmation carrying the bot's confirmation marker, or a chat
+  acknowledgement from a bot the effective reviewer-bot list names, carrying
+  its chat marker and no severity line of the bot's finding shape, whose
+  severity format is known to be its own (one `review.severity_formats`
+  declares, or a built-in one; not Jig's format assumed for the configured
+  reviewer). A CodeRabbit chat reply must also read as nothing but an
+  acknowledgement, because its marker appears on findings too. The effective
+  list is `review.bots` when set, an explicit list replacing the known
+  reviewer app's default, including an empty list, and otherwise the known
+  reviewer app's bot login, when `review.reviewer_app` names an app Jig
+  knows. A bot outside the list, or one without a severity format known to be
+  its own, gets no transparent chat acknowledgements, while a confirmation
+  marker measured on its own comments still applies. A transparent follow-up
+  is never triaged or answered, and the held thread resolves over it;
+  anything else is a new comment
   ([configuration](plugin/CONFIGURATION.md#review)).
 - <a id="ci-hold"></a>**CI hold** — an opt-in label on a pull request that the repository's
   continuous-integration workflows honour: while it is present they skip
@@ -2395,6 +2406,26 @@ make, use the entry's term instead.
   string (`review.sticky_marker`). It carries the reviewer's overall verdict
   and any findings it could not attach to a line
   ([configuration](plugin/CONFIGURATION.md)).
+- <a id="sticky-backlog"></a>**Sticky backlog** — the list of findings an
+  automated reviewer holds out of inline review and keeps in its *sticky
+  comment*, as an encoded list under the `ai-review-backlog` marker, so they
+  stay visible from one review to the next until answered. The sticky
+  comment is the whole summary; the backlog is only this list of entries,
+  each a *summary-only finding* the reviewer either *re-detects* or carries
+  forward ([reviewer contract](plugin/EXTENDING.md#sticky-backlog-re-detection)).
+- <a id="re-detection"></a>**Re-detection (backlog entry)** — a reviewer
+  checking a *sticky backlog* entry again in the review it is writing and
+  confirming the finding still holds at the commit it reviewed; it marks the
+  entry `re-detected` and records that commit as the entry's last confirmed
+  commit. An entry the reviewer forwards from an earlier review without
+  checking it again is **carried forward**: it keeps the commit at which it
+  was last confirmed, when that commit is known, and says nothing about the
+  current head. The drive treats such an entry as unverified, and also a
+  `re-detected` one whose last confirmed commit is not both the reviewed and
+  the current head; for a
+  blocking entry it checks the claim against the head itself before acting
+  on it, while an explicitly non-blocking entry needs no answer
+  ([drive-pr](plugin/skills/drive-pr/README.md)).
 - **Skip notice (reviewer)** — a block in the reviewer's *sticky comment*,
   found by a marker string (`review.skip_notice_marker`), saying it did not
   review a pushed commit, for example because the push left nothing to
@@ -3240,10 +3271,39 @@ make, use the entry's term instead.
   pass, the name a model has there, what a launch carries, what a run cost
   and how a stop is classified
   ([ADR-0026](docs/adr/ADR-0026-the-agent-harness-is-an-interface.md)).
-  Claude Code, Codex and OpenCode are behind that interface today; the
-  skills' harness-neutral wording is planned. Not the *session
-  runtime*, which says where a session runs and not which program runs in
-  it.
+  The plugin's [*pass registry*](#pass-registry) lists Claude Code, Codex
+  and OpenCode. The standalone harness runs the native Antigravity CLI
+  through its own adapter. The *session runtime* says where a session runs.
+
+<a id="pass-registry"></a>
+
+- **Pass registry** — the plugin's registry of *agent harnesses*
+  (`plugin/shared/agent-harness`), which lists the harnesses a pass can run
+  on. Native Antigravity runs through the standalone harness and has a
+  separate [*admission*](#antigravity-admission) path.
+
+<a id="personal-seat"></a>
+
+- **Personal seat** (named seat, eligible seat) — the named user's own
+  Antigravity seat. The dispatcher's admission fixture requires a grant
+  that covers the attempt's deadline.
+  The **personal-seat billing route** assigns the run to that seat. API-key,
+  gateway and shared-account routes stay distinct.
+
+<a id="attempt-ledger"></a>
+
+- **Attempt ledger** — an in-memory record of the *dispatcher's* attempts,
+  used in fixtures and replay. Within one ledger instance it blocks
+  duplicate launches and requires reconciliation when an earlier attempt's
+  outcome is uncertain.
+
+<a id="antigravity-admission"></a>
+
+- **Antigravity admission** — the *dispatcher* fixture's decision about one
+  workload attempt on a [*personal seat*](#personal-seat). The fixture
+  checks the request and its seat grant, and returns a decision and diagnostics.
+  gc's [*Admission*](#admission) is a claim on a worktree in the *launch guard
+  record*.
 
 <a id="standalone-harness"></a>
 
@@ -3646,7 +3706,7 @@ make, use the entry's term instead.
   its *act route*, where the host's owner turns that on; otherwise a front
   does not let the dashboard write. See
   [design/dispatch-dashboard.md](design/dispatch-dashboard.md#a-front-on-a-private-network).
-- **Act route** — the *dispatch dashboard*'s guarded way to take a
+- <a id="act-route"></a>**Act route** — the *dispatch dashboard*'s guarded way to take a
   person's command through its *private-network front*: off unless the
   machine file sets `dashboard.acts`, only on the dashboard's private
   socket, only for a listed tailnet login on a device the tailnet's grant
@@ -4452,6 +4512,18 @@ make, use the entry's term instead.
   work, and like the *overlap cost* only orders: work over the bound still
   starts when nothing else can take a free slot
   ([overlap-aware admission](design/overlap-aware-admission.md#the-overlap-bound)).
+- <a id="expedited-pickup"></a>**Expedited pickup** — a pickup whose priority
+  the repository lists in `dispatch.overlap.expedite` (`[urgent]` by
+  default): overlap admission never delays it, so it goes to tier 1 whatever
+  its *overlap cost* or the *overlap bound*, and a *serialized area* does
+  not hold it behind an open pull request (a pickup in flight or planned
+  ahead of it still holds it). The standalone dispatcher's receipt marks it
+  `expedited` only when its priority let it pass an overlap that would
+  otherwise have placed it below tier 1 and neither its patience nor a
+  promotion had already cleared it; bypassing an open pull request hold in a
+  serialized area alone leaves no mark there. The hosted *Hub* calls a pickup
+  expedited by its priority, whether or not it passed anything
+  ([overlap-aware admission](design/overlap-aware-admission.md#expedited-pickups)).
 - **Validation capacity** — how many validation runs a host can finish
   within the time a pass can wait for its turn: the runs the machine-wide
   test lock lets through at once, times that wait, divided by how long one
@@ -4668,6 +4740,17 @@ make, use the entry's term instead.
   alone ([drive-pr](plugin/skills/drive-pr/README.md)). The
   [change-areas](plugin/skills/change-areas/README.md) skill prints one from
   the *change-area catalog*.
+- <a id="targeted-local-checks"></a>**Targeted local checks** — a reduced
+  selection of a repository's checks, run locally from what a change touches
+  and leaving the remaining verification to CI. A repository implements the
+  practice in its gate command. Jig's own gate command runs the fast checks,
+  the change-scoped audit, the changed-file ratchet, the package gate when
+  packages or the package toolchain changed, and reach-selected test files.
+  It takes them only when the run is automatic and `gates.dispatch_fast` is
+  true: in a session its dispatcher starts, in a pass of a drive a dispatched
+  session armed with or without its own opt-in, or in a pass of a drive whose
+  arm opted in, or where a person set `JIG_TARGETED_CHECKS=1`, never in CI, and never when the run names `--full`, `--fast`
+  or a part ([configuration](plugin/CONFIGURATION.md#gates)).
 - **Remote test box (Testbox)** — a disposable machine, warmed for one run, that
   re-runs a repository's heavy test and build checks away from the laptop. A
   *validation plan* says when one is required; Jig's drive uses each box
@@ -4828,6 +4911,20 @@ make, use the entry's term instead.
   reports each stage's and account's tokens this way, so the cache's share
   and a reasoning model's cost can be seen
   ([capacity](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/skills/capacity/README.md)).
+- <a id="prompt-cache-prefix"></a>**Prompt-cache prefix** — the leading part
+  of an agent prompt that stays the same from call to call: the harness
+  sends it, the model's prompt cache may hold it, and a later call that opens
+  the same way can read it back instead of paying for it as uncached input
+  again (*token anatomy* names those stages). Whether it does, and what each
+  stage costs, depends on the provider, for example on a minimum length and
+  on how long the cache keeps it. A value interpolated early in the document,
+  before the static body, shortens what calls have in common: calls whose
+  values differ share only what precedes them; a prompt therefore puts the
+  values its calls
+  differ by (invocation arguments, one reviewer's brief among several) at the
+  end, after the text every call shares, which is also what lets parallel
+  calls share one prefix. *Avoid*: KV-cache prefix (that names the store an
+  implementation keeps, not the part of the prompt).
 - **Coupling ratio** — a window's total of a downstream stage (the
   dispatcher's re-arm, follow-up and takeover launches, or an external
   reviewer's reviews) divided by its total of pickups. It is a ratio of
@@ -4863,10 +4960,14 @@ make, use the entry's term instead.
   records that station leaves and declared nowhere. It keys the station's
   thread: the request, the question, the answer and the outcome, each linked
   to the record it came from.
+
+<a id="admission"></a>
+
 - **Admission** — gc's claim on one worktree in the *launch guard record* while it
-  makes its last checks and removes it. One not yet submitted for removal is
-  released on every exit and judged abandoned when its owner is no longer
-  alive; one submitted to Orca stays until the removal is known to have
+  makes its last checks and removes it; not the dispatcher's
+  [*Antigravity admission*](#antigravity-admission) of a workload attempt.
+  One not yet submitted for removal is released on every exit and judged
+  abandoned when its owner is no longer alive; one submitted to Orca stays until the removal is known to have
   settled, since the owner dying or the call failing does not say whether
   Orca finished. It names the repository whose collection took it, the only
   one that settles it from Orca's list, and the *worktree incarnation* it was

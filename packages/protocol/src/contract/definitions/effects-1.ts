@@ -25,6 +25,23 @@ export const effectsPart1 = {
       runnerChoice: Type.Optional(
         Type.String({ minLength: 1, maxLength: 512 }),
       ),
+      route: Type.Optional(
+        Type.Object(
+          {
+            runner: Type.String({ pattern: "^[a-z0-9][a-z0-9-]{0,31}$" }),
+            effort: Type.Optional(
+              Type.Enum(["low", "medium", "high", "max"], { type: "string" }),
+            ),
+            tier: Type.Optional(
+              Type.Enum(["simple", "standard", "complex"], { type: "string" }),
+            ),
+            supplier: Type.Optional(
+              Type.String({ pattern: "^[a-z][a-z0-9-]{0,63}$" }),
+            ),
+          },
+          { additionalProperties: false },
+        ),
+      ),
       workspaceDigest: Type.Ref("common.schema.json#/$defs/sha256Digest"),
       bindingAuthorityGeneration: Type.Ref("common.schema.json#/$defs/posSeq"),
       reviewAssignment: Type.Optional(Type.Ref("#/$defs/reviewAssignment")),

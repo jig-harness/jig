@@ -33,7 +33,7 @@ import {
 import {
   FOLLOWUP_PROCEDURE,
   type FollowupTarget,
-  readMerge,
+  readMergeWithThreads,
 } from "./followup.ts";
 import {
   clip,
@@ -46,6 +46,7 @@ import { keepLease, type KeptLease, pause } from "./lease.ts";
 import { type Group, openGroup, ProgramFailed, ToolFailed } from "./process.ts";
 import { PROCEDURES, roundOf, roundReader } from "./round.ts";
 import { tierOf } from "./pickup-tier.ts";
+import { launchSelection, routedLaunch } from "./attempt-route.ts";
 import {
   outsideRoute,
   REASON_LIMIT,
@@ -251,7 +252,8 @@ export function hostAttempts(
   shutdown: AbortSignal,
   /** Tells the Hub why no runner takes a work, or that one does. False when it
    * knew that. */
-  place: (workId: string, reason?: string) => boolean = () => true,
+  place: (workId: string, reason?: string, untilMs?: number) => boolean = () =>
+    true,
 ) {
   const { config, hub, slots, clock, log } = ports;
   /** The runner each offered issue names. A changed issue is a new offer. */
@@ -370,7 +372,14 @@ export function hostAttempts(
     route: Route,
   ) {
     const reason = seats.explain(wish, route);
-    if (reason && place(workId, reason))
+    const candidates = config.runners.filter(
+      (runner) =>
+        runner.weight !== 0 &&
+        (wish === undefined || runner.name === wish) &&
+        !outsideRoute(runner, route),
+    );
+    const untilMs = runners.capacityUntil(candidates);
+    if (place(workId, reason, untilMs) && reason)
       log("runner-unavailable", { workId, reason });
     return "no-runner" as const;
   }
@@ -563,7 +572,9 @@ export function hostAttempts(
       base: mergeSha,
       async read(signal, timeoutMs) {
         const limits = { signal, timeoutMs };
-        return await readMerge(
+        return await readMergeWithThreads(
+          () => hub.world(workId, true, { signal, deadlineMs: timeoutMs }),
+          grant.evidenceRevision,
           config,
           offer.repo,
           target,
@@ -671,7 +682,6 @@ export function hostAttempts(
   ) {
     const { workId, attempt, leaseId, grantRevision, evidenceRevision } = grant;
     const runId = randomId();
-    const runnerChoice = seat.reason();
     let session: HarnessSession | undefined;
     let order: Order | undefined;
     let mismatch: string | undefined;
@@ -696,15 +706,14 @@ export function hostAttempts(
         reason: why.slice(0, 256),
       },
     });
-    const outcome = await ledger
+    const outcome = await routedLaunch(ledger, seat)
       .perform(
         { workId, attempt, leaseId, grantRevision, evidenceRevision },
         {
           effectKind: "launch",
           target: {
             workflow,
-            model: seat.runner().model,
-            ...(runnerChoice ? { runnerChoice } : {}),
+            ...launchSelection(seat, signIn),
             workspaceDigest: workspaceDigest(offer.repo, commit),
             bindingAuthorityGeneration: grant.authorityGeneration,
           },

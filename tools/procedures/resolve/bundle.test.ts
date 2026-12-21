@@ -331,6 +331,24 @@ describe("verified local catalog bundles and inline directories", () => {
     if (!hardlink.ok) expect(hardlink.failure.code).toBe("symlink-refused");
   });
 
+  test("reads a file under a folder whose name begins or ends with two dots in an inline trusted study directory", async () => {
+    const root = scratch("inline-dots");
+    for (const dir of ["..lib", "lib.."]) {
+      mkdirSync(join(root, dir), { recursive: true });
+      writeFileSync(join(root, dir, "check.ts"), "export const v = 1;\n");
+    }
+    const opened = openInlineDirectory({
+      rootDir: root,
+      sourceLabel: "study.yaml",
+    });
+    expect(opened.ok).toBe(true);
+    if (!opened.ok) return;
+    for (const path of ["..lib/check.ts", "lib../check.ts"]) {
+      const read = await opened.value.readFile(path, "check.program");
+      expect([path, read.ok]).toEqual([path, true]);
+    }
+  });
+
   test("scans .tsx check programs for transitive imports and handles linked .git files without throwing", async () => {
     const fixture = createCatalogFixture({
       checkSource: 'import { x } from "../escape.tsx";\nexport const v = x;\n',

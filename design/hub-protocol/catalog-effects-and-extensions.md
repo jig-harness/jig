@@ -26,6 +26,11 @@ trusted publisher must refuse the operation before calling `effect.reserve`.
 
 ### `OP-EFF-01` — `effect.reserve` (`v: 1`)
 
+A launch target may carry a `route` with the runner name, explicit effort,
+assigned pickup complexity tier and supplier. The existing model field is
+the configured launch model. These fields describe the launch and carry no
+authority to change which work the host can take.
+
 - **Disposition / Scope:** `new` · `cutover`
 - **Owner:** `hub`
 - **Sender → Recipient / Audience:** Dispatcher / Trusted Host Publisher → Hub · `host`
@@ -519,7 +524,7 @@ are explicitly deferred past cutover.
       `approvedConnectors[]` into their own isolated per-launch configuration
       directories and instruction/skill flags without exposing host state or
       ambient configuration.
-  - **Prompt-cache efficiency payoff:** Prompt-cache prefix layout remains a
+  - **Prompt-cache efficiency payoff:** [Prompt-cache prefix](../../GLOSSARY.md#prompt-cache-prefix) layout remains a
     harness-layer responsibility rather than a hub wire concern, and immutable
     pinned `contextBundles[]` give every harness a deterministic, stable
     cacheable prefix across turns and across tasks sharing the same scaffolding

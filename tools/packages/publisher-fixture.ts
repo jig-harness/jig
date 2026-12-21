@@ -117,6 +117,7 @@ interface TrackerIssue {
   readonly title: string;
   readonly body: string;
   state: "open" | "closed";
+  state_reason?: string;
   readonly created_at: string;
   updated_at: string;
 }
@@ -133,6 +134,7 @@ function scriptedForge(headOf: (branch: string) => string) {
     defaultBranch: "main",
     pulls: [] as Pull[],
     issues: [] as TrackerIssue[],
+    issueEvents: [] as { event: string; created_at: string }[],
     issueComments: [] as { issue: number; body: string; updated_at: string }[],
     requests: [] as { method: string; path: string; authorization: string }[],
     /** Answer the next ones this way, before the pull request is made. */
@@ -254,6 +256,8 @@ function scriptedForge(headOf: (branch: string) => string) {
       script.issueComments.push(created);
       return Response.json(created, { status: 201 });
     }
+    if (/\/issues\/7\/events$/.test(pathname))
+      return Response.json(script.issueEvents);
     const issueMatch = /^\/repos\/[^/]+\/[^/]+\/issues\/(\d+)$/.exec(pathname);
     if (!issueMatch) return undefined;
     const found = script.issues.find(

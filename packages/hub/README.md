@@ -427,6 +427,29 @@ held the prior grant has applied the new one. If the command fails with
 the prior grant admits nothing, and the next start finishes it. Run the command
 again to see it confirmed.
 
+## Compare models by kind of work
+
+Run `bun main.js model-performance hub.json` on the Hub. Its administration
+socket returns one row per model and kind of work for launches in the past
+28 days. The report counts each attempt once. `sample` is `too few` below 30
+known outcomes, and a share or median of fewer than 30 values is `null`. It
+uses a model reported in token evidence when available and counts
+configured-model fallbacks separately. A run with several reported models counts
+once under a null model and increments `mixedModelAttempts`.
+
+`mergedShare` uses the attempts with known outcomes and includes failed pickups
+that finished and published nothing. Interruptions and open or unverified pulls
+have an unknown outcome, and so has a repair that was cut short.
+`medianRounds` uses settled pulls opened by the Hub, including pulls with zero
+repair launches. `medianMinutes` uses recorded agent start and exit times.
+The report has no per-attempt identifiers, runner names, credentials or prompt
+text.
+
+A runner that uses a custom endpoint may set `supplier` to the provider's
+public name in lower case, such as `sample-provider`. The dispatcher records
+`custom` when the endpoint has no supplier name. This setting records a fact
+for comparison and has no effect on provider selection or sign-in.
+
 ## Offer an issue to a host
 
 An administrator offers one GitHub issue to an enrolled host:
@@ -1092,7 +1115,7 @@ that a dashboard merge already replaced, its pull requests keep waiting for
 fresh facts. Any new commit on the branch frees them, such as one merge on
 GitHub.
 
-A finished pickup, repair round or follow-up publishes at once: the pull
+A finished pickup or repair round publishes at once: the pull
 request is where the change is checked, reviewed and gated by its merge. The
 publisher waits for the owner of the host only when the change touches a
 protected path. Protected paths for publishing are a fixed approval list —
@@ -1116,7 +1139,7 @@ checked again right before an unasked write.
 publishing. In either list, a quoted leading `!` excludes matching regular
 files from the configured globs. Fixed protections and paths without reliable
 regular-file evidence stay protected. `"approval": false` in the publisher's
-settings turns every publishing wait off.
+settings disables the approval wait for those changes.
 
 On the host, these commands show and approve what waits:
 
@@ -1307,22 +1330,41 @@ stands.
 
 A merge is owed one follow-up. The Hub offers it under the pull request's ID as
 `followup.execute`, to a host chosen as for a round. It is an attempt like
-the others: the host claims it, the agent reads the merged code, the issue and
-its latest comments in isolation, and the owner of the host approves its result
-with `approve <id>`. `proposals` lists each text under `followup.writes`. The
-publisher then makes these writes, in this order:
+the others. The host claims it, and the agent reads the merged code, the issue
+and its latest comments in isolation. The Hub reads up to 40 open and resolved
+review threads under its GitHub budget. Each thread includes the author and
+text of the opening comment and latest reply, capped at 2,048 characters each.
+The agent treats that text as evidence. If the list is unavailable or exceeds
+the limit, the agent reports that it could not settle the deferrals.
 
-1. It files one issue for everything that the change left for later.
+The publisher writes the result automatically, also when `publisher.json` says
+`"approval": true`, because that setting no longer covers follow-ups. To require
+approval for every follow-up, set `"followupApproval": true` in the host's
+`publisher.json`. Add it only after the host's upgrade, and remove it before you
+go back: an older publisher refuses a settings file with a name it doesn't know.
+A follow-up that waited for approval ends with the old process. The Hub then
+offers it again as one of its three tries, and the new host writes it unasked.
+Then `proposals` lists the texts under `followup.writes`, and `approve <id>`
+releases them. The publisher makes these writes in order:
+
+1. It files one issue for everything that the change left for later. For a
+   Linear issue it files none, and the comment lists what was left.
 2. It comments on the issue.
 3. It closes the issue, when the agent found its criteria met and nothing about
    the issue blocked. It leaves the issue open when the pull request says only
-   `Part of` it, or was merged into another branch than the recorded base.
+   `Part of` it, was merged into another branch than the recorded base, or when
+   somebody reopened the issue after the merge.
+
+The agent has read text of strangers. So in what it writes, a mention notifies
+nobody, only links and references into the repository itself work, and hidden
+text shows.
 
 For this the token also needs write access to the issues of the repositories.
 
 `followup.leftOut` names what the agent asked for and the publisher does not do:
 changing an assignee or labels, reopening an issue, or writing to any other
-issue. It also says what the agent did not settle. The labels of a filed issue are only suggested in its text, because one
+issue. It also says what the agent did not settle. The attempt's result in Work
+repeats it. The labels of a filed issue are only suggested in its text, because one
 of them could start work on it. Epics, a release and checks on the running
 product are not part of a follow-up, and stay with a person.
 
@@ -1336,7 +1378,10 @@ another one, three in all. Then a person takes over, or asks for one more with
 `jig hub work retry pull:<forge>:<repository ID>:<number> --expected-revision <revision> --key <key>`.
 Every comment and filed issue carries a hidden mark of its merge, so another
 attempt does not write it again. The marks need `publisher/mark-secret` in the
-dispatcher's directory. Keep that file when you move the host.
+dispatcher's directory. Keep that file when you move the host. The publication
+record and terminal result show which writes landed and link to them. To undo
+a close, reopen the issue in its tracker. The Hub records the close against
+the merge and will leave the reopened issue open for that merge.
 
 The [installed walkthrough](../../tools/packages/after-merge.test.ts) covers a
 squashed merge while the Hub is down, a merge that is seen again, a host that
@@ -1428,8 +1473,8 @@ reads them: a host the viewer may not see matches nothing, and a fact that the
 source never stated sorts last. `query` finds part of a title or an issue key,
 or, for a number such as `42` or `app#42`, that pull request or issue.
 `includeRecentlyDone` adds what closed at its source in the last 14 days. With
-more than 2,000 open items, the Hub answers a filter or an order with
-`hub-busy`.
+more than 10,000 open items, the Hub answers a filter or an order with
+`hub-busy`, unless a search by text, issue key or epic leaves fewer.
 
 | Work ID | Names |
 | --- | --- |
@@ -1499,7 +1544,7 @@ told and does not end the wait.
 
 | Limit | Value |
 | --- | --- |
-| Rows of one snapshot | 2,000, in pages of 50, or `limit` up to 200. The Hub answers `hub-busy` rather than cut the list. |
+| Rows of one snapshot | 10,000, in pages of 50, or `limit` up to 200. The Hub answers `hub-busy` rather than cut the list. |
 | Pages of one snapshot | Kept for 5 minutes, for the newest four snapshots of each viewer. An item that leaves one of the repositories a snapshot covers ends it. |
 | Parts of one batch | 200 changes each, kept for one minute, for the newest four batches of each viewer. A lost part gives `hub-busy`, and the reader starts again from its cursor. |
 | Changes since a cursor | 2,000 that the viewer may see. More end the cursor with `cursor-expired`. |

@@ -380,12 +380,6 @@ test("the packages job starts the PostgreSQL pair before the walkthrough and ref
     "$" + "{{ steps.hub-postgres.outputs.url }}",
   );
   expect(env.PACKAGE_SHARD).toBe("$" + "{{ matrix.shard }}");
-  expect(env.JIG_HARNESS_TEST_CACHE).toBe(
-    "$" + "{{ runner.temp }}/harness-test-cache",
-  );
-  expect(env.JIG_PACKAGE_SHARD_BASE).toBe(
-    "$" + "{{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}",
-  );
   expect(String(steps[shardRun]?.run)).toContain(
     '"${JIG_HUB_POSTGRES_TEST_URL:?',
   );

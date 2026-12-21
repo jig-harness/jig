@@ -1,0 +1,94 @@
+{
+  "kind": "host.capacity",
+  "v": 1,
+  "id": "hc-rep-shared-01",
+  "replyTo": "hc-req-01",
+  "meta": {
+    "serverTimeMs": 1765900700000,
+    "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+    "spanId": "22f067aa0ba902b9",
+    "requestId": "hc-req-01",
+    "retryMs": null
+  },
+  "payload": {
+    "grantRevision": 11,
+    "grantExpiresAtMs": 1765910000000,
+    "scopeDigest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+    "serverTimeMs": 1765900700000,
+    "items": [
+      {
+        "hostId": "22222222222222222222222222222222",
+        "displayName": "eu1-shared-runner-01",
+        "hostKind": "shared",
+        "ownership": "fleet",
+        "ownerPrincipalId": null,
+        "status": "offline",
+        "lastSeenAtMs": 0,
+        "incarnation": "inc-20261216-shared-01",
+        "packageSetStatus": "compatible",
+        "ownerLeaseRepos": [
+          "acme/app"
+        ],
+        "totalSlots": null,
+        "usedSlots": 0,
+        "availableSlots": null,
+        "activeAttemptCount": 10,
+        "accountWalls": [
+          {
+            "provider": "anthropic",
+            "state": "ok",
+            "resetsAtMs": null
+          }
+        ],
+        "circuitBreakerStates": [
+          {
+            "dependency": "github:acme",
+            "state": "closed",
+            "opensUntilAtMs": null
+          }
+        ],
+        "unresolvedEffectCount": 1
+      },
+      {
+        "hostId": "33333333333333333333333333333333",
+        "displayName": "eu1-shared-runner-01",
+        "hostKind": "personal",
+        "ownership": "fleet",
+        "ownerPrincipalId": null,
+        "status": "offline",
+        "lastSeenAtMs": 0,
+        "incarnation": "inc-20261216-shared-01",
+        "packageSetStatus": "compatible",
+        "ownerLeaseRepos": [
+          "acme/app"
+        ],
+        "totalSlots": null,
+        "usedSlots": null,
+        "availableSlots": null,
+        "activeAttemptCount": 10,
+        "accountWalls": [
+          {
+            "provider": "anthropic",
+            "state": "ok",
+            "resetsAtMs": null
+          }
+        ],
+        "circuitBreakerStates": [
+          {
+            "dependency": "github:acme",
+            "state": "closed",
+            "opensUntilAtMs": null
+          }
+        ],
+        "unresolvedEffectCount": 1
+      }
+    ],
+    "page": {
+      "limit": 50,
+      "nextCursor": null,
+      "hasMore": false,
+      "watermarkRevision": 140,
+      "totalEstimate": 2
+    }
+  }
+}

@@ -17,6 +17,7 @@ const COMMANDS = [
   "approve",
   "hosts",
   "grant",
+  "rename-host",
   "revoke",
   "viewers",
   "allow",
@@ -25,6 +26,7 @@ const COMMANDS = [
   "resolve-effect",
   "bind-source",
   "rollout",
+  "model-performance",
 ] as const;
 type Command = (typeof COMMANDS)[number];
 
@@ -84,6 +86,10 @@ const messages: Record<
 > = {
   joins: { takes: 0, message: () => ({ command: "joins" }) },
   hosts: { takes: 0, message: () => ({ command: "hosts" }) },
+  "model-performance": {
+    takes: 0,
+    message: () => ({ command: "model-performance" }),
+  },
   approve: {
     takes: 1,
     message: (values, [userCode]) => ({
@@ -93,6 +99,14 @@ const messages: Record<
       encryptionKeyFingerprint: values["encryption-key-fingerprint"],
       hostId: values.host,
       ...terms(values),
+    }),
+  },
+  "rename-host": {
+    takes: 2,
+    message: (_values, [hostId, label]) => ({
+      command: "rename-host",
+      hostId,
+      label,
     }),
   },
   grant: {
