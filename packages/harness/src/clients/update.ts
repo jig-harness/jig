@@ -746,7 +746,11 @@ export async function updateClients(
 
     const results: ToolUpdateResult[] = [];
     for (const toolId of selected) {
-      const tool = installed.value.record.tools.find((t) => t.id === toolId);
+      const currentInstalled = readInstalled(options.place);
+      if (!currentInstalled.ok) return currentInstalled;
+      const tool = currentInstalled.value.record.tools.find(
+        (t) => t.id === toolId,
+      );
       if (tool === undefined) {
         results.push({
           tool: toolId,
@@ -757,7 +761,7 @@ export async function updateClients(
       }
       const step = await updateOneTool(
         tool,
-        installed.value.record,
+        currentInstalled.value.record,
         state,
         options,
       );
@@ -767,13 +771,11 @@ export async function updateClients(
     }
 
     const latestInstalled = readInstalled(options.place);
-    const recordForPrune = latestInstalled.ok
-      ? latestInstalled.value.record
-      : installed.value.record;
+    if (!latestInstalled.ok) return latestInstalled;
     const pruned = pruneUnderLock(
       options.home,
       options.place,
-      recordForPrune,
+      latestInstalled.value.record,
       state,
       { pruneDays: options.pruneDays },
     );

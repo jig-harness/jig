@@ -291,6 +291,28 @@ describe.skipIf(skipsIsolation("client-hardening"))(
       if (!rollbackTampered.ok)
         expect(rollbackTampered.code).toBe("authority-unverified");
 
+      // 5b. Updating two tools in a single updateClients run refreshes expectedRevision between tools
+      fx.publishAgy("1.6.10");
+      fx.publishCodex("0.181.0");
+      const multiUpdate = await updateClients({
+        home,
+        place,
+        tools: ["antigravity", "codex"],
+        env,
+        allowLoopbackSource: true,
+        sources: {
+          antigravityBaseUrl: fx.publisherUrl,
+          codexApiBaseUrl: fx.publisherUrl,
+        },
+      });
+      expect(multiUpdate.ok).toBe(true);
+      if (multiUpdate.ok) {
+        expect(multiUpdate.value.results.map((r) => r.status)).toEqual([
+          "updated",
+          "updated",
+        ]);
+      }
+
       // 6. Session pin protects a version from pruning before guardedAttempt runs, and fails closed if unwritable
       const recNow = readRecord(recPath, place.caller);
       expect(recNow.ok).toBe(true);
