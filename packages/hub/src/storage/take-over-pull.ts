@@ -360,7 +360,14 @@ export function takeOverOperations(
           .all<{ number: string }>(takenNumbers(partition))
           .filter(({ number }) => {
             const workId = `pull:${forgeId}:${repositoryId}:${number}`;
-            return roundState(read, workId, nowMs)?.inRepair;
+            // An attempt also counts while nothing can be said of rounds.
+            return (
+              !!first(
+                read,
+                sql`SELECT 1 FROM attempt WHERE p='work' AND work_id=${workId}
+                  AND terminal IS NULL`,
+              ) || roundState(read, workId, nowMs)?.inRepair
+            );
           }).length;
       });
     },

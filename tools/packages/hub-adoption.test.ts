@@ -253,6 +253,10 @@ test("a pull request keeps its place while its attempt or its checks run", async
   // A hold leaves the attempt running until its host has stopped it.
   await on.read({ check: "FAILURE", labels: ["jig:hold"], more: BOT });
   expect(places()).toBe(1);
+  // So does another base, which ends its rounds.
+  await on.read({ check: "FAILURE", more: { ...BOT, baseRefName: "next" } });
+  expect(places()).toBe(1);
+  await on.read({ check: "FAILURE", labels: ["jig:hold"], more: BOT });
   expect(await on.end(lease)).toMatchObject({ ok: true });
   expect(places()).toBe(0);
   const head = "7".repeat(40);
