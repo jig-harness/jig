@@ -407,6 +407,16 @@ describe("the debt a week opens with", () => {
     expect(openingDebt(repaid, MONDAY)).toBeCloseTo(0.6);
   });
 
+  test("a debt that each week repays only in part goes on", () => {
+    // Each start repays what the week opened with, and the week earns as much again.
+    const weeks = [
+      ...week(MONDAY - 3 * WEEK, 10, 0),
+      ...week(MONDAY - 2 * WEEK, 9, 1),
+      ...week(MONDAY - WEEK, 9, 1),
+    ];
+    expect(openingDebt(weeks, MONDAY)).toBeCloseTo(1);
+  });
+
   test("an older debt is dropped, never added up", () => {
     expect(openingDebt(week(MONDAY - 2 * WEEK, 14, 0), MONDAY)).toBe(0);
     // Urgent work and this week's starts earn the floor nothing.
