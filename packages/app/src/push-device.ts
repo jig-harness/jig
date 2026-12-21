@@ -126,9 +126,8 @@ async function lookupRegistration(
   if (!nav || !("serviceWorker" in nav)) return undefined;
   // Never await navigator.serviceWorker.ready unconditionally: if /sw.js
   // failed to register or was unregistered, .ready stays pending forever.
-  const existing = await nav.serviceWorker
-    .getRegistration("/")
-    .catch(() => undefined);
+  // A failed lookup is no proof that nothing is subscribed, so it is thrown.
+  const existing = await nav.serviceWorker.getRegistration("/");
   return existing as unknown as PushRegistrationLike | undefined;
 }
 
@@ -169,11 +168,15 @@ export async function currentSubscription(env: PushBrowserEnv): Promise<{
   return { registration, subscription };
 }
 
-/** Keeps a visit from dropping a subscription that this or another window is
- * just handing to the Hub. */
-export async function oneAtATime<T>(work: () => Promise<T>): Promise<T> {
+/** Keeps a visit or a sign-out from meeting a subscription that this or another
+ * window is just handing to the Hub. An aborted `signal` ends the wait. */
+export async function oneAtATime<T>(
+  work: () => Promise<T>,
+  signal?: AbortSignal,
+): Promise<T> {
   const locks = globalThis.navigator?.locks as LockManager | undefined;
-  return locks ? await locks.request("jig-relay-push", work) : await work();
+  if (!locks) return await work();
+  return await locks.request("jig-relay-push", signal ? { signal } : {}, work);
 }
 
 const VISIT_MS = 3_600_000;
@@ -224,18 +227,29 @@ export class PushVisits {
   }
 }
 
+/** Longer than the Hub may take to answer the change before it. */
+const SIGN_OUT_WAIT_MS = 10_000;
+
 /** Ends this device's notices in the browser and at the Hub, each whether or
  * not the other can. False when neither did, so notices may still arrive. */
 export async function endDevicePush(
   viewer: LiveViewer,
   env: PushBrowserEnv = browserPushEnv(),
 ): Promise<boolean> {
-  const found = await currentSubscription(env).catch((error: unknown) => {
+  return await oneAtATime(
+    () => endSubscription(viewer, env),
+    AbortSignal.timeout(SIGN_OUT_WAIT_MS),
+  ).catch((error: unknown) => {
     void error;
-    return undefined;
+    return false;
   });
-  if (!found) return false;
-  const { subscription } = found;
+}
+
+async function endSubscription(
+  viewer: LiveViewer,
+  env: PushBrowserEnv,
+): Promise<boolean> {
+  const { subscription } = await currentSubscription(env);
   if (!subscription) return true;
   const { endpoint } = subscription;
   const [dropped, removed] = await Promise.all([

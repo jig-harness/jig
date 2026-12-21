@@ -4,6 +4,8 @@ import { afterEach, expect, setSystemTime, test } from "bun:test";
 import type { PushConfigReply } from "@jig/protocol/web-push";
 import { ViewerError, ViewerRefusal } from "../protocol.ts";
 import { endDevicePush, PushVisits } from "../push-device.ts";
+import { PushSettings } from "../push-settings.ts";
+import { useDocument } from "./dom.ts";
 import {
   flush,
   humanLiveState,
@@ -13,6 +15,8 @@ import {
   type UnsubscribeSelector,
   VAPID_PUBLIC_KEY,
 } from "./push-fixture.ts";
+
+useDocument();
 
 const ENDPOINT = "https://push.example.test/device";
 const MINUTE = 60_000;
@@ -163,4 +167,72 @@ test("signing out where nothing is subscribed asks the Hub nothing, and an unrea
       makeFakeEnv({ getSubscriptionError: new Error("unreadable") }).env,
     ),
   ).toBe(false);
+});
+
+test("a browser whose worker lookup fails is not taken for one without a subscription", async () => {
+  const had = Object.getOwnPropertyDescriptor(navigator, "serviceWorker");
+  Object.defineProperty(navigator, "serviceWorker", {
+    configurable: true,
+    value: { getRegistration: () => Promise.reject(new Error("unreadable")) },
+  });
+  try {
+    const viewer = makeFakeViewer({ pushConfig: async () => config(null) });
+    expect(await endDevicePush(viewer)).toBe(false);
+  } finally {
+    if (had) Object.defineProperty(navigator, "serviceWorker", had);
+    else Reflect.deleteProperty(navigator, "serviceWorker");
+  }
+});
+
+test("signing out while the switch is being turned on waits, and ends what that made", async () => {
+  let last: Promise<unknown> = Promise.resolve();
+  Object.defineProperty(navigator, "locks", {
+    configurable: true,
+    value: {
+      request(_name: string, _options: unknown, work: () => Promise<unknown>) {
+        const next = last.then(work);
+        last = next.catch(() => undefined);
+        return next;
+      },
+    },
+  });
+  try {
+    const fake = makeFakeEnv();
+    const kept = new Set<string>();
+    const reply = Promise.withResolvers<void>();
+    const viewer = makeFakeViewer({
+      pushConfig: async () => config(null),
+      async pushSubscribe({ endpoint, eventKinds }) {
+        await reply.promise;
+        kept.add(endpoint);
+        return {
+          subscriptionId: "sub_1",
+          eventKinds,
+          activeCount: 1,
+          maxDevices: 10,
+        };
+      },
+      async pushUnsubscribe({ endpoint = "" }) {
+        return { removed: kept.delete(endpoint), activeCount: 0 };
+      },
+    });
+    const settings = new PushSettings(viewer, fake.env);
+    settings.update(humanLiveState());
+    await flush();
+    const toggle = settings.root.querySelector<HTMLInputElement>(
+      'input[role="switch"]',
+    );
+    if (!toggle) throw new Error("No switch");
+    toggle.checked = true;
+    toggle.dispatchEvent(new window.Event("change"));
+    const ended = endDevicePush(viewer, fake.env);
+    await flush();
+    reply.resolve();
+    expect(await ended).toBe(true);
+    expect(fake.createdUnsubscribed()).toBe(true);
+    expect([...kept]).toEqual([]);
+    settings.dispose();
+  } finally {
+    Reflect.deleteProperty(navigator, "locks");
+  }
 });
