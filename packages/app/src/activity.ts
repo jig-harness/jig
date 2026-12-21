@@ -257,8 +257,8 @@ export class Activity {
   #closed: readonly ViewerRowUpdate[] = [];
   /** Whether `#closed` is all that closed lately, as of its last read. */
   #whole = false;
-  /** Whether an issue left the feed that no read of what closed has told of. */
-  #left = false;
+  /** Whether something may have closed that no read has told of yet. */
+  #unread = false;
   #read = false;
   #due = true;
   #readAtMs = 0;
@@ -329,11 +329,13 @@ export class Activity {
   }
 
   update(state: LiveState): void {
-    const left = issueLeft(this.#state, state);
-    this.#left ||= left;
-    this.#due ||= left || state.now - this.#readAtMs >= AGAIN_MS;
-    this.#state = state;
     // What closes while the connection is away leaves no trace in the feed.
+    const closes =
+      issueLeft(this.#state, state) ||
+      (state.phase === "live" && this.#state.phase !== "live");
+    this.#unread ||= closes;
+    this.#due ||= closes || state.now - this.#readAtMs >= AGAIN_MS;
+    this.#state = state;
     if (state.phase !== "live") this.#stop();
     this.#refresh();
     this.#render();
@@ -372,8 +374,8 @@ export class Activity {
         this.#signal = undefined;
         this.#closed = rows;
         this.#whole = whole;
-        // One that left during this read makes the next one due.
-        this.#left &&= this.#due;
+        // What closed during this read made the next one due.
+        this.#unread &&= this.#due;
         this.#read = true;
         this.#moved = 0;
         this.#refresh();
@@ -487,7 +489,7 @@ export class Activity {
 
   /** How much of what closed lately the count holds. */
   #coverage(): string {
-    if (!this.#read || (this.#whole && this.#left))
+    if (!this.#read || (this.#whole && this.#unread))
       return "Loading recently closed work…";
     return this.#whole
       ? `Closed in last ${recentDays} days included`
@@ -500,7 +502,7 @@ export class Activity {
     if (!epic) return false;
     this.#epicId = epic.id;
     const icons = this.#state.view?.repoIcons;
-    const counted = this.#whole && !this.#left;
+    const counted = this.#whole && !this.#unread;
     this.#epic.update(epics, epic.id, counted, this.#letters.on, icons);
     paint(this.#about, epicFacts(epic, icons));
     const total = epic.children.length;

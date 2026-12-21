@@ -346,8 +346,11 @@ test("a page that comes back reads what the browser cut short", async () => {
   await until(() => said(".act-note strong")[0] === "2");
   // What closed while the connection was away never shows as a lost row.
   view.update({ ...state, phase: "offline" });
+  expect(said(".act-coverage")).toEqual(["Closed in last 14 days included"]);
   view.update(state);
   expect(asked).toHaveLength(3);
+  expect(said(".act-coverage")).toEqual(["Loading recently closed work…"]);
+  await until(() => said(".act-coverage")[0]?.includes("14 days") === true);
   view.dispose();
 });
 
