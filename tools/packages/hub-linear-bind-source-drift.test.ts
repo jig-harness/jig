@@ -856,3 +856,106 @@ test("multi-owner configuration (#4135 sources.github.owners without registryTok
     ownerBRequests.every((e) => e.auth === `Bearer ${OWNER_B_TOKEN}`),
   ).toBe(true);
 });
+
+test("legacy tracker binding without trackerBinding is refused with repair command, and malformed Linear pagination fails closed", async () => {
+  world = startStandInWorld();
+  files = writeTestWorkspace(world);
+  await bindRepo(world, REPO_ID);
+
+  // 1. Seed a legacy managed tracker record (without trackerBinding).
+  const svc = createSourceBindings({
+    store: world.registry.store({
+      as: "admin",
+      attestations: attested(world.registry),
+    }),
+    location: LOCATION,
+    nowMs: world.registry.clock.nowMs,
+  });
+  const legacy = await svc.activate(
+    {
+      kind: "tracker",
+      trackerInstanceId: ORG_ID,
+      trackerNamespace: TEAM_ENG_ID,
+    },
+    { instanceId: INSTANCE, unresolvedSends: 0 },
+  );
+  if (isRefusal(legacy)) throw new Error(legacy.reason);
+
+  const legacyBind = await runBindSourceCli(hub.main, world.url, [
+    files.hubConfig,
+    "bind",
+    TEAM_ENG_KEY,
+    REPO_NAME,
+    "--registry-token",
+    files.registryWriteTokenFile,
+    "--dry-run",
+  ]);
+  expectSpawnExit(legacyBind, 1);
+  expect(legacyBind.stderr).toContain(`remove ${TEAM_ENG_ID}`);
+  expect(legacyBind.stderr).toContain(`bind ${TEAM_ENG_ID} ${REPO_NAME}`);
+
+  // 2. Malformed pagination (hasNextPage: true with null endCursor) on team states fails closed.
+  world.onLinearOperation = (op) => {
+    if (op !== "JigLinearTeamStates") return undefined;
+    return Response.json({
+      data: {
+        organization: { id: ORG_ID },
+        team: {
+          id: TEAM_ENG_ID,
+          key: TEAM_ENG_KEY,
+          name: "Engineering",
+          states: {
+            nodes: [{ id: "st-done", name: "Done", type: "completed" }],
+            pageInfo: { hasNextPage: true, endCursor: null },
+          },
+        },
+      },
+    });
+  };
+  const badPage = await runBindSourceCli(hub.main, world.url, [
+    files.hubConfig,
+    "bind",
+    TEAM_ENG_KEY,
+    REPO_NAME,
+    "--publisher",
+    files.publisherConfig,
+    "--dry-run",
+  ]);
+  expectSpawnExit(badPage, 1);
+  expect(badPage.stderr).toContain("sources.linear");
+
+  // 3. Malformed state node fails closed rather than being silently skipped.
+  world.onLinearOperation = (op) => {
+    if (op !== "JigLinearTeamStates") return undefined;
+    return Response.json({
+      data: {
+        organization: { id: ORG_ID },
+        team: {
+          id: TEAM_ENG_ID,
+          key: TEAM_ENG_KEY,
+          name: "Engineering",
+          states: {
+            nodes: [
+              { id: "st-progress", name: "In Progress", type: "started" },
+              { id: "st-done", name: "Done", type: "completed" },
+              { id: "", name: "Broken", type: "completed" },
+            ],
+            pageInfo: { hasNextPage: false, endCursor: null },
+          },
+        },
+      },
+    });
+  };
+  const badNode = await runBindSourceCli(hub.main, world.url, [
+    files.hubConfig,
+    "bind",
+    TEAM_ENG_KEY,
+    REPO_NAME,
+    "--publisher",
+    files.publisherConfig,
+    "--dry-run",
+  ]);
+  expectSpawnExit(badNode, 1);
+  expect(badNode.stderr).toContain("sources.linear");
+  world.onLinearOperation = undefined;
+});

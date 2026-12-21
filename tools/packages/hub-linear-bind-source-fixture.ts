@@ -183,6 +183,12 @@ export interface StandInWorld {
   readonly registry: ReturnType<typeof githubRegistry>;
   readonly secondRegistry: ReturnType<typeof githubRegistry>;
   readonly githubAuthLog: { readonly owner: string; readonly auth: string }[];
+  onLinearOperation:
+    | ((
+        operation: string,
+        variables: Record<string, unknown>,
+      ) => Response | undefined)
+    | undefined;
   readonly linear: {
     organization: { id: string; name: string };
     viewer: { id: string; displayName: string };
@@ -265,6 +271,7 @@ export function startStandInWorld(options?: {
 
   let onBeforeUpdateRefs: StandInWorld["onBeforeUpdateRefs"];
   let onAfterUpdateRefs: StandInWorld["onAfterUpdateRefs"];
+  let onLinearOperation: StandInWorld["onLinearOperation"];
 
   function issueNode(issue: FakeLinearIssue) {
     const team = linear.teams.find((t) => t.id === issue.teamId) ?? {
@@ -470,6 +477,8 @@ export function startStandInWorld(options?: {
       );
     }
     linear.requests.push(operation);
+    const custom = onLinearOperation?.(operation, variables);
+    if (custom) return custom;
     return answerLinearOperation(operation, variables);
   }
 
@@ -574,6 +583,12 @@ export function startStandInWorld(options?: {
     },
     set onAfterUpdateRefs(fn) {
       onAfterUpdateRefs = fn;
+    },
+    get onLinearOperation() {
+      return onLinearOperation;
+    },
+    set onLinearOperation(fn) {
+      onLinearOperation = fn;
     },
     async [Symbol.asyncDispose]() {
       await server.stop(true);

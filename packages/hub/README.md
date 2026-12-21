@@ -1549,8 +1549,10 @@ bun --no-env-file --no-install main.js bind-source hub.json remove <TEAM-KEY-OR-
 
 `bind` records the target repository's stable IDs and the Linear team's key and
 name in the registry binding; both `bind`/`check` and the Hub's pickup poller
-refuse a binding whose repository mapping changed, and `bind`/`check` refuse a
-renamed or archived team with the reason and repair command. `check` calls the
+refuse a binding whose repository mapping changed (or a legacy managed tracker
+record lacking `trackerBinding`—drain and rebind with `remove --drained` then
+`bind --drained`), and `bind`/`check` refuse a renamed or archived team with
+the reason and repair command. `check` calls the
 poller's own offer decision and distinguishes later dispatcher claim refusals
 (`claim.state`, `claim.assignee`) on offered issues. `bind` and `remove` are
 idempotent when nothing drifted, select the registry credential for each

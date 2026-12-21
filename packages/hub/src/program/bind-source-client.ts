@@ -347,15 +347,51 @@ async function readBoundedText(response: Response): Promise<string> {
   return Buffer.concat(chunks).toString("utf8");
 }
 
-function pageCursor(
+function strictConnection(
   connection: Record<string, unknown> | undefined,
-): string | null {
-  const info = object(connection?.pageInfo);
-  return info?.hasNextPage === true &&
-    typeof info.endCursor === "string" &&
-    info.endCursor.length > 0
-    ? info.endCursor
-    : null;
+  label: string,
+): { readonly nodes: readonly unknown[]; readonly nextCursor: string | null } {
+  if (!connection || !Array.isArray(connection.nodes))
+    throw new BindSourceError(
+      "sources.linear",
+      `Linear returned a malformed ${label} connection.`,
+    );
+  const info = object(connection.pageInfo);
+  if (!info || typeof info.hasNextPage !== "boolean")
+    throw new BindSourceError(
+      "sources.linear",
+      `Linear returned malformed ${label} pagination metadata.`,
+    );
+  if (!info.hasNextPage) return { nodes: connection.nodes, nextCursor: null };
+  if (typeof info.endCursor !== "string" || info.endCursor.length === 0)
+    throw new BindSourceError(
+      "sources.linear",
+      `Linear reported more ${label} pages without a valid cursor; refusing partial verification.`,
+    );
+  return { nodes: connection.nodes, nextCursor: info.endCursor };
+}
+
+function issuePageMeta(connection: Record<string, unknown> | undefined): {
+  readonly nodes: readonly unknown[];
+  readonly nextCursor: string | null;
+  readonly malformed: boolean;
+} {
+  if (!connection || !Array.isArray(connection.nodes))
+    return { nodes: [], nextCursor: null, malformed: true };
+  const info = object(connection.pageInfo);
+  if (!info || typeof info.hasNextPage !== "boolean")
+    return { nodes: connection.nodes, nextCursor: null, malformed: true };
+  if (!info.hasNextPage)
+    return { nodes: connection.nodes, nextCursor: null, malformed: false };
+  const cursor =
+    typeof info.endCursor === "string" && info.endCursor.length > 0
+      ? info.endCursor
+      : null;
+  return {
+    nodes: connection.nodes,
+    nextCursor: cursor,
+    malformed: cursor === null,
+  };
 }
 
 function parseAssignee(raw: unknown): LinearUserInfo | null {
@@ -558,13 +594,16 @@ export function createLinearCheckClient(options: {
     let after: string | null = null;
     let truncated = false;
     for (let page = 0; page < CHECK_ISSUE_PAGES; page += 1) {
-      const conn = await fetchPage(after);
-      const nodes = Array.isArray(conn?.nodes) ? conn.nodes : [];
+      const { nodes, nextCursor, malformed } = issuePageMeta(
+        await fetchPage(after),
+      );
+      if (malformed) truncated = true;
       for (const raw of nodes) {
         const parsed = parseIssueNode(raw);
         if (parsed) issues.push(parsed);
+        else truncated = true;
       }
-      after = pageCursor(conn);
+      after = nextCursor;
       if (after === null) break;
       if (page === CHECK_ISSUE_PAGES - 1) truncated = true;
     }
@@ -585,13 +624,20 @@ export function createLinearCheckClient(options: {
         const org = object(data.organization);
         organization ??= { id: str(org?.id), name: str(org?.name) };
         viewer ??= parseAssignee(data.viewer) ?? undefined;
-        const conn = object(data.teams);
-        const nodes = Array.isArray(conn?.nodes) ? conn.nodes : [];
+        const { nodes, nextCursor } = strictConnection(
+          object(data.teams),
+          "workspace teams",
+        );
         for (const raw of nodes) {
           const team = parseTeamNode(raw);
-          if (team) teams.push(team);
+          if (!team)
+            throw new BindSourceError(
+              "sources.linear",
+              "Linear returned a malformed team entry in workspace listing.",
+            );
+          teams.push(team);
         }
-        after = pageCursor(conn);
+        after = nextCursor;
         if (after === null) break;
       }
       if (after !== null)
@@ -618,16 +664,23 @@ export function createLinearCheckClient(options: {
             "sources.linear.teamIds",
             `Linear team "${teamId}" is not visible to the read token in sources.linear.tokenFile; check sources.linear.teamIds.`,
           );
-        const conn = object(team.states);
-        const nodes = Array.isArray(conn?.nodes) ? conn.nodes : [];
+        const { nodes, nextCursor } = strictConnection(
+          object(team.states),
+          `workflow states for team "${teamId}"`,
+        );
         for (const raw of nodes) {
           const s = object(raw);
           const id = str(s?.id);
           const name = str(s?.name);
           const type = str(s?.type);
-          if (id && name && type) states.push({ id, name, type });
+          if (!id || !name || !type)
+            throw new BindSourceError(
+              "sources.linear",
+              `Linear returned a malformed workflow state entry for team "${teamId}".`,
+            );
+          states.push({ id, name, type });
         }
-        after = pageCursor(conn);
+        after = nextCursor;
         if (after === null) break;
       }
       if (after !== null)
