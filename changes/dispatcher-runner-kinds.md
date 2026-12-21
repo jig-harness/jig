@@ -16,3 +16,8 @@
   `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`, and an empty `ANTHROPIC_API_KEY`
   to that runner's harness, and the harness starts `claude-code` against that
   base host alone. **Consumer action:** none.
+- A runner whose agent waits for its account until the attempt's deadline is
+  passed over from then on: the harness names the account's limit or refused
+  sign-in as the reason, and not the deadline. **Consumer action:** none.
+- Antigravity may also reach `daily-cloudcode-pa.googleapis.com`, which `agy`
+  1.6.0 and later ask first and cannot start without. **Consumer action:** none.
