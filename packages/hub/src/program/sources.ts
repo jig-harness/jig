@@ -339,11 +339,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
   const { config, secrets, instanceId, storage, clock, onDefect } = options;
   const nowMs = clock.wallMs;
   const governed = governance({
-    config,
-    clock,
-    ...(options.onBudgetExhausted
-      ? { onBudgetExhausted: options.onBudgetExhausted }
-      : {}),
+    ...options,
     kept: {
       storage,
       onFault: (key, code) =>

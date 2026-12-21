@@ -455,12 +455,13 @@ async function readPull(
       history: timeline.cursor,
     };
     const located =
-      (page === 0 ? firstPage : undefined) ??
+      firstPage ??
       (await seek(
         session,
         { operation, query, variables },
         { field: "pullRequest", id: "number", value: number },
       ));
+    firstPage = undefined;
     if (!located.ok) return located;
     // A pull that disappears between two pages settles nothing.
     if (located.value.kind === "absent")
