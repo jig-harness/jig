@@ -2,7 +2,8 @@
 // the issue it was opened for with its latest comments, and what an earlier try
 // already filed. The host reads it with its own gh, and a worker sees it only
 // in the attempt's snapshot, as data that other people wrote.
-import { issueOfBranch } from "@jig/protocol/attempt-branch";
+import { issueItemOfBranch, issueOfBranch } from "@jig/protocol/attempt-branch";
+import { parseLinearWorkId } from "../publisher/linear.ts";
 import { marksOf } from "../publisher/marks.ts";
 import { publisherDirectory } from "../publisher/publications.ts";
 import type { HostConfig } from "./config.ts";
@@ -58,8 +59,14 @@ export async function readMerge(
 async function read(
   { gh, state }: Pick<HostConfig, "gh" | "state">,
   repo: string,
-  { prNumber, mergeSha, owedArms }: FollowupTarget,
+  { prNumber, mergeSha, owedArms, issueWorkId }: FollowupTarget,
   limits: { readonly signal: AbortSignal; readonly timeoutMs: number },
+  readLinear?: (
+    workId: string,
+    repo: string,
+    limits: { readonly signal: AbortSignal; readonly timeoutMs: number },
+    options: { readonly openOnly: boolean },
+  ) => Promise<Issue>,
 ): Promise<Evidence> {
   const ask = async (path: string): Promise<unknown> =>
     JSON.parse(
@@ -73,6 +80,36 @@ async function read(
   const { head, base, merged, merge_commit_sha: merge, title, body } = pull;
   const { ref, sha: headSha } = object(head);
   const branch = text(ref);
+  const linear = issueWorkId ? parseLinearWorkId(issueWorkId) : undefined;
+  if (linear) {
+    if (
+      merged !== true ||
+      merge !== mergeSha ||
+      issueItemOfBranch(branch) !== linear.itemId
+    )
+      throw new ProgramFailed("The forge does not show the merge of the offer");
+    if (!readLinear)
+      throw new ProgramFailed(
+        "This host is not configured to read Linear issues",
+      );
+    const issue = await readLinear(issueWorkId as string, repo, limits, {
+      openOnly: false,
+    });
+    return {
+      pr: {
+        prNumber,
+        branch,
+        headSha: text(headSha),
+        baseSha: text(object(base).sha),
+        mergeSha,
+        mergeableState: "unknown",
+        title: clip(text(title), TITLE_LIMIT),
+        body: clip(text(body), BODY_LIMIT, CUT),
+      },
+      tracker: issue,
+      followup: { mergeSha, owedArms },
+    };
+  }
   const itemId = issueOfBranch(branch);
   if (merged !== true || merge !== mergeSha || !itemId)
     throw new ProgramFailed("The forge does not show the merge of the offer");

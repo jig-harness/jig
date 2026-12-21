@@ -14,6 +14,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { OVERLAY_RELPATH } from "../../../../../../plugin/shared/config-layers.ts";
 import { attempt } from "../../../../../../plugin/shared/outcome.ts";
 import type { RunResult } from "../../../../../../plugin/shared/proc.ts";
 import { isNoteFile } from "../../../../../../plugin/shared/changelog/notes-dir.ts";
@@ -119,10 +120,16 @@ export async function mergeNotes(
 /** What runs `status.ts` in a checkout: its exit and output. */
 export type StatusRunner = (checkout: string) => Promise<RunResult>;
 
-/** `status.ts --json` run in a throwaway checkout of `integrationRef`, removed whatever it did. */
+/**
+ * `status.ts --json` run in a throwaway checkout of `integrationRef`,
+ * removed whatever it did. `status.ts` loads the checkout's own
+ * configuration, so where the run's settings come from another ref,
+ * `policyRef`, the checkout takes that ref's configuration file: the report
+ * and the notes are then read under the same settings.
+ */
 export async function statusInCheckout(
   git: GitRunner,
-  integrationRef: string,
+  { integrationRef, policyRef }: { integrationRef: string; policyRef: string },
   status: StatusRunner,
 ): Promise<StatusRead> {
   const parent = mkdtempSync(join(tmpdir(), "jig-followup-"));
@@ -141,6 +148,24 @@ export async function statusInCheckout(
         report: null,
         stderr: `a checkout of ${integrationRef} could not be made: ${added.stderrTail.trim()}`,
       };
+    if (policyRef !== integrationRef) {
+      const configured = await git([
+        "-C",
+        checkout,
+        "restore",
+        `--source=${policyRef}`,
+        "--staged",
+        "--worktree",
+        "--",
+        OVERLAY_RELPATH,
+      ]);
+      if (configured.code !== 0)
+        return {
+          exit: configured.code,
+          report: null,
+          stderr: `${OVERLAY_RELPATH} of ${policyRef} could not be read: ${configured.stderrTail.trim()}`,
+        };
+    }
     const r = await status(checkout);
     const parsed = attempt("invalid", "status.ts's report", (): unknown =>
       JSON.parse(r.stdout),

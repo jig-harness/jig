@@ -112,7 +112,7 @@ export function programCheck(tool: InstalledTool): DoctorCheck {
 
 /** The copy the tool loads, asked of the recorded program itself. */
 function loadedCopy(tool: InstalledTool): LoadedCopy | null | "unasked" {
-  if (tool.id === "antigravity") return "unasked";
+  if (tool.id === "antigravity" || tool.id === "opencode") return "unasked";
   const list = json(tool.program, ["plugin", "list", "--json"]);
   return tool.id === "claude-code" ? claudeLoaded(list) : codexLoaded(list);
 }

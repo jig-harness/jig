@@ -2,7 +2,7 @@
  * The repository's preflight command, run by every claim before it takes
  * the claim lock or writes anything. It is a repository's command
  * (`shared/repo-command.ts`): its text is read from `.config/jig.yaml` as
- * the default branch holds it, and it runs from the repository root with a
+ * the branch the item's work merges into holds it, and it runs from the repository root with a
  * scrubbed environment, a deadline and bounded output. It gets
  * `get_issue.ts`'s JSON for the item on standard input, and answers by its
  * exit code:
@@ -25,8 +25,10 @@
 import type { Outcome } from "../../../../../../plugin/shared/outcome.ts";
 import { readTimeoutEnv } from "../../../../../../plugin/shared/proc.ts";
 import {
-  defaultBranchSetting,
   oneLine,
+  policyFields,
+  type PolicyFailure,
+  type PolicySnapshot,
   runRepoCommand,
 } from "../../../../../../plugin/shared/repo-command.ts";
 import {
@@ -62,29 +64,39 @@ export interface PreflightOverridden {
 }
 
 /**
- * The command the claim runs: the default branch's setting. When the
- * default branch cannot be read, a working tree that sets the command
- * refuses the claim (the command it names is not the reviewed one, and
- * running none would skip the repository's rules); one that sets none
- * claims with no check, as before the setting existed.
+ * The command the claim runs: the setting `policy` holds, the claim's one
+ * snapshot of the branch the item's work merges into (`policySnapshot`; the
+ * default branch when no base is known), which its claim settings come from
+ * as well. When a known base cannot be read, the claim is refused. When
+ * only the default branch was asked and cannot be read, a working tree that
+ * sets the command refuses the claim (the command it names is not the
+ * reviewed one, and running none would skip the repository's rules); one
+ * that sets none claims with no check, as before the setting existed.
  */
-export async function claimPreflightCommand(
-  root: string,
+export function claimPreflightCommand(
+  policy: Outcome<PolicySnapshot, PolicyFailure>,
   workingTree: Record<string, unknown> | null,
-): Promise<Outcome<string | null, "unreadable">> {
-  const read = await defaultBranchSetting(root, "do_item", "preflight_command");
+): Outcome<string | null, "unreadable"> {
+  const read = policyFields(policy, "do_item", ["preflight_command"]);
   if (read.ok)
     return {
       ok: true,
-      value: asCommand(read.value, ", as the default branch sets it"),
+      value: asCommand(
+        read.value.values.preflight_command,
+        `, as ${read.value.ref} sets it`,
+      ),
     };
-  if (preflightCommandOf(workingTree) === null)
+  // A known base that cannot be read refuses whatever the working tree says.
+  if (
+    read.failure.code === "unreadable" &&
+    preflightCommandOf(workingTree) === null
+  )
     return { ok: true, value: null };
   return {
     ok: false,
     failure: {
       code: "unreadable",
-      reason: `${FIELD} is read from the default branch, which could not be read: ${read.failure.reason}`,
+      reason: `${FIELD} is read from the branch the work merges into, which could not be read: ${read.failure.reason}`,
     },
   };
 }

@@ -34,10 +34,12 @@ import { type Followup, followupStands, issueControls } from "./followup.ts";
 import { retrySlotObstacle } from "./retry.ts";
 import { offerEvidenceMatches, pickupBlocked } from "./source-reads.ts";
 import {
+  type ClaimedTrackerFields,
   type SourcePosition,
   sourceEvidenceMatches,
   startedEvidenceMatches,
 } from "./source.ts";
+import { madeEffect } from "./publication.ts";
 
 export { blockingControls, controlInForce } from "./controls-in-force.ts";
 
@@ -509,6 +511,37 @@ export function decideWorkClaim(tx: Queries, input: WorkClaim & ClaimEvidence) {
   return claim(tx, input, offer.payload, body, input, input.nowMs);
 }
 
+/** Claim writes this attempt itself applied to an external tracker issue. */
+function appliedClaimFields(
+  tx: Queries,
+  workId: string,
+  attempt: number,
+): ClaimedTrackerFields | undefined {
+  if (!workId.startsWith("issue:") || workId.startsWith("issue:github.com:"))
+    return undefined;
+  const rows = tx.all<{
+    action: string | null;
+    targetState: string | null;
+    assignee: string | null;
+  }>(
+    sql`SELECT json_extract(target_body,'$.action') AS action,
+      json_extract(target_body,'$.targetState') AS targetState,
+      json_extract(target_body,'$.assignee') AS assignee
+      FROM effect WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}
+        AND effect_kind='tracker.write' AND ${madeEffect}`,
+  );
+  if (!rows.length) return undefined;
+  const stateMoved =
+    rows.find((row) => row.action === "state-transition")?.targetState ??
+    undefined;
+  const assignedTo =
+    rows.find((row) => row.action === "assign")?.assignee ?? undefined;
+  return {
+    ...(stateMoved ? { stateMoved } : {}),
+    ...(assignedTo ? { assignedTo } : {}),
+  };
+}
+
 /** A settlement advances the work's evaluation while its attempt stays open,
  * so an attempt is held to its evidence revision and source inputs. */
 export function currentAttemptEvidence(
@@ -534,8 +567,9 @@ export function currentAttemptEvidence(
   if (round)
     return !roundHeld(tx, workId) && roundRuns(tx, { workId, attempt, round });
   if (followup) return !issueControls(tx, followup, nowMs).length;
+  const claimed = appliedClaimFields(tx, workId, attempt);
   return inputs.every((position) =>
-    startedEvidenceMatches(tx, position, addedLabel),
+    startedEvidenceMatches(tx, position, { claimed, addedLabel }),
   );
 }
 

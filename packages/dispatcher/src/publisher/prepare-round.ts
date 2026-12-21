@@ -1,5 +1,10 @@
 // Scope: prepare a repair round and check its comparison before publication.
-import { previewOf, protectedPaths } from "./dashboard-preview.ts";
+import {
+  combineFiles,
+  ownFiles,
+  previewOf,
+  protectedPaths,
+} from "./dashboard-preview.ts";
 import type { githubForge } from "./forge.ts";
 import {
   BASE_MOVED,
@@ -146,12 +151,8 @@ async function previewFiles(
   merges: string | undefined,
 ) {
   if (!merges) return { files };
-  const comparison = await git.publicationFiles(head, sha);
-  const combined = new Map(files.map((file) => [file.path, file]));
-  for (const file of comparison)
-    if (!combined.has(file.path)) combined.set(file.path, file);
   return {
-    files: [...combined.values()],
+    files: combineFiles(files, await git.publicationFiles(head, sha)),
     conflict: {
       outside: files
         .filter(({ merge }) => merge === "outside")
@@ -264,20 +265,30 @@ export async function prepareRound(
   });
   const config = await git.publicationPolicy(tip);
   const fileReview = await previewFiles(git, baseSha, made, merges);
+  const own = await ownFiles(git, content, merges);
   const guarded = await roundProtection(
     git,
-    content,
-    fileReview.files,
+    {
+      ...content,
+      round: {
+        ...content.round,
+        ...(merges
+          ? { comparisonFiles: fileReview.files.map(({ path }) => path).sort() }
+          : {}),
+      },
+    },
+    own,
     config,
     settings.approval || tip === comparisonBaseSha
       ? undefined
       : comparisonBaseSha,
   );
-  if (!dashboard) return publication.prepare(guarded);
+  if (!dashboard || guarded.protectedFiles.length === 0)
+    return publication.prepare(guarded);
   const preview = previewOf(
-    { ...content, files: fileReview.files },
+    { ...guarded, files: fileReview.files },
     config,
-    await git.publicationDiff(baseSha, made.sha),
+    undefined,
     {
       prNumber,
       headSha: baseSha,
@@ -287,15 +298,9 @@ export async function prepareRound(
       replies: content.round.replies.map(({ mark: _mark, ...reply }) => reply),
       ...(fileReview.conflict ? { conflict: fileReview.conflict } : {}),
     },
+    own,
   );
-  if (!preview) return publication.prepare(guarded);
-  return publication.prepare({
-    ...guarded,
-    preview,
-    round: merges
-      ? { ...guarded.round, comparisonFiles: preview.files }
-      : guarded.round,
-  });
+  return publication.prepare({ ...guarded, ...(preview ? { preview } : {}) });
 }
 
 export const comparisonMoved = (reason: string | undefined) =>

@@ -75,7 +75,7 @@ test("a dashboard conflict preview identifies edits outside the conflict", async
           files: [{ path: "README.md", side: "base" }],
         });
         expect(preview.round).toMatchObject({ headSha: head, baseSha: base });
-        expect(preview.diff).toContain("+newer");
+        expect(preview).not.toHaveProperty("diff");
         return {
           kind: "work.publication.approved",
           v: 1,

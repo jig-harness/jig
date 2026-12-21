@@ -19,13 +19,12 @@ import type {
   ThreadTarget,
 } from "./effects.ts";
 import { attemptBranch } from "@jig/protocol/attempt-branch";
-import { previewOf, protectedPaths } from "./dashboard-preview.ts";
+import { prepareGuarded, requireUnguarded } from "./dashboard-preview.ts";
 import {
-  makeWrite,
+  carryFollowup,
+  followupFiles,
   prepareFollowup,
   shownWrite,
-  trackerTarget,
-  WHAT,
   writeOf,
 } from "./followup.ts";
 import { githubForge, type ShownPull } from "./forge.ts";
@@ -77,6 +76,11 @@ import {
   unobstructed,
   type Work,
 } from "./work.ts";
+import {
+  followupTrackerFor,
+  linearAllowed,
+  linearPickupTitle,
+} from "./linear-tracker.ts";
 import { githubTracker } from "./tracker.ts";
 import { takeTurns } from "../turns.ts";
 
@@ -131,13 +135,6 @@ function didWhat({ attempt, round, followup }: PublicationClaim): string {
     : "Opened the draft pull request";
 }
 
-class Reverted extends Error {
-  override name = "Reverted";
-  constructor() {
-    super("The merge was reverted, so the issue stays open");
-  }
-}
-
 const OUTCOMES = {
   published: "completed",
   failed: "failed",
@@ -160,12 +157,12 @@ export function createPublisher(options: PublisherOptions) {
     ),
     forge: githubForge(settings.forge.api, repo, token),
     threads: githubThreads(settings.forge.api, repo, token),
-    tracker: githubTracker(settings.forge.api, repo, token),
   });
-  const allowed = ({ repo, forge }: Prepared) =>
-    settings.repositories.includes(repo) &&
-    forge.api === settings.forge.api &&
-    forge.git === settings.forge.git;
+  const allowed = (prepared: Prepared) =>
+    settings.repositories.includes(prepared.repo) &&
+    prepared.forge.api === settings.forge.api &&
+    prepared.forge.git === settings.forge.git &&
+    linearAllowed(settings, prepared);
 
   /** Fetch a base branch and read from it, before another attempt fetches its
    * own branch into the same copy. */
@@ -243,15 +240,21 @@ export function createPublisher(options: PublisherOptions) {
         settings,
         now,
       });
-    const { git, forge, tracker } = placesInRepo;
+    const { git, forge } = placesInRepo;
     const defaultBranch = await forge.defaultBranch();
     const baseBranch = claim.baseBranch ?? defaultBranch;
     const { workId, attempt, followup } = claim;
     const common = { workId, attempt, repo, forge: settings.forge, baseBranch };
     if (followup) {
+      const target = followupTrackerFor(
+        settings,
+        repo,
+        followup.issueWorkId,
+        token,
+      );
       const { prNumber } = followup;
       const place = {
-        tracker,
+        ...target,
         directory,
         managedBase: baseBranch,
         isReverted: (mergedInto: string) =>
@@ -259,17 +262,45 @@ export function createPublisher(options: PublisherOptions) {
             copy.isReverted(baseSha, prNumber),
           ),
       };
-      return publication.prepare({
-        ...common,
+      const { commits, ...prepared } = await prepareFollowup(
+        claim,
+        prNumber,
+        proposal,
+        files,
+        place,
+      );
+      const merged = await followupFiles(
+        { git, tracker: githubTracker(settings.forge.api, repo, token) },
+        prNumber,
+        baseSha,
+        commits,
+      );
+      const content = {
+        workId,
+        attempt,
+        repo,
+        forge: settings.forge,
         baseSha,
         commit: baseSha,
-        ...(await prepareFollowup(claim, prNumber, proposal, files, place)),
-        files: [],
+        ...prepared,
+        files: merged ?? [],
         preparedAtMs: now(),
-      });
+      };
+      if (merged === undefined) return publication.prepare(content);
+      return prepareGuarded(
+        publication,
+        settings,
+        content,
+        settings.approval
+          ? await onBase(repo, prepared.baseBranch, baseSha, (copy) =>
+              copy.publicationPolicy(),
+            )
+          : undefined,
+      );
     }
     const draft = readProposal(claim, proposal, files);
-    const { patch, patchDigest, title, body } = draft;
+    const { patch, patchDigest, body } = draft;
+    const title = await linearPickupTitle(settings, workId, repo, draft.title);
     const branch = attemptBranch(workId, attempt);
     if (branch === baseBranch || branch === defaultBranch)
       throw person("The attempt's branch is a base branch");
@@ -294,20 +325,13 @@ export function createPublisher(options: PublisherOptions) {
       files: made.files,
       preparedAtMs,
     };
-    if (!settings.approval) return publication.prepare(content);
-    const protectedFiles = protectedPaths(made.files, policy);
-    const guarded = { ...content, protectedFiles };
-    if (!settings.dashboardApproval || protectedFiles.length === 0)
-      return publication.prepare(guarded);
-    const preview = previewOf(content, policy, undefined);
-    return publication.prepare({ ...guarded, ...(preview ? { preview } : {}) });
+    return prepareGuarded(publication, settings, content, policy);
   }
 
-  /** Whether the owner approves it first: a pickup only for a protected file. */
+  /** A publication waits for approval when it changes protected files. */
   const asks = ({ protectedFiles: some, round }: Prepared) =>
     round?.protectionChanged === true ||
-    (settings.approval &&
-      (round !== undefined || some === undefined || some.length > 0));
+    (settings.approval && (some === undefined || some.length > 0));
 
   const pushed = (prepared: Prepared) =>
     observePush(places(prepared.repo).git, prepared, now);
@@ -356,13 +380,19 @@ export function createPublisher(options: PublisherOptions) {
     observedAtMs: now(),
   });
 
-  /** What GitHub shows of one write of a follow-up, if it shows it. */
+  /** What the tracker shows of one write of a follow-up, if it shows it. */
   async function written(
     { repo, followup }: Prepared,
     write: TrackerWrite | undefined,
   ): Promise<AppliedProof | undefined> {
     if (!followup || !write) return undefined;
-    const at = await shownWrite(places(repo).tracker, followup, write);
+    const { tracker } = followupTrackerFor(
+      settings,
+      repo,
+      followup.issueWorkId,
+      token,
+    );
+    const at = await shownWrite(tracker, followup, write);
     return at === undefined ? undefined : wroteAt(at);
   }
 
@@ -381,6 +411,18 @@ export function createPublisher(options: PublisherOptions) {
       if (looks === LOOKS) return undefined;
       await sleep(RETRY_MS);
     }
+  }
+
+  /** Unasked replies and follow-ups also check policy at handover. */
+  function recheckOf(prepared: Prepared, headSha: string) {
+    if (!settings.approval || asks(prepared)) return undefined;
+    const services = places(prepared.repo);
+    return async () => {
+      await inTurn(prepared.repo, () =>
+        requireUnguarded(services.git, prepared),
+      );
+      await requireRoundComparison(prepared, headSha, services);
+    };
   }
 
   const push = (
@@ -490,6 +532,7 @@ export function createPublisher(options: PublisherOptions) {
       bindingAuthorityGeneration: work.request.claim.authorityGeneration,
     };
     const seen = () => answered(prepared, target);
+    const recheck = recheckOf(prepared, prepared.commit);
     try {
       await carryOut(
         work,
@@ -515,7 +558,8 @@ export function createPublisher(options: PublisherOptions) {
           const before = await seen();
           if (before) return { applied: before };
           const reason =
-            prepared.round?.comparisonBaseSha || publicationDecisionId
+            !recheck &&
+            (prepared.round?.comparisonBaseSha || publicationDecisionId)
               ? await roundWriteRefusal(prepared, prepared.commit, places(repo))
               : undefined;
           const written = reason ? { refused: reason } : await write();
@@ -529,6 +573,7 @@ export function createPublisher(options: PublisherOptions) {
                 },
               };
         },
+        recheck,
       );
       return true;
     } catch (error) {
@@ -607,67 +652,29 @@ export function createPublisher(options: PublisherOptions) {
     return { state: "published", pullRequest: round.prNumber };
   }
 
-  /** Make one write of a follow-up. Whether the merge still stands is looked
-   * at again before every try to close the issue. */
-  async function writeTracker(
-    work: Work,
-    prepared: Prepared,
-    followup: PreparedFollowup,
-    write: TrackerWrite,
-  ) {
-    const { repo, baseBranch, baseSha: mergeSha } = prepared;
-    const { tracker } = places(repo);
-    const seen = () => written(prepared, write);
-    const target = trackerTarget(work.request.claim, followup, write);
-    await carryOut(
-      work,
-      { effectKind: "tracker.write", target },
-      WHAT[write.action],
-      async () => {
-        if (write.action !== "state-transition") return await seen();
-        const isReverted = await onBase(repo, baseBranch, mergeSha, (git) =>
-          git.isReverted(mergeSha, followup.prNumber),
-        );
-        if (isReverted) throw new Reverted();
-        return await seen();
-      },
-      async () => {
-        const before = await seen();
-        if (before) return { applied: before };
-        const result = await makeWrite(tracker, followup, write);
-        return "revision" in result
-          ? { applied: wroteAt(result.revision) }
-          : {
-              refused: {
-                kind: "tracker-http-rejected",
-                httpStatus: result.refused,
-                refusedAtMs: now(),
-                reason: `GitHub answered ${result.refused}`,
-              },
-            };
-      },
-    );
-  }
-
-  /** Make the writes of a follow-up in their order. A merge that was reverted
-   * while it waited closes nothing. */
-  async function publishFollowup(
+  function publishFollowup(
     work: Work,
     prepared: Prepared,
     followup: PreparedFollowup,
   ): Promise<Ended> {
-    const ended = {
-      state: "published",
-      pullRequest: followup.prNumber,
-    } as const;
-    for (const write of followup.writes)
-      try {
-        await writeTracker(work, prepared, followup, write);
-      } catch (error) {
-        if (!(error instanceof Reverted)) throw error;
-        return { ...ended, undone: error.message };
-      }
-    return ended;
+    const dest = followupTrackerFor(
+      settings,
+      prepared.repo,
+      followup.issueWorkId,
+      token,
+    );
+    const { repo, baseBranch, baseSha: mergeSha } = prepared;
+    return carryFollowup(work, followup, {
+      isReverted: () =>
+        onBase(repo, baseBranch, mergeSha, (git) =>
+          git.isReverted(mergeSha, followup.prNumber),
+        ),
+      tracker: dest.tracker,
+      token: dest.token,
+      label: dest.label,
+      now,
+      recheck: recheckOf(prepared, prepared.commit),
+    });
   }
 
   async function propose(

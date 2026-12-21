@@ -49,7 +49,7 @@ const LINEAR_ISSUE_QUERY = `query JigLinearIssue($team: String!, $issue: ID!) {
         id identifier title url priority trashed updatedAt completedAt canceledAt
         state { name type }
         creator { id }
-        assignee { displayName }
+        assignee { id displayName }
         parent { id }
         labels(first: 64) { nodes { name } pageInfo { hasNextPage } }
         inverseRelations(first: 64) { nodes { type issue { id identifier team { id } } } pageInfo { hasNextPage } }

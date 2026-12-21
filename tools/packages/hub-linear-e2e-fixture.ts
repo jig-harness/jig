@@ -1,0 +1,560 @@
+// Scope: stand-in Linear GraphQL server (reads + claim/settlement writes +
+// mutation hooks for kill tests) for end-to-end Hub host Linear tests.
+import { isRecord } from "../../plugin/shared/guards.ts";
+import { LOCATION } from "./source-bindings/github-registry.ts";
+
+export const ORG_A = LOCATION.trackerInstanceIds[0] ?? "tracker-1";
+export const ORG_B = "org-2";
+export const TEAM_A = "team-1";
+export const TEAM_OTHER = "team-other";
+export const TEAM_B = "team-2";
+export const REPO_ID = "1001";
+export const REPO = "example-owner/sample";
+export const OTHER_REPO = "example-owner/other";
+export const LINEAR_WRITE_KEY_A = "lin_api_write_org_a_secret_001";
+export const LINEAR_WRITE_KEY_B = "lin_oauth_write_org_b_secret_002";
+export const VIEWER_A = { id: "user-bot-a", displayName: "Hub Bot A" };
+export const VIEWER_B = { id: "user-bot-b", displayName: "Hub Bot B" };
+
+export interface StandInLinearState {
+  readonly id: string;
+  readonly name: string;
+  readonly type:
+    | "triage"
+    | "backlog"
+    | "unstarted"
+    | "started"
+    | "completed"
+    | "canceled";
+}
+
+export interface StandInLinearComment {
+  readonly id: string;
+  readonly body: string;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+  readonly author: string;
+}
+
+export interface StandInLinearAttachment {
+  readonly id: string;
+  readonly title: string;
+  readonly subtitle?: string;
+  readonly url: string;
+}
+
+export interface StandInLinearRelation {
+  readonly type: string;
+  readonly issueId: string;
+  readonly identifier: string;
+  readonly title: string;
+  readonly url: string;
+  readonly teamId: string;
+}
+
+export interface StandInLinearIssue {
+  id: string;
+  orgId: string;
+  teamId: string;
+  identifier: string;
+  title: string;
+  description: string;
+  url: string;
+  priority: number;
+  trashed: boolean;
+  updatedAt: string;
+  completedAt: string | null;
+  canceledAt: string | null;
+  state: StandInLinearState;
+  assignee: { id: string; displayName: string } | null;
+  labels: string[];
+  comments: StandInLinearComment[];
+  attachments: StandInLinearAttachment[];
+  relations: StandInLinearRelation[];
+  inverseRelations: StandInLinearRelation[];
+}
+
+export type LinearMutationKind =
+  | "claim-state"
+  | "claim-assign"
+  | "settle-comment"
+  | "settle-state";
+
+export const DEFAULT_STATES: readonly StandInLinearState[] = [
+  { id: "st-todo", name: "Todo", type: "unstarted" },
+  { id: "st-progress", name: "In Progress", type: "started" },
+  { id: "st-done", name: "Done", type: "completed" },
+  { id: "st-canceled", name: "Canceled", type: "canceled" },
+];
+
+export function makeLinearIssue(
+  id: string,
+  overrides: Partial<StandInLinearIssue> = {},
+): StandInLinearIssue {
+  const num = id.replace(/\D+/g, "") || "42";
+  return {
+    id,
+    orgId: ORG_A,
+    teamId: TEAM_A,
+    identifier: `ENG-${num}`,
+    title: `Implement feature ${num}`,
+    description: `Detailed issue text for ENG-${num}.`,
+    url: `https://linear.example/issue/ENG-${num}`,
+    priority: 2,
+    trashed: false,
+    updatedAt: "2026-12-20T10:00:00.000Z",
+    completedAt: null,
+    canceledAt: null,
+    state: DEFAULT_STATES[0] as StandInLinearState,
+    assignee: null,
+    labels: ["ready-for-hub"],
+    comments: [],
+    attachments: [],
+    relations: [],
+    inverseRelations: [],
+    ...overrides,
+  };
+}
+
+interface OrgConfig {
+  readonly orgId: string;
+  readonly expectedAuth: string;
+  readonly viewer: { readonly id: string; readonly displayName: string };
+  readonly teams: Readonly<Record<string, readonly StandInLinearState[]>>;
+}
+
+export function startStandInLinearServer(
+  options: {
+    orgs?: readonly OrgConfig[];
+    commentPageSize?: number;
+    onAfterMutation?: (
+      kind: LinearMutationKind,
+      details: { readonly issueId: string },
+    ) => Promise<void> | void;
+  } = {},
+) {
+  const commentPageSize = options.commentPageSize ?? 50;
+  const orgs = options.orgs ?? [
+    {
+      orgId: ORG_A,
+      expectedAuth: LINEAR_WRITE_KEY_A,
+      viewer: VIEWER_A,
+      teams: { [TEAM_A]: DEFAULT_STATES, [TEAM_OTHER]: DEFAULT_STATES },
+    },
+    {
+      orgId: ORG_B,
+      expectedAuth: `Bearer ${LINEAR_WRITE_KEY_B}`,
+      viewer: VIEWER_B,
+      teams: { [TEAM_B]: DEFAULT_STATES },
+    },
+  ];
+  const issues = new Map<string, StandInLinearIssue>();
+  let tick = 0;
+  const baseMs = Temporal.Instant.from(
+    "2026-12-20T10:00:00.000Z",
+  ).epochMilliseconds;
+  const nextIso = () => {
+    tick += 1;
+    return Temporal.Instant.fromEpochMilliseconds(
+      baseMs + tick * 1_000,
+    ).toString();
+  };
+  const mutations = {
+    stateUpdates: 0,
+    assignUpdates: 0,
+    commentCreates: 0,
+    claimStateUpdates: 0,
+    settleStateUpdates: 0,
+  };
+  let onAfterMutation = options.onAfterMutation;
+  let keepsHiddenText = true;
+  let onBeforeRead: (() => void) | undefined;
+
+  function pagedComments(
+    comments: readonly StandInLinearComment[],
+    after?: string,
+  ) {
+    const start = after && /^c:(\d+)$/.test(after) ? Number(after.slice(2)) : 0;
+    const slice = comments.slice(start, start + commentPageSize);
+    const nextIndex = start + slice.length;
+    const hasNextPage = nextIndex < comments.length;
+    return {
+      nodes: slice.map((c) => ({
+        id: c.id,
+        body: c.body,
+        createdAt: c.createdAt,
+        updatedAt: c.updatedAt,
+        user: { displayName: c.author, name: c.author },
+      })),
+      pageInfo: {
+        hasNextPage,
+        endCursor: hasNextPage ? `c:${nextIndex}` : null,
+      },
+    };
+  }
+
+  function issueNode(found: StandInLinearIssue, commentAfter?: string) {
+    return {
+      id: found.id,
+      identifier: found.identifier,
+      title: found.title,
+      description: found.description,
+      url: found.url,
+      priority: found.priority,
+      trashed: found.trashed,
+      updatedAt: found.updatedAt,
+      completedAt: found.completedAt,
+      canceledAt: found.canceledAt,
+      state: found.state,
+      creator: { id: "user-creator" },
+      assignee: found.assignee,
+      parent: null,
+      labels: {
+        nodes: found.labels.map((name) => ({ name })),
+        pageInfo: { hasNextPage: false },
+      },
+      comments: pagedComments(found.comments, commentAfter),
+      attachments: {
+        nodes: found.attachments.map((a) => ({
+          id: a.id,
+          title: a.title,
+          subtitle: a.subtitle ?? null,
+          url: a.url,
+        })),
+        pageInfo: { hasNextPage: false },
+      },
+      relations: {
+        nodes: found.relations.map((r) => ({
+          type: r.type,
+          relatedIssue: {
+            id: r.issueId,
+            identifier: r.identifier,
+            title: r.title,
+            url: r.url,
+            team: { id: r.teamId },
+          },
+        })),
+        pageInfo: { hasNextPage: false },
+      },
+      inverseRelations: {
+        nodes: found.inverseRelations.map((r) => ({
+          type: r.type,
+          issue: {
+            id: r.issueId,
+            identifier: r.identifier,
+            title: r.title,
+            url: r.url,
+            team: { id: r.teamId },
+          },
+        })),
+        pageInfo: { hasNextPage: false },
+      },
+    };
+  }
+
+  function applyStateUpdate(
+    found: StandInLinearIssue,
+    states: readonly StandInLinearState[],
+    stateId: string,
+  ): LinearMutationKind | Response {
+    const next = states.find((s) => s.id === stateId);
+    if (!next)
+      return Response.json(
+        { errors: [{ message: "Unknown workflow state" }] },
+        { status: 400 },
+      );
+    found.state = next;
+    found.completedAt = next.type === "completed" ? nextIso() : null;
+    found.canceledAt = next.type === "canceled" ? nextIso() : null;
+    found.updatedAt = nextIso();
+    mutations.stateUpdates += 1;
+    if (next.type === "completed") {
+      mutations.settleStateUpdates += 1;
+      return "settle-state";
+    }
+    mutations.claimStateUpdates += 1;
+    return "claim-state";
+  }
+
+  async function handleIssueUpdate(
+    org: OrgConfig,
+    variables: Record<string, unknown>,
+  ): Promise<Response> {
+    const id = String(variables.id ?? "");
+    const input = isRecord(variables.input) ? variables.input : variables;
+    const found = issues.get(id);
+    if (!found || found.orgId !== org.orgId)
+      return Response.json({
+        data: { issueUpdate: { success: false, issue: null } },
+      });
+    const states = org.teams[found.teamId] ?? [];
+    let kind: LinearMutationKind | undefined;
+    if (typeof input.stateId === "string") {
+      const outcome = applyStateUpdate(found, states, input.stateId);
+      if (outcome instanceof Response) return outcome;
+      kind = outcome;
+    }
+    if (typeof input.assigneeId === "string") {
+      found.assignee = {
+        id: input.assigneeId,
+        displayName:
+          input.assigneeId === org.viewer.id
+            ? org.viewer.displayName
+            : input.assigneeId,
+      };
+      found.updatedAt = nextIso();
+      mutations.assignUpdates += 1;
+      kind = "claim-assign";
+    }
+    if (kind) await onAfterMutation?.(kind, { issueId: id });
+    return Response.json({
+      data: {
+        organization: { id: org.orgId },
+        issueUpdate: {
+          success: true,
+          issue: {
+            id: found.id,
+            updatedAt: found.updatedAt,
+            state: found.state,
+            assignee: found.assignee,
+          },
+        },
+      },
+    });
+  }
+
+  async function handleCommentCreate(
+    org: OrgConfig,
+    variables: Record<string, unknown>,
+  ): Promise<Response> {
+    const input = isRecord(variables.input) ? variables.input : variables;
+    const issueId = String(input.issueId ?? "");
+    const body = String(input.body ?? "");
+    const found = issues.get(issueId);
+    if (!found || found.orgId !== org.orgId)
+      return Response.json({
+        data: { commentCreate: { success: false, comment: null } },
+      });
+    const id =
+      typeof input.id === "string"
+        ? input.id
+        : `comment-${found.comments.length + 1}`;
+    if (found.comments.some((comment) => comment.id === id))
+      return Response.json({ errors: [{ message: "The ID is taken" }] });
+    const at = nextIso();
+    const comment: StandInLinearComment = {
+      id,
+      body: keepsHiddenText ? body : body.replaceAll(/<!--.*?-->/gs, ""),
+      createdAt: at,
+      updatedAt: at,
+      author: org.viewer.displayName,
+    };
+    found.comments.push(comment);
+    found.updatedAt = at;
+    mutations.commentCreates += 1;
+    await onAfterMutation?.("settle-comment", { issueId });
+    return Response.json({
+      data: {
+        organization: { id: org.orgId },
+        commentCreate: {
+          success: true,
+          comment: { id: comment.id, updatedAt: comment.updatedAt },
+        },
+      },
+    });
+  }
+
+  async function handleMutation(
+    org: OrgConfig,
+    query: string,
+    variables: Record<string, unknown>,
+  ): Promise<Response> {
+    if (query.includes("issueUpdate"))
+      return await handleIssueUpdate(org, variables);
+    if (query.includes("commentCreate"))
+      return await handleCommentCreate(org, variables);
+    return Response.json(
+      { errors: [{ message: "Unknown mutation" }] },
+      { status: 400 },
+    );
+  }
+
+  function openIssuesReply(
+    org: OrgConfig,
+    teamId: string,
+    states: readonly StandInLinearState[] | undefined,
+  ): Response {
+    if (!states)
+      return Response.json({
+        data: { organization: { id: org.orgId }, team: null },
+      });
+    const open = [...issues.values()].filter(
+      (i) =>
+        i.orgId === org.orgId &&
+        i.teamId === teamId &&
+        !i.trashed &&
+        i.state.type !== "completed" &&
+        i.state.type !== "canceled",
+    );
+    return Response.json({
+      data: {
+        organization: { id: org.orgId },
+        team: {
+          id: teamId,
+          issues: {
+            nodes: open.map((i) => ({
+              id: i.id,
+              trashed: i.trashed,
+              updatedAt: i.updatedAt,
+              labels: {
+                nodes: i.labels.map((name) => ({ name })),
+                pageInfo: { hasNextPage: false },
+              },
+            })),
+            pageInfo: { hasNextPage: false, endCursor: null },
+          },
+        },
+      },
+    });
+  }
+
+  function userReply(org: OrgConfig, id: string): Response {
+    const user =
+      id === org.viewer.id
+        ? org.viewer
+        : id
+          ? { id, displayName: `User ${id}` }
+          : null;
+    return Response.json({
+      data: { organization: { id: org.orgId }, user },
+    });
+  }
+
+  function allIssuesReply(
+    org: OrgConfig,
+    teamId: string,
+    states: readonly StandInLinearState[] | undefined,
+  ): Response {
+    const all = [...issues.values()].filter(
+      (i) => i.orgId === org.orgId && i.teamId === teamId && !i.trashed,
+    );
+    return Response.json({
+      data: {
+        organization: { id: org.orgId },
+        team: states
+          ? {
+              id: teamId,
+              issues: {
+                nodes: all.map((i) => ({ id: i.id, trashed: i.trashed })),
+                pageInfo: { hasNextPage: false, endCursor: null },
+              },
+            }
+          : null,
+      },
+    });
+  }
+
+  function singleIssueReply(
+    org: OrgConfig,
+    teamId: string,
+    states: readonly StandInLinearState[] | undefined,
+    issueId: string,
+    commentAfter?: string,
+  ): Response {
+    const found = issues.get(issueId);
+    const inTeam =
+      found && found.orgId === org.orgId && found.teamId === teamId
+        ? found
+        : undefined;
+    const elsewhere = found && found.orgId === org.orgId ? found : undefined;
+    return Response.json({
+      data: {
+        organization: { id: org.orgId },
+        viewer: org.viewer,
+        team: states
+          ? {
+              id: teamId,
+              states: { nodes: states },
+              issues: {
+                nodes: inTeam ? [issueNode(inTeam, commentAfter)] : [],
+              },
+            }
+          : null,
+        issues: {
+          nodes: elsewhere
+            ? [{ id: elsewhere.id, team: { id: elsewhere.teamId } }]
+            : [],
+        },
+      },
+    });
+  }
+
+  function handleQuery(
+    org: OrgConfig,
+    query: string,
+    variables: Record<string, unknown>,
+  ): Response {
+    const teamId = typeof variables.team === "string" ? variables.team : "";
+    const states = org.teams[teamId];
+    if (query.includes("JigProbe"))
+      return Response.json({ data: { organization: { id: org.orgId } } });
+    if (query.includes("JigHostLinearUser"))
+      return userReply(
+        org,
+        typeof variables.id === "string" ? variables.id : "",
+      );
+    if (query.includes("JigLinearOpenIssues"))
+      return openIssuesReply(org, teamId, states);
+    if (query.includes("JigLinearIssues"))
+      return allIssuesReply(org, teamId, states);
+    const issueId = typeof variables.issue === "string" ? variables.issue : "";
+    if (query.includes("JigHostLinearIssue")) onBeforeRead?.();
+    const commentAfter =
+      typeof variables.after === "string" ? variables.after : undefined;
+    return singleIssueReply(org, teamId, states, issueId, commentAfter);
+  }
+
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(req) {
+      const auth = req.headers.get("authorization") ?? "";
+      const org = orgs.find((entry) => entry.expectedAuth === auth);
+      if (!org) {
+        return Response.json(
+          { errors: [{ message: "Unauthorized" }] },
+          { status: 401 },
+        );
+      }
+      const raw = (await req.json()) as {
+        query?: unknown;
+        variables?: Record<string, unknown>;
+      };
+      const query = String(raw.query ?? "");
+      const variables = raw.variables ?? {};
+      if (query.trimStart().startsWith("mutation"))
+        return await handleMutation(org, query, variables);
+      return handleQuery(org, query, variables);
+    },
+  });
+
+  return {
+    url: `${server.url.origin}/graphql`,
+    issues,
+    mutations,
+    /** Drop HTML comments from what is posted from now on. */
+    dropHiddenText() {
+      keepsHiddenText = false;
+    },
+    /** Called before each read that a host makes of one issue. */
+    setOnBeforeRead(fn: () => void) {
+      onBeforeRead = fn;
+    },
+    setOnAfterMutation(fn: typeof onAfterMutation) {
+      onAfterMutation = fn;
+    },
+    async [Symbol.asyncDispose]() {
+      await server.stop(true);
+    },
+  };
+}

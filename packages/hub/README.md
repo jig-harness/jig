@@ -612,8 +612,9 @@ attempt and the other agents work on. Print and install the unit again after an
 upgrade from a version that ran one attempt at a time.
 
 Each step is on disk before it is taken, so a new dispatcher knows what the
-last one may have done. It never continues an attempt: it ends what is left of
-each and gives the leases back. Those attempts are spent. This also
+last one may have done. It never continues an agent: it ends what is left of
+each attempt and gives the leases back. Those attempts are spent, except one
+whose draft was [already on its way](#publish-what-an-attempt-made). This also
 ends a proposal that waits for approval, so restart the dispatcher when
 `proposals` prints nothing and the journal shows no `waiting` after the last
 `released`. What an agent proposed is never deleted before it is published: the
@@ -649,17 +650,40 @@ agent, with a number of slots:
 
 | Field | What it says |
 | --- | --- |
-| `name` | What the journal calls the runner. |
-| `kind` | The agent's program: `claude`. |
-| `model`, `effort`, `procedure`, `minutes` | As in `execution`. `effort` may be left out. |
-| `slots` | How many agents of this runner may run at once. |
+| `name` | What the journal and Work call the runner. |
+| `kind` | The agent's program: `claude` or `codex`. |
+| `model`, `effort`, `procedure`, `minutes` | As in `execution`. `effort` may be left out. The model must be one of the kind. |
+| `signIn` | Where the runner's sign-in is, as an absolute path. For `claude`, a private file like `agent.env`; without it, `agent.env` itself. For `codex`, the directory of a sign-in made for this host alone, never your own `~/.codex`; without it, the `CODEX_HOME` of the dispatcher's environment. |
+| `slots` | How many agents of this runner may run at once. All runners together have at most 200. |
 | `limit` | How many attempts the host holds at once, all runners together. Without it, the sum of the slots. |
 
-A new attempt takes the first runner in the list that has a free slot. The host
-looks again at the offers beyond the slots as soon as a slot is free. An offer
-ends after ten minutes. The Hub then replaces the offer of an issue with the
-[pickup label](#offers-without-the-command), so that issue keeps waiting. An
-issue that you offered with `dispatch` needs the command again.
+A new attempt takes the first runner in the list that has a free slot and can
+work. A later attempt of the same work chooses again, and so does each [repair
+round](#repair-the-pull-request) of its pull request, so they may run on another
+runner. The host looks again at the offers beyond the slots as soon as a slot is
+free. An offer ends after ten minutes. The Hub then replaces the offer of an
+issue with the [pickup label](#offers-without-the-command), so that issue keeps
+waiting. An issue that you offered with `dispatch` needs the command again.
+
+**To choose the runner of one issue**, give the issue the label `runner:<name>`
+before you dispatch it. Then it waits for that runner. The host does not claim an
+issue that names two runners, or one it does not have.
+
+**A runner that cannot work is skipped**: one whose account has reached its
+limit, until the time the limit ends, and one whose sign-in failed, until the
+sign-in changes. When nobody says how long, the host tries again after an hour.
+The journal says `runner-skipped` with the reason, and Work names the runner
+beside an issue that is offered. The host asks `jig limits` before each claim
+and again just before the start. An answer it cannot read stops nothing: then
+the host learns of the limit when an agent ends.
+
+An attempt moves to another runner only while no agent was started for it. When
+no runner can work, a claimed attempt keeps its lease and waits. An agent that
+meets the limit at work has spent its attempt: grant another one with `jig hub
+work retry`.
+
+Work shows each attempt and repair round with its agent and model, such as
+`Attempt 1 (Codex, gpt-6.2-sol) is running`, to whoever may see the host.
 
 An agent keeps its slot until nothing of it runs any more. An attempt whose
 proposal [waits for your approval](#publish-what-an-attempt-made) therefore
@@ -826,15 +850,17 @@ that a dashboard merge already replaced, its pull requests keep waiting for
 fresh facts. Any new commit on the branch frees them, such as one merge on
 GitHub.
 
-A finished pickup becomes its draft pull request at once: the pull request is
-where the change is checked, reviewed and gated by its merge. The publisher
-waits for the owner of the host only when the change touches a protected path,
-and before each repair round and follow-up. Protected paths are `.github/`,
-`.config/`, any `CODEOWNERS` file and any `hooks/` directory, plus
+A finished pickup, repair round or follow-up publishes at once: the pull
+request is where the change is checked, reviewed and gated by its merge. The
+publisher waits for the owner of the host only when the change touches a
+protected path (or any symbolic link or submodule). Protected paths are
+`.github/`, `.config/`, any `CODEOWNERS` file and any `hooks/` directory, plus
 `pull_requests.merge.protected_paths` in `.config/jig.yaml` on the branch the
-pull request goes into (the claim's managed base branch, otherwise the default
-branch). When that file is missing or cannot be read, every changed file is
-protected. `"approval": false` in the settings turns every wait off.
+pull request goes into (the merge target, or the default branch when none is
+recorded). What a conflict round only takes over from the base branch counts as
+none of its changes. When that file is missing or cannot be read, every changed file is
+protected, and the policy is checked again right before an unasked write.
+`"approval": false` in the settings turns every wait off.
 
 On the host, these commands show and approve what waits:
 
@@ -1405,11 +1431,21 @@ the Hub reads only the other.
 - **`teamRepositories`** is optional in `linear` (required when `linear.pickupLabel`
   is set). It maps each Linear team ID in `teamIds` to the stable `repositoryId`
   of a configured GitHub repository so that team's issues appear in Work and
-  target that repository when offered. Claiming and settling a Linear issue on
-  Linear itself stay manual in this step: a later step adds host Linear reads
-  (`world.read` or a read-only Linear snapshot), `tracker.write` effect
-  admission, and a Linear write credential for assignment, comments, and
-  closing after merge.
+  target that repository when offered. On the host, add a `linear` section to
+  `publisher.json` keyed by `organizationId`, each with its own `0600`
+  `tokenFile` (never exposed to the agent) and a `teams` map binding each
+  `teamId` to its `repository`, optional `claim` (`state` and/or `assignee`,
+  where `"viewer"` assigns to the token's user), and optional `settleState`
+  (defaults to the team's sole `completed` state). The host reads issue text,
+  comments, links, and attachments into the frozen snapshot as untrusted data,
+  claims idempotently through the effect ledger, opens the draft pull request
+  in the team's mapped repository with the issue key in the title and commit,
+  and settles Linear after merge with one comment containing the pull request
+  link and one state move. Issues of another team, another organization, or an
+  unmapped repository are refused, and so is a claim on an issue that by then is
+  closed, has the label `jig:hold`, is assigned to someone other than the
+  configured `assignee`, or is in another started state than the configured
+  `state`. A state in which a person closed the issue is kept after the merge.
 - **IDs** are the sources' stable IDs, of at most 128 characters. The Hub takes
   up to 50 repositories and 50 teams.
 

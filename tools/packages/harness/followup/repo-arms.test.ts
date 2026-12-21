@@ -17,7 +17,10 @@ import {
   readCheckOutput,
   withRepoArms,
 } from "../../../../packages/harness/src/skills/followup/lib/repo-arms.ts";
-import { startRun } from "../../../../packages/harness/src/skills/followup/lib/run.ts";
+import {
+  readRun,
+  startRun,
+} from "../../../../packages/harness/src/skills/followup/lib/run.ts";
 import { parseFollowupSettings } from "../../../../packages/harness/src/shared/followup/settings.ts";
 import { factsOf, gitRun, repository, runScript, write } from "./helpers.ts";
 
@@ -75,7 +78,6 @@ function integrated(
   areas: ChangeAreas = DOCS_AREA,
 ): string {
   const root = repository({ ".config/jig.yaml": config, ...files });
-  gitRun(root, "update-ref", "refs/remotes/origin/main", "HEAD");
   startRun(
     root,
     // No item: these runs are about the repository's arms, not the tracker.
@@ -426,7 +428,7 @@ describe("followup.ts with repository arms", () => {
     expectSpawnExit(runScript(root, ["check", "ledger"]), 0, "check");
     write(root, ".config/jig.yaml", threeForms("garbage"));
     gitRun(root, "commit", "-qam", "the integration branch changes the check");
-    gitRun(root, "update-ref", "refs/remotes/origin/main", "HEAD");
+    gitRun(root, "push", "-q", "origin", "main");
     expectSpawnExit(runScript(root, ["arms"]), 0);
     for (const arm of CORE)
       expectSpawnExit(record(root, arm, "not-owed", `${arm}: checked`), 0, arm);
@@ -507,46 +509,50 @@ describe("followup.ts with repository arms", () => {
     write(
       root,
       ".config/jig.yaml",
-      instructionsOnly + `      check_command: ${yamlCheck("verdict")}\n`,
+      `${instructionsOnly}      check_command: ${yamlCheck("verdict")}\n`,
     );
     gitRun(root, "commit", "-qam", "the integration branch adds a check");
-    gitRun(root, "update-ref", "refs/remotes/origin/main", "HEAD");
+    gitRun(root, "push", "-q", "origin", "main");
     // No `arms` run: the saved plan is stale, and record must not use it.
     const early = record(root, "ledger", "not-owed", "settled by hand");
     expectSpawnExit(early, 2);
     expect(early.stderr).toContain("run check ledger first");
   });
 
-  test("a plan once installed from the integration branch is kept when that branch can no longer be read", () => {
+  test("nothing stands in for a policy branch that cannot be fetched: every command refuses and the plan stays", () => {
     const root = integrated(threeForms(), {
       ".config/followup/docs-site.md": INSTRUCTIONS,
     });
     expectSpawnExit(runScript(root, ["arms"]), 0);
-    gitRun(root, "update-ref", "-d", "refs/remotes/origin/main");
-    const refused = runScript(root, ["arms"]);
-    expectSpawnExit(refused, 1);
-    expect(refused.stderr).toContain("the saved plan stays as it is");
+    // The clone keeps its last fetched copy, and the working tree its file.
+    gitRun(root, "remote", "set-url", "origin", join(root, "gone"));
+    for (const args of [
+      ["arms"],
+      ["check", "ledger"],
+      ["instructions", "docs-site"],
+      ["record", "tracker", "not-owed", "--evidence", "checked"],
+      ["settle"],
+      ["authority"],
+      ["release"],
+    ]) {
+      const refused = runScript(root, args);
+      expectSpawnExit(refused, 1, args.join(" "));
+      expect(refused.stderr).toContain("every arm is still owed");
+      expect(refused.stdout).toBe("");
+    }
+    const run = readRun(root, 7);
+    expect(run.ok && run.value.arms.apply).toContain("ledger");
+    expect(run.ok && run.value.verdicts).toEqual({});
   });
 
-  test("without the integration branch, no check command runs and no instructions are read", () => {
-    const root = repository({
-      ".config/jig.yaml": threeForms(),
-      ".config/followup/docs-site.md": INSTRUCTIONS,
+  test("a file JIG_OVERLAY names does not replace the reviewed one", () => {
+    const { root } = planned();
+    write(root, "other.yaml", "followup: {}\n");
+    const arms = runScript(root, ["arms"], {
+      JIG_OVERLAY: join(root, "other.yaml"),
     });
-    startRun(
-      root,
-      factsOf({ changeAreas: DOCS_AREA, item: null, items: [] }),
-      planArms({ mode: "post-merge", changelog: false, orca: false, off: [] }),
-    );
-    expectSpawnExit(runScript(root, ["arms"]), 0);
-    const checked = runScript(root, ["check", "ledger"]);
-    expectSpawnExit(checked, 0);
-    const verdict = JSON.parse(checked.stdout) as Row;
-    expect(verdict.verdict).toBe("unread");
-    expect(verdict.evidence).toContain("no check command was run");
-    const shown = runScript(root, ["instructions", "docs-site"]);
-    expectSpawnExit(shown, 1);
-    expect(shown.stderr).toContain("record docs-site unread");
+    expectSpawnExit(arms, 0);
+    expect(arms.stdout).toContain("ledger");
   });
 
   test("an instructions file the integration branch does not hold is refused", () => {

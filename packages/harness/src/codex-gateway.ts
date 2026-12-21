@@ -15,6 +15,7 @@ import {
   type ServerResponse,
 } from "node:http";
 import { request as encrypted } from "node:https";
+import type { Duplex } from "node:stream";
 import type { Environment } from "./agent-env.ts";
 import { swallow } from "../../../plugin/shared/errors.ts";
 import { passable } from "./codex-request.ts";
@@ -144,16 +145,20 @@ function refusalOf(
     : undefined;
 }
 
+export type HttpHeaders = IncomingHttpHeaders;
+export type HttpRequest = IncomingMessage;
+export type HttpResponse = ServerResponse;
+
 export interface CodexGateway {
   /** Why the model's service turned the agent away when it was last asked, or undefined. */
   refusal(): Refusal | undefined;
   close(): void;
 }
 
-/** Reads whole bodies within one bound for all of them; undefined for one that is too long, too slow or breaks off. */
-function bodyReader(): (
+/** Reads whole request bodies as buffers within one shared bound; undefined when too long, slow or broken. */
+export function boundedBodyReader(): (
   client: IncomingMessage,
-) => Promise<string | undefined> {
+) => Promise<Buffer | undefined> {
   let held = 0;
   return async (client) => {
     const chunks: Buffer[] = [];
@@ -166,7 +171,7 @@ function bodyReader(): (
         if (held > HELD_BYTES) return undefined;
         chunks.push(chunk);
       }
-      return Buffer.concat(chunks).toString("utf8");
+      return Buffer.concat(chunks);
     } catch (error) {
       swallow(error, "a request that breaks off is not passed on");
       return undefined;
@@ -177,22 +182,18 @@ function bodyReader(): (
   };
 }
 
-/** Passes one request on with the sign-in, and its answer back as it comes. */
-function pass(
-  client: IncomingMessage,
-  body: string,
+/** Sends one upstream HTTP/HTTPS request without following redirects and pipes its response to `reply`. */
+export function sendUpstreamHttp(
+  target: URL,
+  method: string,
+  headers: IncomingHttpHeaders,
+  body: Buffer | string | undefined,
   reply: ServerResponse,
-  to: URL,
-  access: CodexAccess,
-  heard: (refusal: Refusal | undefined, isUsedUp?: boolean) => void,
+  onResponse: (answer: IncomingMessage) => void,
 ): void {
-  const ask = (to.protocol === "https:" ? encrypted : plain)(to, {
-    method: "POST",
-    headers: {
-      ...only(client.headers, (name) => PASSED_ON.test(name)),
-      authorization: `Bearer ${access.token}`,
-      "chatgpt-account-id": access.account,
-    },
+  const ask = (target.protocol === "https:" ? encrypted : plain)(target, {
+    method,
+    headers,
   });
   const giveUp = (): void => {
     ask.destroy();
@@ -210,6 +211,53 @@ function pass(
       answer.statusCode ?? 502,
       only(answer.headers, (name) => !NOT_PASSED_BACK.includes(name)),
     );
+    onResponse(answer);
+    answer.pipe(reply);
+  });
+  if (body !== undefined) ask.end(body);
+  else ask.end();
+}
+
+/** Opens a local Unix-socket HTTP server with bounded connections and custom CONNECT handling. */
+export async function openUnixHttpServer(
+  path: string,
+  onRequest: (client: IncomingMessage, reply: ServerResponse) => void,
+  onConnect: (request: IncomingMessage, socket: Duplex, head: Buffer) => void,
+  options?: { readonly maxHeaderSize?: number },
+): Promise<Outcome<() => void>> {
+  const server = createServer(options ?? {}, onRequest);
+  server.on("connect", onConnect);
+  server.maxConnections = MOST_CLIENTS;
+  server.listen(path);
+  try {
+    await once(server, "listening");
+  } catch (error) {
+    return refuse(
+      "dependency-unavailable",
+      `the way to the model could not be opened (${errorName(error)})`,
+    );
+  }
+  return ok(() => {
+    server.close();
+    server.closeAllConnections();
+  });
+}
+
+/** Passes one request on with the sign-in, and its answer back as it comes. */
+function pass(
+  client: IncomingMessage,
+  body: string,
+  reply: ServerResponse,
+  to: URL,
+  access: CodexAccess,
+  heard: (refusal: Refusal | undefined, isUsedUp?: boolean) => void,
+): void {
+  const headers: IncomingHttpHeaders = {
+    ...only(client.headers, (name) => PASSED_ON.test(name)),
+    authorization: `Bearer ${access.token}`,
+    "chatgpt-account-id": access.account,
+  };
+  sendUpstreamHttp(to, "POST", headers, body, reply, (answer) => {
     if (answer.statusCode === 200) heard(usedUp(answer.headers), true);
     else {
       let said = "";
@@ -218,9 +266,7 @@ function pass(
       });
       answer.once("end", () => heard(refusalOf(answer, said)));
     }
-    answer.pipe(reply);
   });
-  ask.end(body);
 }
 
 /** Listens on the socket file at `path` for the agent's requests to its model. */
@@ -243,7 +289,7 @@ export async function openCodexGateway(
       heard = turn;
       last = refusal;
     };
-  const bodyOf = bodyReader();
+  const bodyOf = boundedBodyReader();
   const answer = async (
     client: IncomingMessage,
     reply: ServerResponse,
@@ -252,7 +298,8 @@ export async function openCodexGateway(
       reply.writeHead(403).end();
       return;
     }
-    const body = passable((await bodyOf(client)) ?? "");
+    const rawBody = await bodyOf(client);
+    const body = passable(rawBody?.toString("utf8") ?? "");
     if (body === undefined)
       reply.writeHead(403).end("jig passes no such request on to the model");
     else if (limit !== undefined)
@@ -264,27 +311,15 @@ export async function openCodexGateway(
       pass(client, body, reply, to, access, noteFor(asked));
     }
   };
-  const server = createServer((client, reply) => void answer(client, reply));
-  // Nothing is tunnelled: no address is reached but by the request above.
-  server.on("connect", (_request, socket) => {
-    socket.on("error", () => socket.destroy());
-    socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
-  });
-  server.maxConnections = MOST_CLIENTS;
-  server.listen(path);
-  try {
-    await once(server, "listening");
-  } catch (error) {
-    return refuse(
-      "dependency-unavailable",
-      `the way to the model could not be opened (${errorName(error)})`,
-    );
-  }
-  return ok({
-    refusal: () => limit ?? last,
-    close: () => {
-      server.close();
-      server.closeAllConnections();
+  const close = await openUnixHttpServer(
+    path,
+    (client, reply) => void answer(client, reply),
+    (_request, socket) => {
+      socket.on("error", () => socket.destroy());
+      socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
     },
-  });
+  );
+  return close.ok
+    ? ok({ refusal: () => limit ?? last, close: close.value })
+    : close;
 }
