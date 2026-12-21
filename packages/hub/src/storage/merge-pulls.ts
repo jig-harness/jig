@@ -274,7 +274,11 @@ export function liveMergeWish(
       return { ...wish, headSha: standing.head };
     return wish;
   }
-  const waits = waitsItsTurn(stored, wish, nowMs);
+  // A press stays valid while its base branch moves on: it is pinned to the
+  // new base and judged again before it is sent. A live reservation keeps the
+  // old base, so it sends nothing there. A new head, another base branch or a
+  // hold end the press.
+  const waits = wish.mode === "merge";
   const { evidenceRevision, baseRef, baseSha } = stored;
   const endReason = comparisonEnd(db, item, {
     evidenceRevision,
@@ -290,21 +294,6 @@ export function liveMergeWish(
   return reason
     ? { ...wish, stage: "ended" as const, endReason: reason }
     : wish;
-}
-
-/** A press that holds no live reservation stays valid while its base branch
- * moves on. It is pinned to the new base and judged again before it is sent;
- * a new head, another base branch or a hold still end it. */
-function waitsItsTurn(
-  stored: StoredMergeWish,
-  wish: StoredMergeWish["wish"],
-  nowMs: number,
-) {
-  return (
-    wish.mode === "merge" &&
-    (wish.stage === "waiting" ||
-      (wish.stage === "sending" && (stored.send?.until ?? 0) <= nowMs))
-  );
 }
 
 function fullMergeDetails(

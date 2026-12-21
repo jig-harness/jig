@@ -9,8 +9,6 @@
 
 - When a pressed merge can't go, the Merge page says why and what to do (a
   branch rule on GitHub, an open review thread, a merge method the repository
-  doesn't allow, and more) instead of only "In line". Update the dashboard
-  first, then the Hub, then the dispatchers: an older dashboard can't read the
-  new reason, and with an older Hub or dispatcher the page says In line as
-  before
+  doesn't allow, and more) instead of only "In line". The Hub and the hosts can
+  be updated in any order; until both are, the page says In line as before
   ([setup](../packages/hub/README.md#send-dashboard-merges-from-this-host)).

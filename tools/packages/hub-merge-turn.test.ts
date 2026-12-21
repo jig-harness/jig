@@ -11,11 +11,13 @@ import {
   waitTeller,
 } from "../../packages/dispatcher/src/publisher/merge-send.ts";
 import { enrollmentScratch } from "./hub-enrollment-fixture.ts";
-import { openWork } from "./hub-work-fixture.ts";
+import { openWork, PULL } from "./hub-work-fixture.ts";
 import {
   EVIDENCE,
+  firstControl,
   keep,
   browserPost,
+  newWish,
   show,
   wish,
   publisherPoll,
@@ -180,6 +182,11 @@ test("the host's reason for holding a merge back shows until it goes on", async 
     stage: "waiting",
     waitReason: { reason: "rules-blocked" },
   });
+  // A page from before the reason existed refuses a reply that has it.
+  const { "x-jig-merge-wait-reason": _, ...older } = headers;
+  const [plain] = (await show(hub, older, [pullOf(7)])).items;
+  expect(plain?.wish).toMatchObject({ stage: "waiting", requestId });
+  expect(plain?.wish).not.toHaveProperty("waitReason");
   expect(held?.waitReason?.host.length).toBeGreaterThan(0);
   // The same reason again changes nothing; a new one replaces it.
   expect(
@@ -245,4 +252,107 @@ test("a host tells each new reason once, and again after a reservation", async (
   await tell({ step: "reserve", requestId: "r", evidence: EVIDENCE });
   await tell({ ...waiting, reason: "conflict" });
   expect(asked).toEqual(["waiting", "waiting", "reserve", "waiting"]);
+});
+
+test("a press withdrawn while its base moved during a reservation stays withdrawn", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const { headers, signed } = await configuredPublisher(scratch, hub);
+  const requestId = await newWish(hub, headers, "press-7");
+  const reserve = () =>
+    signed({ step: "reserve", requestId, evidence: EVIDENCE });
+  const held = await reserve();
+  const { reservation } = held.payload as { reservation: string };
+  scratch.advance(1);
+  const moved = { paths: ["widget.ts"], base: "d".repeat(40) };
+  await keep(hub, scratch.clock.now(), moved);
+  // The reservation was for the old base, so it sends nothing.
+  expect(
+    await signed({
+      step: "consume",
+      requestId,
+      evidence: EVIDENCE,
+      reservation,
+    }),
+  ).not.toMatchObject({ status: 200 });
+  expect((await firstControl(hub, headers)).wish?.stage).toBe("sending");
+  const withdrawn = await browserPost(hub, headers, "withdraw", {
+    workId: PULL,
+    requestId,
+    idempotencyKey: "withdraw-7",
+  });
+  expect(withdrawn.status).toBe(200);
+  scratch.advance(31_000);
+  await keep(hub, scratch.clock.now(), moved);
+  expect(await signed(publisherPoll)).not.toMatchObject({
+    payload: { step: "prepare" },
+  });
+  expect((await reserve()).status).not.toBe(200);
+  expect((await firstControl(hub, headers)).wish).toMatchObject({
+    stage: "ended",
+    endReason: "withdrawn",
+  });
+});
+
+test("a hold on the new base ends a press for good, also once it is lifted", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const { headers, signed } = await configuredPublisher(scratch, hub);
+  const requestId = await newWish(hub, headers, "press-7");
+  const facts = async (hold: boolean) => {
+    scratch.advance(1);
+    const base = "d".repeat(40);
+    await keep(hub, scratch.clock.now(), { paths: ["widget.ts"], base, hold });
+  };
+  await facts(false);
+  expect(await signed(publisherPoll)).toMatchObject({
+    payload: { step: "prepare", target: { requestId } },
+  });
+  await facts(true);
+  await facts(false);
+  expect(await signed(publisherPoll)).not.toMatchObject({
+    payload: { step: "prepare" },
+  });
+  expect((await firstControl(hub, headers)).wish).toMatchObject({
+    stage: "ended",
+    endReason: "hold",
+  });
+});
+
+test("a press that its host can't send yet leaves the turn to the next one", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const { headers, signed } = await configuredPublisher(scratch, hub);
+  const first = await newWish(hub, headers, "press-7");
+  scratch.advance(1);
+  await keep(hub, scratch.clock.now(), { prNumber: 8, paths: ["widget.ts"] });
+  const [next] = (await show(hub, headers, [pullOf(8)])).items;
+  assert(next);
+  const added = await browserPost(
+    hub,
+    headers,
+    "wish",
+    wish(next.evidenceRevision, {
+      workId: pullOf(8),
+      prNumber: 8,
+      idempotencyKey: "press-8",
+    }),
+  );
+  expect(added.status).toBe(200);
+  const second = (await show(hub, headers, [pullOf(8)])).items[0]?.wish
+    ?.requestId;
+  assert(second);
+  expect(await signed(publisherPoll)).toMatchObject({
+    payload: { step: "prepare", target: { requestId: first } },
+  });
+  await signed({ step: "waiting", requestId: first, reason: "threads-open" });
+  expect(
+    await signed({ ...publisherPoll, afterRequestId: first }),
+  ).toMatchObject({
+    payload: { step: "prepare", target: { requestId: second } },
+  });
+  // The first one keeps its place for the next round.
+  expect(await signed(publisherPoll)).toMatchObject({
+    payload: { step: "prepare", target: { requestId: first } },
+  });
 });

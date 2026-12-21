@@ -1180,8 +1180,9 @@ dispatcher's log says `merge-waiting` with the reason.
 
 A dispatcher that leaves an offered merge waiting tells the Hub why with the
 `waiting` step, once for each new reason, and the Merge page names the reason
-and what a person can do. The reason stays until the merge goes on. An older
-Hub refuses the step; the dispatcher goes on and the page says In line.
+and what a person can do. The reason stays until the merge goes on. The Hub,
+the page and the dispatchers can be updated in any order: until all have it,
+the page says In line.
 
 Each press stays valid until its turn. When an earlier merge moves the base
 branch, a waiting press is pinned to the new base and judged again there: its
