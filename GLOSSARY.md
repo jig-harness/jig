@@ -3220,7 +3220,7 @@ make, use the entry's term instead.
 
 - **Antigravity admission** — the *dispatcher* fixture's decision about one
   workload attempt on a [*personal seat*](#personal-seat). The fixture
-  checks the request and its seat grant, and records the result in a receipt.
+  checks the request and its seat grant, and returns a decision and diagnostics.
   gc's [*Admission*](#admission) is a claim on a worktree in the *launch guard
   record*.
 
