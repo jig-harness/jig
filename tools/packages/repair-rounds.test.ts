@@ -138,9 +138,11 @@ test.skipIf(isSkipped || !existsSync(chromiumPath))(
               });
               try {
                 const page = await context.newPage();
-                const button = (name: string) =>
-                  page.getByRole("button", { name, exact: true });
                 const detail = page.locator(".publication-review");
+                const publish = detail.getByRole("button", {
+                  name: "Publish result that changes protected paths",
+                  exact: true,
+                });
                 const work = `${origin}/#work/${encodeURIComponent(PULL)}`;
                 const openReview = async () => {
                   const loaded =
@@ -148,7 +150,7 @@ test.skipIf(isSkipped || !existsSync(chromiumPath))(
                       ? await page.reload()
                       : await page.goto(work);
                   expect(loaded?.status()).toBe(200);
-                  await button("Publish").waitFor({ timeout: 20_000 });
+                  await publish.waitFor({ timeout: 20_000 });
                 };
                 review.open("PRRT_browser", "Please clarify the sample.");
                 review.check("FAILURE");
@@ -181,7 +183,7 @@ test.skipIf(isSkipped || !existsSync(chromiumPath))(
                   },
                   { times: 1 },
                 );
-                await button("Publish").click();
+                await publish.click();
                 await world.event("released", PULL);
                 expect(forge.pushes).toBe(2);
                 expect(review.replies()).toEqual([
@@ -205,7 +207,7 @@ test.skipIf(isSkipped || !existsSync(chromiumPath))(
                 await world.tell();
                 await world.waiting(PULL, "approval");
                 await openReview();
-                await button("Publish").click();
+                await publish.click();
                 await world.event("released", PULL, 3);
                 expect(forge.pushes).toBe(3);
                 expect(forge.show(`${BRANCH}:README.md`)).toBe(
@@ -218,7 +220,7 @@ test.skipIf(isSkipped || !existsSync(chromiumPath))(
                 await world.waiting(PULL, "approval");
                 await openReview();
                 const moved = forge.commit(BRANCH, "A different head.");
-                await button("Publish").click();
+                await publish.click();
                 const finished = await world.event("finished", PULL, 4);
                 expect(finished?.reason).toContain("branch moved");
                 await page.reload({ waitUntil: "domcontentloaded" });
@@ -254,7 +256,7 @@ test.skipIf(isSkipped || !existsSync(chromiumPath))(
                   expect(listed).toContain(path);
                 // The base branch changed this one alone, not the round.
                 expect(listed).not.toContain("BASE-NOTE.md");
-                await button("Publish").click();
+                await publish.click();
                 await world.event("released", PULL, 5);
                 expect(parents(world)).toEqual([conflictHead, conflictBase]);
                 expect(forge.pushes).toBe(4);
