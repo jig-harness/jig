@@ -37,6 +37,7 @@ import { connectSources } from "./sources.ts";
 import { mergeRepositories } from "./sources-config.ts";
 import { feedReads } from "../viewer/feed-reads.ts";
 import { publicationActions } from "../viewer/publication-actions.ts";
+import { deliveredUsageHandler } from "../viewer/delivered-usage.ts";
 import { healthTotalsHandler } from "../viewer/health-totals.ts";
 import { workRoundsHandler } from "../viewer/work-rounds.ts";
 import { rolloutStatusHandler } from "../viewer/rollout-status.ts";
@@ -281,6 +282,7 @@ async function serve(
     ...workReadHandlers(views),
     ...rolloutStatusHandler({ ...views, rollout }),
     ...healthTotalsHandler(views),
+    ...deliveredUsageHandler(views),
     ...workRoundsHandler(views),
     ...optionalPushHandlers({
       ...views,
