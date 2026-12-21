@@ -21,6 +21,15 @@ import { disposableDatabase } from "./postgres-test-database.ts";
 
 const root = join(import.meta.dirname, "../..");
 const loopback = { hostname: "127.0.0.1", port: 0 };
+/** Listeners on ports the system chooses, which no other process holds. */
+const freeListeners = {
+  listeners: {
+    webhooks: loopback,
+    host: loopback,
+    feed: loopback,
+    auth: loopback,
+  },
+};
 
 const ROLES = ["hub_writer", "recovery_operator"];
 const SQL_FILES = [
@@ -217,7 +226,13 @@ async function install(cwd: string) {
     error?: string,
     args?: readonly string[],
   ) {
-    const result = Bun.spawnSync(command(action, overrides, undefined, args), {
+    // A start reserves its listeners before most of its checks. The ports a
+    // killed Hub held are free for any process, so a refusal that is not about
+    // them is checked on ports nothing else holds.
+    const ports =
+      error && error !== "listener-bind-failed" ? freeListeners : {};
+    const configured = { ...ports, ...overrides };
+    const result = Bun.spawnSync(command(action, configured, undefined, args), {
       cwd,
       env,
       timeout: 15000,

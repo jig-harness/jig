@@ -44,6 +44,11 @@ export type GrantBlock = (
   signal: AbortSignal | undefined,
 ) => Promise<BlockAnswer | undefined>;
 
+export interface BudgetWait {
+  readonly source: string;
+  readonly retryAtMs: number;
+}
+
 export interface WindowBudgetOptions {
   readonly clock: HubClock;
   readonly trust: TimeTrust;
@@ -52,6 +57,7 @@ export interface WindowBudgetOptions {
   /** Where the blocks come from. Without it the whole hour is granted at once
    * and forgotten with the process. */
   readonly grant?: GrantBlock;
+  readonly onExhausted?: (wait: BudgetWait) => void;
 }
 
 /** One key's requests in one hour. */
@@ -70,6 +76,7 @@ export function createWindowBudget({
   trust,
   perHour,
   grant,
+  onExhausted,
 }: WindowBudgetOptions): OutboundBudget {
   /** The current hour and the one before it, whose requests may still settle. */
   const windows = new Map<number, Map<string, Window>>();
@@ -177,21 +184,42 @@ export function createWindowBudget({
     }
   }
 
+  function reserve(
+    request: AttemptRequest,
+    signal: AbortSignal | undefined,
+  ): Promise<Reserved> {
+    const window = current(request.key);
+    if (!grant || missing(window, request) <= 0)
+      return spend(window, request, signal);
+    // One caller of a key takes a block at a time, so callers that come
+    // together share it.
+    const turn = (turns.get(request.key) ?? Promise.resolve()).then(() =>
+      takeBlock(grant, request, signal),
+    );
+    turns.set(
+      request.key,
+      turn.catch(() => undefined),
+    );
+    return turn;
+  }
+
+  const reported = new Map<string, number>();
   return {
-    reserve(request, signal) {
-      const window = current(request.key);
-      if (!grant || missing(window, request) <= 0)
-        return spend(window, request, signal);
-      // One caller of a key takes a block at a time, so callers that come
-      // together share it.
-      const turn = (turns.get(request.key) ?? Promise.resolve()).then(() =>
-        takeBlock(grant, request, signal),
-      );
-      turns.set(
-        request.key,
-        turn.catch(() => undefined),
-      );
-      return turn;
+    async reserve(request, signal) {
+      const result = await reserve(request, signal);
+      if (result.ok || result.failure.code !== "budget-exhausted")
+        return result;
+      const { resetAtMs } = result.failure;
+      const { key: source } = request;
+      if (
+        onExhausted &&
+        resetAtMs !== null &&
+        reported.get(source) !== resetAtMs
+      ) {
+        reported.set(source, resetAtMs);
+        onExhausted({ source, retryAtMs: resetAtMs });
+      }
+      return result;
     },
     async settle(reservationId, settlement, signal) {
       const at = reservationId.lastIndexOf(" ");

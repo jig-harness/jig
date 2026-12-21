@@ -8,7 +8,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { connect } from "node:net";
+import { type AddressInfo, connect, createServer } from "node:net";
 import { once } from "node:events";
 import { dirname, join } from "node:path";
 import {
@@ -142,6 +142,24 @@ test("the installed Hub refuses an unreachable anchor", async () => {
   await withProgram(async ({ run }) => {
     run("provision");
     run("start", {}, "recovery-unavailable");
+  });
+}, 30000);
+
+test("a refusal checked after a crash does not depend on another process leaving the crashed Hub's ports alone", async () => {
+  await withProgram(async ({ config, run }) => {
+    run("provision");
+    // Another process took a port the crashed Hub held.
+    const taken = createServer();
+    taken.listen({ host: "127.0.0.1", port: 0 });
+    await once(taken, "listening");
+    try {
+      const { port } = taken.address() as AddressInfo;
+      config.listeners.webhooks = { hostname: "127.0.0.1", port };
+      run("start", {}, "recovery-unavailable");
+      run("start", {}, "listener-bind-failed");
+    } finally {
+      taken.close();
+    }
   });
 }, 30000);
 

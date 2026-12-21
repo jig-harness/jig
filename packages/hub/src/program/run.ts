@@ -35,6 +35,7 @@ import { connectSources } from "./sources.ts";
 import { mergeRepositories } from "./sources-config.ts";
 import { feedReads } from "../viewer/feed-reads.ts";
 import { publicationActions } from "../viewer/publication-actions.ts";
+import { rolloutStatusHandler } from "../viewer/rollout-status.ts";
 import { workDispatchActions } from "../viewer/work-dispatch.ts";
 import { workReadHandlers } from "../viewer/work-reads.ts";
 
@@ -169,6 +170,12 @@ async function serve(
           clock,
           fetch: (url, init) => fetch(url, init),
           onDefect,
+          onBudgetExhausted: ({ source, retryAtMs }) =>
+            logger.log({
+              level: "warn",
+              event: "hub.source-budget-exhausted",
+              fields: { source, retryAtMs },
+            }),
         })
       : undefined;
   const connectors = connectConnectors({
@@ -212,6 +219,7 @@ async function serve(
   const feed = feedReads(views);
   const viewReads = {
     ...workReadHandlers(views),
+    ...rolloutStatusHandler({ ...views, rollout }),
     ...feed.handlers,
     ...publicationActions({
       ...views,
@@ -433,6 +441,10 @@ export async function run(command: "start" | "provision", args: string[]) {
           family: { labels: ["repository", "tracker", "work"] },
           fault: "identifier",
           detail: "identifier",
+        },
+        "hub.source-budget-exhausted": {
+          source: "identifier",
+          retryAtMs: "finite",
         },
         "hub.measurement": {
           family: { labels: ["repository", "tracker", "work"] },

@@ -1,3 +1,8 @@
+import {
+  isProtectedPath,
+  protectionGlob,
+  protectionRule,
+} from "@jig/protocol/protected-paths";
 import { createHash } from "node:crypto";
 import type {
   MergeCheckSummary,
@@ -8,7 +13,15 @@ import type {
 import { globProblem, matchesGlob } from "../core/eligibility/glob.ts";
 import type { MergeFileEvidence, MergeReason } from "../core/pull-readiness.ts";
 
-const FIXED_PATHS = [".github/**", ".config/**", "CODEOWNERS", "**/hooks/**"];
+const FIXED_PATHS = [
+  ".github/**",
+  ".config/**",
+  "**/CODEOWNERS",
+  "**/hooks/**",
+  "**/.githooks/**",
+  "**/.husky/**",
+  "**/.lefthook/**",
+];
 const PATH_LIMIT = 50;
 
 export interface MergeControlsInput {
@@ -48,16 +61,27 @@ export function protectedPaths(files: MergeFileEvidence | undefined) {
     !files ||
     files.paths.length > 100_000 ||
     files.protectedGlobs.some(
-      (glob) => typeof glob !== "string" || globProblem(glob) !== null,
+      (glob) =>
+        typeof glob !== "string" ||
+        glob.startsWith("!!") ||
+        globProblem(protectionGlob(glob)) !== null,
     ) ||
     !files.paths.every(safePath)
   )
     return undefined;
-  const patterns = [...FIXED_PATHS, ...files.protectedGlobs];
+  const rules = files.protectedGlobs.map((glob) =>
+    protectionRule(glob, (pattern) => (path) => matchesGlob(path, pattern)),
+  );
+  const regular = new Set(files.regularPaths);
   const paths = [
     ...new Set(
       files.paths.filter((path) =>
-        patterns.some((glob) => matchesGlob(path, glob)),
+        isProtectedPath(
+          path,
+          FIXED_PATHS.some((glob) => matchesGlob(path, glob)),
+          regular.has(path),
+          rules,
+        ),
       ),
     ),
   ].sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)));

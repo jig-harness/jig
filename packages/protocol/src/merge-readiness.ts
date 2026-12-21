@@ -60,6 +60,7 @@ export const PULL_READINESS_QUERY = pullQuery(
     baseRef { target { oid ... on Commit {
       file(path: ".config/jig.yaml") { object { __typename ... on Blob { oid text isTruncated } } }
     } } }
+    headTreeRef: headRef { target { oid ... on Commit { tree { oid } } } }
     headRef { target { oid ... on Commit {
       statusCheckRollup {
         contexts(first: 100) {
@@ -97,8 +98,8 @@ const FIELDS = [
   "headRef",
 ] as const;
 
-/** `baseRef` carries the merge policy of the base branch, so both sides compare
- * the rules too. */
+/** `baseRef` carries the merge policy. `headTreeRef` supplies file modes to
+ * the Hub outside the shared fingerprint used by older publishers. */
 export function mergeReadFingerprint(pull: Readonly<Record<string, unknown>>) {
   return canonicalDigest(FIELDS.map((field) => pull[field] ?? null));
 }

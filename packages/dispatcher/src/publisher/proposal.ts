@@ -235,9 +235,9 @@ export function readRound(
     patch,
     replies: replies.map((reply) => ({
       ...reply,
-      // A thread that waits for a person, or was only answered, stays open.
+      // Older proposals can explicitly ask to leave a fixed thread open.
       resolve:
-        reply.resolve === true &&
+        reply.resolve !== false &&
         outcomes.get(reply.threadId)?.disposition === "fixed",
     })),
   };

@@ -1,3 +1,4 @@
+import { PULL_READINESS_QUERY } from "../../packages/protocol/src/merge-readiness.ts";
 import { strict as assert } from "node:assert";
 import { expect, test } from "bun:test";
 import { mergeGithub } from "../../packages/dispatcher/src/publisher/merge-github.ts";
@@ -185,12 +186,36 @@ test("no merge begins while the Hub is being replaced, and one under way goes on
   expect(await prepare("first")).toMatchObject(ok);
   expect(await signed(reserve)).toMatchObject({ status: 426 });
   expect(await hub.hub.abortHandover(operator)).toMatchObject(ok);
+  const openOf = (named: string) =>
+    hub.hub
+      .rolloutSnapshot()
+      ?.fleet.find((host) => host.enrollment.hostId === named)?.open;
+  const open = () => openOf(enrollment.hostId);
+  expect(open()).toBe(0);
+  // A host that sends a merge is not free to change its packages. One that did
+  // not get to it in time sends nothing.
+  await signed(reserve);
+  expect(open()).toBe(1);
+  scratch.advance(30_000);
+  expect(open()).toBe(0);
+  await keep(hub, scratch.clock.now(), { paths: ["src/widget.ts"] });
+  await signed(publisherPoll);
   const { payload } = await signed(reserve);
   const { reservation } = payload as { reservation: string };
+  expect(open()).toBe(1);
   expect(await prepare("second")).toMatchObject(ok);
   expect(
     await signed({ ...reserve, step: "consume", reservation }),
   ).toMatchObject({ status: 200 });
+  const { hostId } = await openHost(scratch, hub, "second").join();
+  expect([open(), openOf(hostId)]).toEqual([1, 0]);
+  await signed({
+    step: "settle",
+    requestId,
+    reservation,
+    outcome: { kind: "merged", mergeCommitSha: "c".repeat(40) },
+  });
+  expect(open()).toBe(0);
 });
 
 for (const lose of ["consume", "send"] as const) {
@@ -634,8 +659,16 @@ test("the governed parser and real publisher bind the same forge snapshot", asyn
     baseRef: { target: { oid: BASE, file: { object: policy } } },
     headRef: { target: { oid: HEAD, statusCheckRollup: null } },
   };
+  // The publisher's fixture keeps the earlier query response, without the tree.
+  const target = { ...clean.headRef.target, tree: { oid: "c".repeat(40) } };
+  const governed = {
+    ...clean,
+    ...(PULL_READINESS_QUERY.includes("headTreeRef:")
+      ? { headTreeRef: { target } }
+      : { headRef: { target } }),
+  };
   const { headers, signed } = await configuredPublisher(scratch, hub, [
-    clean,
+    governed,
     policy,
   ]);
   const requestId = await newWish(hub, headers, "forge-comparison");

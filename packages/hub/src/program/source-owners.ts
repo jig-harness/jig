@@ -96,6 +96,8 @@ export function byOwner(
         signal,
         openOnly,
       ),
+    readPulls: (repositoryId, targets, signal) =>
+      ofRepository(repositoryId).readPulls(repositoryId, targets, signal),
     openIssues: (repositoryId, cursor, signal) =>
       ofRepository(repositoryId).openIssues(repositoryId, cursor, signal),
     // Only a configured repository, under its own owner, is read, and with
