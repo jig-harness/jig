@@ -86,6 +86,7 @@ import {
   createSourceBindingCommands,
   type SourceBindingCommands,
 } from "./source-binding-commands.ts";
+import { sourceHealth } from "./source-health.ts";
 import {
   byOwner,
   forgeByOwner,
@@ -138,6 +139,8 @@ export interface SourceIntake {
   /** The operator's commands on the bindings this Hub keeps itself. */
   readonly bindings: SourceBindingCommands;
   readonly budgetHealth: ReturnType<typeof githubSourceBudget>["health"];
+  /** The held calls and the gaps of the sources of these repositories. */
+  readonly sourceHealth: ReturnType<typeof sourceHealth>;
   /** Cached visual icons of configured GitHub repositories, for browser feeds. */
   readonly repoIcons?: RepoIconStore | undefined;
   /** Start reading. The listeners must be open, so nothing runs for a Hub
@@ -761,6 +764,15 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
   return {
     webhook: createWebhookVerifier({ secrets, nowMs }),
     budgetHealth: githubBudget.health,
+    sourceHealth: sourceHealth({
+      config,
+      registry: governed.registry,
+      storage,
+      perOwner: [KEYS.registry, KEYS.github],
+      linear: KEYS.linear,
+      sources,
+      short: () => schedule?.short() ?? [],
+    }),
     repoIcons,
     followupThreads: githubReader?.followupThreads,
     ...(github === undefined

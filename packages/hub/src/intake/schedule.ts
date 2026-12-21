@@ -46,6 +46,9 @@ export interface SourceSchedule extends AsyncDisposable {
   rebind(): void;
   /** A connector listed a whole scope: ask about the rows it missed. */
   confirmMissing(scan: EnumeratedScan): void;
+  /** The sources that nothing is read from, because the last check did not find
+   * them served, and those that refused or put off their last listing. */
+  short(): readonly ConfiguredSource[];
 }
 
 /** Deliveries for one item within this time lead to one more read of it. */
@@ -95,6 +98,9 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
   );
   /** The sources no check has found served yet, with their next check. */
   const unbound = new Map(sources.map((source) => [source, 0]));
+  const refused = new Set<ConfiguredSource>();
+  /** The sources whose last listing by a lister came to nothing. */
+  const unlisted = new Map<IssueLister, Set<ConfiguredSource>>();
   const bindAlarm = wakeable(clock);
   /** The partitions that have their refresh loop. */
   const read = new Set<string>();
@@ -138,6 +144,8 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
             cause: answer.kind === "outside" ? "not-bound" : answer.cause,
           });
       });
+      if (unbound.has(source)) refused.add(source);
+      else refused.delete(source);
       checked.get(source)?.resolve();
     }
   }
@@ -220,6 +228,7 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
 
   /** List the open issues of a repository once. Answers how long to wait. */
   async function listOnce(
+    source: ConfiguredSource,
     lister: IssueLister,
     { partition, repositoryId }: { partition: string; repositoryId: string },
     interval: number,
@@ -227,7 +236,11 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
     const due = clock.monotonicMs() + interval;
     let hold = 0;
     await step(partition, async () => {
-      const { holdUntilAtMs } = await lister.list(repositoryId, signal);
+      const { holdUntilAtMs, short } = await lister.list(repositoryId, signal);
+      const behind = unlisted.get(lister) ?? new Set();
+      unlisted.set(lister, behind);
+      if (short) behind.add(source);
+      else behind.delete(source);
       if (holdUntilAtMs !== null) hold = holdUntilAtMs - options.nowMs();
     });
     return Math.min(Math.max(0, due - clock.monotonicMs(), hold), SCAN_MS);
@@ -253,7 +266,7 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
     while (!signal.aborted) {
       const wait = unbound.has(source)
         ? IDLE_MS
-        : await listOnce(lister, listed, interval);
+        : await listOnce(source, lister, listed, interval);
       await clock.sleep(wait, signal);
     }
   }
@@ -324,6 +337,9 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
       for (const source of unbound.keys()) unbound.set(source, 0);
       bindAlarm.wake();
     },
+    short: () => [
+      ...refused.union(new Set([...unlisted.values()].flatMap((s) => [...s]))),
+    ],
     async [Symbol.asyncDispose]() {
       stopping.abort();
       await Promise.all([running, confirming]);

@@ -1594,7 +1594,7 @@ told and does not end the wait.
 | Changes since a cursor | 2,000 that the viewer may see. More end the cursor with `cursor-expired`. |
 | Waiting polls | 8 for each viewer and 96 in all. |
 
-`inbox` is always empty, and `health` does not name degraded sources yet.
+`inbox` is always empty.
 
 #### Which items a viewer sees
 
@@ -3163,6 +3163,18 @@ Hub's request path through `governedCall` with
 [DNS pinning](../../GLOSSARY.md#dns-pinning), HTTPS-only port-443 checks,
 private/loopback/link-local/metadata IP blocking, no redirects, and live
 grant/repository/host re-verification immediately before encryption.
+
+A trusted front does not tell the Hub when it ends a person's access. A device
+subscribed through one therefore gets notices only for 7 days after the person
+last opened the dashboard on it. Set `"pushFrontTermDays"` (1 to 30) in the
+Hub configuration for another term; remove the field before you go back to a
+release that does not know it. If you end access only at the front, a notice
+can still arrive until that term has passed. It has fixed text without titles
+or repository content. To stop notices at once, also revoke the viewer here:
+
+```sh
+bun --no-env-file --no-install main.js revoke hub.json viewer front:alice@example.com
+```
 
 ## Slack notifications and [Socket Mode](../../GLOSSARY.md#socket-mode) chat bridge
 
