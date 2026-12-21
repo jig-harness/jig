@@ -16,7 +16,7 @@ import { digestOf } from "../publisher/proposal.ts";
 import { type PublisherSettings, tokenUse } from "../publisher/settings.ts";
 import type { Grant } from "./hub.ts";
 import { IssueIneligible } from "./issue.ts";
-import { pause, untilRead } from "./lease.ts";
+import { changedMeanwhile, pause, untilRead } from "./lease.ts";
 import type { Written } from "../publisher/tracker.ts";
 import { isPausedBy } from "./pause.ts";
 import { ProgramFailed } from "./process.ts";
@@ -201,12 +201,24 @@ async function performClaimWrite(
     );
     if (outcome.state === "refused" && linearRateRefusal(outcome.proof))
       throw new LinearRateLimited(retryAfterMs);
+    // It has waited for the read already, and does not start to wait anew.
+    if (changedMeanwhile(outcome) && !signal.aborted)
+      throw new ProgramFailed(
+        "The issue changed during the claim, or the Hub could not read it",
+      );
     if (isClaimed(outcome, effect.target.action)) return;
     await pause(RETRY_MS, signal);
   }
 }
 
 export class LinearClaimDeferred extends ProgramFailed {}
+
+/** How a pickup ends that costs no attempt, because its source kept it from
+ * starting an agent. */
+export function freeEnd(error: ProgramFailed) {
+  if (error instanceof LinearClaimDeferred) return "tracker-rate-limited";
+  return error instanceof IssueIneligible ? "source-ineligible" : undefined;
+}
 
 /** What a claim changed of its issue, so that it can be taken back. */
 export interface ClaimRecord {
@@ -233,6 +245,10 @@ export async function claimLinearIssue(options: ClaimOptions): Promise<void> {
   }
 }
 
+/** Why an attempt ends that keeps its lease until it gives it back. After any
+ * other end another attempt may already work on the issue. */
+const STILL_HELD = new Set<unknown>(["work-stopped", "host-shutdown"]);
+
 /** Take back what a claim wrote, unless somebody has changed the issue since.
  * The attempt still holds the issue, and its ledger admits one write of each
  * kind, so this one asks for no admission. It repeats nothing: whatever stops
@@ -241,7 +257,8 @@ export async function undoLinearClaim(
   settings: PublisherSettings,
   { workId }: Pick<Grant, "workId">,
   { before, claimed = {}, state, revision }: ClaimRecord,
-  mayWrite: boolean,
+  ended: AbortSignal,
+  why?: unknown,
 ): Promise<{ readonly state: string; readonly reason: string } | undefined> {
   const work = parseLinearWorkId(workId);
   const org = work && settings.linear?.[work.organizationId];
@@ -250,7 +267,10 @@ export async function undoLinearClaim(
     state: shown ?? "assigned",
     reason,
   });
-  if (!mayWrite) return left("The claim goes on with the next offer");
+  if (why instanceof LinearClaimDeferred)
+    return left("The claim goes on with the next offer");
+  if (ended.aborted && !STILL_HELD.has(ended.reason))
+    return left("The attempt no longer holds the issue");
   try {
     const client = linearClient(
       work.organizationId,

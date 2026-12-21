@@ -129,17 +129,37 @@ export function openAttempts(world: Awaited<ReturnType<typeof openE2eWorld>>) {
     } as never,
     shutdown.signal,
   );
+  async function newestOffer() {
+    const feed = await hub.feed(null, shutdown.signal);
+    const offer = feed.events.findLast((e) => e.kind === "work.offered");
+    if (offer?.kind !== "work.offered")
+      throw new HubFixtureError("No work was offered");
+    return offer.payload;
+  }
   return {
+    config,
+    linear: effects.linear,
+    /** Claim the newest offer at the Hub, and nothing more. */
+    async claimNewest() {
+      const offer = await newestOffer();
+      const { offerId, workId, evidenceRevision } = offer;
+      const { evaluationGeneration, grantRevision } = offer;
+      const grant = await hub.claim({
+        idempotencyKey: `claim-${offerId}`,
+        offerId,
+        workId,
+        expectedEvidenceRevision: evidenceRevision,
+        evaluationGeneration,
+        grantRevision,
+      });
+      return { offer, grant };
+    },
     events,
     shutdown,
     agentRan: () => existsSync(capture),
     /** Take the newest offer, and wait until its lease is given back. */
     async takeNewest() {
-      const feed = await hub.feed(null, shutdown.signal);
-      const offer = feed.events.findLast((e) => e.kind === "work.offered");
-      if (offer?.kind !== "work.offered")
-        throw new HubFixtureError("No work was offered");
-      const taken = await attempts.take(offer.payload);
+      const taken = await attempts.take(await newestOffer());
       if (typeof taken === "string") throw new HubFixtureError(taken);
       if ("reason" in taken) throw new HubFixtureError(taken.reason);
       await taken.ended;

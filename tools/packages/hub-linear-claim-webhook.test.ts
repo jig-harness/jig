@@ -2,10 +2,12 @@
 // still being claimed or launched. Linear announces each write at once and the
 // Hub reads the issue some time later, so the next write is asked for between
 // the two. What a person did in that time still stops the pickup.
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { drainSourceInvalidations } from "../../packages/hub/src/intake/drain.ts";
 import { trackerPartition } from "../../packages/hub/src/storage/index.ts";
+import { claimLinearIssue } from "../../packages/dispatcher/src/host/linear-claim.ts";
+import { readSettings } from "../../packages/dispatcher/src/publisher/settings.ts";
 import { linearClient } from "../../packages/dispatcher/src/publisher/linear.ts";
 import {
   LINEAR_WRITE_KEY_A,
@@ -247,6 +249,76 @@ test("a claim is not taken back over a change that came with Linear's answer to 
   expect(await undo()).toBe("undone");
   expect(issue).toMatchObject({ state: { id: "st-todo" }, assignee: null });
 });
+
+test("a claim ends when the Hub cannot read the issue for two minutes", async () => {
+  await using world = await openClaimWorld();
+  const { offer, grant } = await world.host.claimNewest();
+  let asked = 0;
+  let passedMs = 0;
+  const real = performance.now.bind(performance);
+  const clock = spyOn(performance, "now").mockImplementation(
+    () => real() + passedMs,
+  );
+  try {
+    await expect(
+      claimLinearIssue({
+        settings: readSettings(world.host.config.publisherFile),
+        offer,
+        grant,
+        ledger: {
+          async perform() {
+            asked += 1;
+            if (asked > 2) throw new Error("asked without end");
+            passedMs += 121_000;
+            return { state: "not-started", code: "hub-busy", reported: true };
+          },
+        },
+        now,
+        signal: new AbortController().signal,
+      }),
+    ).rejects.toThrow("could not read it");
+    expect(asked).toBe(1);
+  } finally {
+    clock.mockRestore();
+  }
+}, 60_000);
+
+test.each([
+  ["lease-lost", "In Progress"],
+  ["host-shutdown", "Todo"],
+])(
+  "a claim whose attempt ends with %s leaves the issue in %s",
+  async (reason, state) => {
+    await using world = await openClaimWorld();
+    const { offer, grant } = await world.host.claimNewest();
+    const { linear } = world.host;
+    const record = {};
+    const ended = new AbortController();
+    after(world, "claim-state", () => ended.abort(reason));
+    await expect(
+      linear?.claim(offer, grant, ended.signal, record),
+    ).rejects.toThrow("Stopped while claiming");
+    await linear?.undoClaim(grant, record, ended.signal);
+    expect(world.issue.state.name).toBe(state);
+  },
+  60_000,
+);
+
+test("a host that stops while its launch waits for a read costs no attempt", async () => {
+  await using world = await openClaimWorld();
+  after(world, "claim-assign", async () => {
+    await world.announce();
+    setTimeout(() => world.host.shutdown.abort(), 500);
+  });
+  await world.host.takeNewest();
+  expect(world.host.agentRan()).toBe(false);
+  expect(world.issue).toMatchObject({
+    state: { name: "Todo" },
+    assignee: null,
+  });
+  await world.pollLinear();
+  expect(world.remaining()).toBe(1);
+}, 60_000);
 
 describe("a claim that breaks off half done", () => {
   /** The Hub cannot read the issue again after the claim's first write. */

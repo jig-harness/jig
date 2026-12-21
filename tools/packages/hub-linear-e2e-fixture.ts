@@ -317,6 +317,16 @@ export function startStandInLinearServer(
     return "claim-state";
   }
 
+  /** Any user it does not know goes by its ID. */
+  function assigneeOf(org: OrgConfig, id: string | null) {
+    if (id === null) return null;
+    const { viewer } = org;
+    return {
+      id,
+      displayName: id === viewer.id ? viewer.displayName : id,
+    };
+  }
+
   async function handleIssueUpdate(
     org: OrgConfig,
     variables: Record<string, unknown>,
@@ -336,16 +346,7 @@ export function startStandInLinearServer(
       kind = outcome;
     }
     if (typeof input.assigneeId === "string" || input.assigneeId === null) {
-      found.assignee =
-        input.assigneeId === null
-          ? null
-          : {
-              id: input.assigneeId,
-              displayName:
-                input.assigneeId === org.viewer.id
-                  ? org.viewer.displayName
-                  : input.assigneeId,
-            };
+      found.assignee = assigneeOf(org, input.assigneeId);
       found.updatedAt = nextIso();
       mutations.assignUpdates += 1;
       kind = "claim-assign";

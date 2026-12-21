@@ -244,10 +244,16 @@ export function hostEffects(
             );
           }
         },
-        async undoClaim(grant, record, mayWrite) {
+        async undoClaim(grant, record, ended, why) {
           if (record.revision === undefined) return;
           const { workId, attempt } = grant;
-          const left = await undoLinearClaim(settings, grant, record, mayWrite);
+          const left = await undoLinearClaim(
+            settings,
+            grant,
+            record,
+            ended,
+            why,
+          );
           log(left ? "claim-left" : "claim-undone", {
             workId,
             attempt,
