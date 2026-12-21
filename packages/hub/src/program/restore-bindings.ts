@@ -6,13 +6,21 @@ import type { Fetch } from "../adapters/sources/http.ts";
 import { createRegistryApi } from "../adapters/sources/registry-api.ts";
 import type { HubClock } from "../core/clock.ts";
 import type { LogInput } from "../core/log-record.ts";
-import { sameTargetRepository } from "../core/source-bindings/mode-record.ts";
+import {
+  sameTargetRepository,
+  type TargetRepository,
+} from "../core/source-bindings/mode-record.ts";
 import type { SourceSubject } from "../core/source-bindings/subjects.ts";
-import { createBindingScope } from "../intake/index.ts";
+import type { ScopeAnswer } from "../intake/index.ts";
 import { Refusal } from "./failure.ts";
-import { bindings, governance, KEYS, targetRepositoryOf } from "./sources.ts";
+import { governance, KEYS, registriesOf, sourceScope } from "./sources.ts";
 import { registryApis } from "./source-owners.ts";
-import { configuredSubjects, type SourcesConfig } from "./sources-config.ts";
+import {
+  configuredSubjects,
+  inNamedRegistry,
+  type SourcesConfig,
+  targetRepositoryOf,
+} from "./sources-config.ts";
 
 export interface RestoreBindingsOptions {
   readonly config: SourcesConfig;
@@ -20,6 +28,9 @@ export interface RestoreBindingsOptions {
   readonly clock: HubClock;
   readonly fetch: Fetch;
   readonly log: (entry: LogInput) => void;
+  /** Whether the restored store will hold the binding of this source itself. The
+   * restore pauses its owner until the operator confirms it, so nothing is asked. */
+  readonly keptHere: (subject: SourceSubject) => boolean;
 }
 
 /** The refusals that come from not reading the registry at all, rather than
@@ -37,8 +48,21 @@ function nameOf({ github }: SourcesConfig, subject: SourceSubject): string {
   return owner && name ? `${owner}/${name}` : subject.repoId;
 }
 
-/** Verify every configured source and log each one that is refused. A source
- * that its registry does not bind here stays out, and the others go on. The
+/** Why a source stays out, or undefined for one that this Hub may work. */
+function refusalOf(
+  answer: ScopeAnswer,
+  target: TargetRepository | undefined,
+): string | undefined {
+  if (answer.kind === "outside") return "not-bound-to-this-hub";
+  if (answer.kind === "unavailable") return answer.cause;
+  return target === undefined ||
+    sameTargetRepository(answer.trackerBinding?.targetRepository, target)
+    ? undefined
+    : "target-repository-mismatch";
+}
+
+/** Verify every configured source that a registry binds and log each one that is
+ * refused. A source that its registry does not bind here stays out, and the others go on. The
  * restore stops if a registry could not be read. Returns the refused names. */
 export async function verifyBindings({
   config,
@@ -46,6 +70,7 @@ export async function verifyBindings({
   clock,
   fetch,
   log,
+  keptHere,
 }: RestoreBindingsOptions): Promise<readonly string[]> {
   const governed = governance({ config, clock });
   const registry = registryApis(config, KEYS.registry, (owner) =>
@@ -59,29 +84,23 @@ export async function verifyBindings({
       ...owner,
     }),
   );
-  const scope = createBindingScope({
-    registries: bindings(config, (owner) => registry(owner).api, clock.wallMs),
+  const scope = sourceScope({
+    config,
+    registries: registriesOf(
+      config,
+      (owner) => registry(owner).api,
+      clock.wallMs,
+    ),
     instanceId,
+    stored: () => undefined,
+    nowMs: clock.wallMs,
   });
   const refused: string[] = [];
   let unread = false;
   for (const subject of configuredSubjects(config)) {
+    if (!inNamedRegistry(config, subject) && keptHere(subject)) continue;
     const answer = await scope.check(subject);
-    const expectedTarget = targetRepositoryOf(config, subject);
-    let cause: string | undefined;
-    if (answer.kind === "served") {
-      if (
-        expectedTarget !== undefined &&
-        !sameTargetRepository(
-          answer.trackerBinding?.targetRepository,
-          expectedTarget,
-        )
-      )
-        cause = "target-repository-mismatch";
-    } else {
-      cause =
-        answer.kind === "outside" ? "not-bound-to-this-hub" : answer.cause;
-    }
+    const cause = refusalOf(answer, targetRepositoryOf(config, subject));
     if (cause === undefined) continue;
     const source = nameOf(config, subject);
     log({

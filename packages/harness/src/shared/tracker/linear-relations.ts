@@ -8,10 +8,12 @@
 import { assertMutationOk, record, ShapeError, str } from "./linear-shapes.ts";
 import type { Pager } from "./linear-queue.ts";
 import type { LinearTransport } from "./linear-transport.ts";
-import type {
-  IssueRelation,
-  Tracker,
+import {
+  type IssueRelation,
+  type Tracker,
+  TrackerRequestError,
 } from "../../../../../plugin/shared/tracker/port.ts";
+import { ISSUE_ID_QUERY, issueOrNull } from "./linear-issue-read.ts";
 import { checkRelation, checkUnrelation, refuseSameIssue } from "./requests.ts";
 
 const RELATIONS_QUERY = `
@@ -81,16 +83,23 @@ export interface RelationOptions {
   transport: LinearTransport;
   /** Every page of one connection (`linear.ts`'s `pageAll`). */
   pageAll: Pager;
-  /** The tracker's own id of an issue. */
-  issueId: (key: string, signal?: AbortSignal) => Promise<{ id: string }>;
 }
 
 /** The relation operations of a Linear tracker. */
 export function relationOperations({
   transport,
   pageAll,
-  issueId,
 }: RelationOptions): Pick<Tracker, "listRelations" | "relate" | "unrelate"> {
+  async function issueId(key: string, signal?: AbortSignal): Promise<string> {
+    const issue = await issueOrNull(transport, ISSUE_ID_QUERY, key, signal);
+    if (issue === null)
+      throw new TrackerRequestError(
+        "unresolved",
+        `issue ${key} does not exist in Linear, or is not visible`,
+      );
+    return str(issue.id, `issue ${key}.id`);
+  }
+
   /** The raw relation nodes of `key` in one direction. */
   const nodes = (
     key: string,
@@ -125,8 +134,8 @@ export function relationOperations({
 
     async relate(key, type, target, signal) {
       checkRelation(key, type, target);
-      const id = (await issueId(key, signal)).id;
-      const relatedIssueId = (await issueId(target, signal)).id;
+      const id = await issueId(key, signal);
+      const relatedIssueId = await issueId(target, signal);
       const input = { issueId: id, relatedIssueId, type };
       const data = await transport(RELATE_MUTATION, { input }, signal);
       assertMutationOk(
@@ -137,8 +146,8 @@ export function relationOperations({
 
     async unrelate(key, type, target, signal) {
       checkUnrelation(key, type, target);
-      const own = (await issueId(key, signal)).id;
-      const relatedIssueId = (await issueId(target, signal)).id;
+      const own = await issueId(key, signal);
+      const relatedIssueId = await issueId(target, signal);
       refuseSameIssue([own, relatedIssueId], key, target, key);
       const where = `relations of ${key}`;
       const held = (

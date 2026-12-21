@@ -1,5 +1,7 @@
-// Scope: `bind-source` CLI command for the installed Hub: binds, lists,
-// checks, and removes Linear team source bindings in the authority registry.
+// Scope: `bind-source` CLI command for the installed Hub. Bindings that no named
+// registry holds are changed by the running Hub, which keeps them itself. For
+// the others it binds, lists, checks, and removes Linear team source bindings
+// in the authority registry.
 // Checks organization, team, configured states, and repository mapping with
 // the Linear read key before writing, supports --dry-run, is idempotent, and
 // never prints a key or token.
@@ -15,6 +17,7 @@ import {
   type SourceBindings,
 } from "../core/source-bindings/service.ts";
 import type { SourceSubject } from "../core/source-bindings/subjects.ts";
+import { administer } from "./administration-cli.ts";
 import { type ProvisionConfig, readConfig } from "./config.ts";
 import { Refusal } from "./failure.ts";
 import {
@@ -22,7 +25,8 @@ import {
   registryTokenFile,
   type SourcesConfig,
 } from "./sources-config.ts";
-import { bindings } from "./sources.ts";
+import { registriesOf } from "./sources.ts";
+import { asksRunningHub } from "./bind-source-route.ts";
 import {
   BindSourceError,
   createBindGitHubApi,
@@ -47,13 +51,19 @@ import {
   printRemovePlan,
 } from "./bind-source-preview.ts";
 
-const ACTIONS = ["bind", "list", "check", "remove"] as const;
+const ACTIONS = ["bind", "list", "check", "remove", "confirm"] as const;
 type Action = (typeof ACTIONS)[number];
 
 const HUB_OFFER_LIMITATIONS =
   "The running Hub also checks stops, holds, running work, limits, and host readiness, so it may offer fewer issues.";
 
-const USAGE = `Usage: bind-source <hub.json> <bind|list|check|remove> [args...] [--publisher <file>] [--registry-token <file>] [--claim-state <state>] [--settle-state <state>] [--claim-assignee <viewer|id>] [--dry-run] [--drained] [--json] [--help]
+const USAGE = `Usage: bind-source <hub.json> <bind|remove> <owner/repo or team ID>
+       bind-source <hub.json> list
+       bind-source <hub.json> confirm <owner>
+These ask the running Hub, which keeps the bindings of an owner without a registry.
+
+For a Linear team whose organization has a named registry:
+       bind-source <hub.json> <bind|list|check|remove> [args...] [--publisher <file>] [--registry-token <file>] [--claim-state <state>] [--settle-state <state>] [--claim-assignee <viewer|id>] [--dry-run] [--drained] [--json] [--help]
 
 check reports matches in Linear right now using read-only queries.
 ${HUB_OFFER_LIMITATIONS}`;
@@ -244,7 +254,8 @@ function registryFor(
     }
     return existing;
   };
-  const service = bindings(sources, apiOf, nowMs).find((entry) =>
+  const { named, conventional } = registriesOf(sources, apiOf, nowMs);
+  const service = [...named, ...conventional.values()].find((entry) =>
     entry.covers(subject),
   );
   if (!service) throw missingRegistryError(subject);
@@ -936,7 +947,14 @@ export async function runBindSource(args: readonly string[]): Promise<void> {
     const cli = parseCli(args);
     if (!cli) return;
     const { config, sources } = loadHubConfig(cli.configFile);
-    if (cli.action === "bind") await handleBind(cli, config, sources, nowMs);
+    if (cli.action === "confirm" || asksRunningHub(cli, args, sources))
+      await administer("bind-source", [
+        cli.configFile,
+        cli.action,
+        ...cli.positionals,
+      ]);
+    else if (cli.action === "bind")
+      await handleBind(cli, config, sources, nowMs);
     else if (cli.action === "remove")
       await handleRemove(cli, config, sources, nowMs);
     else if (cli.action === "list")

@@ -46,6 +46,7 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
           "tools/packages/first-run.test.ts": [
             "take an issue from dispatch to one draft pull request, and then the next issue",
             "do nothing twice when the Hub, the dispatcher or the harness is killed",
+            "a result that waits for approval outlives a restart of the dispatcher",
             "outlive every token while a timer renews them, and wait when none does",
             "claim and publish from the configured base after it changes",
           ],

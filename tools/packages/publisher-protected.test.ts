@@ -3,9 +3,19 @@
 // branch's policy protects; then it waits for the owner's approval.
 import { expect, test } from "bun:test";
 import { strict as assert } from "node:assert";
-import { mkdirSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
+import type {
+  EffectTry,
+  Step,
+} from "../../packages/dispatcher/src/effects/journal.ts";
 import { effectDigest } from "../../packages/protocol/src/effect-journal.ts";
 import {
   BRANCH,
@@ -360,4 +370,88 @@ test("a restart after the push of an unasked pickup opens its draft", async () =
     ),
   ).toEqual({ state: "published", pullRequest: 41 });
   expect(host.forge.pulls).toMatchObject([{ draft: true, head: BRANCH }]);
+});
+
+test("only a result that the Hub has heard of can wait for the next process", async () => {
+  await using host = publisherScratch();
+  const request = host.request(host.propose(host.patch()));
+  const unheard = host.start({
+    report: () => {
+      throw new Killed();
+    },
+  });
+  await expect(unheard.publish(request)).rejects.toThrow(Killed);
+  expect(host.start().canResume(request, [])).toBe(false);
+
+  // Nor can one that needs nobody's approval.
+  await using open = publisherScratch();
+  const free = withPolicy(open, protecting(""));
+  const silent = open.start({
+    report: () => {
+      throw new Killed();
+    },
+  });
+  await expect(silent.publish(free)).rejects.toThrow(Killed);
+  expect(open.start().canResume(free, [])).toBe(false);
+
+  // The Hub hears of it, and this process ends while the owner is asked.
+  host.onWait(() => {
+    throw new Killed();
+  });
+  await expect(host.start().publish(request)).rejects.toThrow(Killed);
+  const { id } = JSON.parse(host.cli("proposals").stdout);
+  expect(host.start().canResume(request, [])).toBe(true);
+  host.onWait(() => expectSpawnExit(host.cli("approve", id), 0));
+  expect(
+    await host.start().resume(
+      request,
+      () => [],
+      async () => undefined,
+    ),
+  ).toEqual({ state: "published", pullRequest: 41 });
+  expect(host.effects.effects.map(({ effectKind }) => effectKind)).toEqual([
+    "git.push",
+    "forge.write",
+  ]);
+});
+
+test("a push that was never handed over leaves its result to the next process", async () => {
+  await using host = publisherScratch();
+  const request = host.request(host.propose(host.patch()));
+  host.onWait(() => {
+    throw new Killed();
+  });
+  await expect(host.start().publish(request)).rejects.toThrow(Killed);
+  const tried = (step: Step) =>
+    [
+      { step, request: { effectKind: "git.push", target: {} } },
+    ] as unknown as EffectTry[];
+  const next = host.start();
+  for (const step of [
+    "reserving",
+    "reserved",
+    "consuming",
+    "not-started",
+  ] as const)
+    expect(next.canResume(request, tried(step))).toBe(true);
+  for (const step of ["handed-over", "uncertain", "applied"] as const)
+    expect(next.canResume(request, tried(step))).toBe(false);
+});
+
+test("a result whose record is cut short ends alone and not its host", async () => {
+  await using host = publisherScratch();
+  const request = host.request(host.propose(host.patch()));
+  host.onWait(() => {
+    throw new Killed();
+  });
+  await expect(host.start().publish(request)).rejects.toThrow(Killed);
+  const [record] = new Bun.Glob(
+    "publisher/publications/*/prepared.json",
+  ).scanSync(host.state);
+  assert(record);
+  const path = join(host.state, record);
+  writeFileSync(path, readFileSync(path, "utf8").slice(0, 80));
+  const next = host.start();
+  expect(next.canResume(request, [])).toBe(false);
+  expect(() => next.over(request.claim)).not.toThrow();
 });

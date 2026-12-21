@@ -59,7 +59,9 @@ The plugin keeps its own line (`v`) and lives in `plugin/`. Nothing in
 - Each consumer builds a self-contained artifact in `dist/`: one bundle
   (`main.js`, with the protocol inlined) and a manifest (`package.json`) with
   no scripts and no dependencies. The app also builds `favicon.svg`,
-  `relay.html`, `relay.js`, `styles.css`, its font (`manrope.ttf`) and the
+  `apple-touch-icon.png`, `icon-192.png`, `icon-512.png`,
+  `icon-maskable-512.png`, `manifest.webmanifest`, `relay.html`, `relay.js`,
+  `styles.css`, `sw.js`, its font (`manrope.ttf`) and the
   licences of the font and icons (`license.third-party.txt`) for the Hub to serve together on the viewer origin. Run
   `bun run --cwd packages/app build` from the repository root to produce
   them. Only those browser files belong on the viewer origin. Keep `main.js`
@@ -694,7 +696,12 @@ program that is not the tested one is named on standard error and does not stop
 a local run; it would stop managed work.
 
 **What is proven.** The run starts only when every repository it can name
-beforehand is proven not to be managed by a hub:
+beforehand is proven not to be managed by a hub. The proof reads the owner's
+[registry](../GLOSSARY.md#binding-registry). A hub that keeps its
+[bindings in its own store](hub/README.md#binding-a-source) cannot be seen from
+here: in the repository of a personal account the run then starts, so do not run
+one on an issue that hub may pick up. In an organization's repository without a
+registry the run is refused. What is proven:
 
 - every remote of the checkout, for fetching and for publishing, as git
   rewrites its address, and every remote a branch names by address;

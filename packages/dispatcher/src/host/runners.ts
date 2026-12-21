@@ -1,15 +1,24 @@
 // Scope: whether a runner can work now. One whose account has reached its limit
 // or whose sign-in failed is passed over until it may work again, so that no
 // attempt is spent on it. The reason goes to the log and to the Hub.
-import { readFileSync, statSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { HostClock } from "@jig/protocol/hub-client";
 import type { HostConfig, Runner } from "./config.ts";
 import type { Answer } from "./harness.ts";
-import { ProgramFailed, runTool } from "./process.ts";
+import { ProgramFailed, runTool, ToolFailed } from "./process.ts";
+import {
+  DEFAULT_LIMIT_MS,
+  type Look,
+  outsideLimit,
+  quotaSignIn,
+  reserveReached,
+  sharedQuota,
+} from "./quotas.ts";
 
 /** How long a runner is passed over when nobody said until when. */
-const UNKNOWN_MS = 3_600_000;
+const UNKNOWN_MS = DEFAULT_LIMIT_MS;
 /** The shortest time, also for a limit that says it is over already. */
 const SHORTEST_MS = 60_000;
 /** And the longest, whatever time was named. */
@@ -138,12 +147,6 @@ function providerKeySignIn(file: string, baseUrl: string): Env {
   };
 }
 
-interface Look {
-  readonly state: string;
-  readonly resetsAtMs: number | null;
-  readonly reason: string;
-}
-
 const isLook = (value: unknown): value is Look => {
   const { schema, state, resetsAtMs, reason } = (value ?? {}) as Record<
     string,
@@ -158,7 +161,8 @@ const isLook = (value: unknown): value is Look => {
 };
 
 export interface RunnersOptions {
-  readonly config: Pick<HostConfig, "harness" | "runners">;
+  readonly config: Pick<HostConfig, "harness" | "runners"> &
+    Partial<Pick<HostConfig, "state" | "instance">>;
   /** The sign-in the unit holds for Claude Code. */
   readonly unitSignIn: Env;
   /** What every harness is given besides its sign-in. */
@@ -171,20 +175,23 @@ export interface RunnersOptions {
 
 export function openRunners(options: RunnersOptions) {
   const { config, unitSignIn, forEvery = {}, clock, log, changed } = options;
+  const shared = sharedQuota(clock);
   const skips = new Map<Runner, Skip & { readonly stamp: string }>();
 
-  const tell = () =>
-    changed([...skips.values()].map(({ stamp: _, ...skip }) => skip));
+  const skippedRunners = () =>
+    [...skips.values()].map(({ stamp: _, ...skip }) => skip);
+  const tell = () => changed(skippedRunners());
 
   function skip(
     runner: Runner,
     why: Skip["why"],
     reason: string,
     resetsAtMs = clock.now() + UNKNOWN_MS,
+    shortestMs = SHORTEST_MS,
   ) {
     const nowMs = clock.now();
     const untilMs = Math.ceil(
-      Math.min(Math.max(resetsAtMs, nowMs + SHORTEST_MS), nowMs + LONGEST_MS),
+      Math.min(Math.max(resetsAtMs, nowMs + shortestMs), nowMs + LONGEST_MS),
     );
     const { name } = runner;
     const stamp = stampOf(runner, unitSignIn);
@@ -209,25 +216,83 @@ export function openRunners(options: RunnersOptions) {
     return true;
   }
 
-  /** What the harness can tell of the account without an agent. An older one
-   * has no such command, and no answer stands in no attempt's way. */
+  function canLaunch(runner: Runner): boolean {
+    const usable = isUsable(runner);
+    const skipped = skips.get(runner);
+    const { state, instance } = config;
+    const external =
+      state && instance ? outsideLimit({ state, instance }, runner) : undefined;
+    if (external === undefined || external <= clock.now()) return usable;
+    if (external > (skipped?.untilMs ?? 0))
+      skip(
+        runner,
+        "limit",
+        "An outside consumer reported the account limit",
+        external,
+        0,
+      );
+    return false;
+  }
+
+  const limitsFailures = new Set<Runner>();
+  function limitsUnavailable(runner: Runner, reason: string) {
+    if (limitsFailures.has(runner)) return;
+    limitsFailures.add(runner);
+    log("runner-limits-unavailable", { runner: runner.name, reason });
+  }
+
+  /** Ask the harness without an agent, from a directory outside its installation. */
   async function look(
     runner: Runner,
     env: Env,
     signal: AbortSignal,
   ): Promise<Look | undefined> {
+    let cwd: string;
+    try {
+      cwd = mkdtempSync(join(tmpdir(), "jig-limits-"));
+    } catch (error) {
+      limitsUnavailable(runner, String(error));
+      return undefined;
+    }
     try {
       const { program } = config.harness;
-      const limits = { signal, timeoutMs: LOOK_MS, env };
+      const limits = { cwd, signal, timeoutMs: LOOK_MS, env };
       const said: unknown = JSON.parse(
         await runTool(program, ["limits", runner.kind], limits),
       );
-      return isLook(said) ? said : undefined;
+      if (isLook(said)) {
+        limitsFailures.delete(runner);
+        return said;
+      }
+      limitsUnavailable(
+        runner,
+        "The harness returned an invalid limits answer",
+      );
     } catch (error) {
-      if (error instanceof ProgramFailed || error instanceof SyntaxError)
-        return undefined;
-      throw error;
+      if (error instanceof ToolFailed) {
+        const lacksCommand =
+          error.exit?.code === 2 &&
+          error.exit.stderr.endsWith(
+            "Error: Unexpected option or subcommand: `limits`.",
+          );
+        if (!lacksCommand && !signal.aborted)
+          limitsUnavailable(runner, error.message);
+      } else if (error instanceof SyntaxError) {
+        limitsUnavailable(
+          runner,
+          "The harness returned invalid JSON for limits",
+        );
+      } else {
+        throw error;
+      }
+    } finally {
+      try {
+        rmSync(cwd, { force: true, recursive: true });
+      } catch {
+        // A leftover in the temporary directory stands in no attempt's way.
+      }
     }
+    return undefined;
   }
 
   const singleVar = (name: string, value: string | undefined): Env =>
@@ -270,25 +335,76 @@ export function openRunners(options: RunnersOptions) {
     }
   }
 
+  const unread = new Set<Runner>();
+  /** Whether nobody can tell how near the runner's reserve is, for hours maybe:
+   * its quota sign-in has ended or cannot be read. */
+  function isUnread(runner: Runner): boolean {
+    const { name, quotaSource, reserve } = runner;
+    if (!reserve || !quotaSource) return false;
+    if (quotaSignIn(quotaSource, clock.now())) {
+      unread.delete(runner);
+      return false;
+    }
+    if (!unread.has(runner)) {
+      unread.add(runner);
+      log("quota-unread", {
+        runner: name,
+        reason: "The quota sign-in has ended or cannot be read",
+      });
+    }
+    return true;
+  }
+
+  async function seeLimits(runner: Runner, env: Env, signal: AbortSignal) {
+    if (runner.quotaSource) {
+      return shared(runner, () => {
+        const token = quotaSignIn(runner.quotaSource ?? "", clock.now());
+        if (!token) return Promise.resolve(undefined);
+        return look(
+          runner,
+          {
+            [CLAUDE_SIGN_IN]: token,
+            ANTHROPIC_API_KEY: "",
+            ANTHROPIC_AUTH_TOKEN: "",
+            ANTHROPIC_BASE_URL: "",
+          },
+          signal,
+        );
+      });
+    }
+    return runner.reserve
+      ? shared(runner, () => look(runner, env, signal))
+      : look(runner, env, signal);
+  }
+
   return {
     isUsable,
+    isUnread,
+    canLaunch,
+    skippedRunners,
 
     /** Say of each runner whose time has come that it is back. The Hub offers
      * nothing to a host without one, so no offer would make it look. */
     lookAgain() {
-      for (const runner of skips.keys()) isUsable(runner);
+      for (const runner of config.runners) canLaunch(runner);
     },
 
     /** The runner's sign-in for one harness, or undefined when the runner
      * cannot work now and is passed over from here. */
     async ready(runner: Runner, signal: AbortSignal): Promise<Env | undefined> {
-      if (!isUsable(runner)) return undefined;
+      if (!canLaunch(runner)) return undefined;
       const signIn = envOf(runner);
       const env = signIn && { ...signIn, ...forEvery };
       if (!env) return undefined;
-      const seen = await look(runner, env, signal);
+      const seen = await seeLimits(runner, env, signal);
+      if (!canLaunch(runner)) return undefined;
+      const reserve = seen && reserveReached(seen, runner.reserve, clock.now());
+      if (reserve) {
+        skip(runner, "limit", reserve.reason, reserve.resetsAtMs, 0);
+        return undefined;
+      }
       const why = seen && WHY[seen.state];
-      if (!why) return env;
+      if (!why || (runner.quotaSource && why === "sign-in")) return env;
       skip(runner, why, seen.reason, seen.resetsAtMs ?? undefined);
       return undefined;
     },

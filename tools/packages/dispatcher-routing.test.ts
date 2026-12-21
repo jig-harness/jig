@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -135,6 +135,17 @@ test.each([
   ["stageCaps", { stageCaps: { steward: 1 } }],
   ["repair", { stageCaps: { repair: 0 } }],
   ["repair", { stageCaps: { repair: 3 } }],
+  ["reserve", { reserve: { weekly: 101 } }],
+  ["monthly", { reserve: { monthly: 10 } }],
+  ["quotaSource", { quotaSource: "profile" }],
+  [
+    "quotaSource",
+    {
+      quotaSource: "/srv/profile",
+      baseUrl: "https://provider.example/v1",
+      signIn: "/srv/key",
+    },
+  ],
 ])("a wrong %s is refused at start by its name: %j", (name, fields) => {
   expect(() => hostOf([written(fields)])).toThrow(name);
 });
@@ -192,3 +203,47 @@ test("why nobody takes the work fits in Work, what may pass first", () => {
     "No runner is available for repair because provider is temporarily unavailable",
   );
 });
+
+test("a runner whose reserve cannot be read is taken only when no other can be", () => {
+  const seats = openSeats(
+    {
+      runners: [runner("shared", { slots: 2 }), runner("own", { slots: 1 })],
+      limit: 3,
+    },
+    () => true,
+    () => undefined,
+    undefined,
+    ({ name }) => name === "shared",
+  );
+  const take = (name?: string) => seats.take(name, { stage: "repair" });
+  expect(take()?.runner().name).toBe("own");
+  expect(take()?.runner().name).toBe("shared");
+  expect(take("shared")?.runner().name).toBe("shared");
+});
+
+test.each(["{", "null", '{"a":"5","b":null}'])(
+  "turns that cannot be read start anew: %s",
+  (text) => {
+    const state = mkdtempSync(join(tmpdir(), "jig-runner-turns-"));
+    try {
+      const file = join(state, "turns.json");
+      writeFileSync(file, text);
+      const runners = [runner("a", { weight: 2 }), runner("b", { weight: 1 })];
+      const seats = openSeats(
+        { runners, limit: 1 },
+        () => true,
+        () => undefined,
+        file,
+      );
+      const names = Array.from({ length: 3 }, () => {
+        const seat = seats.take();
+        seat?.started();
+        seat?.leave();
+        return seat?.runner().name;
+      });
+      expect(names).toEqual(["a", "b", "a"]);
+    } finally {
+      rmSync(state, { recursive: true, force: true });
+    }
+  },
+);

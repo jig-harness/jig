@@ -24,6 +24,7 @@ export interface ListedIssue {
   readonly updatedAtMs: number;
   /** All its labels, or null when the source did not list them all. */
   readonly labels: readonly string[] | null;
+  readonly priority?: number | null;
 }
 
 export interface IssueListing {
@@ -76,7 +77,7 @@ export function sourceListingOperations(db: Queries) {
       /** State and labels can change within the same source timestamp. */
       const changedFacts = (
         target: string,
-        labels: readonly string[] | null,
+        { labels, priority }: ListedIssue,
       ): boolean => {
         const item = items.sourceItem(p, target);
         if (!item || item.evidenceRevision > since) return false;
@@ -93,6 +94,7 @@ export function sourceListingOperations(db: Queries) {
             latestGap(db, { partition: p, target })?.open)
         )
           return true;
+        if (priority !== undefined && priority !== item.priority) return true;
         const { issueLabels } = item.families;
         return (
           !!issueLabels &&
@@ -110,7 +112,7 @@ export function sourceListingOperations(db: Queries) {
           const known = confirmedUpdate(db, p, target);
           return known === undefined ||
             known < issue.updatedAtMs ||
-            changedFacts(target, issue.labels)
+            changedFacts(target, issue)
             ? [target]
             : [];
         });

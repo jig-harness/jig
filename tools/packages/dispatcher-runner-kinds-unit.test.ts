@@ -13,6 +13,7 @@ import {
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import {
   parseHostConfig,
   type Runner,
@@ -78,6 +79,112 @@ describe("runner kinds sign-in isolation and skip recovery", () => {
     signIn: codexHome,
   };
   const claude: Runner = { ...RUNNER, name: "claude", kind: "claude" };
+
+  test.each([
+    [
+      "echo 'jig: version-incompatible: the installation record is inside the current working directory' >&2; exit 4",
+      "version-incompatible",
+    ],
+    [
+      "echo 'Usage: jig --help' >&2; echo 'Error: Unexpected option or subcommand: `limits`.' >&2; exit 2",
+      null,
+    ],
+    ["echo '{'", "invalid JSON"],
+  ])(
+    "logs a failed limits look once per runner and leaves it usable (%s)",
+    async (said, reason) => {
+      const events: { event: string; details: object | undefined }[] = [];
+      const runners = openRunners({
+        config: { harness: harness(said), runners: [codex, claude] },
+        unitSignIn: {},
+        clock,
+        log: (event, details) => events.push({ event, details }),
+        changed: () => undefined,
+      });
+      expect(await runners.ready(codex, signal)).toEqual({
+        CODEX_HOME: codexHome,
+      });
+      expect(await runners.ready(codex, signal)).toBeDefined();
+      expect(await runners.ready(claude, signal)).toBeDefined();
+      expect(
+        events.map(({ event, details }) => ({ event, ...details })),
+      ).toEqual(
+        reason === null
+          ? []
+          : ["codex", "claude"].map((runner) => ({
+              event: "runner-limits-unavailable",
+              runner,
+              reason: expect.stringContaining(reason),
+            })),
+      );
+    },
+  );
+
+  test("goes on without a limits look when no temporary directory can be made", async () => {
+    const module = join(
+      import.meta.dir,
+      "../../packages/dispatcher/src/host/runners.ts",
+    );
+    const child = Bun.spawn(
+      [
+        process.execPath,
+        "-e",
+        `const { openRunners } = await import(${JSON.stringify(module)});
+        const runner = ${JSON.stringify(codex)};
+        const runners = openRunners({
+          config: { harness: { program: "/bin/true" }, runners: [runner] },
+          unitSignIn: {},
+          clock: { now: () => 0 },
+          log: (event, details) => console.log(event, details.reason),
+          changed: () => undefined,
+        });
+        for (let look = 0; look < 2; look += 1)
+          if (!(await runners.ready(runner, new AbortController().signal)))
+            throw new Error("passed over");`,
+      ],
+      {
+        env: { ...process.env, TMPDIR: join(scratch, "no-such-directory") },
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    const [stdout, stderr, exitCode] = await Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+      child.exited,
+    ]);
+    expectSpawnExit({ exitCode, stdout, stderr }, 0, "two looks");
+    expect(stdout.trim().split("\n")).toEqual([
+      expect.stringMatching(/^runner-limits-unavailable .*ENOENT/),
+    ]);
+  });
+
+  test("logs a failed limits look again after one that answered", async () => {
+    const events: string[] = [];
+    const works = join(scratch, "limits-work");
+    const runners = openRunners({
+      config: {
+        harness: harness(`[ -e '${works}' ] || exit 4; ${limits("ok", null)}`),
+        runners: [codex],
+      },
+      unitSignIn: {},
+      clock,
+      log: (event) => events.push(event),
+      changed: () => undefined,
+    });
+    const look = () => runners.ready(codex, signal);
+    expect(await look()).toBeDefined();
+    writeFileSync(works, "");
+    expect(await look()).toBeDefined();
+    expect(events).toEqual(["runner-limits-unavailable"]);
+    rmSync(works);
+    expect(await look()).toBeDefined();
+    expect(await look()).toBeDefined();
+    expect(events).toEqual([
+      "runner-limits-unavailable",
+      "runner-limits-unavailable",
+    ]);
+  });
 
   test("isolates Antigravity sign-in, accepts unknown limits, and recovers when its token file changes", async () => {
     const agyHome = join(scratch, "agy-home");
