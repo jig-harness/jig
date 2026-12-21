@@ -1235,6 +1235,7 @@ changes nothing. A refusal records nothing and names the reason:
 | `base-branch`, `other-base` | Its branch is one that other work is merged into, or it goes into another branch than the [managed one](#configuring-the-sources). |
 | `own-pull` | An attempt opened it, so the Hub looks after it already. |
 | `several-issues`, `issue-unknown` | More than one issue may be behind it, or the Hub knows no issue in this repository by the name you gave. |
+| `issues-unread` | GitHub did not list everything that it closes. Name the issue with `--issue`. |
 | `already-claimed`, `publication-unsettled` | A host works on it or on its issue, or nobody knows how an earlier write for one of them ended. |
 | `earlier-line-driven` | An earlier dispatcher drives it, or its record of that cannot be read. Stop that drive first. |
 | `earlier-line-asked` | The label `drive` or `rearm` asks an earlier dispatcher to drive it. |
@@ -1262,8 +1263,12 @@ before you hand its pull requests over. It does not know what the Hub took over,
 and could start a drive or a second follow-up. The Hub reads its
 records on the pull request at the takeover, before each offer, and once more
 right before a push or a follow-up. While one of its drives runs, the Hub
-neither offers nor pushes. A follow-up that it claimed is never done again,
-however it ended. After a drive that stopped without saying so, the Hub waits
+neither offers nor pushes, and nobody can merge the pull request from the
+dashboard. A follow-up that it claimed is never done again,
+however it ended. The mark of a follow-up counts only from the owner, a member
+or a collaborator of the repository, or from an app. With such a mark from
+anybody else, the Hub leaves the follow-up to a person; delete that comment to
+let the Hub do it. After a drive that stopped without saying so, the Hub waits
 until the drive's own time limit has passed, at most four hours.
 
 A host needs this release to get such work, and the Hub offers it to no other. To

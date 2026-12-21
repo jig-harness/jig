@@ -55,6 +55,7 @@ export type TakeoverRefusal =
   | "own-pull"
   | "issue-unknown"
   | "several-issues"
+  | "issues-unread"
   | "already-claimed"
   | "publication-unsettled"
   | `earlier-line-${EarlierLineHold}`;
@@ -86,17 +87,16 @@ function issuesStated(
   db: Queries,
   { partition, item, title }: SourceItemView,
   branch: string,
-  repositoryId: string,
+  { forgeId, repositoryId }: TakeoverTerms,
 ): readonly string[] {
-  const { sourceItem } = sourceItemOperations(db);
-  const closed = itemLinks(db, partition, item).flatMap((link) => {
-    const { peer, relation, direction } = link;
-    return relation === "closes" &&
-      direction !== "incoming" &&
-      sourceItem(peer.partition, peer.item)?.repositoryId === repositoryId
-      ? (workIdOf(peer) ?? [])
-      : [];
-  });
+  // The ID names the repository, so the Hub need not have read the issue yet.
+  const closed = itemLinks(db, partition, item)
+    .filter(
+      ({ relation, direction }) =>
+        relation === "closes" && direction !== "incoming",
+    )
+    .flatMap(({ peer }) => workIdOf(peer) ?? [])
+    .filter((id) => id.startsWith(`issue:${forgeId}:${repositoryId}:`));
   const keys = `${title ?? ""} ${branch}`.match(KEYS) ?? [];
   return [
     ...new Set([
@@ -120,9 +120,12 @@ function issueBehind(
   if (named === undefined && taken) return { issue: taken.issue };
   const issues =
     named === undefined
-      ? issuesStated(db, item, branch, repositoryId)
+      ? issuesStated(db, item, branch, terms)
       : issuesNamed(db, repositoryId, named);
   if (issues.length > 1) return { refused: "several-issues", issues };
+  // A cut list of what it closes may leave the issue out.
+  if (named === undefined && item.families.comparison?.coverage !== "complete")
+    return { refused: "issues-unread" };
   const [issue] = issues;
   if (issue !== undefined) return { issue };
   return named === undefined
@@ -191,8 +194,12 @@ function unowned(
   if (first(tx, sql`SELECT 1 FROM effect AS e WHERE ${opensPull(workId)}`))
     return answer({ refused: "own-pull" });
   const facts = readinessFacts(tx, item, nowMs);
+  const { pullLabels, comparison } = item.families;
   // Without all its labels nobody knows what it waits for.
-  return facts && item.families.pullLabels
+  return facts &&
+    pullLabels &&
+    comparison &&
+    pullLabels.revision >= comparison.revision
     ? { item, facts }
     : refuse("stale-evidence");
 }

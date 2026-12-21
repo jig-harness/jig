@@ -43,6 +43,8 @@ const REFUSALS: Record<TakeoverRefusal, string> = {
   "issue-unknown":
     "the Hub knows no such issue in the repository of the pull request",
   "several-issues": "several issues may be behind it; name one with --issue",
+  "issues-unread":
+    "GitHub did not list everything that it closes; name the issue with --issue",
   "already-claimed":
     "a host of this Hub works on it, on its branch or on the issue behind it",
   "publication-unsettled":

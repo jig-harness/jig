@@ -5,6 +5,13 @@ import { strict as assert } from "node:assert";
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import type { HostedRecoveryLog } from "../../packages/hub/src/recovery-log/port.ts";
+import { drizzle } from "drizzle-orm/bun-sqlite";
+import { followupState } from "../../packages/hub/src/storage/followup.ts";
+import {
+  describeMergePull,
+  type MergeDecisionScope,
+  mergePulls,
+} from "../../packages/hub/src/storage/merge-pulls.ts";
 import { hostChoice } from "../../packages/hub/src/program/host-choice.ts";
 import {
   FORGE,
@@ -189,6 +196,37 @@ test("the same call again changes nothing, and another issue corrects it", async
   expect(takeovers(on)).toHaveLength(2);
 });
 
+test("an issue that the Hub has not read yet is the one behind it, and a cut list is none", async () => {
+  await using on = await openTakeover();
+  const cut = {
+    closingIssuesReferences: {
+      nodes: [{ number: 12, repository: { databaseId: REPO_ID } }],
+      pageInfo: { hasNextPage: true, endCursor: "more" },
+    },
+  };
+  show(on.reads, { more: cut });
+  await expect(on.takeOver()).rejects.toEqual(refusal("issues-unread"));
+  show(on.reads, { more: CLOSES });
+  expect(await on.takeOver()).toMatchObject({ issue: ISSUE_WORK });
+});
+
+test("labels that were not all read keep the Hub from taking over", async () => {
+  await using on = await openTakeover();
+  show(on.reads, { labels: ["jig:drive"] });
+  await expect(on.takeOver()).rejects.toEqual(refusal("earlier-line-asked"));
+  on.scratch.advance(1_000);
+  show(on.reads, {
+    more: {
+      labels: {
+        nodes: [{ name: "docs" }],
+        pageInfo: { hasNextPage: true, endCursor: "more" },
+      },
+    },
+  });
+  await expect(on.takeOver()).rejects.toEqual(refusal("stale-evidence"));
+  expect(takeovers(on)).toEqual([]);
+});
+
 test("a tracker's key in the title or the branch names the issue behind it", async () => {
   await using on = await openTakeover({
     teamRepositories: new Map([[TEAM, String(REPO_ID)]]),
@@ -338,6 +376,47 @@ test("a follow-up that the earlier line took is not made again", async () => {
   }
 });
 
+test("somebody who cannot write there does not settle a follow-up by a comment", async () => {
+  await using on = await openTakeover();
+  await on.takeOver();
+  const stranger = { body: FOLLOWUP, by: "CONTRIBUTOR" };
+  await on.read({ comments: [stranger], more: merged });
+  expect(on.followups()).toEqual([]);
+  const state = () => {
+    using db = new Database(on.hub.config.databasePath, { readonly: true });
+    return followupState(drizzle(db), PULL_WORK, on.scratch.clock.now())?.kind;
+  };
+  expect(state()).toBe("person");
+  // One of somebody who can does, and without the stranger's it is owed.
+  await on.read({ comments: [stranger, FOLLOWUP], more: merged });
+  expect(state()).toBe("done");
+  await on.read({ comments: ["Thanks."], more: merged });
+  expect(state()).toBe("due");
+});
+
+test("nobody merges it from the dashboard while the earlier line drives it", async () => {
+  await using on = await openTakeover();
+  await on.takeOver();
+  const waits = () => {
+    using db = new Database(on.hub.config.databasePath, { readonly: true });
+    const queries = drizzle(db);
+    const scope = {
+      access: { repositories: [REPO], capabilities: ["work.merge"] },
+      repositories: [{ repositoryId: String(REPO_ID), repoId: REPO }],
+      computer: true,
+      nowMs: on.scratch.clock.now(),
+      epoch: 1,
+    } as unknown as MergeDecisionScope;
+    return [...mergePulls(queries, PULL_WORK, scope)].flatMap(
+      (target) => describeMergePull(queries, target, scope, true).waitsFor,
+    );
+  };
+  await on.read({});
+  expect(waits()).not.toContain("jig-working");
+  await on.read({ comments: [ledger(on.at())] });
+  expect(waits()).toContain("jig-working");
+});
+
 test("only a host that says it carries such work on is offered it", async () => {
   await using on = await openTakeover();
   show(on.reads, { check: "FAILURE" });
@@ -349,11 +428,16 @@ test("only a host that says it carries such work on is offered it", async () => 
       true,
     );
   expect(pick()).toMatchObject({ host: on.host() });
+  await on.takeOver();
+  expect(await on.offer("offerRound")).toMatchObject({ ok: true });
+  const offered = async (takesOver?: { takenOverPulls: true }) =>
+    (await on.feed.poll(null, takesOver)).events.length;
+  expect(await offered({ takenOverPulls: true })).toBe(1);
   // An older one asks without the word, and an older process may come back.
-  await on.feed.poll(null);
+  expect(await offered()).toBe(0);
   expect(pick()).toEqual({ why: "hosts-outdated" });
   expect(await on.takeOver()).toMatchObject({
-    recorded: true,
+    recorded: false,
     waitsFor: "every host that serves this repository needs an update",
   });
 });
@@ -379,7 +463,8 @@ test("a Hub that dies on either side of the record knows it once or not at all",
       if (recorded) await append(request);
       throw new Error("the process is gone");
     };
-    await expect(on.takeOver()).rejects.toEqual(refusal("recovery-paused"));
+    const ended = await on.takeOver().catch((error: unknown) => error);
+    expect(ended).toEqual(refusal("recovery-paused"));
     bend = undefined;
     await on.hub.restart();
     expect(takeovers(on)).toHaveLength(recorded ? 1 : 0);

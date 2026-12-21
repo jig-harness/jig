@@ -24,7 +24,8 @@ export const BRANCH = "feat/sample";
 export const MERGE = "c".repeat(40);
 const LABELS = "dispatch:\n  labels:\n    enabled: true\n";
 
-type Comments = readonly string[];
+/** A comment of a member, or of somebody that GitHub vouches for otherwise. */
+type Comments = readonly (string | { body: string; by: string })[];
 
 /** How the pull request is now. */
 export interface Shown {
@@ -43,9 +44,16 @@ export function show(
   { comments = [], labels = [], check = "SUCCESS", head, more }: Shown,
 ) {
   const oid = head ?? HEAD;
-  const pageOf = (from: number) =>
+  const pageOf = (from: number, isWhole: boolean) =>
     list(
-      comments.slice(from, from + PAGE).map((body) => ({ body })),
+      comments.slice(from, from + PAGE).map((comment) => {
+        const { body, by } =
+          typeof comment === "string"
+            ? { body: comment, by: "MEMBER" }
+            : comment;
+        // The first page comes with the pull request, and does not say it.
+        return { body, ...(isWhole ? { authorAssociation: by } : {}) };
+      }),
       from + PAGE < comments.length ? String(from + PAGE) : undefined,
     );
   reads.answer("JigPullReadiness", () =>
@@ -56,7 +64,7 @@ export function show(
       labels: list(labels.map((name) => ({ name }))),
       mergeable: "MERGEABLE",
       reviewDecision: null,
-      witnessComments: pageOf(0),
+      witnessComments: pageOf(0, false),
       latestOpinionatedReviews: list([]),
       reviewThreads: { ...list([]), totalCount: 0 },
       headRef: {
@@ -95,7 +103,7 @@ export function show(
     }),
   );
   reads.answer("JigPullComments", ({ variables }) =>
-    pullAnswer({ comments: pageOf(Number(variables.cursor ?? 0)) }),
+    pullAnswer({ comments: pageOf(Number(variables.cursor ?? 0), true) }),
   );
 }
 

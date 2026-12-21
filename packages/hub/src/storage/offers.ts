@@ -112,6 +112,8 @@ export interface OfferTerms
 export interface OfferPosition extends Omit<CheckedHost, "nowMs"> {
   readonly after: number;
   readonly limit: number;
+  /** The host takes work on pull requests that were handed over. */
+  readonly takesOver: boolean;
 }
 
 const AUDIENCE = "dispatcher";
@@ -562,7 +564,7 @@ export function offerOperations(
      * has changed since, is left out. */
     openOffers(position: OfferPosition): readonly OfferedWork[] {
       const { hostId, boot, grantRevision } = position;
-      const { limit } = position;
+      const { limit, takesOver } = position;
       let after = safeInteger(position.after, "feed position");
       return readQuery(() => {
         const nowMs = now();
@@ -591,7 +593,8 @@ export function offerOperations(
             const standing = standingOf(read, offer, nowMs);
             if (standing === "passed") continue;
             if (standing === "waits") return ready;
-            ready.push(decodeEvent(offer.delta, offer.stream_seq));
+            const event = decodeEvent(offer.delta, offer.stream_seq);
+            if (takesOver || !("takenOver" in event.target)) ready.push(event);
           }
           if (pending.length < size) break;
         }

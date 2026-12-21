@@ -2,8 +2,9 @@
 // the hidden markers of its comments: whether one of its drivers may still push
 // and whether it took the follow-up. The Hub reads it before it takes the pull
 // request over and before each offer, and the host right before it writes.
-// Anybody may write such a comment. A forged one makes the Hub wait, and never
-// makes it act, so its author is not asked for.
+// Anybody may write such a comment. A forged drive makes the Hub wait, and never
+// makes it act, so its author is not asked for. A follow-up counts as made only
+// by the word of somebody who can write to the repository.
 
 /** What the comments say. All of it is absent when the line left nothing. */
 export interface EarlierLine {
@@ -13,7 +14,21 @@ export interface EarlierLine {
   readonly unreadable?: true;
   /** It claimed the follow-up of the merge, however that ended. */
   readonly followedUp?: true;
+  /** Only somebody else says so. A person has to look. */
+  readonly followupUnproven?: true;
 }
+
+export interface EarlierComment {
+  readonly body: string;
+  /** Its author can write to the repository, or is an app that it installed. */
+  readonly vouched: boolean;
+}
+
+const WRITERS: readonly unknown[] = ["OWNER", "MEMBER", "COLLABORATOR"];
+
+/** What GitHub says of the author of a comment, by either of its APIs. */
+export const isVouched = (association: unknown, kind: unknown): boolean =>
+  WRITERS.includes(association) || kind === "Bot";
 
 const LEDGER = "drive-pr-ledger";
 const CLAIM = "drive-pr-takeover-claim";
@@ -84,16 +99,27 @@ const isDrive = (body: string) =>
 
 /** Read every comment of a pull request. Only one that opens with a marker is a
  * record. A quotation further down is none. */
-export function earlierLineOf(comments: readonly string[]): EarlierLine {
-  const bodies = comments.map((body) => body.replaceAll("\r", "").trimStart());
-  const drives = bodies.filter(isDrive).map(driven);
+export function earlierLineOf(
+  comments: readonly EarlierComment[],
+): EarlierLine {
+  const records = comments.map(({ body, vouched }) => ({
+    body: body.replaceAll("\r", "").trimStart(),
+    vouched,
+  }));
+  const drives = records
+    .map(({ body }) => body)
+    .filter(isDrive)
+    .map(driven);
+  const followups = records.filter(({ body }) => body.startsWith(FOLLOWUP));
   const until = Math.max(0, ...drives.map((end) => end ?? 0));
   return {
     ...(until > 0 ? { drivenUntilMs: until } : {}),
     ...(drives.includes(undefined) ? { unreadable: true } : {}),
-    ...(bodies.some((body) => body.startsWith(FOLLOWUP))
+    ...(followups.some(({ vouched }) => vouched)
       ? { followedUp: true }
-      : {}),
+      : followups.length
+        ? { followupUnproven: true }
+        : {}),
   };
 }
 

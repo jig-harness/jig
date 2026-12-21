@@ -110,7 +110,9 @@ function followedUpElsewhere(
   const item = sourceItemOperations(tx).sourceItem(ref.partition, ref.item);
   const facts = item && readinessFacts(tx, item, 0, true);
   if (facts?.mergeSha !== mergeSha || !facts.earlierLine) return "person";
-  return facts.earlierLine.followedUp ? "done" : undefined;
+  const { followedUp, followupUnproven } = facts.earlierLine;
+  if (followedUp) return "done";
+  return followupUnproven && "person";
 }
 
 /** Where the follow-up of a pull request stands. Undefined until a read found

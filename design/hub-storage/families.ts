@@ -98,7 +98,7 @@ export const EVENT_FAMILIES = {
   "pull-takeover": {
     name: "pull-takeover",
     entity: "Pull that an owner handed over, in its repository partition",
-    binding: "The pull",
+    binding: "The issue behind it",
     body: "The repository, branch and base branch of the pull, the issue behind it and who handed it over",
     bodyFields: ["repo", "branch", "baseBranch", "issue", "actor"],
     writers: [],

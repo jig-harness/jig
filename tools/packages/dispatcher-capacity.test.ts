@@ -104,6 +104,59 @@ test.each([true, false])(
   },
 );
 
+test("a Hub that refuses to hear of taken-over work is asked again later", async () => {
+  using scratch = enrollmentScratch();
+  const heard: boolean[] = [];
+  let failure: "invalid-request" | "dependency-unavailable" | undefined =
+    "invalid-request";
+  await using hub = await openHub(scratch, "old-takeover", {
+    feed: ({ message }) => {
+      const { id, payload } = message as { id: string; payload: object };
+      const says = "takenOverPulls" in payload;
+      heard.push(says);
+      if (failure && (says || failure !== "invalid-request"))
+        throw new RequestRefusal(failure);
+      const nowMs = scratch.clock.now();
+      return {
+        status: 200,
+        message: {
+          kind: "host.batch",
+          v: 1,
+          id: crypto.randomUUID(),
+          replyTo: id,
+          payload: {
+            cursor: "0",
+            grantRevision: 1,
+            grantExpiresAtMs: nowMs + 60_000,
+            serverTimeMs: nowMs,
+            events: [],
+          },
+        },
+      };
+    },
+  });
+  const host = openHost(scratch, hub);
+  await host.join();
+  const client = hostHub(host.state, scratch.clock);
+  const poll = async () => {
+    heard.length = 0;
+    await client.feed(null, AbortSignal.timeout(10_000));
+    return [...heard];
+  };
+  expect(await poll()).toEqual([true, false]);
+  expect(await poll()).toEqual([false]);
+  // A newer Hub may have taken its place without a failed request.
+  scratch.advance(600_000);
+  expect(await poll()).toEqual([true, false]);
+  failure = undefined;
+  expect(await poll()).toEqual([false]);
+  // Or after one.
+  failure = "dependency-unavailable";
+  await expect(poll()).rejects.toThrow();
+  failure = undefined;
+  expect(await poll()).toEqual([true]);
+});
+
 const noIsolation = skipsIsolation("dispatcher capacity");
 
 describe.skipIf(noIsolation)("several attempts at once", () => {

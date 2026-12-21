@@ -215,7 +215,7 @@ export interface RoundView {
 
 /** Whether the earlier line keeps the Hub from a pull request that was taken
  * over. Its own ones carry no record of that line. */
-function heldElsewhere(
+export function heldElsewhere(
   db: Queries,
   workId: string,
   item: SourceItemView,

@@ -104,7 +104,7 @@ const checked = (conclusion: string) => ({
   },
 });
 
-async function pullOnHub(workId = ISSUE) {
+async function pullOnHub(workId = ISSUE, isOpeningKnown = true) {
   const on = await attemptOnHub({
     repositories,
     workId,
@@ -122,9 +122,16 @@ async function pullOnHub(workId = ISSUE) {
     ],
   ] as const;
   for (const [effect, proof] of work)
-    expect(
-      await ledger.perform(lease, effect, async () => ({ applied: proof })),
-    ).toMatchObject({ state: "applied" });
+    if (isOpeningKnown || proof === pushed)
+      expect(
+        await ledger.perform(lease, effect, async () => ({ applied: proof })),
+      ).toMatchObject({ state: "applied" });
+    else
+      expect(
+        await ledger.perform(lease, effect, async () => {
+          throw new Error("no answer");
+        }),
+      ).not.toMatchObject({ state: "applied" });
   const host = {
     hostId: enrollment.hostId,
     boot: enrollment.incarnation,
@@ -178,7 +185,11 @@ async function pullOnHub(workId = ISSUE) {
       });
     },
     /** Let the Hub read the pull request as it is now. */
-    async read(threads: Threads, more?: Record<string, unknown>) {
+    async read(
+      threads: Threads,
+      more?: Record<string, unknown>,
+      need?: "pickup",
+    ) {
       scratch.advance(1_000);
       reads.answer("JigPullReadiness", () =>
         success({
@@ -190,7 +201,9 @@ async function pullOnHub(workId = ISSUE) {
           },
         }),
       );
-      expect(await reads.refresher.refresh(PULL)).toEqual(REFRESHED);
+      expect(await reads.refresher.refresh(PULL, undefined, need)).toEqual(
+        REFRESHED,
+      );
     },
     due: () => store.roundsToOffer(FORGE, String(REPO_ID)),
     /** Offer the next round, and claim it as the dispatcher does. */
@@ -622,4 +635,37 @@ test("a conflict round stands only on the two commits it was offered for", async
   await on.read({}, { ...later, mergeable: "MERGEABLE" });
   expect(await on.claim()).toBe("stale-evidence");
   expect(on.due()).toEqual([]);
+});
+
+test("a pull request that the Hub opened, or may have opened, cannot be handed over", async () => {
+  const terms = {
+    forgeId: FORGE,
+    repositoryId: String(REPO_ID),
+    number: 7,
+    repo: REPO,
+    baseBranch: "main",
+    defaultBranch: "main",
+    actor: "operator",
+  };
+  await using own = await pullOnHub();
+  await own.read({});
+  expect(await own.hub.hub.takeOverPull(terms)).toMatchObject({
+    value: { refused: "own-pull" },
+  });
+
+  // Its answer got lost, so nobody knows which pull request it opened.
+  await using lost = await pullOnHub(ISSUE, false);
+  const closes = { number: 12, repository: { databaseId: REPO_ID } };
+  await lost.read(
+    {},
+    {
+      headRefName: "someone/sample",
+      headRepository: { databaseId: REPO_ID },
+      closingIssuesReferences: list([closes]),
+    },
+    "pickup",
+  );
+  expect(await lost.hub.hub.takeOverPull(terms)).toMatchObject({
+    value: { refused: "publication-unsettled" },
+  });
 });

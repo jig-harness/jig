@@ -73,14 +73,19 @@ const ENDED = [
 export const isDisowned = (error: unknown): boolean =>
   error instanceof HubRefusal && ENDED.includes(error.code);
 
+/** When a hub that refused what an older one does not know is asked again. */
+const ASK_AGAIN_MS = 600_000;
+
 export function hostHub(state: EnrollmentState, clock: HostClock) {
   const opened = state.current();
   const client = createHubClient(opened, clock, opened.recoveryEpoch);
   let { incarnation } = opened;
   let publicationEvents = false;
   /** Whether the hub reads that this host carries on pull requests which were
-   * handed over. One that does not is asked again once it was away. */
+   * handed over. One that does not is asked again once it was away, and now and
+   * then, since it may have been replaced between two requests. */
   let takesOver = true;
+  let asksAgainAtMs = 0;
   let capacityReports = false;
 
   // The key is read each time, because a rotation replaces it. The process is
@@ -116,6 +121,7 @@ export function hostHub(state: EnrollmentState, clock: HostClock) {
       cursor: string | null,
       signal: AbortSignal,
     ): Promise<HostBatchReply["payload"]> {
+      takesOver ||= clock.now() >= asksAgainAtMs;
       const poll = () =>
         ask(
           "/v1/feed",
@@ -137,6 +143,7 @@ export function hostHub(state: EnrollmentState, clock: HostClock) {
           error instanceof HubRefusal &&
           error.code === "invalid-request";
         takesOver = !isOlder;
+        asksAgainAtMs = clock.now() + ASK_AGAIN_MS;
         if (!isOlder) throw error;
       }
       return (await poll()).payload;

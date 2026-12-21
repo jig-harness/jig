@@ -130,7 +130,8 @@ export function hostFeed(options: HubIdentityOptions) {
     const enrollment = enrolled(request);
     const { hostId, boot, grantRevision, grantExpiresAtMs } = enrollment;
     // Who asks is there, and may be chosen for the next offer.
-    hub.feedAsked(hostId, message.payload.takenOverPulls === true);
+    const takesOver = message.payload.takenOverPulls === true;
+    hub.feedAsked(hostId, takesOver);
     const {
       after,
       publicationAfter = 0,
@@ -155,6 +156,7 @@ export function hostFeed(options: HubIdentityOptions) {
             boot,
             grantRevision,
             after,
+            takesOver,
             limit: remaining,
           });
     const hasEvents = offers.length + decisions.length > 0;

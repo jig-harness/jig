@@ -1,6 +1,11 @@
 // Scope: the comments of a pull request that another dispatcher line may have
 // opened, read whole. That line keeps its records in them, wherever they are.
-import { type EarlierLine, earlierLineOf } from "@jig/protocol/earlier-line";
+import {
+  type EarlierComment,
+  type EarlierLine,
+  earlierLineOf,
+  isVouched,
+} from "@jig/protocol/earlier-line";
 import { ok } from "../core/outcome.ts";
 import { object } from "../server/wire.ts";
 import { answerErrors, members, nextCursor, wholeList } from "./graphql.ts";
@@ -14,34 +19,42 @@ const COMMENTS_QUERY = `query JigPullComments($owner: String!, $name: String!, $
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
       number
-      comments(first: 100, after: $cursor) { nodes { body } pageInfo { hasNextPage endCursor } }
+      comments(first: 100, after: $cursor) { nodes { body authorAssociation author { __typename } } pageInfo { hasNextPage endCursor } }
     }
   }
 }`;
 
-const bodiesOf = (connection: unknown) =>
+const commentsOf = (connection: unknown) =>
   wholeList(
     members(
       { ...object(connection), pageInfo: { hasNextPage: false } },
-      ({ body }) => (typeof body === "string" ? body : undefined),
+      ({ body, authorAssociation, author }) =>
+        typeof body === "string"
+          ? {
+              body,
+              vouched: isVouched(authorAssociation, object(author)?.__typename),
+            }
+          : undefined,
       100,
     ),
   );
 
 /** What the earlier line recorded on this pull request, or null when it has too
- * many comments to know. `pull` holds the first page of them. */
+ * many comments to know. `pull` holds the first page of them, without what the
+ * authors may do. They are read again where that decides. */
 export async function readEarlierLine(
   pages: PageReader,
   address: Readonly<Record<string, string>>,
   pull: Json,
 ): Promise<ReadOutcome<EarlierLine | null>> {
   const first = object(pull.witnessComments);
-  const known = bodiesOf(first);
+  const known = commentsOf(first);
   if (!known) return unread("incomplete-read");
-  if (object(first?.pageInfo)?.hasNextPage === false)
-    return ok(earlierLineOf(known));
+  const line = earlierLineOf(known);
+  if (object(first?.pageInfo)?.hasNextPage === false && !line.followupUnproven)
+    return ok(line);
   const number = Number(pull.number);
-  const bodies: string[] = [];
+  const comments: EarlierComment[] = [];
   let cursor: string | null = null;
   for (let page = 0; page < MAX_PAGES; page += 1) {
     const answer = await pages.page({
@@ -54,7 +67,7 @@ export async function readEarlierLine(
       object(object(answer.value.data)?.repository)?.pullRequest,
     );
     const next = nextCursor(found?.comments);
-    const more = bodiesOf(found?.comments);
+    const more = commentsOf(found?.comments);
     if (
       answerErrors(answer.value).length ||
       found?.number !== number ||
@@ -62,8 +75,8 @@ export async function readEarlierLine(
       next === undefined
     )
       return unread("incomplete-read");
-    bodies.push(...more);
-    if (next === null) return ok(earlierLineOf(bodies));
+    comments.push(...more);
+    if (next === null) return ok(earlierLineOf(comments));
     cursor = next;
   }
   return ok(null);

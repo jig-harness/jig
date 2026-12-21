@@ -733,6 +733,7 @@ test("a cursor is worth something only to its own host and grant", async () => {
   const mine = {
     after: 0,
     limit: 9,
+    takesOver: true,
     boot: host.state.read()?.incarnation ?? "",
   };
   const open = (id: string) =>

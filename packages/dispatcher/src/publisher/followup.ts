@@ -52,6 +52,9 @@ const TEXT_LIMIT = 60_000;
 const FOLLOWED_UP =
   "The earlier dispatcher took the follow-up of this merge, so this one writes nothing more";
 
+const UNPROVEN =
+  "A comment says that the earlier dispatcher took this follow-up, and its author cannot write to the repository";
+
 /** Whether the earlier dispatcher line took the follow-up of a pull request
  * that was taken over. */
 export const takenBy =
@@ -59,9 +62,12 @@ export const takenBy =
     forge: Pick<ReturnType<typeof githubForge>, "earlierLine">,
     followup: PublicationClaim["followup"],
   ) =>
-  async () =>
-    followup?.takenOver === true &&
-    (await forge.earlierLine(followup.prNumber)).followedUp === true;
+  async () => {
+    if (!followup?.takenOver) return false;
+    const line = await forge.earlierLine(followup.prNumber);
+    if (line.followupUnproven) throw new PublicationProblem("failed", UNPROVEN);
+    return line.followedUp === true;
+  };
 
 const REVERTED =
   "The merge was reverted afterwards, so what this issue asks for is not in the code.";
