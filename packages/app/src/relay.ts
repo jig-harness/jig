@@ -299,6 +299,8 @@ function mountRelay(
       listed,
       ready,
       decisions: waiting.open,
+      capacityWaiting:
+        phase === "live" && (view?.health.capacityWaitUntilMs ?? 0) > state.now,
     });
     quick.root.hidden = section !== "work" || listed || !view;
     quick.update(ready, waiting.total, waiting.at);

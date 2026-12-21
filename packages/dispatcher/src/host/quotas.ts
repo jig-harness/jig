@@ -22,6 +22,7 @@ export interface Look {
   readonly resetsAtMs: number | null;
   readonly reason: string;
   readonly windows?: unknown;
+  readonly readAtMs?: number;
 }
 
 export function quotaPrivatePaths(
@@ -97,7 +98,7 @@ function isWindow(value: unknown): value is Window {
   );
 }
 
-function activeWindows(value: unknown, nowMs: number): Window[] {
+export function activeWindows(value: unknown, nowMs: number): Window[] {
   return Array.isArray(value)
     ? value.filter(isWindow).filter((window) => window.resetsAtMs > nowMs)
     : [];
