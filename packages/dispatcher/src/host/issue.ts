@@ -1,7 +1,14 @@
 // Scope: what an offered issue says now, read from its forge with the host's
 // own gh. A worker sees it only through the attempt's snapshot.
+import {
+  DEFAULT_HOLD_LABELS,
+  matchedHoldLabel,
+} from "@jig/protocol/hold-labels";
 import type { WorkerSnapshotFile } from "@jig/protocol/worker-files";
 import { ProgramFailed, runTool, ToolFailed } from "./process.ts";
+
+/** The issue can no longer be launched on as the forge shows it now. */
+export class IssueIneligible extends ProgramFailed {}
 
 export type Issue = NonNullable<WorkerSnapshotFile["tracker"]>;
 
@@ -15,24 +22,45 @@ export const clip = (text: string, limit: number, mark = "") =>
     ? text.toWellFormed()
     : text.slice(0, limit - mark.length).toWellFormed() + mark;
 
+/** Why a GitHub pickup may not launch on the issue as GitHub shows it now. An
+ * assignee is no reason: the Hub offers assigned issues too, and the host does
+ * not know which account the work is for. */
+function issueClaimRefusal(
+  read: {
+    readonly state: string;
+    readonly labels: readonly string[];
+  },
+  holdLabels: readonly string[],
+): string | undefined {
+  if (read.state !== "open") return "The issue is closed";
+  const hold = matchedHoldLabel(read.labels, holdLabels);
+  if (hold) return `The issue has the label ${hold}`;
+  return undefined;
+}
+
 /** The issue, or an error that says why no work may start on it. */
 export async function readOpenIssue(
-  ...asked: Parameters<typeof readIssue>
+  ...asked: Parameters<typeof readOpenIssueWithLabels>
 ): Promise<Issue> {
   return (await readOpenIssueWithLabels(...asked)).issue;
 }
 
-/** All raw labels for runner pins, alongside the bounded worker snapshot. */
+/** All raw labels for runner pins, alongside the bounded worker snapshot. An
+ * empty `holdLabels` asks only whether the issue is open. */
 export async function readOpenIssueWithLabels(
-  ...asked: Parameters<typeof readIssue>
+  gh: string,
+  repo: string,
+  itemId: string,
+  limits: Parameters<typeof readIssue>[3],
+  holdLabels: readonly string[] = DEFAULT_HOLD_LABELS,
 ) {
-  const snapshot = await readIssue(...asked);
-  requireOpen(snapshot.issue);
+  const snapshot = await readIssue(gh, repo, itemId, limits);
+  const refusal = issueClaimRefusal(
+    { state: snapshot.issue.state, labels: snapshot.labels },
+    holdLabels,
+  );
+  if (refusal) throw new IssueIneligible(refusal);
   return snapshot;
-}
-
-function requireOpen({ state }: Issue) {
-  if (state !== "open") throw new ProgramFailed("The issue is closed");
 }
 
 /** What the tool printed. An answer that was cut off is no answer. */
@@ -124,7 +152,12 @@ export async function readIssue(
   };
   const nativeType =
     typeof shown.type?.name === "string" ? shown.type.name : null;
-  return { issue, labels, nativeType, comments: Number(shown.comments ?? 0) };
+  return {
+    issue,
+    labels,
+    nativeType,
+    comments: Number(shown.comments ?? 0),
+  };
 }
 
 /** Raw organization-field names and option values for the same issue. */

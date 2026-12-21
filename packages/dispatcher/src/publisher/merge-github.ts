@@ -1,3 +1,4 @@
+import { DEFAULT_HOLD_LABELS } from "@jig/protocol/hold-labels";
 import {
   mergeReadFingerprint,
   PULL_READINESS_QUERY,
@@ -160,7 +161,7 @@ function readyEvidence(
     threads.length !== record(pull.reviewThreads).totalCount ||
     threads.some((item) => record(item).isResolved !== true) ||
     labels.some((label) =>
-      ["jig:hold", "ci:hold"].includes(String(record(label).name)),
+      DEFAULT_HOLD_LABELS.includes(String(record(label).name)),
     )
   )
     return undefined;

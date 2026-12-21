@@ -2,6 +2,10 @@
 // It is read from the base commit that the order names, never from the files of
 // the worktree: in a repair round those are the pull request's own, and an
 // agent wrote them.
+import {
+  DEFAULT_HOLD_LABELS,
+  parseHoldLabels,
+} from "@jig/protocol/hold-labels";
 import { ProgramFailed } from "./process.ts";
 
 const CONFIG = ".config/jig.yaml";
@@ -112,4 +116,22 @@ export async function readSetup(
     ? parseSetup(await git(["cat-file", "blob", `${base}:${CONFIG}`], signal))
     : { minutes: DEFAULT_MINUTES };
   return { ...said, lockfiles: files.filter((path) => path !== CONFIG) };
+}
+
+/** Hold labels configured by `.config/jig.yaml` at `base`, or the defaults
+ * when the file is absent. Fails closed on a non-regular file or invalid config. */
+export async function readHoldLabels(
+  git: Git,
+  base: string,
+  signal: AbortSignal,
+): Promise<readonly string[]> {
+  const entry = await git(["ls-tree", "-z", base, "--", CONFIG], signal);
+  if (!entry) return DEFAULT_HOLD_LABELS;
+  if (!/^100(644|755) blob /.test(entry))
+    throw invalid("it is not a regular file");
+  const holds = parseHoldLabels(
+    await git(["cat-file", "blob", `${base}:${CONFIG}`], signal),
+  );
+  if (!holds) throw invalid("hold labels are invalid");
+  return holds;
 }

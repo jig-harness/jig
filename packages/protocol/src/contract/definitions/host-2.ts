@@ -338,6 +338,7 @@ export const hostPart2 = {
                 "host-shutdown",
                 "refused-before-launch",
                 "tracker-rate-limited",
+                "source-ineligible",
               ],
               { type: "string" },
             ),
