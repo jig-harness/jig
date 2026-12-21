@@ -10,3 +10,8 @@ export function attemptBranch(workId: string, attempt: number): string {
     createHash("sha256").update(workId).digest("hex").slice(-16);
   return `jig/issue-${item}-${attempt}`;
 }
+
+/** The number of the issue whose attempt published this branch, if it is one
+ * that the function above names after an issue. */
+export const issueOfBranch = (branch: string): string | undefined =>
+  /^jig\/issue-([1-9][0-9]{0,7})-[1-9][0-9]*$/.exec(branch)?.[1];

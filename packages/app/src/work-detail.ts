@@ -22,7 +22,8 @@ import {
 } from "./merge-evidence.ts";
 import { mergeIdentity, mergeImpact, mergeProof } from "./merge-detail.ts";
 import { othersReady } from "./merge-order.ts";
-import { diagnostic } from "./protocol.ts";
+import { PublicationReview } from "./publication-review.ts";
+import { diagnostic, ViewerError } from "./protocol.ts";
 import { displayHost, visibleHosts } from "./query.ts";
 import {
   approvalSummary,
@@ -66,7 +67,10 @@ function inMergeQueue(status: MergeStatus): boolean {
 }
 
 /** Where the work runs, in the words of the bar above its title. */
-function hostText(row: ViewerRowUpdate, state: LiveState): string | undefined {
+export function hostText(
+  row: ViewerRowUpdate,
+  state: LiveState,
+): string | undefined {
   if (!row.hostId) return undefined;
   const host = visibleHosts(state).find(({ hostId }) => hostId === row.hostId);
   return host?.displayName ?? "On a host";
@@ -177,12 +181,28 @@ function sizeOf({ additions, deletions }: ViewerRowUpdate) {
       );
 }
 
+/** Passing over rows with a held key asks the Hub only where it rests. */
+const STEADY_MS = 150;
+const steady = () => new Promise((resolve) => setTimeout(resolve, STEADY_MS));
+
+/** Whether two reads describe one version of an item. */
+function sameVersion(row: ViewerRowUpdate, other: ViewerRowUpdate): boolean {
+  return (
+    row.repoId === other.repoId &&
+    row.evidenceRevision === other.evidenceRevision &&
+    row.state === other.state &&
+    row.updatedAtMs === other.updatedAtMs &&
+    row.closedAtMs === other.closedAtMs
+  );
+}
+
 export class WorkDetail {
   readonly root = h("aside", "work-detail");
   readonly #body = h("div", "detail-body");
   readonly #viewer: LiveViewer;
   readonly #actions: WorkActions;
   readonly #merge: MergeActions;
+  readonly #publication: PublicationReview;
   #show: Detail | undefined;
   #extra: { key: string; item?: Extra; message?: string } | undefined;
   #showSignal: AbortController | undefined;
@@ -194,14 +214,23 @@ export class WorkDetail {
   #route: Route = { section: "work" };
   #pick = "";
   #id: string | undefined;
+  #leftFeed = false;
+  /** When the last details were asked for. */
+  #asked = Number.NEGATIVE_INFINITY;
   #key = "";
 
   constructor(viewer: LiveViewer, actions: WorkActions) {
     this.#viewer = viewer;
     this.#actions = actions;
     this.#merge = new MergeActions(viewer);
+    this.#publication = new PublicationReview(viewer);
     this.#body.tabIndex = -1;
-    this.root.append(this.#body, actions.root, this.#merge.dialog);
+    this.root.append(
+      this.#body,
+      this.#publication.root,
+      actions.root,
+      this.#merge.dialog,
+    );
     this.#state = viewer.state;
     this.root.tabIndex = -1;
     this.root.setAttribute("aria-label", "Work details");
@@ -216,34 +245,53 @@ export class WorkDetail {
     pick = "Pull request",
   ): void {
     const id = route.workId ?? defaultId;
-    const changed =
-      id !== this.#id ||
-      state.dataVersion !== this.#state.dataVersion ||
-      state.scopeEpoch !== this.#state.scopeEpoch;
+    const changed = this.#forget(state, id, route.section === "merge");
     const connected = state.phase === "live" && this.#state.phase !== "live";
-    if (changed) this.#forgetDetails();
     this.#state = state;
     this.#route = route;
     this.#pick = pick;
     this.#id = id;
     this.#updateReads(id, changed, connected);
     this.#render();
+    const committed = id ? state.view?.rows.get(id) : undefined;
     this.#actions.update(
       state,
-      id && route.section !== "merge" ? state.view?.rows.get(id) : undefined,
+      route.section !== "merge" ? committed : undefined,
     );
+    this.#publication.update(state, route, committed?.workId);
   }
 
-  #forgetDetails(): void {
-    this.#show = undefined;
-    this.#extra = undefined;
-    this.#message = undefined;
+  /** Drops what a change makes stale, and says whether anything changed. */
+  #forget(state: LiveState, id: string | undefined, follow: boolean): boolean {
+    const moved =
+      id !== this.#id || state.scopeEpoch !== this.#state.scopeEpoch;
+    const changed = moved || state.dataVersion !== this.#state.dataVersion;
+    const row = id ? state.view?.rows.get(id) : undefined;
+    const previous = id ? this.#state.view?.rows.get(id) : undefined;
+    // Keep an item opened by a direct link readable. Once its feed row
+    // disappears, wait for that row to return before asking again.
+    // Merge follows its pull request after a merge takes it out of the feed.
+    this.#leftFeed =
+      !follow && !moved && !row && (this.#leftFeed || previous !== undefined);
+    const shown = this.#show?.row;
+    if (
+      moved ||
+      this.#leftFeed ||
+      (row && shown && !sameVersion(row, shown)) ||
+      (row && previous && row.reason !== previous.reason)
+    )
+      this.#show = undefined;
+    if (changed) {
+      this.#extra = undefined;
+      this.#message = undefined;
+    }
+    return changed;
   }
 
   #updateReads(id: string | undefined, changed: boolean, connected: boolean) {
     if (changed) this.#cancelReads();
     if (this.#state.phase === "live") {
-      if (id && (changed || connected)) this.#request(id);
+      if (id && !this.#leftFeed && (changed || connected)) this.#request(id);
       return;
     }
     this.#cancelReads();
@@ -254,6 +302,7 @@ export class WorkDetail {
     this.#cancelReads();
     this.#actions.dispose();
     this.#merge.dispose();
+    this.#publication.dispose();
   }
 
   #cancelReads(): void {
@@ -266,24 +315,26 @@ export class WorkDetail {
   #request(id: string): void {
     const controller = new AbortController();
     this.#showSignal = controller;
-    void this.#viewer
-      .show(id, controller.signal)
+    const asked = performance.now();
+    const held = asked - this.#asked < STEADY_MS;
+    this.#asked = asked;
+    void (held ? steady() : Promise.resolve())
+      .then(() => {
+        controller.signal.throwIfAborted();
+        return this.#viewer.show(id, controller.signal);
+      })
       .then((show) => {
         if (controller.signal.aborted) return;
         this.#showSignal = undefined;
         const row = this.#state.view?.rows.get(id);
-        if (
-          !row ||
-          (row.repoId === show.row.repoId &&
-            row.evidenceRevision === show.row.evidenceRevision)
-        ) {
-          this.#show = show;
-        }
+        if (!row || sameVersion(row, show.row)) this.#show = show;
         this.#render();
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return;
         this.#showSignal = undefined;
+        if (error instanceof ViewerError && error.code === "not-found")
+          this.#show = undefined;
         this.#message = diagnostic(error, "Work details unavailable.");
         this.#render();
       });
@@ -452,7 +503,14 @@ export class WorkDetail {
         sizeOf(row),
         elsewhere(row, this.#route, status, state),
         ...(ready
-          ? mergeImpact(row, state.view?.rows ?? new Map(), state.now)
+          ? mergeImpact(
+              row,
+              state.view?.rows ?? new Map(),
+              state.now,
+              !state.current ||
+                state.view?.listed !== undefined ||
+                !!state.view?.health.degradedSources.length,
+            )
           : []),
       ].filter((part) => part !== undefined),
     );
@@ -523,6 +581,8 @@ export class WorkDetail {
       state.dataVersion,
       state.scopeEpoch,
       state.phase,
+      state.current,
+      state.view?.listed !== undefined,
       this.#route,
       this.#pick,
       status,

@@ -156,6 +156,18 @@ test("an issue ranks only the pull requests that answer it", () => {
   // The most urgent one counts, whichever comes first.
   expect(rankOf("second", "third")).toBe(2);
   expect(rankOf("elsewhere")).toBeUndefined();
+  // A key that went to another issue says nothing of this one.
+  const moved = { ...link("first"), issueId: "I_99" };
+  expect(
+    candidate(pull(1, { linkedIssues: [moved] }), "ready", all).priority,
+  ).toBeUndefined();
+  // Nor does the pull request's own key, while it names another issue by ID.
+  const another = { ...moved, issueKey: "40" };
+  const ranked = (facts: Partial<ViewerRowUpdate>) =>
+    candidate(pull(1, { issueKey: "12", ...facts }), "ready", all).priority;
+  expect(ranked({ linkedIssues: [another] })).toBeUndefined();
+  expect(ranked({ issueRef: moved })).toBeUndefined();
+  expect(ranked({})).toBe(1);
 });
 
 test("what is ready is suggested in order, and the rest is tracked below", async () => {
@@ -473,7 +485,12 @@ test("what stands beside one the live view does not follow is unknown", () => {
   const impact = h(
     "div",
     "",
-    ...mergeImpact(pull(1), new Map([["w2", pull(2, {}, "release")]]), NOW),
+    ...mergeImpact(
+      pull(1),
+      new Map([["w2", pull(2, {}, "release")]]),
+      NOW,
+      false,
+    ),
   );
   expect(
     [...impact.querySelectorAll(".merge-map b")].map(
@@ -483,4 +500,56 @@ test("what stands beside one the live view does not follow is unknown", () => {
   expect(impact.querySelector(".merge-after")?.textContent).toContain(
     "The live view does not follow this pull request.",
   );
+  // One that is known does not make the list complete.
+  const partly = h(
+    "div",
+    "",
+    ...mergeImpact(pull(1), new Map([["w2", pull(2)]]), NOW, false),
+  );
+  expect(partly.textContent).toContain("so there may be more.");
+});
+
+test("stale or list-only data leaves overlap unknown", async () => {
+  const { view, show, fixture, said } = await details(pull(1));
+  const live = fixture.state;
+  const overlap = () => said(".merge-after p:last-child")[0];
+  expect(overlap()).toContain("No other ready pull request");
+  show({ ...live, current: false });
+  expect(overlap()).toContain("Unknown");
+  if (!live.view) throw new Error("Missing live view");
+  show({ ...live, view: { ...live.view, listed: 51 } });
+  expect(overlap()).toContain("Unknown");
+  view.dispose();
+});
+
+test("a source that misses facts leaves no overlap unproven, not absent", () => {
+  const impact = (rows: ViewerRowUpdate[], gaps: boolean) => {
+    const root = h(
+      "div",
+      "",
+      ...mergeImpact(
+        pull(1),
+        new Map([pull(1), ...rows].map((row) => [row.workId, row])),
+        NOW,
+        gaps,
+      ),
+    );
+    return [
+      [...root.querySelectorAll(".merge-map b")].map(
+        (node) => node.textContent,
+      ),
+      root.querySelector(".merge-after p:last-child")?.textContent,
+    ];
+  };
+  expect(impact([], false)).toEqual([
+    ["?", "0", "0"],
+    "No other ready pull request here merges into main.",
+  ]);
+  expect(impact([], true)).toEqual([
+    ["?", "?", "?"],
+    "Unknown. Source coverage is partial.",
+  ]);
+  const [counts, text] = impact([pull(2)], true);
+  expect(counts).toEqual(["?", "1", "?"]);
+  expect(text).toContain("Source coverage is partial, so there may be more.");
 });

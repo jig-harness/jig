@@ -160,11 +160,28 @@ export function createDispatch(options: DispatchOptions) {
     checkFree();
     const signal = AbortSignal.timeout(READ_MS);
     const base = await source.reader.base(repository, signal);
-    if (!base.ok) throw unread(base.failure.code);
+
     for (let tries = 1; ; tries += 1) {
       checkFree();
       checkRead(await source.refresher.refresh({ partition, target }, signal));
       const { title, watermark } = startable(partition, target);
+      if (!base.ok) {
+        const reason =
+          base.failure.cause ??
+          "The Hub could not read the managed base branch.";
+        await storage.keepDispatchBaseRefusal(
+          issue.work,
+          issue.source,
+          watermark,
+          reason,
+        );
+        throw new RefusedCommand(
+          repository.baseBranch === undefined
+            ? "source-unread"
+            : "base-unavailable",
+          reason,
+        );
+      }
       const offerId = random(16).toString("hex");
       const offered = await storage.offerWork(
         pickupTerms(issue, host, {
@@ -172,7 +189,7 @@ export function createDispatch(options: DispatchOptions) {
           watermark,
           repo,
           number,
-          baseSha: base.value,
+          ...base.value,
         }),
       );
       if (offered.ok)
@@ -181,7 +198,7 @@ export function createDispatch(options: DispatchOptions) {
           offerId,
           hostId: host.hostId,
           title,
-          baseSha: base.value,
+          ...base.value,
         };
       if (offered.code !== "stale-evidence" || tries === MAX_TRIES)
         throw refused(offered.code);

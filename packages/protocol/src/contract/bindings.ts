@@ -36,9 +36,13 @@ export interface BindingDeclaration {
 /** The listeners only an enrolled host, the server or a local process reach. */
 const PRIVILEGED = ["host", "local", "webhooks", "internal", "outbound"];
 
-/** The intake an integration runtime reports; a dispatcher never sends it. */
-const DASHBOARD_MERGE = ["OP-VIEW-16", "OP-VIEW-17", "OP-VIEW-18"];
+/** Decisions only a person's dashboard session may make or read. */
+const DASHBOARD_ONLY = [
+  ...["OP-VIEW-16", "OP-VIEW-17", "OP-VIEW-18"],
+  ...["OP-VIEW-19", "OP-VIEW-20"],
+];
 
+/** The intake an integration runtime reports; a dispatcher never sends it. */
 const INTAKE = ["OP-SRC-05", "OP-SRC-06", "OP-SRC-07", "OP-SRC-08"];
 
 export const BINDINGS: readonly BindingDeclaration[] = [
@@ -83,10 +87,10 @@ export const BINDINGS: readonly BindingDeclaration[] = [
   {
     name: "cli",
     client: "The `jig hub` command line, on the viewer listener.",
+    exclude: DASHBOARD_ONLY,
     listeners: ["feed"],
     directions: ["client-to-hub", "hub-to-client"],
     mcp: "never",
-    exclude: DASHBOARD_MERGE,
     forbiddenListeners: PRIVILEGED,
   },
   {
@@ -146,6 +150,8 @@ export const REQUIRED_CAPABILITIES: Readonly<
   "OP-VIEW-16": ["work.merge"],
   "OP-VIEW-17": ["work.merge", "work.operate"],
   "OP-VIEW-18": ["work.read"],
+  "OP-VIEW-19": ["work.operate"],
+  "OP-VIEW-20": ["work.read"],
 };
 
 /**

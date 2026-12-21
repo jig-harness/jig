@@ -1,0 +1,12 @@
+{
+  "kind": "work.publication.approved",
+  "v": 1,
+  "id": "event-approval",
+  "payload": {
+    "workId": "w7",
+    "attempt": 1,
+    "approvalId": "aaaaaaaaaaaaaaaaaaaaaaaa",
+    "digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+    "expiresAtMs": 1765910000000
+  }
+}

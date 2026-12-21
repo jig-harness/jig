@@ -34,6 +34,7 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join, posix, relative, resolve, sep } from "node:path";
 import {
   type CheckInputs,
+  inOutputTree,
   GLOBAL_INPUTS,
   isInput,
   type Tree,
@@ -770,7 +771,7 @@ function dirsHoldingInputs(tree: Tree, inputs: CheckInputs): Set<string> {
 
 /** What is wrong with listing the directory `rel`, or undefined. */
 function listingProblem(rel: string, inputs: CheckInputs): string | undefined {
-  if (inputs.listed.has(rel)) return undefined;
+  if (inputs.listed.has(rel) || inOutputTree(inputs, rel)) return undefined;
   if ([...inputs.globs, ...GLOBAL_INPUTS].some((p) => coversListing(p, rel)))
     return undefined;
   return "lists a directory whose every entry is not an input";

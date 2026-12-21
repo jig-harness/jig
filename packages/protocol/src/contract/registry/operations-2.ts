@@ -68,6 +68,10 @@ export const operationsPart2: readonly OperationEntry[] = [
         schemaRef: "host.schema.json#/$defs/dutyOfferedEvent",
       },
       {
+        kind: "work.publication.approved",
+        schemaRef: "host.schema.json#/$defs/workPublicationApprovedEvent",
+      },
+      {
         kind: "work.stopped",
         schemaRef: "host.schema.json#/$defs/workStoppedEvent",
       },

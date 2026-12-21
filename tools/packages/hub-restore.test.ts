@@ -7,6 +7,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -33,7 +34,10 @@ import {
 } from "../../packages/hub/src/storage/version.ts";
 import { grant } from "../design/hub-storage-fixture.ts";
 import { hubFiles, type Step } from "./hub-restore-fixture.ts";
-import { openLocalRecoveryAnchor } from "./recovery-log/local-anchor.ts";
+import {
+  damageLog,
+  openLocalRecoveryAnchor,
+} from "./recovery-log/local-anchor.ts";
 
 const fixture = join(import.meta.dirname, "hub-restore-fixture.ts");
 
@@ -383,7 +387,7 @@ test("a backup of another installation is refused before the fence moves", () =>
 
 // The database holds every decision, so only the log shows the damage. Found
 // later, a backup would be lost: no restore could replay over the hole.
-test.each([
+const damages = [
   ["lost", "DELETE FROM recovery_entry WHERE seq=1"],
   ["changed", "UPDATE recovery_entry SET op_id='other' WHERE seq=1"],
   [
@@ -391,29 +395,35 @@ test.each([
     `UPDATE recovery_payload SET bytes=x'00' WHERE digest=
       (SELECT payload_digest FROM recovery_entry WHERE seq=1)`,
   ],
-])("a log with a %s old entry refuses every command", (_damage, damage) => {
-  using hub = installation();
-  hub.start("decide", "backup", "decide", "decide");
-  {
-    using anchor = new Database(hubFiles(hub.dir).anchor);
-    expect(anchor.run(damage).changes).toBe(1);
-  }
-  const before = hub.coordinator();
-  const unsafe = { refused: "recovery-unsafe" };
-  expect(hub.start()).toEqual(unsafe);
-  expect(hub.restore()).toEqual(unsafe);
-  hub.put("new");
-  expect(hub.restore()).toEqual(unsafe);
-  expect(hub.coordinator()).toEqual(before);
-});
+] as const;
+
+test.each(
+  damages.flatMap(([damage, sql]) => [
+    [damage, "by the disk", sql, "recovery-unsafe"] as const,
+    [damage, "by another program", sql, "log-replaced"] as const,
+  ]),
+)(
+  "a log with a %s old entry, damaged %s, refuses every command",
+  (_damage, by, sql, code) => {
+    using hub = installation();
+    hub.start("decide", "backup", "decide", "decide");
+    const { anchor } = hubFiles(hub.dir);
+    expect(damageLog(anchor, sql, by === "by the disk")).toBe(1);
+    const before = hub.coordinator();
+    const refusal = { refused: code };
+    expect(hub.start()).toEqual(refusal);
+    expect(hub.restore()).toEqual(refusal);
+    hub.put("new");
+    expect(hub.restore()).toEqual(refusal);
+    expect(hub.coordinator()).toEqual(before);
+  },
+);
 
 test("a backup that the log could not restore is not written", async () => {
   using hub = installation();
   hub.start("decide", "decide");
-  {
-    using anchor = new Database(hubFiles(hub.dir).anchor);
-    anchor.run("DELETE FROM recovery_entry WHERE seq=1");
-  }
+  const lost = "DELETE FROM recovery_entry WHERE seq=1";
+  expect(damageLog(hubFiles(hub.dir).anchor, lost, true)).toBe(1);
   using port = openLocalRecoveryAnchor(hubFiles(hub.dir).anchor);
   await expect(
     writeBackup(hub.storage, hub.backup, (copy) =>
@@ -665,6 +675,38 @@ test("no reply is signed once a copy replaced the database", async () => {
   });
   expect(await serving.ready()).toBe(false);
 });
+
+test.each(["signature", "check of its readiness"])(
+  "a Hub whose recovery log was replaced pauses at its next %s",
+  async (next) => {
+    using hub = installation();
+    hub.start("decide");
+    const { anchor } = hubFiles(hub.dir);
+    const causes: unknown[] = [];
+    using port = openLocalRecoveryAnchor(anchor);
+    const { authority } = await recoverAuthority(
+      {
+        log: port,
+        coordinator: port,
+        onFailure: (cause) => causes.push(cause),
+      },
+      hub.storage,
+      createSystemClock(),
+      "reconcile",
+    );
+    using serving = authority;
+    expect(await serving.ready()).toBe(true);
+    copyFileSync(anchor, `${anchor}-copy`);
+    renameSync(`${anchor}-copy`, anchor);
+    if (next === "signature")
+      expect(await serving.sign(() => "signed")).toMatchObject({ ok: false });
+    expect(await serving.ready()).toBe(false);
+    expect(causes).toEqual(["invalid-anchor-evidence"]);
+    expect(
+      await serving.recordDirectoryGrant({ ...grant, destinations: ["work"] }),
+    ).toEqual({ ok: false, code: "recovery-paused" });
+  },
+);
 
 test("a backup is a separate file that replaces nothing", () => {
   using hub = installation();

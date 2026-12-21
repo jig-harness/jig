@@ -135,7 +135,7 @@ function cleanPull(
     record(base.target).oid !== target.baseSha
   )
     return undefined;
-  return { pull, policy: repo.policy };
+  return pull;
 }
 
 function readyEvidence(
@@ -143,9 +143,8 @@ function readyEvidence(
   target: Target,
   identity: Github["identity"],
 ): string | undefined {
-  const response = cleanPull(value, target, identity);
-  if (!response) return undefined;
-  const { pull, policy } = response;
+  const pull = cleanPull(value, target, identity);
+  if (!pull) return undefined;
   const head = record(record(pull.headRef).target);
   const threads = nodes(pull.reviewThreads);
   const labels = nodes(pull.labels);
@@ -165,7 +164,7 @@ function readyEvidence(
     )
   )
     return undefined;
-  return mergeReadFingerprint(pull, policy);
+  return mergeReadFingerprint(pull);
 }
 
 function bypassEmpty(value: unknown) {

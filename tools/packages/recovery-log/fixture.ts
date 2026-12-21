@@ -15,7 +15,7 @@ export const initialFence = {
   recoveryEpoch: 0,
 };
 
-class FixtureRequestError extends Error {
+export class FixtureRequestError extends Error {
   readonly code = "recovery-fixture-request-failed";
 }
 

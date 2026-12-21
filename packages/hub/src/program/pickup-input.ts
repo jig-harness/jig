@@ -8,7 +8,11 @@ import type {
   WaitingItem,
   WorkItemState,
 } from "../core/eligibility/index.ts";
-import { type GithubRepository, parseTarget } from "../intake/index.ts";
+import {
+  type GithubRepository,
+  type ManagedBase,
+  parseTarget,
+} from "../intake/index.ts";
 import {
   HubStorageError,
   type KeptPickup,
@@ -21,19 +25,30 @@ import {
   HOLD_LABEL,
   type IssueSource,
   issueWork,
+  type LinearIssueSource,
   OFFER_MS,
   repoName,
+  trackerIssueWork,
 } from "./issue-offers.ts";
 
 /** Stands for a base that was not read. An offer with it is never recorded. A
  * missing base would hide what else an issue waits for. */
 export const UNREAD_BASE = "unread";
 
-/** What the sources and the host's grant say, by repository. */
+/** What the sources and the host's grant say, by repository and Linear team. */
 export interface Answers {
   readonly served: ReadonlySet<GithubRepository>;
+  readonly servedTeams?: ReadonlySet<string>;
   readonly granted: ReadonlySet<GithubRepository>;
-  readonly bases: ReadonlyMap<GithubRepository, string>;
+  readonly bases: ReadonlyMap<GithubRepository, ManagedBase | string>;
+}
+
+/** One resolved pickup issue with the names map that owns its partition. */
+export interface PickupCandidate {
+  readonly names: IssueNames;
+  readonly issue: PickupIssue;
+  /** Set for Linear issues so team-binding status can be checked separately. */
+  readonly teamId?: string;
 }
 
 /** An issue of the configured repositories, by its stored name. */
@@ -79,6 +94,52 @@ export function issueNames({
 }
 
 export type IssueNames = ReturnType<typeof issueNames>;
+
+/** An issue of the configured Linear teams, by its stored name. */
+export function linearIssueNames(
+  forgeId: string,
+  {
+    organizationId,
+    teams,
+  }: Pick<LinearIssueSource, "organizationId" | "teams">,
+): IssueNames {
+  const partition = trackerPartition(organizationId);
+  const byTeam = new Map(teams.map((t) => [t.teamId, t.repository]));
+
+  function nameOf(item: string) {
+    const parsed = parseTarget({ partition, target: item });
+    if (parsed?.kind !== "issue" || parsed.namespace === null)
+      throw new HubStorageError(
+        "invalid-database",
+        "invalid stored issue name",
+      );
+    return { repositoryId: parsed.namespace, number: parsed.itemId };
+  }
+
+  return {
+    partition,
+    nameOf,
+    workIdOf(item: string): string {
+      const { repositoryId: teamId, number } = nameOf(item);
+      return `issue:${organizationId}:${teamId}:${number}`;
+    },
+    find: (item: string) => byTeam.get(nameOf(item).repositoryId),
+    resolve(item: string) {
+      const { repositoryId: teamId, number } = nameOf(item);
+      const repository = byTeam.get(teamId);
+      if (!repository)
+        throw new HubStorageError("invalid-database", "an unconfigured issue");
+      return {
+        repository,
+        number,
+        ...trackerIssueWork(organizationId, teamId, number, {
+          sourceInstanceId: forgeId,
+          repositoryId: repository.repositoryId,
+        }),
+      };
+    },
+  };
+}
 
 /** Whether the last trusted read saw every label and every dependency. */
 const known = ({ current, item: { families } }: PickupIssue) =>
@@ -159,14 +220,14 @@ const blockerItems = (
     });
 
 export function eligibilityInput(
-  names: IssueNames,
-  work: PickupWork,
+  candidates: readonly PickupCandidate[],
+  work: Pick<PickupWork, "nowMs" | "quarantine" | "hostReady">,
   answers: Answers,
 ): EligibilityInput {
   const blockers: WorkItemState[] = [];
   const items = new Map<string, WorkItemState>();
   const repos = new Map<GithubRepository, RepoState>();
-  for (const issue of work.issues) {
+  for (const { names, issue } of candidates) {
     const { repository, number, work: own } = names.resolve(issue.item.item);
     const repo = repoName(repository);
     const { priority, labels } = issue.item;
@@ -184,11 +245,12 @@ export function eligibilityInput(
       exclusiveTargets: own.targets,
     });
     blockers.push(...blockerItems(names, repo, issue));
+    const base = answers.bases.get(repository);
     repos.set(repository, {
       repo,
       enrolled: answers.served.has(repository),
       coordinatorGranted: work.hostReady && answers.granted.has(repository),
-      defaultBranchSha: answers.bases.get(repository) ?? UNREAD_BASE,
+      defaultBranchSha: typeof base === "object" ? base.baseSha : UNREAD_BASE,
     });
   }
   // A marked issue stands for itself where another one waits for it.
@@ -202,8 +264,13 @@ export function eligibilityInput(
     repos: [...repos.values()],
     items: [...items.values()],
     overlapWaits: Object.fromEntries(
-      work.issues.flatMap(({ workId, record: { wait } }) =>
-        wait ? [[workId, wait]] : [],
+      candidates.flatMap(
+        ({
+          issue: {
+            workId,
+            record: { wait },
+          },
+        }) => (wait ? [[workId, wait]] : []),
       ),
     ),
     limits: { offerTtlMs: OFFER_MS },
@@ -212,6 +279,15 @@ export function eligibilityInput(
 
 const waitsFor = ({ reasons }: WaitingItem, code: string) =>
   reasons.some((reason) => reason.code === code);
+
+/** What an issue waits for when its Linear team is not bound to this Hub. */
+export const unboundTeam = (workId: string, repo: string): WaitingItem => ({
+  workId,
+  repo,
+  status: "blocked",
+  reasons: [{ code: "not-enrolled" }],
+  nextDeadlineMs: null,
+});
 
 /** What an issue waits for that only lacks the base of its repository. */
 export const withoutBase = ({
@@ -231,6 +307,7 @@ export function keptPickup(
   issue: PickupIssue,
   item: WaitingItem,
   wait: EligibilityResult["nextWaits"][string] | undefined,
+  baseRefusal?: string,
 ): KeptPickup {
   const { workId, target, watermark, evaluation, offer, record } = issue;
   const { status, reasons, nextDeadlineMs } = item;
@@ -243,7 +320,11 @@ export function keptPickup(
     ...kept,
     record: waitsFor(item, "active-lease")
       ? waited
-      : { ...waited, waiting: { status, reasons, nextDeadlineMs } },
+      : {
+          ...waited,
+          waiting: { status, reasons, nextDeadlineMs },
+          ...(baseRefusal ? { baseRefusal } : {}),
+        },
     ...(own ? { withdrawn: own.offerId } : {}),
   };
 }

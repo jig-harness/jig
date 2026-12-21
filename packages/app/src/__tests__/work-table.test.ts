@@ -1,6 +1,8 @@
 // Scope: how Work looks at one item: its line in the table, the bar that finds
 // it, the details beside it, and what both say where the Hub says nothing.
 import { expect, test } from "bun:test";
+import { publicationPreviewBytes } from "@jig/protocol/publication-preview";
+import { createHash } from "node:crypto";
 import type { ViewerRowUpdate, WorkListRequest } from "@jig/protocol/contract";
 import { Frame, QuickLinks } from "../frame.ts";
 import type { LiveState } from "../live-viewer.ts";
@@ -32,15 +34,15 @@ const line = (row: ViewerRowUpdate, hosts = new Map<string, string>()) =>
 const cell = (row: ViewerRowUpdate, name: string) =>
   line(row).querySelector(`.record-${name}`)?.textContent;
 
-test("a line tells no priority from one the tracker does not state", () => {
+test("a line names a priority only where one is set", () => {
   const said = (priority?: number | null) =>
     cell(
       { ...issue, ...(priority === undefined ? {} : { priority }) },
       "priority",
     );
   expect([undefined, null, 1, 2, 3, 4].map(said)).toEqual([
-    "? Unknown priority",
-    "○ Unset priority",
+    "",
+    "",
     "⇈ Urgent priority",
     "▴ High priority",
     "◆ Medium priority",
@@ -230,6 +232,89 @@ async function details(row: ViewerRowUpdate) {
   return { view, show, fixture };
 }
 
+test("the priorities have a column only while a line has one", async () => {
+  const { fixture, list } = await openList();
+  const results = () => list.root.querySelector(".results-panel");
+  const first = () =>
+    list.root.querySelector("[aria-label='Sort order'] option")?.textContent;
+  const serve = async (row: ViewerRowUpdate) => {
+    fixture.viewer.list = async () => ({
+      ...scope,
+      items: [row],
+      page: snapshot.page,
+    });
+    list.update(fixture.rows(row), undefined);
+    await until(() => results()?.getAttribute("aria-busy") === "false");
+  };
+  await serve({ ...issue, priority: null });
+  expect(results()?.classList.contains("unranked")).toBe(true);
+  expect(first()).toBe("Default order");
+  await serve({ ...issue, priority: 1, evidenceRevision: 4 });
+  expect(results()?.classList.contains("unranked")).toBe(false);
+  expect(first()).toBe("Priority first");
+  list.dispose();
+});
+
+test("passing over items quickly asks the Hub for the last one only", async () => {
+  const rows = ["w1", "w2", "w3"].map((workId) => ({ ...issue, workId }));
+  const fixture = await writesFixture();
+  fixture.rows(...rows);
+  const asked: string[] = [];
+  const viewer = Object.create(fixture.viewer, {
+    state: { value: fixture.state },
+    show: {
+      value: (workId: string) => {
+        asked.push(workId);
+        return new Promise(() => undefined);
+      },
+    },
+  });
+  const view = new WorkDetail(
+    viewer,
+    new WorkActions(fixture.viewer, fixture.writes),
+  );
+  for (const { workId } of rows) {
+    view.update(fixture.state, { section: "work", workId });
+    // A key held down leaves the page its turn between two rows.
+    await new Promise((done) => setTimeout(done));
+  }
+  // What the list already knows stands there at once.
+  expect(view.root.querySelector("h2")?.textContent).toBe(issue.title);
+  await until(() => asked.includes("w3"));
+  expect(asked).toEqual(["w1", "w3"]);
+  view.dispose();
+});
+
+test("a removed row loses its approval controls immediately", async () => {
+  const { view, show, fixture } = await details(issue);
+  const preview = {
+    commit: "a".repeat(40),
+    title: "Work result",
+    body: "Ready for review",
+    files: ["README.md"],
+    protectedFiles: [],
+  };
+  fixture.viewer.publication = async () => ({
+    ...scope,
+    attempt: 1,
+    preview: {
+      ...preview,
+      digest: `sha256:${createHash("sha256").update(publicationPreviewBytes(preview)).digest("hex")}`,
+    },
+    canApprove: true,
+    canWithdraw: false,
+  });
+  const button = () => view.root.querySelector(".publication-review button");
+  show();
+  await until(() => button() !== null);
+  show(fixture.rows());
+  try {
+    expect(button()).toBeNull();
+  } finally {
+    view.dispose();
+  }
+});
+
 test("the details say what the Hub does not report, and stay as opened", async () => {
   const { view, show, fixture } = await details(issue);
   expect(view.root.textContent).toContain(issue.reason ?? "");
@@ -274,6 +359,7 @@ test("the tabs count what waits, and only Work is left without feeds", () => {
     "Work",
     "Merge2 ready to merge",
     "Inbox1 open decision",
+    "Queue",
     "Health",
   ]);
   expect(
@@ -283,8 +369,6 @@ test("the tabs count what waits, and only Work is left without feeds", () => {
   expect(frame.root.querySelector("nav a")?.getAttribute("href")).toBe(
     "#work/w7",
   );
-  const account = frame.root.querySelector("[aria-label='Account']");
-  expect(account?.getAttribute("href")).toBe("#account");
   frame.update({
     ...at,
     section: "account",
@@ -293,7 +377,7 @@ test("the tabs count what waits, and only Work is left without feeds", () => {
     decisions: 0,
   });
   expect(tabs()).toEqual(["Work"]);
-  expect(account?.getAttribute("aria-current")).toBe("page");
+  expect(frame.root.querySelector("nav [aria-current]")).toBeNull();
   expect(frame.find.hidden).toBe(true);
 });
 
@@ -323,4 +407,86 @@ test("a line that grows older keeps the focus on its links", async () => {
   expect(page()).not.toBe(first);
   expect(document.activeElement).toBe(page());
   list.dispose();
+});
+
+async function delayedDetails() {
+  const { view, show, fixture } = await details(issue);
+  const reads: ((attempt: number, row?: ViewerRowUpdate) => void)[] = [];
+  fixture.viewer.show = () =>
+    new Promise((resolve) => {
+      reads.push((activeAttempt, row = issue) =>
+        resolve({ ...scope, row, activeAttempt }),
+      );
+    });
+  const said = () => view.root.querySelector(".detail-body")?.textContent;
+  return { view, show, fixture, reads, said };
+}
+
+test("the details keep what they showed while a change is read again", async () => {
+  const { view, show, fixture, reads, said } = await delayedDetails();
+  show(fixture.set({ dataVersion: 8 }));
+  await until(() => reads.length === 1);
+  reads[0]?.(2);
+  await until(() => said()?.includes("Active attempt 2") ?? false);
+  // Another line changing asks again; what stands above the facts stays put.
+  show(fixture.set({ dataVersion: 9 }));
+  await until(() => reads.length === 2);
+  expect(said()).toContain("Active attempt 2");
+  reads[1]?.(3);
+  await until(() => said()?.includes("Active attempt 3") ?? false);
+  // A change to the item itself leaves nothing of its last version shown.
+  show(fixture.rows({ ...issue, evidenceRevision: 5 }));
+  await until(() => reads.length === 3);
+  expect(said()).not.toContain("Active attempt");
+  reads[2]?.(4, { ...issue, evidenceRevision: 5 });
+  await until(() => said()?.includes("Active attempt 4") ?? false);
+  show(fixture.rows({ ...issue, evidenceRevision: 5, state: "stopped" }));
+  expect(said()).not.toContain("Active attempt");
+  view.dispose();
+});
+
+test("a removed item stays hidden through later feed changes", async () => {
+  const { view, show, fixture, reads, said } = await delayedDetails();
+  show(fixture.rows(issue));
+  await until(() => reads.length === 1);
+  reads[0]?.(2);
+  await until(() => said()?.includes("Active attempt 2") ?? false);
+  show(fixture.set({}));
+  await until(() => reads.length === 2);
+  const other = { ...issue, workId: "issue:2", issueKey: "13" };
+  show(fixture.rows(other));
+  expect(said()).toContain("Work details unavailable.");
+  show(fixture.rows({ ...other, title: "Another change" }));
+  // The old Hub record is still readable after it has left the feed.
+  reads[1]?.(2);
+  await Promise.resolve();
+  expect(said()).toContain("Work details unavailable.");
+  view.dispose();
+});
+
+test("item and scope switches discard details and late replies", async () => {
+  const { view, show, fixture, reads, said } = await delayedDetails();
+  show(fixture.rows(issue));
+  await until(() => reads.length === 1);
+  reads[0]?.(2);
+  await until(() => said()?.includes("Active attempt 2") ?? false);
+  show(fixture.set({}));
+  await until(() => reads.length === 2);
+  show(fixture.set({ scopeEpoch: 1 }));
+  expect(said()).not.toContain("Active attempt");
+  reads[1]?.(3);
+  await until(() => reads.length === 3);
+  expect(said()).not.toContain("Active attempt");
+  reads[2]?.(4);
+  await until(() => said()?.includes("Active attempt 4") ?? false);
+  const other = { ...issue, workId: "issue:2", issueKey: "13" };
+  view.update(fixture.rows(issue, other), {
+    section: "work",
+    workId: other.workId,
+  });
+  expect(said()).not.toContain("Active attempt");
+  await until(() => reads.length === 4);
+  reads[3]?.(5, other);
+  await until(() => said()?.includes("Active attempt 5") ?? false);
+  view.dispose();
 });

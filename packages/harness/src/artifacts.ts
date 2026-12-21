@@ -2,6 +2,7 @@
 // from a regular file of its own in the output directory, and computes its
 // digest and size from those bytes; structured files must fit their closed
 // schema, and a kind the order has no use for is refused.
+import { swallow } from "../../../plugin/shared/errors.ts";
 import { digestOf } from "./digest.ts";
 import { fileBelow, removeAttemptDirectory } from "./paths.ts";
 import { errorName, ok, type Outcome, refuse } from "./refusal.ts";
@@ -86,13 +87,64 @@ function contentOf(
   return holds(value) ? { value } : { problem: "does not fit its schema" };
 }
 
-/** Discards the attempt's output when any file examined holds the agent's sign-in. */
+/** A sign-in's value, or the shape of one where the harness never sees the value. */
+export type Secret = string | RegExp;
+
+/**
+ * Every string a JSON file holds, as its readers decode it: an empty list
+ * when it is no JSON, and undefined when it is JSON too deep to read, which
+ * counts as holding a sign-in.
+ */
+function decodedStrings(bytes: Buffer): string[] | undefined {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(bytes.toString("utf8"));
+  } catch (error) {
+    if (error instanceof RangeError) return undefined;
+    swallow(error, "a file that is no JSON has no escapes to decode");
+    return [];
+  }
+  try {
+    return stringsOf(parsed);
+  } catch (error) {
+    swallow(
+      error,
+      "a file that cannot be read to its end counts as holding a sign-in",
+    );
+    return undefined;
+  }
+}
+
+/** Every string and key in a parsed JSON value, without recursion. */
+function stringsOf(parsed: unknown): string[] {
+  const found: string[] = [];
+  const left: unknown[] = [parsed];
+  while (left.length > 0) {
+    const value = left.pop();
+    if (typeof value === "string") found.push(value);
+    else if (Array.isArray(value)) for (const item of value) left.push(item);
+    else if (typeof value === "object" && value !== null)
+      for (const [key, item] of Object.entries(value)) left.push(key, item);
+  }
+  return found;
+}
+
+/** Discards the attempt's output when any file examined holds the agent's sign-in, written plainly or with JSON escapes. */
 export function isDiscarded(
   outputDir: string,
   bytes: Buffer,
-  secrets: readonly string[],
+  secrets: readonly Secret[],
 ): boolean {
-  const isHeld = secrets.some((secret) => bytes.includes(secret));
+  const raw = bytes.toString("latin1");
+  const strings = decodedStrings(bytes);
+  const decoded = strings?.join("\n") ?? "";
+  const isHeld =
+    (strings === undefined && secrets.length > 0) ||
+    secrets.some((secret) =>
+      typeof secret === "string"
+        ? bytes.includes(secret) || decoded.includes(secret)
+        : secret.test(raw) || secret.test(decoded),
+    );
   if (isHeld) removeAttemptDirectory(outputDir);
   return isHeld;
 }
@@ -102,8 +154,8 @@ export function collectArtifacts(
   listed: readonly ListedArtifact[],
   rules: ArtifactRules,
   checks: ContentChecks,
-  /** Values no file may hold. */
-  secrets: readonly string[],
+  /** Values, or shapes of values, no file may hold. */
+  secrets: readonly Secret[],
 ): Outcome<Collected> {
   const problem = listProblem(listed, rules);
   if (problem !== undefined) return unusable(problem);

@@ -1,0 +1,265 @@
+import type {
+  PublicationDecideRequest,
+  PublicationPreview,
+  PublicationShowReply,
+} from "@jig/protocol/contract";
+import { publicationPreviewBytes } from "@jig/protocol/publication-preview";
+import { button, h, timestamp } from "./dom.ts";
+import type { LiveState, LiveViewer } from "./live-viewer.ts";
+import type { Route } from "./routes.ts";
+import {
+  diagnostic,
+  randomHex,
+  ViewerError,
+  ViewerRefusal,
+} from "./protocol.ts";
+
+type Status = PublicationShowReply["payload"];
+type Intent = PublicationDecideRequest["payload"];
+
+async function matchesPreview(preview: PublicationPreview): Promise<boolean> {
+  const digest = new Uint8Array(
+    await crypto.subtle.digest("SHA-256", publicationPreviewBytes(preview)),
+  );
+  return (
+    preview.digest ===
+    `sha256:${Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("")}`
+  );
+}
+
+/** An agent chose these names. A character that shows nothing, or that turns
+ * the order of its neighbours around, shows as its code point. */
+const revealed = (text: string) =>
+  text.replace(
+    /[\p{C}\p{Zl}\p{Zp}]/gu,
+    (hidden) =>
+      `‹U+${(hidden.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0")}›`,
+  );
+
+function summary(status: Status) {
+  const decision = status.decision;
+  if (!decision) return undefined;
+  const label = {
+    approved: "Publish requested",
+    withdrawn: "Publish withdrawn",
+    expired: "Publish request expired",
+  }[decision.state];
+  return h(
+    "p",
+    "",
+    label,
+    " by ",
+    decision.actor,
+    " · ",
+    timestamp(decision.recordedAtMs),
+  );
+}
+
+/** The protected paths that this result changes: what a person must see
+ * before it goes to its pull request. The rest is checked there. */
+function protectedList(preview: PublicationPreview) {
+  if (!preview.protectedFiles.length) return [];
+  return [
+    h("p", "", "This result changes protected paths:"),
+    h(
+      "ul",
+      "",
+      ...preview.protectedFiles.map((path) =>
+        h("li", "", h("code", "", revealed(path))),
+      ),
+    ),
+  ];
+}
+
+function problem(error: unknown) {
+  if (error instanceof ViewerError) {
+    if (error.code === "stale-revision")
+      return "This result changed or ended. Read its current paths before publishing.";
+    if (error.code === "already-consumed")
+      return "The host already started publishing this result.";
+    if (error.code === "effect-forbidden")
+      return "Publishing is unavailable here. Use a computer for protected paths.";
+  }
+  return diagnostic(error, "The Hub could not confirm the decision.");
+}
+
+/** How long an item stays chosen before its result is asked for: the keyboard
+ * passes many on its way to one. */
+const STEADY_MS = 150;
+
+export class PublicationReview {
+  readonly root = h("section", "publication-review");
+  readonly #viewer: LiveViewer;
+  #session: AbortController | undefined;
+  #key = "";
+  #status: Status | undefined;
+  #message: string | undefined;
+  #timer: ReturnType<typeof setTimeout> | undefined;
+  #sending = false;
+  #retry: Intent | undefined;
+
+  constructor(viewer: LiveViewer) {
+    this.#viewer = viewer;
+  }
+
+  update(state: LiveState, route: Route, workId: string | undefined): void {
+    const { authority } = state;
+    const available =
+      route.section === "work" &&
+      workId &&
+      state.phase === "live" &&
+      authority?.principalKind === "human" &&
+      authority.capabilities.includes("work.operate") &&
+      authority.capabilities.includes("work.read");
+    const key = available ? JSON.stringify([state.scopeEpoch, workId]) : "";
+    if (key === this.#key) return;
+    this.dispose();
+    this.#key = key;
+    if (available) {
+      this.#session = new AbortController();
+      const { signal } = this.#session;
+      this.#timer = setTimeout(
+        () => void this.#load(workId, signal),
+        STEADY_MS,
+      );
+    }
+  }
+
+  dispose(): void {
+    this.#session?.abort();
+    this.#session = undefined;
+    clearTimeout(this.#timer);
+    this.#key = "";
+    this.#status = undefined;
+    this.#message = undefined;
+    this.#retry = undefined;
+    this.#sending = false;
+    this.root.replaceChildren();
+  }
+
+  async #load(workId: string, signal: AbortSignal): Promise<void> {
+    clearTimeout(this.#timer);
+    try {
+      const status = await this.#viewer.publication(workId, signal);
+      if (status.preview && !(await matchesPreview(status.preview)))
+        throw new ViewerRefusal("stale-revision");
+      if (signal.aborted) return;
+      if (
+        this.#status?.preview?.digest !== status.preview?.digest ||
+        this.#status?.attempt !== status.attempt
+      )
+        this.#retry = undefined;
+      const changed =
+        JSON.stringify(this.#status) !==
+        JSON.stringify({ ...status, serverTimeMs: 0 });
+      this.#status = { ...status, serverTimeMs: 0 };
+      if (changed && !this.#sending) this.#render(workId, signal);
+    } catch (error) {
+      if (!signal.aborted) {
+        this.#status = undefined;
+        this.root.replaceChildren();
+        if (error instanceof ViewerError && error.code === "stale-revision")
+          this.root.append(h("p", "", problem(error)));
+      }
+    } finally {
+      if (!signal.aborted)
+        this.#timer = setTimeout(() => {
+          if (!this.#sending) void this.#load(workId, signal);
+        }, 15_000);
+    }
+  }
+
+  async #submit(intent: Intent, signal: AbortSignal): Promise<void> {
+    if (this.#sending || signal.aborted) return;
+    this.#sending = true;
+    clearTimeout(this.#timer);
+    this.#message = undefined;
+    this.#render(intent.workId, signal);
+    try {
+      await this.#viewer.change("work.publication.decide", intent, signal);
+      if (signal.aborted) return;
+      this.#retry = undefined;
+      this.#message = "Publish recorded. Waiting for the host.";
+    } catch (error) {
+      if (signal.aborted) return;
+      this.#retry = error instanceof ViewerRefusal ? undefined : intent;
+      this.#message =
+        this.#status?.preview?.round &&
+        error instanceof ViewerError &&
+        error.code === "stale-revision"
+          ? "The pull request changed or the round ended."
+          : problem(error);
+      if (error instanceof ViewerRefusal) this.#status = undefined;
+    } finally {
+      if (!signal.aborted) {
+        this.#sending = false;
+        this.#render(intent.workId, signal);
+        await this.#load(intent.workId, signal);
+      }
+    }
+  }
+
+  #render(workId: string, signal: AbortSignal): void {
+    const status = this.#status;
+    const content: HTMLElement[] = [];
+    if (status) {
+      const receipt = summary(status);
+      if (receipt) content.push(receipt);
+      if (status.roundMoved)
+        content.push(
+          h(
+            "p",
+            "",
+            "The pull request’s head or base moved. This round can no longer publish.",
+          ),
+        );
+      if (status.preview && status.attempt !== undefined)
+        content.push(
+          this.#controls(
+            workId,
+            status.preview,
+            status.attempt,
+            status,
+            signal,
+          ),
+        );
+    }
+    const message = h(
+      "p",
+      "",
+      this.#sending ? "Recording decision…" : this.#message,
+    );
+    message.setAttribute("role", "status");
+    if (this.#sending || this.#message) content.push(message);
+    this.root.replaceChildren(...content);
+  }
+
+  #controls(
+    workId: string,
+    preview: PublicationPreview,
+    attempt: number,
+    status: Status,
+    signal: AbortSignal,
+  ) {
+    const group = h("div", "publication-result", ...protectedList(preview));
+    if (!status.canApprove) {
+      // After a press of Publish the Hub offers no second one, on any device.
+      if (preview.protectedFiles.length && !status.canWithdraw)
+        group.append(h("p", "", "Use a computer to publish protected paths."));
+      return group;
+    }
+    const intent: Intent = this.#retry ?? {
+      workId,
+      attempt,
+      digest: preview.digest,
+      action: "approve",
+      idempotencyKey: randomHex(16),
+      ...(preview.protectedFiles.length ? { protectedFilesRead: true } : {}),
+    };
+    const publish = button("Publish", "button primary");
+    publish.addEventListener("click", () => void this.#submit(intent, signal));
+    publish.disabled = this.#sending;
+    group.append(publish);
+    return group;
+  }
+}

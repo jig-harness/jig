@@ -51,7 +51,8 @@ test("start keeps the operator connection out of the configuration", () => {
     expect(JSON.stringify(Object.entries(config))).not.toContain(
       "operator-marker",
     );
-    expect(config.readOperatorUrl()).toBe(url);
+    if ("logPath" in config.recovery) throw new Error("not in PostgreSQL");
+    expect(config.recovery.readOperatorUrl()).toBe(url);
     // Paths are validated even where provisioning opens no secret.
     const text = readFileSync(join(dir, "hub.json"), "utf8");
     writeFileSync(
@@ -62,6 +63,26 @@ test("start keeps the operator connection out of the configuration", () => {
     expect(readConfig(join(dir, "hub.json"), "provision").storage).toEqual(
       config.storage,
     );
+
+    // The log is a file or in PostgreSQL, never both and never neither.
+    const { recoveryUrlFile, recoveryOperatorUrlFile, ...neither } =
+      JSON.parse(text);
+    const read = (fields: object) => {
+      writeFileSync(join(dir, "log.json"), JSON.stringify(fields));
+      return readConfig(join(dir, "log.json"), "start").recovery;
+    };
+    const recoveryLogPath = join(dir, "log.sqlite");
+    expect(read({ ...neither, recoveryLogPath })).toEqual({
+      logPath: recoveryLogPath,
+    });
+    for (const fields of [
+      neither,
+      { ...neither, recoveryUrlFile },
+      { ...neither, recoveryLogPath: "relative/log.sqlite" },
+      { ...neither, recoveryLogPath, recoveryUrlFile, recoveryOperatorUrlFile },
+      { ...neither, recoveryLogPath, recoveryOperatorUrlFile },
+    ])
+      expect(() => read(fields)).toThrow();
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

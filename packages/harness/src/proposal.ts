@@ -2,7 +2,7 @@
 // its own report, the files it lists as this harness measured them, and the
 // tokens its tool reported.
 import type { AgentEnd } from "./agent.ts";
-import { classifyAntigravityFailure } from "./antigravity.ts";
+import { classifyAntigravityFailure, GOOGLE_TOKENS } from "./antigravity.ts";
 import { collectArtifacts, isDiscarded } from "./artifacts.ts";
 import { CONTENT_CHECKS, ORDER_KINDS, proposalPayload } from "./orders.ts";
 import { isolationRefusal, signInsOf } from "./isolation.ts";
@@ -18,7 +18,7 @@ import {
   type ResultField,
 } from "./result.ts";
 import { now } from "./time.ts";
-import { TOOLS } from "./tools.ts";
+import { readsOnly, TOOLS } from "./tools.ts";
 
 /** The tokens the tool reported, in the protocol's form. */
 function usageOf(
@@ -87,13 +87,14 @@ function endProblem(toolId: InstalledTool["id"], end: AgentEnd) {
 /** Reject patch artifacts or code-fix claims produced by a read-only tool. */
 function readOnlyArtifactProblem(
   toolId: InstalledTool["id"],
+  kind: Order["kind"],
   proposal: {
     readonly artifacts: readonly { readonly kind: string }[];
     readonly threadOutcomes?: readonly { readonly disposition: string }[];
     readonly summaryOutcomes?: readonly { readonly disposition: string }[];
   },
 ) {
-  if (TOOLS[toolId].readOnly !== true) return undefined;
+  if (!readsOnly(toolId, kind)) return undefined;
   if (proposal.artifacts.some((a) => a.kind === "patch"))
     return refuse(
       "effect-forbidden",
@@ -130,21 +131,29 @@ export function proposalOf(
   );
   if (!body.ok) return refuse("proposal-mismatch", body.reason);
   const secrets = signInsOf(prepared.tool.id, process.env);
-  if (isDiscarded(prepared.outputDir, body.value, secrets))
+  const held = [
+    ...secrets,
+    ...(prepared.tool.id === "antigravity" ? GOOGLE_TOKENS : []),
+  ];
+  if (isDiscarded(prepared.outputDir, body.value, held))
     return refuse("internal-defect", "the agent's result held its sign-in");
   const proposal = parseResult(
     body.value.toString("utf8"),
     Object.keys(fields) as ResultField[],
   );
   if (!proposal.ok) return proposal;
-  const readOnly = readOnlyArtifactProblem(prepared.tool.id, proposal.value);
+  const readOnly = readOnlyArtifactProblem(
+    prepared.tool.id,
+    order.kind,
+    proposal.value,
+  );
   if (readOnly !== undefined) return readOnly;
   const made = collectArtifacts(
     prepared.outputDir,
     proposal.value.artifacts,
     artifacts,
     CONTENT_CHECKS,
-    secrets,
+    held,
   );
   if (!made.ok) return made;
   const usage = usageOf(order, prepared.tool, end, startedAtMs, secrets);

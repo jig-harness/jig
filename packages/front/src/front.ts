@@ -55,7 +55,8 @@ const PASSED = [
   "x-jig-csrf",
   "x-jig-instance-id",
 ];
-const MERGE_HEADERS = ["sec-ch-ua-mobile", "user-agent"];
+const DEVICE_HEADERS = ["sec-ch-ua-mobile", "user-agent"];
+const DEVICE_PATHS = ["/feed/work/publication/", "/feed/merge/"];
 const PAGE = new Set([
   "/",
   "/favicon.svg",
@@ -120,8 +121,8 @@ function passOn(
   headers: Headers,
   person: string,
 ): void {
-  const forwarded = path.startsWith("/feed/merge/")
-    ? [...PASSED, ...MERGE_HEADERS]
+  const passed = DEVICE_PATHS.some((prefix) => path.startsWith(prefix))
+    ? [...PASSED, ...DEVICE_HEADERS]
     : PASSED;
   const outgoing = request(
     options.hubUrl,
@@ -130,7 +131,7 @@ function passOn(
       method: incoming.method ?? "GET",
       headers: {
         ...Object.fromEntries(
-          forwarded.flatMap((name) =>
+          passed.flatMap((name) =>
             headers[name] === undefined ? [] : [[name, headers[name]]],
           ),
         ),
@@ -176,7 +177,7 @@ export function serveThrough(
   way: WayIn,
 ): (incoming: IncomingMessage, reply: ServerResponse) => Promise<void> {
   const { host } = new URL(options.dashboardOrigin);
-  const single = new Set([...PASSED, ...MERGE_HEADERS, ...way.trusted]);
+  const single = new Set([...PASSED, ...DEVICE_HEADERS, ...way.trusted]);
   return async (incoming, reply) => {
     const headers = readOnce(incoming.rawHeaders, single);
     if (!headers) return answer(reply, 400, "A header came twice.");

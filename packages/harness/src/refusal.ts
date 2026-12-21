@@ -15,12 +15,20 @@ export type RefusalCode =
   | "outside-scope"
   /** What the agent left is not what its order takes. */
   | "proposal-mismatch"
+  /** The model account's limit was reached before the agent started, or while it ran. */
+  | "rate-limited"
+  | "budget-exhausted"
+  /** The model account's sign-in does not serve: seen before the agent started, or while it ran. */
+  | "credential-revoked"
+  | "unauthorized"
   | "internal-defect";
 
 export interface Refusal {
   readonly ok: false;
   readonly code: RefusalCode;
   readonly reason: string;
+  /** Of a reached limit: when it starts again, or undefined inside when nobody said. */
+  readonly limit?: { readonly resetsAtMs: number | undefined };
 }
 
 /** What a step that may refuse returns. */
@@ -39,6 +47,13 @@ export const refuse = (code: RefusalCode, reason: string): Refusal => ({
   code,
   reason: reason.slice(0, REASON_LENGTH),
 });
+
+/** A reached limit of the model's account: no failure of the work, and with the time it ends when one is known. */
+export const limitReached = (
+  code: "rate-limited" | "budget-exhausted",
+  reason: string,
+  resetsAtMs: number | undefined,
+): Refusal => ({ ...refuse(code, reason), limit: { resetsAtMs } });
 
 /** The harness, its manifest, its record or a plugin is not the tested set. */
 export const incompatible = (reason: string): Refusal =>

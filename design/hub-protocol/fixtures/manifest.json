@@ -1835,6 +1835,32 @@
         "oneOf"
       ],
       "expectedInstancePath": "/payload/items/0/protectedPaths"
+    },
+    {
+      "path": "accepted/publication-decide.json",
+      "schemaRef": "viewer.schema.json#/$defs/publicationDecideRequest",
+      "expect": "accept",
+      "description": "A dashboard decision names the work, attempt and preview digest"
+    },
+    {
+      "path": "rejected/publication-decide-without-digest.json",
+      "schemaRef": "viewer.schema.json#/$defs/publicationDecideRequest",
+      "expect": "reject",
+      "expectedKeywords": ["required"],
+      "expectedInstancePath": "/payload",
+      "description": "Approval cannot omit the preview digest"
+    },
+    {
+      "path": "accepted/publication-status.json",
+      "schemaRef": "viewer.schema.json#/$defs/publicationShowReply",
+      "expect": "accept",
+      "description": "A preview includes the exact commit, text, file list and any bounded diff"
+    },
+    {
+      "path": "accepted/publication-approved-event.json",
+      "schemaRef": "host.schema.json#/$defs/workPublicationApprovedEvent",
+      "expect": "accept",
+      "description": "The host receives an approval for exactly one prepared result"
     }
   ]
 }

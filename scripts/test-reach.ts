@@ -101,10 +101,11 @@ const VERIFIER_INPUTS =
   /^(?:design\/hub-storage\/[^/]+|tools\/design\/hub-freeze-inputs)\.ts$/;
 
 /**
- * The contract input set digests every file of the hub design trees, so a
- * change to any of them, prose included, changes what the freeze gate checks.
+ * Hub design inputs and recorded digests lead to the freeze gate through
+ * the contract input set.
  */
-const FROZEN_INPUTS = /^design\/hub-(?:protocol|storage|parity)\//;
+const FROZEN_INPUTS =
+  /^design\/hub-(?:protocol|storage|parity|contract-digests)\//;
 const INPUT_SET = "design/hub-protocol/contract-inputs.json";
 
 /**

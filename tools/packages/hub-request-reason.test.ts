@@ -168,6 +168,8 @@ test("recovery purges again what an older copy of the independent store brought 
     const requestId = await ask(fx, "stop", text);
     const objectId = `request-reason:${requestId}`;
     inAnchor(fx, "CREATE TABLE older AS SELECT * FROM recovery_evidence");
+    // A Hub that serves stops when another program has written its log.
+    await fx.reopen();
     await fx.hub().purgeRequestReason(requestId);
     inAnchor(fx, "INSERT INTO recovery_evidence SELECT * FROM older");
     inAnchor(fx, "DROP TABLE older");

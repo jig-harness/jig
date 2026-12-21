@@ -86,11 +86,13 @@ export const ROUTING_ENTRIES: readonly string[] = [
  * base's tree, the change notes a branch adds), or start a program that
  * reads through io_uring, which the read audit cannot see.
  */
+// The manifest can add a contract path at any time. Keep scheduling its
+// freshness check on every change while auditing the reads it actually makes.
+const CONTRACT_FRESHNESS_CHECK = "bun tools/design/hub-freeze-inputs.ts";
+
 export const ALWAYS_RUN: Readonly<Record<string, string>> = {
   "bun tools/formal/check-formal.ts --check":
     "runs Lake, which reads through io_uring",
-  "bun tools/design/verify-hub-freeze.ts --check":
-    "reads the contract input set at the merge base through git",
   "bun tools/protocol/generate.ts --check":
     "reads the stable chapters at the merge base and the branch's change notes through git",
   "bun tools/formal/check-hub-replay.ts":
@@ -425,6 +427,7 @@ function scopedPlan(root: string, base: string): Plan {
   for (const [check, group] of byCheck(entries)) {
     const owed =
       check in ALWAYS_RUN ||
+      check === CONTRACT_FRESHNESS_CHECK ||
       touches(checkInputs(before, group), change, listings);
     (owed ? run : skip).push(check);
   }

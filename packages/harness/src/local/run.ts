@@ -412,7 +412,7 @@ function runTool(
     child.once("exit", async (code, endedBy) => {
       if (stopping !== undefined) {
         signal("SIGKILL");
-        if (!(await endMarked(mark, now() + CLEANUP_MS)))
+        if ((await endMarked(mark, now() + CLEANUP_MS)).left.length > 0)
           toStderr(`what ${tool.id} started could not all be ended`);
         return finish(stopping);
       }

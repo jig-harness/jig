@@ -817,21 +817,24 @@ it("publishes complete JSON while another process repeatedly opens and reads the
     import { existsSync, readFileSync, writeFileSync } from "node:fs";
     const [target, ready, stop] = process.argv.slice(2);
     let reads = 0;
-    const deadline = Date.now() + 10000;
+    let lastRevision;
     do {
       const value = JSON.parse(readFileSync(target, "utf8"));
       if (!Number.isInteger(value.revision) || value.payload !== "x".repeat(65536)) {
         throw new Error("partial state observed");
       }
+      lastRevision = value.revision;
       if (++reads === 1) writeFileSync(ready, "ready");
-      if (Date.now() > deadline) throw new Error("writer never stopped");
-    } while (!existsSync(stop));
+      // Read again after the writer publishes the stop marker so the final
+      // revision is checked even if the reader was descheduled during writes.
+    } while (!existsSync(stop) || reads < 2 || lastRevision !== 100);
     console.log(reads);
   `,
   );
   const child = Bun.spawn([process.execPath, reader, target, ready, stop], {
     stdout: "pipe",
     stderr: "pipe",
+    timeout: 15_000,
   });
   try {
     const deadline = Date.now() + 10000;

@@ -49,11 +49,13 @@ export function keepLease(
   clock: HostClock,
   grant: Grant,
   stop: (reason: CancelReason) => void,
+  recovering = false,
 ) {
   const over = new AbortController();
   let wake = new AbortController();
   let cutoff: ReturnType<typeof setTimeout> | undefined;
-  let hasWorker = true;
+  let hasWorker = !recovering;
+  let confirmed = !recovering;
   let isHeld = false;
   let { endsAtMs } = grant;
   let retryMs = RETRY_MS;
@@ -93,10 +95,16 @@ export function keepLease(
     const { status, stopReason } = renewal;
     isHeld = status === "work-stopped" && stopReason === "hold";
     if (status !== "renewed" && !isHeld) {
-      if (!hasWorker && PASSING.includes(status)) return later();
+      if (
+        !hasWorker &&
+        PASSING.includes(status) &&
+        (!recovering || status !== "lease-expired")
+      )
+        return later();
       stop(CANCELS[status]);
       return undefined;
     }
+    confirmed = true;
     retryMs = RETRY_MS;
     runsUntil(renewal.endsAtMs);
     return RENEW_MS;
@@ -126,7 +134,11 @@ export function keepLease(
     },
     /** Why the attempt may not act now, although it is not over. */
     obstacle: (): "hold" | "hub" | undefined =>
-      isHeld ? "hold" : clock.now() >= endsAtMs ? "hub" : undefined,
+      isHeld
+        ? "hold"
+        : !confirmed || clock.now() >= endsAtMs
+          ? "hub"
+          : undefined,
     async [Symbol.asyncDispose]() {
       over.abort();
       clearTimeout(cutoff);

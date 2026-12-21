@@ -142,6 +142,7 @@ async function browserMerge(standing: boolean) {
       {
         readiness: {
           ...readReadiness(raw, policy),
+          points: [],
           changedFiles: {
             headSha: HEAD,
             baseSha: BASE,
@@ -250,6 +251,7 @@ async function browserMerge(standing: boolean) {
     const wishKeys: string[] = [];
     let feedSocket = feed.path;
     let assetsSocket = assets.path;
+    let showHeld: Promise<void> | undefined;
     await page.route(`${ORIGIN}/**`, async (route) => {
       const request = route.request();
       const path =
@@ -258,6 +260,7 @@ async function browserMerge(standing: boolean) {
       headers.set("X-Forwarded-Host", new URL(ORIGIN).host);
       headers.set("Tailscale-User-Login", "alice@example.com");
       try {
+        if (path === "/feed/merge/show") await showHeld;
         const response = await fetch(`http://localhost${path}`, {
           unix: path.startsWith("/feed/") ? feedSocket : assetsSocket,
           headers,
@@ -375,7 +378,13 @@ async function browserMerge(standing: boolean) {
       return;
     }
     await merge.waitFor({ timeout: 8_000 });
+    // The first pick opens beside the list. Asking to merge it chooses it, so
+    // the pane keeps following it once the merge takes it off the list.
+    await page.goto(`${ORIGIN}/#merge`);
+    await merge.waitFor({ timeout: 8_000 });
+    expect(new URL(page.url()).hash).toBe("#merge");
     await merge.click();
+    expect(new URL(page.url()).hash).toBe(`#merge/${encodeURIComponent(PULL)}`);
     let dialog = page.getByRole("dialog");
     expect(await dialog.getByText(HEAD, { exact: true }).count()).toBe(1);
     expect(await dialog.getByText(BASE, { exact: true }).count()).toBe(1);
@@ -386,6 +395,21 @@ async function browserMerge(standing: boolean) {
     expect(writes).toHaveLength(0);
     await page.keyboard.press("Escape");
     await page.setViewportSize({ width: 390, height: 844 });
+    // Closing the confirmation while its last read is out sends nothing.
+    await merge.click();
+    let answer = () => {};
+    showHeld = new Promise((resolve) => {
+      answer = resolve;
+    });
+    await page
+      .getByRole("dialog")
+      .getByRole("button", { name: "Merge", exact: true })
+      .click();
+    await page.keyboard.press("Escape");
+    showHeld = undefined;
+    answer();
+    await Bun.sleep(500);
+    expect(wishKeys).toHaveLength(0);
     await merge.click();
     dialog = page.getByRole("dialog");
     await dialog.getByRole("button", { name: "Merge", exact: true }).click();
@@ -401,6 +425,12 @@ async function browserMerge(standing: boolean) {
     await recover.click({ timeout: 8_000 });
     await page
       .getByText("In line", { exact: true })
+      .waitFor({ timeout: 8_000 });
+    // A silent host turns new merges off. The waiting one can still be cancelled.
+    await ask({ ...POLL, isolated: false });
+    await page.reload();
+    await page
+      .getByRole("button", { name: "Cancel merge", exact: true })
       .waitFor({ timeout: 8_000 });
     expect(wishKeys).toHaveLength(3);
     expect(new Set(wishKeys).size).toBe(1);
@@ -421,6 +451,31 @@ async function browserMerge(standing: boolean) {
         .isVisible(),
     );
     expect(writes).toHaveLength(1);
+    // GitHub's own read of the merged pull request takes it out of the feed.
+    // The page keeps showing the confirmed merge.
+    await keepPull(
+      hub,
+      scratch.clock.now(),
+      { coverage: "complete", events: [] },
+      {
+        facts: {
+          title: "Ship the widget",
+          state: "merged",
+          approvalEvidence: {
+            baseRef: "main",
+            coverage: "complete",
+            events: [],
+            forgeDecision: "none",
+          },
+        },
+      },
+    );
+    await Bun.sleep(3_000);
+    expect(
+      await page
+        .getByText(`GitHub confirmed ${MERGED.slice(0, 7)}.`, { exact: false })
+        .isVisible(),
+    ).toBe(true);
   } catch (error) {
     throw new Error(
       `${calls.join("\n")}\n${await page.locator("body").textContent()}`,

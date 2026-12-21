@@ -8,10 +8,11 @@ import type { IntakeDefect } from "../intake/index.ts";
 import type { LogInput } from "../core/log-record.ts";
 import { createBoundedLogger, type BoundedLogger } from "../core/logger.ts";
 import { hostFeed } from "../offers/feed.ts";
+import { LOG_FAULT_CODES } from "../recovery-log/sqlite.ts";
 import { startHub } from "../server.ts";
 import { verifyStored } from "../storage/connection.ts";
 import { inspectDatabase } from "../storage/origin.ts";
-import { isProvisioned, provision } from "../storage/program.ts";
+import { isProvisioned } from "../storage/program.ts";
 import { openAdministration } from "./administration-channel.ts";
 import { loadRelay, measurePackage } from "./artifacts.ts";
 import { readConfig, type Config } from "./config.ts";
@@ -20,13 +21,17 @@ import { createDispatch } from "./dispatch.ts";
 import { checked, diagnostic, Refusal } from "./failure.ts";
 import { FAILURE_EVENT } from "./failure-fields.ts";
 import { takeTurns } from "./issue-offers.ts";
+import { startFollowups } from "./followups.ts";
 import { startMeasurementUpkeep } from "./measurement-upkeep.ts";
 import { startPickups } from "./pickups.ts";
+import { startRounds } from "./rounds.ts";
 import { reserveListeners } from "./ports.ts";
+import { provisionHub } from "./provision.ts";
 import { connectRecovery } from "./recovery.ts";
 import { armShutdownDeadline } from "./shutdown.ts";
 import { connectSources } from "./sources.ts";
 import { feedReads } from "../viewer/feed-reads.ts";
+import { publicationActions } from "../viewer/publication-actions.ts";
 import { workReadHandlers } from "../viewer/work-reads.ts";
 
 // Starting never creates a database, and it never adopts one that provisioning
@@ -100,6 +105,16 @@ function sourceDefect({ stage, partition, cause }: IntakeDefect): LogInput {
   };
 }
 
+/** Say whether GitHub is asked to send the deliveries this Hub missed again. */
+function logDeliveryRepair(logger: BoundedLogger, { sources }: Config) {
+  if (sources?.github)
+    logger.log({
+      level: "info",
+      event: "hub.delivery-repair",
+      fields: { state: sources.github.app ? "on" : "off" },
+    });
+}
+
 async function serve(
   config: Config,
   clock: ReturnType<typeof createSystemClock>,
@@ -118,8 +133,7 @@ async function serve(
   // Refuse before the anchor's fence moves, which would stop a running hub.
   await using reserved = await reserveListeners(server.listeners);
   await using anchor = await connectRecovery(
-    config.recoveryUrl,
-    config.readOperatorUrl,
+    config.recovery,
     storage,
     clock,
     logger,
@@ -160,6 +174,7 @@ async function serve(
     sources: intake,
     onDefect,
   });
+  const issueSource = intake?.issues;
   const identityOptions = {
     hub: authority,
     // A restore moved the generation past the one in the configuration.
@@ -173,7 +188,9 @@ async function serve(
     ...(config.frontSecret ? { frontSecret: config.frontSecret } : {}),
     ...(intake?.forge ? { forge: intake.forge } : {}),
     random: randomBytes,
+    dashboardApprovalHosts: config.dashboardApprovalHosts,
     ...(sources?.github ? { repositoryOf } : {}),
+    githubPickupLabel: issueSource?.pickupLabel,
     offeredTarget: authority.offeredTarget,
     merge: { repositories },
   };
@@ -186,14 +203,30 @@ async function serve(
     now: clock.wallMs,
   };
   const feed = feedReads(views);
-  const viewReads = { ...workReadHandlers(views), ...feed.handlers };
+  const viewReads = {
+    ...workReadHandlers(views),
+    ...feed.handlers,
+    ...publicationActions({
+      ...views,
+      repositoryOf,
+      verifiedHosts: identityOptions.dashboardApprovalHosts,
+      generation: identityOptions.instance.generation,
+    }),
+  };
   using stop = termination(config.shutdownMs);
+  let webhookRefusals = 0;
   const result = await startHub({
     ...server,
     relay,
     reservations: reserved.servers,
     signingKey: config.signingKey,
     now: clock.wallMs,
+    onWebhookRefusal: (code, status) =>
+      logger.log({
+        level: "warn",
+        event: "hub.webhook.refused",
+        fields: { code, status, count: ++webhookRefusals },
+      }),
     onDefect: ({ phase, listener, traceId }) =>
       logger.log({
         level: "error",
@@ -253,7 +286,7 @@ async function serve(
         clock,
         random: randomBytes,
         inTurn,
-        source: intake?.issues,
+        source: issueSource,
       }),
     },
     () =>
@@ -266,19 +299,18 @@ async function serve(
   // Declared after the Hub, so a stop ends the reads before the storage closes.
   await using _schedule = intake?.start();
   await using _connectors = connectors.start();
-  await using _pickups = startPickups({
+  const offering = (phase: "pickups" | "rounds" | "followups") => ({
     storage: authority,
     clock,
     random: randomBytes,
-    source: intake?.issues,
+    source: issueSource,
     inTurn,
     onDefect: () =>
-      logger.log({
-        level: "error",
-        event: "hub.defect",
-        fields: { phase: "pickups" },
-      }),
+      logger.log({ level: "error", event: "hub.defect", fields: { phase } }),
   });
+  await using _pickups = startPickups(offering("pickups"));
+  await using _rounds = startRounds(offering("rounds"));
+  await using _followups = startFollowups(offering("followups"));
   await using _upkeep = startMeasurementUpkeep({
     clock,
     storage: authority,
@@ -299,6 +331,7 @@ async function serve(
       fields: { listener, port: Number(url.port || 80) },
     });
   }
+  logDeliveryRepair(logger, config);
   console.log(
     JSON.stringify({
       listeners: hub.listeners,
@@ -313,10 +346,9 @@ export async function run(command: "start" | "provision", args: string[]) {
     const [file] = args;
     if (!file || args.length !== 1) throw new Refusal("invalid-configuration");
     if (command === "provision") {
-      const { storage } = checked("invalid-configuration", () =>
-        readConfig(file, "provision"),
+      await provisionHub(
+        checked("invalid-configuration", () => readConfig(file, "provision")),
       );
-      checked("storage-unavailable", () => provision(storage));
       return;
     }
     const config = checked("invalid-configuration", () =>
@@ -335,15 +367,31 @@ export async function run(command: "start" | "provision", args: string[]) {
           listener: { labels: ["host", "webhooks", "feed", "auth"] },
           port: "finite",
         },
+        "hub.delivery-repair": { state: { codes: ["on", "off"] } },
         "hub.stopped": {},
+        "hub.webhook.refused": {
+          code: "identifier",
+          status: "finite",
+          count: "finite",
+        },
         "hub.defect": {
           phase: {
-            codes: ["request", "clock", "startup", "administration", "pickups"],
+            codes: [
+              "request",
+              "clock",
+              "startup",
+              "administration",
+              "pickups",
+              "rounds",
+              "followups",
+            ],
           },
           listener: { labels: ["host", "webhooks", "feed", "auth"] },
         },
         "hub.source": {
-          stage: { codes: ["delivery", "drain", "read", "refresh", "scope"] },
+          stage: {
+            codes: ["delivery", "drain", "read", "refresh", "repair", "scope"],
+          },
           family: { labels: ["repository", "tracker", "work"] },
           fault: "identifier",
           detail: "identifier",
@@ -353,7 +401,9 @@ export async function run(command: "start" | "provision", args: string[]) {
           fault: "identifier",
           detail: "identifier",
         },
-        "hub.recovery": { kind: { codes: ["deadline", "database-error"] } },
+        "hub.recovery": {
+          kind: { codes: ["deadline", "database-error", ...LOG_FAULT_CODES] },
+        },
         "hub.recovery-failure": FAILURE_EVENT,
       },
     });

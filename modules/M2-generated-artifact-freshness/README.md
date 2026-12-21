@@ -286,8 +286,9 @@ so a reviewer applies it where the lint's shape test cannot.
 1. Declare every derived file in the repository once, with its outputs, its
    source, its regenerate command and its check, in one inventory
    ([`templates/generated-files.yaml`](templates/generated-files.yaml), or
-   the change-area catalog's `generated:` entries), and state that derived
-   files are never edited by hand; give each derived file a generated-file
+   the change-area catalog's `generated:` entries). A generated
+   `.generated-tree` output declares every repository file under its
+   directory. State that derived files are never edited by hand; give each derived file a generated-file
    header naming its regenerate command, or, where its format cannot carry
    one (JSON, a vendored file pinned by its hash), say in its inventory
    entry that it is not edited by hand. This is **Lite**.

@@ -18,6 +18,7 @@ import { diagnostic, ViewerError } from "./protocol.ts";
 import { KeysetPages, visibleHosts, visibleRepositories } from "./query.ts";
 import { icon } from "./icons.ts";
 import { age } from "./health-model.ts";
+import { priorityName } from "./record-presentation.ts";
 import { tableHead, tableRow } from "./work-table.ts";
 
 type ListPage = WorkListReply["payload"];
@@ -353,6 +354,10 @@ export class WorkList {
         ...rows.map(({ row }) => tableRow(row, context)),
       );
       table.setAttribute("aria-label", "Work");
+      // A column that no line has something for is left out.
+      const ranked = rows.some(({ row }) => priorityName(row.priority));
+      this.#list.classList.toggle("unranked", !ranked);
+      this.#facets.nameOrder(ranked);
       replaceWithFocus(this.#list, ...groups, tableHead(), table);
       return;
     }

@@ -75,6 +75,48 @@ test("a pass names the checks, outputs and entries it covered", () => {
   expect(result.stdout).toContain("checking summary");
 });
 
+test("a directory declaration counts its nested outputs and detects overlaps", () => {
+  const root = mkdtempSync(join(tmpdir(), "jig-generated-tree-"));
+  try {
+    mkdirSync(join(root, "out/nested"), { recursive: true });
+    writeFileSync(join(root, "source.txt"), "source");
+    writeFileSync(join(root, "out/.generated-tree"), "generated tree");
+    writeFileSync(join(root, "out/a.txt"), "one");
+    writeFileSync(join(root, "out/nested/b.txt"), "two");
+    const inventory = join(root, "generated.yaml");
+    const entry = {
+      outputs: ["out/.generated-tree"],
+      source: ["source.txt"],
+      command: "exit 0",
+      check: "exit 0",
+    };
+    writeFileSync(inventory, JSON.stringify({ generated: [entry] }));
+    const runTree = () =>
+      Bun.spawnSync([process.execPath, runner, inventory], {
+        cwd: root,
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+    const good = runTree();
+    expectSpawnExit(good, 0);
+    expect(good.stdout.toString()).toContain("3 declared output(s)");
+
+    writeFileSync(
+      inventory,
+      JSON.stringify({
+        generated: [entry, { ...entry, outputs: ["out/nested/b.txt"] }],
+      }),
+    );
+    const overlap = runTree();
+    expectSpawnExit(overlap, 1);
+    expect(overlap.stderr.toString()).toContain(
+      "out/nested/b.txt` is already declared",
+    );
+  } finally {
+    rmSync(root, { force: true, recursive: true });
+  }
+});
+
 test("a shared check command runs once for every entry that declares it", () => {
   const result = inventory("shared-check");
   expectSpawnExit(result, 0);

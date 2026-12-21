@@ -48,9 +48,7 @@ test("root test discovery leaves package replay tests to the package gate", () =
 
 test("change-area planning selects packages for package and toolchain edits, not docs", () => {
   const doc = validDocument(ROOT);
-  const tracked = repoFiles(ROOT);
-  const read = fileReader(ROOT);
-  for (const file of [
+  const packageChanges = [
     "packages/app/src/display.ts",
     "packages/protocol/src/index.ts",
     "packages/boundaries.json",
@@ -58,15 +56,27 @@ test("change-area planning selects packages for package and toolchain edits, not
     "package.json",
     "bun.lock",
     "lib/cli.ts",
-  ]) {
-    const planned = planChange([file], doc, tracked, read);
-    expect(planned.areas).toContain("packages");
-  }
-  for (const file of [
+  ];
+  const otherChanges = [
     "design/plan.md",
     "README.md",
     "plugin/skills/audit/SKILL.md",
-  ]) {
+  ];
+  // Use the live catalog with a representative inventory. Each plan walks
+  // its inventory, and each path here needs an independent selection.
+  const tracked = [
+    ...packageChanges,
+    ...otherChanges,
+    "bunfig.toml",
+    "scripts/test.ts",
+    "tools/packages/hub-viewer-cli.test.ts",
+  ];
+  const read = fileReader(ROOT);
+  for (const file of packageChanges) {
+    const planned = planChange([file], doc, tracked, read);
+    expect(planned.areas).toContain("packages");
+  }
+  for (const file of otherChanges) {
     const planned = planChange([file], doc, tracked, read);
     expect(planned.areas).not.toContain("packages");
   }
@@ -405,6 +415,38 @@ test("the packages job starts the PostgreSQL pair before the walkthrough and ref
       "do nothing twice when the Hub, the dispatcher or the harness is killed",
     ],
     [
+      "after-merge.test.ts",
+      "settle a merge once and follow it up, also when nobody told the Hub",
+    ],
+    [
+      "after-merge.test.ts",
+      "write nothing twice when the host dies, and nothing after a stop or a revert",
+    ],
+    [
+      "after-merge.test.ts",
+      "leave the issue of a pull request closed without a merge to a person",
+    ],
+    [
+      "repair-rounds.test.ts",
+      "answer a review and repair the checks, one bounded round after the other",
+    ],
+    [
+      "repair-rounds.test.ts",
+      "repair a pull request once when the Hub or the dispatcher is killed",
+    ],
+    [
+      "repair-rounds.test.ts",
+      "resolve a conflict with the base in one merge commit, and never an outdated one",
+    ],
+    [
+      "repair-rounds.test.ts",
+      "resolve a conflict once when the Hub or the dispatcher is killed",
+    ],
+    [
+      "repair-rounds.test.ts",
+      "end a round when its pull request is merged, and follow the merge up",
+    ],
+    [
       "hub-merge-readiness.test.ts",
       "a Hub restart keeps the comparison and original readiness expiry",
     ],
@@ -595,3 +637,31 @@ posixOnly(
     );
   },
 );
+
+test("the recovery gate runs after a merge, with a server, time for its verdict and no way to pass unseen", () => {
+  const { jobs } = load(
+    readFileSync(join(ROOT, ".github/workflows/gates.yml"), "utf8"),
+  ) as { jobs: Record<string, Job> };
+  const job = jobs["recovery-gate"];
+  expect(job?.if).toBe("$" + "{{ github.event_name == 'push' }}");
+  expect(job).not.toHaveProperty("continue-on-error");
+  const steps = stepsOf(job);
+  const at = (command: string) =>
+    steps.findIndex((step) => String(step.run ?? "").includes(command));
+  const gate = at("bun tools/packages/hub-recovery-gate.ts");
+  expect(at("tools/packages/start-hub-postgres.sh")).toBeGreaterThan(
+    at("bun install --frozen-lockfile"),
+  );
+  expect(gate).toBeGreaterThan(at("tools/packages/start-hub-postgres.sh"));
+  const { run, env, "timeout-minutes": minutes } = steps[gate] ?? {};
+  expect(steps[gate]).not.toHaveProperty("continue-on-error");
+  expect(steps[gate]).not.toHaveProperty("if");
+  expect(env).toMatchObject({
+    JIG_HUB_POSTGRES_TEST_URL: "$" + "{{ steps.hub-postgres.outputs.url }}",
+  });
+  expect(run).toContain('"${JIG_HUB_POSTGRES_TEST_URL:?');
+  // The command ends before the runner stops the step, or a hung suite would
+  // leave neither its evidence nor a verdict.
+  const within = /--within (\d+)/.exec(String(run))?.[1];
+  expect(Number(within)).toBeLessThan(Number(minutes) * 60);
+});

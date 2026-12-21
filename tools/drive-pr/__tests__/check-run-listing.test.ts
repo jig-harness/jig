@@ -42,12 +42,13 @@ afterEach(() => {
 
 /**
  * The listing read in a process of its own, through the real forge client
- * paging it, against a `gh` that answers `pages` pages, each after `delayMs`
- * and page `hangAt` not at all.
+ * paging it. The fake `gh` returns the declared pages and can leave one
+ * unanswered to exercise the per-page timeout.
  */
 async function readListing(f: {
   pages: number;
-  delayMs: number;
+  /** Logical time advanced when each page is returned. */
+  pageClockMs?: number;
   hangAt?: number;
   /** Once this page is asked for, the reader's clock stands an hour later. */
   boundPassesAt?: number;
@@ -64,7 +65,10 @@ async function readListing(f: {
     expectSpawnExit(Bun.spawnSync(["git", ...args], { cwd: dir }), 0, "git");
   // A shell script, not a Bun program: it starts at almost no cost, so a busy
   // machine cannot spend the listing's bound before one page is read.
-  const delay = (f.delayMs / 1000).toFixed(3);
+  const advanceClock =
+    f.pageClockMs === undefined
+      ? ""
+      : 'printf "%s" "$page" > clock-next && mv clock-next clock-page';
   writeFakeProgram(
     join(dir, "gh"),
     `#!/bin/sh
@@ -80,7 +84,7 @@ page=$(printf '%s' "$route" | sed -n 's/.*[?&]page=\\([0-9][0-9]*\\).*/\\1/p')
 page=\${page:-1}
 if [ "$page" = "${f.hangAt ?? -1}" ]; then exec sleep 30; fi
 if [ "$page" = "${f.boundPassesAt ?? -1}" ]; then : > bound-passed; fi
-sleep ${delay}
+${advanceClock}
 echo "HTTP/2.0 200 OK"
 if [ "$page" -lt ${f.pages} ]; then
   echo "Link: <${API}?per_page=100&page=$((page + 1))>; rel=\\"next\\""
@@ -92,10 +96,17 @@ printf '\\n{"total_count":${f.pages},"check_runs":[{"id":%s,"name":"check-%s","s
   writeFileSync(
     source,
     // Fixed source: the paths, head and mode arrive as environment values.
-    `const { existsSync } = await import("node:fs");
+    `const { existsSync, readFileSync } = await import("node:fs");
     const instant = Temporal.Now.instant.bind(Temporal.Now);
-    Temporal.Now.instant = () =>
-      existsSync("bound-passed") ? instant().add({ hours: 1 }) : instant();
+    const started = instant();
+    const pageClockMs = Number(process.env.LISTING_PAGE_CLOCK_MS);
+    Temporal.Now.instant = () => {
+      if (pageClockMs > 0) {
+        const page = existsSync("clock-page") ? Number(readFileSync("clock-page", "utf8")) : 0;
+        return started.add({ milliseconds: page * pageClockMs });
+      }
+      return existsSync("bound-passed") ? instant().add({ hours: 1 }) : instant();
+    };
     const { checkRunListing } = await import(process.env.LISTING_EVIDENCE);
     const { withObservedEvaluation } = await import(process.env.LISTING_CONDITIONAL);
     const sha = process.env.LISTING_SHA;
@@ -115,6 +126,7 @@ printf '\\n{"total_count":${f.pages},"check_runs":[{"id":%s,"name":"check-%s","s
       LISTING_CONDITIONAL: join(LIB, "gh-conditional.ts"),
       LISTING_SHA: SHA,
       LISTING_OBSERVED: f.observed === true ? "1" : "0",
+      LISTING_PAGE_CLOCK_MS: String(f.pageClockMs ?? 0),
       GH_CALL_TIMEOUT: f.timeoutSec ?? "2",
       JIG_FORGE_BUDGET: "on",
       PATH: `${dir}${delimiter}${process.env.PATH}`,
@@ -155,13 +167,14 @@ describe("a head's check-runs listing", () => {
   });
 
   it("is read whole when its pages together outlast one call's deadline", async () => {
-    // 15 pages of 200ms each: 3 seconds against a 2-second GH_CALL_TIMEOUT.
-    const read = await readListing({ pages: 15, delayMs: 200 });
+    // Fifteen pages advance the clock by 3 s, beyond one 2 s call's budget.
+    // The test clock excludes unrelated scheduling between wire responses.
+    const read = await readListing({ pages: 15, pageClockMs: 200 });
     expect(read).toEqual({ runs: 15, cutShort: null });
   }, 60_000);
 
   it("names the pages it read when a page times out", async () => {
-    const read = await readListing({ pages: 15, delayMs: 0, hangAt: 3 });
+    const read = await readListing({ pages: 15, hangAt: 3 });
     expect(read.runs).toBeNull();
     expect(read.cutShort?.pagesRead).toBe(2);
     expect(read.cutShort?.reason).toContain("after 2 page(s)");
@@ -173,7 +186,6 @@ describe("a head's check-runs listing", () => {
     // however long a page takes here, the walk ends after it.
     const read = await readListing({
       pages: 30,
-      delayMs: 0,
       boundPassesAt: 3,
       observed: true,
       timeoutSec: "60",

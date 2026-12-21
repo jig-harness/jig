@@ -15,78 +15,50 @@
 
 import { afterAll, describe, expect, test } from "bun:test";
 
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-
-import { tmpdir } from "node:os";
-
-import { join } from "node:path";
+import { readFileSync } from "node:fs";
 
 import {
+  checkDriveStatusBindings,
   closeTypeScriptService,
   driveStatusTsSourcePath,
   findBareLiteralExits,
 } from "./terminal-states-consistency.ts";
-import { runChapterCheck as runCheck } from "./protocol-test.ts";
+import { createPairingFixtures } from "./terminal-states-pairing-fixtures.ts";
 
 afterAll(closeTypeScriptService);
 
-describe("runCheck — the outOfBand coverage cross-check catches a real call site losing its anchor", () => {
-  test("an else-branch mutation on the real drive-status.ts source fails runCheck() via the coverage cross-check, not the mismatch check", async () => {
-    const realSource = readFileSync(driveStatusTsSourcePath(), "utf8");
-    const target = [
-      "        if (admit.code === DRIVE_HELD_ELSEWHERE_EXIT) {",
-      "          const code = outOfBand(",
-      "            report,",
-      '            "DRIVE_HELD_BY_OTHER_WORKTREE",',
-      '            "another live working tree is driving this PR — refusing to reconcile threads on its behalf",',
-      "          );",
-      "          if (admit.stderr) writeCliStderr(admit.stderr);",
-      "          await emit(code);",
-      "          return code;",
-      "        }",
-    ].join("\n");
-    expect(realSource).toContain(target);
-    const mutatedBlock = [
-      "        if (admit.code === DRIVE_HELD_ELSEWHERE_EXIT) {",
-      "          return 0;",
-      "        } else {",
-      "          const code = outOfBand(",
-      "            report,",
-      '            "DRIVE_HELD_BY_OTHER_WORKTREE",',
-      '            "another live working tree is driving this PR — refusing to reconcile threads on its behalf",',
-      "          );",
-      "          if (admit.stderr) writeCliStderr(admit.stderr);",
-      "          await emit(code);",
-      "          return code;",
-      "        }",
-    ].join("\n");
-    const mutated = realSource.replace(target, mutatedBlock);
-    const dir = mkdtempSync(
-      join(tmpdir(), "drive-pr-terminal-states-coverage-e2e-"),
+describe("drive-status bindings — outOfBand coverage cross-check", () => {
+  const { IMPORTS } = createPairingFixtures();
+  const dispatch = "  if (admit.code === DRIVE_HELD_ELSEWHERE_EXIT) {";
+  const source = [
+    IMPORTS,
+    "async function main(): Promise<number> {",
+    dispatch,
+    '    const code = outOfBand(report, "DRIVE_HELD_BY_OTHER_WORKTREE", "reason");',
+    "    await emit(code);",
+    "    return code;",
+    "  }",
+    "  return 0;",
+    "}",
+  ].join("\n");
+
+  test("an else-branch mutation reports the coverage shortfall without a state mismatch", async () => {
+    const errors: string[] = [];
+    const mutated = source.replace(
+      dispatch,
+      `${dispatch}\n    return 0;\n  } else {`,
     );
-    const file = join(dir, "mutated-drive-status.ts");
-    writeFileSync(file, mutated);
-    const prev =
-      process.env.DRIVE_PR_TERMINAL_STATES_TEST_DRIVE_STATUS_TS_SOURCE;
-    process.env.DRIVE_PR_TERMINAL_STATES_TEST_DRIVE_STATUS_TS_SOURCE = file;
-    const error = console.error;
-    const log = console.log;
-    console.error = () => {};
-    console.log = () => {};
-    try {
-      expect(await runCheck()).toBe(1);
-    } finally {
-      console.error = error;
-      console.log = log;
-      if (prev === undefined) {
-        delete process.env.DRIVE_PR_TERMINAL_STATES_TEST_DRIVE_STATUS_TS_SOURCE;
-      } else {
-        process.env.DRIVE_PR_TERMINAL_STATES_TEST_DRIVE_STATUS_TS_SOURCE = prev;
-      }
-    }
+    expect(
+      await checkDriveStatusBindings(mutated, "drive-status.ts", (text) =>
+        errors.push(text),
+      ),
+    ).toBe(1);
+    expect(errors).toContain(
+      "0 anchored to a recognized `.code === IDENT` dispatch this scan can verify.",
+    );
   });
 
-  test("a same-named, non-imported outOfBand decoy added alongside the real corpus does NOT fail runCheck — the coverage cross-check false positive this issue exists to close", async () => {
+  test("a same-named, non-imported outOfBand decoy leaves the coverage count clean", async () => {
     // The mirror image of the test above: before the fix, ANY same-named
     // decoy call anywhere in drive-status.ts inflated candidateCount
     // without inflating anchoredCount, so the coverage cross-check failed
@@ -96,7 +68,6 @@ describe("runCheck — the outOfBand coverage cross-check catches a real call si
     // second top-level `import { outOfBand } from …` alongside the real one
     // would be a duplicate-identifier compile error, not a shape any real
     // file could contain.
-    const realSource = readFileSync(driveStatusTsSourcePath(), "utf8");
     const decoy = [
       "",
       "function callDecoyOutOfBand(): number {",
@@ -111,30 +82,15 @@ describe("runCheck — the outOfBand coverage cross-check catches a real call si
       "}",
       "",
     ].join("\n");
-    const mutated = realSource + decoy;
-    const dir = mkdtempSync(
-      join(tmpdir(), "drive-pr-terminal-states-decoy-e2e-"),
-    );
-    const file = join(dir, "mutated-drive-status.ts");
-    writeFileSync(file, mutated);
-    const prev =
-      process.env.DRIVE_PR_TERMINAL_STATES_TEST_DRIVE_STATUS_TS_SOURCE;
-    process.env.DRIVE_PR_TERMINAL_STATES_TEST_DRIVE_STATUS_TS_SOURCE = file;
-    const error = console.error;
-    const log = console.log;
-    console.error = () => {};
-    console.log = () => {};
-    try {
-      expect(await runCheck()).toBe(0);
-    } finally {
-      console.error = error;
-      console.log = log;
-      if (prev === undefined) {
-        delete process.env.DRIVE_PR_TERMINAL_STATES_TEST_DRIVE_STATUS_TS_SOURCE;
-      } else {
-        process.env.DRIVE_PR_TERMINAL_STATES_TEST_DRIVE_STATUS_TS_SOURCE = prev;
-      }
-    }
+    const errors: string[] = [];
+    expect(
+      await checkDriveStatusBindings(
+        source + decoy,
+        "drive-status.ts",
+        (text) => errors.push(text),
+      ),
+    ).toBe(0);
+    expect(errors).toEqual([]);
   });
 });
 

@@ -483,6 +483,11 @@ export function makeFacets(
   return {
     form,
     clear,
+    /** Without priorities the first order is only the Hub's own. */
+    nameOrder(ranked: boolean): void {
+      const [first] = order.control.options;
+      if (first) first.text = ranked ? namedOrders[0][0] : "Default order";
+    },
     update(
       visible: readonly HostCapacityEntry[],
       repositories: readonly string[],

@@ -431,7 +431,7 @@ describe.skipIf(
       ])
         expect(problems(name, program)).toContain("child_process; only these");
     }
-    for (const module of ["node:http", "node:dgram", "node:vm", "bun:ffi"])
+    for (const module of ["node:http2", "node:dgram", "node:vm", "bun:ffi"])
       expect(
         problems(
           "@jig/harness",
@@ -451,14 +451,15 @@ describe.skipIf(
     for (const name of ["@jig/probe", "@jig/front"])
       expect(problems(name, listens)).toContain("imports node:net");
     // In these two, the one file that is that way.
-    for (const [name, only] of [
-      ["harness", "model-gateway.ts"],
-      ["dispatcher", "host/registry-gateway.ts"],
+    for (const [name, only, module] of [
+      ["harness", "model-gateway.ts", "net"],
+      ["harness", "codex-gateway.ts", "https?"],
+      ["dispatcher", "host/registry-gateway.ts", "net"],
     ] as const) {
       const sources = resolve(import.meta.dir, `../../packages/${name}/src`);
       const users = [...new Bun.Glob("**/*.ts").scanSync(sources)].filter(
         (file) =>
-          /from ["'](?:node:)?net["']/.test(
+          new RegExp(`from ["'](?:node:)?${module}["']`).test(
             readFileSync(join(sources, file), "utf8"),
           ),
       );

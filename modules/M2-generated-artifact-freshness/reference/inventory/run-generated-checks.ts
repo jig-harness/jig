@@ -14,7 +14,8 @@
 //   * a standalone inventory: `generated:` is a list of entries;
 //   * a change-area catalog (module M3): `areas:` is a map, and an area's
 //     optional `generated:` is a list of the same entries, which it owns.
-// An entry has `outputs` (the committed files, each declared once), `source`
+// An entry has `outputs` (committed files; a `.generated-tree` output
+// includes every repository file in its directory), `source`
 // (globs of the files whose change calls for a regeneration, each matching a
 // repository file), `command` (regenerates the outputs), `check` (exits 0
 // when the outputs are fresh, 1 when stale) and optionally `notes`.
@@ -67,7 +68,7 @@ const usage = "usage: run-generated-checks.ts [--list] <inventory.yaml>";
 const RULE = "generated-files";
 
 export interface GeneratedEntry {
-  /** The committed files the generator writes, relative to the root. */
+  /** The committed files, with `.generated-tree` declaring its output directory. */
   outputs: string[];
   /** Globs of the files whose change calls for a regeneration. */
   source: string[];
@@ -279,6 +280,34 @@ function outputProblems(
   return problems;
 }
 
+/** The directory declared by a generated-tree marker, if this is one. */
+export function generatedTreeDirectory(output: string): string | undefined {
+  const path = slashes(output);
+  if (
+    !path.endsWith("/.generated-tree") ||
+    isAbsolute(output) ||
+    posix.isAbsolute(path) ||
+    path.split("/").includes("..")
+  )
+    return undefined;
+  return posix.dirname(posix.normalize(path));
+}
+
+/** Include the marker even if it is missing, so validation reports it. */
+function expandOutputs(outputs: string[], files: string[]): string[] {
+  return outputs.flatMap((output) => {
+    const directory = generatedTreeDirectory(output);
+    if (directory === undefined) return [output];
+    const marker = posix.normalize(slashes(output));
+    return [
+      output,
+      ...files.filter(
+        (file) => file.startsWith(`${directory}/`) && file !== marker,
+      ),
+    ];
+  });
+}
+
 /**
  * The inventory's own findings: each output a file and declared once, each
  * source glob matching a repository file, and in catalog form each output
@@ -288,14 +317,14 @@ export function inventoryFindings(
   entries: GeneratedEntry[],
   root: string,
   inventory: string,
+  files = repoFiles(root).map(slashes),
 ): Finding[] {
   const findings: Finding[] = [];
   const finding = (problem: string, remedy: string) =>
     findings.push({ rule: RULE, file: inventory, problem, remedy });
-  const files = repoFiles(root).map(slashes);
   const declared = new Map<string, string>();
   for (const entry of entries) {
-    for (const output of entry.outputs)
+    for (const output of expandOutputs(entry.outputs, files))
       for (const [problem, remedy] of outputProblems(
         entry,
         output,
@@ -650,9 +679,18 @@ export async function main(
   }
   const loaded = await charge(() => {
     const entries = parseInventory(loadYaml(readRegularFile(inventory)));
+    const files = repoFiles(cwd).map(slashes);
     return {
-      entries,
-      findings: inventoryFindings(entries, cwd, repoPath(cwd, inventory)),
+      entries: entries.map((entry) => ({
+        ...entry,
+        outputs: expandOutputs(entry.outputs, files),
+      })),
+      findings: inventoryFindings(
+        entries,
+        cwd,
+        repoPath(cwd, inventory),
+        files,
+      ),
     };
   });
   const { entries, findings } = loaded;

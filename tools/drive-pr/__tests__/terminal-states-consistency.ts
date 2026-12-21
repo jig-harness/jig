@@ -3835,39 +3835,35 @@ async function checkLeaseBindings(): Promise<
   return leaseBindings;
 }
 
-async function checkDriveStatusBindings(): Promise<number> {
+export async function checkDriveStatusBindings(
+  driveStatusSource: string,
+  driveStatusSourcePath: string,
+  reportError: (message: string) => void = console.error,
+): Promise<number> {
   // ── drive-status.ts's own bare-literal scan for the same two out-of-band
   // exit codes — it only consumes SESSION_LEASE_HELD_EXIT /
   // DRIVE_HELD_ELSEWHERE_EXIT, so it needs no binding/provenance check of its
   // own, only the bare-literal-bypass one. ─────────────────────────────────
-  const driveStatusSourcePath = driveStatusTsSourcePath();
-  if (!existsSync(driveStatusSourcePath)) {
-    console.error(
-      `ERROR: drive-status.ts source file does not exist: ${driveStatusSourcePath}`,
-    );
-    return 1;
-  }
-  const driveStatusSource = readFileSync(driveStatusSourcePath, "utf8");
   const driveStatusBareLiterals = await findBareLiteralExits(
     driveStatusSource,
     driveStatusSourcePath,
     OUT_OF_BAND_BARE_LITERAL_EXIT_CODES,
   );
   if (driveStatusBareLiterals.length > 0) {
-    console.error(
+    reportError(
       `${relative(REPO_ROOT, driveStatusSourcePath)} uses a bare exit-code literal`,
     );
-    console.error("instead of its named TERMINAL_STATES-derived constant:\n");
+    reportError("instead of its named TERMINAL_STATES-derived constant:\n");
     for (const exit of driveStatusBareLiterals) {
-      console.error(
+      reportError(
         `  ${relative(REPO_ROOT, driveStatusSourcePath)}:${exit.line}  ${describeBareLiteralExit(exit)}`,
       );
     }
-    console.error(
+    reportError(
       "\nUse the matching exported constant instead (SESSION_LEASE_HELD_EXIT /",
     );
-    console.error("DRIVE_HELD_ELSEWHERE_EXIT) — see skills/drive-pr/lib/");
-    console.error("state/lease.ts for why this binding exists.");
+    reportError("DRIVE_HELD_ELSEWHERE_EXIT) — see skills/drive-pr/lib/");
+    reportError("state/lease.ts for why this binding exists.");
     return 1;
   }
 
@@ -3887,41 +3883,41 @@ async function checkDriveStatusBindings(): Promise<number> {
   // shortfall here means some real call's enclosing dispatch shape no
   // longer resolves, so the mismatch check below never even looked at it.
   if (outOfBandScan.anchoredCount < outOfBandScan.candidateCount) {
-    console.error(
+    reportError(
       `${relative(REPO_ROOT, driveStatusSourcePath)} has ${outOfBandScan.candidateCount} outOfBand() call site(s), but only`,
     );
-    console.error(
+    reportError(
       `${outOfBandScan.anchoredCount} anchored to a recognized \`.code === IDENT\` dispatch this scan can verify.`,
     );
-    console.error(
+    reportError(
       "\nA refactor (moving a call into the dispatch's own `else` branch, behind a",
     );
-    console.error(
+    reportError(
       "`switch` dispatch, or behind an early-return guard) may have moved a real call",
     );
-    console.error(
+    reportError(
       "site outside what this scan can anchor to — see findEnclosingOutOfBandDispatch's",
     );
-    console.error("own header.");
+    reportError("own header.");
     return 1;
   }
   if (outOfBandScan.mismatches.length > 0) {
-    console.error(
+    reportError(
       `${relative(REPO_ROOT, driveStatusSourcePath)} calls outOfBand() with a state name that`,
     );
-    console.error("does not match its enclosing comparison's own dispatch:\n");
+    reportError("does not match its enclosing comparison's own dispatch:\n");
     for (const mismatch of outOfBandScan.mismatches) {
-      console.error(
+      reportError(
         `  ${relative(REPO_ROOT, driveStatusSourcePath)}:${mismatch.line}  outOfBand(report, '${mismatch.actualStateName}', ...)`,
       );
-      console.error(
+      reportError(
         `    inside the \`.code === ${mismatch.comparisonIdentifier}\` branch at line ${mismatch.comparisonLine}, which dispatches '${mismatch.expectedStateName}'`,
       );
     }
-    console.error(
+    reportError(
       "\nPass the state name matching the enclosing comparison's own exit-code",
     );
-    console.error("identifier, not a sibling out-of-band state.");
+    reportError("identifier, not a sibling out-of-band state.");
     return 1;
   }
 
@@ -3937,7 +3933,17 @@ export async function runCheck(): Promise<number> {
   if (typeof bindings === "number") return bindings;
   const leaseBindings = await checkLeaseBindings();
   if (typeof leaseBindings === "number") return leaseBindings;
-  const statusProblem = await checkDriveStatusBindings();
+  const statusPath = driveStatusTsSourcePath();
+  if (!existsSync(statusPath)) {
+    console.error(
+      `ERROR: drive-status.ts source file does not exist: ${statusPath}`,
+    );
+    return 1;
+  }
+  const statusProblem = await checkDriveStatusBindings(
+    readFileSync(statusPath, "utf8"),
+    statusPath,
+  );
   if (statusProblem !== 0) return statusProblem;
   const { checked, scanned } = corpus;
   console.log(

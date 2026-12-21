@@ -112,7 +112,7 @@ It ends, with the reason shown and nothing merged, when:
 - 7 days pass, GitHub refuses the merge, or the Hub is restored from a backup.
 
 Enable the switch per repository with `pull_requests.merge.when_ready: true`
-in `.config/jig.yaml` on its default branch.
+in `.config/jig.yaml` on the pull request's base branch.
 
 A single press (**Merge**, **Check and merge**) is for one commit: any new head
 ends it, and so does one hour. A bot's change request is something to wait for,

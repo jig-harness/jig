@@ -2,7 +2,13 @@
 // governed call (ADR-0021). A credential goes to the one address the Hub was
 // built with: no redirect is followed and certificates are always checked.
 // Nothing here quotes an answer, because an error text can repeat a secret.
-import type { Deadline, HubClock } from "../../core/clock.ts";
+import { bounded } from "../../core/bounded-wait.ts";
+import type { BreakerStore } from "../../core/breaker-store.ts";
+import {
+  type Deadline,
+  type HubClock,
+  startDeadline,
+} from "../../core/clock.ts";
 import type { SendResult } from "../../core/governed-call.ts";
 import type { OutboundBudget } from "../../core/outbound-budget.ts";
 import { type Fields, fieldsOf } from "../source-bindings/answer-fields.ts";
@@ -14,16 +20,27 @@ export interface HttpOptions {
   readonly clock: HubClock;
   /** The budget a repeated request is charged to, like the first one. */
   readonly budget: OutboundBudget;
+  /** The circuit breaker a repeated request checks before sending again. */
+  readonly store: BreakerStore;
   readonly requestId: () => string;
+  /** Ends every request when the Hub stops. A request that it ended says
+   * nothing about the source, so it opens no hold. */
+  readonly stopping?: AbortSignal;
 }
 
 export interface HttpRequest {
   readonly key: string;
   readonly url: string;
+  /** Without it the token has ended, and nothing is sent. */
+  readonly authorization: string | undefined;
   readonly headers: Readonly<Record<string, string>>;
   /** A GraphQL query and its variables, sent as JSON by a POST. Without it the
    * request is a GET. */
   readonly graphql?: Fields;
+  /** An asynchronous REST action that answers with an empty 202. */
+  readonly acceptedPost?: true;
+  /** Keep a whole number that JavaScript would round as its text. */
+  readonly exactNumbers?: true;
   readonly deadline: Deadline;
 }
 
@@ -34,6 +51,9 @@ export interface HttpAnswer {
 
 /** The pause before the one repeat of a request that met an outage. */
 const RETRY_MS = 250;
+/** A token that has ended is looked for again this soon. A refusal by the
+ * source itself names no time, and holds the item for much longer. */
+const RENEWED_MS = 60_000;
 /** The most an answer may hold. A full page of the largest query is far
  * smaller. */
 const MAX_ANSWER_BYTES = 16 * 1024 * 1024;
@@ -65,18 +85,34 @@ function wholeNumber(headers: Headers, name: string): number | null {
   return text !== null && /^\d{1,15}$/.test(text) ? Number(text) : null;
 }
 
+/** A header's signed whole number, or null when it holds none. */
+function signedNumber(headers: Headers, name: string): number | null {
+  const text = headers.get(name);
+  return text !== null && /^-?\d{1,15}$/.test(text) ? Number(text) : null;
+}
+
 /** When a spent quota returns, as GitHub (in seconds) or Linear (in
  * milliseconds) says it. */
 function resetOf(headers: Headers, nowMs: number): number | null {
   const after = wholeNumber(headers, "retry-after");
   if (after !== null) return nowMs + after * 1_000;
-  const ends: number[] = [];
-  for (const window of ["requests", "complexity"]) {
+  const complexity = wholeNumber(headers, "x-complexity");
+  const spentEnds: number[] = [];
+  const namedEnds: number[] = [];
+  for (const window of ["requests", "complexity"] as const) {
     const end = wholeNumber(headers, `x-ratelimit-${window}-reset`);
-    if (end !== null && headers.get(`x-ratelimit-${window}-remaining`) === "0")
-      ends.push(end);
+    if (end === null) continue;
+    namedEnds.push(end);
+    const remaining = signedNumber(headers, `x-ratelimit-${window}-remaining`);
+    const short =
+      window === "complexity" &&
+      remaining !== null &&
+      complexity !== null &&
+      remaining < complexity;
+    if ((remaining !== null && remaining <= 0) || short) spentEnds.push(end);
   }
-  if (ends.length > 0) return Math.max(...ends);
+  if (spentEnds.length > 0) return Math.max(...spentEnds);
+  if (namedEnds.length > 0) return Math.max(...namedEnds);
   const reset = wholeNumber(headers, "x-ratelimit-reset");
   return reset === null ? null : reset * 1_000;
 }
@@ -118,21 +154,83 @@ async function textOf({ body }: Response): Promise<string | undefined> {
   return text + decoder.decode();
 }
 
-/** Send a request one time. */
-export async function sendOnce(
-  { fetch, clock }: Pick<HttpOptions, "fetch" | "clock">,
-  { url, headers, graphql, deadline }: HttpRequest,
+const exactNumber = (
+  _key: string,
+  value: unknown,
+  context?: { readonly source?: string },
+) =>
+  typeof value === "number" &&
+  !Number.isSafeInteger(value) &&
+  /^\d+$/.test(context?.source ?? "")
+    ? context?.source
+    : value;
+
+async function readAnswer(
+  response: Response,
+  request: HttpRequest,
+  nowMs: number,
 ): Promise<SendResult<HttpAnswer>> {
+  const { headers } = response;
+  const failure = statusFailure(response, nowMs);
+  if (failure !== undefined) {
+    await response.body?.cancel();
+    return failure;
+  }
+  if (request.acceptedPost) {
+    await response.body?.cancel();
+    return response.status === 202
+      ? { kind: "success", value: { headers, body: null } }
+      : refused("invalid-reply");
+  }
+  const text = await textOf(response);
+  if (text === undefined) return refused("invalid-reply");
+  let body: unknown;
+  try {
+    body = JSON.parse(text, request.exactNumbers && exactNumber);
+  } catch {
+    return refused("invalid-reply");
+  }
+  // Linear refuses a query with 400 and a GraphQL body that says why.
+  const answer = { headers, body };
+  if (request.graphql !== undefined) {
+    const failed = graphqlFailure(answer, nowMs);
+    if (failed !== undefined) return failed;
+  }
+  return response.ok
+    ? { kind: "success", value: answer }
+    : refused("invalid-reply");
+}
+
+/** Send a request one time, unless its token has ended. */
+export async function sendOnce(
+  options: Pick<HttpOptions, "fetch" | "clock" | "stopping">,
+  request: HttpRequest,
+): Promise<SendResult<HttpAnswer>> {
+  const { authorization } = request;
+  return authorization === undefined
+    ? {
+        kind: "refused",
+        code: "access-missing",
+        resetAtMs: options.clock.wallMs() + RENEWED_MS,
+      }
+    : await sendAs(authorization, options, request);
+}
+
+async function sendAs(
+  authorization: string,
+  { fetch, clock, stopping }: Pick<HttpOptions, "fetch" | "clock" | "stopping">,
+  request: HttpRequest,
+): Promise<SendResult<HttpAnswer>> {
+  const { url, headers, graphql, acceptedPost, deadline } = request;
   const timeout = AbortSignal.timeout(
     Math.max(1, Math.ceil(deadline.remainingMs())),
   );
-  let response: Response;
-  let text: string | undefined;
   try {
-    response = await fetch(url, {
-      method: graphql === undefined ? "GET" : "POST",
+    const response = await fetch(url, {
+      method: graphql === undefined && !acceptedPost ? "GET" : "POST",
       headers: {
         "User-Agent": "jig-hub",
+        Authorization: authorization,
         ...headers,
         ...(graphql === undefined
           ? {}
@@ -141,57 +239,89 @@ export async function sendOnce(
       ...(graphql === undefined ? {} : { body: JSON.stringify(graphql) }),
       redirect: "manual",
       tls: { rejectUnauthorized: true },
-      signal:
-        deadline.signal === undefined
-          ? timeout
-          : AbortSignal.any([deadline.signal, timeout]),
+      signal: AbortSignal.any(
+        [timeout, deadline.signal, stopping].filter(
+          (signal) => signal !== undefined,
+        ),
+      ),
     } as RequestInit);
-    const failure = statusFailure(response, clock.wallMs());
-    if (failure !== undefined) {
-      await response.body?.cancel();
-      return failure;
-    }
-    text = await textOf(response);
+    return await readAnswer(response, request, clock.wallMs());
   } catch {
     // The request got no answer. Its own error can name an address, and the
     // class is all a caller may learn.
-    return deadline.expired() ? refused("cancelled") : outage("unreachable");
+    return deadline.expired() || stopping?.aborted
+      ? refused("cancelled")
+      : outage("unreachable");
   }
-  if (text === undefined) return refused("invalid-reply");
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text);
-  } catch (error) {
-    if (error instanceof SyntaxError) return refused("invalid-reply");
-    throw error;
-  }
-  const answer = { headers: response.headers, body: parsed };
-  // Linear refuses a query with 400 and a GraphQL body that says why.
-  const failed =
-    graphql === undefined ? undefined : graphqlFailure(answer, clock.wallMs());
-  if (failed !== undefined) return failed;
-  return response.ok
-    ? { kind: "success", value: answer }
-    : refused("invalid-reply");
 }
 
-/** Charge the repeat of a request. Without a charge there is no repeat. */
+/** Whether the key's circuit breaker is closed, held, or could not be read. */
+async function breakerState(
+  { clock, store }: Pick<HttpOptions, "clock" | "store">,
+  key: string,
+  deadline: Deadline,
+  signal: AbortSignal,
+): Promise<"closed" | "held" | "unavailable"> {
+  const read = await bounded(clock, deadline, (boundedSignal) =>
+    store.read(key, AbortSignal.any([boundedSignal, signal])),
+  );
+  if (read.kind !== "done" || !read.value.ok) return "unavailable";
+  return read.value.value.state === "closed" ? "closed" : "held";
+}
+
+/** Settle a retry reservation within the deadline or one cleanup turn. */
+async function settleRetry(
+  { budget, clock }: Pick<HttpOptions, "budget" | "clock">,
+  reservationId: string,
+  deadline: Deadline,
+  sent: boolean,
+): Promise<void> {
+  const expired = deadline.aborted() || deadline.expired();
+  const bound = expired
+    ? startDeadline(clock, { allowancesMs: [0] })
+    : deadline;
+  await bounded(
+    clock,
+    bound,
+    (signal) => budget.settle(reservationId, { sent }, signal),
+    { invokeExpired: expired },
+  );
+}
+
+/** Charge the repeat of a request. Without a charge or a closed breaker there
+ * is no repeat. */
 async function repeat(
   options: HttpOptions,
   request: HttpRequest,
-): Promise<SendResult<HttpAnswer> | undefined> {
-  const { budget, clock, requestId } = options;
+): Promise<SendResult<HttpAnswer> | "held" | undefined> {
+  const { budget, clock, requestId, stopping } = options;
   const { key, deadline } = request;
-  if ((await clock.sleep(RETRY_MS, deadline.signal)) === "aborted")
-    return undefined;
+  const signal = AbortSignal.any(
+    [deadline.signal, stopping].filter(
+      (each): each is AbortSignal => each !== undefined,
+    ),
+  );
+  const stopOr = <Fallback>(fallback: Fallback) =>
+    stopping?.aborted ? refused("cancelled") : fallback;
+  const stateOr = (state: "held" | "unavailable") =>
+    stopOr(state === "held" ? "held" : undefined);
+  if ((await clock.sleep(RETRY_MS, signal)) === "aborted")
+    return stopOr(undefined);
   if (deadline.expired()) return undefined;
+  const before = await breakerState(options, key, deadline, signal);
+  if (before !== "closed") return stateOr(before);
   const reserved = await budget.reserve(
     { key, kind: "call", cost: 1, requestId: requestId() },
-    deadline.signal,
+    signal,
   );
-  if (!reserved.ok) return undefined;
+  if (!reserved.ok) return stopOr(undefined);
+  const after = await breakerState(options, key, deadline, signal);
+  if (after !== "closed") {
+    await settleRetry(options, reserved.value.id, deadline, false);
+    return stateOr(after);
+  }
   const answer = await sendOnce(options, request);
-  await budget.settle(reserved.value.id, { sent: true }, deadline.signal);
+  await settleRetry(options, reserved.value.id, deadline, true);
   return answer;
 }
 
@@ -203,8 +333,12 @@ export async function sendRead(
 ): Promise<SendResult<HttpAnswer>> {
   const first = await sendOnce(options, request);
   if (first.kind !== "remote-failure") return first;
-  const last = (await repeat(options, request)) ?? first;
-  return last.kind === "remote-failure" ? { ...last, exhausted: true } : last;
+  const last = await repeat(options, request);
+  if (last === "held") return first;
+  const final = last ?? first;
+  return final.kind === "remote-failure"
+    ? { ...final, exhausted: true }
+    : final;
 }
 
 /** The errors of a GraphQL answer, by the name each source gives their kind. */

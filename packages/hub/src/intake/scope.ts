@@ -20,6 +20,8 @@ export interface SourceScope {
   check(subject: SourceSubject): Promise<ScopeAnswer>;
 }
 
+const OUTSIDE_REUSE_MS = 5_000;
+
 const OUTSIDE = { kind: "outside" } as const satisfies ScopeAnswer;
 
 const unavailable = (cause: string) =>
@@ -79,7 +81,12 @@ export function createBindingScope(options: BindingScopeOptions): SourceScope {
       const askedAtMs = nowMs();
       const last = kept.get(key);
       const age = last ? askedAtMs - last.askedAtMs : -1;
-      if (last && age >= 0 && age < forMs) return last.answer;
+      if (
+        last &&
+        age >= 0 &&
+        age < (last.answer.kind === "outside" ? OUTSIDE_REUSE_MS : forMs)
+      )
+        return last.answer;
       const answer = await ask(key, subject);
       // Webhooks can name any number of sources, so answers past their time go.
       for (const [old, entry] of kept)

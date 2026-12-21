@@ -156,6 +156,7 @@ test("epic edges connect canonical sources and report unseen prerequisites witho
       issue("prerequisite", prerequisite, []),
       issue("peer-key", ref("two", "first"), []),
       dependent,
+      { ...issue("elsewhere", ref("one", "fourth"), []), epicId: "other" },
     ],
     "epic",
   );

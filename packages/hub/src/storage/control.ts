@@ -231,7 +231,8 @@ function recordRequest(
     VALUES ('work',${requestId},${workId},${action},${request.principalId},${request.requestRevision},${body},NULL)`);
   if (action === "hold" || action === "stop") endHeldWishes(tx, workId, action);
   tx.run(
-    sql`UPDATE offer SET status='invalidated' WHERE p='work' AND work_id=${workId} AND status='pending'`,
+    sql`UPDATE offer SET status='invalidated' WHERE p='work' AND status='pending'
+      AND (work_id=${workId} OR json_extract(payload,'$.followup.issue')=${workId})`,
   );
   tx.run(sql`UPDATE work_order SET evaluation=evaluation+1,next_due=${nowMs}
     WHERE p='work' AND work_id=${workId}`);

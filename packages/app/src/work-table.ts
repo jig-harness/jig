@@ -12,7 +12,9 @@ import {
 import { relayHref } from "./routes.ts";
 
 function priorityCell({ priority }: ViewerRowUpdate): HTMLElement {
-  const [glyph, label] = priorityName(priority);
+  const name = priorityName(priority);
+  if (!name) return h("span", "record-priority none");
+  const [glyph, label] = name;
   const sign = h("span", "", glyph);
   sign.setAttribute("aria-hidden", "true");
   const cell = h(

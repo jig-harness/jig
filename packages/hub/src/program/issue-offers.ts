@@ -17,7 +17,19 @@ import {
 } from "../storage/index.ts";
 import { canonicalJson } from "../storage/records.ts";
 
-/** The governed access to the configured GitHub repositories. */
+export interface LinearTeamTarget {
+  readonly teamId: string;
+  readonly repository: GithubRepository;
+}
+
+export interface LinearIssueSource {
+  readonly organizationId: string;
+  readonly teams: readonly LinearTeamTarget[];
+  /** An open Linear issue with this label is offered without a command. */
+  readonly pickupLabel?: string | undefined;
+}
+
+/** The governed access to the configured GitHub repositories and Linear teams. */
 export interface IssueSource {
   readonly forgeId: string;
   readonly repositories: readonly GithubRepository[];
@@ -26,6 +38,8 @@ export interface IssueSource {
   readonly reader: Pick<GithubReader, "base">;
   /** An open issue with this label is offered without a command. */
   readonly pickupLabel?: string | undefined;
+  /** Mapped Linear teams that offer work into the configured repositories. */
+  readonly linear?: LinearIssueSource | undefined;
 }
 
 /** The label a person puts on an issue that nothing may start. */
@@ -47,27 +61,52 @@ export const repositorySubject = (
   repoId: repositoryId,
 });
 
+export const trackerSubject = (
+  organizationId: string,
+  teamId: string,
+): SourceSubject => ({
+  kind: "tracker",
+  trackerInstanceId: organizationId,
+  trackerNamespace: teamId,
+});
+
 /** One issue as the Hub's work. */
 export function issueWork(
   forgeId: string,
   repositoryId: string,
   number: string,
 ) {
-  const partition = trackerPartition(forgeId);
-  const item = issueTarget(repositoryId, number);
+  return trackerIssueWork(forgeId, repositoryId, number, {
+    sourceInstanceId: forgeId,
+    repositoryId,
+  });
+}
+
+/** One tracker issue (GitHub or Linear) as the Hub's work targeting `publishTo`. */
+export function trackerIssueWork(
+  sourceInstanceId: string,
+  namespace: string,
+  itemId: string,
+  publishTo: {
+    readonly sourceInstanceId: string;
+    readonly repositoryId: string;
+  },
+) {
+  const partition = trackerPartition(sourceInstanceId);
+  const item = issueTarget(namespace, itemId);
   const exclusive: ExclusiveTarget = {
     kind: "tracker-assignment",
-    sourceInstanceId: forgeId,
-    workspaceId: repositoryId,
-    itemId: number,
+    sourceInstanceId,
+    workspaceId: namespace,
+    itemId,
   };
   return {
     source: { partition, target: item },
     work: {
-      workId: `issue:${forgeId}:${repositoryId}:${number}`,
+      workId: `issue:${sourceInstanceId}:${namespace}:${itemId}`,
       target: canonicalJson([partition, item]),
       targets: [exclusive],
-      publishTo: { sourceInstanceId: forgeId, repositoryId },
+      publishTo,
     },
   };
 }
@@ -92,9 +131,10 @@ export function pickupTerms(
     readonly repo: string;
     readonly number: string;
     readonly baseSha: string;
+    readonly baseBranch: string;
   },
 ): OfferTerms {
-  const { offerId, watermark, repo, number, baseSha } = offer;
+  const { offerId, watermark, repo, number, baseSha, baseBranch } = offer;
   return {
     ...work,
     offerId,
@@ -105,7 +145,7 @@ export function pickupTerms(
     grantRevision,
     repo,
     actionKind: "pickup",
-    offered: { targetKind: "pickup", itemId: number, baseSha },
+    offered: { targetKind: "pickup", itemId: number, baseSha, baseBranch },
     lifetimeMs: OFFER_MS,
   };
 }

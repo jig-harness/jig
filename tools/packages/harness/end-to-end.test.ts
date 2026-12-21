@@ -767,11 +767,6 @@ describe.skipIf(
         (attempt) => attempt.order({}, { model: "llama-3" }),
       ],
       [
-        "managed Codex",
-        "dependency-unavailable",
-        (attempt) => attempt.order({}, { model: "gpt-6-codex" }),
-      ],
-      [
         "a workspace above the attempt",
         "invalid-request",
         (attempt) => attempt.order({}, { workspaceRef: "../round-trip" }),

@@ -1,0 +1,25 @@
+{
+  "kind": "work.publication.status",
+  "v": 1,
+  "id": "p3",
+  "replyTo": "p2",
+  "payload": {
+    "serverTimeMs": 1765900500000,
+    "grantRevision": 1,
+    "grantExpiresAtMs": 1765910000000,
+    "canApprove": true,
+    "canWithdraw": false,
+    "attempt": 1,
+    "preview": {
+      "digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+      "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "title": "Review me",
+      "body": "The result",
+      "files": [
+        "README.md"
+      ],
+      "protectedFiles": [],
+      "diff": "+line"
+    }
+  }
+}

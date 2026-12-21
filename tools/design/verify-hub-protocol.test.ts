@@ -167,11 +167,11 @@ describe("verifyHubProtocolDesign", () => {
     expect(summary.failures).toEqual([]);
     expect(summary.schemaCount).toBe(7);
     expect(summary.definitionCount).toBeGreaterThanOrEqual(100);
-    expect(summary.registryCount).toBe(101);
-    expect(summary.acceptedCount).toBe(129);
-    expect(summary.rejectedCount).toBe(114);
+    expect(summary.registryCount).toBe(103);
+    expect(summary.acceptedCount).toBe(132);
+    expect(summary.rejectedCount).toBe(115);
     expect(summary.traceBlockCount).toBeGreaterThanOrEqual(54);
-    expect(summary.operationCount).toBe(101);
+    expect(summary.operationCount).toBe(103);
   });
 
   test("fails when a rejected fixture passes, a trace block is invalid, a scar appears, registry drifts, or an operation is dropped", () => {

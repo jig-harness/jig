@@ -1,6 +1,7 @@
-// Scope: versioned event_record entries of the source partitions. Each family
-// is registered in design/hub-storage/families.ts and keeps one counter per
-// entity, so the highest revision is the current entry.
+// Scope: versioned event_record entries of the source partitions, and of the
+// outbound calls in the work partition. Each family is registered in
+// design/hub-storage/families.ts and keeps one counter per entity, so the
+// highest revision is the current entry.
 import { sql } from "drizzle-orm/sql";
 import {
   first,
@@ -21,10 +22,13 @@ export type SourceEventFamily =
   | "trusted-confirmation"
   | "coverage-gap"
   | "pull-readiness"
+  | "pull-settlement"
   | "link"
   | "inventory-scan"
   | "inventory-page"
-  | "inventory-deletion";
+  | "inventory-deletion"
+  | "breaker"
+  | "outbound-budget";
 
 export interface SourceEvent {
   readonly revision: number;

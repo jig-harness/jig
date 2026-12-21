@@ -63,6 +63,11 @@ function failure(code: StorageRefusal): ViewerFailure {
         "budget-exhausted",
         "The issue already has an attempt available.",
       );
+    case "attempts-exhausted":
+      return refuse(
+        "budget-exhausted",
+        "The Hub itself decides on the repair rounds of a pull request.",
+      );
     case "work-held":
       return refuse("work-stopped", "The work is held or stopped.");
     case "busy":

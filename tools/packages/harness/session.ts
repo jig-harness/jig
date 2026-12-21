@@ -6,6 +6,7 @@ import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { deflateSync } from "node:zlib";
 import { digestOf } from "../../../packages/harness/src/digest.ts";
+import { ifThere } from "../../../packages/harness/src/proc.ts";
 import { swallow } from "../../../plugin/shared/errors.ts";
 import { isRecord } from "../../../plugin/shared/guards.ts";
 import { processAlive } from "../../../packages/harness/src/shared/orca-workspace/process-start.ts";
@@ -17,6 +18,7 @@ export interface Message {
   kind: string;
   id: string;
   replyTo?: string;
+  meta?: Fields;
   payload: Fields;
 }
 
@@ -256,6 +258,12 @@ export const USAGE_LINE = `${JSON.stringify({
   },
 })}\n`;
 
+/** Codex's last event, with the tokens of its run. */
+export const CODEX_USAGE_LINE = `${JSON.stringify({
+  type: "turn.completed",
+  usage: { input_tokens: 120, cached_input_tokens: 7, output_tokens: 30 },
+})}\n`;
+
 /** What the suite's agent leaves for a conflict order. */
 export const conflictPlan = (edit: Fields = {}): Fields => ({
   files: {
@@ -278,6 +286,8 @@ export function planAgent(suite: Suite, plan: Fields): void {
   writeFileSync(join(suite.agentDir, "log.jsonl"), "");
   suite.model.plan = JSON.stringify(plan);
   suite.model.log.length = 0;
+  suite.model.asked.length = 0;
+  suite.model.answer = { status: 200, body: {}, headers: {} };
 }
 
 /** What a process was started with, or nothing when it is gone or another user's. */
@@ -295,14 +305,16 @@ const processes = (): string[] =>
 
 /**
  * Every process of an isolated attempt, by this host's own numbers: an agent
- * sees others. They carry the suite's model and an attempt's mark.
+ * sees others. They carry an attempt's mark, and the suite's model in their
+ * environment or, for Codex, the suite's places in their arguments.
  */
 export const isolatedProcesses = (suite: Suite): string[] =>
   processes().filter((pid) => {
     const env = startedWith(pid, "environ");
     return (
-      env.includes(`ANTHROPIC_BASE_URL=${suite.model.url}\0`) &&
-      env.includes("JIG_WORKER_ATTEMPT=")
+      env.includes("JIG_WORKER_ATTEMPT=") &&
+      (env.includes(`ANTHROPIC_BASE_URL=${suite.model.url}\0`) ||
+        startedWith(pid, "cmdline").includes(suite.scratch))
     );
   });
 
@@ -370,6 +382,23 @@ export function isAlive(pid: unknown): boolean {
   }
 }
 
+/** Whether `name` in `/proc` is a guard that `harness` started. */
+function isGuardOf(harness: number, name: string): boolean {
+  const stat = readFileSync(`/proc/${name}/stat`, "utf8");
+  const parent = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1];
+  return (
+    Number(parent) === harness &&
+    readFileSync(`/proc/${name}/cmdline`, "utf8").includes("guard-attempt")
+  );
+}
+
+/** The guards among the children of `harness`. */
+export const guardsOf = (harness: number): number[] =>
+  readdirSync("/proc")
+    .filter((name) => /^\d+$/.test(name))
+    .filter((name) => ifThere(() => isGuardOf(harness, name)) === true)
+    .map(Number);
+
 /** A `jig stdio` process, spoken to one frame at a time. */
 export class Dispatcher {
   private readonly child;
@@ -431,6 +460,16 @@ export class Dispatcher {
     return frame;
   }
 
+  get pid(): number {
+    return this.child.pid;
+  }
+
+  /** Kills the harness by force and waits until it is gone. */
+  async killed(): Promise<void> {
+    this.child.kill("SIGKILL");
+    await this.child.exited;
+  }
+
   /** Closes the input. */
   async close(): Promise<void> {
     await this.child.stdin.end();
@@ -452,12 +491,6 @@ export class Dispatcher {
     await this.child.stderr.cancel();
     await this.close();
     return this.child.exited;
-  }
-
-  /** Kills the harness by force, which lets it end nothing itself. */
-  async killed(): Promise<void> {
-    this.child.kill("SIGKILL");
-    await this.child.exited;
   }
 
   /** Asks the harness itself to end, again and again until it has. */

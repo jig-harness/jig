@@ -1,0 +1,136 @@
+{
+  "given": {
+    "viewers": {
+      "v1": {
+        "grantRevision": 11,
+        "grantExpiresAtMs": 1765910000000,
+        "read": ["sandbox/app"],
+        "operate": ["sandbox/app"]
+      }
+    },
+    "work": {
+      "w7": {
+        "repo": "sandbox/app",
+        "attempt": 1,
+        "preview": {
+          "digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "title": "Review me",
+          "body": "The result",
+          "files": ["README.md"],
+          "protectedFiles": []
+        }
+      },
+      "w8": {
+        "repo": "sandbox/private",
+        "attempt": 1,
+        "preview": {
+          "digest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+          "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "title": "Private result",
+          "body": "The result",
+          "files": ["README.md"],
+          "protectedFiles": []
+        }
+      }
+    }
+  },
+  "cases": [
+    {
+      "id": "publication-cli-cannot-approve",
+      "title": "A CLI credential cannot give a publication approval even when it speaks for an operator.",
+      "operation": {
+        "opId": "OP-VIEW-19",
+        "kind": "work.publication.decide",
+        "version": 1,
+        "audience": "feed"
+      },
+      "source": "design/hub-protocol/catalog-identity-and-sources.md#op-view-19--workpublicationdecide-v-1",
+      "workflows": ["skill:operator"],
+      "catches": ["grant"],
+      "clockMs": 1765900500000,
+      "given": {},
+      "caller": {
+        "viewerId": "v1",
+        "principalKind": "human",
+        "grantRevision": 11,
+        "via": "cli"
+      },
+      "request": {
+        "body": {
+          "kind": "work.publication.decide",
+          "v": 1,
+          "id": "publication-cli-cannot-approve",
+          "payload": {
+            "workId": "w7",
+            "attempt": 1,
+            "digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+            "idempotencyKey": "approve-w7",
+            "action": "approve"
+          }
+        }
+      },
+      "expect": {
+        "status": 403,
+        "reply": {
+          "kind": "error",
+          "v": 1,
+          "id": { "$type": "string" },
+          "replyTo": "publication-cli-cannot-approve",
+          "payload": {
+            "code": "outside-scope",
+            "reason": { "$type": "string" }
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": []
+      }
+    },
+    {
+      "id": "publication-preview-hides-foreign-work",
+      "title": "A signed-in dashboard operator cannot see an unpublished result in another repository.",
+      "operation": {
+        "opId": "OP-VIEW-20",
+        "kind": "work.publication.show",
+        "version": 1,
+        "audience": "feed"
+      },
+      "source": "design/hub-protocol/catalog-identity-and-sources.md#op-view-20--workpublicationshow-v-1",
+      "workflows": ["skill:operator"],
+      "catches": ["grant"],
+      "clockMs": 1765900500000,
+      "given": {},
+      "caller": {
+        "viewerId": "v1",
+        "principalKind": "human",
+        "grantRevision": 11,
+        "via": "browser"
+      },
+      "request": {
+        "body": {
+          "kind": "work.publication.show",
+          "v": 1,
+          "id": "publication-preview-hides-foreign-work",
+          "payload": { "workId": "w8" }
+        }
+      },
+      "expect": {
+        "status": 404,
+        "reply": {
+          "kind": "error",
+          "v": 1,
+          "id": { "$type": "string" },
+          "replyTo": "publication-preview-hides-foreign-work",
+          "payload": {
+            "code": "not-found",
+            "reason": { "$type": "string" }
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": []
+      }
+    }
+  ]
+}

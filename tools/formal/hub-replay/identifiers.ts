@@ -9,12 +9,17 @@ export const hostOf = (hostId: string) => {
 
 /** Storage numbers an attempt per work order; each claim opens a new work order. */
 export const ATTEMPT_NO = 1;
-export const workIdOf = (attempt: number) => `work-${attempt}`;
+/** The model may reuse an attempt number once its lease was released; each use
+    is a work order of its own. */
+export const workIdOf = (attempt: number, use = 1) =>
+  use === 1 ? `work-${attempt}` : `work-${attempt}-${use}`;
 /** The model's attempt a stored work order and attempt number stand for. */
 export const attemptOf = (workId: string, attemptNo: number) => {
-  const attempt = Number(workId.slice("work-".length));
-  return workId === workIdOf(attempt) && attemptNo === ATTEMPT_NO
-    ? attempt
+  const [, attempt, use] = /^work-(\d+)(?:-(\d+))?$/.exec(workId) ?? [];
+  const named = Number(attempt);
+  return workId === workIdOf(named, Number(use ?? 1)) &&
+    attemptNo === ATTEMPT_NO
+    ? named
     : Number.NaN;
 };
 

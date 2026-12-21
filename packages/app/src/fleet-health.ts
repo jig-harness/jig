@@ -1,21 +1,17 @@
 import type {
   HostCapacityEntry,
   HostCapacityReply,
-  ViewerHealthSummary,
 } from "@jig/protocol/contract";
-import { button, choice, h, notice, replaceWithFocus, words } from "./dom.ts";
+import { button, choice, h, notice, paint } from "./dom.ts";
+import { holdRefreshDue, nextHoldDeadline } from "./health-model.ts";
 import {
-  age,
-  emptyHolds,
-  fleetTotals,
-  holdRefreshDue,
-  holdTiming,
-  nextHoldDeadline,
-  reported,
-  tallyText,
-  tokenFields,
-} from "./health-model.ts";
-import { type Fact, facts, hostCard, slotMeter } from "./host-card.ts";
+  capacityNow,
+  healthFacts,
+  hostReports,
+  howToRead,
+  mergedPulls,
+} from "./health-page.ts";
+import { hostCard } from "./host-card.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import { diagnostic, ViewerError } from "./protocol.ts";
 import { hostFilterable, hostInScope, KeysetPages } from "./query.ts";
@@ -27,11 +23,14 @@ type CapacityPage = HostCapacityReply["payload"];
 // summary can carry, so one page covers the fleet the feed describes.
 const pageLimit = 200;
 const repaintMs = 30_000;
+// A Hub that does not serve capacity starts to only when it is upgraded.
+const unservedMs = 20 * repaintMs;
 // A busy feed can change its health summary every second.
 const changeGapMs = 5_000;
 // A host filter follows pages until it finds the host; bound the traversal.
 const lookupPages = 20;
 const unavailable = "Host capacity unavailable.";
+const unserved = "The Hub does not report its hosts’ capacity yet.";
 const healthUnavailable = "Fleet health unavailable.";
 const incompleteLookup =
   "Host lookup incomplete; the host was not found in the pages read.";
@@ -53,125 +52,15 @@ function readsHosts(state: LiveState): boolean {
   return readsHealth(state) && state.authority?.fleetScope !== "none";
 }
 
-function card(title: string, ...children: (Node | false)[]): HTMLElement {
-  return h("section", "health-card", h("h2", "", title), ...children);
-}
-
-function holdsCard(
-  health: ViewerHealthSummary,
-  now: number,
-  live: boolean,
-): HTMLElement {
-  const evidence = health.hubCircuitBreakers;
-  if (!evidence?.holds.length)
-    return card("Hub holds", h("p", "muted", emptyHolds(evidence, live)));
-  const list = h("ul", "health-list");
-  for (const hold of evidence.holds) {
-    const timing = holdTiming(hold, now, live);
-    list.append(
-      h(
-        "li",
-        "",
-        h("span", "mono", hold.scopeId),
-        ` · ${words(hold.cause)} · Held for ${age(hold.heldSinceAtMs, now)}`,
-        h("p", timing.stale ? "checking-text" : "muted", timing.text),
-      ),
-    );
-  }
-  return card(
-    "Hub holds",
-    list,
-    !evidence.complete && h("p", "checking-text", "More holds may be active."),
-  );
-}
-
-// The contract requires both fields below, so a viewer without `health.read`
-// receives an empty list and a zero that establish nothing.
-function sourcesCard(health: ViewerHealthSummary, known: boolean) {
-  return card(
-    "Degraded sources",
-    health.degradedSources.length
-      ? h(
-          "ul",
-          "health-list",
-          ...health.degradedSources.map((source) =>
-            h("li", "mono checking-text", source),
-          ),
-        )
-      : h(
-          "p",
-          "muted",
-          known ? "No degraded sources reported." : "Source health unknown.",
-        ),
-  );
-}
-
-function effectsCard(health: ViewerHealthSummary, known: boolean) {
-  const total = health.escalatedEffects;
-  return card(
-    "Escalated effects",
-    h(
-      "p",
-      `health-figure${total ? " checking-text" : ""}`,
-      total || known ? reported(total) : "Unknown",
-    ),
-    h("p", "muted", "Effects whose outcome needs a person to settle."),
-  );
-}
-
-function totalsCards(
-  hosts: readonly HostCapacityEntry[],
-  complete: boolean,
-  current: boolean,
-): HTMLElement[] {
-  const totals = fleetTotals(hosts);
-  const coverage = complete
-    ? `Across ${reported(totals.hosts)} hosts`
-    : "Covers only the hosts listed below";
-  const counted = totals.hosts - totals.excluded;
-  return [
-    card(
-      "Fleet capacity",
-      h(
-        "p",
-        "health-figure",
-        counted
-          ? `${reported(totals.usedSlots)} / ${reported(totals.totalSlots)}`
-          : "Unknown",
-      ),
-      h(
-        "p",
-        "muted",
-        current ? "Slots in use" : "Slots in use, partly from an older report",
-      ),
-      counted > 0 && slotMeter(totals.usedSlots, totals.totalSlots),
-      h(
-        "p",
-        "muted",
-        totals.excluded
-          ? `${coverage}. ${reported(totals.excluded)} offline, quarantined or revoked left out.`
-          : `${coverage}.`,
-      ),
-    ),
-    card(
-      "Tokens over 24 hours",
-      facts(
-        ...tokenFields.map(
-          ([field, label]): Fact => [
-            label,
-            tallyText(totals.tokens[field], totals.hosts),
-          ],
-        ),
-      ),
-      h("p", "muted", `${coverage}, through each host's last report.`),
-    ),
-  ];
-}
-
 export class FleetHealth {
   readonly root: HTMLElement;
   readonly #viewer: LiveViewer;
-  readonly #summary = h("div", "health-summary");
+  readonly #alerts = h("div", "health-alerts");
+  readonly #merged = mergedPulls();
+  readonly #facts = h("div", "health-facts-row");
+  readonly #capacity = h("div", "");
+  readonly #reports = h("div", "");
+  readonly #details: HTMLElement;
   readonly #notice = notice("");
   readonly #hosts = h("div", "results-panel");
   readonly #picker = h("select");
@@ -246,18 +135,32 @@ export class FleetHealth {
       }
       this.#turnPage();
     });
+    this.#details = h(
+      "div",
+      "host-results",
+      h("div", "host-bar", h("h2", "", "Hosts"), this.#filter),
+      this.#hosts,
+      this.#navigation,
+    );
     this.root = h(
       "section",
       "fleet-health",
-      this.#summary,
+      this.#alerts,
       h(
         "div",
-        "host-results",
-        h("div", "host-bar", h("h2", "", "Hosts"), this.#filter),
-        this.#notice,
-        this.#hosts,
-        this.#navigation,
+        "health-layout",
+        this.#merged,
+        this.#facts,
+        h(
+          "section",
+          "health-card health-capacity",
+          this.#capacity,
+          this.#notice,
+          this.#reports,
+        ),
       ),
+      this.#details,
+      howToRead(),
     );
     this.#navigation.hidden = true;
     this.#refresh();
@@ -494,8 +397,11 @@ export class FleetHealth {
         } else {
           // The saved cursor may be what the Hub refused, so start over.
           this.#lookup = undefined;
-          this.#message = diagnostic(error, unavailable);
-          this.#retryAt = this.#viewer.state.now + repaintMs;
+          const served =
+            !(error instanceof ViewerError) || error.code !== "not-found";
+          this.#message = served ? diagnostic(error, unavailable) : unserved;
+          this.#retryAt =
+            this.#viewer.state.now + (served ? repaintMs : unservedMs);
         }
         this.#render();
       });
@@ -627,34 +533,51 @@ export class FleetHealth {
     return this.#hostId ? "No matching host." : "No hosts to show.";
   }
 
-  #renderSummary(hosts: readonly HostCapacityEntry[]): void {
-    const { authority, now, phase, view } = this.#state;
-    const live = phase === "live";
-    const panels: HTMLElement[] = [];
-    if (!authority || !view) panels.push(notice("Waiting for the Hub feed."));
+  #renderAlerts(): void {
+    const { authority, phase, view } = this.#state;
+    const alerts: string[] = [];
+    if (!authority || !view) alerts.push("Waiting for the Hub feed.");
     else if (!readsHealth(this.#state))
-      panels.push(notice("Your access does not include fleet health."));
+      alerts.push("Your access does not include fleet health.");
     else {
-      const { health } = view;
-      const known = authority.capabilities.includes("health.read");
-      if (!live)
-        panels.push(notice("Not live. Values are from the last report."));
-      if (health.quarantineActive)
-        panels.push(notice("The Hub is in quarantine. It offers no new work."));
-      if (this.#healthProblem) panels.push(notice(this.#healthProblem));
-      if (authority.fleetScope === "all" && !this.#hostId && hosts.length) {
-        const complete =
-          this.#pages.index === 1 && this.#page?.page.hasMore === false;
-        const current = hosts.every(({ hostId }) => this.#current(hostId));
-        panels.push(...totalsCards(hosts, complete, current));
-      }
-      panels.push(
-        holdsCard(health, now, live),
-        sourcesCard(health, known),
-        effectsCard(health, known),
-      );
+      if (phase !== "live")
+        alerts.push("Not live. Values are from the last report.");
+      if (view.health.quarantineActive)
+        alerts.push("The Hub is in quarantine. It offers no new work.");
+      if (this.#healthProblem) alerts.push(this.#healthProblem);
     }
-    paint(this.#summary, panels);
+    paint(this.#alerts, alerts.map(notice));
+  }
+
+  #renderSummary(hosts: readonly HostCapacityEntry[]): void {
+    this.#renderAlerts();
+    const { authority, now, phase, view } = this.#state;
+    const shown = view && readsHealth(this.#state) ? view.health : undefined;
+    this.#merged.hidden = !shown;
+    this.#facts.hidden = !shown;
+    const wholeFleet = authority?.fleetScope === "all";
+    const first = this.#pages.index === 1;
+    const scope = {
+      wholeFleet,
+      hostId: this.#hostId,
+      complete: first && this.#page?.page.hasMore === false,
+      current: (hostId: string) => this.#current(hostId),
+      filterable: (host: HostCapacityEntry) =>
+        hostFilterable(host, authority?.fleetScope),
+      now,
+    };
+    paint(
+      this.#facts,
+      shown
+        ? healthFacts(shown, hosts, {
+            ...scope,
+            live: phase === "live",
+            known: authority?.capabilities.includes("health.read") ?? false,
+          })
+        : [],
+    );
+    paint(this.#capacity, capacityNow(hosts, scope));
+    paint(this.#reports, hostReports(hosts, scope));
   }
 
   #renderHosts(hosts: readonly HostCapacityEntry[]): void {
@@ -671,6 +594,9 @@ export class FleetHealth {
         selected: host.hostId === this.#hostId,
       }),
     );
+    // A page that has no hosts to list has nothing to choose between either.
+    this.#details.hidden =
+      !hosts.length && !this.#hostId && this.#navigation.hidden;
     paint(this.#hosts, cards.length ? [h("ul", "host-cards", ...cards)] : []);
   }
 
@@ -720,8 +646,8 @@ export class FleetHealth {
     const hosts = readsHosts(this.#state) ? this.#listed() : [];
     this.#renderSummary(hosts);
     this.#renderPicker();
-    this.#renderHosts(hosts);
     this.#renderPager();
+    this.#renderHosts(hosts);
     this.#schedule();
   }
 
@@ -748,9 +674,4 @@ export class FleetHealth {
       Math.min(repaintMs, ...waits),
     );
   }
-}
-
-function paint(node: HTMLElement, children: HTMLElement[]): void {
-  const next = children.map((child) => child.outerHTML).join("");
-  if (node.innerHTML !== next) replaceWithFocus(node, ...children);
 }

@@ -23,9 +23,10 @@ const PEER =
 const RECONCILIATION =
   "recorded by an operation neither layer has; owed to #3560";
 
-const STATE: Reasons<StateSummary, "hosts" | "lease" | "reservations"> = {
-  quarantine: "restore has no operation in either layer; owed to #3534",
-};
+const STATE: Reasons<
+  StateSummary,
+  "quarantine" | "hosts" | "lease" | "reservations"
+> = {};
 const HOSTS: Reasons<HostSummary, "host" | "enabledRevision"> = {
   issuedRevision:
     "the last revision issued shows only as the revision enabled now",

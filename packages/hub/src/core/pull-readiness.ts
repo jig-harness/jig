@@ -1,4 +1,4 @@
-// The merge judgment for one GitHub comparison and the default-branch policy
+// The merge judgment for one GitHub comparison and its base policy
 // read with it. Authority to send a merge is a separate decision.
 import type { ForgeObservation } from "@jig/protocol/contract";
 
@@ -59,6 +59,14 @@ export interface PullCheck {
   readonly reviewSkipped: boolean;
 }
 
+/** Something a reviewer asks for: an unresolved thread, or the text of a change
+ * request at the head. The revision is the number of a thread's comments up to
+ * the last one of somebody who may ask. */
+export interface ReviewPoint {
+  readonly id: string;
+  readonly revision: number;
+}
+
 export interface PullReadinessFacts {
   readonly headBranch?: {
     readonly name: string;
@@ -77,12 +85,16 @@ export interface PullReadinessFacts {
       readonly deletions: number;
     }[];
   } | null;
+  /** Null when the read could not see all of them. */
+  readonly points: readonly ReviewPoint[] | null;
   readonly policy: MergePolicy | null;
   readonly checks: readonly PullCheck[] | null;
   readonly mergeable: "MERGEABLE" | "CONFLICTING" | "UNKNOWN" | null;
   readonly mergeState: string | null;
   readonly threadsComplete: boolean;
   readonly reviewedHead: boolean;
+  /** The commit that a merge made. Only once GitHub names it. */
+  readonly mergeSha?: string;
 }
 
 export interface PullJudgment {
@@ -151,13 +163,15 @@ function supersedes(newer: PullCheck, older: PullCheck) {
   );
 }
 
-function checkResult(facts: PullReadinessFacts): PullJudgment["checks"] {
-  if (!facts.policy || !facts.checks) return null;
-  const { requiredChecks, reviewerApp, reviewerPattern } = facts.policy;
+/** The newest checks of the head that a merge waits for. A required check that
+ * GitHub does not show yet is in `missing`. */
+export function headChecks({ policy, checks }: PullReadinessFacts) {
+  if (!policy || !checks) return undefined;
+  const { requiredChecks, reviewerApp, reviewerPattern } = policy;
   const pattern =
     reviewerPattern === null ? null : new RegExp(reviewerPattern, "i");
-  const current = facts.checks.filter(
-    (check) => !facts.checks?.some((other) => supersedes(other, check)),
+  const current = checks.filter(
+    (check) => !checks.some((other) => supersedes(other, check)),
   );
   const reviewers = current.filter(
     ({ kind, app, name }) =>
@@ -168,14 +182,22 @@ function checkResult(facts: PullReadinessFacts): PullJudgment["checks"] {
   const required = current.filter(
     ({ required, name }) => required || requiredChecks.includes(name),
   );
+  const missing = requiredChecks.filter(
+    (name) => !required.some((check) => check.name === name),
+  );
+  return { required, reviewers, missing, expectsReviewer: pattern !== null };
+}
+
+function checkResult(facts: PullReadinessFacts): PullJudgment["checks"] {
+  const head = headChecks(facts);
+  if (!head) return null;
+  const { required, reviewers, missing, expectsReviewer } = head;
   if ([...required, ...reviewers].some(({ status }) => status === "failed"))
     return "failed";
   if (
     required.some(({ status }) => status === "pending") ||
-    requiredChecks.some(
-      (name) => !required.some((check) => check.name === name),
-    ) ||
-    (pattern && !reviewers.length) ||
+    missing.length > 0 ||
+    (expectsReviewer && !reviewers.length) ||
     reviewers.some(
       ({ status, reviewSkipped }) => status !== "passed" || reviewSkipped,
     )

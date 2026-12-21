@@ -72,12 +72,14 @@ export function replyBody(
   kind: string,
   replyTo: string | undefined,
   payload: unknown,
+  meta?: Readonly<Record<string, unknown>>,
 ): Outcome<string> {
   const message = {
     kind,
     v: PROTOCOL,
     id: newId(),
     ...(replyTo === undefined ? {} : { replyTo }),
+    ...(meta === undefined ? {} : { meta }),
     payload,
   };
   const written = writeReply(worker, name, message);

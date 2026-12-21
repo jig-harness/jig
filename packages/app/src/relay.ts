@@ -1,4 +1,6 @@
 import { browser } from "@jig/protocol/bindings/browser";
+import { AccountCard, ProfileMenu } from "./account.ts";
+import { Activity } from "./activity.ts";
 import { CommandTokens } from "./command-tokens.ts";
 import { CredentialVault } from "./credential-vault.ts";
 import { CredentialsView } from "./credentials-view.ts";
@@ -7,14 +9,17 @@ import { h, link, timestamp } from "./dom.ts";
 import { EpicView } from "./epic-view.ts";
 import { FleetHealth } from "./fleet-health.ts";
 import { Frame, QuickLinks, themeControl } from "./frame.ts";
-import { InboxView } from "./inbox-view.ts";
+import { InboxView, unasked } from "./inbox-view.ts";
+import { Keyboard, LetterKeys } from "./keyboard.ts";
 import { type LiveState, LiveViewer } from "./live-viewer.ts";
 import { deviceUnlock } from "./local-unlock.ts";
 import { mergeStatus } from "./merge-evidence.ts";
 import { SearchPalette } from "./palette.ts";
 import { PersonalWrites } from "./personal-write.ts";
 import { ViewerProtocol } from "./protocol.ts";
+import { QueueView } from "./queue-view.ts";
 import { relayHref, relayRoute, type Section } from "./routes.ts";
+import { destinations } from "./shortcuts.ts";
 import { onWake } from "./wake.ts";
 import { WorkActions } from "./work-actions.ts";
 import { WorkDetail } from "./work-detail.ts";
@@ -37,12 +42,13 @@ const headings: Record<Section, readonly [title: string, hint: string]> = {
   work: ["All work", "Across your repositories"],
   merge: ["Ready to merge", "Choose a pull request to see what would change."],
   epic: ["Epic progress", "See progress and dependencies for an epic."],
-  inbox: ["Inbox", "Answer as yourself. Nothing is sent until you confirm it."],
-  health: [
-    "Fleet Health",
-    "Capacity, usage and holds on the hosts you can see.",
+  inbox: ["Inbox", ""],
+  queue: [
+    "Queue",
+    "Queued in the tracker. Dispatch checks eligibility at pickup.",
   ],
-  account: ["Account", "The accounts Relay acts with from this browser."],
+  health: ["Factory health", "Capacity and holds you can see"],
+  account: ["Account", ""],
 };
 
 /** Leaves a text that did not change alone, so nothing announces it again. */
@@ -72,7 +78,7 @@ function listText({ view }: LiveState): string {
     rows && rows.size < listed
       ? `Showing the newest ${rows.size} of ${listed} items.`
       : "Showing all open work.";
-  return `${part} Updated every few seconds. Search, Merge, Inbox and Health appear once this Hub serves its live feeds.`;
+  return `${part} Updated every few seconds. Search, Merge, Inbox, Queue and Health appear once this Hub serves its live feeds.`;
 }
 
 function mountRelay(
@@ -87,6 +93,7 @@ function mountRelay(
   const ownPage = new Map<Section, MediaQueryList>([
     ["work", matchMedia("(max-width: 1050px)")],
     ["merge", matchMedia("(max-width: 965px)")],
+    ["inbox", matchMedia("(max-width: 760px)")],
   ]);
   const storage = browserStorage();
   const vault = new CredentialVault({
@@ -96,10 +103,20 @@ function mountRelay(
     address: () => location,
   });
   const writes = new PersonalWrites(viewer, vault);
+  const profile = new ProfileMenu(themeControl(signal));
   const apple = /Mac|iPhone|iPad/.test(navigator.platform);
-  const frame = new Frame(themeControl(signal), apple ? "⌘ K" : "Ctrl K");
+  const frame = new Frame(profile.root, apple ? "⌘ K" : "Ctrl K");
   const { find } = frame;
-  const palette = new SearchPalette(viewer, find);
+  const letters = new LetterKeys(storage);
+  /** A Hub without feeds has Work and no other list. */
+  const pages = () =>
+    Object.values(destinations).filter(
+      (page) =>
+        state.view?.listed === undefined ||
+        page === "work" ||
+        page === "account",
+    );
+  const palette = new SearchPalette(viewer, find, pages, letters);
   const skip = link("Skip to main content", "#relay-main", "skip-link");
   const heading = h("span", "");
   const count = h("span", "heading-count");
@@ -110,6 +127,7 @@ function mountRelay(
   const gaps = h("span", "checking-text");
   guidance.append(hint, gaps);
   const quick = new QuickLinks();
+  const action = h("div", "page-action");
   const epics = link("Epic progress →", "#epic", "epic-entry");
   const allWork = link("← All work", "#work", "epic-entry");
   const condition = h("p", "connection-detail");
@@ -121,7 +139,7 @@ function mountRelay(
     "main",
     "app-main",
     allWork,
-    h("div", "page-heading", h("div", "", title, guidance), quick.root),
+    h("div", "page-heading", h("div", "", title, guidance), quick.root, action),
     condition,
     grid,
     epics,
@@ -136,7 +154,6 @@ function mountRelay(
     },
     { signal },
   );
-  root.replaceChildren(skip, frame.root, main, palette.root);
   let route = relayRoute(location.hash);
   let state = viewer.state;
   let content: { root?: HTMLElement; dispose(): void } | undefined;
@@ -148,7 +165,7 @@ function mountRelay(
   const opensFirst = () => ownPage.get(route.section)?.matches === false;
 
   function detailUpdate() {
-    if (route.section === "inbox" || route.section === "account") return;
+    if (["inbox", "queue", "account"].includes(route.section)) return;
     detail.update(
       state,
       route,
@@ -171,9 +188,24 @@ function mountRelay(
       pickLabel = label;
       detailUpdate();
     });
-    refresh = () => list.update(state, route.workId, opensFirst());
-    content = list;
-    grid.replaceChildren(list.root, detail.root);
+    if (section === "merge") {
+      refresh = () => list.update(state, route.workId, opensFirst());
+      content = list;
+      grid.replaceChildren(list.root, detail.root);
+      return;
+    }
+    const activity = new Activity(viewer);
+    refresh = () => {
+      activity.update(state);
+      list.update(state, route.workId, opensFirst());
+    };
+    content = {
+      dispose: () => {
+        activity.dispose();
+        list.dispose();
+      },
+    };
+    grid.replaceChildren(activity.root, list.root, detail.root);
   }
 
   function rebuild() {
@@ -181,9 +213,16 @@ function mountRelay(
     detail.dispose();
     defaultSelection = undefined;
     pickLabel = undefined;
-    if (route.section === "inbox") {
+    action.replaceChildren();
+    if (route.section === "queue") {
+      const queue = new QueueView(state);
+      refresh = () => queue.update(state);
+      content = { dispose: () => undefined };
+      action.append(queue.action);
+      grid.replaceChildren(queue.root);
+    } else if (route.section === "inbox") {
       const view = new InboxView(state, writes);
-      refresh = () => view.update(state, route.workId);
+      refresh = () => view.update(state, route.workId, opensFirst());
       content = view;
       grid.replaceChildren(view.root, view.detail);
     } else if (route.section === "health") {
@@ -197,7 +236,9 @@ function mountRelay(
         storage,
         globalThis.navigator?.locks,
       );
+      const card = new AccountCard();
       refresh = () => {
+        card.update(state);
         credentials.update();
         tokens.update(state);
       };
@@ -208,6 +249,7 @@ function mountRelay(
         },
       };
       grid.replaceChildren(
+        card.root,
         h("div", "list-column", credentials.root, tokens.root),
       );
     } else mountRecords(route.section);
@@ -222,17 +264,13 @@ function mountRelay(
     const open = asked.filter(
       (item) => writes.outcome(writes.answerSubject(item))?.state !== "sent",
     ).length;
-    const known = new Set(asked.map(({ workId }) => workId));
-    const unasked = [...(state.view?.rows.values() ?? [])].filter(
-      ({ workId, blockerKinds }) =>
-        blockerKinds?.includes("human-decision") && !known.has(workId),
-    );
+    const others = unasked(state.view);
     return {
       open,
-      total: open + unasked.length,
+      total: open + others.length,
       at: open
         ? relayHref("inbox")
-        : relayHref(unasked[0] ? "work" : "inbox", unasked[0]?.workId),
+        : relayHref(others[0] ? "work" : "inbox", others[0]?.workId),
     };
   }
 
@@ -256,7 +294,9 @@ function mountRelay(
     quick.root.hidden = section !== "work" || listed || !view;
     quick.update(ready, waiting.total, waiting.at);
     epics.hidden = section !== "work" || listed;
-    allWork.hidden = section !== "epic";
+    profile.update(state, section === "account");
+    allWork.hidden = section !== "epic" && section !== "account";
+    setText(allWork, section === "account" ? "← Back to Work" : "← All work");
     main.dataset.section = section;
     main.toggleAttribute("data-open", workId !== undefined);
     paintHeading(section, ready, pulls.length);
@@ -270,12 +310,13 @@ function mountRelay(
     setText(heading, name);
     setText(count, counted);
     count.hidden = !counted;
-    const work = section === "work";
-    setText(hint, summary + (work ? hostsOnline(state) : ""));
-    const gap = work
-      ? " · Source coverage is partial"
-      : " Source coverage is partial.";
+    setText(hint, summary + (section === "work" ? hostsOnline(state) : ""));
+    const gap =
+      section === "work" || section === "health"
+        ? " · Source coverage is partial"
+        : " Source coverage is partial.";
     setText(gaps, view?.health.degradedSources.length ? gap : "");
+    guidance.hidden = !guidance.textContent;
   }
 
   function paint() {
@@ -303,6 +344,12 @@ function mountRelay(
     detailUpdate();
   }
 
+  /** Beside its list an item scrolls on its own, and the next starts at its top. */
+  function showTop() {
+    const panel = grid.querySelector<HTMLElement>(".work-detail");
+    if (panel) panel.scrollTop = 0;
+  }
+
   /** Credentials follow the last person and Hub seen, across a reconnect. */
   function bindCredentials() {
     const { authority } = state;
@@ -310,6 +357,35 @@ function mountRelay(
       writes.bind(authority.principalKind === "human" ? authority : undefined);
   }
 
+  const keyboard = new Keyboard(
+    {
+      grid,
+      pages,
+      layout: () => {
+        const own = ownPage.get(route.section)?.matches;
+        return own === false
+          ? "split"
+          : own && route.workId
+            ? "detail"
+            : "list";
+      },
+      preview: (href) => {
+        history.replaceState(history.state, "", href);
+        route = relayRoute(href);
+        paint();
+        showTop();
+      },
+      open: (href) => {
+        location.hash = href;
+      },
+      find: () => {
+        if (!find.hidden) palette.open();
+      },
+    },
+    letters,
+    signal,
+  );
+  root.replaceChildren(skip, frame.root, main, palette.root, keyboard.root);
   rebuild();
   const unsubscribeVault = vault.subscribe(() => paint());
   const unsubscribeWrites = writes.subscribe(() => paint());
@@ -337,6 +413,7 @@ function mountRelay(
       route = relayRoute(location.hash);
       if (route.section !== prior.section || route.epicId !== prior.epicId) {
         rebuild();
+        scrollTo(0, 0);
       }
       paint();
       const opener =
@@ -345,6 +422,7 @@ function mountRelay(
               ({ dataset }) => dataset.focus === prior.workId,
             )
           : undefined;
+      if (route.workId !== prior.workId) showTop();
       if (route.workId) {
         const panel = grid.querySelector<HTMLElement>(".work-detail");
         panel?.focus({ preventScroll: true });
@@ -359,21 +437,6 @@ function mountRelay(
       ) {
         // Choosing a host keeps focus on the filter or card that chose it.
         title.focus({ preventScroll: true });
-      }
-    },
-    { signal },
-  );
-  window.addEventListener(
-    "keydown",
-    (event) => {
-      if (
-        (event.metaKey || event.ctrlKey) &&
-        !event.altKey &&
-        event.key.toLowerCase() === "k" &&
-        !find.hidden
-      ) {
-        event.preventDefault();
-        palette.open();
       }
     },
     { signal },

@@ -1,7 +1,8 @@
-// Scope: the in-memory circuit-breaker store, the isolated storage the breaker runs on
-// until the hub's database adapters land. A decision runs against the latest record with
-// nothing between its read and its write, as the serialized writer of the real stores
-// guarantees; each write takes the next revision.
+// Scope: the in-memory circuit-breaker store, for the checks that run before the Hub's
+// storage is open and for tests. A running Hub keeps its records in recovered-outbound.ts.
+// A decision runs against the latest record with nothing between its read and its write,
+// as the serialized writer of the real stores guarantees; each write takes the next
+// revision.
 import { type BreakerRecord, initialRecord } from "../core/breaker.ts";
 import type { BreakerStore } from "../core/breaker-store.ts";
 import { ok } from "../core/outcome.ts";

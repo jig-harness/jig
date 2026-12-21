@@ -56,8 +56,7 @@ export function recordLinks(
   return links.length ? links : [{ text: row.workId, url }];
 }
 
-/** Ranks as the Hub sends them, from 1. No rank is known to be none when the
- * tracker says so, and unknown when it says nothing. */
+/** Ranks as the Hub sends them, from 1. */
 const ranks = [
   ["⇈", "Urgent"],
   ["▴", "High"],
@@ -65,10 +64,10 @@ const ranks = [
   ["▾", "Low"],
 ] as const;
 
+/** The sign and name of a priority somebody set. A list leaves out one that is
+ * unset or unknown. */
 export function priorityName(priority: number | null | undefined) {
-  return priority === undefined
-    ? (["?", "Unknown"] as const)
-    : (ranks[(priority ?? 0) - 1] ?? (["○", "Unset"] as const));
+  return ranks[(priority ?? 0) - 1];
 }
 
 /** The line under a title in a list: the repository, and the record's pages. */

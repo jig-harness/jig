@@ -17,7 +17,7 @@ import {
   keep,
   newWish,
   publisherPoll,
-} from "./hub-merge-wish-fixture.ts";
+} from "./hub-merge-fixture.ts";
 
 test("a repository has to opt in to standing merge wishes", async () => {
   using scratch = enrollmentScratch();
@@ -299,3 +299,50 @@ test("a Hub stop ends a standing wish as part of the stop decision", async () =>
     payload: { step: "idle" },
   });
 });
+
+for (const action of ["hold", "stop"] as const) {
+  test(`a ${action} during a send that never went out ends the switch`, async () => {
+    using scratch = enrollmentScratch();
+    await using hub = await openWork(scratch);
+    const { headers, signed } = await configuredPublisher(scratch, hub);
+    scratch.advance(1);
+    await keep(hub, scratch.clock.now(), {
+      paths: ["src/widget.ts"],
+      behind: true,
+    });
+    const requestId = await newWish(hub, headers, "mid-send", "when-ready");
+    scratch.advance(1);
+    await keep(hub, scratch.clock.now(), { paths: ["src/widget.ts"] });
+    const evidence = EVIDENCE;
+    const ready = await signed({ step: "reserve", requestId, evidence });
+    const { reservation } = ready.payload as { reservation: string };
+    expect(
+      await signed({ step: "consume", requestId, reservation, evidence }),
+    ).toMatchObject({ payload: { step: "admitted" } });
+    expect(
+      await hub.hub.recordWorkControl({
+        requestId: "mid-send",
+        revision: 1,
+        target: PULL,
+        action,
+        actor: "administrator",
+      }),
+    ).toMatchObject({ ok: true });
+    expect(
+      await signed({
+        step: "settle",
+        requestId,
+        reservation,
+        outcome: { kind: "not-sent" },
+      }),
+    ).toMatchObject({ status: 200 });
+    expect((await firstControl(hub, headers)).wish).toMatchObject({
+      stage: "ended",
+      endReason: action,
+    });
+    scratch.advance(30_000);
+    expect(await signed(publisherPoll)).toMatchObject({
+      payload: { step: "idle" },
+    });
+  });
+}

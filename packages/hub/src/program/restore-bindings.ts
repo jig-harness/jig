@@ -49,11 +49,12 @@ export async function verifyBindings({
   fetch,
   log,
 }: RestoreBindingsOptions): Promise<readonly string[]> {
-  const governed = governance({ config, clock, recoveryEpoch: 0 });
+  const governed = governance({ config, clock });
   const { api } = createRegistryApi({
     fetch,
     clock,
     budget: governed.budget,
+    store: governed.store,
     requestId: randomUUID,
     governed,
     key: KEYS.registry,

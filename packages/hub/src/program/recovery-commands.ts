@@ -27,12 +27,7 @@ async function backup(config: Config, target: string | undefined) {
   if (existsSync(target)) throw new Refusal("backup-exists");
   try {
     await writeBackup(config.storage, target, (copy) =>
-      connectRehearsal(
-        config.recoveryUrl,
-        config.readOperatorUrl,
-        copy,
-        logger,
-      ),
+      connectRehearsal(config.recovery, copy, logger),
     );
   } catch (error) {
     if (primary(error) instanceof Refusal) throw error;
@@ -55,8 +50,7 @@ async function restore(config: Config) {
   const clock = createSystemClock();
   let refusedSources: readonly string[] = [];
   await using restored = await connectRecovery(
-    config.recoveryUrl,
-    config.readOperatorUrl,
+    config.recovery,
     storage,
     clock,
     logger,

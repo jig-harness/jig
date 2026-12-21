@@ -11,7 +11,7 @@ import {
 } from "./cases.ts";
 import { expectedOf, modelDisagreement } from "./compare.ts";
 import { contractSubject } from "./contract-subject.ts";
-import { CONTRACT_FAULTS, STORAGE_FAULTS } from "./faults.ts";
+import { CONTRACT_FAULTS, RESTORE_FAULTS, STORAGE_FAULTS } from "./faults.ts";
 import { buildMutatedStorage } from "./mutated-storage.ts";
 import { formatRun } from "./report.ts";
 import { storageSubject } from "./storage-subject.ts";
@@ -70,8 +70,9 @@ const reproduction = (run: SubjectRun): Reproduction => ({
 
 const isContractFault = (fault: string): fault is ContractFault =>
   Object.hasOwn(CONTRACT_FAULTS, fault);
-const isStorageFault = (fault: string): fault is keyof typeof STORAGE_FAULTS =>
-  Object.hasOwn(STORAGE_FAULTS, fault);
+const BROKEN_STORAGE = { ...STORAGE_FAULTS, ...RESTORE_FAULTS };
+const isStorageFault = (fault: string): fault is keyof typeof BROKEN_STORAGE =>
+  Object.hasOwn(BROKEN_STORAGE, fault);
 
 const contract: Layer = async (root, found, fault) => {
   if (fault !== undefined && !isContractFault(fault))
@@ -87,7 +88,7 @@ const storage: Layer = async (root, found, fault) => {
     throw new ReplayCaseError(`The storage has no seeded fault ${fault}`);
   const built = await buildMutatedStorage(
     root,
-    STORAGE_FAULTS[fault].replacements,
+    BROKEN_STORAGE[fault].replacements,
   );
   try {
     const subject = storageSubject(built.module, "storage(mutated)");

@@ -2,6 +2,7 @@
 // receipt only proves the wish was recorded. GitHub settlement comes from show.
 import type { MergeControl, MergeWishRequest } from "@jig/protocol/contract";
 import { h, replaceWithFocus, sourceLink } from "./dom.ts";
+import { icon } from "./icons.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import { mergeBranchQueue } from "./merge-branch-queue.ts";
 import {
@@ -26,6 +27,7 @@ import {
   waits,
 } from "./merge-words.ts";
 import { randomHex, ViewerError, ViewerRefusal } from "./protocol.ts";
+import { relayHref } from "./routes.ts";
 import { deviceNow, utcText } from "./wall-time.ts";
 
 const wishDeadline = new Intl.DateTimeFormat(undefined, {
@@ -138,6 +140,14 @@ function action(label: string, run: () => void): HTMLButtonElement {
   button.type = "button";
   button.dataset.focus = label;
   button.addEventListener("click", run);
+  return button;
+}
+
+/** The one control that asks for a merge, on the page and in the dialog. */
+function mergeAction(run: () => void): HTMLButtonElement {
+  const button = action("Merge", run);
+  button.className = "button primary";
+  button.prepend(icon("merge", 17));
   return button;
 }
 
@@ -351,7 +361,11 @@ export class MergeActions {
 
   #open(shown: Confirmation): void {
     this.#confirmed = shown;
-    const yes = action("Merge", () => void this.#confirm(shown));
+    // A first pick stands open without a choice. Asking to merge chooses it,
+    // or the pane would move on when the merge takes it off the list.
+    const chosen = this.#target && relayHref("merge", this.#target.workId);
+    if (chosen && location.hash !== chosen) location.replace(chosen);
+    const yes = mergeAction(() => void this.#confirm(shown));
     yes.dataset.confirmMerge = "";
     const ack = h("input");
     ack.type = "checkbox";
@@ -395,6 +409,8 @@ export class MergeActions {
         sameConfirmation(shown, comparable) &&
         (await confirmedWish(comparable));
       if (signal.aborted) return;
+      // Closing the dialog while the read was out means the person said no.
+      if (this.#confirmed !== shown || !this.dialog.open) return;
       if (!request) {
         this.#invalidateDialog();
         return;
@@ -574,7 +590,7 @@ export class MergeActions {
     if (item.whenReady === "off" && item.headSha && item.baseRef && item.title)
       return [this.#switch(false, () => this.#switchOn(item))];
     const shown = wish?.stage !== "needs-person" && confirmation(item);
-    if (shown) return [action("Merge", () => this.#open(shown))];
+    if (shown) return [mergeAction(() => this.#open(shown))];
     if (item.button === "merge")
       return [
         h(

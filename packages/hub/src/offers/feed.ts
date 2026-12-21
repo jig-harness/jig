@@ -22,6 +22,7 @@ interface Mark {
   readonly recoveryEpoch: number;
   readonly grantRevision: number;
   readonly after: number;
+  readonly publicationAfter?: number;
 }
 
 /** Cursors only this Hub instance can make. They are authenticated, not
@@ -30,12 +31,19 @@ function cursorCodec(key: Uint8Array) {
   const seal = (body: string) =>
     createHmac("sha256", key).update(body).digest();
   return {
-    encode({ hostId, recoveryEpoch, grantRevision, after }: Mark): string {
+    encode({
+      hostId,
+      recoveryEpoch,
+      grantRevision,
+      after,
+      publicationAfter,
+    }: Mark): string {
       const body = JSON.stringify([
         hostId,
         recoveryEpoch,
         grantRevision,
         after,
+        publicationAfter ?? 0,
       ]);
       return Buffer.concat([seal(body), Buffer.from(body)]).toString(
         "base64url",
@@ -49,10 +57,14 @@ function cursorCodec(key: Uint8Array) {
         !timingSafeEqual(bytes.subarray(0, 32), seal(body))
       )
         return undefined;
-      const [hostId, recoveryEpoch, grantRevision, after] = parseStoredJson(
-        body,
-      ) as [string, number, number, number];
-      return { hostId, recoveryEpoch, grantRevision, after };
+      const [
+        hostId,
+        recoveryEpoch,
+        grantRevision,
+        after,
+        publicationAfter = 0,
+      ] = parseStoredJson(body) as [string, number, number, number, number?];
+      return { hostId, recoveryEpoch, grantRevision, after, publicationAfter };
     },
   };
 }
@@ -77,7 +89,7 @@ async function pause(ms: number, signal: AbortSignal): Promise<void> {
 }
 
 export function hostFeed(options: HubIdentityOptions) {
-  const { hub, now, random } = options;
+  const { hub, now, random, dashboardApprovalHosts = [] } = options;
   const cursors = cursorCodec(derivedKey(options, "host-cursor"));
   const { recoveryEpoch } = hub.fence;
   const stopping = new AbortController();
@@ -110,37 +122,57 @@ export function hostFeed(options: HubIdentityOptions) {
       return { after: 0, resetReason: "restore-resync" };
     if (mark.grantRevision !== enrollment.grantRevision)
       return { after: 0, resetReason: "grant-narrowed" };
-    return { after: mark.after };
+    return { after: mark.after, publicationAfter: mark.publicationAfter ?? 0 };
   }
 
   function look(request: HubRequest, message: HostFeedRequest) {
     const { cursor, maxEvents = MAX_EVENTS } = message.payload;
     const enrollment = enrolled(request);
     const { hostId, boot, grantRevision, grantExpiresAtMs } = enrollment;
-    const { after, resetReason } = position(cursor, enrollment);
-    const offers = hub.openOffers({
-      hostId,
-      boot,
-      grantRevision,
+    const {
       after,
-      limit: maxEvents,
-    });
+      publicationAfter = 0,
+      resetReason,
+    } = position(cursor, enrollment);
+    const decisions = message.payload.publicationEvents
+      ? hub.publicationEvents(
+          hostId,
+          boot,
+          options.instance.generation,
+          publicationAfter,
+          maxEvents,
+          dashboardApprovalHosts,
+        )
+      : [];
+    const remaining = maxEvents - decisions.length;
+    const offers =
+      remaining === 0
+        ? []
+        : hub.openOffers({
+            hostId,
+            boot,
+            grantRevision,
+            after,
+            limit: remaining,
+          });
+    const hasEvents = offers.length + decisions.length > 0;
     return {
-      due: offers.length > 0 || resetReason !== undefined,
+      due: hasEvents || resetReason !== undefined,
       // An offer must not leave under a grant that ended since this look.
-      ...(offers.length > 0 ? { grant: { hostId, boot, grantRevision } } : {}),
+      ...(hasEvents ? { grant: { hostId, boot, grantRevision } } : {}),
       payload: {
         cursor: cursors.encode({
           hostId,
           recoveryEpoch,
           grantRevision,
           after: offers.at(-1)?.streamSeq ?? after,
+          publicationAfter: decisions.at(-1)?.seq ?? publicationAfter,
         }),
         grantRevision,
         grantExpiresAtMs,
         serverTimeMs: now(),
         ...(resetReason === undefined ? {} : { reset: true, resetReason }),
-        events: offers.map(event),
+        events: [...decisions.map(({ event }) => event), ...offers.map(event)],
       },
     };
   }

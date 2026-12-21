@@ -73,11 +73,14 @@ export const pullDelivery = (
   });
 
 /** A signed event about an issue of the bound repository. */
-export const issueDelivery = (updatedAt = "2026-12-16T10:00:00Z") =>
+export const issueDelivery = (
+  updatedAt = "2026-12-16T10:00:00Z",
+  number = 12,
+) =>
   githubDelivery(
     {
       action: "edited",
-      issue: { number: 12, updated_at: updatedAt },
+      issue: { number, updated_at: updatedAt },
       repository: repository(REPO_ID),
     },
     { secret: SECRETS.github[0], deliveryId: `delivery-issue-${updatedAt}` },
@@ -175,27 +178,44 @@ const repositoryAnswer = (fields: object) => ({
 
 interface SourceState {
   down: boolean;
+  /** Answers for a GitHub App that gives out tokens. */
+  app?: (request: Request) => Promise<Response | undefined>;
+  /** The fixed token of the tests that a given one stands for now. */
+  standsFor: (authorization: string | null) => string | null;
   /** Runs before the registry answers, and may answer in its place. */
   registry?: () => Promise<Response | undefined>;
   /** What the issue is at its source now, where that is not the sample. */
   issue: Record<string, unknown>;
+  pull?: Parameters<typeof pullData>[0];
   /** The head of the default branch, where that is not the sample's. */
   base?: string;
+  branches?: Record<string, string>;
 }
 
 /** What each source query answers while a source works. */
 const ANSWERS: Readonly<
-  Record<string, (state: SourceState, variables: { number?: number }) => object>
+  Record<
+    string,
+    (state: SourceState, variables: { number?: number; ref?: string }) => object
+  >
 > = {
-  JigPull: () => repositoryAnswer({ pullRequest: pullData() }),
+  JigPull: ({ pull }) => repositoryAnswer({ pullRequest: pullData(pull) }),
+  JigOpenPulls: () =>
+    repositoryAnswer({
+      pullRequests: { nodes: [{ number: 7 }], pageInfo: noMore },
+    }),
   JigPulls: () =>
     repositoryAnswer({
       pullRequests: { nodes: [{ number: 7 }], pageInfo: noMore },
     }),
   JigIssue: ({ issue }) => repositoryAnswer({ issue: issueData(issue) }),
-  JigBase: ({ base = pullData().baseRefOid }) =>
+  JigBase: ({ base = pullData().baseRefOid, branches }, { ref }) =>
     repositoryAnswer({
-      defaultBranchRef: { target: { oid: base } },
+      defaultBranchRef: { name: "main", target: { oid: base } },
+      ref:
+        ref && branches?.[ref.replace(/^refs\/heads\//, "")]
+          ? { target: { oid: branches[ref.replace(/^refs\/heads\//, "")] } }
+          : null,
     }),
   JigOpenIssues: ({ issue }) =>
     repositoryAnswer({
@@ -203,6 +223,10 @@ const ANSWERS: Readonly<
         nodes: [issueData(issue)],
         pageInfo: noMore,
       },
+    }),
+  JigRepairIssues: ({ issue }) =>
+    repositoryAnswer({
+      issues: { nodes: [issueData(issue)], pageInfo: noMore },
     }),
   JigIssues: () =>
     repositoryAnswer({ issues: { nodes: [], pageInfo: noMore } }),
@@ -227,6 +251,15 @@ const ANSWERS: Readonly<
       team: {
         id: TEAM,
         issues: { nodes: [{ id: "issue-42" }], pageInfo: noMore },
+      },
+    },
+  }),
+  JigLinearOpenIssues: () => ({
+    data: {
+      organization: { id: WORKSPACE },
+      team: {
+        id: TEAM,
+        issues: { nodes: [], pageInfo: noMore },
       },
     },
   }),
@@ -268,17 +301,24 @@ async function bind(
 }
 
 /** Both source APIs on loopback, with the registry bound to `instanceId`. */
-export async function openSources(instanceId: string) {
+export async function openSources(
+  instanceId: string,
+  appLog?: (request: Request) => Promise<Response> | Response,
+) {
   const registry = githubRegistry();
   await bind(registry, instanceId);
   const asked: string[] = [];
-  const state: SourceState = { down: false, issue: {} };
+  const state: SourceState = {
+    down: false,
+    issue: {},
+    standsFor: (authorization) => authorization,
+  };
   const answers = { ...ANSWERS };
 
   async function answer(request: Request): Promise<Response> {
     const { pathname, search } = new URL(request.url);
     const [, host = "", ...path] = pathname.split("/");
-    const token = request.headers.get("authorization");
+    const token = state.standsFor(request.headers.get("authorization"));
     const body = await request.text();
     const source = host === "api.linear.app" ? "linear" : "github";
     if (path.join("/") === "rate_limit") return Response.json({});
@@ -306,7 +346,18 @@ export async function openSources(instanceId: string) {
     );
   }
 
-  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: answer });
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: async (request) =>
+      (await state.app?.(request)) ??
+      (appLog &&
+      new URL(request.url).pathname.startsWith(
+        "/api.github.com/app/hook/deliveries",
+      )
+        ? await appLog(request)
+        : await answer(request)),
+  });
   return {
     registry,
     /** The owner moves the repository to another Hub, and leaves the team. */
@@ -325,15 +376,70 @@ export async function openSources(instanceId: string) {
     /** The source queries so far, by operation name. */
     asked,
     state,
+    /** What GitHub says of each pull request, beside the sample's fields. Only
+     * the open ones are listed. */
+    showPulls(
+      read: (number: number) => Record<string, unknown> | undefined,
+      open: () => readonly number[],
+    ) {
+      answers.JigPullReadiness = (_state, { number = 0 }) => {
+        const found = read(number);
+        if (!found) return repositoryAnswer({ pullRequest: null });
+        const pull = pullData({ number, ...found });
+        const baseRef = { target: { oid: pull.baseRefOid, file: null } };
+        return repositoryAnswer({ pullRequest: { ...pull, baseRef } });
+      };
+      answers.JigPulls = () =>
+        repositoryAnswer({
+          pullRequests: {
+            nodes: open().map((number) => ({ number })),
+            pageInfo: noMore,
+          },
+        });
+    },
+    /** What GitHub says of one pull request, beside the sample's fields. */
+    showPull(read: () => Parameters<typeof pullData>[0] & { number: number }) {
+      const policy = {
+        __typename: "Blob",
+        oid: "c".repeat(40),
+        text: "ci:\n  required_checks: [gates]\n",
+        isTruncated: false,
+      };
+      answers.JigPullReadiness = () => {
+        const pull = pullData(read());
+        return repositoryAnswer({
+          pullRequest: {
+            ...pull,
+            baseRef: {
+              target: { oid: pull.baseRefOid, file: { object: policy } },
+            },
+          },
+        });
+      };
+      answers.JigPulls = () =>
+        repositoryAnswer({
+          pullRequests: {
+            nodes: [{ number: read().number }],
+            pageInfo: noMore,
+          },
+        });
+    },
     /** The issues that are open at GitHub from now on. */
     open(issues: readonly Parameters<typeof issueData>[0][]) {
       const all = issues.map(issueData);
       answers.JigOpenIssues = () =>
         repositoryAnswer({ issues: { nodes: all, pageInfo: noMore } });
+      answers.JigRepairIssues = answers.JigOpenIssues;
       answers.JigIssue = (_state, { number }) =>
         repositoryAnswer({
           issue: all.find((issue) => issue.number === number) ?? null,
         });
+    },
+    /** The pulls that are open at GitHub from now on. */
+    openPulls(numbers: readonly number[]) {
+      const nodes = numbers.map((number) => ({ number }));
+      answers.JigOpenPulls = () =>
+        repositoryAnswer({ pullRequests: { nodes, pageInfo: noMore } });
     },
     start: {
       preload: PRELOAD,

@@ -3,23 +3,29 @@
 // starts the agent is the only one that can check what it starts it in: a
 // dispatcher that forgot a step could not be told from one that did not.
 // The agent sees the system's programs, the attempt's own directories, a home
-// of its own in memory and a git directory of its own, and reaches its model
+// of its own and a git directory of its own, and reaches its model's hosts
 // through the harness alone. Linux with bubblewrap is the one way there is;
 // anywhere else managed work on such a tool is refused.
 import {
   existsSync,
   lstatSync,
   mkdirSync,
-  mkdtempSync,
   readlinkSync,
-  realpathSync,
   statSync,
 } from "node:fs";
-import { homedir, tmpdir } from "node:os";
-import { join, sep } from "node:path";
+import { homedir } from "node:os";
+import { dirname, join, sep } from "node:path";
 import type { AgentEnd } from "./agent.ts";
 import { AGENT_HOME, type Environment, isolatedEnv } from "./agent-env.ts";
+import {
+  ANTIGRAVITY_PROFILE_ENV,
+  antigravityHome,
+  antigravityHostsOf,
+  createAntigravitySettingsFile,
+} from "./antigravity.ts";
 import type { CheckedOut } from "./checkout.ts";
+import { codexUrlOf, openCodexGateway } from "./codex-gateway.ts";
+import { type CodexLook, lookAtCodex } from "./codex-sign-in.ts";
 import { writeGitView } from "./git-view.ts";
 import { ISOLATED_COMMAND } from "./isolated-agent.ts";
 import {
@@ -37,11 +43,11 @@ import {
   VERIFIED,
 } from "./isolation-check.ts";
 import { modelHostOf, openGateway } from "./model-gateway.ts";
-import { removeAttemptDirectory } from "./paths.ts";
 import type { Prepared } from "./prepare.ts";
-import type { InstallationRecord } from "./record.ts";
+import type { InstallationRecord, InstalledTool } from "./record.ts";
 import {
   errorName,
+  limitReached,
   ok,
   type Outcome,
   type Refusal,
@@ -93,6 +99,7 @@ const PRIVATE_ON_HOST = [
 ];
 const PRIVATE_NAMED = [
   "CLAUDE_CONFIG_DIR",
+  "CODEX_HOME",
   "GH_CONFIG_DIR",
   "JIG_HOME",
   "SSH_AUTH_SOCK",
@@ -106,13 +113,21 @@ interface Shown extends Place {
 
 /** An isolation that is built and not yet entered. */
 export interface Isolation {
-  /** The program and arguments that start `program` inside it. */
+  /** The program and arguments that start `program` inside it, after the merge
+   * of a commit into the checkout was started there if one is named. */
   enter(
     program: string,
     args: readonly string[],
+    merge?: string,
   ): { readonly program: string; readonly args: readonly string[] };
   readonly env: Readonly<Record<string, string>>;
-  /** Closes the way to the model and removes what was made for the attempt. */
+  /** Why the model's service turned the agent away when it was last asked, where the harness hears it. */
+  refusal(): Refusal | undefined;
+  /** The settings file the tool is started with, for a tool that takes one. */
+  readonly settingsFile?: string | undefined;
+  /** The git directory the agent sees in place of the real one: all of the repository it can change. */
+  readonly gitView: string;
+  /** Closes the way to the model. The directory it was built in is the attempt's to remove. */
   end(): void;
 }
 
@@ -162,6 +177,10 @@ function systemTops(): { links: string[]; shown: Shown[] } {
   };
 }
 
+/** The programs beside the tool's own that it cannot work without. */
+const helpersOf = ({ id, program }: InstalledTool): string[] =>
+  (isolatedTool(id)?.helpers ?? []).map((name) => join(dirname(program), name));
+
 /** Where everything of the attempt is found inside, each at the path it has outside. */
 function shownFor(
   prepared: Prepared,
@@ -184,11 +203,16 @@ function shownFor(
     { at: "/proc", access: "processes" },
     { at: "/dev", access: "devices" },
     { at: "/tmp", access: "scratch" },
-    { at: AGENT_HOME, access: "scratch" },
+    // Antigravity's home holds its sign-in, which the harness puts there.
+    tool.id === "antigravity"
+      ? { at: AGENT_HOME, access: "writable", from: join(scratch, "home") }
+      : { at: AGENT_HOME, access: "scratch" },
+    ...(tool.id === "antigravity" ? [readOnly(join(scratch, "agy"))] : []),
     readOnly(HARNESS, harness),
     readOnly(GATEWAY, join(scratch, "model.sock")),
     readOnly(OBJECTS, join(binding.commonDir, "objects")),
     readOnly(tool.program),
+    ...helpersOf(tool).map((at) => readOnly(at)),
     readOnly(tool.pluginRoot),
     readOnly(snapshotPath),
     { at: workspace, access: "writable", from: workspace },
@@ -311,8 +335,8 @@ function entered(
   record: InstallationRecord,
   env: Environment,
   scratch: string,
-  end: () => void,
-): Isolation {
+  way: Way,
+): Outcome<Isolation> {
   const { tool, workspace } = prepared;
   const { links, shown: tops } = systemTops();
   const shown = [
@@ -325,7 +349,9 @@ function entered(
       shown.flatMap(({ from }) => (from ? [from] : [])),
     )
   )
-    throw new Error("A managed mount exposes dashboard merge state");
+    return unavailable(
+      `${tool.id} was not started: a managed mount exposes dashboard merge state`,
+    );
   const expected: Expected = {
     tool: tool.id,
     places: [
@@ -340,47 +366,125 @@ function entered(
     namespaces: namespacesHere(),
     forges: forgeAddresses(record),
   };
-  return {
+  return ok({
     env: isolatedEnv(env, tool.id),
-    enter: (program, args) => ({
+    enter: (program, args, merge) => ({
       program: BUBBLEWRAP,
       args: [
         ...bubblewrapArgs(links, shown, workspace),
         ...["--", HARNESS, ISOLATED_COMMAND],
-        JSON.stringify({ expected, program, args }),
+        JSON.stringify({ expected, program, args, merge }),
       ],
     }),
-    end,
-  };
+    refusal: () => way.refusal?.(),
+    settingsFile: way.settingsFile,
+    gitView: join(scratch, "git"),
+    end: way.close,
+  });
 }
 
-/** Builds the isolation of one attempt, or says why this host cannot. */
-export async function isolate(
-  prepared: Prepared,
-  snapshotPath: string,
-  binding: CheckedOut,
-  record: InstallationRecord,
+/** The open way from an isolated agent to its model. */
+interface Way {
+  close(): void;
+  refusal?(): Refusal | undefined;
+  readonly settingsFile?: string | undefined;
+}
+type OpenWay = (socket: string) => Promise<Outcome<Way>>;
+
+/** What a look at the Codex sign-in refuses an order with. */
+function unusable(look: Exclude<CodexLook, { state: "ok" }>): Refusal {
+  switch (look.state) {
+    case "rate-limited":
+      return limitReached(look.state, look.reason, look.resetsAtMs);
+    case "credential-revoked":
+      return refuse(look.state, look.reason);
+    case "unknown":
+      return unavailable(look.reason);
+  }
+}
+
+/** How the tool's agent will reach its model, with a sign-in that lasts until the deadline, or why it cannot. */
+async function wayFor(
+  tool: InstalledTool,
   from: Environment,
-): Promise<Outcome<Isolation>> {
-  const { tool, workspace } = prepared;
-  const problem = bubblewrapProblem();
-  if (problem !== undefined)
-    return unavailable(`${tool.id} cannot be isolated: ${problem}`);
+  deadlineAtMs: number,
+): Promise<Outcome<OpenWay>> {
+  if (tool.id === "codex") {
+    const url = codexUrlOf(from);
+    if (!url.ok) return url;
+    const look = await lookAtCodex(tool.program, from, deadlineAtMs);
+    return look.state === "ok"
+      ? ok((socket) => openCodexGateway(socket, url.value, look.access))
+      : unusable(look);
+  }
+  if (tool.id === "antigravity") {
+    const hosts = antigravityHostsOf(from);
+    if (!hosts.ok) return hosts;
+    return ok(async (socket) => {
+      const close = await openGateway(socket, hosts.value);
+      return close.ok ? ok({ close: close.value }) : close;
+    });
+  }
   if (signInsOf(tool.id, from).length === 0)
     return unavailable(
       `${tool.id} has no sign-in: set one of ${isolatedTool(tool.id)?.signIn.join(", ")} in the harness's environment`,
     );
   const model = modelHostOf(from);
   if (!model.ok) return model;
-  const scratch = realpathSync.native(
-    mkdtempSync(join(tmpdir(), "jig-agent-")),
+  return ok(async (socket) => {
+    const close = await openGateway(socket, [model.value]);
+    return close.ok ? ok({ close: close.value }) : close;
+  });
+}
+
+/** What a tool finds of its own in the isolation: for Antigravity, its home and its settings file. */
+function ownFiles(
+  { tool, workspace, outputDir }: Prepared,
+  snapshotPath: string,
+  from: Environment,
+  scratch: string,
+  readOnly: boolean,
+): Outcome<string | undefined> {
+  if (tool.id !== "antigravity") return ok(undefined);
+  const home = antigravityHome(
+    join(scratch, "home"),
+    from[ANTIGRAVITY_PROFILE_ENV] ?? "",
   );
-  const opened: (() => void)[] = [];
-  const end = (): void => {
-    for (const close of opened) close();
-    removeAttemptDirectory(scratch);
-  };
+  if (!home.ok) return home;
+  return createAntigravitySettingsFile(
+    join(scratch, "agy"),
+    { workspace, outputDir, snapshotPath, pluginRoot: tool.pluginRoot },
+    readOnly,
+  );
+}
+
+/**
+ * Builds the isolation of one attempt in `scratch`, or says why this host
+ * cannot. The directory must not exist yet; the attempt that named it removes
+ * it, however this ends (attempts.ts).
+ */
+export async function isolate(
+  prepared: Prepared,
+  snapshotPath: string,
+  binding: CheckedOut,
+  record: InstallationRecord,
+  from: Environment,
+  scratch: string,
+  deadlineAtMs: number,
+  readOnly = false,
+): Promise<Outcome<Isolation>> {
+  const { tool, workspace } = prepared;
+  const problem = bubblewrapProblem();
+  if (problem !== undefined)
+    return unavailable(`${tool.id} cannot be isolated: ${problem}`);
+  const missing = helpersOf(tool).find((path) => !existsSync(path));
+  if (missing !== undefined)
+    return unavailable(`${tool.id} needs ${missing}, which is not there`);
+  const open = await wayFor(tool, from, deadlineAtMs);
+  if (!open.ok) return open;
+  let close: (() => void) | undefined;
   try {
+    mkdirSync(scratch, { mode: 0o700 });
     mkdirSync(join(scratch, "git"));
     const view = writeGitView(
       binding,
@@ -388,19 +492,26 @@ export async function isolate(
       join(scratch, "git"),
       OBJECTS,
     );
-    const gateway = view.ok
-      ? await openGateway(join(scratch, "model.sock"), model.value)
+    const own = view.ok
+      ? ownFiles(prepared, snapshotPath, from, scratch, readOnly)
       : view;
-    if (!gateway.ok) {
-      end();
-      return gateway;
-    }
-    opened.push(gateway.value);
-    return ok(
-      entered(prepared, snapshotPath, binding, record, from, scratch, end),
+    if (!own.ok) return own;
+    const way = await open.value(join(scratch, "model.sock"));
+    if (!way.ok) return way;
+    close = way.value.close;
+    const isolation = entered(
+      prepared,
+      snapshotPath,
+      binding,
+      record,
+      from,
+      scratch,
+      { ...way.value, settingsFile: own.value },
     );
+    if (!isolation.ok) close();
+    return isolation;
   } catch (error) {
-    end();
+    close?.();
     return unavailable(`${tool.id} cannot be isolated (${errorName(error)})`);
   }
 }

@@ -4,7 +4,9 @@
 // two ways: the model's own trace of the control differs from its safe case,
 // and the real storage with the matching guard broken differs from the model on
 // that safe case. The contract stand-in's two behavioural faults must be caught
-// one way, by the contract replay. Breaking a storage guard can take two source
+// one way, by the contract replay. Two more faults break a restore in the
+// storage alone: the model opens a restore without a clock, so it has no
+// control for them, and each names the step where it must show. Breaking a storage guard can take two source
 // edits where a second check would refuse the step too.
 //
 // A run catches a fault only when its first difference is at the expected step
@@ -96,16 +98,61 @@ export const STORAGE_FAULTS: Record<HubControl["fault"], StorageFault> = {
   },
 };
 
-export interface ContractFaultSpec {
+/** Where a fault without a control in the model must show. */
+export interface FaultSpec {
   case: string;
   step: number;
   facet: Facet;
-  /** What the faulty stand-in answers there. */
+  /** What the faulty layer answers there. */
   decision: DecisionFacet;
 }
 
+const RECOVER = `${STORAGE}/recover.ts`;
+
+/** Guards of a restore broken in the storage. The model has no control for
+    them, so each names the step of a case where it must show. */
+export const RESTORE_FAULTS: Record<
+  "restoreHoldsNothing" | "restoreForgetsReservations",
+  StorageFault & FaultSpec
+> = {
+  restoreHoldsNothing: {
+    replacements: [
+      {
+        file: RECOVER,
+        find: 'if (options.reason === "restore" || fresh) {',
+        replace: "if (fresh) {",
+      },
+    ],
+    note: "a restore moves the fence and writes no quarantine",
+    case: "quarantine",
+    step: 2,
+    facet: "state",
+    decision: { kind: "ack" },
+  },
+  restoreForgetsReservations: {
+    replacements: [
+      {
+        file: RECOVER,
+        find: 'safeInteger(now + 360_000, "minimum quarantine deadline")',
+        replace: 'safeInteger(now + 1, "minimum quarantine deadline")',
+      },
+      {
+        file: RECOVER,
+        find: `COALESCE((SELECT max(expires_ms) FROM effect WHERE p='work'
+            AND status='reserved'),0)`,
+        replace: "0",
+      },
+    ],
+    note: "a restore reopens while a reservation can still be consumed: the six minutes and the wait for the last reservation are both gone, since either one would hold it",
+    case: "premature_restore_open",
+    step: 3,
+    facet: "decision",
+    decision: { kind: "ack" },
+  },
+};
+
 /** Where each behavioural fault of the contract stand-in must show. */
-export const CONTRACT_FAULTS: Record<"grant" | "refusal", ContractFaultSpec> = {
+export const CONTRACT_FAULTS: Record<"grant" | "refusal", FaultSpec> = {
   grant: {
     case: "widened_grant_live_lease",
     step: 3,
@@ -249,6 +296,28 @@ async function guarded(
   }
 }
 
+/** A safe case replayed through a storage build with a guard broken, beside
+    its replay through the unbroken storage. */
+async function throughMutation(
+  root: string,
+  replacements: readonly Replacement[],
+  safe: ReplayCase,
+  clean: ReplaySubject,
+) {
+  const built = await buildMutatedStorage(root, replacements);
+  try {
+    return {
+      faulty: await replayCase(
+        storageSubject(built.module, "storage(mutated)"),
+        safe,
+      ),
+      clean: await replayCase(clean, safe),
+    };
+  } finally {
+    built.cleanup();
+  }
+}
+
 /** Replay each safe case through the storage with its guard broken. */
 export async function storageFaults(
   root: string,
@@ -268,20 +337,50 @@ export async function storageFaults(
       safe,
       expected,
       clean.fieldGaps,
-      async () => {
-        const built = await buildMutatedStorage(root, spec.replacements);
-        try {
-          return {
-            faulty: await replayCase(
-              storageSubject(built.module, "storage(mutated)"),
-              safe,
-            ),
-            clean: await replayCase(clean, safe),
-          };
-        } finally {
-          built.cleanup();
-        }
-      },
+      () => throughMutation(root, spec.replacements, safe, clean),
+    );
+    out.push({ ...result, mutation: spec.replacements });
+  }
+  return out;
+}
+
+const uncaught = (fault: string, layer: FaultLayer, spec: FaultSpec) => ({
+  fault,
+  layer,
+  case: spec.case,
+  expected: expectedFrom(spec),
+  caught: false,
+  reason: "the case is not in the vectors",
+});
+
+const expectedFrom = ({ step, facet, decision }: FaultSpec): ExpectedCatch => ({
+  step,
+  facets: [facet],
+  decision,
+});
+
+/** Replay the named case through the storage with a guard of the restore
+    broken. */
+export async function restoreFaults(
+  root: string,
+  cases: readonly ReplayCase[],
+  clean: ReplaySubject,
+  faults: Record<string, StorageFault & FaultSpec> = RESTORE_FAULTS,
+): Promise<FaultResult[]> {
+  const out: FaultResult[] = [];
+  for (const [fault, spec] of Object.entries(faults)) {
+    const safe = cases.find((c) => c.name === spec.case);
+    if (!safe) {
+      out.push(uncaught(fault, "storage", spec));
+      continue;
+    }
+    const result = await guarded(
+      fault,
+      "storage",
+      safe,
+      expectedFrom(spec),
+      clean.fieldGaps,
+      () => throughMutation(root, spec.replacements, safe, clean),
     );
     out.push({ ...result, mutation: spec.replacements });
   }
@@ -292,22 +391,13 @@ export async function storageFaults(
 export async function contractFaults(
   cases: readonly ReplayCase[],
   make: (faults: readonly ContractFault[]) => ReplaySubject,
-  specs: Record<string, ContractFaultSpec> = CONTRACT_FAULTS,
+  specs: Record<string, FaultSpec> = CONTRACT_FAULTS,
 ): Promise<FaultResult[]> {
   const out: FaultResult[] = [];
   for (const [fault, spec] of Object.entries(specs)) {
     const safe = cases.find((c) => c.name === spec.case);
-    const { step, facet, decision } = spec;
-    const expected: ExpectedCatch = { step, facets: [facet], decision };
     if (!safe) {
-      out.push({
-        fault,
-        layer: "contract",
-        case: spec.case,
-        expected,
-        caught: false,
-        reason: "the case is not in the vectors",
-      });
+      out.push(uncaught(fault, "contract", spec));
       continue;
     }
     const clean = make([]);
@@ -316,7 +406,7 @@ export async function contractFaults(
         fault,
         "contract",
         safe,
-        expected,
+        expectedFrom(spec),
         clean.fieldGaps,
         async () => ({
           faulty: await replayCase(make([fault as ContractFault]), safe),

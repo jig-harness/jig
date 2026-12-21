@@ -22,6 +22,12 @@ function fact(root: Element, label: string): string | undefined {
   )?.nextElementSibling?.textContent;
 }
 
+function figure(root: Element, title: string): string | undefined {
+  return [...root.querySelectorAll(".health-fact")]
+    .find((card) => card.querySelector("h3")?.textContent === title)
+    ?.querySelector(".health-figure")?.textContent;
+}
+
 const metrics = {
   completedAttempts: 7,
   failedAttempts: 0,
@@ -90,9 +96,7 @@ test("holds show their age and next probe, and expire without implying recovery"
     expect(view.text()).toContain("forge-a · Unreachable · Held for 1 h");
     expect(view.text()).toContain("Next probe in 2 min");
     expect(view.text()).toContain("tracker-feed");
-    expect(view.fleet.root.querySelector(".health-figure")?.textContent).toBe(
-      "3",
-    );
+    expect(figure(view.fleet.root, "Escalated effects")).toBe("3");
     view.change({ now: NOW + 2 * minute });
     expect(view.text()).toContain("Probe was due. Result unknown.");
     expect(view.text()).not.toContain("No active holds");
@@ -132,9 +136,7 @@ test("a viewer without health.read sees unknown health, not a healthy zero", asy
     await view.settled();
     expect(view.text()).toContain("Source health unknown.");
     expect(view.text()).toContain("Hold state unknown.");
-    expect(view.fleet.root.querySelector(".health-figure")?.textContent).toBe(
-      "Unknown",
-    );
+    expect(figure(view.fleet.root, "Escalated effects")).toBe("Unknown");
   } finally {
     view.fleet.dispose();
   }
@@ -197,8 +199,9 @@ test("a host filter answers an unknown, a peer and an unauthorized host alike", 
     try {
       await view.settled();
       answers.push(
-        view.fleet.root.querySelector(".host-results")?.textContent ??
-          undefined,
+        [...view.fleet.root.querySelectorAll("[role='status'], .host-results")]
+          .map(({ textContent }) => textContent)
+          .join(" "),
       );
       reads.push(view.asked.length);
       expect(view.fleet.root.querySelector(".host-card")).toBeNull();
@@ -774,9 +777,10 @@ test("a fleet-wide view marks totals partial and an offline load unknown", async
     const card = view.fleet.root.querySelector(".host-card");
     if (!card) throw new Error("Missing host card");
     expect(fact(card, "Slots in use")).toBe("Unknown (last report 1)");
-    expect(view.fleet.root.querySelector(".health-figure")?.textContent).toBe(
-      "Unknown",
-    );
+    expect(
+      view.fleet.root.querySelector(".health-capacity .health-figure")
+        ?.textContent,
+    ).toBe("Unknown load");
     expect(view.fleet.root.querySelector("nav")?.hidden).toBe(false);
   } finally {
     view.fleet.dispose();

@@ -10,6 +10,9 @@ type IssueFacts = {
   title: string | undefined;
   workflowState: WorkflowState | undefined;
   closedAtMs: number | null | undefined;
+  /** What the Hub does with it. Unknown for an issue only a link names. */
+  state: ViewerRowUpdate["state"] | undefined;
+  epicId: string | null | undefined;
   parentIssueId: string | null | undefined;
   blockedBy: IssueDependencyRef[] | undefined;
 };
@@ -24,12 +27,17 @@ export function issueIdentity(ref: IssueDependencyRef): string {
   return JSON.stringify([ref.trackerInstanceId, ref.namespace, ref.issueId]);
 }
 
-function collectIssues(rows: Iterable<ViewerRowUpdate>, epicId: string) {
+/** Each issue once, whether it has a row of its own or a pull request names
+ * it: those of one epic, or all. */
+export function collectIssues(
+  rows: Iterable<ViewerRowUpdate>,
+  epicId?: string,
+) {
   const issues = new Map<string, EpicIssue>();
   const primary = new Set<string>();
   let unknown = 0;
   for (const row of rows) {
-    if (row.epicId === epicId && row.issueKey) {
+    if ((epicId === undefined || row.epicId === epicId) && row.issueKey) {
       if (row.issueRef?.issueKey === row.issueKey) {
         const id = issueIdentity(row.issueRef);
         issues.set(id, {
@@ -40,6 +48,8 @@ function collectIssues(rows: Iterable<ViewerRowUpdate>, epicId: string) {
           title: row.title,
           workflowState: row.workflowState,
           closedAtMs: row.closedAtMs,
+          state: row.state,
+          epicId: row.epicId,
           parentIssueId: row.parentIssueId,
           blockedBy: row.blockedBy,
         });
@@ -118,12 +128,12 @@ export function epicGraph(rows: Iterable<ViewerRowUpdate>, epicId: string) {
 
 function addLinked(
   row: ViewerRowUpdate,
-  epicId: string,
+  epicId: string | undefined,
   primary: Set<string>,
   issues: Map<string, EpicIssue>,
 ): void {
   for (const linked of row.linkedIssues ?? []) {
-    if (linked.epicId !== epicId) continue;
+    if (epicId !== undefined && linked.epicId !== epicId) continue;
     const id = issueIdentity(linked);
     if (primary.has(id)) continue;
     issues.set(id, {
@@ -134,6 +144,8 @@ function addLinked(
       title: linked.title,
       workflowState: linked.workflowState,
       closedAtMs: linked.closedAtMs,
+      state: undefined,
+      epicId: linked.epicId,
       parentIssueId: linked.parentIssueId,
       blockedBy: linked.blockedBy,
     });

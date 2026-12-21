@@ -28,8 +28,10 @@ export type PublishEffect =
       readonly target: {
         readonly repo: string;
         readonly branch: string;
-        readonly expectedHeadSha: null;
+        /** Where the branch is now, or null when it must not exist. */
+        readonly expectedHeadSha: string | null;
         readonly expectedNewHeadSha: string;
+        readonly publicationDecisionId?: string;
         readonly patchDigest: string;
         readonly bindingAuthorityGeneration: number;
       };
@@ -45,7 +47,47 @@ export type PublishEffect =
         readonly bodyDigest: string;
         readonly bindingAuthorityGeneration: number;
       };
+    }
+  | {
+      readonly effectKind: "forge.write";
+      readonly target: ThreadTarget;
+    }
+  | {
+      readonly effectKind: "tracker.write";
+      readonly target: TrackerTarget;
     };
+
+/** One answer to a review thread. */
+export interface ThreadTarget {
+  readonly action: "reply-thread" | "resolve-thread";
+  readonly repo: string;
+  readonly prNumber: number;
+  readonly threadId: string;
+  readonly threadRevision: number;
+  readonly bodyDigest: string;
+  readonly publicationDecisionId?: string;
+  readonly bindingAuthorityGeneration: number;
+}
+
+/** One thing that a follow-up writes to the issue of its merge. */
+export type TrackerTarget = {
+  /** The forge and the number of the issue, as the hub names them. */
+  readonly sourceInstanceId: string;
+  readonly itemId: string;
+  readonly bindingAuthorityGeneration: number;
+} & (
+  | {
+      readonly action: "create-followup";
+      readonly titleDigest: string;
+      readonly bodyDigest: string;
+    }
+  | { readonly action: "comment"; readonly bodyDigest: string }
+  | {
+      readonly action: "state-transition";
+      readonly targetState: "closed";
+      readonly bodyDigest: string;
+    }
+);
 
 export type HandedOver =
   | { readonly applied: AppliedProof }
@@ -68,10 +110,12 @@ export type EffectOutcome =
 export interface PublisherEffects {
   /** Make one effect of the attempt. A repeated call returns what is known of
    * the first one and hands nothing over again. If `handOver` throws, nobody
-   * knows how it ended. */
+   * knows how it ended. If the read-only check throws, the ledger burns the
+   * unused admission before handing anything over. */
   perform(
     lease: AttemptLease,
     effect: PublishEffect,
     handOver: () => Promise<HandedOver>,
+    beforeHandOver?: () => Promise<void>,
   ): Promise<EffectOutcome>;
 }

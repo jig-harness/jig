@@ -95,7 +95,7 @@ export function evidence(item: Confirmation): HTMLElement[] {
       h("code", "", item.baseRef),
       " · ",
       comparison.files.length,
-      " files",
+      comparison.files.length === 1 ? " file" : " files",
     ),
     h("p", "", "Base commit ", h("code", "", comparison.baseSha)),
     h(

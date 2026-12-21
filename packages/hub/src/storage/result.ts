@@ -1,3 +1,9 @@
+import {
+  publicationPreviewBytes,
+  publicationRefusals,
+} from "@jig/protocol/publication-preview";
+import { matchesRoundPreview } from "./publication-round.ts";
+import { digestBytes } from "../recovery-log/integrity.ts";
 import { sql } from "drizzle-orm/sql";
 import {
   changed,
@@ -13,6 +19,7 @@ import {
 import { foldWorkResult, type WorkResult } from "./measurement/report.ts";
 import { endHeldWishes, endWishesAtNewGate } from "./merge-wish-rows.ts";
 import type { RecoveryMutation } from "./recovered.ts";
+import { publicationStarted, proposalRecord } from "./publication-record.ts";
 import { canonicalJson, decidedNow } from "./records.ts";
 import {
   checkReplay,
@@ -48,6 +55,7 @@ interface ReportedAttempt {
   readonly terminal: string | null;
   readonly target: string;
   readonly evidence_rev: bigint;
+  readonly proposal: string | null;
 }
 
 function replayedReceipt(value: unknown): WorkResultReceipt {
@@ -72,25 +80,34 @@ function replayedReceipt(value: unknown): WorkResultReceipt {
   };
 }
 
-function recordProposal(tx: Queries, result: WorkResult, nowMs: number) {
-  if (
-    "approvalId" in result &&
-    result.approvalId &&
-    !first(
-      tx,
-      sql`SELECT 1 FROM attempt
-    WHERE p='work' AND work_id=${result.workId} AND attempt_no=${result.attempt}
-      AND json_extract(proposal,'$.approvalId')=${result.approvalId}`,
-    )
-  )
-    endWishesAtNewGate(tx, result.workId, nowMs);
+function recordProposal(
+  tx: Queries,
+  result: WorkResult,
+  nowMs: number,
+  prior: string | null,
+) {
+  const preview =
+    "publicationPreview" in result ? result.publicationPreview : undefined;
+  const validPreview =
+    preview &&
+    matchesRoundPreview(tx, result, preview) &&
+    preview.digest === digestBytes(publicationPreviewBytes(preview)) &&
+    preview.protectedFiles.every((path) => preview.files.includes(path));
+  const approvalId = "approvalId" in result ? result.approvalId : undefined;
+  const previous = proposalRecord(prior);
+  const asked = approvalId && previous?.approvalId === approvalId;
+  if (approvalId && !asked) endWishesAtNewGate(tx, result.workId, nowMs);
+  const same =
+    validPreview &&
+    asked &&
+    previous?.publicationPreview?.digest === preview.digest;
   const proposal = canonicalJson({
+    ...(same && previous?.decision ? { decision: previous.decision } : {}),
     version: 1,
     evidenceRevision: result.evidenceRevision,
     recordedAtMs: nowMs,
-    ...("approvalId" in result && result.approvalId
-      ? { approvalId: result.approvalId }
-      : {}),
+    ...(validPreview && approvalId ? { publicationPreview: preview } : {}),
+    ...(approvalId ? { approvalId } : {}),
   });
   tx.run(sql`UPDATE attempt SET patch_digest=${result.patchDigest ?? null},proposal=${proposal}
     WHERE p='work' AND work_id=${result.workId} AND attempt_no=${result.attempt}`);
@@ -101,10 +118,19 @@ function recordProposal(tx: Queries, result: WorkResult, nowMs: number) {
 function closeAttempt(
   tx: Queries,
   opId: string,
-  result: WorkResult,
+  result: Extract<WorkResult, { resultKind: "terminal" }>,
   nowMs: number,
+  previous: string | null,
 ) {
   const { workId, attempt, outcome } = result;
+  const proposal = proposalRecord(previous);
+  if (
+    outcome === "failed" &&
+    result.roundComparisonMoved &&
+    workId.startsWith("pull:")
+  )
+    tx.run(sql`UPDATE attempt SET proposal=${canonicalJson({ ...proposal, roundComparisonMoved: true })}
+      WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}`);
   tx.run(sql`UPDATE attempt SET terminal=${outcome}
     WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}`);
   tx.run(sql`UPDATE effect SET status='abandoned'
@@ -118,8 +144,12 @@ function closeAttempt(
     WHERE p='work' AND work_id=${workId}`);
   // Only a person can decide what follows a refusal, and a release ends the hold.
   if (outcome === "refused") {
+    const refusal = Object.entries(publicationRefusals).find(
+      ([, message]) => message === result.summary,
+    )?.[0];
     tx.run(sql`INSERT INTO control_request(p,request_id,target,action,actor,revision,arguments)
-      VALUES ('work',${`refused:${opId}`},${workId},'hold','hub',1,'{}')`);
+      VALUES ('work',${`refused:${opId}`},${workId},'hold','hub',1,
+        ${canonicalJson(refusal ? { attempt, refusal } : {})})`);
     endHeldWishes(tx, workId, "hold");
   }
 }
@@ -172,7 +202,7 @@ export function resultOperations(mutate: RecoveryMutation, now: () => number) {
             return { ...unchanged, value: replayedReceipt(replay.outcome) };
           const stored = first<ReportedAttempt>(
             tx,
-            sql`SELECT a.host_id,a.lease_id,a.generation,a.terminal,w.target,w.evidence_rev FROM attempt AS a
+            sql`SELECT a.host_id,a.lease_id,a.generation,a.terminal,a.proposal,w.target,w.evidence_rev FROM attempt AS a
               JOIN work_order AS w ON w.p=a.p AND w.work_id=a.work_id
               WHERE a.p='work' AND a.work_id=${workId} AND a.attempt_no=${attempt}`,
           );
@@ -198,10 +228,14 @@ export function resultOperations(mutate: RecoveryMutation, now: () => number) {
             result,
             receivedAtMs: nowMs,
           });
-          if (open && resultKind === "proposal")
-            recordProposal(tx, result, nowMs);
+          if (
+            open &&
+            resultKind === "proposal" &&
+            !publicationStarted(tx, workId, attempt)
+          )
+            recordProposal(tx, result, nowMs, stored.proposal);
           if (open && resultKind === "terminal")
-            closeAttempt(tx, opId, result, nowMs);
+            closeAttempt(tx, opId, result, nowMs, stored.proposal);
           const value: WorkResultReceipt = {
             workId,
             attempt,

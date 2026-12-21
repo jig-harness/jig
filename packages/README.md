@@ -112,6 +112,7 @@ of it is published yet.
 | `jig run --request` | The same for another skill: one JSON request on standard input, one JSON answer on standard output. |
 | `jig skill [--cwd <directory>] <skill> <script> [arguments...]` | One [script of a skill](#the-skills-scripts), as the skill's text asks for it. |
 | `jig stdio` | One session of the worker protocol on standard input and output. |
+| `jig limits <tool>` | Says in one JSON line whether managed work on this tool's account could start now: `ok`, `rate-limited` (with the time it resets), `credential-revoked` or `unknown`. It starts no agent and exits 0 whatever the state; another exit code means that the installed set does not verify. Only `codex` can be asked. |
 | `jig install ...` | Installs a release after checking its signature, then refreshes the machine files (below). `--bun <path>` names the Bun the `jig` command on `PATH` runs. |
 | `jig uninstall [--machine] [--yes]` | Says what removal would do; with `--machine --yes` it removes the gc job, the `jig` command and the Codex hook. The installed harness stays. |
 | `jig upgrade --release <folder> [--tool id=root,program]... [--bun path] [--json]` | Installs a newer release signed by the recorded key (the key, git, forges, dependency names and tools come from the record), then refreshes the machine files. Refuses with 4 when the installed set does not verify. |
@@ -243,25 +244,11 @@ One session carries one order:
    work ([`working-rules.ts`](harness/src/working-rules.ts)). It runs
    without the settings, rules and MCP (Model Context Protocol) servers of
    the person and of the checkout. Its output never reaches the session.
-   Managed Claude Code runs on Linux in [an isolation the harness builds and
-   checks](#the-agents-isolation). Managed Codex orders are refused until
-   Codex has the same proof. An opt-in
-   native Antigravity CLI tool (`antigravity`, invoking `agy -p` `>= 1.5.30`
-   inside `--sandbox` with an ephemeral least-privilege read-only `--settings`
-   file, isolated `0700` user profile and verified native login) is disabled by
-   default and accepts only bounded read-only review orders on an isolated
-   Linux host, refusing any workspace mutation or patch artifact. The host
-   passes the dispatcher's admission of that one attempt in
-   `JIG_ANTIGRAVITY_ADMISSION`. The harness compares it with the order's work
-   item, attempt, repository, kind, model and profile, and checks that the
-   user's grant covers the order's deadline, before it runs the native client;
-   without a matching admission nothing starts. The dispatcher ends a running
-   attempt whose grant is revoked with `worker.cancel`. The harness verifies
-   the checkout and its Git metadata after the run. Writes elsewhere in the
-   file system and network access are denied by the native client's settings
-   and must also be closed by the host's isolation, since the harness cannot
-   see them. An owner duty is refused too: no duty has a complete typed output
-   contract yet.
+   Managed Claude Code, Codex and Antigravity run on Linux in [an isolation
+   the harness builds and checks](#the-agents-isolation). Antigravity takes
+   pickups and reviews; a review only reads, and one that changed the
+   workspace or proposes a patch is refused. An owner duty is refused too: no
+   duty has a complete typed output contract yet.
 4. The agent lists its files in `jig-result.json`. The harness measures each
    file itself, reads the structured ones against their schemas, and takes
    every identity from the order, so an agent cannot claim a digest, a commit
@@ -278,9 +265,9 @@ One session carries one order:
 
 A cancel for this attempt, the end of the input, a signal or the deadline ends
 the agent, first by asking and then by force; so does a dispatcher that is
-killed, and a defect of the harness itself. Whenever the agent ends, by itself
-included, what it left running is ended by force as well. What the harness can
-find depends on the system:
+killed, since that ends the input, and a defect of the harness itself. Whenever
+the agent ends, by itself included, what it left running is ended by force as
+well. What the harness can find depends on the system:
 
 - On Linux and macOS, the agent's process group; on Windows, the agent's
   program alone.
@@ -289,12 +276,67 @@ find depends on the system:
   with an emptied environment, or as another user, is not found.
 - On other systems, a process that left the group lives on.
 
-A dispatcher that must rule out every such process, on any system, runs the
-harness in a container or another boundary it can end as a whole.
+Whoever must rule out every such process, on any system, runs the harness in a
+container or another boundary that can be ended as a whole.
 
-When the harness is killed by force (`SIGKILL`), it ends nothing but an
-[isolated agent](#the-agents-isolation): the dispatcher owns that case too. The harness itself exits even when a process
-it could not end still holds the agent's output.
+The harness itself exits even when a process it could not end still holds the
+agent's output.
+
+#### When the harness is killed
+
+A managed agent never outlives its harness for long, and no managed work starts
+beside what an earlier attempt left. The harness sees to both; no dispatcher
+has to. A harness killed by force (`SIGKILL`) can do nothing any more, so it
+prepares for that before the agent starts. It writes an *attempt record*: the
+attempt's mark, its own process and the attempt's temporary directory, which
+holds the settings of its tool or what [its isolation](#the-agents-isolation)
+is built from. From then on these stand by:
+
+| What | When it acts | What it ends | What it misses |
+| --- | --- | --- | --- |
+| The parent-death signal, which Linux sends when a parent process dies | At once | The agent program, and with it everything in an isolated agent's isolation | An agent without isolation: its children, and the agent itself if it took the signal back |
+| The attempt's *guard*, a second process of the harness that holds one end of a pipe | At once, when the harness is gone and the system closes the pipe | The agent's process group and every process with the mark; the temporary directory | What has an emptied environment and left the group, or runs as another user |
+| The next start of the harness for managed work, before it answers the handshake | Within five seconds | What the guard did not get to, such as when the guard was killed too: every process with the mark, by force, and the temporary directory | What has an emptied environment, or runs as another user or in another pid namespace |
+
+The parent-death signal needs `/usr/bin/setpriv` from util-linux 2.33 or later.
+Without that file the harness says so on standard error and the guard alone
+ends the agent. Managed work starts on Linux alone, so on other systems there is
+nothing left to end. What none of them finds is one more reason for the
+boundary above. Outside all of this are the Antigravity client's short version
+and sign-in checks before an order starts, each ended after five seconds, and
+the tool of a person's own `jig run`.
+
+The next start looks for leftovers once, at the managed handshake. A session
+that has shaken hands does not look again.
+
+The records are in `attempts/` beside the installation record
+(`~/.jig/harness/attempts/`), one file per attempt under way. An attempt that
+ends in the ordinary way removes its own. What was ended after a harness was
+killed is written to `attempts/ended/`: the work, the attempt, the processes,
+the directory, and whether the guard or the next start did it. The newest 50
+are kept. An attempt whose harness still runs is left alone. So is one that was
+started in another pid namespace, such as another container, until the machine
+starts again: its processes cannot be seen from here.
+
+The next start refuses with `dependency-unavailable`, and takes no work, when
+something of an earlier attempt may still run, or no attempt can be recorded:
+
+- **A process that could not be ended.** The reason names the process, the work
+  and the attempt. End it as the user it runs as, or find out what holds it,
+  then start again.
+- **A record that cannot be read.** The reason names the file. Check for agent
+  processes that still run (on Linux, `JIG_WORKER_ATTEMPT` is in their
+  environment, with the file's name as its value), end them, then remove the
+  file.
+- **A folder for the records that cannot be made, read or written.** The reason
+  names it. The harness's user must be able to write to `attempts/`, since an
+  attempt that cannot be recorded does not start.
+
+The refusal gives the first reason, and standard error gives any others. A
+temporary directory that could not be removed refuses nothing, since nothing
+runs in it any more: standard error names it, and the next start tries again.
+The harness removes only the directory the attempt's own mark names, never a
+link or another user's directory.
 
 Two variables are internal to the harness and nobody else's to set:
 `JIG_WORKER_ATTEMPT` is the attempt's mark, and `JIG_MANAGED_WORKER` tells a
@@ -309,14 +351,14 @@ uses [bubblewrap](https://github.com/containers/bubblewrap), a program that
 starts another one with its own view of the file system, processes and network.
 It must be installed at `/usr/bin/bwrap`, changeable by root alone, and the
 system must let it make user namespaces. There is no other way yet, so managed
-Claude Code is refused on macOS and Windows.
+Claude Code, Codex and Antigravity are refused on macOS and Windows.
 
 | The agent has | It does not have |
 | --- | --- |
 | The worktree and the output directory, to write | Any other worktree or the rest of the repository's checkout |
 | The snapshot, the plugin and the agent tool, to read | The person's home, and so no SSH key, `~/.config/gh`, agent settings or Git credential |
 | The system's programs in `/usr`, to read | Programs installed in the person's home, such as a runtime manager's |
-| A home and a `/tmp` of its own, in memory and gone afterwards | The sockets of systemd, D-Bus and containers |
+| A home and a `/tmp` of its own, gone afterwards (Antigravity's home holds its sign-in and is in the attempt's directory) | The sockets of systemd, D-Bus and containers, and so no keyring |
 | A git directory of its own, which reads all of the repository's objects | The repository's configuration, hooks and remotes, and the names of its other branches |
 | The address of its model | Any other address, a forge or a package registry included |
 | Its own processes | A process outside to see or to signal |
@@ -325,7 +367,7 @@ The objects are the repository's whole history: an agent that looks for them
 can read what other branches committed. It can stage and commit in its git
 directory, and nothing of that reaches the repository: the harness takes the
 patch from the output directory. It reaches its model through the harness,
-which connects it to that one host and port and refuses the rest. Dependencies
+which connects it to the model's hosts and ports and refuses the rest. Dependencies
 therefore have to be
 [installed before the handover](#installed-dependencies).
 
@@ -337,12 +379,22 @@ value, and a way out that refuses every installed forge. It says the result on
 standard error, as `jig: isolation verified: ...` or
 `jig: isolation refused: <property>: <reason>`, and starts the agent only after
 the first. A refusal ends the order as `dependency-unavailable`. The agent also
-ends when the harness is killed by force; a folder named `jig-agent-*`
-then stays in the temporary directory, with whatever the agent wrote into its
-git directory, and the dispatcher or a person removes it.
+ends [when the harness is killed by force](#when-the-harness-is-killed), and the
+folder `jig-agent-<mark>` in the system's temporary directory, which holds the
+agent's git directory, is removed with it.
 
-**The sign-in.** The operator gives the harness one of these variables, and the
-harness passes it to the agent's environment and nowhere else:
+Codex and Antigravity have a sandbox of their own for the commands they run.
+It cannot be built inside this isolation, so the harness turns it off: the
+isolation is the boundary. A read-only Antigravity review is told by its
+settings to run no command and write nothing but its output; the harness then
+compares the workspace and the git directory it was given with how they were.
+Other worktrees of the repository may change meanwhile. Codex also needs the helper programs that its release puts beside
+`codex` (`codex-code-mode-host` and `codex-exec-server`). The isolation shows
+them read-only, and the order is refused when one is missing.
+
+**The sign-in of Claude Code.** The operator gives the harness one of these
+variables, and the harness passes it to the agent's environment and nowhere
+else:
 
 - `CLAUDE_CODE_OAUTH_TOKEN`: a subscription account's token, from
   `claude setup-token`;
@@ -367,6 +419,80 @@ disguise it in a proposal. The harness does not look at what the agent sends to
 the model's address, so `ANTHROPIC_BASE_URL` must name a service that it is
 safe to let the agent send anything to. No filter limits which system calls the
 agent makes. A model host that is reached only through a proxy is not supported.
+
+**The sign-in of Codex.** A ChatGPT account's sign-in also opens the services
+connected to the account, such as a forge, and it is renewed with a token that
+serves only once. So the agent never gets it:
+
+- **A directory of the hub's own.** `CODEX_HOME` in the harness's environment
+  names a directory with mode `0700` that holds a Codex sign-in nobody else
+  uses. Sign in once, on the host:
+  `mkdir -m 700 <directory> && CODEX_HOME=<directory> codex login --device-auth`.
+  The person's own `~/.codex` is refused, because their sessions renew that
+  one.
+- **Renewed outside the isolation, one at a time.** Before an agent starts,
+  the harness has Codex itself renew a sign-in with less than a day left, or
+  one that would not last until the order's deadline. It holds a lock on the
+  directory while it does, so several harness sessions can share one sign-in.
+  One that waits longer than 12 seconds for its turn refuses the order. A
+  running agent never renews.
+- **Added on the way out.** The agent's Codex asks an address inside the
+  isolation, without a sign-in. The harness passes on one kind of request, the
+  one that has the model answer (`POST /responses`), and adds the sign-in
+  there. Everything else is refused, and so is a request that has the service
+  do something of its own: search the web, call a connector or an MCP server,
+  or fetch a file or picture from an address. This holds for every command the
+  agent starts, not only for Codex.
+
+**The sign-in of Antigravity.** Google's terms let another program run the
+official client headless on a person's own seat, and forbid passing its model
+on to others or sharing the seat. So the native client keeps and renews its
+sign-in itself, and the harness never opens it:
+
+- **A directory of the hub's own.** `JIG_ANTIGRAVITY_HOME` in the harness's
+  environment names a directory with mode `0700`, outside every checkout,
+  that `agy login` was run in as the home. Sign in once, on the host, with no
+  session bus, so that the sign-in goes into its file and not into the
+  person's keyring beside their own:
+  `mkdir -m 700 <directory> && HOME=<directory> DBUS_SESSION_BUS_ADDRESS=unix:path=/dev/null/jig agy login --no-browser`.
+- **Moved into the attempt.** Before the agent starts, `agy login --status`
+  runs with that directory as its home and no session bus; a missing or
+  expired sign-in refuses the order as `credential-revoked` and nothing
+  starts. The harness then copies the sign-in file, and nothing else of the
+  directory, into a home of the attempt's own, which goes with the attempt.
+  Runs side by side renew their own copies. That holds while Google's
+  renewal token serves more than once, which no signed-in run has shown yet;
+  nothing is written back, so an agent cannot replace the runner's sign-in.
+- **Google's hosts alone.** The way out takes `cloudcode-pa.googleapis.com`
+  and `oauth2.googleapis.com` on port 443 and refuses the rest, the client's
+  telemetry and its updater included. `JIG_ANTIGRAVITY_HOSTS` lists others as
+  `host:port` separated by commas.
+
+The agent can read its sign-in, as with Claude Code. A result or file of its
+that holds a Google access or renewal token is refused, and the tokens are
+blanked in what the harness passes on from standard error. Antigravity names no limit
+before an agent starts: `jig limits antigravity` says `credential-revoked` when
+the sign-in is missing and `unknown` otherwise. Its result names no reset time.
+
+**A reached limit.** It is an answer of its own and not a failed attempt. The
+session ends with `worker.refused`, and the reason names the time the limit
+resets when the service named one; Claude Code's result names none.
+`meta.retryMs` gives the same time, counted from `meta.serverTimeMs`: at most a
+day, and `null` for no time.
+
+| Code | What happened |
+| --- | --- |
+| `rate-limited` | The Codex account's limit was reached before the agent started. |
+| `budget-exhausted` | The limit was reached while the agent ran. |
+| `credential-revoked` | Codex has no sign-in, or it could not be renewed. No agent started. |
+| `unauthorized` | The model's service refused the sign-in while the agent ran. |
+
+Only the usage the subscription includes counts before an agent starts: an
+account that holds bought credits is refused all the same once that usage is
+spent, and so is one that does not say how much is used. While an agent runs,
+the harness reads the used share from each answer. Once it is 100 %, nothing
+more is passed on and the order ends with `budget-exhausted`. Only answers that
+were already under way may use credits.
 
 An agent on a tool that the harness does not isolate gets a short list of
 variables: the paths and locale a program needs, a proxy, and the model
@@ -943,8 +1069,9 @@ error and never free text. What lives there today follows
   stalled writer never blocks a caller.
 
 `hub/src/adapters/` holds what needs a platform: the system clock, the
-in-memory breaker store and budget (the isolated storage until the database
-adapters land), a plain JSON-lines writer on standard error and a writer that
+in-memory breaker store and budget (for tests, and for the check before a
+restore, which has no database yet), `recovered-outbound.ts`, which keeps the
+same breaker records and budget in the Hub's storage and recovery log, a plain JSON-lines writer on standard error and a writer that
 routes the same records through [LogTape](../GLOSSARY.md#logtape), which stays
 inside that one adapter. `window-budget.ts` gives each dependency its own number
 of requests an hour, `sources/` sends the Hub's governed requests to GitHub and

@@ -12,11 +12,12 @@ import type {
 } from "../storage/index.ts";
 import { inventoryTarget } from "../storage/index.ts";
 import { notifyWork, type WorkNotice } from "./drain.ts";
+import { ENDS_PASS } from "./issue-listing.ts";
 import type { ReadOutcome, SourceReader, TargetAnswer } from "./read.ts";
 import type { RefreshStorage, SourceRefresher } from "./refresh.ts";
 import type { SourceScope } from "./scope.ts";
 import type { StoragePort } from "./storage-port.ts";
-import { scopeNamespace } from "./targets.ts";
+import { issueTarget, pullTarget, scopeNamespace } from "./targets.ts";
 
 export type ScanStorage = StoragePort<
   | "startInventoryScan"
@@ -38,6 +39,10 @@ export interface ScanRequest {
   readonly partition: string;
   readonly scope: InventoryScope;
   readonly signal?: AbortSignal;
+  /** Reconcile an open GitHub inventory and read its current facts. */
+  readonly refreshOpen?: Set<string>;
+  /** After a whole scan, read every open item too. */
+  readonly readOpen?: boolean;
 }
 
 export type ScanResult =
@@ -151,6 +156,56 @@ export function createInventoryScanner(options: InventoryScanOptions) {
       : await interrupted(request, reason);
   }
 
+  /** Read what is named now. An item that cannot be read leaves its own gap,
+   * and only a reason that meets every other one too ends the scan. */
+  async function refreshPresent(
+    request: ScanRequest,
+    ids: readonly string[],
+  ): Promise<Stopped | undefined> {
+    const { partition, scope, signal, refreshOpen } = request;
+    if (!refreshOpen) return undefined;
+    for (const id of ids) {
+      if (signal?.aborted) return { kind: "interrupted", reason: "cancelled" };
+      const target =
+        scope.kind === "pulls"
+          ? pullTarget(Number(id))
+          : issueTarget(scope.namespace, id);
+      if (refreshOpen.has(target)) continue;
+      const result = await refresher.refresh({ partition, target }, signal);
+      if (result.kind === "refused") return await ended(request, result.code);
+      if (result.kind === "unread" && ENDS_PASS.includes(result.reason))
+        return await interrupted(request, result.reason, result.holdUntilAtMs);
+      refreshOpen.add(target);
+    }
+    return undefined;
+  }
+
+  /** Read every open item. One whose delivery was lost has no row yet, so no
+   * other read would ask about it. */
+  async function readOpenItems(
+    request: ScanRequest,
+    reader: SourceReader,
+  ): Promise<Stopped | undefined> {
+    const { partition, scope, signal } = request;
+    const refreshOpen = new Set<string>();
+    let cursor: string | null = null;
+    for (let seq = 1; seq <= MAX_PAGES; seq += 1) {
+      const page = await reader.list(partition, scope, cursor, signal, true);
+      if (!page.ok)
+        return await interrupted(
+          request,
+          page.failure.code,
+          page.failure.holdUntilAtMs,
+        );
+      const { presentIds, next } = page.value;
+      const open = { ...request, refreshOpen };
+      const stopped = await refreshPresent(open, presentIds);
+      if (stopped || next === null) return stopped;
+      cursor = next;
+    }
+    return await interrupted(request, "incomplete-read");
+  }
+
   /** Record every page of the scope. Answers the page count, or how the scan
    * ended before the last page. */
   async function enumerate(
@@ -158,10 +213,16 @@ export function createInventoryScanner(options: InventoryScanOptions) {
     reader: SourceReader,
     scanBoundaryId: string,
   ): Promise<number | Stopped> {
-    const { partition, scope, signal } = request;
+    const { partition, scope, signal, refreshOpen } = request;
     let cursor: string | null = null;
     for (let pageSeq = 1; pageSeq <= MAX_PAGES; pageSeq += 1) {
-      const page = await reader.list(partition, scope, cursor, signal);
+      const page = await reader.list(
+        partition,
+        scope,
+        cursor,
+        signal,
+        refreshOpen !== undefined,
+      );
       if (!page.ok) {
         const { code, holdUntilAtMs, cause } = page.failure;
         if (cause !== undefined)
@@ -169,6 +230,8 @@ export function createInventoryScanner(options: InventoryScanOptions) {
         return await interrupted(request, code, holdUntilAtMs);
       }
       const { authorityGeneration, presentIds, next } = page.value;
+      const stopped = await refreshPresent(request, presentIds);
+      if (stopped) return stopped;
       const decision = await storage.recordInventoryPage({
         partition,
         scanBoundaryId,
@@ -196,7 +259,10 @@ export function createInventoryScanner(options: InventoryScanOptions) {
     const settled = await refresher.settle(captured, answer);
     if (settled?.kind === "refused") return await ended(request, settled.code);
     // The next read would only meet the same spent quota.
-    return settled?.kind === "unread" && settled.reason === "quota-wait"
+    return settled?.kind === "unread" &&
+      (request.refreshOpen
+        ? ENDS_PASS.includes(settled.reason)
+        : settled.reason === "quota-wait")
       ? await interrupted(request, settled.reason, settled.holdUntilAtMs)
       : false;
   }
@@ -211,6 +277,7 @@ export function createInventoryScanner(options: InventoryScanOptions) {
     { item, target }: InventoryCandidate,
   ): Promise<boolean | Stopped> {
     const { partition, signal } = request;
+    if (request.refreshOpen?.has(target)) return false;
     const captured = await storage.captureSourceTarget({ partition, target });
     const answer = await reader.read({ partition, target }, signal);
     if (!answer.ok || answer.value.kind === "found")
@@ -252,6 +319,7 @@ export function createInventoryScanner(options: InventoryScanOptions) {
           return { ...(await interrupted(request, "cancelled")), deleted };
         const gone = await confirm(request, reader, enumerated, candidate);
         if (typeof gone !== "boolean") return { ...gone, deleted };
+        request.refreshOpen?.add(candidate.target);
         (gone ? deleted : kept).push(candidate.item);
       }
       if (candidates.length < CANDIDATE_PAGE)
@@ -302,8 +370,12 @@ export function createInventoryScanner(options: InventoryScanOptions) {
       if (refused !== undefined) return await ended(request, refused);
       const enumerated = { scanBoundaryId, pages };
       const result = await removeConfirmed(request, reader, enumerated);
+      const stopped =
+        result.kind === "completed" && request.readOpen
+          ? await readOpenItems(request, reader)
+          : undefined;
       await notifyWork(options, partition);
-      return result;
+      return stopped ?? result;
     },
 
     /** Ask the source about every row a connector's complete scan missed. A

@@ -44,7 +44,6 @@ test("publisher mode requires the exact GitHub CLEAN comparison and requester wr
           databaseId: 1001,
           nameWithOwner: "Sample/Widgets",
           pullRequest: pull,
-          policy: null,
         },
       },
     });
@@ -57,7 +56,7 @@ test("publisher mode requires the exact GitHub CLEAN comparison and requester wr
   });
   expect(await forge.inspect(target)).toEqual({
     kind: "ready",
-    evidence: mergeReadFingerprint(pull, null),
+    evidence: mergeReadFingerprint(pull),
   });
   for (const patch of [
     { mergeStateStatus: "HAS_HOOKS" },
@@ -103,7 +102,6 @@ test("the dedicated App requires evidence of installation and enforceable branch
           databaseId: 1001,
           nameWithOwner: target.repo,
           pullRequest: fixturePull(),
-          policy: null,
         },
       },
     });

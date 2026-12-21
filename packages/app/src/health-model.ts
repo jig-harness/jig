@@ -124,7 +124,8 @@ export function loadKnown(host: HostCapacityEntry): boolean {
   return host.status !== "offline" && host.status !== "revoked";
 }
 
-function takesWork(host: HostCapacityEntry): boolean {
+/** Whether a host's slots count toward what can be used now. */
+export function takesWork(host: HostCapacityEntry): boolean {
   return loadKnown(host) && host.status !== "quarantined";
 }
 

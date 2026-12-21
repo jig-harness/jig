@@ -15,7 +15,7 @@ export type WriteFrame = (
 const PRINTING = ["log", "info", "debug", "table", "dir", "group"] as const;
 
 /** How a stream says that its reader is gone, which ends nothing here. */
-const GONE: readonly string[] = ["EPIPE", "ERR_STREAM_DESTROYED"];
+export const GONE: readonly string[] = ["EPIPE", "ERR_STREAM_DESTROYED"];
 
 /** Says why a standard stream failed, once each, unless its reader is merely gone. */
 function tell(which: string, error: unknown): void {

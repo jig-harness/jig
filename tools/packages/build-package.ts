@@ -42,8 +42,30 @@ const staticFiles = [
   "license.third-party.txt",
   "manrope.ttf",
   "relay.html",
-  "styles.css",
 ];
+
+/**
+ * The files the Hub serves beside the app's bundle. The page is served one
+ * stylesheet, so each part it imports takes the place of its import.
+ */
+function servedFiles(src: string) {
+  const inputs = [...staticFiles, "styles.css"].map((file) => join(src, file));
+  const styles = readFileSync(join(src, "styles.css"), "utf8").replace(
+    /^@import "\.\/([\w-]+\.css)";$/gm,
+    (_, file: string) => {
+      inputs.push(join(src, file));
+      return readFileSync(join(src, file), "utf8");
+    },
+  );
+  return {
+    inputs,
+    write(out: string) {
+      for (const file of staticFiles)
+        copyFileSync(join(src, file), join(out, file));
+      writeFileSync(join(out, "styles.css"), styles);
+    },
+  };
+}
 
 /** Installed files by package, including the assets served by the Hub. */
 export function artifactFiles(dir: string): string[] {
@@ -120,10 +142,8 @@ export async function buildPackage(
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
   const app = dir === "packages/app";
-  const assets = app ? staticFiles : [];
-  const inputs = assets.map((file) =>
-    realpathSync(join(root, dir, "src", file)),
-  );
+  const beside = app ? servedFiles(join(root, dir, "src")) : undefined;
+  const inputs = (beside?.inputs ?? []).map((file) => realpathSync(file));
   for (const entry of app ? ["main", "relay"] : ["main"]) {
     const result = await Bun.build({
       entrypoints: [join(root, dir, "src", `${entry}.ts`)],
@@ -165,8 +185,7 @@ export async function buildPackage(
       `${dir}: ${outsideProblem("the bundle", outside, allowed).join(" ")}`,
     );
   }
-  for (const file of assets)
-    copyFileSync(join(root, dir, "src", file), join(out, file));
+  beside?.write(out);
   writeManifest(root, dir, out);
   return { files: artifactFiles(dir), digest: artifactDigest(out) };
 }
