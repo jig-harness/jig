@@ -540,7 +540,14 @@ are kept as well, each as a field and not as text:
 - the repair rounds until the merge, and whether it merged;
 - the class of a failure, with the account's limits and sign-ins apart
   from the work's own failures;
+- the tokens of each stream that is billed apart: uncached input, cache
+  writes, cache reads and output;
 - the day of the price that a cost was computed from.
+
+A supplier's price has a rate for each of those streams. A stream the
+runtime does not report, or one the profile has no rate for, is stored as
+unknown and never as zero, and the attempt's cost is then unknown too. A
+report counts such attempts beside its median.
 
 A report then groups by stage, tier, model and effort: the share published
 at the first attempt, the repair rounds, the minutes, and the list cost
@@ -722,6 +729,3 @@ refused `do_item` section does today; it is never read as absent.
 Reviewed on 2026-10-28 at commit `8cd255d`, by a fresh-context agent
 session acting as an adversary, before the first pull request that builds
 it.
-
-The [model profiles](#model-profiles) section is newer and not reviewed
-yet.
