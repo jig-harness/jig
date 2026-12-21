@@ -35,6 +35,7 @@ import {
   nameProcess,
   ProgramFailed,
   StillRunning,
+  ToolFailed,
 } from "../../packages/dispatcher/src/host/process.ts";
 import {
   CLAUDE_SIGN_IN,
@@ -349,6 +350,14 @@ describe("an issue", () => {
   ])("%s starts no work", async (_name, reason, edit) => {
     await expect(read(edit)).rejects.toThrow(reason);
   });
+
+  test.each([[null], [7], [{ name: null }]])(
+    "with a label %j is no answer, and is asked for again",
+    async (label) => {
+      const asked = read({ labels: ["a", label] });
+      await expect(asked).rejects.toBeInstanceOf(ToolFailed);
+    },
+  );
 
   test("is asked for only by its number", async () => {
     await expect(read({}, "../../user")).rejects.toThrow("by its number");

@@ -57,6 +57,12 @@ interface ForgeIssue {
   readonly comments?: number;
 }
 
+const isLabel = (value: unknown): value is ForgeIssue["labels"][number] =>
+  typeof value === "string" ||
+  (typeof value === "object" &&
+    value !== null &&
+    ["string", "undefined"].includes(typeof Reflect.get(value, "name")));
+
 function isForgeIssue(value: unknown): value is ForgeIssue {
   if (typeof value !== "object" || value === null) return false;
   const issue = value as Record<string, unknown>;
@@ -66,7 +72,8 @@ function isForgeIssue(value: unknown): value is ForgeIssue {
     typeof issue.title === "string" &&
     (issue.body === null || typeof issue.body === "string") &&
     typeof issue.repository_url === "string" &&
-    Array.isArray(issue.labels)
+    Array.isArray(issue.labels) &&
+    issue.labels.every(isLabel)
   );
 }
 
@@ -90,7 +97,9 @@ export async function readIssue(
     limits,
   );
   const shown = parsed(printed);
-  if (!isForgeIssue(shown) || shown.pull_request)
+  if (!isForgeIssue(shown))
+    throw new ToolFailed("The forge's answer cannot be read as an issue");
+  if (shown.pull_request)
     throw new ProgramFailed("The forge did not answer with an issue");
   // A forge answers for a moved issue from its new repository.
   if (
