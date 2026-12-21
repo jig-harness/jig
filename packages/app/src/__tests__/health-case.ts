@@ -7,6 +7,7 @@ import type {
   ViewerHelloReply,
 } from "@jig/protocol/contract";
 import type { HealthTotalsPayload } from "@jig/protocol/health-totals";
+import type { HealthUsePayload } from "@jig/protocol/health-use";
 import type { RolloutStatus } from "@jig/protocol/rolling-upgrade-viewer";
 import { FleetHealth } from "../fleet-health.ts";
 import { type LiveState, LiveViewer } from "../live-viewer.ts";
@@ -96,6 +97,8 @@ export function setup(
       days: 7 | 14,
       signal: AbortSignal,
     ) => Promise<HealthTotalsPayload>;
+    /** Without it this Hub does not serve slot use yet. */
+    healthUse?: (signal: AbortSignal) => Promise<HealthUsePayload>;
   } = {},
 ) {
   const viewer = new LiveViewer(new ViewerProtocol(browser));
@@ -155,6 +158,9 @@ export function setup(
   const healthTotals = spyOn(viewer, "healthTotals").mockImplementation(
     options.healthTotals ??
       (() => Promise.reject(new ViewerError("not-found"))),
+  );
+  spyOn(viewer, "healthUse").mockImplementation(
+    options.healthUse ?? (() => Promise.reject(new ViewerError("not-found"))),
   );
   const fleet = new FleetHealth(viewer, options.hostId);
   const text = () => fleet.root.textContent ?? "";

@@ -59,6 +59,7 @@ import {
   feedReads,
 } from "../../packages/hub/src/viewer/feed-reads.ts";
 import { healthTotalsHandler } from "../../packages/hub/src/viewer/health-totals.ts";
+import { healthUseHandler } from "../../packages/hub/src/viewer/health-use.ts";
 import { workRoundsHandler } from "../../packages/hub/src/viewer/work-rounds.ts";
 import { rolloutStatusHandler } from "../../packages/hub/src/viewer/rollout-status.ts";
 import type { PushDeliveryHandle } from "../../packages/hub/src/push/delivery.ts";
@@ -308,6 +309,7 @@ export async function openHub(
       ...workReadHandlers(views),
       ...rolloutStatusHandler({ ...views, rollout: starting.rollout }),
       ...healthTotalsHandler(views),
+      ...healthUseHandler(views),
       ...workRoundsHandler(views),
       ...optionalPushHandlers({
         ...views,

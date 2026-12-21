@@ -15,6 +15,11 @@ import {
   type HealthTotalsRequest,
 } from "@jig/protocol/health-totals";
 import {
+  HEALTH_USE_ROUTE,
+  type HealthUseReply,
+  type HealthUseRequest,
+} from "@jig/protocol/health-use";
+import {
   WORK_ROUNDS_ROUTE,
   type WorkRoundsReply,
   type WorkRoundsRequest,
@@ -43,6 +48,10 @@ export type ViewerCalls = BrowserCalls & {
   "health.totals": {
     request: HealthTotalsRequest;
     reply: HealthTotalsReply | ErrorEnvelope;
+  };
+  "health.use": {
+    request: HealthUseRequest;
+    reply: HealthUseReply | ErrorEnvelope;
   };
   "work.rounds": {
     request: WorkRoundsRequest;
@@ -76,6 +85,7 @@ type Route =
   | "request.show"
   | "rollout.status"
   | "health.totals"
+  | "health.use"
   | "work.rounds"
   | "viewer.token.list"
   | "push.config"
@@ -119,6 +129,7 @@ const limits: Record<
   "request.show": [2_000, 32_768],
   "rollout.status": [5_000, 1_048_576],
   "health.totals": [5_000, 1_048_576],
+  "health.use": [5_000, 1_048_576],
   "work.rounds": [5_000, 1_048_576],
   "viewer.token.list": [2_000, 1_048_576],
   "viewer.token.issue": [2_000, 65_536],
@@ -245,6 +256,7 @@ function withExtensions({
       ...routes,
       [ROLLOUT_STATUS_ROUTE.name]: extend(ROLLOUT_STATUS_ROUTE),
       [HEALTH_TOTALS_ROUTE.name]: extend(HEALTH_TOTALS_ROUTE),
+      [HEALTH_USE_ROUTE.name]: extend(HEALTH_USE_ROUTE),
       [WORK_ROUNDS_ROUTE.name]: extend(WORK_ROUNDS_ROUTE),
       "push.config": extend(PUSH_ROUTES["push.config"]),
       "push.subscribe": extend(PUSH_ROUTES["push.subscribe"]),
