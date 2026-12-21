@@ -11,10 +11,9 @@ import type {
 import type {
   Account,
   CredentialVault,
-  StorageLike,
   ViewerIdentity,
 } from "./credential-vault.ts";
-import { isPhone, type PageAddress, transportFault } from "./device.ts";
+import { transportFault } from "./device.ts";
 import {
   activeWork,
   buildHostedPrepared,
@@ -65,9 +64,10 @@ import {
   lineFault,
   type Pick,
 } from "./structured-answer.ts";
+import { type PageConditions, thisPage } from "./page-conditions.ts";
 import { utcText } from "./wall-time.ts";
 
-export { dispatchFault, hubDispatchIssue };
+export { dispatchFault, hubDispatchIssue, type PageConditions };
 export { hostedIssue } from "./direct-dispatch.ts";
 
 /** Comments this much older than the question are still read, to warn about one. */
@@ -315,31 +315,6 @@ export type Outcome = { readonly attempt: PreparedWrite } & (
       readonly requests: number;
     }
 );
-
-export interface PageConditions {
-  readonly address: () => PageAddress;
-  readonly phone: () => boolean;
-  readonly present: () => boolean;
-  readonly locks: LockManager | undefined;
-  readonly storage?: StorageLike | undefined;
-}
-
-function pageStorage(): StorageLike | undefined {
-  try {
-    return globalThis.localStorage;
-  } catch (error) {
-    void error;
-    return undefined;
-  }
-}
-
-const thisPage: PageConditions = {
-  address: () => location,
-  phone: isPhone,
-  present: () => navigator.onLine && document.visibilityState === "visible",
-  locks: globalThis.navigator?.locks,
-  storage: pageStorage(),
-};
 
 const stopped = {
   state: "refused",

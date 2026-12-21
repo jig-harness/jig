@@ -131,8 +131,13 @@ function currentEvidenceRevision(
     : itemRevision;
 }
 
-const closedInTracker = ({ workflow, closedAtMs }: SourceItemView) =>
-  closedAtMs !== null || workflow === "done" || workflow === "cancelled";
+/** A tracker names its states itself, so only their place in the workflow
+ * tells whether the issue is open. */
+function isClosed(item: SourceItemView, tracked: boolean): boolean {
+  if (!tracked) return item.state !== "open";
+  const { workflow, closedAtMs } = item;
+  return closedAtMs !== null || workflow === "done" || workflow === "cancelled";
+}
 
 function checkTrackerQueue({ workflow, assignee, presence }: SourceItemView) {
   if (workflow === "in-progress" || assignee !== null)
@@ -165,10 +170,7 @@ function checkIssueReady(
     return refuse("stale-revision");
   const tracked =
     input.partition !== trackerPartition(terms.publishTo.sourceInstanceId);
-  // A tracker names its states itself, so only their place in the workflow
-  // tells whether the issue is open.
-  if (tracked ? closedInTracker(item) : item.state !== "open")
-    return refuse("attempt-closed");
+  if (isClosed(item, tracked)) return refuse("attempt-closed");
   const { issueLabels, blockedBy } = item.families;
   if (!issueLabels || issueLabels.coverage === "unknown")
     return refuse("work-unavailable");
