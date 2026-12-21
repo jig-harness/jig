@@ -146,8 +146,9 @@ export function createPublisher(options: PublisherOptions) {
   const publications = openPublications(directory);
   /** Attempts that end at once share their repository's copy. */
   const inTurn = takeTurns();
-  const token = tokenUse.of(settings.tokenFile);
-  const places = (repo: string) => ({
+  /** The token of the repository's owner, and no other owner's. */
+  const tokenOf = (repo: string) => tokenUse.for(settings, repo);
+  const places = (repo: string, token = tokenOf(repo)) => ({
     git: gitRepository(
       repositoryDirectory(directory, repo),
       repo,
@@ -249,7 +250,7 @@ export function createPublisher(options: PublisherOptions) {
         settings,
         repo,
         followup.issueWorkId,
-        token,
+        tokenOf(repo),
       );
       const { prNumber } = followup;
       const place = {
@@ -269,7 +270,10 @@ export function createPublisher(options: PublisherOptions) {
         place,
       );
       const merged = await followupFiles(
-        { git, tracker: githubTracker(settings.forge.api, repo, token) },
+        {
+          git,
+          tracker: githubTracker(settings.forge.api, repo, tokenOf(repo)),
+        },
         prNumber,
         baseSha,
         commits,
@@ -389,7 +393,7 @@ export function createPublisher(options: PublisherOptions) {
       settings,
       repo,
       followup.issueWorkId,
-      token,
+      tokenOf(repo),
     );
     const at = await shownWrite(tracker, followup, write);
     return at === undefined ? undefined : wroteAt(at);
@@ -659,7 +663,7 @@ export function createPublisher(options: PublisherOptions) {
       settings,
       prepared.repo,
       followup.issueWorkId,
-      token,
+      tokenOf(prepared.repo),
     );
     const { repo, baseBranch, baseSha: mergeSha } = prepared;
     return carryFollowup(work, followup, {
@@ -921,6 +925,7 @@ export function createPublisher(options: PublisherOptions) {
             prepared.branch !== attemptBranch(claim.workId, claim.attempt)
           )
             throw person(publicationRefusals["destination-changed"]);
+          const token = tokenOf(claim.repo);
           const work = { request, publication, pause, effects, token };
           await pause.answered(() => approvedHead(claim, prepared));
           for (;;) {
@@ -962,7 +967,16 @@ export function createPublisher(options: PublisherOptions) {
      */
     publish: (request: PublishRequest) =>
       finish(request, (publication, pause) =>
-        carry({ request, publication, pause, effects, token }, request),
+        carry(
+          {
+            request,
+            publication,
+            pause,
+            effects,
+            token: tokenOf(request.claim.repo),
+          },
+          request,
+        ),
       ),
 
     canResume(
