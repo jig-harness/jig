@@ -16,6 +16,7 @@ import {
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import type { Environment } from "./agent-env.ts";
+import type { LimitsWindow } from "./limits-command.ts";
 import { errorName } from "./refusal.ts";
 import { fields, type Fields, parseJson } from "./shape.ts";
 import { now, within } from "./time.ts";
@@ -38,7 +39,7 @@ export interface CodexAccess {
 }
 
 /** What the sign-in is good for at this moment. */
-export type CodexLook =
+export type CodexLook = { readonly windows?: readonly LimitsWindow[] } & (
   | { readonly state: "ok"; readonly access: CodexAccess }
   | {
       readonly state: "rate-limited";
@@ -48,7 +49,8 @@ export type CodexLook =
   | {
       readonly state: "credential-revoked" | "unknown";
       readonly reason: string;
-    };
+    }
+);
 
 type Unusable = Exclude<CodexLook, { state: "ok" | "rate-limited" }>;
 const revoked = (reason: string): Unusable => ({
@@ -115,6 +117,25 @@ function heldIn(dir: string): Held | string {
   return ends === undefined
     ? "the Codex sign-in does not say how long it lasts"
     : { token, account, endsAtMs: ends * 1_000 };
+}
+
+/** Complete windows from the account-wide Codex snapshot. */
+function windowsOf(limits: Fields): readonly LimitsWindow[] {
+  const snapshot = inside(limits.rateLimits, "limits");
+  return ["primary", "secondary"].flatMap((slot) => {
+    const window = inside(snapshot[slot], slot);
+    const usedPercent = numberOf(window.usedPercent);
+    const resetsAtMs = resetAt(numberOf(window.resetsAt));
+    if (
+      usedPercent === undefined ||
+      usedPercent < 0 ||
+      resetsAtMs === undefined
+    )
+      return [];
+    const minutes = numberOf(window.windowDurationMins);
+    const short = minutes === undefined ? slot === "primary" : minutes <= 1_440;
+    return { name: short ? "short" : "weekly", usedPercent, resetsAtMs };
+  });
 }
 
 /** The windows of a limit that are used up, by the time each starts again. */
@@ -279,20 +300,25 @@ async function looked(
     excludeResetCreditDetails: true,
   });
   const limits = inside(answer?.result, "limits");
+  const windows = windowsOf(limits);
   const { isReached, resetsAtMs } = reached(limits);
   if (isReached)
     return {
       state: "rate-limited",
       resetsAtMs,
+      windows,
       reason: `the Codex account's usage limit is reached; ${resetText(resetsAtMs)}`,
     };
   // Bought credits could be spent unseen, so no answer is not taken for a yes.
   if (limits.ordinaryUsageAllowed !== true)
-    return unknown(
-      "Codex could not say whether the account's included usage is spent",
-    );
+    return {
+      ...unknown(
+        "Codex could not say whether the account's included usage is spent",
+      ),
+      windows,
+    };
   const { token, account } = held;
-  return { state: "ok", access: { token, account } };
+  return { state: "ok", access: { token, account }, windows };
 }
 
 /**

@@ -509,15 +509,16 @@ covers the choice, a host killed mid-attempt and the follow-ups.
 
 ## Run work on a host
 
-An enrolled host's dispatcher follows the Hub's feed and carries out one offer
-at a time. It claims the offer, makes a worktree of the repository at the
+An enrolled host's dispatcher follows the Hub's feed and carries out as many
+offers at once as [its configuration allows](#several-agents-at-once), one
+unless it says more. It claims an offer while a slot is free, makes a worktree of the repository at the
 offered commit, freezes the issue in a snapshot, starts the installed
 [harness](../README.md#the-standalone-harness) on one order, and renews the
 lease each minute while the order runs. When the Hub says stop, when the lease
 cannot be renewed in time, or when the dispatcher is asked to end, it cancels
 the order, waits until nothing of it runs, and gives the lease back. What the
 agent proposed then goes through [the publisher](#publish-what-an-attempt-made)
-to one draft pull request, and the host takes the next offer.
+to one draft pull request.
 
 This runs on Linux with systemd. Set a host up in this order:
 
@@ -577,6 +578,9 @@ The program path and the two digests are in the harness's installation record,
 names a clone that nobody else works in, whose `origin` is the repository on
 its forge. `state` must be the directory the host was enrolled with.
 
+`execution` stands for one agent at a time. Name `runners` instead to run
+[several](#several-agents-at-once).
+
 The dispatcher and everything it starts run in one systemd user unit:
 
 ```sh
@@ -594,15 +598,23 @@ systemctl --user enable --now jig-dispatcher
 | `run` | The loop itself, as the unit starts it. Its events are JSON lines in the unit's journal: `journalctl --user -u jig-dispatcher`. |
 
 The unit is the last guard against an agent that cannot be stopped. `systemctl
---user stop` asks the dispatcher to end its attempt in order, and after that,
+--user stop` asks the dispatcher to end its attempts in order, and after that,
 or after a minute, systemd kills every process that is left in the unit,
 whatever group or session it moved to. The same happens when the dispatcher is
 killed or stops because it could not account for a process, and only then does
 systemd start it again. Without that guard `run` refuses to start.
 
+Within the unit each attempt has a control group of its own, the kernel's list of
+its processes, which the line
+`Delegate=yes` allows. When the harness has ended, the dispatcher kills what is
+left in that group and in no other. So a harness that crashes ends its own
+attempt and the other agents work on. Print and install the unit again after an
+upgrade from a version that ran one attempt at a time.
+
 Each step is on disk before it is taken, so a new dispatcher knows what the
-last one may have done. It never continues an attempt: it ends what is left
-and gives the lease back. The attempt is spent. This also
+last one may have done. It never continues an agent: it ends what is left of
+each attempt and gives the leases back. Those attempts are spent, except one
+whose draft was [already on its way](#publish-what-an-attempt-made). This also
 ends a proposal that waits for approval, so restart the dispatcher when
 `proposals` prints nothing and the journal shows no `waiting` after the last
 `released`. What an agent proposed is never deleted before it is published: the
@@ -615,6 +627,72 @@ one the file names or does not verify for managed work, when the repository has
 no clone here or is not in the publisher's settings, or when the work is none of
 a pickup, [a repair round](#repair-the-pull-request) and
 [a follow-up](#after-the-merge), or needs context bundles or connectors.
+
+### Several agents at once
+
+Replace `execution` with a list of runners. A runner is one way to start an
+agent, with a number of slots:
+
+```json
+"runners": [
+  {
+    "name": "claude",
+    "kind": "claude",
+    "model": "<model>",
+    "effort": "high",
+    "procedure": "do-item",
+    "minutes": 120,
+    "slots": 3
+  }
+],
+"limit": 8
+```
+
+| Field | What it says |
+| --- | --- |
+| `name` | What the journal and Work call the runner. |
+| `kind` | The agent's program: `claude` or `codex`. |
+| `model`, `effort`, `procedure`, `minutes` | As in `execution`. `effort` may be left out. The model must be one of the kind. |
+| `signIn` | Where the runner's sign-in is, as an absolute path. For `claude`, a private file like `agent.env`; without it, `agent.env` itself. For `codex`, the directory of a sign-in made for this host alone, never your own `~/.codex`; without it, the `CODEX_HOME` of the dispatcher's environment. |
+| `slots` | How many agents of this runner may run at once. All runners together have at most 200. |
+| `limit` | How many attempts the host holds at once, all runners together. Without it, the sum of the slots. |
+
+A new attempt takes the first runner in the list that has a free slot and can
+work. A later attempt of the same work chooses again, and so does each [repair
+round](#repair-the-pull-request) of its pull request, so they may run on another
+runner. The host looks again at the offers beyond the slots as soon as a slot is
+free. An offer ends after ten minutes. The Hub then replaces the offer of an
+issue with the [pickup label](#offers-without-the-command), so that issue keeps
+waiting. An issue that you offered with `dispatch` needs the command again.
+
+**To choose the runner of one issue**, give the issue the label `runner:<name>`
+before you dispatch it. Then it waits for that runner. The host does not claim an
+issue that names two runners, or one it does not have.
+
+**A runner that cannot work is skipped**: one whose account has reached its
+limit, until the time the limit ends, and one whose sign-in failed, until the
+sign-in changes. When nobody says how long, the host tries again after an hour.
+The journal says `runner-skipped` with the reason, and Work names the runner
+beside an issue that is offered. The host asks `jig limits` before each claim
+and again just before the start. An answer it cannot read stops nothing: then
+the host learns of the limit when an agent ends.
+
+An attempt moves to another runner only while no agent was started for it. When
+no runner can work, a claimed attempt keeps its lease and waits. An agent that
+meets the limit at work has spent its attempt: grant another one with `jig hub
+work retry`.
+
+Work shows each attempt and repair round with its agent and model, such as
+`Attempt 1 (Codex, gpt-6.2-sol) is running`, to whoever may see the host.
+
+An agent keeps its slot until nothing of it runs any more. An attempt whose
+proposal [waits for your approval](#publish-what-an-attempt-made) therefore
+keeps no slot, but it counts toward `limit`. Set `limit` above the sum of the
+slots, or a few waiting proposals keep the host from starting new work.
+
+Two attempts may change the same files. Each works in a worktree of its own at
+its own base commit, and their pull requests can conflict. Every agent needs
+memory, disk and processor time of its own, so raise the slots step by step.
 
 ### The workspace of an attempt
 
@@ -822,7 +900,8 @@ Publishing protected paths from Work requires a computer. A result with too
 many files or too much title or body text still goes through the host's
 `approve` command.
 
-While an attempt waits, the host keeps its lease and takes no other offer:
+While an attempt waits, the host keeps its lease, and the attempt counts toward
+[the host's limit](#several-agents-at-once):
 
 | It waits for | Until |
 | --- | --- |
@@ -840,7 +919,7 @@ changes nothing about the work. An attempt that a person must look at ends as
 
 A comment on the issue while the attempt runs does not stop it. A change to the
 facts the Hub keeps about the issue, such as its state, labels or assignee,
-does.
+does. The pickup label that follows a dispatch from the dashboard does not.
 
 ## Repair the pull request
 
@@ -1350,11 +1429,21 @@ the Hub reads only the other.
 - **`teamRepositories`** is optional in `linear` (required when `linear.pickupLabel`
   is set). It maps each Linear team ID in `teamIds` to the stable `repositoryId`
   of a configured GitHub repository so that team's issues appear in Work and
-  target that repository when offered. Claiming and settling a Linear issue on
-  Linear itself stay manual in this step: a later step adds host Linear reads
-  (`world.read` or a read-only Linear snapshot), `tracker.write` effect
-  admission, and a Linear write credential for assignment, comments, and
-  closing after merge.
+  target that repository when offered. On the host, add a `linear` section to
+  `publisher.json` keyed by `organizationId`, each with its own `0600`
+  `tokenFile` (never exposed to the agent) and a `teams` map binding each
+  `teamId` to its `repository`, optional `claim` (`state` and/or `assignee`,
+  where `"viewer"` assigns to the token's user), and optional `settleState`
+  (defaults to the team's sole `completed` state). The host reads issue text,
+  comments, links, and attachments into the frozen snapshot as untrusted data,
+  claims idempotently through the effect ledger, opens the draft pull request
+  in the team's mapped repository with the issue key in the title and commit,
+  and settles Linear after merge with one comment containing the pull request
+  link and one state move. Issues of another team, another organization, or an
+  unmapped repository are refused, and so is a claim on an issue that by then is
+  closed, has the label `jig:hold`, is assigned to someone other than the
+  configured `assignee`, or is in another started state than the configured
+  `state`. A state in which a person closed the issue is kept after the merge.
 - **IDs** are the sources' stable IDs, of at most 128 characters. The Hub takes
   up to 50 repositories and 50 teams.
 

@@ -368,6 +368,15 @@ describe.skipIf(skipsIsolation("client-hardening"))(
         expect(contended.ok).toBe(false);
         if (!contended.ok)
           expect(contended.code).toBe("dependency-unavailable");
+
+        const contendedPrune = await pruneClientVersions(home, place, {
+          pruneDays: 0,
+          nowMs: now() + 30 * MS_PER_DAY,
+          installLockRoot: lockRoot,
+        });
+        expect(contendedPrune.ok).toBe(false);
+        if (!contendedPrune.ok)
+          expect(contendedPrune.code).toBe("dependency-unavailable");
       }, lockRoot);
     }, 60_000);
   },

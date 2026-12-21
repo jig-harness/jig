@@ -16,7 +16,7 @@ import {
   that,
   whole,
 } from "../shape.ts";
-import { TOOL_IDS, type ToolId } from "../tools.ts";
+import { TOOL_IDS, TOOLS, type ToolId } from "../tools.ts";
 
 export const CLIENT_STATE_SCHEMA = "jig-client-state/v1";
 export const CLIENT_METADATA_SCHEMA = "jig-client-version/v1";
@@ -122,6 +122,7 @@ export const clientStateRecord = closed({
       "claude-code": toolClientStateRecord,
       codex: toolClientStateRecord,
       antigravity: toolClientStateRecord,
+      opencode: toolClientStateRecord,
     },
   ),
 });
@@ -180,3 +181,7 @@ export const toolStagingDir = (home: string, tool: ToolId): string =>
   toolClientsDir(home, tool);
 
 export const STAGING_PREFIX = ".staging-";
+
+/** Whether `id` is the OpenAI/Codex managed tool. */
+export const isCodexTool = (id: ToolId): boolean =>
+  TOOLS[id].provider === "openai";

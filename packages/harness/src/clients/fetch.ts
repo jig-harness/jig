@@ -17,7 +17,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { antigravityVersionProblem } from "../antigravity.ts";
 import { hexOf } from "../digest.ts";
 import { programDigest } from "../installed.ts";
@@ -30,6 +30,7 @@ import { helperDigestsOf } from "./state.ts";
 import {
   CLIENT_METADATA_SCHEMA,
   CLIENT_VERSION_RE,
+  isCodexTool,
   type HelperDigest,
   STAGING_PREFIX,
   toolStagingDir,
@@ -501,9 +502,9 @@ function parseSha256Sums(text: string, assetName: string): string | undefined {
   return undefined;
 }
 
-/** Ensures Codex helper binaries exist beside `codex` and are executable. */
+/** Ensures Codex helper binaries exist beside the Codex executable and are executable. */
 function finalizeCodexLayout(extractedDir: string): Outcome<string> {
-  const candidates = ["bin/codex", "codex"];
+  const candidates = ["bin/codex", basename("bin/codex")];
   const rel = candidates.find((p) => existsSync(join(extractedDir, p)));
   if (rel === undefined)
     return refuse(
@@ -723,7 +724,7 @@ async function fetchCodex(
   if (!rel.ok) return withVersion(rel, version);
 
   return withVersion(
-    publishVersionDir(req.home, "codex", version, contentDir, rel.value, {
+    publishVersionDir(req.home, req.tool, version, contentDir, rel.value, {
       algorithm: "sha256",
       checksum: checked.value,
       source: sumsAsset.browserDownloadUrl,
@@ -911,14 +912,19 @@ export async function fetchClientCandidate(
         allowLoopback,
         timeoutMs,
       );
-    if (req.tool === "codex")
+    if (isCodexTool(req.tool))
       return await fetchCodex(req, staged, platform, allowLoopback, timeoutMs);
-    return await fetchAntigravity(
-      req,
-      staged,
-      platform,
-      allowLoopback,
-      timeoutMs,
+    if (req.tool === "antigravity")
+      return await fetchAntigravity(
+        req,
+        staged,
+        platform,
+        allowLoopback,
+        timeoutMs,
+      );
+    return refuse(
+      "outside-scope",
+      `self-update publisher fetcher for ${req.tool} is not yet configured`,
     );
   } finally {
     rmSync(staged, { recursive: true, force: true });

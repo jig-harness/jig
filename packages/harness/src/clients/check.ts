@@ -60,7 +60,7 @@ import {
   type SubprocessOutput,
   unsetEnvArgs,
 } from "./check-sandbox.ts";
-import type { ClientCheckName } from "./types.ts";
+import { type ClientCheckName, isCodexTool } from "./types.ts";
 
 const PRIVATE_ON_HOST = [
   "/run/containerd",
@@ -101,6 +101,7 @@ const DEFAULT_SMOKE_MODEL: Readonly<Record<ToolId, string>> = {
   "claude-code": "claude-haiku-4-5-20251001",
   codex: "gpt-5.3-codex",
   antigravity: "gemini-2.5-flash",
+  opencode: "opencode/default",
 };
 
 export interface CandidateCheckRequest {
@@ -186,7 +187,7 @@ function signInArgsAndEnv(
       ],
     });
   }
-  if (tool === "codex") {
+  if (isCodexTool(tool)) {
     const codexHome = accountEnv.CODEX_HOME;
     if (!codexHome || !existsSync(join(codexHome, "auth.json")))
       return refuse(
@@ -204,6 +205,11 @@ function signInArgsAndEnv(
       ],
     });
   }
+  if (tool === "opencode")
+    return refuse(
+      "outside-scope",
+      "candidate checks for opencode are not yet configured",
+    );
   const hasToken = (isolatedTool("claude-code")?.signIn ?? []).some(
     (name) => (accountEnv[name] ?? "") !== "",
   );
@@ -424,7 +430,7 @@ async function openCheckGateway(
   forges: readonly string[],
 ): Promise<Outcome<ObservingGateway>> {
   const tracker = makeProbeTracker(forges);
-  if (req.tool === "codex") {
+  if (isCodexTool(req.tool)) {
     const url = codexUrlOf(req.env);
     if (!url.ok) return url;
     const access = readCodexAccess(req.env) ?? { token: "", account: "" };

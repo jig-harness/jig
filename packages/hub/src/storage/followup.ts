@@ -158,9 +158,23 @@ export const isTrackerWrite = (target: EffectTarget): boolean =>
 export const sameTrackerWrite = (target: EffectTarget) =>
   sql`coalesce(json_extract(target_body,'$.titleDigest'),json_extract(target_body,'$.action'))=${writeName(target) ?? null}`;
 
+type TrackerTarget = Extract<EffectTarget, { sourceInstanceId: string }>;
+
+function withinPickupClaim(workId: string, target: TrackerTarget): boolean {
+  if (!workId.startsWith("issue:") || workId.startsWith("issue:github.com:"))
+    return false;
+  const [, sourceInstanceId, , itemId] = workId.split(":");
+  if (target.sourceInstanceId !== sourceInstanceId || target.itemId !== itemId)
+    return false;
+  if (target.action === "assign")
+    return target.assignee !== null && target.assignee.length > 0;
+  return target.action === "state-transition" && target.targetState.length > 0;
+}
+
 /** A follow-up launches nothing but a follow-up, pushes nothing, and writes to
  * the tracker only what is listed here, on the issue whose change was merged.
- * Any other attempt writes nothing to a tracker. */
+ * A pickup attempt for an external tracker (such as Linear) may also perform
+ * an idempotent claim write (state move or assignee) on its own issue. */
 export function withinFollowup(
   tx: Queries,
   workId: string,
@@ -171,7 +185,7 @@ export function withinFollowup(
   if ("workflow" in target)
     return (target.workflow === "followup.execute") === !!followup;
   if (!("sourceInstanceId" in target)) return !followup;
-  if (!followup) return false;
+  if (!followup) return withinPickupClaim(workId, target);
   const issue = issueTargetOf(followup);
   if (
     target.sourceInstanceId !== issue.sourceInstanceId ||
@@ -182,7 +196,9 @@ export function withinFollowup(
     case "comment":
       return true;
     case "state-transition":
-      return target.targetState === "closed";
+      return issue.sourceInstanceId === "github.com"
+        ? target.targetState === "closed"
+        : target.targetState.length > 0;
     case "create-followup":
       return !target.assignee && !target.labels?.length;
     case "assign":

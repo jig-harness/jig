@@ -66,7 +66,11 @@ function makeGpgKey(scratch: string): {
 } {
   const gnupghome = mkdtempSync(join(scratch, "gpg-"));
   chmodSync(gnupghome, 0o700);
-  const env = { ...process.env, GNUPGHOME: gnupghome };
+  const env = {
+    PATH: process.env.PATH ?? "/usr/bin:/bin",
+    HOME: gnupghome,
+    GNUPGHOME: gnupghome,
+  };
   const batch = [
     "%echo Generating test key",
     "Key-Type: eddsa",
@@ -77,12 +81,15 @@ function makeGpgKey(scratch: string): {
     "%no-protection",
     "%commit",
   ].join("\n");
-  const gen = Bun.spawnSync(["gpg", "--batch", "--gen-key"], {
-    stdin: Buffer.from(batch),
-    env,
-    stdout: "pipe",
-    stderr: "pipe",
-  });
+  const gen = Bun.spawnSync(
+    ["gpg", "--batch", "--pinentry-mode", "loopback", "--gen-key"],
+    {
+      stdin: Buffer.from(batch),
+      env,
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+  );
   expectSpawnExit(gen, 0, "gpg --gen-key");
   const list = Bun.spawnSync(
     ["gpg", "--batch", "--with-colons", "--fingerprint"],
@@ -112,9 +119,24 @@ function gpgSign(gnupghome: string, payload: Buffer, scratch: string): Buffer {
   const sig = `${file}.sig`;
   writeFileSync(file, payload);
   const ran = Bun.spawnSync(
-    ["gpg", "--batch", "--yes", "--detach-sign", "--armor", "-o", sig, file],
+    [
+      "gpg",
+      "--batch",
+      "--yes",
+      "--pinentry-mode",
+      "loopback",
+      "--detach-sign",
+      "--armor",
+      "-o",
+      sig,
+      file,
+    ],
     {
-      env: { ...process.env, GNUPGHOME: gnupghome },
+      env: {
+        PATH: process.env.PATH ?? "/usr/bin:/bin",
+        HOME: gnupghome,
+        GNUPGHOME: gnupghome,
+      },
       stdout: "pipe",
       stderr: "pipe",
     },

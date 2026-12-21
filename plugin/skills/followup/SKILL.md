@@ -61,6 +61,7 @@ pull request starts over):
 |---|---|
 | `mode` | `post-merge` for a merged pull request, `preview` for an open one (go to [Before the merge: preview](#before-the-merge-preview)); any other state is refused, exit `3` |
 | `integrationBranch`, `baseBranch` | The repository's integration branch (`repository.base_branch`, else the remote's HEAD) and the pull request's base; a base that is neither it nor a `pull_requests.base_rules` base is refused, exit `3` |
+| `policyBranch`, `policyCommit` | `policyBranch` is present when the follow-up's settings come from a branch other than `integrationBranch`: an integration branch the forge leaves open to direct pushes keeps the default branch's settings. `policyCommit` is the commit they were read at |
 | `mergeSha`, `range` | The merge commit, and the range it brought in, from its parents: `squash` (one parent) or `merge-commit` (two; `branchHead` is the branch's own head), `base..head`; a preview's `open` range is the branch since it left its base |
 | `changedFiles`, `changeAreas` | The files the range changes, and the change areas they touch with their `postDeploy` actions (from `drive.validation_plan_command`, else the change-area catalog); `known: false` says why they could not be read |
 | `links` | Every tracker item the pull request names, with how it links it (`kind`), the sources that close it (`closedBy`) and the ones that only name it (`namedBy`: `description`, `title`, `branch`, `forge`), and why (`reason`). `closes`: a closing keyword in the description, a `Refs <key>` line under `pull_requests.issue_link: refs`, a work-batch inventory row, a closing keyword in the title on Linear (after any Conventional Commits type, so `fix: ENG-12 …` closes nothing), or the forge's own closing link (GitHub Issues). `contributes`: named without a closing keyword (`References`, `Related to`, a bare mention; on GitHub Issues only after a referencing word, since a bare `#123` may be a pull request), or carried only by the branch name, which never closes an item. `ambiguous`: one source closes it while the description only references it, or, on GitHub Issues, the forge's closing links could not be read for an item no text closes. The tracker's own link is read on GitHub Issues only; on Linear and Jira the description, title and branch decide |
@@ -69,7 +70,7 @@ pull request starts over):
 | `scaffolding` | Added lines that look like temporary scaffolding, as candidates |
 | `notes` | What a reader should know about how the facts were read |
 
-Exit `1` means the forge or the clone could not be read: stop and say so.
+Exit `1` means the forge, the clone or the settings' branch could not be read, or the pull request was retargeted meanwhile: stop and say so. Every command that reads the settings exits `1`, recording nothing, when that branch cannot be read.
 Exit `5` (`RATE-LIMITED until <time>`) is a rate limit: see
 [Questions, waits and rate limits](#questions-waits-and-rate-limits).
 
@@ -477,8 +478,8 @@ evidence from a current checkout.
   ```
 
   Never read the file from the working tree: the pull request may have
-  changed it. When the command exits `1` (the integration branch could not
-  be read), record the arm `unread` with what it said. An arm with both a
+  changed it. When the command exits `1` because the file could not
+  be read, record the arm `unread` with what it said. An arm with both a
   check command and instructions runs the check first; the instructions say
   what to carry out with its verdict.
 - **A skill** (`skill` in the list): run its slash command, then record the

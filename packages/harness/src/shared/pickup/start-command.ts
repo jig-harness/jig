@@ -153,6 +153,13 @@ export async function readArguments(
   return { target, supplied, wait: values["no-wait"] !== true };
 }
 
+/**
+ * The dispatch section `start` hands items over by, from the default branch
+ * even where work merges into another base. `start` only works when it names
+ * the identity and the states the dispatcher looks for, and the dispatcher
+ * reads both from the default branch. It moves to a base together with that
+ * read, never before it.
+ */
 async function startConfig(root: string) {
   const read = await defaultBranchConfig(root, { fresh: true });
   if (!read.ok) throw new TrackerRequestError("refused", read.failure.reason);

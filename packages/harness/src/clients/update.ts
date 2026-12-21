@@ -25,6 +25,7 @@ import { standingOf } from "../proc.ts";
 import type { InstallationRecord, InstalledTool } from "../record.ts";
 import { errorName, ok, type Outcome, refuse } from "../refusal.ts";
 import { parseJson } from "../shape.ts";
+import { exclusiveInstallLock } from "../shared/gc-lock.ts";
 import { now } from "../time.ts";
 import type { ToolId } from "../tools.ts";
 import { checkCandidate } from "./check.ts";
@@ -113,6 +114,7 @@ export interface PruneOptions {
   readonly pruneDays?: number | undefined;
   readonly tools?: readonly ToolId[] | undefined;
   readonly nowMs?: number | undefined;
+  readonly installLockRoot?: string | undefined;
 }
 
 export interface PrunedEntry {
@@ -683,48 +685,61 @@ function pruneToolEntries(
   return ok({ pruned, nextEntry: { ...reconciled, kept: remaining } });
 }
 
-/** Prunes kept versions older than `pruneDays`, never touching active, rollback, unmanaged or in-flight attempts. */
-function pruneUnderLock(
+/** Prunes kept versions older than `pruneDays` under `exclusiveInstallLock` so no install can activate a version being deleted. */
+async function pruneUnderLock(
   home: string,
   place: Place,
-  record: InstallationRecord,
   state: ClientState,
   options: PruneOptions,
-): Outcome<{
-  readonly pruned: readonly PrunedEntry[];
-  readonly nextState: ClientState;
-}> {
-  const days = options.pruneDays ?? state.pruneDays ?? DEFAULT_PRUNE_DAYS;
-  const cutoffMs = (options.nowMs ?? now()) - days * MS_PER_DAY;
-  const inFlight = activeAttemptPins(home, place.recordPath);
-  if (!inFlight.ok) return inFlight;
-  const pruned: PrunedEntry[] = [];
-  let nextState: ClientState = { ...state, pruneDays: days };
+): Promise<
+  Outcome<{
+    readonly pruned: readonly PrunedEntry[];
+    readonly nextState: ClientState;
+  }>
+> {
+  try {
+    return await exclusiveInstallLock(async () => {
+      const latestInstalled = readInstalled(place);
+      if (!latestInstalled.ok) return latestInstalled;
+      const record = latestInstalled.value.record;
+      const days = options.pruneDays ?? state.pruneDays ?? DEFAULT_PRUNE_DAYS;
+      const cutoffMs = (options.nowMs ?? now()) - days * MS_PER_DAY;
+      const inFlight = activeAttemptPins(home, place.recordPath);
+      if (!inFlight.ok) return inFlight;
+      const pruned: PrunedEntry[] = [];
+      let nextState: ClientState = { ...state, pruneDays: days };
 
-  const targetTools =
-    options.tools !== undefined && options.tools.length > 0
-      ? options.tools
-      : (Object.keys(state.tools) as ToolId[]);
+      const targetTools =
+        options.tools !== undefined && options.tools.length > 0
+          ? options.tools
+          : (Object.keys(state.tools) as ToolId[]);
 
-  for (const toolId of targetTools) {
-    const entry = state.tools[toolId];
-    if (entry === undefined) continue;
-    const step = pruneToolEntries(
-      home,
-      toolId,
-      record.tools.find((t) => t.id === toolId),
-      entry,
-      inFlight.value,
-      cutoffMs,
+      for (const toolId of targetTools) {
+        const entry = state.tools[toolId];
+        if (entry === undefined) continue;
+        const step = pruneToolEntries(
+          home,
+          toolId,
+          record.tools.find((t) => t.id === toolId),
+          entry,
+          inFlight.value,
+          cutoffMs,
+        );
+        if (!step.ok) return step;
+        pruned.push(...step.value.pruned);
+        nextState = updateStateEntry(nextState, toolId, step.value.nextEntry);
+      }
+
+      const saved = writeClientState(home, nextState);
+      if (!saved.ok) return saved;
+      return ok({ pruned, nextState });
+    }, options.installLockRoot);
+  } catch (error) {
+    return refuse(
+      "dependency-unavailable",
+      `cannot lock installation record for client pruning (${errorName(error)})`,
     );
-    if (!step.ok) return step;
-    pruned.push(...step.value.pruned);
-    nextState = updateStateEntry(nextState, toolId, step.value.nextEntry);
   }
-
-  const saved = writeClientState(home, nextState);
-  if (!saved.ok) return saved;
-  return ok({ pruned, nextState });
 }
 
 /** Runs one complete host client update + prune pass under the exclusive timer lock. */
@@ -770,15 +785,9 @@ export async function updateClients(
       state = step.value.nextState;
     }
 
-    const latestInstalled = readInstalled(options.place);
-    if (!latestInstalled.ok) return latestInstalled;
-    const pruned = pruneUnderLock(
-      options.home,
-      options.place,
-      latestInstalled.value.record,
-      state,
-      { pruneDays: options.pruneDays },
-    );
+    const pruned = await pruneUnderLock(options.home, options.place, state, {
+      pruneDays: options.pruneDays,
+    });
     if (!pruned.ok) return pruned;
     return ok({ results, pruned: pruned.value.pruned });
   });
@@ -889,17 +898,9 @@ export async function pruneClientVersions(
   options: PruneOptions = {},
 ): Promise<Outcome<readonly PrunedEntry[]>> {
   const locked = await withClientLock(home, async () => {
-    const installed = readInstalled(place);
-    if (!installed.ok) return installed;
     const stateRead = readClientState(home);
     if (!stateRead.ok) return stateRead;
-    const res = pruneUnderLock(
-      home,
-      place,
-      installed.value.record,
-      stateRead.value,
-      options,
-    );
+    const res = await pruneUnderLock(home, place, stateRead.value, options);
     return res.ok ? ok(res.value.pruned) : res;
   });
   return locked.ok ? locked.value : locked;

@@ -429,9 +429,15 @@ async function capture(
   return { code, out, err };
 }
 
-/** `gh pr view --json headRefName,headRefOid`'s answer. */
-const prView = (branch: string, sha = "c0ffee") =>
-  ok(JSON.stringify({ headRefName: branch, headRefOid: sha }));
+/** `gh pr view --json headRefName,headRefOid,baseRefName`'s answer. */
+const prView = (branch: string, base = "main") =>
+  ok(
+    JSON.stringify({
+      headRefName: branch,
+      headRefOid: "c0ffee",
+      baseRefName: base,
+    }),
+  );
 
 /** The combined-status pages of a head carrying these statuses. */
 const statusPages = (statuses: Array<Record<string, unknown>>) =>
@@ -457,7 +463,8 @@ describe("run resolution", () => {
 
   it("--pr: the PR branch's latest failed run", async () => {
     const { runner, calls } = fakeRunner({
-      "gh pr view 12 --json headRefName,headRefOid": prView("feature/pay"),
+      "gh pr view 12 --json headRefName,headRefOid,baseRefName":
+        prView("feature/pay"),
       "gh api --paginate --slurp repos/{owner}/{repo}/commits/c0ffee/status":
         statusPages([]),
       "gh run list --branch feature/pay": ok('[{"databaseId":77}]'),
@@ -469,7 +476,8 @@ describe("run resolution", () => {
       errors_found: 1,
       statuses: [],
     });
-    expect(calls).toHaveLength(4);
+    // The pull request is read again before its base's settings are used.
+    expect(calls).toHaveLength(5);
   });
 
   it("an explicit run ID skips the lookup", async () => {
@@ -602,7 +610,8 @@ describe("a pull request whose CI reports as a commit status", () => {
   /** A head with no failed Actions run, carrying these statuses. */
   const statusOnly = (statuses: Array<Record<string, unknown>>) =>
     fakeRunner({
-      "gh pr view 12 --json headRefName,headRefOid": prView("feature/pay"),
+      "gh pr view 12 --json headRefName,headRefOid,baseRefName":
+        prView("feature/pay"),
       "gh api --paginate --slurp repos/{owner}/{repo}/commits/c0ffee/status":
         statusPages(statuses),
       "gh run list --branch feature/pay": ok("[]"),
@@ -717,7 +726,8 @@ describe("a pull request whose CI reports as a commit status", () => {
 
   it("reads the Actions run and the status together", async () => {
     const { runner } = fakeRunner({
-      "gh pr view 12 --json headRefName,headRefOid": prView("feature/pay"),
+      "gh pr view 12 --json headRefName,headRefOid,baseRefName":
+        prView("feature/pay"),
       "gh api --paginate --slurp repos/{owner}/{repo}/commits/c0ffee/status":
         statusPages([red]),
       "gh run list --branch feature/pay": ok('[{"databaseId":77}]'),
@@ -745,7 +755,8 @@ describe("a pull request whose CI reports as a commit status", () => {
 
   it("counts no run errors for an opaque Actions failure beside a status that parsed one", async () => {
     const { runner } = fakeRunner({
-      "gh pr view 12 --json headRefName,headRefOid": prView("feature/pay"),
+      "gh pr view 12 --json headRefName,headRefOid,baseRefName":
+        prView("feature/pay"),
       "gh api --paginate --slurp repos/{owner}/{repo}/commits/c0ffee/status":
         statusPages([red]),
       "gh run list --branch feature/pay": ok('[{"databaseId":77}]'),
@@ -771,7 +782,8 @@ describe("a pull request whose CI reports as a commit status", () => {
       "utf8",
     );
     const { runner } = fakeRunner({
-      "gh pr view 12 --json headRefName,headRefOid": prView("feature/pay"),
+      "gh pr view 12 --json headRefName,headRefOid,baseRefName":
+        prView("feature/pay"),
       "gh api --paginate --slurp repos/{owner}/{repo}/commits/c0ffee/status":
         statusPages([red]),
       "gh run list --branch feature/pay": ok('[{"databaseId":77}]'),
@@ -801,7 +813,8 @@ describe("a pull request whose CI reports as a commit status", () => {
 
   it("exits 1 when the statuses cannot be read", async () => {
     const { runner } = fakeRunner({
-      "gh pr view 12 --json headRefName,headRefOid": prView("feature/pay"),
+      "gh pr view 12 --json headRefName,headRefOid,baseRefName":
+        prView("feature/pay"),
       "gh api --paginate --slurp": {
         code: 1,
         stdout: "",
@@ -815,7 +828,8 @@ describe("a pull request whose CI reports as a commit status", () => {
 
   it("exits 2 on an invalid ci.log_command, before reading the statuses", async () => {
     const { runner, calls } = fakeRunner({
-      "gh pr view 12 --json headRefName,headRefOid": prView("feature/pay"),
+      "gh pr view 12 --json headRefName,headRefOid,baseRefName":
+        prView("feature/pay"),
     });
     const r = await capture(
       ["--pr", "12"],
@@ -835,9 +849,36 @@ describe("a pull request whose CI reports as a commit status", () => {
     expect(calls).toHaveLength(1);
   });
 
+  it("refuses a pull request retargeted while its base's command was read, before running it", async () => {
+    const bases = ["next", "main"];
+    const settled: string[] = [];
+    const runner: Runner = async (cmd) => {
+      expect(cmd.slice(0, 3)).toEqual(["gh", "pr", "view"]);
+      return prView("feature/pay", bases.shift());
+    };
+    const command = logCommand({});
+    const r = await capture(
+      ["--pr", "12"],
+      runner,
+      {},
+      {
+        settings: async (base) => {
+          settled.push(base);
+          return command.logs.settings(base);
+        },
+        read: async () => failed("unexpected", "read"),
+      },
+    );
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("no longer reads as based on next");
+    expect(settled).toEqual(["next"]);
+    expect(command.asked).toEqual([]);
+  });
+
   it("exits 1 when the default branch that sets ci.log_command cannot be read", async () => {
     const { runner } = fakeRunner({
-      "gh pr view 12 --json headRefName,headRefOid": prView("feature/pay"),
+      "gh pr view 12 --json headRefName,headRefOid,baseRefName":
+        prView("feature/pay"),
     });
     const r = await capture(
       ["--pr", "12"],

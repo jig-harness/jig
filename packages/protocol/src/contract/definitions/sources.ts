@@ -102,6 +102,9 @@ export const sources: ContractDocument = {
         assignee: Type.Optional(
           Type.Ref("common.schema.json#/$defs/nullableString"),
         ),
+        assigneeId: Type.Optional(
+          Type.Ref("common.schema.json#/$defs/nullableString"),
+        ),
         priority: Type.Optional(
           OneOf([Type.Integer({ minimum: 0, maximum: 4 }), Type.Null()]),
         ),

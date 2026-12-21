@@ -231,7 +231,7 @@ export async function startClientTestFixture(
       );
       mkdirSync(join(dir, "bin"), { recursive: true });
       const codexBody = makeFakeCodex(version);
-      writeFileSync(join(dir, "bin", "codex"), codexBody, { mode: 0o755 });
+      writeFileSync(join(dir, "bin/codex"), codexBody, { mode: 0o755 });
       writeFileSync(join(dir, "bin", "codex-code-mode-host"), helperBody, {
         mode: 0o755,
       });

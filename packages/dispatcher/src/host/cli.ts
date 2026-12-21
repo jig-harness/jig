@@ -18,9 +18,10 @@ import type { HostPorts } from "./attempt.ts";
 import { type HostConfig, readHostConfig } from "./config.ts";
 import { hostHub } from "./hub.ts";
 import { runHost } from "./loop.ts";
-import { holdAlone, isInUnit, StillRunning } from "./process.ts";
+import { holdAlone, isInUnit, openGroup, StillRunning } from "./process.ts";
 import { hostEffects, type ResumePublication } from "./publication.ts";
-import { openSlot } from "./slot.ts";
+import { CLAUDE_SIGN_IN } from "./runners.ts";
+import { openSlots } from "./slot.ts";
 import { hostUnit, REPLACED } from "./unit.ts";
 
 const COMMANDS = ["run", "pause", "resume", "unit"] as const;
@@ -49,20 +50,18 @@ type Effects = (
   | "finish"
   | "refuses"
   | "over"
+  | "linear"
   | "mergeTick"
   | "mergePrivatePaths"
   | "publicationApproved"
 > & { readonly resume?: ResumePublication };
 
-/** The name of the agent's sign-in in the unit's environment. */
-const SIGN_IN = "CLAUDE_CODE_OAUTH_TOKEN";
-
 /** Take the agent's sign-in out of this process's environment, which git and
  * gh inherit. */
 function takeSignIn(): Record<string, string> {
-  const token = process.env[SIGN_IN];
-  delete process.env[SIGN_IN];
-  return token ? { [SIGN_IN]: token } : {};
+  const token = process.env[CLAUDE_SIGN_IN];
+  delete process.env[CLAUDE_SIGN_IN];
+  return token ? { [CLAUDE_SIGN_IN]: token } : {};
 }
 
 /** Run the loop until the unit stops it. */
@@ -74,6 +73,8 @@ export async function follow(
   const state = openEnrollmentState(config.state, config.instance);
   const digest = measureProgram(import.meta.dir);
   using _alone = holdAlone(join(config.state, `${config.instance}.lock`));
+  // Found out now and not by the first attempt, which it would spend.
+  await openGroup("check")?.clear(clock);
   const hub = hostHub(state, clock);
   const shutdown = new AbortController();
   for (const signal of ["SIGTERM", "SIGINT"] as const)
@@ -82,19 +83,13 @@ export async function follow(
   const isOver = await runHost(
     {
       ...hostEffects,
-      signIn: {
-        ...signIn,
-        ...(hostEffects.mergePrivatePaths
-          ? {
-              JIG_MERGE_PRIVATE_PATHS: JSON.stringify(
-                hostEffects.mergePrivatePaths,
-              ),
-            }
-          : {}),
-      },
+      signIn,
       config,
       hub,
-      slot: openSlot(join(config.state, `${config.instance}.attempt.json`)),
+      slots: openSlots(
+        join(config.state, `${config.instance}.attempts`),
+        join(config.state, `${config.instance}.attempt.json`),
+      ),
       async takeOver() {
         const host = hostLifecycle(state, digest, clock);
         hub.speakAs((await host.restart()).incarnation);

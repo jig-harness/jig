@@ -9,6 +9,31 @@ import type { HarnessRelease } from "./harness.ts";
 
 const EFFORTS = ["low", "medium", "high", "max"] as const;
 type Effort = (typeof EFFORTS)[number];
+/** The kinds of agent, each with the models it runs. The model alone tells the
+ * harness which program to start. */
+const KINDS = {
+  claude: /^claude-[a-z0-9.-]{1,64}$/,
+  codex: /^(?:gpt-|o[0-9]|codex-)[a-z0-9.-]{0,64}$/,
+} as const;
+type Kind = keyof typeof KINDS;
+const isKind = (value: unknown): value is Kind =>
+  typeof value === "string" && Object.hasOwn(KINDS, value);
+const MOST_SLOTS = 200;
+
+/** One agent this host may start: which, how, and how many at once. */
+export interface Runner {
+  readonly name: string;
+  readonly kind: Kind;
+  readonly model: string;
+  readonly effort?: Effort;
+  readonly procedure: string;
+  /** How long one attempt may take. */
+  readonly minutes: number;
+  readonly slots: number;
+  /** Where its sign-in is: a private file for Claude Code, and a directory for
+   * Codex. Without one, either gets the sign-in that the unit names. */
+  readonly signIn?: string;
+}
 
 export interface HostConfig {
   readonly instance: string;
@@ -19,13 +44,11 @@ export interface HostConfig {
   /** Package registries that a repository's setup may reach beside the public
    * ones of its package managers, as `host:port`. */
   readonly registries: Readonly<Record<string, readonly string[]>>;
-  readonly execution: {
-    readonly model: string;
-    readonly effort?: Effort;
-    readonly procedure: string;
-    /** How long one attempt may take. */
-    readonly minutes: number;
-  };
+  /** In the order in which a new attempt takes the first free slot. */
+  readonly runners: readonly Runner[];
+  /** The most attempts this host holds at once, with those whose agent has
+   * ended and whose result is not published yet. */
+  readonly limit: number;
   readonly git: string;
   readonly gh: string;
   /** Where each attempt gets a directory of its own. */
@@ -118,16 +141,17 @@ function readRegistries(
   );
 }
 
-function readExecution(value: unknown): HostConfig["execution"] {
-  const names = ["model", "effort", "procedure", "minutes"];
-  const execution = fields(value, "execution", names);
-  const { minutes } = execution;
-  if (
-    !Number.isInteger(minutes) ||
-    Number(minutes) < 1 ||
-    Number(minutes) > 720
-  )
-    throw invalid('"minutes" is a whole number from 1 to 720');
+/** A whole number from 1 to `most`. */
+function count(from: Fields, name: string, most: number): number {
+  const value = from[name];
+  if (!Number.isInteger(value) || Number(value) < 1 || Number(value) > most)
+    throw invalid(`"${name}" is a whole number from 1 to ${most}`);
+  return Number(value);
+}
+
+const EXECUTION = ["model", "effort", "procedure", "minutes"];
+
+function readExecution(execution: Fields) {
   const effort = EFFORTS.find((name) => name === execution.effort);
   if (execution.effort !== undefined && !effort)
     throw invalid(`"effort" is ${EFFORTS.join(", ")}`);
@@ -140,7 +164,59 @@ function readExecution(value: unknown): HostConfig["execution"] {
       /^[A-Za-z0-9._:/-]{1,128}$/,
       "a procedure's name",
     ),
-    minutes: Number(minutes),
+    minutes: count(execution, "minutes", 720),
+  };
+}
+
+function readRunner(value: unknown): Runner {
+  const allowed = ["name", "kind", "slots", "signIn", ...EXECUTION];
+  const runner = fields(value, "A runner", allowed);
+  const { kind } = runner;
+  if (!isKind(kind))
+    throw invalid(`"kind" is ${Object.keys(KINDS).join(" or ")}`);
+  const execution = readExecution(runner);
+  if (!KINDS[kind].test(execution.model))
+    throw invalid(`${execution.model} is not a model of ${kind}`);
+  return {
+    name: text(
+      runner,
+      "name",
+      /^[a-z0-9][a-z0-9-]{0,31}$/,
+      "a runner's name, in lower case",
+    ),
+    kind,
+    slots: count(runner, "slots", MOST_SLOTS),
+    ...execution,
+    ...(runner.signIn === undefined ? {} : { signIn: path(runner, "signIn") }),
+  };
+}
+
+/** The runners and the limit. `execution` alone is one slot, on Codex for a
+ * model of Codex and else on Claude Code. */
+function readRunners(config: Fields): Pick<HostConfig, "runners" | "limit"> {
+  const { execution, runners: listed, limit } = config;
+  if (listed === undefined) {
+    if (limit !== undefined) throw invalid('"limit" belongs to "runners"');
+    const only = readExecution(fields(execution, "execution", EXECUTION));
+    const kind = KINDS.codex.test(only.model) ? "codex" : "claude";
+    return {
+      runners: [{ name: kind, kind, slots: 1, ...only }],
+      limit: 1,
+    };
+  }
+  if (execution !== undefined)
+    throw invalid('Name "execution" or "runners", and not both');
+  if (!Array.isArray(listed) || listed.length === 0)
+    throw invalid('"runners" is a list of at least one runner');
+  const runners = listed.map(readRunner);
+  if (new Set(runners.map(({ name }) => name)).size !== runners.length)
+    throw invalid("Two runners have the same name");
+  const sum = runners.reduce((all, { slots }) => all + slots, 0);
+  if (sum > MOST_SLOTS)
+    throw invalid(`The runners have more than ${MOST_SLOTS} slots together`);
+  return {
+    runners,
+    limit: limit === undefined ? sum : count(config, "limit", MOST_SLOTS),
   };
 }
 
@@ -152,6 +228,8 @@ export function parseHostConfig(value: unknown): HostConfig {
     "repositories",
     "registries",
     "execution",
+    "runners",
+    "limit",
     "git",
     "gh",
   ]);
@@ -173,7 +251,7 @@ export function parseHostConfig(value: unknown): HostConfig {
     harness: readHarness(config.harness),
     repositories,
     registries: readRegistries(config.registries ?? {}, repositories),
-    execution: readExecution(config.execution),
+    ...readRunners(config),
     git: path(config, "git"),
     gh: path(config, "gh"),
     attempts: join(state, "attempts"),
