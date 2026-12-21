@@ -15,7 +15,7 @@ import { dirname, join, sep } from "node:path";
 import { swallow } from "../../../../plugin/shared/errors.ts";
 import type { Environment } from "../agent-env.ts";
 import { attemptsDir, idOfFile, readAttempt } from "../attempts.ts";
-import { type Place, programDigest, readInstalled } from "../installed.ts";
+import { type Place, readInstalled } from "../installed.ts";
 import type { InstallationRecord, InstalledTool } from "../record.ts";
 import { errorName, ok, type Outcome, refuse } from "../refusal.ts";
 import { now } from "../time.ts";
@@ -30,6 +30,7 @@ import {
   resolveToolClientVersion,
   switchInstallationTool,
   validateClientState,
+  verifyExecutableLayout,
   writeClientState,
 } from "./state.ts";
 import {
@@ -273,6 +274,7 @@ async function commitVerifiedCandidate(
     readonly dir: string;
     readonly program: string;
     readonly programDigest: string;
+    readonly helperDigests?: KeptVersion["helperDigests"] | undefined;
     readonly installedAtMs: number;
     readonly verification: KeptVersion["verification"];
   },
@@ -292,6 +294,9 @@ async function commitVerifiedCandidate(
     programDigest: cand.programDigest,
     installedAtMs: cand.installedAtMs,
     lastActiveAtMs: activatedAt,
+    ...(cand.helperDigests === undefined
+      ? {}
+      : { helperDigests: cand.helperDigests }),
     verification: cand.verification,
   };
   const previous = reconciled.active;
@@ -313,6 +318,9 @@ async function commitVerifiedCandidate(
     program: cand.program,
     programDigest: cand.programDigest,
     version: cand.version,
+    ...(cand.helperDigests === undefined
+      ? {}
+      : { helperDigests: cand.helperDigests }),
   });
   if (!switched.ok) {
     return ok({
@@ -333,6 +341,9 @@ async function commitVerifiedCandidate(
         program: previous.program,
         programDigest: previous.programDigest,
         version: previous.version,
+        ...(previous.helperDigests === undefined
+          ? {}
+          : { helperDigests: previous.helperDigests }),
       });
     }
     return saved;
@@ -700,13 +711,8 @@ function verifyRollbackTarget(
       "dependency-unavailable",
       `rollback target ${target.program} is missing from disk`,
     );
-  const liveDigest = programDigest(target.program, options.tool);
-  if (!liveDigest.ok) return liveDigest;
-  if (liveDigest.value !== target.programDigest)
-    return refuse(
-      "authority-unverified",
-      `rollback target ${target.program} failed digest verification`,
-    );
+  const verifiedLayout = verifyExecutableLayout(options.tool, target);
+  if (!verifiedLayout.ok) return verifiedLayout;
   return ok(target);
 }
 
@@ -738,6 +744,9 @@ export async function rollbackClient(
       program: target.program,
       programDigest: target.programDigest,
       version: target.version,
+      ...(target.helperDigests === undefined
+        ? {}
+        : { helperDigests: target.helperDigests }),
     });
     if (!switched.ok) return switched;
 

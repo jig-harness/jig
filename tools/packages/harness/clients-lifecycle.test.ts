@@ -699,7 +699,14 @@ exit 0
       expect(reply1?.payload.summary).toBe("ran with client 2.1.100");
       await session1.ended();
 
-      // Start Attempt #2 after the switch -> must run v2.1.200!
+      // Prepare v2.1.300, handshake Session #2 while on v2.1.200, then switch to v2.1.300
+      // BEFORE sending Attempt #2's order so session.ts must refresh at the attempt boundary
+      const v3Dir = join(toolVersionsDir(jigHomeDir, "claude-code"), "2.1.300");
+      mkdirSync(v3Dir, { recursive: true, mode: 0o755 });
+      const v3Bin = join(v3Dir, "claude");
+      writeFileSync(v3Bin, makeClaude("2.1.300"), { mode: 0o555 });
+      const v3BinDigest = `sha256:${sha256Hex(readFileSync(v3Bin))}`;
+
       const attempt2 = newAttempt(fx.suite, "boundary-2");
       const session2 = new Dispatcher(
         fx.suite,
@@ -709,6 +716,19 @@ exit 0
       );
       await session2.send(handshake(installed, true));
       expect((await session2.next())?.kind).toBe("harness.handshake");
+
+      const switchedAfterHandshake = await switchInstallationTool(
+        {
+          recordPath: recPath,
+          caller: { cwd: process.cwd(), uid: process.getuid?.() },
+          running: { platform: "linux-x64", executable: rec.harness.path },
+        },
+        "claude-code",
+        { program: v3Bin, programDigest: v3BinDigest, version: "2.1.300" },
+      );
+      expect(switchedAfterHandshake.ok).toBe(true);
+
+      // Send Attempt #2 on the already-handshaked Session #2 -> must refresh and run v2.1.300!
       await session2.send(
         attempt2.order(
           { workId: "w7", attempt: 2 },
@@ -727,7 +747,7 @@ exit 0
       });
       const reply2 = await session2.next();
       expect(reply2?.kind).toBe("conflict.proposed");
-      expect(reply2?.payload.summary).toBe("ran with client 2.1.200");
+      expect(reply2?.payload.summary).toBe("ran with client 2.1.300");
       await session2.ended();
 
       // Both attempts recorded their exact client version in clients/attempts.jsonl
@@ -744,7 +764,7 @@ exit 0
             workId: "w7",
             attempt: 2,
             tool: "claude-code",
-            clientVersion: "2.1.200",
+            clientVersion: "2.1.300",
           }),
         ]),
       );

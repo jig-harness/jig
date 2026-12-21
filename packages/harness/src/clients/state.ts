@@ -27,7 +27,7 @@ import { errorName, ok, type Outcome, refuse } from "../refusal.ts";
 import { parseJson } from "../shape.ts";
 import { exclusiveInstallLock } from "../shared/gc-lock.ts";
 import { now } from "../time.ts";
-import type { ToolId } from "../tools.ts";
+import { isolatedTool, type ToolId } from "../tools.ts";
 import {
   ATTEMPT_CLIENT_SCHEMA,
   type AttemptClientVersion,
@@ -38,6 +38,7 @@ import {
   clientStateRecord,
   clientsDir,
   DEFAULT_PRUNE_DAYS,
+  type HelperDigest,
   type KeptVersion,
   STAGING_PREFIX,
   statePath,
@@ -170,6 +171,53 @@ export function resolveToolClientVersion(
   );
 }
 
+/** Computes SHA-256 digests for every required helper binary beside `program`. */
+export function helperDigestsOf(
+  program: string,
+  toolId: ToolId,
+): Outcome<readonly HelperDigest[]> {
+  const helpers = isolatedTool(toolId)?.helpers ?? [];
+  const binDir = dirname(program);
+  const out: HelperDigest[] = [];
+  for (const name of [...helpers].sort()) {
+    const digest = programDigest(join(binDir, name), toolId);
+    if (!digest.ok) return digest;
+    out.push({ name, digest: digest.value });
+  }
+  return ok(out);
+}
+
+/** Verifies the live main executable AND every recorded helper binary against expected digests. */
+export function verifyExecutableLayout(
+  toolId: ToolId,
+  target: Pick<KeptVersion, "program" | "programDigest" | "helperDigests">,
+): Outcome<void> {
+  const liveDigest = programDigest(target.program, toolId);
+  if (!liveDigest.ok) return liveDigest;
+  if (liveDigest.value !== target.programDigest)
+    return refuse(
+      "authority-unverified",
+      `candidate ${toolId} at ${target.program} failed digest verification`,
+    );
+  const liveHelpers = helperDigestsOf(target.program, toolId);
+  if (!liveHelpers.ok) return liveHelpers;
+  if (target.helperDigests === undefined) return ok(undefined);
+  if (liveHelpers.value.length !== target.helperDigests.length)
+    return refuse(
+      "authority-unverified",
+      `helper layout for ${toolId} at ${target.program} changed`,
+    );
+  for (const expected of target.helperDigests) {
+    const actual = liveHelpers.value.find((h) => h.name === expected.name);
+    if (actual === undefined || actual.digest !== expected.digest)
+      return refuse(
+        "authority-unverified",
+        `helper ${expected.name} for ${toolId} at ${target.program} failed digest verification`,
+      );
+  }
+  return ok(undefined);
+}
+
 /**
  * Atomically switches `toolId` in `installation.json` to `next` under the
  * shared installation lock (`exclusiveInstallLock`), preserving all other
@@ -178,7 +226,10 @@ export function resolveToolClientVersion(
 export async function switchInstallationTool(
   place: Place,
   toolId: ToolId,
-  next: Pick<KeptVersion, "program" | "programDigest" | "version">,
+  next: Pick<
+    KeptVersion,
+    "program" | "programDigest" | "version" | "helperDigests"
+  >,
   installLockRoot?: string,
 ): Promise<
   Outcome<{
@@ -188,13 +239,8 @@ export async function switchInstallationTool(
 > {
   try {
     return await exclusiveInstallLock(async () => {
-      const liveDigest = programDigest(next.program, toolId);
-      if (!liveDigest.ok) return liveDigest;
-      if (liveDigest.value !== next.programDigest)
-        return refuse(
-          "authority-unverified",
-          `candidate ${toolId} at ${next.program} changed before switch`,
-        );
+      const verifiedLayout = verifyExecutableLayout(toolId, next);
+      if (!verifiedLayout.ok) return verifiedLayout;
       const current = readRecord(place.recordPath, place.caller);
       if (!current.ok) return current;
       const previous = current.value.tools.find((t) => t.id === toolId);
@@ -247,6 +293,12 @@ function inferToolVersion(installedTool: InstalledTool): KeptVersion {
     meta?.version ??
     `unmanaged-${digestHex.slice(0, 12)}`;
   const at = now();
+  const helpers =
+    meta?.helperDigests ??
+    (() => {
+      const live = helperDigestsOf(installedTool.program, installedTool.id);
+      return live.ok && live.value.length > 0 ? live.value : undefined;
+    })();
   return {
     version,
     dir: meta?.dir ?? dirname(installedTool.program),
@@ -254,6 +306,7 @@ function inferToolVersion(installedTool: InstalledTool): KeptVersion {
     programDigest: installedTool.programDigest,
     installedAtMs: meta?.installedAtMs ?? at,
     lastActiveAtMs: at,
+    ...(helpers === undefined ? {} : { helperDigests: helpers }),
     verification: meta?.verification ?? {
       algorithm: "sha256",
       checksum: digestHex,

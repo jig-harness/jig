@@ -54,6 +54,12 @@ const verificationRecord = closed(
 );
 export type VerificationRecord = Read<typeof verificationRecord>;
 
+const helperDigestRecord = closed({
+  name: text(/^[A-Za-z0-9._-]{1,64}$/),
+  digest: digestText,
+});
+export type HelperDigest = Read<typeof helperDigestRecord>;
+
 const keptVersionRecord = closed(
   {
     version: versionText,
@@ -63,20 +69,26 @@ const keptVersionRecord = closed(
     installedAtMs: whole(0),
     verification: verificationRecord,
   },
-  { lastActiveAtMs: whole(0) },
+  {
+    lastActiveAtMs: whole(0),
+    helperDigests: listOf(helperDigestRecord, 0, 16),
+  },
 );
 export type KeptVersion = Read<typeof keptVersionRecord>;
 
-export const versionMetadataRecord = closed({
-  schema: literal(CLIENT_METADATA_SCHEMA),
-  tool: oneOf(TOOL_IDS),
-  version: versionText,
-  dir: absPath,
-  program: absPath,
-  programDigest: digestText,
-  installedAtMs: whole(0),
-  verification: verificationRecord,
-});
+export const versionMetadataRecord = closed(
+  {
+    schema: literal(CLIENT_METADATA_SCHEMA),
+    tool: oneOf(TOOL_IDS),
+    version: versionText,
+    dir: absPath,
+    program: absPath,
+    programDigest: digestText,
+    installedAtMs: whole(0),
+    verification: verificationRecord,
+  },
+  { helperDigests: listOf(helperDigestRecord, 0, 16) },
+);
 export type VersionMetadata = Read<typeof versionMetadataRecord>;
 
 const refusedUpdateRecord = closed({

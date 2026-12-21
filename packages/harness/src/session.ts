@@ -105,7 +105,11 @@ async function shakeHands(
   write: WriteFrame,
   place: Place,
 ): Promise<
-  Outcome<{ installed: Installed; isManaged: boolean }> & { replyTo?: string }
+  Outcome<{
+    installed: Installed;
+    asked: Handshake["payload"];
+    isManaged: boolean;
+  }> & { replyTo?: string }
 > {
   const first = messageOf(await inbox.next(HANDSHAKE_MS));
   if (!first.ok) return first;
@@ -133,6 +137,7 @@ async function shakeHands(
   return sent.ok
     ? ok({
         installed: installed.value,
+        asked: first.value.payload,
         isManaged: first.value.payload.managedMode,
       })
     : sent;
@@ -161,9 +166,13 @@ async function converse(
           refuse("invalid-request", "a session has one handshake"),
           order.id,
         );
-  const { installed, isManaged } = shaken.value;
+  const { asked, isManaged } = shaken.value;
+  // Re-read and verify the installation record at the attempt boundary so a
+  // client version switch performed after handshake takes effect cleanly.
+  const refreshed = verifiedSet(asked, place);
+  if (!refreshed.ok) return fail(write, refreshed, order.id);
   const end = await runOrder(order, isManaged, {
-    installed,
+    installed: refreshed.value,
     inbox,
     write,
     root: realpathSync.native(place.caller.cwd),

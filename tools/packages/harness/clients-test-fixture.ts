@@ -1,6 +1,6 @@
 // Scope: shared fake publisher, mock model server, and fake agent candidate
 // builders used by client update lifecycle and hardening tests.
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   chmodSync,
   mkdirSync,
@@ -203,7 +203,7 @@ export async function startClientTestFixture(
     publishAgy(version, mode = "ok", stallFile) {
       const dir = join(
         scratch,
-        `pkg-agy-${version}-${mode}-${Math.random().toString(16).slice(2)}`,
+        `pkg-agy-${version}-${mode}-${randomUUID().slice(0, 8)}`,
       );
       mkdirSync(dir, { recursive: true });
       writeFileSync(
@@ -227,7 +227,7 @@ export async function startClientTestFixture(
     publishCodex(version, helperBody = "#!/bin/sh\nexit 0\n") {
       const dir = join(
         scratch,
-        `pkg-codex-${version}-${Math.random().toString(16).slice(2)}`,
+        `pkg-codex-${version}-${randomUUID().slice(0, 8)}`,
       );
       mkdirSync(join(dir, "bin"), { recursive: true });
       const codexBody = makeFakeCodex(version);

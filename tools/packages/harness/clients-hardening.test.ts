@@ -277,6 +277,15 @@ describe.skipIf(skipsIsolation("client-hardening"))(
           ),
         ).toBe("#!/bin/sh\nexit 0\n");
       }
+      // Rolling back to the tampered canonical directory must be refused by helper digest verification
+      const rollbackTampered = await rollbackClient({
+        home,
+        place,
+        tool: "codex",
+      });
+      expect(rollbackTampered.ok).toBe(false);
+      if (!rollbackTampered.ok)
+        expect(rollbackTampered.code).toBe("authority-unverified");
 
       // 6. Concurrent exclusiveInstallLock contention refuses switchInstallationTool cleanly
       const lockRoot = join(fx.scratch, "install-lock-contention");

@@ -26,9 +26,11 @@ import { type Fields, fields, parseJson } from "../shape.ts";
 import { now } from "../time.ts";
 import { isolatedTool, type ToolId } from "../tools.ts";
 import { fetchBytes, streamDownload } from "./http.ts";
+import { helperDigestsOf } from "./state.ts";
 import {
   CLIENT_METADATA_SCHEMA,
   CLIENT_VERSION_RE,
+  type HelperDigest,
   STAGING_PREFIX,
   toolStagingDir,
   toolVersionsDir,
@@ -101,6 +103,7 @@ interface FetchedCandidate {
   readonly dir: string;
   readonly program: string;
   readonly programDigest: string;
+  readonly helperDigests?: readonly HelperDigest[] | undefined;
   readonly verification: VerificationRecord;
   readonly installedAtMs: number;
 }
@@ -145,6 +148,28 @@ function matchesStagedExecutables(
   return true;
 }
 
+function buildCandidateResult(
+  tool: ToolId,
+  version: string,
+  dir: string,
+  relativeProgram: string,
+  programDigestValue: string,
+  helperDigests: readonly HelperDigest[] | undefined,
+  verification: VerificationRecord,
+  installedAtMs: number,
+): FetchedCandidate {
+  return {
+    tool,
+    version,
+    dir,
+    program: join(dir, relativeProgram),
+    programDigest: programDigestValue,
+    ...(helperDigests === undefined ? {} : { helperDigests }),
+    verification,
+    installedAtMs,
+  };
+}
+
 /** Publishes a staged candidate directory atomically into a new immutable versioned folder. */
 function publishVersionDir(
   home: string,
@@ -163,61 +188,56 @@ function publishVersionDir(
   chmodSync(stagedProgram, 0o555);
   const digest = programDigest(stagedProgram, tool);
   if (!digest.ok) return digest;
+  const helpers = helperDigestsOf(stagedProgram, tool);
+  if (!helpers.ok) return helpers;
+  const helperDigests = helpers.value.length > 0 ? helpers.value : undefined;
   const versionsRoot = toolVersionsDir(home, tool);
   mkdirSync(versionsRoot, { recursive: true, mode: 0o755 });
   const canonical = join(versionsRoot, version);
   const installedAtMs = now();
+  const makeCandidate = (dir: string) =>
+    buildCandidateResult(
+      tool,
+      version,
+      dir,
+      relativeProgram,
+      digest.value,
+      helperDigests,
+      verification,
+      installedAtMs,
+    );
   if (
     existsSync(canonical) &&
     matchesStagedExecutables(canonical, stagedContentDir, relativeProgram, tool)
-  ) {
-    return ok({
-      tool,
-      version,
-      dir: canonical,
-      program: join(canonical, relativeProgram),
-      programDigest: digest.value,
-      verification,
-      installedAtMs,
-    });
-  }
+  )
+    return ok(makeCandidate(canonical));
   const shortHex = hexOf(digest.value).slice(0, 12);
   const targetDir = existsSync(canonical)
     ? `${canonical}-${shortHex}`
     : canonical;
-  const finalProgram = join(targetDir, relativeProgram);
   if (existsSync(targetDir)) {
-    if (
-      matchesStagedExecutables(
-        targetDir,
-        stagedContentDir,
-        relativeProgram,
-        tool,
-      )
-    ) {
-      return ok({
-        tool,
-        version,
-        dir: targetDir,
-        program: finalProgram,
-        programDigest: digest.value,
-        verification,
-        installedAtMs,
-      });
-    }
-    return refuse(
-      "dependency-unavailable",
-      `versioned directory ${targetDir} already exists with different bytes`,
-    );
+    return matchesStagedExecutables(
+      targetDir,
+      stagedContentDir,
+      relativeProgram,
+      tool,
+    )
+      ? ok(makeCandidate(targetDir))
+      : refuse(
+          "dependency-unavailable",
+          `versioned directory ${targetDir} already exists with different bytes`,
+        );
   }
+  const candidate = makeCandidate(targetDir);
   const metadata: VersionMetadata = {
     schema: CLIENT_METADATA_SCHEMA,
     tool,
     version,
-    dir: targetDir,
-    program: finalProgram,
-    programDigest: digest.value,
+    dir: candidate.dir,
+    program: candidate.program,
+    programDigest: candidate.programDigest,
     installedAtMs,
+    ...(helperDigests === undefined ? {} : { helperDigests }),
     verification,
   };
   const metaPath = join(stagedContentDir, "metadata.json");
@@ -228,15 +248,7 @@ function publishVersionDir(
   syncPath(stagedProgram);
   renameSync(stagedContentDir, targetDir);
   syncPath(versionsRoot);
-  return ok({
-    tool,
-    version,
-    dir: targetDir,
-    program: finalProgram,
-    programDigest: digest.value,
-    verification,
-    installedAtMs,
-  });
+  return ok(candidate);
 }
 
 function claudePlatformKey(platform: string): Outcome<string> {
