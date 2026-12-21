@@ -13,7 +13,9 @@ import {
 } from "../core/source-bindings/extension.ts";
 import {
   type ModeRecord,
+  sameTargetRepository,
   serializeModeRecord,
+  type TrackerBinding,
 } from "../core/source-bindings/mode-record.ts";
 import {
   type SourceSubject,
@@ -37,7 +39,7 @@ import {
 } from "./enrollment-records.ts";
 import { inFlight } from "./merge-branch.ts";
 import type { RecoveryMutation } from "./recovered.ts";
-import { canonicalJson, decidedNow } from "./records.ts";
+import { canonicalJson, decidedNow, parseStoredJson } from "./records.ts";
 import type { ExclusiveTarget } from "./work.ts";
 
 const BINDING = "source-binding";
@@ -85,6 +87,8 @@ export interface SourceBindingChange {
   readonly subject: SourceSubject;
   readonly instanceId: string;
   readonly actor: string;
+  /** The repository that a team's issues are worked in, when one is mapped. */
+  readonly trackerBinding?: TrackerBinding | undefined;
 }
 
 /** The namespace a registry would hold the source for: a forge account or a
@@ -176,22 +180,6 @@ function heldBack(
 
 export type HeldSources = (db: Queries, ids: readonly string[]) => boolean;
 
-/** Whether a claim has to wait: another Hub can be seen after the offer. An
- * offer always names the branch that its work goes to. */
-export const heldBranches = (
-  held: HeldSources,
-  db: Queries,
-  targets: readonly { readonly kind: string; readonly id: string }[],
-): boolean =>
-  held(
-    db,
-    targets.flatMap(({ kind, id }) => {
-      if (kind !== "branch") return [];
-      const [instance, repository] = JSON.parse(id) as readonly string[];
-      return [sourceId(instance ?? "", repository ?? "")];
-    }),
-  );
-
 /** The repositories and teams that work on these targets concerns. */
 export const sourceIds = (targets: readonly ExclusiveTarget[]) =>
   targets.map((target) =>
@@ -200,6 +188,21 @@ export const sourceIds = (targets: readonly ExclusiveTarget[]) =>
       target.kind === "branch" ? target.repositoryId : target.workspaceId,
     ),
   );
+
+/** The same of a recorded offer, from its work ID and its stored targets. */
+export function offeredSources(
+  workId: string,
+  targets: readonly { readonly kind: string; readonly id: string }[],
+): readonly string[] {
+  const [, sourceInstanceId = "", namespace = ""] = workId.split(":");
+  const branches = targets
+    .filter(({ kind }) => kind === "branch")
+    .map(({ id }) => {
+      const [forgeId = "", repositoryId = ""] = parseStoredJson(id) as string[];
+      return sourceId(forgeId, repositoryId);
+    });
+  return [sourceId(sourceInstanceId, namespace), ...branches];
+}
 
 /** Whether an offer for these repositories and teams has to wait. The caller asks inside the
  * decision that records the offer, because a source can be removed after it
@@ -394,17 +397,26 @@ export function sourceBindingOperations(
   return {
     /** Bind a source here. The owner's first one records the owner with it. */
     bindSource(input: SourceBindingChange): Promise<Decision> {
-      const { subject, instanceId, actor } = input;
+      const { subject, instanceId, actor, trackerBinding } = input;
       return mutate("directory", [], (db) => {
         const owner = readOwner(db, ownerOf(subject));
         if (owner && !answersFor(owner.record, subject, epoch))
           return refuse("person-required");
-        if (isBound(readBinding(db, subject))) return unchanged;
+        const latest = readBinding(db, subject);
+        // Work of the repository it was bound for may still be open.
+        if (isBound(latest))
+          return sameTargetRepository(
+            latest?.trackerBinding?.targetRepository,
+            trackerBinding?.targetRepository,
+          )
+            ? unchanged
+            : refuse("stale-revision");
         const { nowMs } = decidedNow({ nowMs: 0 }, now);
         if (!owner) keepOwner(db, subject, actor, nowMs);
         keepBinding(db, input, nowMs, () => ({
           mode: "managed",
           pinnedInstanceId: instanceId,
+          ...(trackerBinding ? { trackerBinding } : {}),
         }));
         return changed;
       });

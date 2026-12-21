@@ -309,6 +309,22 @@ itself, and its claims are refused as `grant-stale`: restart it once the Hub has
 started. The restore does not write to a registry, so the
 generation in a source's own record stays as its owner left it.
 
+### Go back to the release before schema 8
+
+The first `provision` of a release with rolling upgrades moves the database to
+schema 8, and the release before it refuses to open that. Take a backup before
+you provision. To go back, stop the Hub and give the older release its schema:
+
+```sh
+bun --no-env-file --no-install main.js provision hub.json --schema 7
+```
+
+This removes the empty tables of rolling upgrades and nothing else, and refuses
+while a Hub serves the database. The older release then starts as before, and
+its `restore` opens the older backup too. Both ways end when you first use
+`rollout add`: from then on the recovery log holds decisions that the older
+release cannot repeat. Go on with this release or a newer one.
+
 ### Walk through Relay
 
 1. Open the dashboard origin in a browser. The auth listener serves Relay
@@ -535,6 +551,87 @@ the first host too are approved on the host. A dashboard merge with
 App. The [two-host suite](../../tools/packages/hub-several-hosts.test.ts)
 covers the choice, a host killed mid-attempt and the follow-ups.
 
+### Rolling upgrades
+
+A rolling upgrade moves the Hub and its hosts to the next release one after the
+other, while the others work. The Hub decides whether, when and in which order,
+and records what each host then runs. It installs nothing: your own commands do
+that. The [design](../../design/hub-rolling-upgrades.md) gives the reasons.
+
+It is off until the configuration names the key that signs your releases. A Hub
+without it stores nothing about releases and answers as before:
+
+```json
+"rollout": {
+  "trustRoots": ["-----BEGIN PUBLIC KEY-----\n...\n-----END PUBLIC KEY-----\n"],
+  "revocationMaxAgeHours": 168
+}
+```
+
+Four signed files describe a release. `sign-release` signs each one, on the
+machine that has the release key and never on the Hub:
+
+```sh
+bun main.js sign-release <manifest|transition|revocation|freshness> <body.json> <key file>
+```
+
+- A **release manifest** lists every package by its digest.
+- A **transition** lists the steps from one release to the next: which packages
+  ran together at each step when they were tested, and which edges between the
+  steps need a drained host or a new Hub.
+- A **revocation** withdraws a release, a package or a transition.
+- A **freshness statement** names every revocation, so that a missing one is
+  noticed. Bring a new one before `revocationMaxAgeHours` have passed.
+
+The commands ask the running Hub, like the others of the administrator:
+
+| Command: `main.js rollout hub.json …` | What it does |
+| --- | --- |
+| `status`, `log` | Show the rollout with the next thing to do, or its last decisions |
+| `add <file>…` | Check signed files and keep all of them, or none |
+| `start <transition> --hours <n> --max-unavailable <n>` | Approve the rollout for that long, with at most that many hosts out |
+| `prepare-hub <step>`, `abort-hub` | Close new claims for ten minutes so that you can replace the Hub, or open them again |
+| `reserve <step> <host>…` | Let these hosts move to the step |
+| `release-host <host>` | Give a reservation up |
+| `pause <reason>`, `resume <reason> --hours <n>` | Stop further moves, or approve them again |
+| `finish`, with `--leave <host>` for one that stays behind | End it, once the Hub and its hosts are at one end |
+
+While a rollout is active:
+
+- A host takes work, renews a lease and writes only with packages that a step
+  lists beside this Hub. A host that has not said what it runs gets no new work,
+  so `start` is refused until each host that is there has said it. What a host
+  says counts from the first `add` on.
+- One host goes to a step first. The Hub watches it for 15 minutes and waits for
+  one job that it completed, and only then lets others follow. Another host must
+  still serve each repository, unless you announce the pause with
+  `--announced-pause`.
+- A reserved host gets its permission, for at most 15 minutes. Where the
+  transition asks for a drained host, as for each new dispatcher, the host first
+  holds no attempt and no write with an open outcome. While the permission lasts
+  the host gets no new work, and `release-host` is refused. What it reports after
+  its next start settles the move. A host that changed its packages without a
+  permission halts the rollout.
+- A Hub that starts with the prepared package, within ten minutes and after a
+  clean stop, goes on at once. Any other start with that package waits out the
+  [quarantine](#opening-recovered-storage). Starts blocked for more than 30
+  seconds halt the rollout.
+- A revocation stops the packages it names with their next request, and halts a
+  rollout that leads to them. A revoked release stops the hosts that run all of
+  it. A revoked transition, or a revoked release at either end of it, stops the
+  hosts that run packages of both.
+- When the transition expires or the last freshness statement gets too old, no
+  new work begins, and hosts that run packages of both releases stop. A newer
+  statement lets them go on at once. After a transition has expired or was
+  revoked, `finish --leave <host>` for each host that stays behind ends the
+  rollout, and work goes on with what runs then. The same ends it after you
+  installed a Hub that no step lists: name every host.
+- Keep `rollout` in the configuration until `finish`. Without it these rules
+  still hold, and the commands that end them are refused.
+
+Afterwards `compatiblePackageDigests` alone says which dispatchers may sign in,
+so `finish` is refused until it names the new ones.
+
 ## Run work on a host
 
 An enrolled host's dispatcher follows the Hub's feed and carries out as many
@@ -684,10 +781,16 @@ agent, with a number of slots:
 | `baseUrl` | The provider's HTTPS base address (required for `opencode`, optional for `claude` against an Anthropic-compatible endpoint, refused for `codex` and `antigravity`). Passed to that runner's harness alone. |
 | `signIn` | Where the runner's sign-in is, as an absolute path. For `claude` without `baseUrl`, a private file like `agent.env`; without it, `agent.env` itself. For `claude` with `baseUrl`, a required `0600` file whose first line holds the provider's API key (passed as `ANTHROPIC_AUTH_TOKEN`, with `ANTHROPIC_BASE_URL` set and `ANTHROPIC_API_KEY` empty). For `codex`, the directory of a sign-in made for this host alone, never your own `~/.codex`; without it, `CODEX_HOME` of the dispatcher's environment. For `antigravity`, a required `0700` directory of the host's own where `agy login` ran (never your own home); with `execution` alone, `JIG_ANTIGRAVITY_HOME` of the dispatcher's environment. For `opencode`, a required `0600` key file outside checkouts whose first line holds the provider's API key, passed as `JIG_OPENCODE_KEY_FILE`. |
 | `slots` | How many agents of this runner may run at once. All runners together have at most 200. |
+| `stages` | Kinds of work this runner serves. Choose from `pickup`, `repair` (check and conflict repair), `followup` and `review` (review-response rounds). Leave out to serve every kind, or `pickup` and `review` for `antigravity`, which takes no other. |
+| `tiers` | Pickup complexity tiers this runner serves. Choose from `simple`, `standard` and `complex`. Leave out to serve every tier. The host reads the same route as do-item from the offered commit. An unreadable route uses `complex`. |
+| `weight` | Relative share of eligible launches. When any runner names a weight, omitted weights count as 1. A weight of 0 holds the runner out, and at least one runner needs more. |
+| `stageCaps` | Maximum occupied slots for each named stage, for example `{"repair": 2}`. Other stages can use the runner's remaining slots. |
 | `limit` | How many attempts the host holds at once, all runners together. Without it, the sum of the slots. |
 
-A new attempt takes the first runner in the list that has a free slot and can
-work. A later attempt of the same work chooses again, and so does each [repair
+A new attempt takes the next eligible runner by weight, or in list order when
+no runner names a weight. The host keeps the weighted turn across restarts.
+Work and the host journal give the reason for the choice, and why no runner takes
+an offer. A later attempt of the same work chooses again, and so does each [repair
 round](#repair-the-pull-request) of its pull request, so they may run on another
 runner. The host looks again at the offers beyond the slots as soon as a slot is
 free. An offer ends after ten minutes. The Hub then replaces the offer of an
@@ -696,7 +799,8 @@ waiting. An issue that you offered with `dispatch` needs the command again.
 
 **To choose the runner of one issue**, give the issue the label `runner:<name>`
 before you dispatch it. Then it waits for that runner. The host does not claim an
-issue that names two runners, or one it does not have.
+issue that names two runners, one it does not have, or one held out by its stage,
+tier or weight.
 
 **A runner that cannot work is skipped**: one whose account has reached its
 limit, until the time the limit ends, and one whose sign-in failed, until the
@@ -1524,9 +1628,11 @@ bun main.js bind-source hub.json list
 ```
 
 The Hub reads the source within half a minute, without a restart. A second
-`bind` changes nothing. `list` shows each configured source: `served`,
-`not-bound`, `restore-unconfirmed`, `another-hub`, `registry-required` or why a
-registry gave no answer, and whether
+`bind` changes nothing. A team that `teamRepositories` maps to a repository is
+bound for that repository. When you map it to another one, the Hub stops working
+the team until you `remove` the binding and `bind` it again. `list` shows each
+configured source: `served`, `not-bound`, `restore-unconfirmed`, `another-hub`,
+`registry-required` or why a registry gave no answer, and whether
 the binding is in the `hub` or in a `registry`.
 
 `bind-source hub.json remove example-owner/sample` ends a binding. It is refused
@@ -1586,7 +1692,7 @@ place decides, also when a step fails:
    Only this command reads it, never the running Hub:
 
    ```sh
-   bun main.js bind-source hub.json to-registry example-owner --token-file writer-token
+   bun main.js bind-source hub.json to-registry example-owner --registry-token writer-token
    ```
 
    The Hub works the sources again a few seconds later. Every version arrives in one
@@ -1633,6 +1739,9 @@ deciding until you remove its entry from `registries` and restart the Hub, so do
 that next, and change nothing in the registry meanwhile: what the Hub has not
 read before it stops, it cannot know afterwards. The records in the registry stay as they are.
 
+While the Hub is stopped, `bind-source` can also change the bindings of Linear
+teams [in the registry itself](#binding-and-checking-linear-teams-in-a-registry).
+
 - **`registries`** takes the entries of the
   [registry configuration](src/core/source-bindings/README.md#the-github-registry).
   An owner that has no entry, and no binding in the Hub's store, is bound by the
@@ -1670,6 +1779,49 @@ it has several rulesets. So the Hub reuses a served answer for 16 seconds per
 configured source, and for at least a minute. A source that moves to another Hub
 can be served that much longer. A verification that found a source outside
 this Hub is reused for five seconds. An outage is never kept as an answer.
+
+#### Binding and checking Linear teams in a registry
+
+Without a registry, [one command](#binding-a-source) binds a team in the running
+Hub, and the commands below do not apply. When a named registry holds the Linear
+organization, `bind-source` inspects and manages its team bindings in that
+registry, using the Linear read token alone (it never
+reads a Linear write key and never sends Linear mutations):
+
+```sh
+# Set these to the team key or UUID, target repository, and registry token file.
+team=ENG
+repository=example-owner/example-repository
+registry_token_file=/run/secrets/registry-writer.token
+
+# Check the current Linear workspace without writing.
+bun --no-env-file --no-install main.js bind-source hub.json check "$team" "$repository" --publisher publisher.json
+
+# Preview the binding change.
+bun --no-env-file --no-install main.js bind-source hub.json bind "$team" "$repository" --publisher publisher.json --registry-token "$registry_token_file" --dry-run
+
+# Drain work and stop the Hub and dispatcher before activating or removing a binding.
+bun --no-env-file --no-install main.js bind-source hub.json bind "$team" "$repository" --publisher publisher.json --registry-token "$registry_token_file" --drained
+bun --no-env-file --no-install main.js bind-source hub.json list
+bun --no-env-file --no-install main.js bind-source hub.json remove "$team" --registry-token "$registry_token_file" --drained
+```
+
+With `--publisher`, `--registry-token`, `--dry-run` or `--drained`, and for
+`check`, the command only ever works on the registry. `list` shows the
+registry's records when a named registry holds every configured source, and
+otherwise asks the running Hub.
+
+`check` lists current Linear matches, exclusions, and possible dispatcher
+claim refusals. The running Hub also checks stops, holds, running work, limits,
+and host readiness, so it may offer fewer issues. With `--json`, see
+`linearMatches`, `linearExclusions`, and `hubOfferLimitations`.
+
+`bind` pins the target repository by stable ID and records the Linear team's key
+and name. The Hub refuses a binding whose repository mapping changed, and
+`bind` and `check` report renamed or archived teams. `bind` and `remove` are
+idempotent when nothing drifted. They select each registry owner's credential
+and use a conditional ref swap. A mid-flight kill leaves either the old or the
+new binding intact.
 
 ### Recovering GitHub deliveries
 

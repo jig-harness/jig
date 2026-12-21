@@ -32,7 +32,7 @@ import type { DriveRound } from "../drives/round.ts";
 import { roundHeld, roundRuns, roundStands } from "./drive-rounds.ts";
 import { type Followup, followupStands, issueControls } from "./followup.ts";
 import { retrySlotObstacle } from "./retry.ts";
-import { type HeldSources, heldBranches } from "./source-bindings.ts";
+import { type HeldSources, offeredSources } from "./source-bindings.ts";
 import { offerEvidenceMatches, pickupBlocked } from "./source-reads.ts";
 import {
   type ClaimedTrackerFields,
@@ -507,9 +507,12 @@ export function decideWorkClaim(
   const offer = getOffer(tx, input.offerId);
   if (!offer) return refuse("work-unavailable");
   const body = decodeOffer(offer.payload);
+  // An offer outlives the quarantine of a restore, so one from before it waits
+  // for the operator's confirmation, as a new one does.
+  if (held(tx, offeredSources(offer.work_id, body.targets)))
+    return refuse("work-unavailable");
   if (body.inputs.some(({ partition }) => !readHead(tx, partition)))
     return refuse("missing-partition");
-  if (heldBranches(held, tx, body.targets)) return refuse("work-unavailable");
   if (body.automatic && pickupBlocked(tx, body.inputs))
     return refuse("stale-evidence");
   // The pull request of an earlier attempt may have been merged since.

@@ -433,6 +433,35 @@ test("an offer decided after the binding ended is refused, whatever was found be
   expect(await hub.hub.removeSource(change)).toMatchObject({ ok: false });
 });
 
+test("an offer from before a restore cannot be claimed until its owner is confirmed", async () => {
+  await using offers = await openOffers();
+  const { hub, feed, dispatch } = offers;
+  await offers.join();
+  const subject = {
+    kind: "repository",
+    forgeId: FORGE,
+    ownerId: "9001",
+    repoId: String(REPO_ID),
+  } as const;
+  const change = { subject, instanceId: "hub", actor: "operator" };
+  expect((await hub.hub.bindSource(change)).ok).toBe(true);
+  await dispatch();
+  const served = await feed.poll(null);
+  // The offer outlives the quarantine of a restore, which is shorter.
+  storeWork(hub, (db) => {
+    db.run(
+      "UPDATE event_record SET body=json_set(body,'$.recoveryEpoch',?) WHERE family='source-owner'",
+      [hub.hub.fence.recoveryEpoch - 1],
+    );
+  });
+  expect(await claim(offers, served)).toEqual({
+    ok: false,
+    code: "work-unavailable",
+  });
+  expect((await hub.hub.confirmSourceOwner(subject, "operator")).ok).toBe(true);
+  expect(await claim(offers, served)).toMatchObject({ ok: true });
+});
+
 test("a clock that went back gives a removal that a registry accepts", async () => {
   using scratch = enrollmentScratch();
   await using hub = await openWork(scratch);

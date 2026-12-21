@@ -119,8 +119,8 @@ export const RESTORE_FAULTS: Record<
     replacements: [
       {
         file: RECOVER,
-        find: 'if (options.reason === "restore" || fresh) {',
-        replace: "if (fresh) {",
+        find: 'options.reason === "restore" ||\n      fresh ||',
+        replace: "fresh ||",
       },
     ],
     note: "a restore moves the fence and writes no quarantine",

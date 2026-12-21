@@ -15,6 +15,7 @@ import {
   objectFields,
   orgDefaultObjectProblem,
   type Parsed,
+  sameTrackerBinding,
   serializeModeRecord,
   serializeOrgDefault,
 } from "./mode-record.ts";
@@ -292,6 +293,8 @@ function subjectRecordRulesProblem(
   commitHeight: number,
   createdAtMs: number,
 ): string | null {
+  if (path.startsWith("repos/") && record.trackerBinding !== undefined)
+    return `subject ${path} is a repository record carrying a trackerBinding`;
   const drainProblem = subjectDrainRulesProblem(path, record, everManaged);
   if (drainProblem !== null) return drainProblem;
   if (
@@ -541,13 +544,14 @@ function checkChangedSubject(
     );
   const identityChanged =
     next.record.mode !== prev.record.mode ||
-    next.record.pinnedInstanceId !== prev.record.pinnedInstanceId;
+    next.record.pinnedInstanceId !== prev.record.pinnedInstanceId ||
+    !sameTrackerBinding(prev.record.trackerBinding, next.record.trackerBinding);
   if (
     identityChanged &&
     next.record.authorityGeneration <= prev.record.authorityGeneration
   )
     refuse(
-      `checkpoint-disputed: checkpoint ${nextSeq} changes mode or pinned instance of ${path} without a higher generation`,
+      `checkpoint-disputed: checkpoint ${nextSeq} changes mode, pinned instance or tracker binding of ${path} without a higher generation`,
     );
   if (next.record.updatedAtMs < prev.record.updatedAtMs)
     refuse(

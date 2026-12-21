@@ -5,6 +5,7 @@
 import { Database } from "bun:sqlite";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { administrationSocket } from "../../packages/hub/src/program/administration-channel.ts";
 import { isRefusal } from "../../packages/hub/src/core/source-bindings/refusals.ts";
 import { createSourceBindings } from "../../packages/hub/src/core/source-bindings/service.ts";
 import type { SourceSubject } from "../../packages/hub/src/core/source-bindings/subjects.ts";
@@ -299,6 +300,19 @@ async function bind(
     const bound = await bindings.activate(subject, {
       instanceId,
       unresolvedSends: 0,
+      ...(subject.kind === "tracker"
+        ? {
+            trackerBinding: {
+              targetRepository: {
+                forgeId: LOCATION.forgeId,
+                ownerId: LOCATION.ownerId,
+                repoId: String(REPO_ID),
+              },
+              namespaceKey: "ENG",
+              namespaceName: "Engineering",
+            },
+          }
+        : {}),
     });
     if (isRefusal(bound)) throw new HubFixtureError(bound.reason);
   }
@@ -481,4 +495,27 @@ export async function until<Value>(
       throw new HubFixtureError(`timed out waiting for ${what}`);
     await Bun.sleep(50);
   }
+}
+
+/** What the running Hub answers. The command line reads a named registry itself. */
+export async function runningList(databasePath: string) {
+  const answer = await fetch("http://administration/", {
+    unix: administrationSocket(databasePath),
+    method: "POST",
+    body: JSON.stringify({
+      command: "bind-source-list",
+      instanceId: "hub",
+      actor: "operator",
+    }),
+  });
+  return (
+    (await answer.json()) as {
+      value: {
+        source: string;
+        state: string;
+        bindings: string;
+        otherHub?: string;
+      }[];
+    }
+  ).value;
 }

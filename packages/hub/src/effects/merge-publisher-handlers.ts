@@ -1,9 +1,20 @@
 import { isPublisherMergeRequest } from "@jig/protocol/contract";
 import { type IdentityContext, secretHash } from "../identity/context.ts";
 import { reply } from "../identity/joins.ts";
-import { isRefusalCode, RequestRefusal } from "../server/refusal.ts";
+import {
+  isRefusalCode,
+  type RefusalCode,
+  RequestRefusal,
+} from "../server/refusal.ts";
 import type { HubHandler } from "../server/types.ts";
 import type { MergeOptions } from "../work/merge-handlers.ts";
+
+/** A storage refusal by its name on the wire. */
+function wireCode(code: string): RefusalCode {
+  if (code === "busy") return "hub-busy";
+  if (code === "combination-refused") return "version-incompatible";
+  return isRefusalCode(code) ? code : "internal-defect";
+}
 
 export function mergePublisherHandler(
   context: IdentityContext,
@@ -46,14 +57,7 @@ export function mergePublisherHandler(
       ...options,
       random: () => random(16).toString("hex"),
     });
-    if (!result.ok)
-      throw new RequestRefusal(
-        result.code === "busy"
-          ? "hub-busy"
-          : isRefusalCode(result.code)
-            ? result.code
-            : "internal-defect",
-      );
+    if (!result.ok) throw new RequestRefusal(wireCode(result.code));
     if (!result.payload) throw new RequestRefusal("internal-defect");
     return reply(context, message, "merge.send.reply", result.payload);
   };

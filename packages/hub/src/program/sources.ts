@@ -85,6 +85,7 @@ import {
   readToken,
   type SourcesConfig,
   type SourceSecrets,
+  targetRepositoryOf,
 } from "./sources-config.ts";
 
 export interface SourceIntakeOptions {
@@ -377,7 +378,9 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
   );
   const apiOf: ApiOf = (ownerId) => registry(ownerId).api;
   const registries = registriesOf(config, apiOf, nowMs);
-  const sources = configuredSubjects(config).map(configuredSource);
+  const sources = configuredSubjects(config).map((subject) =>
+    configuredSource(subject, targetRepositoryOf(config, subject)),
+  );
   /** The store has to know when a named registry has gone its own way. */
   const noteRegistry = async (binding: VerifiedBinding) =>
     !inNamedRegistry(config, binding.subject) ||

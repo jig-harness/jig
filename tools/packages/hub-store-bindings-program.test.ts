@@ -18,6 +18,7 @@ import {
   sourcesConfig,
   teamDelivery,
   until,
+  runningList,
 } from "./hub-sources-fixture.ts";
 import { LOCATION } from "./source-bindings/github-registry.ts";
 
@@ -343,7 +344,7 @@ test("a registry that is named, or that the owner keeps, is never passed over fo
     // The store holds a binding now. The registry decides all the same.
     await serve(async ({ host }) => {
       const administer = enrollment(host).administer;
-      expect(await administer(["bind-source", "list"])).toEqual([
+      expect(await runningList(databasePath)).toEqual([
         { source: REPO, state: "served", bindings: "registry" },
         { source: TEAM, state: "served", bindings: "registry" },
       ]);
@@ -353,16 +354,17 @@ test("a registry that is named, or that the owner keeps, is never passed over fo
         );
     }, withSources(named));
     await apis.moveRepository();
-    await serve(async ({ host }) => {
-      expect(
-        await enrollment(host).administer(["bind-source", "list"]),
-      ).toMatchObject([{ state: "not-bound" }, { state: "served" }]);
+    await serve(async () => {
+      expect(await runningList(databasePath)).toMatchObject([
+        { state: "not-bound" },
+        { state: "served" },
+      ]);
     }, withSources(named));
 
     apis.state.registry = () =>
       Promise.resolve(new Response("unavailable", { status: 503 }));
-    await serve(async ({ host, webhooks }) => {
-      const list = await enrollment(host).administer(["bind-source", "list"]);
+    await serve(async ({ webhooks }) => {
+      const list = await runningList(databasePath);
       expect(list).toMatchObject([
         { state: expect.stringContaining("authority-unverified") },
         { state: expect.stringContaining("authority-unverified") },
@@ -373,12 +375,9 @@ test("a registry that is named, or that the owner keeps, is never passed over fo
     }, withSources(named));
     apis.state.registry = () =>
       Promise.resolve(Response.json({ message: "Not Found" }, { status: 404 }));
-    await serve(async ({ host }) => {
-      const [repository] = await enrollment(host).administer([
-        "bind-source",
-        "list",
-      ]);
-      expect(repository.state).toContain("authority-unverified");
+    await serve(async () => {
+      const [repository] = await runningList(databasePath);
+      expect(repository?.state).toContain("authority-unverified");
     }, withSources(named));
     expect(partitions(databasePath)).toContain(REPO_PARTITION);
   });
@@ -417,5 +416,65 @@ test("a binding is removed once its work has ended, and can be made again", asyn
       },
       { ...apis.start, overrides },
     );
+  });
+}, 60_000);
+
+test("a team bound without a registry works for the repository it is mapped to, and for no other", async () => {
+  await withProgram(async (program) => {
+    const { cwd, config, clock, run, serve, enrollment } = program;
+    await using apis = await openSources(config.instanceId);
+    apis.state.rest = absent;
+    const alone = withoutRegistry(cwd);
+    const [first] = alone.github.repositories;
+    const mappedTo = (repositoryId: string) => ({
+      ...apis.start,
+      overrides: {
+        ...logIn(config),
+        sources: {
+          ...alone,
+          github: {
+            ...alone.github,
+            repositories: [
+              first,
+              { ...first, name: "other", repositoryId: "1002" },
+            ],
+          },
+          linear: {
+            ...alone.linear,
+            teamRepositories: { [TEAM]: repositoryId },
+          },
+        },
+      },
+    });
+    const team = async (state: string) =>
+      expect(await runningList(config.databasePath)).toContainEqual({
+        source: TEAM,
+        state,
+        bindings: "hub",
+      });
+    run("provision", mappedTo("1001").overrides);
+    clock.set(-HOLD_MS);
+    await serve(async ({ host }) => {
+      const bindSource = (args: string[], code?: number) =>
+        enrollment(host).administer(["bind-source", ...args], code);
+      expect(await bindSource(["bind", TEAM])).toMatchObject({
+        state: "served",
+      });
+      await team("served");
+      // An option of the registry's commands never writes to the store.
+      expect(await bindSource(["remove", REPO, "--drained"], 1)).not.toContain(
+        "not-bound",
+      );
+    }, mappedTo("1001"));
+
+    await serve(async ({ host }) => {
+      const bindSource = (args: string[], code?: number) =>
+        enrollment(host).administer(["bind-source", ...args], code);
+      await team("not-bound");
+      expect(await bindSource(["bind", TEAM], 1)).toStartWith("target-changed");
+      await bindSource(["remove", TEAM]);
+      await bindSource(["bind", TEAM]);
+      await team("served");
+    }, mappedTo("1002"));
   });
 }, 60_000);

@@ -10,6 +10,7 @@ import { type Answer, carryOver } from "./carry-over.ts";
 import { readConfig } from "./config.ts";
 import { checked, diagnostic, Refusal } from "./failure.ts";
 import type { CarryOver } from "./registry-moves.ts";
+import { ROLLOUT_OPTIONS, rolloutMessage } from "./rollout-cli.ts";
 
 const COMMANDS = [
   "joins",
@@ -23,6 +24,7 @@ const COMMANDS = [
   "dispatch",
   "resolve-effect",
   "bind-source",
+  "rollout",
 ] as const;
 type Command = (typeof COMMANDS)[number];
 
@@ -55,8 +57,11 @@ function readArguments(args: string[]) {
       checked: { type: "string" },
       sender: { type: "string" },
       destination: { type: "string" },
-      "token-file": { type: "string" },
+      "registry-token": { type: "string" },
       "without-outside-check": { type: "boolean" },
+      // The answer is JSON in any case.
+      json: { type: "boolean" },
+      ...ROLLOUT_OPTIONS,
     },
   });
 }
@@ -138,11 +143,11 @@ const messages: Record<
           undefined,
           "expected bind-source <configuration> list, or bind or remove with a repository or team, or confirm, to-registry or from-registry with an owner",
         );
-      if ((verb === "to-registry") !== (values["token-file"] !== undefined))
+      if ((verb === "to-registry") !== (values["registry-token"] !== undefined))
         throw new Refusal(
           "invalid-configuration",
           undefined,
-          "to-registry, and no other command, needs --token-file with a token that may write to the registry",
+          "to-registry, and no other command, needs --registry-token with a token that may write to the registry",
         );
       return {
         command: `bind-source-${verb}`,
@@ -164,6 +169,7 @@ const messages: Record<
       destination: values.destination,
     }),
   },
+  rollout: { takes: [1, 201], message: rolloutMessage },
 };
 
 /** The message one command line stands for. */
@@ -175,7 +181,7 @@ function commandMessage(command: Command, args: string[]) {
     throw new Refusal("invalid-configuration");
   return {
     message: message(values, positionals),
-    tokenFile: values["token-file"],
+    tokenFile: values["registry-token"],
   };
 }
 

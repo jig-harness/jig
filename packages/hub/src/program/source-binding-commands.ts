@@ -20,6 +20,7 @@ import {
   configuredSubjects,
   inNamedRegistry,
   type SourcesConfig,
+  targetRepositoryOf,
 } from "./sources-config.ts";
 
 interface NamedSource {
@@ -172,9 +173,9 @@ export function createSourceBindingCommands(options: SourceBindingOptions) {
         ? [ANOTHER_HUB, anotherHubHint(named.owner, otherHub)]
         : [UNCONFIRMED, confirmHint(named.owner)];
     },
-    "stale-revision": ({ owner }) => [
-      "registry-disagrees",
-      `the registry holds another history of a source of ${owner}. Nothing was changed`,
+    "stale-revision": ({ source }) => [
+      "target-changed",
+      `${source} was bound for another repository than the configuration maps it to now. Remove the binding, then bind it again`,
     ],
     "not-found": ({ source }) => ["not-bound", `${source} is not bound here`],
     "exclusive-target-conflict": ({ source }) => [
@@ -183,13 +184,23 @@ export function createSourceBindingCommands(options: SourceBindingOptions) {
     ],
   };
 
+  /** What a store that takes in a registry's versions refuses by the same code. */
+  const DISAGREES: typeof REFUSED = {
+    ...REFUSED,
+    "stale-revision": ({ owner }) => [
+      "registry-disagrees",
+      `the registry holds another history of a source of ${owner}. Nothing was changed`,
+    ],
+  };
+
   async function decided(
     named: NamedSource,
     decision: ReturnType<RecoveredHubStorage["bindSource"]>,
+    refused = REFUSED,
   ) {
     const outcome = await decision;
     if (outcome.ok) return onChange();
-    const [code, reason] = REFUSED[outcome.code]?.(named) ?? [
+    const [code, reason] = refused[outcome.code]?.(named) ?? [
       outcome.code,
       "the Hub could not record this now",
     ];
@@ -233,14 +244,24 @@ export function createSourceBindingCommands(options: SourceBindingOptions) {
     ...createRegistryMoves({
       ...options,
       sources,
-      decided,
+      decided: (named, decision) => decided(named, decision, DISAGREES),
     }),
     async bind(name: string, actor: string) {
       const named = sourceOf(name);
       const isFirst = !stored(named);
       if (isFirst) await requireNoRegistry(named);
       const { subject } = named;
-      await decided(named, storage.bindSource({ subject, instanceId, actor }));
+      const targetRepository = targetRepositoryOf(config, subject);
+      // This Hub does not look the team up, so its ID stands for its name.
+      const trackerBinding = targetRepository && {
+        targetRepository,
+        namespaceKey: named.source,
+        namespaceName: named.source,
+      };
+      await decided(
+        named,
+        storage.bindSource({ subject, instanceId, actor, trackerBinding }),
+      );
       return isFirst && subject.kind === "repository"
         ? { ...now(named), note: unseenRegistry(named) }
         : now(named);

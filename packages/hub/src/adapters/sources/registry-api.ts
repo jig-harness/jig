@@ -63,7 +63,7 @@ const CLASS: Readonly<Record<string, string>> = {
 
 /** The next page a `Link` header names: null after the last one, undefined when
  * the header names one that is not on GitHub's own API. */
-function nextPage(headers: Headers): string | null | undefined {
+export function nextPage(headers: Headers): string | null | undefined {
   const next = (headers.get("link") ?? "")
     .split(",")
     .find((link) => link.includes('rel="next"'));

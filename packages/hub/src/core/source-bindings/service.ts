@@ -19,7 +19,12 @@ import { applyCheckpoint } from "./checkpoint-writer.ts";
 import { extendRegistry, type SourceHistory } from "./extension.ts";
 import type { GitRefStore } from "./git-ref-store.ts";
 import { Continuity } from "./history.ts";
-import { isCount, type ModeRecord } from "./mode-record.ts";
+import {
+  isCount,
+  type ModeRecord,
+  type TrackerBinding,
+  trackerBindingProblem,
+} from "./mode-record.ts";
 import {
   affectedSubjects,
   decidePublication,
@@ -84,6 +89,17 @@ function requireCount(label: string, value: unknown): void {
     refuse(`invalid-input: ${label} is not a safe integer >= 0`);
 }
 
+function requireTrackerBinding(
+  subject: SourceSubject,
+  trackerBinding: TrackerBinding | undefined,
+): void {
+  if (trackerBinding === undefined) return;
+  if (subject.kind !== "tracker")
+    refuse("invalid-input: only a tracker subject may carry a trackerBinding");
+  const problem = trackerBindingProblem(trackerBinding);
+  if (problem !== null) refuse(`invalid-input: trackerBinding ${problem}`);
+}
+
 function activate(
   registry: Registry,
   subject: SourceSubject,
@@ -93,6 +109,7 @@ function activate(
   requireId("the instance", input.instanceId);
   if (input.authorityGeneration !== undefined)
     requireCount("the requested generation", input.authorityGeneration);
+  requireTrackerBinding(subject, input.trackerBinding);
   return applyChange(registry, subject, activation(input));
 }
 
@@ -109,6 +126,7 @@ function moveBinding(
   requireId("the current instance", input.fromInstanceId);
   requireId("the new instance", input.toInstanceId);
   requireCount("the expected generation", input.expectedGeneration);
+  requireTrackerBinding(subject, input.trackerBinding);
   return applyChange(registry, subject, transfer(input));
 }
 

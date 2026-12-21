@@ -8,6 +8,7 @@ import {
   refuse,
   type StorageRefusal,
 } from "./connection.ts";
+import { combinationProblem } from "./rollout-gate.ts";
 import {
   canonicalJson,
   type CheckedHost,
@@ -128,12 +129,16 @@ export function checkedGenerationAndGrant(
   );
 }
 
+/** What stops this host from taking work (`start`) or from writing for work it
+ * has (`continue`). */
 export function workAdmissionRefusal(
   db: Queries,
   input: CheckedHost & { readonly authorityGeneration: number },
+  act: "start" | "continue",
 ) {
   if (!checkedGenerationAndGrant(db, input)) return grantStale;
   if (quarantined(db, input.nowMs)) return refuse("quarantine-active");
+  if (combinationProblem(db, input, act)) return refuse("combination-refused");
   return undefined;
 }
 
@@ -141,8 +146,9 @@ export function checkWorkReplay(
   db: Queries,
   input: CheckedHost & { readonly authorityGeneration: number },
   identity: ReplayIdentity,
+  act: "start" | "continue",
 ) {
-  const refusal = workAdmissionRefusal(db, input);
+  const refusal = workAdmissionRefusal(db, input, act);
   if (refusal) return refusal;
   const replay = checkReplay(db, identity, "work");
   if (replay.kind === "conflict") return conflict("key-reused");

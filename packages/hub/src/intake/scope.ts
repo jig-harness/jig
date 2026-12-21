@@ -2,7 +2,10 @@
 // from the verified source bindings (OP-ID-11) and nothing else.
 import { isRefusal } from "../core/source-bindings/refusals.ts";
 import type { VerifiedBinding } from "../core/source-bindings/binding.ts";
-import type { ModeRecord } from "../core/source-bindings/mode-record.ts";
+import type {
+  ModeRecord,
+  TrackerBinding,
+} from "../core/source-bindings/mode-record.ts";
 import { NO_REGISTRY } from "../core/source-bindings/registry-location.ts";
 import type { SourceBindings } from "../core/source-bindings/service.ts";
 import {
@@ -21,6 +24,7 @@ export type ScopeAnswer =
       readonly kind: "served";
       readonly authorityGeneration: number;
       readonly bindings?: BindingPlace;
+      readonly trackerBinding?: TrackerBinding;
     }
   /** A verified answer says it does not. */
   | { readonly kind: "outside"; readonly bindings?: BindingPlace }
@@ -38,13 +42,15 @@ const OUTSIDE = { kind: "outside" } as const satisfies ScopeAnswer;
 const unavailable = (cause: string) =>
   ({ kind: "unavailable", cause }) as const satisfies ScopeAnswer;
 
+type StoredRecord = Pick<
+  ModeRecord,
+  "mode" | "pinnedInstanceId" | "authorityGeneration" | "trackerBinding"
+>;
+
 /** What one record says of its source. Only a managed binding pinned to this
  * instance serves it. */
 const answerOf = (
-  record:
-    | Pick<VerifiedBinding, "mode" | "authorityGeneration">
-    | Pick<ModeRecord, "mode" | "authorityGeneration" | "pinnedInstanceId">
-    | undefined,
+  record: VerifiedBinding | StoredRecord | undefined,
   instanceId: string,
   bindings: BindingPlace,
 ): ScopeAnswer =>
@@ -55,6 +61,9 @@ const answerOf = (
         kind: "served",
         authorityGeneration: record.authorityGeneration,
         bindings,
+        ...(record.trackerBinding === undefined
+          ? {}
+          : { trackerBinding: record.trackerBinding }),
       }
     : { kind: "outside", bindings };
 
@@ -98,9 +107,7 @@ export type StoredScope = (subject: SourceSubject) =>
       readonly confirmed: boolean;
       readonly inRegistry?: boolean;
       readonly otherHub?: string;
-      readonly record:
-        | Pick<ModeRecord, "mode" | "pinnedInstanceId" | "authorityGeneration">
-        | undefined;
+      readonly record: StoredRecord | undefined;
     }
   | undefined;
 

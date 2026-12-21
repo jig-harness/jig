@@ -157,7 +157,7 @@ export function claimOperations(
         (tx, opId) => {
           const input = decidedNow(request, now);
           const { nowMs } = input;
-          const checked = checkWorkReplay(tx, input, identity);
+          const checked = checkWorkReplay(tx, input, identity, "start");
           if (!checked.ok) return checked;
           if (checked.replay.kind === "prior")
             return replayClaim(tx, input, checked.replay.outcome);

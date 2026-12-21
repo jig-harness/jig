@@ -26,12 +26,23 @@ import {
   TRACKER,
 } from "./fixtures.ts";
 
+/** A team as a Hub binds it that does not look at its name. */
+const TEAM_BINDING = {
+  targetRepository: { forgeId: "github.com", ownerId: "9001", repoId: "4001" },
+  namespaceKey: "team-1",
+  namespaceName: "team-1",
+};
+
 /** What another registry holds after `hub-a` bound, removed and bound again. */
 async function kept(subject: SourceSubject): Promise<SourceHistory> {
   const clock = manualClock();
   const bindings = service(await seededStore(), clock);
   const bind = () =>
-    bindings.activate(subject, { instanceId: "hub-a", unresolvedSends: 0 });
+    bindings.activate(subject, {
+      instanceId: "hub-a",
+      unresolvedSends: 0,
+      ...(subject.kind === "tracker" ? { trackerBinding: TEAM_BINDING } : {}),
+    });
   await bind();
   clock.advance(10);
   await bindings.remove(subject, {
@@ -85,6 +96,7 @@ test("every version of every source lands with one branch update", async () => {
       mode: "managed",
       pinnedInstanceId: "hub-a",
       authorityGeneration: 3,
+      ...(subject.kind === "tracker" ? { trackerBinding: TEAM_BINDING } : {}),
     });
   expect(await versionsAt(store, REPO_PATH)).toEqual(
     (histories[0]?.records ?? []).map(serializeModeRecord),

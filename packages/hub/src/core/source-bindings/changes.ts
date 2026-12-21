@@ -11,7 +11,9 @@ import { descendsFrom, MAX_SEGMENT_COMMITS } from "./history.ts";
 import {
   type DrainedRemoval,
   type ModeRecord,
+  sameTrackerBinding,
   serializeModeRecord,
+  type TrackerBinding,
 } from "./mode-record.ts";
 import { isOid, type Pass, write } from "./reader.ts";
 import { messageOf, refuse, refuseStale } from "./refusals.ts";
@@ -28,6 +30,7 @@ export interface ActivationInput {
   /** The generation the caller expects to receive; the next one when absent. */
   authorityGeneration?: number;
   unresolvedSends: number;
+  trackerBinding?: TrackerBinding;
 }
 
 export interface TransferInput {
@@ -36,6 +39,7 @@ export interface TransferInput {
   expectedGeneration: number;
   drained: boolean;
   unresolvedSends: number;
+  trackerBinding?: TrackerBinding;
 }
 
 export interface RemovalInput {
@@ -66,7 +70,10 @@ export function nextRecord(
     readonly binding: Pick<VerifiedBinding, "authorityGeneration">;
   },
   nowMs: number,
-  fields: Pick<ModeRecord, "mode" | "pinnedInstanceId" | "drainedRemoval">,
+  fields: Pick<
+    ModeRecord,
+    "mode" | "pinnedInstanceId" | "drainedRemoval" | "trackerBinding"
+  >,
 ): ModeRecord {
   const generation = state.binding.authorityGeneration + 1;
   if (!Number.isSafeInteger(generation))
@@ -77,7 +84,7 @@ export function nextRecord(
     refuse(
       `clock-behind-registry: this clock reads ${nowMs}, before the record's ${state.latest.updatedAtMs}`,
     );
-  const { drainedRemoval, ...rest } = fields;
+  const { drainedRemoval, trackerBinding, ...rest } = fields;
   return {
     schemaVersion: 1,
     ...rest,
@@ -85,6 +92,7 @@ export function nextRecord(
     updatedAtMs: nowMs,
     priorDigest: state.recordDigest,
     ...(drainedRemoval === undefined ? {} : { drainedRemoval }),
+    ...(trackerBinding === undefined ? {} : { trackerBinding }),
   };
 }
 
@@ -121,6 +129,9 @@ export function activation(input: ActivationInput): Change {
       const next = nextRecord(state, nowMs, {
         mode: "managed",
         pinnedInstanceId: input.instanceId,
+        ...(input.trackerBinding === undefined
+          ? {}
+          : { trackerBinding: input.trackerBinding }),
       });
       if (
         input.authorityGeneration !== undefined &&
@@ -141,9 +152,12 @@ export function transfer(input: TransferInput): Change {
     lost: "lost-transfer",
     plan(state, nowMs) {
       requireHeldBy(state, input.fromInstanceId, input.expectedGeneration);
+      const trackerBinding =
+        input.trackerBinding ?? state.latest?.trackerBinding;
       return nextRecord(state, nowMs, {
         mode: "managed",
         pinnedInstanceId: input.toInstanceId,
+        ...(trackerBinding === undefined ? {} : { trackerBinding }),
       });
     },
   };
@@ -177,7 +191,8 @@ function landed(binding: VerifiedBinding, next: ModeRecord): boolean {
     binding.mode === next.mode &&
     binding.authorityGeneration === next.authorityGeneration &&
     (binding.mode === "unmanaged" ||
-      binding.pinnedInstanceId === next.pinnedInstanceId)
+      (binding.pinnedInstanceId === next.pinnedInstanceId &&
+        sameTrackerBinding(binding.trackerBinding, next.trackerBinding)))
   );
 }
 

@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { canonicalDigest } from "../../../packages/protocol/src/effect-journal.ts";
 import {
+  hostAt,
   releaseProblem,
   type RunningSet,
   revokedBy,
@@ -293,6 +294,15 @@ test("a host with other tools, or without the poller, is another set", () => {
   ])
     expect(testedAt(listed, other)).toEqual([]);
   expect(testedAt(only(hostSet(old, integration)), running())).toEqual([]);
+
+  // A host is led only to the packages of the same tools.
+  const [step] = only(hostSet(old), {
+    ...hostSet(old),
+    plugins: { codex },
+  }).steps;
+  expect(
+    step && hostAt(step, running({ plugins: { codex: next.plugin } })),
+  ).toMatchObject({ plugins: { codex } });
 });
 
 test("an edge asks for the drain or the handover that it needs", () => {

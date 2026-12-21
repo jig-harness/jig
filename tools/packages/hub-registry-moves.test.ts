@@ -10,6 +10,7 @@ import { type Program, withProgram } from "./hub-program-install.ts";
 import {
   CREDENTIALS,
   openSources,
+  runningList,
   sourcesConfig,
 } from "./hub-sources-fixture.ts";
 
@@ -46,6 +47,8 @@ test("an owner's bindings move into a registry and back, with their history, and
     const head = () => apis.registry.repository.refs.get("refs/heads/main");
     run("provision", starting(alone).overrides);
 
+    const list = () => runningList(config.databasePath);
+
     /** Run the Hub, and give the commands of one life. */
     const live = (
       sources: object,
@@ -63,7 +66,7 @@ test("an owner's bindings move into a registry and back, with their history, and
             runBeside("bind-source", starting(sources), [
               "to-registry",
               OWNER,
-              "--token-file",
+              "--registry-token",
               tokenFile,
             ]),
           administer,
@@ -74,17 +77,14 @@ test("an owner's bindings move into a registry and back, with their history, and
     ];
 
     /** A Hub keeps "not bound" for a few seconds before it asks again. */
-    const served = async (
-      bindSource: (args: string[]) => ReturnType<Administer>,
-      bindings: string,
-    ) => {
+    const served = async (bindings: string) => {
       const end = performance.now() + 25_000;
-      let list = await bindSource(["list"]);
-      while (list[0].state !== "served" && performance.now() < end) {
+      let found = await list();
+      while (found[0]?.state !== "served" && performance.now() < end) {
         await Bun.sleep(200);
-        list = await bindSource(["list"]);
+        found = await list();
       }
-      expect(list).toEqual(state("served", bindings));
+      expect(found).toEqual(state("served", bindings));
     };
 
     clock.set(-HOLD_MS);
@@ -112,7 +112,7 @@ test("an owner's bindings move into a registry and back, with their history, and
       const strayed = await runBeside("bind-source", starting(other), [
         "to-registry",
         OWNER,
-        "--token-file",
+        "--registry-token",
         token("admin"),
       ]);
       expect(strayed.stderr).toStartWith("registry-not-written: ");
@@ -123,16 +123,14 @@ test("an owner's bindings move into a registry and back, with their history, and
     await live(named, async (bindSource) => {
       await bindSource(["from-registry", OWNER, "--without-outside-check"]);
     });
-    await live(alone, async (bindSource) => {
-      expect(await bindSource(["list"])).toEqual(state("served", "hub"));
+    await live(alone, async () => {
+      expect(await list()).toEqual(state("served", "hub"));
     });
     await live(named, async (bindSource, toRegistry) => {
       // A named registry decides at once, and it binds nothing yet.
-      expect(await bindSource(["list"])).toEqual(
-        state("not-bound", "registry"),
-      );
+      expect(await list()).toEqual(state("not-bound", "registry"));
       expect(await bindSource(["to-registry", OWNER], 1)).toContain(
-        "needs --token-file",
+        "needs --registry-token",
       );
       // The Hub makes the registry the one answer, and then the write fails.
       const failed = await toRegistry(token("reader"));
@@ -140,14 +138,12 @@ test("an owner's bindings move into a registry and back, with their history, and
       expect(failed.stderr).toStartWith("registry-not-written: ");
       expect(failed.stderr).toContain("run the command again");
       expect(head()).toBe(empty);
-      expect(await bindSource(["list"])).toEqual(
-        state("not-bound", "registry"),
-      );
+      expect(await list()).toEqual(state("not-bound", "registry"));
     });
 
     // Without the entry nothing answers. The store never steps in.
     await live(alone, async (bindSource, _toRegistry, administer) => {
-      expect(await bindSource(["list"])).toMatchObject([
+      expect(await list()).toMatchObject([
         { source: REPO, state: "registry-required" },
       ]);
       for (const [verb = "", target = ""] of [
@@ -173,7 +169,7 @@ test("an owner's bindings move into a registry and back, with their history, and
       });
       full = head();
       expect(full).not.toBe(empty);
-      await served(bindSource, "registry");
+      await served("registry");
       // A second run finds everything there.
       expectSpawnExit(await toRegistry(token("admin")), 0, "to-registry");
       expect(head()).toBe(full);
@@ -189,19 +185,19 @@ test("an owner's bindings move into a registry and back, with their history, and
         owner: OWNER,
         next: expect.stringContaining("Remove the registry"),
       });
-      await served(bindSource, "registry");
+      await served("registry");
     });
 
     await live(alone, async (bindSource) => {
-      expect(await bindSource(["list"])).toEqual(state("served", "hub"));
+      expect(await list()).toEqual(state("served", "hub"));
       expect(await bindSource(["remove", REPO])).toMatchObject({
         authorityGeneration: 4,
       });
     });
 
     // The next move adds only what came since.
-    await live(named, async (bindSource, toRegistry) => {
-      await served(bindSource, "registry");
+    await live(named, async (_, toRegistry) => {
+      await served("registry");
       expectSpawnExit(await toRegistry(token("admin")), 0, "to-registry");
       expect(apis.registry.repository.commit(head() ?? "")?.parents).toEqual([
         full ?? "",
@@ -241,7 +237,7 @@ test("a registry that binds the owner to another Hub is neither overwritten nor 
       const moved = await runBeside("bind-source", starting(named), [
         "to-registry",
         OWNER,
-        "--token-file",
+        "--registry-token",
         writer,
       ]);
       expect(moved.stderr).toStartWith("registry-disagrees: ");
