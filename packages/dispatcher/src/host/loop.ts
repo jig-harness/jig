@@ -343,6 +343,11 @@ export async function runHost(
       });
   }
 
+  function wakeOpenOnReset(reset: boolean | undefined) {
+    if (!reset) return;
+    for (const { renewNow } of open) renewNow();
+  }
+
   async function follow() {
     let cursor: string | null = null;
     while (!ending.aborted) {
@@ -363,7 +368,7 @@ export async function runHost(
       try {
         const batch = await hub.feed(cursor, signal);
         ({ cursor } = batch);
-        if (batch.reset) for (const { renewNow } of open) renewNow();
+        wakeOpenOnReset(batch.reset);
         receive(batch.events);
       } catch (error) {
         if (signal.aborted) continue;

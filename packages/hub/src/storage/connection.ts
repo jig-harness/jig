@@ -293,17 +293,26 @@ function verifyDatabase(
     );
 }
 
+function unwrapSqlite(error: unknown): SQLiteError | undefined {
+  let current: unknown = error;
+  for (let depth = 0; depth < 8 && current instanceof Error; depth++) {
+    if (current instanceof SQLiteError) return current;
+    current = current.cause;
+  }
+  return undefined;
+}
+
+function drizzleCause(error: unknown): Error | undefined {
+  if (!(error instanceof Error) || !(error.cause instanceof Error))
+    return undefined;
+  return error.name === "DrizzleError" ||
+    error.constructor?.name === "DrizzleQueryError"
+    ? error.cause
+    : undefined;
+}
+
 function nativeDriverError(error: unknown): unknown {
-  if (error instanceof SQLiteError) return error;
-  if (
-    error instanceof Error &&
-    (error.cause instanceof SQLiteError ||
-      ((error.name === "DrizzleError" ||
-        error.constructor?.name === "DrizzleQueryError") &&
-        error.cause instanceof Error))
-  )
-    return error.cause;
-  return error;
+  return unwrapSqlite(error) ?? drizzleCause(error) ?? error;
 }
 
 export function storageFailure(error: unknown): HubStorageError {

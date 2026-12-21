@@ -347,18 +347,21 @@ test("stale-fence during backup rehearsal refuses as hub-busy without restore ad
   expect(readdirSync(fx.dir).filter((f) => /backup/.test(f))).toEqual([]);
 });
 
-test("a persistently locked recovery log refuses backup as hub-busy without restore advice", async () => {
+async function expectLockedBackupBusy(which: "log" | "database") {
   await withProgram(async ({ cwd, config, run, runBeside }) => {
     const logPath = join(dirname(config.databasePath), "recovery-log.sqlite");
     const overrides = logAt(logPath);
     run("provision", overrides);
-    const target = join(cwd, "locked-backup.sqlite");
-    using blocker = new Database(logPath, { readwrite: true });
+    const target = join(cwd, `locked-${which}-backup.sqlite`);
+    const file = which === "log" ? logPath : config.databasePath;
+    using blocker = new Database(file, { readwrite: true });
+    if (which === "database") blocker.run("PRAGMA locking_mode = EXCLUSIVE");
     blocker.run("BEGIN EXCLUSIVE");
     try {
       const result = await runBeside("backup", { overrides }, [target]);
-      expectSpawnExit(result, 1, "locked backup");
+      expectSpawnExit(result, 1, `locked ${which} backup`);
       expect(result.stderr).toContain("hub-busy");
+      expect(result.stderr).not.toContain("storage-unavailable");
       expect(result.stderr).not.toContain("recovery-unsafe");
       expect(result.stderr).not.toContain("Stop the Hub");
       expect(result.stderr).not.toContain("main.js restore");
@@ -367,162 +370,180 @@ test("a persistently locked recovery log refuses backup as hub-busy without rest
       blocker.run("ROLLBACK");
     }
   });
+}
+
+test("a persistently locked recovery log refuses backup as hub-busy without restore advice", async () => {
+  await expectLockedBackupBusy("log");
+}, 60_000);
+
+test("a persistently locked database refuses backup as hub-busy rather than storage-unavailable", async () => {
+  await expectLockedBackupBusy("database");
 }, 60_000);
 
 test("fifty backups beside a constant stream of writes all succeed or end as hub-busy and every backup restores", async () => {
-  await withProgram(async (program) => {
-    const { cwd, config, clock, run, runBeside, serve, enrollment } = program;
-    const logPath = join(dirname(config.databasePath), "recovery-log.sqlite");
-    const apis = await openSources(config.instanceId);
-    const sources = sourcesConfig(cwd, apis.registry);
-    const overrides = { ...logAt(logPath), sources };
-    const start = { ...apis.start, overrides };
-    const startedAtMs = Math.floor(Date.now() / 3_600_000) * 3_600_000;
-    clock.freeze(startedAtMs);
-    try {
-      run("provision", overrides);
-      const succeeded: string[] = [];
-      const busy: string[] = [];
-      await serve(
-        async ({ host, feed }) => {
-          clock.freeze(startedAtMs + HOLD_MS);
-          apis.open(Array.from({ length: 30 }, (_, i) => ({ number: i + 1 })));
-          const programs = enrollment(host, REPO);
-          await programs.join();
-          writeFileSync(
-            join(cwd, "viewer.json"),
-            JSON.stringify({
-              capabilities: ["work.read", "work.operate"],
-              repositories: [REPO],
-            }),
-          );
-          await programs.administer(["allow", ALICE, "--scope", "viewer.json"]);
-          const { token } = await programs.administer([
-            "token",
-            ALICE,
-            "--class",
-            "human-cli",
-          ]);
-          for (let i = 1; i <= 20; i++)
-            await programs.administer(["dispatch", `${REPO}#${i}`]);
-
-          const hostEnrollment = openEnrollmentState(
-            join(cwd, "state"),
-            config.instanceId,
-          ).current();
-          let writing = true;
-          let dirWrites = 0;
-          let workWrites = 0;
-          const writerHost = (async () => {
-            let seq = 1;
-            while (writing) {
-              try {
-                const reply = await signedBy(
-                  hostEnrollment,
-                  hostEnrollment,
-                  clock,
-                  "/v1/status",
-                  {
-                    kind: "host.status",
-                    v: 1,
-                    id: crypto.randomUUID(),
-                    payload: {
-                      hostSampleSeq: seq++,
-                      sampledAtMs: clock.now() + seq,
-                      totalSlots: 2,
-                      availableSlots: seq % 2 === 0 ? 2 : 1,
-                      activeAttempts: seq % 2 === 0 ? 0 : 1,
-                      degraded: false,
-                      accountWalls: [],
-                    },
-                  },
-                  {
-                    "x-jig-recovery-epoch": String(
-                      hostEnrollment.recoveryEpoch,
-                    ),
-                    "x-jig-authority-generation": String(
-                      hostEnrollment.authorityGeneration,
-                    ),
-                  },
-                )();
-                if (reply.status === 200) dirWrites++;
-              } catch {
-                // Hub may stop at the end of the walk.
-              }
-            }
-          })();
-          const writerWork = (async () => {
-            let i = 1;
-            while (writing) {
-              try {
-                const reply = await post(
-                  new URL(feed),
-                  "/feed/requests/stop",
-                  frame("work.stop", {
-                    workId: `issue:github.com:1001:${(i % 20) + 1}`,
-                    idempotencyKey: `busy-stop-${i++}`,
-                    scope: "drive",
-                    reason: "busy backup check",
-                  }),
-                  String(token),
-                );
-                if (reply.status === 200) workWrites++;
-              } catch {
-                // Hub may stop at the end of the walk.
-              }
-            }
-          })();
-
-          // Wait until both partitions are actively writing.
-          const readyAt = performance.now() + 10_000;
-          while (
-            (dirWrites < 5 || workWrites < 5) &&
-            performance.now() < readyAt
-          )
-            await Bun.sleep(20);
-          expect(dirWrites).toBeGreaterThanOrEqual(5);
-          expect(workWrites).toBeGreaterThanOrEqual(5);
-
-          for (let k = 1; k <= 50; k++) {
-            const target = join(cwd, `busy-backup-${k}.sqlite`);
-            const result = await runBeside("backup", { overrides }, [target]);
-            if (result.exitCode === 0) {
-              expect(existsSync(target)).toBe(true);
-              succeeded.push(target);
-            } else {
-              expect(result.stderr).toContain("hub-busy");
-              expect(result.stderr).not.toContain("recovery-unsafe");
-              expect(result.stderr).not.toContain("Stop the Hub");
-              expect(result.stderr).not.toContain("main.js restore");
-              expect(existsSync(target)).toBe(false);
-              busy.push(result.stderr.trim());
-            }
-          }
-          writing = false;
-          await Promise.all([writerHost, writerWork]);
-        },
-        { ...start, crash: true },
-      );
-
-      expect(succeeded.length + busy.length).toBe(50);
-      expect(succeeded.length).toBeGreaterThan(0);
-
-      // Every backup that succeeded must restore cleanly.
-      const storage = {
-        databasePath: config.databasePath,
-        instance: {
-          instanceId: config.instanceId,
-          generation: config.generation,
-          manifestDigest: config.expectedManifestDigest,
-        },
+  await withProgram(
+    async ({ cwd, config, clock, run, runBeside, serve, enrollment }) => {
+      const logPath = join(dirname(config.databasePath), "recovery-log.sqlite");
+      const startedAtMs = Math.floor(Date.now() / 3_600_000) * 3_600_000;
+      clock.freeze(startedAtMs);
+      const apis = await openSources(config.instanceId);
+      const overrides = {
+        ...logAt(logPath),
+        sources: sourcesConfig(cwd, apis.registry),
       };
-      let expectedEpoch = 0;
-      for (const file of succeeded) {
-        expectedEpoch += 1;
-        expect(await restoreCopy(file, logPath, storage)).toBe(expectedEpoch);
+      const start = { ...apis.start, overrides };
+      try {
+        run("provision", overrides);
+        const succeeded: string[] = [];
+        const busy: string[] = [];
+        await serve(
+          async ({ host, feed }) => {
+            clock.freeze(startedAtMs + HOLD_MS);
+            apis.open(
+              Array.from({ length: 30 }, (_, i) => ({ number: i + 1 })),
+            );
+            const programs = enrollment(host, REPO);
+            await programs.join();
+            writeFileSync(
+              join(cwd, "viewer.json"),
+              JSON.stringify({
+                capabilities: ["work.read", "work.operate"],
+                repositories: [REPO],
+              }),
+            );
+            await programs.administer([
+              "allow",
+              ALICE,
+              "--scope",
+              "viewer.json",
+            ]);
+            const { token } = await programs.administer([
+              "token",
+              ALICE,
+              "--class",
+              "human-cli",
+            ]);
+            for (let i = 1; i <= 20; i++)
+              await programs.administer(["dispatch", `${REPO}#${i}`]);
+
+            const hostEnrollment = openEnrollmentState(
+              join(cwd, "state"),
+              config.instanceId,
+            ).current();
+            let writing = true;
+            let dirWrites = 0;
+            let workWrites = 0;
+            const writerHost = (async () => {
+              let seq = 1;
+              while (writing) {
+                try {
+                  const reply = await signedBy(
+                    hostEnrollment,
+                    hostEnrollment,
+                    clock,
+                    "/v1/status",
+                    {
+                      kind: "host.status",
+                      v: 1,
+                      id: crypto.randomUUID(),
+                      payload: {
+                        hostSampleSeq: seq++,
+                        sampledAtMs: clock.now() + seq,
+                        totalSlots: 2,
+                        availableSlots: seq % 2 === 0 ? 2 : 1,
+                        activeAttempts: seq % 2 === 0 ? 0 : 1,
+                        degraded: false,
+                        accountWalls: [],
+                      },
+                    },
+                    {
+                      "x-jig-recovery-epoch": String(
+                        hostEnrollment.recoveryEpoch,
+                      ),
+                      "x-jig-authority-generation": String(
+                        hostEnrollment.authorityGeneration,
+                      ),
+                    },
+                  )();
+                  if (reply.status === 200) dirWrites++;
+                } catch {
+                  // Hub may stop at the end of the walk.
+                }
+              }
+            })();
+            const writerWork = (async () => {
+              let i = 1;
+              while (writing) {
+                try {
+                  const reply = await post(
+                    new URL(feed),
+                    "/feed/requests/stop",
+                    frame("work.stop", {
+                      workId: `issue:github.com:1001:${(i % 20) + 1}`,
+                      idempotencyKey: `busy-stop-${i++}`,
+                      scope: "drive",
+                      reason: "busy backup check",
+                    }),
+                    String(token),
+                  );
+                  if (reply.status === 200) workWrites++;
+                } catch {
+                  // Hub may stop at the end of the walk.
+                }
+              }
+            })();
+
+            // Wait until both partitions are actively writing.
+            const readyAt = performance.now() + 10_000;
+            while (
+              (dirWrites < 5 || workWrites < 5) &&
+              performance.now() < readyAt
+            )
+              await Bun.sleep(20);
+            expect(dirWrites).toBeGreaterThanOrEqual(5);
+            expect(workWrites).toBeGreaterThanOrEqual(5);
+
+            for (let k = 1; k <= 50; k++) {
+              const target = join(cwd, `busy-backup-${k}.sqlite`);
+              const result = await runBeside("backup", { overrides }, [target]);
+              if (result.exitCode === 0) {
+                expect(existsSync(target)).toBe(true);
+                succeeded.push(target);
+              } else {
+                expect(result.stderr).toContain("hub-busy");
+                expect(result.stderr).not.toContain("recovery-unsafe");
+                expect(result.stderr).not.toContain("Stop the Hub");
+                expect(result.stderr).not.toContain("main.js restore");
+                expect(existsSync(target)).toBe(false);
+                busy.push(result.stderr.trim());
+              }
+            }
+            writing = false;
+            await Promise.all([writerHost, writerWork]);
+          },
+          { ...start, crash: true },
+        );
+
+        expect(succeeded.length + busy.length).toBe(50);
+        expect(succeeded.length).toBeGreaterThanOrEqual(40);
+
+        // Every backup that succeeded must restore cleanly.
+        const storage = {
+          databasePath: config.databasePath,
+          instance: {
+            instanceId: config.instanceId,
+            generation: config.generation,
+            manifestDigest: config.expectedManifestDigest,
+          },
+        };
+        let expectedEpoch = 0;
+        for (const file of succeeded) {
+          expectedEpoch += 1;
+          expect(await restoreCopy(file, logPath, storage)).toBe(expectedEpoch);
+        }
+      } finally {
+        await apis[Symbol.asyncDispose]();
       }
-    } finally {
-      await apis[Symbol.asyncDispose]();
-    }
-  });
+    },
+  );
 }, 120_000);

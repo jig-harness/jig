@@ -120,12 +120,14 @@ export function hostHub(
   const client: HubClient = {
     ...raw,
     async signed(path, message, signerValue, isReply, limits) {
+      const ownSigner = signerValue.incarnation === incarnation;
       await syncEpoch();
+      const activeSigner = ownSigner ? self() : signerValue;
       try {
         const reply = await raw.signed(
           path,
           message,
-          signerValue,
+          activeSigner,
           isReply,
           limits,
         );
@@ -133,35 +135,33 @@ export function hostHub(
         return reply;
       } catch (error) {
         if (needsGreet()) await syncEpoch();
+        if (
+          ownSigner &&
+          error instanceof HubRefusal &&
+          error.code === "grant-stale" &&
+          state.current().authorityGeneration > activeSigner.authorityGeneration
+        )
+          return await raw.signed(
+            path,
+            { ...message, id: randomId() },
+            self(),
+            isReply,
+            limits,
+          );
         throw error;
       }
     },
   };
 
-  async function ask<Reply>(
+  function ask<Reply>(
     path: string,
     kind: string,
     payload: object,
     isReply: (value: unknown) => value is Reply,
     limits?: RequestLimits,
   ): Promise<Reply> {
-    await syncEpoch();
-    const send = () => {
-      const message = { kind, v: 1, id: randomId(), payload };
-      return raw.signed(path, message, self(), isReply, limits);
-    };
-    try {
-      const reply = await send();
-      await syncEpoch();
-      return reply;
-    } catch (error) {
-      if (needsGreet()) {
-        await syncEpoch();
-        if (error instanceof HubRefusal && error.code === "grant-stale")
-          return await send();
-      }
-      throw error;
-    }
+    const message = { kind, v: 1, id: randomId(), payload };
+    return client.signed(path, message, self(), isReply, limits);
   }
 
   return {

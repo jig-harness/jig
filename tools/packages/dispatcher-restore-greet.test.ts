@@ -19,6 +19,7 @@ import type { HostConfig } from "../../packages/dispatcher/src/host/config.ts";
 import { hostHub, isDisowned } from "../../packages/dispatcher/src/host/hub.ts";
 import { runHost } from "../../packages/dispatcher/src/host/loop.ts";
 import { openSlots } from "../../packages/dispatcher/src/host/slot.ts";
+import { isHostStatusReply } from "../../packages/protocol/src/contract/entry.ts";
 import { withProgram } from "./hub-program-install.ts";
 import { openSources, sourcesConfig } from "./hub-sources-fixture.ts";
 
@@ -143,23 +144,49 @@ async function waitFor(
   );
 }
 
+async function openRestorableSetup(
+  program: Parameters<Parameters<typeof withProgram>[0]>[0],
+) {
+  const { cwd, config, clock } = program;
+  const logPath = join(dirname(config.databasePath), "recovery-log.sqlite");
+  const apis = await openSources(config.instanceId);
+  const sources = sourcesConfig(cwd, apis.registry);
+  const overrides = { ...logAt(logPath), sources };
+  const start = { ...apis.start, overrides };
+  const startedAtMs = Math.floor(Date.now() / 3_600_000) * 3_600_000;
+  clock.freeze(startedAtMs);
+  const stateDir = join(cwd, "state");
+  const backup = join(cwd, "backup.sqlite");
+  const hostClock = {
+    now: () => clock.now(),
+    sleep: (ms: number) => Bun.sleep(Math.min(ms, 200)),
+  };
+  const digest = config.expectedPackageDigest.replace(/^sha256:/, "");
+  return {
+    apis,
+    overrides,
+    start,
+    startedAtMs,
+    stateDir,
+    backup,
+    hostClock,
+    digest,
+  };
+}
+
 test("renewing a pre-restore lease with the same incarnation and new generation returns grant-stale", async () => {
   await withProgram(async (program) => {
-    const { cwd, config, clock, run, runBeside, serve, enrollment } = program;
-    const logPath = join(dirname(config.databasePath), "recovery-log.sqlite");
-    const apis = await openSources(config.instanceId);
-    const sources = sourcesConfig(cwd, apis.registry);
-    const overrides = { ...logAt(logPath), sources };
-    const start = { ...apis.start, overrides };
-    const startedAtMs = Math.floor(Date.now() / 3_600_000) * 3_600_000;
-    clock.freeze(startedAtMs);
-    const stateDir = join(cwd, "state");
-    const backup = join(cwd, "backup.sqlite");
-    const hostClock = {
-      now: () => clock.now(),
-      sleep: (ms: number) => Bun.sleep(Math.min(ms, 200)),
-    };
-    const digest = config.expectedPackageDigest.replace(/^sha256:/, "");
+    const { config, clock, run, runBeside, serve, enrollment } = program;
+    const {
+      apis,
+      overrides,
+      start,
+      startedAtMs,
+      stateDir,
+      backup,
+      hostClock,
+      digest,
+    } = await openRestorableSetup(program);
     let lease:
       | Awaited<ReturnType<ReturnType<typeof hostHub>["claim"]>>
       | undefined;
@@ -258,6 +285,46 @@ test("renewing a pre-restore lease with the same incarnation and new generation 
             authorityGeneration: 2,
           });
         }
+
+        // Direct `hub.client.signed` callers (such as switch, merge-send and
+        // effects) pass `hub.self()` before `signed` runs; verify `client.signed`
+        // refreshes the signer and retries `grant-stale` after a restore too.
+        state.write({
+          ...state.current(),
+          recoveryEpoch: 0,
+          authorityGeneration: 1,
+        });
+        const signedHub = hostHub(state, hostClock, {
+          greet: (incarnation) =>
+            lifecycle.greet(incarnation).then(() => undefined),
+        });
+        const staleSigner = signedHub.self();
+        expect(staleSigner.authorityGeneration).toBe(1);
+        const statusMessage = {
+          kind: "host.status",
+          v: 1,
+          id: crypto.randomUUID(),
+          payload: {
+            hostSampleSeq: 1,
+            sampledAtMs: clock.now(),
+            totalSlots: 2,
+            availableSlots: 2,
+            activeAttempts: 0,
+            degraded: false,
+            accountWalls: [],
+          },
+        };
+        const statusReply = await signedHub.client.signed(
+          "/v1/status",
+          statusMessage,
+          staleSigner,
+          isHostStatusReply,
+        );
+        expect(statusReply.kind).toBe("host.status.recorded");
+        expect(state.current()).toMatchObject({
+          recoveryEpoch: 1,
+          authorityGeneration: 2,
+        });
       }, start);
     } finally {
       await apis[Symbol.asyncDispose]();
@@ -268,13 +335,16 @@ test("renewing a pre-restore lease with the same incarnation and new generation 
 test("a never-restarted dispatcher greets the restored Hub on its own, ends pre-restore work, and claims new work after quarantine", async () => {
   await withProgram(async (program) => {
     const { cwd, config, clock, run, runBeside, serve, enrollment } = program;
-    const logPath = join(dirname(config.databasePath), "recovery-log.sqlite");
-    const apis = await openSources(config.instanceId);
-    const sources = sourcesConfig(cwd, apis.registry);
-    const overrides = { ...logAt(logPath), sources };
-    const start = { ...apis.start, overrides };
-    const startedAtMs = Math.floor(Date.now() / 3_600_000) * 3_600_000;
-    clock.freeze(startedAtMs);
+    const {
+      apis,
+      overrides,
+      start,
+      startedAtMs,
+      stateDir,
+      backup,
+      hostClock,
+      digest,
+    } = await openRestorableSetup(program);
 
     const { git, repo, sha } = gitRepo(cwd);
     apis.state.base = sha;
@@ -282,19 +352,12 @@ test("a never-restarted dispatcher greets the restored Hub on its own, ends pre-
     const launches = join(cwd, "launches.log");
     const harness = writeHarnessStub(cwd, launches);
 
-    const stateDir = join(cwd, "state");
-    const backup = join(cwd, "backup.sqlite");
     const events: Array<{
       event: string;
       details?: Record<string, unknown> | undefined;
     }> = [];
     const shutdown = new AbortController();
     let loopPromise: Promise<boolean> | undefined;
-    const hostClock = {
-      now: () => clock.now(),
-      sleep: (ms: number) => Bun.sleep(Math.min(ms, 200)),
-    };
-    const digest = config.expectedPackageDigest.replace(/^sha256:/, "");
     let launchCalls = 0;
 
     try {

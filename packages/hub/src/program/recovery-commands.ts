@@ -32,6 +32,39 @@ function isBackupContention(error: unknown): boolean {
   return contention(failure) !== undefined;
 }
 
+function mapBackupFailure(error: unknown): Refusal {
+  if (isBackupContention(error)) return Refusal.busy(error);
+  const failure = primary(error);
+  return failure instanceof Refusal
+    ? failure
+    : new Refusal("storage-unavailable", error);
+}
+
+async function tryWriteBackup(
+  config: Config,
+  target: string,
+): Promise<Refusal | undefined> {
+  try {
+    await writeBackup(config.storage, target, (copy) =>
+      connectRehearsal(config.recovery, copy, logger),
+    );
+    return undefined;
+  } catch (error) {
+    const failure = mapBackupFailure(error);
+    if (failure.code !== "hub-busy") throw failure;
+    return failure;
+  }
+}
+
+async function writeBackupRetrying(config: Config, target: string) {
+  for (let attempt = 1; attempt <= BACKUP_TRIES; attempt++) {
+    const busy = await tryWriteBackup(config, target);
+    if (!busy) return;
+    if (attempt === BACKUP_TRIES) throw busy;
+    await sleep(BACKUP_RETRY_MS * attempt);
+  }
+}
+
 /** Write a backup that `restore` can open, as a rehearsal proves first. */
 async function backup(config: Config, target: string | undefined) {
   if (!target || !isAbsolute(target))
@@ -41,24 +74,7 @@ async function backup(config: Config, target: string | undefined) {
       "give the backup an absolute path",
     );
   if (existsSync(target)) throw new Refusal("backup-exists");
-  for (let attempt = 1; ; attempt++) {
-    try {
-      await writeBackup(config.storage, target, (copy) =>
-        connectRehearsal(config.recovery, copy, logger),
-      );
-      return;
-    } catch (error) {
-      if (isBackupContention(error)) {
-        if (attempt < BACKUP_TRIES) {
-          await sleep(BACKUP_RETRY_MS * attempt);
-          continue;
-        }
-        throw Refusal.busy(error);
-      }
-      if (primary(error) instanceof Refusal) throw error;
-      throw new Refusal("storage-unavailable", error);
-    }
-  }
+  await writeBackupRetrying(config, target);
 }
 
 /** Which configured sources the restored store will answer for itself. */
