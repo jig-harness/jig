@@ -32,6 +32,7 @@ import {
   CLIENT_VERSION_RE,
   isCodexTool,
   type HelperDigest,
+  METADATA_FILE,
   STAGING_PREFIX,
   toolStagingDir,
   toolVersionsDir,
@@ -241,7 +242,7 @@ function publishVersionDir(
     ...(helperDigests === undefined ? {} : { helperDigests }),
     verification,
   };
-  const metaPath = join(stagedContentDir, "metadata.json");
+  const metaPath = join(stagedContentDir, METADATA_FILE);
   writeFileSync(metaPath, `${JSON.stringify(metadata, null, 2)}\n`, {
     mode: 0o444,
   });

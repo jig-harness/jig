@@ -55,6 +55,7 @@ import {
   DEFAULT_PRUNE_DAYS,
   type HelperDigest,
   type KeptVersion,
+  METADATA_FILE,
   pinsDir,
   STAGING_PREFIX,
   statePath,
@@ -160,8 +161,8 @@ function readVersionMetadataForProgram(
   program: string,
 ): VersionMetadata | undefined {
   const candidates = [
-    join(dirname(program), "metadata.json"),
-    join(dirname(dirname(program)), "metadata.json"),
+    join(dirname(program), METADATA_FILE),
+    join(dirname(dirname(program)), METADATA_FILE),
   ];
   for (const file of candidates) {
     if (!existsSync(file)) continue;
@@ -638,7 +639,7 @@ function isReferencedByRecord(
   return false;
 }
 
-/** Whether `dir`'s metadata is corrupt or referenced by an active attempt/session pin. */
+/** Whether `dir`'s metadata is missing/corrupt or referenced by an active attempt/session pin. */
 function isCandidatePinned(
   home: string,
   recordPath: string,
@@ -647,10 +648,20 @@ function isCandidatePinned(
 ): boolean {
   const pins = activeAttemptPins(home, recordPath);
   if (!pins.ok) return true;
-  const metaPath = join(dir, ".jig-client.json");
-  if (!existsSync(metaPath)) return false;
+  const metaPath = join(dir, METADATA_FILE);
+  if (!existsSync(metaPath)) return true;
+  let body: string;
+  try {
+    body = readFileSync(metaPath, "utf8");
+  } catch (error) {
+    swallow(
+      error,
+      "unreadable candidate metadata fails closed against cleanup",
+    );
+    return true;
+  }
   const meta = parseJson(
-    readFileSync(metaPath, "utf8"),
+    body,
     versionMetadataRecord,
     "client version metadata",
   );

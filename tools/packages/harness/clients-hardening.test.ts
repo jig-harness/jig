@@ -22,6 +22,8 @@ import {
   switchInstallationTool,
 } from "../../../packages/harness/src/clients/state.ts";
 import {
+  CLIENT_METADATA_SCHEMA,
+  METADATA_FILE,
   MS_PER_DAY,
   pinsDir,
   statePath,
@@ -418,6 +420,72 @@ describe.skipIf(skipsIsolation("client-hardening"))(
         toolVersionsDir(home, "antigravity"),
         "1.9.7",
       );
+      // Missing metadata.json fails closed: never deletes an unverified directory
+      await discardUnkeptCandidate(
+        home,
+        place,
+        "antigravity",
+        unreferencedDir,
+        undefined,
+        [],
+        lockRoot,
+      );
+      expect(existsSync(unreferencedDir)).toBe(true);
+
+      // Write valid metadata.json matching a live session pin -> must NOT delete while pinned
+      const unreferencedProgram = join(unreferencedDir, "agy");
+      writeFileSync(unreferencedProgram, "#!/bin/sh\nexit 0\n", {
+        mode: 0o755,
+      });
+      const unreferencedHex =
+        "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+      const unreferencedDigest = `sha256:${unreferencedHex}`;
+      writeFileSync(
+        join(unreferencedDir, METADATA_FILE),
+        JSON.stringify({
+          schema: CLIENT_METADATA_SCHEMA,
+          tool: "antigravity",
+          version: "1.9.7",
+          dir: unreferencedDir,
+          program: unreferencedProgram,
+          programDigest: unreferencedDigest,
+          installedAtMs: now(),
+          verification: {
+            algorithm: "sha512",
+            checksum: `${unreferencedHex}${unreferencedHex}`,
+            source: "https://example.invalid/manifest",
+            signatureVerified: false,
+            signatureKind: "none",
+          },
+        }),
+      );
+      const pinnedCand = pinSessionClients(home, [
+        {
+          id: "antigravity",
+          program: unreferencedProgram,
+          programDigest: unreferencedDigest,
+          clientVersion: "1.9.7",
+          pluginRoot: fx.scratch,
+        },
+      ]);
+      expect(pinnedCand.ok).toBe(true);
+      if (pinnedCand.ok) {
+        try {
+          await discardUnkeptCandidate(
+            home,
+            place,
+            "antigravity",
+            unreferencedDir,
+            undefined,
+            [],
+            lockRoot,
+          );
+          expect(existsSync(unreferencedDir)).toBe(true);
+        } finally {
+          pinnedCand.value();
+        }
+      }
+      // Once the session pin is released, discardUnkeptCandidate cleanly removes it
       await discardUnkeptCandidate(
         home,
         place,

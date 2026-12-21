@@ -181,6 +181,7 @@ export const toolStagingDir = (home: string, tool: ToolId): string =>
   toolClientsDir(home, tool);
 
 export const STAGING_PREFIX = ".staging-";
+export const METADATA_FILE = "metadata.json";
 
 /** Whether `id` is the OpenAI/Codex managed tool. */
 export const isCodexTool = (id: ToolId): boolean =>
