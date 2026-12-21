@@ -1,3 +1,9 @@
+import {
+  isProtectedPath,
+  protectionGlob,
+  protectionRule,
+  type ProtectedPathRule,
+} from "@jig/protocol/protected-paths";
 import type { PublicationPreview } from "@jig/protocol/contract";
 import { publicationPreviewBytes } from "@jig/protocol/publication-preview";
 import { digestOf } from "./proposal.ts";
@@ -102,15 +108,25 @@ function validGlob(pattern: unknown): pattern is string {
   return braces === 0;
 }
 
-function parsePatterns(patterns: unknown): Bun.Glob[] | undefined {
+function parsePatterns(patterns: unknown): ProtectedPathRule[] | undefined {
   if (patterns === undefined) return [];
   if (
     !Array.isArray(patterns) ||
     patterns.length > 128 ||
-    !patterns.every(validGlob)
+    !patterns.every(
+      (pattern) =>
+        validGlobText(pattern) &&
+        !pattern.startsWith("!!") &&
+        validGlob(protectionGlob(pattern)),
+    )
   )
     return undefined;
-  return patterns.map((pattern) => new Bun.Glob(pattern));
+  return patterns.map((pattern) =>
+    protectionRule(pattern, (text) => {
+      const glob = new Bun.Glob(text);
+      return (path) => glob.match(path);
+    }),
+  );
 }
 
 function configuredProtection(text: string | undefined) {
@@ -152,13 +168,17 @@ export function protectedPaths(
   config: string | undefined,
 ): string[] {
   const settings = configuredProtection(config);
-  const globs = [...alwaysProtected, ...(settings ?? [])];
   return files
     .filter(
       ({ path, link }) =>
         settings === undefined ||
         link ||
-        globs.some((glob) => glob.match(path)),
+        isProtectedPath(
+          path,
+          alwaysProtected.some((glob) => glob.match(path)),
+          true,
+          settings,
+        ),
     )
     .map(({ path }) => path);
 }

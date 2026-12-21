@@ -98,8 +98,7 @@ function endFromCompleteRead({
   if (
     policy &&
     readiness.changedFiles &&
-    protectedPaths({ ...policy, paths: readiness.changedFiles.paths })?.paths
-      .length
+    protectedPaths({ ...policy, ...readiness.changedFiles })?.paths.length
   )
     return "protected-paths";
   if (verdict.reasons.includes("check-failed")) return "check-failed";

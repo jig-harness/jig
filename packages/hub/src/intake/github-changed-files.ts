@@ -1,10 +1,14 @@
 // The comparison is addressed by two immutable commits. The response is
 // useful only beside the pull and repository verification that enclosed it.
+import { canExceptPath, protectionGlob } from "@jig/protocol/protected-paths";
+import { matchesGlob } from "../core/eligibility/glob.ts";
 import type { PullReadinessFacts } from "../core/pull-readiness.ts";
 import { object } from "../server/wire.ts";
 import { commitSha } from "./values.ts";
 
 export const COMPARE_OPERATION = "JigCompareFiles";
+export const TREE_OPERATION = "JigComparisonTree";
+type Inventory = NonNullable<PullReadinessFacts["changedFiles"]>;
 const FILE_LIMIT = 300;
 
 export interface Comparison {
@@ -49,6 +53,7 @@ function comparedFile(value: unknown) {
     return undefined;
   }
   return {
+    status: String(file.status),
     path,
     ...(prior ? { previousPath: prior } : {}),
     additions: Number(file.additions),
@@ -56,15 +61,13 @@ function comparedFile(value: unknown) {
   };
 }
 
-export function changedFiles(
-  answer: unknown,
-  comparison: Comparison,
-): NonNullable<PullReadinessFacts["changedFiles"]> | null {
+export function changedFiles(answer: unknown, comparison: Comparison) {
   const body = object(answer);
   const { baseSha, headSha } = comparison;
+  const mergeBase = object(body?.merge_base_commit);
   if (
     commitSha(object(body?.base_commit)?.sha) !== baseSha ||
-    !commitSha(object(body?.merge_base_commit)?.sha) ||
+    !commitSha(mergeBase?.sha) ||
     !Array.isArray(body?.files) ||
     body.files.length >= FILE_LIMIT
   )
@@ -74,10 +77,10 @@ export function changedFiles(
   const complete = files.filter((file) => file !== undefined);
   if (new Set(complete.map(({ path }) => path)).size !== complete.length)
     return null;
-  return {
+  const inventory: Inventory = {
     baseSha,
     headSha,
-    files: complete,
+    files: complete.map(({ status: _status, ...file }) => file),
     paths: [
       ...new Set(
         complete.flatMap(({ path, previousPath }) =>
@@ -86,4 +89,79 @@ export function changedFiles(
       ),
     ],
   };
+  return {
+    inventory,
+    files: complete,
+    baseTree: commitSha(object(object(mergeBase?.commit)?.tree)?.sha),
+  };
+}
+
+type ComparedFile = NonNullable<ReturnType<typeof comparedFile>>;
+
+/** Compare returns names without file modes. Exclusions need both trees,
+ * and renames keep both names under the ordinary policy. */
+export function exceptionCandidates(
+  files: readonly ComparedFile[],
+  globs: readonly string[],
+): ComparedFile[] {
+  const includes = globs.filter((glob) => !glob.startsWith("!"));
+  const excludes = globs
+    .filter((glob) => glob.startsWith("!"))
+    .map((glob) => protectionGlob(glob));
+  if (!excludes.length) return [];
+  const renamed = new Set(
+    files.flatMap(({ path, previousPath }) =>
+      previousPath ? [path, previousPath] : [],
+    ),
+  );
+  return files.filter(
+    ({ path }) =>
+      !renamed.has(path) &&
+      canExceptPath(path) &&
+      excludes.some((glob) => matchesGlob(path, glob)) &&
+      includes.some((glob) => matchesGlob(path, glob)),
+  );
+}
+
+export function comparisonTree(answer: unknown, treeId: string) {
+  const tree = object(answer);
+  if (
+    tree?.sha !== treeId ||
+    tree.truncated !== false ||
+    !Array.isArray(tree.tree)
+  )
+    return undefined;
+  const modes = new Map<string, string>();
+  for (const value of tree.tree) {
+    const entry = object(value);
+    if (
+      typeof entry?.path !== "string" ||
+      typeof entry.mode !== "string" ||
+      modes.has(entry.path)
+    )
+      return undefined;
+    modes.set(entry.path, entry.mode);
+  }
+  return modes;
+}
+
+function regularMode(mode: string | undefined) {
+  return mode === "100644" || mode === "100755";
+}
+
+export function regularPaths(
+  candidates: readonly ComparedFile[],
+  before: ReadonlyMap<string, string>,
+  after: ReadonlyMap<string, string>,
+) {
+  return candidates
+    .filter(({ path, status }) => {
+      const oldMode = before.get(path);
+      const newMode = after.get(path);
+      return (
+        (status === "added" ? oldMode === undefined : regularMode(oldMode)) &&
+        (status === "removed" ? newMode === undefined : regularMode(newMode))
+      );
+    })
+    .map(({ path }) => path);
 }
