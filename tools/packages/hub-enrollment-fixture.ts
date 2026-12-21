@@ -59,6 +59,8 @@ import {
   feedReads,
 } from "../../packages/hub/src/viewer/feed-reads.ts";
 import { healthTotalsHandler } from "../../packages/hub/src/viewer/health-totals.ts";
+import type { PrioritiesOverview } from "../../packages/hub/src/program/priorities-overview.ts";
+import { prioritiesStatusHandler } from "../../packages/hub/src/viewer/priorities-status.ts";
 import { workRoundsHandler } from "../../packages/hub/src/viewer/work-rounds.ts";
 import { rolloutStatusHandler } from "../../packages/hub/src/viewer/rollout-status.ts";
 import type { PushDeliveryHandle } from "../../packages/hub/src/push/delivery.ts";
@@ -180,6 +182,10 @@ export async function openHub(
     /** The label that makes this Hub offer an issue by itself. */
     readonly githubPickupLabel?: string;
     /** Optional source for direct viewer dispatch (`OP-VIEW-21`). */
+    /** Without it this Hub serves no declared priorities. */
+    readonly prioritiesOverview?: (
+      hub: RecoveredHubStorage,
+    ) => () => PrioritiesOverview;
     readonly dispatchSource?: IssueSource | (() => IssueSource | undefined);
     /** What Health says of the sources, for a Hub that reads them. */
     readonly sourceHealth?: (
@@ -309,6 +315,10 @@ export async function openHub(
       ...rolloutStatusHandler({ ...views, rollout: starting.rollout }),
       ...healthTotalsHandler(views),
       ...workRoundsHandler(views),
+      ...prioritiesStatusHandler({
+        ...views,
+        overview: options.prioritiesOverview?.(hub),
+      }),
       ...optionalPushHandlers({
         ...views,
         config: options.push,

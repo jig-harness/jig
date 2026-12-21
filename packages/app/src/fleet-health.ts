@@ -19,6 +19,7 @@ import { HealthTotalsSection } from "./health-totals-section.ts";
 import { hostCard } from "./host-card.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import { diagnostic, ViewerError } from "./protocol.ts";
+import { PrioritiesSection } from "./priorities-section.ts";
 import { hostFilterable, hostInScope, KeysetPages } from "./query.ts";
 import { RolloutSection } from "./rollout-section.ts";
 import { hostHref } from "./routes.ts";
@@ -68,6 +69,7 @@ export class FleetHealth {
   readonly #facts = h("div", "health-facts-row");
   readonly #capacity = h("div", "");
   readonly #reports = h("div", "");
+  readonly #priorities: PrioritiesSection;
   readonly #rollout: RolloutSection;
   readonly #details: HTMLElement;
   readonly #accounts = h("section", "health-card budget-list");
@@ -108,6 +110,7 @@ export class FleetHealth {
     this.#viewer = viewer;
     this.#totals = new HealthTotalsSection(viewer);
     this.action = this.#totals.action;
+    this.#priorities = new PrioritiesSection(viewer);
     this.#rollout = new RolloutSection(viewer);
     this.#state = viewer.state;
     this.#hostId = hostId;
@@ -173,6 +176,7 @@ export class FleetHealth {
           this.#reports,
         ),
       ),
+      this.#priorities.root,
       this.#accounts,
       this.#rollout.root,
       this.#details,
@@ -243,6 +247,7 @@ export class FleetHealth {
     this.#healthSignal?.abort();
     this.#healthSignal = undefined;
     this.#totals.dispose();
+    this.#priorities.dispose();
     this.#rollout.dispose();
     clearTimeout(this.#timer);
   }
@@ -346,6 +351,7 @@ export class FleetHealth {
     this.#refreshHealth();
     const allowed = readsHealth(this.#state);
     this.#totals.update(this.#state, allowed);
+    this.#priorities.update(this.#state, allowed);
     this.#rollout.update(this.#state, allowed);
     this.#render();
   }

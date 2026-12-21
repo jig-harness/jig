@@ -186,6 +186,7 @@ async function openPriorities(file: File | "denied") {
 
 type Opened = Awaited<ReturnType<typeof openPriorities>>;
 
+const work = (number: number) => `issue:${FORGE}:${REPO_ID}:${number}`;
 const file = (text: string): File => ({ text, isTruncated: false });
 
 /** Two epics, one issue in each, one in none and an urgent one. */
@@ -236,9 +237,15 @@ test("the owner's record goes on top, is kept over a restart and can be taken ba
         level: "individual",
         repositories: [REPO],
         objectives: [
-          { name: "mine", lane: "core", share: 1, started: 1 },
-          { name: "borrowed", lane: "tactical", share: 0.5, started: 1 },
-          { name: "elsewhere", lane: "tactical", share: 0.5, started: 0 },
+          {
+            name: "mine",
+            lane: "core",
+            share: 1,
+            started: 1,
+            work: [work(23)],
+          },
+          { name: "borrowed", lane: "tactical", share: 0.5, work: [work(22)] },
+          { name: "elsewhere", lane: "tactical", share: 0.5, work: [] },
         ],
       },
     ],

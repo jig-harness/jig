@@ -16,6 +16,7 @@ import {
   SWITCH_PATH,
 } from "@jig/protocol/rolling-upgrade-host";
 import { HEALTH_TOTALS_ROUTE } from "@jig/protocol/health-totals";
+import { PRIORITIES_STATUS_ROUTE } from "@jig/protocol/priorities-status";
 import { WORK_ROUNDS_ROUTE } from "@jig/protocol/work-rounds";
 import { ROLLOUT_STATUS_ROUTE } from "@jig/protocol/rolling-upgrade-viewer";
 import { PUSH_ROUTES } from "@jig/protocol/web-push";
@@ -161,6 +162,10 @@ function routeTables(): Record<HubListener, ListenerRoutes> {
     mountBinding(tables, audience, {
       name: "work-rounds",
       routes: { [WORK_ROUNDS_ROUTE.name]: WORK_ROUNDS_ROUTE },
+    });
+    mountBinding(tables, audience, {
+      name: "priorities-status",
+      routes: { [PRIORITIES_STATUS_ROUTE.name]: PRIORITIES_STATUS_ROUTE },
     });
   }
   mountBinding(tables, "browser", {

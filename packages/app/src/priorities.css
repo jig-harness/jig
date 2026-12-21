@@ -1,0 +1,11 @@
+/* The declared priorities on Health. The build puts it in the place of its import in styles.css. */
+.priorities-section { margin-block-start: 18px; }
+.priority-record { margin-block-start: 18px; padding-block-start: 14px; border-block-start: 1px solid var(--line); }
+.priority-record h3 { margin-block-end: 8px; overflow-wrap: anywhere; font-size: 14px; }
+.priority-objectives { display: grid; gap: 12px; margin: 10px 0 0; padding: 0; font-size: 13px; list-style: none; }
+.priority-objective { display: flex; justify-content: space-between; gap: 12px; }
+.priority-objective > :first-child { display: grid; min-width: 0; overflow-wrap: anywhere; }
+.priority-objective b { font-weight: 570; }
+.priority-objective > :last-child { flex: none; }
+.priority-work { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 4px 0 0; }
+.priority-record li { overflow-wrap: anywhere; }
