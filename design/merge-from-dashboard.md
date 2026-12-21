@@ -295,14 +295,15 @@ repositories never passes `reserve`, `consume`, `settle` by another host, or
 `access-ended`, and no merge is offered to it. When no host sends, the
 dashboard offers no merge and says the Hub is not set up to merge.
 
-On either kind, `browserState` names the browser's private state, or
-`"none"` states that no browser on this host holds a dashboard session. The
+On either kind, `browserState` names the one directory that holds the private
+state of every browser on this host with a dashboard session, or `"none"`
+states that no browser on this host holds one. The
 probe then proves only the origin. The digest shows that a sending host checked
 the front's current secret. A host that says it sends nothing, or that no
 browser is there, is trusted for that statement as it is for `isolated: true`.
-Naming every copy of the front's secret and every browser with a dashboard
-session on a host is the operator's duty: a host with an unnamed copy proves
-nothing about it.
+Keeping every such browser's state under that directory, and every copy of
+the front's secret off a host that sends nothing, is the operator's duty: the
+probe proves nothing about a path it is not given.
 
 A device unlock ([#3574](https://github.com/jig-harness/jig/issues/3574)) plugs
 in at the confirmation, as a new optional field of `merge.wish`: a passkey

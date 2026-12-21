@@ -1134,9 +1134,9 @@ Its harness proves that an agent there can reach neither the dashboard's
 origin nor `browserState`, and the host is never offered a merge. A token file,
 `frontSecretFile` or `identity` beside `"send": false` is refused, and the
 dispatcher does not start. Its log says `merge-isolated` or `merge-off` with
-the reason. Name each browser on the host that holds a dashboard session, and
-put no copy of the front's secret there: the host is trusted for that
-statement. Install a Hub that knows this report before you set it: an older
+the reason. `browserState` is one directory: keep the state of every browser
+on the host that holds a dashboard session under it, and put no copy of the
+front's secret there. The host is trusted for that statement. Install a Hub that knows this report before you set it: an older
 Hub refuses the report, and merging stays off. A host that sends merges beside
 it needs the merge App, as for any second host.
 

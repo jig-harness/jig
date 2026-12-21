@@ -67,3 +67,17 @@ export function mergeMountExposes(
       hidden.some((path) => contains(source, path) || contains(path, source)),
     );
 }
+
+/** What a managed mount would show that no agent may see. A private file may
+ * be missing now and appear later, so a missing one is compared by where it
+ * would be. */
+export function exposedPrivate(
+  env: Readonly<Record<string, string | undefined>>,
+  sources: readonly string[],
+): string | undefined {
+  if (mergeMountExposes(env.JIG_MERGE_PRIVATE_PATHS, sources, true))
+    return "the publisher's private files";
+  if (mergeMountExposes(env.JIG_QUOTA_PRIVATE_PATHS, sources, true))
+    return "the host's quota profile";
+  return undefined;
+}

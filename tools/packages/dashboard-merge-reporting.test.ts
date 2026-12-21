@@ -17,7 +17,10 @@ import type { HostHub } from "../../packages/dispatcher/src/host/hub.ts";
 import { hostEffects } from "../../packages/dispatcher/src/host/publication.ts";
 import { publisherMergeCycle } from "../../packages/dispatcher/src/publisher/merge-send.ts";
 import { parseSettings } from "../../packages/dispatcher/src/publisher/settings.ts";
-import { mergeMountExposes } from "../../packages/harness/src/merge-isolation-inside.ts";
+import {
+  exposedPrivate,
+  mergeMountExposes,
+} from "../../packages/harness/src/merge-isolation-inside.ts";
 import type { PublisherMergeRequest } from "../../packages/protocol/src/contract/entry.ts";
 
 type Payload = PublisherMergeRequest["payload"];
@@ -228,4 +231,14 @@ test("no agent may be shown the browser's state of a host that sends no merges",
       () => undefined,
     ).mergePrivatePaths,
   ).toBeUndefined();
+});
+
+test("a private file that is missing now stops no agent, and is still hidden once it appears", () => {
+  using reporting = host({});
+  const missing = join(reporting.browserState, "later", "token");
+  const env = { JIG_MERGE_PRIVATE_PATHS: JSON.stringify([missing]) };
+  expect(exposedPrivate(env, [reporting.browserState])).toBe(
+    "the publisher's private files",
+  );
+  expect(exposedPrivate(env, ["/usr"])).toBeUndefined();
 });
