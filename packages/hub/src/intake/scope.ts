@@ -32,7 +32,7 @@ export type ScopeAnswer =
   | { readonly kind: "unavailable"; readonly cause: string };
 
 export interface SourceScope {
-  check(subject: SourceSubject): Promise<ScopeAnswer>;
+  check(subject: SourceSubject, priority?: boolean): Promise<ScopeAnswer>;
 }
 
 const OUTSIDE_REUSE_MS = 5_000;
@@ -70,6 +70,7 @@ const answerOf = (
 export interface BindingScopeOptions {
   readonly registries: readonly Pick<SourceBindings, "covers" | "verify">[];
   readonly instanceId: string;
+  readonly priorityRegistries?: BindingScopeOptions["registries"];
   /** Keep a verified answer for `forMs` instead of asking the registry at every
    * check. A source that moved away can be served that much longer. */
   readonly reuse?: { readonly forMs: number; readonly nowMs: () => number };
@@ -82,10 +83,18 @@ export interface BindingScopeOptions {
  * that no registry covers, or whose owner keeps none, is outside; one that several registries cover, or
  * whose verification fails, stays unknown. */
 async function verify(
-  { registries, instanceId, onVerified }: BindingScopeOptions,
+  {
+    registries,
+    instanceId,
+    priorityRegistries,
+    onVerified,
+  }: BindingScopeOptions,
   subject: SourceSubject,
+  priority: boolean,
 ): Promise<ScopeAnswer> {
-  const [registry, ...others] = registries.filter((candidate) =>
+  const readers =
+    priority && priorityRegistries ? priorityRegistries : registries;
+  const [registry, ...others] = readers.filter((candidate) =>
     candidate.covers(subject),
   );
   if (registry === undefined) return OUTSIDE;
@@ -131,9 +140,9 @@ export function createStoreScope({
   readonly instanceId: string;
 }): SourceScope {
   return {
-    async check(subject) {
+    async check(subject, priority) {
       const own = stored(subject);
-      if (!own) return await registry.check(subject);
+      if (!own) return await registry.check(subject, priority);
       if (own.inRegistry) return unavailable(REGISTRY_REQUIRED);
       if (!own.confirmed) return unavailable(UNCONFIRMED);
       if (own.otherHub) return unavailable(ANOTHER_HUB);
@@ -145,7 +154,10 @@ export function createStoreScope({
 /** The scope the given registries prove. */
 export function createBindingScope(options: BindingScopeOptions): SourceScope {
   const { reuse } = options;
-  if (!reuse) return { check: (subject) => verify(options, subject) };
+  if (!reuse)
+    return {
+      check: (subject, priority = false) => verify(options, subject, priority),
+    };
   const { forMs, nowMs } = reuse;
   const kept = new Map<
     string,
@@ -153,17 +165,24 @@ export function createBindingScope(options: BindingScopeOptions): SourceScope {
   >();
   const asking = new Map<string, Promise<ScopeAnswer>>();
 
-  /** One verification of a source at a time; every check meanwhile shares it. */
-  function ask(key: string, subject: SourceSubject): Promise<ScopeAnswer> {
-    const running = asking.get(key);
+  /** A priority check can proceed while a background check waits on its budget. */
+  function ask(
+    key: string,
+    subject: SourceSubject,
+    priority: boolean,
+  ): Promise<ScopeAnswer> {
+    const lane = `${key} ${priority}`;
+    const running = asking.get(lane);
     if (running !== undefined) return running;
-    const started = verify(options, subject).finally(() => asking.delete(key));
-    asking.set(key, started);
+    const started = verify(options, subject, priority).finally(() =>
+      asking.delete(lane),
+    );
+    asking.set(lane, started);
     return started;
   }
 
   return {
-    async check(subject) {
+    async check(subject, priority = false) {
       const key = subjectKey(subject);
       const askedAtMs = nowMs();
       const last = kept.get(key);
@@ -174,13 +193,16 @@ export function createBindingScope(options: BindingScopeOptions): SourceScope {
         age < (last.answer.kind === "outside" ? OUTSIDE_REUSE_MS : forMs)
       )
         return last.answer;
-      const answer = await ask(key, subject);
+      const answer = await ask(key, subject, priority);
       // Webhooks can name any number of sources, so answers past their time go.
       for (const [old, entry] of kept)
         if (askedAtMs - entry.askedAtMs >= forMs) kept.delete(old);
       // An outage proves nothing, so the next check asks again.
-      if (answer.kind === "unavailable") kept.delete(key);
-      else kept.set(key, { answer, askedAtMs });
+      if (
+        answer.kind !== "unavailable" &&
+        askedAtMs >= (kept.get(key)?.askedAtMs ?? 0)
+      )
+        kept.set(key, { answer, askedAtMs });
       return answer;
     },
   };

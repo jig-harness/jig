@@ -185,7 +185,7 @@ async function serve(
     sources: intake,
     onDefect,
   });
-  const issueSource = intake?.issues;
+  const { issues: issueSource, budgetHealth } = intake ?? {};
   const rollout = rolloutOptions(config, hubDigest);
   const identityOptions = {
     hub: authority,
@@ -216,7 +216,7 @@ async function serve(
     now: clock.wallMs,
   };
   const inTurn = takeTurns();
-  const feed = feedReads(views);
+  const feed = feedReads({ ...views, budgetHealth });
   const viewReads = {
     ...workReadHandlers(views),
     ...rolloutStatusHandler({ ...views, rollout }),

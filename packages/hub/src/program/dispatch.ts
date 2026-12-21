@@ -128,6 +128,7 @@ async function boundRepository(
     );
   const answer = await source.scope.check(
     repositorySubject(source, repository),
+    true,
   );
   if (answer.kind === "outside")
     throw new RefusedCommand(
@@ -185,7 +186,9 @@ export function createDispatch(options: DispatchOptions) {
 
     for (let tries = 1; ; tries += 1) {
       checkFree();
-      checkRead(await source.refresher.refresh({ partition, target }, signal));
+      checkRead(
+        await source.refresher.refresh({ partition, target }, signal, "pickup"),
+      );
       const { title, watermark } = startable(partition, target);
       if (!base.ok) {
         const reason =

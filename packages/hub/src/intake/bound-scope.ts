@@ -94,10 +94,10 @@ export function createBoundScope({
   }
 
   return {
-    async check(subject) {
+    async check(subject, priority) {
       const source = known.get(subjectKey(subject));
       if (!source) return { kind: "outside" };
-      const answer = await scope.check(subject);
+      const answer = await scope.check(subject, priority);
       if (answer.kind !== "served") return answer;
       if (
         source.targetRepository !== undefined &&

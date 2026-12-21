@@ -33,6 +33,8 @@ const MAX_PAGES = 20;
 export interface RegistryApiOptions extends HttpOptions {
   readonly governed: GovernedDependencies;
   readonly key: string;
+  readonly priority?: boolean;
+  readonly budgetKey?: string;
   /** Undefined while the token has ended and is not renewed. */
   readonly token: () => string | undefined;
   /** Allow what adds a commit to the registry. */
@@ -101,6 +103,8 @@ export function createRegistryApi(options: RegistryApiOptions): {
     const bearer = token();
     return {
       key,
+      priority: options.priority,
+      budgetKey: options.budgetKey,
       url,
       authorization: bearer && `Bearer ${bearer}`,
       headers: {
@@ -126,6 +130,7 @@ export function createRegistryApi(options: RegistryApiOptions): {
     };
     const outcome = await governedCall<HttpAnswer>(governed, {
       key,
+      budgetKey: options.budgetKey,
       cost: 1,
       deadline: startDeadline(governed.clock, {
         allowancesMs: [REQUEST_MS],
