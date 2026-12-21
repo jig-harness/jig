@@ -20,9 +20,17 @@ const CHANGES = ["pickup.execute", ...REPAIRS];
 
 const deadlineAtMs = Date.UTC(2026, 0, 2, 3, 4, 5);
 
+const MERGED = { mergeSha: "a".repeat(40), owedArms: ["tracker"] };
+
 const told = (kind: string, procedure = "do-item", places = {}): string =>
   orderPrompt(
-    { kind, payload: { execution: { procedure, deadlineAtMs } } } as Order,
+    {
+      kind,
+      payload: {
+        execution: { procedure, deadlineAtMs },
+        ...(kind === "followup.execute" ? MERGED : {}),
+      },
+    } as unknown as Order,
     {
       ...{ snapshot: "/s.json", outputDir: "/out", pluginRoot: "/plugin" },
       ...places,
