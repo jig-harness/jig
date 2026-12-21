@@ -563,6 +563,68 @@ test("an unasked round outlives a GitHub that does not answer right before a wri
   expect(host.forge.threadReplies).toHaveLength(1);
 });
 
+test.each([
+  [
+    "its pull request goes into another branch",
+    (host: PublisherScratch) => {
+      host.remote.git("push", "--quiet", "origin", "main:refs/heads/release");
+      host.forge.pulls = host.forge.pulls.map((pull) => ({
+        ...pull,
+        base: "release",
+      }));
+    },
+    { state: "failed" },
+  ],
+  [
+    "somebody else pushed",
+    (host: PublisherScratch) => {
+      host.remote.commit("THEIRS.md", "theirs\n");
+      host.remote.git("push", "--quiet", "origin", BRANCH);
+    },
+    { state: "failed" },
+  ],
+  [
+    "the work is held",
+    (host: PublisherScratch) => {
+      host.blockedBy(() => "hold");
+      host.onWait(() => host.stop.abort());
+    },
+    undefined,
+  ],
+  [
+    "its claim is over",
+    (host: PublisherScratch) => {
+      host.effects.refusals.push("lease-lost");
+    },
+    { state: "stopped" },
+  ],
+] as const)(
+  "an unasked round pushes nothing when %s right before the push",
+  async (_, happens, ended) => {
+    await using host = publisherScratch();
+    const pull = openPull(host, protecting(""));
+    const request = roundRequest(host, {
+      ...pull,
+      patch: patchFor(host, "README.md", "round\n"),
+      reply: true,
+    });
+    if (ended?.state === "stopped") happens(host);
+    else
+      host.effects.beforeHandOver = () => {
+        host.effects.beforeHandOver = undefined;
+        happens(host);
+      };
+    const result = await host.start().publish(request);
+    if (ended) expect(result).toMatchObject(ended);
+    else expect(result).toBeUndefined();
+    expect(host.effects.handOvers).toEqual([]);
+    expect(host.remote.show("log", "--format=%s", BRANCH)).not.toContain(
+      "round 1",
+    );
+    expect(host.forge.threadReplies).toEqual([]);
+  },
+);
+
 test("a follow-up writes without approval when no merged file is protected, and waits when one is", async () => {
   // Unprotected follow-up on managed base (main protects README.md, managed does not)
   await using openHost = publisherScratch();
