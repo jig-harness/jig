@@ -112,7 +112,7 @@ describe("resolveModelValue", () => {
     expect(
       resolveModelValue("terra", "--pass-model", noRouting, "codex"),
     ).toEqual({
-      model: "gpt-5.6-terra",
+      model: "gpt-6.1-terra",
       source: "--pass-model: the model terra names",
     });
   });

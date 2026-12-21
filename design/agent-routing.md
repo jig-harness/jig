@@ -134,8 +134,8 @@ runtime, with Claude's and OpenAI's families known out of the box:
 A repository overrides any cell in `routing.models.<runtime>.<tier>`. The
 family aliases and the model each names today are kept in one place,
 `plugin/shared/model-families.ts`, which a release updates: Claude's
-`haiku`, `sonnet`, `opus` and `fable`; OpenAI's `luna`, `terra`, `sol`
-and `astra` (`gpt-6-astra`).
+`haiku`, `sonnet`, `opus` and `fable` (`claude-fable-5-2`); OpenAI's `luna`,
+`terra` (`gpt-6.1-terra`), `sol` and `astra` (`gpt-6.3-astra`).
 A Codex pass with no model of its own runs the standard tier's Codex model
 rather than Codex's own default.
 
