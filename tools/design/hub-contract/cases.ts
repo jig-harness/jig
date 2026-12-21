@@ -344,7 +344,8 @@ function schemaAt(schemas: string, ref: string): unknown {
 /**
  * The duty kinds `duty.maintenance` delivers: every `dutyKind` its request
  * schema offers that no other `duty.<kind>` operation in the registry
- * carries.
+ * carries. A variant without a constant `dutyKind` of its own is an issue,
+ * or the check would pass without that duty.
  */
 export function maintenanceDuties(root: string): {
   duties: string[];
@@ -360,24 +361,23 @@ export function maintenanceDuties(root: string): {
   const properties = isRecord(event) ? event.properties : undefined;
   const payload = isRecord(properties) ? properties.payload : undefined;
   const variants = isRecord(payload) ? payload.oneOf : undefined;
+  const where = `registry.json: duty.maintenance's request schema ${ref ?? "(none)"}`;
+  const issues: string[] = [];
   const offered = (Array.isArray(variants) ? variants : []).flatMap(
-    (variant) => {
+    (variant, index) => {
       const fields = isRecord(variant) ? variant.properties : undefined;
       const duty = isRecord(fields) ? fields.dutyKind : undefined;
       const kind = isRecord(duty) ? duty.const : undefined;
-      return typeof kind === "string" ? [kind] : [];
+      if (typeof kind === "string") return [kind];
+      issues.push(`${where} names no constant dutyKind in variant ${index}`);
+      return [];
     },
   );
   const own = new Set(entries.map((op) => op.kind));
   const duties = offered.filter((kind) => !own.has(`duty.${kind}`));
-  return duties.length > 0
-    ? { duties, issues: [] }
-    : {
-        duties,
-        issues: [
-          `registry.json: duty.maintenance's request schema ${ref ?? "(none)"} offers no maintenance duty kinds`,
-        ],
-      };
+  if (duties.length === 0)
+    issues.push(`${where} offers no maintenance duty kinds`);
+  return { duties, issues };
 }
 
 /** The registry, schemas, workflow inventory and mapping under `root`. */

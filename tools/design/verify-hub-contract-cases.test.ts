@@ -326,6 +326,20 @@ describe("the independent contract cases", () => {
     );
   });
 
+  test("a delivery variant whose duty kind cannot be read is a protocol issue", () => {
+    const dir = copyRoot();
+    const path = join(dir, "design/hub-protocol/schemas/host.schema.json");
+    const schema = JSON.parse(readFileSync(path, "utf8"));
+    const variants = schema.$defs.dutyOfferedEvent.properties.payload.oneOf;
+    const last = variants.length - 1;
+    schema.$defs.dutyMoved = variants[last];
+    variants[last] = { $ref: "#/$defs/dutyMoved" };
+    writeFileSync(path, JSON.stringify(schema));
+    expect(loadProtocol(dir).issues).toContain(
+      `registry.json: duty.maintenance's request schema host.schema.json#/$defs/dutyOfferedEvent names no constant dutyKind in variant ${last}`,
+    );
+  });
+
   test("the escalation ID names an item in an authorized snapshot", () => {
     const c = caseNamed("effect-escalate-keeps-uncertain-lock");
     const snapshot = caseNamed("viewer-snapshot-scopes-work-and-inbox");
