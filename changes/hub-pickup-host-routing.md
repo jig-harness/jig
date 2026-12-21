@@ -7,3 +7,6 @@
 - An automatic offer expires after one minute when multiple hosts are
   granted the repository. The Hub favors a host that has not already let the
   offer expire and keeps the existing single-claim guarantee.
+- A dispatcher reports its slots again when the Hub refused the report because
+  the host's grant was just changing, so a pause that is over cannot keep the
+  host without work.
