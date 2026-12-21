@@ -297,6 +297,19 @@ async function bind(
     const bound = await bindings.activate(subject, {
       instanceId,
       unresolvedSends: 0,
+      ...(subject.kind === "tracker"
+        ? {
+            trackerBinding: {
+              targetRepository: {
+                forgeId: LOCATION.forgeId,
+                ownerId: LOCATION.ownerId,
+                repoId: String(REPO_ID),
+              },
+              namespaceKey: "ENG",
+              namespaceName: "Engineering",
+            },
+          }
+        : {}),
     });
     if (isRefusal(bound)) throw new HubFixtureError(bound.reason);
   }

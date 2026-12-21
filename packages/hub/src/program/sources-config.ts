@@ -1,6 +1,7 @@
 // Scope: the `sources` part of the configuration file: which repositories and
 // teams the Hub reads, the registries that bind them, and the files that hold
 // each source's secrets. A problem names the field, never its value.
+import type { TargetRepository } from "../core/source-bindings/mode-record.ts";
 import { createPrivateKey, sign } from "node:crypto";
 import { resolve } from "node:path";
 import {
@@ -397,6 +398,26 @@ export function configuredSubjects({
         }) as const,
     ),
   ];
+}
+
+/** Expected target repository for a mapped tracker subject, if configured. */
+export function targetRepositoryOf(
+  config: SourcesConfig,
+  subject: SourceSubject,
+): TargetRepository | undefined {
+  if (subject.kind !== "tracker") return undefined;
+  const repoId = config.linear?.teamRepositories?.[subject.trackerNamespace];
+  if (repoId === undefined) return undefined;
+  const repo = config.github?.repositories.find(
+    (known) => known.repositoryId === repoId,
+  );
+  return repo
+    ? {
+        forgeId: GITHUB_FORGE,
+        ownerId: repo.ownerId,
+        repoId: repo.repositoryId,
+      }
+    : undefined;
 }
 
 /** Whether the operator named a registry that holds this source's binding. */

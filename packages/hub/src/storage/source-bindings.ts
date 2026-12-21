@@ -7,7 +7,9 @@ import { sql } from "drizzle-orm/sql";
 import { nextRecord } from "../core/source-bindings/changes.ts";
 import {
   type ModeRecord,
+  sameTargetRepository,
   serializeModeRecord,
+  type TrackerBinding,
 } from "../core/source-bindings/mode-record.ts";
 import {
   type SourceSubject,
@@ -65,6 +67,8 @@ export interface SourceBindingChange {
   readonly subject: SourceSubject;
   readonly instanceId: string;
   readonly actor: string;
+  /** The repository that a team's issues are worked in, when one is mapped. */
+  readonly trackerBinding?: TrackerBinding | undefined;
 }
 
 /** The namespace a registry would hold the source for: a forge account or a
@@ -295,17 +299,26 @@ export function sourceBindingOperations(
   return {
     /** Bind a source here. The owner's first one records the owner with it. */
     bindSource(input: SourceBindingChange): Promise<Decision> {
-      const { subject, instanceId, actor } = input;
+      const { subject, instanceId, actor, trackerBinding } = input;
       return mutate("directory", [], (db) => {
         const owner = readOwner(db, ownerOf(subject));
         if (owner && !inEpoch(owner.record, epoch))
           return refuse("person-required");
-        if (isBound(readBinding(db, subject))) return unchanged;
+        const latest = readBinding(db, subject);
+        // Work of the repository it was bound for may still be open.
+        if (isBound(latest))
+          return sameTargetRepository(
+            latest?.trackerBinding?.targetRepository,
+            trackerBinding?.targetRepository,
+          )
+            ? unchanged
+            : refuse("stale-revision");
         const { nowMs } = decidedNow({ nowMs: 0 }, now);
         if (!owner) keepOwner(db, subject, actor, nowMs);
         keepBinding(db, input, nowMs, () => ({
           mode: "managed",
           pinnedInstanceId: instanceId,
+          ...(trackerBinding ? { trackerBinding } : {}),
         }));
         return changed;
       });

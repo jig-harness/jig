@@ -12,6 +12,7 @@ import {
   configuredSubjects,
   inNamedRegistry,
   type SourcesConfig,
+  targetRepositoryOf,
 } from "./sources-config.ts";
 
 interface NamedSource {
@@ -136,6 +137,10 @@ export function createSourceBindingCommands(options: SourceBindingOptions) {
     Record<string, (named: NamedSource) => readonly [string, string]>
   > = {
     "person-required": ({ owner }) => [UNCONFIRMED, confirmHint(owner)],
+    "stale-revision": ({ source }) => [
+      "target-changed",
+      `${source} was bound for another repository than the configuration maps it to now. Remove the binding, then bind it again`,
+    ],
     "not-found": ({ source }) => ["not-bound", `${source} is not bound here`],
     "exclusive-target-conflict": ({ source }) => [
       "work-open",
@@ -171,7 +176,17 @@ export function createSourceBindingCommands(options: SourceBindingOptions) {
       const isFirst = !stored(named);
       if (isFirst) await requireNoRegistry(named);
       const { subject } = named;
-      await decided(named, storage.bindSource({ subject, instanceId, actor }));
+      const targetRepository = targetRepositoryOf(config, subject);
+      // This Hub does not look the team up, so its ID stands for its name.
+      const trackerBinding = targetRepository && {
+        targetRepository,
+        namespaceKey: named.source,
+        namespaceName: named.source,
+      };
+      await decided(
+        named,
+        storage.bindSource({ subject, instanceId, actor, trackerBinding }),
+      );
       return isFirst && subject.kind === "repository"
         ? { ...now(named), note: unseenRegistry(named) }
         : now(named);

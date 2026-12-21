@@ -1522,7 +1522,9 @@ bun main.js bind-source hub.json list
 ```
 
 The Hub reads the source within half a minute, without a restart. A second
-`bind` changes nothing. `list` shows each configured source: `served`,
+`bind` changes nothing. A team that `teamRepositories` maps to a repository is
+bound for that repository. When you map it to another one, the Hub stops working
+the team until you `remove` the binding and `bind` it again. `list` shows each configured source: `served`,
 `not-bound`, `restore-unconfirmed` or why a registry gave no answer, and whether
 the binding is in the `hub` or in a `registry`.
 
@@ -1574,9 +1576,10 @@ shows how to make one. Then name it in `sources` and restart the Hub:
 
 From then on the registry alone decides for that owner. If it is missing, cannot
 be read or does not bind a source here, the Hub does not work the source. It
-never falls back to a record in its own store, and `bind-source` refuses to
-change one. So write the bindings into the registry before you name it. No command
-moves them from the store yet.
+never falls back to a record in its own store, and it refuses to bind or remove
+a repository of that owner. So write the bindings into the registry before you
+name it. No command moves them from the store yet. For Linear teams, `bind-source`
+can [write them there anew](#binding-and-checking-linear-teams-in-a-registry).
 
 - **`registries`** takes the entries of the
   [registry configuration](src/core/source-bindings/README.md#the-github-registry).
@@ -1615,6 +1618,49 @@ it has several rulesets. So the Hub reuses a served answer for 16 seconds per
 configured source, and for at least a minute. A source that moves to another Hub
 can be served that much longer. A verification that found a source outside
 this Hub is reused for five seconds. An outage is never kept as an answer.
+
+#### Binding and checking Linear teams in a registry
+
+Without a registry, [one command](#binding-a-source) binds a team in the running
+Hub, and the commands below do not apply. When a named registry holds the Linear
+organization, `bind-source` inspects and manages its team bindings in that
+registry, using the Linear read token alone (it never
+reads a Linear write key and never sends Linear mutations):
+
+```sh
+# Set these to the team key or UUID, target repository, and registry token file.
+team=ENG
+repository=example-owner/example-repository
+registry_token_file=/run/secrets/registry-writer.token
+
+# Check the current Linear workspace without writing.
+bun --no-env-file --no-install main.js bind-source hub.json check "$team" "$repository" --publisher publisher.json
+
+# Preview the binding change.
+bun --no-env-file --no-install main.js bind-source hub.json bind "$team" "$repository" --publisher publisher.json --registry-token "$registry_token_file" --dry-run
+
+# Drain work and stop the Hub and dispatcher before activating or removing a binding.
+bun --no-env-file --no-install main.js bind-source hub.json bind "$team" "$repository" --publisher publisher.json --registry-token "$registry_token_file" --drained
+bun --no-env-file --no-install main.js bind-source hub.json list
+bun --no-env-file --no-install main.js bind-source hub.json remove "$team" --registry-token "$registry_token_file" --drained
+```
+
+With `--publisher`, `--registry-token`, `--dry-run` or `--drained`, and for
+`check`, the command only ever works on the registry. `list` shows the
+registry's records when a named registry holds every configured source, and
+otherwise asks the running Hub.
+
+`check` lists current Linear matches, exclusions, and possible dispatcher
+claim refusals. The running Hub also checks stops, holds, running work, limits,
+and host readiness, so it may offer fewer issues. With `--json`, see
+`linearMatches`, `linearExclusions`, and `hubOfferLimitations`.
+
+`bind` pins the target repository by stable ID and records the Linear team's key
+and name. The Hub refuses a binding whose repository mapping changed, and
+`bind` and `check` report renamed or archived teams. `bind` and `remove` are
+idempotent when nothing drifted. They select each registry owner's credential
+and use a conditional ref swap. A mid-flight kill leaves either the old or the
+new binding intact.
 
 ### Recovering GitHub deliveries
 

@@ -80,6 +80,7 @@ import {
   readToken,
   type SourcesConfig,
   type SourceSecrets,
+  targetRepositoryOf,
 } from "./sources-config.ts";
 
 export interface SourceIntakeOptions {
@@ -359,7 +360,9 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
   );
   const apiOf: ApiOf = (ownerId) => registry(ownerId).api;
   const registries = registriesOf(config, apiOf, nowMs);
-  const sources = configuredSubjects(config).map(configuredSource);
+  const sources = configuredSubjects(config).map((subject) =>
+    configuredSource(subject, targetRepositoryOf(config, subject)),
+  );
   const scope = createBoundScope({
     scope: sourceScope({
       config,
