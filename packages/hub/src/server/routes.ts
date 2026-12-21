@@ -154,6 +154,7 @@ export function bodyLimit(listener: HubListener, path: string): number {
     case "/feed/work/publication/decide":
       return 8 * 1024;
     case "/feed/merge/withdraw":
+    case "/feed/work/dispatch":
     case "/v1/epoch":
     case "/v1/join-status":
       return 4 * 1024;
