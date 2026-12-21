@@ -3,7 +3,7 @@
 // harness stdio handshake, worker prompt warning, non-ProgramFailed error
 // containment, and human reassignment invalidating attempt evidence).
 import { describe, expect, test } from "bun:test";
-import { chmodSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
@@ -31,6 +31,7 @@ import {
   TEAM_OTHER,
   VIEWER_A,
 } from "./hub-linear-e2e-fixture.ts";
+import { makeStubHarness } from "./hub-linear-e2e-harness.ts";
 import {
   HOST_PACKAGE,
   openE2eWorld,
@@ -41,73 +42,6 @@ const clock = {
   now: () => Temporal.Now.instant().epochMilliseconds,
   sleep,
 };
-
-/** Executable stub harness that completes the stdio handshake, records the
- * received pickup order, snapshot, and env, and returns a clean refusal so the
- * attempt finishes deterministically without running a real model. */
-function makeStubHarness(
-  dir: string,
-  packageDigest: string,
-  captureFile: string,
-): string {
-  const scriptPath = join(dir, "stub-harness-impl.ts");
-  const wrapperPath = join(dir, "stub-harness");
-  const script = `import { readFileSync, writeFileSync } from "node:fs";
-import { createInterface } from "node:readline";
-
-const DIGEST = ${JSON.stringify(packageDigest)};
-const CAPTURE = ${JSON.stringify(captureFile)};
-
-const rl = createInterface({ input: process.stdin });
-for await (const line of rl) {
-  if (!line.trim()) continue;
-  const frame = JSON.parse(line);
-  if (frame.kind === "harness.handshake") {
-    process.stdout.write(JSON.stringify({
-      kind: "harness.handshake",
-      v: 1,
-      id: "a".repeat(32),
-      replyTo: frame.id,
-      payload: {
-        harnessDigest: DIGEST,
-        protocolVersion: 1,
-        supportedWorkflows: ["pickup", "followup.execute"],
-        ready: true,
-      },
-    }) + "\\n");
-  } else if (frame.kind === "pickup.execute") {
-    const snapPath = frame.payload.snapshot.snapshotRef;
-    const snapshot = JSON.parse(readFileSync(snapPath, "utf8"));
-    writeFileSync(CAPTURE, JSON.stringify({
-      order: { kind: frame.kind, payload: frame.payload },
-      snapshot,
-      envValues: Object.values(process.env),
-    }));
-    process.stdout.write(JSON.stringify({
-      kind: "worker.refused",
-      v: 1,
-      id: "f".repeat(32),
-      replyTo: frame.id,
-      payload: {
-        workId: frame.payload.workId,
-        attempt: frame.payload.attempt,
-        code: "outside-scope",
-        reason: "stub-captured",
-      },
-    }) + "\\n");
-    break;
-  }
-}
-`;
-  writeFileSync(scriptPath, script, { mode: 0o644 });
-  writeFileSync(
-    wrapperPath,
-    `#!/bin/sh\nexec "${process.execPath}" --no-env-file "${scriptPath}" "$@"\n`,
-    { mode: 0o755 },
-  );
-  chmodSync(wrapperPath, 0o755);
-  return wrapperPath;
-}
 
 test("a throttled Linear mutation holds subsequent requests for Retry-After", async () => {
   await using linear = startStandInLinearServer();

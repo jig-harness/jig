@@ -1,9 +1,10 @@
 // Scope: idempotent Linear pickup claim (state move and/or assignee) through
-// the host's shared effect ledger, plus recovery observation without a prepared
-// publication record.
+// the host's shared effect ledger, taking a claim back that ends before an agent
+// starts, plus recovery observation without a prepared publication record.
 import { type EffectLedger, linearRateRefusal } from "../effects/ledger.ts";
 import type { AppliedProof, TrackerTarget } from "../publisher/effects.ts";
 import {
+  type ClaimedFields,
   claimRefusal,
   linearClient,
   linearRoute,
@@ -14,7 +15,8 @@ import { LinearRateLimited } from "../publisher/problem.ts";
 import { digestOf } from "../publisher/proposal.ts";
 import { type PublisherSettings, tokenUse } from "../publisher/settings.ts";
 import type { Grant } from "./hub.ts";
-import { pause } from "./lease.ts";
+import { IssueIneligible } from "./issue.ts";
+import { pause, untilRead } from "./lease.ts";
 import type { Written } from "../publisher/tracker.ts";
 import { isPausedBy } from "./pause.ts";
 import { ProgramFailed } from "./process.ts";
@@ -172,27 +174,38 @@ async function performClaimWrite(
       throw new ProgramFailed("Stopped while claiming the Linear issue");
     token.lasts();
     let retryAfterMs: number | undefined;
-    const outcome = await ledger.perform(
-      lease,
-      effect,
+    const outcome = await untilRead(
       () =>
-        handedOver(async () => {
-          try {
-            return await handOver();
-          } catch (error) {
-            if (error instanceof LinearRateLimited)
-              retryAfterMs = error.retryAfterMs;
-            throw error;
-          }
-        }, now),
-      async () => {
-        token.lasts();
-        if (signal.aborted)
-          throw new ProgramFailed("Stopped while claiming the Linear issue");
-      },
+        ledger.perform(
+          lease,
+          effect,
+          () =>
+            handedOver(async () => {
+              try {
+                return await handOver();
+              } catch (error) {
+                if (error instanceof LinearRateLimited)
+                  retryAfterMs = error.retryAfterMs;
+                throw error;
+              }
+            }, now),
+          async () => {
+            token.lasts();
+            if (signal.aborted)
+              throw new ProgramFailed(
+                "Stopped while claiming the Linear issue",
+              );
+          },
+        ),
+      signal,
     );
     if (outcome.state === "refused" && linearRateRefusal(outcome.proof))
       throw new LinearRateLimited(retryAfterMs);
+    // It has waited for the read already, and does not start to wait anew.
+    if (outcome.state === "not-started" && outcome.code === "hub-busy")
+      throw new ProgramFailed(
+        "The issue changed during the claim, and the Hub could not read it",
+      );
     if (isClaimed(outcome, effect.target.action)) return;
     await pause(RETRY_MS, signal);
   }
@@ -200,8 +213,83 @@ async function performClaimWrite(
 
 export class LinearClaimDeferred extends ProgramFailed {}
 
+/** How a pickup ends that costs no attempt, because its source kept it from
+ * starting an agent. */
+export function freeEnd(error: ProgramFailed) {
+  if (error instanceof LinearClaimDeferred) return "tracker-rate-limited";
+  return error instanceof IssueIneligible ? "source-ineligible" : undefined;
+}
+
+/** What a claim changed of its issue, so that it can be taken back. */
+export interface ClaimRecord {
+  before?: ClaimedFields;
+  /** What it writes: only the fields that the settings name. */
+  claimed?: Partial<ClaimedFields>;
+  /** The state it moved the issue to. */
+  state?: string;
+  /** The issue's update time after the claim's last write. */
+  revision?: number;
+}
+
+/** Claim the issue, or say why no agent may start on it. */
 export async function claimLinearIssue(options: ClaimOptions): Promise<void> {
-  return await retryLinearClaim(options, () => tryClaim(options));
+  try {
+    await retryLinearClaim(options, () => tryClaim(options));
+  } catch (error) {
+    if (
+      error instanceof LinearClaimDeferred ||
+      !(error instanceof ProgramFailed)
+    )
+      throw error;
+    throw new IssueIneligible(error.message);
+  }
+}
+
+/** Why an attempt ends that keeps its lease until it gives it back. After any
+ * other end another attempt may already work on the issue. */
+const STILL_HELD = new Set<unknown>(["work-stopped", "host-shutdown"]);
+
+/** Take back what a claim wrote, unless somebody has changed the issue since.
+ * The attempt still holds the issue, and its ledger admits one write of each
+ * kind, so this one asks for no admission. It repeats nothing: whatever stops
+ * it leaves the claim's writes, and is told as the state they left. */
+export async function undoLinearClaim(
+  settings: PublisherSettings,
+  { workId }: Pick<Grant, "workId">,
+  { before, claimed = {}, state, revision }: ClaimRecord,
+  ended: AbortSignal,
+  why?: unknown,
+): Promise<{ readonly state: string; readonly reason: string } | undefined> {
+  const work = parseLinearWorkId(workId);
+  const org = work && settings.linear?.[work.organizationId];
+  if (!work || !org || !before || revision === undefined) return undefined;
+  const left = (reason: string, shown = state) => ({
+    state: shown ?? "assigned",
+    reason,
+  });
+  if (why instanceof LinearClaimDeferred)
+    return left("The claim goes on with the next offer");
+  try {
+    const client = linearClient(
+      work.organizationId,
+      org.endpoint,
+      tokenUse.of(org.tokenFile),
+    );
+    const { teamId, itemId } = work;
+    const shown = await client.undoClaim(
+      teamId,
+      itemId,
+      before,
+      claimed,
+      revision,
+      () => !ended.aborted || STILL_HELD.has(ended.reason),
+    );
+    return shown === "undone"
+      ? undefined
+      : left("The issue was changed since the claim", shown.stateName);
+  } catch (error) {
+    return left(error instanceof Error ? error.message : String(error));
+  }
 }
 
 /** Wait, and say whether the work may go on after it: not once `signal` ends or
@@ -246,10 +334,18 @@ interface ClaimOptions {
   readonly now: () => number;
   readonly signal: AbortSignal;
   readonly pauseFile?: string;
+  /** Filled in as the claim writes. */
+  readonly record?: ClaimRecord;
 }
 
 async function tryClaim(options: ClaimOptions): Promise<void> {
   const { settings, offer, grant, ledger, now, signal } = options;
+  const { record = {} } = options;
+  const recorded = async (write: Promise<Written>) => {
+    const written = await write;
+    if ("revision" in written) record.revision = written.revision;
+    return written;
+  };
   if (signal.aborted)
     throw new ProgramFailed("Stopped while claiming the Linear issue");
   const checked = linearRoute(settings.linear, grant.workId, offer.repo);
@@ -274,14 +370,26 @@ async function tryClaim(options: ClaimOptions): Promise<void> {
         claim.assignee,
         signal,
       ));
-    const refusal = (shown: typeof read) =>
-      claimRefusal(shown, {
+    const refusal = (shown: typeof read, isMoved = false) => {
+      const reason = claimRefusal(shown, {
         ...(resolved ? { stateId: resolved.id } : {}),
         ...(assignee ? { assigneeId: assignee.id } : {}),
+        isMoved,
       });
+      // The last read before the first write shows what there is to give back.
+      const { stateId, assigneeId } = shown;
+      if (!reason && record.revision === undefined)
+        record.before = { stateId, assigneeId };
+      return reason;
+    };
     const reason = refusal(read);
     if (reason) throw new ProgramFailed(reason);
+    record.claimed = {
+      ...(resolved ? { stateId: resolved.id } : {}),
+      ...(assignee ? { assigneeId: assignee.id } : {}),
+    };
     if (resolved) {
+      record.state = resolved.name;
       await performClaimWrite(
         ledger,
         grant,
@@ -298,12 +406,14 @@ async function tryClaim(options: ClaimOptions): Promise<void> {
         },
         token,
         () =>
-          client.applyState(
-            work.teamId,
-            work.itemId,
-            resolved.name,
-            refusal,
-            signal,
+          recorded(
+            client.applyState(
+              work.teamId,
+              work.itemId,
+              resolved.name,
+              refusal,
+              signal,
+            ),
           ),
         now,
         signal,
@@ -326,12 +436,14 @@ async function tryClaim(options: ClaimOptions): Promise<void> {
         },
         token,
         () =>
-          client.applyAssign(
-            work.teamId,
-            work.itemId,
-            assignee.id,
-            refusal,
-            signal,
+          recorded(
+            client.applyAssign(
+              work.teamId,
+              work.itemId,
+              assignee.id,
+              (shown) => refusal(shown, true),
+              signal,
+            ),
           ),
         now,
         signal,

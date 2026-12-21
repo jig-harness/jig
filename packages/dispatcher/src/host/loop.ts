@@ -28,10 +28,15 @@ export interface LoopPorts extends HostPorts {
   readonly resume?: ResumePublication;
 }
 
-/** How the lease of an attempt ends that an earlier process held. */
+/** How the lease of an attempt ends that an earlier process held. The Hub gives
+ * an issue its attempt back if no launch was admitted, so that the next one goes
+ * on with a claim that was cut off. */
 const reasonOf = (held: Exclude<Held, { phase: "claiming" }>) => {
   if (held.phase === "ending") return held.reason;
-  return held.phase === "granted" ? "refused-before-launch" : "host-shutdown";
+  if (held.phase === "launched") return "host-shutdown";
+  return held.grant.workId.startsWith("issue:")
+    ? "source-ineligible"
+    : "refused-before-launch";
 };
 
 /** Follow the hub until `shutdown`, or until the hub takes another process
