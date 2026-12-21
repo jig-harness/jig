@@ -16,6 +16,9 @@ import { sourceItemOf } from "./work-id.ts";
 /** Follow-ups of one merge that the Hub offers by itself. A person may ask for
  * another one. */
 const FOLLOWUP_TRIES = 3;
+/** How a follow-up ends that the tracker's rate limit kept from starting. It
+ * costs no try, because the limit passes by itself. */
+const THROTTLED = "released:tracker-rate-limited";
 /** What a follow-up settles: a comment on the issue and its end, and an issue
  * for everything the change left for later. */
 export const FOLLOWUP_ARMS = ["tracker", "deferrals"] as const;
@@ -121,7 +124,8 @@ export function followupState(
     issueControls(tx, followup, nowMs).length
   )
     return { kind: "held" };
-  if (ends.length >= FOLLOWUP_TRIES && !hasRetrySlot(tx, workId))
+  const tries = ends.filter((terminal) => terminal !== THROTTLED);
+  if (tries.length >= FOLLOWUP_TRIES && !hasRetrySlot(tx, workId))
     return { kind: "person" };
   return { kind: "due", followup, repo: opened.repoId.toLowerCase() };
 }

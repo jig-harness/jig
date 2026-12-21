@@ -1,7 +1,7 @@
 // Scope: the viewer definitions of the hosted hub contract, part 1 of
 // 2 of the TypeBox declaration of design/hub-protocol/schemas/viewer.schema.json.
 import { type TProperties, Type } from "typebox";
-import { BoundedCode, OneOf } from "../portable.ts";
+import { BoundedCode, OneOf, OpaqueMap } from "../portable.ts";
 
 /** A host reports the three slot counts together. */
 function capacityEntry(properties: TProperties) {
@@ -781,6 +781,12 @@ export const viewerPart1 = {
             maxItems: 200,
           }),
           health: Type.Ref("#/$defs/viewerHealthSummary"),
+          repoIcons: Type.Optional(
+            OpaqueMap(Type.Ref("common.schema.json#/$defs/repoIconDataUrl"), {
+              maxProperties: 500,
+              propertyNames: { pattern: "^[a-z0-9._-]+/[a-z0-9._-]+$" },
+            }),
+          ),
         },
         { additionalProperties: false },
       ),
@@ -845,6 +851,12 @@ export const viewerPart1 = {
             }),
           ),
           healthDelta: Type.Optional(Type.Ref("#/$defs/viewerHealthSummary")),
+          repoIcons: Type.Optional(
+            OpaqueMap(Type.Ref("common.schema.json#/$defs/repoIconDataUrl"), {
+              maxProperties: 500,
+              propertyNames: { pattern: "^[a-z0-9._-]+/[a-z0-9._-]+$" },
+            }),
+          ),
           scopeInvalidation: Type.Optional(
             Type.Ref("#/$defs/scopeInvalidation"),
           ),

@@ -18,7 +18,7 @@ import {
   createPublisher,
   type PublisherOptions,
 } from "../publisher/publish.ts";
-import { Unanswered } from "../publisher/problem.ts";
+import { LinearRateLimited, Unanswered } from "../publisher/problem.ts";
 import type { PublicationClaim } from "../publisher/proposal.ts";
 import { publisherDirectory } from "../publisher/publications.ts";
 import { hubResults } from "../publisher/results.ts";
@@ -231,14 +231,26 @@ export function hostEffects(
             });
             return read.issue;
           } catch (error) {
-            if (error instanceof ProgramFailed) throw error;
+            if (
+              error instanceof ProgramFailed ||
+              error instanceof LinearRateLimited
+            )
+              throw error;
             throw new ToolFailed(
               error instanceof Error ? error.message : String(error),
             );
           }
         },
         claim: (offer, grant, signal) =>
-          claimLinearIssue({ settings, offer, grant, ledger, now, signal }),
+          claimLinearIssue({
+            settings,
+            offer,
+            grant,
+            ledger,
+            now,
+            signal,
+            pauseFile: config.pauseFile,
+          }),
       }
     : undefined;
 

@@ -193,7 +193,12 @@ async function serve(
     sources: intake,
     onDefect,
   });
-  const { issues: issueSource, budgetHealth, followupThreads } = intake ?? {};
+  const {
+    issues: issueSource,
+    budgetHealth,
+    followupThreads,
+    repoIcons,
+  } = intake ?? {};
   const rollout = rolloutOptions(config, hubDigest);
   const pushConfig = pushRuntimeConfig(config.vapidKey);
   using pushStore = openOptionalPushStore(
@@ -234,7 +239,11 @@ async function serve(
     now: clock.wallMs,
   };
   const inTurn = takeTurns();
-  const feed = feedReads({ ...views, budgetHealth });
+  const feed = feedReads({
+    ...views,
+    budgetHealth,
+    repoIcons,
+  });
   const viewReads = {
     ...workReadHandlers(views),
     ...rolloutStatusHandler({ ...views, rollout }),

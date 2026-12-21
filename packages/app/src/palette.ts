@@ -198,7 +198,13 @@ export class SearchPalette {
         "search-result",
       );
       result.append(
-        h("span", "mono", repoName(row.repoId, true), " · ", recordId(row)),
+        h(
+          "span",
+          "mono",
+          repoName(row.repoId, true, this.#viewer.state.view?.repoIcons),
+          " · ",
+          recordId(row),
+        ),
       );
       return h("li", "", result);
     });

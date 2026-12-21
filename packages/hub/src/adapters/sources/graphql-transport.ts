@@ -7,6 +7,7 @@ import {
   COMPARE_OPERATION,
   TREE_OPERATION,
 } from "../../intake/github-changed-files.ts";
+import { BLOB_OPERATION } from "../../intake/github-repo-icon.ts";
 import {
   GITHUB_LOGIN,
   PERMISSION_OPERATION,
@@ -35,7 +36,8 @@ const PROBE_QUERY = {
 } as const satisfies Record<SourceName, string>;
 
 const LINEAR_QUOTA_WINDOW_MS = 3_600_000;
-const DEFAULT_LINEAR_QUOTA_WAIT_MS = 300_000;
+const FIRST_LINEAR_WAIT_MS = 2_000;
+const MAX_LINEAR_WAIT_MS = 60_000;
 
 export interface GraphqlTransportOptions extends HttpOptions {
   readonly source: SourceName;
@@ -54,7 +56,7 @@ function restPath({
   operation,
   variables,
 }: Pick<Parameters<SourceTransport>[0], "operation" | "variables">) {
-  const { owner, name, repositoryId, login, base, head } = variables;
+  const { owner, name, repositoryId, login, base, head, oid } = variables;
   // Use GitHub's numeric route so a name change cannot retarget the lookup.
   if (operation === PERMISSION_OPERATION)
     return typeof repositoryId === "string" &&
@@ -73,6 +75,10 @@ function restPath({
   )
     return undefined;
   const repo = `/repos/${owner}/${name}`;
+  if (operation === BLOB_OPERATION)
+    return typeof oid === "string" && /^[a-f0-9]{40}$/.test(oid)
+      ? `${repo}/git/blobs/${oid}`
+      : undefined;
   if (
     typeof base !== "string" ||
     typeof head !== "string" ||
@@ -93,6 +99,7 @@ export function createGraphqlTransport(options: GraphqlTransportOptions): {
 } {
   const { source, key, token, clock } = options;
   let resetAtMs = 0;
+  let linearBackoffMs = FIRST_LINEAR_WAIT_MS;
   const quotaResetAtMs = () =>
     resetAtMs > 0 && resetAtMs > clock.wallMs() ? resetAtMs : undefined;
 
@@ -103,20 +110,20 @@ export function createGraphqlTransport(options: GraphqlTransportOptions): {
     const reset = quotaResetAtMs();
     if (reset !== undefined)
       return { kind: "refused", code: "quota-wait", resetAtMs: reset };
+    if (source !== "linear") return await send(options, request);
     const answer = await send(options, request);
-    if (
-      source !== "linear" ||
-      answer.kind !== "refused" ||
-      answer.code !== "quota-wait"
-    )
+    if (answer.kind === "success") linearBackoffMs = FIRST_LINEAR_WAIT_MS;
+    if (answer.kind !== "refused" || answer.code !== "quota-wait")
       return answer;
     const now = clock.wallMs();
-    const named = answer.resetAtMs ?? 0;
-    const nextReset =
-      named > now && named <= now + LINEAR_QUOTA_WINDOW_MS
-        ? named
-        : now + DEFAULT_LINEAR_QUOTA_WAIT_MS;
-    resetAtMs = Math.max(resetAtMs, nextReset);
+    const nextReset = answer.resetAtMs ?? now + linearBackoffMs;
+    // Readers that were under way together met one refusal, not several.
+    if (quotaResetAtMs() === undefined)
+      linearBackoffMs = Math.min(linearBackoffMs * 2, MAX_LINEAR_WAIT_MS);
+    resetAtMs = Math.max(
+      resetAtMs,
+      Math.min(nextReset, now + LINEAR_QUOTA_WINDOW_MS),
+    );
     return { ...answer, resetAtMs };
   }
 
@@ -132,6 +139,7 @@ export function createGraphqlTransport(options: GraphqlTransportOptions): {
       key,
       url: GRAPHQL_URL[source],
       ...admission,
+      ...(source === "linear" && { linearBackoffMs }),
       get authorization() {
         return source === "linear" ? authorization(source, token()) : initial;
       },
@@ -189,6 +197,7 @@ export function createGraphqlTransport(options: GraphqlTransportOptions): {
     if (
       operation === COMPARE_OPERATION ||
       operation === TREE_OPERATION ||
+      operation === BLOB_OPERATION ||
       operation === PERMISSION_OPERATION
     )
       return githubRest({

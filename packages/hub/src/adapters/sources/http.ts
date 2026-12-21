@@ -54,6 +54,7 @@ export interface HttpRequest {
   /** Keep a whole number that JavaScript would round as its text. */
   readonly exactNumbers?: true;
   readonly deadline: Deadline;
+  readonly linearBackoffMs?: number;
 }
 
 export interface HttpAnswer {
@@ -105,13 +106,15 @@ function signedNumber(headers: Headers, name: string): number | null {
 
 /** When a spent quota returns, as GitHub (in seconds) or Linear (in
  * milliseconds) says it. */
-function resetOf(headers: Headers, nowMs: number): number | null {
-  const after = wholeNumber(headers, "retry-after");
-  if (after !== null) return nowMs + after * 1_000;
+function windowResetOf(headers: Headers): number | null {
   const complexity = wholeNumber(headers, "x-complexity");
   const spentEnds: number[] = [];
   const namedEnds: number[] = [];
-  for (const window of ["requests", "complexity"] as const) {
+  for (const window of [
+    "requests",
+    "complexity",
+    "endpoint-requests",
+  ] as const) {
     const end = wholeNumber(headers, `x-ratelimit-${window}-reset`);
     if (end === null) continue;
     namedEnds.push(end);
@@ -129,6 +132,25 @@ function resetOf(headers: Headers, nowMs: number): number | null {
   return reset === null ? null : reset * 1_000;
 }
 
+/** Retry-After governs the wait. Linear refills during the window, and a wait of
+ * zero would let its readers ask without a pause. */
+function resetOf(headers: Headers, nowMs: number, linearBackoffMs?: number) {
+  const after = wholeNumber(headers, "retry-after");
+  const named = nowMs + (after ?? 0) * 1_000;
+  if (
+    after !== null &&
+    Number.isSafeInteger(named) &&
+    (after > 0 || linearBackoffMs === undefined)
+  )
+    return named;
+  const reset = windowResetOf(headers);
+  if (linearBackoffMs === undefined) return reset;
+  return Math.min(
+    nowMs + linearBackoffMs,
+    reset !== null && reset > nowMs ? reset : Infinity,
+  );
+}
+
 function isSpent({ status, headers }: Response): boolean {
   return (
     status === 429 ||
@@ -142,8 +164,10 @@ function isSpent({ status, headers }: Response): boolean {
 function statusFailure(
   response: Response,
   nowMs: number,
+  linearBackoffMs?: number,
 ): SendResult<never> | undefined {
-  if (isSpent(response)) return quotaWait(resetOf(response.headers, nowMs));
+  if (isSpent(response))
+    return quotaWait(resetOf(response.headers, nowMs, linearBackoffMs));
   if (response.status >= 500) return outage("server-fault");
   return [401, 404].includes(response.status)
     ? refused("access-missing")
@@ -195,7 +219,7 @@ async function readAnswer(
   nowMs: number,
 ): Promise<SendResult<HttpAnswer>> {
   const { headers } = response;
-  const failure = statusFailure(response, nowMs);
+  const failure = statusFailure(response, nowMs, request.linearBackoffMs);
   if (failure !== undefined) {
     await response.body?.cancel();
     return failure;
@@ -218,7 +242,7 @@ async function readAnswer(
   // Linear refuses a query with 400 and a GraphQL body that says why.
   const answer = { headers, body };
   if (request.graphql !== undefined) {
-    const failed = graphqlFailure(answer, nowMs);
+    const failed = graphqlFailure(answer, nowMs, request.linearBackoffMs);
     if (failed !== undefined) return failed;
   }
   return response.ok
@@ -469,6 +493,7 @@ export function errorsOf(body: unknown): readonly string[] {
 function graphqlFailure(
   { headers, body }: HttpAnswer,
   nowMs: number,
+  linearBackoffMs?: number,
 ): SendResult<never> | undefined {
   const errors = errorsOf(body);
   if (errors.length === 0) return undefined;
@@ -483,7 +508,7 @@ function graphqlFailure(
   const is = (...types: readonly string[]) =>
     errors.some((type) => types.includes(type));
   if (is("RATE_LIMITED", "RATELIMITED"))
-    return quotaWait(resetOf(headers, nowMs));
+    return quotaWait(resetOf(headers, nowMs, linearBackoffMs));
   if (is("AUTHENTICATION_ERROR")) return refused("access-missing");
   const data = fieldsOf(body)?.data;
   if (data !== undefined && data !== null) return undefined;

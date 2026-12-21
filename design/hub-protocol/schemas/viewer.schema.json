@@ -1960,6 +1960,16 @@
             },
             "health": {
               "$ref": "#/$defs/viewerHealthSummary"
+            },
+            "repoIcons": {
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "common.schema.json#/$defs/repoIconDataUrl"
+              },
+              "maxProperties": 500,
+              "propertyNames": {
+                "pattern": "^[a-z0-9._-]+/[a-z0-9._-]+$"
+              }
             }
           },
           "additionalProperties": false
@@ -2100,6 +2110,16 @@
             },
             "healthDelta": {
               "$ref": "#/$defs/viewerHealthSummary"
+            },
+            "repoIcons": {
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "common.schema.json#/$defs/repoIconDataUrl"
+              },
+              "maxProperties": 500,
+              "propertyNames": {
+                "pattern": "^[a-z0-9._-]+/[a-z0-9._-]+$"
+              }
             },
             "scopeInvalidation": {
               "$ref": "#/$defs/scopeInvalidation"
