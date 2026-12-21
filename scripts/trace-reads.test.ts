@@ -250,6 +250,12 @@ describe("parsing a trace", () => {
     expect(parseTrace(`10 ???( <something else ...>`, ROOT).blind).toEqual([
       'the trace held 1 line(s) the audit could not read, the first: "10 ???( <something else ...>"',
     ]);
+    expect(parseTrace(`10 ???()=?`, ROOT).blind).toEqual([
+      'the trace held 1 line(s) the audit could not read, the first: "10 ???()=?"',
+    ]);
+    expect(parseTrace(`10 ???(  <unfinished ...>`, ROOT).blind).toEqual([
+      'the trace held 1 line(s) the audit could not read, the first: "10 ???(  <unfinished ...>"',
+    ]);
   });
 });
 

@@ -138,7 +138,7 @@ const LINE = /^(\d+)\s+(?:<\.\.\. (\w+) resumed>|(\w+)\()(.*)$/;
  * what the call did first, so the trace is incomplete whatever followed.
  */
 const LOST_CALL =
-  /^(\d+)\s+\?\?\?\((?:\s+<(?:unfinished|detached) \.\.\.>|\)\s*=\s*\?)\s*$/;
+  /^(\d+)\s+\?\?\?\((?: <(?:unfinished|detached) \.\.\.>|\) += \?)\s*$/;
 /** What strace writes when a process ends: `+++ exited with 0 +++`, `+++ killed by SIGKILL +++`; it names no read. */
 const ENDED =
   /^\d+\s+\+\+\+ (?:exited with -?\d+|killed by \w+(?: \(core dumped\))?) \+\+\+\s*$/;
