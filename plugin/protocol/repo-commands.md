@@ -18,6 +18,12 @@ what its row says; any other exit, a command that cannot start, or one
 still running past its deadline is a failure, which the caller reports and
 never reads as success.
 
+A repository's gate command may run fewer checks than its full local gates:
+in a session its dispatcher starts, or in a drive's pass whose drive opted
+in, `gates.dispatch_fast` may run the
+[targeted local checks](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#targeted-local-checks)
+and leave the rest to CI.
+
 A command under the **command store's rules** is held to more, since a
 claim or a CI repair runs it without a person watching: its text is read
 from `.config/jig.yaml` as the branch the work merges into holds it on the

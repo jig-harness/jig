@@ -4613,6 +4613,13 @@ make, use the entry's term instead.
   alone ([drive-pr](plugin/skills/drive-pr/README.md)). The
   [change-areas](plugin/skills/change-areas/README.md) skill prints one from
   the *change-area catalog*.
+- <a id="targeted-local-checks"></a>**Targeted local checks** — the reduced
+  local selection a repository's gate command may run when
+  `gates.dispatch_fast` is true: the fast checks, the package gate, a
+  changed-file ratchet and reach-selected test files, with the rest left to
+  CI. A session its dispatcher starts runs them, and so does a pass of a
+  drive whose arm opted in
+  ([configuration](plugin/CONFIGURATION.md#gates)).
 - **Remote test box (Testbox)** — a disposable machine, warmed for one run, that
   re-runs a repository's heavy test and build checks away from the laptop. A
   *validation plan* says when one is required; Jig's drive uses each box
