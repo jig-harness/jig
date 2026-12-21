@@ -227,13 +227,13 @@ function silence(
     h(
       "p",
       "checking-text",
-      "No contact since ",
+      "No report since ",
       timestamp(host.lastSeenAtMs),
       ` (${age(host.lastSeenAtMs, now)} ago)`,
     ),
     list.childElementCount
       ? list
-      : h("p", "muted", "It holds no result that waits for approval"),
+      : h("p", "muted", "No result you can see waits for approval on it"),
   );
 }
 

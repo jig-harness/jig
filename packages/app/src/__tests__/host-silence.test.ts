@@ -52,7 +52,7 @@ test("a silent host's card says since when and which waiting results it holds", 
     const card = view.fleet.root.querySelector(".host-card");
     const text = card?.textContent ?? "";
     expect(text).toContain("Silent");
-    expect(text).toContain("No contact since");
+    expect(text).toContain("No report since");
     expect(text).toContain("(40m ago)");
     expect(text).toContain(
       "Item held can't be published until the host is back",
@@ -76,9 +76,9 @@ test("a silent host that holds nothing says so, and a host that calls has no suc
     await view.settled();
     const [quiet, calling] = view.fleet.root.querySelectorAll(".host-card");
     expect(quiet?.textContent).toContain(
-      "It holds no result that waits for approval",
+      "No result you can see waits for approval on it",
     );
-    expect(calling?.textContent).not.toContain("No contact since");
+    expect(calling?.textContent).not.toContain("No report since");
   } finally {
     view.fleet.dispose?.();
   }

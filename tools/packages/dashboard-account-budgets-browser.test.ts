@@ -1,11 +1,10 @@
 import { expect, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { chromium } from "playwright-core";
 import { loadRelay } from "../../packages/hub/src/program/artifacts.ts";
 import type { AccountBudget } from "../../packages/protocol/src/contract/entry.ts";
 import { buildPackage } from "./build-package.ts";
-import { routeAsAlice } from "./dashboard-browser-fixture.ts";
+import { openHealth } from "./dashboard-browser-fixture.ts";
 import {
   enrollmentScratch,
   openHost,
@@ -120,79 +119,65 @@ test("Relay shows account budgets at desktop and phone widths, with keyboard dis
     }),
   );
   expect((await tell()).status).toBe(200);
-  const browser = await chromium.launch({ channel: "chrome", headless: true });
-  try {
-    const page = await browser.newPage({
-      viewport: { width: 1440, height: 900 },
-      serviceWorkers: "block",
-    });
-    await routeAsAlice(page, hub);
-    await page.goto(`${ORIGIN}/#health`, {
-      waitUntil: "domcontentloaded",
-      timeout: 8_000,
-    });
-    for (const width of [1440, 390]) {
-      await page.setViewportSize({ width, height: 900 });
-      const rows = page.locator(".account-budget summary");
-      try {
-        await rows.first().waitFor({ timeout: 8_000 });
-      } catch {
-        throw new Error(
-          `Fleet Health at ${width} px: ${await page.locator("body").innerText()}`,
-        );
-      }
-      expect(await rows.count()).toBe(4);
-      expect(await rows.nth(1).textContent()).toContain("Limit reached");
-      expect(
-        await page
-          .locator(".budget-usage, .budget-timing")
-          .evaluateAll((nodes) =>
-            nodes.every(
-              (node) =>
-                node.scrollWidth <= node.clientWidth &&
-                node.getBoundingClientRect().height < 24,
-            ),
-          ),
-      ).toBe(true);
-      // Its last figure is old, and its limit is not.
-      expect(await rows.first().textContent()).toContain("Limit reached");
-      expect(await rows.nth(2).textContent()).toContain("53% left");
-      expect(await rows.last().textContent()).toContain("Not reported");
-      const sign = page
-        .getByRole("navigation", { name: "Relay" })
-        .locator(".count.health");
-      await sign.waitFor({ timeout: 8_000 });
-      expect(await sign.textContent()).toContain(
-        "Work waits for account capacity",
+  await using health = await openHealth(hub);
+  const { page } = health;
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    const rows = page.locator(".account-budget summary");
+    try {
+      await rows.first().waitFor({ timeout: 8_000 });
+    } catch {
+      throw new Error(
+        `Fleet Health at ${width} px: ${await page.locator("body").innerText()}`,
       );
-      expect(
-        await rows
-          .first()
-          .evaluate((node) => node.scrollWidth <= node.clientWidth),
-      ).toBe(true);
-      await rows.first().focus();
-      await page.keyboard.press("Enter");
-      expect(
-        await page.getByText("10% reserved", { exact: true }).isVisible(),
-      ).toBe(true);
-      if (process.env.JIG_ACCOUNT_BUDGET_SCREENSHOTS) {
-        const output = process.env.JIG_ACCOUNT_BUDGET_SCREENSHOTS;
-        mkdirSync(output, { recursive: true });
-        if (width === 390)
-          await page
-            .locator(".budget-list")
-            .evaluate((node) => node.scrollIntoView({ block: "start" }));
-        await page.screenshot({
-          path: join(output, width === 390 ? "phone.png" : "desktop.png"),
-          fullPage: width !== 390,
-          timeout: 8_000,
-        });
-      }
-      await rows.first().click();
     }
-    await page.unrouteAll({ behavior: "ignoreErrors" });
-    await page.close();
-  } finally {
-    await browser.close();
+    expect(await rows.count()).toBe(4);
+    expect(await rows.nth(1).textContent()).toContain("Limit reached");
+    expect(
+      await page
+        .locator(".budget-usage, .budget-timing")
+        .evaluateAll((nodes) =>
+          nodes.every(
+            (node) =>
+              node.scrollWidth <= node.clientWidth &&
+              node.getBoundingClientRect().height < 24,
+          ),
+        ),
+    ).toBe(true);
+    // Its last figure is old, and its limit is not.
+    expect(await rows.first().textContent()).toContain("Limit reached");
+    expect(await rows.nth(2).textContent()).toContain("53% left");
+    expect(await rows.last().textContent()).toContain("Not reported");
+    const sign = page
+      .getByRole("navigation", { name: "Relay" })
+      .locator(".count.health");
+    await sign.waitFor({ timeout: 8_000 });
+    expect(await sign.textContent()).toContain(
+      "Work waits for account capacity",
+    );
+    expect(
+      await rows
+        .first()
+        .evaluate((node) => node.scrollWidth <= node.clientWidth),
+    ).toBe(true);
+    await rows.first().focus();
+    await page.keyboard.press("Enter");
+    expect(
+      await page.getByText("10% reserved", { exact: true }).isVisible(),
+    ).toBe(true);
+    if (process.env.JIG_ACCOUNT_BUDGET_SCREENSHOTS) {
+      const output = process.env.JIG_ACCOUNT_BUDGET_SCREENSHOTS;
+      mkdirSync(output, { recursive: true });
+      if (width === 390)
+        await page
+          .locator(".budget-list")
+          .evaluate((node) => node.scrollIntoView({ block: "start" }));
+      await page.screenshot({
+        path: join(output, width === 390 ? "phone.png" : "desktop.png"),
+        fullPage: width !== 390,
+        timeout: 8_000,
+      });
+    }
+    await rows.first().click();
   }
 }, 30_000);

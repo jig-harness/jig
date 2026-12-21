@@ -191,9 +191,11 @@ test("fleet access names no repository outside the viewer's own", async () => {
   expect(narrowed).not.toContain("sample/secrets");
 });
 
-test("a host that reports only changes stays online while it asks for its feed", async () => {
-  using scratch = enrollmentScratch();
-  await using hub = await openHub(scratch, "older-host");
+/** One host that reported once, and a reader of the whole fleet. */
+async function reportedOnce(
+  scratch: ReturnType<typeof enrollmentScratch>,
+  hub: Awaited<ReturnType<typeof openHub>>,
+) {
   const host = openHost(scratch, hub);
   const enrollment = await host.join();
   const report = signedBy(
@@ -216,8 +218,23 @@ test("a host that reports only changes stays online while it asks for its feed",
     capabilities: ["work.read", "health.read"],
     fleetScope: "all",
   });
-  const read = () =>
-    ask(hub, "feed", "/feed/fleet/hosts", asAlice, frame("host.capacity", {}));
+  return {
+    host,
+    read: () =>
+      ask(
+        hub,
+        "feed",
+        "/feed/fleet/hosts",
+        asAlice,
+        frame("host.capacity", {}),
+      ),
+  };
+}
+
+test("a host that reports only changes stays online while it asks for its feed", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openHub(scratch, "older-host");
+  const { host, read } = await reportedOnce(scratch, hub);
   scratch.advance(600_000);
   await feedOf(host, hub, scratch).poll(null);
   expect(await read()).toMatchObject({
@@ -232,30 +249,7 @@ test("a host that reports only changes stays online while it asks for its feed",
 test("a Hub that restarts gives its hosts time to call again before it calls them silent", async () => {
   using scratch = enrollmentScratch();
   await using hub = await openHub(scratch, "restarted");
-  const host = openHost(scratch, hub);
-  const enrollment = await host.join();
-  const report = signedBy(
-    enrollment,
-    hub.pin,
-    scratch.clock,
-    "/v1/status",
-    frame("host.status", {
-      hostSampleSeq: 1,
-      sampledAtMs: scratch.clock.now(),
-      totalSlots: 4,
-      availableSlots: 4,
-      activeAttempts: 0,
-      degraded: false,
-    }),
-  );
-  expect((await report()).status).toBe(200);
-  await hub.admin.allowViewer({
-    ...terms,
-    capabilities: ["work.read", "health.read"],
-    fleetScope: "all",
-  });
-  const read = () =>
-    ask(hub, "feed", "/feed/fleet/hosts", asAlice, frame("host.capacity", {}));
+  const { read } = await reportedOnce(scratch, hub);
   // Down for ten minutes: the host's last report is old when the Hub is back.
   await hub.restart(Number(new URL(hub.pin.hubUrl).port), undefined, () =>
     scratch.advance(600_000),

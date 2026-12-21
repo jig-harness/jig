@@ -4,10 +4,9 @@
 import { expect, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { chromium } from "playwright-core";
 import { loadRelay } from "../../packages/hub/src/program/artifacts.ts";
 import { buildPackage } from "./build-package.ts";
-import { routeAsAlice } from "./dashboard-browser-fixture.ts";
+import { openHealth } from "./dashboard-browser-fixture.ts";
 import {
   enrollmentScratch,
   openHub,
@@ -59,54 +58,38 @@ test("Health names a silent host, since when, and the result it holds", async ()
   expect(said.status).toBe(200);
   // Past the Hub's wait for a call, and within the attempt's lease.
   scratch.advance(200_000);
-  const browser = await chromium.launch({ channel: "chrome", headless: true });
-  try {
-    const page = await browser.newPage({
-      viewport: { width: 1440, height: 900 },
-      serviceWorkers: "block",
+  await using health = await openHealth(hub);
+  const { page } = health;
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    const silence = page.locator(".host-card", {
+      hasText: "No report since",
     });
-    await routeAsAlice(page, hub);
-    await page.goto(`${ORIGIN}/#health`, {
-      waitUntil: "domcontentloaded",
-      timeout: 8_000,
-    });
-    for (const width of [1440, 390]) {
-      await page.setViewportSize({ width, height: 900 });
-      const silence = page.locator(".host-card", {
-        hasText: "No contact since",
-      });
-      try {
-        await silence.waitFor({ timeout: 8_000 });
-      } catch {
-        throw new Error(
-          `Fleet Health at ${width} px: ${await page.locator("body").textContent()}`,
-        );
-      }
-      expect(await silence.textContent()).toContain(
-        "can't be published until the host is back",
+    try {
+      await silence.waitFor({ timeout: 8_000 });
+    } catch {
+      throw new Error(
+        `Fleet Health at ${width} px: ${await page.locator("body").textContent()}`,
       );
-      const sign = page
-        .getByRole("navigation", { name: "Relay" })
-        .locator(".count.health");
-      expect(await sign.textContent()).toContain("A host is silent");
-      expect(
-        await silence.evaluate((node) => node.scrollWidth <= node.clientWidth),
-      ).toBe(true);
-      const output = process.env.JIG_SILENT_HOST_SCREENSHOTS;
-      if (output) {
-        mkdirSync(output, { recursive: true });
-        await silence.evaluate((node) =>
-          node.scrollIntoView({ block: "start" }),
-        );
-        await page.screenshot({
-          path: join(output, width === 390 ? "phone.png" : "desktop.png"),
-          timeout: 8_000,
-        });
-      }
     }
-    await page.unrouteAll({ behavior: "ignoreErrors" });
-    await page.close();
-  } finally {
-    await browser.close();
+    expect(await silence.textContent()).toContain(
+      "can't be published until the host is back",
+    );
+    const sign = page
+      .getByRole("navigation", { name: "Relay" })
+      .locator(".count.health");
+    expect(await sign.textContent()).toContain("A host is silent");
+    expect(
+      await silence.evaluate((node) => node.scrollWidth <= node.clientWidth),
+    ).toBe(true);
+    const output = process.env.JIG_SILENT_HOST_SCREENSHOTS;
+    if (output) {
+      mkdirSync(output, { recursive: true });
+      await silence.evaluate((node) => node.scrollIntoView({ block: "start" }));
+      await page.screenshot({
+        path: join(output, width === 390 ? "phone.png" : "desktop.png"),
+        timeout: 8_000,
+      });
+    }
   }
 }, 30_000);
