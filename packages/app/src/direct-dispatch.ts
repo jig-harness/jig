@@ -235,14 +235,21 @@ const HUB_DISPATCH_REASONS: Readonly<Record<string, string>> = {
   "csrf-failed": "The browser session check failed. Reload and try again.",
 };
 
+const LINEAR_DISPATCH_REASONS: Readonly<Record<string, string>> = {
+  "effect-forbidden":
+    "This issue is still in Linear’s Triage, or an open dependency blocks it. Accept it in Linear first.",
+  "exclusivity-held":
+    "Someone has started this issue or is assigned to it in Linear, or the Hub has already offered it.",
+};
+
 const linearWork = ({ workId }: Pick<ViewerRowUpdate, "workId">) =>
   !workId.startsWith("issue:github.com:");
 
 function hubDispatchReason(error: unknown, linear: boolean): string {
   if (error instanceof ViewerError) {
-    if (linear && error.code === "effect-forbidden")
-      return "This issue is still in Linear’s Triage, or an open dependency blocks it. Accept it in Linear first.";
-    const known = HUB_DISPATCH_REASONS[error.code];
+    const known =
+      (linear && LINEAR_DISPATCH_REASONS[error.code]) ||
+      HUB_DISPATCH_REASONS[error.code];
     if (known) return known;
   }
   return diagnostic(error, "The Hub refused dispatch.");

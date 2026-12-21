@@ -334,9 +334,11 @@ owner, kept, encrypted and forgotten as a pasted token is.
 
 Relay sends the same authenticated `work.dispatch` command for a Linear
 issue. The Hub checks the captured issue, the repository grant and the
-verified team binding to the repository's stable ID. A successful command
-records the offer before the Hub tries to add the configured pickup label
-to the issue. The Hub uses its own configured Linear source key within
+verified team binding to the repository's stable ID. It then asks Linear
+itself for the issue's state and assignee, and refuses one that is in
+Triage, started, assigned or closed, or that Linear does not answer for.
+A successful command records the offer before the Hub tries to add the
+configured pickup label to the issue. The Hub uses its own configured Linear source key within
 its outbound budget. A read-only key can still dispatch, and Relay reports
 when the label could not be confirmed. Replaying a receipt can check for
 the label without issuing another mutation.

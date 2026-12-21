@@ -1,5 +1,5 @@
-// What a dispatch from Work asks Linear itself: whether the issue is still in
-// Triage before the offer, and the pickup label after the Hub commits it. Both
+// What a dispatch from Work asks Linear itself: whether the issue can start
+// before the offer, and the pickup label after the Hub commits it. Both
 // use the source credential and budget. The additive mutation is sent at most
 // once.
 import { object } from "../server/wire.ts";
@@ -13,7 +13,7 @@ import { stableId } from "./values.ts";
 
 const STATE = `query JigLinearIssueState($issue: String!) {
   organization { id }
-  issue(id: $issue) { id team { id } state { type } }
+  issue(id: $issue) { id team { id } state { type } assignee { id } }
 }`;
 
 const LOOKUP = `query JigLinearPickupLabel($issue: String!, $label: String!) {
@@ -77,9 +77,21 @@ function canLabel(issue: Record<string, unknown>) {
   );
 }
 
-/** Whether nobody has accepted the issue out of its team's Triage yet, or
- * undefined when Linear doesn't say. The Hub keeps Triage as a backlog. */
-export function createLinearTriageCheck(
+export type LinearStart = "ready" | "triage" | "taken" | "closed";
+
+const STARTS: ReadonlyMap<unknown, LinearStart> = new Map([
+  ["backlog", "ready"],
+  ["unstarted", "ready"],
+  ["triage", "triage"],
+  ["started", "taken"],
+  ["completed", "closed"],
+  ["canceled", "closed"],
+  ["duplicate", "closed"],
+]);
+
+/** Whether the issue can start now, or undefined when Linear doesn't say. The
+ * Hub keeps Triage as a backlog, and hears of a change only with its webhook. */
+export function createLinearStartCheck(
   source: GovernedSource,
   organizationId: string,
 ) {
@@ -87,7 +99,7 @@ export function createLinearTriageCheck(
     teamId: string,
     issueId: string,
     signal: AbortSignal,
-  ): Promise<boolean | undefined> => {
+  ): Promise<LinearStart | undefined> => {
     const found = await startRead(
       { ...source, priority: true },
       {
@@ -108,8 +120,9 @@ export function createLinearTriageCheck(
       teamId,
       issueId,
     );
-    const type = object(issue?.state)?.type;
-    return typeof type === "string" ? type === "triage" : undefined;
+    const start = STARTS.get(object(issue?.state)?.type);
+    if (start !== "ready" || issue?.assignee === null) return start;
+    return stableId(object(issue?.assignee)?.id) ? "taken" : undefined;
   };
 }
 

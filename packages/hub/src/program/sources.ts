@@ -67,7 +67,7 @@ import {
 } from "../intake/index.ts";
 import {
   createLinearPickupLabel,
-  createLinearTriageCheck,
+  createLinearStartCheck,
 } from "../intake/linear-pickup-label.ts";
 import { startDeliveryRepair } from "../intake/delivery-repair.ts";
 import type { HubAuth, HubHandlers } from "../server/types.ts";
@@ -378,7 +378,7 @@ function buildLinearSource(
     : undefined;
   const issues = mapping && {
     ...mapping,
-    inTriage: createLinearTriageCheck(source, linear.organizationId),
+    startOf: createLinearStartCheck(source, linear.organizationId),
     ...(labelIssue ? { labelIssue } : {}),
   };
   return { reader, issues };

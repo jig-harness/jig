@@ -13,6 +13,7 @@ import {
   type SourceRefresher,
   type SourceScope,
 } from "../intake/index.ts";
+import type { LinearStart } from "../intake/linear-pickup-label.ts";
 import type { StoredEnrollment } from "../storage/enrollment-records.ts";
 import {
   type ExclusiveTarget,
@@ -31,12 +32,12 @@ export interface LinearIssueSource {
   readonly teams: readonly LinearTeamTarget[];
   /** An open Linear issue with this label is offered without a command. */
   readonly pickupLabel?: string | undefined;
-  /** Whether the issue still waits in Triage; undefined when unknown. */
-  readonly inTriage?: (
+  /** Whether Linear itself lets the issue start; undefined when unknown. */
+  readonly startOf?: (
     teamId: string,
     issueId: string,
     signal: AbortSignal,
-  ) => Promise<boolean | undefined>;
+  ) => Promise<LinearStart | undefined>;
   readonly labelIssue?: (
     teamId: string,
     issueId: string,

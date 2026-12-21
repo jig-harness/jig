@@ -474,24 +474,25 @@ test("hosted Dispatch works without an unlocked browser GitHub token and survive
   expect(find(next.panel.root, "Unlock to send")).toBeDefined();
 });
 
+const linearId = "b00757f0-2480-4491-93dc-902ada43d811";
+const linearRow = {
+  ...hostedRow,
+  workflowState: "backlogged" as const,
+  assignee: null,
+  issueKey: "ENG-42",
+  workId: `issue:workspace:team:${linearId}`,
+  issueRef: {
+    trackerInstanceId: "workspace",
+    namespace: "team",
+    issueId: linearId,
+    issueKey: "ENG-42",
+  },
+};
+
 test.each(["confirmed", "unconfirmed"])(
   "Linear Dispatch uses the Hub without a personal token (%s)",
   async (labelStatus) => {
-    const issueId = "b00757f0-2480-4491-93dc-902ada43d811";
-    const issueKey = "ENG-42";
-    const row = {
-      ...hostedRow,
-      workflowState: "backlogged" as const,
-      assignee: null,
-      issueKey,
-      workId: `issue:workspace:team:${issueId}`,
-      issueRef: {
-        trackerInstanceId: "workspace",
-        namespace: "team",
-        issueId,
-        issueKey,
-      },
-    };
+    const row = linearRow;
     const { fixture, actions, calls, confirm, reload } = await openHosted({
       row,
       labelStatus,
@@ -523,3 +524,20 @@ test.each(["confirmed", "unconfirmed"])(
     }
   },
 );
+
+test.each([
+  ["effect-forbidden", "still in Linear’s Triage"],
+  ["exclusivity-held", "assigned to it in Linear"],
+  ["work-stopped", "A stop or hold is active"],
+  ["attempt-closed", "closed or already completed"],
+])("a Linear dispatch refused with %s says why", async (code, reason) => {
+  const { fixture, actions, confirm } = await openHosted({ row: linearRow });
+  fixture.viewer.change = () => Promise.reject(new ViewerRefusal(code));
+  try {
+    await confirm();
+    await until(() => actions.root.textContent.includes(reason));
+    expect(actions.root.textContent).toContain(reason);
+  } finally {
+    actions.dispose();
+  }
+});

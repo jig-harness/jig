@@ -9,7 +9,7 @@ import {
 } from "../../packages/hub/src/core/__tests__/harness.ts";
 import {
   createLinearPickupLabel,
-  createLinearTriageCheck,
+  createLinearStartCheck,
 } from "../../packages/hub/src/intake/linear-pickup-label.ts";
 import type { SourceRequest } from "../../packages/hub/src/intake/index.ts";
 import { createPickups } from "../../packages/hub/src/program/pickups.ts";
@@ -52,6 +52,7 @@ async function openLinearDispatch(canWrite = true) {
   const { scope } = env.source;
   const state = {
     type: "backlog",
+    assignee: null as { id: string } | null,
     labelWrites: 0,
     boundRepo: String(REPO_ID),
     linearAnswers: true,
@@ -72,6 +73,7 @@ async function openLinearDispatch(canWrite = true) {
         id: LINEAR_ITEM,
         team: { id: TEAM },
         state: { type: state.type },
+        assignee: state.assignee,
         trashed: null,
         completedAt: null,
         canceledAt: null,
@@ -109,7 +111,7 @@ async function openLinearDispatch(canWrite = true) {
         { teamId: "team-2", repository: OTHER_REPO },
       ],
       pickupLabel: PICKUP_LABEL,
-      inTriage: createLinearTriageCheck(linearSource, WORKSPACE),
+      startOf: createLinearStartCheck(linearSource, WORKSPACE),
       labelIssue: createLinearPickupLabel(
         linearSource,
         WORKSPACE,
@@ -211,6 +213,21 @@ test.each([true, false])(
       expect([type, await codeOf(answer)]).toEqual([type, code]);
     }
     payload.expectedEvidenceRevision = await seed("backlog");
+    // Linear knows more than the Hub until its webhook arrives.
+    for (const [now, code] of [
+      [{ type: "started" }, "exclusivity-held"],
+      [{ assignee: { id: "person-2" } }, "exclusivity-held"],
+      [{ type: "completed" }, "attempt-closed"],
+      [{ type: "canceled" }, "attempt-closed"],
+      [{ type: "a-new-type" }, "dependency-unavailable"],
+    ] as const) {
+      Object.assign(state, now);
+      expect([now, await codeOf(await env.dispatchRequest(payload))]).toEqual([
+        now,
+        code,
+      ]);
+      Object.assign(state, { type: "backlog", assignee: null });
+    }
     state.linearAnswers = false;
     expect(await codeOf(await env.dispatchRequest(payload))).toBe(
       "dependency-unavailable",

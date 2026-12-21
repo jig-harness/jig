@@ -94,7 +94,7 @@ function dispatchTarget(workId: string, source: IssueSource) {
       teamId,
       issueId,
       labelIssue: linear.labelIssue,
-      inTriage: linear.inTriage,
+      startOf: linear.startOf,
     },
   };
 }
@@ -125,14 +125,20 @@ async function boundTarget(
 
 /** A person accepts an issue out of Triage before anyone starts it. The Hub's
  * evidence keeps Triage as a backlog, so Linear itself is asked. */
-async function requireAccepted(
+const START_REFUSALS = {
+  triage: "effect-forbidden",
+  taken: "exclusivity-held",
+  closed: "attempt-closed",
+} as const;
+
+async function requireStartable(
   { linear }: DispatchTarget,
   signal: AbortSignal,
 ) {
   if (!linear) return;
-  const waits = await linear.inTriage?.(linear.teamId, linear.issueId, signal);
-  if (waits === undefined) throw new RequestRefusal("dependency-unavailable");
-  if (waits) throw new RequestRefusal("effect-forbidden");
+  const start = await linear.startOf?.(linear.teamId, linear.issueId, signal);
+  if (start === undefined) throw new RequestRefusal("dependency-unavailable");
+  if (start !== "ready") throw new RequestRefusal(START_REFUSALS[start]);
 }
 
 function requireServed<
@@ -329,7 +335,7 @@ export function workDispatchActions(
           AbortSignal.timeout(READ_MS),
         ]);
         await ensureFresh(source, issue.source, signal);
-        await requireAccepted(target, signal);
+        await requireStartable(target, signal);
         const { watermark } = hub.captureSourceTarget(issue.source);
         if (watermark < 1) throw new RequestRefusal("not-found");
         const base = await resolveBase(hub, source, repository, signal);
