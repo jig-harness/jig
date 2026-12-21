@@ -405,7 +405,7 @@ async function withChangedFiles(
       session,
       changed,
       answer.value.pullReadiness.policy?.dashboardMerge?.protectedGlobs ?? [],
-      object(object(found.item.headRef)?.target),
+      object(object(found.item.headTreeRef)?.target),
     ));
   if (inventory) {
     const current = await seek(

@@ -1,3 +1,4 @@
+import { PULL_READINESS_QUERY } from "../../packages/protocol/src/merge-readiness.ts";
 import { strict as assert } from "node:assert";
 import { expect, test } from "bun:test";
 import { mergeGithub } from "../../packages/dispatcher/src/publisher/merge-github.ts";
@@ -511,8 +512,16 @@ test("the governed parser and real publisher bind the same forge snapshot", asyn
     baseRef: { target: { oid: BASE, file: { object: policy } } },
     headRef: { target: { oid: HEAD, statusCheckRollup: null } },
   };
+  // The publisher's fixture keeps the earlier query response, without the tree.
+  const target = { ...clean.headRef.target, tree: { oid: "c".repeat(40) } };
+  const governed = {
+    ...clean,
+    ...(PULL_READINESS_QUERY.includes("headTreeRef:")
+      ? { headTreeRef: { target } }
+      : { headRef: { target } }),
+  };
   const { headers, signed } = await configuredPublisher(scratch, hub, [
-    clean,
+    governed,
     policy,
   ]);
   const requestId = await newWish(hub, headers, "forge-comparison");

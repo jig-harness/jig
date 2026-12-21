@@ -71,12 +71,9 @@ const pull = ({
     reviewDecision: null,
     reviewThreads: threads(),
     mergeable: "MERGEABLE",
+    headTreeRef: { target: { oid: HEAD, tree: { oid: HEAD_TREE } } },
     headRef: {
-      target: {
-        oid: HEAD,
-        tree: { oid: HEAD_TREE },
-        statusCheckRollup: { contexts: list([check()]) },
-      },
+      target: { oid: HEAD, statusCheckRollup: { contexts: list([check()]) } },
     },
     ...more,
   }),

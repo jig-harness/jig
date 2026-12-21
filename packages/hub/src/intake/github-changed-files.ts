@@ -107,7 +107,7 @@ export function exceptionCandidates(
   const includes = globs.filter((glob) => !glob.startsWith("!"));
   const excludes = globs
     .filter((glob) => glob.startsWith("!"))
-    .map(protectionGlob);
+    .map((glob) => protectionGlob(glob));
   if (!excludes.length) return [];
   const renamed = new Set(
     files.flatMap(({ path, previousPath }) =>
