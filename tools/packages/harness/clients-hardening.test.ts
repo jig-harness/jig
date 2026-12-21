@@ -128,7 +128,8 @@ describe.skipIf(skipsIsolation("client-hardening"))(
         installLockRoot,
       });
       expect(up1.ok).toBe(true);
-      if (up1.ok) expect(up1.value.results[0]?.status).toBe("updated");
+      if (up1.ok)
+        expect(up1.value.results).toMatchObject([{ status: "updated" }]);
       const rolled = await rollbackClient({
         home,
         place,
@@ -150,7 +151,7 @@ describe.skipIf(skipsIsolation("client-hardening"))(
       });
       expect(up1Again.ok).toBe(true);
       if (up1Again.ok)
-        expect(up1Again.value.results[0]?.status).toBe("updated");
+        expect(up1Again.value.results).toMatchObject([{ status: "updated" }]);
       fx.publishAgy("1.6.2");
       const up2 = await updateClients({
         home,
@@ -162,7 +163,8 @@ describe.skipIf(skipsIsolation("client-hardening"))(
         installLockRoot,
       });
       expect(up2.ok).toBe(true);
-      if (up2.ok) expect(up2.value.results[0]?.status).toBe("updated");
+      if (up2.ok)
+        expect(up2.value.results).toMatchObject([{ status: "updated" }]);
       const prunedUnmanaged = await pruneClientVersions(home, place, {
         pruneDays: 1,
         nowMs: now() + 30 * MS_PER_DAY,
@@ -263,7 +265,8 @@ describe.skipIf(skipsIsolation("client-hardening"))(
         installLockRoot,
       });
       expect(upCodex.ok).toBe(true);
-      if (upCodex.ok) expect(upCodex.value.results[0]?.status).toBe("updated");
+      if (upCodex.ok)
+        expect(upCodex.value.results).toMatchObject([{ status: "updated" }]);
       const canonicalHelper = join(
         toolVersionsDir(home, "codex"),
         "0.180.0",
@@ -285,7 +288,9 @@ describe.skipIf(skipsIsolation("client-hardening"))(
       });
       expect(repairCodex.ok).toBe(true);
       if (repairCodex.ok)
-        expect(repairCodex.value.results[0]?.status).toBe("updated");
+        expect(repairCodex.value.results).toMatchObject([
+          { status: "updated" },
+        ]);
       const recAfterCodex = readRecord(recPath, place.caller);
       expect(recAfterCodex.ok).toBe(true);
       if (recAfterCodex.ok) {
@@ -328,9 +333,9 @@ describe.skipIf(skipsIsolation("client-hardening"))(
       });
       expect(multiUpdate.ok).toBe(true);
       if (multiUpdate.ok) {
-        expect(multiUpdate.value.results.map((r) => r.status)).toEqual([
-          "updated",
-          "updated",
+        expect(multiUpdate.value.results).toMatchObject([
+          { tool: "antigravity", status: "updated" },
+          { tool: "codex", status: "updated" },
         ]);
       }
 

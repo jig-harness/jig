@@ -166,6 +166,7 @@ export async function startClientTestFixture(
     (req: IncomingMessage, res: ServerResponse) => void
   >();
   const publisher: Server = createServer((req, res) => {
+    res.setHeader("connection", "close");
     const handler = routes.get(req.url ?? "");
     if (handler === undefined) {
       res.writeHead(404).end("not found");
@@ -182,6 +183,7 @@ export async function startClientTestFixture(
   const publisherUrl = `http://127.0.0.1:${pubAddr.port}`;
 
   const mockModel: Server = createServer((_req, res) => {
+    res.setHeader("connection", "close");
     res.writeHead(200, { "content-type": "application/json" }).end("{}");
   });
   await new Promise<void>((resolve) =>

@@ -202,6 +202,38 @@ async function recordFailedCandidate(
   });
 }
 
+/** Restores `previous` after a failed `state.json` write only if `installation.json` still matches `switchedRevision`. */
+async function revertFailedStateWrite(
+  options: Pick<UpdateClientsOptions, "place" | "installLockRoot">,
+  toolId: ToolId,
+  previous: KeptVersion | undefined,
+  switchedRevision: string,
+  saved: Extract<Outcome<void>, { ok: false }>,
+): Promise<Extract<Outcome<never>, { ok: false }>> {
+  if (previous === undefined) return saved;
+  const reverted = await switchInstallationTool(
+    options.place,
+    toolId,
+    {
+      program: previous.program,
+      programDigest: previous.programDigest,
+      version: previous.version,
+      ...(previous.helperDigests === undefined
+        ? {}
+        : { helperDigests: previous.helperDigests }),
+    },
+    {
+      expectedRevision: switchedRevision,
+      installLockRoot: options.installLockRoot,
+    },
+  );
+  if (reverted.ok) return saved;
+  return refuse(
+    saved.code,
+    `${saved.reason}; rollback left newer installation untouched (${reverted.reason})`,
+  );
+}
+
 /** Commits a verified candidate switch to `installation.json` and `state.json`, propagating persistence errors. */
 async function commitVerifiedCandidate(
   options: UpdateClientsOptions,
@@ -279,22 +311,13 @@ async function commitVerifiedCandidate(
   }
   const saved = writeClientState(options.home, nextState);
   if (!saved.ok) {
-    if (previous !== undefined) {
-      await switchInstallationTool(
-        options.place,
-        toolId,
-        {
-          program: previous.program,
-          programDigest: previous.programDigest,
-          version: previous.version,
-          ...(previous.helperDigests === undefined
-            ? {}
-            : { helperDigests: previous.helperDigests }),
-        },
-        { installLockRoot: options.installLockRoot },
-      );
-    }
-    return saved;
+    return revertFailedStateWrite(
+      options,
+      toolId,
+      previous,
+      installationRevision(switched.value.updated),
+      saved,
+    );
   }
   return ok({
     result: {
