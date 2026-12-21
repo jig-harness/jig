@@ -77,6 +77,7 @@ with the review.
 | [The hub, a shared control plane for many dispatchers](control-plane.md) | 49 |
 | [The hosted hub](hosted-hub.md), with chapters on [interfaces and integrations](hub-interfaces.md), [protocol examples](hub-protocol-examples.md), [communication protocol (Stage 2)](hub-protocol/README.md), [Stage 3b dashboard inputs](hub-protocol/dashboard-ux-inputs.md), [data and deployment](hub-data.md), [reliability](hub-reliability.md) and [verification](hub-verification.md), with its [test-only controller inventory](hub-controllers/README.md) | 33, 42, 49, proposed extension |
 | [Hosted hub technology choices and experiments](hub-stack/README.md) covering [observability](hub-observability.md), [resilience](hub-resilience.md) and [application boundaries](hub-application.md) | 33, 42, 49, proposed extension |
+| [Mobile access and notifications for the hosted Hub](hub-mobile.md) | 33, 42, 49 and 63, PWA shell built; Web Push proposed |
 | [Delivery Units and delivery economics](hub-delivery-units.md) | 49, proposed measurement study |
 | [Merging from the dashboard](merge-from-dashboard.md), with [every state and its words](merge-from-dashboard-words.md) | 33, 42, 49, proposed extension |
 | [Managed review](hub-managed-review.md) | 49 and 60, proposed integration |

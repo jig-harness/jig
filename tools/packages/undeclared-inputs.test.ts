@@ -21,14 +21,20 @@ import { copyWorkspace } from "./scratch-workspace.ts";
 
 const root = join(import.meta.dirname, "..", "..");
 const appFiles = [
+  "apple-touch-icon.png",
   "favicon.svg",
+  "icon-192.png",
+  "icon-512.png",
+  "icon-maskable-512.png",
   "license.third-party.txt",
   "main.js",
+  "manifest.webmanifest",
   "manrope.ttf",
   "package.json",
   "relay.html",
   "relay.js",
   "styles.css",
+  "sw.js",
 ];
 const SLOW = 120_000;
 

@@ -65,6 +65,13 @@ function dashboardHosts(value: unknown): readonly string[] {
   return value;
 }
 
+function serviceWorkerOption(value: unknown): boolean {
+  if (value === undefined) return true;
+  if (typeof value !== "boolean")
+    throw new ConfigurationError("Invalid serviceWorker");
+  return value;
+}
+
 /** The fields that only some Hubs have, apart from those every Hub needs. */
 function splitFields(value: unknown) {
   if (!value || typeof value !== "object")
@@ -75,6 +82,7 @@ function splitFields(value: unknown) {
     sources: sourceFields,
     connectors,
     dashboardApprovalHosts,
+    serviceWorker,
     ...input
   } = value as Record<string, unknown>;
   const sources =
@@ -92,6 +100,7 @@ function splitFields(value: unknown) {
     input,
     recoveryFields,
     dashboardApprovalHosts: dashboardHosts(dashboardApprovalHosts),
+    serviceWorker: serviceWorkerOption(serviceWorker),
     trustsFront,
   };
 }
@@ -104,6 +113,7 @@ function readBase(value: unknown) {
     recoveryFields,
     trustsFront,
     dashboardApprovalHosts,
+    serviceWorker,
   } = splitFields(value);
   exact(input, [
     ...(trustsFront ? ["frontSecretFile"] : []),
@@ -175,6 +185,7 @@ function readBase(value: unknown) {
       instanceId,
       authMode,
       dashboardOrigin,
+      serviceWorker,
       listeners: {
         webhooks: address(listeners.webhooks, "webhooks"),
         feed: address(listeners.feed, "feed"),

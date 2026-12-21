@@ -2,6 +2,7 @@
 // bundle of `src/main.ts` with the protocol inlined, and a manifest that
 // has no scripts and no dependencies. The output holds no timestamps and no
 // absolute paths, so the same inputs give the same bytes in any directory.
+import { createHash } from "node:crypto";
 import {
   chmodSync,
   copyFileSync,
@@ -38,11 +39,35 @@ export interface BuildResult {
 }
 
 const staticFiles = [
+  "apple-touch-icon.png",
   "favicon.svg",
+  "icon-192.png",
+  "icon-512.png",
+  "icon-maskable-512.png",
   "license.third-party.txt",
+  "manifest.webmanifest",
   "manrope.ttf",
   "relay.html",
 ];
+
+const cachedIcons = [
+  "apple-touch-icon.png",
+  "favicon.svg",
+  "icon-192.png",
+  "icon-512.png",
+  "icon-maskable-512.png",
+];
+
+/** Deterministic cache bucket name derived from the static icons the worker caches. */
+function swCacheName(src: string): string {
+  const hash = createHash("sha256");
+  for (const file of cachedIcons) {
+    hash.update(file);
+    hash.update("\0");
+    hash.update(readFileSync(join(src, file)));
+  }
+  return `jig-relay-${hash.digest("hex").slice(0, 12)}`;
+}
 
 /**
  * The files the Hub serves beside the app's bundle. The page is served one
@@ -57,8 +82,10 @@ function servedFiles(src: string) {
       return readFileSync(join(src, file), "utf8");
     },
   );
+  const cacheName = swCacheName(src);
   return {
     inputs,
+    cacheName,
     write(out: string) {
       for (const file of staticFiles)
         copyFileSync(join(src, file), join(out, file));
@@ -71,14 +98,20 @@ function servedFiles(src: string) {
 export function artifactFiles(dir: string): string[] {
   return dir === "packages/app"
     ? [
+        "apple-touch-icon.png",
         "favicon.svg",
+        "icon-192.png",
+        "icon-512.png",
+        "icon-maskable-512.png",
         "license.third-party.txt",
         "main.js",
+        "manifest.webmanifest",
         "manrope.ttf",
         "package.json",
         "relay.html",
         "relay.js",
         "styles.css",
+        "sw.js",
       ]
     : ["main.js", "package.json"];
 }
@@ -122,6 +155,47 @@ function writeManifest(root: string, dir: string, out: string) {
   );
 }
 
+async function bundleEntry(
+  root: string,
+  dir: string,
+  out: string,
+  entry: "main" | "relay" | "sw",
+  cacheName: string | undefined,
+): Promise<string[]> {
+  const define =
+    entry === "sw" && cacheName !== undefined
+      ? { __JIG_SW_CACHE_NAME__: JSON.stringify(cacheName) }
+      : undefined;
+  const result = await Bun.build({
+    entrypoints: [join(root, dir, "src", `${entry}.ts`)],
+    outdir: out,
+    root,
+    target: entry === "main" ? "bun" : "browser",
+    format: entry === "sw" ? "iife" : "esm",
+    minify: false,
+    sourcemap: "none",
+    packages: "bundle",
+    naming: "[name].js",
+    ...(define ? { define } : {}),
+    // The bundle must not read build-time variables from the environment.
+    env: "disable",
+    metafile: true,
+    // Report a failed bundle through `success` and `logs`, not by throwing.
+    throw: false,
+  });
+  if (!result.success)
+    throw new BuildError(
+      `${dir}: the bundle failed: ${result.logs.map(String).join("; ")}`,
+    );
+  if (!result.metafile) {
+    rmSync(out, { recursive: true, force: true });
+    throw new UndeclaredInputError(
+      `${dir}: the bundler gave no list of inputs`,
+    );
+  }
+  return Object.keys(result.metafile.inputs);
+}
+
 /**
  * Build `<root>/<dir>` into its `dist/`, or into `out` when a check needs its
  * own copy. Bundles from the repository root, so the comment Bun writes above
@@ -144,34 +218,13 @@ export async function buildPackage(
   const app = dir === "packages/app";
   const beside = app ? servedFiles(join(root, dir, "src")) : undefined;
   const inputs = (beside?.inputs ?? []).map((file) => realpathSync(file));
-  for (const entry of app ? ["main", "relay"] : ["main"]) {
-    const result = await Bun.build({
-      entrypoints: [join(root, dir, "src", `${entry}.ts`)],
-      outdir: out,
-      root,
-      target: entry === "relay" ? "browser" : "bun",
-      format: "esm",
-      minify: false,
-      sourcemap: "none",
-      packages: "bundle",
-      naming: "[name].js",
-      // The bundle must not read build-time variables from the environment.
-      env: "disable",
-      metafile: true,
-      // Report a failed bundle through `success` and `logs`, not by throwing.
-      throw: false,
-    });
-    if (!result.success)
-      throw new BuildError(
-        `${dir}: the bundle failed: ${result.logs.map(String).join("; ")}`,
-      );
-    if (!result.metafile) {
-      rmSync(out, { recursive: true, force: true });
-      throw new UndeclaredInputError(
-        `${dir}: the bundler gave no list of inputs`,
-      );
-    }
-    inputs.push(...Object.keys(result.metafile.inputs));
+  const entries: readonly ("main" | "relay" | "sw")[] = app
+    ? ["main", "relay", "sw"]
+    : ["main"];
+  for (const entry of entries) {
+    inputs.push(
+      ...(await bundleEntry(root, dir, out, entry, beside?.cacheName)),
+    );
   }
   const outside = outsideInputs(
     rootRelative(root, inputs),

@@ -55,6 +55,11 @@ as `X-Jig-Front-Secret`, with the identity it verified as `X-Jig-Viewer`, and
 drops both headers from what a browser sent. In `front` mode leave out the
 `auth` listener. The [Tailscale front](../front/README.md) is one such front.
 
+Set `"serviceWorker": false` to switch off the dashboard's service worker for
+good: `/sw.js` then answers with `X-Jig-Service-Worker: off` and a
+self-unregistering worker that clears Cache Storage, and Relay runs without a
+worker.
+
 Create the directory of the database and the log on a local disk. The service
 account owns it, and no other account may write in it:
 

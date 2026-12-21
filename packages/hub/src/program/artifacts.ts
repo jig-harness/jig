@@ -13,14 +13,20 @@ export function loadRelay(
   const digest = measureFiles(
     directory,
     [
+      "apple-touch-icon.png",
       "favicon.svg",
+      "icon-192.png",
+      "icon-512.png",
+      "icon-maskable-512.png",
       "license.third-party.txt",
       "main.js",
+      "manifest.webmanifest",
       "manrope.ttf",
       "package.json",
       "relay.html",
       "relay.js",
       "styles.css",
+      "sw.js",
     ],
     (name, bytes) => {
       if (name !== "main.js" && name !== "package.json")

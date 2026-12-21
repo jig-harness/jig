@@ -20,6 +20,11 @@ import { ViewerProtocol } from "./protocol.ts";
 import { QueueView } from "./queue-view.ts";
 import { relayHref, relayRoute, type Section } from "./routes.ts";
 import { destinations } from "./shortcuts.ts";
+import {
+  clearDashboardServiceWorkerCache,
+  registerDashboardServiceWorker,
+  updateDashboardServiceWorker,
+} from "./sw-register.ts";
 import { onWake } from "./wake.ts";
 import { WorkActions } from "./work-actions.ts";
 import { WorkDetail } from "./work-detail.ts";
@@ -396,11 +401,12 @@ function mountRelay(
     bindCredentials();
     if (next.scopeEpoch !== prior.scopeEpoch) {
       palette.clear();
+      void clearDashboardServiceWorkerCache();
       const clear = relayHref(route.section);
       history.replaceState(history.state, "", clear);
       route = relayRoute(clear);
       rebuild();
-    }
+    } else handleAccessDrop(prior, next);
     palette.update(
       next,
       prior.dataVersion !== next.dataVersion || prior.phase !== next.phase,
@@ -493,5 +499,15 @@ function mountRelay(
   };
 }
 
+function handleAccessDrop(prior: LiveState, next: LiveState): void {
+  if (next.phase !== "unavailable" || prior.phase === "unavailable") return;
+  void clearDashboardServiceWorkerCache();
+  if (next.problem?.includes("(version-incompatible)"))
+    void updateDashboardServiceWorker();
+}
+
 const root = document.getElementById("relay");
-if (root) mountRelay(root);
+if (root) {
+  mountRelay(root);
+  registerDashboardServiceWorker();
+}

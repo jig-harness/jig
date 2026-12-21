@@ -64,7 +64,8 @@ row identities and column state, and Virtual for long lists. The server
 owns filtering, sorting and keyset paging. Preserve focus by row identity
 across a virtualized update. Use [Base UI](../GLOSSARY.md#base-ui) for
 keyboard and focus behavior and compiled [Tailwind CSS](../GLOSSARY.md#tailwind-css)
-for Relay's styles. The hub serves static files from its tested app build.
+for Relay's styles. The hub serves static files from its tested app build,
+including the installable [mobile PWA shell and Web Push boundary](hub-mobile.md).
 
 1. One controller per active viewer scope owns the
    [snapshot and changes](hub-protocol/catalog-identity-and-sources.md)

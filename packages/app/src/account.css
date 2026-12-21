@@ -3,10 +3,10 @@
 .profile-open.app-tool:is(:hover, :focus-within, [aria-current]) { background: none; }
 .profile-open:is(:hover, [aria-current]) .avatar { outline: 2px solid var(--accent); outline-offset: 2px; }
 .profile-menu {
-  inset: 66px max(4vw, calc((100vw - 1472px) / 2)) auto auto;
-  width: min(338px, calc(100vw - 24px));
+  inset: calc(66px + env(safe-area-inset-top, 0px)) max(4vw, calc((100vw - 1472px) / 2), env(safe-area-inset-right, 0px)) auto auto;
+  width: min(338px, calc(100vw - 24px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)));
   max-width: none;
-  max-height: calc(100dvh - 84px);
+  max-height: calc(100dvh - 84px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
   margin: 0;
   padding: 0;
   border: 1px solid var(--line);
@@ -47,7 +47,7 @@
 .account-more { display: none; }
 
 @media (max-width: 920px) {
-  .profile-menu { inset: 52px 12px auto auto; }
+  .profile-menu { inset: calc(52px + env(safe-area-inset-top, 0px)) max(12px, env(safe-area-inset-right, 0px)) auto auto; }
   [data-section="account"] > .page-heading { margin-block-end: 15px; }
   [data-section="account"] > .view-grid { grid-template-columns: minmax(0, 1fr); gap: 16px; }
   [data-section="account"] .account-panel, .account-card > header, .account-card section { padding: 16px; }

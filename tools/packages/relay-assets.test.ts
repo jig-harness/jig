@@ -18,12 +18,18 @@ import { prepareProtocol } from "./hub-server-install.ts";
 
 const root = join(import.meta.dirname, "../..");
 const types = {
+  "apple-touch-icon.png": "image/png",
   "favicon.svg": "image/svg+xml; charset=utf-8",
+  "icon-192.png": "image/png",
+  "icon-512.png": "image/png",
+  "icon-maskable-512.png": "image/png",
   "license.third-party.txt": "text/plain; charset=utf-8",
+  "manifest.webmanifest": "application/manifest+json; charset=utf-8",
   "manrope.ttf": "font/ttf",
   "relay.html": "text/html; charset=utf-8",
   "relay.js": "text/javascript; charset=utf-8",
   "styles.css": "text/css; charset=utf-8",
+  "sw.js": "text/javascript; charset=utf-8",
 };
 const served = Object.keys(types);
 let out = "";
@@ -36,13 +42,29 @@ beforeAll(async () => {
 }, 120_000);
 afterAll(() => rmSync(out, { recursive: true, force: true }));
 
-test("the app installs its font, and the licences it comes under", () => {
+test("the app installs its font, icons, manifest, worker and licences", () => {
   expect(artifactFiles("packages/app")).toEqual(
     [...served, "main.js", "package.json"].sort(),
   );
   const licences = readFileSync(join(out, "license.third-party.txt"), "utf8");
   expect(licences).toContain("SIL Open Font License, Version 1.1");
   expect(licences).toContain("Lucide Icons and Contributors");
+  const manifest = JSON.parse(
+    readFileSync(join(out, "manifest.webmanifest"), "utf8"),
+  ) as {
+    display: string;
+    icons: { src: string; sizes: string; purpose: string }[];
+  };
+  expect(manifest.display).toBe("standalone");
+  expect(
+    manifest.icons.map((icon) => `${icon.src}:${icon.sizes}:${icon.purpose}`),
+  ).toEqual([
+    "/icon-192.png:192x192:any",
+    "/icon-512.png:512x512:any",
+    "/icon-maskable-512.png:512x512:maskable",
+  ]);
+  const sw = readFileSync(join(out, "sw.js"), "utf8");
+  expect(sw).not.toMatch(/^\s*export\b/m);
 });
 
 test("the page names only files that come with it", () => {
@@ -53,6 +75,8 @@ test("the page names only files that come with it", () => {
     ...styles.matchAll(/url\("?\.\/([^")]+)"?\)/g),
   ].map(([, name]) => name ?? "");
   expect(named).toContain("manrope.ttf");
+  expect(named).toContain("manifest.webmanifest");
+  expect(named).toContain("apple-touch-icon.png");
   expect(named.filter((name) => !served.includes(name))).toEqual([]);
 });
 
@@ -66,7 +90,7 @@ test("the one stylesheet holds every part it is written in", () => {
     );
 });
 
-test("the Hub and the front hand a browser every file unchanged", async () => {
+test("the Hub and the front hand a browser every file unchanged with security headers", async () => {
   using scratch = enrollmentScratch();
   await using hub = await openHub(scratch, "hub", {
     relay: loadRelay(out, digest),
@@ -96,7 +120,75 @@ test("the Hub and the front hand a browser every file unchanged", async () => {
         type,
       ]);
       expect(bytes.equals(readFileSync(join(out, name)))).toBe(true);
+      if (name === "sw.js") {
+        expect(reply.headers.get("cache-control")).toBe("no-store");
+        expect(reply.headers.get("service-worker-allowed")).toBe("/");
+        expect(reply.headers.get("referrer-policy")).toBe("no-referrer");
+        expect(reply.headers.get("x-jig-service-worker")).toBeNull();
+        expect(reply.headers.get("content-security-policy")).toContain(
+          "default-src 'none'; connect-src 'self'",
+        );
+      } else if (name.endsWith(".png") || name === "favicon.svg") {
+        expect(reply.headers.get("cache-control")).toBe(
+          "private, max-age=3600",
+        );
+      } else {
+        expect(reply.headers.get("cache-control")).toBe("no-store");
+        expect(reply.headers.get("content-security-policy")).toContain(
+          "worker-src 'self'",
+        );
+        expect(reply.headers.get("content-security-policy")).toContain(
+          "manifest-src 'self'",
+        );
+      }
     }
+  } finally {
+    front.closeAllConnections();
+    front.close();
+  }
+});
+
+test("turning the service worker off on the Hub serves a self-unregistering worker through the front", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openHub(scratch, "hub", {
+    relay: loadRelay(out, digest),
+    serviceWorker: false,
+  });
+  const { auth } = hub.listeners;
+  if (!auth) throw new TypeError("This Hub serves no page");
+  const unix = join(scratch.directory, "front-off.sock");
+  const front = createFront({
+    hubUrl: auth.origin,
+    dashboardOrigin: ORIGIN,
+    secret: FRONT_SECRET,
+  });
+  await new Promise<void>((resolve) => front.listen(unix, resolve));
+  try {
+    const reply = await fetch("http://localhost/sw.js", {
+      unix,
+      headers: {
+        "X-Forwarded-Host": new URL(ORIGIN).host,
+        "Tailscale-User-Login": "alice@example.com",
+      },
+    });
+    expect(reply.status).toBe(200);
+    expect(reply.headers.get("x-jig-service-worker")).toBe("off");
+    expect(reply.headers.get("cache-control")).toBe("no-store");
+    expect(reply.headers.get("service-worker-allowed")).toBe("/");
+    const script = await reply.text();
+    expect(script).toContain("unregister");
+    expect(script).toContain("caches.delete");
+    expect(script).not.toContain("fetch");
+    // The page itself still loads normally with the worker switched off.
+    const page = await fetch("http://localhost/", {
+      unix,
+      headers: {
+        "X-Forwarded-Host": new URL(ORIGIN).host,
+        "Tailscale-User-Login": "alice@example.com",
+      },
+    });
+    expect(page.status).toBe(200);
+    expect(await page.text()).toContain("<title>Relay");
   } finally {
     front.closeAllConnections();
     front.close();
