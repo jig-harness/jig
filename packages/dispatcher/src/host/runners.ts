@@ -27,10 +27,15 @@ const ANTIGRAVITY_TOKEN = join(
 );
 const OPENCODE_KEY_FILE = "JIG_OPENCODE_KEY_FILE";
 const OPENCODE_BASE_URL = "JIG_OPENCODE_BASE_URL";
+const ANTHROPIC_AUTH_TOKEN = "ANTHROPIC_AUTH_TOKEN";
+const ANTHROPIC_BASE_URL = "ANTHROPIC_BASE_URL";
+const ANTHROPIC_API_KEY = "ANTHROPIC_API_KEY";
 /** Sign-in variables taken out of the host process's environment at start so
  * only the matching runner's harness receives each one. */
 export const SIGN_IN_VARS = [
   CLAUDE_SIGN_IN,
+  ANTHROPIC_AUTH_TOKEN,
+  ANTHROPIC_API_KEY,
   CODEX_HOME,
   ANTIGRAVITY_HOME,
   OPENCODE_KEY_FILE,
@@ -92,6 +97,16 @@ function claudeSignIn(file: string): Env {
   const token = line?.slice(CLAUDE_SIGN_IN.length + 1).trim();
   if (!token) throw new ProgramFailed(`It holds no ${CLAUDE_SIGN_IN}`);
   return { [CLAUDE_SIGN_IN]: token };
+}
+
+function providerKeySignIn(file: string, baseUrl: string): Env {
+  const key = readFileSync(file, "utf8").split(/\r?\n/, 1)[0]?.trim();
+  if (!key) throw new ProgramFailed("It holds no key");
+  return {
+    [ANTHROPIC_AUTH_TOKEN]: key,
+    [ANTHROPIC_BASE_URL]: baseUrl,
+    [ANTHROPIC_API_KEY]: "",
+  };
 }
 
 interface Look {
@@ -186,30 +201,34 @@ export function openRunners(options: RunnersOptions) {
     }
   }
 
+  const singleVar = (name: string, value: string | undefined): Env =>
+    value ? { [name]: value } : {};
+
   function envOf(runner: Runner): Env | undefined {
-    const { kind, signIn } = runner;
-    if (kind === "codex") {
-      const home = signIn ?? unitSignIn[CODEX_HOME];
-      return home ? { [CODEX_HOME]: home } : {};
-    }
-    if (kind === "antigravity") {
-      const home = signIn ?? unitSignIn[ANTIGRAVITY_HOME];
-      return home ? { [ANTIGRAVITY_HOME]: home } : {};
-    }
-    if (kind === "opencode") {
-      const keyFile = signIn ?? unitSignIn[OPENCODE_KEY_FILE];
-      const baseUrl = runner.baseUrl ?? unitSignIn[OPENCODE_BASE_URL];
+    const { kind, signIn, baseUrl } = runner;
+    if (kind === "codex")
+      return singleVar(CODEX_HOME, signIn ?? unitSignIn[CODEX_HOME]);
+    if (kind === "antigravity")
+      return singleVar(
+        ANTIGRAVITY_HOME,
+        signIn ?? unitSignIn[ANTIGRAVITY_HOME],
+      );
+    if (kind === "opencode")
       return {
-        ...(keyFile ? { [OPENCODE_KEY_FILE]: keyFile } : {}),
-        ...(baseUrl ? { [OPENCODE_BASE_URL]: baseUrl } : {}),
+        ...singleVar(
+          OPENCODE_KEY_FILE,
+          signIn ?? unitSignIn[OPENCODE_KEY_FILE],
+        ),
+        ...singleVar(
+          OPENCODE_BASE_URL,
+          baseUrl ?? unitSignIn[OPENCODE_BASE_URL],
+        ),
       };
-    }
-    if (!signIn) {
-      const token = unitSignIn[CLAUDE_SIGN_IN];
-      return token ? { [CLAUDE_SIGN_IN]: token } : {};
-    }
+    if (!signIn) return singleVar(CLAUDE_SIGN_IN, unitSignIn[CLAUDE_SIGN_IN]);
     try {
-      return claudeSignIn(signIn);
+      return baseUrl
+        ? providerKeySignIn(signIn, baseUrl)
+        : claudeSignIn(signIn);
     } catch (error) {
       const said = error instanceof Error ? error.message : String(error);
       skip(runner, "sign-in", `The sign-in file cannot be used: ${said}`);

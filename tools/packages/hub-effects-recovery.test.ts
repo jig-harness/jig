@@ -8,7 +8,10 @@ import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
 import type { EffectTry } from "../../packages/dispatcher/src/effects/journal.ts";
-import { MAX_TRIES } from "../../packages/dispatcher/src/effects/ledger.ts";
+import {
+  type Effect,
+  MAX_TRIES,
+} from "../../packages/dispatcher/src/effects/ledger.ts";
 import { EnrollmentFailure } from "../../packages/protocol/src/enrollment-failure.ts";
 import { openAdministration } from "../../packages/hub/src/program/administration-channel.ts";
 import {
@@ -609,7 +612,7 @@ const launchAgain = (on: On) => async () => {
 };
 
 /** Look for the end of the one launch, as the dispatcher does after a start. */
-async function launchStays(on: On, effect: typeof launch | typeof isolated) {
+async function launchStays(on: On, effect: Effect) {
   using ledger = on.open();
   await ledger.recover();
   const { state } = await ledger.perform(on.lease, effect, launchAgain(on));
@@ -739,6 +742,33 @@ test("an OpenCode provider/model launch settles after a service restart without 
   await on.host.restart();
   on.machine.service("run-2");
   expect(await launchStays(on, opencodeLaunch)).toBe(false);
+});
+
+test("a custom-endpoint Claude model in isolatedModels settles after a service restart", async () => {
+  await using on = await attemptOnHub({ realTime: true });
+  const customLaunch = {
+    ...isolated,
+    target: { ...isolated.target, model: "custom-model-1" },
+  };
+  on.machine.service("run-1");
+  await killAt(on, customLaunch, "after sending");
+  await on.host.restart();
+  on.machine.service("run-2");
+  // Without isolatedModels, an unknown non-slash model still waits for a reboot.
+  expect(await launchStays(on, customLaunch)).toBe(true);
+  using ledger = on.open({
+    isolatedModels: new Set(["custom-model-1"]),
+  } as Parameters<typeof on.open>[0]);
+  await ledger.recover();
+  const { state } = await ledger.perform(
+    on.lease,
+    customLaunch,
+    launchAgain(on),
+  );
+  expect(state).toBe("absent");
+  expect(on.hub.hub.effectStatus(reservation(ledger))?.exclusivityHeld).toBe(
+    false,
+  );
 });
 
 for (const arrived of [true, false])

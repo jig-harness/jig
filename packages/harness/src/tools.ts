@@ -399,6 +399,26 @@ export function isolatedTool(id: ToolId) {
 export const readsOnly = (tool: ToolId, kind: OrderName): boolean =>
   TOOLS[tool].readOnly?.includes(kind) === true;
 
-/** The tool that runs `model`. */
-export const toolFor = (model: string): ToolId | undefined =>
-  TOOL_IDS.find((id) => TOOLS[id].models.test(model));
+/** A provider's model name when `claude-code` targets a custom `ANTHROPIC_BASE_URL`. */
+const CUSTOM_CLAUDE_MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,127}$/;
+
+/** The tool that runs `model`. Without a custom Anthropic-compatible endpoint,
+ * `model` alone picks the tool. With `ANTHROPIC_BASE_URL` and
+ * `ANTHROPIC_AUTH_TOKEN` set (and no conflicting tool sign-in), `claude-code`
+ * runs the provider's model name. */
+export function toolFor(
+  model: string,
+  env?: Readonly<Record<string, string | undefined>>,
+): ToolId | undefined {
+  if (env?.ANTHROPIC_BASE_URL && env?.ANTHROPIC_AUTH_TOKEN) {
+    if (
+      env.CLAUDE_CODE_OAUTH_TOKEN ||
+      env.JIG_OPENCODE_BASE_URL ||
+      env.JIG_OPENCODE_KEY_FILE ||
+      env.JIG_ANTIGRAVITY_HOME
+    )
+      return undefined;
+    return CUSTOM_CLAUDE_MODEL.test(model) ? "claude-code" : undefined;
+  }
+  return TOOL_IDS.find((id) => TOOLS[id].models.test(model));
+}

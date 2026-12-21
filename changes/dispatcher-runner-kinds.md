@@ -11,3 +11,8 @@
   `JIG_OPENCODE_KEY_FILE`). Work shows OpenCode beside its model, and service
   restarts settle interrupted OpenCode launches without a reboot.
   **Consumer action:** none.
+- Allow a `claude` runner to name an HTTPS `baseUrl`, a required `signIn` key
+  file, and the provider's own model name. The dispatcher passes only
+  `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`, and an empty `ANTHROPIC_API_KEY`
+  to that runner's harness, and the harness starts `claude-code` against that
+  base host alone. **Consumer action:** none.

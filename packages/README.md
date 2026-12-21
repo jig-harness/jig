@@ -399,7 +399,11 @@ else:
 - `CLAUDE_CODE_OAUTH_TOKEN`: a subscription account's token, from
   `claude setup-token`;
 - `ANTHROPIC_API_KEY`, or `ANTHROPIC_AUTH_TOKEN` with `ANTHROPIC_BASE_URL`
-  (an `https` address), for an account billed by use or a gateway.
+  (an `https` address), for an account billed by use or a gateway. When both
+  `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN` are set (and no sign-in of
+  another tool is present), the harness starts `claude-code` for the provider's
+  own model name (`execution.model`) and the model gateway admits only that
+  base address; without both, `execution.model` alone names the tool.
 
 For a dispatcher that runs as a systemd service, put the line
 `CLAUDE_CODE_OAUTH_TOKEN=...` into a file outside every checkout that only the

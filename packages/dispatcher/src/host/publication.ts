@@ -117,6 +117,7 @@ export function hostEffects(
     hub: hubEffects(hub.client, hub.self),
     identity: () => ({ instanceId, hostId, ...hub.self() }),
     now,
+    isolatedModels: new Set(config.runners.map((runner) => runner.model)),
     /** Of a launch the ledger knows itself whether it can still run. */
     async observe(effect) {
       const { request } = effect;

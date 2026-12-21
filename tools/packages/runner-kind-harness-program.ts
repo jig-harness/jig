@@ -129,8 +129,45 @@ function propose(
   );
 }
 
+function handleOrder(
+  payload: Record<string, unknown>,
+  replyTo: string | undefined,
+  say: (said: object) => void,
+) {
+  const execution = isRecord(payload.execution) ? payload.execution : {};
+  const model = String(execution.model ?? "");
+  note({
+    call: "order",
+    workId: payload.workId,
+    attempt: payload.attempt,
+    model,
+    env: observedEnv(),
+  });
+  const refusals = isRecord(plan.refusals) ? plan.refusals : {};
+  const refusal = refusals[model];
+  if (!isRecord(refusal)) {
+    propose(payload, replyTo);
+    return;
+  }
+  say({
+    kind: "worker.refused",
+    meta: {
+      serverTimeMs: Temporal.Now.instant().epochMilliseconds,
+      traceId: "1".padStart(32, "0"),
+      retryMs: typeof refusal.retryMs === "number" ? refusal.retryMs : null,
+    },
+    payload: {
+      workId: payload.workId,
+      attempt: payload.attempt,
+      code: String(refusal.code ?? "dependency-unavailable"),
+      reason: String(refusal.reason ?? "Stand-in refused"),
+    },
+  });
+}
+
 function answer(frame: Record<string, unknown>) {
-  const { kind, id: replyTo } = frame;
+  const { kind, id } = frame;
+  const replyTo = typeof id === "string" ? id : undefined;
   const payload = isRecord(frame.payload) ? frame.payload : {};
   const say = (said: object) =>
     console.log(
@@ -148,37 +185,7 @@ function answer(frame: Record<string, unknown>) {
     });
     return;
   }
-  if (kind === "pickup.execute") {
-    const execution = isRecord(payload.execution) ? payload.execution : {};
-    const model = String(execution.model ?? "");
-    note({
-      call: "order",
-      workId: payload.workId,
-      attempt: payload.attempt,
-      model,
-      env: observedEnv(),
-    });
-    const refusals = isRecord(plan.refusals) ? plan.refusals : {};
-    const refusal = refusals[model];
-    if (isRecord(refusal)) {
-      say({
-        kind: "worker.refused",
-        meta: {
-          serverTimeMs: Temporal.Now.instant().epochMilliseconds,
-          traceId: "1".padStart(32, "0"),
-          retryMs: typeof refusal.retryMs === "number" ? refusal.retryMs : null,
-        },
-        payload: {
-          workId: payload.workId,
-          attempt: payload.attempt,
-          code: String(refusal.code ?? "dependency-unavailable"),
-          reason: String(refusal.reason ?? "Stand-in refused"),
-        },
-      });
-      return;
-    }
-    propose(payload, typeof replyTo === "string" ? replyTo : undefined);
-  }
+  if (kind === "pickup.execute") handleOrder(payload, replyTo, say);
 }
 
 if (command === "limits") limits();
