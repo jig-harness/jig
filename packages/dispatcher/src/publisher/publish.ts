@@ -80,6 +80,7 @@ import {
   type Work,
 } from "./work.ts";
 import { githubTracker } from "./tracker.ts";
+import { takeTurns } from "../turns.ts";
 
 export type WorkResult = WorkResultRequest["payload"];
 
@@ -149,6 +150,8 @@ const OUTCOMES = {
 export function createPublisher(options: PublisherOptions) {
   const { instanceId, directory, settings, effects, now, sleep } = options;
   const publications = openPublications(directory);
+  /** Attempts that end at once share their repository's copy. */
+  const inTurn = takeTurns();
   const token = tokenUse.of(settings.tokenFile);
   const places = (repo: string) => ({
     git: gitRepository(
@@ -165,6 +168,20 @@ export function createPublisher(options: PublisherOptions) {
     settings.repositories.includes(repo) &&
     forge.api === settings.forge.api &&
     forge.git === settings.forge.git;
+
+  /** Fetch a base branch and read from it, before another attempt fetches its
+   * own branch into the same copy. */
+  const onBase = <T>(
+    repo: string,
+    baseBranch: string,
+    sha: string,
+    read: (git: ReturnType<typeof gitRepository>) => Promise<T>,
+  ): Promise<T> =>
+    inTurn(repo, async () => {
+      const { git } = places(repo);
+      await git.prepare(baseBranch, sha);
+      return await read(git);
+    });
 
   /** The pauses of one publication: longer each time while the same thing is
    * missing, and written down for its owner. */
@@ -224,6 +241,7 @@ export function createPublisher(options: PublisherOptions) {
     if (round)
       return await prepareRound(request, round, publication, {
         ...placesInRepo,
+        alone: (run) => inTurn(repo, run),
         settings,
         now,
       });
@@ -233,17 +251,26 @@ export function createPublisher(options: PublisherOptions) {
     const { workId, attempt, followup } = claim;
     const common = { workId, attempt, repo, forge: settings.forge, baseBranch };
     if (followup) {
-      const place = { git, tracker, directory, managedBase: baseBranch };
+      const { prNumber } = followup;
+      const place = {
+        tracker,
+        directory,
+        managedBase: baseBranch,
+        isReverted: (mergedInto: string) =>
+          onBase(repo, mergedInto, baseSha, (copy) =>
+            copy.isReverted(baseSha, prNumber),
+          ),
+      };
       const { commits, ...prepared } = await prepareFollowup(
         claim,
-        followup.prNumber,
+        prNumber,
         proposal,
         files,
         place,
       );
       const merged = await followupFiles(
         placesInRepo,
-        followup.prNumber,
+        prNumber,
         baseSha,
         commits,
       );
@@ -263,7 +290,11 @@ export function createPublisher(options: PublisherOptions) {
         publication,
         settings,
         content,
-        settings.approval ? await git.publicationPolicy() : undefined,
+        settings.approval
+          ? await onBase(repo, prepared.baseBranch, baseSha, (copy) =>
+              copy.publicationPolicy(),
+            )
+          : undefined,
       );
     }
     const draft = readProposal(claim, proposal, files);
@@ -271,7 +302,9 @@ export function createPublisher(options: PublisherOptions) {
     const branch = attemptBranch(workId, attempt);
     if (branch === baseBranch || branch === defaultBranch)
       throw person("The attempt's branch is a base branch");
-    await git.prepare(baseBranch, baseSha);
+    const policy = await onBase(repo, baseBranch, baseSha, (copy) =>
+      copy.publicationPolicy(),
+    );
     const preparedAtMs = now();
     const made = await git.commit({
       baseSha,
@@ -290,12 +323,7 @@ export function createPublisher(options: PublisherOptions) {
       files: made.files,
       preparedAtMs,
     };
-    return prepareGuarded(
-      publication,
-      settings,
-      content,
-      settings.approval ? await git.publicationPolicy() : undefined,
-    );
+    return prepareGuarded(publication, settings, content, policy);
   }
 
   /** Whether the owner approves it first: only when a protected file changed. */
@@ -437,19 +465,21 @@ export function createPublisher(options: PublisherOptions) {
     { claim }: Pick<ResumeRequest, "claim">,
     prepared: Prepared,
   ) {
-    const { git, forge } = places(prepared.repo);
+    const { repo, baseBranch, baseSha } = prepared;
+    const { forge } = places(repo);
     const currentDefault = await forge.defaultBranch();
     if (
       prepared.branch === currentDefault ||
-      (claim.baseBranch === undefined && currentDefault !== prepared.baseBranch)
+      (claim.baseBranch === undefined && currentDefault !== baseBranch)
     )
       throw person(
         "The default branch changed after the proposal was prepared",
       );
-    await git.prepare(prepared.baseBranch, prepared.baseSha);
-    const config = await git.publicationPolicy();
+    const policy = await onBase(repo, baseBranch, baseSha, (git) =>
+      git.publicationPolicy(),
+    );
     if (
-      previewOf(prepared, config, prepared.preview?.diff)?.digest !==
+      previewOf(prepared, policy, prepared.preview?.diff)?.digest !==
       prepared.preview?.digest
     )
       throw person(
@@ -475,7 +505,7 @@ export function createPublisher(options: PublisherOptions) {
     if (!settings.approval || asks(prepared)) return undefined;
     const place = places(prepared.repo);
     return async () => {
-      await requireUnguarded(place.git, prepared);
+      await inTurn(prepared.repo, () => requireUnguarded(place.git, prepared));
       if (prepared.round)
         await requireRoundComparison(prepared, headSha, place);
     };
@@ -757,7 +787,7 @@ export function createPublisher(options: PublisherOptions) {
     write: TrackerWrite,
   ) {
     const { repo, baseBranch, baseSha: mergeSha } = prepared;
-    const { git, tracker } = places(repo);
+    const { tracker } = places(repo);
     const seen = () => written(prepared, write);
     const target = trackerTarget(work.request.claim, followup, write);
     await carryOut(
@@ -766,9 +796,10 @@ export function createPublisher(options: PublisherOptions) {
       WHAT[write.action],
       async () => {
         if (write.action !== "state-transition") return await seen();
-        await git.prepare(baseBranch, mergeSha);
-        if (await git.isReverted(mergeSha, followup.prNumber))
-          throw new Reverted();
+        const isReverted = await onBase(repo, baseBranch, mergeSha, (git) =>
+          git.isReverted(mergeSha, followup.prNumber),
+        );
+        if (isReverted) throw new Reverted();
         return await seen();
       },
       async () => {

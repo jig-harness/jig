@@ -2,7 +2,13 @@
 // harness, named so that a later process can tell whether it still runs.
 import { execFile } from "node:child_process";
 import { Database, SQLiteError } from "bun:sqlite";
-import { readFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmdirSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import type { HostClock } from "@jig/protocol/hub-client";
 
@@ -45,28 +51,63 @@ export function nameProcess(pid: number): ProcessName | undefined {
 
 const runs = ({ pid, start }: ProcessName) => startOf(pid) === start;
 
-/** Set by the unit, whose process list then holds this host's work alone. */
+/** Set by the unit, whose control group then holds this host's work alone. */
 export const IN_UNIT = "JIG_DISPATCHER_UNIT";
 export const isInUnit = () => process.env[IN_UNIT] !== undefined;
+const GROUPS = "/sys/fs/cgroup";
 const LEAVING_MS = 5_000;
+const KILLED_MS = 5_000;
 
-/** Make sure that nothing else is left in the unit. The harness cannot find a
- * process that left its group and emptied its environment, but it cannot leave
- * the unit. Outside one nobody can tell, so `run` starts only in its unit. */
-export async function aloneInUnit(clock: HostClock): Promise<void> {
-  if (!isInUnit()) return;
-  const [, group = ""] = readFileSync("/proc/self/cgroup", "utf8")
-    .trim()
-    .split("::");
-  const others = () =>
-    readFileSync(join("/sys/fs/cgroup", group, "cgroup.procs"), "utf8")
-      .split("\n")
-      .filter((pid) => pid !== "" && Number(pid) !== process.pid);
-  for (let left = LEAVING_MS; others().length > 0; left -= 100) {
-    if (left <= 0)
-      throw new StillRunning("The worker left a process behind in the unit");
-    await clock.sleep(100);
+/** The harness of one attempt with all it starts, apart from the others. */
+export interface Group {
+  /** The command that runs `program` in this group from its first moment. */
+  readonly within: (program: string, args: readonly string[]) => string[];
+  /** Make sure that nothing is left in it, by force if it must be. */
+  readonly clear: (clock: HostClock) => Promise<void>;
+}
+
+/** A control group below the unit's own, or undefined outside a unit. The
+ * harness cannot find a process that left its group and emptied its
+ * environment, but that process cannot leave this one. */
+export function openGroup(name: string): Group | undefined {
+  if (!isInUnit()) return undefined;
+  const own = /^0::(\/.+)$/m.exec(readFileSync("/proc/self/cgroup", "utf8"));
+  if (!own) throw new ProgramFailed("This host has no control groups v2");
+  const at = join(GROUPS, own[1] ?? "", name);
+  try {
+    mkdirSync(at, { recursive: true });
+  } catch (error) {
+    throw new ProgramFailed(
+      `The unit gives this process no control group of its own: ${error}`,
+    );
   }
+  const isEmpty = () =>
+    /^populated 0$/m.test(readFileSync(join(at, "cgroup.events"), "utf8"));
+  async function emptyWithin(ms: number, clock: HostClock) {
+    for (let left = ms; left > 0 && !isEmpty(); left -= 100)
+      await clock.sleep(100);
+    return isEmpty();
+  }
+  return {
+    // The shell becomes the program, so the process keeps its name.
+    within: (program, args) => [
+      "/bin/sh",
+      "-c",
+      'echo $$ > "$0" && exec "$@"',
+      join(at, "cgroup.procs"),
+      program,
+      ...args,
+    ],
+    async clear(clock) {
+      if (!existsSync(at)) return;
+      if (!(await emptyWithin(LEAVING_MS, clock))) {
+        writeFileSync(join(at, "cgroup.kill"), "1");
+        if (!(await emptyWithin(KILLED_MS, clock)))
+          throw new StillRunning("A process of the attempt cannot be killed");
+      }
+      rmdirSync(at);
+    },
+  };
 }
 
 /** Keep a second dispatcher off this host's files until this is disposed. The

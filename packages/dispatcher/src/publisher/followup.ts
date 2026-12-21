@@ -25,10 +25,8 @@ type Update = ReturnType<typeof readFollowup>["updates"][number];
 type Filing = Extract<Update, { action: "create-followup" }>;
 
 interface Places {
-  readonly git: Pick<
-    ReturnType<typeof gitRepository>,
-    "prepare" | "isReverted"
-  >;
+  /** Whether the branch that was merged into has undone the merge since. */
+  readonly isReverted: (baseBranch: string) => Promise<boolean>;
   readonly tracker: Tracker;
   /** Where a change counts as delivered: the base the Hub recorded, or else
    * the default branch. */
@@ -192,7 +190,7 @@ export async function prepareFollowup(
   prNumber: number,
   proposal: Proposal,
   files: string,
-  { git, tracker, managedBase, directory }: Places,
+  { tracker, managedBase, directory, ...places }: Places,
 ): Promise<
   Pick<Prepared, "title" | "body" | "baseBranch" | "branch"> & {
     followup: PreparedFollowup;
@@ -203,8 +201,7 @@ export async function prepareFollowup(
   const found = readFollowup(claim, proposal, files);
   const shown = await tracker.merge(prNumber, mergeSha);
   const { issue, baseBranch, mergedAtMs } = shown;
-  await git.prepare(baseBranch, mergeSha);
-  const isReverted = await git.isReverted(mergeSha, prNumber);
+  const isReverted = await places.isReverted(baseBranch);
   const { isClosed } = await tracker.issue(issue);
   const marks = marksOf(directory, repo, prNumber, mergeSha);
   const refused = found.updates.flatMap(

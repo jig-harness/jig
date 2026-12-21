@@ -142,7 +142,7 @@ describe.skipIf(noIsolation)("the dispatcher's loop", () => {
       expect(launchesOf(world)).toEqual([[1, "settled"]]);
       expect(terminalOf(world)).toEqual(["released:completed"]);
       expect(world.leftovers()).toEqual([]);
-      expect(existsSync(world.slotFile)).toBe(false);
+      expect(world.slots()).toEqual([]);
     },
     SLOW,
   );
@@ -184,6 +184,30 @@ describe.skipIf(noIsolation)("the dispatcher's loop", () => {
   );
 
   test(
+    "an attempt that ends while the ledger is busy starts no agent",
+    async () => {
+      await using world = await openExecutionHost(suite, "busy");
+      writeFileSync(world.path("ledger-busy"), "");
+      const loop = world.start();
+      await loop.event("following");
+      await world.offer();
+      await eventually("the asked launch", () =>
+        world.calls().find(({ call }) => call === "perform"),
+      );
+      loop.child.kill("SIGTERM");
+      await loop.event("stopping");
+      rmSync(world.path("ledger-busy"));
+      await loop.ended(0);
+      expect(await loop.event("launch-refused")).toMatchObject({
+        state: "refused",
+      });
+      expect(agentLog(suite)).toEqual([]);
+      expect(terminalOf(world)).toEqual(["released:refused-before-launch"]);
+    },
+    SLOW,
+  );
+
+  test(
     "after kill -9 the attempt is given back and never started again",
     async () => {
       planAgent(suite, STAYS);
@@ -194,7 +218,7 @@ describe.skipIf(noIsolation)("the dispatcher's loop", () => {
       await agentEvent(suite, "staying");
       first.child.kill("SIGKILL");
       await first.child.exited;
-      expect(existsSync(world.slotFile)).toBe(true);
+      expect(world.slots()).toHaveLength(1);
       const second = world.start();
       expect(await second.event("recovered")).toMatchObject({
         workId: "work",
@@ -296,12 +320,11 @@ describe.skipIf(noIsolation)("the dispatcher's loop", () => {
       await using world = await openExecutionHost(suite, "withheld");
       const loop = world.start();
       await loop.event("following");
-      const offer = await world.offer({ evidence: 2 });
+      await world.offer({ evidence: 2 });
       expect(await loop.event("claim-refused")).toMatchObject({
         code: "stale-revision",
       });
-      const { streamSeq: _, ...served } = offer;
-      world.feed.push("work.offered", { ...served, evidenceRevision: 1 });
+      world.feed.amend({ evidenceRevision: 1 });
       await loop.event("released");
       expect(
         agentLog(suite).filter(({ event }) => event === "started"),
@@ -428,7 +451,7 @@ describe.skipIf(noIsolation)("the dispatcher's loop", () => {
   );
 
   test.skipIf(!hasUserManager)(
-    "the unit ends a process outside the harness before recovering the work",
+    "a process that the agent leaves behind is ended before the attempt goes on",
     async () => {
       planAgent(suite, { ...PICKUP, leaves: "an unmarked process" });
       await using world = await openExecutionHost(suite, "unit");
@@ -440,15 +463,12 @@ describe.skipIf(noIsolation)("the dispatcher's loop", () => {
       const { pid } = await eventually("a process in the unit", () =>
         world.calls().find(({ call }) => call === "unit-leftover"),
       );
-      expect(await unit.event("recovered")).toMatchObject({
-        attempt: 1,
-        phase: "launched",
-      });
+      await unit.event("ended");
       expect(isAlive(pid)).toBe(false);
       expect(isSleeping(sleep)).toBe(false);
       await unit.event("released");
-      expect(world.calls().map(({ call }) => call)).not.toContain("exited");
-      expect(terminalOf(world)).toEqual(["released:host-shutdown"]);
+      expect(launchesOf(world)).toEqual([[1, "settled"]]);
+      expect(terminalOf(world)).toEqual(["released:completed"]);
     },
     SLOW,
   );
