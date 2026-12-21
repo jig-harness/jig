@@ -283,6 +283,8 @@ describe.skipIf(skipsIsolation("opencode"))("a managed OpenCode", () => {
     const env = (started?.env ?? {}) as Fields;
     expect(env.HOME).toBe(AGENT_HOME);
     expect(env.XDG_CONFIG_HOME).toBe(OPENCODE_CONFIG_DIR);
+    // The checkout's opencode.json and .opencode stay unread, or its MCP servers would start.
+    expect(env.OPENCODE_DISABLE_PROJECT_CONFIG).toBe("1");
     expect(env[OPENCODE_KEY_FILE_ENV]).toBeUndefined();
     expect(env[OPENCODE_BASE_URL_ENV]).toBeUndefined();
 

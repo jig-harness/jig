@@ -511,7 +511,9 @@ checked isolation:
   policy list) and denials for plugins and interactive/web tools (`websearch`,
   `webfetch`, `question`), alongside last-wins `OPENCODE_CONFIG_CONTENT`
   pinning `providers.<provider>.settings.baseURL` to the local gateway and
-  disabling sharing and updates.
+  disabling sharing and updates. `OPENCODE_DISABLE_PROJECT_CONFIG` keeps
+  OpenCode from reading the checkout's own `opencode.json` and `.opencode`,
+  so none of its MCP servers starts.
 - **Limits and refusals.** `jig limits opencode` checks `JIG_OPENCODE_KEY_FILE`
   (`credential-revoked` when missing or unusable). When `JIG_OPENCODE_BASE_URL`
   names an OpenCode Go endpoint (`/zen/go/...`), it reads `/zen/go/v1/usage`

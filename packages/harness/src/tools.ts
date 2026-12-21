@@ -363,6 +363,8 @@ const TABLE = {
       signIn: [],
       settings: {
         OPENCODE_DISABLE_CLAUDE_CODE_PROMPT: "1",
+        // The checkout's own opencode.json and .opencode would start its MCP servers.
+        OPENCODE_DISABLE_PROJECT_CONFIG: "1",
         XDG_CONFIG_HOME: OPENCODE_CONFIG_DIR,
       },
     },
