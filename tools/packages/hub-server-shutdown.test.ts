@@ -1,10 +1,16 @@
 import { expect, test } from "bun:test";
 import { createHash, generateKeyPairSync } from "node:crypto";
+import { existsSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
+import { dirname, join } from "node:path";
+import { openEnrollmentState } from "../../packages/dispatcher/src/enrollment/state.ts";
 import { reserveListeners } from "../../packages/hub/src/program/ports.ts";
 import { listenerDrainMs } from "../../packages/hub/src/program/shutdown.ts";
 import { startHub } from "../../packages/hub/src/server.ts";
 import { HUB_SCHEMA_VERSION } from "../../packages/hub/src/storage/version.ts";
+import { eventually } from "./dispatcher-host-fixture.ts";
+import { signedBy } from "./hub-enrollment-fixture.ts";
+import { withProgram } from "./hub-program-install.ts";
 import {
   CLOCK_MS,
   HubFixtureError,
@@ -20,6 +26,12 @@ const EMPTY_HEAD = {
   seq: 0,
   digest: `sha256:${createHash("sha256").digest("hex")}`,
 };
+
+const logAt = (recoveryLogPath: string) => ({
+  recoveryLogPath,
+  recoveryUrlFile: undefined,
+  recoveryOperatorUrlFile: undefined,
+});
 
 async function openReservedHub(onRequest: () => Promise<void>) {
   const reserved = await reserveListeners({
@@ -151,3 +163,124 @@ test("listenerDrainMs bounds listener draining by the remaining shutdown budget"
   expect(listenerDrainMs(2_000, 10_000, 10_500)).toBe(1_200);
   expect(listenerDrainMs(2_000, 10_000, 12_500)).toBe(0);
 });
+
+test("installed Hub stops promptly on SIGTERM while a host holds a keep-alive feed poll", async () => {
+  await withProgram(async ({ config, run, serve, enrollment, clock }) => {
+    const dir = dirname(config.databasePath);
+    const marker = join(dir, "feed-held");
+    const markFeed = join(dir, "mark-feed.js");
+    writeFileSync(
+      markFeed,
+      `const { writeFileSync } = require("node:fs");
+const http = require("node:http");
+let feeds = 0;
+const origEmit = http.Server.prototype.emit;
+http.Server.prototype.emit = function(event, req) {
+  if (event === "request" && req?.url === "/v1/feed") {
+    feeds += 1;
+    if (feeds === 2) req.once("end", () => writeFileSync(${JSON.stringify(marker)}, ""));
+  }
+  return origEmit.apply(this, arguments);
+};
+`,
+    );
+    const overrides = {
+      ...logAt(join(dir, "recovery-log.sqlite")),
+      shutdownMs: 4_000,
+    };
+    run("provision", overrides);
+    clock.set(-360_000);
+    let heldFeed: ReturnType<ReturnType<typeof signedBy>> | undefined;
+    let stoppedAt = 0;
+    await serve(
+      async ({ host }) => {
+        clock.set(0);
+        await enrollment(host).join();
+        const enrolled = openEnrollmentState(
+          join(dir, "state"),
+          config.instanceId,
+        ).current();
+        const askFeed = (id: string, waitMs: number) =>
+          signedBy(
+            enrolled,
+            enrolled,
+            { now: () => Temporal.Now.instant().epochMilliseconds },
+            "/v1/feed",
+            {
+              kind: "host.feed",
+              v: 1,
+              id,
+              payload: { cursor: null, waitMs },
+            },
+          )();
+        expect(await askFeed("warmup", 0)).toMatchObject({
+          status: 200,
+          kind: "host.batch",
+        });
+        heldFeed = askFeed("held-poll", 30_000);
+        await eventually("held feed poll arrives", () => existsSync(marker));
+        stoppedAt = performance.now();
+      },
+      { overrides, preload: markFeed },
+    );
+    const stopElapsedMs = performance.now() - stoppedAt;
+    expect(await heldFeed).toMatchObject({
+      status: 200,
+      kind: "host.batch",
+    });
+    // Without closing keep-alive sockets on shutdown, serve() waits the full
+    // drainMs (3,200 ms for shutdownMs: 4,000).
+    expect(stopElapsedMs).toBeLessThan(2_000);
+  });
+}, 30_000);
+
+test("installed Hub bounds listener draining by the remaining shutdown budget after earlier disposals", async () => {
+  await withProgram(async ({ config, run, serve }) => {
+    const dir = dirname(config.databasePath);
+    const marker = join(dir, "partial-arrived");
+    const overrides = {
+      ...logAt(join(dir, "recovery-log.sqlite")),
+      shutdownMs: 2_000,
+    };
+    const delayAdmin = join(dir, "delay-admin-close.js");
+    writeFileSync(
+      delayAdmin,
+      `const { writeFileSync } = require("node:fs");
+const http = require("node:http");
+const net = require("node:net");
+const origClose = http.Server.prototype.close;
+http.Server.prototype.close = function(cb) {
+  if (typeof this.address?.() === "string") {
+    return setTimeout(() => origClose.call(this, cb), 800);
+  }
+  return origClose.call(this, cb);
+};
+const origEmit = net.Server.prototype.emit;
+net.Server.prototype.emit = function(event, socket) {
+  if (event === "connection" && typeof this.address?.() !== "string") {
+    socket?.once("data", () => writeFileSync(${JSON.stringify(marker)}, ""));
+  }
+  return origEmit.apply(this, arguments);
+};
+`,
+    );
+    run("provision", overrides);
+    const sockets: ReturnType<typeof connect>[] = [];
+    try {
+      await serve(
+        async ({ webhooks }) => {
+          const socket = connect(Number(new URL(webhooks).port), "127.0.0.1");
+          socket.on("error", () => undefined);
+          sockets.push(socket);
+          await new Promise<void>((resolve) => socket.once("connect", resolve));
+          // Keep the connection active (not idle) so hub.stop() must wait its drain budget.
+          socket.write("POST /webhooks/github HTTP/1.1\r\n");
+          await eventually("partial request arrives", () => existsSync(marker));
+        },
+        { overrides, preload: delayAdmin },
+      );
+    } finally {
+      for (const socket of sockets) socket.destroy();
+    }
+  });
+}, 30_000);
