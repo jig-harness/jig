@@ -12,8 +12,8 @@ const TAIL = "[Log tail]";
 const HEADING = /^[ \t]*(?=\[(?:Failed job|Log tail)\b|Failed step:)/gm;
 
 /** The rest of a credential on the next line: alone there, or a run that has a
- * digit, as few words do. */
-const NEXT = String.raw`\n[ \t]*(?:[\w+/=.-]{4,}(?=\n|$)|(?=[\w+/=-]*\d)[\w+/=-]{8,})`;
+ * digit or is longer than most words. */
+const NEXT = String.raw`\n[ \t]*(?:[\w+/=.-]{4,}(?=\n|$)|(?=[\w+/=-]*\d)[\w+/=-]{8,}|[\w+/=-]{16,})`;
 /** What a credential starts with. Its length counts over all its lines. */
 const CREDENTIALS = [
   String.raw`(?<![A-Za-z0-9])(?:gh[pousr]_|github_pat_|glpat-|npm_(?![a-z]+_)|xox[abprs]-|AKIA|AIza|ya29\.|1\/\/|eyJ|sk-(?:ant-|proj-)?)`,

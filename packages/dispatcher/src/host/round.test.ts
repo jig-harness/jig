@@ -371,6 +371,7 @@ const excerptOfLog = async (log: string) =>
   (await read(failed, [], log)).failedChecks?.[0]?.logExcerpt ?? "";
 
 const SECRET = "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8";
+const LETTERS = "aBcDeFgHiJkLmNoPqR";
 const KEY = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC";
 test.each([
   ["whole", `error: denied for ghp_${SECRET}`],
@@ -390,6 +391,10 @@ test.each([
   [
     "with text after its second line",
     `error: denied for ghp_${SECRET.slice(0, 18)}\n${SECRET.slice(18)} was refused`,
+  ],
+  [
+    "whose second line has letters alone",
+    `error: denied for ghp_abc12345\n${LETTERS} was refused`,
   ],
   [
     "of another kind over two lines",
@@ -414,7 +419,7 @@ test.each([
     `${passing}${stamp}${failure}\nthe push stopped\n${passing}##[error]Exit 1`,
   );
   expect(excerpt).toContain("the push stopped");
-  for (const part of [SECRET.slice(0, 8), SECRET.slice(-8), KEY])
+  for (const part of [SECRET.slice(0, 8), SECRET.slice(-8), KEY, LETTERS])
     expect(excerpt).not.toContain(part);
 });
 
