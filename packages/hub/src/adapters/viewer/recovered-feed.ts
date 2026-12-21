@@ -63,6 +63,9 @@ export interface RecoveredFeedOptions {
   /** A restore raises it, which ends every cursor made before. */
   readonly recoveryEpoch: number;
   readonly now: () => number;
+  readonly budgetHealth?: (
+    repositoryIds: readonly string[],
+  ) => ViewerHealthSummary["sourceBudgetWaits"];
 }
 
 const PAGE = 50;
@@ -134,6 +137,7 @@ export function createRecoveredFeed({
   cursorKey,
   recoveryEpoch,
   now,
+  budgetHealth,
 }: RecoveredFeedOptions) {
   const { visible, rowOf } = workRows({ storage, repositories });
   const cursors = viewerCursors(cursorKey);
@@ -169,8 +173,10 @@ export function createRecoveredFeed({
     )
       return summary;
     const repositoryIds = visible(access);
+    const sourceBudgetWaits = budgetHealth?.(repositoryIds);
     return {
       ...summary,
+      ...(sourceBudgetWaits?.length ? { sourceBudgetWaits } : {}),
       quarantineActive: storage.quarantine().active,
       activeHosts: access.visibleHostIds.length,
       escalatedEffects: storage

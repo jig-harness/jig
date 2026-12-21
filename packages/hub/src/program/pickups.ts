@@ -235,7 +235,7 @@ export function createPickups(options: PickupOptions) {
       });
     });
     for (const captured of due.slice(0, MAX_READS))
-      await source.refresher.refreshUnmoved(captured, signal);
+      await source.refresher.refreshUnmoved(captured, signal, "pickup");
   }
 
   /** Read the dependencies that nothing ever named to the Hub, such as an

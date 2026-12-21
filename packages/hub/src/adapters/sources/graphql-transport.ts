@@ -84,12 +84,14 @@ export function createGraphqlTransport(options: GraphqlTransportOptions): {
     query: string,
     variables: Fields,
     deadline: Deadline,
+    admission?: Pick<HttpRequest, "budgetKey" | "priority">,
   ): HttpRequest => {
     const initial =
       source === "github" ? authorization(source, token()) : undefined;
     return {
       key,
       url: GRAPHQL_URL[source],
+      ...admission,
       get authorization() {
         return source === "linear" ? authorization(source, token()) : initial;
       },
@@ -103,6 +105,8 @@ export function createGraphqlTransport(options: GraphqlTransportOptions): {
     operation,
     variables,
     deadline,
+    budgetKey,
+    priority,
   }) => {
     const { owner, name, base, head } = variables;
     if (
@@ -121,6 +125,8 @@ export function createGraphqlTransport(options: GraphqlTransportOptions): {
       return { kind: "refused", code: "invalid-reply" };
     const answer = await sendRead(options, {
       key,
+      budgetKey,
+      priority,
       url: `https://api.github.com/repos/${owner}/${name}/${
         operation === TREE_OPERATION
           ? `git/trees/${head}?recursive=1`
@@ -140,6 +146,8 @@ export function createGraphqlTransport(options: GraphqlTransportOptions): {
     query,
     variables,
     deadline,
+    budgetKey,
+    priority,
   }) => {
     if (operation === COMPARE_OPERATION || operation === TREE_OPERATION)
       return githubFiles({
@@ -147,11 +155,13 @@ export function createGraphqlTransport(options: GraphqlTransportOptions): {
         query,
         variables,
         deadline,
+        budgetKey,
+        priority,
         destination: GRAPHQL_URL[source],
       });
     const answer = await sendGraphql(
       sendRead,
-      request(query, variables, deadline),
+      request(query, variables, deadline, { budgetKey, priority }),
     );
     if (answer.kind !== "success") return answer;
     const body = fieldsOf(answer.value.body);

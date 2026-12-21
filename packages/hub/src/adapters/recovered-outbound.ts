@@ -155,15 +155,21 @@ export function createRecoveredBreakerStore(
 }
 
 /** Grant blocks of the hourly budget on recovered storage. */
-export function recoveredBlocks(options: RecoveredOutboundOptions): GrantBlock {
+export function recoveredBlocks(
+  options: RecoveredOutboundOptions,
+  budgetParents: ReadonlyMap<string, string> = new Map(),
+): GrantBlock {
   const { storage, clock } = options;
   const attempt = guarded(options);
   return async ({ key, ...block }, signal) => {
-    const granted = await attempt(key, signal, ({ destination }) =>
-      storage.grantOutbound(
-        { key, destination, ...block, nowMs: clock.wallMs() },
-        signal,
-      ),
+    const granted = await attempt(
+      budgetParents.get(key) ?? key,
+      signal,
+      ({ destination }) =>
+        storage.grantOutbound(
+          { key, destination, ...block, nowMs: clock.wallMs() },
+          signal,
+        ),
     );
     return granted?.ok ? granted.answer : undefined;
   };

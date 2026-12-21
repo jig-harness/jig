@@ -6,6 +6,7 @@ import {
 } from "../../../core/__tests__/harness.ts";
 import { startDeadline } from "../../../core/clock.ts";
 import { governedCall } from "../../../core/governed-call.ts";
+import { createGithubBudget } from "../github-budget.ts";
 import { createGraphqlTransport, GRAPHQL_URL } from "../graphql-transport.ts";
 import type { Fetch } from "../http.ts";
 import { createRegistryApi } from "../registry-api.ts";
@@ -16,6 +17,7 @@ function open(
   answer: () => Response | Promise<Response>,
   capacity = 100,
   onSleep?: () => Promise<void> | void,
+  trackGithub = false,
 ) {
   const governed = createHarness({ capacity });
   const sent: { url: string; init: RequestInit }[] = [];
@@ -36,6 +38,7 @@ function open(
     },
     budget,
     store,
+    ...(trackGithub ? { githubBudget: createGithubBudget(clock.wallMs) } : {}),
     requestId: () => {
       requests += 1;
       return `request-${requests}`;
@@ -114,6 +117,22 @@ describe("what an answer means to the governed call", () => {
         "x-ratelimit-reset": String(NOW_S + 90),
       }),
       { kind: "refused", code: "quota-wait", resetAtMs: (NOW_S + 90) * 1_000 },
+    ],
+    [
+      "a secondary limit with Retry-After despite primary quota remaining",
+      json({ message: "You have exceeded a secondary rate limit." }, 403, {
+        "retry-after": "75",
+        "x-ratelimit-remaining": "10",
+      }),
+      { kind: "refused", code: "quota-wait", resetAtMs: (NOW_S + 75) * 1_000 },
+    ],
+    [
+      "a secondary limit without Retry-After or an exhausted primary quota",
+      json({ message: "You have exceeded a secondary rate limit." }, 403, {
+        "x-ratelimit-remaining": "10",
+        "x-ratelimit-reset": String(NOW_S + 900),
+      }),
+      { kind: "refused", code: "quota-wait", resetAtMs: (NOW_S + 60) * 1_000 },
     ],
     [
       "a spent quota inside a success",
@@ -454,4 +473,38 @@ describe("the registry", () => {
     ).toMatchObject({ ok: false, failure: { code: "rate-limited" } });
     expect(spent.sent).toEqual([]);
   });
+});
+
+test("a secondary wait holds both APIs and does not charge prevented calls", async () => {
+  const { ask, api, sent, clock, governed } = open(
+    () =>
+      json({ message: "You have exceeded a secondary rate limit." }, 403, {
+        "retry-after": "75",
+        "x-ratelimit-remaining": "10",
+      }),
+    1,
+    undefined,
+    true,
+  );
+  expect(await ask("github")).toMatchObject({
+    kind: "refused",
+    code: "quota-wait",
+    resetAtMs: (NOW_S + 75) * 1_000,
+  });
+  const path = "repos/example/sample/pulls/1";
+  const rest = () =>
+    api.rest({
+      path,
+      signal: new AbortController().signal,
+      deadlineAt: clock.wallMs() + 10_000,
+    });
+  expect(await rest()).toMatchObject({
+    ok: false,
+    failure: { code: "rate-limited" },
+  });
+  expect(sent).toHaveLength(1);
+  expect(governed.budget.charged()).toBe(0);
+  await clock.advance(75_000);
+  await rest();
+  expect(sent).toHaveLength(2);
 });

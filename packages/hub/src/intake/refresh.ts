@@ -12,7 +12,7 @@ import { faultKind } from "./defect.ts";
 import { type DrainStorage, notifyWork, type WorkNotice } from "./drain.ts";
 import type { ReadOutcome, SourceReader, TargetAnswer } from "./read.ts";
 import type { StoragePort } from "./storage-port.ts";
-import { targetNamespace } from "./targets.ts";
+import { parseTarget, targetNamespace } from "./targets.ts";
 
 export type RefreshStorage = StoragePort<
   | "captureSourceTarget"
@@ -50,7 +50,11 @@ export type RefreshPass = readonly (SourceTarget & {
 
 export interface SourceRefresher {
   /** Read one target again. Calls during a read share its result. */
-  refresh(target: SourceTarget, signal?: AbortSignal): Promise<RefreshResult>;
+  refresh(
+    target: SourceTarget,
+    signal?: AbortSignal,
+    priority?: "pickup",
+  ): Promise<RefreshResult>;
   /** Capture all targets before a shared read, then settle each fenced answer. */
   refreshBatch(
     targets: readonly SourceTarget[],
@@ -63,6 +67,7 @@ export interface SourceRefresher {
   refreshUnmoved(
     captured: CapturedTarget,
     signal?: AbortSignal,
+    priority?: "pickup",
   ): Promise<RefreshResult | undefined>;
   /** Commit an answer read since `captured`, or the gap it leaves. Undefined
    * when a newer delivery overtook it. */
@@ -214,7 +219,7 @@ export function createSourceRefresher(
       partition,
       targetNamespace(target),
     );
-    return subject?.kind === "repository" ? subject.ownerId : partition;
+    return subject?.kind === "repository" ? subject.repoId : partition;
   }
 
   /** Read until an answer holds. A comparison that moved between two pages and
@@ -223,6 +228,7 @@ export function createSourceRefresher(
     target: SourceTarget,
     signal: AbortSignal | undefined,
     began: (captured: CapturedTarget) => void,
+    priority?: "pickup" | "repair",
   ): Promise<RefreshResult> {
     const reader = readerOf(target);
     if (!reader) return await leaveGap(target, "outside-scope", null);
@@ -235,7 +241,7 @@ export function createSourceRefresher(
         target: target.target,
       });
       began(captured);
-      const answer = await reader.read(target, signal);
+      const answer = await reader.read(target, signal, priority);
       if (!answer.ok && answer.failure.code === "source-moved") {
         moved = "source-moved";
         // An older judgment cannot survive a comparison known to have moved,
@@ -257,13 +263,17 @@ export function createSourceRefresher(
   async function readUnmoved(
     captured: CapturedTarget,
     signal: AbortSignal | undefined,
+    priority?: "pickup",
   ): Promise<RefreshResult | undefined> {
     const reader = readerOf(captured);
     if (!reader) return await leaveGap(captured, "outside-scope", null);
     const { partition, target } = captured;
     const now = await storage.captureSourceTarget({ partition, target });
     return now.watermark === captured.watermark
-      ? await settle(captured, await reader.read({ partition, target }, signal))
+      ? await settle(
+          captured,
+          await reader.read({ partition, target }, signal, priority),
+        )
       : undefined;
   }
 
@@ -294,8 +304,9 @@ export function createSourceRefresher(
   function share(
     target: SourceTarget,
     run: Parameters<typeof attempt<RefreshResult>>[1],
+    priority?: "pickup" | "repair",
   ): Promise<RefreshResult> {
-    const key = keyOf(target);
+    const key = priority ? `${keyOf(target)} ${priority}` : keyOf(target);
     const running = inFlight.get(key);
     if (running !== undefined) return running;
     const started = attempt(target, run).finally(() => inFlight.delete(key));
@@ -303,8 +314,16 @@ export function createSourceRefresher(
     return started;
   }
 
-  function refresh(target: SourceTarget, signal?: AbortSignal) {
-    return share(target, (began) => readAndSettle(target, signal, began));
+  function refresh(
+    target: SourceTarget,
+    signal?: AbortSignal,
+    priority?: "pickup" | "repair",
+  ) {
+    return share(
+      target,
+      (began) => readAndSettle(target, signal, began, priority),
+      priority,
+    );
   }
 
   async function refreshBatch(
@@ -335,8 +354,8 @@ export function createSourceRefresher(
   return {
     refresh,
     refreshBatch,
-    refreshUnmoved: (captured, signal) =>
-      attempt(captured, () => readUnmoved(captured, signal)),
+    refreshUnmoved: (captured, signal, priority) =>
+      attempt(captured, () => readUnmoved(captured, signal, priority)),
     settle,
     async refreshPending(partition, { limit, signal }) {
       const results: RefreshPass[number][] = [];
@@ -352,14 +371,20 @@ export function createSourceRefresher(
         return page.filter(({ target }) => !passed.has(target));
       }
       for (let page = await due(limit); page.length > 0; ) {
-        for (const { target } of page) {
+        for (const { target, holdUntilAtMs } of page) {
           if (signal?.aborted || results.length === limit) return results;
           passed.add(target);
           const pending = { partition, target };
-          const quota = quotaOf(pending);
+          const urgent =
+            holdUntilAtMs === null && parseTarget(pending)?.kind === "pull";
+          const quota = `${quotaOf(pending)}:${urgent}`;
           // It would only meet the same spent quota as the one before it.
           if (spent.has(quota)) continue;
-          const result = await refresh(pending, signal);
+          const result = await refresh(
+            pending,
+            signal,
+            urgent ? "repair" : undefined,
+          );
           results.push({ ...pending, result });
           if (isSpent(result)) spent.add(quota);
         }

@@ -1664,17 +1664,22 @@ the Hub reads only the other.
   extra requests for scans, longer review histories, new commits, deliveries,
   issue listings and publication.
 - **Choosing the GitHub allowance.** Start with `github.callsPerHour: 1200`
-  for a Hub serving 40 managed pulls. Inspect the authenticated REST and
-  GraphQL response headers with the **installation credential used by the
-  Hub**. `X-RateLimit-Limit` is the allowance for that installation and
-  resource, `X-RateLimit-Remaining` is what is left in the current window, and
-  `X-RateLimit-Reset` is its end. Compare those figures against peak traffic
-  from everything using the installation, including the registry and
-  publisher. GraphQL uses points, which can exceed one per Hub request:
-  a query for eight pulls takes about nine.
+  for a Hub serving 40 managed pulls. The Hub gives one fifth of each owner's
+  allowance to reads needed for publication, pickup and repairs. Each configured
+  repository gets an equal share of the remaining requests. Unused shares last
+  until the next clock hour. Size the allowance for the busiest repository and
+  leave room for traffic outside these shares, including registry reads.
+  GitHub also supplies its own limit, remaining balance and reset time for the
+  credential on REST and GraphQL responses. The Hub stops background reads
+  when either balance reaches its reserved fifth. GraphQL uses points, and
+  a query for eight pulls takes about nine. The host publisher sends REST
+  requests directly with its own configured token. It shares the REST
+  allowance if the tokens belong to the same installation or GitHub user.
+  This includes the two tokens from the single-installation renewal example.
+  The publisher remains subject to GitHub's secondary limits.
   [GitHub describes how to read these headers](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api#checking-the-status-of-your-rate-limit).
-  The Hub writes `hub.source-budget-exhausted` once per spent source and
-  budget window with its next retry time in `retryAtMs`.
+  Health shows the affected owner, waiting reads and their next retry time.
+  The Hub writes `hub.source-budget-exhausted` once per spent share and window.
 - **`app`** enables GitHub delivery repair for one configured repository.
   Set `sources.github.app.id` to the App ID as a string and
   `sources.github.app.privateKeyFile` to the absolute path of the private

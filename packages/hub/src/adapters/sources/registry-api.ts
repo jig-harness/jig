@@ -31,6 +31,7 @@ const MAX_PAGES = 20;
 export interface RegistryApiOptions extends HttpOptions {
   readonly governed: GovernedDependencies;
   readonly key: string;
+  readonly priority?: boolean;
   /** Undefined while the token has ended and is not renewed. */
   readonly token: () => string | undefined;
 }
@@ -79,6 +80,7 @@ export function createRegistryApi(options: RegistryApiOptions): {
     const bearer = token();
     return {
       key,
+      priority: options.priority,
       url,
       authorization: bearer && `Bearer ${bearer}`,
       headers: {

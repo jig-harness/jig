@@ -31,6 +31,8 @@ export interface SourceRequest {
   readonly query: string;
   readonly variables: Readonly<Record<string, string | number | null>>;
   readonly deadline: Deadline;
+  readonly budgetKey?: string | undefined;
+  readonly priority?: boolean | undefined;
 }
 
 /** The decoded answer, as the source sent it. */
@@ -67,6 +69,8 @@ export interface GovernedSource {
   readonly quotaResetAtMs?: () => number | undefined;
   /** The budget units one page costs. */
   readonly pageCost?: number;
+  readonly budgetKey?: string | undefined;
+  readonly priority?: boolean | undefined;
   readonly timeoutMs?: number;
 }
 
@@ -112,6 +116,7 @@ export interface SourceReader {
   read(
     target: SourceTarget,
     signal?: AbortSignal,
+    priority?: "pickup" | "repair",
   ): Promise<ReadOutcome<TargetAnswer>>;
   /** One page of every item in a scope, from `cursor`. */
   list(
@@ -209,6 +214,7 @@ export function startRead(
       let thrown: string | undefined;
       const call: CallRequest<SourceAnswer> = {
         key: source.key,
+        budgetKey: source.budgetKey,
         cost: source.pageCost ?? 1,
         deadline,
         requestId: source.requestId(),
@@ -217,6 +223,8 @@ export function startRead(
             return await source.transport({
               ...request,
               destination,
+              budgetKey: source.budgetKey,
+              priority: source.priority,
               deadline,
             });
           } catch (error) {

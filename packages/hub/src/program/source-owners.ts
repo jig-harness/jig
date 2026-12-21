@@ -23,12 +23,15 @@ export function ownerKey(
   base: string,
   ownerId: string,
 ): string {
-  return config.registryTokenFile === undefined ? `${base}.${ownerId}` : base;
+  return config.registryTokenFile !== undefined && base === "source-registry"
+    ? base
+    : `${base}.${ownerId}`;
 }
 
 /** Every key that one kind of read takes, one per credential. */
 export function ownerKeys(config: SourcesConfig, base: string): string[] {
-  if (config.registryTokenFile !== undefined) return [base];
+  if (config.registryTokenFile !== undefined && base === "source-registry")
+    return [base];
   return (config.github?.owners ?? []).map(({ ownerId }) =>
     ownerKey(config, base, ownerId),
   );
@@ -86,8 +89,12 @@ export function byOwner(
   return {
     subjectOf: (partition, namespace) =>
       readerOf(partition, namespace).subjectOf(partition, namespace),
-    read: (target, signal) =>
-      readerOf(target.partition, targetNamespace(target)).read(target, signal),
+    read: (target, signal, priority) =>
+      readerOf(target.partition, targetNamespace(target)).read(
+        target,
+        signal,
+        priority,
+      ),
     list: (partition, scope, cursor, signal, openOnly) =>
       readerOf(partition, scopeNamespace(scope)).list(
         partition,
