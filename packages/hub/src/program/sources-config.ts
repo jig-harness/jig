@@ -1,6 +1,7 @@
 // Scope: the `sources` part of the configuration file: which repositories and
 // teams the Hub reads, the registries that bind them, and the files that hold
 // each source's secrets. A problem names the field, never its value.
+import type { TargetRepository } from "../core/source-bindings/mode-record.ts";
 import { createPrivateKey, sign } from "node:crypto";
 import { resolve } from "node:path";
 import {
@@ -20,6 +21,7 @@ import {
   parseToken,
   type StoredToken,
 } from "@jig/protocol/token-file";
+import { subjectId } from "../storage/index.ts";
 import { contractId, exact, fail, forgeName, list, path } from "./fields.ts";
 import { HOLD_LABEL } from "./issue-offers.ts";
 import { readSecretFile } from "./secret-file.ts";
@@ -59,8 +61,8 @@ export interface OwnerCheckpointKey extends Readonly<CheckpointPublicKey> {
 export interface SourcesConfig {
   readonly registries: readonly ConfiguredRegistry[];
   readonly checkpointKeys: readonly OwnerCheckpointKey[];
-  /** One credential for every registry. Left out when the GitHub source names
-   * its owners: then each owner's token file also reads that owner's registry. */
+  /** One credential for every registry. Without it, each owner's token file also
+   * reads that owner's registry, if there is one. */
   readonly registryTokenFile?: string;
   readonly github?: SourceAccess & {
     /** Every owner of a repository, each with its own credential. */
@@ -313,33 +315,24 @@ function checkpointKeys(
 }
 
 /** The registries' own token file. With `owners` in github, each owner's file
- * reads its registry instead. */
+ * reads its registry instead. Without a registry there is nothing to read. */
 function sharedRegistryFile(
   github: unknown,
   shared: unknown,
+  named: readonly ConfiguredRegistry[],
 ): Pick<SourcesConfig, "registryTokenFile"> {
   const byOwner = Object.hasOwn(Object(github), "owners");
-  if (byOwner !== (shared === undefined))
-    return fail(
-      byOwner
-        ? "With github owners, each owner's tokenFile reads its registry: leave out registryTokenFile"
-        : "Missing registryTokenFile",
-    );
-  return byOwner ? {} : { registryTokenFile: path(shared) };
+  if (shared !== undefined)
+    return byOwner
+      ? fail(
+          "With github owners, each owner's tokenFile reads its registry: leave out registryTokenFile",
+        )
+      : { registryTokenFile: path(shared) };
+  return byOwner || named.length === 0 ? {} : fail("Missing registryTokenFile");
 }
 
-/** What Linear needs of the rest: a registry, and the repositories its teams
- * map to. */
+/** The repositories the Linear teams map to are configured ones. */
 function checkLinear(config: SourcesConfig): void {
-  const organization = config.linear?.organizationId;
-  // The convention says nothing about a tracker, so its registry is named.
-  if (
-    organization !== undefined &&
-    !config.registries.some(({ location }) =>
-      location.trackerInstanceIds.includes(organization),
-    )
-  )
-    fail("No registry holds the Linear organization");
   const knownRepos = new Set(
     (config.github?.repositories ?? []).map(({ repositoryId }) => repositoryId),
   );
@@ -357,14 +350,15 @@ export function readSources(value: unknown): SourcesConfig {
     linear,
     checkpointKeys: keys,
     registryTokenFile: shared,
+    registries: listed = [],
     ...rest
   } = value as Record<string, unknown>;
-  exact(rest, ["registries"]);
+  exact(rest, []);
   if (github === undefined && linear === undefined)
     return fail("The sources name neither github nor linear");
-  const named = registries(rest.registries);
+  const named = registries(listed);
   const forge = github === undefined ? undefined : githubSource(github);
-  const registryFile = sharedRegistryFile(github, shared);
+  const registryFile = sharedRegistryFile(github, shared, named);
   const config: SourcesConfig = {
     registries: named,
     checkpointKeys: checkpointKeys(keys, [
@@ -405,6 +399,58 @@ export function configuredSubjects({
     ),
   ];
 }
+
+/** Expected target repository for a mapped tracker subject, if configured. */
+export function targetRepositoryOf(
+  config: SourcesConfig,
+  subject: SourceSubject,
+): TargetRepository | undefined {
+  if (subject.kind !== "tracker") return undefined;
+  const repoId = config.linear?.teamRepositories?.[subject.trackerNamespace];
+  if (repoId === undefined) return undefined;
+  const repo = config.github?.repositories.find(
+    (known) => known.repositoryId === repoId,
+  );
+  return repo
+    ? {
+        forgeId: GITHUB_FORGE,
+        ownerId: repo.ownerId,
+        repoId: repo.repositoryId,
+      }
+    : undefined;
+}
+
+/** Whether the operator named a registry that holds this source's binding. */
+export const inNamedRegistry = (
+  { registries }: SourcesConfig,
+  subject: SourceSubject,
+): boolean =>
+  registries.some(({ location }) =>
+    subject.kind === "repository"
+      ? location.forgeId === subject.forgeId &&
+        location.ownerId === subject.ownerId
+      : location.trackerInstanceIds.includes(subject.trackerInstanceId),
+  );
+
+/** The IDs of the repositories and teams that a named registry binds. */
+export const registrySources = (
+  config: SourcesConfig | undefined,
+): readonly string[] =>
+  (config ? configuredSubjects(config) : []).flatMap((subject) =>
+    config && inNamedRegistry(config, subject) ? [subjectId(subject)] : [],
+  );
+
+/** The repositories whose pull requests the dashboard can merge. */
+export const mergeRepositories = (config: SourcesConfig | undefined) =>
+  (config?.github?.repositories ?? []).map(
+    ({ repositoryId, ownerId, owner, name }) => ({
+      repositoryId,
+      repoId: `${owner}/${name}`.toLowerCase(),
+      inRegistry: !!config?.registries.some(
+        ({ location }) => location.ownerId === ownerId,
+      ),
+    }),
+  );
 
 /** The repositories the Hub reads itself, as a connector's grant names them. */
 export const readRepositories = (

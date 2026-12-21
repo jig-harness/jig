@@ -151,9 +151,19 @@ Detailed specifications for Boundaries 1, 2 and 3. See
 
 - **Disposition / Scope:** `new` · `cutover`
 - **Owner:** `dispatcher` / `harness` / `hub`
-- **Sender → Recipient / Audience:** Every publication entry point (hub, dispatcher, standalone local harness) → Owner-controlled forge/tracker mode registry · `outbound`
+- **Sender → Recipient / Audience:** Every publication entry point (hub, dispatcher, standalone local harness) → Owner-controlled forge/tracker mode registry · `outbound`; or the hub → its own store, with no request
 - **Hub instance / Subject:** Stable `(forgeId, repoId)` or `(trackerInstanceId, trackerNamespace, itemId)`
-- **Permission:** Read access to the organization's trusted forge/tracker mode registry
+- **Permission:** For a source that a registry binds, read access to that registry. For one that the hub's own store binds, none outside the hub: only the hub reads its store
+- **Where the answer is:** One place per source. A registry that the operator's
+  configuration names for the owner always decides alone, and a missing or
+  unreadable one fails closed. Without such an entry the hub's own store decides
+  for each owner it holds a binding of. For any other owner the hub looks for the
+  conventional registry below. A confirmed `404` there means that this hub does not serve the source; it is never
+  proof that the source is unmanaged. A store binding is a
+  `ModeRecord` as below, and holds only while its owner is confirmed for the
+  current `recoveryEpoch`: a restore ends the confirmation, and only an operator
+  gives it again. Other callers cannot read a hub's store
+  ([ADR-0035](../../docs/adr/ADR-0035-a-hub-keeps-its-bindings-until-an-owner-adds-a-registry.md)).
 - **Registry location, format and unambiguous proof of unmanaged status:**
   - **Discovery (never from repository checkout):** Each forge organization or
     personal namespace may host one protected, append-only registry repository
