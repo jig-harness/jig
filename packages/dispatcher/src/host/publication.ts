@@ -42,6 +42,7 @@ import {
 } from "./linear-claim.ts";
 import { ProgramFailed, ToolFailed } from "./process.ts";
 import { roundOf } from "./round.ts";
+import { measuredIn } from "./usage.ts";
 
 type Recovery = Omit<
   Finished,
@@ -312,6 +313,8 @@ export function hostEffects(
         {
           claim,
           ...lease,
+          // The process that ran the agent left it in the attempt's directory.
+          measured: measuredIn(join(config.attempts, leaseId), grant),
           lease: () => ({ ...grant, grantRevision: hub.grantRevision() }),
         },
         history,

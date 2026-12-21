@@ -141,7 +141,7 @@ export function attemptUsage(
           attempt,
           stage: kind,
           coverage: isWhole ? "complete" : "partial",
-          includesChildren: tool === "claude-code" || tool === "codex",
+          includesChildren: counts.every((count) => count.includesChildren),
           usage: usageOf(counts, provider, kind, startedAtMs, isNamed),
         }),
         0o600,

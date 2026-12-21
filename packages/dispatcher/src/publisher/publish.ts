@@ -120,12 +120,12 @@ export interface ResumeRequest {
   readonly signal: AbortSignal;
   /** Aborts when a renewal clears a local obstacle. */
   readonly leaseWake?: () => AbortSignal;
+  /** What the attempt used, for each of its reports. */
+  readonly measured?: Measured | undefined;
 }
 
 export interface PublishRequest extends ResumeRequest {
   readonly executionMeta?: NonNullable<WorkResult["executionMeta"]>;
-  /** What the attempt used, for each of its reports. */
-  readonly measured?: Measured | undefined;
   readonly proposal: Proposal;
   /** Where the harness left the files the proposal names. */
   readonly files: string;
@@ -135,8 +135,8 @@ const RETRY_MS = 5_000;
 /** How often to look for an effect whose answer was lost. */
 const LOOKS = 5;
 
-type CloseRequest = Pick<ResumeRequest, "claim" | "signal"> &
-  Pick<PublishRequest, "executionMeta" | "measured">;
+type CloseRequest = Pick<ResumeRequest, "claim" | "signal" | "measured"> &
+  Pick<PublishRequest, "executionMeta">;
 
 export function createPublisher(options: PublisherOptions) {
   const { instanceId, directory, settings, effects, now, sleep } = options;

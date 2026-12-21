@@ -24,6 +24,8 @@ export interface RunCount {
   readonly models: readonly Used[];
   /** Answers of a model, those of sub-agents included where the program shows them. */
   readonly calls?: number | undefined;
+  /** Whether the counts hold what sub-agents used. */
+  readonly includesChildren: boolean;
   /** Turns, as the program counts them. */
   readonly turns?: number | undefined;
   /** Whether nothing the run used can be missing, once it ended by itself. */
@@ -55,8 +57,9 @@ const countOf = (value: unknown): number | undefined => {
 const wordOf = (value: unknown): string | undefined =>
   typeof value === "string" && value !== "" ? value : undefined;
 
+/** Unknown as soon as one part is: a smaller number would look like the whole. */
 const plus = (a: number | undefined, b: number | undefined) =>
-  a === undefined ? b : b === undefined ? a : a + b;
+  a === undefined || b === undefined ? undefined : a + b;
 
 /** The counts of `all`, one entry for each model. */
 export function byModel(all: Iterable<Used>): readonly Used[] {
@@ -178,42 +181,40 @@ const NO_MODEL = "<synthetic>";
  */
 function claudeMeter(): Meter {
   let totals: readonly Used[] | undefined;
-  let turns: number | undefined;
+  let results = 0;
+  let turns: number | undefined = 0;
   let hasGap = false;
-  const seen = new Set<string>();
-  const since = new Map<string, Used>();
-  const current = new Map<unknown, string>();
+  /** The answers that a result has counted, which can be repeated after it. */
+  const counted = new Set<string>();
+  /** The answers since, some of which have not stated their usage yet. */
+  const since = new Map<string, Used | undefined>();
+  const current = new Map<unknown, { id: string; model: string }>();
+  const stated = () => [...since.values()].flatMap((used) => used ?? []);
 
   const answered = (id: string, model: string, usage: Fields): void => {
-    // A result already counted an answer that is repeated after it.
-    if (model === NO_MODEL || (seen.has(id) && !since.has(id))) return;
-    seen.add(id);
-    const used = claudeAnswer(usage, model, since.get(id));
-    if (used === undefined) hasGap = true;
-    else since.set(id, used);
+    if (model !== NO_MODEL && !counted.has(id))
+      since.set(id, claudeAnswer(usage, model, since.get(id)));
   };
   const streamed = (event: Fields, thread: unknown): void => {
     const usage = objectOf(event.usage);
     const message = objectOf(event.message);
     const started = wordOf(message?.id);
     if (event.type === "message_start" && started !== undefined) {
-      current.set(thread, started);
-      answered(
-        started,
-        wordOf(message?.model) ?? "unknown",
-        objectOf(message?.usage) ?? {},
-      );
+      const model = wordOf(message?.model) ?? "unknown";
+      current.set(thread, { id: started, model });
+      answered(started, model, objectOf(message?.usage) ?? {});
     } else if (event.type === "message_delta" && usage !== undefined) {
-      const id = current.get(thread) ?? "";
-      const model = since.get(id)?.model;
-      if (model !== undefined) answered(id, model, usage);
+      const answer = current.get(thread);
+      if (answer) answered(answer.id, answer.model, usage);
     }
   };
   const ended = (line: Fields): void => {
+    results += 1;
     turns = plus(turns, countOf(line.num_turns));
-    const stated = claudeTotals(line.modelUsage);
-    if (stated === undefined) return;
-    totals = stated;
+    const session = claudeTotals(line.modelUsage);
+    if (session === undefined) return;
+    totals = session;
+    for (const id of since.keys()) counted.add(id);
     since.clear();
   };
   const take = (text: string): boolean => {
@@ -229,7 +230,8 @@ function claudeMeter(): Meter {
     else if (line.type === "assistant") {
       const message = objectOf(line.message);
       const id = wordOf(message?.id);
-      if (id !== undefined && !seen.has(id))
+      // Its count is the one from the answer's start, which later events mend.
+      if (id !== undefined && since.get(id) === undefined)
         answered(
           id,
           wordOf(message?.model) ?? "unknown",
@@ -243,12 +245,13 @@ function claudeMeter(): Meter {
       hasGap ||= !start.includes('"type":"user"');
     }),
     read: () =>
-      totals === undefined && since.size === 0
+      totals === undefined && stated().length === 0
         ? undefined
         : {
-            models: byModel([...(totals ?? []), ...since.values()]),
-            calls: seen.size,
-            turns,
+            models: byModel([...(totals ?? []), ...stated()]),
+            calls: counted.size + since.size,
+            includesChildren: true,
+            turns: results > 0 ? turns : undefined,
             isWhole: totals !== undefined && since.size === 0 && !hasGap,
           },
   };
@@ -286,13 +289,13 @@ export function openAiUsed(
  * answer as it ends, with the model that gave it.
  */
 function codexMeter(model: string, answers: readonly PassedAnswer[]): Meter {
-  let turns: number | undefined;
+  let turns = 0;
   let last: Used | undefined;
   const take = (text: string): boolean => {
     if (!text.includes('"turn.completed"')) return false;
     const line = eventOf(text);
     if (line?.type !== "turn.completed") return false;
-    turns = plus(turns, 1);
+    turns += 1;
     last = openAiUsed(objectOf(line.usage), model) ?? last;
     return true;
   };
@@ -300,13 +303,23 @@ function codexMeter(model: string, answers: readonly PassedAnswer[]): Meter {
     write: lineReader(take, () => undefined),
     read() {
       const used = answers.flatMap(({ used: one }) => one ?? []);
+      const ended = turns > 0 ? turns : undefined;
+      // Codex's own total leaves its sub-agents out, and does not say so.
       if (used.length === 0)
-        return last && { models: [last], turns, isWhole: turns === 1 };
+        return (
+          last && {
+            models: [last],
+            includesChildren: false,
+            turns: ended,
+            isWhole: false,
+          }
+        );
       return {
         models: byModel(used),
         calls: answers.length,
-        turns,
-        isWhole: turns !== undefined && used.length === answers.length,
+        includesChildren: true,
+        turns: ended,
+        isWhole: ended !== undefined && used.length === answers.length,
       };
     },
   };
@@ -362,6 +375,7 @@ function opencodeMeter(model: string): Meter {
         : {
             models: byModel(steps),
             calls: steps.length,
+            includesChildren: false,
             isWhole: isOver && !hasGap,
           },
   };
@@ -392,6 +406,7 @@ function antigravityMeter(model: string): Meter {
             reasoning: countOf(usage?.thinking_tokens),
           },
         ],
+        includesChildren: false,
         turns: countOf(envelope?.num_turns),
         isWhole: envelope?.status === "SUCCESS",
       };

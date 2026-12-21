@@ -51,6 +51,7 @@ describe("Claude Code", () => {
         },
       ],
       calls: 5,
+      includesChildren: true,
       turns: 4,
       isWhole: true,
     });
@@ -67,10 +68,10 @@ describe("Claude Code", () => {
             cacheRead: 111_612,
             cacheWrite: 4_790,
             longCacheWrite: 4_790,
-            reasoning: 85,
           },
         ],
         calls: 6,
+        includesChildren: true,
         isWhole: false,
       },
     );
@@ -99,6 +100,35 @@ describe("Claude Code", () => {
     expect(after?.models[0]?.input).toBe((before?.models[0]?.input ?? 0) + 5);
     expect(after?.calls).toBe((before?.calls ?? 0) + 1);
     expect(after?.isWhole).toBe(false);
+  });
+
+  test("an answer whose start named no usage is counted from its later events", () => {
+    const event = (body: object) =>
+      `${JSON.stringify({ type: "stream_event", event: body })}\n`;
+    const start = event({
+      type: "message_start",
+      message: { id: "late", model: HAIKU },
+    });
+    expect(meter("claude-code", start)).toBeUndefined();
+    const usage = { input_tokens: 3, output_tokens: 8 };
+    const end = event({ type: "message_delta", usage });
+    expect(meter("claude-code", start + end)).toMatchObject({
+      models: [{ model: HAIKU, input: 3, output: 8 }],
+      calls: 1,
+    });
+  });
+
+  test("a count that one answer leaves out is unknown for all of them", () => {
+    const line = (id: string, usage: object) =>
+      `${JSON.stringify({ type: "assistant", message: { id, model: HAIKU, usage } })}\n`;
+    const one = { input_tokens: 1, output_tokens: 1 };
+    const [sum] =
+      meter(
+        "claude-code",
+        line("a", { ...one, cache_read_input_tokens: 100 }) + line("b", one),
+      )?.models ?? [];
+    expect(sum).toMatchObject({ input: 2, output: 2 });
+    expect(sum?.cacheRead).toBeUndefined();
   });
 
   test("a message the program wrote itself is no answer of a model", () => {
@@ -136,14 +166,15 @@ describe("Codex", () => {
         },
       ],
       calls: 5,
+      includesChildren: true,
       turns: 1,
       isWhole: true,
     });
-    // What Codex printed is its main thread alone.
-    expect(meter("codex", printed)?.models[0]).toMatchObject({
-      input: 24_954 - 23_848,
-      cacheRead: 23_848,
-      output: 76,
+    // What Codex printed is its main thread alone, so it is never the whole.
+    expect(meter("codex", printed)).toMatchObject({
+      models: [{ input: 24_954 - 23_848, cacheRead: 23_848, output: 76 }],
+      includesChildren: false,
+      isWhole: false,
     });
   });
 
@@ -176,6 +207,7 @@ describe("OpenCode", () => {
         },
       ],
       calls: 13,
+      includesChildren: false,
       isWhole: true,
     });
   });
@@ -199,6 +231,7 @@ describe("Antigravity", () => {
           reasoning: 87,
         },
       ],
+      includesChildren: false,
       turns: 1,
       isWhole: false,
     });
