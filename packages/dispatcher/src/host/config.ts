@@ -2,7 +2,8 @@
 // expects, the checkouts it works from, and how a worker runs. Every program
 // is named by its absolute path.
 import { existsSync, readFileSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { homedir } from "node:os";
+import { isAbsolute, join, resolve } from "node:path";
 import { EnrollmentFailure } from "@jig/protocol/enrollment-failure";
 import { defaultStateDirectory } from "../enrollment/state.ts";
 import type { HarnessRelease } from "./harness.ts";
@@ -14,7 +15,22 @@ type Effort = (typeof EFFORTS)[number];
 const KINDS = {
   claude: /^claude-[a-z0-9.-]{1,64}$/,
   codex: /^(?:gpt-|o[0-9]|codex-)[a-z0-9.-]{0,64}$/,
+  antigravity: /^gemini-[a-z0-9.-]{1,64}$/,
+  opencode:
+    /^[a-z][a-z0-9-]{0,63}\/[A-Za-z0-9._:+-]+(?:\/[A-Za-z0-9._:+-]+)*(?:#[A-Za-z0-9._:+-]+)?$/,
 } as const;
+/** A provider's own model name for a `claude` runner with a custom `baseUrl`. */
+const CUSTOM_CLAUDE_MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,127}$/;
+const ANTIGRAVITY_FORBIDDEN_PROCEDURES = new Set([
+  "resolve-conflicts",
+  "conflict.resolve",
+  "fix-ci",
+  "ci.repair",
+  "followup",
+  "followup.execute",
+  "owner.duty",
+]);
+const UNSAFE_DIR = /[()*\p{Cc}]/u;
 type Kind = keyof typeof KINDS;
 const isKind = (value: unknown): value is Kind =>
   typeof value === "string" && Object.hasOwn(KINDS, value);
@@ -30,9 +46,14 @@ export interface Runner {
   /** How long one attempt may take. */
   readonly minutes: number;
   readonly slots: number;
-  /** Where its sign-in is: a private file for Claude Code, and a directory for
-   * Codex. Without one, either gets the sign-in that the unit names. */
+  /** Where its sign-in is: a private file for Claude Code or OpenCode, and a
+   * directory for Codex and Antigravity. Without one, which only Claude Code
+   * and Codex may be, or with `execution` alone, it gets the sign-in that the
+   * unit names. */
   readonly signIn?: string;
+  /** The provider's HTTPS base address for an OpenCode runner or a Claude Code
+   * runner targeting an Anthropic-compatible endpoint. */
+  readonly baseUrl?: string;
 }
 
 export interface HostConfig {
@@ -171,15 +192,121 @@ function readExecution(execution: Fields) {
   };
 }
 
+function checkAntigravity(procedure: string, signIn?: string) {
+  if (ANTIGRAVITY_FORBIDDEN_PROCEDURES.has(procedure))
+    throw invalid(
+      `"procedure" (${procedure}) is not supported by antigravity; use pickup or review`,
+    );
+  if (signIn === undefined) return;
+  if (
+    signIn !== signIn.trim() ||
+    signIn.endsWith("/") ||
+    signIn.split("/").includes("..") ||
+    UNSAFE_DIR.test(signIn) ||
+    resolve(signIn) === homedir()
+  )
+    throw invalid(
+      '"signIn" for antigravity must be a private directory of the hub, not the person\'s home',
+    );
+}
+
+const hasUnsafeUrlChars = (raw: string): boolean =>
+  [...raw].some((ch) => {
+    const code = ch.codePointAt(0) ?? 0;
+    return code <= 0x20 || code === 0x7f || ch === "\\";
+  });
+
+function checkBaseUrlPath(raw: string): void {
+  const written = /^https:\/\/([^/?#\\]+)(\/[^?#\\]*)?$/i.exec(raw);
+  const host = written?.[1] ?? "";
+  if (written === null || host.startsWith("@") || host.startsWith(":@"))
+    throw invalid('"baseUrl" is not a plain https URL');
+  const pathname = written[2] ?? "";
+  const hasDot = pathname
+    .split("/")
+    .some((part) => part === "." || part === "..");
+  if (pathname.includes("%") || hasDot)
+    throw invalid('"baseUrl" must not carry percent escapes or dot segments');
+}
+
+function isPrivateIpv4(host: string): boolean {
+  const parts = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (!parts) return false;
+  const [a = 0, b = 0] = parts.slice(1).map(Number);
+  return (
+    a === 0 ||
+    a === 10 ||
+    a === 127 ||
+    (a === 100 && b >= 64 && b <= 127) ||
+    (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168)
+  );
+}
+
+function isInternalHost(hostname: string): boolean {
+  const lower = hostname.toLowerCase();
+  if (lower === "localhost" || lower.endsWith(".localhost")) return true;
+  if (lower.startsWith("[") && lower.endsWith("]")) {
+    const inner = lower.slice(1, -1);
+    return (
+      inner === "::1" ||
+      inner === "::" ||
+      /^fe[89ab][0-9a-f]:/.test(inner) ||
+      inner.startsWith("fc") ||
+      inner.startsWith("fd") ||
+      inner.startsWith("::ffff:")
+    );
+  }
+  return isPrivateIpv4(lower);
+}
+
+function readBaseUrl(from: Fields): string {
+  const raw = from.baseUrl;
+  if (typeof raw !== "string" || raw === "" || raw !== raw.trim())
+    throw invalid('"baseUrl" is a plain https address');
+  if (hasUnsafeUrlChars(raw) || !URL.canParse(raw))
+    throw invalid('"baseUrl" is not a valid URL');
+  const url = new URL(raw);
+  if (url.protocol !== "https:")
+    throw invalid('"baseUrl" must be an https address');
+  if (isInternalHost(url.hostname))
+    throw invalid('"baseUrl" must not target a loopback or private address');
+  if (url.username !== "" || url.password !== "")
+    throw invalid('"baseUrl" must not carry credentials');
+  if (url.search !== "" || url.hash !== "" || /[?#]/.test(raw))
+    throw invalid('"baseUrl" must not carry a query or fragment');
+  checkBaseUrlPath(raw);
+  return raw;
+}
+
 function readRunner(value: unknown): Runner {
-  const allowed = ["name", "kind", "slots", "signIn", ...EXECUTION];
+  const allowed = ["name", "kind", "slots", "signIn", "baseUrl", ...EXECUTION];
   const runner = fields(value, "A runner", allowed);
   const { kind } = runner;
   if (!isKind(kind))
-    throw invalid(`"kind" is ${Object.keys(KINDS).join(" or ")}`);
+    throw invalid(`"kind" is ${Object.keys(KINDS).join(", ")}`);
   const execution = readExecution(runner);
-  if (!KINDS[kind].test(execution.model))
-    throw invalid(`${execution.model} is not a model of ${kind}`);
+  const supportsBaseUrl = kind === "opencode" || kind === "claude";
+  if (!supportsBaseUrl && runner.baseUrl !== undefined)
+    throw invalid(`"baseUrl" is not supported for ${kind}`);
+  const baseUrl =
+    kind === "opencode" || runner.baseUrl !== undefined
+      ? readBaseUrl(runner)
+      : undefined;
+  const modelPattern =
+    kind === "claude" && baseUrl !== undefined
+      ? CUSTOM_CLAUDE_MODEL
+      : KINDS[kind];
+  if (!modelPattern.test(execution.model))
+    throw invalid(`"model" (${execution.model}) is not a model of ${kind}`);
+  const requiresSignIn =
+    kind === "opencode" || kind === "antigravity" || baseUrl !== undefined;
+  const signIn =
+    requiresSignIn || runner.signIn !== undefined
+      ? path(runner, "signIn")
+      : undefined;
+  if (kind === "antigravity") checkAntigravity(execution.procedure, signIn);
   return {
     name: text(
       runner,
@@ -190,18 +317,24 @@ function readRunner(value: unknown): Runner {
     kind,
     slots: count(runner, "slots", MOST_SLOTS),
     ...execution,
-    ...(runner.signIn === undefined ? {} : { signIn: path(runner, "signIn") }),
+    ...(signIn === undefined ? {} : { signIn }),
+    ...(baseUrl === undefined ? {} : { baseUrl }),
   };
 }
 
-/** The runners and the limit. `execution` alone is one slot, on Codex for a
- * model of Codex and else on Claude Code. */
+const EXECUTION_KINDS = ["codex", "antigravity", "opencode"] as const;
+
+/** The runners and the limit. `execution` alone is one slot, choosing the kind
+ * from its model. */
 function readRunners(config: Fields): Pick<HostConfig, "runners" | "limit"> {
   const { execution, runners: listed, limit } = config;
   if (listed === undefined) {
     if (limit !== undefined) throw invalid('"limit" belongs to "runners"');
     const only = readExecution(fields(execution, "execution", EXECUTION));
-    const kind = KINDS.codex.test(only.model) ? "codex" : "claude";
+    const kind: Kind =
+      EXECUTION_KINDS.find((candidate) => KINDS[candidate].test(only.model)) ??
+      "claude";
+    if (kind === "antigravity") checkAntigravity(only.procedure);
     return {
       runners: [{ name: kind, kind, slots: 1, ...only }],
       limit: 1,

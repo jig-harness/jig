@@ -597,7 +597,8 @@ While a rollout is active:
   new work begins, and hosts that run packages of both releases stop. A newer
   statement lets them go on at once. After a transition has expired or was
   revoked, `finish --leave <host>` for each host that stays behind ends the
-  rollout, and work goes on with what runs then.
+  rollout, and work goes on with what runs then. The same ends it after you
+  installed a Hub that no step lists: name every host.
 
 Afterwards `compatiblePackageDigests` alone says which dispatchers may sign in,
 so `finish` is refused until it names the new ones.
@@ -779,9 +780,10 @@ agent, with a number of slots:
 | Field | What it says |
 | --- | --- |
 | `name` | What the journal and Work call the runner. |
-| `kind` | The agent's program: `claude` or `codex`. |
-| `model`, `effort`, `procedure`, `minutes` | As in `execution`. `effort` may be left out. The model must be one of the kind. |
-| `signIn` | Where the runner's sign-in is, as an absolute path. For `claude`, a private file like `agent.env`; without it, `agent.env` itself. For `codex`, the directory of a sign-in made for this host alone, never your own `~/.codex`; without it, the `CODEX_HOME` of the dispatcher's environment. |
+| `kind` | The agent's program: `claude`, `codex`, `antigravity` or `opencode`. |
+| `model`, `effort`, `procedure`, `minutes` | As in `execution`. `effort` may be left out. The model must be one of the kind (`<provider>/<model>` for `opencode`), except on a `claude` runner with `baseUrl`, which takes the provider's own model name. An `antigravity` runner takes pickup and review procedures only. |
+| `baseUrl` | The provider's HTTPS base address (required for `opencode`, optional for `claude` against an Anthropic-compatible endpoint, refused for `codex` and `antigravity`). Passed to that runner's harness alone. |
+| `signIn` | Where the runner's sign-in is, as an absolute path. For `claude` without `baseUrl`, a private file like `agent.env`; without it, `agent.env` itself. For `claude` with `baseUrl`, a required `0600` file whose first line holds the provider's API key (passed as `ANTHROPIC_AUTH_TOKEN`, with `ANTHROPIC_BASE_URL` set and `ANTHROPIC_API_KEY` empty). For `codex`, the directory of a sign-in made for this host alone, never your own `~/.codex`; without it, `CODEX_HOME` of the dispatcher's environment. For `antigravity`, a required `0700` directory of the host's own where `agy login` ran (never your own home); with `execution` alone, `JIG_ANTIGRAVITY_HOME` of the dispatcher's environment. For `opencode`, a required `0600` key file outside checkouts whose first line holds the provider's API key, passed as `JIG_OPENCODE_KEY_FILE`. |
 | `slots` | How many agents of this runner may run at once. All runners together have at most 200. |
 | `limit` | How many attempts the host holds at once, all runners together. Without it, the sum of the slots. |
 
