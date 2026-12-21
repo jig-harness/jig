@@ -21,6 +21,7 @@ import {
   openedPullEffect,
   openedPullNumber,
   openingBase,
+  opensPullInRepo,
 } from "./publication.ts";
 import {
   canonicalJson,
@@ -116,6 +117,7 @@ function decide(tx: Queries, terms: FollowupTerms, nowMs: number): Decision {
       mergeSha,
       ...(baseBranch === undefined ? {} : { baseBranch }),
       owedArms: [...FOLLOWUP_ARMS],
+      ...(issue.startsWith("issue:github.com:") ? {} : { issueWorkId: issue }),
     },
     evidenceRevision,
     evaluationGeneration: evaluation,
@@ -138,7 +140,7 @@ export function followupOfferOperations(
         return read
           .all<{ number: string }>(
             sql`SELECT DISTINCT ${openedPullNumber} AS number FROM effect AS e
-              WHERE ${openedPullEffect} AND e.work_id LIKE ${`issue:${forgeId}:${repositoryId}:%`}`,
+              WHERE ${openedPullEffect} AND ${opensPullInRepo(forgeId, repositoryId)}`,
           )
           .map(({ number }) => `pull:${forgeId}:${repositoryId}:${number}`)
           .filter(

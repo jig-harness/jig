@@ -38,7 +38,7 @@ export function mergeMountExposes(
   const paths: unknown = JSON.parse(declared);
   if (
     !Array.isArray(paths) ||
-    paths.length !== 3 ||
+    paths.length === 0 ||
     paths.some((path) => typeof path !== "string" || !isAbsolute(path))
   )
     return true;

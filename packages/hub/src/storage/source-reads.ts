@@ -402,7 +402,7 @@ export const offerEvidenceMatches = (
   addedLabel?: string,
 ) =>
   (feedOffer
-    ? startedEvidenceMatches(tx, input, addedLabel)
+    ? startedEvidenceMatches(tx, input, { addedLabel })
     : sourceEvidenceMatches(tx, input)) && !latestGap(tx, input)?.open;
 
 /** Whether the Hub read this item after everything it heard of it. */

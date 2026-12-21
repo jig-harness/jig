@@ -36,6 +36,10 @@ export const workerPart2 = {
           {
             sourceInstanceId: Type.Ref("common.schema.json#/$defs/subjectId"),
             itemId: Type.Ref("common.schema.json#/$defs/subjectId"),
+            issueKey: Type.Optional(
+              Type.String({ minLength: 1, maxLength: 64 }),
+            ),
+            url: Type.Optional(Type.String({ minLength: 1, maxLength: 512 })),
             state: Type.String({ minLength: 1, maxLength: 64 }),
             labels: Type.Array(Type.String({ minLength: 1, maxLength: 64 }), {
               maxItems: 64,
@@ -46,6 +50,43 @@ export const workerPart2 = {
               Type.Array(Type.Ref("common.schema.json#/$defs/sourceComment"), {
                 maxItems: 50,
               }),
+            ),
+            links: Type.Optional(
+              Type.Array(
+                Type.Object(
+                  {
+                    relation: Type.String({ minLength: 1, maxLength: 64 }),
+                    issueKey: Type.Optional(
+                      Type.String({ minLength: 1, maxLength: 64 }),
+                    ),
+                    title: Type.Optional(
+                      Type.String({ minLength: 1, maxLength: 256 }),
+                    ),
+                    url: Type.Optional(
+                      Type.String({ minLength: 1, maxLength: 512 }),
+                    ),
+                  },
+                  { additionalProperties: false },
+                ),
+                { maxItems: 64 },
+              ),
+            ),
+            attachments: Type.Optional(
+              Type.Array(
+                Type.Object(
+                  {
+                    title: Type.Optional(
+                      Type.String({ minLength: 1, maxLength: 256 }),
+                    ),
+                    subtitle: Type.Optional(
+                      Type.String({ minLength: 1, maxLength: 256 }),
+                    ),
+                    url: Type.String({ minLength: 1, maxLength: 512 }),
+                  },
+                  { additionalProperties: false },
+                ),
+                { maxItems: 64 },
+              ),
             ),
           },
           { additionalProperties: false },
