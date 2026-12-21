@@ -104,6 +104,16 @@ export const EVENT_FAMILIES = {
     writers: [],
     readers: ["OP-HOST-01", "OP-HOST-04", "OP-VIEW-02", "OP-VIEW-03"],
   },
+  "owner-priorities": {
+    name: "owner-priorities",
+    entity:
+      "The one individual setting, in the directory partition, with one revision for each change",
+    binding: "The setting itself",
+    body: "The individual priorities record with its revision, the lane weights and who handed them over, or no record once it was removed",
+    bodyFields: ["revision", "record", "weights", "actor"],
+    writers: [],
+    readers: [],
+  },
   "offered-scope": {
     name: "offered-scope",
     entity: "Acceptance work, in the work partition",

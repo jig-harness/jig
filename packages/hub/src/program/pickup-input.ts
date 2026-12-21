@@ -21,6 +21,7 @@ import {
   trackerPartition,
 } from "../storage/index.ts";
 import { canonicalJson } from "../storage/records.ts";
+import type { PriorityOrder } from "./priorities.ts";
 import {
   HOLD_LABEL,
   type IssueSource,
@@ -219,10 +220,26 @@ const blockerItems = (
       };
     });
 
+/** What the issue is ranked by. */
+function rankOf(
+  { item }: PickupIssue,
+  repo: string,
+  order: PriorityOrder | undefined,
+) {
+  const { priority, labels, issueKey } = item;
+  return {
+    ...(priority === null ? {} : { priority }),
+    ...(issueKey === null ? {} : { issueKey }),
+    labels,
+    ...order?.placeOf(item, repo),
+  };
+}
+
 export function eligibilityInput(
   candidates: readonly PickupCandidate[],
   work: Pick<PickupWork, "nowMs" | "quarantine" | "hostReady">,
   answers: Answers,
+  order?: PriorityOrder,
 ): EligibilityInput {
   const blockers: WorkItemState[] = [];
   const items = new Map<string, WorkItemState>();
@@ -230,7 +247,6 @@ export function eligibilityInput(
   for (const { names, issue } of candidates) {
     const { repository, number, work: own } = names.resolve(issue.item.item);
     const repo = repoName(repository);
-    const { priority, labels } = issue.item;
     items.set(canonicalJson([repo, issue.workId]), {
       ...pickup(repo, issue.workId, number),
       state: known(issue) ? "ready" : "waiting",
@@ -240,8 +256,7 @@ export function eligibilityInput(
       stopped: issue.stopped,
       ...holdOf(issue),
       ...progressOf(issue),
-      ...(priority === null ? {} : { priority }),
-      labels,
+      ...rankOf(issue, repo, order),
       exclusiveTargets: own.targets,
     });
     blockers.push(...blockerItems(names, repo, issue));
@@ -251,6 +266,7 @@ export function eligibilityInput(
       enrolled: answers.served.has(repository),
       coordinatorGranted: work.hostReady && answers.granted.has(repository),
       defaultBranchSha: typeof base === "object" ? base.baseSha : UNREAD_BASE,
+      ...(order ? { ranking: order.policyOf(repo) } : {}),
     });
   }
   // A marked issue stands for itself where another one waits for it.
@@ -274,6 +290,8 @@ export function eligibilityInput(
       ),
     ),
     limits: { offerTtlMs: OFFER_MS },
+    // Its lanes and their starts are the same for every repository.
+    ...(order ? { hostRanking: order.policyOf("") } : {}),
   };
 }
 

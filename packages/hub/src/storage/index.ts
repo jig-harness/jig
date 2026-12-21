@@ -97,7 +97,16 @@ export type {
   OfferTerms,
   PickupRecord,
 } from "./offers.ts";
+export type {
+  OwnerPriorities,
+  OwnerPrioritiesTerms,
+} from "./owner-priorities.ts";
 export type { KeptPickup, PickupIssue, PickupWork } from "./pickups.ts";
+export type {
+  IssueStart,
+  NamedIssue,
+  PriorityFacts,
+} from "./priority-facts.ts";
 export type { KeyedWorkClaim, WorkClaimReceipt } from "./claim.ts";
 export type {
   AdmissionReceipt,

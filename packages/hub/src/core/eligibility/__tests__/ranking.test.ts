@@ -266,6 +266,14 @@ describe("priority lane ranking", () => {
     expect(ranked.pausedLanes.has("peripheral")).toBe(true);
   });
 
+  test("compareIds puts the older of two keys first", () => {
+    expect(["KEY-100", "KEY-9", "KEY-20"].sort(compareIds)).toEqual([
+      "KEY-9",
+      "KEY-20",
+      "KEY-100",
+    ]);
+  });
+
   test("compareIds defines a strict total order across mixed numeric and non-numeric IDs", () => {
     const ids = ["10a", "2", "10", "01", "1", "a2"];
     // Verify antisymmetry and transitivity across every triple.

@@ -127,6 +127,8 @@ export function byOwner(
     },
     knownBase: (repository) =>
       ofRepository(repository.repositoryId).knownBase?.(repository),
+    knownPriorities: (repository) =>
+      ofRepository(repository.repositoryId).knownPriorities?.(repository),
     repoIcon: (repositoryId, signal) =>
       ofRepository(repositoryId).repoIcon?.(repositoryId, signal) ??
       Promise.resolve(unread("outside-scope")),

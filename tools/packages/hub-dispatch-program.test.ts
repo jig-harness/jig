@@ -170,6 +170,23 @@ test.skipIf(!postgres)(
           expect(await dispatch(`${REPO}#12`, 1)).toStartWith(
             "already-offered:",
           );
+          const record = join(cwd, "priorities.yaml");
+          writeFileSync(
+            record,
+            "{ format: priorities/v1, level: individual, scope: owner, revision: 2, objectives: [] }",
+          );
+          const priorities = (args: string[], code?: number) =>
+            programs.administer(["priorities", ...args], code);
+          expect(await priorities(["--file", record])).toMatchObject({
+            recorded: true,
+          });
+          expect(await priorities([])).toMatchObject({
+            individual: { revision: 2 },
+            records: [],
+          });
+          expect(await priorities(["--weights", record], 1)).toStartWith(
+            "invalid-request:",
+          );
         }, start);
         await serve(async () => {
           expect((await pollOnceRead()).events).toEqual(served?.events ?? []);

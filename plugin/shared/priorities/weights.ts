@@ -16,15 +16,15 @@
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { jigHome } from "../../../../../plugin/shared/config-layers.ts";
-import { load } from "../../../../../plugin/shared/yaml.ts";
-import { isRecord } from "../../../../../plugin/shared/guards.ts";
+import { jigHome } from "../config-layers.ts";
+import { load } from "../yaml.ts";
+import { isRecord } from "../guards.ts";
 import {
   DEFAULT_WEIGHTS,
   isWeightedLane,
   WEIGHTED_LANES,
   type WeightedLane,
-} from "../../../../../plugin/shared/priorities/lanes.ts";
+} from "./lanes.ts";
 
 /** The lane weights read this tick: `null` is a lane taken out because its entry failed closed. */
 export interface LaneWeights {

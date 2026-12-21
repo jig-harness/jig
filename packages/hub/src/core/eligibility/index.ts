@@ -59,6 +59,7 @@ export {
   inferLane,
   isWeightedLane,
   laneShares,
+  objectiveShares,
   type RankCandidate,
   type RankedItem,
   type RankingResult,

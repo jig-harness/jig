@@ -258,6 +258,8 @@ export interface WorkItemState {
   readonly stall?: PickupStallState;
   /** Tracker priority (1 urgent, 2 high, 3 medium, 4 low, 0/undefined none). */
   readonly priority?: number;
+  /** The key a person knows it by, when the tracker's item ID says nothing of its age. */
+  readonly issueKey?: string;
   readonly size?: string;
   readonly labels?: readonly string[];
   /** Configured change-area key(s) matching this item's labels. */

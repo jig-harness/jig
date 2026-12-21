@@ -182,7 +182,8 @@ function chooseLane(
     : { lane: best, reason: detail };
 }
 
-function computeObjectiveShares(
+/** The share of each objective of one lane. Those without one split the rest. */
+export function objectiveShares(
   laneObjectives: readonly ObjectiveSpec[],
 ): Map<string, number> {
   let explicitSum = 0;
@@ -208,7 +209,7 @@ function selectObjective(
 ): { readonly chosen: string | null; readonly why: string } {
   const laneSpecs = objectives.filter((spec) => spec.lane === lane);
   if (laneSpecs.length === 0) return { chosen: null, why: "" };
-  const shareMap = computeObjectiveShares(laneSpecs);
+  const shareMap = objectiveShares(laneSpecs);
   const availableIds = new Set(
     pool
       .map((c) => c.objectiveId)
@@ -236,14 +237,23 @@ function selectObjective(
   };
 }
 
-/** Strict total order for item keys: pure-numeric IDs first (by value, then lex), then non-numeric IDs lexicographically. */
+/** A number, a key that ends in one (`KEY-12`), or anything else. */
+function idParts(
+  id: string,
+): readonly [kind: number, prefix: string, value: number] {
+  const [, prefix = "", digits] = /^(.*-)?(\d+)$/.exec(id) ?? [];
+  return digits === undefined
+    ? [2, id, 0]
+    : [prefix === "" ? 0 : 1, prefix, Number(digits)];
+}
+
+/** Strict total order for item keys: numbers by value, then keys that end in a number by prefix and value, then all others by their text. */
 export function compareIds(a: string, b: string): number {
-  const numA = /^\d+$/.test(a) ? Number(a) : null;
-  const numB = /^\d+$/.test(b) ? Number(b) : null;
-  if (numA !== null && numB === null) return -1;
-  if (numA === null && numB !== null) return 1;
-  if (numA !== null && numB !== null && numA !== numB) return numA - numB;
-  return a < b ? -1 : a > b ? 1 : 0;
+  const [kindA, prefixA, valueA] = idParts(a);
+  const [kindB, prefixB, valueB] = idParts(b);
+  if (kindA !== kindB) return kindA - kindB;
+  if (prefixA !== prefixB) return prefixA < prefixB ? -1 : 1;
+  return valueA - valueB || (a < b ? -1 : a > b ? 1 : 0);
 }
 
 function compareCandidatesByKey(a: RankCandidate, b: RankCandidate): number {

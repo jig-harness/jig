@@ -1,0 +1,268 @@
+// Scope: which priorities record governs each repository, and where one issue
+// stands under it. The rules of a record are the ones every Jig tool checks it
+// with. A record that is missing or broken governs nothing and is named, so the
+// issues it would order keep the tracker's order.
+import {
+  isOwnReferenceProblem,
+  parsePrioritiesRecord,
+  type PrioritiesRecord,
+  referenceProblems,
+  refKey,
+  resolvedSelectors,
+  validatePrioritiesRecord,
+} from "../../../../plugin/shared/priorities/record.ts";
+import { parseLaneWeights } from "../../../../plugin/shared/priorities/weights.ts";
+import { load } from "../../../../plugin/shared/yaml.ts";
+import {
+  DEFAULT_WEIGHTS,
+  isWeightedLane,
+  type ObjectiveSpec,
+  type WeightedLane,
+  type WorkItemState,
+} from "../core/eligibility/index.ts";
+import type { PrioritiesFile } from "../intake/index.ts";
+import type { OwnerPriorities, PriorityFacts } from "../storage/index.ts";
+import { parseStoredJson } from "../storage/records.ts";
+import { object } from "../server/wire.ts";
+import { InvalidCommand } from "./administration-input.ts";
+
+type Selectors = ReturnType<typeof resolvedSelectors>;
+
+/** An objective of a record in force. Its `id` is unique over all records. */
+export interface PlacedObjective extends ObjectiveSpec {
+  readonly name: string;
+  readonly index: number;
+  readonly selectors: Selectors;
+}
+
+export interface GoverningRecord
+  extends Pick<PrioritiesRecord, "level" | "scope" | "revision"> {
+  readonly objectives: readonly PlacedObjective[];
+}
+
+export interface OwnerWeights {
+  readonly lanes: Readonly<Record<WeightedLane, number | null>>;
+  /** The repositories where an objective keeps its own Medium and Low bugs. */
+  readonly objectiveBugs: readonly string[];
+}
+
+export interface PriorityRecords extends OwnerWeights {
+  readonly governing: ReadonlyMap<string, GoverningRecord>;
+  /** What of the records does not count now, and why. */
+  readonly problems: readonly string[];
+}
+
+const DEFAULTS: OwnerWeights = { lanes: DEFAULT_WEIGHTS, objectiveBugs: [] };
+
+/** The record that an owner hands over, checked as its own tools check it. */
+export function individualRecord(text: string): PrioritiesRecord {
+  const parsed = parsePrioritiesRecord(text, "the record");
+  if (!parsed.ok) throw new InvalidCommand(parsed.failure.reason);
+  const record = parsed.value;
+  if (record.level !== "individual")
+    throw new InvalidCommand(
+      `the record's level is ${record.level}, not individual`,
+    );
+  const own = referenceProblems([record]).filter((problem) =>
+    isOwnReferenceProblem(problem, record),
+  );
+  if (own.length)
+    throw new InvalidCommand(own.map(({ text: why }) => why).join("; "));
+  return record;
+}
+
+/** The weights an owner hands over, and the settings in them that only an
+ * earlier dispatcher knew. */
+export function ownerWeights(
+  text: string,
+): OwnerWeights & { readonly unused: readonly string[] } {
+  const { weights, problems } = parseLaneWeights(text, "the weights");
+  if (problems.length) throw new InvalidCommand(problems.join("; "));
+  const values = object(load(text)) ?? {};
+  const repositories = object(values.repositories ?? {});
+  if (!repositories)
+    throw new InvalidCommand("the weights: `repositories` is not a mapping");
+  const unused = values.accounts === undefined ? [] : ["accounts"];
+  const objectiveBugs: string[] = [];
+  for (const [repo, value] of Object.entries(repositories)) {
+    const { objective_bugs: bugs = false, ...rest } = object(value) ?? {};
+    if (!object(value) || typeof bugs !== "boolean")
+      throw new InvalidCommand(
+        `the weights: repositories.${repo} is not a mapping with a true or false objective_bugs`,
+      );
+    if (bugs) objectiveBugs.push(repo.toLowerCase());
+    unused.push(
+      ...Object.keys(rest).map((key) => `repositories.${repo}.${key}`),
+    );
+  }
+  return { lanes: weights, objectiveBugs, unused };
+}
+
+function storedWeights(text: string | null): OwnerWeights | undefined {
+  if (text === null) return DEFAULTS;
+  const value = object(parseStoredJson(text));
+  const lanes = object(value?.lanes);
+  const bugs = value?.objectiveBugs;
+  return lanes &&
+    Object.keys(lanes).every(isWeightedLane) &&
+    Array.isArray(bugs)
+    ? {
+        lanes: { ...DEFAULT_WEIGHTS, ...(lanes as OwnerWeights["lanes"]) },
+        objectiveBugs: bugs.filter((repo) => typeof repo === "string"),
+      }
+    : undefined;
+}
+
+const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+/** A repository's own record, or why it does not count. */
+function repositoryRecord(
+  repo: string,
+  file: PrioritiesFile | undefined,
+): PrioritiesRecord | string | undefined {
+  if (!file) return `${repo}: its priorities record was not read yet`;
+  if (file.kind === "missing") return undefined;
+  if (file.kind === "unread") return `${repo}: ${file.why}`;
+  const parsed = parsePrioritiesRecord(file.text, `${repo}: its record`);
+  if (!parsed.ok) return parsed.failure.reason;
+  const { level, scope } = parsed.value;
+  return level === "repository" && same(scope, repo)
+    ? parsed.value
+    : `${repo}: its record is for ${level} ${scope}, not for this repository`;
+}
+
+/** The record with each objective's references resolved to what they select. */
+function placed(
+  record: PrioritiesRecord,
+  records: readonly PrioritiesRecord[],
+): GoverningRecord {
+  const { level, scope, revision } = record;
+  return {
+    level,
+    scope,
+    revision,
+    objectives: record.objectives.map((objective, index) => ({
+      id: refKey(level, scope, objective.id),
+      name: objective.id,
+      lane: objective.class,
+      ...(objective.share === undefined ? {} : { share: objective.share }),
+      index,
+      selectors: resolvedSelectors(objective, records),
+    })),
+  };
+}
+
+function ownerRecord(owner: OwnerPriorities | undefined) {
+  if (!owner) return undefined;
+  const value = parseStoredJson(owner.record);
+  const problems = validatePrioritiesRecord(value);
+  return problems.length
+    ? `the individual record: ${problems.join("; ")}`
+    : (value as PrioritiesRecord);
+}
+
+/** Put the owner's setting on top of the repositories' records. The individual
+ * record governs each repository that it names, by a selector or a reference.
+ * Every other repository keeps its own. */
+export function priorityRecords(
+  owner: OwnerPriorities | undefined,
+  files: ReadonlyMap<string, PrioritiesFile | undefined>,
+): PriorityRecords {
+  const problems: string[] = [];
+  const usable = <T>(read: T | string | undefined): T | undefined => {
+    if (typeof read !== "string") return read;
+    problems.push(read);
+    return undefined;
+  };
+  const individual = usable(ownerRecord(owner));
+  const weights = storedWeights(owner?.weights ?? null);
+  if (!weights)
+    problems.push("the stored weights cannot be read; the defaults count");
+  const own = new Map(
+    [...files].map(([repo, file]) => [
+      repo,
+      usable(repositoryRecord(repo, file)),
+    ]),
+  );
+  const records = [individual, ...own.values()].flatMap((r) => r ?? []);
+  problems.push(...referenceProblems(records).map(({ text }) => text));
+  const personal = individual && placed(individual, records);
+  const names = (repo: string) =>
+    individual?.objectives.some(
+      ({ refs = [] }, index) =>
+        refs.some((r) => r.level === "repository" && same(r.scope, repo)) ||
+        personal?.objectives[index]?.selectors.some((s) => same(s.scope, repo)),
+    );
+  const governing = new Map<string, GoverningRecord>();
+  for (const [repo, record] of own) {
+    const chosen = names(repo) ? personal : record && placed(record, records);
+    if (chosen?.objectives.length) governing.set(repo, chosen);
+  }
+  return { ...(weights ?? DEFAULTS), governing, problems };
+}
+
+type Found = { readonly depth: number; readonly at: number };
+
+const nearer = (a: Found | undefined, b: Found) =>
+  a && a.depth <= b.depth ? a : b;
+
+/** Where the issue sits in an objective: the declared place of the nearest key
+ * among itself and its parents, else of the first label that one of them has. */
+function placeIn(
+  selectors: Selectors,
+  repo: string,
+  { key, labels, above }: PriorityFacts,
+): number | undefined {
+  const chain = [{ key, labels }, ...above];
+  // Each key and label has its place in the declared order.
+  const declared = selectors
+    .flatMap(({ scope, keys = [], labels: wanted = [] }) => [
+      ...keys.map((name) => ({ scope, name, label: false })),
+      ...wanted.map((name) => ({ scope, name, label: true })),
+    ])
+    .map((entry, at) => ({
+      ...entry,
+      at,
+      depth: chain.findIndex((issue) =>
+        entry.label
+          ? issue.labels.includes(entry.name)
+          : issue.key === entry.name,
+      ),
+    }))
+    .filter(({ scope, depth }) => depth >= 0 && same(scope, repo));
+  const named = declared
+    .filter(({ label }) => !label)
+    .reduce<Found | undefined>(nearer, undefined);
+  return (named ?? declared[0])?.at;
+}
+
+export type Place = Pick<
+  WorkItemState,
+  "objectiveId" | "objectiveIndex" | "epicPosition"
+> & { readonly lane: NonNullable<WorkItemState["lane"]> };
+
+/** The lane and the objective of one issue. Urgent work and an assigned High
+ * bug go ahead of every objective. */
+export function placeOf(
+  facts: PriorityFacts,
+  repo: string,
+  { governing, objectiveBugs }: PriorityRecords,
+): Place {
+  const { priority, assigned, labels } = facts;
+  if (priority === 1) return { lane: "urgent" };
+  const bug = assigned && labels.some((label) => same(label, "bug"));
+  if (bug && priority === 2) return { lane: "bug-high" };
+  if (bug && !objectiveBugs.includes(repo)) return { lane: "bug-other" };
+  for (const { id, lane, index, selectors } of governing.get(repo)
+    ?.objectives ?? []) {
+    const at = placeIn(selectors, repo, facts);
+    if (at !== undefined)
+      return {
+        lane,
+        objectiveId: id,
+        objectiveIndex: index,
+        epicPosition: at,
+      };
+  }
+  return { lane: bug ? "bug-other" : "unallocated" };
+}

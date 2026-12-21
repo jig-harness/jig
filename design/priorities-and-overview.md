@@ -88,7 +88,12 @@ one, an unresolved reference) is reported and blocks use of that revision
 for allocation; the last valid revision remains visible with its age. No
 reader silently renormalizes a person's choices. A host never transmits its
 individual declarations or identities to a site; the site receives
-aggregate capacity and objective progress only.
+aggregate capacity and objective progress only. The owner of a hub may hand
+it one individual record with the administrator's
+[`priorities` command](../packages/hub/README.md#start-work-by-declared-priorities).
+On the hub, a record that is broken or missing never stops work: what it
+would order falls back to the repository's record or the tracker's priority,
+and the hub says so.
 
 The individual record lives in a file of its own, beside the machine file
 and the weights file rather than under the person's `serve[]` entry, so a
@@ -744,8 +749,8 @@ visual design round (#1182) precedes its user interface.
    [ADR-0016](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md)),
    add the site priorities record and overview level using its source feed
    and the [leases](../GLOSSARY.md) it grants a host (each a short-lived
-   record of which host owns a launch). Prove individual declarations
-   stay on hosts and an unavailable hub leaves repository ranking whole.
+   record of which host owns a launch). Prove that no host sends individual
+   declarations and an unavailable hub leaves repository ranking whole.
 7. **M9 adoption.** Only after both trial repositories validate the
    practice (steps 2 and 3), move the operated mechanism into M9 guidance
    and mappings, then define evidence-based maturity criteria and update

@@ -29,6 +29,12 @@ import {
   pullFacts,
 } from "./github-facts.ts";
 import { baseAt, baseProblem } from "./github-base.ts";
+import {
+  type PrioritiesFile,
+  prioritiesFile,
+  prioritiesRecordError,
+  prioritiesRef,
+} from "./github-priorities-record.ts";
 import { readEarlierLine } from "./github-earlier-line.ts";
 import { hubMarkOf } from "./github-hub-mark.ts";
 import { readRepositoryIcon } from "./github-repo-icon.ts";
@@ -693,6 +699,7 @@ async function listOpenIssues(
   { pages, repository }: Session,
   cursor: string | null,
   onBase?: (base: ManagedBase) => void,
+  onPriorities?: (file: PrioritiesFile | undefined) => void,
 ): Promise<ReadOutcome<ListedIssues>> {
   const answer = await pages.page({
     operation: "JigOpenIssues",
@@ -701,6 +708,7 @@ async function listOpenIssues(
       ...address(repository),
       cursor,
       policy: issuePolicyRef(repository),
+      priorities: prioritiesRef(repository.baseBranch),
       ref: `refs/heads/${repository.baseBranch ?? "HEAD"}`,
     },
   });
@@ -712,6 +720,7 @@ async function listOpenIssues(
   const nodes = nodesOf(enclosing.issues);
   const next = nextCursor(enclosing.issues);
   const errors = answerErrors(answer.value);
+  onPriorities?.(prioritiesFile(enclosing, errors));
   const failed = new Set(errors.map(failedListedPriority));
   const rank = issuePriority(
     errors.some(priorityPolicyError) ? null : enclosing.priorityPolicy,
@@ -725,16 +734,18 @@ async function listOpenIssues(
     next !== undefined &&
     errors.every(
       (error) =>
-        priorityPolicyError(error) || failedListedPriority(error) !== undefined,
+        priorityPolicyError(error) ||
+        prioritiesRecordError(error) ||
+        failedListedPriority(error) !== undefined,
     )
     ? ok({ issues, next })
     : unread("incomplete-read");
 }
 
-async function readBase({
-  pages,
-  repository,
-}: Session): Promise<ReadOutcome<ManagedBase>> {
+async function readBase(
+  { pages, repository }: Session,
+  onPriorities: (file: PrioritiesFile | undefined) => void,
+): Promise<ReadOutcome<ManagedBase>> {
   const configured = repository.baseBranch;
   const invalid =
     configured === undefined ? undefined : baseProblem(configured);
@@ -742,6 +753,7 @@ async function readBase({
   const variables = {
     ...address(repository),
     ref: `refs/heads/${configured ?? "HEAD"}`,
+    priorities: prioritiesRef(configured),
   };
   const answer = await pages.page({
     operation: "JigBase",
@@ -750,7 +762,10 @@ async function readBase({
   });
   if (!answer.ok) return answer;
   const found = visible(answer.value, repository);
-  if (!found || answerErrors(answer.value).length) return unread("not-visible");
+  const errors = answerErrors(answer.value);
+  if (!found || !errors.every(prioritiesRecordError))
+    return unread("not-visible");
+  onPriorities(prioritiesFile(found, errors));
   return baseAt(found, configured);
 }
 
@@ -834,6 +849,11 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
   const rememberBase = (repository: GithubRepository, value: ManagedBase) => {
     lastBase.set(baseKey(repository), value);
   };
+  const lastPriorities = new Map<string, PrioritiesFile>();
+  const rememberPriorities =
+    (repository: GithubRepository) => (file: PrioritiesFile | undefined) => {
+      if (file) lastPriorities.set(baseKey(repository), file);
+    };
 
   return {
     async followupThreads(repositoryId, number, mergeSha, signal) {
@@ -920,17 +940,24 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
     async openIssues(repositoryId, cursor, signal) {
       const repository = byId.get(repositoryId);
       return repository
-        ? await listOpenIssues(open(repository, signal), cursor, (base) =>
-            rememberBase(repository, base),
+        ? await listOpenIssues(
+            open(repository, signal),
+            cursor,
+            (base) => rememberBase(repository, base),
+            rememberPriorities(repository),
           )
         : unread("outside-scope");
     },
     async base(repository, signal) {
-      const answer = await readBase(open(repository, signal, undefined, true));
+      const answer = await readBase(
+        open(repository, signal, undefined, true),
+        rememberPriorities(repository),
+      );
       if (answer.ok) rememberBase(repository, answer.value);
       return answer;
     },
     knownBase: (repository) => lastBase.get(baseKey(repository)),
+    knownPriorities: (repository) => lastPriorities.get(baseKey(repository)),
     async repoIcon(repositoryId, signal) {
       const repository = byId.get(repositoryId);
       return repository

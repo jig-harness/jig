@@ -2359,10 +2359,12 @@ fields.
 default) holds one person's priorities on a host: a `priorities/v1` record
 with `level: individual`, in the format above. It is the host's own, beside
 the machine file and the weights file. It is never committed to a
-repository, never placed in the machine file and never sent to a hub
+repository, never placed in the machine file, and no host sends it to a hub
 ([ADR-0028](https://github.com/jig-harness/jig/blob/main/docs/adr/ADR-0028-a-person-profile-stays-on-the-host.md)).
 The dispatcher reads it again on every tick, so a change takes effect on the
 next tick with no pull request.
+The owner of a Hub can hand it such a record with the Hub's
+[`priorities` command](https://github.com/jig-harness/jig/blob/hub-1.0/packages/hub/README.md#start-work-by-declared-priorities).
 
 ```yaml
 level: individual

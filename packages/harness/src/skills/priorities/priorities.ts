@@ -31,11 +31,11 @@ import {
   type PrioritiesRecord,
   isOwnReferenceProblem,
   referenceProblems,
-} from "../../shared/priorities/record.ts";
+} from "../../../../../plugin/shared/priorities/record.ts";
 import {
   readLaneWeights,
   weightsFilePath,
-} from "../../shared/priorities/weights.ts";
+} from "../../../../../plugin/shared/priorities/weights.ts";
 import {
   localPrioritiesPath,
   readLocalPriorities,
