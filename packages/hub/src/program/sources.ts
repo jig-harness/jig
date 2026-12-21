@@ -48,6 +48,7 @@ import {
   createWebhookHandlers,
   createWebhookVerifier,
   type EnumeratedScan,
+  faultKind,
   type IntakeDefect,
   type SourceSchedule,
   startSourceSchedule,
@@ -317,7 +318,12 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
         if (name !== "linear") return readToken(tokenFile);
         try {
           return readToken(tokenFile, 0o600);
-        } catch {
+        } catch (error) {
+          onDefect({
+            stage: "read",
+            partition: "work",
+            cause: faultKind(error),
+          });
           return undefined;
         }
       },
