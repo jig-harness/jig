@@ -17,7 +17,8 @@ the repository, and a contributor can skip them.
 
 - Conventional Commits (`feat:`, `docs:`, `chore:`, …), on feature branches
   with pull requests against `main`. Hosted hub program work targets the
-  `hub-1.0` program branch instead, and `main` stays frozen meanwhile.
+  `hub-1.0` [program branch](GLOSSARY.md#program-branch) instead, and `main`
+  stays frozen meanwhile.
   There, code with no place in the target architecture is
   deleted once kept code no longer imports it, and the delivery tooling keeps
   working at every step

@@ -610,8 +610,8 @@ the same, or that the label is configured but not required: on a GitHub tracker
 whose `review.taxonomy.repos` names no other repository, every issue belongs to
 the repository by being in the tracker. `knownContextLabels` are the labels the
 configuration already names (the area-naming labels, `do_item.agents.labels`,
-the catalog's labels); an issue whose every context label is outside it is held
-back. `knownSizes` is `work_batch.sizes`, else the batchable sizes and
+the catalog's labels, the labels the label taxonomy's categories list under a
+context prefix); an issue whose every context label is outside it is held back. `knownSizes` is `work_batch.sizes`, else the batchable sizes and
 `review.taxonomy.sizes`: without `work_batch.sizes`, a size label named in
 neither (a `large` the repository never lists) is not recognised as a size.
 
