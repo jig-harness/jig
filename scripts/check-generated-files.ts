@@ -25,7 +25,7 @@ import {
   parseInventory,
 } from "../modules/M2-generated-artifact-freshness/reference/inventory/run-generated-checks.ts";
 import { CATALOG } from "./change-areas.ts";
-import { ALWAYS_RUN } from "./gates-scope.ts";
+import { ALWAYS_RUN, GIT_READ_MODELS } from "./gates-scope.ts";
 import { byCheck, checkInputs, workingTree } from "./scope-inputs.ts";
 import {
   auditTraceFile,
@@ -103,7 +103,7 @@ async function auditFindings(
   for (const [check, run] of traced) {
     const group = groups.get(check);
     if (group === undefined) continue;
-    const inputs = checkInputs(tree, group);
+    const inputs = checkInputs(tree, group, GIT_READ_MODELS[check]);
     // The first run's exit, read before a repeat overwrites its trace.
     const exitNow = () => rootExit(readFileSync(run.trace, "utf8"));
     let first: { exit: number | undefined } | undefined;

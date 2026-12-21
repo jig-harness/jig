@@ -463,6 +463,55 @@ describe.skipIf(
     expect(stateFreeGit(["git", "rev-parse", "HEAD"])).toBe(false);
     expect(stateFreeGit(["bun", "diff", "--no-index"])).toBe(false);
   });
+
+  test("an immutable revision model covers only the commit and paths it declares", () => {
+    const model = {
+      revision: "760af669d64643a486cc4315aa521cc6b83f3087",
+      paths: ["plugin/CONFIGURATION.md"],
+    };
+    const read = (argv: string) => [
+      `1 execve("/usr/bin/git", [${argv}], 0x1 /* 1 var */) = 0`,
+      `1 openat(AT_FDCWD</repo>, "/repo/.git/HEAD", O_RDONLY) = 3`,
+    ];
+    const run = (argv: string, git = model) =>
+      auditTrace(
+        parseTrace(read(argv).join("\n"), ROOT),
+        { ...inputs([]), git },
+        tree([]),
+        ROOT,
+        none,
+        ["/repo/.git"],
+      );
+    expect(
+      run(`"git", "show", "760af669d646:plugin/CONFIGURATION.md"`),
+    ).toEqual([]);
+    expect(
+      run(`"git", "cat-file", "blob", "760af669d646:plugin/CONFIGURATION.md"`),
+    ).toEqual([]);
+    expect(
+      run(`"git", "show", "origin/main:plugin/CONFIGURATION.md"`).map(
+        (v) => v.path,
+      ),
+    ).toEqual(["<git dir>/HEAD"]);
+    expect(
+      run(`"git", "show", "760af669d646:plugin/README.md"`).map((v) => v.path),
+    ).toEqual(["<git dir>/HEAD"]);
+    expect(
+      auditTrace(
+        parseTrace(
+          read(`"git", "show", "760af669d646:plugin/CONFIGURATION.md"`).join(
+            "\n",
+          ),
+          ROOT,
+        ),
+        inputs([]),
+        tree([]),
+        ROOT,
+        none,
+        ["/repo/.git"],
+      ).map((v) => v.path),
+    ).toEqual(["<git dir>/HEAD"]);
+  });
 });
 
 const temps: string[] = [];

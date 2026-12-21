@@ -16,7 +16,13 @@ import {
   parseInventory,
   runChecks,
 } from "../modules/M2-generated-artifact-freshness/reference/inventory/run-generated-checks.ts";
-import { ALWAYS_RUN, changeSet, type Plan, plan } from "./gates-scope.ts";
+import {
+  ALWAYS_RUN,
+  GIT_READ_MODELS,
+  changeSet,
+  type Plan,
+  plan,
+} from "./gates-scope.ts";
 import {
   FULL_RUN_BRANCHES,
   basePlan,
@@ -670,5 +676,73 @@ describe("the gate runner's generated-file stage", () => {
     ).toBe(
       "generated-file checks: 1 of 2 run (inputs changed since 0123456789ab)",
     );
+  });
+});
+
+const RELAY =
+  "bun design/prototypes/relay-website/builder/build-catalog.mjs --check";
+const RELAY_SOURCE =
+  "design/prototypes/relay-website/builder/build-catalog.mjs";
+
+describe("a check that reads one immutable git revision", () => {
+  /** A repository whose only generated check recognises a pinned revision. */
+  function relayFixture(): { root: string; base: string } {
+    const root = mkdtempSync(join(tmpdir(), "jig-gates-relay-"));
+    temps.push(root);
+    git(root, "init", "-q", "-b", "main");
+    git(root, "config", "core.fileMode", "true");
+    write(
+      root,
+      ".config/change-areas.yaml",
+      `areas:
+  relay:
+    title: Relay
+    paths: ["**"]
+    generated:
+      - outputs: ["out/catalog.js"]
+        source: ["${RELAY_SOURCE}"]
+        command: "bun ${RELAY_SOURCE}"
+        check: "${RELAY}"
+`,
+    );
+    write(
+      root,
+      RELAY_SOURCE,
+      'const revision = "760af669d64643a486cc4315aa521cc6b83f3087";\n',
+    );
+    write(root, "out/catalog.js", "catalog\n");
+    write(root, "docs/readme.md", "prose\n");
+    for (const file of importClosure(workingTree(jig), [PLANNER_ENTRY]))
+      write(root, file, readFileSync(join(jig, file), "utf8"));
+    for (const stub of [
+      "scripts/gates.ts",
+      "scripts/gates-scope-base.ts",
+      "scripts/check-generated-files.ts",
+    ])
+      write(root, stub, "export {};\n");
+    git(root, "add", "-A");
+    git(root, "commit", "-q", "-m", "base");
+    git(root, "update-ref", "refs/remotes/origin/main", "HEAD");
+    return { root, base: git(root, "rev-parse", "HEAD").trim() };
+  }
+
+  test("is modelled and is not always run", () => {
+    expect(ALWAYS_RUN[RELAY]).toBeUndefined();
+    expect(GIT_READ_MODELS[RELAY]?.revision).toBe(
+      "760af669d64643a486cc4315aa521cc6b83f3087",
+    );
+  });
+
+  test("skips an unrelated change and runs when its pinned revision moves", () => {
+    const unrelated = relayFixture();
+    write(unrelated.root, "docs/readme.md", "changed\n");
+    expect(scoped(plan(unrelated.root, unrelated.base)).skip).toContain(RELAY);
+    const moved = relayFixture();
+    write(
+      moved.root,
+      RELAY_SOURCE,
+      'const revision = "0123456789abcdef0123456789abcdef01234567";\n',
+    );
+    expect(scoped(plan(moved.root, moved.base)).run).toContain(RELAY);
   });
 });

@@ -64,6 +64,7 @@ import {
   TreeError,
   untrackedFiles,
   workingTree,
+  type GitReadModel,
 } from "./scope-inputs.ts";
 
 /** The change-area catalog, which declares every generated file. */
@@ -90,6 +91,24 @@ export const ROUTING_ENTRIES: readonly string[] = [
 // freshness check on every change while auditing the reads it actually makes.
 const CONTRACT_FRESHNESS_CHECK = "bun tools/design/hub-freeze-inputs.ts";
 
+/**
+ * The generated-file checks whose git reads are immutable, each with the
+ * commit it reads and the paths it reads at that commit. Such a check is not
+ * in `ALWAYS_RUN`: a change to its command or inputs (the revision constant
+ * included) is in its file model, and no other change can alter bytes at a
+ * fixed commit. The read audit allows only those reads and reports any other
+ * git state the check touches.
+ */
+export const GIT_READ_MODELS: Readonly<Record<string, GitReadModel>> = {
+  "bun design/prototypes/relay-website/builder/build-catalog.mjs --check": {
+    revision: "760af669d64643a486cc4315aa521cc6b83f3087",
+    paths: [
+      "plugin/CONFIGURATION.md",
+      "plugin/skills/audit/config-schema.yaml",
+    ],
+  },
+};
+
 export const ALWAYS_RUN: Readonly<Record<string, string>> = {
   "bun tools/formal/check-formal.ts --check":
     "runs Lake, which reads through io_uring",
@@ -97,8 +116,6 @@ export const ALWAYS_RUN: Readonly<Record<string, string>> = {
     "reads the stable chapters at the merge base and the branch's change notes through git",
   "bun tools/formal/check-hub-replay.ts":
     "imports the protocol contract the generate step writes, which a fresh checkout lacks, so its imports cannot be followed",
-  "bun design/prototypes/relay-website/builder/build-catalog.mjs --check":
-    "reads the manual at a pinned release through git",
 };
 
 /**

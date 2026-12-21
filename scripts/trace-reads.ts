@@ -34,11 +34,13 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join, posix, relative, resolve, sep } from "node:path";
 import {
   type CheckInputs,
+  type GitReadModel,
   inOutputTree,
   GLOBAL_INPUTS,
   isInput,
   type Tree,
 } from "./scope-inputs.ts";
+import { GIT_VALUED, immutableGitRead } from "./git-read-model.ts";
 
 /** A check the audit cannot trace, or a repository it cannot read. */
 export class TraceError extends Error {}
@@ -675,15 +677,6 @@ function gitEnvironment(path: string): boolean {
   );
 }
 
-/** Global options git takes before its subcommand, each with its value. */
-const GIT_VALUED = new Set([
-  "-C",
-  "-c",
-  "--git-dir",
-  "--work-tree",
-  "--namespace",
-]);
-
 /**
  * Whether `argv` starts git for work that reads no revision state: comparing
  * two paths outside the index, or asking where the repository is. Its start
@@ -733,6 +726,7 @@ function touched(
   trace: ParsedTrace,
   root: string,
   gitDirs: readonly string[],
+  git: GitReadModel | undefined,
 ): {
   paths: { rel: string; how: Access["how"] }[];
   state: Set<string>;
@@ -746,7 +740,11 @@ function touched(
   const place = (access: Access, candidate: string) => {
     const inGit = insideRepo(gitRoots, candidate);
     if (inGit !== undefined) {
-      if (!gitEnvironment(inGit) && !stateFreeGit(access.argv))
+      if (
+        !gitEnvironment(inGit) &&
+        !stateFreeGit(access.argv) &&
+        !immutableGitRead(access.argv, git)
+      )
         state.add(inGit || ".");
       return;
     }
@@ -849,7 +847,12 @@ export function auditTrace(
     });
     return violations;
   }
-  const { paths, state, unresolved } = touched(trace, root, gitDirs);
+  const { paths, state, unresolved } = touched(
+    trace,
+    root,
+    gitDirs,
+    inputs.git,
+  );
   for (const path of state)
     violations.push({ path: `<git dir>/${path}`, problem: STATE });
   for (const problem of unresolved) violations.push({ path: "", problem });

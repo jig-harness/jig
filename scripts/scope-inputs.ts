@@ -415,6 +415,19 @@ export const GLOBAL_INPUTS: readonly string[] = [
   "**/.git",
 ];
 
+/**
+ * A check's reads of git's revision state that a file model can still bound:
+ * one commit that no later commit or ref can change, and the paths read at
+ * it. A check may read only these objects; a read of any other commit, ref
+ * or path keeps the check outside the model and runs it on every change.
+ */
+export interface GitReadModel {
+  /** The full commit id the check reads. */
+  revision: string;
+  /** The repository paths the check reads at `revision`. */
+  paths: readonly string[];
+}
+
 /** A generated-file entry, or a modelled gate stage, as the model reads it. */
 export interface ModelEntry {
   check: string;
@@ -446,6 +459,8 @@ export interface CheckInputs {
   listed: Set<string>;
   /** Set when the inputs cannot be bounded: the check always runs. */
   unbounded?: string | undefined;
+  /** The immutable git state the check reads, when it reads any. */
+  git?: GitReadModel | undefined;
 }
 
 /** Splits a command into the words that may name a repository path. */
@@ -463,6 +478,7 @@ const normal = (path: string) => posix.normalize(path.replaceAll("\\", "/"));
 export function checkInputs(
   tree: Tree,
   entries: readonly ModelEntry[],
+  git?: GitReadModel,
 ): CheckInputs {
   const check = (entries[0] as ModelEntry).check;
   const globs = entries.flatMap((entry) => entry.source.map(normal));
@@ -507,6 +523,7 @@ export function checkInputs(
       listed,
       outputDirectories,
       unbounded: error.message,
+      git,
     };
   }
   return {
@@ -515,6 +532,7 @@ export function checkInputs(
     paths,
     listed,
     outputDirectories,
+    git,
   };
 }
 
