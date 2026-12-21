@@ -38,6 +38,7 @@ import {
   matchingEffect,
   releaseSettledEffect,
 } from "./settlement.ts";
+import { reconcileLaunchRuns } from "./measurement/cycle-upkeep.ts";
 
 type Reconciliation = EffectReconcileRequest["payload"];
 type Applied = Extract<Reconciliation, { resolution: "confirmed-applied" }>;
@@ -251,6 +252,8 @@ export function effectOutcomeOperations(
               )} WHERE p='work' AND reservation=${input.reservationId}`,
             );
           else releaseSettledEffect(tx, input, state, evidence);
+          if (effect.effect_kind === "launch")
+            reconcileLaunchRuns(tx, input.workId, input.attempt, input.nowMs);
           saveReplay(tx, identity, "work", opId, { state });
           return { ...changed, state };
         },

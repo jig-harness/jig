@@ -41,6 +41,7 @@ import { progressOf } from "./publish.ts";
 import { add, EMPTY, exact, type Stats } from "./stats.ts";
 import {
   dayTotals,
+  mergeTotals,
   monthTotals,
   storedTotals,
   type Total,
@@ -96,14 +97,22 @@ function partitionsOf(tx: Queries, kind: MeasuredKind): string[] {
 
 /** A day that is not stored yet holds no stored total, except for those that a
  * purge has withdrawn already. */
-function ofDay(tx: Queries, partition: string, startMs: number): Total[] {
+function ofDay(
+  tx: Queries,
+  partition: string,
+  startMs: number,
+  kind: MeasuredKind,
+): Total[] {
   const stored = storedTotals(
     tx,
     partition,
     sql`resolution='day' AND start_ms=${startMs}`,
   );
   if (startMs < progressOf(tx, partition).dayMs) return stored;
-  const live = dayTotals(tx, partition, startMs);
+  const live =
+    kind === "merge"
+      ? mergeTotals(tx, partition, startMs)
+      : dayTotals(tx, partition, startMs);
   for (const total of stored) live.set(totalKey(total), total);
   return [...live.values()];
 }
@@ -114,6 +123,7 @@ function ofMonth(
   partition: string,
   startMs: number,
   nowMs: number,
+  kind: MeasuredKind,
 ): Total[] {
   if (startMs < progressOf(tx, partition).monthMs)
     return storedTotals(
@@ -124,7 +134,7 @@ function ofMonth(
   const endMs = Math.min(addMonths(startMs, 1), dayOf(nowMs) + DAY_MS);
   const days: Total[] = [];
   for (let day = startMs; day < endMs; day += DAY_MS)
-    days.push(...ofDay(tx, partition, day));
+    days.push(...ofDay(tx, partition, day, kind));
   const { totals, withdrawn } = monthTotals(days);
   return [...totals.values()].map((total) => ({
     ...total,
@@ -238,11 +248,12 @@ export function readTotals(
     );
   const { dailyMs, monthlyMs } = horizons(nowMs);
   const keptFromMs = isDay ? dailyMs : monthlyMs;
-  const totals = partitionsOf(tx, MEASURES[measure])
+  const kind = MEASURES[measure];
+  const totals = partitionsOf(tx, kind)
     .flatMap((partition) =>
       isDay
-        ? ofDay(tx, partition, startMs)
-        : ofMonth(tx, partition, startMs, nowMs),
+        ? ofDay(tx, partition, startMs, kind)
+        : ofMonth(tx, partition, startMs, nowMs, kind),
     )
     .filter((total) => total.measure === measure && saysSomething(sight, total))
     .map((total) => withPurges(tx, total, startMs));

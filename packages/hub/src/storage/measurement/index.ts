@@ -25,6 +25,7 @@ import {
 } from "./charges.ts";
 import { purgeObject } from "./erased.ts";
 import { readHostMetrics } from "./host-metrics.ts";
+import { reconcileCycleTimes } from "./cycle-upkeep.ts";
 import { wrote } from "./model.ts";
 import { publishNextDay, publishNextMonth } from "./publish.ts";
 import { erasePurged } from "./purge.ts";
@@ -116,7 +117,7 @@ function upkeep(
 ) {
   const publishAndPurge = [publishNextDay, publishNextMonth, erasePurged];
   const scanCharges = chargeUpkeep();
-  const expire = [trimEvidence, expireTotals];
+  const expire = [trimEvidence, expireTotals, reconcileCycleTimes];
   return {
     /** The partitions that hold measurements. */
     measuredPartitions: (): string[] =>
