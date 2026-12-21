@@ -210,7 +210,11 @@ export function createIssueLister(options: IssueListerOptions): IssueLister {
         if (consumed < due.length)
           pending.set(repositoryId, due.slice(consumed));
         else pending.delete(repositoryId);
-        return { read, holdUntilAtMs: hold, short: ended };
+        return {
+          read,
+          holdUntilAtMs: hold,
+          ...(ended ? { short: true } : {}),
+        };
       };
       for (const captured of due) {
         if (read >= MAX_READS || signal.aborted) break;

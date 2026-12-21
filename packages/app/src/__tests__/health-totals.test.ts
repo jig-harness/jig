@@ -168,3 +168,47 @@ test("Health shows No evidence (never zero) when all days in window are empty", 
     view.fleet.dispose();
   }
 });
+
+test("day selection updates live detail in place and failed window switch clears stale chart", async () => {
+  const view = setup({
+    healthTotals: async (days) => {
+      if (days === 14) throw new Error("server unavailable");
+      return buildSeries(7, {
+        0: { merges: { kind: "measured", total: 2, count: 2, missing: 0 } },
+        1: { merges: { kind: "measured", total: 5, count: 5, missing: 0 } },
+      });
+    },
+  });
+  try {
+    await view.settled();
+    const barsBefore =
+      view.fleet.root.querySelectorAll<HTMLButtonElement>("button.health-bar");
+    const liveRegion = view.fleet.root.querySelector(".health-day-detail");
+    const dayBtn = barsBefore[5];
+    expect(dayBtn).toBeDefined();
+    expect(liveRegion).not.toBeNull();
+    dayBtn?.click();
+    // Same DOM nodes stay mounted so focus and aria-live announcements hold.
+    expect(view.fleet.root.querySelector(".health-day-detail")).toBe(
+      liveRegion,
+    );
+    expect(view.fleet.root.querySelectorAll("button.health-bar")[5]).toBe(
+      dayBtn,
+    );
+    expect(dayBtn?.getAttribute("aria-pressed")).toBe("true");
+    expect(liveRegion?.textContent).toContain("5 merged");
+
+    // Switching to 14d clears the 7d series and shows an error when 14d fails.
+    const btn14 = Array.from(
+      view.fleet.root.querySelectorAll<HTMLButtonElement>(
+        ".health-window button",
+      ),
+    ).find((b) => b.textContent === "14d");
+    btn14?.click();
+    await view.settled();
+    expect(view.fleet.root.querySelector(".health-bars")).toBeNull();
+    expect(view.text()).toContain("Daily totals unavailable.");
+  } finally {
+    view.fleet.dispose();
+  }
+});
