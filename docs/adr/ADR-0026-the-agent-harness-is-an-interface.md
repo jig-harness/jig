@@ -221,8 +221,9 @@ harness on a named user's own [eligible seat](../../GLOSSARY.md#personal-seat) i
 inference or sharing, pooling or reselling personal entitlements remains
 prohibited. The standalone harness runs Antigravity through its native
 adapter. The plugin's [pass registry](../../GLOSSARY.md#pass-registry) does
-not include that adapter. The dispatcher checks the seat, scope, host and
-version for [admission](../../GLOSSARY.md#antigravity-admission). Google sign-in stays
+not include that adapter. The dispatcher fixture checks the seat, scope,
+host and version for [admission](../../GLOSSARY.md#antigravity-admission).
+Google sign-in stays
 inside the native client's isolated user profile (`JIG_ANTIGRAVITY_HOME`),
 API-key, gateway, shared-account and personal-seat billing routes stay distinct
 with no silent fallback, and the rule that consumer Google OAuth logins never

@@ -3204,24 +3204,25 @@ make, use the entry's term instead.
 <a id="personal-seat"></a>
 
 - **Personal seat** (named seat, eligible seat) — the named user's own
-  Antigravity seat. Jig requires a grant that covers the attempt's deadline.
+  Antigravity seat. The dispatcher's admission fixture requires a grant
+  that covers the attempt's deadline.
   The **personal-seat billing route** assigns the run to that seat. API-key,
   gateway and shared-account routes stay distinct.
 
 <a id="attempt-ledger"></a>
 
-- **Attempt ledger** — the *dispatcher*'s record of the attempts it
-  admitted. It blocks duplicate launches and requires reconciliation when
-  an earlier attempt's outcome is uncertain. This ledger lives in memory
-  for fixtures and replay.
+- **Attempt ledger** — an in-memory record of the *dispatcher's* attempts,
+  used in fixtures and replay. Within one ledger instance it blocks
+  duplicate launches and requires reconciliation when an earlier attempt's
+  outcome is uncertain.
 
 <a id="antigravity-admission"></a>
 
-- **Antigravity admission** — the *dispatcher*'s record of one Antigravity
-  workload attempt on a [*personal seat*](#personal-seat), passed to the
-  harness in `JIG_ANTIGRAVITY_ADMISSION`. The harness refuses an order the
-  admission does not name. Not gc's [*Admission*](#admission), which is a
-  claim on one worktree in the *launch guard record*.
+- **Antigravity admission** — the *dispatcher* fixture's decision about one
+  workload attempt on a [*personal seat*](#personal-seat). The fixture
+  checks the request and its seat grant, and records the result in a receipt.
+  gc's [*Admission*](#admission) is a claim on a worktree in the *launch guard
+  record*.
 
 <a id="standalone-harness"></a>
 
