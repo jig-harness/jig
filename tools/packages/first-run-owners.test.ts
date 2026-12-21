@@ -17,7 +17,7 @@ import { hasUserManager } from "./dispatcher-host-fixture.ts";
 import { openFirstRun, REPO } from "./first-run-fixture.ts";
 import { type Forge, openForge } from "./first-run-forge.ts";
 import { skipsIsolation } from "./harness/isolated-host.ts";
-import { planAgent, USAGE_LINE } from "./harness/session.ts";
+import { agentLog, planAgent, USAGE_LINE } from "./harness/session.ts";
 import { FORGE_HOST, startSuite, type Suite } from "./harness/suite.ts";
 import {
   type Program,
@@ -337,6 +337,12 @@ test.skipIf(isSkipped)(
                     readFileSync(join(cwd, "state", file)).includes(token),
                   ),
                 ).toEqual([]);
+            // Its agent wrote down its whole environment.
+            const [begun] = agentLog(suite);
+            expect(begun).toMatchObject({ event: "started", env: {} });
+            const environment = JSON.stringify(begun);
+            for (const token of TOKENS_OF_OWNERS)
+              expect(environment.includes(token)).toBe(false);
             world.approve(proposal);
             // It starts again only once each owner's token is there.
             back(publisherFiles.first);
@@ -385,7 +391,7 @@ test.skipIf(isSkipped)(
           world.output(),
           stored,
           world.ghEnvironment(),
-          JSON.stringify(suite.model.asked),
+          JSON.stringify([agentLog(suite), suite.model.asked]),
         ].join("\n");
         for (const token of TOKENS_OF_OWNERS)
           expect(seen.includes(token)).toBe(false);
