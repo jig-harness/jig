@@ -22,6 +22,7 @@ const runner = (name: string, fields: Partial<Runner> = {}): Runner => ({
 test("startup reports Scout pickup refusal and repair warnings without blocking other models", () => {
   const runners = [
     runner("quick", { model: "claude-3-5-haiku-20241022" }),
+    runner("dated", { model: "claude-haiku-4-5-20251001" }),
     runner("fixer", { kind: "codex", model: "gpt-6-luna", stages: ["repair"] }),
     runner("go", {
       kind: "opencode",
@@ -72,6 +73,7 @@ test("startup reports Scout pickup refusal and repair warnings without blocking 
   );
   expect(seats.take()?.runner().name).toBe("other");
   expect(seats.take("quick")).toBeUndefined();
+  expect(seats.take("dated")).toBeUndefined();
   expect(seats.take("go")).toBeUndefined();
   expect(seats.take("fixer", { stage: "repair" })?.runner().name).toBe("fixer");
 });
