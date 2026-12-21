@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, spyOn, test } from "bun:test";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import type { GhTransport } from "../../modules/M10-environments-deploy/reference/external-preconditions/deadline.ts";
@@ -310,4 +310,120 @@ describe("the default pre-audit check", () => {
       ),
     ).toBe(true);
   });
+
+  // Each row lists the clock readings: the deadline is set at the first, the
+  // remaining budget read at the second and checked again at the third.
+  const VERIFIED = "0123456789abcdef0123456789abcdef01234567";
+  const REV_PARSE = "rev-parse --verify --quiet HEAD^{commit}";
+  const LS_TREE = `ls-tree --name-only ${VERIFIED} -- package.json`;
+  const exited = (stdout: string) =>
+    ({
+      exitCode: 0,
+      stdout: Buffer.from(stdout),
+    }) as ReturnType<typeof Bun.spawnSync>;
+  test.each([
+    {
+      name: "a quarter of the budget left",
+      clock: [0, 75.5, 75.5],
+      calls: [
+        [REV_PARSE, 100],
+        [LS_TREE, 24],
+      ],
+      found: true,
+    },
+    {
+      name: "exactly 1 ms left",
+      clock: [0, 99, 99],
+      calls: [
+        [REV_PARSE, 100],
+        [LS_TREE, 1],
+      ],
+      found: true,
+    },
+    {
+      name: "less than 1 ms left",
+      clock: [0, 99.5],
+      calls: [[REV_PARSE, 100]],
+      found: undefined,
+    },
+    {
+      name: "no budget left",
+      clock: [0, 100],
+      calls: [[REV_PARSE, 100]],
+      found: undefined,
+    },
+    {
+      name: "a tree read that returns after the deadline",
+      clock: [0, 75.5, 100.5],
+      calls: [
+        [REV_PARSE, 100],
+        [LS_TREE, 24],
+      ],
+      found: undefined,
+    },
+    {
+      name: "a tree read that times out",
+      clock: [0, 75.5, 75.5],
+      calls: [
+        [REV_PARSE, 100],
+        [LS_TREE, 24],
+      ],
+      treeTimesOut: true,
+      found: undefined,
+    },
+  ])(
+    "both Git reads share a timeout: $name",
+    ({ clock: readings, calls, treeTimesOut, found }) => {
+      const clock = spyOn(performance, "now");
+      for (const reading of readings) clock.mockReturnValueOnce(reading);
+      clock.mockImplementation(() => {
+        throw new Error("the clock was read more often than expected");
+      });
+      const spawn = spyOn(Bun, "spawnSync").mockImplementation(((
+        argv: string[],
+      ) => {
+        if (argv[3] === "rev-parse") return exited(`${VERIFIED}\n`);
+        if (treeTimesOut)
+          return {
+            exitCode: null,
+            exitedDueToTimeout: true,
+            stdout: Buffer.from(""),
+          } as unknown as ReturnType<typeof Bun.spawnSync>;
+        return exited("package.json\n");
+      }) as unknown as typeof Bun.spawnSync);
+      try {
+        const result = pathExistsAtRevision(
+          REPO_ROOT,
+          "HEAD",
+          "package.json",
+          100,
+        );
+        expect(
+          spawn.mock.calls.map(([argv, options]) => [
+            (argv as string[]).slice(3).join(" "),
+            options?.timeout,
+          ]),
+        ).toEqual(calls.map((call) => [...call]));
+        expect(result).toBe(found);
+      } finally {
+        spawn.mockRestore();
+        clock.mockRestore();
+      }
+    },
+  );
+
+  test.each([Number.NaN, Number.POSITIVE_INFINITY])(
+    "a timeout of %p reads nothing",
+    (timeoutMs) => {
+      const spawn = spyOn(Bun, "spawnSync");
+      try {
+        expect(
+          pathExistsAtRevision(REPO_ROOT, "HEAD", "package.json", timeoutMs),
+        ).toBe(undefined);
+        expect(spawn).not.toHaveBeenCalled();
+      } finally {
+        spawn.mockRestore();
+      }
+    },
+  );
 });
