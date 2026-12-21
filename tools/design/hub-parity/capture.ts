@@ -14,7 +14,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
+import { isAbsolute, join, relative, sep } from "node:path";
 import {
   isShipped,
   MARKETPLACE_FILES,
@@ -86,7 +86,8 @@ function git(repo: string, args: string[]): string {
 function install(repo: string, tag: string): { root: string; commit: string } {
   const commit = git(repo, ["rev-parse", "--verify", `${tag}^{commit}`]);
   const root = mkdtempSync(join(tmpdir(), "jig-hub-release-"));
-  if (!relative(repo, root).startsWith(".."))
+  const rel = relative(repo, root);
+  if (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
     throw new ReleaseCaptureError(
       `the install directory ${root} is inside the checkout`,
     );

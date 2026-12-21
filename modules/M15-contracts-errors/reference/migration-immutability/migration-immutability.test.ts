@@ -343,6 +343,26 @@ test("a directory outside the repository is not a pass", () => {
   );
 });
 
+test("a directory whose name begins with two dots is inside the repository", () => {
+  const root = scenario("dotted", {
+    base: [
+      { "/..db/0001_create_orders.sql": fixture("0001_create_orders.sql") },
+    ],
+    head: [{ "/..db/0001_create_orders.sql": "-- edited\n" }],
+  });
+  const result = run([
+    "--base",
+    "main",
+    "--head",
+    "feature",
+    "--repo",
+    root,
+    "..db",
+  ]);
+  expectSpawnExit(result, 1);
+  expect(findings(result.stderr.toString())).toHaveLength(1);
+});
+
 test("a reference that names no commit, or no merge base, is not a pass", () => {
   const root = scenario("refs", { base: [applied], head: [] });
   expectSpawnExit(

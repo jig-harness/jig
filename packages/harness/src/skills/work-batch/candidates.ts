@@ -334,7 +334,8 @@ export function normalizeRepoPath(input: string, root: string): string {
   let path = input.replace(/\\/g, "/");
   if (isAbsolute(input)) {
     const rel = relative(root, input).replace(/\\/g, "/");
-    path = rel.startsWith("..") || isAbsolute(rel) ? path : rel;
+    path =
+      rel === ".." || rel.startsWith("../") || isAbsolute(rel) ? path : rel;
   }
   return path.replace(/^(\.\/)+/, "").replace(/\/+$/, "");
 }

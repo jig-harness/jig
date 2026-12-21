@@ -76,7 +76,7 @@ import {
 } from "../../../../../plugin/shared/config-layers.ts";
 import { machineLayers } from "./lib/machine-layers.ts";
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { isAbsolute, join, normalize, relative } from "node:path";
+import { isAbsolute, join, normalize, relative, sep } from "node:path";
 import {
   consumerRoot,
   layeredConfig,
@@ -2157,12 +2157,14 @@ export async function configFit(opts: {
   offline: boolean;
   recordPath: string;
 }): Promise<FitReport> {
+  const inRoot = relative(opts.root, opts.file);
   const report: FitReport = {
     // Relative to the repository when inside it: a report is shared, and the
     // auditor's own folders are not part of it.
-    file: relative(opts.root, opts.file).startsWith("..")
-      ? opts.file
-      : relative(opts.root, opts.file),
+    file:
+      inRoot === ".." || inRoot.startsWith(`..${sep}`) || isAbsolute(inRoot)
+        ? opts.file
+        : inRoot,
     configured: existsSync(opts.file),
     forge: opts.offline ? "offline" : "unchecked",
     facts: {},

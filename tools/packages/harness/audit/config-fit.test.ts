@@ -13,6 +13,7 @@ import { spawnSync } from "../../../../plugin/shared/guarded-git-spawn.ts";
 import { load } from "../../../../plugin/shared/yaml.ts";
 import {
   commandProblems,
+  configFit,
   NOTHING_TO_SUGGEST,
 } from "../../../../packages/harness/src/skills/audit/config-fit.ts";
 import {
@@ -307,6 +308,22 @@ describe("command lines", () => {
 });
 
 describe("the configuration file", () => {
+  test("the report names a file inside the repository relatively, a folder beginning with two dots included", async () => {
+    const dir = repo({ "README.md": "# r\n" });
+    const at = (file: string) =>
+      configFit({
+        root: dir,
+        file,
+        offline: true,
+        recordPath: join(dir, "record.json"),
+      }).then((report) => report.file);
+    expect(await at(join(dir, "..config/jig.yaml"))).toBe(
+      join("..config", "jig.yaml"),
+    );
+    const outside = join(dir, "..", "jig.yaml");
+    expect(await at(outside)).toBe(outside);
+  });
+
   test("no file is reported, and the repository's shape suggests a gate command", () => {
     const { code, report } = fit({
       "package.json": '{"scripts":{"check":"tsc"}}',

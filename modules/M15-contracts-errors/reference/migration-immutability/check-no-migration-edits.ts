@@ -251,7 +251,7 @@ function relativeDir(repo: Repository, dir: string): string {
     isAbsolute(dir) ? dir : resolve(realPath(repo.root), dir),
   );
   const rel = relative(top, full).replaceAll("\\", "/");
-  if (rel === "" || rel.startsWith("..") || isAbsolute(rel))
+  if (rel === "" || rel === ".." || rel.startsWith("../") || isAbsolute(rel))
     throw new InputError(
       `the migrations directory is not inside the repository: ${dir}`,
     );

@@ -13,7 +13,7 @@
 
 import { accessSync, constants, existsSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, isAbsolute, join, relative, resolve } from "node:path";
+import { delimiter, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { swallow } from "../errors.ts";
 import { currentMs } from "../time.ts";
 import {
@@ -69,7 +69,10 @@ export function resetDirectFetchAuthCache(): void {
 
 function isWithinDir(filePath: string, root: string): boolean {
   const rel = relative(resolve(root), resolve(filePath));
-  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+  return (
+    rel === "" ||
+    (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
+  );
 }
 
 function isFakeGhPath(ghPath: string | null, env: Env): boolean {

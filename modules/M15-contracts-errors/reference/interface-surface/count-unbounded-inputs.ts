@@ -878,7 +878,7 @@ export function contractAtBase(
     isAbsolute(contract) ? contract : resolve(repo, contract),
   );
   const path = relative(realpathSync.native(top), full).replaceAll("\\", "/");
-  if (path.startsWith("..") || isAbsolute(path))
+  if (path === ".." || path.startsWith("../") || isAbsolute(path))
     throw new InputError(
       `the contract lies outside the repository: ${contract}`,
     );
