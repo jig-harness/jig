@@ -44,6 +44,7 @@ import {
   retrySlotObstacle,
 } from "./retry.ts";
 import { settlementOf } from "./pull-settlement.ts";
+import { coveredByTakeover } from "./pull-takeover.ts";
 import { offerEvidenceMatches, pickupBlocked } from "./source-reads.ts";
 import {
   blockingControls,
@@ -183,6 +184,7 @@ function obstacle(
     ),
   );
   if (open || held) return refuse("already-claimed");
+  if (coveredByTakeover(tx, workId)) return refuse("already-published");
   if (hasRetrySlot(tx, workId)) {
     const publication = retryPublicationObstacle(tx, workId);
     if (publication) return refuse(publication.code);

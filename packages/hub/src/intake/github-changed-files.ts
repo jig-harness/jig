@@ -8,7 +8,7 @@ import { commitSha } from "./values.ts";
 
 export const COMPARE_OPERATION = "JigCompareFiles";
 export const TREE_OPERATION = "JigComparisonTree";
-type Inventory = NonNullable<PullReadinessFacts["changedFiles"]>;
+export type ChangedFiles = NonNullable<PullReadinessFacts["changedFiles"]>;
 const FILE_LIMIT = 300;
 
 export interface Comparison {
@@ -77,7 +77,7 @@ export function changedFiles(answer: unknown, comparison: Comparison) {
   const complete = files.filter((file) => file !== undefined);
   if (new Set(complete.map(({ path }) => path)).size !== complete.length)
     return null;
-  const inventory: Inventory = {
+  const inventory: ChangedFiles = {
     baseSha,
     headSha,
     files: complete.map(({ status: _status, ...file }) => file),
@@ -164,4 +164,18 @@ export function regularPaths(
       );
     })
     .map(({ path }) => path);
+}
+
+/** Keep a bounded set of verified comparisons between immutable commits. */
+export function rememberComparison(
+  comparisons: Map<string, ChangedFiles>,
+  key: string,
+  inventory: ChangedFiles,
+) {
+  comparisons.delete(key);
+  if (comparisons.size >= 500) {
+    const oldest = comparisons.keys().next();
+    if (!oldest.done) comparisons.delete(oldest.value);
+  }
+  comparisons.set(key, inventory);
 }

@@ -1,6 +1,6 @@
 // Scope: what the database knows of the repair rounds of one pull request that
-// the Hub's own work opened. A round is an attempt on the pull request itself,
-// so its attempt number is the number of the round.
+// the Hub's own work opened or that an owner handed over. A round is an attempt
+// on the pull request itself, so its attempt number is the number of the round.
 import type { ReviewPoint } from "../core/pull-readiness.ts";
 import {
   type DriveRound,
@@ -16,8 +16,10 @@ import { blockingControls } from "./controls-in-force.ts";
 import { holdsWork } from "./lapse.ts";
 import { madeEffect, matchesOpeningBase, opensPull } from "./publication.ts";
 import { pullJudgment, readinessFacts } from "./pull-readiness.ts";
+import { earlierLineHold, takeoverOfWork } from "./pull-takeover.ts";
 import { canonicalJson, parseStoredJson } from "./records.ts";
 import { sourceItemOperations } from "./source-items.ts";
+import type { SourceItemView } from "./source-model.ts";
 import { sourceItemOf } from "./work-id.ts";
 
 /** An effect that may still act, or whose end only a person can say. */
@@ -66,8 +68,11 @@ function answeredPoints(
   );
 }
 
-/** The work whose effect opened this pull request, and the branch it used. */
+/** The work behind this pull request, and the branches it was opened or taken
+ * over with. */
 function openings(db: Queries, workId: string) {
+  const taken = takeoverOfWork(db, workId);
+  if (taken) return [{ ...taken, work_id: taken.issue }];
   return db.all<{
     work_id: string;
     repo: string;
@@ -130,7 +135,7 @@ function managedComparison(
 }
 
 /** Where the rounds of a pull request stand, or undefined when it is not one
- * that this Hub's work opened. */
+ * that this Hub looks after. */
 export function roundState(db: Queries, workId: string, nowMs: number) {
   const ref = sourceItemOf(workId);
   if (!ref || !workId.startsWith("pull:")) return undefined;
@@ -160,6 +165,7 @@ export function roundState(db: Queries, workId: string, nowMs: number) {
     held:
       isHeld(db, workId, nowMs) ||
       (judgment?.reasons.includes("hold") ?? false),
+    elsewhere: heldElsewhere(db, workId, item, nowMs, false),
     working: !!first(
       db,
       sql`SELECT 1 FROM attempt WHERE ${among} AND terminal IS NULL`,
@@ -205,6 +211,20 @@ export interface RoundView {
     readonly task: DriveRound["task"];
     readonly number: number;
   };
+}
+
+/** Whether the earlier line keeps the Hub from a pull request that was taken
+ * over. Its own ones carry no record of that line. */
+function heldElsewhere(
+  db: Queries,
+  workId: string,
+  item: SourceItemView,
+  nowMs: number,
+  mayBeOlder: boolean,
+): boolean {
+  if (!takeoverOfWork(db, workId)) return false;
+  const facts = readinessFacts(db, item, nowMs, mayBeOlder);
+  return !!facts && !!earlierLineHold(facts, item.labels, nowMs);
 }
 
 /** Whether an offered round is still exactly the next one. */
@@ -263,14 +283,23 @@ export function roundRuns(
   return !readiness || !repairedItself(round, readiness);
 }
 
-/** Whether the pull request carries a label that holds it. The round waits then,
- * as it does for a hold in Work, and goes on once the label is gone. */
-export function roundHeld(db: Queries, workId: string): boolean {
+/** Whether the pull request carries a label that holds it, or the earlier line
+ * works on it. The round waits then, as it does for a hold in Work, and goes on
+ * once that is over. Without a clock a drive of that line does not end. */
+export function roundHeld(
+  db: Queries,
+  workId: string,
+  nowMs?: number,
+): boolean {
   const ref = sourceItemOf(workId);
   const item =
     ref && sourceItemOperations(db).sourceItem(ref.partition, ref.item);
-  const policy = item && readinessFacts(db, item, 0, true)?.policy;
-  return !!policy?.holdLabels.some((label) => item?.labels.includes(label));
+  if (!item) return false;
+  const policy = readinessFacts(db, item, 0, true)?.policy;
+  return (
+    !!policy?.holdLabels.some((label) => item.labels.includes(label)) ||
+    heldElsewhere(db, workId, item, nowMs ?? 0, true)
+  );
 }
 
 export interface RunningRound {

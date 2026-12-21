@@ -130,7 +130,7 @@ export function hostFeed(options: HubIdentityOptions) {
     const enrollment = enrolled(request);
     const { hostId, boot, grantRevision, grantExpiresAtMs } = enrollment;
     // Who asks is there, and may be chosen for the next offer.
-    hub.feedAsked(hostId);
+    hub.feedAsked(hostId, message.payload.takenOverPulls === true);
     const {
       after,
       publicationAfter = 0,

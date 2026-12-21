@@ -78,6 +78,9 @@ export function hostHub(state: EnrollmentState, clock: HostClock) {
   const client = createHubClient(opened, clock, opened.recoveryEpoch);
   let { incarnation } = opened;
   let publicationEvents = false;
+  /** Whether the hub reads that this host carries on pull requests which were
+   * handed over. One that does not is asked again once it was away. */
+  let takesOver = true;
   let capacityReports = false;
 
   // The key is read each time, because a rotation replaces it. The process is
@@ -113,18 +116,30 @@ export function hostHub(state: EnrollmentState, clock: HostClock) {
       cursor: string | null,
       signal: AbortSignal,
     ): Promise<HostBatchReply["payload"]> {
-      const { payload } = await ask(
-        "/v1/feed",
-        "host.feed",
-        {
-          cursor,
-          waitMs: FEED_WAIT_MS,
-          ...(publicationEvents ? { publicationEvents: true } : {}),
-        },
-        isHostBatchReply,
-        { deadlineMs: FEED_DEADLINE_MS, signal },
-      );
-      return payload;
+      const poll = () =>
+        ask(
+          "/v1/feed",
+          "host.feed",
+          {
+            cursor,
+            waitMs: FEED_WAIT_MS,
+            ...(publicationEvents ? { publicationEvents: true } : {}),
+            ...(takesOver ? { takenOverPulls: true } : {}),
+          },
+          isHostBatchReply,
+          { deadlineMs: FEED_DEADLINE_MS, signal },
+        );
+      try {
+        return (await poll()).payload;
+      } catch (error) {
+        const isOlder =
+          takesOver &&
+          error instanceof HubRefusal &&
+          error.code === "invalid-request";
+        takesOver = !isOlder;
+        if (!isOlder) throw error;
+      }
+      return (await poll()).payload;
     },
 
     async status(

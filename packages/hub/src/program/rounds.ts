@@ -46,7 +46,12 @@ async function offerRounds(
     for (const workId of due)
       await offerToHost(
         options,
-        { repo, workId, prefer: storage.lastHostOf(workId) },
+        {
+          repo,
+          workId,
+          prefer: storage.lastHostOf(workId),
+          takenOver: storage.isTakenOver(workId),
+        },
         ({ hostId, boot, grantRevision }, lifetimeMs) =>
           storage.offerRound({
             workId,

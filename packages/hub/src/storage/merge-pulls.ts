@@ -2,7 +2,7 @@ import type { MergeCheckSummary, MergeControl } from "@jig/protocol/contract";
 import { withWorkControls } from "../core/pull-readiness.ts";
 import type { ViewerAccess } from "../core/viewer/ports.ts";
 import { evaluateMergeControls } from "../work/merge-controls.ts";
-import { openedPulls } from "./publication.ts";
+import { managedPulls } from "./publication.ts";
 import type { Queries } from "./connection.ts";
 import {
   readEnrollments,
@@ -129,7 +129,7 @@ function originsOf(
   return [
     ...new Set([
       ...linked,
-      ...openedPulls(db, pull.item).map(({ workId }) => workId),
+      ...managedPulls(db, pull.item).map(({ workId }) => workId),
     ]),
   ].flatMap((workId) => items.workItem(workId, ids) ?? []);
 }

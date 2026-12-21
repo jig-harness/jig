@@ -1625,7 +1625,7 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "4c97ad1852ebc73211400cc8375be1cd677dd81912d6af06d615d0a0f1cb5d01",
+      "specSha256": "538cb10500d55301a36b027a65ae7f24a073da062582ecb365667adb30ec9d91",
       "disposition": "modeled",
       "rules": [
         "instance-boundary",
@@ -1633,7 +1633,7 @@
         "decisions",
         "source-intake"
       ],
-      "unchangedReason": "The approval event uses an independent cursor and leaves offer ordering and grant fencing unchanged."
+      "unchangedReason": "A host states that it takes work on pull requests that Jig did not open. This narrows which hosts an offer goes to. Offer ordering and grant fencing stay the same."
     },
     {
       "id": "OP-HOST-02",

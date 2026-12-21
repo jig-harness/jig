@@ -73,6 +73,7 @@ const open: RoundFacts = {
   isOpen: true,
   isDraft: true,
   held: false,
+  elsewhere: false,
   working: false,
   unsettled: false,
   readiness: readiness([check("failed")]),

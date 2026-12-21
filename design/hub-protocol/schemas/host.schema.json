@@ -67,6 +67,10 @@
               "type": "integer",
               "minimum": 0,
               "maximum": 64
+            },
+            "takenOver": {
+              "const": true,
+              "type": "boolean"
             }
           }
         },
@@ -99,6 +103,10 @@
             },
             "issueWorkId": {
               "$ref": "common.schema.json#/$defs/subjectId"
+            },
+            "takenOver": {
+              "const": true,
+              "type": "boolean"
             }
           }
         }
@@ -1306,6 +1314,10 @@
               "$ref": "common.schema.json#/$defs/nullableCursorToken"
             },
             "publicationEvents": {
+              "const": true,
+              "type": "boolean"
+            },
+            "takenOverPulls": {
               "const": true,
               "type": "boolean"
             },

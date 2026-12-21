@@ -2,10 +2,12 @@
 // which repository this is, whether a branch has a pull request, and opening
 // one as a draft. A redirect is never followed, so a renamed repository is refused.
 import { withoutHubMark } from "@jig/protocol/hub-mark";
+import { type EarlierLine, earlierLineOf } from "@jig/protocol/earlier-line";
 import { PublicationProblem, Unanswered } from "./problem.ts";
 
 const ANSWER_BYTES = 4 << 20;
 const DEADLINE_MS = 20_000;
+const COMMENTS = 100;
 
 type Json = Readonly<Record<string, unknown>>;
 
@@ -205,6 +207,21 @@ export function githubForge(api: string, repo: string, token: () => string) {
     /** The pull request of this branch, whatever its state. */
     find,
     create,
+
+    /** What the earlier dispatcher line has recorded on a pull request by now. */
+    async earlierLine(prNumber: number): Promise<EarlierLine> {
+      const bodies: string[] = [];
+      for (let page = 1; ; page += 1) {
+        const shown = readable(
+          await ask(
+            `/issues/${prNumber}/comments?per_page=${COMMENTS}&page=${page}`,
+          ),
+        );
+        if (!Array.isArray(shown)) throw new Unanswered("GitHub sent no list");
+        bodies.push(...shown.map((one) => String(object(one).body ?? "")));
+        if (shown.length < COMMENTS) return earlierLineOf(bodies);
+      }
+    },
 
     async roundComparison(prNumber: number, signal?: AbortSignal) {
       const { state, base, head } = object(

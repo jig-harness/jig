@@ -18,13 +18,8 @@ import {
   nextEvaluation,
   type PendingOffer,
 } from "./offers.ts";
-import {
-  openedPullEffect,
-  openedPullNumber,
-  openingBase,
-  openedPulls,
-  opensPullInRepo,
-} from "./publication.ts";
+import { managedNumbers, managedPulls, openingBase } from "./publication.ts";
+import { takeoverOf } from "./pull-takeover.ts";
 import {
   canonicalJson,
   type CheckedHost,
@@ -113,6 +108,7 @@ function decide(
   );
   if (!stored.ok) return stored;
   const baseBranch = openingBase(tx, ref);
+  const isTaken = takeoverOf(tx, ref) !== undefined;
   // An earlier follow-up spent the slot. How many there are is decided above.
   tx.run(
     sql`UPDATE work_order SET remaining=1 WHERE p='work' AND work_id=${workId}`,
@@ -128,7 +124,10 @@ function decide(
       mergeSha,
       ...(baseBranch === undefined ? {} : { baseBranch }),
       owedArms: [...FOLLOWUP_ARMS],
-      ...(issue.startsWith("issue:github.com:") ? {} : { issueWorkId: issue }),
+      ...(isTaken || !issue.startsWith("issue:github.com:")
+        ? { issueWorkId: issue }
+        : {}),
+      ...(isTaken ? { takenOver: true } : {}),
     },
     evidenceRevision,
     evaluationGeneration: evaluation,
@@ -164,7 +163,7 @@ export function followupOfferOperations(
           workId,
           Number(open.attempt_no),
         );
-        const [opened] = openedPulls(read, ref);
+        const [opened] = managedPulls(read, ref);
         return (
           followup &&
           opened && {
@@ -185,10 +184,7 @@ export function followupOfferOperations(
       return readQuery(() => {
         const nowMs = now();
         return read
-          .all<{ number: string }>(
-            sql`SELECT DISTINCT ${openedPullNumber} AS number FROM effect AS e
-              WHERE ${openedPullEffect} AND ${opensPullInRepo(forgeId, repositoryId)}`,
-          )
+          .all<{ number: string }>(managedNumbers(forgeId, repositoryId))
           .map(({ number }) => `pull:${forgeId}:${repositoryId}:${number}`)
           .filter(
             (workId) =>
