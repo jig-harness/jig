@@ -504,11 +504,25 @@ describe("readFiles", () => {
     const base = repo.commit("one");
     const blob = repo.git("rev-parse", "HEAD:dir/file");
     repo.git("update-index", "--add", "--cacheinfo", `160000,${base},module`);
+    repo.git(
+      "update-index",
+      "--add",
+      "--cacheinfo",
+      `160000,${base},nested/module`,
+    );
     repo.git("update-index", "--add", "--cacheinfo", `120000,${blob},link`);
     const tree = repo.git("write-tree");
     const head = repo.git("commit-tree", tree, "-p", base, "-m", "two");
     const history = await open(repo.gitDir, { base, head });
-    const names = ["dir/file", "large", "link", "module", "module/x", "dir"];
+    const names = [
+      "dir/file",
+      "large",
+      "link",
+      "module",
+      "module/x",
+      "nested/module/subdir/file",
+      "dir",
+    ];
     const got = await history.readFiles("head", [...names, "none"], {
       each: 100,
       together: 100,
@@ -524,6 +538,7 @@ describe("readFiles", () => {
       ["link", "unreadable"],
       ["module", "unreadable"],
       ["module/x", "unreadable"],
+      ["nested/module/subdir/file", "unreadable"],
       ["dir", "unreadable"],
       ["none", "not-found"],
     ]);
@@ -779,8 +794,11 @@ describe("close", () => {
   });
 });
 
-/** Open and read `shared` in another process started with `env`, whose every git command is `program`. */
-function inAnotherProcess(env: Record<string, string>): unknown {
+/** Open and read `shared` in another process with its own environment. */
+function inAnotherProcess(
+  env: Record<string, string>,
+  paths?: readonly string[],
+): unknown {
   const script = `
     import { openHistory } from ${JSON.stringify(join(import.meta.dir, "history.ts"))};
     const got = await openHistory(${JSON.stringify({
@@ -789,12 +807,28 @@ function inAnotherProcess(env: Record<string, string>): unknown {
       base: shared.base,
       head: shared.head,
     })});
-    const changes = got.ok ? await got.value.changedPaths() : null;
-    const file = got.ok ? await got.value.readFile("head", "kept.txt", 100) : null;
-    if (got.ok) got.value.close();
-    console.log(JSON.stringify(got.ok
-      ? { version: got.value.gitVersion, changes, kept: file.ok && new TextDecoder().decode(file.value.bytes) }
-      : { code: got.failure.code, reason: got.failure.reason }));
+    const paths = ${JSON.stringify(paths)};
+    if (!got.ok) {
+      console.log(JSON.stringify({ code: got.failure.code, reason: got.failure.reason }));
+    } else {
+      const history = got.value;
+      try {
+        if (paths) {
+          const files = await history.readFiles("head", paths, { each: 100, together: 100 });
+          console.log(JSON.stringify(files.ok && [...files.value].map(
+            ([path, file]) => [path, file.ok ? "read" : file.failure.code],
+          )));
+        } else {
+          const changes = await history.changedPaths();
+          const file = await history.readFile("head", "kept.txt", 100);
+          console.log(JSON.stringify({
+            version: history.gitVersion, changes, kept: file.ok && new TextDecoder().decode(file.value.bytes),
+          }));
+        }
+      } finally {
+        history.close();
+      }
+    }
   `;
   const dir = scratch("procedures-process");
   writeFileSync(join(dir, "read.ts"), script);
@@ -824,6 +858,25 @@ describe.skipIf(
     chmodSync(join(dir, "git"), 0o755);
     return { PATH: `${dir}:${GIT_ENV.PATH}`, dir };
   }
+
+  it("batches lookups of missing paths and their parents", () => {
+    const fake = fakeGit(
+      `for arg; do
+        if [ "$arg" = ls-tree ]; then
+          printf 'lookup\\n' >> "$(dirname "$0")/lookups"
+          break
+        fi
+      done
+      exec "$REAL" "$@"`,
+    );
+    const paths = Array.from({ length: 70 }, (_, i) => `docs/absent/${i}.txt`);
+    expect(inAnotherProcess({ PATH: fake.PATH }, paths)).toEqual(
+      paths.map((path) => [path, "not-found"]),
+    );
+    expect(
+      readFileSync(join(fake.dir, "lookups"), "utf8").trim().split("\n"),
+    ).toHaveLength(3);
+  });
 
   it("holds only what it names, whatever this process inherited", () => {
     const fake = fakeGit(
