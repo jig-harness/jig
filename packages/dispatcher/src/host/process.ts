@@ -117,8 +117,11 @@ export function limitAgents(
       throw error;
     }
     limited = { root, limits };
+    // Every step of an attempt's group is tried now, before one needs it.
+    openGroup("limits")?.discard();
     log("agent-limits", limits);
   } catch (error) {
+    limited = undefined;
     log("agent-limits-unavailable", { reason: String(error) });
   }
 }
@@ -140,6 +143,8 @@ export interface Group {
   readonly limitMet: () => "memory" | "tasks" | undefined;
   /** The command that runs `program` in this group from its first moment. */
   readonly within: (program: string, args: readonly string[]) => string[];
+  /** Remove it while nothing runs in it. */
+  readonly discard: () => void;
   /** Make sure that nothing is left in it, by force if it must be. */
   readonly clear: (clock: HostClock) => Promise<void>;
 }
@@ -182,11 +187,16 @@ export function openGroup(name: string): Group | undefined {
       await clock.sleep(100);
     return isEmpty();
   }
+  const discard = () => {
+    for (const group of [agent, harness, at])
+      if (group && existsSync(group)) rmdirSync(group);
+  };
   const counted = (group: string, file: string, line: RegExp) =>
     existsSync(join(group, file)) &&
     line.test(readFileSync(join(group, file), "utf8"));
   return {
     ...(agent ? { agentPath: agent } : {}),
+    discard,
     limitMet() {
       if (!agent || !existsSync(at)) return undefined;
       const groups = [agent, at];
@@ -213,8 +223,7 @@ export function openGroup(name: string): Group | undefined {
         if (!(await emptyWithin(KILLED_MS, clock)))
           throw new StillRunning("A process of the attempt cannot be killed");
       }
-      for (const group of [agent, harness, at])
-        if (group && existsSync(group)) rmdirSync(group);
+      discard();
     },
   };
 }

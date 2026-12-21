@@ -5,7 +5,9 @@ import { registerPackageTestUnit } from "./package-test-units.ts";
 
 const probe = new URL("./dispatcher-agent-limits-probe.ts", import.meta.url);
 
-test.skipIf(!hasUserManager).each(["memory", "tasks", "unset", "blocked"])(
+test
+  .skipIf(!hasUserManager)
+  .each(["memory", "tasks", "unset", "blocked", "refused"])(
   "runs an agent in a real unit and removes only its group (limit: %s)",
   (resource) => {
     const unit = `jig-host-test-${crypto.randomUUID()}`;
