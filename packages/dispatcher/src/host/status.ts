@@ -28,6 +28,7 @@ export function statusReport(
   const waits = new Map<string, number>();
   let hasNews = false;
   let seq = 0;
+  let legacyReported = false;
   let sending: Promise<void> | undefined;
 
   function sample(): Sample {
@@ -69,7 +70,10 @@ export function statusReport(
     while (hasNews && !ending.aborted) {
       hasNews = false;
       try {
-        await hub.status(sample());
+        if ((await hub.status(sample())) === "legacy" && !legacyReported) {
+          legacyReported = true;
+          log("account-budgets-refused");
+        }
       } catch (error) {
         if (!mayAnswerLater(error)) {
           // The work goes on without it. The feed says if this host may not.

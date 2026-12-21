@@ -28,7 +28,10 @@ export function accountBudgets(runners: readonly Runner[]) {
       )
         return;
       const observed = activeWindows(look.windows, nowMs);
-      if (observed.length === 0) return;
+      if (observed.length === 0) {
+        reads.delete(runner);
+        return;
+      }
       const windows = windowNames.flatMap((name) => {
         const window = observed.find((entry) => entry.name === name);
         const reservePercent = runner.reserve?.[name] ?? null;

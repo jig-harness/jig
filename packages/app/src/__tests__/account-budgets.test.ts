@@ -50,6 +50,42 @@ test("Accounts order real figures ahead of unknowns and disclose reserves on ope
     detail.open = true;
     expect(detail.textContent).toContain("10% reserved");
     expect(detail.textContent).toContain("Shared account");
+    rows[0]?.focus();
+    view.change(
+      {},
+      {
+        accounts: [
+          gateway,
+          {
+            ...subscription,
+            windows: [
+              {
+                name: "short",
+                usedPercent: 0,
+                reservePercent: 10,
+                resetsAtMs: Number.MAX_SAFE_INTEGER,
+              },
+            ],
+          },
+          {
+            ...gateway,
+            name: "Other",
+            windows: [
+              {
+                name: "short",
+                usedPercent: 99,
+                reservePercent: null,
+                resetsAtMs: NOW + 1000,
+              },
+            ],
+          },
+        ],
+      },
+    );
+    const retained =
+      view.fleet.root.querySelector<HTMLDetailsElement>("details[open]");
+    expect(retained?.textContent).toContain("Team Claude");
+    expect(retained?.textContent).toContain("Reset unknown");
   } finally {
     view.fleet.dispose();
   }

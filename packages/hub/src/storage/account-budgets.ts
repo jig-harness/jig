@@ -17,7 +17,12 @@ function accountReport(read: Queries, hostId: string, boot: string) {
   );
   if (!row) return undefined;
   const { payload } = parseStoredJson(row.details) as { payload: Status };
-  if (!payload.accountBudgets && !payload.quotaWaits) return undefined;
+  if (
+    !payload.accountBudgets &&
+    !payload.quotaWaits &&
+    payload.quotaBlockedUntilMs === undefined
+  )
+    return undefined;
   return {
     hostId,
     reportedAtMs: storedInteger(row.observed_ms, "quota report time"),
@@ -44,9 +49,7 @@ export function accountBudgetOperations(read: Queries) {
       return readQuery(() =>
         read
           .all<{ work_id: string }>(sql`
-        SELECT work_id FROM work_order w WHERE w.p='work' AND EXISTS (
-          SELECT 1 FROM json_each(json_extract(w.eligibility,'$.waiting.reasons'))
-          WHERE json_extract(value,'$.code')='capacity-limit')
+        SELECT work_id FROM work_order WHERE p='work' AND json_extract(eligibility,'$.waitingForHost')=1
         LIMIT 2000`)
           .map(({ work_id }) => work_id),
       );

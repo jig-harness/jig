@@ -58,7 +58,8 @@ test("the Hub shows one shared budget, keeps unknowns, and excludes account data
       }),
     )();
 
-  expect((await tell(first, [shared, unknown])).status).toBe(200);
+  const sameName = { ...unknown, limitUntilMs: nowMs + 7_200_000 };
+  expect((await tell(first, [shared, unknown, sameName])).status).toBe(200);
   expect((await tell(second, [shared])).status).toBe(200);
   expect(
     (await tell(first, [{ ...unknown, token: "secret-field" }], 2)).status,
@@ -80,7 +81,7 @@ test("the Hub shows one shared budget, keeps unknowns, and excludes account data
   await allow("all");
   expect(await read()).toMatchObject({
     status: 200,
-    payload: { health: { accounts: [shared, unknown] } },
+    payload: { health: { accounts: [shared, unknown, sameName] } },
   });
   await allow("none");
   const narrow = await read();
@@ -102,6 +103,7 @@ test("only viewers of waiting work get its recovery time, without an account nam
         ISSUE,
         ISSUE,
         JSON.stringify({
+          waitingForHost: true,
           waiting: { status: "waiting", reasons: [{ code: "capacity-limit" }] },
         }),
       ],
@@ -146,6 +148,22 @@ test("only viewers of waiting work get its recovery time, without an account nam
     payload: { health: { capacityWaitUntilMs: untilMs } },
   });
   expect(JSON.stringify(shown.payload)).not.toContain("Team Claude");
+
+  storeWork(hub, (db) =>
+    db.run(
+      "UPDATE work_order SET eligibility=json_remove(eligibility,'$.waitingForHost') WHERE work_id=?",
+      [ISSUE],
+    ),
+  );
+  expect(JSON.stringify((await read()).payload)).not.toContain(
+    "capacityWaitUntilMs",
+  );
+  storeWork(hub, (db) =>
+    db.run(
+      "UPDATE work_order SET eligibility=json_set(eligibility,'$.waitingForHost',1) WHERE work_id=?",
+      [ISSUE],
+    ),
+  );
 
   await hub.admin.allowViewer({ ...terms, repositories: ["sample/secrets"] });
   expect(JSON.stringify((await read()).payload)).not.toContain(

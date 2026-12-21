@@ -88,6 +88,7 @@ test("Relay shows account budgets at desktop and phone widths, with keyboard dis
         ISSUE,
         ISSUE,
         JSON.stringify({
+          waitingForHost: true,
           waiting: { status: "waiting", reasons: [{ code: "capacity-limit" }] },
         }),
       ],

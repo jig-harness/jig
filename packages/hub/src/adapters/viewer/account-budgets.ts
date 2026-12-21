@@ -28,12 +28,10 @@ function budgets(
   const selected = new Map<string, AccountBudget>();
   for (const { hostId, accounts } of reports) {
     if (!visibleHostIds.includes(hostId)) continue;
-    for (const account of accounts) {
-      const key = JSON.stringify([
-        account.provider,
-        account.name,
-        account.shared ? null : hostId,
-      ]);
+    for (const [index, account] of accounts.entries()) {
+      const key = account.shared
+        ? JSON.stringify([account.provider, account.name])
+        : JSON.stringify([hostId, index]);
       const prior = selected.get(key);
       const newest =
         (account.readAtMs ?? 0) > (prior?.readAtMs ?? 0) || !prior
@@ -83,10 +81,10 @@ function visibleWait(
         : [],
     ),
   );
-  const eligible = blocked.size
-    ? grantedHosts(storage.enrollments(), nowMs)
-    : [];
-  const unoffered = blocked.size ? storage.evaluatedCapacityWaits() : [];
+  const eligible = grantedHosts(storage.enrollments(), nowMs);
+  const unoffered = new Set(
+    blocked.size ? storage.evaluatedCapacityWaits() : [],
+  );
   let earliest: number | undefined;
 
   for (const workId of new Set([...waits.keys(), ...unoffered])) {
@@ -94,19 +92,21 @@ function visibleWait(
     if (!work?.open || work.controls.length || work.attempt?.terminal === null)
       continue;
     const offers = storage.pendingOfferHosts(workId, nowMs);
+    if (offers.length === 0 && !unoffered.has(workId)) continue;
     const repo = repositories.find(
       ({ repositoryId }) => repositoryId === work.item.repositoryId,
     )?.repoId;
-    const hosts = offers.length
-      ? offers
-      : eligible
-          .filter(
-            ({ scope }) =>
-              repo !== undefined && scope.repositories.includes(repo),
-          )
-          .map(({ hostId }) => hostId);
-    if (hosts.length === 0) continue;
-    const times = hosts.map(
+    const hosts = new Set([
+      ...offers,
+      ...eligible
+        .filter(
+          ({ scope }) =>
+            repo !== undefined && scope.repositories.includes(repo),
+        )
+        .map(({ hostId }) => hostId),
+    ]);
+    if (!hosts.size) continue;
+    const times = [...hosts].map(
       (host) => waits.get(workId)?.get(host) ?? blocked.get(host),
     );
     if (times.some((until) => until === undefined)) continue;

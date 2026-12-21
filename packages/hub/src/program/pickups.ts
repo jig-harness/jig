@@ -74,10 +74,16 @@ function keptOf(
   item: Parameters<typeof keptPickup>[1],
   wait: Parameters<typeof keptPickup>[2],
   base: ManagedBase | string | undefined,
+  waitingForHost: boolean,
 ) {
   if (!candidate) return [];
   const refusal = typeof base === "string" ? base : undefined;
-  return [keptPickup(candidate.issue, item, wait, refusal)];
+  const kept = keptPickup(candidate.issue, item, wait, refusal);
+  return [
+    waitingForHost
+      ? { ...kept, record: { ...kept.record, waitingForHost: true as const } }
+      : kept,
+  ];
 }
 
 /** Whether a verified tracker binding pins the configured target repository by stable ID. */
@@ -366,6 +372,7 @@ export function createPickups(options: PickupOptions) {
     );
     const offered: string[] = [];
     const waiting = [...decision.waiting];
+    const withoutServingHost = new Set<string>();
     const unusable = new Map<string, ManagedBase | string | undefined>();
     let failed = false;
     for (const offer of result.offers) {
@@ -382,8 +389,10 @@ export function createPickups(options: PickupOptions) {
       }
       const ok = await offerIssue(candidate, base, result.nextWaits[workId]);
       // A slot frees without a decision of the Hub, so this looks again.
-      if (ok === undefined) waiting.push(withoutHost(offer));
-      else offered.push(workId);
+      if (ok === undefined) {
+        withoutServingHost.add(workId);
+        waiting.push(withoutHost(offer));
+      } else offered.push(workId);
       failed ||= !ok;
     }
     const kept = waiting.flatMap((item) =>
@@ -392,6 +401,7 @@ export function createPickups(options: PickupOptions) {
         item,
         result.nextWaits[item.workId],
         unusable.get(item.workId),
+        withoutServingHost.has(item.workId),
       ),
     );
     const stored = await storage.keepPickups(kept, offered);

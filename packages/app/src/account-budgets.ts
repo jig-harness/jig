@@ -7,6 +7,7 @@ import { h, paint } from "./dom.ts";
 import { age } from "./health-model.ts";
 
 const STALE_MS = 5 * 60_000;
+const MAX_DATE_MS = 8_640_000_000_000_000;
 const relative = new Intl.RelativeTimeFormat(undefined, { numeric: "always" });
 const dateTime = new Intl.DateTimeFormat(undefined, {
   dateStyle: "medium",
@@ -32,7 +33,8 @@ function timeUntil(atMs: number, now: number): string {
 }
 
 function resetTime(atMs: number | null, now: number) {
-  if (atMs === null) return h("span", "muted", "Reset unknown");
+  if (atMs === null || atMs > MAX_DATE_MS)
+    return h("span", "muted", "Reset unknown");
   const due = atMs <= now;
   const label = due ? "Reset due" : timeUntil(atMs, now);
   const time = h("time", "budget-reset", label);
@@ -116,7 +118,7 @@ function budgetRow(
       providers[account.provider],
       account.shared ? " · Shared account" : "",
     ),
-    account.limitUntilMs === null
+    account.limitUntilMs === null || account.limitUntilMs > MAX_DATE_MS
       ? h("span")
       : h(
           "p",
@@ -160,14 +162,22 @@ export function paintAccountBudgets(
       (row) => row.dataset.account,
     ),
   );
-  const order = accounts.toSorted(
-    (a, b) =>
-      used(fullest(b)) - used(fullest(a)) || a.name.localeCompare(b.name),
+  const counts = new Map<string, number>();
+  const ordered = accounts
+    .map((account) => {
+      const name = `${account.provider}-${account.name}`;
+      const occurrence = (counts.get(name) ?? 0) + 1;
+      counts.set(name, occurrence);
+      return { account, key: `budget-${name}-${occurrence}` };
+    })
+    .sort(
+      (a, b) =>
+        used(fullest(b.account)) - used(fullest(a.account)) ||
+        a.account.name.localeCompare(b.account.name),
+    );
+  const rows = ordered.map(({ account, key }) =>
+    budgetRow(account, now, key, open.has(key)),
   );
-  const rows = order.map((account, index) => {
-    const key = `budget-${index}-${account.provider}-${account.name}`;
-    return budgetRow(account, now, key, open.has(key));
-  });
   paint(node, [
     h("h2", "", "Accounts"),
     ...(waiting ? [waiting] : []),
