@@ -85,6 +85,21 @@ export function timestamp(ms: number): HTMLSpanElement {
   );
 }
 
+/** Safari has no `closedby`, so a click beside the window is looked for. */
+export function closesOutside(dialog: HTMLDialogElement): void {
+  dialog.addEventListener("click", (event) => {
+    if (event.target !== dialog) return;
+    const { left, right, top, bottom } = dialog.getBoundingClientRect();
+    if (
+      event.clientX < left ||
+      event.clientX > right ||
+      event.clientY < top ||
+      event.clientY > bottom
+    )
+      dialog.close();
+  });
+}
+
 export function notice(text: string): HTMLElement {
   return h("p", "notice", text);
 }
