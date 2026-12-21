@@ -373,7 +373,7 @@ export class QueueView {
         "Issue",
         "Dependencies",
         "Dispatch",
-        "Updated",
+        "Last update",
         ...(preview ? ["Move"] : []),
       ].map((name) => h("span", "", name)),
     );
@@ -434,8 +434,8 @@ export class QueueView {
       h(
         "span",
         "rq-age",
-        h("span", "sr-only", "Updated "),
-        `${age(row.updatedAtMs, this.#state.now)} ago`,
+        h("span", "column-word", "Last update "),
+        age(row.updatedAtMs, this.#state.now),
       ),
     );
     if (this.#preview) {

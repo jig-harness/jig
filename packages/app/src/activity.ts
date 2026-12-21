@@ -107,7 +107,7 @@ function hostRow(
 ): HTMLElement {
   const metrics = metricsOf(host);
   const name = h("b", "", host.displayName);
-  const seen = `${age(host.lastSeenAtMs, now)} ago`;
+  const seen = age(host.lastSeenAtMs, now);
   if (!metrics)
     return h(
       "div",
@@ -144,7 +144,7 @@ function hostDetail(host: HostCapacityEntry, now: number): HTMLElement {
   return h(
     "li",
     "",
-    `${host.displayName} · ${median} · reported ${age(host.lastSeenAtMs, now)} ago`,
+    `${host.displayName} · ${median} · last report ${age(host.lastSeenAtMs, now)}`,
   );
 }
 
