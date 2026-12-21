@@ -492,6 +492,11 @@ describe.skipIf(skipsIsolation("opencode"))("a managed OpenCode", () => {
       schema: "jig-runner-limits/v1",
       state: "ok",
       resetsAtMs: null,
+      windows: [
+        { name: "short", usedPercent: 15 },
+        { name: "weekly", usedPercent: 5 },
+        { name: "monthly", usedPercent: 2 },
+      ],
     });
 
     const resetsAtMs = Math.ceil(Date.now() / 1_000) * 1_000 + HOUR_MS;

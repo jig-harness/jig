@@ -13,9 +13,11 @@ import {
 } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { classifyProviderRefusal } from "../../../plugin/shared/outbound/provider-refusal.ts";
+import { parseMs } from "../../../plugin/shared/time.ts";
 import type { Environment } from "./agent-env.ts";
 import { readRegularSync } from "./bounded.ts";
 import { resetText } from "./codex-sign-in.ts";
+import type { LimitsWindow } from "./limits-command.ts";
 import { authorityOf, MODEL_PORT, type ModelHost } from "./model-gateway.ts";
 import { insideCheckout } from "./outside-checkout.ts";
 import { overlaps } from "./paths.ts";
@@ -31,6 +33,8 @@ import {
   cappedUntil,
   farReset,
   readUsage,
+  USAGE_WINDOWS,
+  type UsageWindows,
 } from "./shared/outbound/opencode-go-usage.ts";
 import { fields, type Fields, type Parsed, parseJson, whole } from "./shape.ts";
 import { now } from "./time.ts";
@@ -524,7 +528,16 @@ export interface OpencodeLook {
   readonly state: "ok" | "rate-limited" | "credential-revoked" | "unknown";
   readonly resetsAtMs?: number | undefined;
   readonly reason: string;
+  readonly windows?: readonly LimitsWindow[] | undefined;
 }
+
+/** The plan's windows under the names every tool's answer uses. */
+const windowsOf = (usage: UsageWindows): readonly LimitsWindow[] =>
+  USAGE_WINDOWS.map((name) => ({
+    name: name === "rolling" ? "short" : name,
+    usedPercent: usage[name].percent,
+    resetsAtMs: parseMs(usage[name].resetsAt),
+  }));
 
 /** Queries OpenCode Go's usage endpoint via the governed outbound transport. */
 export async function lookAtOpencodeUsage(
@@ -561,16 +574,19 @@ export async function lookAtOpencodeUsage(
       reason:
         "OpenCode Go's usage endpoint reported an unreasonable reset time",
     };
+  const windows = windowsOf(result.value);
   const capped = cappedUntil(result.value, current);
   if (capped !== null)
     return {
       state: "rate-limited",
       resetsAtMs: capped.resetAtMs,
+      windows,
       reason: `the opencode account's usage limit is reached (${capped.windows.join(", ")}); ${resetText(capped.resetAtMs)}`,
     };
   return {
     state: "ok",
     reason: "the sign-in serves and no limit is reached",
+    windows,
   };
 }
 

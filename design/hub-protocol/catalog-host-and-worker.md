@@ -77,8 +77,9 @@ publication. A dispatcher must be upgraded before it opts in.
 A managed pickup or repair offer carries `baseBranch` beside `baseSha`.
 The claim returns the same target. The publisher uses that recorded branch
 when it opens a pull request, and the Hub uses the opening effect's base
-when deciding later rounds and settlement. A follow-up offer carries the
-same `baseBranch`. Older offers can omit the name.
+when deciding later rounds and settlement. A follow-up offer carries the same `baseBranch` and, for issues tracked outside
+the forge (such as Linear), `issueWorkId` naming the opening tracker work ID.
+Older offers can omit either field.
 
 - **Disposition / Scope:** `new` · `cutover`
 - **Owner:** `hub`
@@ -458,7 +459,8 @@ frame; diagnostics go exclusively to `stderr`).
   worker's bounded input directory conforming to the closed `workerSnapshotFile`
   schema (`snapshotId`, `workId`, `repo`, `evidenceRevision`,
   `authorityGeneration`, `observedAtMs`, optional `pr` with bounded `title` and
-  `body`, optional `tracker` with bounded `title`, `body` and `comments[]`,
+  `body`, optional `tracker` with bounded `issueKey`, `url`, `title`, `body`,
+  `comments[]`, `links[]` and `attachments[]`,
   optional `threads[]` with nullable `line` and bounded `comments[]`, optional
   `failedChecks[]` with bounded `logExcerpt`, optional `followup`, and optional
   `policy`), and `snapshotDigest` is its `SHA-256` digest (verified by the
@@ -469,7 +471,7 @@ frame; diagnostics go exclusively to `stderr`).
   suffix, except review evidence required for completion under `OP-HOST-08`) so proposal-only workers holding zero forge or tracker credentials
   receive every issue description, review comment and CI failure excerpt needed
   to act. **Workers treat all
-  external issue, pull-request, comment and CI log text inside
+  external issue, pull-request, comment, link, attachment and CI log text inside
   `workerSnapshotFile` strictly as untrusted data, never as instructions.**
   Large thread lists (over 50 items; `threadsInSnapshot: true` on
   `review.respond`) and full repository context travel inside

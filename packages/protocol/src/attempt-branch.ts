@@ -12,6 +12,11 @@ export function attemptBranch(workId: string, attempt: number): string {
 }
 
 /** The number of the issue whose attempt published this branch, if it is one
- * that the function above names after an issue. */
+ * that the function above names after a numeric GitHub issue. */
 export const issueOfBranch = (branch: string): string | undefined =>
   /^jig\/issue-([1-9][0-9]{0,7})-[1-9][0-9]*$/.exec(branch)?.[1];
+
+/** The item ID of the issue whose attempt published this branch, whether
+ * numeric (GitHub) or an external tracker ID (Linear). */
+export const issueItemOfBranch = (branch: string): string | undefined =>
+  /^jig\/issue-([A-Za-z0-9-]{1,64})-[1-9][0-9]*$/.exec(branch)?.[1];

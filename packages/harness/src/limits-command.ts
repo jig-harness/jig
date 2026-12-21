@@ -7,6 +7,7 @@ import {
   probeAntigravityCli,
   validateProfileDir,
 } from "./antigravity.ts";
+import { claudeLimits } from "./claude-limits.ts";
 import { lookAtCodex } from "./codex-sign-in.ts";
 import { type Installed, toolSetDrift } from "./installed.ts";
 import { lookAtOpencode } from "./opencode.ts";
@@ -15,10 +16,17 @@ import { now } from "./time.ts";
 
 const SCHEMA = "jig-runner-limits/v1";
 
+export interface LimitsWindow {
+  readonly name: string;
+  readonly usedPercent: number;
+  readonly resetsAtMs: number;
+}
+
 interface Limits {
   readonly state: "ok" | "rate-limited" | "credential-revoked" | "unknown";
   readonly resetsAtMs?: number | undefined;
   readonly reason: string;
+  readonly windows?: readonly LimitsWindow[] | undefined;
 }
 
 /** How long the native Antigravity client may take to say whether it is signed in. */
@@ -53,7 +61,9 @@ async function limitsOf(
   id: string | undefined,
   installed: Installed,
   env: Readonly<Record<string, string | undefined>>,
+  fetchImpl?: typeof fetch,
 ): Promise<Limits> {
+  if (id === "claude") return claudeLimits(env, fetchImpl);
   if (id !== "codex" && id !== "antigravity" && id !== "opencode")
     return { state: "unknown", reason: "this tool cannot be asked beforehand" };
   const tool = installed.record.tools.find((one) => one.id === id);
@@ -67,7 +77,11 @@ async function limitsOf(
     if (id === "opencode") return await lookAtOpencode(env);
     const look = await lookAtCodex(tool.program, env);
     return look.state === "ok"
-      ? { state: "ok", reason: "the sign-in serves and no limit is reached" }
+      ? {
+          state: "ok",
+          reason: "the sign-in serves and no limit is reached",
+          windows: look.windows,
+        }
       : look;
   } catch (error) {
     return {
@@ -82,11 +96,13 @@ export async function limitsLine(
   id: string | undefined,
   installed: Installed,
   env: Readonly<Record<string, string | undefined>>,
+  fetchImpl?: typeof fetch,
 ): Promise<string> {
   const {
     state,
     resetsAtMs = null,
     reason,
-  } = await limitsOf(id, installed, env);
-  return JSON.stringify({ schema: SCHEMA, state, resetsAtMs, reason });
+    windows = [],
+  } = await limitsOf(id, installed, env, fetchImpl);
+  return JSON.stringify({ schema: SCHEMA, state, resetsAtMs, reason, windows });
 }

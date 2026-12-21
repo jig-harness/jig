@@ -53,6 +53,10 @@ export const hostPart1 = {
           minItems: 1,
           maxItems: 16,
         }),
+        // Opening tracker work ID for issues tracked outside the forge (e.g. Linear).
+        issueWorkId: Type.Optional(
+          Type.Ref("common.schema.json#/$defs/subjectId"),
+        ),
       },
       { additionalProperties: false },
     ),

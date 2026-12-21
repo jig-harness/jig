@@ -372,7 +372,7 @@ function entered(
     )
   )
     return unavailable(
-      `${tool.id} was not started: a managed mount exposes dashboard merge state`,
+      `${tool.id} was not started: a managed mount exposes the publisher's private files`,
     );
   const expected: Expected = {
     tool: tool.id,

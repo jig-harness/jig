@@ -49,6 +49,7 @@ type Effects = (
   | "finish"
   | "refuses"
   | "over"
+  | "linear"
   | "mergeTick"
   | "mergePrivatePaths"
   | "publicationApproved"

@@ -372,8 +372,12 @@ function checkAdmissionTarget(
   )
     return conflict("proposal-mismatch");
   // What is said about a change rests on the proposal the Hub has recorded.
+  // A pickup attempt's pre-launch tracker claim (state move / assign) runs
+  // before the proposal exists.
   if (
-    (threadWrite(target) || effect.effect_kind === "tracker.write") &&
+    (threadWrite(target) ||
+      (effect.effect_kind === "tracker.write" &&
+        !workId.startsWith("issue:"))) &&
     current.proposal === null
   )
     return conflict("proposal-mismatch");

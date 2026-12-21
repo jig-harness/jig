@@ -51,7 +51,9 @@ export function publicationStarted(
   return !!first(
     tx,
     sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId}
-    AND attempt_no=${attempt} AND effect_kind<>'launch' AND consumed_ms IS NOT NULL
+    AND attempt_no=${attempt} AND effect_kind<>'launch'
+    AND NOT (work_id LIKE 'issue:%' AND effect_kind='tracker.write')
+    AND consumed_ms IS NOT NULL
     AND (${decisionId ?? null} IS NULL OR json_extract(target_body,'$.publicationDecisionId')=${decisionId ?? null}) LIMIT 1`,
   );
 }
