@@ -597,6 +597,7 @@ describe("a runner that cannot work", () => {
   test("an unreadable gateway keeps the limit learned from a refused run across restart", () => {
     const gateway: Runner = {
       ...RUNNER,
+      kind: "claude",
       signIn: join(scratch, "gateway-sign-in"),
       baseUrl: "https://gateway.invalid",
       account: { name: "Team Gateway", provider: "openscale", shared: true },
