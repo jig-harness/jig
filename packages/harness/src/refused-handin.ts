@@ -1,5 +1,12 @@
 // Keeps a private, non-publishable copy after the worker's processes have ended.
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  writeFileSync,
+} from "node:fs";
 import { swallow } from "../../../plugin/shared/errors.ts";
 import { dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -31,7 +38,13 @@ import {
 } from "./result.ts";
 import { fields } from "./shape.ts";
 
+/** The most bytes of listed files that one saved hand-in holds. */
+const KEPT_BYTES = 16 << 20;
+/** How many saved hand-ins stay on the host; the oldest go first. */
+const KEPT_HANDINS = 20;
+
 type StructuredKind = keyof typeof workerFileSchemas;
+const REASON = "reason.txt";
 type Decision =
   | { kind: StructuredKind; value: unknown }
   | { kind: "patch"; digest: string };
@@ -83,6 +96,7 @@ function saveFiles(
   writeFileSync(join(directory, RESULT_FILE), result.value, { mode: 0o600 });
   const parsed = fields(readableJson(result.value), "result");
   const envelope = parsed.ok ? parsed.value : {};
+  let left = KEPT_BYTES;
   for (const [index, artifact] of listedIn(envelope).entries()) {
     const entry = fields(artifact, "artifact");
     if (!entry.ok || typeof entry.value.relativePath !== "string") continue;
@@ -94,11 +108,16 @@ function saveFiles(
     if (isDiscarded(outputDir, file.value, secrets)) return signIn();
     const decision = decisionOf(kind, file.value);
     if (decision) decisions.push(decision);
-    writeFileSync(
-      join(directory, `${index + 1}-${decision?.kind ?? "artifact"}`),
-      file.value,
-      { mode: 0o600 },
-    );
+    const name = `${index + 1}-${decision?.kind ?? "artifact"}`;
+    if (file.value.length > left) {
+      appendFileSync(
+        join(directory, REASON),
+        `${name} was too large to keep\n`,
+      );
+      continue;
+    }
+    left -= file.value.length;
+    writeFileSync(join(directory, name), file.value, { mode: 0o600 });
   }
   return ok({ envelope, decisions });
 }
@@ -169,6 +188,8 @@ export function correctionProblem(
       "proposal-mismatch",
       `the correction changed a readable decision in ${field}`,
     );
+  // An agent that declined, in whatever form, did not propose anything.
+  if (original.envelope.refused !== undefined) return changed("refused");
   const { fields, artifacts } = ORDER_KINDS[orderKind];
   for (const field of Object.keys(fields) as ResultField[]) {
     if (!keepsResultField(field, original.envelope[field], proposal[field]))
@@ -196,6 +217,20 @@ export function correctionProblem(
   return undefined;
 }
 
+/** Removes the oldest saved hand-ins. Another harness may do the same at once. */
+function dropOldest(root: string): void {
+  const saved = readdirSync(root)
+    .filter((name) => name.startsWith("handin-"))
+    .map((name) => {
+      const path = join(root, name);
+      const stat = lstatSync(path, { throwIfNoEntry: false });
+      return { path, savedAtMs: stat?.mtimeMs ?? 0 };
+    })
+    .toSorted((a, b) => b.savedAtMs - a.savedAtMs);
+  for (const { path } of saved.slice(KEPT_HANDINS))
+    removeAttemptDirectory(path);
+}
+
 export function keepRefusedHandIn(
   { outputDir, tool }: Pick<Prepared, "outputDir" | "tool">,
   session: Pick<Session, "attemptsDir" | "say">,
@@ -212,10 +247,11 @@ export function keepRefusedHandIn(
   try {
     mkdirSync(root, { recursive: true, mode: 0o700 });
     kept = mkdtempSync(join(root, "handin-"));
-    writeFileSync(join(kept, "reason.txt"), `${refusal.reason}\n`, {
+    writeFileSync(join(kept, REASON), `${refusal.reason}\n`, {
       mode: 0o600,
     });
     const copied = saveFiles(outputDir, kept, secrets);
+    dropOldest(root);
     if (!copied.ok) removeAttemptDirectory(kept);
     else
       session.say(

@@ -131,30 +131,44 @@ function reviewFields(
   });
 }
 
-/** The arms a follow-up settled, as its verdict file says: about this merge, and only arms that are owed. */
-function followupFields(
-  order: Payload<"followup.execute">,
-  made: Collected,
-): Own {
-  const owed: readonly string[] = order.owedArms;
-  const verdicts = made.contents.flatMap(({ kind, value }) =>
+const verdictsIn = (made: Collected) =>
+  made.contents.flatMap(({ kind, value }) =>
     kind === "followup-verdict"
       ? [value as FollowupVerdictArtifactContent]
       : [],
   );
+
+/** Why a verdict does not answer its order: it is about this merge, with each owed arm once and no other. */
+export function verdictProblem(
+  mergeSha: string,
+  owed: readonly string[],
+  made: Collected,
+): string | undefined {
+  const verdicts = verdictsIn(made);
   const arms = verdicts.flatMap((verdict) => verdict.settledArms);
-  if (verdicts.some((verdict) => verdict.mergeSha !== order.mergeSha))
-    return unusable("its verdict is about another merge");
+  if (verdicts.some((verdict) => verdict.mergeSha !== mergeSha))
+    return "its verdict is about another merge";
   if (
     new Set(arms.map((arm) => arm.armId)).size !== arms.length ||
     arms.some((arm) => !owed.includes(arm.armId))
   )
-    return unusable("its verdict names an arm twice, or one that is not owed");
-  if (arms.length !== owed.length)
-    return unusable("its verdict omits an owed arm");
+    return "its verdict names an arm twice, or one that is not owed";
+  return arms.length === owed.length
+    ? undefined
+    : "its verdict omits an owed arm";
+}
+
+/** The arms a follow-up settled, as its verdict file says. */
+function followupFields(
+  order: Payload<"followup.execute">,
+  made: Collected,
+): Own {
+  const problem = verdictProblem(order.mergeSha, order.owedArms, made);
+  if (problem !== undefined) return unusable(problem);
   return ok({
     mergeSha: order.mergeSha,
-    settledArms: arms
+    settledArms: verdictsIn(made)
+      .flatMap((verdict) => verdict.settledArms)
       .filter((arm) => arm.status === "settled")
       .map((arm) => arm.armId),
   });

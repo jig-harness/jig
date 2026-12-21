@@ -3,10 +3,18 @@
 // of the order and nothing the agent claimed; and what does not answer the
 // order is refused before anything is proposed.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import {
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { digestOf } from "../../../packages/harness/src/digest.ts";
+import { HARNESS } from "../../../packages/harness/src/isolation-check.ts";
 import { skipsIsolation } from "./isolated-host.ts";
 import {
   agentLog,
@@ -457,6 +465,116 @@ describe.skipIf(skipsIsolation("order kinds"))(
         expect(answer?.kind).toBe(work.reply);
       },
     );
+
+    test("a correction cannot turn a refusal into a proposal", async () => {
+      const { pickup } = WORK;
+      const { answer } = await roundTrip("declined", pickup, {
+        files: {
+          "jig-result.json": JSON.stringify({
+            schema: "jig-worker-result/v1",
+            refused: { code: "not-a-code", reason: "The task is unsafe." },
+          }),
+        },
+        correctedFiles: planOf(pickup).files,
+        stdout: USAGE_LINE,
+      });
+      expect(answer).toMatchObject({
+        kind: "worker.refused",
+        payload: {
+          reason: expect.stringContaining(
+            "changed a readable decision in refused",
+          ),
+        },
+      });
+    });
+
+    test("the check in the isolation finds an arm the repository defines itself", async () => {
+      const { followup } = WORK;
+      const [, verdict] = followup.files["verdict.json"];
+      const write = (settledArms: readonly unknown[]) => {
+        const files = planOf({
+          ...followup,
+          files: {
+            "verdict.json": ["followup-verdict", { ...verdict, settledArms }],
+          },
+        }).files as Record<string, string>;
+        return Object.entries(files)
+          .map(([name, body]) => `printf %s '${body}' > "$d/${name}"`)
+          .join(" && ");
+      };
+      // The command as the brief gives it, on files in a directory of its own.
+      const check = (settledArms: readonly unknown[]) => ({
+        run: [
+          "/bin/sh",
+          "-c",
+          `d=$(mktemp -d) && ${write(settledArms)} && ${HARNESS} check-handin followup.execute "$d" ${MERGE} tracker release`,
+        ],
+      });
+      const { ran } = await roundTrip("own-arms", followup, {
+        ...planOf(followup),
+        tries: [
+          check(verdict.settledArms),
+          check([
+            ...verdict.settledArms,
+            { armId: "website", status: "blocked" },
+          ]),
+        ],
+      });
+      expectSpawnExit(ran, 0, "follow-up with checks");
+      const log = agentLog(suite);
+      const { input } = log.find(({ event }) => event === "started") ?? {};
+      expect(input).toContain(`check-handin followup.execute '`);
+      expect(input).toContain(`' ${MERGE} tracker release\``);
+      expect(input).toContain("`followup.arms`");
+      const [valid, foreign] = log.filter(({ event }) => event === "tried");
+      expect(valid?.found).toContain("Hand-in format is valid.");
+      expect(foreign?.failed).toContain("one that is not owed");
+    });
+
+    test("saved hand-ins are private, bounded in size and in number", async () => {
+      const { followup } = WORK;
+      const [, verdict] = followup.files["verdict.json"];
+      const { ran } = await roundTrip("bounded", followup, {
+        ...planOf({
+          ...followup,
+          files: {
+            "verdict.json": ["followup-verdict", { ...verdict, summary: 1 }],
+            "big.txt": ["evidence", "x".repeat((16 << 20) + 1)],
+          },
+        }),
+      });
+      const saved =
+        /refused hand-in saved at ([^;]+);/.exec(ran.stderr)?.[1] ?? "";
+      expect(readdirSync(saved).toSorted()).toEqual([
+        "1-followup-verdict",
+        "jig-result.json",
+        "reason.txt",
+      ]);
+      expect(readFileSync(join(saved, "reason.txt"), "utf8")).toContain(
+        "2-artifact was too large to keep",
+      );
+      expect(statSync(saved).mode & 0o777).toBe(0o700);
+      for (const name of readdirSync(saved))
+        expect(statSync(join(saved, name)).mode & 0o777).toBe(0o600);
+
+      const root = dirname(saved);
+      for (let index = 0; index < 30; index += 1) {
+        const old = join(root, `handin-old-${index}`);
+        mkdirSync(old);
+        utimesSync(old, index, index);
+      }
+      const { ran: next } = await roundTrip("bounded-again", followup, {
+        ...planOf(followup),
+        files: {},
+      });
+      const kept = readdirSync(root);
+      expect(kept).toHaveLength(20);
+      expect(kept).not.toContain("handin-old-0");
+      const last = [
+        ...next.stderr.matchAll(/refused hand-in saved at ([^;]+);/g),
+      ].at(-1)?.[1];
+      expect(kept).toContain(basename(last ?? ""));
+    });
 
     test("a refused envelope still leaves its readable files for inspection", async () => {
       const { followup } = WORK;

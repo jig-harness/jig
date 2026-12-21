@@ -30,7 +30,7 @@ const FORMATS: Readonly<Record<string, string>> = {
   "review-reply":
     "Omit the optional resolve field. The publisher uses the recorded thread disposition.",
   "followup-verdict":
-    "Use the order's mergeSha and exactly one entry per owedArms ID. Use settled only for an obligation the frozen evidence shows is settled or that your supported proposal settles, skipped when it does not apply, and blocked when you cannot determine or settle it. Explain your evidence in summary. If you include evidenceDigest, use sha256: followed by the lowercase digest of the evidence file. The follow-up skill's individual arm verdicts are not this file.",
+    "Use the order's mergeSha and exactly one entry per owedArms ID. Use settled only for an obligation the frozen evidence shows is settled or that your supported proposal settles, skipped when it does not apply, and blocked when you cannot determine or settle it. Explain your evidence in summary. If you include evidenceDigest, use sha256: followed by the lowercase digest of the evidence file. The follow-up skill's individual arm verdicts are not this file. An arm that the repository defines itself (`followup.arms`) is not owed here: leave it out of settledArms, and say in summary what it still needs.",
   "tracker-update":
     "Use the sourceInstanceId and itemId of the snapshot's tracker item. Request only actions supported by the evidence.",
 };
@@ -82,6 +82,11 @@ function resultContract(
   { outputDir, isIsolated }: PromptPlaces,
 ): string {
   const { artifacts, fields } = ORDER_KINDS[order.kind];
+  // The contract keeps both to characters that no shell reads.
+  const owed =
+    order.kind === "followup.execute"
+      ? ` ${[order.payload.mergeSha, ...order.payload.owedArms].join(" ")}`
+      : "";
   return `Write every file of your proposal in ${outputDir}, then write ${outputDir}/${RESULT_FILE} last. It is one JSON object with exactly these keys:
 ${bullets([
   `schema: "${RESULT_SCHEMA}"`,
@@ -90,7 +95,7 @@ ${bullets([
   ...Object.entries(fields).map(([name, what]) => `${name}: ${what}`),
 ])}
 ${fileRules(artifacts)}
-${isIsolated ? `Before you finish, run \`${HARNESS} check-handin ${order.kind} '${outputDir.replaceAll("'", "'\\''")}'\`. Fix any reported format problem while preserving the conclusions supported by the evidence. This command checks the files locally and publishes nothing.\n` : ""}
+${isIsolated ? `Before you finish, run \`${HARNESS} check-handin ${order.kind} '${outputDir.replaceAll("'", "'\\''")}'${owed}\`. Fix any reported format problem while preserving the conclusions supported by the evidence. This command checks the files locally and publishes nothing.\n` : ""}
 If you cannot do the work, write only { "schema", "refused": { "code", "reason" } } instead, where code is stale-revision, effect-forbidden, outside-scope or dependency-unavailable.`;
 }
 

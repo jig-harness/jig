@@ -43,7 +43,8 @@ on `work hold` and `work release`.
 The dispatcher log names the host directory that holds a refused hand-in.
 On the worker host, read `reason.txt` there and match the numbered copies
 to the artifact list in `jig-result.json`. These copies can contain private
-repository material. Delete the named directory after inspection when its
+repository material. Each directory holds at most 16 MiB of listed files, and
+the host keeps the newest 20 directories. Delete one after inspection when its
 files are no longer needed. For a failed follow-up, use **Retry follow-up**
 on the dashboard work record, or read its revision and use `work retry`.
 

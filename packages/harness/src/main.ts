@@ -45,7 +45,7 @@ import {
   MERGE_ISOLATION_INSIDE,
   mergeReachable,
 } from "./merge-isolation-inside.ts";
-import { ORDER_KINDS } from "./orders.ts";
+import { ORDER_KINDS, verdictProblem } from "./orders.ts";
 import { readHandIn } from "./proposal.ts";
 import type { OrderName } from "./protocol.ts";
 import { stdio } from "./session.ts";
@@ -244,21 +244,27 @@ const COMMANDS: Readonly<
   Record<string, (args: readonly string[]) => number | Promise<number>>
 > = {
   stdio: () => stdio(place()),
-  "check-handin": ([kind, directory, ...extra]) => {
+  "check-handin": ([kind, directory, mergeSha, ...owedArms]) => {
     if (
       !kind ||
       !directory ||
-      extra.length ||
-      !Object.hasOwn(ORDER_KINDS, kind)
+      !Object.hasOwn(ORDER_KINDS, kind) ||
+      (mergeSha !== undefined && kind !== "followup.execute")
     )
       return refused(
         refuse(
           "invalid-request",
-          "usage: jig check-handin <order-kind> <output-directory>",
+          "usage: jig check-handin <order-kind> <output-directory> [<merge-sha> <owed-arm>...]",
         ),
       );
     const checked = readHandIn(kind as OrderName, directory);
     if (!checked.ok) return refused(checked);
+    const problem =
+      mergeSha === undefined
+        ? undefined
+        : verdictProblem(mergeSha, owedArms, checked.value.made);
+    if (problem !== undefined)
+      return refused(refuse("proposal-mismatch", problem));
     print("Hand-in format is valid.");
     return EXIT.done;
   },
