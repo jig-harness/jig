@@ -133,7 +133,7 @@ export class SearchPalette {
     const more = h(
       "span",
       "",
-      "j / k Move through rows · g Go to · / Search · e Choose an epic · ? This window",
+      "j / k Move through rows · g Go to · / Search · e Choose an epic in Work · ? This window",
     );
     more.hidden = !letters.checked;
     letters.addEventListener("change", () => {

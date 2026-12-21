@@ -77,6 +77,14 @@ function epicOf({ ref, epicId, parentIssueId }: EpicIssue) {
 
 type Named = Pick<Epic, "name" | "key" | "own" | "href">;
 
+/** An epic that only its ID is known of. */
+const unseen = (epicId: string): Named => ({
+  name: epicId,
+  key: issueLabel(epicId),
+  own: undefined,
+  href: relayHref("epic", undefined, epicId),
+});
+
 /** An epic is called by its own issue's title, where the viewer sees it. The
  * ID of a parent alone says nothing to a person. */
 function identityOf(
@@ -176,7 +184,8 @@ export function epicOfRow(
     const named = id && identityOf(id, issue, issues);
     if (named) return named;
   }
-  return undefined;
+  // A row may name its epic and say nothing else of its issue.
+  return row.epicId ? unseen(row.epicId) : undefined;
 }
 
 export interface EpicMatch {
@@ -190,11 +199,12 @@ export interface EpicMatch {
 export function findEpics(epics: readonly Epic[], text: string): EpicMatch[] {
   const parts = text.toLowerCase().split(/\s+/).filter(Boolean);
   const id = issueLabel(text.trim()).toLowerCase();
+  const exact: EpicMatch[] = [];
   const matches: EpicMatch[] = [];
   const holding: EpicMatch[] = [];
   for (const epic of epics) {
     const about = `${epic.key} ${epic.name} ${epic.repoId ?? ""}`.toLowerCase();
-    if (epic.key.toLowerCase() === id) matches.unshift({ epic });
+    if (epic.key.toLowerCase() === id) exact.push({ epic });
     else if (parts.every((part) => about.includes(part)))
       matches.push({ epic });
     else {
@@ -204,7 +214,7 @@ export function findEpics(epics: readonly Epic[], text: string): EpicMatch[] {
       if (child) holding.push({ epic, child });
     }
   }
-  return [...matches, ...holding];
+  return [...exact, ...matches, ...holding];
 }
 
 /** The epic with the most left to do, which is the one to show first. */

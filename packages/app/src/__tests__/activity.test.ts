@@ -428,10 +428,21 @@ test("the menu of epics is worked from its field", async () => {
       new window.KeyboardEvent("keydown", { key, bubbles: true }),
     );
   const active = () => said(".active strong");
+  const pressed = (node: Element | null) =>
+    !node?.dispatchEvent(
+      new window.Event("mousedown", { bubbles: true, cancelable: true }),
+    );
+  expect(pressed(opener)).toBe(false);
   opener.click();
   expect(document.activeElement).toBe(field);
   expect(opener.getAttribute("aria-expanded")).toBe("true");
   expect(active()).toEqual(["Account access"]);
+  // Only the field takes the focus while the menu is open.
+  expect([opener, menu.querySelector("li"), field].map(pressed)).toEqual([
+    true,
+    true,
+    false,
+  ]);
   press("ArrowDown");
   press("ArrowDown");
   expect(active()).toEqual(["Data import"]);
@@ -513,6 +524,8 @@ test("a record leads to its epic, itself or by its issue", () => {
   expect(named(pull)).toEqual(["Data import", "#50", href]);
   // A parent out of sight has only an ID, which says nothing.
   expect(epicOfRow(part(2), rows)).toBeUndefined();
+  const { issueRef: _, ...bare } = part(2, { epicId: "EPIC-4" });
+  expect(epicOfRow(bare, rows)?.href).toBe("#epic/EPIC-4");
   expect(named(part(2, { epicId: "EPIC-4" }))).toEqual([
     "EPIC-4",
     "EPIC-4",

@@ -67,10 +67,6 @@ export class EpicPicker {
     this.#list.id = "epic-list";
     this.#list.setAttribute("role", "listbox");
     this.#list.setAttribute("aria-label", "Epics");
-    // It takes no focus from the field when a person scrolls or picks in it.
-    this.#list.addEventListener("pointerdown", (event) =>
-      event.preventDefault(),
-    );
     this.#none.setAttribute("role", "status");
     this.#input.type = "text";
     this.#input.autocomplete = "off";
@@ -101,6 +97,12 @@ export class EpicPicker {
       this.#find();
       this.#active = this.#matches[0]?.epic.id;
       this.#showList();
+    });
+    // A press beside the field would take the focus from it, which closes the
+    // menu before the click arrives.
+    this.root.addEventListener("mousedown", (event) => {
+      if (!this.#popup.hidden && event.target !== this.#input)
+        event.preventDefault();
     });
     this.root.addEventListener("keydown", (event) => this.#press(event));
     this.root.addEventListener("focusout", ({ relatedTarget }) => {

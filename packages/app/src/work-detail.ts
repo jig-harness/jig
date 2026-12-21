@@ -13,8 +13,8 @@ import {
   sourceLink,
   timestamp,
 } from "./dom.ts";
-import { MergeActions } from "./merge-actions.ts";
 import { epicOfRow } from "./epic-progress.ts";
+import { MergeActions } from "./merge-actions.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import {
   currentApproval,

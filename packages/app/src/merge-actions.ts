@@ -1,6 +1,5 @@
 // The selected Merge pane uses the Hub's controls and comparison. A browser
 // receipt only proves the wish was recorded. GitHub settlement comes from show.
-import { repoName } from "./repo.ts";
 import type { MergeControl, MergeWishRequest } from "@jig/protocol/contract";
 import { h, replaceWithFocus, sourceLink } from "./dom.ts";
 import { icon } from "./icons.ts";
@@ -28,6 +27,7 @@ import {
   waits,
 } from "./merge-words.ts";
 import { randomHex, ViewerError, ViewerRefusal } from "./protocol.ts";
+import { repoName } from "./repo.ts";
 import { relayHref } from "./routes.ts";
 import { deviceNow, utcText } from "./wall-time.ts";
 
