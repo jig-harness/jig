@@ -2,6 +2,7 @@
 // holds back and the sources with missing facts, within the viewer's grant.
 import { strict as assert } from "node:assert";
 import { expect, test } from "bun:test";
+import { configuredSource } from "../../packages/hub/src/intake/index.ts";
 import { createRegistry } from "../../packages/hub/src/core/breaker-registry.ts";
 import { sourceHealth } from "../../packages/hub/src/program/source-health.ts";
 import {
@@ -43,6 +44,31 @@ const repository = (
   return { repositoryId, owner, name, ownerId };
 };
 
+const SOURCES = [
+  configuredSource({
+    kind: "repository",
+    forgeId: FORGE,
+    ownerId: "10",
+    repoId: WIDGETS.repositoryId,
+  }),
+  configuredSource({
+    kind: "repository",
+    forgeId: FORGE,
+    ownerId: "20",
+    repoId: SECRETS.repositoryId,
+  }),
+  configuredSource({
+    kind: "tracker",
+    trackerInstanceId: LINEAR,
+    trackerNamespace: TEAM,
+  }),
+];
+
+/** Every scope was listed to its end once, unless a test says otherwise. */
+const scanned = new Set<string>();
+const scanOf = (partition: string, scope: unknown) =>
+  JSON.stringify([partition, scope]);
+
 function healthOf(storage: RecoveredHubStorage) {
   const registry = createRegistry([WIDGET_READS, SECRET_READS, LINEAR_READS]);
   assert(registry.ok);
@@ -55,7 +81,13 @@ function healthOf(storage: RecoveredHubStorage) {
       linear: { teamRepositories: { [TEAM]: WIDGETS.repositoryId } },
     } as unknown as Parameters<typeof sourceHealth>[0]["config"],
     registry: registry.value,
-    storage,
+    storage: {
+      breakerRecord: storage.breakerRecord,
+      gappedSources: storage.gappedSources,
+      everScanned: (partition, scope) => scanned.has(scanOf(partition, scope)),
+    },
+    sources: SOURCES,
+    short: () => [],
     perOwner: ["github-reads"],
     linear: LINEAR_READS.key,
   });
@@ -66,6 +98,10 @@ async function openHealth(scratch: ReturnType<typeof enrollmentScratch>) {
   expect(await hub.hub.addPartition(trackerPartition(LINEAR))).toMatchObject({
     ok: true,
   });
+  scanned.clear();
+  for (const { scans } of SOURCES)
+    for (const { partition, scope } of scans)
+      scanned.add(scanOf(partition, scope));
   const allow = (...capabilities: ("health.read" | "fleet.read")[]) =>
     hub.admin.allowViewer({
       ...terms,
@@ -126,6 +162,12 @@ test("Health says that nothing is held and no source is short, once somebody loo
   expect(await health()).toMatchObject({
     hubCircuitBreakers: { complete: true, holds: [] },
     degradedSources: [],
+  });
+  // A source that nobody ever read to its end leaves no gap of its own. A
+  // viewer without its repository is not told of it either.
+  scanned.clear();
+  expect(await health()).toMatchObject({
+    degradedSources: ["linear:sample/widgets", "sample/widgets"],
   });
   // The capability for hosts alone establishes nothing about sources.
   await allow("fleet.read");

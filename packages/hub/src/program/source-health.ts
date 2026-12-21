@@ -5,8 +5,10 @@
 import type { ViewerHealthSummary } from "@jig/protocol/contract";
 import type { BreakerRecord } from "../core/breaker.ts";
 import type { BreakerRegistry } from "../core/breaker-registry.ts";
+import type { ConfiguredSource } from "../intake/index.ts";
 import { projectHolds } from "../core/health-holds.ts";
 import { HubStorageError, type RecoveredHubStorage } from "../storage/index.ts";
+import type { GappedSource } from "../storage/source-gaps.ts";
 import { ownerKey } from "./source-owners.ts";
 import { GITHUB_FORGE, type SourcesConfig } from "./sources-config.ts";
 
@@ -22,11 +24,14 @@ export interface SourceHealthOptions {
   readonly registry: BreakerRegistry;
   readonly storage: Pick<
     RecoveredHubStorage,
-    "breakerRecord" | "gappedSources"
+    "breakerRecord" | "everScanned" | "gappedSources"
   >;
   /** The keys that one owner's requests take, before the owner's name. */
   readonly perOwner: readonly string[];
   readonly linear: string;
+  readonly sources: readonly ConfiguredSource[];
+  /** The sources that are not read now. They leave no gap of their own. */
+  readonly short: () => readonly ConfiguredSource[];
 }
 
 export function sourceHealth({
@@ -35,6 +40,8 @@ export function sourceHealth({
   storage,
   perOwner,
   linear,
+  sources,
+  short,
 }: SourceHealthOptions) {
   const repositories = config.github?.repositories ?? [];
 
@@ -76,8 +83,30 @@ export function sourceHealth({
 
   /** The sources whose facts are missing or old, by the names people use. */
   function degraded(seen: ReadonlySet<string>): string[] {
-    const names = storage
-      .gappedSources(GITHUB_FORGE)
+    const unread = new Set(short());
+    const never = sources.filter(
+      (source) =>
+        unread.has(source) ||
+        !source.scans.every(({ partition, scope }) =>
+          storage.everScanned(partition, scope),
+        ),
+    );
+    const names = never
+      .map(
+        ({ subject }): GappedSource =>
+          subject.kind === "repository"
+            ? {
+                source: "forge",
+                repositoryId: subject.repoId,
+                namespace: null,
+              }
+            : {
+                source: "tracker",
+                repositoryId: null,
+                namespace: subject.trackerNamespace,
+              },
+      )
+      .concat(storage.gappedSources(GITHUB_FORGE))
       .flatMap(({ source, repositoryId, namespace }) => {
         // An issue that was never read belongs to the repository of its team.
         const id =

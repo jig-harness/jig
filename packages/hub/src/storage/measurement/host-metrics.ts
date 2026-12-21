@@ -44,7 +44,7 @@ const reportsOfAttempt = (tx: Queries, last: Evidence): Reports =>
         ...readEvidence(
           tx,
           sql`o.p='work' AND o.work_id=${last.workId} AND o.attempt_no=${last.attempt}
-            AND o.source=${last.source} AND o.event_id<>${last.eventId} AND ${newestSql}
+            AND o.source=${last.source} AND (o.event_id<>${last.eventId} OR o.run_id IS NOT ${last.runId}) AND ${newestSql}
             ORDER BY ${countedSql} DESC`,
         ).filter(({ kind }) => kind === "run"),
       ];
@@ -59,6 +59,7 @@ function launchedFor(
     tx,
     sql`SELECT evidence,consumed_ms FROM effect WHERE p='work' AND work_id=${workId}
       AND attempt_no=${attempt} AND effect_kind='launch' AND consumed_ms IS NOT NULL
+      AND json_extract(evidence,'$.appliedProof.exitedAtMs') IS NOT NULL
       ORDER BY consumed_ms DESC LIMIT 1`,
   );
   if (!launch) return undefined;

@@ -11,6 +11,7 @@ import { hostOperations } from "./host.ts";
 import { inventoryOperations } from "./inventory.ts";
 import { outboundOperations } from "./outbound.ts";
 import { sourceItemOperations } from "./source-items.ts";
+import { sourceGapOperations } from "./source-gaps.ts";
 import { sourceListingOperations } from "./source-listing.ts";
 import { sourceReadOperations } from "./source-reads.ts";
 import { sourceBindingReads } from "./source-bindings.ts";
@@ -61,6 +62,7 @@ export function openHubStorage(config: ListenerStorageConfig) {
     ...sourceOperations(db, mutate),
     ...sourceReadOperations(db, mutate),
     ...sourceItemOperations(db),
+    ...sourceGapOperations(db),
     ...sourceListingOperations(db),
     ...pullReadinessOperations(db),
     ...inventoryOperations(db, mutate),
