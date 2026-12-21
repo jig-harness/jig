@@ -17,6 +17,7 @@ import { writePrivate } from "../private-file.ts";
 import type { HostPorts } from "./attempt.ts";
 import { type HostConfig, readHostConfig } from "./config.ts";
 import { hostHub } from "./hub.ts";
+import { keepReport, measureInstalled } from "./installed.ts";
 import { runHost } from "./loop.ts";
 import { holdAlone, isInUnit, openGroup, StillRunning } from "./process.ts";
 import { hostEffects, type ResumePublication } from "./publication.ts";
@@ -72,6 +73,9 @@ export async function follow(
   const signIn = takeSignIn();
   const state = openEnrollmentState(config.state, config.instance);
   const digest = measureProgram(import.meta.dir);
+  const installed = config.installation
+    ? measureInstalled(config, digest)
+    : undefined;
   using _alone = holdAlone(join(config.state, `${config.instance}.lock`));
   // Found out now and not by the first attempt, which it would spend.
   await openGroup("check")?.clear(clock);
@@ -91,8 +95,12 @@ export async function follow(
         join(config.state, `${config.instance}.attempt.json`),
       ),
       async takeOver() {
-        const host = hostLifecycle(state, digest, clock);
-        hub.speakAs((await host.restart()).incarnation);
+        const host = hostLifecycle(state, digest, clock, installed);
+        const { incarnation, rollout } = await host.restart();
+        hub.speakAs(incarnation);
+        if (!installed) return;
+        keepReport(config, { incarnation, installed });
+        log("packages-reported", { installed, rollout: rollout ?? null });
       },
       clock,
       log,

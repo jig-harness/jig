@@ -547,7 +547,9 @@ machine that has the release key and never on the Hub:
 bun main.js sign-release <manifest|transition|revocation|freshness> <body.json> <key file>
 ```
 
-- A **release manifest** lists every package by its digest.
+- A **release manifest** lists every package by its digest. For the harness that
+  is `manifest.digest` of its installation record, which is the same on every
+  platform.
 - A **transition** lists the steps from one release to the next: which packages
   ran together at each step when they were tested, and which edges between the
   steps need a drained host or a new Hub.
@@ -599,6 +601,38 @@ While a rollout is active:
 
 Afterwards `compatiblePackageDigests` alone says which dispatchers may sign in,
 so `finish` is refused until it names the new ones.
+
+### Move a host
+
+A host takes part once its configuration names the harness's installation
+record. The dispatcher then says at each start what it runs:
+
+```json
+"installation": "/home/jig/.jig/harness/installation.json"
+```
+
+Set the hosts up first and the Hub afterwards, or the other way round: a Hub
+without rolling upgrades serves such a host as before. A dispatcher from before
+this release refuses the field, so take it out before you go back to one. After
+the first `rollout add`, restart each dispatcher once, so that the Hub knows what
+it runs.
+
+For each host, after the Hub's administrator has reserved its step:
+
+1. `main.js switch --config host.json` stops new claims, waits until the host
+   holds no work, and prints the one permission as `switch-permitted`. It names
+   exactly the `packages` to install, and `expiresAtMs`. When the reservation
+   runs out first, or you stop the command, the host goes on as before.
+2. Install those packages as always: the harness and its plugins with
+   `jig install --release`, and the dispatcher by replacing its directory. Put
+   the new digests into the configuration.
+3. Restart the dispatcher. It says what it now runs, and the event
+   `packages-reported` shows the step that the host stands at.
+4. `main.js resume --config host.json`.
+
+The host stays paused between the first step and the last. When the command was
+killed, run it again: it gets the same permission. A host that restarts with its
+old packages gets new work once the permission has ended.
 
 ## Run work on a host
 
@@ -687,6 +721,7 @@ systemctl --user enable --now jig-dispatcher
 | --- | --- |
 | `unit` | Prints the unit. |
 | `pause` | Claims nothing more, also after a restart. An attempt that runs goes on. |
+| `switch` | Takes the host out of work for [its step of a rolling upgrade](#move-a-host). |
 | `resume` | Claims again. |
 | `run` | The loop itself, as the unit starts it. Its events are JSON lines in the unit's journal: `journalctl --user -u jig-dispatcher`. |
 

@@ -39,6 +39,9 @@ export interface HostConfig {
   readonly instance: string;
   readonly state: string;
   readonly harness: HarnessRelease;
+  /** The harness's installation record. With it the dispatcher tells the Hub
+   * which packages it runs, as a rolling upgrade needs. */
+  readonly installation?: string;
   /** A clone for each repository, which nobody else works in. */
   readonly repositories: Readonly<Record<string, string>>;
   /** Package registries that a repository's setup may reach beside the public
@@ -225,6 +228,7 @@ export function parseHostConfig(value: unknown): HostConfig {
     "instance",
     "state",
     "harness",
+    "installation",
     "repositories",
     "registries",
     "execution",
@@ -249,6 +253,9 @@ export function parseHostConfig(value: unknown): HostConfig {
     instance,
     state,
     harness: readHarness(config.harness),
+    ...(config.installation === undefined
+      ? {}
+      : { installation: path(config, "installation") }),
     repositories,
     registries: readRegistries(config.registries ?? {}, repositories),
     ...readRunners(config),
