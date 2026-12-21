@@ -1,11 +1,11 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import type {
   HostCapacityEntry,
   ViewerRowUpdate,
   WorkListRequest,
 } from "@jig/protocol/contract";
 import { Activity } from "../activity.ts";
-import { epicsOf } from "../epic-progress.ts";
+import { epicOfRow, epicsOf, findEpics } from "../epic-progress.ts";
 import type { LiveState, LiveViewer } from "../live-viewer.ts";
 import { ViewerError } from "../protocol.ts";
 import { until, useDocument } from "./dom.ts";
@@ -77,14 +77,18 @@ function open(
   answer: (read: number) => Answer = () => ({ items: [] }),
 ) {
   const asked: WorkListRequest["payload"][] = [];
-  const view = new Activity({
-    state,
-    list: async (payload: WorkListRequest["payload"]) => {
-      asked.push(payload);
-      const { items, nextCursor = null } = answer(asked.length);
-      return { items, page: { nextCursor } };
-    },
-  } as unknown as LiveViewer);
+  const letters = { on: true };
+  const view = new Activity(
+    {
+      state,
+      list: async (payload: WorkListRequest["payload"]) => {
+        asked.push(payload);
+        const { items, nextCursor = null } = answer(asked.length);
+        return { items, page: { nextCursor } };
+      },
+    } as unknown as LiveViewer,
+    letters,
+  );
   const said = (selector: string) =>
     [...view.root.querySelectorAll<HTMLElement>(selector)].map(
       (node) => node.textContent,
@@ -328,7 +332,7 @@ test("the epic with the most left to do stands first", () => {
   );
   const { view, said } = open(stateOf([epic, part(2), second, ...left]));
   expect(said(".act-note strong")).toEqual(["2"]);
-  expect(view.root.querySelectorAll("select")[1]?.selectedIndex).toBe(1);
+  expect(said(".epic-open .epic-name")).toEqual(["Data import"]);
   view.dispose();
 });
 
@@ -363,21 +367,176 @@ test("the chosen epic stays chosen while others come and go", () => {
   const second = issue(50, "Data import");
   const child = issue(51, "Read it", { parentIssueId: "50" });
   const { view, said } = open(stateOf([epic, part(2), part(3), second, child]));
-  const menu = view.root.querySelectorAll("select")[1];
-  if (!menu) throw new Error("No menu of epics");
   expect(said(".act-note strong")).toEqual(["2"]);
-  expect([...menu.options].map((option) => option.textContent)).toEqual([
+  expect(said("[role=option] strong")).toEqual([]);
+  view.pickEpic();
+  expect(said("[role=option] strong")).toEqual([
     "Account access",
     "Data import",
   ]);
-  menu.value = menu.options[1]?.value ?? "";
-  menu.dispatchEvent(new Event("change"));
+  view.root.querySelectorAll<HTMLElement>("[role=option]")[1]?.click();
+  expect(view.root.querySelector<HTMLElement>(".epic-menu")?.hidden).toBe(true);
   expect(said(".act-note strong")).toEqual(["1"]);
   view.update(stateOf([epic, part(2), part(3), part(4), second, child]));
   expect(said(".act-note strong")).toEqual(["1"]);
   view.update(stateOf([epic, part(2), part(3), part(4)]));
   expect(said(".act-note strong")).toEqual(["3"]);
   view.dispose();
+});
+
+const data = issue(50, "Data import", { repoId: "example/web", priority: 2 });
+const read = issue(51, "Read it", {
+  parentIssueId: "50",
+  repoId: "example/web",
+});
+
+test("an epic is found by name, ID or repository, or by an issue in it", () => {
+  const epics = epicsOf([epic, part(2), part(5), data, read]);
+  const found = (text: string) =>
+    findEpics(epics, text).map(({ epic: { name }, child }) =>
+      child ? `${name} has ${child.issueKey}` : name,
+    );
+  expect(found(" ")).toEqual(["Account access", "Data import"]);
+  expect(found("IMPORT data")).toEqual(["Data import"]);
+  expect(found("example/web")).toEqual(["Data import"]);
+  expect(found("50")).toEqual(["Data import"]);
+  // Its own ID comes before the epics that only hold those digits.
+  const [first] = findEpics(
+    epicsOf([
+      issue(11, "A first one"),
+      part(3, { parentIssueId: "11" }),
+      epic,
+      part(2),
+    ]),
+    "#1",
+  );
+  expect(first?.epic.name).toBe("Account access");
+  expect(found("51")).toEqual(["Data import has 51"]);
+  expect(found("5")).toEqual(["Data import", "Account access has 5"]);
+  expect(found("nothing")).toEqual([]);
+});
+
+test("the menu of epics is worked from its field", async () => {
+  const { view, said } = open(stateOf([epic, part(2), part(3), data, read]));
+  document.body.append(view.root);
+  const field = view.root.querySelector<HTMLInputElement>(".epic-find input");
+  const opener = view.root.querySelector<HTMLElement>(".epic-open");
+  const menu = view.root.querySelector<HTMLElement>(".epic-menu");
+  if (!field || !opener || !menu) throw new Error("No menu of epics");
+  const press = (key: string) =>
+    field.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key, bubbles: true }),
+    );
+  const active = () => said(".active strong");
+  const pressed = (node: Element | null) =>
+    !node?.dispatchEvent(
+      new window.Event("mousedown", { bubbles: true, cancelable: true }),
+    );
+  expect(pressed(opener)).toBe(false);
+  opener.click();
+  expect(document.activeElement).toBe(field);
+  expect(opener.getAttribute("aria-expanded")).toBe("true");
+  expect(active()).toEqual(["Account access"]);
+  // Only the field takes the focus while the menu is open.
+  expect([opener, menu.querySelector("li"), field].map(pressed)).toEqual([
+    true,
+    true,
+    false,
+  ]);
+  press("ArrowDown");
+  press("ArrowDown");
+  expect(active()).toEqual(["Data import"]);
+  const id = field.getAttribute("aria-activedescendant");
+  expect(menu.querySelector(".active")?.id).toBe(id ?? "none");
+  press("Escape");
+  expect([menu.hidden, document.activeElement]).toEqual([true, opener]);
+  expect(said(".epic-name")).toEqual(["Account access"]);
+
+  opener.click();
+  field.value = "51";
+  field.dispatchEvent(new Event("input", { bubbles: true }));
+  expect(said(".epic-about").at(-1)).toBe("Has #51 Read it");
+  expect(active()).toEqual(["Data import"]);
+  // New reports leave what a person typed, and where they are.
+  const scroll = spyOn(HTMLElement.prototype, "scrollIntoView");
+  try {
+    view.update(stateOf([epic, part(2), data, read]));
+    expect(scroll).not.toHaveBeenCalled();
+  } finally {
+    scroll.mockRestore();
+  }
+  expect([field.value, ...active()]).toEqual(["51", "Data import"]);
+  press("Enter");
+  expect([menu.hidden, document.activeElement]).toEqual([true, opener]);
+  expect(said(".epic-name")).toEqual(["Data import"]);
+
+  opener.click();
+  field.value = "nothing";
+  field.dispatchEvent(new Event("input", { bubbles: true }));
+  expect(menu.querySelector("p")?.hidden).toBe(false);
+  press("Enter");
+  expect(menu.hidden).toBe(false);
+  view.dispose();
+});
+
+test("an epic shows its repository, ID, rank and share, once all is counted", async () => {
+  const { view, said } = open(stateOf([data, read]), () => ({
+    items: [
+      issue(52, "Write it", {
+        parentIssueId: "50",
+        repoId: "example/web",
+        state: "closed",
+        workflowState: "done",
+      }),
+      issue(53, "Drop it", {
+        parentIssueId: "50",
+        repoId: "example/web",
+        state: "closed",
+        workflowState: "cancelled",
+      }),
+    ],
+  }));
+  expect(said(".epic-open .epic-part")).toEqual([]);
+  expect(said(".act-about > *")).toEqual([
+    "example/web",
+    "#50",
+    "▴ High priority",
+    "Open epic →",
+  ]);
+  expect(view.root.querySelector(".act-about a")?.getAttribute("href")).toBe(
+    "#work/issue%3Agithub.com%3A1001%3A50",
+  );
+  await until(() => said(".epic-open .epic-part").length > 0);
+  expect(said(".epic-open .epic-part")).toEqual(["50% done"]);
+  expect(view.root.querySelectorAll(".epic-open .repo-icon")).toHaveLength(1);
+  view.dispose();
+});
+
+test("a record leads to its epic, itself or by its issue", () => {
+  const rows = [data, read, part(2)];
+  const named = (row: ViewerRowUpdate) => {
+    const { name, key, href } = epicOfRow(row, rows) ?? {};
+    return [name, key, href];
+  };
+  const href = "#work/issue%3Agithub.com%3A1001%3A50";
+  expect(named(read)).toEqual(["Data import", "#50", href]);
+  const pull: ViewerRowUpdate = {
+    ...ready,
+    linkedIssues: [
+      { ...ref(2), parentIssueId: "1", linkSource: "tracker" },
+      { ...ref(51), parentIssueId: "50", linkSource: "tracker" },
+    ],
+  };
+  expect(named(pull)).toEqual(["Data import", "#50", href]);
+  // A parent out of sight has only an ID, which says nothing.
+  expect(epicOfRow(part(2), rows)).toBeUndefined();
+  const { issueRef: _, ...bare } = part(2, { epicId: "EPIC-4" });
+  expect(epicOfRow(bare, rows)?.href).toBe("#epic/EPIC-4");
+  expect(named(part(2, { epicId: "EPIC-4" }))).toEqual([
+    "EPIC-4",
+    "EPIC-4",
+    "#epic/EPIC-4",
+  ]);
 });
 
 test("a host's day is shown to scale, and an unknown one is never zero", () => {

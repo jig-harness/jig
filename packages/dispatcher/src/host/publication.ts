@@ -47,6 +47,7 @@ type Effects = Pick<
   | "refuses"
   | "conflictRefusal"
   | "over"
+  | "outlives"
   | "linear"
   | "mergeTick"
   | "mergePrivatePaths"
@@ -221,36 +222,39 @@ export function hostEffects(
       : []),
     ...Object.values(settings.linear ?? {}).map(({ tokenFile }) => tokenFile),
   ];
+  const resume: ResumePublication = (held) => {
+    const { offer, grant } = held;
+    if (offer.target.targetKind !== "pickup") return undefined;
+    const claim = claimOf(held);
+    if (!claim) return undefined;
+    const { workId, attempt, leaseId } = claim;
+    const history = () => ledger.history(workId, attempt);
+    if (!publisher.canResume({ claim }, history())) return undefined;
+    return async (lease) => {
+      const ended = await publisher.resume(
+        {
+          claim,
+          ...lease,
+          lease: () => ({ ...grant, grantRevision: hub.grantRevision() }),
+        },
+        history,
+        recover,
+      );
+      if (ended?.state === "published")
+        rmSync(join(config.unpublished, leaseId), {
+          recursive: true,
+          force: true,
+        });
+      if (ended) log("finished", { workId, attempt, ...ended });
+    };
+  };
+
   return {
     ...(linearPort ? { linear: linearPort } : {}),
     ...(mergeTick ? { mergeTick } : {}),
     ...(privatePaths.length ? { mergePrivatePaths: privatePaths } : {}),
-    resume(held) {
-      const { offer, grant } = held;
-      if (offer.target.targetKind !== "pickup") return undefined;
-      const claim = claimOf(held);
-      if (!claim) return undefined;
-      const { workId, attempt, leaseId } = claim;
-      const history = () => ledger.history(workId, attempt);
-      if (!publisher.canResume({ claim }, history())) return undefined;
-      return async (lease) => {
-        const ended = await publisher.resume(
-          {
-            claim,
-            ...lease,
-            lease: () => ({ ...grant, grantRevision: hub.grantRevision() }),
-          },
-          history,
-          recover,
-        );
-        if (ended?.state === "published")
-          rmSync(join(config.unpublished, leaseId), {
-            recursive: true,
-            force: true,
-          });
-        if (ended) log("finished", { workId, attempt, ...ended });
-      };
-    },
+    resume,
+    outlives: (held) => !!resume(held),
     ledger: { ...ledger, recover },
     async conflictRefusal(offer, grant, signal, afterAdmission) {
       const claim = claimOf({ offer, grant });

@@ -78,7 +78,7 @@ function problem(error: unknown) {
     if (error.code === "already-consumed")
       return "The host already started publishing this result.";
     if (error.code === "effect-forbidden")
-      return "Publishing is unavailable here. Use a computer for protected paths.";
+      return "Publishing is unavailable for this result.";
   }
   return diagnostic(error, "The Hub could not confirm the decision.");
 }
@@ -242,16 +242,7 @@ export class PublicationReview {
     signal: AbortSignal,
   ) {
     const group = h("div", "publication-result", ...protectedList(preview));
-    if (!status.canApprove) {
-      // After a press of Publish the Hub offers no second one, on any device.
-      if (
-        preview.protectedFiles.length &&
-        !status.canWithdraw &&
-        !status.roundMoved
-      )
-        group.append(h("p", "", "Use a computer to publish protected paths."));
-      return group;
-    }
+    if (!status.canApprove) return group;
     const intent: Intent = this.#retry ?? {
       workId,
       attempt,
@@ -260,7 +251,12 @@ export class PublicationReview {
       idempotencyKey: randomHex(16),
       ...(preview.protectedFiles.length ? { protectedFilesRead: true } : {}),
     };
-    const publish = button("Publish", "button primary");
+    const publish = button(
+      preview.protectedFiles.length
+        ? "Publish result that changes protected paths"
+        : "Publish",
+      "button primary",
+    );
     publish.addEventListener("click", () => void this.#submit(intent, signal));
     publish.disabled = this.#sending;
     group.append(publish);

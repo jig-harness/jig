@@ -134,6 +134,7 @@ test("malformed or missing publish policy protects every changed file", () => {
     "pull_requests: { publish: { protected_paths: README.md } }\n",
     "pull_requests: { publish: { protected_paths: [''] } }\n",
     "pull_requests: { publish: { protected_paths: ['   '] } }\n",
+    "pull_requests: { publish: { protected_paths: ['!!README.md'] } }\n",
     "pull_requests: { pubish: { protected_paths: ['src/**'] } }\n",
     "pull_requests: { publish: { protected_path: ['src/**'] } }\n",
     "pull_requests: { publish: { protected_paths: ['[unclosed'] } }\n",
@@ -186,4 +187,34 @@ test("a reply-only round binds replies and its pull request comparison", () => {
   expect(review(round)?.digest).not.toEqual(
     review({ ...round, replies: [{ ...reply, body: "Changed." }] })?.digest,
   );
+});
+
+test("publication exclusions apply only to ordinary paths outside the fixed list", () => {
+  const policy = `pull_requests:
+  publish:
+    protected_paths: ["**", "!**/*.md", "!**/CODEOWNERS"]`;
+  expect(
+    protectedPaths(
+      [
+        { path: "packages/hub/README.md" },
+        { path: "packages/front/nested/guide.md" },
+        { path: "packages/dispatcher/hooks/guide.md" },
+        { path: ".github/guide.md" },
+        { path: ".config/guide.md" },
+        { path: "CODEOWNERS" },
+        { path: "packages/hub/link.md", link: true },
+        { path: "packages/front/odd\nname.md" },
+        { path: "packages/hub/src/index.ts" },
+      ],
+      policy,
+    ),
+  ).toEqual([
+    "packages/dispatcher/hooks/guide.md",
+    ".github/guide.md",
+    ".config/guide.md",
+    "CODEOWNERS",
+    "packages/hub/link.md",
+    "packages/front/odd\nname.md",
+    "packages/hub/src/index.ts",
+  ]);
 });

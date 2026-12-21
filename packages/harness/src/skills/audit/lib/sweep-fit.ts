@@ -180,7 +180,7 @@ function sweepRunners(
     { cwd: root, encoding: "utf8", timeout: 5000 },
   );
   const branch =
-    defaultRef.status === 0
+    !defaultRef.error && defaultRef.status === 0
       ? defaultRef.stdout.trim().replace(/^refs\/remotes\/origin\//, "")
       : null;
   return probedFiles(tracked)

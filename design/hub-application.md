@@ -56,15 +56,14 @@ routing, storage and signing code out of the protocol and browser graph.
 ## One feed for the whole dashboard
 
 Keep the [Relay interactions](prototypes/relay-dashboard/README.md).
-Use [React](../GLOSSARY.md#react) and
-[TanStack](../GLOSSARY.md#tanstack) Router for navigation, selected
-items and validated shareable filters. Keep cursors, grants and sensitive
-searches out of links. Use Query for scoped read caching, Table for stable
-row identities and column state, and Virtual for long lists. The server
-owns filtering, sorting and keyset paging. Preserve focus by row identity
-across a virtualized update. Use [Base UI](../GLOSSARY.md#base-ui) for
-keyboard and focus behavior and compiled [Tailwind CSS](../GLOSSARY.md#tailwind-css)
-for Relay's styles. The hub serves static files from its tested app build.
+The interactive prototype used [React](../GLOSSARY.md#react),
+[TanStack](../GLOSSARY.md#tanstack), [Base UI](../GLOSSARY.md#base-ui) and
+compiled [Tailwind CSS](../GLOSSARY.md#tailwind-css); the shipped `packages/app`
+dashboard on `hub-1.0` implements the same responsive views in plain TypeScript
+and CSS, with the server owning filtering, sorting and keyset paging and
+preserving focus by row identity across updates. The hub serves static files
+from its tested app build, including the installable
+[mobile PWA shell and Web Push boundary](hub-mobile.md).
 
 1. One controller per active viewer scope owns the
    [snapshot and changes](hub-protocol/catalog-identity-and-sources.md)

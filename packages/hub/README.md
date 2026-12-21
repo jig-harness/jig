@@ -55,6 +55,11 @@ as `X-Jig-Front-Secret`, with the identity it verified as `X-Jig-Viewer`, and
 drops both headers from what a browser sent. In `front` mode leave out the
 `auth` listener. The [Tailscale front](../front/README.md) is one such front.
 
+Set `"serviceWorker": false` to switch off the dashboard's service worker for
+good: `/sw.js` then answers with `X-Jig-Service-Worker: off` and a
+self-unregistering worker that clears Cache Storage, and Relay runs without a
+worker.
+
 Create the directory of the database and the log on a local disk. The service
 account owns it, and no other account may write in it:
 
@@ -539,8 +544,11 @@ The attempt's agent launch stays for its host to settle when it returns, and
 keeps back no other round, follow-up or retry: an isolated agent reaches no
 forge, and the ended attempt can reserve no push, pull request or tracker
 write. A host that returns finds the attempt closed. An attempt whose result
-waits for its owner is never ended this way, because only its own host holds
-the change: a pull request is therefore published once, by that host.
+waits for its owner is not ended this way, because only its own host holds
+the change: a pull request is therefore published once, by that host. If that
+host never returns, stop the work. The Hub then ends the attempt as
+`released:stopped` within the same time, and the issue can be tried again once
+you release the stop.
 
 Relay can approve results only while `dashboardApprovalHosts` names every
 active dispatcher host. Until a new host's ID is added there, the results of
@@ -775,10 +783,12 @@ upgrade from a version that ran one attempt at a time.
 Each step is on disk before it is taken, so a new dispatcher knows what the
 last one may have done. It never continues an agent: it ends what is left of
 each attempt and gives the leases back. Those attempts are spent, except one
-whose draft was [already on its way](#publish-what-an-attempt-made). This also
-ends a proposal that waits for approval, so restart the dispatcher when
-`proposals` prints nothing and the journal shows no `waiting` after the last
-`released`. What an agent proposed is never deleted before it is published: the
+whose draft was [already on its way](#publish-what-an-attempt-made) and one of
+an issue whose result waits for approval. That result keeps waiting, and you can
+approve it before, during or after the restart. The new dispatcher has to run
+within five minutes, because the lease ends then. A repair round or a follow-up
+that waits for approval still ends with a restart, so restart the dispatcher
+when `proposals` prints none of them. What an agent proposed is never deleted before it is published: the
 patch and the text stay in `unpublished/<lease>` in the dispatcher's directory,
 however the attempt ended. Delete them yourself. A dispatcher that the Hub fenced, because `restart` was run or another machine took its identity,
 ends with exit code 3 and is not started again by itself.
@@ -1088,7 +1098,10 @@ file, only the fixed list applies; when `.config/jig.yaml` is missing, a
 symlink, unreadable or malformed, every changed file is protected. The policy is
 checked again right before an unasked write.
 `pull_requests.merge.protected_paths` guards merges only and does not gate
-publishing. `"approval": false` in the settings turns every wait off.
+publishing. In either list, a quoted leading `!` excludes matching regular
+files from the configured globs. Fixed protections and paths without reliable
+regular-file evidence stay protected. `"approval": false` in the publisher's
+settings turns every publishing wait off.
 
 On the host, these commands show and approve what waits:
 
@@ -1126,9 +1139,10 @@ a recorded approval if a dispatcher leaves the list.
 The viewer needs a human dashboard sign-in with `work.read` and
 `work.operate` scoped to the repository.
 
-Publishing protected paths from Work requires a computer. A result with too
-many files or too much title or body text still goes through the host's
-`approve` command.
+You can publish a result that changes protected paths from Work on a phone or
+computer. The paths appear above **Publish result that changes protected
+paths**. A result with too many files or too much title or body text still
+goes through the host's `approve` command.
 
 While an attempt waits, the host keeps its lease, and the attempt counts toward
 [the host's limit](#several-agents-at-once):
@@ -1199,8 +1213,10 @@ head as it was, the Hub offers no more and [Work](#follow-the-work) says that a
 person takes over. A round counts once it was claimed, also when its host
 stopped. A commit that someone else pushes lifts the second limit.
 
-A round replies and leaves the threads open. It also resolves the threads it
-fixed in each repository that `resolveThreads` in `publisher.json` names:
+In repositories named by `resolveThreads` in `publisher.json`, the publisher
+resolves a thread when the round reports it as fixed, the fix is on the branch,
+and the round has replied. A thread that was only answered, declined, or left
+for a person stays open.
 
 ```json
 {

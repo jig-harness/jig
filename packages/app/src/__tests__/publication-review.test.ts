@@ -55,7 +55,9 @@ test("a waiting result shows its protected paths and one Publish button", async 
   expect(view.root.textContent).not.toContain("Say two");
   expect(view.root.querySelector("pre, b, details")).toBeNull();
   const buttons = [...view.root.querySelectorAll("button")];
-  expect(buttons.map((one) => one.textContent)).toEqual(["Publish"]);
+  expect(buttons.map((one) => one.textContent)).toEqual([
+    "Publish result that changes protected paths",
+  ]);
   buttons[0]?.click();
   await until(() => sent.length > 0);
   expect(sent).toEqual([
@@ -69,10 +71,10 @@ test("a waiting result shows its protected paths and one Publish button", async 
   view.dispose();
 });
 
-test("protected paths are published from a computer only", async () => {
+test("a page honors an older Hub that withholds approval", async () => {
   const { view } = await reviewOf(["README.md"], false);
   expect(view.root.querySelector("button")).toBeNull();
-  expect(view.root.textContent).toContain("Use a computer");
+  expect(view.root.textContent).not.toContain("Use a computer");
   view.dispose();
 });
 
