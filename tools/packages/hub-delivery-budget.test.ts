@@ -172,7 +172,7 @@ test("an issue that a delivery names is read while the first listing has used it
 
 test("a GitHub issue that gets the pickup label is read after the repository's share is spent", async () => {
   await using env = await openLinearHub({
-    githubCallsPerHour: 20,
+    githubCallsPerHour: 10,
     githubPickupLabel: PICKUP_LABEL,
   });
   const { apis, clock, intake } = env;
@@ -203,7 +203,7 @@ test("a GitHub issue that gets the pickup label is read after the repository's s
   await pause(30_000);
   const commits = reads("JigCommit").length;
   expect(commits).toBeGreaterThan(0);
-  expect(commits).toBeLessThan(20);
+  expect(commits).toBeLessThan(10);
   const issues = reads("JigIssue").length;
 
   const change = (number: number, label: string) =>
@@ -276,14 +276,12 @@ test("two readers share a durable hourly cap across a restart and an hour change
   await hub.restart();
   const a = budget(),
     b = budget();
-  const [background, delivery] = await Promise.all([
-    n(a, KEYS.linearBackground, 12),
-    n(b, KEYS.linearDelivery, 12),
-  ]);
-  expect(background).toBe(7);
-  expect(delivery).toBe(1);
+  // Even if the listing asks before the delivery, the legacy spend cannot
+  // turn the remaining room into background capacity.
+  expect(await n(a, KEYS.linearBackground, 12)).toBe(6);
+  expect(await n(b, KEYS.linearDelivery, 12)).toBe(1);
   await hub.restart();
-  expect(await n(budget(), KEYS.linear, 10)).toBe(0);
+  expect(await n(budget(), KEYS.linear, 10)).toBe(1);
   await clock.advance(HOUR_MS);
   const c = budget(),
     d = budget();

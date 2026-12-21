@@ -210,9 +210,13 @@ export function governance({
   const github = githubBudgetLimits(config);
   const linear = config.linear?.callsPerHour ?? 0;
   const delivery = linearDelivery(config.linear);
+  const reserve = delivery ? Math.max(2, Math.floor(linear / 5)) : 0;
   const parent = { key: KEYS.linear, limit: linear };
   const parents = new Map(github.parents)
-    .set(KEYS.linearBackground, parent)
+    .set(KEYS.linearBackground, {
+      ...parent,
+      reserve: { key: KEYS.linearDelivery, limit: reserve },
+    })
     .set(KEYS.linearDelivery, parent);
   return {
     clock,
@@ -236,8 +240,7 @@ export function governance({
         ...github.limits,
         [KEYS.deliveries]: 600,
         [KEYS.linear]: linear,
-        [KEYS.linearBackground]:
-          linear - (delivery ? Math.max(2, Math.floor(linear / 5)) : 0),
+        [KEYS.linearBackground]: linear - reserve,
         [KEYS.linearDelivery]: delivery,
       },
     }),
