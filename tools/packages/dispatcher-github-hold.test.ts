@@ -47,6 +47,7 @@ import {
   DEFAULT_HOLD_LABELS,
   parseHoldLabels,
 } from "../../packages/protocol/src/hold-labels.ts";
+import { unshimmedGit } from "../../lib/test-helpers/unshimmed-git.ts";
 import { git } from "../plugin/artifact.ts";
 import {
   enrollmentScratch,
@@ -476,7 +477,7 @@ exec cat "$f"`,
           signIn: signInFile,
         },
       ],
-      git: Bun.which("git") ?? "/usr/bin/git",
+      git: unshimmedGit() ?? "/usr/bin/git",
       gh: ghBin,
     });
     const clock = { now: () => hubScratch.clock.now(), sleep };
