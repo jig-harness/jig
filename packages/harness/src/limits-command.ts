@@ -14,10 +14,17 @@ import { now } from "./time.ts";
 
 const SCHEMA = "jig-runner-limits/v1";
 
+interface LimitsWindow {
+  readonly name: string;
+  readonly usedPercent: number;
+  readonly resetsAtMs: number;
+}
+
 interface Limits {
   readonly state: "ok" | "rate-limited" | "credential-revoked" | "unknown";
   readonly resetsAtMs?: number | undefined;
   readonly reason: string;
+  readonly windows?: readonly LimitsWindow[];
 }
 
 /** How long the native Antigravity client may take to say whether it is signed in. */
@@ -85,6 +92,7 @@ export async function limitsLine(
     state,
     resetsAtMs = null,
     reason,
+    windows = [],
   } = await limitsOf(id, installed, env);
-  return JSON.stringify({ schema: SCHEMA, state, resetsAtMs, reason });
+  return JSON.stringify({ schema: SCHEMA, state, resetsAtMs, reason, windows });
 }
