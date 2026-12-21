@@ -245,7 +245,7 @@ export class WorkDetail {
     pick = "Pull request",
   ): void {
     const id = route.workId ?? defaultId;
-    const changed = this.#forget(state, id);
+    const changed = this.#forget(state, id, route.section === "merge");
     const connected = state.phase === "live" && this.#state.phase !== "live";
     this.#state = state;
     this.#route = route;
@@ -262,7 +262,7 @@ export class WorkDetail {
   }
 
   /** Drops what a change makes stale, and says whether anything changed. */
-  #forget(state: LiveState, id: string | undefined): boolean {
+  #forget(state: LiveState, id: string | undefined, follow: boolean): boolean {
     const moved =
       id !== this.#id || state.scopeEpoch !== this.#state.scopeEpoch;
     const changed = moved || state.dataVersion !== this.#state.dataVersion;
@@ -270,8 +270,9 @@ export class WorkDetail {
     const previous = id ? this.#state.view?.rows.get(id) : undefined;
     // Keep an item opened by a direct link readable. Once its feed row
     // disappears, wait for that row to return before asking again.
+    // Merge follows its pull request after a merge takes it out of the feed.
     this.#leftFeed =
-      !moved && !row && (this.#leftFeed || previous !== undefined);
+      !follow && !moved && !row && (this.#leftFeed || previous !== undefined);
     const shown = this.#show?.row;
     if (
       moved ||
