@@ -19,8 +19,10 @@
  * The rest comes from fields other skills read too: the batchable sizes and
  * the label roles (`issue_tracker.labels`), the repository, type and context
  * labels (`review`), the labels that name an area
- * (`do_item.agents.codearea_areas`) and the catalog
- * (`drive.change_areas_catalog`).
+ * (`do_item.agents.codearea_areas`), the catalog
+ * (`drive.change_areas_catalog`) and the label taxonomy
+ * (`issue_tracker.taxonomy`), whose category labels under a context prefix
+ * are known context labels.
  *
  * Where the repository's label taxonomy has a size group, size is an issue
  * facet (the tracker interface reads it wherever the tracker keeps it), and
@@ -37,6 +39,7 @@
  * suggestion.
  */
 
+import { existsSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { WorkBatchConfigError } from "./errors.ts";
 import {
@@ -64,6 +67,11 @@ import {
   usable,
 } from "../../../../../../plugin/shared/tracker/facets/config.ts";
 import type { CanonicalState } from "../../../../../../plugin/shared/tracker/port.ts";
+import { taxonomyAt } from "../../../../../../plugin/shared/taxonomy/config.ts";
+import {
+  lintTaxonomyFile,
+  type Taxonomy,
+} from "../../../../../../plugin/shared/taxonomy/taxonomy.ts";
 import {
   type ChangeAreaCatalog,
   loadCatalogFile,
@@ -179,11 +187,14 @@ export interface BatchPolicy extends WorkBatchSettings {
   knownAreaLabels: string[];
   /**
    * Every label the configuration already names, lower case: the
-   * area-naming labels, the labels `do_item.agents.labels` routes, and every
-   * catalog area's `labels` and `tracker.labels`. A context label outside it
-   * names nothing the repository knows.
+   * area-naming labels, the labels `do_item.agents.labels` routes, every
+   * catalog area's `labels` and `tracker.labels`, and every label of a
+   * taxonomy category that starts with a context prefix. A context label
+   * outside it names nothing the repository knows.
    */
   knownContextLabels: string[];
+  /** Taxonomy labels under a context prefix, lower case. */
+  taxonomyContextLabels: string[];
   /** The `<prefix>:` of the area-naming labels, lower case: what an area label looks like. */
   areaLabelPrefixes: string[];
 }
@@ -414,10 +425,13 @@ function repoLabelOf(
 
 // The labels that name an area (the routing's area-naming labels and every
 // catalog area's tracker labels) and, wider, every label the configuration
-// knows as context: those, the routing's other labels and each area's own.
+// knows as context: those, the routing's other labels, each area's own and
+// the taxonomy's category labels under a context prefix. A taxonomy label
+// names no area: only the routing and the catalog say what an area is.
 function knownLabels(
   routing: ReturnType<typeof parseAgentRouting>,
   catalog: ChangeAreaCatalog | null,
+  taxonomyContextLabels: readonly string[],
 ): { area: string[]; context: string[] } {
   const areas = [...(catalog?.values() ?? [])];
   const area = new Set([
@@ -428,6 +442,7 @@ function knownLabels(
     ...area,
     ...routing.labels.map((e) => e.key.toLowerCase()),
     ...areas.flatMap((a) => a.labels.map((l) => l.toLowerCase())),
+    ...taxonomyContextLabels,
   ]);
   return { area: [...area].sort(), context: [...context].sort() };
 }
@@ -492,14 +507,16 @@ export function areaNamedBy(
 
 /**
  * The policy from a parsed overlay, the catalog (`null` when the repository
- * declares none) and the repository's resolved facets (`null`: none known,
- * so sizes and types are read from labels). Throws, naming the field, when
- * the overlay is not valid for any skill that reads it.
+ * declares none), the repository's resolved facets (`null`: none known,
+ * so sizes and types are read from labels) and its label taxonomy (`null`:
+ * none, so only the routing and the catalog name context labels). Throws,
+ * naming the field, when the overlay is not valid for any skill that reads it.
  */
 export function batchPolicy(
   overlay: Record<string, unknown>,
   catalog: ChangeAreaCatalog | null,
   facets: Facets | null = null,
+  taxonomy: Taxonomy | null = null,
 ): BatchPolicy {
   const labels = parseTrackerLabels(overlay);
   const review = parseReviewConfig(overlay.review);
@@ -523,7 +540,14 @@ export function batchPolicy(
 
   const repoLabel = repoLabelOf(review);
   const repos = review.taxonomy?.repos ?? [];
-  const known = knownLabels(routing, catalog);
+  const contextPrefixes = review.taxonomy?.context_prefixes ?? null;
+  const taxonomyContextLabels = (taxonomy?.categories ?? [])
+    .flatMap((category) => category.labels)
+    .filter((label) =>
+      contextPrefixes?.some((prefix) => label.startsWith(prefix)),
+    )
+    .map((label) => label.toLowerCase());
+  const known = knownLabels(routing, catalog, taxonomyContextLabels);
   const prefixes = routing.codeareaAreas
     .map((e) => labelPrefix(e.key.toLowerCase()))
     .filter((p): p is string => p !== null);
@@ -553,10 +577,11 @@ export function batchPolicy(
       repos.every((r) => r === repoLabel),
     repoLabels: [...new Set([...repos, ...(repoLabel ? [repoLabel] : [])])],
     typeLabels: review.taxonomy?.types?.map(typeOf) ?? null,
-    contextPrefixes: review.taxonomy?.context_prefixes ?? null,
+    contextPrefixes,
     ...lookups(overlay, routing, catalog),
     knownAreaLabels: known.area,
     knownContextLabels: known.context,
+    taxonomyContextLabels,
     areaLabelPrefixes: [...new Set(prefixes)].sort(),
   };
 }
@@ -581,8 +606,19 @@ export function readCatalog(path: string | null): ChangeAreaCatalog | null {
 }
 
 /**
- * `batchPolicy`, with the facets of the repository at `root`, its errors
- * naming the file or variable at fault.
+ * The label taxonomy `setting` names from `root`; `null` when the file does
+ * not exist or fails its lint. A taxonomy only widens the known context
+ * labels, so reading none holds back what it would have admitted, never the
+ * reverse.
+ */
+function readTaxonomy(root: string, setting: string): Taxonomy | null {
+  const path = taxonomyAt(root, setting);
+  return existsSync(path) ? lintTaxonomyFile(path).taxonomy : null;
+}
+
+/**
+ * `batchPolicy`, with the facets and the label taxonomy of the repository at
+ * `root`, its errors naming the file or variable at fault.
  */
 export function policyFrom(
   overlay: Record<string, unknown>,
@@ -590,10 +626,12 @@ export function policyFrom(
   root: string = consumerRoot(),
 ): BatchPolicy {
   try {
+    const tracker = parseTrackerConfig(overlay);
     return batchPolicy(
       overlay,
       catalog,
-      facetsOf(parseTrackerConfig(overlay), root),
+      facetsOf(tracker, root),
+      readTaxonomy(root, tracker.taxonomy),
     );
   } catch (err) {
     throw withSource(

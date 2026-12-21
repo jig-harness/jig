@@ -1,5 +1,6 @@
 /** Render stop reports and verify the final worktree without changing round accounting. */
 import {
+  gitOperationAdvice,
   readTimeoutEnv,
   git,
   gitCallTimeoutSeconds,
@@ -125,8 +126,8 @@ export async function leftoverReport(): Promise<string> {
       "  NOT be determined — check by hand before any command that discards state.\n";
   } else if (op.marker !== null) {
     report +=
-      `  An UNCONCLUDED GIT OPERATION is present (${op.marker}) — resolve or abort it\n` +
-      "  (git merge/cherry-pick/revert --abort) before any command that discards state.\n";
+      `  An UNCONCLUDED GIT OPERATION is present (${op.marker}) — conclude or abort it\n` +
+      `  (${gitOperationAdvice(op.marker)}) before any command that discards state.\n`;
   }
   if (dirty.stdout !== "") {
     report +=
@@ -188,7 +189,9 @@ export async function certifyFinalWorktree(
     console.error(
       `review converged after ${passes} round(s), but an unconcluded git operation is present (${op.marker}) —`,
     );
-    console.error("resolve or abort it, then re-run.");
+    console.error(
+      `conclude or abort it (${gitOperationAdvice(op.marker)}), then re-run.`,
+    );
     return false;
   }
   const dirty = await git(

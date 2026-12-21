@@ -2,6 +2,8 @@
 // over a whole Hub's real listeners.
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
+import { createRecoveredWorkProjection } from "../../packages/hub/src/adapters/viewer/recovered-work-projection.ts";
+import type { ViewerReadContext } from "../../packages/hub/src/core/viewer/ports.ts";
 import { enrollmentScratch, openHub } from "./hub-enrollment-fixture.ts";
 import {
   ask,
@@ -135,4 +137,30 @@ test("a viewer who may operate the repository stops, holds and releases its work
     status: 200,
   });
   expect(inForce()).toEqual([{ action: "release" }, { action: "hold" }]);
+});
+
+test("the dashboard names the file behind a checkout refusal for viewers of its host", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openHub(scratch, "hub", { repositories });
+  const { report, signer } = await claimedWork(hub, scratch);
+  const reason =
+    "the workspace has task.cmd changed from its checked-out commit";
+  await report({ outcome: "failed", summary: `stale-revision: ${reason}` });
+  const reads = createRecoveredWorkProjection({
+    storage: hub.hub,
+    repositories,
+    now: scratch.clock.now,
+  });
+  const show = (visibleHostIds: string[]) =>
+    reads["work.show"]({ workId: WORK }, {
+      access: { repositories: ["sample/widgets"], visibleHostIds },
+      signal: new AbortController().signal,
+    } as unknown as ViewerReadContext);
+  const visible = await show([signer().hostId]);
+  expect(visible.ok).toBe(true);
+  if (!visible.ok) return;
+  expect(visible.value.row.reason).toContain(reason);
+  const hidden = await show([]);
+  expect(hidden.ok).toBe(true);
+  if (hidden.ok) expect(hidden.value.row.reason).not.toContain("task.cmd");
 });
