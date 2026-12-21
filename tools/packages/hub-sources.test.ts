@@ -103,6 +103,7 @@ async function open(
     ...opened.storage,
     fence: { instanceId: INSTANCE, coordinatorFenceToken: 1, recoveryEpoch: 1 },
     serving: () => true,
+    noteRegistry: async () => ({ ok: true, changed: false }),
     async addPartition(partition: string) {
       if (options.refuse) return { ok: false, code: "recovery-paused" };
       added.push(partition);
