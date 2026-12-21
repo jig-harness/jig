@@ -1,10 +1,10 @@
 // Scope: offers of the next repair round of each pull request that the Hub's
 // own work opened. The storage decides whether there is one; this looks after
-// every decision of the Hub and offers it to the one host.
+// every decision of the Hub and offers it to a host that may take it.
 import type { HubClock } from "../core/clock.ts";
 import type { RecoveredHubStorage } from "../storage/index.ts";
+import { hostChoice, offerToHost } from "./host-choice.ts";
 import {
-  grantedHosts,
   type InTurn,
   type IssueSource,
   OFFER_MS,
@@ -27,14 +27,14 @@ export interface RoundOptions {
 }
 
 async function offerRounds(
-  { storage, clock, random, inTurn }: RoundOptions,
+  options: RoundOptions,
   source: IssueSource,
 ): Promise<void> {
-  const [host, ...others] = grantedHosts(storage.enrollments(), clock.wallMs());
-  // With several hosts nobody has said which one repairs.
-  if (!host || others.length > 0) return;
+  const { storage, clock, random } = options;
+  const served = hostChoice(storage, clock.wallMs()).servedRepositories();
   for (const repository of source.repositories) {
-    if (!host.scope.repositories.includes(repoName(repository))) continue;
+    const repo = repoName(repository);
+    if (!served.has(repo)) continue;
     const due = storage.roundsToOffer(source.forgeId, repository.repositoryId);
     if (!due.length) continue;
     const bound = await source.scope.check(
@@ -42,15 +42,18 @@ async function offerRounds(
     );
     if (bound.kind !== "served") continue;
     for (const workId of due)
-      await inTurn(() =>
-        storage.offerRound({
-          workId,
-          hostId: host.hostId,
-          boot: host.boot,
-          grantRevision: host.grantRevision,
-          offerId: random(16).toString("hex"),
-          lifetimeMs: OFFER_MS,
-        }),
+      await offerToHost(
+        options,
+        { repo, prefer: storage.lastHostOf(workId) },
+        ({ hostId, boot, grantRevision }) =>
+          storage.offerRound({
+            workId,
+            hostId,
+            boot,
+            grantRevision,
+            offerId: random(16).toString("hex"),
+            lifetimeMs: OFFER_MS,
+          }),
       );
   }
 }

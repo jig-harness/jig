@@ -29,7 +29,7 @@
 .profile-menu > p { padding: 14px 18px; border-block-start: 1px solid var(--line); color: var(--muted); font-size: 13px; }
 .theme-control { position: relative; display: flex; align-items: center; }
 .theme-control > span { position: absolute; inset-inline-start: 13px; display: flex; color: var(--accent); pointer-events: none; }
-.theme-control select { min-height: 36px; padding-inline-start: 38px; font-size: 13px; font-weight: 650; }
+.theme-control select:not([multiple]) { min-height: 36px; padding-inline-start: 38px; font-size: 13px; font-weight: 650; }
 
 [data-section="account"] > .page-heading { margin-block-end: 24px; }
 [data-section="account"] > .epic-entry { font-weight: 650; }

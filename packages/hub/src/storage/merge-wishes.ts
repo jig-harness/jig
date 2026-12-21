@@ -28,6 +28,7 @@ import {
   wishByRequest,
   writeMergeWish,
 } from "./merge-wish-rows.ts";
+import type { WorkItem } from "./work-items.ts";
 import { decidedNow, quarantined } from "./records.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import { checkReplay, replayIdentity, saveReplay } from "./replay.ts";
@@ -67,6 +68,32 @@ function showMerge(
   return { items };
 }
 
+function linkedIssueClosed({
+  work,
+  origins,
+}: {
+  work: WorkItem;
+  origins: readonly WorkItem[];
+}) {
+  return [work, ...origins].some(
+    ({ item }) =>
+      item.kind === "issue" &&
+      (item.state === "closed" ||
+        item.closedAtMs !== null ||
+        item.workflow === "done" ||
+        item.workflow === "cancelled"),
+  );
+}
+
+function standingTerms(pull: WorkItem, mode: StoredMergeWish["wish"]["mode"]) {
+  if (mode !== "when-ready") return {};
+  const headBranch = pull.pullJudgment?.headBranch;
+  return {
+    initialDraft: pull.item.isDraft === true,
+    ...(headBranch ? { headBranch } : {}),
+  };
+}
+
 function recordWish(
   db: Queries,
   payload: MergeWishRequest["payload"],
@@ -102,6 +129,8 @@ function recordWish(
     payload,
   );
   if (problem) return refuse(problem);
+  if (payload.mode === "when-ready" && linkedIssueClosed(target))
+    return refuse("effect-forbidden");
   const wish: StoredMergeWish = {
     pullId,
     repoId: target.repoId,
@@ -115,6 +144,7 @@ function recordWish(
     baseRef,
     baseSha,
     evidenceRevision,
+    ...standingTerms(target.pull, payload.mode),
     ...(payload.protectedPathsDigest
       ? { protectedPathsDigest: payload.protectedPathsDigest }
       : {}),
@@ -144,7 +174,10 @@ function withdrawWish(
     !scope.access.repositories.includes(stored.repoId)
   )
     return refuse("not-found");
-  const wish = currentMergeWish(stored, scope.epoch, scope.nowMs);
+  const target = mergePulls(db, stored.pullId, scope).next().value;
+  const wish = target
+    ? liveMergeWish(db, stored, target.pull.item, scope)
+    : currentMergeWish(stored, scope.epoch, scope.nowMs);
   if (
     wish.stage === "verifying" ||
     wish.stage === "merged" ||
