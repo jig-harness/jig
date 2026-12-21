@@ -11,16 +11,24 @@ import {
   isAntigravityOrchestrator,
 } from "./antigravity.ts";
 import { MODEL_PORT } from "./model-gateway.ts";
+import {
+  OPENCODE_CONFIG_DIR,
+  OPENCODE_MODEL_RE,
+  opencodeModelArg,
+  opencodeUsage,
+} from "./opencode.ts";
 import type { OrderName } from "./protocol.ts";
 import { type Parsed, parseJson, whole, type Fields, fields } from "./shape.ts";
 
 /** What one model used, as the tool reported it. */
 interface ModelUsage {
+  readonly provider?: string | undefined;
   readonly model: string;
   readonly input: number;
   readonly output: number;
   readonly cacheRead?: number | undefined;
   readonly cacheWrite?: number | undefined;
+  readonly reasoning?: number | undefined;
 }
 
 /** A work order's launch: what the tool runs on and where it may write. */
@@ -343,6 +351,34 @@ const TABLE = {
         : ["-p", launch.prompt ?? ""]),
     ],
     usage: antigravityUsage,
+  },
+  opencode: {
+    provider: "opencode",
+    models: OPENCODE_MODEL_RE,
+    // Nothing: the harness reads the key file outside and adds the key in
+    // opencode-gateway.ts, so the isolated agent sees neither the file nor the key.
+    account: [],
+    managed: {
+      on: "isolation",
+      signIn: [],
+      settings: {
+        OPENCODE_DISABLE_CLAUDE_CODE_PROMPT: "1",
+        XDG_CONFIG_HOME: OPENCODE_CONFIG_DIR,
+      },
+    },
+    order: (launch) => [
+      "run",
+      "--standalone",
+      "--archived",
+      "--format",
+      "json",
+      "--title",
+      "jig work order",
+      "-m",
+      opencodeModelArg(launch.model, launch.effort),
+      "--auto",
+    ],
+    usage: opencodeUsage,
   },
 } satisfies Readonly<Record<string, Tool>>;
 

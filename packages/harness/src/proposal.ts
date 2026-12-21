@@ -46,7 +46,7 @@ function usageOf(
     inputTokens: total("input"),
     outputTokens: total("output"),
     tokenBreakdown: models.map((one) => ({
-      provider,
+      provider: one.provider ?? provider,
       model: one.model,
       stage: order.kind,
       inputTokens: one.input,
@@ -57,6 +57,9 @@ function usageOf(
       ...(one.cacheWrite === undefined
         ? {}
         : { cacheWriteTokens: one.cacheWrite }),
+      ...(one.reasoning === undefined
+        ? {}
+        : { reasoningTokens: one.reasoning }),
       startedAtMs,
       endedAtMs,
     })),
@@ -117,6 +120,7 @@ export function proposalOf(
   prepared: Prepared,
   end: AgentEnd,
   startedAtMs: number,
+  extraSecrets: readonly string[] = [],
 ): Outcome<Readonly<Record<string, unknown>>> {
   const ended = endProblem(prepared.tool.id, end);
   if (ended !== undefined) return ended;
@@ -130,7 +134,10 @@ export function proposalOf(
     },
   );
   if (!body.ok) return refuse("proposal-mismatch", body.reason);
-  const secrets = signInsOf(prepared.tool.id, process.env);
+  const secrets = [
+    ...signInsOf(prepared.tool.id, process.env),
+    ...extraSecrets,
+  ];
   const held = [
     ...secrets,
     ...(prepared.tool.id === "antigravity" ? GOOGLE_TOKENS : []),
