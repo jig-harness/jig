@@ -232,7 +232,7 @@ export function hostCard(
       "muted",
       host.totalSlots === null
         ? "No report yet · "
-        : `Last report ${lastReport} ago · `,
+        : `Last report ${lastReport} · `,
       h("span", "mono", host.incarnation),
     ),
     h(

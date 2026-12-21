@@ -52,7 +52,7 @@ function hostRow(host: RolloutInstallation, now: number): HTMLElement {
       "Last contact",
       host.lastContactAtMs === null
         ? "None since the Hub started"
-        : `${age(host.lastContactAtMs, now)} ago`,
+        : age(host.lastContactAtMs, now),
     ],
     ["Next", host.nextAction],
   ];
@@ -95,7 +95,7 @@ function rolloutFacts(status: RolloutStatus, now: number): Fact[] {
       `by ${approval.by}, ${until(approval.expiresAtMs, now)}`,
     ],
     overlapEndsAtMs !== null && ["Mixed packages", until(overlapEndsAtMs, now)],
-    checked !== null && ["Revocations checked", `${age(checked, now)} ago`],
+    checked !== null && ["Last revocation check", age(checked, now)],
   ];
   return rows.filter((row): row is Fact => row !== false);
 }

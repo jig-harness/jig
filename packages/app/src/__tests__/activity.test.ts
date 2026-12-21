@@ -565,7 +565,7 @@ test("a host's day is shown to scale, and an unknown one is never zero", () => {
   expect(said(".act-row")).toEqual([
     "Cedar106 / 3 / 1",
     "Elm66 / 0 / 0",
-    "PineUnavailable · last report 32 min ago",
+    "PineUnavailable · last report 32m",
   ]);
   const widths = () =>
     [...view.root.querySelectorAll<HTMLElement>(".act-track")].map((track) => [
@@ -576,7 +576,7 @@ test("a host's day is shown to scale, and an unknown one is never zero", () => {
     ["Completed 6, Failed 3, Aborted 1", ["60%", "30%", "10%"]],
     ["Completed 6, Failed 0, Aborted 0", ["60%", "0%", "0%"]],
   ]);
-  expect(said("details li")[0]).toContain("Cedar · 26 min median attempt");
+  expect(said("details li")[0]).toContain("Cedar · 26m median attempt");
   expect(said("details li")[2]).toContain("Pine · Duration unavailable");
   const menu = view.root.querySelector("select");
   if (!menu) throw new Error("No menu of figures");

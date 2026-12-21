@@ -10,20 +10,38 @@ const MINUTE = 60_000;
  * keeps its width. */
 function lasted(ms: number): string {
   const minutes = Math.floor(ms / MINUTE);
-  if (minutes < 1) return "<1 min";
-  if (minutes < 60) return `${minutes} min`;
+  if (minutes < 1) return "<1m";
+  if (minutes < 60) return `${minutes}m`;
   const hours = Math.floor(minutes / 60);
   return hours < 24
-    ? `${hours} h ${minutes % 60} min`
-    : `${Math.floor(hours / 24)} d ${hours % 24} h`;
+    ? `${hours}h ${minutes % 60}m`
+    : `${Math.floor(hours / 24)}d ${hours % 24}h`;
 }
 
 /** The host's clock may be ahead of the Hub's. */
 const between = (fromMs: number, toMs: number) =>
   lasted(Math.max(0, toMs - fromMs));
 
+const units = { m: "minute", h: "hour", d: "day" };
+
+function spokenTime(text: string): string {
+  if (text === "—") return "Unknown";
+  if (text === "<1m") return "less than 1 minute";
+  return text.replace(
+    /(\d+)([mhd])/g,
+    (_, count, unit: keyof typeof units) =>
+      `${count} ${units[unit]}${count === "1" ? "" : "s"}`,
+  );
+}
+
+export function readableTime(text: string, style = ""): HTMLElement {
+  const compact = h("span", "", text);
+  compact.setAttribute("aria-hidden", "true");
+  return h("span", style, compact, h("span", "sr-only", spokenTime(text)));
+}
+
 function clock(sinceMs: number, now: number): HTMLElement {
-  const text = h("span", "clock", between(sinceMs, now));
+  const text = readableTime(between(sinceMs, now), "clock");
   text.dataset.since = String(sinceMs);
   return text;
 }
@@ -32,7 +50,12 @@ function clock(sinceMs: number, now: number): HTMLElement {
 export function tick(root: HTMLElement, now: number): void {
   for (const each of root.querySelectorAll<HTMLElement>("[data-since]")) {
     const text = between(Number(each.dataset.since), now);
-    if (each.textContent !== text) each.textContent = text;
+    const compact = each.firstElementChild;
+    const spoken = each.lastElementChild;
+    if (compact && spoken && compact.textContent !== text) {
+      compact.textContent = text;
+      spoken.textContent = spokenTime(text);
+    }
   }
 }
 
@@ -46,7 +69,7 @@ function agentTime(
   const { agentStartedAtMs: started, agentEndedAtMs: ended } = row;
   if (started === undefined) return { kind: "no-start", time: "Unknown" };
   if (ended !== undefined)
-    return { kind: "took", time: between(started, ended) };
+    return { kind: "took", time: readableTime(between(started, ended)) };
   return row.state === "running"
     ? { kind: "running", time: clock(started, now) }
     : { kind: "no-end", time: "Unknown" };
@@ -64,19 +87,18 @@ function hasAttempt(row: ViewerRowUpdate): boolean {
   );
 }
 
-/** What a line of the list says, or nothing where no agent took the work. */
-export function lineTime(
-  row: ViewerRowUpdate,
+/** How long the work has waited for approval, for the list to say under its
+ * state. */
+export const waitingTime = (
+  { approvalAskedAtMs: asked }: ViewerRowUpdate,
   now: number,
-): HTMLElement | undefined {
-  const say = (...text: Time[]) => h("small", "record-time", ...text);
-  if (row.approvalAskedAtMs !== undefined)
-    return say("Waiting ", clock(row.approvalAskedAtMs, now));
+): HTMLElement | undefined =>
+  asked === undefined ? undefined : clock(asked, now);
+
+/** How long an agent works on it or took, where both ends are known. */
+export function elapsed(row: ViewerRowUpdate, now: number): Time | undefined {
   const { kind, time } = agentTime(row, now);
-  if (kind === "running") return say("Running ", time);
-  if (kind === "took") return say("Took ", time);
-  if (kind === "no-end") return say("End unknown");
-  return hasAttempt(row) ? say("Start unknown") : undefined;
+  return kind === "running" || kind === "took" ? time : undefined;
 }
 
 export interface TimeFact {
