@@ -32,14 +32,24 @@ const runner: Runner = {
   slots: 8,
 };
 
+/** A faked reading. Without `leftBytes` the service has no limit of its own,
+ * and "unread" says that its figures cannot be read. */
+type Faked = Omit<MemoryReading, "leftBytes"> & {
+  readonly leftBytes?: number | null | "unread";
+};
+
+function fake({ leftBytes = null, ...rest }: Faked): MemoryReading {
+  return leftBytes === "unread" ? rest : { ...rest, leftBytes };
+}
+
 /** A host of eight slots whose agents need 2 GiB each and that keeps 1 GiB. */
-function sized(reading: MemoryReading = { freeBytes: 16 * GIB }) {
+function sized(reading: Faked = { freeBytes: 16 * GIB }) {
   const now = { ms: 0, reading };
   const events: { event: string; details?: object }[] = [];
   let changes = 0;
   const memory = memoryRoom(
     { perAgentMiB: 2048, keepFreeMiB: 1024 },
-    () => now.reading,
+    () => fake(now.reading),
     { now: () => now.ms },
     (event, details) => events.push({ event, ...(details ? { details } : {}) }),
     () => {
@@ -76,6 +86,7 @@ describe("a host that keeps memory free", () => {
     const { seats, now } = sized({ freeBytes: 9 * GIB });
     const taken = Array.from({ length: 4 }, () => seats.take());
     expect(taken.every(Boolean)).toBe(true);
+    for (const seat of taken) seat?.started();
     expect(seats.take()).toBeUndefined();
     expect(seats.capacity()).toEqual({ usableSlots: 4, limitedBy: "load" });
     // A later reading that still shows their memory free raises nothing
@@ -99,6 +110,46 @@ describe("a host that keeps memory free", () => {
     const { seats } = sized({ freeBytes: 64 * GIB, leftBytes: 3 * GIB });
     seats.recount();
     expect(seats.capacity()).toEqual({ usableSlots: 1, limitedBy: "load" });
+  });
+
+  test("holds back an agent's share from its seat until it has run a while", () => {
+    // Room for two agents. The first one's claim and workspace take minutes,
+    // and the reading shows its share free all along.
+    const { now, seats } = sized({ freeBytes: 5 * GIB });
+    const slow = seats.take();
+    for (now.ms = 0; now.ms <= WARM_MS + RAISE_MS; now.ms += 30_000)
+      seats.recount();
+    expect(seats.capacity()).toEqual({ usableSlots: 2, limitedBy: "load" });
+    seats.take()?.started();
+    expect(seats.take()).toBeUndefined();
+    slow?.started();
+    expect(seats.take()).toBeUndefined();
+  });
+
+  test("keeps the service's limit when only its figures cannot be read", () => {
+    const { now, seats } = sized({ freeBytes: 64 * GIB, leftBytes: 3 * GIB });
+    seats.recount();
+    now.reading = { freeBytes: 64 * GIB, leftBytes: "unread" };
+    for (now.ms = 0; now.ms <= RAISE_MS * 2; now.ms += 30_000) seats.recount();
+    expect(seats.capacity()).toEqual({ usableSlots: 1, limitedBy: "load" });
+  });
+
+  test("starts the wait for room again after a reading it could not take", () => {
+    const { now, seats } = sized({ freeBytes: 3 * GIB });
+    seats.recount();
+    now.ms = 1_000;
+    now.reading = { freeBytes: 9 * GIB };
+    seats.recount();
+    now.ms = 2_000;
+    now.reading = {};
+    seats.recount();
+    now.ms = RAISE_MS + 1_000;
+    now.reading = { freeBytes: 9 * GIB };
+    seats.recount();
+    expect(seats.capacity().usableSlots).toBe(1);
+    now.ms += RAISE_MS;
+    seats.recount();
+    expect(seats.capacity().usableSlots).toBe(4);
   });
 
   test("lowers at once and raises only after a few minutes of room", () => {
@@ -144,7 +195,7 @@ describe("a host that keeps memory free", () => {
 
   test("keeps its last number while nothing can be read, and limits nothing before a first reading", () => {
     const { now, seats, events } = sized({});
-    expect(seats.take()).toBeDefined();
+    seats.take()?.started();
     expect(seats.capacity()).toEqual({ usableSlots: 8 });
     now.ms = WARM_MS;
     now.reading = { freeBytes: 3 * GIB };
@@ -174,11 +225,11 @@ describe("a host that keeps memory free", () => {
 
 test("memory that falls between the offer and the claim is reported before the host declines", async () => {
   const said: { usableSlots?: number; limitedBy?: string }[] = [];
-  const now = { ms: 0, reading: { freeBytes: 18 * GIB } as MemoryReading };
+  const now = { ms: 0, reading: { freeBytes: 18 * GIB } as Faked };
   const ending = new AbortController();
   const memory = memoryRoom(
     { perAgentMiB: 2048, keepFreeMiB: 1024 },
-    () => now.reading,
+    () => fake(now.reading),
     { now: () => now.ms },
     () => undefined,
     () => status.say([]),
@@ -253,9 +304,18 @@ describe("the memory reading", () => {
       [`${GROUP}/memory.max`]: "max\n",
       [`${GROUP}/memory.current`]: "1\n",
     });
-    expect(unlimited.read()).toEqual({ freeBytes: 8_000_000 * 1024 });
+    expect(unlimited.read()).toEqual({
+      freeBytes: 8_000_000 * 1024,
+      leftBytes: null,
+    });
     using bare = machine({});
-    expect(bare.read()).toEqual({});
+    expect(bare.read()).toEqual({ leftBytes: null });
+    using garbled = machine({
+      "proc/meminfo": MEMINFO,
+      "proc/self/cgroup": "0::/system.slice/jig-host.service\n",
+      [`${GROUP}/memory.max`]: `${4 * GIB}\n`,
+    });
+    expect(garbled.read()).toEqual({ freeBytes: 8_000_000 * 1024 });
   });
 });
 

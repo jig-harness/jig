@@ -18,8 +18,8 @@ export interface MemorySettings {
 export interface MemoryReading {
   /** The machine's available memory. */
   readonly freeBytes?: number;
-  /** What is left of the service's own limit, when it has one. */
-  readonly leftBytes?: number;
+  /** What is left of the service's own limit, or null when it has none. */
+  readonly leftBytes?: number | null;
 }
 
 const MIB = 1024 * 1024;
@@ -28,33 +28,41 @@ export const WARM_MS = 120_000;
 /** How long room must last before the host takes more. */
 export const RAISE_MS = 180_000;
 
-/** A file that is missing or may not be read gives nothing. */
+/** A missing file gives null, one that may not be read nothing. */
 const readText = (file: string) => {
   try {
     return readFileSync(file, "utf8");
   } catch (error) {
     if (!(error instanceof Error && "code" in error)) throw error;
-    return undefined;
+    return error.code === "ENOENT" ? null : undefined;
   }
 };
 
 /** A `name value` line of `/proc/meminfo` or `memory.stat`. */
-function field(text: string | undefined, name: string): number | undefined {
+function field(
+  text: string | null | undefined,
+  name: string,
+): number | undefined {
   const found = text?.match(new RegExp(`^${name}:?\\s+(\\d+)`, "m"));
   return found ? Number(found[1]) : undefined;
 }
 
-/** What is left below the limit of this process's own cgroup (version 2).
- * Cache it could drop counts as free, as the kernel reclaims it first. */
-function leftInGroup(root: string): number | undefined {
-  const own = readText(join(root, "proc/self/cgroup"))?.match(/^0::(\/.*)$/m);
-  if (!own) return undefined;
+/** What is left below the limit of this process's own cgroup (version 2),
+ * null without one. Cache it could drop counts as free, as the kernel
+ * reclaims it first. */
+function leftInGroup(root: string): number | null | undefined {
+  const groups = readText(join(root, "proc/self/cgroup"));
+  if (groups === undefined) return undefined;
+  const own = groups?.match(/^0::(\/.*)$/m);
+  if (!own) return null;
   const group = join(root, "sys/fs/cgroup", own[1] ?? "");
   const max = readText(join(group, "memory.max"))?.trim();
-  const current = Number(readText(join(group, "memory.current")));
-  if (!max || !/^\d+$/.test(max) || !Number.isFinite(current)) return undefined;
+  if (max === null || max === "max") return null;
+  const current = readText(join(group, "memory.current"))?.trim();
+  if (!max || !/^\d+$/.test(max) || !current || !/^\d+$/.test(current))
+    return undefined;
   const cache = field(readText(join(group, "memory.stat")), "inactive_file");
-  return Math.max(0, Number(max) - Math.max(0, current - (cache ?? 0)));
+  return Math.max(0, Number(max) - Math.max(0, Number(current) - (cache ?? 0)));
 }
 
 /** Read the machine's memory under `root`, which only a test changes. */
@@ -75,27 +83,32 @@ export function memoryRoom(
   /** The number changed, so the Hub should hear it. */
   changed: () => void,
 ) {
-  const starts = new Set<{ readonly atMs: number }>();
+  /** The share of each agent whose memory is held back: from its seat until
+   * it has run for a while. */
+  const shares = new Set<{ launchedAtMs?: number }>();
   /** How many agents memory holds, those running too. None before a first
    * reading: then memory limits nothing. */
   let agents: number | undefined;
   let rising: { readonly sinceMs: number; lowest: number } | undefined;
   let isUnread = false;
 
-  /** What the reading holds now, or nothing when no figure can be read. */
+  /** What the reading holds now, or nothing when a figure cannot be read. */
   function current(running: number): number | undefined {
     const { freeBytes, leftBytes } = read();
-    const known = [freeBytes, leftBytes].filter((each) => each !== undefined);
-    if (known.length === 0) {
+    if (freeBytes === undefined || leftBytes === undefined) {
       if (!isUnread) log("memory-unreadable");
       isUnread = true;
       return undefined;
     }
     isUnread = false;
     const nowMs = clock.now();
-    const young = [...starts].filter(({ atMs }) => nowMs - atMs < WARM_MS);
+    const young = [...shares].filter(
+      ({ launchedAtMs }) =>
+        launchedAtMs === undefined || nowMs - launchedAtMs < WARM_MS,
+    );
     const spare =
-      Math.min(...known) - (keepFreeMiB + young.length * perAgentMiB) * MIB;
+      Math.min(freeBytes, leftBytes ?? Infinity) -
+      (keepFreeMiB + young.length * perAgentMiB) * MIB;
     // The running agents stay, and count as long as they run.
     return running + Math.max(0, Math.floor(spare / (perAgentMiB * MIB)));
   }
@@ -120,10 +133,13 @@ export function memoryRoom(
 
   return {
     /** Read again. `running` is how many agents run now. An unreadable file
-     * keeps the last number. */
+     * keeps the last number, and room must last a whole wait again. */
     sample(running: number) {
       const next = current(running);
-      if (next === undefined) return;
+      if (next === undefined) {
+        rising = undefined;
+        return;
+      }
       const before = agents;
       agents = settle(next, clock.now());
       if (agents === before) return;
@@ -136,13 +152,18 @@ export function memoryRoom(
     /** How many agents memory holds, or nothing when it limits none. */
     agents: () => agents,
     admits: (running: number) => agents === undefined || running < agents,
-    /** An agent takes its place. Its memory is held back until it may use
-     * it. Returns what ends that. */
-    started() {
-      const start = { atMs: clock.now() };
-      starts.add(start);
-      return () => {
-        starts.delete(start);
+    /** An agent takes its place. Its memory is held back until it has run
+     * for a while. */
+    hold() {
+      const share: { launchedAtMs?: number } = {};
+      shares.add(share);
+      return {
+        launched() {
+          share.launchedAtMs ??= clock.now();
+        },
+        release() {
+          shares.delete(share);
+        },
       };
     },
   };

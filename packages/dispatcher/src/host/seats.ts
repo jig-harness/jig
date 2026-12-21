@@ -196,7 +196,7 @@ export function openSeats(
       let selected = choose(name, route);
       const first = selected.runner;
       if (!first) return undefined;
-      const unheld = memory?.started();
+      const share = memory?.hold();
       let at = first;
       let started = false;
       const occupy = (change: 1 | -1) => {
@@ -212,7 +212,7 @@ export function openSeats(
         if (state !== "runs") return;
         state = "waits";
         occupy(-1);
-        unheld?.();
+        share?.release();
         freed();
       };
       return {
@@ -221,6 +221,7 @@ export function openSeats(
         reason: () => (routing ? selected.reason : undefined),
         started() {
           if (started || state !== "runs") return;
+          share?.launched();
           turn?.started(at, selected.eligible);
           turn?.reserve(at, -1);
           started = true;
