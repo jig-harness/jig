@@ -62,6 +62,14 @@ function requestRefusal(code: StorageRefusal): RequestRefusal {
     "lease-lost": "reconciliation-proof-invalid",
   };
   if (code === "busy") return new RequestRefusal("hub-busy", RETRY_MS);
+  // Nothing speaks against the effect yet. The host asks again after the read.
+  if (code === "evidence-unread")
+    return new RequestRefusal(
+      "hub-busy",
+      RETRY_MS,
+      undefined,
+      "The Hub is still reading a change of the issue",
+    );
   if (code === "quarantine-active")
     return new RequestRefusal("quarantine-active", RETRY_MS);
   const found = known[code];

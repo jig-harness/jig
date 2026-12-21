@@ -191,9 +191,11 @@ test("fleet access names no repository outside the viewer's own", async () => {
   expect(narrowed).not.toContain("sample/secrets");
 });
 
-test("a host that reports only changes stays online while it asks for its feed", async () => {
-  using scratch = enrollmentScratch();
-  await using hub = await openHub(scratch, "older-host");
+/** One host that reported once, and a reader of the whole fleet. */
+async function reportedOnce(
+  scratch: ReturnType<typeof enrollmentScratch>,
+  hub: Awaited<ReturnType<typeof openHub>>,
+) {
   const host = openHost(scratch, hub);
   const enrollment = await host.join();
   const report = signedBy(
@@ -216,8 +218,23 @@ test("a host that reports only changes stays online while it asks for its feed",
     capabilities: ["work.read", "health.read"],
     fleetScope: "all",
   });
-  const read = () =>
-    ask(hub, "feed", "/feed/fleet/hosts", asAlice, frame("host.capacity", {}));
+  return {
+    host,
+    read: () =>
+      ask(
+        hub,
+        "feed",
+        "/feed/fleet/hosts",
+        asAlice,
+        frame("host.capacity", {}),
+      ),
+  };
+}
+
+test("a host that reports only changes stays online while it asks for its feed", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openHub(scratch, "older-host");
+  const { host, read } = await reportedOnce(scratch, hub);
   scratch.advance(600_000);
   await feedOf(host, hub, scratch).poll(null);
   expect(await read()).toMatchObject({
@@ -227,6 +244,28 @@ test("a host that reports only changes stays online while it asks for its feed",
   expect(await read()).toMatchObject({
     payload: { items: [{ status: "offline" }] },
   });
+});
+
+test("a Hub that restarts gives its hosts time to call again before it calls them silent", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openHub(scratch, "restarted");
+  const { read } = await reportedOnce(scratch, hub);
+  // Down for ten minutes: the host's last report is old when the Hub is back.
+  await hub.restart(Number(new URL(hub.pin.hubUrl).port), undefined, () =>
+    scratch.advance(600_000),
+  );
+  expect(await read()).toMatchObject({
+    payload: { items: [{ status: "online" }] },
+  });
+  scratch.advance(121_000);
+  const silent = await read();
+  expect(silent).toMatchObject({
+    payload: { items: [{ status: "offline" }] },
+  });
+  const [entry] = (
+    silent.payload as unknown as { items: { lastSeenAtMs: number }[] }
+  ).items;
+  expect(entry?.lastSeenAtMs).toBeLessThan(scratch.clock.now() - 700_000);
 });
 
 test("fleet viewers opt in to capacity reasons while older viewers keep their reply shape", async () => {
@@ -280,4 +319,101 @@ test("fleet viewers opt in to capacity reasons while older viewers keep their re
   ).toMatchObject({
     payload: { health: { hosts: [{ limitedBy: "accounts" }] } },
   });
+});
+
+test("a host's last day is in Health and in its capacity, and is read once a minute", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openHub(scratch, "capacity-day");
+  const host = await openHost(scratch, hub).join(request);
+  await hub.admin.allowViewer({
+    ...terms,
+    capabilities: ["work.read", "health.read"],
+    fleetScope: "all",
+  });
+  const status = async (hostSampleSeq: number, availableSlots: number) => {
+    const send = signedBy(
+      host,
+      hub.pin,
+      scratch.clock,
+      "/v1/status",
+      frame("host.status", {
+        hostSampleSeq,
+        sampledAtMs: scratch.clock.now(),
+        totalSlots: 4,
+        availableSlots,
+        activeAttempts: 4 - availableSlots,
+        degraded: false,
+      }),
+    );
+    expect((await send()).status).toBe(200);
+  };
+  const lastDay = async () => {
+    const [snapshot, capacity] = await Promise.all([
+      ask(
+        hub,
+        "feed",
+        "/feed/snapshot",
+        asAlice,
+        frame("viewer.snapshot", { views: ["health"] }),
+      ),
+      ask(
+        hub,
+        "feed",
+        "/feed/fleet/hosts",
+        asAlice,
+        frame("host.capacity", {}),
+      ),
+    ]);
+    type Hosts = { metrics24h?: { slotUtilizationPct: number } }[];
+    const { health } = snapshot.payload as unknown as {
+      health: { hosts: Hosts };
+    };
+    const { items } = capacity.payload as unknown as { items: Hosts };
+    expect(items).toEqual(health.hosts);
+    return items[0]?.metrics24h;
+  };
+  await status(1, 2);
+  // One sample says nothing of a length of time.
+  expect(await lastDay()).toBeUndefined();
+  scratch.advance(60_000);
+  await status(2, 4);
+  expect(await lastDay()).toEqual({
+    completedAttempts: 0,
+    failedAttempts: 0,
+    abortedAttempts: 0,
+    medianAttemptDurationMs: 0,
+    slotUtilizationPct: 50,
+    tokenSummary: {
+      inputTokens: 0,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+    },
+  } as never);
+  scratch.advance(30_000);
+  await status(3, 4);
+  expect((await lastDay())?.slotUtilizationPct).toBe(50);
+  scratch.advance(30_000);
+  expect((await lastDay())?.slotUtilizationPct).toBeCloseTo(100 / 3);
+
+  // How busy the host was tells of work that this viewer may not see. No
+  // command grants this scope yet, but the protocol has it.
+  await hub.admin.allowViewer({
+    ...terms,
+    capabilities: ["work.read", "health.read"],
+    fleetScope: "owned" as "all",
+  });
+  const listed = await ask(
+    hub,
+    "feed",
+    "/feed/fleet/hosts",
+    asAlice,
+    frame("host.capacity", {}),
+  );
+  expect(listed).toMatchObject({
+    payload: { items: [{ hostId: host.hostId, usedSlots: 0 }] },
+  });
+  expect(
+    (listed.payload as unknown as { items: object[] }).items[0],
+  ).not.toHaveProperty("metrics24h");
 });

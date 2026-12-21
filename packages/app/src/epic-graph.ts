@@ -29,6 +29,11 @@ export function issueIdentity(ref: IssueDependencyRef): string {
   return JSON.stringify([ref.trackerInstanceId, ref.namespace, ref.issueId]);
 }
 
+/** The Hub's own name for an issue, which opens it without a row. The row that
+ * names a linked issue is another record. */
+const issueWorkId = (ref: IssueDependencyRef): string =>
+  `issue:${ref.trackerInstanceId}:${ref.namespace}:${ref.issueId}`;
+
 /** Each issue once, whether it has a row of its own or a pull request names
  * it: those of one epic, or all. */
 export function collectIssues(
@@ -143,7 +148,7 @@ function addLinked(
       id,
       ref: linked,
       issueKey: linked.issueKey,
-      workId: row.workId,
+      workId: issueWorkId(linked),
       title: linked.title,
       row: undefined,
       workflowState: linked.workflowState,

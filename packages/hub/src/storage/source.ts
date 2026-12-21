@@ -345,11 +345,17 @@ function observationMatchesDelta(
   }
 }
 
+/** One claim write, and the issue's update time that Linear gave it. */
+interface ClaimedField {
+  readonly value: string;
+  readonly revision: number;
+}
+
 /** Claim changes an open attempt itself applied to an external tracker issue,
  * so a later poll observing those exact changes does not stale the attempt. */
 export interface ClaimedTrackerFields {
-  readonly stateMoved?: string;
-  readonly assignedTo?: string;
+  readonly stateMoved?: ClaimedField;
+  readonly assignedTo?: ClaimedField;
 }
 
 /** The facts of the trusted, complete read committed at this watermark,
@@ -360,7 +366,7 @@ function trackerFacts(
   target: string,
   watermark: number,
   withoutLabel?: string,
-): string | undefined {
+): { readonly facts: string; readonly revision: number } | undefined {
   const obligation = first<{ delta: string }>(
     tx,
     sql`SELECT delta FROM invalidation
@@ -380,14 +386,15 @@ function trackerFacts(
       ? sql`details`
       : sql`json_replace(details,${labels},json((SELECT json_group_array(value)
         FROM (SELECT value FROM json_each(details,${labels}) WHERE value<>${withoutLabel} ORDER BY key))))`;
-  return first<{ facts: string }>(
+  const read = first<{ facts: string }>(
     tx,
     sql`SELECT json_remove(${details},'$.observation.observedAtMs','$.observation.sourceRevision') AS facts
     FROM observation WHERE p=${p} AND source='tracker' AND binding=${target}
       AND event_id IN (${observationEntity("trusted", delta.entity)},${delta.entity})
       AND revision=${delta.sourceRevision}
     ORDER BY (event_id=${delta.entity}) LIMIT 1`,
-  )?.facts;
+  );
+  return read && { ...read, revision: delta.sourceRevision };
 }
 
 const OPEN_WORKFLOWS = new Set(["backlogged", "queued", "in-progress"]);
@@ -395,8 +402,17 @@ const OPEN_WORKFLOWS = new Set(["backlogged", "queued", "in-progress"]);
 function sameAfterClaim(
   admittedRaw: string,
   currentRaw: string,
-  claimed: ClaimedTrackerFields,
+  claims: ClaimedTrackerFields,
+  readRevision: number,
 ): boolean {
+  // A read that is older than a write shows the field as it was before, and
+  // holds it to that. Between two writes the Hub often has only the first.
+  const shown = (field?: ClaimedField) =>
+    field && field.revision <= readRevision ? field.value : undefined;
+  const claimed = {
+    stateMoved: shown(claims.stateMoved),
+    assignedTo: shown(claims.assignedTo),
+  };
   const admitted = parseStoredJson(admittedRaw) as {
     observation?: Record<string, unknown>;
   };
@@ -462,12 +478,14 @@ export function startedEvidenceMatches(
     !sourceEvidenceMatches(tx, { partition, target, watermark: current })
   )
     return false;
-  const admitted = trackerFacts(tx, partition, target, watermark);
+  const admitted = trackerFacts(tx, partition, target, watermark)?.facts;
   if (admitted === undefined) return false;
-  const same = (latest: string | undefined) =>
+  // After a claim write, the facts of the admission are a person's undoing of it.
+  const same = (latest: ReturnType<typeof trackerFacts>) =>
     latest !== undefined &&
-    (admitted === latest ||
-      (claimed !== undefined && sameAfterClaim(admitted, latest, claimed)));
+    (claimed === undefined
+      ? admitted === latest.facts
+      : sameAfterClaim(admitted, latest.facts, claimed, latest.revision));
   return (
     same(trackerFacts(tx, partition, target, current)) ||
     (addedLabel !== undefined &&

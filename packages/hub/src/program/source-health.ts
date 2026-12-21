@@ -1,0 +1,128 @@
+// Scope: what Health says about the sources this Hub reads: the calls it holds
+// back, and the sources with facts it still owes itself. A breaker key stands
+// for one credential, so it belongs to the repositories that are read with it,
+// and a viewer of none of them is told nothing about it.
+import type { ViewerHealthSummary } from "@jig/protocol/contract";
+import type { BreakerRecord } from "../core/breaker.ts";
+import type { BreakerRegistry } from "../core/breaker-registry.ts";
+import type { ConfiguredSource } from "../intake/index.ts";
+import { projectHolds } from "../core/health-holds.ts";
+import { HubStorageError, type RecoveredHubStorage } from "../storage/index.ts";
+import type { GappedSource } from "../storage/source-gaps.ts";
+import { ownerKey } from "./source-owners.ts";
+import { GITHUB_FORGE, type SourcesConfig } from "./sources-config.ts";
+
+/** Sources that a health summary may name, as the contract allows. */
+const MAX_SOURCES = 64;
+
+export type SourceHealth = Required<
+  Pick<ViewerHealthSummary, "hubCircuitBreakers" | "degradedSources">
+>;
+
+export interface SourceHealthOptions {
+  readonly config: SourcesConfig;
+  readonly registry: BreakerRegistry;
+  readonly storage: Pick<
+    RecoveredHubStorage,
+    "breakerRecord" | "everScanned" | "gappedSources"
+  >;
+  /** The keys that one owner's requests take, before the owner's name. */
+  readonly perOwner: readonly string[];
+  readonly linear: string;
+  readonly sources: readonly ConfiguredSource[];
+  /** The sources that are not read now. They leave no gap of their own. */
+  readonly short: () => readonly ConfiguredSource[];
+}
+
+export function sourceHealth({
+  config,
+  registry,
+  storage,
+  perOwner,
+  linear,
+  sources,
+  short,
+}: SourceHealthOptions) {
+  const repositories = config.github?.repositories ?? [];
+
+  /** The repositories whose reads stop while this key is held. */
+  function readWith(key: string): readonly string[] {
+    if (key === linear)
+      return Object.values(config.linear?.teamRepositories ?? {});
+    const bases = perOwner.filter(
+      (base) => key === base || key.startsWith(`${base}.`),
+    );
+    return repositories
+      .filter(
+        ({ ownerId }) =>
+          bases.length === 0 ||
+          bases.some((base) => ownerKey(config, base, ownerId) === key),
+      )
+      .map(({ repositoryId }) => repositoryId);
+  }
+
+  /** The holds that stop a read of one of these repositories. */
+  function holds(
+    seen: ReadonlySet<string>,
+  ): SourceHealth["hubCircuitBreakers"] {
+    const records: BreakerRecord[] = [];
+    let readable = true;
+    for (const { key, destination } of registry.list()) {
+      if (!readWith(key).some((id) => seen.has(id))) continue;
+      try {
+        const record = storage.breakerRecord({ key, destination });
+        if (record) records.push(record);
+      } catch (error) {
+        if (!(error instanceof HubStorageError)) throw error;
+        readable = false;
+      }
+    }
+    const { complete, holds } = projectHolds(registry, records, () => true);
+    return { complete: complete && readable, holds };
+  }
+
+  /** The sources whose facts are missing or old, by the names people use. */
+  function degraded(seen: ReadonlySet<string>): string[] {
+    const unread = new Set(short());
+    const never = sources.filter(
+      (source) =>
+        unread.has(source) ||
+        !source.scans.every(({ partition, scope }) =>
+          storage.everScanned(partition, scope),
+        ),
+    );
+    const names = never
+      .map(
+        ({ subject }): GappedSource =>
+          subject.kind === "repository"
+            ? {
+                source: "forge",
+                repositoryId: subject.repoId,
+                namespace: null,
+              }
+            : {
+                source: "tracker",
+                repositoryId: null,
+                namespace: subject.trackerNamespace,
+              },
+      )
+      .concat(storage.gappedSources(GITHUB_FORGE))
+      .flatMap(({ source, repositoryId, namespace }) => {
+        // An issue that was never read belongs to the repository of its team.
+        const id =
+          repositoryId ?? config.linear?.teamRepositories?.[namespace ?? ""];
+        const repository = repositories.find(
+          (known) => known.repositoryId === id,
+        );
+        if (!repository || !seen.has(repository.repositoryId)) return [];
+        const name = `${repository.owner}/${repository.name}`;
+        return [source === "forge" ? name : `linear:${name}`];
+      });
+    return [...new Set(names)].sort().slice(0, MAX_SOURCES);
+  }
+
+  return (repositoryIds: readonly string[]): SourceHealth => {
+    const seen = new Set(repositoryIds);
+    return { hubCircuitBreakers: holds(seen), degradedSources: degraded(seen) };
+  };
+}

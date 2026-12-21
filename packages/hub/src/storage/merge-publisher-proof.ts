@@ -8,19 +8,36 @@ import {
 import { canonicalJson, parseStoredJson } from "./records.ts";
 import { readViewerGrants } from "./viewers.ts";
 
-type Report = Extract<PublisherMergeRequest["payload"], { step: "poll" }>;
+type Report = Extract<
+  PublisherMergeRequest["payload"],
+  { step: "poll" | "report" }
+>;
 type Host = Pick<
   StoredEnrollment,
   "hostId" | "boot" | "generation" | "grantRevision"
 >;
 
-interface Proof extends Host {
+interface Bound extends Host {
   readonly version: 1;
   readonly epoch: number;
   readonly until: number;
-  readonly identity: Report["identity"];
-  readonly repositories: readonly string[];
 }
+
+interface SendingProof extends Bound {
+  readonly identity: Extract<Report, { step: "poll" }>["identity"];
+  readonly repositories: readonly string[];
+  readonly sends?: undefined;
+}
+
+/** A host that holds no merge token and no front secret: its proof counts
+ * only toward every host's isolation, never toward sending. */
+interface ReportingProof extends Bound {
+  /** Always empty. */
+  readonly repositories: readonly string[];
+  readonly sends: false;
+}
+
+type Proof = SendingProof | ReportingProof;
 
 const LIFETIME_MS = 90_000;
 const FAMILY = "merge-publisher-proof";
@@ -51,6 +68,10 @@ export function recordPublisherProof(
   nowMs: number,
 ) {
   const previous = proofOf(db, host, nowMs, epoch);
+  const kind =
+    report.step === "poll"
+      ? { identity: report.identity, repositories: report.repositories }
+      : { repositories: [], sends: false as const };
   if (!report.isolated) {
     return (
       db.all(sql`DELETE FROM event_record WHERE p='work' AND family=${FAMILY}
@@ -59,13 +80,14 @@ export function recordPublisherProof(
   }
   if (
     previous &&
-    previous.identity === report.identity &&
-    canonicalJson(previous.repositories) ===
-      canonicalJson(report.repositories) &&
+    previous.sends === kind.sends &&
+    (previous.sends === false ||
+      ("identity" in kind && previous.identity === kind.identity)) &&
+    canonicalJson(previous.repositories) === canonicalJson(kind.repositories) &&
     previous.until > nowMs + LIFETIME_MS / 2
   )
     return false;
-  const proof: Proof = {
+  const proof = {
     version: 1,
     hostId: host.hostId,
     boot: host.boot,
@@ -73,9 +95,8 @@ export function recordPublisherProof(
     grantRevision: host.grantRevision,
     epoch,
     until: nowMs + LIFETIME_MS,
-    identity: report.identity,
-    repositories: report.repositories,
-  };
+    ...kind,
+  } satisfies Proof;
   db.run(sql`INSERT INTO event_record(p,family,entity,revision,binding,occurred_ms,body)
     VALUES ('work',${FAMILY},${host.hostId},1,${host.hostId},${nowMs},${canonicalJson(proof)})
     ON CONFLICT(p,family,entity,revision) DO UPDATE SET occurred_ms=excluded.occurred_ms,body=excluded.body`);
@@ -98,7 +119,12 @@ function oneOwner(db: Queries, nowMs: number) {
   );
 }
 
-export function publisherReady(db: Queries, proof: Proof, nowMs: number) {
+export function publisherReady(
+  db: Queries,
+  proof: Proof,
+  nowMs: number,
+): proof is SendingProof {
+  if (proof.sends === false) return false;
   return (
     proof.identity === "app" ||
     (activeDispatchers(db).length === 1 && oneOwner(db, nowMs))

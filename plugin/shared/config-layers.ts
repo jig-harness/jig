@@ -86,6 +86,7 @@ export const REPOSITORY_ONLY_FIELDS: readonly string[] = [
   "pull_requests.publish.protected_paths",
   "pull_requests.merge.mode",
   "pull_requests.merge.check",
+  "pull_requests.merge.method",
   "pull_requests.merge.identity.app_id",
   "pull_requests.merge.identity.installation_id",
   "pull_requests.merge.protected_paths",
