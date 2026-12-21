@@ -309,6 +309,53 @@ test("agent files get the per-item caps; a README is not an agent", () => {
   expect(result.output).not.toContain("README.md");
 });
 
+test("the optional agent budget gates the total across agent directories", () => {
+  const first = dir();
+  const second = dir();
+  const skillRoot = dir();
+  // The astral character is two UTF-16 units and one code point; the skill
+  // beside the agents stays out of the agent total.
+  writeFileSync(join(first, "one.md"), "---\ndescription: One😀.\n---\n");
+  writeFileSync(
+    join(second, "two.md"),
+    "---\ndescription: Two.\nwhen_to_use: abc\n---\n",
+  );
+  skill(skillRoot, "s", "A skill description.");
+  const args = ["--skills", skillRoot, "--agents", first, "--agents", second];
+
+  const reported = run(args);
+  expectSpawnExit(reported, 0);
+  expect(reported.output).toContain(
+    "agent descriptions 16 chars (reported, not gated)",
+  );
+
+  const at = run([...args, "--agents-total", "16"]);
+  expectSpawnExit(at, 0);
+  expect(at.output).toContain("agent descriptions 16 / 16 chars");
+
+  const over = run([...args, "--agents-total", "15"]);
+  expectSpawnExit(over, 1);
+  expect(over.output).toContain("agent descriptions 16 / 15 chars");
+  expect(over.output).toContain(
+    `agent description total is 1 chars over 15; largest entries: two 10 (${join(second, "two.md")}), one 6 (${join(first, "one.md")})`,
+  );
+});
+
+test.each(["0", "1.5", "1.00000000000000001", "1e3", "0x10", " 7", "invalid"])(
+  "the agent budget rejects an invalid value: %s",
+  (value) => {
+    const result = run(["--agents", dir(), "--agents-total", value]);
+    expectSpawnExit(result, 2);
+    expect(result.output).toContain(
+      "--agents-total must be a positive integer",
+    );
+  },
+);
+
+test("the other limits accept what they accepted before --agents-total", () => {
+  expectSpawnExit(run(["--agents", dir(), "--hard", "1e3"]), 0);
+});
+
 test("a nested agent file the measurement does not reach fails the census", () => {
   const root = dir();
   writeFileSync(
