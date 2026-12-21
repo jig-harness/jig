@@ -881,6 +881,10 @@ for a in "$@"; do
         echo "gh-stub: node(id:) query matched no thread for id '$tid'" >&2
         exit 1
       fi
+      # GitHub answers an author's account type only to a query that asks for it.
+      if [[ "$a" != *"__typename"* ]]; then
+        node=$(printf '%s' "$node" | jq 'del(.comments.nodes[].author.__typename?)')
+      fi
       if [ -f "$F/rehold-key-after-first-noderead" ]; then
         cnt_file="$F/noderead-count-$tid"
         n0=$(cat "$cnt_file" 2>/dev/null || echo 0)

@@ -112,6 +112,42 @@ describe("GitHub write-verified comment trust", () => {
     ).rejects.toThrow("trusted person");
   });
 
+  it("never gives an app the permission of a person who has its name", async () => {
+    const verdict = (n: number, type: string) => ({
+      id: `C${n}`,
+      body: `<!-- epic-acceptance-verdict: ${type === "Bot" ? "ACCEPT" : "REJECT"} -->`,
+      createdAt: `2026-12-0${n}T00:00:00Z`,
+      authorAssociation: "NONE",
+      author: { __typename: type, login: "rw-writer", id: `ID_${type}` },
+    });
+    const { t } = gitHub((c) => {
+      if (c.op === "TrackerCollaborator")
+        return {
+          repository: {
+            collaborators: {
+              edges: [{ permission: "WRITE", node: { login: "rw-writer" } }],
+            },
+          },
+        };
+      expect(c.query).toContain("author { __typename login");
+      return {
+        repository: {
+          issue: {
+            id: "I_42",
+            comments: conn([verdict(1, "User"), verdict(2, "Bot")]),
+          },
+        },
+      };
+    });
+    const { comments } = await t.issueComments("#42");
+    expect(comments.map((c) => c.trusted)).toEqual([true, false]);
+    expect(comments[1]?.unverifiedAuthority).toBe(true);
+    expect(comments.map((c) => c.author?.name)).toEqual([
+      "rw-writer",
+      "rw-writer[bot]",
+    ]);
+  });
+
   it("reuses cached write permissions through permission-cache.ts", async () => {
     const store = memoryStore();
     let collaboratorCalls = 0;
