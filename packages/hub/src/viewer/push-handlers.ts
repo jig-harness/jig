@@ -19,6 +19,8 @@ import type { HubHandler } from "../server/types.ts";
 import type { RecoveredHubStorage } from "../storage/index.ts";
 import { checkAuthority } from "./recovery-authority.ts";
 
+const DAY_MS = 24 * 3_600_000;
+
 export interface PushHandlerOptions {
   readonly hub: Pick<RecoveredHubStorage, "ready" | "feedPosition">;
   readonly viewers: Pick<ViewerSessions, "verifyAccess">;
@@ -26,6 +28,7 @@ export interface PushHandlerOptions {
   /** Present only when the Hub has a VAPID key beside its signing key. */
   readonly push?: {
     readonly vapidPublicKey: string;
+    readonly frontTermDays: number;
     readonly store: PushStore;
     readonly lookup?: DnsLookup;
     readonly allowedHosts?: readonly string[];
@@ -79,8 +82,15 @@ export function pushHandlers({
         };
       }
       const endpoint = message.payload.endpoint;
+      const throughFront = access.sessionHash === undefined;
       const subscription = endpoint
-        ? push.store.findForViewerEndpoint(access.principalId, endpoint)
+        ? push.store.visitDevice({
+            viewer: access.principalId,
+            endpoint,
+            throughFront,
+            frontTermMs: push.frontTermDays * DAY_MS,
+            nowMs: now(),
+          })
         : null;
       return {
         status: 200,
@@ -95,6 +105,7 @@ export function pushHandlers({
             maxDevices: MAX_PUSH_DEVICES_PER_VIEWER,
             activeCount: push.store.countForViewer(access.principalId),
             subscription,
+            ...(throughFront ? { termDays: push.frontTermDays } : {}),
           },
         },
       };
