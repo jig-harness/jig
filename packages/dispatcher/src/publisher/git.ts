@@ -435,11 +435,14 @@ export function gitRepository(
       return line.split(" ").slice(1);
     },
 
-    /** Read protection from the fetched base branch. */
-    async publicationPolicy() {
-      const config = await git(["show", `${BASE}:.config/jig.yaml`]);
+    /** Read policy from the fetched base or a round's verified comparison. */
+    async publicationPolicy(at = BASE) {
+      const config = await git(["show", `${at}:.config/jig.yaml`]);
       return config.code === 0 ? config.stdout : undefined;
     },
+
+    /** The paths changed from the head the person is reviewing. */
+    publicationFiles: changes,
 
     /** Show the committed change without running a repository diff driver. */
     async publicationDiff(baseSha: string, commit: string) {

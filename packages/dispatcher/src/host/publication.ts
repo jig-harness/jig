@@ -8,23 +8,36 @@ import { join } from "node:path";
 import { hubEffects } from "../effects/hub.ts";
 import { openEffectJournal } from "../effects/journal.ts";
 import { effectLedger } from "../effects/ledger.ts";
+import { publisherMergeCycle } from "../publisher/merge-send.ts";
 import { createPublisher } from "../publisher/publish.ts";
 import { publisherDirectory } from "../publisher/publications.ts";
 import { hubResults } from "../publisher/results.ts";
-import { readSettings, readToken } from "../publisher/settings.ts";
+import { readSettings, storedToken } from "../publisher/settings.ts";
 import type { Finished, HostPorts } from "./attempt.ts";
 import type { HostConfig } from "./config.ts";
 import type { HostHub } from "./hub.ts";
 import { pause } from "./lease.ts";
 import { roundOf } from "./round.ts";
 
+type Recovery = Omit<Finished, "answer" | "files">;
+type Held = Pick<Recovery, "offer" | "grant">;
+export type ResumePublication = (
+  held: Held,
+) => ((lease: Omit<Recovery, keyof Held>) => Promise<void>) | undefined;
+
 type Effects = Pick<
   HostPorts,
-  "ledger" | "finish" | "refuses" | "over" | "publicationApproved"
->;
+  | "ledger"
+  | "finish"
+  | "refuses"
+  | "over"
+  | "mergeTick"
+  | "mergePrivatePaths"
+  | "publicationApproved"
+> & { readonly resume: ResumePublication };
 
 /** What the publisher needs to know of a claim. */
-function claimOf({ offer, grant }: Finished) {
+function claimOf({ offer, grant }: Held) {
   const { target } = offer;
   const { workId, attempt, leaseId, evidenceRevision, authorityGeneration } =
     grant;
@@ -51,6 +64,7 @@ function claimOf({ offer, grant }: Finished) {
       round: {
         prNumber: pull.prNumber,
         branch: pull.branch,
+        comparisonBaseSha: pull.baseSha,
         ...(kind === "conflict.resolve" ? { merges: pull.baseSha } : {}),
       },
     }
@@ -68,7 +82,7 @@ const whyNothing = (
 /** Throws when the publisher's settings or its token cannot be used, because
  * work that nobody can publish is better not started. */
 export function hostEffects(
-  config: Pick<HostConfig, "instance" | "state" | "publisherFile">,
+  config: HostConfig,
   hostId: string,
   hub: HostHub,
   { now }: HostPorts["clock"],
@@ -76,9 +90,11 @@ export function hostEffects(
 ): Effects {
   const { instance: instanceId, state } = config;
   const settings = readSettings(config.publisherFile);
-  readToken(settings.tokenFile);
+  storedToken(settings.tokenFile);
   if (settings.dashboardApproval) hub.enablePublicationEvents();
-  let decision: WorkPublicationApprovedEvent | undefined;
+  const decisions = new Map<string, WorkPublicationApprovedEvent>();
+  const keyOf = ({ workId, attempt }: { workId: string; attempt: number }) =>
+    JSON.stringify([workId, attempt]);
   const ledger = effectLedger({
     journal: openEffectJournal(
       join(state, `${instanceId}.effects.sqlite`),
@@ -115,44 +131,73 @@ export function hostEffects(
     effects: {
       /** While the hub takes the agent for running, it admits nothing else of
        * the attempt. It may have been away when the agent ended. */
-      async perform(lease, effect, handOver) {
+      async perform(lease, effect, handOver, beforeHandOver) {
         const heard = () =>
           ledger
             .history(lease.workId, lease.attempt)
             .every(({ slot, reported }) => slot !== "launch" || reported);
         if (!heard()) await recover();
         return heard()
-          ? await ledger.perform(lease, effect, handOver)
+          ? await ledger.perform(lease, effect, handOver, beforeHandOver)
           : { state: "not-started", code: "hub-unreachable", reported: false };
       },
     },
     report: hubResults(hub.client, hub.self),
-    dashboardDecision: ({ workId, attempt }) =>
-      decision?.payload.workId === workId &&
-      decision.payload.attempt === attempt
-        ? decision
-        : undefined,
+    dashboardDecision: (prepared) => decisions.get(keyOf(prepared)),
     now,
     sleep: (ms, signal = new AbortController().signal) => pause(ms, signal),
     waits: ({ workId, attempt }, cause) =>
       log("waiting", { workId, attempt, ...cause }),
   });
 
+  const mergeTick = publisherMergeCycle(config, settings, hub, now, log);
   return {
+    ...(mergeTick && settings.merge
+      ? {
+          mergeTick,
+          mergePrivatePaths: [
+            settings.merge.browserState,
+            settings.merge.frontSecretFile,
+            settings.merge.tokenFile ?? settings.tokenFile,
+          ],
+        }
+      : {}),
+    resume(held) {
+      const { offer, grant } = held;
+      if (offer.target.targetKind !== "pickup") return undefined;
+      const claim = claimOf(held);
+      if (!claim) return undefined;
+      const { workId, attempt, leaseId } = claim;
+      const history = () => ledger.history(workId, attempt);
+      if (!publisher.canResume({ claim }, history())) return undefined;
+      return async (lease) => {
+        const ended = await publisher.resume(
+          {
+            claim,
+            ...lease,
+            lease: () => ({ ...grant, grantRevision: hub.grantRevision() }),
+          },
+          history,
+          recover,
+        );
+        if (ended?.state === "published")
+          rmSync(join(config.unpublished, leaseId), {
+            recursive: true,
+            force: true,
+          });
+        if (ended) log("finished", { workId, attempt, ...ended });
+      };
+    },
     ledger: { ...ledger, recover },
     refuses: ({ repo }) =>
       settings.repositories.includes(repo)
         ? undefined
         : "The publisher's settings do not name the repository",
     publicationApproved: (event) => {
-      decision = event;
+      decisions.set(keyOf(event.payload), event);
     },
     over: ({ workId, attempt }) => {
-      if (
-        decision?.payload.workId === workId &&
-        decision.payload.attempt === attempt
-      )
-        decision = undefined;
+      decisions.delete(keyOf({ workId, attempt }));
       publisher.over({ workId, attempt });
     },
     async finish(finished) {

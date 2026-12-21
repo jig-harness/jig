@@ -661,8 +661,61 @@ file (`chmod 600`), `publisher.json` in the dispatcher's directory:
 
 `tokenFile` is a private file that holds one GitHub token. Give the token write
 access to the contents, pull requests and issues of these repositories and
-nothing else. The issues are for [the follow-up of a merge](#after-the-merge). `server`, such as `https://github.example.com`, names a GitHub Enterprise
+nothing else. The issues are for [the follow-up of a merge](#after-the-merge).
+The publisher reads the file again for each request, so a timer can
+[renew it](#renewing-the-github-tokens). `server`, such as `https://github.example.com`, names a GitHub Enterprise
 server.
+
+### Send dashboard merges from this host
+
+Dashboard merges are disabled by default. Give the dashboard owner the
+`work.merge` capability with their GitHub login. Enable merge commits on the
+target repository. For installations without a Jig merge-check runner, set
+`pull_requests.merge.check: none` in `.config/jig.yaml` on the branch that the
+pull requests merge into. GitHub's required checks and Jig's existing readiness checks still
+apply.
+
+Add a `merge` object to the private `publisher.json`. Set `dashboardOrigin`
+to the dashboard's HTTPS origin, `browserState` to the absolute path holding
+its browser authentication state, and `frontSecretFile` to the absolute path
+of the front's shared secret. Keep these paths and the merge token outside
+agent workspaces, checkouts, and system mounts. The installed harness tests
+that the files and origin are unreachable from the agent namespace. A missing
+or stale report keeps new sends off.
+
+Use the default `"identity": "app"` with a separate private `merge.tokenFile`
+holding a refreshed GitHub App installation token. Give the App permission to
+read branch protection and write merges. Configure a protected base branch
+with administrator enforcement and no bypass allowances. The publisher
+requires readable branch protection and an empty list of repository and
+inherited rulesets to prove that guard. An unreadable or unsupported branch
+policy leaves the wish waiting.
+
+For one dispatcher and one person with `work.merge`, the owner may set
+`"identity": "publisher"` and omit `merge.tokenFile` to reuse the existing
+publisher token. This setting gives up GitHub's branch rules as an independent
+guard when the account can bypass them. The publisher requires GitHub to
+report the exact comparison as `CLEAN` before a send.
+
+GitHub's write pins the head. The publisher checks the base just before the
+write and checks both parents on read-back. If the base moves between the read
+and the write, read-back can detect it after the merge.
+
+An unanswered send stays in Verifying. The publisher reads the pull request
+and its merge commit to settle it. A contradictory result keeps the repository
+paused for a person. After checking the result on GitHub, a Hub administrator
+can release the repository by running `jig hub resolve-effect CONFIG REQUEST_ID
+--merge-contradiction --checked "what GitHub showed"`. This records the
+acknowledgment and never authorizes another send for that wish.
+
+A host that stops after the Hub admitted a send, and before GitHub took it,
+leaves a wish in Verifying that GitHub never confirms. It holds the repository's
+other merges. The dispatcher's log names its request ID as `merge-unconfirmed`.
+A dispatcher never writes later than 25 seconds after the Hub admitted the
+send; it checks the wall clock as well, so a host that slept does not send when
+it wakes. When GitHub still shows the pull request open after ten minutes, and
+the dispatcher that held the send has stopped or restarted since, the same
+command ends the wish, and the person can press again.
 
 Unless the settings say `"approval": false`, the publisher waits for the
 owner of the host before each push. A push can start the repository's CI with
@@ -674,6 +727,13 @@ the new code, so look at the changed files first:
 | `approve <id>` | Approves exactly that commit and text. |
 
 Both commands take the dispatcher's directory as `--state` when it is not the default.
+
+After a restart, the dispatcher checks the remote branch for the exact
+approved commit and finishes the original attempt's draft while its lease is
+valid. It finds an accepted draft by a hidden mark from `publisher/mark-secret`.
+Keep that file with the dispatcher's state. Work shows why recovery stops if
+the branch is missing or points to another commit. A hold pauses publication
+until release, and a stop or a lost lease ends it.
 
 From Work, **Review result** shows the proposed title, body, commit, changed
 files and the diff when it fits. **Approve result** asks the host to publish
@@ -707,7 +767,7 @@ While an attempt waits, the host keeps its lease and takes no other offer:
 | --- | --- |
 | `approval` | You approve in Work or run `approve` on the host, or stop the work. |
 | `release` | Someone releases the hold on the work. |
-| `hub`, `forge` | The Hub or GitHub answers again. A token that GitHub refuses, or that the host cannot read, shows here too. The pauses between two tries grow to five minutes. |
+| `hub`, `forge` | The Hub or GitHub answers again. The pauses between two tries grow to five minutes. A token that GitHub refuses, that has ended or that the host cannot read shows as `forge` too. With less than a minute left a token starts no write to GitHub. |
 | `decision` | The owner settles a push, a pull request or a write to an issue that may have happened. |
 | `evidence` | The Hub has read a new delivery about the issue. After two minutes the attempt ends as `refused`. |
 
@@ -1194,14 +1254,15 @@ the Hub reads only the other.
   source, then remove the old file from the list.
 - **Token files** hold a GitHub token (a personal one, or an installation token
   of a GitHub App) and a Linear API key or access token. The Hub reads the file
-  again for every request, so the host can replace a token that expires. Read
+  again for every request, so the host can
+  [renew a token that expires](#renewing-the-github-tokens). Read
   access to the repositories and teams is enough, and for the registry token
   read access to its metadata and contents, given an attestation.
 - **`callsPerHour`** is the most requests the Hub sends to that source in an
   hour of its clock. Verifying the bindings has its own budget of 4,500. A
-  restart starts the hour again. After a jump of the clock the next hour starts
-  only when its time can be trusted. Allow for the hourly scan, which reads
-  each open pull request of a GitHub repository.
+  restart or a restore does not start the hour again. After a jump of the clock
+  the next hour starts only when its time can be trusted. Allow for the hourly
+  scan, which reads each open pull request of a GitHub repository.
 - **`app`** enables GitHub delivery repair for one configured repository.
   Set `sources.github.app.id` to the App ID as a string and
   `sources.github.app.privateKeyFile` to the absolute path of the private
@@ -1261,6 +1322,131 @@ unavailable, the Hub logs the gap and reads the open issues and pulls using the
 inventory scanner, at most once an hour.
 It advances the checkpoint after both scans finish and the visible retries are accounted for. This restores current
 facts after expiry. Only deliveries GitHub still keeps can be replayed.
+
+### Renewing the GitHub tokens
+
+A personal token works until its owner's date, and needs none of this. A
+[GitHub App](../../GLOSSARY.md) gives out tokens that end after an hour, and
+whoever holds its private key can make more of them. So neither the Hub nor the
+dispatcher has the key. A timer starts `renew-tokens` every ten minutes, which
+asks GitHub for new tokens and replaces the files both programs read. No
+program restarts for that.
+
+A renewed file holds the token and, on a second line, when it ends. If a renewal
+fails, the token in use stays until then, which is time for five tries. After
+that the Hub reads nothing and the publisher waits, with the reason under
+`proposals`. Both go on by themselves within two minutes of the next renewal.
+
+Set it up as root, on the machine that runs the Hub and the dispatcher:
+
+1. **The program**, where only root can change it, because it is given the key.
+   Copy the installed Hub's directory, and Bun as a
+   [file of the system](#the-workspace-of-an-attempt):
+   `cp -r <hub directory> /usr/local/lib/jig-renew-tokens`, then
+   `chown -R root: /usr/local/lib/jig-renew-tokens`.
+2. **The key** that GitHub made for the App, in `/etc/jig/app-key.pem`:
+   `install -D -m 600 -o root -g root <downloaded file> /etc/jig/app-key.pem`,
+   then delete the download.
+3. **The tokens to renew**, in `/etc/jig/github-tokens.json`. Each is limited to
+   the repositories and permissions its reader needs, which the App must have.
+   Every repository is named without its owner, and belongs to the one
+   installation:
+
+   ```json
+   {
+     "appId": "<the App's client ID>",
+     "installationId": "<the number in the installation's address>",
+     "tokens": [
+       {
+         "file": "/var/lib/jig-tokens/hub/token",
+         "repositories": ["app", ".jig-hub-authority"],
+         "permissions": {
+           "actions": "read",
+           "checks": "read",
+           "contents": "read",
+           "issues": "read",
+           "metadata": "read",
+           "pull_requests": "read",
+           "statuses": "read"
+         }
+       },
+       {
+         "file": "/var/lib/jig-tokens/publisher/token",
+         "repositories": ["app"],
+         "permissions": {
+           "contents": "write",
+           "issues": "write",
+           "pull_requests": "write"
+         }
+       }
+     ]
+   }
+   ```
+
+   Each file gets the owner of its directory, and only that account can read it.
+   So make one directory for each reader first, owned by the account that the
+   Hub or the dispatcher runs as, which may be the same one:
+   `install -d -m 700 -o <account> -g <its group> /var/lib/jig-tokens/hub`, and
+   the same for `publisher`.
+4. **The unit and its timer.** `LoadCredential` gives the key to this unit's
+   process and to no other:
+
+   ```ini
+   # /etc/systemd/system/jig-renew-tokens.service
+   [Unit]
+   Description=Renew the GitHub tokens of the Jig Hub and dispatcher
+   Wants=network-online.target
+   After=network-online.target
+
+   [Service]
+   Type=oneshot
+   LoadCredential=app-key:/etc/jig/app-key.pem
+   ExecStart=/usr/local/bin/bun --no-env-file --no-install /usr/local/lib/jig-renew-tokens/main.js renew-tokens /etc/jig/github-tokens.json
+   TimeoutStartSec=5min
+   CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE
+   NoNewPrivileges=yes
+   PrivateTmp=yes
+   ProtectSystem=strict
+   ReadWritePaths=/var/lib/jig-tokens
+   ```
+
+   ```ini
+   # /etc/systemd/system/jig-renew-tokens.timer
+   [Unit]
+   Description=Renew the GitHub tokens every ten minutes
+
+   [Timer]
+   OnCalendar=*:0/10
+   Persistent=true
+
+   [Install]
+   WantedBy=timers.target
+   ```
+5. **The first renewal:** `systemctl daemon-reload`, then
+   `systemctl start jig-renew-tokens.service`. The journal shows
+   `github-token-renewed` for each file. Only then start the timer with
+   `systemctl enable --now jig-renew-tokens.timer`, name the new files in
+   `hub.json` and `publisher.json`, and restart the Hub and the dispatcher
+   once. `registryTokenFile` and `github.tokenFile` may be the same
+   file. Keep the personal tokens until this has run for a day: naming their
+   files again is the way back.
+
+A renewal that fails prints `github-token-renewal-failed` with the file, the
+reason and `currentTokenEndsAt`, and the unit counts as failed. Watch
+`systemctl --failed`, or name a unit that tells you in `OnFailure=`.
+`GitHub answered 401` means a wrong App ID or key, 404 a wrong installation,
+and 422 a repository or permission that the installation does not have. To see
+it once, suspend the installation on GitHub, start the service, and resume it.
+
+The host's own `gh`, which reads an offered issue, keeps its sign-in. No timer
+renews that.
+
+The Hub and the dispatcher may run as `systemctl --user` units of one account.
+The renewal stays a system unit all the same, because every program of that
+account could read a key that a user unit can. For the same reason name no
+key in `sources.github.app` of an App that may write: each of an App's keys
+has all of its permissions, whatever the renewed tokens are limited to. A script that reads a
+renewed file itself must take the first line only.
 
 ### Receiving webhooks
 
@@ -1349,7 +1535,11 @@ and every scan has its own turn, so a busy source holds up no other.
   back on the next pass.
 - **Recovery checks.** When the hold of an open circuit breaker ends, it sends
   one small query, and never repeats it. Reads start again only when that
-  query is answered.
+  query is answered. The hold is stored, so it and its end survive a restart
+  and a restore. A Hub that died during the check waits until its time is over.
+  When the query cannot even be made, for example because the token's file is
+  missing, the Hub stops asking. Correct the cause and restart the Hub: it asks
+  again within 30 seconds.
 - **Scans.** It starts a scan of each repository and team every hour. One that
   did not finish starts again after five minutes, or when the hold that stopped
   it ends.
@@ -1371,16 +1561,28 @@ service as an error in an HTTP success. The transports report those as failures
 too, so that the budget and the breaker learn of them. An answer larger than
 16 MiB is refused.
 
-The log's `hub.source` event names the step that failed. The
-`hub.webhook.refused` event records the status, closed refusal code and
-process-wide refusal count without request content. An error message could quote a credential,
-so the event holds only the kind of the error and the leading codes of a
-refusal.
+The log's `hub.source` event names the step that failed. The fault
+`outbound-record-damaged` names a source whose stored hold or budget cannot be
+read, and `outbound-storage-failed` one the database failed for, such as on a
+full disk. The Hub sends that source nothing. Each is logged once for each
+source. The `hub.webhook.refused` event records the status, closed refusal code
+and process-wide refusal count without request content. An error message could
+quote a credential, so the event holds only the kind of the error and the
+leading codes of a refusal.
 
 ### Limits
 
-- The breaker and the budget live in memory, so a restart forgets an open hold
-  and the requests of the hour.
+- A restart costs a source at most one block of its hour: a twentieth of
+  `callsPerHour`, and what was about to be sent. A Hub that restarts again and
+  again can so spend the hour without a request.
+- A Hub whose clock went back sends nothing to a source until the hour it
+  recorded comes, when that is the next one. From two hours ahead on, it takes
+  the recorded time for wrong. The budget then starts this hour again as soon
+  as the time can be trusted, and a restart checks a held source again within 30
+  seconds. Each such step of the clock can let one more `callsPerHour`
+  through.
+- The check of the bindings before a restore has no storage yet. It counts its
+  requests by itself and does not see an open hold.
 - Nothing lists the open pull requests of a repository or the issues of a
   Linear team for a read, so one the Hub has never read waits for its next
   delivery. So does a pull request whose approval has expired.
@@ -1561,10 +1763,12 @@ for the operator, each with its own connection credentials.
   payload. It then locks the coordinator and partition head, verifies the
   expected fence, epoch, sequence and digest, and commits the decision, its
   sensitive evidence and the new head together. A refused append keeps none of
-  them, so no evidence stays that no decision names. It refuses when the newest
-  entry of that partition, or its payload, is missing or changed, so a Hub that
-  is already serving pauses at its next decision there. Damage further back is
-  found at the next start, backup or restore.
+  them, so no evidence stays that no decision names. A damaged log also
+  refuses it, so a Hub that is already serving pauses at its next decision. In
+  PostgreSQL that is when the newest entry of that partition, or its payload, is
+  missing or changed. A file refuses when another program wrote to it. Damage
+  further back, or by the disk itself, is found at the next start, backup or
+  restore.
 - `advanceFence` compares the current coordinator state and advances its fence.
   A restore also increments the [recovery epoch](../../GLOSSARY.md#recovery-epoch)
   and, in the same commit, records the Hub's new authority generation in

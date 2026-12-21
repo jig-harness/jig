@@ -786,6 +786,13 @@ manual administrator re-approval:
   Its publication waits for approval or a release as long as it takes, and
   `lease.renew` from the same incarnation extends its lease also after it ran
   out during a hub outage. The attempt still holds its exclusive targets.
+- A restarted dispatcher can finish a saved, approved issue publication with an
+  unexpired lease. It confirms the approved commit at the destination and uses
+  the publication mark to find a draft the forge already accepted. To reserve a
+  new draft, the successor needs the same attempt's proven push and no
+  unresolved admitted effects. That reservation binds the lease to the new
+  incarnation for draft publication only. The Hub checks the grant, evidence
+  and active controls at admission as usual.
 - **During 6-minute quarantine or hub outage:** Because quarantine (6 minutes)
   matches/exceeds the 5-minute lease + 60-second drain, any running worker whose
   lease cannot be renewed before `leaseExpiresAtMs` is **not** silently

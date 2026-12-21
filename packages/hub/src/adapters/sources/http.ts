@@ -15,11 +15,16 @@ export interface HttpOptions {
   /** The budget a repeated request is charged to, like the first one. */
   readonly budget: OutboundBudget;
   readonly requestId: () => string;
+  /** Ends every request when the Hub stops. A request that it ended says
+   * nothing about the source, so it opens no hold. */
+  readonly stopping?: AbortSignal;
 }
 
 export interface HttpRequest {
   readonly key: string;
   readonly url: string;
+  /** Without it the token has ended, and nothing is sent. */
+  readonly authorization: string | undefined;
   readonly headers: Readonly<Record<string, string>>;
   /** A GraphQL query and its variables, sent as JSON by a POST. Without it the
    * request is a GET. */
@@ -38,6 +43,9 @@ export interface HttpAnswer {
 
 /** The pause before the one repeat of a request that met an outage. */
 const RETRY_MS = 250;
+/** A token that has ended is looked for again this soon. A refusal by the
+ * source itself names no time, and holds the item for much longer. */
+const RENEWED_MS = 60_000;
 /** The most an answer may hold. A full page of the largest query is far
  * smaller. */
 const MAX_ANSWER_BYTES = 16 * 1024 * 1024;
@@ -169,9 +177,24 @@ async function readAnswer(
     : refused("invalid-reply");
 }
 
-/** Send a request one time. */
+/** Send a request one time, unless its token has ended. */
 export async function sendOnce(
-  { fetch, clock }: Pick<HttpOptions, "fetch" | "clock">,
+  options: Pick<HttpOptions, "fetch" | "clock" | "stopping">,
+  request: HttpRequest,
+): Promise<SendResult<HttpAnswer>> {
+  const { authorization } = request;
+  return authorization === undefined
+    ? {
+        kind: "refused",
+        code: "access-missing",
+        resetAtMs: options.clock.wallMs() + RENEWED_MS,
+      }
+    : await sendAs(authorization, options, request);
+}
+
+async function sendAs(
+  authorization: string,
+  { fetch, clock, stopping }: Pick<HttpOptions, "fetch" | "clock" | "stopping">,
   request: HttpRequest,
 ): Promise<SendResult<HttpAnswer>> {
   const { url, headers, graphql, acceptedPost, deadline } = request;
@@ -183,6 +206,7 @@ export async function sendOnce(
       method: graphql === undefined && !acceptedPost ? "GET" : "POST",
       headers: {
         "User-Agent": "jig-hub",
+        Authorization: authorization,
         ...headers,
         ...(graphql === undefined
           ? {}
@@ -191,16 +215,19 @@ export async function sendOnce(
       ...(graphql === undefined ? {} : { body: JSON.stringify(graphql) }),
       redirect: "manual",
       tls: { rejectUnauthorized: true },
-      signal:
-        deadline.signal === undefined
-          ? timeout
-          : AbortSignal.any([deadline.signal, timeout]),
+      signal: AbortSignal.any(
+        [timeout, deadline.signal, stopping].filter(
+          (signal) => signal !== undefined,
+        ),
+      ),
     } as RequestInit);
     return await readAnswer(response, request, clock.wallMs());
   } catch {
     // The request got no answer. Its own error can name an address, and the
     // class is all a caller may learn.
-    return deadline.expired() ? refused("cancelled") : outage("unreachable");
+    return deadline.expired() || stopping?.aborted
+      ? refused("cancelled")
+      : outage("unreachable");
   }
 }
 
@@ -209,18 +236,23 @@ async function repeat(
   options: HttpOptions,
   request: HttpRequest,
 ): Promise<SendResult<HttpAnswer> | undefined> {
-  const { budget, clock, requestId } = options;
+  const { budget, clock, requestId, stopping } = options;
   const { key, deadline } = request;
-  if ((await clock.sleep(RETRY_MS, deadline.signal)) === "aborted")
-    return undefined;
+  const signal = AbortSignal.any(
+    [deadline.signal, stopping].filter(
+      (each): each is AbortSignal => each !== undefined,
+    ),
+  );
+  if ((await clock.sleep(RETRY_MS, signal)) === "aborted")
+    return stopping?.aborted ? refused("cancelled") : undefined;
   if (deadline.expired()) return undefined;
   const reserved = await budget.reserve(
     { key, kind: "call", cost: 1, requestId: requestId() },
-    deadline.signal,
+    signal,
   );
-  if (!reserved.ok) return undefined;
+  if (!reserved.ok) return stopping?.aborted ? refused("cancelled") : undefined;
   const answer = await sendOnce(options, request);
-  await budget.settle(reserved.value.id, { sent: true }, deadline.signal);
+  await budget.settle(reserved.value.id, { sent: true }, signal);
   return answer;
 }
 

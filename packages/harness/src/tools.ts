@@ -6,11 +6,12 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 import {
-  ANTIGRAVITY_PROFILE_ENV,
+  ANTIGRAVITY_HOSTS_ENV,
   antigravityUsage,
   isAntigravityOrchestrator,
 } from "./antigravity.ts";
 import { MODEL_PORT } from "./model-gateway.ts";
+import type { OrderName } from "./protocol.ts";
 import { type Parsed, parseJson, whole, type Fields, fields } from "./shape.ts";
 
 /** What one model used, as the tool reported it. */
@@ -69,8 +70,8 @@ interface Tool {
   readonly managed: Managed;
   /** Whether the prompt is passed on standard input (default true) or as a CLI flag. */
   readonly promptOnStdin?: boolean | undefined;
-  /** Restrict managed orders to read-only proposals without code patches or workspace edits. */
-  readonly readOnly?: boolean | undefined;
+  /** The kinds of managed work the tool only reads for: no patch, no edit of the workspace. */
+  readonly readOnly?: readonly OrderName[] | undefined;
   readonly order: (launch: OrderLaunch) => readonly string[];
   /** A person's own run of a skill from the plugin at `pluginRoot`; absent when the tool cannot be held to that plugin. */
   readonly skill?: (launch: SkillLaunch) => readonly string[];
@@ -311,17 +312,18 @@ const TABLE = {
   antigravity: {
     provider: "google-antigravity",
     models: /^gemini-[a-z0-9.-]{1,64}$/,
-    // Only the named user's isolated profile path is carried; API keys and
-    // gateway/ADC variables stay excluded so billing routes never cross.
-    account: [ANTIGRAVITY_PROFILE_ENV],
-    managed: { on: "the host" },
+    // No sign-in: the native client reads its own from the home the harness
+    // gives it (antigravity.ts), and no API key or gateway route applies.
+    account: [ANTIGRAVITY_HOSTS_ENV],
+    managed: { on: "isolation", signIn: [], settings: {} },
     promptOnStdin: false,
-    readOnly: true,
+    readOnly: ["review.respond"],
+    // Its own terminal sandbox needs a namespace inside the isolation, which
+    // allows none, so the isolation is the boundary, as for Codex.
     order: (launch) => [
       "--output-format",
       "json",
       "--no-server",
-      "--sandbox",
       "--disable-slash-commands",
       ...(launch.settingsFile === undefined
         ? []
@@ -354,6 +356,10 @@ export function isolatedTool(id: ToolId) {
   const { managed } = TOOLS[id];
   return managed.on === "isolation" ? managed : undefined;
 }
+
+/** Whether `tool` only reads for work of `kind`. */
+export const readsOnly = (tool: ToolId, kind: OrderName): boolean =>
+  TOOLS[tool].readOnly?.includes(kind) === true;
 
 /** The tool that runs `model`. */
 export const toolFor = (model: string): ToolId | undefined =>

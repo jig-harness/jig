@@ -410,3 +410,85 @@ test("a line that grows older keeps the focus on its links", async () => {
   expect(document.activeElement).toBe(page());
   list.dispose();
 });
+
+async function delayedDetails() {
+  const { view, show, fixture } = await details(issue);
+  const reads: ((attempt: number, row?: ViewerRowUpdate) => void)[] = [];
+  fixture.viewer.show = () =>
+    new Promise((resolve) => {
+      reads.push((activeAttempt, row = issue) =>
+        resolve({ ...scope, row, activeAttempt }),
+      );
+    });
+  const said = () => view.root.querySelector(".detail-body")?.textContent;
+  return { view, show, fixture, reads, said };
+}
+
+test("the details keep what they showed while a change is read again", async () => {
+  const { view, show, fixture, reads, said } = await delayedDetails();
+  show(fixture.set({ dataVersion: 8 }));
+  await until(() => reads.length === 1);
+  reads[0]?.(2);
+  await until(() => said()?.includes("Active attempt 2") ?? false);
+  // Another line changing asks again; what stands above the facts stays put.
+  show(fixture.set({ dataVersion: 9 }));
+  await until(() => reads.length === 2);
+  expect(said()).toContain("Active attempt 2");
+  reads[1]?.(3);
+  await until(() => said()?.includes("Active attempt 3") ?? false);
+  // A change to the item itself leaves nothing of its last version shown.
+  show(fixture.rows({ ...issue, evidenceRevision: 5 }));
+  await until(() => reads.length === 3);
+  expect(said()).not.toContain("Active attempt");
+  reads[2]?.(4, { ...issue, evidenceRevision: 5 });
+  await until(() => said()?.includes("Active attempt 4") ?? false);
+  show(fixture.rows({ ...issue, evidenceRevision: 5, state: "stopped" }));
+  expect(said()).not.toContain("Active attempt");
+  view.dispose();
+});
+
+test("a removed item stays hidden through later feed changes", async () => {
+  const { view, show, fixture, reads, said } = await delayedDetails();
+  show(fixture.rows(issue));
+  await until(() => reads.length === 1);
+  reads[0]?.(2);
+  await until(() => said()?.includes("Active attempt 2") ?? false);
+  show(fixture.set({}));
+  await until(() => reads.length === 2);
+  const other = { ...issue, workId: "issue:2", issueKey: "13" };
+  show(fixture.rows(other));
+  expect(said()).toContain("Work details unavailable.");
+  show(fixture.rows({ ...other, title: "Another change" }));
+  // The old Hub record is still readable after it has left the feed.
+  reads[1]?.(2);
+  await Promise.resolve();
+  expect(said()).toContain("Work details unavailable.");
+  view.dispose();
+});
+
+test("item and scope switches discard details and late replies", async () => {
+  const { view, show, fixture, reads, said } = await delayedDetails();
+  show(fixture.rows(issue));
+  await until(() => reads.length === 1);
+  reads[0]?.(2);
+  await until(() => said()?.includes("Active attempt 2") ?? false);
+  show(fixture.set({}));
+  await until(() => reads.length === 2);
+  show(fixture.set({ scopeEpoch: 1 }));
+  expect(said()).not.toContain("Active attempt");
+  reads[1]?.(3);
+  await until(() => reads.length === 3);
+  expect(said()).not.toContain("Active attempt");
+  reads[2]?.(4);
+  await until(() => said()?.includes("Active attempt 4") ?? false);
+  const other = { ...issue, workId: "issue:2", issueKey: "13" };
+  view.update(fixture.rows(issue, other), {
+    section: "work",
+    workId: other.workId,
+  });
+  expect(said()).not.toContain("Active attempt");
+  await until(() => reads.length === 4);
+  reads[3]?.(5, other);
+  await until(() => said()?.includes("Active attempt 5") ?? false);
+  view.dispose();
+});

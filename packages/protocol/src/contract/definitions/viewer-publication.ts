@@ -35,6 +35,10 @@ export const viewerPublication = {
           attempt: Type.Optional(seq),
           canApprove: Type.Boolean(),
           canWithdraw: Type.Boolean(),
+          roundInputs: Type.Optional(
+            Type.Array(Type.String({ maxLength: 256 }), { maxItems: 114 }),
+          ),
+          roundMoved: Type.Optional(Type.Boolean()),
           decision: Type.Optional(
             Type.Object(
               {

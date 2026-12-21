@@ -1,4 +1,6 @@
-import { publicationAllowsPush } from "./publication-record.ts";
+import { approvedPublication } from "./publication-record.ts";
+import { currentRoundComparison } from "./publication-round.ts";
+import { digestBytes } from "../recovery-log/integrity.ts";
 import {
   type EffectAdmittedReply,
   type EffectTarget,
@@ -40,6 +42,7 @@ import {
   sameTrackerWrite,
   withinFollowup,
 } from "./followup.ts";
+import { grantContinues } from "./enrollment-records.ts";
 import { madeEffect } from "./publication.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import {
@@ -148,23 +151,40 @@ export function enrollmentEnded(
   );
 }
 
-function readyAttempt(db: Queries, input: EffectAttempt) {
+function readyAttempt(
+  db: Queries,
+  input: EffectAttempt,
+  opening?: Extract<EffectTarget, { action: "pr-open" }>,
+) {
   const attempt = first<{
     expires_ms: bigint;
     grant_rev: bigint;
     patch_digest: string | null;
     proposal: string | null;
+    boot: string;
+    offer_boot: string;
   }>(
     db,
     sql`
-    SELECT a.expires_ms,a.patch_digest,a.proposal,r.grant_rev FROM attempt AS a
+    SELECT a.expires_ms,a.patch_digest,a.proposal,r.grant_rev,a.boot,o.boot AS offer_boot FROM attempt AS a
     JOIN attempt_recovery AS r ON r.p=a.p AND r.work_id=a.work_id AND r.attempt_no=a.attempt_no
+    JOIN offer AS o ON o.p=r.p AND o.offer_id=r.offer_id
     WHERE a.p='work' AND a.work_id=${input.workId} AND a.attempt_no=${input.attempt}
-      AND a.lease_id=${input.leaseId} AND a.host_id=${input.hostId} AND a.boot=${input.boot}
+      AND a.lease_id=${input.leaseId} AND a.host_id=${input.hostId}
       AND a.generation=${input.authorityGeneration} AND a.expires_ms>${input.nowMs} AND a.terminal IS NULL`,
   );
-  if (!attempt) return conflict("lease-lost");
-  if (Number(attempt.grant_rev) !== input.grantRevision) return grantStale;
+  if (!attempt || (!opening && attempt.boot !== input.boot))
+    return conflict("lease-lost");
+  // A successor holds publication authority only. It cannot run the worker
+  // or push again, even after it takes over the lease for a new reservation.
+  if (!opening && attempt.offer_boot !== input.boot)
+    return conflict("effect-forbidden");
+  if (
+    attempt.boot === input.boot
+      ? attempt.grant_rev !== BigInt(input.grantRevision)
+      : !grantContinues(db, input, attempt.grant_rev)
+  )
+    return grantStale;
   if (
     !currentAttemptEvidence(
       db,
@@ -175,7 +195,44 @@ function readyAttempt(db: Queries, input: EffectAttempt) {
     )
   )
     return conflict("stale-evidence");
+  if (
+    attempt.boot !== input.boot &&
+    (!opening || !canTakeOverDraft(db, input, opening, attempt.proposal))
+  )
+    return conflict("lease-lost");
   return { ok: true, attempt } as const;
+}
+
+/** Keep the admitting incarnation on each unresolved effect until it
+ * settles. A successor can take the lease only for the draft of this push. */
+function canTakeOverDraft(
+  db: Queries,
+  { workId, attempt }: EffectAttempt,
+  opening: Extract<EffectTarget, { action: "pr-open" }>,
+  proposal: string | null,
+) {
+  return (
+    workId.startsWith("issue:") &&
+    proposal !== null &&
+    pushedHead(db, workId, opening, attempt) !== undefined &&
+    !first(
+      db,
+      sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}
+      AND status IN ('possibly-started','running','possibly-sent','escalated') LIMIT 1`,
+    )
+  );
+}
+
+function bindDraftLease(
+  tx: Queries,
+  { workId, attempt, boot, grantRevision }: EffectAttempt,
+  priorBoot: string,
+) {
+  if (priorBoot === boot) return;
+  tx.run(sql`UPDATE attempt SET boot=${boot}
+    WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}`);
+  tx.run(sql`UPDATE attempt_recovery SET grant_rev=${grantRevision}
+    WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}`);
 }
 
 function validateAttempt(input: EffectAttempt) {
@@ -311,14 +368,7 @@ function checkAdmissionTarget(
       !input.patchDigest ||
       input.patchDigest !== target.patchDigest ||
       input.patchDigest !== current.patch_digest ||
-      current.proposal === null ||
-      !publicationAllowsPush(
-        tx,
-        current.proposal,
-        target,
-        input,
-        verifiedHosts,
-      ))
+      current.proposal === null)
   )
     return conflict("proposal-mismatch");
   // What is said about a change rests on the proposal the Hub has recorded.
@@ -326,6 +376,8 @@ function checkAdmissionTarget(
     (threadWrite(target) || effect.effect_kind === "tracker.write") &&
     current.proposal === null
   )
+    return conflict("proposal-mismatch");
+  if (!publicationMatches(tx, current.proposal, target, input, verifiedHosts))
     return conflict("proposal-mismatch");
   return undefined;
 }
@@ -435,6 +487,51 @@ const threadWrite = (target: EffectTarget) =>
     ? target
     : undefined;
 
+function publicationMatches(
+  tx: Queries,
+  proposal: string | null,
+  target: EffectTarget,
+  input: EffectAttempt,
+  verifiedHosts: readonly string[],
+): boolean {
+  const decision =
+    "publicationDecisionId" in target && target.publicationDecisionId;
+  if (!decision) return true;
+  const preview = approvedPublication(
+    tx,
+    proposal,
+    decision,
+    input,
+    verifiedHosts,
+  );
+  if (!preview) return false;
+  if (isGitPushTarget(target)) {
+    const round = preview.round;
+    return (
+      target.expectedNewHeadSha === preview.commit &&
+      (!round ||
+        (target.expectedHeadSha === round.headSha &&
+          target.patchDigest === round.patchDigest &&
+          currentRoundComparison(tx, input.workId, round)))
+    );
+  }
+  const thread = threadWrite(target);
+  const round = preview.round;
+  if (!thread || !round || thread.prNumber !== round.prNumber) return false;
+  if (
+    !currentRoundComparison(tx, input.workId, round) &&
+    !currentRoundComparison(tx, input.workId, round, preview.commit)
+  )
+    return false;
+  return round.replies.some(
+    (reply) =>
+      reply.threadId === thread.threadId &&
+      reply.threadRevision === thread.threadRevision &&
+      (thread.action === "reply-thread" || reply.resolve) &&
+      digestBytes(new TextEncoder().encode(reply.body)) === thread.bodyDigest,
+  );
+}
+
 /** A round moves its branch from the head it is bound to, and writes only to
  * the threads it was given. No other attempt writes to a thread or launches a
  * review: the round's own list is the complete one this Hub has read. */
@@ -535,14 +632,22 @@ export function pushedHead(
   tx: Queries,
   workId: string,
   { repo, headBranch }: { readonly repo: string; readonly headBranch: string },
+  attempt: number,
 ): string | undefined {
   return first<{ head: string }>(
     tx,
     sql`SELECT json_extract(target_body,'$.expectedNewHeadSha') AS head FROM effect
-      WHERE p='work' AND work_id=${workId} AND effect_kind='git.push' AND ${madeEffect}
+      WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt} AND effect_kind='git.push' AND ${madeEffect}
       AND json_extract(target_body,'$.repo')=${repo} AND json_extract(target_body,'$.branch')=${headBranch}
       ORDER BY consumed_ms DESC LIMIT 1`,
   )?.head;
+}
+
+function hasDraftPush(
+  tx: Queries,
+  { target, workId, attempt }: EffectReservation,
+) {
+  return !opensPullRequest(target) || !!pushedHead(tx, workId, target, attempt);
 }
 
 type SignUnderFence = <T>(
@@ -626,11 +731,11 @@ export function effectOperations(
           if (!checked.ok) return checked;
           if (checked.replay.kind === "prior")
             return replayReservation(checked.replay.outcome);
-          const current = readyAttempt(tx, input);
+          const opening = opensPullRequest(target) ? target : undefined;
+          const current = readyAttempt(tx, input, opening);
           if (!current.ok) return current;
           if (
-            isGitPushTarget(target) &&
-            !publicationAllowsPush(
+            !publicationMatches(
               tx,
               current.attempt.proposal,
               target,
@@ -675,9 +780,10 @@ export function effectOperations(
             alreadyAsked(tx, request) ||
             replacesAnother(tx, request) ||
             // Its proof names the pushed commit, so without one it never settles.
-            (opensPullRequest(target) && !pushedHead(tx, workId, target))
+            !hasDraftPush(tx, request)
           )
             return conflict("effect-forbidden");
+          bindDraftLease(tx, input, current.attempt.boot);
           tx.run(sql`INSERT INTO effect(p,reservation,work_id,attempt_no,effect_kind,target_body,digest,expires_ms,status,evidence)
           VALUES ('work',${reservationId},${workId},${attempt},${effectKind},${body},${effectDigest},${expiresAtMs},'reserved','{}')`);
           tx.run(sql`INSERT INTO effect_recovery (p,reservation,evidence_rev,evidence_deadline_ms)
@@ -726,7 +832,12 @@ export function effectOperations(
         const checked = unspentReservation(tx, input);
         if (!checked.ok) return checked;
         const { effect } = checked;
-        const current = readyAttempt(tx, input);
+        const target = parseStoredJson(effect.target_body) as EffectTarget;
+        const current = readyAttempt(
+          tx,
+          input,
+          opensPullRequest(target) ? target : undefined,
+        );
         if (!current.ok) return current;
         const targetRefusal = checkAdmissionTarget(
           tx,

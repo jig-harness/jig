@@ -22,15 +22,17 @@ const journalOf = (host: number) => ({
   incarnation: runner.boot,
 });
 
-/** The journal entry a host writes before it asks to consume. */
+/** The journal entry a host writes before it asks to consume, after the newest
+    entry the Hub has accepted from it. */
 export const consumePending = (
   host: number,
   reservation: number,
   invocation: number,
+  tip?: Link,
 ): Link =>
   chainLink(
-    1,
-    journalGenesis(journalOf(host)),
+    (tip?.seq ?? 0) + 1,
+    tip?.entryDigest ?? journalGenesis(journalOf(host)),
     "consume-pending",
     hex(reservation),
     hex(invocation),

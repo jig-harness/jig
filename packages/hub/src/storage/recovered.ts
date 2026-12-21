@@ -1,3 +1,4 @@
+import { mergePublisherOperations } from "./merge-publisher.ts";
 import { mergeWishOperations } from "./merge-wishes.ts";
 import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm/sql";
@@ -74,6 +75,7 @@ import {
 } from "./recover.ts";
 import { followupOfferOperations } from "./followup-offers.ts";
 import { offerOperations } from "./offers.ts";
+import { outboundOperations } from "./outbound.ts";
 import { roundOfferOperations } from "./round-offers.ts";
 import { pickupOperations } from "./pickups.ts";
 import { operatorOperations } from "./operator-resolution.ts";
@@ -474,7 +476,10 @@ export async function recoverHubStorage(
       sourceListingOperations(read),
       pullReadinessOperations(read),
     ),
-    inventoryOperations(read, mutate),
+    Object.assign(
+      inventoryOperations(read, mutate),
+      outboundOperations(read, mutate),
+    ),
   );
   const connector = connectorWriter(writer.mutate, now);
   const connectors = Object.assign(
@@ -556,6 +561,7 @@ export async function recoverHubStorage(
         Object.assign(
           publicationDecisionOperations(writer.mutate, read, now),
           mergeWishOperations(writer.mutate, read, fence.recoveryEpoch, now),
+          mergePublisherOperations(writer.mutate, fence.recoveryEpoch, now),
         ),
         {
           addPartition: writer.addPartition,

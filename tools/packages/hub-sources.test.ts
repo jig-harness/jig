@@ -106,6 +106,7 @@ async function open(
   });
   return {
     ...apis,
+    sources,
     db,
     clock,
     storage,
@@ -370,7 +371,12 @@ test("a delivery finds the partitions of its source, or is sent again", async ()
   await expect((async () => await paused.deliver())()).rejects.toThrow(
     "The Hub cannot verify its recovery state",
   );
-  expect(paused.db.query("SELECT 1 FROM event_record").all()).toEqual([]);
+  // Verifying the binding took requests from the hour. The delivery left nothing.
+  expect(
+    paused.db
+      .query("SELECT 1 FROM event_record WHERE family<>'outbound-budget'")
+      .all(),
+  ).toEqual([]);
 });
 
 test("deliveries and a connector's reports at one time become one read", async () => {
@@ -436,6 +442,28 @@ test("a source that comes back is asked one question, then read again", async ()
   expect(gap(hub.db).status).toBe("closed");
 });
 
+test("a token that ended sends nothing, and the Hub reads again soon after its renewal", async () => {
+  await using hub = await open();
+  const { registryTokenFile, github } = hub.sources;
+  const renew = (seconds: number) => {
+    const end = Temporal.Now.instant().add({ seconds });
+    writeFileSync(registryTokenFile, `${TOKENS.registry}\n${end}\n`);
+    writeFileSync(github.tokenFile, `${TOKENS.github}\n${end}\n`);
+  };
+  await hub.deliver();
+  renew(-1);
+  hub.sent.length = 0;
+  // The answer of the delivery's own check is still good for a moment.
+  await using _running = hub.intake.start();
+  await hub.pass(() => gap(hub.db).status === "open", 60_000);
+  await hub.clock.advance(600_000);
+  expect(hub.sent).toEqual([]);
+
+  renew(3_600);
+  await hub.pass(() => hasRow(hub.db), 120_000);
+  expect(gap(hub.db).status).toBe("closed");
+});
+
 test("a stop does not wait for a registry that never answers", async () => {
   await using hub = await open(undefined, { silent: true });
   const running = hub.intake.start();
@@ -447,4 +475,9 @@ test("a stop does not wait for a registry that never answers", async () => {
   // Far less than the time one request may take.
   await hub.pass(() => stopped, 3_000);
   await stop;
+  // The requests that the stop ended say nothing about the source, and a hold
+  // would still be there at the next start.
+  expect(
+    hub.db.query("SELECT 1 FROM event_record WHERE family='breaker'").all(),
+  ).toEqual([]);
 });

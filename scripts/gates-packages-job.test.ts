@@ -637,3 +637,31 @@ posixOnly(
     );
   },
 );
+
+test("the recovery gate runs after a merge, with a server, time for its verdict and no way to pass unseen", () => {
+  const { jobs } = load(
+    readFileSync(join(ROOT, ".github/workflows/gates.yml"), "utf8"),
+  ) as { jobs: Record<string, Job> };
+  const job = jobs["recovery-gate"];
+  expect(job?.if).toBe("$" + "{{ github.event_name == 'push' }}");
+  expect(job).not.toHaveProperty("continue-on-error");
+  const steps = stepsOf(job);
+  const at = (command: string) =>
+    steps.findIndex((step) => String(step.run ?? "").includes(command));
+  const gate = at("bun tools/packages/hub-recovery-gate.ts");
+  expect(at("tools/packages/start-hub-postgres.sh")).toBeGreaterThan(
+    at("bun install --frozen-lockfile"),
+  );
+  expect(gate).toBeGreaterThan(at("tools/packages/start-hub-postgres.sh"));
+  const { run, env, "timeout-minutes": minutes } = steps[gate] ?? {};
+  expect(steps[gate]).not.toHaveProperty("continue-on-error");
+  expect(steps[gate]).not.toHaveProperty("if");
+  expect(env).toMatchObject({
+    JIG_HUB_POSTGRES_TEST_URL: "$" + "{{ steps.hub-postgres.outputs.url }}",
+  });
+  expect(run).toContain('"${JIG_HUB_POSTGRES_TEST_URL:?');
+  // The command ends before the runner stops the step, or a hung suite would
+  // leave neither its evidence nor a verdict.
+  const within = /--within (\d+)/.exec(String(run))?.[1];
+  expect(Number(within)).toBeLessThan(Number(minutes) * 60);
+});
