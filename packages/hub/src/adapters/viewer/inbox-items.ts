@@ -8,7 +8,12 @@ import type { EffectTarget, ViewerInboxItem } from "@jig/protocol/contract";
 import type { ViewerAccess } from "../../core/viewer/ports.ts";
 import type { RecoveredHubStorage, WorkItem } from "../../storage/index.ts";
 import { awaitsApproval, isPublished } from "./attempt-facts.ts";
-import { isOpenPull, readinessOf } from "./merge-facts.ts";
+import {
+  inConflict,
+  isLiveAttempt,
+  isOpenPull,
+  readinessOf,
+} from "./merge-facts.ts";
 import type { BoundRepository } from "./work-rows.ts";
 
 /** Maximum Inbox items carried in one snapshot or batch part by the contract. */
@@ -32,6 +37,7 @@ export type InboxStorage = Pick<
   | "escalatedEffects"
   | "describedEffect"
   | "needsPersonMergeWishes"
+  | "hasLiveMergeWish"
   | "inboxCandidateWorkIds"
 >;
 
@@ -204,16 +210,29 @@ function followupEntry(work: WorkItem, repoId: string): RankedItem | undefined {
   };
 }
 
+const AUTO_OR_HELD_REASONS = new Set([
+  "hold",
+  "stop",
+  "draft",
+  "checks",
+  "review",
+  "jig-working",
+]);
+const AUTO_REPAIR_REASONS = new Set(["check-failed", "conflict", "threads"]);
+const AUTO_CI_STATUS = new Set(["failed", "running", "queued"]);
+
 function mergeReadyEntry(
   work: WorkItem,
   repoId: string,
   nowMs: number,
   escalatedMerges: ReadonlySet<string>,
+  hasLiveWish: boolean,
 ): RankedItem | undefined {
   if (
     !work.open ||
     !isOpenPull(work.item) ||
     escalatedMerges.has(work.workId) ||
+    hasLiveWish ||
     readinessOf(work, nowMs) !== "ready"
   )
     return undefined;
@@ -228,6 +247,75 @@ function mergeReadyEntry(
       occurrenceId: inboxId,
       category: "merge-ready",
       summary: clipSummary(`Ready to merge: ${itemName(work)}`),
+      createdAtMs: Math.max(
+        0,
+        work.pullJudgment?.checkedAtMs ?? work.changedAtMs,
+      ),
+    },
+  };
+}
+
+function humanMergeBlocker(
+  work: WorkItem,
+): { readonly key: string; readonly prefix: string } | undefined {
+  const reasons = work.pullJudgment?.reasons;
+  if (!reasons) {
+    return work.item.approval?.decision === "changes-requested" &&
+      !inConflict(work.item) &&
+      !AUTO_CI_STATUS.has(work.item.ciStatus ?? "")
+      ? { key: "changes-requested", prefix: "Changes requested" }
+      : undefined;
+  }
+  if (reasons.some((reason) => AUTO_OR_HELD_REASONS.has(reason)))
+    return undefined;
+  if (reasons.includes("human-gate"))
+    return { key: "human-gate", prefix: "Merge needs a decision" };
+  if (reasons.includes("changes-requested"))
+    return { key: "changes-requested", prefix: "Changes requested" };
+  if (
+    reasons.includes("approval") &&
+    !reasons.some((reason) => AUTO_REPAIR_REASONS.has(reason))
+  )
+    return { key: "approval", prefix: "Approval needed" };
+  return undefined;
+}
+
+function humanMergeBlockerEntry(
+  work: WorkItem,
+  repoId: string,
+  nowMs: number,
+  escalatedMerges: ReadonlySet<string>,
+  hasLiveWish: boolean,
+): RankedItem | undefined {
+  const repairKind = work.repair?.decision.kind;
+  const eligible =
+    work.open &&
+    isOpenPull(work.item) &&
+    !work.item.isDraft &&
+    !escalatedMerges.has(work.workId) &&
+    !hasLiveWish &&
+    !isLiveAttempt(work, nowMs) &&
+    work.controls.length === 0 &&
+    repairKind !== "round" &&
+    repairKind !== "wait" &&
+    repairKind !== "person";
+  if (!eligible) return undefined;
+  const blocker = humanMergeBlocker(work);
+  if (!blocker) return undefined;
+  const ref = work.item.headSha ?? String(work.item.evidenceRevision);
+  const inboxId = inboxSubjectId(
+    "pull-review",
+    `${work.workId}:${ref}:${blocker.key}`,
+  );
+  return {
+    rank: 4,
+    item: {
+      inboxId,
+      workId: work.workId,
+      repoId,
+      occurrenceId: inboxId,
+      category: "review-ready",
+      summary: clipSummary(`${blocker.prefix}: ${itemName(work)}`),
       createdAtMs: Math.max(
         0,
         work.pullJudgment?.checkedAtMs ?? work.changedAtMs,
@@ -257,7 +345,7 @@ function exhaustedEntry(
     `${work.workId}:${attempt.number}`,
   );
   return {
-    rank: 4,
+    rank: 5,
     item: {
       inboxId,
       workId: work.workId,
@@ -369,11 +457,16 @@ export function createInboxItems({
     const { attempt } = work;
     const hostVisible =
       attempt !== undefined && access.visibleHostIds.includes(attempt.hostId);
+    const hasLiveWish =
+      work.open &&
+      isOpenPull(work.item) &&
+      storage.hasLiveMergeWish(work.workId, work.item, nowMs);
     return [
       publicationEntry(work, repoId, hostVisible, nowMs),
       roundEntry(work, repoId),
       followupEntry(work, repoId),
-      mergeReadyEntry(work, repoId, nowMs, escalatedMerges),
+      mergeReadyEntry(work, repoId, nowMs, escalatedMerges, hasLiveWish),
+      humanMergeBlockerEntry(work, repoId, nowMs, escalatedMerges, hasLiveWish),
       exhaustedEntry(work, repoId, hostVisible),
     ].filter((entry): entry is RankedItem => entry !== undefined);
   }

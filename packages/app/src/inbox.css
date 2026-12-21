@@ -4,6 +4,9 @@
 .inbox-stage.inbox-stage[data-stage="Ready"] {
   color: var(--accent);
 }
+.inbox-stage.inbox-stage[data-stage="Unconfirmed"] {
+  color: var(--muted);
+}
 .inbox-guidance {
   margin: 0;
   font-size: 14px;

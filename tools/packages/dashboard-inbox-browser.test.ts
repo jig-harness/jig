@@ -404,6 +404,9 @@ test("Inbox displays real Hub items in priority order at 390 and 1280 px in ligh
           (await page.locator(".inbox-list").textContent()) ?? "";
         expect(listText).toContain("Needs your action · 5");
         expect(listText).toContain("Not covered yet");
+        const inboxTabText =
+          (await page.locator('nav a[href="#inbox"]').textContent()) ?? "";
+        expect(inboxTabText).toContain("5");
         const colorOf = (stage: string) =>
           page
             .locator(`.inbox-stage[data-stage="${stage}"]`)

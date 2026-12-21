@@ -580,3 +580,70 @@ test("switching scope resets question-coverage latch so empty inbox does not cla
   ]);
   view.dispose();
 });
+
+test("kept unconfirmed Inbox cards show Unconfirmed stage and offer no action link or form", async () => {
+  const pub: ViewerInboxItem = {
+    inboxId: "publication:0123456789abcdef01234567",
+    workId: pull.workId,
+    repoId: REPO,
+    category: "review-ready",
+    summary: "Draft pull request waits for approval: PR #8",
+    createdAtMs: NOW - 60_000,
+  };
+  const fixture = await writesFixture();
+  fixture.rows(pull);
+  const { view: seen } = fixture.state;
+  if (!seen) throw new Error("No view");
+  fixture.set({
+    kept: true,
+    current: false,
+    phase: "connecting",
+    view: { ...seen, inbox: new Map([[pub.inboxId, pub]]) },
+  });
+  const view = new InboxView(fixture.state, fixture.writes);
+  view.update(fixture.state, pub.inboxId, true);
+
+  // Kept card must say Unconfirmed (never Waiting) and omit the navigable action link.
+  expect(view.root.querySelector(".inbox-stage")?.textContent).toBe(
+    "Unconfirmed",
+  );
+  expect(view.detail.querySelector(".inbox-stage")?.textContent).toBe(
+    "Unconfirmed",
+  );
+  expect(view.detail.querySelector(".open-work")).toBeNull();
+  expect(view.detail.querySelector("button")).toBeNull();
+  expect(view.detail.textContent).toContain("Saved on this device");
+
+  // Once the Hub confirms the view, the real stage and action link appear.
+  fixture.set({ kept: false, current: true, phase: "live" });
+  view.update(fixture.state, pub.inboxId, true);
+  expect(view.detail.querySelector(".inbox-stage")?.textContent).toBe(
+    "Waiting",
+  );
+  expect(view.detail.querySelector(".open-work")?.getAttribute("href")).toBe(
+    relayHref("work", pull.workId),
+  );
+  view.dispose();
+});
+
+test("human-blocked pull review item renders plain-language kind and links to Merge", async () => {
+  const item: ViewerInboxItem = {
+    inboxId: "pull-review:pull:github.com:1:8:head:changes-requested",
+    workId: "pull:github.com:1:8",
+    repoId: REPO,
+    category: "review-ready",
+    summary: "Changes requested: PR #8 · Fix parser",
+    createdAtMs: NOW - 20 * 60_000,
+  };
+  const { view } = await open([item]);
+  expect(view.root.querySelector(".inbox-row")?.textContent).toContain(
+    "Changes requested",
+  );
+  expect(view.detail.querySelector(".open-work")?.getAttribute("href")).toBe(
+    relayHref("merge", "pull:github.com:1:8"),
+  );
+  expect(view.detail.querySelector(".open-work")?.textContent).toContain(
+    "Open in Merge",
+  );
+  view.dispose();
+});

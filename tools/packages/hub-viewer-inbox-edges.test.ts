@@ -26,6 +26,12 @@ import {
   scope,
   type TestHub,
 } from "./hub-enrollment-fixture.ts";
+import {
+  configuredPublisher,
+  firstControl,
+  keep as keepMergePull,
+  newWish,
+} from "./hub-merge-fixture.ts";
 import { asAlice, ask, frame, terms } from "./hub-viewer-requests.ts";
 import {
   FORGE,
@@ -491,4 +497,188 @@ test("inboxCandidateWorkIds restricts candidates to the requested repositories",
     nowMs + 1000,
   );
   expect(candidates).toEqual([`pull:${FORGE}:${WIDGETS.repositoryId}:7`]);
+});
+
+test("standing when-ready merge wish keeps a ready PR out of Inbox until the wish ends", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const { headers } = await configuredPublisher(scratch, hub);
+  scratch.advance(1);
+  // Record a real when-ready wish while PR #7 is still a draft.
+  await keepMergePull(hub, scratch.clock.now(), {
+    paths: ["src/widget.ts"],
+    draft: true,
+  });
+  await newWish(hub, headers, "draft-auto", "when-ready");
+
+  // Same head becomes ready; Merge keeps the standing wish as waiting.
+  scratch.advance(1);
+  await keepMergePull(hub, scratch.clock.now(), {
+    paths: ["src/widget.ts"],
+  });
+  expect((await firstControl(hub, headers)).wish).toMatchObject({
+    mode: "when-ready",
+    stage: "waiting",
+  });
+
+  // Inbox must NOT ask the owner to merge while the Hub carries out the wish.
+  const whileWaiting = await snapshot(hub, { views: ["inbox"] });
+  expect(whileWaiting.inbox).toEqual([]);
+
+  // Once the standing wish expires (7-day limit), the still-ready PR enters Inbox.
+  scratch.advance(7 * 24 * 60 * MINUTE + 1);
+  await keepMergePull(hub, scratch.clock.now(), {
+    paths: ["src/widget.ts"],
+  });
+  const afterExpired = await changes(hub, whileWaiting.cursor);
+  expect(afterExpired.inboxUpdates).toEqual([
+    expect.objectContaining({
+      workId: `pull:${FORGE}:${WIDGETS.repositoryId}:7`,
+      category: "merge-ready",
+    }),
+  ]);
+});
+
+test("human-blocked merges appear in Inbox while automatic checks and repairs do not", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const nowMs = scratch.clock.now();
+
+  // PR #8: human reviewer requested changes, no active repair round -> waits for a person.
+  const humanChangeRequest = [
+    {
+      action: "changes-requested" as const,
+      reviewerId: "42",
+      reviewerKind: "human" as const,
+      actorId: "42",
+      actorKind: "human" as const,
+      reviewId: "42",
+      eventId: "42",
+      occurredAtMs: nowMs - 1000,
+      revision: 1,
+      reviewedHeadSha: HEAD_A,
+    },
+  ];
+  await keepPull(
+    hub,
+    nowMs,
+    { coverage: "complete", events: humanChangeRequest },
+    {
+      facts: {
+        ...readyPull(8, "Fix parser edge case").facts,
+        approvalEvidence: {
+          baseRef: "main",
+          forgeDecision: "changes-requested",
+          coverage: "complete",
+          events: humanChangeRequest,
+        },
+      },
+      readiness: BASE_READINESS,
+    },
+  );
+
+  // PR #9: pending required CI check -> automatic, must NOT appear in Inbox.
+  await keepPull(
+    hub,
+    nowMs,
+    { coverage: "complete", events: [] },
+    {
+      facts: readyPull(9, "Wait for CI").facts,
+      readiness: {
+        ...BASE_READINESS,
+        policy: { ...OPEN_POLICY, requiredChecks: ["gates"] },
+        checks: [
+          {
+            id: "chk-9",
+            kind: "CheckRun",
+            name: "gates",
+            app: null,
+            required: true,
+            status: "pending",
+            startedAtMs: nowMs - 500,
+            reviewSkipped: false,
+          },
+        ],
+      },
+    },
+  );
+
+  // PR #10: clean checks/threads, waiting only for human approval -> waits for a person.
+  scratch.advance(1000);
+  await keepPull(
+    hub,
+    scratch.clock.now(),
+    { coverage: "complete", events: [] },
+    {
+      facts: {
+        ...readyPull(10, "Add cache metrics").facts,
+        approvalEvidence: {
+          baseRef: "main",
+          forgeDecision: "review-required",
+          coverage: "complete",
+          events: [],
+        },
+      },
+      readiness: BASE_READINESS,
+    },
+  );
+
+  const snap = await snapshot(hub, { views: ["inbox"] });
+  expect(
+    snap.inbox.map((item) => [item.workId, item.category, item.summary]),
+  ).toEqual([
+    [
+      `pull:${FORGE}:${WIDGETS.repositoryId}:8`,
+      "review-ready",
+      "Changes requested: PR #8 · Fix parser edge case",
+    ],
+    [
+      `pull:${FORGE}:${WIDGETS.repositoryId}:10`,
+      "review-ready",
+      "Approval needed: PR #10 · Add cache metrics",
+    ],
+  ]);
+
+  // Approving the head supersedes the change request: pull-review leaves and merge-ready enters.
+  scratch.advance(1000);
+  const approvedEvents = [
+    ...humanChangeRequest,
+    {
+      action: "approved" as const,
+      reviewerId: "42",
+      reviewerKind: "human" as const,
+      actorId: "42",
+      actorKind: "human" as const,
+      reviewId: "43",
+      eventId: "43",
+      occurredAtMs: scratch.clock.now(),
+      revision: 1,
+      reviewedHeadSha: HEAD_A,
+    },
+  ];
+  await keepPull(
+    hub,
+    scratch.clock.now(),
+    { coverage: "complete", events: approvedEvents },
+    {
+      facts: {
+        ...readyPull(8, "Fix parser edge case").facts,
+        approvalEvidence: {
+          baseRef: "main",
+          forgeDecision: "approved",
+          coverage: "complete",
+          events: approvedEvents,
+        },
+      },
+      readiness: BASE_READINESS,
+    },
+  );
+  const delta = await changes(hub, snap.cursor);
+  expect(delta.inboxRemovals).toContain(snap.inbox[0]?.inboxId);
+  expect(delta.inboxUpdates).toEqual([
+    expect.objectContaining({
+      workId: `pull:${FORGE}:${WIDGETS.repositoryId}:8`,
+      category: "merge-ready",
+    }),
+  ]);
 });

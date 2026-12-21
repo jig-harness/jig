@@ -12,6 +12,7 @@ import {
   storedInteger,
 } from "./connection.ts";
 import { FEED_DECISIONS, type FeedChange } from "./feed-changes.ts";
+import { liveMergeWish } from "./merge-pulls.ts";
 import {
   readMergeWish,
   readMergeWishRow,
@@ -20,6 +21,7 @@ import {
 import { managedPulls } from "./publication.ts";
 import { parseStoredJson } from "./records.ts";
 import { readPosition } from "./recover.ts";
+import type { SourceItemView } from "./source-model.ts";
 import { controlInForce } from "./work.ts";
 import { sourceItemOf, workIdOf } from "./work-id.ts";
 
@@ -122,7 +124,11 @@ function lapsed(db: Queries, fromMs: number, toMs: number) {
   const ended = sql`expires_ms>${fromMs} AND expires_ms<=${toMs}`;
   const work = db.all<{ id: string }>(
     sql`SELECT work_id AS id FROM attempt WHERE p='work' AND terminal IS NULL AND ${ended}
-      UNION SELECT work_id FROM offer WHERE p='work' AND status='pending' AND ${ended}`,
+      UNION SELECT work_id FROM offer WHERE p='work' AND status='pending' AND ${ended}
+      UNION SELECT pull_id FROM merge_wish WHERE p='work'
+        AND json_extract(body,'$.wish.stage') IN ('waiting','checking','sending')
+        AND json_extract(body,'$.wish.endsAtMs')>${fromMs}
+        AND json_extract(body,'$.wish.endsAtMs')<=${toMs}`,
   );
   const unready = db.all<{ partition: string; item: string }>(
     sql`SELECT p AS partition,item FROM source_item
@@ -444,6 +450,29 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
     /** Stored merge wish for one pull request (primary-key O(1) lookup). */
     mergeWishOf: (pullId: string): StoredMergeWish | undefined =>
       readQuery(() => readMergeWish(db, pullId)),
+
+    /** Whether a pull request currently has a live merge wish that the Hub is
+     * carrying out (`waiting`, `checking`, `sending`, or `verifying`). */
+    hasLiveMergeWish: (
+      pullId: string,
+      item: SourceItemView,
+      nowMs: number,
+    ): boolean =>
+      readQuery(() => {
+        const stored = readMergeWish(db, pullId);
+        if (!stored) return false;
+        const epoch = storedInteger(
+          readPosition(db)?.epoch ?? 0,
+          "recovery epoch",
+        );
+        const { stage } = liveMergeWish(db, stored, item, { epoch, nowMs });
+        return (
+          stage === "waiting" ||
+          stage === "checking" ||
+          stage === "sending" ||
+          stage === "verifying"
+        );
+      }),
 
     /** Unacknowledged merge wishes whose outcome needs a person. */
     needsPersonMergeWishes: (): readonly StoredMergeWish[] =>

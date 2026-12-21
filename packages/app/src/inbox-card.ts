@@ -20,7 +20,8 @@ export type Stage =
   | "Needs check"
   | "Waiting"
   | "Handed off"
-  | "Ready";
+  | "Ready"
+  | "Unconfirmed";
 export type Entry = { readonly item: ViewerInboxItem; readonly stage: Stage };
 /** The record an Inbox item is about, as far as this viewer sees it. */
 export type Origin = {
@@ -31,21 +32,22 @@ export type Origin = {
 type Option = ViewerDecision["framing"]["call"]["options"][number];
 
 /** Urgency order for Inbox action items: escalated writes, waiting
- * publications, handed-off rounds/follow-ups, merge-ready, then the rest. */
+ * publications, handed-off rounds/follow-ups, merge-ready, human-blocked
+ * merges, then remaining exhausted work. */
 export function inboxRank({ category, inboxId }: ViewerInboxItem): number {
   switch (category) {
     case "escalated-effect":
       return 0;
     case "review-ready":
-      return 1;
+      return inboxId.startsWith("pull-review:") ? 4 : 1;
     case "budget-exhausted":
       return inboxId.startsWith("round:") || inboxId.startsWith("followup:")
         ? 2
-        : 4;
+        : 5;
     case "merge-ready":
       return 3;
     case "needs-decision":
-      return 5;
+      return 6;
   }
 }
 
@@ -82,6 +84,14 @@ function exhaustedKind(inboxId: string): string {
     : "Attempts spent";
 }
 
+function reviewKind(inboxId: string, summary: string): string {
+  if (!inboxId.startsWith("pull-review:")) return "Needs approval";
+  if (summary.startsWith("Changes requested")) return "Changes requested";
+  return summary.startsWith("Approval needed")
+    ? "Approval needed"
+    : "Merge needs decision";
+}
+
 function kindOf({
   decision,
   category,
@@ -94,12 +104,22 @@ function kindOf({
     case "escalated-effect":
       return escalatedKind(inboxId, summary);
     case "review-ready":
-      return "Needs approval";
+      return reviewKind(inboxId, summary);
     case "merge-ready":
       return "Ready to merge";
     case "budget-exhausted":
       return exhaustedKind(inboxId);
   }
+}
+
+function reviewGuidance(inboxId: string, summary: string): string {
+  if (!inboxId.startsWith("pull-review:"))
+    return "Inspect the prepared changes and approve publication here, or open in Work for full details.";
+  if (summary.startsWith("Changes requested"))
+    return "A reviewer requested changes on this pull request and no automatic repair is running. Open it in Merge to review the feedback.";
+  return summary.startsWith("Approval needed")
+    ? "This pull request needs an approval on GitHub before it can merge. Open it in Merge to review and approve it."
+    : "This pull request is blocked on a person’s decision before it can merge. Open it in Merge to inspect it.";
 }
 
 /** Plain-language next step for Inbox items that are not structured questions. */
@@ -116,15 +136,15 @@ export function guidanceOf({
         return "Jig could not confirm whether this agent stopped. Wait for its host to reconnect and verify it, or revoke the host and resolve it with the Hub’s resolve-effect command.";
       return "Jig could not confirm whether this write succeeded. Check the destination on GitHub or your tracker before resolving it with the Hub’s resolve-effect command.";
     case "review-ready":
-      return "Open this item in Work to inspect the prepared changes and approve or reject publication.";
+      return reviewGuidance(inboxId, summary);
     case "merge-ready":
       return "Checks and review requirements are met for this commit. Open it in Merge to inspect the diff and merge.";
     case "budget-exhausted":
       if (inboxId.startsWith("round:"))
         return "Automatic repair rounds stopped for this pull request. Open it in Work to inspect the latest rounds and take over.";
       if (inboxId.startsWith("followup:"))
-        return "Automatic follow-up retries are exhausted. Open it in Work to inspect what failed or grant another retry.";
-      return "No automatic attempts remain for this item. Open it in Work to review what happened or grant a retry.";
+        return "Automatic follow-up retries are exhausted. Grant another retry here or open in Work to inspect what failed.";
+      return "No automatic attempts remain for this item. Grant a retry here or open in Work to review what happened.";
     case "needs-decision":
       return "Open the source to settle this one.";
   }
@@ -187,7 +207,8 @@ export function cardHead(item: ViewerInboxItem): HTMLElement {
 function actionLink(item: ViewerInboxItem): HTMLAnchorElement {
   const [label, section] =
     item.category === "merge-ready" ||
-    item.inboxId.startsWith("merge-escalation:")
+    item.inboxId.startsWith("merge-escalation:") ||
+    item.inboxId.startsWith("pull-review:")
       ? (["Open in Merge", "merge"] as const)
       : item.category === "review-ready"
         ? (["Review in Work", "work"] as const)
@@ -198,11 +219,15 @@ function actionLink(item: ViewerInboxItem): HTMLAnchorElement {
   return open;
 }
 
-/** Where the item comes from, with a direct link to act on it. */
-export function originOf(item: ViewerInboxItem, origin: Origin): HTMLElement[] {
+/** Where the item comes from, with a direct link to act on it when confirmed. */
+export function originOf(
+  item: ViewerInboxItem,
+  origin: Origin,
+  kept = false,
+): HTMLElement[] {
   const { row } = origin;
   return [
-    h("div", "inbox-line", place(item, origin), actionLink(item)),
+    h("div", "inbox-line", place(item, origin), !kept && actionLink(item)),
     ...(row
       ? [
           h(

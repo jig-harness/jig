@@ -105,9 +105,10 @@ export class PublicationReview {
   update(state: LiveState, route: Route, workId: string | undefined): void {
     const { authority } = state;
     const available =
-      route.section === "work" &&
+      (route.section === "work" || route.section === "inbox") &&
       workId &&
       state.phase === "live" &&
+      !state.kept &&
       authority?.principalKind === "human" &&
       authority.capabilities.includes("work.operate") &&
       authority.capabilities.includes("work.read");

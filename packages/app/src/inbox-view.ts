@@ -8,6 +8,7 @@ import type {
   ViewerRowUpdate,
 } from "@jig/protocol/contract";
 import { h, link, notice, paint, replaceWithFocus } from "./dom.ts";
+import { HubActions } from "./hub-actions.ts";
 import { icon, type IconName } from "./icons.ts";
 import {
   cardHead,
@@ -23,9 +24,10 @@ import {
   stageText,
   titleOf,
 } from "./inbox-card.ts";
-import type { LiveState } from "./live-viewer.ts";
+import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import { answerRepo, type PersonalWrites } from "./personal-write.ts";
 import { prose, proseLine } from "./prose.ts";
+import { PublicationReview } from "./publication-review.ts";
 import { relayHref } from "./routes.ts";
 import { SendPanel } from "./send-panel.ts";
 import { stable } from "./stable.ts";
@@ -40,6 +42,8 @@ const PARTIAL_EMPTY = "Unknown while source coverage is partial.";
 const INBOX_TRUNCATED = "inbox:truncated";
 const TRUNCATED_NOTICE =
   "Showing the first 200 waiting items by priority. Additional lower-priority items are not shown here.";
+const UNCONFIRMED_NOTICE =
+  "Saved on this device. Waiting for the Hub to confirm whether this item still waits for you.";
 
 type Group = {
   readonly id: "answers" | "actions" | "outcomes";
@@ -130,13 +134,14 @@ function buildGroups(
   degraded: boolean,
   truncated: boolean,
   asks: boolean,
+  kept: boolean,
 ): readonly Group[] {
   const answersGroup: Group = {
     id: "answers",
     title: "Needs your answer",
     sign: "question",
     entries: questions,
-    known: asks && !degraded,
+    known: asks && !degraded && !kept,
     empty: degraded
       ? PARTIAL_EMPTY
       : asks
@@ -148,7 +153,7 @@ function buildGroups(
     title: "Needs your action",
     sign: "warning",
     entries: actions,
-    known: !degraded && !truncated,
+    known: !degraded && !truncated && !kept,
     ...(actions.length === 0 && degraded ? { empty: PARTIAL_EMPTY } : {}),
   };
   const outcomesGroup: Group = {
@@ -168,6 +173,8 @@ export class InboxView {
   readonly detail = h("aside", "work-detail");
   readonly #writes: PersonalWrites;
   readonly #send: SendPanel;
+  readonly #publication: PublicationReview | undefined;
+  readonly #actions: HubActions | undefined;
   #state: LiveState;
   #item: ViewerInboxItem | undefined;
   /** The item that stands open without a choice, kept while it is here so
@@ -185,11 +192,13 @@ export class InboxView {
   #note = h("input");
   #cardKey = "";
 
-  constructor(state: LiveState, writes: PersonalWrites) {
+  constructor(state: LiveState, writes: PersonalWrites, viewer?: LiveViewer) {
     this.#state = state;
     this.#scopeEpoch = state.scopeEpoch;
     this.#writes = writes;
     this.#send = new SendPanel(writes);
+    this.#publication = viewer ? new PublicationReview(viewer) : undefined;
+    this.#actions = viewer ? new HubActions(viewer) : undefined;
     this.root.tabIndex = -1;
     this.detail.tabIndex = -1;
     this.detail.setAttribute("aria-label", "Inbox item");
@@ -206,11 +215,17 @@ export class InboxView {
       this.#scopeEpoch = state.scopeEpoch;
       this.#asks = false;
     }
+    const kept = Boolean(state.kept);
     const all = [...(state.view?.inbox.values() ?? [])];
     this.#asks ||= all.some(({ category }) => category === "needs-decision");
     const open = all
       .filter((item) => !this.#writes.answered(item))
-      .map((item): Entry => ({ item, stage: stageOf(item) }));
+      .map(
+        (item): Entry => ({
+          item,
+          stage: kept ? "Unconfirmed" : stageOf(item),
+        }),
+      );
     // A question asked again or reworded takes its card back from the old answer.
     const asked = new Set(open.map(({ item }) => item.inboxId));
     const outcomes = this.#writes
@@ -251,14 +266,17 @@ export class InboxView {
         degraded,
         truncated,
         this.#asks,
+        kept,
       ),
       shown,
     );
-    this.#renderCard(find(shown), shown, selected !== undefined);
+    this.#renderCard(find(shown), shown, selected !== undefined, kept);
   }
 
   dispose(): void {
     this.#send.cancel();
+    this.#publication?.dispose();
+    this.#actions?.dispose();
   }
 
   #originOf({ workId }: ViewerInboxItem): Origin {
@@ -325,9 +343,10 @@ export class InboxView {
     entry: Entry | undefined,
     shown: string | undefined,
     chosen: boolean,
+    kept: boolean,
   ): void {
     const item = entry?.item;
-    const key = JSON.stringify([shown, item && stable(item)]);
+    const key = JSON.stringify([shown, kept, item && stable(item)]);
     if (key !== this.#cardKey) {
       const reframed =
         item !== undefined && item.inboxId === this.#item?.inboxId;
@@ -335,23 +354,73 @@ export class InboxView {
       this.#item = item;
       this.#optionId = undefined;
       this.detail.hidden = shown === undefined;
-      replaceWithFocus(this.detail, ...this.#card(item, reframed));
+      replaceWithFocus(this.detail, ...this.#card(item, reframed, kept));
     }
     paint(this.#top, chosen ? [this.#back] : []);
     if (item) {
       paint(this.#stage, [stageText(entry.stage)]);
-      paint(this.#origin, originOf(item, this.#originOf(item)));
+      paint(this.#origin, originOf(item, this.#originOf(item), kept));
     }
+    this.#syncSettlement(item, kept);
     this.#offer();
   }
 
-  #card(item: ViewerInboxItem | undefined, reframed: boolean): HTMLElement[] {
+  #syncSettlement(item: ViewerInboxItem | undefined, kept: boolean): void {
+    const isPublication =
+      !kept &&
+      item?.category === "review-ready" &&
+      item.inboxId.startsWith("publication:");
+    const isExhausted = !kept && item?.category === "budget-exhausted";
+    this.#publication?.update(
+      this.#state,
+      { section: "inbox", ...(isPublication ? { workId: item.workId } : {}) },
+      isPublication ? item.workId : undefined,
+    );
+    this.#actions?.update(
+      this.#state,
+      isExhausted ? this.#state.view?.rows.get(item.workId) : undefined,
+    );
+  }
+
+  #cardBody(item: ViewerInboxItem, kept: boolean): HTMLElement[] {
+    if (kept) return [notice(UNCONFIRMED_NOTICE)];
+    const isDecision = item.category === "needs-decision";
+    if (!isDecision) {
+      const controls: HTMLElement[] = [];
+      if (
+        this.#publication &&
+        item.category === "review-ready" &&
+        item.inboxId.startsWith("publication:")
+      )
+        controls.push(this.#publication.root);
+      if (this.#actions && item.category === "budget-exhausted")
+        controls.push(this.#actions.root);
+      return [h("p", "muted inbox-guidance", guidanceOf(item)), ...controls];
+    }
+    const read = answerable(item);
+    if ("fault" in read) return [notice(read.fault)];
+    return [
+      this.#form(read.decision),
+      this.#send.root,
+      h(
+        "p",
+        "muted inbox-note",
+        icon("checked", 16),
+        "You answer as yourself. Nothing is sent until you confirm it.",
+      ),
+    ];
+  }
+
+  #card(
+    item: ViewerInboxItem | undefined,
+    reframed: boolean,
+    kept: boolean,
+  ): HTMLElement[] {
     const top = this.#top;
     if (!item) return [top, notice("This item is no longer in your Inbox.")];
     const title = titleOf(item);
     const why = item.decision?.framing.call.why;
     const isDecision = item.category === "needs-decision";
-    const read = isDecision ? answerable(item) : undefined;
     return [
       top,
       h("div", "inbox-line", cardHead(item), this.#stage),
@@ -363,27 +432,12 @@ export class InboxView {
           text && text !== title ? [prose(text, "muted")] : [],
         ),
       ),
-      ...(reframed && isDecision
+      ...(reframed && isDecision && !kept
         ? [notice("The question changed. Choose again.")]
         : []),
       this.#origin,
       evidence(item),
-      ...(!isDecision
-        ? [h("p", "muted inbox-guidance", guidanceOf(item))]
-        : read && "fault" in read
-          ? [notice(read.fault)]
-          : read
-            ? [
-                this.#form(read.decision),
-                this.#send.root,
-                h(
-                  "p",
-                  "muted inbox-note",
-                  icon("checked", 16),
-                  "You answer as yourself. Nothing is sent until you confirm it.",
-                ),
-              ]
-            : []),
+      ...this.#cardBody(item, kept),
     ];
   }
 
@@ -418,7 +472,7 @@ export class InboxView {
 
   /** Any edit, reframing, lock or lost connection reaches the panel as a new key. */
   #offer(): void {
-    const item = this.#item;
+    const item = this.#state.kept ? undefined : this.#item;
     const read = item && answerable(item);
     if (!read || "fault" in read) {
       this.#send.update(undefined);
