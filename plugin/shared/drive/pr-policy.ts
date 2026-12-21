@@ -16,12 +16,22 @@
  *
  * `do-item`'s `pr-plan.ts` applies the policy when a pull request is opened.
  */
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { withSource } from "../consumer.ts";
 import { branchPatternAmbiguity, tidyBranchName } from "../tracker/keys.ts";
 import { readOptionalOverlay } from "./overlay.ts";
 import { type BaseRule, parseConventions } from "./pr-conventions.ts";
+import {
+  findPrTemplates,
+  ISSUE_LINKS,
+  type IssueLink,
+  issueLinkLine,
+  parsePrInstructionsPath,
+  PR_INSTRUCTIONS_PATH_PATTERN,
+  TITLE_FORMATS,
+  type TitleFormat,
+} from "./pr-templates.ts";
 import { ghCall } from "./proc.ts";
 import { isRecord } from "../guards.ts";
 import { JigError } from "../errors.ts";
@@ -34,12 +44,9 @@ export const STACKING_MODES = ["none", "native", "branch"] as const;
 export type Stacking = (typeof STACKING_MODES)[number];
 export const OPEN_AS = ["draft", "ready"] as const;
 export type OpenAs = (typeof OPEN_AS)[number];
-export const ISSUE_LINKS = ["closes", "refs", "none"] as const;
-export type IssueLink = (typeof ISSUE_LINKS)[number];
-export const TITLE_FORMATS = ["conventional", "free", "pattern"] as const;
+export { ISSUE_LINKS, type IssueLink, TITLE_FORMATS, type TitleFormat };
 /** When the drive marks a draft Ready: after round N, at convergence, or never. */
 export type MarkReady = number | "converged" | "never";
-export type TitleFormat = (typeof TITLE_FORMATS)[number];
 
 /** The branch-name pattern used when `pull_requests.branch_name` is unset. */
 export const DEFAULT_BRANCH_PATTERN = "{key_lower}-{slug}";
@@ -75,6 +82,8 @@ export interface PrPolicy {
   baseRules: BaseRule[];
   /** Every commit message's prefix, with `{key}`; `null` = none. */
   commitPrefix: string | null;
+  /** Repository-relative path to pull-request writing instructions; `null` = none. */
+  instructions: string | null;
 }
 
 /** The fields `pull_requests` may hold; any other key is refused. */
@@ -95,6 +104,7 @@ export const KNOWN_KEYS = [
   "title_pattern",
   "base_rules",
   "commit_prefix",
+  "instructions",
   // Read by the Ready predicate's callers (`trusted-automation.ts`), not here.
   "trusted_automation",
 ] as const;
@@ -274,6 +284,9 @@ export function parsePrPolicy(overlay: Record<string, unknown>): PrPolicy {
   const titleFormat = oneOf(section, "title_format", TITLE_FORMATS);
   const { stacking, maxStackDepth } = parseStacking(section);
   const markReady = parseMarkReady(section);
+  const instructions = parsePrInstructionsPath(section.instructions);
+  if (!instructions.ok)
+    throw new JigError("pr-policy-invalid", instructions.failure.reason);
 
   return {
     stacking,
@@ -289,6 +302,7 @@ export function parsePrPolicy(overlay: Record<string, unknown>): PrPolicy {
     titleFormat,
     titlePattern: parseTitlePattern(section, titleFormat),
     ...parseConventions(section),
+    instructions: instructions.value,
   };
 }
 
@@ -372,54 +386,13 @@ export function renderBranchName(
   );
 }
 
-/** The line that links the pull request to its issue, or `null` for `none`. */
-export function issueLinkLine(link: IssueLink, key: string): string | null {
-  if (link === "closes") return `Closes ${key}`;
-  if (link === "refs") return `Refs ${key}`;
-  return null;
-}
+export { issueLinkLine };
 
 // ---------------------------------------------------------------------------
 // Derived repository facts
 // ---------------------------------------------------------------------------
 
-const TEMPLATE_DIRS = ["", ".github", "docs"];
-
-/**
- * The pull-request templates GitHub would offer, as repository-relative
- * paths: `pull_request_template.md` (or `.txt`, any letter case) in the root,
- * `.github/` or `docs/`, and every file in a `PULL_REQUEST_TEMPLATE/`
- * directory there.
- */
-export function findPrTemplates(root: string): string[] {
-  const found: string[] = [];
-  for (const dir of TEMPLATE_DIRS) {
-    const abs = join(root, dir);
-    let entries: string[];
-    try {
-      entries = readdirSync(abs);
-    } catch {
-      continue;
-    }
-    for (const name of entries.sort()) {
-      const lower = name.toLowerCase();
-      const rel = dir === "" ? name : `${dir}/${name}`;
-      if (
-        lower === "pull_request_template.md" ||
-        lower === "pull_request_template.txt"
-      ) {
-        if (statSync(join(abs, name)).isFile()) found.push(rel);
-      } else if (lower === "pull_request_template") {
-        const sub = join(abs, name);
-        if (!statSync(sub).isDirectory()) continue;
-        for (const file of readdirSync(sub).sort())
-          if (/\.(md|txt)$/i.test(file) && statSync(join(sub, file)).isFile())
-            found.push(`${rel}/${file}`);
-      }
-    }
-  }
-  return found;
-}
+export { findPrTemplates, PR_INSTRUCTIONS_PATH_PATTERN };
 
 const CODEOWNERS_PATHS = [
   ".github/CODEOWNERS",

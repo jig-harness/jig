@@ -192,6 +192,7 @@ test("review permission expires for a fresh round decision and keeps the existin
     held: false,
     working: false,
     unsettled: false,
+    elsewhere: false,
     answered: new Map<string, number>(),
     rounds: [],
   };

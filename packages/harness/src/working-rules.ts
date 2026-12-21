@@ -2,6 +2,7 @@
 // which part of the named procedure is its own, and what a proposal needs
 // before another program may publish it. It names no repository's files but
 // the instruction files agents commonly read, and no repository's commands.
+import { formatPrGuidance } from "./pr-guidance.ts";
 import type { PromptPlaces } from "./prompt.ts";
 import type { Order, OrderName } from "./protocol.ts";
 
@@ -84,8 +85,20 @@ const REVIEW =
 const HONEST =
   "Report only what you ran: each command with its result. Name every check the repository asks for that you did not run or that could not run here, with the reason.";
 
+function pickupIssueSentence(issueLink?: string): string {
+  if (issueLink === "none")
+    return "follows the repository's pull-request issue-link setting (no issue-link or closing keyword line),";
+  if (issueLink === "refs")
+    return "references the issue it answers without a closing keyword (per `pull_requests.issue_link: refs`),";
+  return "names the issue it answers (with a closing word only when every criterion is met and nothing is left to do),";
+}
+
 /** What has to be true of the work, for the orders that change code. */
-function workSteps(order: Order, isReadOnly: boolean): readonly string[] {
+function workSteps(
+  order: Order,
+  isReadOnly: boolean,
+  issueLink?: string,
+): readonly string[] {
   if (isReadOnly) return [];
   switch (order.kind) {
     case "pickup.execute":
@@ -95,7 +108,7 @@ function workSteps(order: Order, isReadOnly: boolean): readonly string[] {
         "Add a change note where the repository's instructions ask for one for this kind of change, in the form they describe.",
         CHECKS,
         REVIEW,
-        `${HONEST} This goes into the pull request's text, which follows the repository's conventions for a title and description, names the issue it answers (with a closing word only when every criterion is met and nothing is left to do), and tells a reviewer what changed and why, what was run, and what is left to do outside this change.`,
+        `${HONEST} This goes into the pull request's text, which follows the repository's conventions for a title and description, ${pickupIssueSentence(issueLink)} and tells a reviewer what changed and why, what was run, and what is left to do outside this change.`,
       ];
     case "review.respond":
     case "ci.repair":
@@ -120,16 +133,28 @@ function timeRule({ execution }: Order["payload"]): string {
   return `You are stopped at ${end.toString({ smallestUnit: "second" })} (UTC), and then nothing you did is used. \`date -u\` tells you the time: look at it before you leave a check out for lack of time, and write the files of your proposal well before the end. Give a long command a time limit of its own, and leave nothing running in the background.`;
 }
 
+function pickupIssueKey(order: Order, explicit?: string): string | undefined {
+  if (explicit !== undefined && explicit !== "") return explicit;
+  if (order.kind !== "pickup.execute") return undefined;
+  const { itemId } = order.payload;
+  if (typeof itemId !== "string" || itemId === "") return undefined;
+  return /^[1-9][0-9]*$/.test(itemId) ? `#${itemId}` : itemId;
+}
+
 export function workingRules(
   order: Order,
-  { pluginRoot, readOnly = false }: PromptPlaces,
+  { pluginRoot, readOnly = false, prGuidance, issueKey }: PromptPlaces,
 ): string {
-  const steps = workSteps(order, readOnly);
+  const steps = workSteps(order, readOnly, prGuidance?.policy?.issueLink);
+  const guidance =
+    !readOnly && order.kind === "pickup.execute"
+      ? formatPrGuidance(prGuidance, pickupIssueKey(order, issueKey))
+      : undefined;
   return `${instructionsRule(order)}
 
 ${procedureRule(order.payload.execution.procedure, pluginRoot)}
 
-${PRECEDENCE}${steps.length === 0 ? "" : `\n\nAnother program publishes your proposal as it is, and a strict reviewer reads it next. So:\n${numbered(steps)}`}
+${PRECEDENCE}${steps.length === 0 ? "" : `\n\nAnother program publishes your proposal as it is, and a strict reviewer reads it next. So:\n${numbered(steps)}`}${guidance === undefined ? "" : `\n\n${guidance}`}
 
 ${timeRule(order.payload)}`;
 }

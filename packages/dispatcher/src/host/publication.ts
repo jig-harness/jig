@@ -14,6 +14,7 @@ import {
   parseLinearWorkId,
 } from "../publisher/linear.ts";
 import { publisherMergeCycle } from "../publisher/merge-send.ts";
+import { privateFiles } from "../publisher/merge-proof.ts";
 import {
   createPublisher,
   type PublisherOptions,
@@ -33,7 +34,11 @@ import type { Finished } from "./finished.ts";
 import type { HostConfig } from "./config.ts";
 import type { HostHub } from "./hub.ts";
 import { pause } from "./lease.ts";
-import { claimLinearIssue, observeLinearClaim } from "./linear-claim.ts";
+import {
+  claimLinearIssue,
+  observeLinearClaim,
+  undoLinearClaim,
+} from "./linear-claim.ts";
 import { ProgramFailed, ToolFailed } from "./process.ts";
 import { roundOf } from "./round.ts";
 
@@ -73,12 +78,16 @@ function claimOf({ offer, grant }: Held): PublicationClaim | undefined {
   if (target.targetKind === "pickup")
     return { ...claim, baseSha: target.baseSha, baseBranch: target.baseBranch };
   if (target.targetKind === "followup") {
-    const { prNumber, mergeSha, baseBranch, issueWorkId } = target;
+    const { prNumber, mergeSha, baseBranch, issueWorkId, takenOver } = target;
     return {
       ...claim,
       baseSha: mergeSha,
       baseBranch,
-      followup: { prNumber, ...(issueWorkId ? { issueWorkId } : {}) },
+      followup: {
+        prNumber,
+        ...(issueWorkId ? { issueWorkId } : {}),
+        ...(takenOver ? { takenOver } : {}),
+      },
     };
   }
   const { kind, target: pull } = roundOf(offer) ?? {};
@@ -92,6 +101,7 @@ function claimOf({ offer, grant }: Held): PublicationClaim | undefined {
         branch: pull.branch,
         comparisonBaseSha: pull.baseSha,
         ...(kind === "conflict.resolve" ? { merges: pull.baseSha } : {}),
+        ...(pull.takenOver ? { takenOver: pull.takenOver } : {}),
       },
     }
   );
@@ -240,8 +250,25 @@ export function hostEffects(
             );
           }
         },
-        claim: (offer, grant, signal) =>
+        async undoClaim(grant, record, ended, why) {
+          if (record.revision === undefined) return;
+          const { workId, attempt } = grant;
+          const left = await undoLinearClaim(
+            settings,
+            grant,
+            record,
+            ended,
+            why,
+          );
+          log(left ? "claim-left" : "claim-undone", {
+            workId,
+            attempt,
+            ...left,
+          });
+        },
+        claim: (offer, grant, signal, record) =>
           claimLinearIssue({
+            ...(record ? { record } : {}),
             settings,
             offer,
             grant,
@@ -258,9 +285,10 @@ export function hostEffects(
   const privatePaths = [
     ...(mergeTick && settings.merge
       ? [
-          settings.merge.browserState,
-          settings.merge.frontSecretFile,
-          ...Object.values(settings.merge.tokenFiles),
+          ...privateFiles(settings.merge),
+          ...(settings.merge.send
+            ? Object.values(settings.merge.tokenFiles)
+            : []),
         ]
       : []),
     ...Object.values(settings.linear ?? {}).map(({ tokenFile }) => tokenFile),
@@ -374,7 +402,14 @@ export function hostEffects(
               ...(leaseWake ? { leaseWake } : {}),
               signal,
             })
-          : await publisher.fail({ claim, signal }, whyNothing(answer));
+          : await publisher.fail(
+              {
+                claim,
+                signal,
+                ...(executionMeta ? { executionMeta } : {}),
+              },
+              whyNothing(answer),
+            );
       if (ended?.state === "published")
         rmSync(files, { recursive: true, force: true });
       else if (answer.kind === "proposed")

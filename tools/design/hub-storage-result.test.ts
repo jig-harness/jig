@@ -477,7 +477,7 @@ test("a comment that is not read yet keeps a started attempt from acting", async
   await readAgain(hub, { sourceRevision: 3 }, false);
   expect(await hub.reserveEffect(pushOf(claim))).toMatchObject({
     ok: false,
-    code: "stale-evidence",
+    code: "evidence-unread",
   });
 });
 
@@ -488,7 +488,7 @@ test("an unread change of the issue keeps a started attempt from acting", async 
   await readAgain(hub, { sourceRevision: 2 }, false);
   expect(await hub.reserveEffect(pushOf(claim))).toMatchObject({
     ok: false,
-    code: "stale-evidence",
+    code: "evidence-unread",
   });
 });
 

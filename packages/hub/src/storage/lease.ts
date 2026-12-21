@@ -180,7 +180,7 @@ function renewed(
   tx.run(
     sql`UPDATE attempt SET expires_ms=${leaseExpiresAtMs} WHERE p='work' AND lease_id=${leaseId}`,
   );
-  return controls.includes("hold") || (round && roundHeld(tx, workId))
+  return controls.includes("hold") || (round && roundHeld(tx, workId, nowMs))
     ? { leaseId, status: "work-stopped", stopReason: "hold", leaseExpiresAtMs }
     : { leaseId, status: "renewed", leaseExpiresAtMs };
 }
@@ -200,7 +200,22 @@ function freeTargets(tx: Queries, workId: string, attempt: number): boolean {
   return true;
 }
 
-/** Restore the pickup budget only before any launch could have run. */
+/** How often in a row a pickup may end as `source-ineligible` without costing
+ * an attempt. A reason that stays would else offer the issue without end. */
+const FREE_ENDS = 3;
+
+/** Whether this end is one too many of its kind. */
+const endsTooOften = (tx: Queries, workId: string) =>
+  tx
+    .all<{ terminal: string | null }>(
+      sql`SELECT terminal FROM attempt WHERE p='work' AND work_id=${workId}
+        ORDER BY attempt_no DESC LIMIT ${FREE_ENDS}`,
+    )
+    .filter(({ terminal }) => terminal === "released:source-ineligible")
+    .length === FREE_ENDS;
+
+/** Restore the pickup budget only before any launch could have run. A launch
+ * that was abandoned was never admitted. */
 function returnPickupBudget(
   tx: Queries,
   workId: string,
@@ -214,8 +229,9 @@ function returnPickupBudget(
     first(
       tx,
       sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId}
-      AND attempt_no=${attempt} AND effect_kind='launch' LIMIT 1`,
-    )
+      AND attempt_no=${attempt} AND effect_kind='launch' AND status<>'abandoned' LIMIT 1`,
+    ) ||
+    (reason === "source-ineligible" && endsTooOften(tx, workId))
   )
     return;
   tx.run(sql`UPDATE work_order SET remaining=1

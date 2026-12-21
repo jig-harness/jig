@@ -2,10 +2,19 @@
 // which repository this is, whether a branch has a pull request, and opening
 // one as a draft. A redirect is never followed, so a renamed repository is refused.
 import { withoutHubMark } from "@jig/protocol/hub-mark";
+import {
+  type EarlierComment,
+  type EarlierLine,
+  earlierLineOf,
+  isVouched,
+} from "@jig/protocol/earlier-line";
 import { PublicationProblem, Unanswered } from "./problem.ts";
 
 const ANSWER_BYTES = 4 << 20;
 const DEADLINE_MS = 20_000;
+const COMMENTS = 100;
+/** The Hub judges no pull request with more comments than these pages hold. */
+const COMMENT_PAGES = 20;
 
 type Json = Readonly<Record<string, unknown>>;
 
@@ -205,6 +214,26 @@ export function githubForge(api: string, repo: string, token: () => string) {
     /** The pull request of this branch, whatever its state. */
     find,
     create,
+
+    /** What the earlier dispatcher line has recorded on a pull request by now.
+     * All pages together get the time of one request. */
+    async earlierLine(prNumber: number): Promise<EarlierLine> {
+      const comments: EarlierComment[] = [];
+      const signal = AbortSignal.timeout(DEADLINE_MS);
+      for (let page = 1; page <= COMMENT_PAGES; page += 1) {
+        const path = `/issues/${prNumber}/comments?per_page=${COMMENTS}&page=${page}`;
+        const shown = readable(await ask(path, undefined, "GET", signal));
+        if (!Array.isArray(shown)) throw new Unanswered("GitHub sent no list");
+        comments.push(
+          ...shown.map(object).map(({ body, author_association, user }) => ({
+            body: String(body ?? ""),
+            vouched: isVouched(author_association, object(user).type),
+          })),
+        );
+        if (shown.length < COMMENTS) return earlierLineOf(comments);
+      }
+      throw new Unanswered(`#${prNumber} has too many comments to read`);
+    },
 
     async roundComparison(prNumber: number, signal?: AbortSignal) {
       const { state, base, head } = object(

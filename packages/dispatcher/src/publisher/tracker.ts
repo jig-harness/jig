@@ -36,7 +36,14 @@ export const commitsOf = ({
     ? commits
     : undefined;
 
-export function githubTracker(api: string, repo: string, token: () => string) {
+/** `takenFor` is the issue of a pull request that an owner handed over, or that
+ * pull request itself when it has none. No branch of it names one. */
+export function githubTracker(
+  api: string,
+  repo: string,
+  token: () => string,
+  takenFor?: string,
+) {
   const { ask, readable } = githubApi(api, repo, token);
 
   /** The first entry that carries the mark, from a list that has several
@@ -77,7 +84,10 @@ export function githubTracker(api: string, repo: string, token: () => string) {
 
   async function issue(number: string) {
     const shown = object(readable(await ask(`/issues/${number}`)));
-    if (String(shown.number) !== number || shown.pull_request)
+    if (
+      String(shown.number) !== number ||
+      (shown.pull_request && number !== takenFor)
+    )
       throw new PublicationProblem("person", "The issue is not there any more");
     return { ...observed(shown), isClosed: shown.state === "closed" };
   }
@@ -89,7 +99,8 @@ export function githubTracker(api: string, repo: string, token: () => string) {
       const branch = object(pull.head).ref;
       const baseBranch = object(pull.base).ref;
       const number =
-        typeof branch === "string" ? issueOfBranch(branch) : undefined;
+        takenFor ??
+        (typeof branch === "string" ? issueOfBranch(branch) : undefined);
       if (
         pull.merged !== true ||
         pull.merge_commit_sha !== mergeSha ||
@@ -98,7 +109,7 @@ export function githubTracker(api: string, repo: string, token: () => string) {
       )
         throw new PublicationProblem(
           "person",
-          "GitHub does not show this merge of a pull request that Jig opened",
+          "GitHub does not show this merge of a pull request that Jig looks after",
         );
       return {
         issue: number,

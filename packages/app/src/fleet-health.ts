@@ -4,14 +4,18 @@ import type {
 } from "@jig/protocol/contract";
 import { paintAccountBudgets } from "./account-budgets.ts";
 import { button, choice, h, notice, paint } from "./dom.ts";
-import { holdRefreshDue, nextHoldDeadline } from "./health-model.ts";
+import {
+  heldResults,
+  holdRefreshDue,
+  nextHoldDeadline,
+} from "./health-model.ts";
 import {
   capacityNow,
   healthFacts,
   hostReports,
   howToRead,
-  mergedPulls,
 } from "./health-page.ts";
+import { HealthTotalsSection } from "./health-totals-section.ts";
 import { hostCard } from "./host-card.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import { diagnostic, ViewerError } from "./protocol.ts";
@@ -56,9 +60,11 @@ function readsHosts(state: LiveState): boolean {
 
 export class FleetHealth {
   readonly root: HTMLElement;
+  /** What the page's heading offers beside its title. */
+  readonly action: HTMLElement;
   readonly #viewer: LiveViewer;
   readonly #alerts = h("div", "health-alerts");
-  readonly #merged = mergedPulls();
+  readonly #totals: HealthTotalsSection;
   readonly #facts = h("div", "health-facts-row");
   readonly #capacity = h("div", "");
   readonly #reports = h("div", "");
@@ -100,6 +106,8 @@ export class FleetHealth {
 
   constructor(viewer: LiveViewer, hostId?: string) {
     this.#viewer = viewer;
+    this.#totals = new HealthTotalsSection(viewer);
+    this.action = this.#totals.action;
     this.#rollout = new RolloutSection(viewer);
     this.#state = viewer.state;
     this.#hostId = hostId;
@@ -154,7 +162,8 @@ export class FleetHealth {
       h(
         "div",
         "health-layout",
-        this.#merged,
+        this.#totals.root,
+        this.#totals.trends,
         this.#facts,
         h(
           "section",
@@ -233,6 +242,7 @@ export class FleetHealth {
     this.#signal = undefined;
     this.#healthSignal?.abort();
     this.#healthSignal = undefined;
+    this.#totals.dispose();
     this.#rollout.dispose();
     clearTimeout(this.#timer);
   }
@@ -334,7 +344,9 @@ export class FleetHealth {
     )
       this.#request();
     this.#refreshHealth();
-    this.#rollout.update(this.#state, readsHealth(this.#state));
+    const allowed = readsHealth(this.#state);
+    this.#totals.update(this.#state, allowed);
+    this.#rollout.update(this.#state, allowed);
     this.#render();
   }
 
@@ -562,7 +574,7 @@ export class FleetHealth {
     this.#renderAlerts();
     const { authority, now, phase, view } = this.#state;
     const shown = view && readsHealth(this.#state) ? view.health : undefined;
-    this.#merged.hidden = !shown;
+    this.#totals.show(!!shown);
     this.#facts.hidden = !shown;
     const wholeFleet = authority?.fleetScope === "all";
     const first = this.#pages.index === 1;
@@ -601,6 +613,7 @@ export class FleetHealth {
         wholeFleet: authority?.fleetScope === "all",
         filterable: hostFilterable(host, authority?.fleetScope),
         selected: host.hostId === this.#hostId,
+        held: heldResults(this.#state.view?.rows.values() ?? [], host.hostId),
       }),
     );
     // A page that has no hosts to list has nothing to choose between either.

@@ -214,14 +214,31 @@ describe.skipIf(skipsIsolation("opencode"))("a managed OpenCode", () => {
   async function order(
     name: string,
     env: Record<string, string> = runnerEnv(),
-    execution: Fields = {},
+    options: { readonly execution?: Fields; readonly deadlineMs?: number } = {},
   ) {
     const attempt = newAttempt(suite, name);
     const session = new Dispatcher(suite, installed, attempt.root, env);
     await session.send(handshake(installed, true));
     expect((await session.next())?.kind).toBe("harness.handshake");
-    await session.send(attempt.order({}, { ...MODEL, ...execution }));
-    let answer = await session.next();
+    const sentAtMs = Temporal.Now.instant().epochMilliseconds;
+    const { execution = {}, deadlineMs } = options;
+    const nextWaitMs =
+      deadlineMs === undefined
+        ? undefined
+        : Math.max(20_000, deadlineMs + 15_000);
+    await session.send(
+      attempt.order(
+        {},
+        {
+          ...MODEL,
+          ...(deadlineMs === undefined
+            ? {}
+            : { deadlineAtMs: sentAtMs + deadlineMs }),
+          ...execution,
+        },
+      ),
+    );
+    let answer = await session.next(nextWaitMs);
     if (answer?.kind === "worker.evidence.refresh") {
       const snapshot = attempt.deliver("again.json");
       await session.send({
@@ -232,9 +249,10 @@ describe.skipIf(skipsIsolation("opencode"))("a managed OpenCode", () => {
         }),
         replyTo: answer.id,
       });
-      answer = await session.next();
+      answer = await session.next(nextWaitMs);
     }
-    return { answer, ran: await session.ended() };
+    const orderMs = Temporal.Now.instant().epochMilliseconds - sentAtMs;
+    return { answer, ran: await session.ended(), orderMs };
   }
 
   test("runs in verified isolation: admits base address and listed hosts, refuses unlisted host, and cannot read key file", async () => {
@@ -448,11 +466,20 @@ describe.skipIf(skipsIsolation("opencode"))("a managed OpenCode", () => {
     const meta = limited.answer?.meta as { retryMs: number | null };
     expect(meta.retryMs).toBeGreaterThan(0);
 
-    // An agent that waits out the limit until its deadline -> the limit, not the deadline
+    // An agent that waits out the limit until its deadline -> the limit, not the deadline.
+    // Compute the deadline after handshake from the immediately preceding identical
+    // launch (`limited.orderMs`) so slow startup under load cannot expire before `/answer`.
+    const waitDeadlineMs = Math.min(
+      18_000,
+      Math.max(5_000, Math.ceil(limited.orderMs * 4)),
+    );
     setPlan({ asksLast: "and waits", files: {} });
     const waited = await order("inrun-429-waits", undefined, {
-      deadlineAtMs: Temporal.Now.instant().epochMilliseconds + 5_000,
+      deadlineMs: waitDeadlineMs,
     });
+    expect(providerRequests.some((req) => req.path.endsWith("/answer"))).toBe(
+      true,
+    );
     expect(payloadOf(waited.answer).code).toBe("budget-exhausted");
 
     // Stdout error event -> budget-exhausted

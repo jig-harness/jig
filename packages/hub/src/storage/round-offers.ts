@@ -22,11 +22,8 @@ import {
   nextEvaluation,
   type PendingOffer,
 } from "./offers.ts";
-import {
-  openedPullEffect,
-  openedPullNumber,
-  opensPullInRepo,
-} from "./publication.ts";
+import { managedNumbers } from "./publication.ts";
+import { takeoverOf } from "./pull-takeover.ts";
 import {
   canonicalJson,
   type CheckedHost,
@@ -128,6 +125,7 @@ function decide(
       baseSha,
       ...(baseBranch === undefined ? {} : { baseBranch }),
       ...(task === "ci.repair" ? { failedCheckCount: checks.length } : {}),
+      ...(takeoverOf(tx, state.ref) ? { takenOver: true } : {}),
     },
     evidenceRevision,
     evaluationGeneration: evaluation,
@@ -149,10 +147,7 @@ export function roundOfferOperations(
       return readQuery(() => {
         const nowMs = now();
         return read
-          .all<{ number: string }>(
-            sql`SELECT DISTINCT ${openedPullNumber} AS number FROM effect AS e
-              WHERE ${openedPullEffect} AND ${opensPullInRepo(forgeId, repositoryId)}`,
-          )
+          .all<{ number: string }>(managedNumbers(forgeId, repositoryId))
           .map(({ number }) => `pull:${forgeId}:${repositoryId}:${number}`)
           .filter(
             (workId) =>

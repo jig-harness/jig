@@ -4,7 +4,13 @@
  * derived from the repository instead of declared.
  */
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -54,6 +60,7 @@ describe("parsePrPolicy", () => {
       titlePattern: null,
       baseRules: [],
       commitPrefix: null,
+      instructions: null,
     });
   });
 
@@ -71,6 +78,7 @@ describe("parsePrPolicy", () => {
         labels_from_issue: { "Kind:DB-Migration": "needs-dba-review" },
         reviewers_from_issue: { "kind:db-migration": ["@acme/dba", "alice"] },
         title_format: "free",
+        instructions: "./docs/pr-instructions.md",
       }),
     ).toEqual({
       stacking: "branch",
@@ -91,7 +99,25 @@ describe("parsePrPolicy", () => {
       titlePattern: null,
       baseRules: [],
       commitPrefix: null,
+      instructions: "docs/pr-instructions.md",
     });
+  });
+
+  it("refuses invalid pull_requests.instructions paths", () => {
+    for (const bad of [
+      "",
+      "   ",
+      "/etc/passwd",
+      "../outside.md",
+      "docs/../../outside.md",
+      "~/pr.md",
+      "docs/",
+      ".",
+      42,
+    ])
+      expect(() => policy({ instructions: bad })).toThrow(
+        /pull_requests\.instructions/,
+      );
   });
 
   it("accepts pull_requests.publish alongside merge", () => {
@@ -522,6 +548,28 @@ describe("repository files", () => {
       ".github/PULL_REQUEST_TEMPLATE/feature.md",
       ".github/pull_request_template.md",
       "docs/PULL_REQUEST_TEMPLATE.md",
+    ]);
+  });
+
+  it("refuses symbolic links when discovering pull-request templates", () => {
+    mkdirSync(join(root, ".github", "PULL_REQUEST_TEMPLATE"), {
+      recursive: true,
+    });
+    writeFileSync(join(root, "secret.md"), "secret");
+    writeFileSync(
+      join(root, ".github", "PULL_REQUEST_TEMPLATE", "real.md"),
+      "x",
+    );
+    symlinkSync(
+      join(root, "secret.md"),
+      join(root, ".github", "pull_request_template.md"),
+    );
+    symlinkSync(
+      join(root, "secret.md"),
+      join(root, ".github", "PULL_REQUEST_TEMPLATE", "link.md"),
+    );
+    expect(findPrTemplates(root)).toEqual([
+      ".github/PULL_REQUEST_TEMPLATE/real.md",
     ]);
   });
 

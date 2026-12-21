@@ -8,12 +8,13 @@ import { isPhone, PHONE_QUERY } from "./device.ts";
 import { h, link, timestamp } from "./dom.ts";
 import { EpicView } from "./epic-view.ts";
 import { FleetHealth } from "./fleet-health.ts";
+import { isSilent } from "./health-model.ts";
 import { Frame, QuickLinks, themeControl } from "./frame.ts";
 import { InboxView, unasked } from "./inbox-view.ts";
 import { Keyboard, LetterKeys } from "./keyboard.ts";
 import { type LiveState, LiveViewer } from "./live-viewer.ts";
 import { deviceUnlock } from "./local-unlock.ts";
-import { mergeStatus } from "./merge-evidence.ts";
+import { mergeDeadline, mergeStatus } from "./merge-evidence.ts";
 import { SearchPalette } from "./palette.ts";
 import { PersonalWrites } from "./personal-write.ts";
 import { ViewerProtocol } from "./protocol.ts";
@@ -249,6 +250,7 @@ function mountRelay(
       const fleet = new FleetHealth(viewer, route.hostId);
       refresh = () => fleet.update(state, route.hostId);
       content = fleet;
+      action.append(fleet.action);
       grid.replaceChildren(fleet.root, detail.root);
     } else if (route.section === "account") {
       const settings = new PushSettings(viewer);
@@ -298,6 +300,18 @@ function mountRelay(
     };
   }
 
+  function badgeAsOfMs(): number | undefined {
+    const { view, now } = state;
+    if (!view || view.serverTimeMs === undefined) return undefined;
+    let asOf = view.serverTimeMs;
+    for (const row of view.rows.values()) {
+      const deadline = mergeDeadline(row);
+      if (deadline !== undefined && deadline <= now && deadline > asOf)
+        asOf = deadline;
+    }
+    return asOf;
+  }
+
   function syncReadyBadge(listed: boolean, ready: number) {
     const auth = state.authority;
     if (!auth || listed) {
@@ -307,7 +321,7 @@ function mountRelay(
     badge.setScope(
       `${auth.instanceId}\0${auth.principalId}\0${auth.scopeDigest}`,
     );
-    if (state.view) badge.update(ready);
+    if (state.view) badge.update(ready, badgeAsOfMs());
     else if (state.phase === "unavailable") badge.clear(false);
   }
 
@@ -330,6 +344,7 @@ function mountRelay(
       decisions: waiting.open,
       capacityWaiting:
         phase === "live" && (view?.health.capacityWaitUntilMs ?? 0) > state.now,
+      hostSilent: phase === "live" && !!view?.health.hosts?.some(isSilent),
     });
     quick.root.hidden = section !== "work" || listed || !view;
     quick.update(ready, waiting.total, waiting.at);

@@ -8,9 +8,14 @@ import {
 import { randomId } from "@jig/protocol/hub-client";
 import type { HostHub } from "../host/hub.ts";
 import type { HostConfig } from "../host/config.ts";
-import { mergeGithub, type Target } from "./merge-github.ts";
-import { proveMergeIsolation } from "./merge-proof.ts";
-import type { MergeSettings } from "./merge-settings.ts";
+import {
+  type AllowedMethods,
+  mergeGithub,
+  type MergeMethod,
+  type Target,
+} from "./merge-github.ts";
+import { privateFiles, proveMergeIsolation } from "./merge-proof.ts";
+import type { ReportingMerge, SendingMerge } from "./merge-settings.ts";
 import { ownerOf, SettingsProblem } from "./owner-files.ts";
 import { type PublisherSettings, readToken } from "./settings.ts";
 
@@ -32,7 +37,7 @@ const named = ({ requestId, repo, prNumber, headSha }: Target) => ({
 /** An owner's merge token, which no other owner and no publisher has. */
 async function mergeToken(
   settings: PublisherSettings,
-  merge: MergeSettings,
+  merge: SendingMerge,
   owner: string,
 ): Promise<string> {
   const token = readToken(merge.tokenFiles[owner] ?? "");
@@ -69,14 +74,19 @@ interface OwnerState {
  * proved for each file once a minute. */
 function isolationOf(
   config: HostConfig,
-  merge: MergeSettings,
+  merge: SendingMerge,
   now: () => number,
 ) {
   const proofs = new Map<string, { at: number; isolated: boolean }>();
   return async (file: string, signal: AbortSignal): Promise<boolean> => {
     const last = proofs.get(file);
     if (last && now() - last.at < 60_000) return last.isolated;
-    const isolated = await proveMergeIsolation(config, merge, file, signal);
+    const isolated = await proveMergeIsolation(
+      config,
+      merge,
+      [...privateFiles(merge), file],
+      signal,
+    );
     proofs.set(file, { at: now(), isolated });
     return isolated;
   };
@@ -93,6 +103,19 @@ function ownerLog(log: Log) {
   };
 }
 
+/** Logs why a merge waits once, not at every look at it. */
+function waitLog(log: Log): Log {
+  const said = new Map<string, string>();
+  return (event, details) => {
+    if (event === "merge-waiting") {
+      const { requestId, reason } = details as Target & { reason: string };
+      if (said.get(requestId) === reason) return;
+      said.set(requestId, reason);
+    }
+    log(event, details);
+  };
+}
+
 const reasonOf = (error: unknown, otherwise: string) =>
   error instanceof SettingsProblem ? error.message : otherwise;
 
@@ -101,7 +124,7 @@ const reasonOf = (error: unknown, otherwise: string) =>
 function ownerStates(
   config: HostConfig,
   settings: PublisherSettings,
-  merge: MergeSettings,
+  merge: SendingMerge,
   now: () => number,
 ) {
   const isIsolated = isolationOf(config, merge, now);
@@ -141,6 +164,73 @@ function ownerStates(
   };
 }
 
+function askHub(hub: HostHub, signal: AbortSignal): Ask {
+  return async (payload, requestSignal = signal) =>
+    (
+      await hub.client.signed(
+        "/v1/merge/send",
+        {
+          kind: "merge.send",
+          v: 1,
+          id: randomId(),
+          payload,
+        } as PublisherMergeRequest,
+        hub.self(),
+        isPublisherMergeReply,
+        { signal: requestSignal },
+      )
+    ).payload;
+}
+
+/** A host that sends no merges proves once a minute that no agent can reach
+ * the dashboard or its browser's state, and tells the Hub so. It is never
+ * offered a merge. */
+function reportingCycle(
+  config: HostConfig,
+  merge: ReportingMerge,
+  hub: HostHub,
+  now: () => number,
+  log: Log,
+) {
+  let last: { at: number; problem: string } | undefined;
+  let said: string | undefined;
+  return async (signal: AbortSignal) => {
+    if (!last || now() - last.at >= 60_000) {
+      let problem = "";
+      try {
+        if (
+          !(await proveMergeIsolation(
+            config,
+            merge,
+            privateFiles(merge),
+            signal,
+          ))
+        )
+          problem = "An agent could reach the dashboard or its browser's state";
+      } catch {
+        problem = "The browser's state cannot be read";
+      }
+      last = { at: now(), problem };
+    }
+    const { problem } = last;
+    if (!signal.aborted && said !== problem) {
+      said = problem;
+      log(problem ? "merge-off" : "merge-isolated", {
+        ...(problem ? { reason: problem } : {}),
+        send: false,
+      });
+    }
+    await askHub(
+      hub,
+      signal,
+    )({
+      step: "report",
+      isolated: !problem,
+      dashboardOrigin: merge.dashboardOrigin,
+    });
+  };
+}
+
 /** Called by the host while its attempt slot is idle. No agent or attempt
  * lease is used. A consumed but unanswered send comes back only as verify. */
 export function publisherMergeCycle(
@@ -152,26 +242,18 @@ export function publisherMergeCycle(
 ) {
   const merge = settings.merge;
   if (!merge) return undefined;
+  if (!merge.send) return reportingCycle(config, merge, hub, now, log);
   const readOwners = ownerStates(config, settings, merge, now);
   const say = ownerLog(log);
+  const tell = waitLog(log);
   let nextRepository = 0;
   const cursors = new Map<string, string>();
+  const sentMethods = new Map<string, MergeMethod>();
   const repositories = [...new Set(settings.repositories)];
   return async (signal: AbortSignal) => {
+    const toHub = askHub(hub, signal);
     const ask: Ask = async (payload, requestSignal = signal) => {
-      const result = await hub.client.signed(
-        "/v1/merge/send",
-        {
-          kind: "merge.send",
-          v: 1,
-          id: randomId(),
-          payload,
-        } as PublisherMergeRequest,
-        hub.self(),
-        isPublisherMergeReply,
-        { signal: requestSignal },
-      );
-      const reply = result.payload;
+      const reply = await toHub(payload, requestSignal);
       const repo = payload.step === "poll" ? payload.forRepository : undefined;
       if (repo) {
         const next =
@@ -219,6 +301,7 @@ export function publisherMergeCycle(
     const forge = mergeGithub({
       api: settings.forge.api,
       identity: merge.identity,
+      sentMethods,
       token(repo) {
         const token = owners.get(ownerOf(repo))?.token;
         if (token === undefined)
@@ -233,7 +316,7 @@ export function publisherMergeCycle(
         ? { ...poll, repositories: ready, isolated: true, frontSecretDigest }
         : { ...poll, isolated: false, frontSecretDigest },
       signal,
-      log,
+      tell,
       now,
     );
   };
@@ -246,8 +329,9 @@ async function observe(
   reservation: string,
   signal: AbortSignal,
   log: Log,
+  method?: MergeMethod,
 ) {
-  const outcome = await forge.observe(target, signal);
+  const outcome = await forge.observe(target, method, signal);
   log(`merge-${outcome?.kind ?? "unconfirmed"}`, named(target));
   if (outcome)
     await ask({
@@ -281,7 +365,11 @@ export async function sendMergeTick(
     await ask({ step: "access-ended", requestId });
     return;
   }
-  if (read.kind !== "ready") return;
+  if (read.kind !== "ready") {
+    if (read.reason)
+      log("merge-waiting", { ...named(target), reason: read.reason });
+    return;
+  }
   const reserved = await ask({
     step: "reserve",
     requestId,
@@ -306,7 +394,7 @@ export async function sendMergeTick(
     ask,
     target,
     reservation,
-    read.evidence,
+    read,
     started,
     attempt,
     log,
@@ -319,7 +407,11 @@ async function handoff(
   ask: Ask,
   target: Target,
   reservation: string,
-  evidence: string,
+  read: {
+    readonly evidence: string;
+    readonly method: MergeMethod;
+    readonly allowed: AllowedMethods;
+  },
   started: { readonly monotonic: number; readonly wall: number },
   signal: AbortSignal,
   log: Log,
@@ -344,7 +436,10 @@ async function handoff(
   }
   if (
     final.kind !== "ready" ||
-    final.evidence !== evidence ||
+    final.evidence !== read.evidence ||
+    final.method !== read.method ||
+    final.allowed.merge !== read.allowed.merge ||
+    final.allowed.squash !== read.allowed.squash ||
     performance.now() - started.monotonic > 25_000 ||
     now() - started.wall > 25_000 ||
     signal.aborted
@@ -360,12 +455,19 @@ async function handoff(
     );
     return;
   }
-  log("merge-sending", named(target));
-  const outcome = await forge.send(target, signal);
+  log("merge-sending", { ...named(target), method: final.method });
+  const outcome = await forge.send(
+    target,
+    {
+      method: final.method,
+      ...(final.title === undefined ? {} : { title: final.title }),
+    },
+    signal,
+  );
   if (outcome) {
     log(`merge-${outcome.kind}`, named(target));
     await ask({ step: "settle", requestId, reservation, outcome });
     return;
   }
-  await observe(forge, ask, target, reservation, signal, log);
+  await observe(forge, ask, target, reservation, signal, log, final.method);
 }

@@ -88,6 +88,12 @@ test("publishing protects only the fixed list when pull_requests.publish.protect
     ),
   ).toEqual([]);
   expect(
+    protectedPaths(
+      [{ path: "packages/hub/README.md" }],
+      "pull_requests: { instructions: docs/pr-instructions.md }\n",
+    ),
+  ).toEqual([]);
+  expect(
     protectedPaths([{ path: "vendor/sub", link: true }], mergeOnlyConfig),
   ).toEqual(["vendor/sub"]);
 });

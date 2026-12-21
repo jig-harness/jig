@@ -810,6 +810,13 @@ systemctl --user enable --now jig-dispatcher
 | `resume` | Claims again. |
 | `run` | The loop itself, as the unit starts it. Its events are JSON lines in the unit's journal: `journalctl --user -u jig-dispatcher`. |
 
+A host that reported and then made no contact for two minutes is silent. For a
+person who may see it, Fleet Health then carries a sign on its tab, and the
+host's card says since when and which results waiting for approval only that
+host can publish. The sign goes when the host calls again. A paused host still
+calls, and a removed one shows as removed, so neither is silent. After a Hub
+restart its hosts get the same two minutes to call before any is silent.
+
 The unit is the last guard against an agent that cannot be stopped. `systemctl
 --user stop` asks the dispatcher to end its attempts in order, and after that,
 or after a minute, systemd kills every process that is left in the unit,
@@ -943,6 +950,23 @@ Two attempts may change the same files. Each works in a worktree of its own at
 its own base commit, and their pull requests can conflict. Every agent needs
 memory, disk and processor time of its own, so raise the slots step by step.
 
+**To keep memory free**, say what one agent needs and what must stay free, in
+MiB:
+
+```json
+"memory": { "perAgentMiB": 4096, "keepFreeMiB": 2048 }
+```
+
+Before each claim the host compares them with the machine's available memory
+and with what is left of its service's own limit (`MemoryMax`) and of every
+control group above it, such as a slice or a container, whichever is least. From its claim until it has run for two minutes, an agent counts as if
+it used its share already. When the memory holds fewer agents than the slots, the host
+claims nothing more, Fleet Health shows it as limited by load and the Hub
+offers the work to another host. The host lowers the number at once and raises it only
+after three minutes of room. Running agents are never ended for it. While a
+figure cannot be read the host keeps its last number, and the journal says
+`memory-unreadable`. Without `memory` the host's memory limits nothing.
+
 ### The workspace of an attempt
 
 Each attempt works in a new worktree, and its agent has no network. So the
@@ -1075,7 +1099,8 @@ seven days and follows repair pushes the Hub can prove for that pull request.
 Add a `merge` object to the private `publisher.json`. Set `dashboardOrigin`
 to the dashboard's HTTPS origin, `browserState` to the absolute path holding
 its browser authentication state, and `frontSecretFile` to the absolute path
-of the front's shared secret. Keep these paths and the merge token outside
+of the front's shared secret. On a host where no browser holds a dashboard
+session, such as a server, set `"browserState": "none"`. Keep these paths and the merge token outside
 agent workspaces, checkouts, and system mounts. The installed harness tests
 that the files and origin are unreachable from the agent namespace. A missing
 or stale report keeps new sends off.
@@ -1117,14 +1142,45 @@ could reach turns merging off for the whole host. The dispatcher's log says
 `merge-ready` or `merge-off` with the owner and the reason, at the start and at
 each change.
 
+Every enrolled dispatcher host must report its isolation, or the Hub offers
+no merge anywhere. A host that only runs agents gives that report without any
+merge credential:
+
+```json
+"merge": {
+  "send": false,
+  "dashboardOrigin": "https://jig.example.com",
+  "browserState": "none"
+}
+```
+
+Its harness proves that an agent there can reach neither the dashboard's
+origin nor `browserState`, and the host is never offered a merge. A token file,
+`frontSecretFile` or `identity` beside `"send": false` is refused, and the
+dispatcher does not start. Its log says `merge-isolated` or `merge-off` with
+the reason. `browserState` is one directory: keep the state of every browser
+on the host that holds a dashboard session under it, and put no copy of the
+front's secret there. The host is trusted for that statement. Install a Hub that knows this report before you set it: an older
+Hub refuses the report, and merging stays off. A host that sends merges beside
+it needs the merge App, as for any second host.
+
 For one dispatcher, one owner of repositories and one person with `work.merge`, the owner may set
 `"identity": "publisher"` and omit `merge.tokenFile` to reuse the existing
 publisher token. This setting gives up GitHub's branch rules as an independent
 guard when the account can bypass them. The publisher requires GitHub to
 report the exact comparison as `CLEAN` before a send.
 
+The publisher makes a merge commit, or a squash where the repository or a
+ruleset allows only that. A repository that allows both names its choice in
+`pull_requests.merge.method` on the base branch. The confirmation in the
+dashboard does not name the method. When no method is usable, for example
+because the setting has another value or names one that GitHub does not allow,
+nothing is sent, the request keeps waiting until it expires, and the
+dispatcher's log says `merge-waiting` with the reason.
+
 GitHub's write pins the head. The publisher checks the base just before the
-write and checks both parents on read-back. If the base moves between the read
+write and checks the parents on read-back: the base and the head of a merge
+commit, the base alone of a squash. If the base moves between the read
 and the write, read-back can detect it after the merge.
 
 An unanswered send stays in Verifying. The publisher reads the pull request
@@ -1237,9 +1293,85 @@ A comment on the issue while the attempt runs does not stop it. A change to the
 facts the Hub keeps about the issue, such as its state, labels or assignee,
 does. The pickup label that follows a dispatch from the dashboard does not.
 
+## Take over a pull request
+
+The Hub looks after the pull requests that its attempts opened, and leaves every
+other one alone. To hand it one more, for example one that a person or a
+dependency bot opened, name it:
+
+```sh
+bun main.js take-over hub.json example-owner/sample#12
+```
+
+From then on the pull request gets [repair rounds](#repair-the-pull-request)
+and, after its merge, one [follow-up](#after-the-merge). Holds, stops, limits,
+[approvals](#publish-what-an-attempt-made) and the repositories of each host
+count as for the Hub's own. Its pushes go to the branch that the author named.
+
+The Hub reads the pull request at that moment and prints its work ID, its
+branch, the issue behind it, and whether this call `recorded` anything.
+`waitsFor` says why no host could take its work yet. Repeating the command
+changes nothing. A refusal records nothing and names the reason:
+
+| Refusal | Why |
+| --- | --- |
+| `closed`, `fork` | It is not open, or its branch is in another repository. Jig pushes to no fork. |
+| `base-branch`, `other-base` | Its branch is one that other work is merged into, or it goes into another branch than the [managed one](#configuring-the-sources). |
+| `own-pull` | An attempt opened it, so the Hub looks after it already. |
+| `several-issues`, `issue-unknown` | More than one issue may be behind it, or the Hub knows no issue in this repository by the name you gave. |
+| `issues-unread` | GitHub did not list everything that it closes (the Hub reads up to 64), so work on one of those issues may run. Try again, or let it close fewer issues. |
+| `already-claimed`, `publication-unsettled` | A host works on it or on its issue, or nobody knows how an earlier write for one of them ended. |
+| `earlier-line-driven` | An earlier dispatcher drives it, or its record of that cannot be read. Stop that drive first. |
+| `earlier-line-asked` | The label `drive` or `rearm` asks an earlier dispatcher to drive it. |
+| `earlier-line-unread` | It has more than 2,000 comments, too many to know whether an earlier dispatcher drives it. |
+| `not-found`, `source-unread`, `stale-evidence` | GitHub knows no such pull request, gave no usable answer, or it changed during each of three reads. |
+
+The refusals of `dispatch` that concern the binding of the repository or the
+quarantine hold here too.
+
+**The issue behind it** is the one that the pull request closes, or the tracker
+issue whose key its title or branch carries. Name another with `--issue`, by
+`<owner>/<repository>#<number>` in the same repository or by its tracker key.
+The same option corrects it later, while the pull request is open. The Hub does
+not offer the issue, or another one of the repository that the pull request
+closes, while the pull request is open or after it was merged. After
+a close without a merge the issue is free again. Without an issue, the follow-up
+comments on the pull request itself.
+
+**A dependency bot** may rebase or recreate its branch while a round runs. The
+push of the round is then refused, nothing is overwritten, and the next read
+decides again at the new head. Many bots stop updating a branch once somebody
+else pushed to it.
+
+**With an earlier dispatcher.** Take the repository out of that dispatcher
+before you hand its pull requests over. It does not know what the Hub took over,
+and could start a drive or a second follow-up. The Hub reads its
+records on the pull request at the takeover, before each offer, and once more
+right before a push or a follow-up. While one of its drives runs, the Hub
+neither offers nor pushes, and nobody can merge the pull request from the
+dashboard. A follow-up that it claimed is never done again,
+however it ended. The mark of a follow-up counts only from the owner, a member
+or a collaborator of the repository, or from an app. With such a mark from
+anybody else, the Hub leaves the follow-up to a person; delete that comment to
+let the Hub do it. After a drive that stopped without saying so, the Hub waits
+until the drive's own time limit has passed, at most four hours.
+
+A host needs this release to get such work, and the Hub offers it to no other. To
+end the Hub's work on a pull request, hold or stop it in Work, or give it the
+label `jig:hold`. A held pull request can be taken over, and waits.
+
+A Hub of the release before ignores the takeovers. When you go back to one, it
+leaves those pull requests alone, and it can offer their issues again. The
+takeovers count again once you return.
+
+The [takeover suite](../../tools/packages/hub-takeover.test.ts) covers each
+refusal, repeated and simultaneous commands, and a Hub that dies on either side of
+the record.
+
 ## Repair the pull request
 
-Review comments and failed checks on a pull request that an attempt opened get
+Review comments and failed checks on a pull request that an attempt opened, or
+that you [handed over](#take-over-a-pull-request), get
 a repair round: one more attempt, on the pull request itself. So does
 [a conflict with the base branch](#resolve-a-conflict-with-the-base-branch). The
 Hub offers a round for comments and checks as soon as both are true:
@@ -1302,7 +1434,8 @@ for a person stays open.
 A thread that somebody wrote to meanwhile stays open. When a reply is refused,
 the attempt ends as `failed` and keeps what the agent proposed, as above.
 
-The host carries out rounds only for a branch that the publisher named. The Hub
+The host carries out rounds only for a branch that the publisher named, or for a
+pull request that was handed over. The Hub
 offers a round as it offers an issue, to the host of the pull request's last
 round while that host may take it.
 
@@ -1352,7 +1485,8 @@ left the head as it was.
 ## After the merge
 
 Jig never merges. The Hub reads each pull request that one of its attempts
-opened, also after it was down, and records once how it ended:
+opened or that was [handed over](#take-over-a-pull-request), also after it was
+down, and records once how it ended:
 
 - **Merged.** The issue is settled with the merge commit and is never offered
   again for that work. A later revert does not change that.
@@ -1829,6 +1963,18 @@ the Hub reads only the other.
   closed, has the label `jig:hold`, is assigned to someone other than the
   configured `assignee`, or is in another started state than the configured
   `state`. A state in which a person closed the issue is kept after the merge.
+  Linear announces the claim's own writes to the Hub as well. Until the Hub has
+  read an announced change, it answers the next write or the launch with
+  `hub-busy`, and the host asks again for up to two minutes. The attempt's own
+  change then lets it go on. A person's ends it if it changes the state, the
+  assignee, a label, the title, the priority, the parent or a blocker. A new
+  description or comment does not, and the agent gets it. A claim that ends
+  before an agent starts gives the issue its earlier state and assignee back,
+  unless it was changed since. The host logs `claim-undone`, or `claim-left`
+  with the state it left. Such an end costs no attempt, but the third in a row
+  does, and the issue then waits for a person. A host that is killed during a
+  claim leaves the issue as it is: the attempt is not spent either, and the next
+  offer goes on with that claim.
 - **IDs** are the sources' stable IDs, of at most 128 characters. The Hub takes
   up to 50 repositories and 50 teams.
 

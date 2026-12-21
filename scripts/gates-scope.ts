@@ -122,10 +122,12 @@ export const STAGE_MODELS: readonly ModelEntry[] = [
     source: [
       ...BUILD_ROOTS.map((root) => `${root}/**`),
       // The replay gate bundles the storage, which imports these bindings, the
-      // files of a rolling upgrade and the name of an attempt's branch.
+      // files of a rolling upgrade, the name of an attempt's branch and the
+      // records of the earlier dispatcher line.
       "packages/protocol/src/bindings/**",
       "packages/protocol/src/rolling-upgrade/**",
       "packages/protocol/src/attempt-branch.ts",
+      "packages/protocol/src/earlier-line.ts",
     ],
     outputs: [],
     code: BUILD_ROOTS.map((root) => `${root}/**/*.ts`),

@@ -324,6 +324,57 @@ test("the pages of a snapshot are of one moment and the feed goes on from it", a
   );
 });
 
+test("a snapshot that needs pages reads its rows once, to keep them", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  let read = 0;
+  const feed = createRecoveredFeed({
+    storage: {
+      ...hub.hub,
+      openWorkItems: (...query) => {
+        const found = hub.hub.openWorkItems(...query);
+        read += found.items.length;
+        return found;
+      },
+    },
+    repositories: [WIDGETS],
+    cursorKey: new Uint8Array(32),
+    recoveryEpoch: 0,
+    now: scratch.clock.now,
+  });
+  const reader = {
+    repositories: [WIDGETS.repoId],
+    capabilities: ["work.read"],
+    visibleHostIds: [],
+    principalId: "person",
+    grantRevision: 1,
+    scopeDigest: "scope",
+    audience: "app",
+  } as never;
+  // Health has no rows, and one pull request fits in a page: neither is kept.
+  for (const [views, rows] of [
+    [["health"], 0],
+    [["merge"], 1],
+  ] as const) {
+    const answer = feed.snapshot({ views: [...views], limit: 1 }, reader);
+    assert(answer?.ok, "a page that needs no other was not answered at once");
+    expect(answer.value.rows).toHaveLength(rows);
+    if (rows === 0) expect(read).toBe(0);
+  }
+  read = 0;
+  const query = { views: ["work" as const], limit: 1 };
+  expect(feed.snapshot(query, reader)).toBeUndefined();
+  expect(read).toBe(0);
+  const kept = await feed.keep(query, reader);
+  assert(kept.ok, "the rows were not kept");
+  expect(read).toBe(2);
+  expect(feed.snapshot(query, reader, kept.value)).toMatchObject({
+    ok: true,
+    value: { page: { hasMore: true, totalEstimate: 2 } },
+  });
+  expect(read).toBe(2);
+});
+
 test("an item that left a repository ends the copied pages that carry it", async () => {
   using scratch = enrollmentScratch();
   await using hub = await openWork(scratch);

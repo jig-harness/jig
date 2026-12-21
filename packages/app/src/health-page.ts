@@ -41,28 +41,6 @@ const heading = (title: string, side: string) =>
     side && h("span", "eyebrow", side),
   );
 
-/** The place of the design's chart. No Hub records when a pull request merged,
- * and a chart without that would be made up. */
-export function mergedPulls(): HTMLElement {
-  return h(
-    "section",
-    "health-card health-merged",
-    h("h2", "", h("strong", "", "Unknown"), " merged PRs"),
-    h(
-      "p",
-      "muted",
-      "The Hub does not report when a pull request merged yet, so there is no chart to draw.",
-    ),
-    h(
-      "ul",
-      "health-readout",
-      ...["Median cycle", "Agent hours", "Stalled work"].map((name) =>
-        h("li", "", `${name} · Unknown`),
-      ),
-    ),
-  );
-}
-
 function fact(
   title: string,
   sign: IconName,
@@ -363,7 +341,7 @@ export function howToRead(): HTMLElement {
     h(
       "p",
       "",
-      "The Hub does not report merges over time, the time from pickup to merge, agent hours or stalls yet. Their places say Unknown instead of zero.",
+      "Days without evidence stay gaps rather than zero. Totals that also rest on work outside your grant are withheld, and purged days are withdrawn. The Hub does not record stalled work yet, so this page leaves it out.",
     ),
   );
   return how;

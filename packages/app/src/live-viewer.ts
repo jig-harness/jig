@@ -52,6 +52,8 @@ type SessionRoute =
   | "viewer.snapshot"
   | "request.show"
   | "rollout.status"
+  | "health.totals"
+  | "work.rounds"
   | "viewer.token.list"
   | "push.config"
   | Mutation;
@@ -93,6 +95,36 @@ const busyText: ReadonlyMap<string, string> = new Map([
 ]);
 // Health carries no rows, so a longer health snapshot is a fault in the reply.
 const healthPages = 20;
+/** The most rows the contract lets one snapshot page carry. The Hub counts
+ * requests per person and minute, so small pages would spend that count on a
+ * few page loads of a long history. */
+const SNAPSHOT_ROWS = 200;
+interface SnapshotLoad {
+  readonly views: ViewerSnapshotRequest["payload"]["views"];
+  readonly authority: Authority;
+  readonly signal: AbortSignal;
+  /** Whether a wait the Hub asks for in the middle of the load is waited out. */
+  readonly resumable: boolean;
+  /** Rows asked of each page, halved for a link that cannot carry them. */
+  size: number;
+  /** Refusals in a row that the load waited out. */
+  waits: number;
+}
+
+/** What a failed snapshot page asks of its load, if anything but its end. */
+function pageFailure(
+  error: unknown,
+  { signal, resumable, size }: SnapshotLoad,
+  cursor: string | undefined,
+): "wait" | "smaller" | undefined {
+  if (signal.aborted) return undefined;
+  const tooMuch =
+    (error instanceof DOMException && error.name === "TimeoutError") ||
+    (error instanceof ViewerError && error.code === "payload-too-large");
+  if (tooMuch) return size > 1 ? "smaller" : undefined;
+  const busy = error instanceof ViewerError && busyText.has(error.code);
+  return busy && resumable && cursor !== undefined ? "wait" : undefined;
+}
 /** How often the plain list is read again where the Hub serves no feed. */
 const LIST_MS = 5_000;
 /** A session the Hub refuses again at once is not opened again at once. */
@@ -141,6 +173,14 @@ function scopeMatches(a: Authority, b: Authority): boolean {
     a.grantRevision === b.grantRevision &&
     a.scopeDigest === b.scopeDigest
   );
+}
+
+function replyServerTime(
+  stamp: ScopeStamp,
+  metaTime: number | undefined,
+): number | undefined {
+  const serverTime = Math.max(metaTime ?? 0, stamp.serverTimeMs ?? 0);
+  return serverTime > 0 ? serverTime : undefined;
 }
 
 function checkPage(page: PageInfo, sentCursor: string | undefined): void {
@@ -323,31 +363,79 @@ export class LiveViewer {
     authority: Authority,
     signal: AbortSignal,
     pageLimit = Number.POSITIVE_INFINITY,
+    resumable = false,
   ): Promise<CommittedView> {
     const pages = new SnapshotAssembly();
     const scopeEpoch = this.#scopeEpoch;
+    const load: SnapshotLoad = {
+      views,
+      authority,
+      signal,
+      resumable,
+      size: SNAPSHOT_ROWS,
+      waits: 0,
+    };
     let cursor: string | undefined;
     for (let page = 0; page < pageLimit; page += 1) {
-      this.#assertRetryReady();
-      const sent = this.#clock.mark();
-      const reply = await this.#protocol.read(
-        "viewer.snapshot",
-        {
-          views,
-          limit: 50,
-          ...(cursor === undefined ? {} : { pageCursor: cursor }),
-        },
-        authority.capabilities,
-        signal,
-      );
+      const { reply, sent } = await this.#snapshotPage(load, cursor);
       signal.throwIfAborted();
       if (scopeEpoch !== this.#scopeEpoch) throw new ViewerError("superseded");
       this.#checkStamp(reply.payload, reply.meta?.serverTimeMs, sent);
-      const result = pages.add(reply.payload);
+      const result = pages.add(
+        reply.payload,
+        replyServerTime(reply.payload, reply.meta?.serverTimeMs),
+      );
       if (typeof result !== "string") return result;
       cursor = result;
     }
     throw new ViewerError("snapshot-sequence");
+  }
+
+  /**
+   * One page of a snapshot. The Hub keeps the pages of one moment for minutes
+   * and lets each page be of its own size, so a page is asked for again rather
+   * than the whole load: after the wait the Hub asked for in its middle, and
+   * in halves while it is too large or too slow for the link. Starting over
+   * would spend the same budget, or meet the same limit, again and again.
+   */
+  async #snapshotPage(load: SnapshotLoad, cursor: string | undefined) {
+    const { views, authority, signal } = load;
+    while (true) {
+      try {
+        this.#assertRetryReady();
+        const sent = this.#clock.mark();
+        const reply = await this.#protocol.read(
+          "viewer.snapshot",
+          {
+            views,
+            limit: load.size,
+            ...(cursor === undefined ? {} : { pageCursor: cursor }),
+          },
+          authority.capabilities,
+          signal,
+        );
+        load.waits = 0;
+        return { reply, sent };
+      } catch (error) {
+        const failure = pageFailure(error, load, cursor);
+        if (!failure) throw error;
+        if (failure === "smaller") {
+          load.size = Math.floor(load.size / 2);
+          continue;
+        }
+        this.#recordRefusal(error);
+        this.#disconnected(error);
+        // Without a wait named by the Hub, each refusal doubles the pause.
+        const backoff = Math.min(20_000, 500 * 2 ** Math.min(load.waits, 6));
+        load.waits += 1;
+        const remaining = this.#retryUntilLocal - this.#clock.mark();
+        await pause(Math.max(backoff, remaining), signal);
+        this.#phase = "catching-up";
+        this.#problem = undefined;
+        this.#diagnostic = undefined;
+        this.#emit();
+      }
+    }
   }
 
   #authorityLost(
@@ -449,6 +537,14 @@ export class LiveViewer {
 
   rollout(signal: AbortSignal) {
     return this.#call("rollout.status", {}, signal);
+  }
+
+  healthTotals(days: 7 | 14, signal: AbortSignal) {
+    return this.#call("health.totals", { days }, signal);
+  }
+
+  workRounds(workId: string, signal: AbortSignal) {
+    return this.#call("work.rounds", { workId }, signal);
   }
 
   tokens(pageCursor: string | undefined, signal: AbortSignal) {
@@ -739,7 +835,7 @@ export class LiveViewer {
     if (hasHealth(authority.capabilities)) {
       views.push("health");
     }
-    return this.#readSnapshot(views, authority, signal);
+    return this.#readSnapshot(views, authority, signal, undefined, true);
   }
 
   async #batch(
@@ -777,7 +873,10 @@ export class LiveViewer {
       }
       if (part.reset || part.scopeInvalidation)
         throw new ViewerError("cursor-expired");
-      const next = parts.add(part);
+      const next = parts.add(
+        part,
+        replyServerTime(part, reply.meta?.serverTimeMs),
+      );
       if ("rows" in next) return next;
       this.#phase = "catching-up";
       this.#emit();

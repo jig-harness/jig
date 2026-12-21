@@ -32,7 +32,8 @@ export const pullQuery = (
     owner { ... on User { databaseId } ... on Organization { databaseId } }
     pullRequest(number: $number) {
       ${extraPull}
-      number title url state isDraft updatedAt additions deletions changedFiles
+      number title url state isDraft updatedAt mergedAt additions deletions changedFiles
+      mergeCommit { oid parents(first: 2) { nodes { oid } } }
       headRefOid baseRefOid baseRefName mergeStateStatus reviewDecision
       author { ${ACTOR} }
       comments { totalCount }
@@ -57,7 +58,7 @@ export const pullQuery = (
 export const pullReadinessQuery = (extraThreadComment = "") =>
   pullQuery(
     "JigPullReadiness",
-    `mergeable mergeCommit { oid } headRefName headRepository { databaseId }
+    `mergeable headRefName headRepository { databaseId }
     witnessComments: comments(first: 100) {
       nodes { body updatedAt author { __typename login } }
       pageInfo { hasNextPage }
@@ -90,11 +91,12 @@ export const pullReadinessQuery = (extraThreadComment = "") =>
 export const PULL_READINESS_QUERY = pullReadinessQuery();
 
 /** What the publisher reads before it merges. The merge App has no access to
- * issues, and the fingerprint does not cover them. */
+ * issues, and the fingerprint does not cover them or the repository's allowed
+ * merge methods. */
 export const MERGE_SEND_QUERY = PULL_READINESS_QUERY.replace(
-  CLOSING_ISSUES,
-  "",
-);
+  "databaseId nameWithOwner",
+  "databaseId nameWithOwner mergeCommitAllowed squashMergeAllowed",
+).replace(CLOSING_ISSUES, "");
 
 const FIELDS = [
   "number",

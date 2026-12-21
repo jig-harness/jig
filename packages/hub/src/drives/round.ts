@@ -1,4 +1,4 @@
-// Scope: whether a pull request that the Hub's work opened gets another round of
+// Scope: whether a pull request that the Hub looks after gets another round of
 // repair, and what that one round answers. The facts come from one moment of
 // the database, so the offer and the claim can each decide it again.
 import {
@@ -40,6 +40,8 @@ export interface RoundFacts {
   readonly isDraft: boolean;
   /** Held or stopped by a person, or by its label. */
   readonly held: boolean;
+  /** The earlier dispatcher line may still work on it. */
+  readonly elsewhere: boolean;
   /** An attempt on the pull request or on the work that opened it is open. */
   readonly working: boolean;
   /** Nobody knows yet how an effect of theirs ended. */
@@ -58,7 +60,8 @@ export type RoundWait =
   | "evidence"
   | "checks"
   | "reviewer"
-  | "comparison-refused";
+  | "comparison-refused"
+  | "earlier-line";
 export type RoundDecision =
   /** Nothing asks for a round, or nobody may start one. */
   | { readonly kind: "none" }
@@ -145,11 +148,22 @@ function limitOf({ rounds, pull }: RoundFacts, task: DriveRound["task"]) {
     : undefined;
 }
 
+/** What has to end before anything else may push to the pull request. */
+function occupied({
+  working,
+  unsettled,
+  elsewhere,
+}: RoundFacts): RoundWait | undefined {
+  if (working) return "working";
+  if (unsettled) return "unsettled";
+  return elsewhere ? "earlier-line" : undefined;
+}
+
 export function nextRound(facts: RoundFacts): RoundDecision {
-  const { isOpen, held, working, unsettled, readiness, answered } = facts;
+  const { isOpen, held, readiness, answered } = facts;
   if (!isOpen || held) return NONE;
-  if (working) return { kind: "wait", reason: "working" };
-  if (unsettled) return { kind: "wait", reason: "unsettled" };
+  const other = occupied(facts);
+  if (other) return { kind: "wait", reason: other };
   // The policy names the labels that hold a pull request.
   if (!readiness?.policy) return { kind: "wait", reason: "evidence" };
   // The forge runs no checks for a pull request that it cannot merge, so this

@@ -37,8 +37,15 @@ import {
   readMergeWithThreads,
 } from "./followup.ts";
 import { type Issue, IssueIneligible, readIssueFields } from "./issue.ts";
-import { LinearClaimDeferred, retryLinearClaim } from "./linear-claim.ts";
-import { keepLease, type KeptLease, pause, untilAnswered } from "./lease.ts";
+import { type ClaimRecord, freeEnd, retryLinearClaim } from "./linear-claim.ts";
+import {
+  keepLease,
+  type KeptLease,
+  mayStartLater,
+  pause,
+  untilAnswered,
+  untilRead,
+} from "./lease.ts";
 import { type Group, openGroup, ProgramFailed } from "./process.ts";
 import { LinearRateLimited } from "../publisher/problem.ts";
 import { PROCEDURES, roundOf, roundReader } from "./round.ts";
@@ -110,6 +117,8 @@ interface Assignment {
   ) => Promise<Evidence>;
   /** Optional idempotent tracker claim before taking the initial snapshot. */
   readonly beforeRead?: (signal: AbortSignal) => Promise<void>;
+  /** Take that claim back, because no agent starts. */
+  readonly undoClaim?: (ended: AbortSignal, why?: unknown) => Promise<void>;
   /** Its time starts when this is called. */
   readonly order: (
     frozen: ReturnType<Workspace["freeze"]>,
@@ -184,6 +193,14 @@ export interface HostPorts {
       offer: Offer,
       grant: Grant,
       signal: AbortSignal,
+      record?: ClaimRecord,
+    ) => Promise<void>;
+    /** Take the claim back, and log what it leaves on the issue. */
+    readonly undoClaim: (
+      grant: Grant,
+      record: ClaimRecord,
+      ended: AbortSignal,
+      why?: unknown,
     ) => Promise<void>;
   };
   /** Files of the dashboard's merges that no agent may reach. */
@@ -453,6 +470,7 @@ export function hostAttempts(
   ): Assignment {
     const { itemId, baseSha } = target;
     const linear = isLinear(grant.workId) ? ports.linear : undefined;
+    const record: ClaimRecord = {};
     return {
       workflow: "pickup",
       commit: baseSha,
@@ -460,7 +478,9 @@ export function hostAttempts(
       ...(linear
         ? {
             beforeRead: (signal: AbortSignal) =>
-              linear.claim(offer, grant, signal),
+              linear.claim(offer, grant, signal, record),
+            undoClaim: (ended: AbortSignal, why?: unknown) =>
+              linear.undoClaim(grant, record, ended, why),
           }
         : {}),
       async read(signal, timeoutMs, isRunning) {
@@ -602,21 +622,25 @@ export function hostAttempts(
     { slot, offer, grant, seat }: Claimed,
     ledger: LaunchLedger,
     { workflow, commit, order: orderOf }: Assignment,
-    frozen: Parameters<Assignment["order"]>[0],
+    given: Parameters<Assignment["order"]>[0],
     {
       signIn,
       signal,
       beforeHandOver,
+      readAgain,
     }: {
       signIn: SignIn;
       signal: AbortSignal;
       beforeHandOver: () => Promise<void>;
+      /** The Hub had yet to read a change, which `given` may lack. */
+      readAgain: () => Promise<Parameters<Assignment["order"]>[0]>;
     },
   ) {
     const { workId, attempt, leaseId, grantRevision, evidenceRevision } = grant;
     const runId = randomId();
     let session: HarnessSession | undefined;
     let order: Order | undefined;
+    let frozen = given;
     let mismatch: string | undefined;
     const verifyRunner = () => {
       if (!runners.canLaunch(seat.runner())) throw new RunnerLimited();
@@ -639,8 +663,9 @@ export function hostAttempts(
         reason: why.slice(0, 256),
       },
     });
-    const outcome = await routedLaunch(ledger, seat)
-      .perform(
+    const launching = routedLaunch(ledger, seat);
+    const ask = () =>
+      launching.perform(
         { workId, attempt, leaseId, grantRevision, evidenceRevision },
         {
           effectKind: "launch",
@@ -692,16 +717,20 @@ export function hostAttempts(
           verifyRunner();
         },
         prepareReserve,
-      )
-      .catch(async (error: unknown) => {
-        await session?.end();
-        throw error;
-      });
+      );
+    const outcome = await untilRead(ask, signal, async () => {
+      frozen = await readAgain();
+    }).catch(async (error: unknown) => {
+      await session?.end();
+      throw error;
+    });
     if (session && order && outcome.state === "running")
       return { session, order, runId, mismatch };
     await session?.end();
     const { state, code } = outcome;
     log("launch-refused", { workId, attempt, state, code });
+    if (workflow === "pickup" && mayStartLater(outcome))
+      throw new IssueIneligible(`The launch was not admitted: ${code}`);
     return undefined;
   }
 
@@ -718,24 +747,24 @@ export function hostAttempts(
     }: { signal: AbortSignal; beforeHandOver: () => Promise<void> },
   ) {
     let sourceClaimed = false;
-    while (!signal.aborted) {
-      const ready = await readyToLaunch(claimed, signal, () =>
-        retryLinearClaim(
-          {
-            grant: claimed.grant,
-            now: clock.now,
-            signal,
-            pauseFile: config.pauseFile,
-          },
-          async (retried) => {
-            if (retried || !sourceClaimed) {
-              await assignment.beforeRead?.(signal);
-              sourceClaimed = true;
-            }
-            return read(READ_MS);
-          },
-        ),
+    const readIssue = () =>
+      retryLinearClaim(
+        {
+          grant: claimed.grant,
+          now: clock.now,
+          signal,
+          pauseFile: config.pauseFile,
+        },
+        async (retried) => {
+          if (retried || !sourceClaimed) {
+            await assignment.beforeRead?.(signal);
+            sourceClaimed = true;
+          }
+          return read(READ_MS);
+        },
       );
+    while (!signal.aborted) {
+      const ready = await readyToLaunch(claimed, signal, readIssue);
       if (!ready) return undefined;
       const runner = claimed.seat.runner();
       const signIn =
@@ -748,6 +777,7 @@ export function hostAttempts(
           signIn,
           signal,
           beforeHandOver,
+          readAgain: readIssue,
         });
       } catch (error) {
         if (!(error instanceof RunnerLimited)) throw error;
@@ -795,12 +825,21 @@ export function hostAttempts(
       signal,
       beforeHandOver,
     }).catch(async (error: unknown) => {
-      if (error !== prevented) throw error;
+      if (error !== prevented) {
+        await assignment.undoClaim?.(signal, error);
+        throw error;
+      }
       if (refusal) await refusal();
       else log("launch-refused", { workId, attempt, state: "refused" });
       return undefined;
     });
-    if (!started) return "refused-before-launch";
+    if (!started) {
+      await assignment.undoClaim?.(signal);
+      // Only the Hub knows whether a launch was admitted, and then it counts.
+      return assignment.undoClaim && signal.reason === "host-shutdown"
+        ? "source-ineligible"
+        : "refused-before-launch";
+    }
     const { session, order, runId, mismatch } = started;
     const runner = seat.runner();
     log("started", {
@@ -843,13 +882,7 @@ export function hostAttempts(
         offer,
         grant,
         answer,
-        ...executionDetails(
-          hub,
-          answer,
-          order.payload.execution,
-          exitCode,
-          elapsedMs,
-        ),
+        ...executionDetails(hub, order.payload.execution, exitCode, elapsedMs),
         files,
         signal,
         obstacle,
@@ -884,13 +917,9 @@ export function hostAttempts(
           reason = await work(claimed, ledger, { signal, stop }, lease);
         } catch (error) {
           if (!(error instanceof ProgramFailed)) throw error;
-          if (error instanceof LinearClaimDeferred)
-            reason =
-              signal.reason === "work-stopped"
-                ? "stopped"
-                : "tracker-rate-limited";
-          else if (error instanceof IssueIneligible)
-            reason = "source-ineligible";
+          const free = freeEnd(error);
+          if (free)
+            reason = signal.reason === "work-stopped" ? "stopped" : free;
           log("not-started", { workId: grant.workId, reason: error.message });
         } finally {
           shutdown.removeEventListener("abort", onShutdown);

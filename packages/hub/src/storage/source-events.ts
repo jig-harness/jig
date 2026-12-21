@@ -23,6 +23,7 @@ export type SourceEventFamily =
   | "coverage-gap"
   | "pull-readiness"
   | "pull-settlement"
+  | "pull-takeover"
   | "link"
   | "inventory-scan"
   | "inventory-page"

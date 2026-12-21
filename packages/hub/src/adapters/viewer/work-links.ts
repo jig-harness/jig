@@ -102,7 +102,7 @@ function linkedPull(
 /** One link to each peer, however many relations or producers state it. Who may
  * see the host learns that an attempt opened the pull request, also when the
  * source states the link too. A host may name only the repository that the peer
- * is in. */
+ * is in. An owner stated the link of a pull request that was handed over. */
 function peersOf(
   { links, published }: LinkedItems,
   kind: SourceItemView["kind"],
@@ -118,7 +118,8 @@ function peersOf(
     if (link.relation !== "blocked-by")
       add({ peer: link.peer, linkSource: sourceOf(link) });
   for (const { peer, hostId, repoId } of published)
-    if (hostIds.includes(hostId) && nameOf(peer) === repoId)
+    if (hostId === undefined) add({ peer, linkSource: "manual" });
+    else if (hostIds.includes(hostId) && nameOf(peer) === repoId)
       add({ peer, linkSource: "dispatcher" });
   return [...peers.values()];
 }
