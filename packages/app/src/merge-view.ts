@@ -27,7 +27,7 @@ function otherBlockers({ blockerKinds = [] }: ViewerRowUpdate): string {
 
 /** Where a pull request stands, in the words of
  * design/merge-from-dashboard-words.md. */
-export function mergeState(
+function mergeState(
   row: ViewerRowUpdate,
   status: MergeStatus,
 ): { label: string; tone: Tone; blockers: string } {

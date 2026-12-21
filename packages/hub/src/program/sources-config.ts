@@ -74,6 +74,10 @@ export interface SourcesConfig {
     readonly tokenFile: string;
     readonly organizationId: string;
     readonly teamIds: readonly string[];
+    /** An open Linear issue with this label may be offered without a command. */
+    readonly pickupLabel?: string;
+    /** Target GitHub repository ID per team ID, for Work and offers. */
+    readonly teamRepositories?: Readonly<Record<string, string>>;
   };
 }
 
@@ -81,14 +85,17 @@ const same = (value: string) => value;
 
 const ACCESS = ["webhookSecretFiles", "callsPerHour"];
 
-function access(input: Record<string, unknown>): SourceAccess {
-  const { callsPerHour } = input;
+function callsPerHourOf(callsPerHour: unknown): number {
   if (
     !Number.isSafeInteger(callsPerHour) ||
     (callsPerHour as number) < 1 ||
     (callsPerHour as number) > MAX_CALLS_PER_HOUR
   )
     fail("Invalid callsPerHour");
+  return callsPerHour as number;
+}
+
+function access(input: Record<string, unknown>): SourceAccess {
   return {
     webhookSecretFiles: list(
       input.webhookSecretFiles,
@@ -97,7 +104,7 @@ function access(input: Record<string, unknown>): SourceAccess {
       path,
       same,
     ),
-    callsPerHour: callsPerHour as number,
+    callsPerHour: callsPerHourOf(input.callsPerHour),
   };
 }
 
@@ -210,19 +217,60 @@ function githubSource(value: unknown) {
   };
 }
 
+function teamRepositoriesOf(
+  value: unknown,
+  teamIds: readonly string[],
+): Readonly<Record<string, string>> {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    return fail("Invalid teamRepositories");
+  const entries = Object.entries(value as Record<string, unknown>);
+  if (entries.length === 0 || entries.length > MAX_SUBJECTS)
+    return fail("Invalid teamRepositories");
+  const mapped: Record<string, string> = {};
+  for (const [teamId, repoId] of entries) {
+    if (!teamIds.includes(contractId(teamId, "team ID")))
+      return fail("teamRepositories names an unconfigured team");
+    mapped[teamId] = contractId(repoId, "repositoryId");
+  }
+  return mapped;
+}
+
 function linearSource(value: unknown) {
-  exact(value, [...ACCESS, "tokenFile", "organizationId", "teamIds"]);
+  const { webhookSecretFiles, pickupLabel, teamRepositories, ...source } =
+    Object(value) as Record<string, unknown>;
+  exact(source, ["tokenFile", "callsPerHour", "organizationId", "teamIds"]);
+  const teamIds = list(
+    source.teamIds,
+    "teamIds",
+    MAX_SUBJECTS,
+    (id) => contractId(id, "team ID"),
+    same,
+  );
+  const mapped =
+    teamRepositories === undefined
+      ? undefined
+      : teamRepositoriesOf(teamRepositories, teamIds);
+  if (pickupLabel !== undefined && mapped === undefined)
+    return fail("Linear pickupLabel requires teamRepositories");
   return {
-    ...access(value),
-    tokenFile: path(value.tokenFile),
-    organizationId: contractId(value.organizationId, "organizationId"),
-    teamIds: list(
-      value.teamIds,
-      "teamIds",
-      MAX_SUBJECTS,
-      (id) => contractId(id, "team ID"),
-      same,
-    ),
+    webhookSecretFiles:
+      webhookSecretFiles === undefined
+        ? []
+        : list(
+            webhookSecretFiles,
+            "webhookSecretFiles",
+            MAX_WEBHOOK_SECRETS,
+            path,
+            same,
+          ),
+    tokenFile: path(source.tokenFile),
+    callsPerHour: callsPerHourOf(source.callsPerHour),
+    organizationId: contractId(source.organizationId, "organizationId"),
+    teamIds,
+    ...(pickupLabel === undefined
+      ? {}
+      : { pickupLabel: labelName(pickupLabel) }),
+    ...(mapped === undefined ? {} : { teamRepositories: mapped }),
   };
 }
 
@@ -264,6 +312,43 @@ function checkpointKeys(
     : fail("A checkpoint key names an owner without a registry");
 }
 
+/** The registries' own token file. With `owners` in github, each owner's file
+ * reads its registry instead. */
+function sharedRegistryFile(
+  github: unknown,
+  shared: unknown,
+): Pick<SourcesConfig, "registryTokenFile"> {
+  const byOwner = Object.hasOwn(Object(github), "owners");
+  if (byOwner !== (shared === undefined))
+    return fail(
+      byOwner
+        ? "With github owners, each owner's tokenFile reads its registry: leave out registryTokenFile"
+        : "Missing registryTokenFile",
+    );
+  return byOwner ? {} : { registryTokenFile: path(shared) };
+}
+
+/** What Linear needs of the rest: a registry, and the repositories its teams
+ * map to. */
+function checkLinear(config: SourcesConfig): void {
+  const organization = config.linear?.organizationId;
+  // The convention says nothing about a tracker, so its registry is named.
+  if (
+    organization !== undefined &&
+    !config.registries.some(({ location }) =>
+      location.trackerInstanceIds.includes(organization),
+    )
+  )
+    fail("No registry holds the Linear organization");
+  const knownRepos = new Set(
+    (config.github?.repositories ?? []).map(({ repositoryId }) => repositoryId),
+  );
+  for (const repoId of Object.values(config.linear?.teamRepositories ?? {})) {
+    if (!knownRepos.has(repoId))
+      fail("teamRepositories names an unconfigured repository");
+  }
+}
+
 export function readSources(value: unknown): SourcesConfig {
   if (!value || typeof value !== "object" || Array.isArray(value))
     return fail("Invalid sources");
@@ -279,33 +364,19 @@ export function readSources(value: unknown): SourcesConfig {
     return fail("The sources name neither github nor linear");
   const named = registries(rest.registries);
   const forge = github === undefined ? undefined : githubSource(github);
-  const byOwner = Object.hasOwn(Object(github), "owners");
-  if (byOwner !== (shared === undefined))
-    return fail(
-      byOwner
-        ? "With github owners, each owner's tokenFile reads its registry: leave out registryTokenFile"
-        : "Missing registryTokenFile",
-    );
+  const registryFile = sharedRegistryFile(github, shared);
   const config: SourcesConfig = {
     registries: named,
     checkpointKeys: checkpointKeys(keys, [
       ...named.map(({ location }) => location.ownerId),
       ...(forge?.repositories ?? []).map(({ ownerId }) => ownerId),
     ]),
-    ...(shared === undefined ? {} : { registryTokenFile: path(shared) }),
+    ...registryFile,
     ...(forge === undefined ? {} : { github: forge }),
     ...(linear === undefined ? {} : { linear: linearSource(linear) }),
   };
   for (const { location } of named) registryTokenFile(config, location.ownerId);
-  const organization = config.linear?.organizationId;
-  // The convention says nothing about a tracker, so its registry is named.
-  if (
-    organization !== undefined &&
-    !config.registries.some(({ location }) =>
-      location.trackerInstanceIds.includes(organization),
-    )
-  )
-    return fail("No registry holds the Linear organization");
+  checkLinear(config);
   return config;
 }
 
@@ -353,12 +424,12 @@ export interface SourceSecrets {
 }
 
 /** A credential as its file holds it now, also when it has ended. */
-const storedToken = (file: string): StoredToken =>
-  parseToken(readSecretFile(file)) ?? fail("Invalid source token");
+const storedToken = (file: string, mode?: number): StoredToken =>
+  parseToken(readSecretFile(file, mode)) ?? fail("Invalid source token");
 
 /** The token of a file, or undefined while it waits to be renewed. */
-export function readToken(file: string): string | undefined {
-  const stored = storedToken(file);
+export function readToken(file: string, mode?: number): string | undefined {
+  const stored = storedToken(file, mode);
   return endsWithin(stored, LAST_USE_MS) ? undefined : stored.token;
 }
 
@@ -390,11 +461,8 @@ function appToken({
 /** Read the webhook secrets, and prove that every token can be read. */
 export function readSourceSecrets(config: SourcesConfig): SourceSecrets {
   const { github, linear, registryTokenFile: shared } = config;
-  for (const file of [
-    ...(shared === undefined ? [] : [shared]),
-    ...(linear === undefined ? [] : [linear.tokenFile]),
-  ])
-    storedToken(file);
+  if (shared !== undefined) storedToken(shared);
+  if (linear) storedToken(linear.tokenFile, 0o600);
   // A link or a copy would give one owner's credential to another as well.
   const owners = (github?.owners ?? []).map(
     ({ tokenFile }) => storedToken(tokenFile).token,

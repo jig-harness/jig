@@ -165,7 +165,10 @@ function recordedVerdict(
 function fileFacts(
   value: unknown,
   item: SourceItemView,
-): Pick<PullJudgment, "changedFiles" | "files" | "fingerprint"> {
+): Pick<
+  PullJudgment,
+  "changedFiles" | "files" | "fingerprint" | "checkDetails"
+> {
   const facts = value as PullReadinessFacts | undefined;
   const policy = facts?.policy;
   const changed = facts?.changedFiles;
@@ -179,6 +182,16 @@ function fileFacts(
   const dashboard = policy?.dashboardMerge;
   return {
     changedFiles: changed,
+    ...(facts?.checks && facts.checks.length <= 100
+      ? {
+          checkDetails: facts.checks.map(({ name, required, status }) => ({
+            name,
+            required:
+              required || policy?.requiredChecks.includes(name) === true,
+            status,
+          })),
+        }
+      : {}),
     ...(facts?.fingerprint ? { fingerprint: facts.fingerprint } : {}),
     ...(dashboard ? { files: { ...dashboard, paths: changed.paths } } : {}),
   };
