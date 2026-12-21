@@ -780,6 +780,8 @@ agent, with a number of slots:
 | `model`, `effort`, `procedure`, `minutes` | As in `execution`. `effort` may be left out. The model must be one of the kind (`<provider>/<model>` for `opencode`), except on a `claude` runner with `baseUrl`, which takes the provider's own model name. An `antigravity` runner takes pickup and review procedures only. |
 | `baseUrl` | The provider's HTTPS base address (required for `opencode`, optional for `claude` against an Anthropic-compatible endpoint, refused for `codex` and `antigravity`). Passed to that runner's harness alone. |
 | `signIn` | Where the runner's sign-in is, as an absolute path. For `claude` without `baseUrl`, a private file like `agent.env`; without it, `agent.env` itself. For `claude` with `baseUrl`, a required `0600` file whose first line holds the provider's API key (passed as `ANTHROPIC_AUTH_TOKEN`, with `ANTHROPIC_BASE_URL` set and `ANTHROPIC_API_KEY` empty). For `codex`, the directory of a sign-in made for this host alone, never your own `~/.codex`; without it, `CODEX_HOME` of the dispatcher's environment. For `antigravity`, a required `0700` directory of the host's own where `agy login` ran (never your own home); with `execution` alone, `JIG_ANTIGRAVITY_HOME` of the dispatcher's environment. For `opencode`, a required `0600` key file outside checkouts whose first line holds the provider's API key, passed as `JIG_OPENCODE_KEY_FILE`. |
+| `reserve` | Percentages kept for other consumers in the `short` and `weekly` windows. For example, `{"weekly": 40}` stops new launches at 60% used, until that window resets. |
+| `quotaSource` | For Claude subscriptions, the absolute path to a separate full Claude Code sign-in directory for the same account. Keep it outside every agent's mounted directories and separate from the runner's `signIn`. Refused with `baseUrl`. |
 | `slots` | How many agents of this runner may run at once. All runners together have at most 200. |
 | `stages` | Kinds of work this runner serves. Choose from `pickup`, `repair` (check and conflict repair), `followup` and `review` (review-response rounds). Leave out to serve every kind, or `pickup` and `review` for `antigravity`, which takes no other. |
 | `tiers` | Pickup complexity tiers this runner serves. Choose from `simple`, `standard` and `complex`. Leave out to serve every tier. The host reads the same route as do-item from the offered commit. An unreadable route uses `complex`. |
@@ -796,6 +798,27 @@ runner. The host looks again at the offers beyond the slots as soon as a slot is
 free. An offer ends after ten minutes. The Hub then replaces the offer of an
 issue with the [pickup label](#offers-without-the-command), so that issue keeps
 waiting. An issue that you offered with `dispatch` needs the command again.
+
+For a Claude subscription, sign into Claude Code with `CLAUDE_CONFIG_DIR`
+pointing to the private quota directory on this host. The dispatcher reads the
+full sign-in's `.credentials.json` only for `jig limits claude`. Keep using the
+setup token for the agent itself. A quota reading is reused across runners
+that name the same sign-in source. Before launch, the dispatcher checks the
+reserve against the shared reading, refreshing it after at most one minute or
+on window reset. Outside reports take effect even while a reading is fresh.
+When a window is absent or unreadable, dispatch continues.
+
+Only Claude Code renews that sign-in, when it runs with that directory. The
+dispatcher never does, so a sign-in that you also use stays yours. Its access
+ends after some hours without use. From then until Claude Code renews it, the
+runner gets work only when no other runner can take it, and the journal says
+`quota-unread`. So name a directory in which Claude Code runs regularly.
+
+A consumer sharing a runner's account can report a reached limit from the host
+using the dispatcher command `report-limit --config <file> --runner <name>`.
+Add `--reset <ISO timestamp>` when the service names its reset. Otherwise the
+host holds the account for one hour. Work shows the account wall, and the host
+journal records that it came from an outside consumer.
 
 **To choose the runner of one issue**, give the issue the label `runner:<name>`
 before you dispatch it. Then it waits for that runner. The host does not claim an
