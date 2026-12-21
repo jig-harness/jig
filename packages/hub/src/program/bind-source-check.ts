@@ -3,20 +3,23 @@
 // mapping, optional publisher.json claim/settle settings (never reading the
 // write key), and classifies workspace issues into offered vs not-offered.
 import { readFileSync } from "node:fs";
+import type { VerifiedBinding } from "../core/source-bindings/binding.ts";
+import {
+  sameTargetRepository,
+  type TrackerBinding,
+} from "../core/source-bindings/mode-record.ts";
 import type { GithubRepository } from "../intake/github-reader.ts";
 import { object } from "../server/wire.ts";
 import {
   BindSourceError,
   type LinearCheckClient,
-  type LinearCheckIssue,
   type LinearOrgInfo,
   type LinearStateInfo,
   type LinearTeamInfo,
   type LinearUserInfo,
   type LinearWorkspaceInfo,
 } from "./bind-source-client.ts";
-import { HOLD_LABEL } from "./issue-offers.ts";
-import type { SourcesConfig } from "./sources-config.ts";
+import { GITHUB_FORGE, type SourcesConfig } from "./sources-config.ts";
 
 const CLOSED_TYPES = new Set(["completed", "canceled", "duplicate"]);
 const STATE_NAME = /^[^\p{Cc}]{1,64}$/u;
@@ -56,34 +59,96 @@ export interface VerifiedLinearSetup {
   readonly claimAssignee: ResolvedClaimAssignee | undefined;
 }
 
-export type ExclusionKind = "label" | "state" | "assignee" | "team" | "blocked";
-
-export interface IssueExclusionReason {
-  readonly kind: ExclusionKind;
-  readonly detail: string;
-}
-
-export interface OfferedIssueSummary {
-  readonly id: string;
-  readonly identifier: string;
-  readonly title: string;
-  readonly teamKey: string;
-  readonly teamId: string;
-  readonly state: string;
-  readonly assignee: string | null;
-}
-
-export interface SkippedIssueSummary extends OfferedIssueSummary {
-  readonly reasons: readonly IssueExclusionReason[];
-}
-
 const repoFullName = (repo: GithubRepository): string =>
   `${repo.owner}/${repo.name}`;
+
+function removeBindingCommand(options: {
+  readonly configFile: string;
+  readonly teamId: string;
+  readonly registryTokenFile?: string | undefined;
+}): string {
+  const reg = options.registryTokenFile
+    ? ` --registry-token ${options.registryTokenFile}`
+    : "";
+  return `bind-source ${options.configFile} remove ${options.teamId}${reg} --drained`;
+}
+
+function repairBindingCommand(options: {
+  readonly configFile: string;
+  readonly teamId: string;
+  readonly repository: string;
+  readonly publisherFile?: string | undefined;
+  readonly registryTokenFile?: string | undefined;
+}): string {
+  const pub = options.publisherFile
+    ? ` --publisher ${options.publisherFile}`
+    : "";
+  const reg = options.registryTokenFile
+    ? ` --registry-token ${options.registryTokenFile}`
+    : "";
+  return `${removeBindingCommand(options)} && bind-source ${options.configFile} bind ${options.teamId} ${options.repository}${pub}${reg} --drained`;
+}
+
+export function expectedTrackerBinding(
+  setup: Pick<VerifiedLinearSetup, "team" | "repository">,
+): TrackerBinding {
+  return {
+    targetRepository: {
+      forgeId: GITHUB_FORGE,
+      ownerId: setup.repository.ownerId,
+      repoId: setup.repository.repositoryId,
+    },
+    namespaceKey: setup.team.key,
+    namespaceName: setup.team.name,
+  };
+}
+
+function archivedTeamError(
+  team: LinearTeamInfo,
+  options?: {
+    readonly configFile?: string | undefined;
+    readonly registryTokenFile?: string | undefined;
+  },
+): BindSourceError {
+  const repair = options?.configFile
+    ? ` or remove its binding with: ${removeBindingCommand({
+        configFile: options.configFile,
+        teamId: team.id,
+        registryTokenFile: options.registryTokenFile,
+      })}`
+    : "";
+  return new BindSourceError(
+    "sources.linear.teamIds",
+    `Linear team ${team.key} (${team.id}) is archived (archivedAt ${team.archivedAt}); unarchive it in Linear, remove it from sources.linear.teamIds${repair}.`,
+  );
+}
+
+function matchByKey(
+  candidates: readonly LinearTeamInfo[],
+  trimmed: string,
+): LinearTeamInfo | undefined {
+  const exact = candidates.filter((t) => t.key === trimmed);
+  if (exact.length === 1 && exact[0]) return exact[0];
+  const lower = trimmed.toLowerCase();
+  const fold = candidates.filter((t) => t.key.toLowerCase() === lower);
+  if (fold.length === 1 && fold[0]) return fold[0];
+  if (fold.length > 1)
+    throw new BindSourceError(
+      "sources.linear.teamIds",
+      `Team key "${trimmed}" matches multiple Linear teams; pass the team UUID instead.`,
+    );
+  return undefined;
+}
 
 /** Resolve a Linear team by exact UUID, exact key, or unique case-insensitive key. */
 export function resolveLinearTeam(
   teams: readonly LinearTeamInfo[],
   query: string,
+  options?: {
+    readonly allowArchived?: boolean;
+    readonly configFile?: string | undefined;
+    readonly registryTokenFile?: string | undefined;
+  },
 ): LinearTeamInfo {
   const trimmed = query.trim();
   if (!trimmed)
@@ -93,20 +158,105 @@ export function resolveLinearTeam(
       2,
     );
   const byId = teams.find((t) => t.id === trimmed);
-  if (byId) return byId;
-  const byExactKey = teams.filter((t) => t.key === trimmed);
-  if (byExactKey.length === 1 && byExactKey[0]) return byExactKey[0];
-  const lower = trimmed.toLowerCase();
-  const byFoldKey = teams.filter((t) => t.key.toLowerCase() === lower);
-  if (byFoldKey.length === 1 && byFoldKey[0]) return byFoldKey[0];
-  if (byFoldKey.length > 1)
-    throw new BindSourceError(
-      "sources.linear.teamIds",
-      `Team key "${trimmed}" matches multiple Linear teams; pass the team UUID instead.`,
-    );
+  if (byId) {
+    if (byId.archivedAt !== null && !options?.allowArchived)
+      throw archivedTeamError(byId, options);
+    return byId;
+  }
+  const active = teams.filter((t) => t.archivedAt === null);
+  const activeMatch = matchByKey(active, trimmed);
+  if (activeMatch) return activeMatch;
+  const archived = teams.filter((t) => t.archivedAt !== null);
+  const archivedMatch = matchByKey(archived, trimmed);
+  if (archivedMatch) {
+    if (!options?.allowArchived)
+      throw archivedTeamError(archivedMatch, options);
+    return archivedMatch;
+  }
   throw new BindSourceError(
     "sources.linear.teamIds",
-    `Linear team "${trimmed}" was not found in the workspace; check sources.linear.teamIds and sources.linear.tokenFile team scope.`,
+    `Linear team "${trimmed}" was not found among active or archived teams; check sources.linear.teamIds and sources.linear.tokenFile team access.`,
+  );
+}
+
+/** Describe drift between an active managed binding and the live team + configured repository. */
+export function activeBindingDrift(options: {
+  readonly binding: VerifiedBinding;
+  readonly instanceId: string;
+  readonly team: LinearTeamInfo | undefined;
+  readonly repository: GithubRepository | undefined;
+  readonly sources: SourcesConfig;
+}): { readonly setting: string; readonly reason: string } | undefined {
+  const { binding, instanceId, team, repository, sources } = options;
+  if (binding.mode !== "managed" || binding.pinnedInstanceId !== instanceId)
+    return undefined;
+  const recorded = binding.trackerBinding;
+  const teamLabel = team ? `${team.key} (${team.id})` : "configured team";
+  if (recorded === undefined)
+    return {
+      setting: "sources.linear.teamRepositories",
+      reason: `Active binding for Linear team ${teamLabel} at generation ${binding.authorityGeneration} does not record its target repository or team identity.`,
+    };
+  if (repository !== undefined) {
+    const expected = {
+      forgeId: GITHUB_FORGE,
+      ownerId: repository.ownerId,
+      repoId: repository.repositoryId,
+    };
+    if (!sameTargetRepository(recorded.targetRepository, expected)) {
+      const boundRepo = (sources.github?.repositories ?? []).find(
+        (r) =>
+          r.ownerId === recorded.targetRepository.ownerId &&
+          r.repositoryId === recorded.targetRepository.repoId,
+      );
+      const boundLabel = boundRepo
+        ? `${repoFullName(boundRepo)} (owner ${boundRepo.ownerId}, id ${boundRepo.repositoryId})`
+        : `owner ${recorded.targetRepository.ownerId}, id ${recorded.targetRepository.repoId}`;
+      return {
+        setting: "sources.linear.teamRepositories",
+        reason: `Active binding for Linear team ${teamLabel} at generation ${binding.authorityGeneration} targets repository ${boundLabel}, not ${repoFullName(repository)} (owner ${repository.ownerId}, id ${repository.repositoryId}).`,
+      };
+    }
+  }
+  if (
+    team !== undefined &&
+    (recorded.namespaceKey !== team.key || recorded.namespaceName !== team.name)
+  )
+    return {
+      setting: "sources.linear.teamIds",
+      reason: `Active binding for Linear team UUID ${team.id} at generation ${binding.authorityGeneration} was bound to team ${recorded.namespaceKey} ("${recorded.namespaceName}"), but Linear now reports ${team.key} ("${team.name}"). Confirm this is the intended team.`,
+    };
+  return undefined;
+}
+
+/** Refuse an active binding whose repository mapping or team identity has drifted, naming the repair command. */
+export function assertActiveBindingMatches(options: {
+  readonly binding: VerifiedBinding;
+  readonly instanceId: string;
+  readonly setup: VerifiedLinearSetup;
+  readonly sources: SourcesConfig;
+  readonly configFile: string;
+  readonly publisherFile?: string | undefined;
+  readonly registryTokenFile?: string | undefined;
+}): void {
+  const drift = activeBindingDrift({
+    binding: options.binding,
+    instanceId: options.instanceId,
+    team: options.setup.team,
+    repository: options.setup.repository,
+    sources: options.sources,
+  });
+  if (!drift) return;
+  const repair = repairBindingCommand({
+    configFile: options.configFile,
+    teamId: options.setup.team.id,
+    repository: repoFullName(options.setup.repository),
+    publisherFile: options.publisherFile,
+    registryTokenFile: options.registryTokenFile,
+  });
+  throw new BindSourceError(
+    drift.setting,
+    `${drift.reason} Repair by draining and rebinding: ${repair}`,
   );
 }
 
@@ -435,169 +585,4 @@ export async function validateLinearTeamSetup(options: {
     settleState,
     claimAssignee,
   };
-}
-
-function teamReasons(
-  issue: LinearCheckIssue,
-  checkedTeamIds: ReadonlySet<string>,
-  teamRepositories: Readonly<Record<string, string>> | undefined,
-): IssueExclusionReason[] {
-  if (!checkedTeamIds.has(issue.team.id))
-    return [
-      {
-        kind: "team",
-        detail: `team ${issue.team.key} (${issue.team.id}) is outside the checked team(s)`,
-      },
-    ];
-  if (!teamRepositories?.[issue.team.id])
-    return [
-      {
-        kind: "team",
-        detail: `team ${issue.team.key} (${issue.team.id}) has no mapping in sources.linear.teamRepositories`,
-      },
-    ];
-  return [];
-}
-
-function labelReasons(
-  issue: LinearCheckIssue,
-  pickupLabel: string | undefined,
-): IssueExclusionReason[] {
-  const reasons: IssueExclusionReason[] = [];
-  if (pickupLabel === undefined) {
-    reasons.push({
-      kind: "label",
-      detail: "sources.linear.pickupLabel is not configured",
-    });
-  } else if (!issue.labels.includes(pickupLabel)) {
-    reasons.push({
-      kind: "label",
-      detail: `missing pickup label "${pickupLabel}"`,
-    });
-  }
-  if (issue.labels.includes(HOLD_LABEL))
-    reasons.push({ kind: "label", detail: `carries "${HOLD_LABEL}"` });
-  if (issue.labelsTruncated)
-    reasons.push({
-      kind: "label",
-      detail: "issue has more labels than one page holds (partial read)",
-    });
-  return reasons;
-}
-
-function stateReasons(
-  issue: LinearCheckIssue,
-  claimState: LinearStateInfo | undefined,
-): IssueExclusionReason[] {
-  if (issue.trashed) return [{ kind: "state", detail: "issue is trashed" }];
-  if (CLOSED_TYPES.has(issue.state.type))
-    return [
-      {
-        kind: "state",
-        detail: `state "${issue.state.name}" is ${issue.state.type}`,
-      },
-    ];
-  if (
-    claimState !== undefined &&
-    issue.state.type === "started" &&
-    issue.state.id !== claimState.id
-  )
-    return [
-      {
-        kind: "state",
-        detail: `already in started state "${issue.state.name}" (claim.state is "${claimState.name}")`,
-      },
-    ];
-  return [];
-}
-
-function assigneeReasons(
-  issue: LinearCheckIssue,
-  claimAssignee: ResolvedClaimAssignee | undefined,
-): IssueExclusionReason[] {
-  if (claimAssignee === undefined || issue.assignee === null) return [];
-  if (claimAssignee.mode === "viewer")
-    return [
-      {
-        kind: "assignee",
-        detail: `assigned to ${issue.assignee.displayName} (${issue.assignee.id}); with claim.assignee "viewer" a read-only check cannot confirm the write token's user (leave unassigned or set claim.assignee to a user ID)`,
-      },
-    ];
-  if (issue.assignee.id !== claimAssignee.id)
-    return [
-      {
-        kind: "assignee",
-        detail: `assigned to ${issue.assignee.displayName} (${issue.assignee.id}), expected unassigned or ${claimAssignee.displayName}`,
-      },
-    ];
-  return [];
-}
-
-function blockerReasons(issue: LinearCheckIssue): IssueExclusionReason[] {
-  const reasons: IssueExclusionReason[] = issue.blockers
-    .filter((b) => !b.trashed && !CLOSED_TYPES.has(b.stateType))
-    .map((b) => ({
-      kind: "blocked",
-      detail: `blocked by open issue ${b.identifier}`,
-    }));
-  if (issue.blockersTruncated)
-    reasons.push({
-      kind: "blocked",
-      detail:
-        "issue has more inverse relations than one page holds (partial read)",
-    });
-  return reasons;
-}
-
-function issueReasons(
-  issue: LinearCheckIssue,
-  rules: {
-    readonly checkedTeamIds: ReadonlySet<string>;
-    readonly teamRepositories: Readonly<Record<string, string>> | undefined;
-    readonly pickupLabel: string | undefined;
-    readonly claimState: LinearStateInfo | undefined;
-    readonly claimAssignee: ResolvedClaimAssignee | undefined;
-  },
-): IssueExclusionReason[] {
-  return [
-    ...teamReasons(issue, rules.checkedTeamIds, rules.teamRepositories),
-    ...labelReasons(issue, rules.pickupLabel),
-    ...stateReasons(issue, rules.claimState),
-    ...assigneeReasons(issue, rules.claimAssignee),
-    ...blockerReasons(issue),
-  ];
-}
-
-export function classifyCheckIssues(options: {
-  readonly issues: readonly LinearCheckIssue[];
-  readonly checkedTeamIds: ReadonlySet<string>;
-  readonly teamRepositories: Readonly<Record<string, string>> | undefined;
-  readonly pickupLabel: string | undefined;
-  readonly claimState: LinearStateInfo | undefined;
-  readonly claimAssignee: ResolvedClaimAssignee | undefined;
-}): {
-  readonly offered: readonly OfferedIssueSummary[];
-  readonly notOffered: readonly SkippedIssueSummary[];
-} {
-  const seen = new Map<string, LinearCheckIssue>();
-  for (const issue of options.issues) {
-    if (!seen.has(issue.id)) seen.set(issue.id, issue);
-  }
-  const offered: OfferedIssueSummary[] = [];
-  const notOffered: SkippedIssueSummary[] = [];
-  for (const issue of seen.values()) {
-    const summary: OfferedIssueSummary = {
-      id: issue.id,
-      identifier: issue.identifier,
-      title: issue.title,
-      teamKey: issue.team.key,
-      teamId: issue.team.id,
-      state: issue.state.name,
-      assignee: issue.assignee?.displayName ?? null,
-    };
-    const reasons = issueReasons(issue, options);
-    if (reasons.length === 0) offered.push(summary);
-    else notOffered.push({ ...summary, reasons });
-  }
-  return { offered, notOffered };
 }

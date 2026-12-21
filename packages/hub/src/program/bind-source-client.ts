@@ -49,6 +49,7 @@ export interface LinearTeamInfo {
   readonly id: string;
   readonly key: string;
   readonly name: string;
+  readonly archivedAt: string | null;
 }
 
 export interface LinearStateInfo {
@@ -66,6 +67,7 @@ export interface LinearWorkspaceInfo {
 export interface LinearIssueBlocker {
   readonly id: string;
   readonly identifier: string;
+  readonly teamId: string | undefined;
   readonly trashed: boolean;
   readonly stateType: string;
 }
@@ -74,6 +76,7 @@ export interface LinearCheckIssue {
   readonly id: string;
   readonly identifier: string;
   readonly title: string;
+  readonly priority: number | null;
   readonly trashed: boolean;
   readonly team: LinearTeamInfo;
   readonly state: LinearStateInfo;
@@ -98,11 +101,11 @@ export interface LinearCheckClient {
   }>;
 }
 
-const WORKSPACE_QUERY = `query JigLinearWorkspace($after: String) {
+const WORKSPACE_QUERY = `query JigLinearWorkspace($after: String, $includeArchived: Boolean) {
   organization { id name }
   viewer { id displayName }
-  teams(first: 100, after: $after) {
-    nodes { id key name }
+  teams(first: 100, after: $after, includeArchived: $includeArchived) {
+    nodes { id key name archivedAt }
     pageInfo { hasNextPage endCursor }
   }
 }`;
@@ -129,13 +132,14 @@ const ISSUE_FIELDS = `
   id
   identifier
   title
+  priority
   trashed
-  team { id key name }
+  team { id key name archivedAt }
   state { id name type }
   assignee { id displayName }
   labels(first: 32) { nodes { name } pageInfo { hasNextPage } }
   inverseRelations(first: 16) {
-    nodes { type issue { id identifier trashed state { type } } }
+    nodes { type issue { id identifier trashed team { id } state { type } } }
     pageInfo { hasNextPage }
   }
 `;
@@ -380,9 +384,10 @@ function parseBlocker(entry: unknown): LinearIssueBlocker | undefined {
   const blocking = object(rel.issue);
   const id = str(blocking?.id);
   const identifier = str(blocking?.identifier);
+  const teamId = str(object(blocking?.team)?.id) || undefined;
   const stateType = str(object(blocking?.state)?.type);
   return id && identifier && stateType
-    ? { id, identifier, trashed: blocking?.trashed === true, stateType }
+    ? { id, identifier, teamId, trashed: blocking?.trashed === true, stateType }
     : undefined;
 }
 
@@ -401,6 +406,19 @@ function parseBlockers(raw: unknown): {
   };
 }
 
+function parsePriority(raw: unknown): number | null {
+  return typeof raw === "number" &&
+    Number.isSafeInteger(raw) &&
+    raw >= 1 &&
+    raw <= 4
+    ? raw
+    : null;
+}
+
+function parseArchivedAt(raw: unknown): string | null {
+  return typeof raw === "string" && raw.length > 0 ? raw : null;
+}
+
 function parseIssueNode(raw: unknown): LinearCheckIssue | undefined {
   const node = object(raw);
   const team = object(node?.team);
@@ -417,8 +435,14 @@ function parseIssueNode(raw: unknown): LinearCheckIssue | undefined {
     id,
     identifier,
     title: str(node.title),
+    priority: parsePriority(node.priority),
     trashed: node.trashed === true,
-    team: { id: teamId, key: str(team.key), name: str(team.name) },
+    team: {
+      id: teamId,
+      key: str(team.key),
+      name: str(team.name),
+      archivedAt: parseArchivedAt(team.archivedAt),
+    },
     state: { id: stateId, name: str(state.name), type: str(state.type) },
     assignee: parseAssignee(node.assignee),
     labels: labels.labels,
@@ -432,7 +456,14 @@ function parseTeamNode(raw: unknown): LinearTeamInfo | undefined {
   const team = object(raw);
   const id = str(team?.id);
   const key = str(team?.key);
-  return id && key ? { id, key, name: str(team?.name) } : undefined;
+  return id && key
+    ? {
+        id,
+        key,
+        name: str(team?.name),
+        archivedAt: parseArchivedAt(team?.archivedAt),
+      }
+    : undefined;
 }
 
 export function createLinearCheckClient(options: {
@@ -547,7 +578,10 @@ export function createLinearCheckClient(options: {
       let viewer: LinearUserInfo | undefined;
       let after: string | null = null;
       for (let page = 0; page < LINEAR_MAX_PAGES; page += 1) {
-        const data = await query(WORKSPACE_QUERY, { after });
+        const data = await query(WORKSPACE_QUERY, {
+          after,
+          includeArchived: true,
+        });
         const org = object(data.organization);
         organization ??= { id: str(org?.id), name: str(org?.name) };
         viewer ??= parseAssignee(data.viewer) ?? undefined;

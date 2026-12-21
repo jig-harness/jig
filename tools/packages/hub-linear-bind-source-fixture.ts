@@ -31,6 +31,19 @@ export const REPO_ID = "1001";
 export const REPO_NAME = `${LOCATION.owner}/sample`;
 export const OTHER_REPO_ID = "1002";
 export const OTHER_REPO_NAME = `${LOCATION.owner}/other`;
+export const SECOND_OWNER = "second-owner";
+export const SECOND_OWNER_ID = "9002";
+export const SECOND_OWNER_REPO_ID = "2001";
+export const SECOND_OWNER_REPO_NAME = `${SECOND_OWNER}/app`;
+export const SECOND_OWNER_LOCATION = {
+  forgeId: LOCATION.forgeId,
+  owner: SECOND_OWNER,
+  ownerId: SECOND_OWNER_ID,
+  repository: LOCATION.repository,
+  branch: LOCATION.branch,
+  trackerInstanceIds: [] as string[],
+  provenance: "operator-config" as const,
+};
 
 export const LINEAR_READ_KEY = "lin_api_read_secret_never_print_123";
 export const LINEAR_OAUTH_KEY = "lin_oauth_read_secret_never_print_456";
@@ -46,7 +59,10 @@ const LINEAR_SCHEMA: Schema = {
   Query: {
     organization: { type: "Organization" },
     viewer: { type: "User" },
-    teams: { type: "TeamConnection", args: { first: "Int", after: "String" } },
+    teams: {
+      type: "TeamConnection",
+      args: { first: "Int", after: "String", includeArchived: "Boolean" },
+    },
     team: { type: "Team", args: { id: "String" } },
     user: { type: "User", args: { id: "String" } },
     issues: {
@@ -67,6 +83,7 @@ const LINEAR_SCHEMA: Schema = {
     id: scalar,
     key: scalar,
     name: scalar,
+    archivedAt: scalar,
     states: {
       type: "WorkflowStateConnection",
       args: { first: "Int", after: "String" },
@@ -87,7 +104,11 @@ const LINEAR_SCHEMA: Schema = {
     id: scalar,
     identifier: scalar,
     title: scalar,
+    priority: scalar,
     trashed: scalar,
+    updatedAt: scalar,
+    completedAt: scalar,
+    canceledAt: scalar,
     team: { type: "Team" },
     state: { type: "WorkflowState" },
     assignee: { type: "User" },
@@ -118,8 +139,9 @@ export interface FakeLinearState {
 
 export interface FakeLinearTeam {
   readonly id: string;
-  readonly key: string;
-  readonly name: string;
+  key: string;
+  name: string;
+  archivedAt?: string | null;
   states: FakeLinearState[];
 }
 
@@ -140,6 +162,7 @@ export interface FakeLinearIssue {
     readonly issue: {
       readonly id: string;
       readonly identifier: string;
+      readonly teamId?: string;
       readonly trashed?: boolean;
       readonly state: { readonly type: FakeLinearState["type"] };
     };
@@ -158,6 +181,8 @@ export const DEFAULT_TEAM_STATES: readonly FakeLinearState[] = [
 export interface StandInWorld {
   readonly url: string;
   readonly registry: ReturnType<typeof githubRegistry>;
+  readonly secondRegistry: ReturnType<typeof githubRegistry>;
+  readonly githubAuthLog: { readonly owner: string; readonly auth: string }[];
   readonly linear: {
     organization: { id: string; name: string };
     viewer: { id: string; displayName: string };
@@ -199,9 +224,16 @@ function labelFilterOf(filter: unknown, defects: string[]): string | undefined {
   return some.name.eq;
 }
 
-export function startStandInWorld(): StandInWorld {
+export function startStandInWorld(options?: {
+  readonly ownerTokens?: Readonly<Record<string, readonly string[]>>;
+}): StandInWorld {
   const registry = githubRegistry();
   seed(registry.repository, [{ "README.md": "Source bindings.\n" }]);
+  const secondRegistry = githubRegistry({ location: SECOND_OWNER_LOCATION });
+  seed(secondRegistry.repository, [
+    { "README.md": "Second owner bindings.\n" },
+  ]);
+  const githubAuthLog: { owner: string; auth: string }[] = [];
 
   const linear: StandInWorld["linear"] = {
     organization: { id: ORG_ID, name: "Example Org" },
@@ -239,13 +271,27 @@ export function startStandInWorld(): StandInWorld {
       id: issue.teamId,
       key: "UNK",
       name: "Unknown",
+      archivedAt: null,
     };
     return {
       id: issue.id,
       identifier: issue.identifier,
       title: issue.title,
+      priority: 0,
       trashed: issue.trashed ?? false,
-      team: { id: team.id, key: team.key, name: team.name },
+      updatedAt: "2026-12-20T12:00:00.000Z",
+      completedAt:
+        issue.state.type === "completed" ? "2026-12-20T12:00:00.000Z" : null,
+      canceledAt:
+        issue.state.type === "canceled" || issue.state.type === "duplicate"
+          ? "2026-12-20T12:00:00.000Z"
+          : null,
+      team: {
+        id: team.id,
+        key: team.key,
+        name: team.name,
+        archivedAt: team.archivedAt ?? null,
+      },
       state: issue.state,
       assignee: issue.assignee,
       labels: {
@@ -259,6 +305,7 @@ export function startStandInWorld(): StandInWorld {
             id: rel.issue.id,
             identifier: rel.issue.identifier,
             trashed: rel.issue.trashed ?? false,
+            team: { id: rel.issue.teamId ?? issue.teamId },
             state: { type: rel.issue.state.type },
           },
         })),
@@ -347,12 +394,21 @@ export function startStandInWorld(): StandInWorld {
     variables: Record<string, unknown>,
   ): Response {
     if (operation === "JigLinearWorkspace") {
+      const includeArchived = variables.includeArchived === true;
+      const visible = linear.teams.filter(
+        (t) => includeArchived || !t.archivedAt,
+      );
       return Response.json({
         data: {
           organization: linear.organization,
           viewer: linear.viewer,
           teams: paginate(
-            linear.teams.map(({ id, key, name }) => ({ id, key, name })),
+            visible.map(({ id, key, name, archivedAt }) => ({
+              id,
+              key,
+              name,
+              archivedAt: archivedAt ?? null,
+            })),
             variables.after,
             2,
           ),
@@ -417,6 +473,34 @@ export function startStandInWorld(): StandInWorld {
     return answerLinearOperation(operation, variables);
   }
 
+  function targetRegistryForGitHub(
+    path: string,
+    rawBody: string | undefined,
+  ): {
+    readonly owner: string;
+    readonly reg: ReturnType<typeof githubRegistry>;
+  } {
+    if (
+      path.startsWith(`repos/${SECOND_OWNER}/`) ||
+      path.startsWith(`orgs/${SECOND_OWNER}/`)
+    )
+      return { owner: SECOND_OWNER, reg: secondRegistry };
+    if (path === "graphql" && rawBody) {
+      try {
+        const parsed: unknown = JSON.parse(rawBody);
+        const vars =
+          isRecord(parsed) && isRecord(parsed.variables)
+            ? parsed.variables
+            : undefined;
+        if (vars?.owner === SECOND_OWNER)
+          return { owner: SECOND_OWNER, reg: secondRegistry };
+      } catch {
+        // Fall through to primary registry.
+      }
+    }
+    return { owner: LOCATION.owner, reg: registry };
+  }
+
   async function handleGitHub(
     request: Request,
     path: string,
@@ -426,15 +510,33 @@ export function startStandInWorld(): StandInWorld {
       request.method === "GET" || request.method === "HEAD"
         ? undefined
         : await request.text();
+    const { owner, reg } = targetRegistryForGitHub(path, rawBody);
+    const auth = request.headers.get("authorization") ?? "";
+    githubAuthLog.push({ owner, auth });
+    const allowed = options?.ownerTokens?.[owner];
+    if (allowed !== undefined) {
+      const token = auth.replace(/^Bearer\s+/i, "");
+      if (!allowed.includes(token))
+        return Response.json(
+          { message: "Bad credentials for owner" },
+          { status: 401 },
+        );
+    }
+    const headers = new Headers(request.headers);
+    if (options?.ownerTokens) {
+      const token = auth.replace(/^Bearer\s+/i, "");
+      const mapped = token.includes("write") ? "writer" : "reader";
+      headers.set("authorization", `Bearer ${mapped}`);
+    }
     const isUpdateRefs =
       path === "graphql" && rawBody?.includes("updateRefs") === true;
     if (isUpdateRefs && (await onBeforeUpdateRefs?.()) === true)
       return new Response("connection reset", { status: 503 });
-    const forwarded = await registry.fake.fetch(
+    const forwarded = await reg.fake.fetch(
       `https://api.github.com/${path}${search}`,
       {
         method: request.method,
-        headers: request.headers,
+        headers,
         ...(rawBody === undefined ? {} : { body: rawBody }),
       },
     );
@@ -458,6 +560,8 @@ export function startStandInWorld(): StandInWorld {
   return {
     url: server.url.origin,
     registry,
+    secondRegistry,
+    githubAuthLog,
     linear,
     get onBeforeUpdateRefs() {
       return onBeforeUpdateRefs;
@@ -511,6 +615,10 @@ interface WorkspaceOverrides {
   publisherRepos?: readonly string[];
   publisherWriteTokenPath?: string;
   trackerInstanceIds?: readonly string[];
+  multiOwner?: {
+    readonly ownerAToken: string;
+    readonly ownerBToken: string;
+  };
 }
 
 function buildLinearSourceConfig(
@@ -592,7 +700,15 @@ export function writeTestWorkspace(
   const webhookSecret = writeSecret("gh-webhook", "example-webhook-secret-001");
 
   const { provenance: _, ...location } = LOCATION;
+  const { provenance: _2, ...secondLocation } = SECOND_OWNER_LOCATION;
   const orgId = overrides.organizationId ?? ORG_ID;
+  const multiOwner = overrides.multiOwner;
+  const ownerATokenFile = multiOwner
+    ? writeSecret("owner-a.token", multiOwner.ownerAToken)
+    : undefined;
+  const ownerBTokenFile = multiOwner
+    ? writeSecret("owner-b.token", multiOwner.ownerBToken)
+    : undefined;
   const hubConfig = join(dir, "hub.json");
   writeFileSync(
     hubConfig,
@@ -624,11 +740,28 @@ export function writeTestWorkspace(
             trackerInstanceIds: overrides.trackerInstanceIds ?? [orgId],
             rulesetAttestations: attested(world.registry),
           },
+          ...(multiOwner
+            ? [
+                {
+                  ...secondLocation,
+                  repositoryId: String(world.secondRegistry.repository.id),
+                  trackerInstanceIds: [],
+                  rulesetAttestations: attested(world.secondRegistry),
+                },
+              ]
+            : []),
         ],
-        registryTokenFile: registryReadTokenFile,
+        ...(multiOwner ? {} : { registryTokenFile: registryReadTokenFile }),
         github: {
           webhookSecretFiles: [webhookSecret],
-          tokenFile: githubReadTokenFile,
+          ...(multiOwner
+            ? {
+                owners: [
+                  { ownerId: LOCATION.ownerId, tokenFile: ownerATokenFile },
+                  { ownerId: SECOND_OWNER_ID, tokenFile: ownerBTokenFile },
+                ],
+              }
+            : { tokenFile: githubReadTokenFile }),
           callsPerHour: 1000,
           repositories: [
             {
@@ -643,6 +776,16 @@ export function writeTestWorkspace(
               name: "other",
               repositoryId: OTHER_REPO_ID,
             },
+            ...(multiOwner
+              ? [
+                  {
+                    owner: SECOND_OWNER,
+                    ownerId: SECOND_OWNER_ID,
+                    name: "app",
+                    repositoryId: SECOND_OWNER_REPO_ID,
+                  },
+                ]
+              : []),
           ],
         },
         linear: buildLinearSourceConfig(linearReadTokenFile, orgId, overrides),

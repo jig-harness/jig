@@ -664,8 +664,30 @@ test("read-only check lists offered issues and classifies every exclusion reason
   expect(report.publisherChecked).toBe(true);
   expect(report.binding.team.mode).toBe("unmanaged");
   expect(
-    report.offered.map((i: { identifier: string }) => i.identifier),
-  ).toEqual(["ENG-1"]);
+    report.offered.map((i: { identifier: string }) => i.identifier).sort(),
+  ).toEqual(["ENG-1", "ENG-2", "ENG-6", "ENG-7"]);
+
+  const offeredByKey = new Map<
+    string,
+    { claimRefusals?: { kind: string; detail: string }[] }
+  >(
+    report.offered.map(
+      (i: {
+        identifier: string;
+        claimRefusals?: { kind: string; detail: string }[];
+      }) => [i.identifier, i],
+    ),
+  );
+  expect(offeredByKey.get("ENG-1")?.claimRefusals).toEqual([]);
+  expect(
+    offeredByKey.get("ENG-2")?.claimRefusals?.map((r) => r.kind),
+  ).toContain("assignee");
+  expect(
+    offeredByKey.get("ENG-6")?.claimRefusals?.map((r) => r.kind),
+  ).toContain("state");
+  expect(
+    offeredByKey.get("ENG-7")?.claimRefusals?.map((r) => r.kind),
+  ).toContain("assignee");
 
   const byKey = new Map<
     string,
@@ -678,12 +700,9 @@ test("read-only check lists offered issues and classifies every exclusion reason
       }) => [i.identifier, i],
     ),
   );
-  expect(byKey.get("ENG-2")?.reasons.map((r) => r.kind)).toContain("assignee");
   expect(byKey.get("ENG-3")?.reasons.map((r) => r.kind)).toContain("label");
   expect(byKey.get("ENG-4")?.reasons.map((r) => r.kind)).toContain("label");
   expect(byKey.get("ENG-5")?.reasons.map((r) => r.kind)).toContain("state");
-  expect(byKey.get("ENG-6")?.reasons.map((r) => r.kind)).toContain("state");
-  expect(byKey.get("ENG-7")?.reasons.map((r) => r.kind)).toContain("assignee");
   expect(byKey.get("OPS-8")?.reasons.map((r) => r.kind)).toContain("team");
   expect(byKey.get("ENG-9")?.reasons.map((r) => r.kind)).toContain("blocked");
 
