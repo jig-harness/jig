@@ -13,6 +13,7 @@ import { hostHub } from "../../packages/dispatcher/src/host/hub.ts";
 import { hostEffects } from "../../packages/dispatcher/src/host/publication.ts";
 import { openSeats } from "../../packages/dispatcher/src/host/seats.ts";
 import { openSlots } from "../../packages/dispatcher/src/host/slot.ts";
+import { mergeMountExposes } from "../../packages/harness/src/merge-isolation-inside.ts";
 import { orderPrompt } from "../../packages/harness/src/prompt.ts";
 import type { Order } from "../../packages/harness/src/protocol.ts";
 import { isWorkerSnapshotFile } from "../../packages/protocol/src/worker-files.ts";
@@ -309,6 +310,13 @@ describe("Linear production hostAttempts integration", () => {
       grantRevision: offer.grantRevision,
     });
     const claim = () => effects.linear?.claim(offer, grant, signal);
+    // The harness starts no agent that a mount would show the write token to.
+    const hidden = effects.mergePrivatePaths ?? [];
+    expect(hidden).toEqual([join(world.stateDir, "linear-a.token")]);
+    const shows = (source: string) =>
+      mergeMountExposes(JSON.stringify(hidden), [source]);
+    expect(shows(world.stateDir)).toBe(true);
+    expect(shows(join(world.dir, "forge"))).toBe(false);
     const person = { id: "user-person", displayName: "A person" };
     const review = { id: "st-review", name: "In Review", type: "started" };
     const acts: [Partial<StandInLinearIssue>, string][] = [

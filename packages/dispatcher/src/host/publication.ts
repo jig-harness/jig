@@ -198,18 +198,21 @@ export function hostEffects(
     : undefined;
 
   const mergeTick = publisherMergeCycle(config, settings, hub, now, log);
+  /** What no agent may be shown, not even through a tool's own directory. */
+  const privatePaths = [
+    ...(mergeTick && settings.merge
+      ? [
+          settings.merge.browserState,
+          settings.merge.frontSecretFile,
+          settings.merge.tokenFile ?? settings.tokenFile,
+        ]
+      : []),
+    ...Object.values(settings.linear ?? {}).map(({ tokenFile }) => tokenFile),
+  ];
   return {
     ...(linearPort ? { linear: linearPort } : {}),
-    ...(mergeTick && settings.merge
-      ? {
-          mergeTick,
-          mergePrivatePaths: [
-            settings.merge.browserState,
-            settings.merge.frontSecretFile,
-            settings.merge.tokenFile ?? settings.tokenFile,
-          ],
-        }
-      : {}),
+    ...(mergeTick ? { mergeTick } : {}),
+    ...(privatePaths.length ? { mergePrivatePaths: privatePaths } : {}),
     resume(held) {
       const { offer, grant } = held;
       if (offer.target.targetKind !== "pickup") return undefined;

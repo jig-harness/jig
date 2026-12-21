@@ -438,7 +438,9 @@ export async function carryFollowup(
         },
       );
     } catch (error) {
-      const why = stays ?? error;
+      // The refused write alone ends the follow-up here, and nothing else that
+      // went wrong meanwhile.
+      const why = error instanceof PublicationProblem && stays ? stays : error;
       if (!(why instanceof StateStays)) throw error;
       return { ...ended, undone: why.message };
     }
