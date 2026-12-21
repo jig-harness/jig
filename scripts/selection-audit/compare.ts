@@ -455,22 +455,32 @@ export function pathExistsAtRevision(
   path: string,
   timeoutMs?: number,
 ): boolean | undefined {
+  if (timeoutMs !== undefined && timeoutMs < 1) return undefined;
   const options = {
     env: gitEnv(),
     stdout: "pipe" as const,
     stderr: "pipe" as const,
-    ...(timeoutMs !== undefined ? { timeout: Math.max(1, timeoutMs) } : {}),
   };
+  const deadline =
+    timeoutMs === undefined ? undefined : performance.now() + timeoutMs;
   const commit = Bun.spawnSync(
     ["git", "-C", root, "rev-parse", "--verify", "--quiet", `${rev}^{commit}`],
-    options,
+    {
+      ...options,
+      ...(timeoutMs === undefined ? {} : { timeout: Math.floor(timeoutMs) }),
+    },
   );
   if (commit.exitCode !== 0) return undefined;
+  const remaining =
+    deadline === undefined
+      ? undefined
+      : Math.floor(deadline - performance.now());
+  if (remaining !== undefined && remaining < 1) return undefined;
   // `ls-tree` answers an absent path with an empty listing and success; a tree
   // that cannot be read, or a read that outlived the budget, is a failure.
   const proc = Bun.spawnSync(
     ["git", "-C", root, "ls-tree", "--name-only", rev, "--", path],
-    options,
+    { ...options, ...(remaining === undefined ? {} : { timeout: remaining }) },
   );
   if (proc.exitCode !== 0) return undefined;
   return proc.stdout.toString().trim() !== "";

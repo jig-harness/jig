@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, spyOn, test } from "bun:test";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import type { GhTransport } from "../../modules/M10-environments-deploy/reference/external-preconditions/deadline.ts";
@@ -310,4 +310,39 @@ describe("the default pre-audit check", () => {
       ),
     ).toBe(true);
   });
+
+  test.each([
+    { elapsed: 75.5, timeouts: [100, 24], found: true },
+    { elapsed: 99.5, timeouts: [100], found: undefined },
+    { elapsed: 100, timeouts: [100], found: undefined },
+  ])(
+    "both Git reads share a timeout after $elapsed ms",
+    ({ elapsed, timeouts, found }) => {
+      const success = {
+        exitCode: 0,
+        stdout: Buffer.from("present\n"),
+      } satisfies Partial<ReturnType<typeof Bun.spawnSync>>;
+      const clock = spyOn(performance, "now")
+        .mockReturnValueOnce(0)
+        .mockReturnValue(elapsed);
+      const spawn = spyOn(Bun, "spawnSync").mockReturnValue(
+        success as ReturnType<typeof Bun.spawnSync>,
+      );
+      try {
+        const result = pathExistsAtRevision(
+          REPO_ROOT,
+          "HEAD",
+          "package.json",
+          100,
+        );
+        expect(spawn.mock.calls.map(([, options]) => options?.timeout)).toEqual(
+          [...timeouts],
+        );
+        expect(result).toBe(found);
+      } finally {
+        spawn.mockRestore();
+        clock.mockRestore();
+      }
+    },
+  );
 });
