@@ -144,7 +144,7 @@ export function validateClientState(state: ClientState): Outcome<ClientState> {
 }
 
 export type WriteClientStateResult =
-  | { readonly ok: true; readonly value: void }
+  | { readonly ok: true; readonly value: undefined }
   | {
       readonly ok: false;
       readonly code: "internal-defect" | "dependency-unavailable";
@@ -352,9 +352,9 @@ export async function switchInstallationTool(
           0o600,
         );
         if (syncError !== undefined)
-          swallow(
-            syncError,
-            "directory fsync failed after installation.json was already renamed into place",
+          return refuse(
+            "dependency-unavailable",
+            `cannot fsync installation directory after updating ${place.recordPath} (${errorName(syncError)})`,
           );
         return ok({ previous, updated: verified.value });
       } catch (error) {
