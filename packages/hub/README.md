@@ -825,9 +825,9 @@ killed or stops because it could not account for a process, and only then does
 systemd start it again. Without that guard `run` refuses to start.
 
 Within the unit each attempt has a control group of its own, the kernel's list of
-its processes, which the line
-`Delegate=yes` allows. When the harness has ended, the dispatcher kills what is
-left in that group and in no other. So a harness that crashes ends its own
+its processes, which the unit's `Delegate=memory pids` allows. When the harness
+has ended, the dispatcher kills the processes left in that group. A harness
+that crashes ends its own
 attempt and the other agents work on. Print and install the unit again after an
 upgrade from a version that ran one attempt at a time.
 
@@ -965,7 +965,23 @@ claims nothing more, Fleet Health shows it as limited by load and the Hub
 offers the work to another host. The host lowers the number at once and raises it only
 after three minutes of room. Running agents are never ended for it. While a
 figure cannot be read the host keeps its last number, and the journal says
-`memory-unreadable`. Without `memory` the host's memory limits nothing.
+`memory-unreadable`. The host checks admission by memory when `memory` is set.
+
+**Each attempt has a hard ceiling.** The dispatcher's Linux systemd unit
+delegates the memory and task controllers to each attempt's control group. The
+agent and everything it starts get 8 GiB of memory by default or 125% of
+`memory.perAgentMiB` rounded up to the next MiB, zero swap, and at most 512
+processes and threads (`MemoryMax`, `MemorySwapMax` and `TasksMax`). The
+attempt's outer group allows another 512 MiB and 64 tasks so the harness can
+finish cleanup after the agent hits its ceiling. A memory allocation failure
+at the ceiling or a denied process or thread creation ends the attempt and
+reports `agent-memory-limit`
+or `agent-tasks-limit`. The dispatcher clears the group before finishing the
+attempt. A host whose unit cannot delegate these controllers refuses to start.
+The standalone harness has no dispatcher-imposed ceilings.
+
+Choose a memory estimate that leaves room for the Hub and other services,
+especially on hosts with less than 8 GiB available to the dispatcher.
 
 ### The workspace of an attempt
 

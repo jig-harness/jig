@@ -153,6 +153,41 @@ async function within<T>(
   }
 }
 
+/** Fork failures leave the process alive. End the whole attempt when its
+ * kernel counter records one, even if its harness cannot answer. */
+async function boundedAnswer(
+  group: Group,
+  reply: Promise<Answer>,
+): Promise<Answer> {
+  const check = (): Answer | undefined => {
+    const limit = group.stopAtLimit();
+    if (limit === undefined) return undefined;
+    return {
+      kind: "refused",
+      code: `agent-${limit}-limit`,
+      reason:
+        limit === "memory"
+          ? "The agent ran out of memory"
+          : "The agent reached its process and thread limit",
+    };
+  };
+  const { promise, resolve, reject } = Promise.withResolvers<Answer>();
+  const timer = setInterval(() => {
+    try {
+      const ending = check();
+      if (ending) resolve(ending);
+    } catch (error) {
+      reject(error);
+    }
+  }, 100);
+  try {
+    const answer = await Promise.race([reply, promise]);
+    return check() ?? answer;
+  } finally {
+    clearInterval(timer);
+  }
+}
+
 /** Start the harness in `cwd`. It has no order yet, so it starts nothing.
  * `signIn` is the agent's, which no other program of this host is given. */
 export async function startHarness(
@@ -168,7 +203,12 @@ export async function startHarness(
   ]) ?? [program, "stdio"];
   const child = spawn(command, args, {
     cwd,
-    env: { ...process.env, ...signIn, JIG_CHECKOUT_GIT: checkoutGit },
+    env: {
+      ...process.env,
+      ...signIn,
+      JIG_CHECKOUT_GIT: checkoutGit,
+      ...(apart && { JIG_ATTEMPT_AGENT_GROUP: apart.group.agentPath }),
+    },
     stdio: ["pipe", "pipe", "inherit"],
   });
   const { pid } = child;
@@ -253,6 +293,7 @@ export async function startHarness(
         managedMode: true,
       });
       const reply = await within(next(), HANDSHAKE_MS);
+      if (apart?.group.stopAtLimit()) return undefined;
       if (isErrorEnvelope(reply))
         return `${reply.payload.code}: ${reply.payload.reason}`;
       if (!isHarnessHandshakeReply(reply))
@@ -268,7 +309,8 @@ export async function startHarness(
     /** Hand over the one order of the session. From here an agent may run. */
     run(order: Order, refresh: () => Promise<Delivery>): Promise<Answer> {
       send(order.kind, order.payload);
-      return answer(order, refresh);
+      const reply = answer(order, refresh);
+      return apart ? boundedAnswer(apart.group, reply) : reply;
     },
 
     /** Ask the harness to end its agent. `end` waits for that. */

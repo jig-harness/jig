@@ -11,6 +11,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import type { HostClock } from "@jig/protocol/hub-client";
+import type { AgentLimits } from "./memory.ts";
 
 const OUTPUT_LIMIT = 4 << 20;
 
@@ -69,10 +70,54 @@ const GROUPS = "/sys/fs/cgroup";
 const LEAVING_MS = 5_000;
 const KILLED_MS = 5_000;
 
+type GroupLimit = "memory" | "tasks";
+let configured:
+  | { readonly root: string; readonly limits: AgentLimits }
+  | undefined;
+
+/** An internal cgroup must be empty before it can delegate memory. Move only
+ * this process, before it takes claims or starts any children. */
+export function configureGroups(limits: AgentLimits): void {
+  if (!isInUnit()) return;
+  const own = /^0::(\/.+)$/m.exec(readFileSync("/proc/self/cgroup", "utf8"));
+  if (!own?.[1]) throw new ProgramFailed("This host has no control groups v2");
+  const root = join(GROUPS, own[1]);
+  try {
+    const leaf = join(root, "dispatcher");
+    mkdirSync(leaf, { recursive: true });
+    writeFileSync(join(leaf, "cgroup.procs"), String(process.pid));
+    writeFileSync(join(root, "cgroup.subtree_control"), "+memory +pids");
+  } catch (error) {
+    throw new ProgramFailed(
+      `The unit could not delegate memory and tasks: ${error}`,
+    );
+  }
+  configured = { root, limits };
+}
+
+function applyLimits(at: string, limits: AgentLimits): void {
+  writeFileSync(join(at, "memory.max"), String(limits.memoryBytes));
+  writeFileSync(join(at, "memory.swap.max"), "0");
+  writeFileSync(join(at, "memory.oom.group"), "1");
+  writeFileSync(join(at, "pids.max"), String(limits.tasks));
+}
+
+function exceeded(at: string): GroupLimit | undefined {
+  if (/^oom [1-9]/m.test(readFileSync(join(at, "memory.events.local"), "utf8")))
+    return "memory";
+  if (/^max [1-9]/m.test(readFileSync(join(at, "pids.events"), "utf8")))
+    return "tasks";
+  return undefined;
+}
+
 /** The harness of one attempt with all it starts, apart from the others. */
 export interface Group {
-  /** The command that runs `program` in this group from its first moment. */
+  /** The group the harness's launch gate moves the agent into. */
+  readonly agentPath: string;
+  /** The command that runs the harness in this attempt from its first moment. */
   readonly within: (program: string, args: readonly string[]) => string[];
+  /** Stop the processes that reached a ceiling, and say which ceiling it was. */
+  readonly stopAtLimit: () => GroupLimit | undefined;
   /** Make sure that nothing is left in it, by force if it must be. */
   readonly clear: (clock: HostClock) => Promise<void>;
 }
@@ -82,16 +127,37 @@ export interface Group {
  * environment, but that process cannot leave this one. */
 export function openGroup(name: string): Group | undefined {
   if (!isInUnit()) return undefined;
-  const own = /^0::(\/.+)$/m.exec(readFileSync("/proc/self/cgroup", "utf8"));
-  if (!own) throw new ProgramFailed("This host has no control groups v2");
-  const at = join(GROUPS, own[1] ?? "", name);
-  try {
-    mkdirSync(at, { recursive: true });
-  } catch (error) {
-    throw new ProgramFailed(
-      `The unit gives this process no control group of its own: ${error}`,
-    );
+  if (!configured)
+    throw new ProgramFailed("The unit's control groups are not configured");
+  const { root, limits } = configured;
+  const at = join(root, name);
+  const agentPath = join(at, "agent");
+  const harness = join(at, "harness");
+  function remove() {
+    for (const path of [agentPath, harness, at])
+      if (existsSync(path)) rmdirSync(path);
   }
+  try {
+    mkdirSync(at);
+    try {
+      // The envelope also bounds an older harness that starts its agent in
+      // the harness leaf. Leave room for the supervisor to clean up normally.
+      applyLimits(at, {
+        memoryBytes: limits.memoryBytes + 512 * 1024 * 1024,
+        tasks: limits.tasks + 64,
+      });
+      writeFileSync(join(at, "cgroup.subtree_control"), "+memory +pids");
+      mkdirSync(harness);
+      mkdirSync(agentPath);
+      applyLimits(agentPath, limits);
+    } catch (error) {
+      remove();
+      throw error;
+    }
+  } catch (error) {
+    throw new ProgramFailed(`The unit could not limit a new attempt: ${error}`);
+  }
+  const kill = (path: string) => writeFileSync(join(path, "cgroup.kill"), "1");
   const isEmpty = () =>
     /^populated 0$/m.test(readFileSync(join(at, "cgroup.events"), "utf8"));
   async function emptyWithin(ms: number, clock: HostClock) {
@@ -100,23 +166,34 @@ export function openGroup(name: string): Group | undefined {
     return isEmpty();
   }
   return {
+    agentPath,
     // The shell becomes the program, so the process keeps its name.
     within: (program, args) => [
       "/bin/sh",
       "-c",
       'echo $$ > "$0" && exec "$@"',
-      join(at, "cgroup.procs"),
+      join(harness, "cgroup.procs"),
       program,
       ...args,
     ],
+    stopAtLimit() {
+      for (const path of [agentPath, at]) {
+        if (!existsSync(path)) continue;
+        const limit = exceeded(path);
+        if (!limit) continue;
+        kill(path);
+        return limit;
+      }
+      return undefined;
+    },
     async clear(clock) {
       if (!existsSync(at)) return;
       if (!(await emptyWithin(LEAVING_MS, clock))) {
-        writeFileSync(join(at, "cgroup.kill"), "1");
+        kill(at);
         if (!(await emptyWithin(KILLED_MS, clock)))
           throw new StillRunning("A process of the attempt cannot be killed");
       }
-      rmdirSync(at);
+      remove();
     },
   };
 }

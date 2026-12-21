@@ -2,6 +2,7 @@
 // until the order, its places, its evidence and its tool are checked; what
 // the agent leaves is proposed only when it is exactly what the order asked
 // for and the dispatcher confirms the evidence still stands.
+import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { agentEnv, MANAGED_MARK } from "./agent-env.ts";
 import {
@@ -185,6 +186,7 @@ function launch(
     cwd: workspace,
     env: isolation?.env ?? agentEnv(process.env, tool.id),
     mark: attempt.mark,
+    controlGroup: process.env.JIG_ATTEMPT_AGENT_GROUP,
     started: attempt.registered,
     input: spec.promptOnStdin === false ? "" : prompt,
     ...(usageStream === undefined
@@ -242,6 +244,22 @@ function prelaunchEnding(order: Order, session: Session): Ending | undefined {
   return pendingEnding(order, session);
 }
 
+/** A session whose agent hit a ceiling must never start another agent. */
+function resourceLimitEnding(): Refusal | undefined {
+  const group = process.env.JIG_ATTEMPT_AGENT_GROUP;
+  if (group === undefined) return undefined;
+  const memory = readFileSync(join(group, "memory.events.local"), "utf8");
+  if (/^oom [1-9]/m.test(memory))
+    return refuse("internal-defect", "The agent ran out of memory");
+  const tasks = readFileSync(join(group, "pids.events"), "utf8");
+  if (/^max [1-9]/m.test(tasks))
+    return refuse(
+      "internal-defect",
+      "The agent reached its process and thread limit",
+    );
+  return undefined;
+}
+
 /** Starts the configured agent in the same turn and waits for its end. */
 async function runWatchedAgent(
   order: Order,
@@ -253,6 +271,8 @@ async function runWatchedAgent(
   prGuidance?: BasePrGuidance,
   correction?: Refusal,
 ): Promise<Awaited<ReturnType<typeof watch>>> {
+  const limited = resourceLimitEnding();
+  if (limited !== undefined) return limited;
   const agent = launch(
     order,
     prepared,
@@ -264,7 +284,7 @@ async function runWatchedAgent(
     correction,
   );
   const end = await watch(agent, order, session);
-  return "stdout" in end ? startFailureOf(end) : end;
+  return resourceLimitEnding() ?? ("stdout" in end ? startFailureOf(end) : end);
 }
 
 /** What a read-only run is compared with. */

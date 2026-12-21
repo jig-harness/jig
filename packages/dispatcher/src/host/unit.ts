@@ -32,8 +32,8 @@ After=network-online.target
 Environment=${IN_UNIT}=1
 EnvironmentFile=-${bare(signInFile)}
 ExecStart=${command.map(quoted).join(" ")}
-# Each agent gets a control group of its own below this one.
-Delegate=yes
+# Each agent gets memory, swap and task limits in its own control group.
+Delegate=memory pids
 # The dispatcher is asked to end and ends its agents in order. Everything that
 # is left in the unit after it, or after the time below, is killed.
 KillMode=mixed

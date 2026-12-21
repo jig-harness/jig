@@ -19,8 +19,15 @@ import { type HostConfig, readHostConfig } from "./config.ts";
 import { hostHub } from "./hub.ts";
 import { keepReport, measureInstalled } from "./installed.ts";
 import { runHost } from "./loop.ts";
+import { agentLimits } from "./memory.ts";
 import { endPauses } from "./pause.ts";
-import { holdAlone, isInUnit, openGroup, StillRunning } from "./process.ts";
+import {
+  configureGroups,
+  holdAlone,
+  isInUnit,
+  openGroup,
+  StillRunning,
+} from "./process.ts";
 import { hostEffects, type ResumePublication } from "./publication.ts";
 import { reportLimit } from "./quotas.ts";
 import { SIGN_IN_VARS } from "./runners.ts";
@@ -84,6 +91,7 @@ export async function follow(
     : undefined;
   using _alone = holdAlone(join(config.state, `${config.instance}.lock`));
   // Found out now and not by the first attempt, which it would spend.
+  configureGroups(agentLimits(config.memory));
   await openGroup("check")?.clear(clock);
   const hub = hostHub(state, clock);
   const shutdown = new AbortController();
