@@ -512,10 +512,10 @@ const observed = (raw: string) =>
   (parseStoredJson(raw) as { observation?: Observed } | undefined)?.observation;
 
 /** Whether the latest read of an issue still lets a finished result publish.
- * The issue must be open, carry no hold label, and say what it said at the
- * admission apart from what a person may edit and what the claim wrote. An
- * edited fact still counts as stated or not: a fact the read no longer states
- * is not known to be unchanged. */
+ * The issue must be stated open, with all its labels and no hold label among
+ * them, and say what it said at the admission apart from what a person may
+ * edit and what the claim wrote. An edited fact still counts as stated or not:
+ * a fact the read no longer states is not known to be unchanged. */
 function stillAdmits(
   admittedRaw: string,
   currentRaw: string,
@@ -530,9 +530,11 @@ function stillAdmits(
   const admitted = observed(admittedRaw);
   const current = observed(currentRaw);
   if (!admitted || !current) return false;
-  const labels = Array.isArray(current.issueLabels) ? current.issueLabels : [];
+  // Labels and the close must be stated: an omitted one is unknown.
+  const labels = current.issueLabels;
   if (
-    (current.closedAtMs !== undefined && current.closedAtMs !== null) ||
+    !Array.isArray(labels) ||
+    current.closedAtMs !== null ||
     (current.workflowState !== undefined &&
       !OPEN_WORKFLOWS.has(String(current.workflowState))) ||
     labels.some((label) => holdLabels.includes(String(label))) ||

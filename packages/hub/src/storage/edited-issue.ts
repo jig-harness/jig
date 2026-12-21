@@ -6,12 +6,14 @@ import { sql } from "drizzle-orm/sql";
 import { first, type Queries, readHead } from "./connection.ts";
 import { blockingControls } from "./controls-in-force.ts";
 import { editedEvidenceMatches } from "./source.ts";
+import { latestGap } from "./source-reads.ts";
 import { appliedClaimFields, decodeOffer } from "./work.ts";
 
 /** Whether the proposed result of a pickup may still be pushed and opened as a
  * draft, although its issue was read again with other facts. The work must be
- * neither held nor stopped, its sources still kept, and its issue open, without
- * a hold label, and changed only in what a person edits. */
+ * neither held nor stopped, its sources still kept and read without a failure
+ * since, and its issue open, without a hold label, and changed only in what a
+ * person edits. */
 export function editedIssueAdmits(
   tx: Queries,
   workId: string,
@@ -36,6 +38,8 @@ export function editedIssueAdmits(
   return inputs.every(
     (position) =>
       readHead(tx, position.partition) !== undefined &&
+      // A failed read since can hide a hold or a close.
+      !latestGap(tx, position)?.open &&
       editedEvidenceMatches(tx, position, { claimed }),
   );
 }

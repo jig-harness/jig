@@ -243,3 +243,37 @@ test.each([
   expect(await attempt.push()).not.toMatchObject(done);
   expect(attempt.opens()).toBe(0);
 });
+
+test("a read that fails after an edit stops the result until a read succeeds", async () => {
+  await using attempt = await started();
+  const { hub, reads } = attempt.offers;
+  await edit(attempt.offers, { title: "A clearer title" });
+  // The next read fails: a hold or a close may hide behind it.
+  reads.answer("JigIssue", () => denied("quota-wait"));
+  const item = { partition: PARTITION, target: TARGET };
+  expect(
+    await reads.refresher.refreshUnmoved(hub.hub.captureSourceTarget(item)),
+  ).toMatchObject({ kind: "unread" });
+  expect(await attempt.push()).not.toMatchObject(done);
+  await edit(attempt.offers, { title: "A clearer title" });
+  expect(await attempt.push()).toMatchObject(done);
+});
+
+test("an edited issue whose labels are not all read publishes nothing", async () => {
+  await using attempt = await started();
+  const { reads } = attempt.offers;
+  reads.answer("JigIssue", () =>
+    issueRead({
+      title: "A clearer title",
+      updatedAt: "2026-12-16T14:00:00Z",
+      labels: list([{ name: "area:docs" }], "more"),
+    }),
+  );
+  await deliver(attempt.offers);
+  await reads.refresher.refresh(
+    { partition: PARTITION, target: TARGET },
+    AbortSignal.timeout(5_000),
+  );
+  expect(await attempt.push()).not.toMatchObject(done);
+  expect(attempt.opens()).toBe(0);
+});
