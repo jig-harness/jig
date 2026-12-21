@@ -9,10 +9,12 @@ import {
   isWorkerSnapshotFile,
   type WorkerSnapshotFile,
 } from "@jig/protocol/worker-files";
+import type { HostConfig } from "./config.ts";
 import { prepareWorkspace, removeTree } from "./dependencies.ts";
 import type { Grant } from "./hub.ts";
-import { ProgramFailed, runTool } from "./process.ts";
-import { readSetup } from "./setup.ts";
+import { readOpenIssueWithLabels } from "./issue.ts";
+import { ProgramFailed, runTool, ToolFailed } from "./process.ts";
+import { readHoldLabels, readSetup } from "./setup.ts";
 import type { Offer } from "./slot.ts";
 import { takeTurns } from "../turns.ts";
 
@@ -41,22 +43,41 @@ export type Evidence = Pick<
   "tracker" | "pr" | "threads" | "failedChecks" | "followup"
 >;
 
-/** `registries` are those the host's owner added for the repository. */
-export function attemptWorkspace(
-  git: string,
-  clone: string,
-  root: string,
-  registries: readonly string[],
-) {
+function raceAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted)
+    return Promise.reject(new ToolFailed("The read timed out"));
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new ToolFailed("The read timed out"));
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
+}
+
+/** Serialized git commands and commit fetch on one repository clone. */
+function cloneAccess(git: string, clone: string, timeoutMs = GIT_MS) {
   // A hook of the repository would run as this host, outside every boundary.
   // Several attempts share the clone, and git may not prune the worktrees of
   // one while it adds another's.
   const inClone = (args: readonly string[], signal: AbortSignal) =>
-    inTurn(clone, () =>
-      runTool(git, ["-C", clone, "-c", "core.hooksPath=/dev/null", ...args], {
-        signal,
-        timeoutMs: GIT_MS,
+    raceAbort(
+      inTurn(clone, () => {
+        if (signal.aborted) throw new ToolFailed("The read timed out");
+        return runTool(
+          git,
+          ["-C", clone, "-c", "core.hooksPath=/dev/null", ...args],
+          { signal, timeoutMs },
+        );
       }),
+      signal,
     );
 
   /** Have a commit in the clone, from its origin if it must be. */
@@ -68,6 +89,75 @@ export function attemptWorkspace(
       await inClone(["fetch", "--no-tags", "origin", sha], signal);
     }
   }
+
+  return { inClone, have };
+}
+
+/** Hold labels configured by `.config/jig.yaml` at `base` in `clone`. */
+export async function readBaseHoldLabels(
+  git: string,
+  clone: string,
+  base: string,
+  signal: AbortSignal,
+  timeoutMs = GIT_MS,
+): Promise<readonly string[]> {
+  const { inClone, have } = cloneAccess(git, clone, timeoutMs);
+  await have(base, signal);
+  return await readHoldLabels(inClone, base, signal);
+}
+
+/** Reads open GitHub issues against the hold labels configured at the offer's
+ * base commit. Those cannot change, so git is asked once: again, after the
+ * claim, it would wait behind whatever another attempt does in the clone. */
+export function issueReads(
+  config: Pick<HostConfig, "gh" | "git" | "repositories">,
+) {
+  const known = new Map<string, readonly string[]>();
+  return async (
+    repo: string,
+    { itemId, baseSha }: { readonly itemId: string; readonly baseSha: string },
+    limits: { signal: AbortSignal; timeoutMs: number },
+    /** The Hub acts on a hold that comes while the agent runs. */
+    isRunning = false,
+  ) => {
+    if (isRunning)
+      return await readOpenIssueWithLabels(config.gh, repo, itemId, limits, []);
+    const deadline = AbortSignal.any([
+      limits.signal,
+      AbortSignal.timeout(limits.timeoutMs),
+    ]);
+    const started = performance.now();
+    const base = `${repo}@${baseSha}`;
+    const holdLabels =
+      known.get(base) ??
+      (await readBaseHoldLabels(
+        config.git,
+        config.repositories[repo] ?? "",
+        baseSha,
+        deadline,
+        limits.timeoutMs,
+      ));
+    known.set(base, holdLabels);
+    const spentMs = performance.now() - started;
+    const timeoutMs = Math.max(1, Math.ceil(limits.timeoutMs - spentMs));
+    return await readOpenIssueWithLabels(
+      config.gh,
+      repo,
+      itemId,
+      { signal: deadline, timeoutMs },
+      holdLabels,
+    );
+  };
+}
+
+/** `registries` are those the host's owner added for the repository. */
+export function attemptWorkspace(
+  git: string,
+  clone: string,
+  root: string,
+  registries: readonly string[],
+) {
+  const { inClone, have } = cloneAccess(git, clone);
 
   const checkout = (sha: string, signal: AbortSignal) =>
     inClone(

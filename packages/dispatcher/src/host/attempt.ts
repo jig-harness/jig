@@ -36,26 +36,20 @@ import {
   type FollowupTarget,
   readMergeWithThreads,
 } from "./followup.ts";
-import {
-  clip,
-  type Issue,
-  readIssueFields,
-  readOpenIssue,
-  readOpenIssueWithLabels,
-} from "./issue.ts";
+import { type Issue, IssueIneligible, readIssueFields } from "./issue.ts";
 import { LinearClaimDeferred, retryLinearClaim } from "./linear-claim.ts";
 import { keepLease, type KeptLease, pause, untilAnswered } from "./lease.ts";
-import { type Group, openGroup, ProgramFailed, ToolFailed } from "./process.ts";
+import { type Group, openGroup, ProgramFailed } from "./process.ts";
 import { LinearRateLimited } from "../publisher/problem.ts";
 import { PROCEDURES, roundOf, roundReader } from "./round.ts";
 import { tierOf } from "./pickup-tier.ts";
 import { launchSelection, routedLaunch } from "./attempt-route.ts";
 import {
-  outsideRoute,
-  REASON_LIMIT,
-  type Route,
-  stageOf,
-} from "./runner-choice.ts";
+  type Decline,
+  OfferMismatch,
+  offerRefusals,
+} from "./attempt-refusal.ts";
+import { outsideRoute, type Route, stageOf } from "./runner-choice.ts";
 import type { Runners } from "./runners.ts";
 import type { Seat, Seats } from "./seats.ts";
 import type { Offer, Slot, Slots } from "./slot.ts";
@@ -63,6 +57,7 @@ import {
   attemptWorkspace,
   type Evidence,
   OUTPUT,
+  issueReads,
   type Workspace,
   workspaceDigest,
   WORKSPACE,
@@ -108,7 +103,11 @@ interface Assignment {
   /** The commit of the base branch whose settings prepare the workspace. */
   readonly base: string;
   /** What the source says now. Throws when the work may not start on it. */
-  readonly read: (signal: AbortSignal, timeoutMs: number) => Promise<Evidence>;
+  readonly read: (
+    signal: AbortSignal,
+    timeoutMs: number,
+    isRunning: boolean,
+  ) => Promise<Evidence>;
   /** Optional idempotent tracker claim before taking the initial snapshot. */
   readonly beforeRead?: (signal: AbortSignal) => Promise<void>;
   /** Its time starts when this is called. */
@@ -218,10 +217,21 @@ export function hostAttempts(
   shutdown: AbortSignal,
   /** Tells the Hub why no runner takes a work, or that one does. False when it
    * knew that. */
-  place: (workId: string, reason?: string, untilMs?: number) => boolean = () =>
-    true,
+  place: (
+    workId: string,
+    reason?: string,
+    untilMs?: number,
+    eligible?: readonly string[],
+  ) => boolean = () => true,
 ) {
   const { config, hub, slots, clock, log } = ports;
+  const { refuse, unfit, unroutable, unavailableRunner } = offerRefusals(
+    ports,
+    seats,
+    runners,
+    place,
+  );
+  const readGithubIssue = issueReads(config);
   /** The runner each offered issue names. A changed issue is a new offer. */
   const wishes = new Map<string, { wish: string | undefined; route: Route }>();
 
@@ -236,24 +246,6 @@ export function hostAttempts(
 
   const workflowOf = (offer: Offer): Workflow | undefined =>
     WORKFLOWS[offer.target.targetKind] ?? roundOf(offer)?.kind;
-
-  /** Why this host takes no such offer, or undefined. */
-  function unfit(offer: Offer): string | undefined {
-    if (!ports.ledger) return "This build cannot reserve a launch";
-    if (!workflowOf(offer))
-      return `This host does not take ${offer.actionKind} work`;
-    if (
-      offer.target.targetKind === "pickup" &&
-      isLinear(offer.workId) &&
-      !ports.linear
-    )
-      return "This host reads only GitHub issues for pickup";
-    if (offer.contextBundles?.length || offer.requiredConnectors?.length)
-      return "This host has no context bundles or connectors";
-    if (!config.repositories[offer.repo])
-      return "No checkout of the repository is set up on this host";
-    return ports.refuses?.(offer);
-  }
 
   async function harnessProblem(
     workflow: Workflow,
@@ -287,7 +279,7 @@ export function hostAttempts(
       ? await linear
           .readIssue(workId, repo, limits, { openOnly: true })
           .then((issue) => ({ issue, labels: issue.labels, nativeType: null }))
-      : await readOpenIssueWithLabels(config.gh, repo, target.itemId, limits);
+      : await readGithubIssue(repo, target, limits);
     const { issue, labels, nativeType } = source;
     const named = labels
       .filter((label) => label.startsWith(NAMES_RUNNER))
@@ -314,7 +306,7 @@ export function hostAttempts(
         (candidate) => candidate.name === wish,
       );
       if (!runner)
-        throw new ProgramFailed(`This host has no runner named ${wish}`);
+        throw new OfferMismatch(`This host has no runner named ${wish}`);
       const reason = outsideRoute(runner, route);
       if (reason)
         throw new ProgramFailed(`The issue pins ${wish}, but ${reason}`);
@@ -322,32 +314,6 @@ export function hostAttempts(
     const result = { wish, route };
     wishes.set(offerId, result);
     return result;
-  }
-
-  /** An answer that did not come may come later. Any other needs a person, who
-   * reads it in Work. */
-  function unroutable(workId: string, error: ProgramFailed): NotTaken {
-    if (error instanceof ToolFailed) return "refused-for-now";
-    place(workId, clip(error.message, REASON_LIMIT));
-    return "refused";
-  }
-
-  function unavailableRunner(
-    workId: string,
-    wish: string | undefined,
-    route: Route,
-  ) {
-    const reason = seats.explain(wish, route);
-    const candidates = config.runners.filter(
-      (runner) =>
-        runner.weight !== 0 &&
-        (wish === undefined || runner.name === wish) &&
-        !outsideRoute(runner, route),
-    );
-    const untilMs = runners.capacityUntil(candidates);
-    if (place(workId, reason, untilMs) && reason)
-      log("runner-unavailable", { workId, reason });
-    return "no-runner" as const;
   }
 
   /** The sign-in of the seat's runner, after a move to another one if it
@@ -497,14 +463,15 @@ export function hostAttempts(
               linear.claim(offer, grant, signal),
           }
         : {}),
-      async read(signal, timeoutMs) {
+      async read(signal, timeoutMs, isRunning) {
         const limits = { signal, timeoutMs };
         return {
           tracker: linear
             ? await linear.readIssue(grant.workId, offer.repo, limits, {
                 openOnly: true,
               })
-            : await readOpenIssue(config.gh, offer.repo, itemId, limits),
+            : (await readGithubIssue(offer.repo, target, limits, isRunning))
+                .issue,
         };
       },
       order: ({ delivery }, runner) => ({
@@ -809,20 +776,14 @@ export function hostAttempts(
       return "refused-before-launch";
     }
     const workspace: Workspace = workspaceOf(offer, grant);
-    const evidence = async (name: string, timeoutMs: number) =>
-      workspace.freeze(
-        name,
-        offer,
-        grant,
-        await assignment.read(signal, timeoutMs),
-        clock.now(),
-      );
     const { commit, base } = assignment;
     await workspace.create({ sha: commit, base }, signal);
     let reads = 0;
-    const read = (timeoutMs: number) => {
+    const read = async (timeoutMs: number, isRunning = false) => {
       reads += 1;
-      return evidence(String(reads), timeoutMs);
+      const name = String(reads);
+      const said = await assignment.read(signal, timeoutMs, isRunning);
+      return workspace.freeze(name, offer, grant, said, clock.now());
     };
     const prevented = new ProgramFailed("The attempt can no longer launch");
     let refusal: (() => Promise<void>) | undefined;
@@ -851,7 +812,7 @@ export function hostAttempts(
       process: session.name?.pid,
     });
     const beganAtMs = clock.now();
-    const refresh = async () => (await read(REFRESH_MS)).delivery;
+    const refresh = async () => (await read(REFRESH_MS, true)).delivery;
     const answer: Answer =
       mismatch || signal.aborted
         ? { kind: "ended" }
@@ -928,6 +889,8 @@ export function hostAttempts(
               signal.reason === "work-stopped"
                 ? "stopped"
                 : "tracker-rate-limited";
+          else if (error instanceof IssueIneligible)
+            reason = "source-ineligible";
           log("not-started", { workId: grant.workId, reason: error.message });
         } finally {
           shutdown.removeEventListener("abort", onShutdown);
@@ -943,40 +906,37 @@ export function hostAttempts(
   }
 
   return {
-    /** Claim an offer for a free slot and start on it, unless something stands
-     * against it. `no-runner` says that it may be taken later. */
-    async take(offer: Offer): Promise<Taken | NotTaken | "no-runner"> {
+    /** Check local policy and capacity before spending a try. */
+    async take(offer: Offer): Promise<Taken | NotTaken | Decline> {
       const { ledger } = ports;
-      const refuse = (
-        reason: string | undefined,
-        how: NotTaken = "refused",
-      ) => {
-        log("not-claimed", { workId: offer.workId, reason });
-        return how;
-      };
-      const against = unfit(offer);
       const workflow = workflowOf(offer);
-      if (against || !ledger || !workflow) return refuse(against);
+      const against = unfit(offer, workflow !== undefined);
+      if (against) return against;
+      if (!ledger || !workflow) return "refused";
       let routing: Awaited<ReturnType<typeof wishOf>>;
       try {
         routing = await wishOf(offer);
       } catch (error) {
-        if (error instanceof LinearRateLimited)
-          return refuse(error.message, "refused-for-now");
+        if (error instanceof LinearRateLimited) {
+          log("not-claimed", { workId: offer.workId, reason: error.message });
+          return "refused-for-now";
+        }
         if (!(error instanceof ProgramFailed)) throw error;
-        return refuse(error.message, unroutable(offer.workId, error));
+        return unroutable(offer, error);
       }
       const { wish, route } = routing;
       const seat = seats.take(wish, route);
-      if (!seat) return unavailableRunner(offer.workId, wish, route);
+      if (!seat) return unavailableRunner(offer, wish, route);
       let taken: Taken | undefined;
       try {
         const signIn = await signInAt(seat, shutdown);
-        if (!signIn) return unavailableRunner(offer.workId, wish, route);
+        if (!signIn) return unavailableRunner(offer, wish, route);
         place(offer.workId);
         const problem = await harnessProblem(workflow, signIn);
-        if (problem) return refuse(problem);
-        if (shutdown.aborted || config.isPaused()) return "refused";
+        if (problem) return refuse(offer, "tool-mismatch", problem);
+        if (shutdown.aborted) return "refused";
+        if (config.isPaused())
+          return refuse(offer, "draining", "The host is paused", "no-runner");
         const slot = slots.open();
         const grant = await claim(slot, offer);
         if (typeof grant === "string") return grant;

@@ -15,6 +15,7 @@ import type {
   PickupWork,
   RecoveredHubStorage,
 } from "../storage/index.ts";
+import { reofferDispatches } from "./dispatch.ts";
 import { type HostChoices, hostChoice, offerToHost } from "./host-choice.ts";
 import {
   type InTurn,
@@ -448,17 +449,18 @@ export function createPickups(options: PickupOptions) {
     const { dueAtMs, failed } = await decide(choice, { ...before, bases });
     const again =
       unsure || failed || choice.awaited ? clock.wallMs() + RETRY_MS : null;
-    return dueAtMs === null || again === null
-      ? (dueAtMs ?? again)
-      : Math.min(dueAtMs, again);
+    return earlier(dueAtMs, again);
   }
 
   return { evaluate };
 }
 
+function earlier(due: number | null, retry: number | null): number | null {
+  return due === null || retry === null ? (due ?? retry) : Math.min(due, retry);
+}
+
 /** Evaluate after every decision of the Hub and at each stored deadline, until
- * the program stops. Without a pickup label on either source there is nothing
- * to evaluate. */
+ * the program stops. Explicit dispatches can wait without a pickup label. */
 export function startPickups(
   options: Omit<PickupOptions, "source" | "label"> & {
     readonly source: IssueSource | undefined;
@@ -471,11 +473,7 @@ export function startPickups(
     source?.linear && source.linear.teams.length > 0
       ? source.linear.pickupLabel
       : undefined;
-  if (
-    source === undefined ||
-    (githubLabel === undefined && linearLabel === undefined)
-  )
-    return undefined;
+  if (!source) return undefined;
   const { evaluate } = createPickups({
     ...options,
     source,
@@ -484,7 +482,16 @@ export function startPickups(
   const stopping = new AbortController();
   const { signal } = stopping;
 
-  async function run(): Promise<void> {
+  async function evaluateWaiting(from: IssueSource) {
+    const retry = await reofferDispatches(options, from, signal);
+    const due =
+      githubLabel === undefined && linearLabel === undefined
+        ? null
+        : await evaluate(signal);
+    return earlier(due, retry);
+  }
+
+  async function run(from: IssueSource): Promise<void> {
     let seen: number | undefined;
     let dueAtMs: number | null = null;
     while (!signal.aborted) {
@@ -496,7 +503,7 @@ export function startPickups(
         ) {
           // Read before the evaluation, so one made during it counts as new.
           seen = decisions;
-          dueAtMs = await evaluate(signal);
+          dueAtMs = await evaluateWaiting(from);
         }
       } catch {
         dueAtMs = clock.wallMs() + RETRY_MS;
@@ -506,7 +513,7 @@ export function startPickups(
     }
   }
 
-  const running = run();
+  const running = run(source);
   return {
     async [Symbol.asyncDispose]() {
       stopping.abort();
