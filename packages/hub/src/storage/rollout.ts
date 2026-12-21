@@ -337,7 +337,8 @@ function startRollout(
 }
 
 /** A rollout ends when the Hub and its hosts are at one end of the transition:
- * all of them upgraded, or all of them back. */
+ * all of them upgraded, or all of them back. A Hub that neither end lists came
+ * from outside it, and then the operator leaves every host as it is. */
 function finishRollout(
   tx: Queries,
   opId: string,
@@ -378,7 +379,7 @@ function finishRollout(
           set && standsAt({ ...transition, steps: [step] }, set).length > 0,
       ),
   );
-  if (!end) {
+  if (!end && (ends.length || counted.length)) {
     const goal = ends[0];
     const behind = counted
       .filter(
@@ -391,7 +392,7 @@ function finishRollout(
     return refused(
       goal
         ? `not at ${goal.step} yet: ${behind.join(", ")}. A host that stays behind is named with --leave`
-        : "this Hub stands between two steps",
+        : "no step lists this Hub. Name every host with --leave to end the rollout as it is",
     );
   }
   // The transition admits its own packages, and it ends here.
@@ -410,13 +411,14 @@ function finishRollout(
     approvedBy: null,
     approvedUntilMs: null,
   });
+  const step = end?.step ?? null;
   recordAudit(tx, opId, nowMs, {
     action: "finish",
     actor,
-    result: end.step,
+    result: step ?? "left",
     evidence: { transitionId: transition.transitionId, left: leave },
   });
-  return { ...changed, step: end.step };
+  return { ...changed, step };
 }
 
 export function rolloutOperations(
