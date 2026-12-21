@@ -3,16 +3,18 @@
  * Measured CI shards for the `packages` job in `.github/workflows/gates.yml`.
  *
  * Shards are balanced from the three green push runs on `hub-1.0` preceding
- * this split (50733923231, 50731272125, 50730460974) so each PostgreSQL shard
- * runs in about 7.5 minutes instead of 22+ minutes serially:
+ * this split (50733923231, 50731272125, 50730460974) plus #4163's repair
+ * base-advance run (50735158245), keeping every PostgreSQL shard around 6-8
+ * minutes instead of 22-30 minutes serially:
  * - `boundary`: package boundary checks with Turborepo cache (no PostgreSQL)
  * - `first-run`: `tools/packages/first-run.test.ts` (~450s avg)
  * - `repair-rounds`: `tools/packages/repair-rounds.test.ts` (~447s avg)
+ * - `repair-base`: `tools/packages/repair-base.test.ts` (~356s)
  * - `program`: remaining walkthroughs, retry cases and checkpoint tests (~458s avg)
  *
  * Usage:
  *   bun tools/packages/ci-shards.ts --check
- *   bun tools/packages/ci-shards.ts --run <shard>
+ *   bun tools/packages/ci-shards.ts --run <shard> [--phase <walkthrough|retry|checkpoint>]
  */
 import {
   existsSync,
@@ -20,170 +22,53 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
-  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, posix, resolve } from "node:path";
+import { parseSync } from "oxc-parser";
 import { cli } from "../../lib/cli.ts";
 import { isRecord } from "../../lib/record.ts";
 import { load as loadYaml } from "../../lib/vendor/js-yaml.mjs";
-import { parseSync } from "oxc-parser";
+import {
+  caseResult,
+  JunitReportError,
+  parseJunitReport,
+} from "../../plugin/shared/junit-report.ts";
+import { Defect } from "../../plugin/shared/outcome.ts";
+import { JUNIT_COPY_ENV } from "../../scripts/test.ts";
+import { TEST_FILE } from "../../scripts/test-reach.ts";
+import { requiredRetryCases } from "./hub-retry-cases.ts";
+import { prepareProtocol } from "./hub-server-install.ts";
+import {
+  MAX_SHARD_TIMEOUT_MINUTES,
+  PACKAGE_SHARDS,
+  type PackageShard,
+  type PhaseKind,
+  type ShardPhase,
+} from "./ci-shards-manifest.ts";
 
-export type PhaseKind = "walkthrough" | "retry" | "checkpoint";
+export {
+  MAX_SHARD_TIMEOUT_MINUTES,
+  PACKAGE_SHARDS,
+  type PackageShard,
+  type PhaseKind,
+  type ShardPhase,
+};
 
-export interface ShardPhase {
-  readonly kind: PhaseKind;
-  readonly files: readonly string[];
-  readonly parallel?: number;
-  readonly requiredCases?: readonly string[];
-}
-
-export interface PackageShard {
-  readonly name: string;
-  readonly postgres: boolean;
-  readonly phases: readonly ShardPhase[];
-}
-
-export const PACKAGE_SHARDS: readonly PackageShard[] = [
-  {
-    name: "boundary",
-    postgres: false,
-    phases: [],
-  },
-  {
-    name: "first-run",
-    postgres: true,
-    phases: [
-      {
-        kind: "walkthrough",
-        parallel: 1,
-        files: ["tools/packages/first-run.test.ts"],
-        requiredCases: [
-          "take an issue from dispatch to one draft pull request, and then the next issue",
-          "do nothing twice when the Hub, the dispatcher or the harness is killed",
-        ],
-      },
-    ],
-  },
-  {
-    name: "repair-rounds",
-    postgres: true,
-    phases: [
-      {
-        kind: "walkthrough",
-        parallel: 1,
-        files: ["tools/packages/repair-rounds.test.ts"],
-        requiredCases: [
-          "answer a review and repair the checks, one bounded round after the other",
-          "repair a pull request once when the Hub or the dispatcher is killed",
-          "resolve a conflict with the base in one merge commit, and never an outdated one",
-          "resolve a conflict once when the Hub or the dispatcher is killed",
-          "end a round when its pull request is merged, and follow the merge up",
-        ],
-      },
-    ],
-  },
-  {
-    name: "repair-base",
-    postgres: true,
-    phases: [
-      {
-        kind: "walkthrough",
-        parallel: 1,
-        files: ["tools/packages/repair-base.test.ts"],
-        requiredCases: [
-          "review repair with a recorded base SHA: advance",
-          "review repair with a recorded base SHA: rewrite",
-          "review repair with a recorded base SHA: retarget",
-          "a conflict never launches an agent for a stale offer",
-          "a conflict never launches an agent for a base advance during admission",
-          "a conflict never launches an agent for a retarget during admission",
-          "a round waits when the live policy newly protects its file during the agent run",
-          "a round waits when the live policy newly protects its file after push admission",
-          "a repair against an advancing base pushes at most once when killed before reservation",
-          "a repair against an advancing base pushes at most once when killed before consume",
-          "a repair against an advancing base pushes at most once when killed after consume",
-          "a repair against an advancing base pushes at most once when killed after handover",
-          "a repair against an advancing base pushes at most once when killed after push",
-          "a repair against an advancing base pushes at most once when killed before reconciliation",
-          "a repair against an advancing base pushes at most once when killed before reporting the result",
-        ],
-      },
-    ],
-  },
-  {
-    name: "program",
-    postgres: true,
-    phases: [
-      {
-        kind: "walkthrough",
-        parallel: 1,
-        files: [
-          "tools/packages/hub-program.test.ts",
-          "tools/packages/hub-sources-program.test.ts",
-          "tools/packages/hub-connector-program.test.ts",
-          "tools/packages/hub-dispatch-program.test.ts",
-          "tools/packages/hub-restore-bindings.test.ts",
-          "tools/packages/after-merge.test.ts",
-          "tools/packages/hub-merge-readiness.test.ts",
-        ],
-        requiredCases: [
-          "open Relay, try login and work, stop during a held request and restart",
-          "take signed deliveries on the installed Hub, read their items and hold what it cannot read",
-          "take an enrolled connector's reports on the installed Hub, and nothing its grant does not cover",
-          "read the bound repository's work with the installed client and no host",
-          "offer one issue to the enrolled host on the installed Hub, also after a restart",
-          "a restore refuses the source that moved since the backup, and stops when a registry gives no answer",
-          "settle a merge once and follow it up, also when nobody told the Hub",
-          "write nothing twice when the host dies, and nothing after a stop or a revert",
-          "leave the issue of a pull request closed without a merge to a person",
-          "readiness follows the tip of the base branch",
-          "a check that is not required withholds nothing",
-          "a head moving between pages retires the earlier readiness",
-          "a rerun turning red changes readiness at the same head",
-          "a newly unresolved thread blocks readiness",
-          "a cut-short check page cannot keep a ready verdict",
-          "GitHub returning 403 retires readiness",
-          "GitHub returning null retires readiness",
-          "a green reviewer check needs a witness for this head",
-          "a Hub restart keeps the comparison and original readiness expiry",
-        ],
-      },
-      {
-        kind: "retry",
-        files: ["tools/packages/hub-retry.test.ts"],
-      },
-      {
-        kind: "checkpoint",
-        files: [
-          "tools/packages/recovery-log/postgres-checkpoint.test.ts",
-          "tools/packages/recovery-log/hub-start.test.ts",
-        ],
-        requiredCases: [
-          "a start reads from its checkpoint, pages a long log by page, and refuses a log that does not reach it",
-          "the chain below a checkpoint is refused for any column, payload or link that changed",
-          "a chain check that cannot finish refuses the start",
-          "a restore records its authority generation, and one that is not higher moves nothing",
-          "a start refuses a log that lost or changed anything below its checkpoint",
-          "a start that another start overtakes refuses before it serves",
-          "every pause logs its code, partition and entry once, and nothing else",
-          "a start verifies a log of 400,000 entries over a 10 ms round trip",
-          "a hole below the checkpoint stops the start before a restore would need it",
-          "a Hub that serves decides nothing more once its newest entry or payload is lost or changed",
-        ],
-      },
-    ],
-  },
-];
-
-const DIRECT_POSTGRES_IMPORTS = new Set([
-  "postgresAddress",
-  "provisionAnchor",
-  "recoveryDatabase",
-]);
+const DIRECT_FIXTURE_SOURCES: Readonly<Record<string, ReadonlySet<string>>> = {
+  "tools/packages/hub-program-install.ts": new Set(["provisionAnchor"]),
+  "tools/packages/recovery-log/postgres-fixture.ts": new Set([
+    "postgresAddress",
+    "recoveryDatabase",
+  ]),
+};
 
 /** Fixture-only imports that always require PostgreSQL (excludes optional postgresAddress fallbacks). */
-const FIXTURE_POSTGRES_IMPORTS = new Set(["provisionAnchor"]);
+const TRANSITIVE_FIXTURE_SOURCES: Readonly<
+  Record<string, ReadonlySet<string>>
+> = {
+  "tools/packages/hub-program-install.ts": new Set(["provisionAnchor"]),
+};
 
 const PG_URL_ENV = "JIG_HUB_POSTGRES_TEST_URL";
 const RECOVERY_GATE_PREFIX = "tools/packages/hub-recovery-gate/";
@@ -192,74 +77,162 @@ const PACKAGES_TOOLS_PREFIX = "tools/packages/";
 const isIdent = (node: unknown, name: string): boolean =>
   isRecord(node) && node.type === "Identifier" && node.name === name;
 
-const isEnvRoot = (node: unknown): boolean =>
-  isIdent(node, "process") || isIdent(node, "Bun");
+const isEnvObject = (node: unknown): boolean =>
+  isRecord(node) &&
+  node.type === "MemberExpression" &&
+  !node.computed &&
+  (isIdent(node.object, "process") || isIdent(node.object, "Bun")) &&
+  isIdent(node.property, "env");
 
-/** Whether an AST node reads `process.env.JIG_HUB_POSTGRES_TEST_URL` or `Bun.env.JIG_HUB_POSTGRES_TEST_URL`. */
+const isPgProperty = (
+  node: Record<string, unknown>,
+  computed: boolean,
+): boolean =>
+  computed
+    ? node.type === "Literal" && node.value === PG_URL_ENV
+    : isIdent(node, PG_URL_ENV);
+
+/** Whether `node` reads `JIG_HUB_POSTGRES_TEST_URL` via member access or destructuring of `process.env` / `Bun.env`. */
 function isPostgresEnvRead(node: Record<string, unknown>): boolean {
-  if (node.type !== "MemberExpression") return false;
-  const obj = isRecord(node.object) ? node.object : undefined;
   if (
-    obj?.type !== "MemberExpression" ||
-    !isEnvRoot(obj.object) ||
-    !isIdent(obj.property, "env")
+    node.type === "MemberExpression" &&
+    isEnvObject(node.object) &&
+    isRecord(node.property)
   )
-    return false;
-  if (node.computed)
-    return (
-      isRecord(node.property) &&
-      node.property.type === "Literal" &&
-      node.property.value === PG_URL_ENV
+    return isPgProperty(node.property, Boolean(node.computed));
+  if (
+    node.type === "VariableDeclarator" &&
+    isEnvObject(node.init) &&
+    isRecord(node.id) &&
+    node.id.type === "ObjectPattern" &&
+    Array.isArray(node.id.properties)
+  ) {
+    return node.id.properties.some(
+      (p) =>
+        isRecord(p) &&
+        p.type === "Property" &&
+        isRecord(p.key) &&
+        isPgProperty(p.key, Boolean(p.computed)),
     );
-  return isIdent(node.property, PG_URL_ENV);
+  }
+  return false;
 }
 
-/** Whether `node` imports one of `names` or reads `JIG_HUB_POSTGRES_TEST_URL`. */
-function hasPostgresUsage(
+/** Resolve a relative import specifier from `rel` to a repo-relative posix path. */
+function resolveRelative(rel: string, spec: string): string | undefined {
+  if (!spec.startsWith(".")) return undefined;
+  const base = dirname(rel).replaceAll("\\", "/");
+  return posix.normalize(`${base}/${spec}`);
+}
+
+function inspectSpecifiers(
+  specifiers: readonly unknown[],
+  wanted: ReadonlySet<string>,
+  namespaces: Map<string, ReadonlySet<string>>,
+): boolean {
+  let hit = false;
+  for (const s of specifiers) {
+    if (!isRecord(s) || s.importKind === "type") continue;
+    if (
+      s.type === "ImportSpecifier" &&
+      isRecord(s.imported) &&
+      typeof s.imported.name === "string" &&
+      wanted.has(s.imported.name)
+    )
+      hit = true;
+    if (
+      s.type === "ImportNamespaceSpecifier" &&
+      isRecord(s.local) &&
+      typeof s.local.name === "string"
+    )
+      namespaces.set(s.local.name, wanted);
+  }
+  return hit;
+}
+
+/** Collect namespace-import aliases (`import * as ns from "<fixture>"`) and detect direct named imports. */
+function inspectImports(
+  rel: string,
+  program: Record<string, unknown>,
+  sources: Readonly<Record<string, ReadonlySet<string>>>,
+): { directHit: boolean; namespaces: Map<string, ReadonlySet<string>> } {
+  const namespaces = new Map<string, ReadonlySet<string>>();
+  const body = Array.isArray(program.body) ? program.body : [];
+  let directHit = false;
+  for (const stmt of body) {
+    if (
+      !isRecord(stmt) ||
+      stmt.type !== "ImportDeclaration" ||
+      stmt.importKind === "type"
+    )
+      continue;
+    const spec =
+      isRecord(stmt.source) && typeof stmt.source.value === "string"
+        ? stmt.source.value
+        : "";
+    const resolved = resolveRelative(rel, spec);
+    const wanted = resolved ? sources[resolved] : undefined;
+    if (!wanted || !Array.isArray(stmt.specifiers)) continue;
+    if (inspectSpecifiers(stmt.specifiers, wanted, namespaces))
+      directHit = true;
+  }
+  return { directHit, namespaces };
+}
+
+/** Whether `node` accesses `ns.<wanted>` for a tracked namespace alias. */
+function isNamespaceAccess(
+  node: Record<string, unknown>,
+  namespaces: ReadonlyMap<string, ReadonlySet<string>>,
+): boolean {
+  if (node.type !== "MemberExpression" || !isRecord(node.object)) return false;
+  if (node.object.type !== "Identifier" || typeof node.object.name !== "string")
+    return false;
+  const wanted = namespaces.get(node.object.name);
+  if (!wanted || !isRecord(node.property)) return false;
+  const key = node.computed
+    ? node.property.type === "Literal"
+      ? String(node.property.value)
+      : ""
+    : node.property.type === "Identifier"
+      ? String(node.property.name)
+      : "";
+  return wanted.has(key);
+}
+
+/** Whether `node` reads `JIG_HUB_POSTGRES_TEST_URL` or accesses a tracked namespace fixture. */
+function hasEnvOrNamespaceUsage(
   node: unknown,
-  imports: ReadonlySet<string>,
+  namespaces: ReadonlyMap<string, ReadonlySet<string>>,
 ): boolean {
   if (Array.isArray(node))
-    return node.some((n) => hasPostgresUsage(n, imports));
+    return node.some((n) => hasEnvOrNamespaceUsage(n, namespaces));
   if (!isRecord(node)) return false;
-  if (node.type === "ImportDeclaration" && Array.isArray(node.specifiers)) {
-    const imported = node.specifiers.some(
-      (s) =>
-        isRecord(s) &&
-        s.type === "ImportSpecifier" &&
-        isRecord(s.imported) &&
-        typeof s.imported.name === "string" &&
-        imports.has(s.imported.name),
-    );
-    if (imported) return true;
-  }
   return (
     isPostgresEnvRead(node) ||
-    Object.values(node).some((v) => hasPostgresUsage(v, imports))
+    isNamespaceAccess(node, namespaces) ||
+    Object.values(node).some((v) => hasEnvOrNamespaceUsage(v, namespaces))
   );
 }
 
-/** Local `.ts` imports under `tools/packages/` resolved relative to `rel`. */
+/** Non-type local relative `.ts` imports under `tools/packages/` excluding the root PG fixture definitions. */
 function localPackageImports(
   root: string,
   rel: string,
   program: Record<string, unknown>,
 ): string[] {
   const body = Array.isArray(program.body) ? program.body : [];
-  const base = dirname(rel).replaceAll("\\", "/");
   const out: string[] = [];
   for (const stmt of body) {
     if (!isRecord(stmt) || stmt.type !== "ImportDeclaration") continue;
+    if (stmt.importKind === "type") continue;
     const spec =
       isRecord(stmt.source) && typeof stmt.source.value === "string"
         ? stmt.source.value
         : "";
-    if (!spec.startsWith(".")) continue;
-    const target = posix.normalize(`${base}/${spec}`);
+    const target = resolveRelative(rel, spec);
     if (
-      target.startsWith(PACKAGES_TOOLS_PREFIX) &&
-      !target.endsWith("hub-program-install.ts") &&
-      !target.endsWith("postgres-fixture.ts") &&
+      target?.startsWith(PACKAGES_TOOLS_PREFIX) &&
+      !(target in DIRECT_FIXTURE_SOURCES) &&
       existsSync(join(root, target))
     )
       out.push(target);
@@ -267,33 +240,49 @@ function localPackageImports(
   return out;
 }
 
+/** Parse a TypeScript/JavaScript source file, recording syntax errors into `parseErrors`. */
+function parseFile(
+  root: string,
+  rel: string,
+  parseErrors: string[],
+): Record<string, unknown> | undefined {
+  const source = readFileSync(join(root, rel), "utf8");
+  const parsed = parseSync(rel, source);
+  if (parsed.errors.length > 0) {
+    const first = parsed.errors[0]?.message ?? "syntax error";
+    parseErrors.push(`cannot parse ${rel}: ${first}`);
+    return undefined;
+  }
+  return parsed.program as unknown as Record<string, unknown>;
+}
+
 /** Whether a test file (or a local fixture it imports) needs the `packages` PostgreSQL server. */
 function requiresPostgres(
   root: string,
   rel: string,
   memo: Map<string, boolean>,
+  parseErrors: string[],
   direct = true,
   visiting = new Set<string>(),
 ): boolean {
   if (!direct && memo.has(rel)) return memo.get(rel) ?? false;
   if (visiting.has(rel)) return false;
   visiting.add(rel);
-  const source = readFileSync(join(root, rel), "utf8");
-  const program = parseSync(rel, source).program as unknown as Record<
-    string,
-    unknown
-  >;
-  const imports = direct ? DIRECT_POSTGRES_IMPORTS : FIXTURE_POSTGRES_IMPORTS;
+  const program = parseFile(root, rel, parseErrors);
+  if (!program) return false;
+  const sources = direct ? DIRECT_FIXTURE_SOURCES : TRANSITIVE_FIXTURE_SOURCES;
+  const { directHit, namespaces } = inspectImports(rel, program, sources);
   const hit =
-    hasPostgresUsage(program, imports) ||
+    directHit ||
+    hasEnvOrNamespaceUsage(program, namespaces) ||
     localPackageImports(root, rel, program).some((dep) =>
-      requiresPostgres(root, dep, memo, false, visiting),
+      requiresPostgres(root, dep, memo, parseErrors, false, visiting),
     );
   if (!direct) memo.set(rel, hit);
   return hit;
 }
 
-/** Every `.test.ts` file under `dir`, returned as posix paths relative to `root`. */
+/** Every test file under `dir` matching Bun's canonical `TEST_FILE` pattern. */
 function walkTests(root: string, relDir: string): string[] {
   const dir = join(root, relDir);
   if (!existsSync(dir)) return [];
@@ -301,7 +290,7 @@ function walkTests(root: string, relDir: string): string[] {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const rel = `${relDir}/${entry.name}`;
     if (entry.isDirectory()) out.push(...walkTests(root, rel));
-    else if (entry.name.endsWith(".test.ts")) out.push(rel);
+    else if (TEST_FILE.test(entry.name)) out.push(rel);
   }
   return out;
 }
@@ -309,14 +298,26 @@ function walkTests(root: string, relDir: string): string[] {
 /**
  * Every test file under `tools/packages/` (outside `hub-recovery-gate/`, which
  * runs in its own `recovery-gate` job) that needs the `packages` job's
- * PostgreSQL pair.
+ * PostgreSQL pair, plus any parse errors encountered while scanning.
  */
-export function discoverPostgresPackageTests(root: string): string[] {
+export function scanPostgresPackageTests(root: string): {
+  files: string[];
+  parseErrors: string[];
+} {
   const memo = new Map<string, boolean>();
-  return walkTests(root, "tools/packages")
+  const parseErrors: string[] = [];
+  const files = walkTests(root, "tools/packages")
     .filter((rel) => !rel.startsWith(RECOVERY_GATE_PREFIX))
-    .filter((rel) => requiresPostgres(root, rel, memo))
+    .filter((rel) => requiresPostgres(root, rel, memo, parseErrors))
     .sort((a, b) => a.localeCompare(b));
+  return { files, parseErrors };
+}
+
+/** Discover PostgreSQL test files under `tools/packages/`; throws on syntax errors. */
+export function discoverPostgresPackageTests(root: string): string[] {
+  const { files, parseErrors } = scanPostgresPackageTests(root);
+  if (parseErrors.length > 0) throw new Defect(parseErrors.join("; "));
+  return files;
 }
 
 /** All test files listed across `shards`, with duplicates preserved. */
@@ -324,6 +325,34 @@ export function shardTestFiles(
   shards: readonly PackageShard[] = PACKAGE_SHARDS,
 ): string[] {
   return shards.flatMap((shard) => shard.phases.flatMap((p) => [...p.files]));
+}
+
+function validatePhaseCases(
+  shardName: string,
+  phase: ShardPhase,
+  problems: string[],
+): void {
+  if (phase.kind !== "walkthrough" && phase.kind !== "checkpoint") return;
+  const map = phase.requiredCases;
+  if (!map || Object.keys(map).length === 0) {
+    problems.push(
+      `shard '${shardName}' ${phase.kind} phase must declare non-empty requiredCases`,
+    );
+    return;
+  }
+  for (const file of phase.files) {
+    const cases = map[file];
+    if (!cases || cases.length === 0)
+      problems.push(
+        `shard '${shardName}' ${phase.kind} phase declares no requiredCases for ${file}`,
+      );
+  }
+  for (const file of Object.keys(map)) {
+    if (!phase.files.includes(file))
+      problems.push(
+        `shard '${shardName}' ${phase.kind} requiredCases names unlisted file: ${file}`,
+      );
+  }
 }
 
 function validateOneShard(
@@ -340,6 +369,8 @@ function validateOneShard(
     );
   if (shard.postgres && files.length === 0)
     problems.push(`PostgreSQL shard '${shard.name}' lists no test files`);
+  for (const phase of shard.phases)
+    validatePhaseCases(shard.name, phase, problems);
   for (const file of files) {
     const prior = seen.get(file);
     if (prior !== undefined)
@@ -361,10 +392,11 @@ export function validateShardPartition(
   root: string,
   shards: readonly PackageShard[] = PACKAGE_SHARDS,
 ): string[] {
-  const problems: string[] = [];
+  const { files: found, parseErrors } = scanPostgresPackageTests(root);
+  const problems = [...parseErrors];
   const names = new Set<string>();
   const seen = new Map<string, string>();
-  const discovered = new Set(discoverPostgresPackageTests(root));
+  const discovered = new Set(found);
 
   for (const shard of shards) {
     if (names.has(shard.name)) problems.push(`duplicate shard: ${shard.name}`);
@@ -381,62 +413,174 @@ export function validateShardPartition(
   return problems;
 }
 
+type WorkflowStep = Record<string, unknown>;
 type WorkflowJob = {
+  if?: string;
   needs?: string | string[];
   strategy?: {
     "fail-fast"?: boolean;
-    matrix?: { shard?: unknown };
+    matrix?: Record<string, unknown>;
   };
   "timeout-minutes"?: number;
   steps?: unknown[];
 };
 
+const EXPR_OPEN = "$" + "{{";
 const asNeeds = (needs: string | string[] | undefined): string[] =>
   typeof needs === "string" ? [needs] : Array.isArray(needs) ? needs : [];
+
+/** Executable (non-comment, non-blank) lines of a shell step script. */
+function shellLines(script: unknown): string[] {
+  if (typeof script !== "string") return [];
+  return script
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0 && !line.startsWith("#"));
+}
 
 function validatePackagesStrategy(
   pkg: WorkflowJob,
   expected: readonly string[],
   problems: string[],
 ): void {
-  const matrixShards = pkg.strategy?.matrix?.shard;
-  const matches =
-    Array.isArray(matrixShards) &&
-    matrixShards.length === expected.length &&
-    matrixShards.every((s, i) => s === expected[i]);
-  if (!matches) {
+  const matrix = pkg.strategy?.matrix;
+  const keys = isRecord(matrix) ? Object.keys(matrix) : [];
+  const shards = isRecord(matrix) ? matrix.shard : undefined;
+  const exactShape =
+    keys.length === 1 &&
+    keys[0] === "shard" &&
+    Array.isArray(shards) &&
+    shards.length === expected.length &&
+    shards.every((s, i) => s === expected[i]);
+  if (!exactShape)
     problems.push(
-      `packages matrix shards ${JSON.stringify(matrixShards)} do not match ${JSON.stringify(expected)}`,
+      `packages matrix must have only axis 'shard' matching ${JSON.stringify(expected)} (got keys=${JSON.stringify(keys)}, shard=${JSON.stringify(shards)})`,
     );
-  }
   if (pkg.strategy?.["fail-fast"] !== false)
     problems.push("packages strategy.fail-fast must be false");
   const timeout = pkg["timeout-minutes"];
-  if (typeof timeout !== "number" || timeout <= 0 || timeout > 25) {
+  if (
+    typeof timeout !== "number" ||
+    !Number.isInteger(timeout) ||
+    timeout <= 0 ||
+    timeout > MAX_SHARD_TIMEOUT_MINUTES
+  )
     problems.push(
-      `packages timeout-minutes must be in 1..25 (got ${String(timeout)})`,
+      `packages timeout-minutes must be an integer in 1..${MAX_SHARD_TIMEOUT_MINUTES} (got ${String(timeout)})`,
     );
-  }
 }
 
-function validatePackagesSteps(pkg: WorkflowJob, problems: string[]): void {
-  const steps = (pkg.steps ?? []).filter(isRecord);
-  const pgStep = steps.find((s) => s.id === "hub-postgres");
-  if (!pgStep) problems.push("packages job has no 'hub-postgres' step");
-  else if (!String(pgStep.if ?? "").includes("matrix.shard != 'boundary'"))
-    problems.push(
-      "hub-postgres step must run only on PostgreSQL shards (matrix.shard != 'boundary')",
-    );
+function validatePostgresSetupStep(
+  steps: readonly WorkflowStep[],
+  problems: string[],
+): number {
+  const installIdx = steps.findIndex((s) => s.id === "install");
+  const pgIdx = steps.findIndex((s) => s.id === "hub-postgres");
+  if (pgIdx < 0) {
+    problems.push("packages job has no 'hub-postgres' step");
+    return -1;
+  }
+  const pg = steps[pgIdx];
+  if (installIdx < 0 || pgIdx <= installIdx)
+    problems.push("hub-postgres step must run after install");
+  if (pg?.["continue-on-error"] !== undefined)
+    problems.push("hub-postgres step must not set continue-on-error");
+  const expectedIf = `${EXPR_OPEN} !cancelled() && matrix.shard != 'boundary' && steps.install.outcome == 'success' }}`;
+  if (pg?.if !== expectedIf)
+    problems.push(`hub-postgres if must be ${expectedIf}`);
+  const lines = shellLines(pg?.run);
+  if (!lines.some((l) => l.includes("tools/packages/start-hub-postgres.sh")))
+    problems.push("hub-postgres step must execute start-hub-postgres.sh");
+  const env = isRecord(pg?.env) ? pg.env : {};
+  if (
+    !/^[0-9][0-9.]*-alpine@sha256:[0-9a-f]{64}$/.test(
+      String(env.HUB_POSTGRES_VERSION ?? ""),
+    )
+  )
+    problems.push("hub-postgres HUB_POSTGRES_VERSION must be digest-pinned");
+  return pgIdx;
+}
 
-  const runStep = steps.find((s) =>
-    String(s.run ?? "").includes("tools/packages/ci-shards.ts --run"),
-  );
-  if (!runStep)
+function validatePhaseStep(
+  steps: readonly WorkflowStep[],
+  pgIdx: number,
+  kind: PhaseKind,
+  expectedIf: string,
+  problems: string[],
+): void {
+  const expectedCmd = `bun tools/packages/ci-shards.ts --run "$PACKAGE_SHARD" --phase ${kind}`;
+  const idx = steps.findIndex((s) => shellLines(s.run).includes(expectedCmd));
+  if (idx < 0) {
+    problems.push(`packages job has no step executing '${expectedCmd}'`);
+    return;
+  }
+  const step = steps[idx];
+  if (pgIdx >= 0 && idx <= pgIdx)
+    problems.push(`packages ${kind} step must run after hub-postgres`);
+  if (step?.["continue-on-error"] !== undefined)
+    problems.push(`packages ${kind} step must not set continue-on-error`);
+  if (step?.if !== expectedIf)
+    problems.push(`packages ${kind} step if must be ${expectedIf}`);
+  if (String(step?.run ?? "").includes(EXPR_OPEN))
+    problems.push(`packages ${kind} step must pass expressions via env:`);
+  if (
+    !shellLines(step?.run).some(
+      (l) => l.includes(':"') || l.includes(': "${JIG_HUB_POSTGRES_TEST_URL:?'),
+    )
+  )
     problems.push(
-      "packages job has no step invoking tools/packages/ci-shards.ts --run",
+      `packages ${kind} step must guard against empty JIG_HUB_POSTGRES_TEST_URL`,
     );
-  else if (String(runStep.run ?? "").includes("$" + "{{"))
-    problems.push("packages shard run step must pass expressions via env:");
+  const env = isRecord(step?.env) ? step.env : {};
+  if (env.PACKAGE_SHARD !== `${EXPR_OPEN} matrix.shard }}`)
+    problems.push(
+      `packages ${kind} step must set PACKAGE_SHARD from matrix.shard`,
+    );
+  if (
+    env.JIG_HUB_POSTGRES_TEST_URL !==
+    `${EXPR_OPEN} steps.hub-postgres.outputs.url }}`
+  )
+    problems.push(
+      `packages ${kind} step must set JIG_HUB_POSTGRES_TEST_URL from hub-postgres`,
+    );
+}
+
+function validateSummaryGatesJob(
+  gates: WorkflowJob | undefined,
+  problems: string[],
+): void {
+  if (!gates) {
+    problems.push("workflow defines no 'gates' summary job");
+    return;
+  }
+  if (!asNeeds(gates.needs).includes("packages"))
+    problems.push("summary job 'gates' must list 'packages' in needs");
+  if (gates.if !== `${EXPR_OPEN} !cancelled() }}`)
+    problems.push("summary job 'gates' if must be !cancelled()");
+  const steps = (gates.steps ?? []).filter(isRecord);
+  const req = steps.find((s) => s.name === "Require every selected job");
+  if (!req) {
+    problems.push(
+      "summary job 'gates' has no 'Require every selected job' step",
+    );
+    return;
+  }
+  if (req["continue-on-error"] !== undefined)
+    problems.push(
+      "'Require every selected job' must not set continue-on-error",
+    );
+  const env = isRecord(req.env) ? req.env : {};
+  if (env.PACKAGES !== `${EXPR_OPEN} needs.packages.result }}`)
+    problems.push(
+      "'Require every selected job' must bind PACKAGES to needs.packages.result",
+    );
+  if (
+    env.PACKAGES_SELECTED !==
+    `${EXPR_OPEN} contains(needs.areas.outputs.areas, '"packages"') }}`
+  )
+    problems.push(
+      "'Require every selected job' must bind PACKAGES_SELECTED to areas",
+    );
 }
 
 /** Validate `.github/workflows/gates.yml` against `shards` and the `gates` summary job. */
@@ -457,53 +601,107 @@ export function validateWorkflowShards(
     shards.map((s) => s.name),
     problems,
   );
-  validatePackagesSteps(pkg, problems);
+  const steps = (pkg.steps ?? []).filter(isRecord);
+  const pgIdx = validatePostgresSetupStep(steps, problems);
+  const pgSuccess = `${EXPR_OPEN} !cancelled() && steps.hub-postgres.outcome == 'success' }}`;
+  const programSuccess = `${EXPR_OPEN} !cancelled() && matrix.shard == 'program' && steps.hub-postgres.outcome == 'success' }}`;
+  validatePhaseStep(steps, pgIdx, "walkthrough", pgSuccess, problems);
+  const phaseKinds = new Set(
+    shards.flatMap((s) => s.phases.map((p) => p.kind)),
+  );
+  if (phaseKinds.has("retry"))
+    validatePhaseStep(steps, pgIdx, "retry", programSuccess, problems);
+  if (phaseKinds.has("checkpoint"))
+    validatePhaseStep(steps, pgIdx, "checkpoint", programSuccess, problems);
 
-  const gates = wf.jobs?.gates;
-  if (!gates) problems.push("workflow defines no 'gates' summary job");
-  else if (!asNeeds(gates.needs).includes("packages"))
-    problems.push("summary job 'gates' must list 'packages' in needs");
-
+  validateSummaryGatesJob(wf.jobs?.gates, problems);
   return problems;
 }
 
-const ANSI_RE = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*[A-Za-z]`, "g");
-const stripAnsi = (text: string): string => text.replace(ANSI_RE, "");
-const escapeRegExp = (text: string): string =>
-  text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
-/** Find required walkthrough or checkpoint cases absent from `output`. */
-export function missingRequiredCases(
-  output: string,
-  cases: readonly string[],
-  optionalDuration: boolean,
-): string[] {
-  const clean = stripAnsi(output);
-  const suffix = optionalDuration
-    ? "(?: \\[[0-9.]+ms\\])?"
-    : " \\[[0-9.]+ms\\]";
-  return cases.filter((name) => {
-    const pattern = new RegExp(
-      `^\\(pass\\) ${escapeRegExp(name)}${suffix}\\r?$`,
-      "m",
-    );
-    return !pattern.test(clean);
-  });
+/** Normalize a JUnit suite `file` attribute to a repo-relative posix path. */
+function normalizeReportFile(file: string, root: string): string {
+  const posixFile = file.replaceAll("\\", "/").replace(/^\.\//, "");
+  const posixRoot = `${root.replaceAll("\\", "/").replace(/\/$/, "")}/`;
+  return posixFile.startsWith(posixRoot)
+    ? posixFile.slice(posixRoot.length)
+    : posixFile;
 }
 
-async function captureAndForward(
-  stream: ReadableStream<Uint8Array> | null,
-  target: NodeJS.WriteStream,
-): Promise<string> {
-  if (!stream) return "";
-  const decoder = new TextDecoder();
-  const chunks: string[] = [];
-  for await (const chunk of stream) {
-    target.write(chunk);
-    chunks.push(decoder.decode(chunk, { stream: true }));
+function collectPassedByFile(
+  report: ReturnType<typeof parseJunitReport>,
+  root: string,
+  problems: string[],
+): Map<string, Set<string>> {
+  const passedByFile = new Map<string, Set<string>>();
+  for (const c of report.cases) {
+    const suiteIdx = c.suites[0];
+    const suite = suiteIdx === undefined ? undefined : report.suites[suiteIdx];
+    const file = normalizeReportFile(suite?.file ?? suite?.name ?? "", root);
+    const verdict = caseResult(c);
+    if (verdict !== "passed") {
+      problems.push(`${file}: case '${c.name}' ${verdict} (expected passed)`);
+      continue;
+    }
+    const set = passedByFile.get(file) ?? new Set<string>();
+    set.add(c.name);
+    passedByFile.set(file, set);
   }
-  chunks.push(decoder.decode());
-  return chunks.join("");
+  return passedByFile;
+}
+
+function checkRequiredCases(
+  phase: ShardPhase,
+  passedByFile: ReadonlyMap<string, ReadonlySet<string>>,
+  problems: string[],
+): void {
+  const required: Readonly<Record<string, readonly string[]>> =
+    phase.kind === "retry"
+      ? { "tools/packages/hub-retry.test.ts": requiredRetryCases }
+      : (phase.requiredCases ?? {});
+
+  for (const [file, cases] of Object.entries(required)) {
+    const passed = passedByFile.get(file);
+    for (const name of cases) {
+      if (!passed?.has(name))
+        problems.push(
+          `${file}: required ${phase.kind} case did not pass: ${name}`,
+        );
+    }
+  }
+}
+
+/**
+ * Verify a phase's JUnit XML report:
+ * - well-formed JUnit XML;
+ * - zero skipped or failed test cases anywhere in the phase;
+ * - every file in `phase.files` executed at least one passing case;
+ * - every required `(file, name)` pair passed inside that exact file.
+ */
+export function verifyPhaseJunit(
+  phase: ShardPhase,
+  junitXml: string,
+  root: string,
+): string[] {
+  let report: ReturnType<typeof parseJunitReport>;
+  try {
+    report = parseJunitReport(junitXml);
+  } catch (error) {
+    const why =
+      error instanceof JunitReportError || error instanceof Error
+        ? error.message
+        : String(error);
+    return [`unreadable JUnit report: ${why}`];
+  }
+  const problems: string[] = [];
+  const passedByFile = collectPassedByFile(report, root, problems);
+
+  for (const file of phase.files) {
+    if ((passedByFile.get(file)?.size ?? 0) === 0)
+      problems.push(`${file}: executed no passing test cases`);
+  }
+
+  checkRequiredCases(phase, passedByFile, problems);
+  return problems;
 }
 
 async function runPhase(
@@ -511,66 +709,50 @@ async function runPhase(
   phase: ShardPhase,
   env: Record<string, string | undefined>,
 ): Promise<boolean> {
-  const args = [
-    process.execPath,
-    "run",
-    "test",
-    ...(phase.parallel ? [`--parallel=${phase.parallel}`] : []),
-    ...phase.files.map((file) => `./${file}`),
-  ];
-  const proc = Bun.spawn(args, {
-    cwd: root,
-    env,
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  const [stdout, stderr, exitCode] = await Promise.all([
-    captureAndForward(proc.stdout, process.stdout),
-    captureAndForward(proc.stderr, process.stderr),
-    proc.exited,
-  ]);
-  const combined = `${stdout}\n${stderr}`;
-  let ok = exitCode === 0;
-
-  if (phase.kind === "walkthrough" || phase.kind === "checkpoint") {
-    const missing = missingRequiredCases(
-      combined,
-      phase.requiredCases ?? [],
-      phase.kind === "checkpoint",
+  const dir = mkdtempSync(join(tmpdir(), "jig-shard-junit-"));
+  try {
+    const junitPath = join(dir, "junit.xml");
+    const args = [
+      process.execPath,
+      "run",
+      "test",
+      ...(phase.parallel ? [`--parallel=${phase.parallel}`] : []),
+      ...phase.files.map((file) => `./${file}`),
+    ];
+    const proc = Bun.spawn(args, {
+      cwd: root,
+      env: { ...env, [JUNIT_COPY_ENV]: junitPath },
+      stdout: "inherit",
+      stderr: "inherit",
+    });
+    const exitCode = await proc.exited;
+    let ok = exitCode === 0;
+    const prefix = env.GITHUB_ACTIONS ? "::error::" : "error: ";
+    if (!existsSync(junitPath)) {
+      console.error(`${prefix}phase ${phase.kind} produced no JUnit report`);
+      return false;
+    }
+    const problems = verifyPhaseJunit(
+      phase,
+      readFileSync(junitPath, "utf8"),
+      root,
     );
-    for (const name of missing) {
-      const prefix = env.GITHUB_ACTIONS ? "::error::" : "error: ";
-      console.error(
-        `${prefix}the PostgreSQL ${phase.kind} case did not run and pass: ${name}`,
-      );
+    for (const problem of problems) {
+      console.error(`${prefix}${problem}`);
       ok = false;
     }
-  } else if (phase.kind === "retry") {
-    const dir = mkdtempSync(join(tmpdir(), "jig-hub-retry-"));
-    try {
-      const report = join(dir, "hub-retry.out");
-      writeFileSync(report, stripAnsi(combined));
-      const check = Bun.spawnSync(
-        [
-          process.execPath,
-          join(root, "tools/packages/hub-retry-cases.ts"),
-          report,
-        ],
-        { cwd: root, env, stdout: "inherit", stderr: "inherit" },
-      );
-      if (check.exitCode !== 0) ok = false;
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    return ok;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
-  return ok;
 }
 
-/** Run every phase of a named PostgreSQL shard; returns exit code (0 or 1). */
+/** Run the requested phase(s) of a named PostgreSQL shard; returns exit code (0 or 1). */
 export async function runShard(
   root: string,
   shardName: string,
   env: Record<string, string | undefined> = process.env,
+  phaseFilter?: PhaseKind,
 ): Promise<number> {
   const shard = PACKAGE_SHARDS.find((s) => s.name === shardName);
   if (!shard) {
@@ -585,32 +767,56 @@ export async function runShard(
     console.error("JIG_HUB_POSTGRES_TEST_URL is empty or unset");
     return 1;
   }
+  const phases = phaseFilter
+    ? shard.phases.filter((p) => p.kind === phaseFilter)
+    : shard.phases;
+  if (phases.length === 0) {
+    console.error(`shard '${shardName}' has no '${phaseFilter}' phase`);
+    return 1;
+  }
+  await prepareProtocol();
   let allOk = true;
-  for (const phase of shard.phases) {
-    const passed = await runPhase(root, phase, env);
-    if (!passed) allOk = false;
+  for (const phase of phases) {
+    if (!(await runPhase(root, phase, env))) allOk = false;
   }
   return allOk ? 0 : 1;
 }
 
+/** Validate the workflow shard contract and print a one-line status summary. */
+export function checkPackageShards(root = ".", label = "ci-shards"): number {
+  const problems = validateWorkflowShards(root);
+  if (problems.length > 0) {
+    for (const problem of problems) console.error(`${label}: ${problem}`);
+    return 1;
+  }
+  console.log(
+    `${label}: OK — ${PACKAGE_SHARDS.length} shards cover all ${shardTestFiles().length} PostgreSQL test files`,
+  );
+  return 0;
+}
+
+const VALID_PHASES = new Set<string>(["walkthrough", "retry", "checkpoint"]);
+
+async function runCli(
+  root: string,
+  shard: string,
+  opt?: string,
+  optVal?: string,
+): Promise<number> {
+  if (opt === undefined) return await runShard(root, shard);
+  if (opt === "--phase" && optVal && VALID_PHASES.has(optVal))
+    return await runShard(root, shard, process.env, optVal as PhaseKind);
+  console.error(`unknown --phase option: ${String(opt)} ${String(optVal)}`);
+  return 2;
+}
+
 async function main(argv: readonly string[]): Promise<number> {
   const root = resolve(import.meta.dir, "../..");
-  const [flag, arg] = argv;
-  if (flag === "--check") {
-    const problems = validateWorkflowShards(root);
-    if (problems.length > 0) {
-      for (const problem of problems) console.error(`ci-shards: ${problem}`);
-      return 1;
-    }
-    const files = shardTestFiles();
-    console.log(
-      `ci-shards: OK — ${PACKAGE_SHARDS.length} shards cover all ${files.length} PostgreSQL test files`,
-    );
-    return 0;
-  }
-  if (flag === "--run" && arg) return await runShard(root, arg);
+  const [flag, arg, opt, optVal] = argv;
+  if (flag === "--check") return checkPackageShards(root, "ci-shards");
+  if (flag === "--run" && arg) return await runCli(root, arg, opt, optVal);
   console.error(
-    "usage: bun tools/packages/ci-shards.ts (--check | --run <shard>)",
+    "usage: bun tools/packages/ci-shards.ts (--check | --run <shard> [--phase <walkthrough|retry|checkpoint>])",
   );
   return 2;
 }
