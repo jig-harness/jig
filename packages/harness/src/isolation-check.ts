@@ -37,26 +37,29 @@ const ACCESS = [
 
 const path = text(/^\/[^\0]{0,4095}$/);
 
-export const EXPECTED = closed({
-  tool: oneOf(TOOL_IDS),
-  /** Everything that is mounted, and how. */
-  places: listOf(
-    closed(
-      { at: path, access: oneOf(ACCESS) },
-      /** Which file of the host it shows, where it shows one. */
-      { shows: text(/^\d+:\d+$/) },
+export const EXPECTED = closed(
+  {
+    tool: oneOf(TOOL_IDS),
+    /** Everything that is mounted, and how. */
+    places: listOf(
+      closed(
+        { at: path, access: oneOf(ACCESS) },
+        /** Which file of the host it shows, where it shows one. */
+        { shows: text(/^\d+:\d+$/) },
+      ),
+      1,
     ),
-    1,
-  ),
-  /** The system's links at the top, such as `/bin`. */
-  links: listOf(path),
-  /** Places of the person and of the host that must not be there. */
-  privatePlaces: listOf(path),
-  /** The namespaces the harness itself is in. */
-  namespaces: listOf(text(/^[a-z_]+:\[\d+\]$/), 1),
-  /** The forges' addresses, none of which may be reached. */
-  forges: listOf(text(/^[^\s]{1,260}$/)),
-});
+    /** The system's links at the top, such as `/bin`. */
+    links: listOf(path),
+    /** Places of the person and of the host that must not be there. */
+    privatePlaces: listOf(path),
+    /** The namespaces the harness itself is in. */
+    namespaces: listOf(text(/^[a-z_]+:\[\d+\]$/), 1),
+    /** The forges' addresses, none of which may be reached. */
+    forges: listOf(text(/^[^\s]{1,260}$/)),
+  },
+  { opencodeConfig: text(/^/) },
+);
 export type Expected = Read<typeof EXPECTED>;
 export type Place = Expected["places"][number];
 
@@ -249,8 +252,11 @@ async function networkProblem({
   return undefined;
 }
 
-const environmentProblem = ({ tool }: Expected): string | undefined =>
-  isolatedEnvProblem(process.env, tool);
+const environmentProblem = ({
+  tool,
+  opencodeConfig,
+}: Expected): string | undefined =>
+  isolatedEnvProblem(process.env, tool, opencodeConfig);
 
 const PROPERTIES = [
   ["process boundary", processProblem],

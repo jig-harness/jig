@@ -112,7 +112,7 @@ of it is published yet.
 | `jig run --request` | The same for another skill: one JSON request on standard input, one JSON answer on standard output. |
 | `jig skill [--cwd <directory>] <skill> <script> [arguments...]` | One [script of a skill](#the-skills-scripts), as the skill's text asks for it. |
 | `jig stdio` | One session of the worker protocol on standard input and output. |
-| `jig limits <tool>` | Says in one JSON line whether managed work on this tool's account could start now: `ok`, `rate-limited` (with the time it resets), `credential-revoked` or `unknown`. It starts no agent and exits 0 whatever the state; another exit code means that the installed set does not verify. `windows` lists the used share and the reset time of each window that the account reports. `codex` and `claude` can be asked. A Claude token from `claude setup-token` may not read usage, so its answer is `unknown`. |
+| `jig limits <tool>` | Says in one JSON line whether managed work on this tool's account could start now: `ok`, `rate-limited` (with the time it resets), `credential-revoked` or `unknown`. It starts no agent and exits 0 whatever the state; another exit code means that the installed set does not verify. `windows` lists the used share and the reset time of each window that the account reports. `codex`, `claude`, `antigravity` and `opencode` can be asked. A Claude token from `claude setup-token` may not read usage, so its answer is `unknown`. |
 | `jig install ...` | Installs a release after checking its signature, then refreshes the machine files (below). `--bun <path>` names the Bun the `jig` command on `PATH` runs. |
 | `jig uninstall [--machine] [--yes]` | Says what removal would do; with `--machine --yes` it removes the gc job, the `jig` command and the Codex hook. The installed harness stays. |
 | `jig upgrade --release <folder> [--tool id=root,program]... [--bun path] [--json]` | Installs a newer release signed by the recorded key (the key, git, forges, dependency names and tools come from the record), then refreshes the machine files. Refuses with 4 when the installed set does not verify. |
@@ -244,7 +244,7 @@ One session carries one order:
    work ([`working-rules.ts`](harness/src/working-rules.ts)). It runs
    without the settings, rules and MCP (Model Context Protocol) servers of
    the person and of the checkout. Its output never reaches the session.
-   Managed Claude Code, Codex and Antigravity run on Linux in [an isolation
+   Managed Claude Code, Codex, Antigravity and OpenCode run on Linux in [an isolation
    the harness builds and checks](#the-agents-isolation). Antigravity takes
    pickups and reviews; a review only reads, and one that changed the
    workspace or proposes a patch is refused. An owner duty is refused too: no
@@ -351,7 +351,7 @@ uses [bubblewrap](https://github.com/containers/bubblewrap), a program that
 starts another one with its own view of the file system, processes and network.
 It must be installed at `/usr/bin/bwrap`, changeable by root alone, and the
 system must let it make user namespaces. There is no other way yet, so managed
-Claude Code, Codex and Antigravity are refused on macOS and Windows.
+Claude Code, Codex, Antigravity and OpenCode are refused on macOS and Windows.
 
 | The agent has | It does not have |
 | --- | --- |
@@ -474,6 +474,58 @@ blanked in what the harness passes on from standard error. Antigravity names no 
 before an agent starts: `jig limits antigravity` says `credential-revoked` when
 the sign-in is missing and `unknown` otherwise. Its result names no reset time.
 
+**The sign-in of OpenCode (and its border with the dispatcher).** A managed
+OpenCode runner serves a provider account through OpenCode 2.x inside the same
+checked isolation:
+
+- **Tool and model.** Install OpenCode with
+  `--tool opencode=<pluginRoot>,<program>`. In a work order, `execution.model`
+  alone names the tool in `<provider>/<model>[#<variant>]` form (for example
+  `opencode-go/glm-5.3` or `openrouter/anthropic/claude-sonnet-4`). Because
+  Claude Code (`claude-*`), Codex (`gpt-*`, `o[0-9]*`, `codex-*`) and
+  Antigravity (`gemini-*`) models never contain `/`, the pattern is disjoint
+  and no second protocol field is needed. When `execution.effort` is set, the
+  harness folds it into `-m <provider>/<model>#<effort>`.
+- **Base address and extra hosts.** `JIG_OPENCODE_BASE_URL` in the harness's
+  environment names the provider's base URL (`https://`, or `http://` only on
+  explicit loopback `127.x.x.x` or `[::1]`, with no credentials, query,
+  fragment, percent escapes or dot segments). Optional `JIG_OPENCODE_HOSTS`
+  lists additional `host:port` pairs separated by commas. The agent reaches
+  only the base URL's host and those listed hosts, and `CONNECT` refuses every
+  other host.
+- **Key file, never seen by the agent.** `JIG_OPENCODE_KEY_FILE` in the
+  harness's environment names an absolute path to a regular file outside every
+  checkout, owned by the harness's user, mode `0600`, not a symlink and with a
+  single hard link; its first line holds the provider's API key. The harness
+  reads the key outside the isolation, verifies from inside that the key file
+  cannot be reached, passes a placeholder key into OpenCode's inline
+  configuration pointing at the local gateway, and injects the real key at the
+  gateway on requests forwarded to `JIG_OPENCODE_BASE_URL` alone without
+  following redirects. As defense in depth, the key value is also blanked on
+  standard error and refused if found in an output file.
+- **Global policy pin and inline settings.** The harness mounts a read-only
+  `XDG_CONFIG_HOME` (`/run/jig/opencode-config`) holding `opencode/opencode.json`
+  in OpenCode 2.x's earliest-loaded global policy layer (so repository
+  `opencode.json` cannot outrank it), with `deny *` followed by
+  `allow <provider>` for `provider.use` (last matching rule wins within a
+  policy list) and denials for plugins and interactive/web tools (`websearch`,
+  `webfetch`, `question`), alongside last-wins `OPENCODE_CONFIG_CONTENT`
+  pinning `providers.<provider>.settings.baseURL` to the local gateway and
+  disabling sharing and updates. `OPENCODE_DISABLE_PROJECT_CONFIG` keeps
+  OpenCode from reading the checkout's own `opencode.json` and `.opencode`,
+  so none of its MCP servers starts.
+- **Limits and refusals.** `jig limits opencode` checks `JIG_OPENCODE_KEY_FILE`
+  (`credential-revoked` when missing or unusable). When `JIG_OPENCODE_BASE_URL`
+  names an OpenCode Go endpoint (`/zen/go/...`), it reads `/zen/go/v1/usage`
+  through the governed outbound transport and answers `ok`, `rate-limited`
+  (with `resetsAtMs`), `credential-revoked` or `unknown`. Any other provider
+  answers `unknown`. Pre-launch checks refuse OpenCode Go orders on
+  `rate-limited` or `credential-revoked`; in-run gateway and OpenCode JSON
+  error refusals map onto `unauthorized` (401 / `provider.auth` / `AuthError`)
+  and `budget-exhausted` (402 / 429 / `provider.quota` / `provider.rate-limit` /
+  `provider.go-limit`, with reset time when named). Token usage sums all
+  `step_finish` events under the model's provider prefix.
+
 **A reached limit.** It is an answer of its own and not a failed attempt. The
 session ends with `worker.refused`, and the reason names the time the limit
 resets when the service named one; Claude Code's result names none.
@@ -482,9 +534,9 @@ day, and `null` for no time.
 
 | Code | What happened |
 | --- | --- |
-| `rate-limited` | The Codex account's limit was reached before the agent started. |
+| `rate-limited` | The account's limit was reached before the agent started (Codex or OpenCode Go). |
 | `budget-exhausted` | The limit was reached while the agent ran. |
-| `credential-revoked` | Codex has no sign-in, or it could not be renewed. No agent started. |
+| `credential-revoked` | No usable sign-in, or it was refused before the agent started. |
 | `unauthorized` | The model's service refused the sign-in while the agent ran. |
 
 Only the usage the subscription includes counts before an agent starts: an

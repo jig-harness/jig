@@ -110,8 +110,14 @@ const isKeptIsolated = (name: string, tool: ToolId): boolean =>
   TOOLS[tool].account.includes(name);
 
 /** What every isolated agent of `tool` gets, with the values it must have. */
-const isolatedFixed = (tool: ToolId): Readonly<Record<string, string>> => ({
+const isolatedFixed = (
+  tool: ToolId,
+  opencodeConfig?: string,
+): Readonly<Record<string, string>> => ({
   ...isolatedTool(tool)?.settings,
+  ...(opencodeConfig === undefined
+    ? {}
+    : { OPENCODE_CONFIG_CONTENT: opencodeConfig }),
   ...ISOLATED_FIXED,
 });
 
@@ -119,21 +125,23 @@ const isolatedFixed = (tool: ToolId): Readonly<Record<string, string>> => ({
 export const isolatedEnv = (
   from: Environment,
   tool: ToolId,
+  opencodeConfig?: string,
 ): Record<string, string> => ({
   ...Object.fromEntries(
     Object.entries(from).flatMap(([name, value]) =>
       value !== undefined && isKeptIsolated(name, tool) ? [[name, value]] : [],
     ),
   ),
-  ...isolatedFixed(tool),
+  ...isolatedFixed(tool, opencodeConfig),
 });
 
 /** What is wrong with `env` as the environment of an isolated agent, or undefined. */
 export function isolatedEnvProblem(
   env: Environment,
   tool: ToolId,
+  opencodeConfig?: string,
 ): string | undefined {
-  const fixed = isolatedFixed(tool);
+  const fixed = isolatedFixed(tool, opencodeConfig);
   const extra = Object.keys(env).find(
     (name) =>
       !isKeptIsolated(name, tool) &&
