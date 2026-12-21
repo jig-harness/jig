@@ -430,3 +430,18 @@ test("the order over all repositories knows every objective", async () => {
     { lane: "tactical", share: 0.5 },
   ]);
 });
+
+test("a week opens with what the last one owed the peripheral lane", async () => {
+  await using hub = await openPriorities(file(REPOSITORY_RECORD));
+  await hub.put(100, { labels: [] });
+  await hub.put(200, { labels: [] });
+  for (const number of [31, 32]) {
+    await hub.put(number, { parent: 100 });
+    await hub.offered();
+    await claim(hub, await hub.feed.poll(null), `lease-${number}`);
+  }
+  expect(hub.overall()?.week.d0).toBe(0);
+  hub.scratch.advance(7 * 86_400_000);
+  // Two starts earned the floor a tenth of a start each, and none repaid it.
+  expect(hub.overall()?.week.d0).toBeCloseTo(0.2);
+});
