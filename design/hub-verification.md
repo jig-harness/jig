@@ -172,10 +172,10 @@ and message delivery, and its examples record the refusal. What remains
 is implementation replay: the [joined gate](../GLOSSARY.md#joined-gate)
 already runs the refused launch against the real partition transaction and
 expects refusal and zero launches. The storage replay of that case stops
-after the refusal, at the next claim, which
-[#3559](https://github.com/jig-harness/jig/issues/3559) owes, so it does
-not show that a fresh request under revision 2 succeeds. The contract
-subject replays the whole case, which is no evidence for a real handler. A
+after the refusal. The recorded case marks the next claim as owed, so
+storage replay has no evidence that a fresh request under revision 2
+succeeds. The [contract subject](../GLOSSARY.md#contract-subject)
+replays the whole case, which is no evidence for a real handler. A
 replay through the server's request handlers is also due.
 
 <details>
@@ -399,8 +399,7 @@ inconclusive runs, and records a run with tool versions, model digests,
 bounds and counterexample traces ([how to run it](../formal/README.md)).
 
 `bun tools/formal/check-hub-replay.ts` replays the same recorded Lean and
-Quint cases through the test-only
-[contract subject](../GLOSSARY.md#contract-subject) and the real SQLite
+Quint cases through the test-only contract subject and the real SQLite
 storage. At each step a layer replays, it compares the decision, the served
 state, what survives a crash and the step's effects, except what that layer
 declares it cannot observe, and it proves that each seeded fault is caught,
