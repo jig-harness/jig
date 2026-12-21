@@ -37,6 +37,11 @@ test("each owner of the repositories has its own token file", () => {
       { tokenFiles: { ...tokenFiles, third: "/private/third" } },
       "an owner without a repository",
     ],
+    // One file would carry one owner's token to the other's repositories.
+    [
+      { tokenFiles: { ...tokenFiles, other: "/private/./sample" } },
+      "two owners with one file",
+    ],
     [
       { tokenFiles, tokenFile: "/private/token" },
       "name tokenFile or tokenFiles",

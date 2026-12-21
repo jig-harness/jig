@@ -2,6 +2,7 @@
 // teams the Hub reads, the registries that bind them, and the files that hold
 // each source's secrets. A problem names the field, never its value.
 import { createPrivateKey, sign } from "node:crypto";
+import { resolve } from "node:path";
 import {
   type ConfiguredRegistry,
   parseRegistryConfiguration,
@@ -150,13 +151,18 @@ function githubOwners(
       ? [{ ownerId, tokenFile: path(tokenFile) }]
       : fail("One tokenFile reads one owner's repositories: name owners");
   }
-  return list(
+  const named = list(
     owners,
     "owners",
     MAX_OWNERS,
     githubOwner,
     ({ ownerId }) => ownerId,
   );
+  // One file would carry one credential for two owners.
+  return new Set(named.map(({ tokenFile }) => resolve(tokenFile))).size ===
+    named.length
+    ? named
+    : fail("Two GitHub owners name the same tokenFile");
 }
 
 /** The file of the owner's credential. An owner without one is refused, and no

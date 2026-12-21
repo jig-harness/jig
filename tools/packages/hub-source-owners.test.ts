@@ -7,6 +7,8 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createScriptedClock } from "../../packages/hub/src/core/__tests__/scripted-clock.ts";
+import type { GithubReader } from "../../packages/hub/src/intake/github-reader.ts";
+import { byOwner } from "../../packages/hub/src/program/source-owners.ts";
 import { connectSources } from "../../packages/hub/src/program/sources.ts";
 import { readSources } from "../../packages/hub/src/program/sources-config.ts";
 import type { RecoveredHubStorage } from "../../packages/hub/src/storage/index.ts";
@@ -259,6 +261,43 @@ describe("two owners in one Hub", () => {
   });
 });
 
+test("a managed base is read only for a repository as it is configured", async () => {
+  const first = {
+    owner: "first-owner",
+    ownerId: "1",
+    name: "sample",
+    repositoryId: "11",
+  };
+  const asked: string[] = [];
+  const reader = (ownerId: string) =>
+    ({
+      base: async () => {
+        asked.push(ownerId);
+        return { ok: true };
+      },
+    }) as unknown as GithubReader;
+  const readers = byOwner(
+    new Map([
+      [first.ownerId, reader(first.ownerId)],
+      [OTHER.ownerId, reader(OTHER.ownerId)],
+    ]),
+    [first, OTHER],
+  );
+  expect(await readers.base(OTHER)).toMatchObject({ ok: true });
+  expect(asked).toEqual([OTHER.ownerId]);
+  // An unknown repository, and a known one under another owner.
+  for (const repository of [
+    { ...OTHER, repositoryId: "5555" },
+    { ...OTHER, ownerId: first.ownerId },
+    { ...OTHER, owner: first.owner },
+  ])
+    expect(await readers.base(repository)).toMatchObject({
+      ok: false,
+      failure: { code: "outside-scope" },
+    });
+  expect(asked).toEqual([OTHER.ownerId]);
+});
+
 describe("a configuration of several owners", () => {
   const configOf = (change: (sources: Sources) => unknown) => {
     const cwd = mkdtempSync(join(tmpdir(), "jig-hub-owners-"));
@@ -276,6 +315,24 @@ describe("a configuration of several owners", () => {
       };
     });
     expect(read).toThrow(`No token file for GitHub owner ${OTHER.ownerId}`);
+  });
+
+  test("is refused when two owners name the same token file", () => {
+    const read = configOf((sources) => {
+      const { sources: two } = twoOwners(sources, directories.at(-1) ?? "");
+      const [first] = two.github.owners;
+      return {
+        ...two,
+        github: {
+          ...two.github,
+          owners: two.github.owners.map((owner) => ({
+            ...owner,
+            tokenFile: first?.tokenFile,
+          })),
+        },
+      };
+    });
+    expect(read).toThrow("Two GitHub owners name the same tokenFile");
   });
 
   test("is refused when one tokenFile would read two owners' repositories", () => {

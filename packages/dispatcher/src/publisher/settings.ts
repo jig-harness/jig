@@ -7,7 +7,7 @@ import {
   openSync,
   readFileSync,
 } from "node:fs";
-import { isAbsolute } from "node:path";
+import { isAbsolute, resolve } from "node:path";
 import {
   endsWithin,
   LAST_USE_MS,
@@ -93,6 +93,9 @@ function tokenFilesOf(
   if (missing !== undefined) return fail(`tokenFiles: no file for ${missing}`);
   if (Object.keys(files).some((owner) => !owners.includes(owner)))
     return fail("tokenFiles: an owner without a repository");
+  const paths = Object.values(files as Record<string, string>);
+  if (new Set(paths.map((file) => resolve(file))).size !== paths.length)
+    return fail("tokenFiles: two owners with one file");
   return files as Record<string, string>;
 }
 

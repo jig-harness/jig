@@ -7,6 +7,7 @@ import type {
   GithubReader,
   GithubRepository,
 } from "../intake/github-reader.ts";
+import { unread } from "../intake/read.ts";
 import { scopeNamespace, targetNamespace } from "../intake/targets.ts";
 import {
   ownerTokenFile,
@@ -79,6 +80,9 @@ export function byOwner(
     all.find((reader) => reader.subjectOf(partition, namespace)) ?? first;
   const ofRepository = (repositoryId: string) =>
     readers.get(ownerOf.get(repositoryId) ?? "") ?? first;
+  const configured = new Map(
+    repositories.map((repository) => [repository.repositoryId, repository]),
+  );
   return {
     subjectOf: (partition, namespace) =>
       readerOf(partition, namespace).subjectOf(partition, namespace),
@@ -94,8 +98,17 @@ export function byOwner(
       ),
     openIssues: (repositoryId, cursor, signal) =>
       ofRepository(repositoryId).openIssues(repositoryId, cursor, signal),
-    base: (repository, signal) =>
-      ofRepository(repository.repositoryId).base(repository, signal),
+    // Only a configured repository, under its own owner, is read, and with
+    // that owner's token.
+    base: async (repository, signal) => {
+      const known = configured.get(repository.repositoryId);
+      const reader = readers.get(known?.ownerId ?? "");
+      return reader &&
+        known?.ownerId === repository.ownerId &&
+        known.owner.toLowerCase() === repository.owner.toLowerCase()
+        ? await reader.base(repository, signal)
+        : unread("outside-scope");
+    },
   };
 }
 

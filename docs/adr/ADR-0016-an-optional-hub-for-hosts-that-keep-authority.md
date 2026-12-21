@@ -399,9 +399,9 @@ the sweep and the alarms, and Effect stays declined.
 - One public path, a tunnel or a platform route to keep, and webhook
   secrets to hold and rotate.
 - One forge identity (a GitHub App, installed on each GitHub owner the hub
-  serves) with read access to every enrolled repository, with no repository contents but the changed code that
-  pull-request diffs and patches expose, and one tracker application,
-  kept in one place under an OS user of the hub's own.
+  serves) with read access to every enrolled repository, its contents
+  included ([control-plane.md](../../design/control-plane.md)), and one
+  tracker application, kept in one place under an OS user of the hub's own.
 - A person runs the hub: its setup, upgrades before its hosts, daily
   backups of what cannot be rebuilt, yearly rotation of its secrets, and a
   stated recovery after a compromise, in which every host enrolls again.

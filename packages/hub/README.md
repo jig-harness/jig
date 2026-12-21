@@ -684,8 +684,8 @@ fine-grained token or an App installation belongs to one owner. Name them in
 
 Each push, pull request and comment uses the token of its repository's owner,
 and the publisher opens no other owner's file for it. Settings with an owner
-that has no file, a file for an owner with no repository, or one `tokenFile`
-for several owners are refused, and the dispatcher does not start.
+that has no file, two owners with one file, a file for an owner with no
+repository, or one `tokenFile` for several owners are refused, and the dispatcher does not start.
 
 ### Send dashboard merges from this host
 
@@ -1288,7 +1288,11 @@ the Hub reads only the other.
   so give its token read access to `.jig-hub-authority` as well. A request for
   one owner's repository or registry carries only that owner's token, and
   each owner has its own breaker and budget, so one owner's outage or spent
-  hour holds none of the other's reads. A configuration with a repository or
+  hour holds none of the other's reads. An owner's reads and its registry
+  reads both count against that owner's GitHub limit (5,000 an hour or more
+  for an installation): the registry's budget of 4,500 is a ceiling, not a
+  share, so keep `callsPerHour` well inside what registry reads leave. Two
+  owners may not name the same file. A configuration with a repository or
   a named registry of an owner that has no entry is refused at startup, naming
   the owner's ID. One `tokenFile` serves the repositories of one owner only.
   Up to 20 owners. A webhook delivery about a repository of an owner that is
@@ -1402,7 +1406,10 @@ Set it up as root, on the machine that runs the Hub and the dispatcher:
    installation. For the repositories of several owners, install the App on
    each owner and list one entry per installation, each with its own files,
    in `"installations": [{ "installationId": …, "tokens": [ … ] }]` in place of
-   `installationId` and `tokens`. A file belongs to one installation:
+   `installationId` and `tokens`. A file belongs to one installation. Files
+   are renewed one after another, and one that meets a slow GitHub or a held
+   lock can take 45 seconds, so with more than six files raise
+   `TimeoutStartSec` below to a minute for each:
 
    ```json
    {
