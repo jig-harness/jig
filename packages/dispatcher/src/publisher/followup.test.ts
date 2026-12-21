@@ -237,9 +237,12 @@ test("the agent's text notifies nobody, links nowhere else and hides nothing", a
     },
     { ...ITEM, action: "comment", comment: text },
   ]);
-  const [filed, comment] = writes as { title?: string; body: string }[];
+  const [filed, comment] = writes as readonly {
+    title?: string;
+    body: string;
+  }[];
   expect(filed?.title).not.toMatch(/@\w|\n/);
-  for (const { body } of [filed, comment] as { body: string }[]) {
+  for (const { body } of [filed, comment] as readonly { body: string }[]) {
     const [said = ""] = body.split(
       /\n\n(?:Left over from|<!-- jig:followup [0-9a-f]{32})/,
     );
