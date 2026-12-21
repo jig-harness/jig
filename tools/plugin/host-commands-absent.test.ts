@@ -69,10 +69,10 @@ function retiredLauncherReferences(
   for (const [, shellRoot, path] of paths) {
     if (
       path !== undefined &&
-      (path === pluginRelative ||
-        (shellRoot === undefined &&
-          /^\.{1,2}\//.test(path) &&
-          resolve(dirname(file), path) === target))
+      (shellRoot === undefined
+        ? path === pluginRelative ||
+          (/^\.{1,2}\//.test(path) && resolve(dirname(file), path) === target)
+        : join(plugin, path) === target)
     ) {
       found.push(path);
     }
@@ -83,6 +83,7 @@ function retiredLauncherReferences(
 test.each([
   "runtime/launcher.ts",
   'bun "$PLUGIN_DIR/runtime/launcher.ts"',
+  'bun "$PLUGIN_DIR/./runtime/launcher.ts"',
   `bun "\${PLUGIN_DIR}/runtime/launcher.ts"`,
   "plugin/runtime/launcher.ts",
   'import "./launcher.ts"',
@@ -97,6 +98,7 @@ test.each([
 test.each([
   "runtime/launcher.ts.bak",
   'bun "$PLUGIN_DIR/other/runtime/launcher.ts"',
+  'bun "$PLUGIN_DIR/./launcher.ts"',
   'import "../other/launcher.ts"',
 ])("the retired launcher matcher allows %s", (text) => {
   const file = join(plugin, "runtime", "example.ts");
