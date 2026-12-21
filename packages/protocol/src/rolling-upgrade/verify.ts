@@ -104,10 +104,12 @@ const REQUIRED_EVIDENCE = [
 
 /** Whether a host of any kind gets another dispatcher. */
 const changesDispatcher = (from: TransitionStep, to: TransitionStep) =>
-  from.hosts.some((host) => {
-    const moved = hostAt(to, host);
-    return moved !== undefined && moved.dispatcher !== host.dispatcher;
-  });
+  from.hosts.some((host) => hostAt(to, host)?.dispatcher !== host.dispatcher);
+
+/** Whether a kind of host has nowhere to go, or comes from nowhere. A tool or a
+ * poller is added to a host, or taken away, outside of a rollout. */
+const losesHost = (one: TransitionStep, other: TransitionStep) =>
+  one.hosts.some((host) => !hostAt(other, host));
 
 /** Whether an edge asks for what it changes: another Hub takes a handover, with
  * the hosts left as they are, and another dispatcher takes a drained host. */
@@ -120,6 +122,8 @@ function moveProblem(
     return requiresHubHandover
       ? "asks for a Hub handover and changes no Hub"
       : "changes the Hub without a handover";
+  if (losesHost(from, to) || losesHost(to, from))
+    return "does not lead each kind of host to one of the same kind";
   if (
     requiresHubHandover &&
     canonicalDigest(from.hosts) !== canonicalDigest(to.hosts)

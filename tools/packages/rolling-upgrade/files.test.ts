@@ -332,6 +332,19 @@ test("an edge asks for the drain or the handover that it needs", () => {
       edges: edges.map((edge) => ({ ...edge, requiresDrain })),
     });
   expect(swap(true)).toBe("ok");
+  // A host without the poller cannot go on, or appears on the way. Every edge
+  // asks for a drain here, so only that is wrong.
+  for (const alone of [["tools"], steps.slice(0, -1).map(({ step }) => step)])
+    expect(
+      checked({
+        steps: steps.map((step) =>
+          alone.includes(step.step)
+            ? { ...step, hosts: step.hosts.slice(0, 1) }
+            : step,
+        ),
+        edges: edges.map((edge) => ({ ...edge, requiresDrain: true })),
+      }),
+    ).toBe(none);
   expect(swap(false)).toBe(none);
   expect(edited("writer", { requiresHubHandover: false })).toBe(none);
   expect(edited("harness", { requiresHubHandover: true })).toBe(none);
