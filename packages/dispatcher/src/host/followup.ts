@@ -48,11 +48,15 @@ function commentOf({ user, body, created_at: at }: Json): Comment {
   };
 }
 
-/** Throw `IssueIneligible` when `labels` carry a configured hold label. */
+/** Throw `IssueIneligible` when `labels` carry a configured hold label. The
+ * labels of a merged pull request that stands for its own issue are left alone,
+ * as on every merged pull request. */
 function requireUnheld(
   labels: readonly string[],
   holdLabels: readonly string[],
+  isMergedPull = false,
 ) {
+  if (isMergedPull) return;
   const hold = matchedHoldLabel(labels, holdLabels);
   if (hold) throw new IssueIneligible(`The issue has the label ${hold}`);
 }
@@ -136,15 +140,14 @@ async function read(
     : issueOfBranch(branch);
   if (merged !== true || merge !== mergeSha || !itemId)
     throw new ProgramFailed("The forge does not show the merge of the offer");
-  // A pull request taken over without an issue is its own issue; its labels
-  // after the merge are left alone, as on every merged pull request.
+  // A pull request taken over without an issue is its own issue.
   const itself = takenOver && itemId === String(prNumber);
   const {
     issue,
     labels,
     comments: counted,
   } = await readIssue(gh, repo, itemId, limits, itself);
-  if (!itself) requireUnheld(labels, holdLabels);
+  requireUnheld(labels, holdLabels, itself);
   const mergedAt = Temporal.Instant.from(text(pull.merged_at));
   // The last page may hold only a few of them, so the one before it counts too.
   const last = Math.max(1, Math.ceil(counted / COMMENTS));

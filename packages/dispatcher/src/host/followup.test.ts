@@ -24,6 +24,8 @@ async function read(
     readonly issueState?: string;
     readonly holdLabels?: readonly string[];
     readonly requests?: string[];
+    /** A pull request taken over without an issue: it is its own issue. */
+    readonly asOwnIssue?: boolean;
   } = {},
 ) {
   const comments = Array.from({ length: count }, (_, at) => ({
@@ -57,6 +59,13 @@ async function read(
       (page - 1) * 49,
       page * 49,
     );
+  if (options.asOwnIssue)
+    answers["issues/41"] = {
+      ...(answers["issues/12"] as object),
+      number: 41,
+      pull_request: {},
+      labels: options.pullLabels ?? [],
+    };
   const gh = join(scratch, "gh");
   const reqFile = join(scratch, "requests.log");
   writeFileSync(reqFile, "");
@@ -77,6 +86,9 @@ console.log(JSON.stringify(answers[path] ?? []));
     prNumber: 41,
     mergeSha: MERGE,
     owedArms: ["tracker"],
+    ...(options.asOwnIssue
+      ? { takenOver: true, issueWorkId: "issue:github.com:1001:41" }
+      : {}),
   } as unknown as FollowupTarget;
   const limits = { signal: AbortSignal.timeout(20_000), timeoutMs: 20_000 };
   try {
@@ -116,6 +128,15 @@ test("a follow-up still runs when only the merged pull request carries jig:hold"
   });
   expect(pr?.prNumber).toBe(41);
   expect(tracker?.itemId).toBe("12");
+});
+
+test("a taken-over pull request that is its own issue still follows up with jig:hold after its merge", async () => {
+  const { pr, tracker } = await read(1, AT, {
+    pullLabels: [{ name: "jig:hold" }],
+    asOwnIssue: true,
+  });
+  expect(pr?.prNumber).toBe(41);
+  expect(tracker?.itemId).toBe("41");
 });
 
 test("a follow-up refuses a held GitHub issue before reading comments or filed issues", async () => {
