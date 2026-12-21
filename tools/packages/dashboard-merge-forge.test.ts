@@ -126,7 +126,7 @@ test("the dedicated App merges under rulesets it cannot bypass, and under nothin
   let rules: object = [];
   let rulesets: Record<string, object> = {};
   const asked: string[] = [];
-  let contexts: object[] = [];
+  let classic: object | undefined = { checks: [] };
   let query = "";
   const request = async (url: string, init?: RequestInit) => {
     const path = url.slice(origin.length);
@@ -142,6 +142,8 @@ test("the dedicated App merges under rulesets it cannot bypass, and under nothin
       return rulesets[id]
         ? Response.json({ id: Number(id), ...rulesets[id] })
         : Response.json({}, { status: 404 });
+    if (path.endsWith("/branches/main"))
+      return Response.json({ protection: { required_status_checks: classic } });
     // This App has no access to Administration.
     if (path.endsWith("/protection")) return Response.json({}, { status: 403 });
     query = String(init?.body);
@@ -150,15 +152,7 @@ test("the dedicated App merges under rulesets it cannot bypass, and under nothin
         repository: {
           databaseId: 1001,
           nameWithOwner: target.repo,
-          pullRequest: {
-            ...fixturePull(),
-            headRef: {
-              target: {
-                oid: target.headSha,
-                statusCheckRollup: { contexts: { ...empty, nodes: contexts } },
-              },
-            },
-          },
+          pullRequest: fixturePull(),
         },
       },
     });
@@ -194,26 +188,31 @@ test("the dedicated App merges under rulesets it cannot bypass, and under nothin
   expect(await kind([checks], { 6: held })).toBe("waiting");
   expect(await kind([], {})).toBe("waiting");
   expect(await kind({ message: "Forbidden" }, {})).toBe("waiting");
-  // A required check that no ruleset names is held by classic protection only,
-  // whose bypasses this App can't read.
-  const named = (...names: string[]) => ({
+  // A check that classic protection requires must be in a ruleset too, from the
+  // same App, also when it has not reported yet.
+  const named = (...required: object[]) => ({
     ...checks,
-    parameters: {
-      required_status_checks: names.map((context) => ({ context })),
-    },
+    parameters: { required_status_checks: required },
   });
-  contexts = [
-    { name: "gates", isRequired: true },
-    { context: "review", isRequired: true },
-    { name: "extra", isRequired: false },
-  ];
+  const gates = { context: "gates", integration_id: 1 };
   const known = { 5: held, 6: held };
-  expect(await kind([pullRequest], known)).toBe("waiting");
-  expect(await kind([pullRequest, named("gates")], known)).toBe("waiting");
-  expect(await kind([pullRequest, named("gates", "review")], known)).toBe(
-    "ready",
-  );
-  contexts = [];
+  classic = {
+    checks: [
+      { context: "gates", app_id: 1 },
+      { context: "review", app_id: null },
+    ],
+  };
+  for (const [rule, kindOf] of [
+    [checks, "waiting"],
+    [named(gates), "waiting"],
+    [named({ context: "gates" }, { context: "review" }), "waiting"],
+    [named({ ...gates, integration_id: 2 }, { context: "review" }), "waiting"],
+    [named(gates, { context: "review", integration_id: 3 }), "ready"],
+  ] as const)
+    expect(await kind([pullRequest, rule], known)).toBe(kindOf);
+  classic = undefined;
+  expect(await kind([pullRequest, named(gates)], known)).toBe("waiting");
+  classic = { checks: [] };
   const page = Array.from({ length: 100 }, () => pullRequest);
   expect(await kind(page, { 5: held })).toBe("waiting");
 });

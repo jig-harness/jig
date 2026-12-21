@@ -63,6 +63,10 @@ function standInForge() {
       });
     if (path.endsWith("/rules/branches/main"))
       return Response.json([{ type: "pull_request", ruleset_id: 5 }]);
+    if (path.endsWith("/branches/main"))
+      return Response.json({
+        protection: { required_status_checks: { checks: [] } },
+      });
     if (path.endsWith("/rulesets/5"))
       return Response.json({
         id: 5,
@@ -255,6 +259,7 @@ const EVERY_CALL = [
   "GET repositories",
   "GET main",
   "GET 5",
+  "GET main",
   "POST graphql",
 ];
 const READ_AFTER = ["PUT merge", "GET 7", `GET ${MERGED}`];
