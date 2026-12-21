@@ -158,6 +158,8 @@ export function attemptUsage(
       const answers: PassedAnswer[] = [];
       const run: Run = { meter: meterFor(tool, model, answers), answers };
       runs.push(run);
+      // What an earlier run left is no longer the whole.
+      save();
       return {
         write(chunk) {
           if (run.meter.write(chunk)) save();
