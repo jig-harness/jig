@@ -16,7 +16,11 @@ import { blockingControls } from "./controls-in-force.ts";
 import { holdsWork } from "./lapse.ts";
 import { madeEffect, matchesOpeningBase, opensPull } from "./publication.ts";
 import { pullJudgment, readinessFacts } from "./pull-readiness.ts";
-import { earlierLineHold, takeoverOfWork } from "./pull-takeover.ts";
+import {
+  earlierLineHold,
+  type Takeover,
+  takeoverOfWork,
+} from "./pull-takeover.ts";
 import { canonicalJson, parseStoredJson } from "./records.ts";
 import { sourceItemOperations } from "./source-items.ts";
 import type { SourceItemView } from "./source-model.ts";
@@ -70,8 +74,8 @@ function answeredPoints(
 
 /** The work behind this pull request, and the branches it was opened or taken
  * over with. */
-function openings(db: Queries, workId: string) {
-  const taken = takeoverOfWork(db, workId);
+function openings(db: Queries, workId: string, assumed?: Takeover) {
+  const taken = takeoverOfWork(db, workId) ?? assumed;
   if (taken) return [{ ...taken, work_id: taken.issue }];
   return db.all<{
     work_id: string;
@@ -118,8 +122,9 @@ function managedComparison(
   db: Queries,
   workId: string,
   { partition, item: target }: { partition: string; item: string },
+  assumed?: Takeover,
 ) {
-  const [opening, ...others] = openings(db, workId);
+  const [opening, ...others] = openings(db, workId, assumed);
   const item = sourceItemOperations(db).sourceItem(partition, target);
   const { prNumber, headSha, baseSha } = item ?? {};
   if (!opening || others.length || !item || !prNumber || !headSha || !baseSha)
@@ -135,11 +140,16 @@ function managedComparison(
 }
 
 /** Where the rounds of a pull request stand, or undefined when it is not one
- * that this Hub looks after. */
-export function roundState(db: Queries, workId: string, nowMs: number) {
+ * that this Hub looks after. With `assumed`, as if it had been taken over. */
+export function roundState(
+  db: Queries,
+  workId: string,
+  nowMs: number,
+  assumed?: Takeover,
+) {
   const ref = sourceItemOf(workId);
   if (!ref || !workId.startsWith("pull:")) return undefined;
-  const managed = managedComparison(db, workId, ref);
+  const managed = managedComparison(db, workId, ref, assumed);
   if (!managed) return undefined;
   const { item, pull, origin } = managed;
   const { headSha } = pull;

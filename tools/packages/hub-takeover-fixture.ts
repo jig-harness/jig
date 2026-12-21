@@ -40,7 +40,7 @@ export interface Shown {
 const PAGE = 100;
 
 export function show(
-  reads: Reads,
+  reads: Pick<Reads, "answer">,
   { comments = [], labels = [], check = "SUCCESS", head, more }: Shown,
 ) {
   const oid = head ?? HEAD;

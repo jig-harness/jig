@@ -467,6 +467,9 @@ export async function openSources(
         text: "ci:\n  required_checks: [gates]\n",
         isTruncated: false,
       };
+      // What the Hub reads before it knows that it looks after it.
+      answers.JigPull = () =>
+        repositoryAnswer({ pullRequest: pullData(read()) });
       answers.JigPullReadiness = () => {
         const pull = pullData(read());
         return repositoryAnswer({

@@ -21,6 +21,7 @@ import { createDispatch } from "./dispatch.ts";
 import { checked, diagnostic, Refusal } from "./failure.ts";
 import { FAILURE_EVENT } from "./failure-fields.ts";
 import { takeTurns } from "./issue-offers.ts";
+import { startAdoptions } from "./adoptions.ts";
 import { startFollowups } from "./followups.ts";
 import { startLapses } from "./lapses.ts";
 import { startMeasurementUpkeep } from "./measurement-upkeep.ts";
@@ -364,6 +365,11 @@ async function serve(
   };
   // Ends the held polls before the listeners wait for their requests.
   using _feed = feed;
+  const takeOver = createTakeOver({
+    storage: authority,
+    clock,
+    source: issueSource,
+  });
   await using _administration = await openAdministration(
     {
       databasePath: storage.databasePath,
@@ -382,11 +388,7 @@ async function serve(
         inTurn,
         source: issueSource,
       }),
-      takeOver: createTakeOver({
-        storage: authority,
-        clock,
-        source: issueSource,
-      }),
+      takeOver,
     },
     () =>
       logger.log({
@@ -408,6 +410,27 @@ async function serve(
       logger.log({ level: "error", event: "hub.defect", fields: { phase } }),
   });
   await using _pickups = startPickups(offering("pickups"));
+  await using _adoptions = startAdoptions({
+    storage: authority,
+    clock,
+    source: issueSource,
+    takeOver,
+    onAnswer: (workId, refused) =>
+      logger.log({
+        level: refused ? "warn" : "info",
+        event: refused ? "hub.pull-not-taken-over" : "hub.pull-taken-over",
+        fields: {
+          workId,
+          ...(refused ? { reason: refused.code, detail: refused.message } : {}),
+        },
+      }),
+    onDefect: () =>
+      logger.log({
+        level: "error",
+        event: "hub.defect",
+        fields: { phase: "adoptions" },
+      }),
+  });
   await using _rounds = startRounds(offering("rounds"));
   await using _followups = startFollowups(offering("followups"));
   await using _lapses = startLapses({
