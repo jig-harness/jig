@@ -621,6 +621,65 @@ describe("a runner that cannot work", () => {
     utimesSync(tokenFile, 3, 3);
     expect(revoked.isUsable(antigravity)).toBe(false);
   });
+
+  test("isolates OpenCode key file and baseUrl, skips on limit or revoked key, and recovers when key changes", async () => {
+    const keyFile = join(scratch, "opencode.key");
+    writeFileSync(keyFile, "test-opencode-key\n");
+    const opencode = {
+      ...RUNNER,
+      name: "oc",
+      kind: "opencode",
+      model: "example-provider/model-1",
+      baseUrl: "https://provider.example/v1",
+      signIn: keyFile,
+    } as unknown as Runner;
+    const claude: Runner = { ...RUNNER, name: "claude", kind: "claude" };
+    const makeRunners = (said: string) =>
+      openRunners({
+        config: { harness: harness(said), runners: [opencode, codex, claude] },
+        unitSignIn: {
+          [CLAUDE_SIGN_IN]: "of-the-unit",
+          CODEX_HOME: codexHome,
+          JIG_OPENCODE_KEY_FILE: join(scratch, "unit-oc.key"),
+          JIG_OPENCODE_BASE_URL: "https://unit.example/v1",
+        },
+        clock,
+        log: () => undefined,
+        changed: () => undefined,
+      });
+
+    const okRunners = makeRunners(limits("ok", null));
+    const ocEnv = await okRunners.ready(opencode, signal);
+    expect(ocEnv).toEqual({
+      JIG_OPENCODE_KEY_FILE: keyFile,
+      JIG_OPENCODE_BASE_URL: "https://provider.example/v1",
+    });
+    expect(ocEnv).not.toHaveProperty(CLAUDE_SIGN_IN);
+    expect(ocEnv).not.toHaveProperty("CODEX_HOME");
+
+    const claudeEnv = await okRunners.ready(claude, signal);
+    expect(claudeEnv).toEqual({ [CLAUDE_SIGN_IN]: "of-the-unit" });
+    expect(claudeEnv).not.toHaveProperty("JIG_OPENCODE_KEY_FILE");
+    expect(claudeEnv).not.toHaveProperty("JIG_OPENCODE_BASE_URL");
+
+    const unknownRunners = makeRunners(limits("unknown", null));
+    expect(await unknownRunners.ready(opencode, signal)).toEqual({
+      JIG_OPENCODE_KEY_FILE: keyFile,
+      JIG_OPENCODE_BASE_URL: "https://provider.example/v1",
+    });
+
+    const untilMs = nowMs + 600_000;
+    const limited = makeRunners(limits("rate-limited", untilMs));
+    expect(await limited.ready(opencode, signal)).toBeUndefined();
+    utimesSync(keyFile, 2, 2);
+    expect(limited.isUsable(opencode)).toBe(false);
+
+    const revoked = makeRunners(limits("credential-revoked", null));
+    expect(await revoked.ready(opencode, signal)).toBeUndefined();
+    expect(revoked.isUsable(opencode)).toBe(false);
+    utimesSync(keyFile, 3, 3);
+    expect(revoked.isUsable(opencode)).toBe(true);
+  });
 });
 
 describe("a configuration", () => {
@@ -683,6 +742,146 @@ describe("a configuration", () => {
     expect(
       parseHostConfig({ ...others, runners: [agyRunner] }).runners,
     ).toEqual([agyRunner]);
+  });
+
+  test("reads opencode runners and picks opencode in execution-only form", () => {
+    const { execution, ...others } = config;
+    const ocRunner = {
+      name: "oc-primary",
+      kind: "opencode",
+      model: "example-provider/vendor/model-1#high",
+      baseUrl: "https://provider.example/v1",
+      procedure: "do-item",
+      minutes: 45,
+      slots: 2,
+      signIn: "/srv/jig/opencode/key",
+    };
+    expect(parseHostConfig({ ...others, runners: [ocRunner] }).runners).toEqual(
+      [ocRunner],
+    );
+    const execOc = { ...execution, model: "example-provider/model-1" };
+    expect(parseHostConfig({ ...others, execution: execOc })).toMatchObject({
+      runners: [{ name: "opencode", kind: "opencode", slots: 1, ...execOc }],
+      limit: 1,
+    });
+  });
+
+  test.each<[string, object, string]>([
+    [
+      "a model without provider on opencode",
+      {
+        runners: [
+          {
+            ...RUNNER,
+            name: "oc",
+            kind: "opencode",
+            model: "claude-sonnet-5-5",
+            baseUrl: "https://provider.example/v1",
+            signIn: "/srv/jig/opencode/key",
+          },
+        ],
+      },
+      "model",
+    ],
+    [
+      "missing baseUrl on opencode",
+      {
+        runners: [
+          {
+            ...RUNNER,
+            name: "oc",
+            kind: "opencode",
+            model: "example-provider/model-1",
+            signIn: "/srv/jig/opencode/key",
+          },
+        ],
+      },
+      "baseUrl",
+    ],
+    [
+      "an http baseUrl on opencode",
+      {
+        runners: [
+          {
+            ...RUNNER,
+            name: "oc",
+            kind: "opencode",
+            model: "example-provider/model-1",
+            baseUrl: "http://provider.example/v1",
+            signIn: "/srv/jig/opencode/key",
+          },
+        ],
+      },
+      "baseUrl",
+    ],
+    [
+      "a baseUrl with query on opencode",
+      {
+        runners: [
+          {
+            ...RUNNER,
+            name: "oc",
+            kind: "opencode",
+            model: "example-provider/model-1",
+            baseUrl: "https://provider.example/v1?x=1",
+            signIn: "/srv/jig/opencode/key",
+          },
+        ],
+      },
+      "baseUrl",
+    ],
+    [
+      "a baseUrl with credentials on opencode",
+      {
+        runners: [
+          {
+            ...RUNNER,
+            name: "oc",
+            kind: "opencode",
+            model: "example-provider/model-1",
+            baseUrl: "https://user:pass@provider.example/v1",
+            signIn: "/srv/jig/opencode/key",
+          },
+        ],
+      },
+      "baseUrl",
+    ],
+    [
+      "missing signIn on opencode",
+      {
+        runners: [
+          {
+            ...RUNNER,
+            name: "oc",
+            kind: "opencode",
+            model: "example-provider/model-1",
+            baseUrl: "https://provider.example/v1",
+          },
+        ],
+      },
+      "signIn",
+    ],
+    [
+      "relative signIn on opencode",
+      {
+        runners: [
+          {
+            ...RUNNER,
+            name: "oc",
+            kind: "opencode",
+            model: "example-provider/model-1",
+            baseUrl: "https://provider.example/v1",
+            signIn: "opencode/key",
+          },
+        ],
+      },
+      "signIn",
+    ],
+  ])("refuses opencode %s naming the setting", (_what, edit, setting) => {
+    const { execution: _, ...others } = config;
+    expect(() => parseHostConfig({ ...others, ...edit })).toThrow(
+      new RegExp(`\\b${setting}\\b`, "i"),
+    );
   });
 
   test.each<[string, object, string]>([

@@ -16,6 +16,8 @@ const KINDS = {
   claude: /^claude-[a-z0-9.-]{1,64}$/,
   codex: /^(?:gpt-|o[0-9]|codex-)[a-z0-9.-]{0,64}$/,
   antigravity: /^gemini-[a-z0-9.-]{1,64}$/,
+  opencode:
+    /^[a-z][a-z0-9-]{0,63}\/[A-Za-z0-9._:+-]+(?:\/[A-Za-z0-9._:+-]+)*(?:#[A-Za-z0-9._:+-]+)?$/,
 } as const;
 const ANTIGRAVITY_FORBIDDEN_PROCEDURES = new Set([
   "resolve-conflicts",
@@ -42,9 +44,12 @@ export interface Runner {
   /** How long one attempt may take. */
   readonly minutes: number;
   readonly slots: number;
-  /** Where its sign-in is: a private file for Claude Code, and a directory for
-   * Codex and Antigravity. Without one, it gets the sign-in that the unit names. */
+  /** Where its sign-in is: a private file for Claude Code or OpenCode, and a
+   * directory for Codex and Antigravity. Without one, it gets the sign-in that
+   * the unit names. */
   readonly signIn?: string;
+  /** The provider's HTTPS base address for an OpenCode runner. */
+  readonly baseUrl?: string;
 }
 
 export interface HostConfig {
@@ -198,8 +203,41 @@ function checkAntigravity(procedure: string, signIn?: string) {
     );
 }
 
+function readBaseUrl(from: Fields): string {
+  const raw = from.baseUrl;
+  if (typeof raw !== "string" || raw === "" || raw !== raw.trim())
+    throw invalid('"baseUrl" is a plain https address');
+  for (const ch of raw) {
+    const code = ch.codePointAt(0) ?? 0;
+    if (code <= 0x20 || code === 0x7f || ch === "\\")
+      throw invalid('"baseUrl" is a plain https address');
+  }
+  if (!URL.canParse(raw)) throw invalid('"baseUrl" is not a valid URL');
+  const url = new URL(raw);
+  if (url.protocol !== "https:")
+    throw invalid('"baseUrl" must be an https address');
+  if (url.username !== "" || url.password !== "")
+    throw invalid('"baseUrl" must not carry credentials');
+  if (url.search !== "" || url.hash !== "" || /[?#]/.test(raw))
+    throw invalid('"baseUrl" must not carry a query or fragment');
+  const written = /^https:\/\/([^/?#\\]+)(\/[^?#\\]*)?$/i.exec(raw);
+  if (
+    written === null ||
+    written[1]?.startsWith("@") ||
+    written[1]?.startsWith(":@")
+  )
+    throw invalid('"baseUrl" is not a plain https URL');
+  const pathname = written[2] ?? "";
+  if (
+    /%/.test(pathname) ||
+    pathname.split("/").some((part) => part === "." || part === "..")
+  )
+    throw invalid('"baseUrl" must not carry percent escapes or dot segments');
+  return raw;
+}
+
 function readRunner(value: unknown): Runner {
-  const allowed = ["name", "kind", "slots", "signIn", ...EXECUTION];
+  const allowed = ["name", "kind", "slots", "signIn", "baseUrl", ...EXECUTION];
   const runner = fields(value, "A runner", allowed);
   const { kind } = runner;
   if (!isKind(kind))
@@ -207,8 +245,13 @@ function readRunner(value: unknown): Runner {
   const execution = readExecution(runner);
   if (!KINDS[kind].test(execution.model))
     throw invalid(`"model" (${execution.model}) is not a model of ${kind}`);
+  if (kind !== "opencode" && runner.baseUrl !== undefined)
+    throw invalid(`"baseUrl" is not supported for ${kind}`);
+  const baseUrl = kind === "opencode" ? readBaseUrl(runner) : undefined;
   const signIn =
-    runner.signIn === undefined ? undefined : path(runner, "signIn");
+    kind === "opencode" || runner.signIn !== undefined
+      ? path(runner, "signIn")
+      : undefined;
   if (kind === "antigravity") checkAntigravity(execution.procedure, signIn);
   return {
     name: text(
@@ -221,8 +264,11 @@ function readRunner(value: unknown): Runner {
     slots: count(runner, "slots", MOST_SLOTS),
     ...execution,
     ...(signIn === undefined ? {} : { signIn }),
+    ...(baseUrl === undefined ? {} : { baseUrl }),
   };
 }
+
+const EXECUTION_KINDS = ["codex", "antigravity", "opencode"] as const;
 
 /** The runners and the limit. `execution` alone is one slot, choosing the kind
  * from its model. */
@@ -231,11 +277,9 @@ function readRunners(config: Fields): Pick<HostConfig, "runners" | "limit"> {
   if (listed === undefined) {
     if (limit !== undefined) throw invalid('"limit" belongs to "runners"');
     const only = readExecution(fields(execution, "execution", EXECUTION));
-    const kind: Kind = KINDS.codex.test(only.model)
-      ? "codex"
-      : KINDS.antigravity.test(only.model)
-        ? "antigravity"
-        : "claude";
+    const kind: Kind =
+      EXECUTION_KINDS.find((candidate) => KINDS[candidate].test(only.model)) ??
+      "claude";
     if (kind === "antigravity") checkAntigravity(only.procedure);
     return {
       runners: [{ name: kind, kind, slots: 1, ...only }],

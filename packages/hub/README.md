@@ -651,9 +651,10 @@ agent, with a number of slots:
 | Field | What it says |
 | --- | --- |
 | `name` | What the journal and Work call the runner. |
-| `kind` | The agent's program: `claude`, `codex` or `antigravity`. |
-| `model`, `effort`, `procedure`, `minutes` | As in `execution`. `effort` may be left out. The model must be one of the kind. An `antigravity` runner takes pickup and review procedures only. |
-| `signIn` | Where the runner's sign-in is, as an absolute path. For `claude`, a private file like `agent.env`; without it, `agent.env` itself. For `codex`, the directory of a sign-in made for this host alone, never your own `~/.codex`; without it, `CODEX_HOME` of the dispatcher's environment. For `antigravity`, a `0700` directory of the host's own where `agy login` ran (never your own home); without it, `JIG_ANTIGRAVITY_HOME` of the dispatcher's environment. |
+| `kind` | The agent's program: `claude`, `codex`, `antigravity` or `opencode`. |
+| `model`, `effort`, `procedure`, `minutes` | As in `execution`. `effort` may be left out. The model must be one of the kind (`<provider>/<model>` for `opencode`). An `antigravity` runner takes pickup and review procedures only. |
+| `baseUrl` | The provider's HTTPS base address (required for `opencode`, refused for `codex` and `antigravity`). Passed to that runner's harness alone. |
+| `signIn` | Where the runner's sign-in is, as an absolute path. For `claude`, a private file like `agent.env`; without it, `agent.env` itself. For `codex`, the directory of a sign-in made for this host alone, never your own `~/.codex`; without it, `CODEX_HOME` of the dispatcher's environment. For `antigravity`, a `0700` directory of the host's own where `agy login` ran (never your own home); without it, `JIG_ANTIGRAVITY_HOME` of the dispatcher's environment. For `opencode`, a required `0600` key file outside checkouts whose first line holds the provider's API key, passed as `JIG_OPENCODE_KEY_FILE`. |
 | `slots` | How many agents of this runner may run at once. All runners together have at most 200. |
 | `limit` | How many attempts the host holds at once, all runners together. Without it, the sum of the slots. |
 

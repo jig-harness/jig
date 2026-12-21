@@ -133,6 +133,7 @@ const ISOLATED_MODELS: readonly RegExp[] = [
   /^claude-[a-z0-9.-]{1,64}$/,
   /^(?:gpt-|o[0-9]|codex-)[a-z0-9.-]{0,64}$/,
   /^gemini-[a-z0-9.-]{1,64}$/,
+  /^[a-z][a-z0-9-]{0,63}\/[A-Za-z0-9._:+-]+(?:\/[A-Za-z0-9._:+-]+)*(?:#[A-Za-z0-9._:+-]+)?$/,
 ];
 const isIsolated = ({ target }: Effect): boolean =>
   "model" in target &&

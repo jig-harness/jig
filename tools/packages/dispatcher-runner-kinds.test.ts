@@ -147,4 +147,100 @@ describe("dispatcher runner kinds", () => {
     },
     SLOW,
   );
+
+  test(
+    "opencode runs one attempt end to end with isolated key/baseUrl and skips when limited or revoked",
+    async () => {
+      await using world = await openExecutionHost(suite, "oc-loop");
+      const keyFile = world.path("opencode.key");
+      writeFileSync(keyFile, "opencode-test-key\n", { mode: 0o600 });
+      const claudeFile = world.path("claude.env");
+      writeFileSync(claudeFile, "CLAUDE_CODE_OAUTH_TOKEN=claude-only-secret\n");
+      const wrapper = installStandIn(world, {
+        limits: {
+          opencode: { state: "ok", reason: "usage remaining" },
+          claude: { state: "unknown", reason: "no profile scope" },
+        },
+      });
+      world.configure(
+        { program: wrapper },
+        {
+          runners: [
+            {
+              name: "oc",
+              kind: "opencode",
+              model: "example-provider/model-1",
+              baseUrl: "https://provider.example/v1",
+              procedure: "do-item",
+              minutes: 15,
+              slots: 1,
+              signIn: keyFile,
+            },
+            {
+              name: "claude",
+              kind: "claude",
+              model: "claude-sonnet-5-5",
+              procedure: "do-item",
+              minutes: 15,
+              slots: 1,
+              signIn: claudeFile,
+            },
+          ],
+        },
+      );
+      const loop = world.start({
+        CLAUDE_CODE_OAUTH_TOKEN: "unit-claude-secret",
+        CODEX_HOME: world.path("unit-codex"),
+        JIG_ANTIGRAVITY_HOME: world.path("unit-agy"),
+        JIG_OPENCODE_KEY_FILE: world.path("unit-oc.key"),
+        JIG_OPENCODE_BASE_URL: "https://unit.example/v1",
+      });
+      await loop.event("following");
+      await world.offer({ item: 41, offerId: hex("3") });
+      expect(await loop.event("released")).toMatchObject({
+        workId: workIdOf(41),
+        reason: "completed",
+      });
+      const orders = readHarnessCalls(world).filter((c) => c.call === "order");
+      expect(orders).toHaveLength(1);
+      expect(orders[0]?.model).toBe("example-provider/model-1");
+      expect(orders[0]?.env).toEqual({
+        JIG_OPENCODE_KEY_FILE: keyFile,
+        JIG_OPENCODE_BASE_URL: "https://provider.example/v1",
+      });
+
+      writeFileSync(
+        world.path("runner-kind-plan.json"),
+        JSON.stringify({
+          limits: {
+            opencode: {
+              state: "rate-limited",
+              resetsAtMs: world.clock.now() + 600_000,
+              reason: "window spent",
+            },
+            claude: { state: "unknown", reason: "no profile scope" },
+          },
+        }),
+      );
+      await world.offer({ item: 42, offerId: hex("4") });
+      expect(await loop.event("runner-skipped")).toMatchObject({
+        runner: "oc",
+        why: "limit",
+      });
+      await eventually(
+        "second order finished on claude",
+        () =>
+          readHarnessCalls(world).filter((c) => c.call === "order").length ===
+          2,
+      );
+      const allOrders = readHarnessCalls(world).filter(
+        (c) => c.call === "order",
+      );
+      expect(allOrders[1]?.model).toBe("claude-sonnet-5-5");
+      expect(allOrders[1]?.env).toEqual({
+        CLAUDE_CODE_OAUTH_TOKEN: "claude-only-secret",
+      });
+    },
+    SLOW,
+  );
 });

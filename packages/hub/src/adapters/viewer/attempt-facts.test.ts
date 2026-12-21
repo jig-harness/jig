@@ -48,3 +48,10 @@ test("names Antigravity for gemini models", () => {
     "Repairing: round 5 of 5 (Antigravity, gemini-4-neon-high) is running; its lease ends at 1970-01-01T00:01:00Z.",
   ]);
 });
+
+test("names OpenCode for provider/model slugs", () => {
+  const work = round("example-provider/model-1");
+  expect(attemptText(work, 0, true)).toEqual([
+    "Repairing: round 5 of 5 (OpenCode, example-provider/model-1) is running; its lease ends at 1970-01-01T00:01:00Z.",
+  ]);
+});

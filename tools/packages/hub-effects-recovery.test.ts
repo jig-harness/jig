@@ -728,6 +728,19 @@ test("an Antigravity gemini launch settles after a service restart without a reb
   expect(await launchStays(on, geminiLaunch)).toBe(false);
 });
 
+test("an OpenCode provider/model launch settles after a service restart without a reboot", async () => {
+  await using on = await attemptOnHub({ realTime: true });
+  const opencodeLaunch = {
+    ...isolated,
+    target: { ...isolated.target, model: "example-provider/model-1" },
+  };
+  on.machine.service("run-1");
+  await killAt(on, opencodeLaunch, "after sending");
+  await on.host.restart();
+  on.machine.service("run-2");
+  expect(await launchStays(on, opencodeLaunch)).toBe(false);
+});
+
 for (const arrived of [true, false])
   test(`a fence that ${arrived ? "arrived without an answer" : "never arrived"} before another restart settles the launch after it`, async () => {
     await using on = await attemptOnHub({ realTime: true });

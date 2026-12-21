@@ -25,12 +25,16 @@ const ANTIGRAVITY_TOKEN = join(
   "antigravity-cli",
   "antigravity-oauth-token",
 );
+const OPENCODE_KEY_FILE = "JIG_OPENCODE_KEY_FILE";
+const OPENCODE_BASE_URL = "JIG_OPENCODE_BASE_URL";
 /** Sign-in variables taken out of the host process's environment at start so
  * only the matching runner's harness receives each one. */
 export const SIGN_IN_VARS = [
   CLAUDE_SIGN_IN,
   CODEX_HOME,
   ANTIGRAVITY_HOME,
+  OPENCODE_KEY_FILE,
+  OPENCODE_BASE_URL,
 ] as const;
 
 type Env = Readonly<Record<string, string>>;
@@ -65,6 +69,10 @@ function signInFile(
       signIn ?? unitSignIn[ANTIGRAVITY_HOME] ?? process.env[ANTIGRAVITY_HOME];
     return home && join(home, ANTIGRAVITY_TOKEN);
   }
+  if (kind === "opencode")
+    return (
+      signIn ?? unitSignIn[OPENCODE_KEY_FILE] ?? process.env[OPENCODE_KEY_FILE]
+    );
   return signIn;
 }
 
@@ -187,6 +195,14 @@ export function openRunners(options: RunnersOptions) {
     if (kind === "antigravity") {
       const home = signIn ?? unitSignIn[ANTIGRAVITY_HOME];
       return home ? { [ANTIGRAVITY_HOME]: home } : {};
+    }
+    if (kind === "opencode") {
+      const keyFile = signIn ?? unitSignIn[OPENCODE_KEY_FILE];
+      const baseUrl = runner.baseUrl ?? unitSignIn[OPENCODE_BASE_URL];
+      return {
+        ...(keyFile ? { [OPENCODE_KEY_FILE]: keyFile } : {}),
+        ...(baseUrl ? { [OPENCODE_BASE_URL]: baseUrl } : {}),
+      };
     }
     if (!signIn) {
       const token = unitSignIn[CLAUDE_SIGN_IN];
