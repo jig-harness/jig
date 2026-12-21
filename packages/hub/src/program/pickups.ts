@@ -3,7 +3,10 @@
 // pickup label, offers each eligible one to a host that may take it, and keeps
 // why each of the others waits. Nothing else starts an evaluation.
 import type { HubClock } from "../core/clock.ts";
-import { evaluateEligibility } from "../core/eligibility/index.ts";
+import {
+  type EligibilityResult,
+  evaluateEligibility,
+} from "../core/eligibility/index.ts";
 import type { GithubRepository, ManagedBase } from "../intake/index.ts";
 import type { PickupWork, RecoveredHubStorage } from "../storage/index.ts";
 import { type HostChoices, hostChoice } from "./host-choice.ts";
@@ -128,6 +131,38 @@ export function createPickups(options: PickupOptions) {
     return bases;
   }
 
+  /** Offer one eligible issue to a host. Answers undefined when no host may
+   * take it now, else whether the offer was recorded. A slot frees, or a host
+   * comes back, without a decision of the Hub, so the caller tries again. */
+  async function offerIssue(
+    choice: HostChoices,
+    issue: PickupWork["issues"][number],
+    base: ManagedBase,
+    wait: EligibilityResult["nextWaits"][string] | undefined,
+  ): Promise<boolean | undefined> {
+    const { repository, number, ...own } = names.resolve(issue.item.item);
+    const repo = repoName(repository);
+    const { host } = choice.pick(repo);
+    if (!host) return undefined;
+    const { ok } = await inTurn(() =>
+      storage.offerWork({
+        ...pickupTerms(own, host, {
+          offerId: random(16).toString("hex"),
+          watermark: issue.watermark,
+          repo,
+          number,
+          ...base,
+        }),
+        evaluated: {
+          generation: issue.evaluation,
+          ...(wait ? { wait } : {}),
+        },
+      }),
+    );
+    if (ok) choice.took(host.hostId);
+    return ok;
+  }
+
   /** Look again, evaluate, and record what came of it. Answers when stored
    * time alone can change the outcome, and whether a step failed. */
   async function decide(
@@ -145,7 +180,7 @@ export function createPickups(options: PickupOptions) {
       const { workId, target } = offer;
       const issue = issues.get(workId);
       if (!issue || target.targetKind !== "pickup") continue;
-      const { repository, number, ...own } = names.resolve(issue.item.item);
+      const { repository } = names.resolve(issue.item.item);
       const base = answers.bases.get(repository);
       if (typeof base !== "object" || target.baseSha === UNREAD_BASE) {
         waiting.push(withoutBase(offer));
@@ -153,31 +188,14 @@ export function createPickups(options: PickupOptions) {
         failed = true;
         continue;
       }
-      const { host } = choice.pick(repoName(repository));
-      if (!host) {
-        // A slot frees, or a host comes back, without a decision of the Hub.
-        waiting.push(withoutHost(offer));
-        failed = true;
-        continue;
-      }
-      const wait = result.nextWaits[workId];
-      const { ok } = await inTurn(() =>
-        storage.offerWork({
-          ...pickupTerms(own, host, {
-            offerId: random(16).toString("hex"),
-            watermark: issue.watermark,
-            repo: repoName(repository),
-            number,
-            ...base,
-          }),
-          evaluated: {
-            generation: issue.evaluation,
-            ...(wait ? { wait } : {}),
-          },
-        }),
+      const ok = await offerIssue(
+        choice,
+        issue,
+        base,
+        result.nextWaits[workId],
       );
-      offered.push(workId);
-      if (ok) choice.took(host.hostId);
+      if (ok === undefined) waiting.push(withoutHost(offer));
+      else offered.push(workId);
       failed ||= !ok;
     }
     const kept = waiting.flatMap((item) => {
