@@ -39,6 +39,7 @@ async function offerRounds(
     if (!due.length) continue;
     const bound = await source.scope.check(
       repositorySubject(source, repository),
+      true,
     );
     if (bound.kind !== "served") continue;
     for (const workId of due)
