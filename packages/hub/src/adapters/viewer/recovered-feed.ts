@@ -419,6 +419,10 @@ export function createRecoveredFeed({
         true,
         allowIcons,
       );
+    // `keep` reads every row itself, so rows that need pages are only counted.
+    const { total } = storage.openWorkItems(within(access, query), 0);
+    if (total > MAX_ROWS) return tooMany();
+    if (total > limit) return undefined;
     const built = build(access, query);
     if (!built) return tooMany();
     const { rows, position } = built;
