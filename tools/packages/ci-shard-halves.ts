@@ -147,7 +147,29 @@ export function planPackageHalves(
     halves[half].push(task.batch);
     seconds[half] += task.seconds;
   }
-  return halves;
+  return [groupWholeFiles(halves[0]), groupWholeFiles(halves[1])];
+}
+
+function groupWholeFiles(
+  batches: readonly PackageTestBatch[],
+): PackageTestBatch[] {
+  const whole = new Map<ShardPhase["kind"], PackageTestBatch>();
+  const split = batches.filter((batch) => batch.selection);
+  for (const batch of batches) {
+    if (batch.selection) continue;
+    const group = whole.get(batch.kind);
+    whole.set(
+      batch.kind,
+      group
+        ? {
+            kind: batch.kind,
+            files: [...group.files, ...batch.files],
+            requiredCases: { ...group.requiredCases, ...batch.requiredCases },
+          }
+        : batch,
+    );
+  }
+  return [...split, ...whole.values()];
 }
 
 export function validatePackageHalves(
@@ -155,8 +177,12 @@ export function validatePackageHalves(
   halves: readonly (readonly PackageTestBatch[])[],
 ): string[] {
   const problems: string[] = [];
-  const expected = new Set(phases.flatMap((phase) => phase.files));
-  for (const file of expected) {
+  const expected = new Map(
+    phases.flatMap((phase) =>
+      phase.files.map((file) => [file, phase] as const),
+    ),
+  );
+  for (const [file, phase] of expected) {
     const byHalf = halves.map((half) =>
       half.filter((batch) => batch.files.includes(file)),
     );
@@ -169,6 +195,12 @@ export function validatePackageHalves(
       problems.push(
         `${file}: package halves do not cover the file exactly once`,
       );
+    for (const batch of runs) {
+      if (!preservesPhase(file, phase, batch))
+        problems.push(
+          `${file}: the package half changed its phase or required cases`,
+        );
+    }
   }
   for (const file of halves.flat().flatMap((batch) => batch.files)) {
     if (!expected.has(file))
@@ -189,5 +221,25 @@ function validBatchCoverage(runs: readonly PackageTestBatch[]): boolean {
     first.include !== second.include &&
     first.names.length === second.names.length &&
     first.names.every((name, index) => name === second.names[index])
+  );
+}
+
+function preservesPhase(
+  file: string,
+  phase: ShardPhase,
+  batch: PackageTestBatch,
+): boolean {
+  if (phase.kind !== batch.kind) return false;
+  const original = phase.requiredCases?.[file] ?? [];
+  const selection = batch.selection;
+  const required = selection?.include ? selection.names : original;
+  const pattern = selection && packageCasePattern(selection);
+  const expected = pattern
+    ? required.filter((name) => pattern.test(name))
+    : required;
+  const actual = batch.requiredCases?.[file] ?? [];
+  return (
+    expected.length === actual.length &&
+    expected.every((name, index) => name === actual[index])
   );
 }

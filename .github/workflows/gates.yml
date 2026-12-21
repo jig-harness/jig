@@ -649,6 +649,7 @@ jobs:
       # agent. The runner's user has no login session, so lingering keeps a
       # service manager running.
       - &hub-agents
+        id: hub-agents
         name: Allow the dispatcher's unit and isolated agents
         if: ${{ !cancelled() && steps.hub-postgres.outcome == 'success' }}
         run: |
@@ -662,6 +663,7 @@ jobs:
             echo "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus"
           } >> "$GITHUB_ENV"
       - name: Run both halves of this shard on PostgreSQL
+        id: package-tests
         if: ${{ !cancelled() && steps.hub-postgres.outcome == 'success' }}
         env:
           PACKAGE_SHARD: ${{ matrix.shard }}
