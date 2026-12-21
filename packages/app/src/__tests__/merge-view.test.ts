@@ -185,7 +185,7 @@ test("what is ready is suggested in order, and the rest is tracked below", async
     [...(first?.querySelectorAll(".sr-only") ?? [])].map(
       ({ textContent }) => textContent,
     ),
-  ).toEqual([" priority"]);
+  ).toEqual(["example/", " priority"]);
   expect(first?.querySelector(".merge-lines")?.textContent).toBe("30 lines");
   // No Hub reports waiting pickups or risk, so no column stands for them.
   expect(list.root.querySelector(".table-head")?.textContent).toBe(

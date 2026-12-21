@@ -12,6 +12,7 @@ import {
   mergeStatus,
 } from "./merge-evidence.ts";
 import { prose } from "./prose.ts";
+import { repoIcon, repoName } from "./repo.ts";
 
 export function recordId(row: ViewerRowUpdate): string {
   return (
@@ -72,12 +73,33 @@ export function priorityName(priority: number | null | undefined) {
   return ranks[(priority ?? 0) - 1];
 }
 
+/** The sign and name of a priority, or its sign alone where room is short. */
+export function priorityMark(
+  priority: number | null | undefined,
+  named = true,
+): HTMLElement | undefined {
+  const [glyph, label] = priorityName(priority) ?? [];
+  if (!glyph || !label) return undefined;
+  const sign = h("span", "", glyph);
+  sign.setAttribute("aria-hidden", "true");
+  const node = h(
+    "span",
+    `record-priority ${label.toLowerCase()}`,
+    sign,
+    named && ` ${label}`,
+    h("span", "sr-only", named ? " priority" : `${label} priority`),
+  );
+  if (!named) node.title = `${label} priority`;
+  return node;
+}
+
 /** The line under a title in a list: the repository, and the record's pages. */
 export function recordIdentity(row: ViewerRowUpdate): HTMLElement {
   return h(
     "div",
     "record-identity",
-    h("span", "", `${row.repoId} ·`),
+    repoName(row.repoId, true),
+    "·",
     ...recordLinks(row).map(({ text, url }) => {
       const page = sourceLink(text, url);
       // A repainted line must not take focus from its links.
@@ -429,6 +451,7 @@ export function linkedRecords(row: ViewerRowUpdate): HTMLElement {
         h(
           "li",
           "",
+          repoIcon(pull.repoId),
           sourceLink(`${pull.repoId} #${pull.prNumber}`, pull.url),
           pull.title && h("span", "", pull.title),
           h("span", "tag", words(pull.linkSource)),

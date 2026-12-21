@@ -164,6 +164,7 @@ function mountRelay(
   let state = viewer.state;
   let content: { root?: HTMLElement; dispose(): void } | undefined;
   let refresh: () => void;
+  let pickEpic = () => false;
   let defaultSelection: string | undefined;
   let pickLabel: string | undefined;
 
@@ -200,7 +201,8 @@ function mountRelay(
       grid.replaceChildren(list.root, detail.root);
       return;
     }
-    const activity = new Activity(viewer);
+    const activity = new Activity(viewer, letters);
+    pickEpic = () => activity.pickEpic();
     refresh = () => {
       activity.update(state);
       list.update(state, route.workId, opensFirst());
@@ -216,6 +218,7 @@ function mountRelay(
 
   function rebuild() {
     content?.dispose();
+    pickEpic = () => false;
     detail.dispose();
     defaultSelection = undefined;
     pickLabel = undefined;
@@ -387,6 +390,7 @@ function mountRelay(
       find: () => {
         if (!find.hidden) palette.open();
       },
+      pickEpic: () => pickEpic(),
     },
     letters,
     signal,

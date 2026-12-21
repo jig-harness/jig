@@ -8,6 +8,8 @@ type IssueFacts = {
   issueKey: string;
   workId: string;
   title: string | undefined;
+  /** Known for an issue with a row of its own. */
+  row: ViewerRowUpdate | undefined;
   workflowState: WorkflowState | undefined;
   closedAtMs: number | null | undefined;
   /** What the Hub does with it. Unknown for an issue only a link names. */
@@ -46,6 +48,7 @@ export function collectIssues(
           issueKey: row.issueKey,
           workId: row.workId,
           title: row.title,
+          row,
           workflowState: row.workflowState,
           closedAtMs: row.closedAtMs,
           state: row.state,
@@ -142,6 +145,7 @@ function addLinked(
       issueKey: linked.issueKey,
       workId: row.workId,
       title: linked.title,
+      row: undefined,
       workflowState: linked.workflowState,
       closedAtMs: linked.closedAtMs,
       state: undefined,

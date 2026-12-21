@@ -17,6 +17,7 @@ export type Shortcut =
   | "help"
   | "search"
   | "goto"
+  | "epic"
   | "next"
   | "previous"
   | "escape"
@@ -43,6 +44,7 @@ const letters: Readonly<Record<string, Shortcut>> = {
   "/": "search",
   j: "next",
   k: "previous",
+  e: "epic",
 };
 
 function ignored(event: Key, target: HTMLElement | null): boolean {

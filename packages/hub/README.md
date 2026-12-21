@@ -1175,8 +1175,10 @@ head as it was, the Hub offers no more and [Work](#follow-the-work) says that a
 person takes over. A round counts once it was claimed, also when its host
 stopped. A commit that someone else pushes lifts the second limit.
 
-A round replies and leaves the threads open. It also resolves the threads it
-fixed in each repository that `resolveThreads` in `publisher.json` names:
+In repositories named by `resolveThreads` in `publisher.json`, the publisher
+resolves a thread when the round reports it as fixed, the fix is on the branch,
+and the round has replied. A thread that was only answered, declined, or left
+for a person stays open.
 
 ```json
 {
