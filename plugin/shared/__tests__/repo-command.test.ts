@@ -401,6 +401,24 @@ describe("the branch the work merges into", () => {
     expect(out.failure.reason).toContain("names the base next");
   });
 
+  it("refreshes routing even when the clone tracks only the integration branch", async () => {
+    const dir = clone("do_item:\n  preflight_command: check-stale\n");
+    remoteBranch(dir, "next", "do_item:\n  preflight_command: check-next\n");
+    git(
+      dir,
+      "config",
+      "remote.origin.fetch",
+      "+refs/heads/next:refs/remotes/origin/next",
+    );
+    writeFileSync(
+      join(dir, ".config", "jig.yaml"),
+      "repository:\n  base_branch: next\n",
+    );
+    git(dir, "commit", "-qam", "route new work to next");
+
+    expect(await read(dir)).toEqual({ ok: true, value: "check-next" });
+  });
+
   it("tells a base with no configuration file from one that does not exist", async () => {
     const dir = clone(null);
     git(dir, "branch", "next");

@@ -425,7 +425,8 @@ async function branchConfig(
       "fetch",
       "--quiet",
       remote,
-      fresh ? `+${source}:refs/remotes/${ref}` : source,
+      // A clone's fetch refspec may track only other branches.
+      `+${source}:refs/remotes/${ref}`,
     ],
     readOptions(),
   );
