@@ -2,9 +2,14 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { TEST_ARGS } from "../../../scripts/test.ts";
 import {
+  buildWithinDeadlineRetrying,
   cachedSingleFileProgram,
   clearSingleFileProgramCache,
+  PROGRAM_BUILD_ATTEMPTS,
+  PROGRAM_BUILD_TIMEOUT_MS,
+  ProgramBuildTimeout,
   requireFreshModule,
   withinProgramBuildDeadline,
 } from "./terminal-states-ts-service.ts";
@@ -88,6 +93,73 @@ describe("cachedSingleFileProgram", () => {
         1,
       ),
     ).rejects.toThrow("TypeScript program build timed out after 1ms");
+  });
+});
+
+describe("buildWithinDeadlineRetrying", () => {
+  const never = (): Promise<never> =>
+    new Promise<never>(() => {
+      // Intentionally never settles: the deadline owns completion.
+    });
+
+  test("every attempt at a wedged server fits inside one test's timeout", () => {
+    const testTimeoutMs = Number(TEST_ARGS[TEST_ARGS.indexOf("--timeout") + 1]);
+    expect(testTimeoutMs).toBeGreaterThan(0);
+    expect(PROGRAM_BUILD_TIMEOUT_MS * PROGRAM_BUILD_ATTEMPTS).toBeLessThan(
+      testTimeoutMs,
+    );
+  });
+
+  test("abandons a server that outlives the deadline and succeeds on a fresh attempt", async () => {
+    let attempts = 0;
+    let abandoned = 0;
+    const result = await buildWithinDeadlineRetrying(
+      () => (++attempts === 1 ? never() : Promise.resolve({ ok: true })),
+      () => {
+        abandoned += 1;
+      },
+      1,
+      2,
+    );
+    expect(result).toEqual({ ok: true });
+    expect([attempts, abandoned]).toEqual([2, 1]);
+  });
+
+  test("gives up after the last attempt times out", async () => {
+    let attempts = 0;
+    let abandoned = 0;
+    const outcome = buildWithinDeadlineRetrying(
+      () => {
+        attempts += 1;
+        return never();
+      },
+      () => {
+        abandoned += 1;
+      },
+      1,
+      2,
+    );
+    await expect(outcome).rejects.toBeInstanceOf(ProgramBuildTimeout);
+    expect([attempts, abandoned]).toEqual([2, 2]);
+  });
+
+  test("does not retry a build that fails for another reason", async () => {
+    let attempts = 0;
+    let abandoned = 0;
+    await expect(
+      buildWithinDeadlineRetrying(
+        async () => {
+          attempts += 1;
+          throw new Error("not a timeout");
+        },
+        () => {
+          abandoned += 1;
+        },
+        1_000,
+        2,
+      ),
+    ).rejects.toThrow("not a timeout");
+    expect([attempts, abandoned]).toEqual([1, 0]);
   });
 });
 

@@ -100,11 +100,21 @@ const VIRTUAL_ROOT = "/terminal-states-consistency";
 
 let service: TypeScriptService | undefined;
 let programCount = 0;
-const PROGRAM_BUILD_TIMEOUT_MS = 120_000;
+/** One build takes tens of milliseconds; a build still running after this
+ * long is a wedged server, not a slow one. Two attempts at this bound fit
+ * inside the suite's 30 s test timeout, so a wedged server fails over to a
+ * fresh one within the test that met it instead of holding the serialized
+ * queue past the timeouts of every test queued behind it. */
+export const PROGRAM_BUILD_TIMEOUT_MS = 12_000;
+/** Attempts per program: the first, then one on a fresh server. */
+export const PROGRAM_BUILD_ATTEMPTS = 2;
 /** Programs are built one at a time: each one opens and then closes its own
  * project on the shared server, and an overlapping build would read a
  * snapshot another build is still changing. */
 let programQueue: Promise<unknown> = Promise.resolve();
+
+/** A compiler-service request that outlived its deadline. */
+export class ProgramBuildTimeout extends Error {}
 
 /** Bounds one compiler-service request so a wedged server cannot hold the
  * serialized queue and its cache entry forever. */
@@ -116,7 +126,9 @@ export function withinProgramBuildDeadline<T>(
     const timeout = setTimeout(
       () =>
         reject(
-          new Error(`TypeScript program build timed out after ${timeoutMs}ms`),
+          new ProgramBuildTimeout(
+            `TypeScript program build timed out after ${timeoutMs}ms`,
+          ),
         ),
       timeoutMs,
     );
@@ -131,6 +143,34 @@ export function withinProgramBuildDeadline<T>(
       },
     );
   });
+}
+
+/** Runs `build` within the deadline; when an attempt times out, `abandon`
+ * drops the server it was waiting on and the next attempt starts over, up
+ * to `attempts` in all. Any other failure is final. */
+export async function buildWithinDeadlineRetrying<T>(
+  build: () => Promise<T>,
+  abandon: () => void,
+  timeoutMs = PROGRAM_BUILD_TIMEOUT_MS,
+  attempts = PROGRAM_BUILD_ATTEMPTS,
+): Promise<T> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await withinProgramBuildDeadline(build(), timeoutMs);
+    } catch (error) {
+      if (!(error instanceof ProgramBuildTimeout)) throw error;
+      abandon();
+      if (attempt >= attempts) throw error;
+    }
+  }
+}
+
+/** Drops the current server and stops its process, so a wedged one neither
+ * serves the next build nor keeps spending the shard's CPU. */
+function abandonTypeScriptService(): void {
+  const wedged = service;
+  service = undefined;
+  void wedged?.api.close().catch(() => undefined);
 }
 
 function typeScriptService(): TypeScriptService {
@@ -186,16 +226,16 @@ export function createSingleFileProgram(
   source: string,
 ): Promise<{ checker: FileChecker; sourceFile: ts.SourceFile }> {
   return cachedSingleFileProgram(fileName, source, () => {
-    const queued = programQueue.then(() =>
-      buildSingleFileProgram(fileName, source),
+    const build = programQueue.then(() =>
+      buildWithinDeadlineRetrying(
+        () => buildSingleFileProgram(fileName, source),
+        abandonTypeScriptService,
+      ),
     );
-    const build = withinProgramBuildDeadline(queued);
     programQueue = build.catch(() => undefined);
-    void build.catch(() => {
-      // A timed-out request may still be alive in its old virtual filesystem.
-      // Drop that service reference so the next queued build gets a fresh one.
-      if (service !== undefined) service = undefined;
-    });
+    // A failed build may leave the server mid-request: the next queued build
+    // gets a fresh one.
+    void build.catch(abandonTypeScriptService);
     return build;
   });
 }
