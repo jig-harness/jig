@@ -6,6 +6,7 @@ import type { Forge } from "./first-run-forge.ts";
 
 interface Written {
   readonly body: string;
+  readonly html_url?: string;
   readonly created_at: string;
   updated_at: string;
 }
@@ -39,6 +40,7 @@ export function openTracker(forge: Forge, repo: string) {
       body,
       state: "open",
       repository_url: `https://api.github.com/repos/${repo}`,
+      html_url: `https://github.com/${repo}/issues/${number}`,
       labels: [],
       created_at: at,
       updated_at: at,
@@ -48,6 +50,7 @@ export function openTracker(forge: Forge, repo: string) {
     return issue;
   }
 
+  const reopenings = new Map<number, object[]>();
   const state = {
     /** What happens after a comment is there and before the forge says so. */
     afterComment: (() => undefined) as () => Promise<void> | void,
@@ -55,6 +58,7 @@ export function openTracker(forge: Forge, repo: string) {
     writes: 0,
     /** What the description of every pull request says. */
     pullText: "Why.",
+    followupThreads: undefined as object | undefined,
   };
 
   function shownPull(number: number) {
@@ -89,7 +93,12 @@ export function openTracker(forge: Forge, repo: string) {
       issue.state = "closed";
       return Response.json(issue);
     }
-    const comment = { body: String(body), created_at: at, updated_at: at };
+    const comment = {
+      body: String(body),
+      created_at: at,
+      updated_at: at,
+      html_url: `${issue.html_url}#issuecomment-${state.writes}`,
+    };
     comments.get(issue.number)?.push(comment);
     await state.afterComment();
     return Response.json(comment, { status: 201 });
@@ -103,6 +112,8 @@ export function openTracker(forge: Forge, repo: string) {
     if (number && !issue) return Response.json({}, { status: 404 });
     if (request.method !== "GET") return await write(request, issue);
     if (!issue) return Response.json(issues.toReversed());
+    if (part === "events")
+      return Response.json(reopenings.get(issue.number) ?? []);
     return Response.json(
       part === "comments" ? comments.get(issue.number) : issue,
     );
@@ -117,6 +128,12 @@ export function openTracker(forge: Forge, repo: string) {
       return sha;
     },
     close: (number: number) => ends.set(number, { state: "CLOSED" }),
+    reopen(number: number) {
+      const issue = issues.find((one) => one.number === number);
+      if (!issue) return;
+      Object.assign(issue, { state: "open", state_reason: "reopened" });
+      reopenings.set(number, [{ event: "reopened", created_at: now() }]);
+    },
     comment(number: number, body: string) {
       const at = now();
       comments.get(number)?.push({ body, created_at: at, updated_at: at });
@@ -135,6 +152,7 @@ export function openTracker(forge: Forge, repo: string) {
         baseRefName: pull.base,
         mergeable: "UNKNOWN",
         mergeCommit: end?.state === "MERGED" ? { oid: end.sha } : null,
+        followupThreads: state.followupThreads,
       };
     },
     openPulls: () =>

@@ -1,7 +1,5 @@
-// Scope: what a host may read of the repair round it carries out (OP-HOST-08):
-// the pull request, and exactly the threads and failed checks the round
-// answers. Their texts are not here. The host reads those at the forge by these
-// names, and gives them to its worker as data.
+// Scope: what a host may read for its active round or follow-up (OP-HOST-08).
+// For a follow-up, the Hub reads bounded review evidence of the recorded merge.
 import {
   isWorldReadRequest,
   type WorldReadReply,
@@ -57,9 +55,43 @@ function worldOf(
 export function worldHandlers(
   context: IdentityContext,
 ): Record<"world.read", HubHandler> {
-  const { hub, now } = context;
+  const { hub, now, followupThreads } = context;
+  const snapshot = (
+    message: Parameters<typeof reply>[1],
+    world: Omit<World, "snapshotDigest" | "serverTimeMs">,
+  ) =>
+    reply(context, message, "world.snapshot", {
+      ...world,
+      snapshotDigest: digestBytes(
+        new TextEncoder().encode(canonicalJson(world)),
+      ),
+      serverTimeMs: now(),
+    });
+
+  async function mergedThreads(
+    workId: string,
+    hostId: string,
+    repositories: readonly string[],
+    signal: AbortSignal,
+  ) {
+    const running = hub.runningFollowup(workId, hostId);
+    if (!running) return undefined;
+    const { repo, prNumber, mergeSha, evidenceRevision } = running;
+    if (!repositories.includes(repo)) throw new RequestRefusal("outside-scope");
+    const repositoryId = workId.split(":")[2] ?? "";
+    const threads = await followupThreads?.(
+      repositoryId,
+      prNumber,
+      mergeSha,
+      signal,
+    );
+    const still = hub.runningFollowup(workId, hostId);
+    if (still?.evidenceRevision !== evidenceRevision)
+      throw new RequestRefusal("stale-revision");
+    return { workId, repo, evidenceRevision, ...(threads ? { threads } : {}) };
+  }
   return {
-    "world.read"({ message, principal }) {
+    async "world.read"({ message, principal, signal }) {
       if (!isWorldReadRequest(message))
         throw new RequestRefusal("invalid-request");
       if (principal.kind !== "host") throw new RequestRefusal("unauthorized");
@@ -73,19 +105,20 @@ export function worldHandlers(
         include.some((part) => !["pr", "threads", "ci"].includes(part))
       )
         throw new RequestRefusal("not-found");
+      if (include.length === 1 && include[0] === "threads") {
+        const followup = await mergedThreads(
+          workId,
+          hostId,
+          scope.repositories,
+          signal,
+        );
+        if (followup) return snapshot(message, followup);
+      }
       const running = hub.runningRound(workId, hostId);
       if (!running) throw new RequestRefusal("not-found");
       if (!scope.repositories.includes(running.round.repo))
         throw new RequestRefusal("outside-scope");
-      const world = worldOf(workId, running);
-      const snapshotDigest = digestBytes(
-        new TextEncoder().encode(canonicalJson(world)),
-      );
-      return reply(context, message, "world.snapshot", {
-        ...world,
-        snapshotDigest,
-        serverTimeMs: now(),
-      });
+      return snapshot(message, worldOf(workId, running));
     },
   };
 }

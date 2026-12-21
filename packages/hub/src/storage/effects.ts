@@ -38,6 +38,7 @@ import {
 } from "./connection.ts";
 import { assigned, roundOfAttempt } from "./drive-rounds.ts";
 import {
+  appliedFollowupWrite,
   isTrackerWrite,
   sameTrackerWrite,
   withinFollowup,
@@ -622,6 +623,7 @@ function alreadyAsked(
   successor: boolean,
 ): boolean {
   const { workId, attempt, effectKind, effectDigest, target } = request;
+  if (appliedFollowupWrite(tx, workId, attempt, target)) return true;
   const same =
     successor && isGitPushTarget(target)
       ? sql`effect_kind='git.push'`

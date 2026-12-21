@@ -9,8 +9,9 @@ import {
   readQuery,
   refuse,
   safeInteger,
+  storedInteger,
 } from "./connection.ts";
-import { FOLLOWUP_ARMS, followupState } from "./followup.ts";
+import { FOLLOWUP_ARMS, followupOfAttempt, followupState } from "./followup.ts";
 import {
   announce,
   claimable,
@@ -21,6 +22,7 @@ import {
   openedPullEffect,
   openedPullNumber,
   openingBase,
+  openedPulls,
   opensPullInRepo,
 } from "./publication.ts";
 import {
@@ -143,6 +145,41 @@ export function followupOfferOperations(
   held: HeldSources,
 ) {
   return {
+    /** The merge this host is currently authorized to follow up. */
+    runningFollowup(workId: string, hostId: string) {
+      return readQuery(() => {
+        if (!workId.startsWith("pull:")) return undefined;
+        const ref = sourceItemOf(workId);
+        if (!ref) return undefined;
+        const open = first<{ attempt_no: bigint; evidence_rev: bigint }>(
+          read,
+          sql`SELECT a.attempt_no,w.evidence_rev FROM attempt AS a
+            JOIN work_order AS w ON w.p=a.p AND w.work_id=a.work_id
+            WHERE a.p='work' AND a.work_id=${workId} AND a.host_id=${hostId}
+              AND a.terminal IS NULL AND a.expires_ms>${now()}`,
+        );
+        if (!open) return undefined;
+        const followup = followupOfAttempt(
+          read,
+          workId,
+          Number(open.attempt_no),
+        );
+        const [opened] = openedPulls(read, ref);
+        return (
+          followup &&
+          opened && {
+            ...followup,
+            repo: opened.repoId.toLowerCase(),
+            evidenceRevision: storedInteger(
+              open.evidence_rev,
+              "work_order.evidence_rev",
+              1,
+            ),
+          }
+        );
+      });
+    },
+
     /** The merged pull requests of a repository whose follow-up can be offered. */
     followupsToOffer(forgeId: string, repositoryId: string): readonly string[] {
       return readQuery(() => {

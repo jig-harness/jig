@@ -209,6 +209,24 @@ const HOST_COMMENTS_QUERY = `query JigHostLinearComments($team: String!, $issue:
   }
 }`;
 
+/** Linear lists the newest first. */
+const HOST_HISTORY_QUERY = `query JigHostLinearHistory($team: String!, $issue: ID!) {
+  organization { id }
+  team(id: $team) {
+    id
+    issues(filter: { id: { eq: $issue } }, includeArchived: true, first: 1) {
+      nodes {
+        id
+        state { type }
+        history(first: 50) {
+          nodes { createdAt fromState { type } toState { type } }
+          pageInfo { hasNextPage }
+        }
+      }
+    }
+  }
+}`;
+
 const HOST_USER_QUERY = `query JigHostLinearUser($id: String!) {
   organization { id }
   user(id: $id) { id displayName }
@@ -628,8 +646,33 @@ export function linearClient(
         inTargetState: read.stateId === target.id,
         targetStateName: target.name,
         revision: read.updatedAtMs,
+        url: read.issue.url,
         issueKey: read.issueKey,
       };
+    },
+
+    /** Whether somebody reopened the issue since, and it is still open. When
+     * more has happened since than one page shows, it counts as reopened. */
+    async reopened(teamId: string, itemId: string, sinceMs: number) {
+      const answer = await graphql(HOST_HISTORY_QUERY, {
+        team: teamId,
+        issue: itemId,
+      });
+      const { node } = verifiedTeamNode(answer, teamId, itemId);
+      const isClosed = (state: unknown) =>
+        CLOSED_TYPES.has(str(obj(state).type));
+      if (isClosed(node.state)) return false;
+      const since = nodesOf(node.history).filter(
+        ({ createdAt }) => epochMs(createdAt) >= sinceMs,
+      );
+      return (
+        since.some(
+          ({ fromState, toState }) =>
+            isClosed(fromState) && OPEN_TYPES.has(str(obj(toState).type)),
+        ) ||
+        (since.length === nodesOf(node.history).length &&
+          obj(obj(node.history).pageInfo).hasNextPage === true)
+      );
     },
 
     async observeState(teamId: string, itemId: string, targetState: string) {
@@ -702,7 +745,17 @@ export function linearClient(
       const isMarked = (c: { id: string; body: string }) =>
         c.id === id || c.body.includes(mark);
       const firstHit = read.comments.find(isMarked);
-      if (firstHit) return firstHit.updatedAtMs;
+      const receipt = ({
+        id,
+        updatedAtMs,
+      }: {
+        id: string;
+        updatedAtMs: number;
+      }) => ({
+        revision: updatedAtMs,
+        ...(read.issue.url ? { url: `${read.issue.url}#comment-${id}` } : {}),
+      });
+      if (firstHit) return receipt(firstHit);
       let page = read.commentsPageInfo;
       const seenCursors = new Set<string>();
       for (let count = 1; page.hasNextPage; count += 1) {
@@ -717,7 +770,7 @@ export function linearClient(
         seenCursors.add(page.endCursor);
         const next = await nextCommentPage(teamId, itemId, page.endCursor);
         const hit = next.raw.find(isMarked);
-        if (hit) return hit.updatedAtMs;
+        if (hit) return receipt(hit);
         page = next.pageInfo;
       }
       return undefined;
@@ -730,13 +783,17 @@ export function linearClient(
       mark: string,
     ): Promise<Written> {
       // Confirm org & team scope before posting.
-      await readIssue(teamId, itemId, { openOnly: false });
-      return await mutate(
+      const { issue } = await readIssue(teamId, itemId, { openOnly: false });
+      const id = commentIdOf(mark);
+      const result = await mutate(
         COMMENT_MUTATION,
-        { id: commentIdOf(mark), issueId: itemId, body },
+        { id, issueId: itemId, body },
         "commentCreate",
         "comment",
       );
+      return "revision" in result && issue.url
+        ? { ...result, url: `${issue.url}#comment-${id}` }
+        : result;
     },
   };
 }

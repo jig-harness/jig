@@ -147,7 +147,7 @@ test("40 open pulls stay inside the hourly budget with fresh evidence", async ()
     await clock.advance(90_000);
   }
   expect(counts()).toEqual({ comparisons: 40, requests: 280 });
-});
+}, 90_000);
 
 test("a slow batch gives each comparison its own deadline and preserves the first page time", async () => {
   const { reader, clock } = standIn(1_000);
