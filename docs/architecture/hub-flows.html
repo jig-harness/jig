@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jig · Hub flows</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--mint:#81ffe0;--blue:#8acaff;--edge:#273d50;--muted:#a9bdce;--paper:#0b1824}
+body{margin:0 auto;padding:32px 4vw;max-width:1320px;background:#08111c;color:#f4f9ff;font:16px/1.45 system-ui,sans-serif}
+header,nav,.controls{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header{justify-content:space-between}
+h1,h2{margin:0;letter-spacing:-.035em;line-height:1.16}
+h1{font-size:clamp(24px,3vw,34px)}
+h2{font-size:clamp(23px,3vw,32px);margin-bottom:25px}
+small,footer,output{color:var(--muted);font:13px/1.6 monospace}
+small{color:var(--blue);letter-spacing:.07em}
+nav{margin:24px 0 16px;gap:4px;border-bottom:1px solid var(--edge)}
+a,button{color:var(--muted);text-decoration:none;padding:11px 15px;font:600 15px system-ui;cursor:pointer;background:none;border:0}
+a{border-bottom:3px solid transparent}
+a[aria-current],a:hover{color:var(--mint);border-color:currentColor}
+button{border:1px solid #456075;border-radius:8px;color:#f4f9ff}
+button:hover{background:#203547}
+button:disabled{opacity:.42;cursor:default}
+button:first-child{background:var(--mint);color:#08111c;min-width:100px;border-color:transparent}
+:focus-visible{outline:3px solid #ff9e92;outline-offset:2px}
+section{padding:26px 26px 12px;border-radius:16px;background:var(--paper);border:1px solid var(--edge);margin-bottom:14px}
+.actors,.lane{width:55%;display:flex;align-items:center;position:relative}
+.actors b{width:25%;text-align:center;font-size:clamp(13px,1.4vw,17px);color:var(--blue)}
+.actors b:after{content:'';display:block;margin:10px auto 0;border-radius:50%;width:9px;height:9px;background:currentColor}
+ol{margin:0;padding:0;counter-reset:step}
+li{display:flex;counter-increment:step;--color:var(--mint)}
+li:has(.left){--color:var(--blue)}
+.lane{background:linear-gradient(90deg,transparent calc(50% - .5px),#355269 0 calc(50% + .5px),transparent 0) 0 0/25% 100%}
+.arrow{position:absolute;height:2px;top:61%;background:var(--color)}
+.arrow:after{content:'';position:absolute;right:0;top:-5px;border:6px solid transparent;border-left:10px solid var(--color);border-right:0}
+.left:after{left:0;right:auto;transform:rotate(180deg)}
+.arrow span{position:absolute;bottom:6px;left:50%;transform:translateX(-50%);white-space:nowrap;font-size:14px;font-weight:600;background:var(--paper);color:var(--color);padding:0 4px}
+.detail{width:45%;padding:15px 8px 15px 46px;position:relative;border-top:1px solid var(--edge);color:#dbe8f2;font-size:15px}
+.detail:before{content:counter(step,decimal-leading-zero);position:absolute;left:5px;color:var(--color);font:600 14px/1.6 monospace}
+strong{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+.controls{margin:14px 0}
+output{margin-left:auto}
+footer{padding:8px 0}
+[hidden]{display:none!important}
+.motion-ready li{transition:opacity 160ms}
+.motion-ready li.future{opacity:.53}
+.active .detail{background:#142837;border-radius:8px;box-shadow:inset 3px 0 var(--color)}
+.active .arrow:before{content:'';position:absolute;background:var(--color);width:10px;height:10px;border-radius:50%;top:-4px;box-shadow:0 0 13px var(--color);animation:travel 720ms ease-in-out both}
+.active .left:before{animation-direction:reverse}
+@keyframes travel{from{left:-5px}to{left:calc(100% - 5px)}}
+@media(max-width:900px){
+ body{padding:18px 12px}nav{margin-top:12px}a,button{padding:10px;font-size:14px}
+ .actors,.lane{display:none}.detail{width:100%;padding:12px 6px 12px 36px}
+ strong{display:block;position:static;clip-path:none;width:auto;height:auto;color:var(--color);margin-bottom:5px}
+ section{padding:18px 12px 6px}h2{margin-bottom:12px}.active .detail:after{content:"";position:absolute;bottom:0;left:0;height:2px;background:var(--color);animation:progress 720ms ease-out both}
+ @keyframes progress{from{width:0}to{width:100%}}
+ .controls{gap:6px}output{margin-left:0}
+}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+@media print{
+ body{padding:0;print-color-adjust:exact}section[hidden]{display:block!important}section{break-before:page}
+ nav,.controls,footer{display:none!important}li{opacity:1!important;break-inside:avoid}.active .arrow:before{display:none}
+}
+</style>
+<header><svg width="32" height="32" viewBox="0 0 32 32" role="img" aria-labelledby="hub-icon-title hub-icon-desc"><title id="hub-icon-title">Hub</title><desc id="hub-icon-desc">A cube marks the coordinator.</desc><path d="M16 2 29 9v14l-13 7-13-7V9Zm0 28V16L3 9m13 7 13-7" fill="none" stroke="#81ffe0" stroke-width="2"/></svg><h1 style="margin-right:auto">Jig <span style="color:#81ffe0">/</span> Hub flows</h1><small>HUB-1.0 · INTEGRATION BUILD · fd1326ee5</small></header>
+<nav aria-label="Flow"><a href="#flow0">Registration</a><a href="#flow1">Pickup</a><a href="#flow2">Drive</a><a href="#flow3">Merge approval</a><a href="#flow4">Lost reply</a></nav>
+<div class="controls" hidden>
+<button id="play">▶ Play</button><button id="prev">Previous</button><button id="next">Next</button><button id="reset">Reset</button>
+<output aria-live="polite"></output>
+</div>
+<main>
+<section id="flow0" data-motion-root data-step-count="6" data-motion-mode="step" data-frame="static">
+<h2>Enroll a dispatcher</h2>
+<div class="actors"><b>Operator</b><b>Host</b><b>Hub</b><b>Admin</b></div>
+<ol>
+<li data-motion-item data-step="1" aria-label="Operator → Host · Pin identity">
+<div class="lane" aria-hidden="true"><div class="arrow right" style="left:12.5%;width:25%"><span>Pin identity</span></div></div>
+<div class="detail"><strong>Operator → Host · Pin identity</strong>Bring the Hub address, instance ID and key fingerprint over a trusted channel.</div>
+</li>
+<li data-motion-item data-step="2" aria-label="Host → Hub · Request scope">
+<div class="lane" aria-hidden="true"><div class="arrow right" style="left:37.5%;width:25%"><span>Request scope</span></div></div>
+<div class="detail"><strong>Host → Hub · Request scope</strong>The host creates fresh keys and asks for specific repositories and queues.</div>
+</li>
+<li data-motion-item data-step="3" aria-label="Hub → Host · Join code">
+<div class="lane" aria-hidden="true"><div class="arrow left" style="left:37.5%;width:25%"><span>Join code</span></div></div>
+<div class="detail"><strong>Hub → Host · Join code</strong>The host displays a short code and both key fingerprints. The code expires in ten minutes.</div>
+</li>
+<li data-motion-item data-step="4" aria-label="Host → Admin · Compare keys">
+<div class="lane" aria-hidden="true"><div class="arrow right" style="left:37.5%;width:50%"><span>Compare keys</span></div></div>
+<div class="detail"><strong>Host → Admin · Compare keys</strong>The administrator checks the signing and encryption fingerprints against the host display.</div>
+</li>
+<li data-motion-item data-step="5" aria-label="Admin → Hub · Approve">
+<div class="lane" aria-hidden="true"><div class="arrow left" style="left:62.5%;width:25%"><span>Approve</span></div></div>
+<div class="detail"><strong>Admin → Hub · Approve</strong>Approve the matching request. A mismatch leaves the host without access.</div>
+</li>
+<li data-motion-item data-step="6" aria-label="Hub → Host · Enroll">
+<div class="lane" aria-hidden="true"><div class="arrow left" style="left:37.5%;width:25%"><span>Enroll</span></div></div>
+<div class="detail"><strong>Hub → Host · Enroll</strong>The dispatcher saves its credentials privately. Its grant limits which work it can take.</div>
+</li>
+</ol>
+</section>
+<section id="flow1" data-motion-root data-step-count="6" data-motion-mode="step" data-frame="static">
+<h2>Turn an issue into a draft</h2>
+<div class="actors"><b>GitHub</b><b>Hub</b><b>Host</b><b>Worker</b></div>
+<ol>
+<li data-motion-item data-step="1" aria-label="GitHub → Hub · Open issue">
+<div class="lane" aria-hidden="true"><div class="arrow right" style="left:12.5%;width:25%"><span>Open issue</span></div></div>
+<div class="detail"><strong>GitHub → Hub · Open issue</strong>The Hub reads the issue, checks its source binding and excludes held or closed work.</div>
+</li>
+<li data-motion-item data-step="2" aria-label="Hub → Host · Offer">
+<div class="lane" aria-hidden="true"><div class="arrow right" style="left:37.5%;width:25%"><span>Offer</span></div></div>
+<div class="detail"><strong>Hub → Host · Offer</strong>A dispatcher with the right scope sees the offer. It checks local capacity before claiming.</div>
+</li>
+<li data-motion-item data-step="3" aria-label="Host → Hub · Claim">
+<div class="lane" aria-hidden="true"><div class="arrow left" style="left:37.5%;width:25%"><span>Claim</span></div></div>
+<div class="detail"><strong>Host → Hub · Claim</strong>The Hub rechecks eligibility. A claim reserves work. Starting a process needs separate admission.</div>
+</li>
+<li data-motion-item data-step="4" aria-label="Host → Worker · Launch">
+<div class="lane" aria-hidden="true"><div class="arrow right" style="left:62.5%;width:25%"><span>Launch</span></div></div>
+<div class="detail"><strong>Host → Worker · Launch</strong>After admission, the host gives an isolated worker the task and a checkout without publishing credentials.</div>
+</li>
+<li data-motion-item data-step="5" aria-label="Worker → Host · Patch">
+<div class="lane" aria-hidden="true"><div class="arrow left" style="left:62.5%;width:25%"><span>Patch</span></div></div>
+<div class="detail"><strong>Worker → Host · Patch</strong>The worker proposes a patch and draft text. By default the host owner reviews the proposal before a push.</div>
+</li>
+<li data-motion-item data-step="6" aria-label="Host → GitHub · Publish draft">
+<div class="lane" aria-hidden="true"><div class="arrow left" style="left:12.5%;width:50%"><span>Publish draft</span></div></div>
+<div class="detail"><strong>Host → GitHub · Publish draft</strong>The trusted publisher sends admitted changes to the bound repository and opens a draft pull request.</div>
+</li>
+</ol>
+</section>
+<section id="flow2" data-motion-root data-step-count="6" data-motion-mode="step" data-frame="static">
+<h2>Repair the reviewed revision</h2>
+<div class="actors"><b>GitHub</b><b>Hub</b><b>Host</b><b>Worker</b></div>
+<ol>
+<li data-motion-item data-step="1" aria-label="GitHub → Hub · Review results">
+<div class="lane" aria-hidden="true"><div class="arrow right" style="left:12.5%;width:25%"><span>Review results</span></div></div>
+<div class="detail"><strong>GitHub → Hub · Review results</strong>The Hub waits for the reviewer and required checks on this head. Eligible threads or failures can trigger repair.</div>
+</li>
+<li data-motion-item data-step="2" aria-label="Hub → Host · Offer round">
+<div class="lane" aria-hidden="true"><div class="arrow right" style="left:37.5%;width:25%"><span>Offer round</span></div></div>
+<div class="detail"><strong>Hub → Host · Offer round</strong>One round covers the exact head, base, checks and threads. The Hub checks them again at claim time.</div>
+</li>
+<li data-motion-item data-step="3" aria-label="Host → Worker · Repair">
+<div class="lane" aria-hidden="true"><div class="arrow right" style="left:62.5%;width:25%"><span>Repair</span></div></div>
+<div class="detail"><strong>Host → Worker · Repair</strong>After launch admission, the host supplies the checkout and untrusted review text to the worker.</div>
+</li>
+<li data-motion-item data-step="4" aria-label="Worker → Host · Propose fix">
+<div class="lane" aria-hidden="true"><div class="arrow left" style="left:62.5%;width:25%"><span>Propose fix</span></div></div>
+<div class="detail"><strong>Worker → Host · Propose fix</strong>The worker returns changes and proposed replies. With approval enabled, both wait for approval together.</div>
+</li>
+<li data-motion-item data-step="5" aria-label="Host → GitHub · Push and reply">
+<div class="lane" aria-hidden="true"><div class="arrow left" style="left:12.5%;width:50%"><span>Push and reply</span></div></div>
+<div class="detail"><strong>Host → GitHub · Push and reply</strong>The publisher checks the branch before sending. If it moved, the push and replies stop.</div>
+</li>
+<li data-motion-item data-step="6" aria-label="GitHub → Hub · Recheck">
+<div class="lane" aria-hidden="true"><div class="arrow right" style="left:12.5%;width:25%"><span>Recheck</span></div></div>
+<div class="detail"><strong>GitHub → Hub · Recheck</strong>The Hub evaluates the new revision. A finished drive alone grants no permission to merge.</div>
+</li>
+</ol>
+</section>
+<section id="flow3" data-motion-root data-step-count="6" data-motion-mode="step" data-frame="static">
+<h2>Approve a dashboard merge</h2>
+<div class="actors"><b>Person</b><b>Hub</b><b>Publisher</b><b>GitHub</b></div>
+<ol>
+<li data-motion-item data-step="1" aria-label="Person → Hub · Request merge">
+<div class="lane" aria-hidden="true"><div class="arrow right" style="left:12.5%;width:25%"><span>Request merge</span></div></div>
+<div class="detail"><strong>Person → Hub · Request merge</strong>Dashboard merges start disabled. An owner with <code>work.merge</code> requests the reviewed head and base.</div>
+</li>
+<li data-motion-item data-step="2" aria-label="Publisher → Hub · Check request">
+<div class="lane" aria-hidden="true"><div class="arrow left" style="left:37.5%;width:25%"><span>Check request</span></div></div>
+<div class="detail"><strong>Publisher → Hub · Check request</strong>An idle dispatcher checks for a pending request. This path uses no worker or attempt lease.</div>
+</li>
+<li data-motion-item data-step="3" aria-label="Publisher → GitHub · Read policy">
+<div class="lane" aria-hidden="true"><div class="arrow right" style="left:62.5%;width:25%"><span>Read policy</span></div></div>
+<div class="detail"><strong>Publisher → GitHub · Read policy</strong>In the default App configuration, the publisher verifies protection and readiness. Missing proof blocks a send.</div>
+</li>
+<li data-motion-item data-step="4" aria-label="Hub → Publisher · Admit once">
+<div class="lane" aria-hidden="true"><div class="arrow right" style="left:37.5%;width:25%"><span>Admit once</span></div></div>
+<div class="detail"><strong>Hub → Publisher · Admit once</strong>The Hub records permission for one send. Approval of a repair or a ready label cannot substitute for it.</div>
+</li>
+<li data-motion-item data-step="5" aria-label="Publisher → GitHub · Merge">
+<div class="lane" aria-hidden="true"><div class="arrow right" style="left:62.5%;width:25%"><span>Merge</span></div></div>
+<div class="detail"><strong>Publisher → GitHub · Merge</strong>The publisher checks the base just before sending. GitHub pins the head. The base can still move during the write.</div>
+</li>
+<li data-motion-item data-step="6" aria-label="GitHub → Publisher · Verify parents">
+<div class="lane" aria-hidden="true"><div class="arrow left" style="left:62.5%;width:25%"><span>Verify parents</span></div></div>
+<div class="detail"><strong>GitHub → Publisher · Verify parents</strong>The publisher reads the merge commit and checks both parents. A contradiction pauses the repository for a person.</div>
+</li>
+</ol>
+</section>
+<section id="flow4" data-motion-root data-step-count="6" data-motion-mode="step" data-frame="static">
+<h2>Recover an uncertain merge</h2>
+<div class="actors"><b>Person</b><b>Hub</b><b>Publisher</b><b>GitHub</b></div>
+<ol>
+<li data-motion-item data-step="1" aria-label="Hub → Publisher · Admit once">
+<div class="lane" aria-hidden="true"><div class="arrow right" style="left:37.5%;width:25%"><span>Admit once</span></div></div>
+<div class="detail"><strong>Hub → Publisher · Admit once</strong>The Hub consumes permission for a single merge. Another publisher cannot take over that send.</div>
+</li>
+<li data-motion-item data-step="2" aria-label="Publisher → GitHub · Send">
+<div class="lane" aria-hidden="true"><div class="arrow right" style="left:62.5%;width:25%"><span>Send</span></div></div>
+<div class="detail"><strong>Publisher → GitHub · Send</strong>GitHub may have accepted the merge even if the connection closed before the reply arrived.</div>
+</li>
+<li data-motion-item data-step="3" aria-label="Hub → Publisher · Verify only">
+<div class="lane" aria-hidden="true"><div class="arrow right" style="left:37.5%;width:25%"><span>Verify only</span></div></div>
+<div class="detail"><strong>Hub → Publisher · Verify only</strong>The request stays in Verifying and holds other merges for the repository. The publisher cannot send again.</div>
+</li>
+<li data-motion-item data-step="4" aria-label="Publisher → GitHub · Read back">
+<div class="lane" aria-hidden="true"><div class="arrow right" style="left:62.5%;width:25%"><span>Read back</span></div></div>
+<div class="detail"><strong>Publisher → GitHub · Read back</strong>Inspect the pull request and merge commit. Silence alone cannot establish that the write failed.</div>
+</li>
+<li data-motion-item data-step="5" aria-label="Publisher → Hub · Report evidence">
+<div class="lane" aria-hidden="true"><div class="arrow left" style="left:37.5%;width:25%"><span>Report evidence</span></div></div>
+<div class="detail"><strong>Publisher → Hub · Report evidence</strong>Matching parents can settle the request. A contradictory result keeps the repository paused.</div>
+</li>
+<li data-motion-item data-step="6" aria-label="Person → Hub · Resolve conflict">
+<div class="lane" aria-hidden="true"><div class="arrow right" style="left:12.5%;width:25%"><span>Resolve conflict</span></div></div>
+<div class="detail"><strong>Person → Hub · Resolve conflict</strong>For a contradiction, an administrator checks GitHub and records the outcome. Acknowledgment grants no second send.</div>
+</li>
+</ol>
+</section>
+</main>
+<footer>Read from top to bottom. Arrows trace responsibility across the system. The released plugin follows a different workflow.</footer>
+<script>
+const panels = [...document.querySelectorAll('section')];
+const links = [...document.querySelectorAll('nav a')];
+const controls = document.querySelector('.controls');
+const [play, prev, next, reset] = controls.querySelectorAll('button');
+const statusLine = controls.querySelector('output');
+const reduce = matchMedia('(prefers-reduced-motion: reduce)');
+let current, rows, step = 0, timer;
+function stop() {
+  clearTimeout(timer);
+  timer = undefined;
+}
+function render(n) {
+  step = Math.max(0, Math.min(n, rows.length));
+  const end = step === rows.length;
+  if (end) stop();
+  current.dataset.frame = end ? 'end' : step || 'static';
+  rows.forEach((row,i) => {
+    row.classList.toggle('active', i === step - 1);
+    row.classList.toggle('future', step > 0 && i >= step);
+  });
+  play.textContent = timer ? 'Ⅱ Pause' : end ? '↻ Replay' : '▶ Play';
+  prev.disabled = !step;
+  next.disabled = end;
+  statusLine.textContent = step ? step+' / '+rows.length+' · '+rows[step-1].querySelector('span').textContent : 'All steps';
+}
+function selectFlow() {
+  stop();
+  const index = Math.max(0, links.findIndex(link => link.hash === location.hash));
+  panels.forEach((panel,i) => {
+    panel.hidden = i !== index;
+    if (i === index) links[i].setAttribute('aria-current','page');
+    else links[i].removeAttribute('aria-current');
+  });
+  current = panels[index];
+  rows = [...current.querySelectorAll('li')];
+  render(0);
+}
+function tick() {
+  timer = setTimeout(tick, 3600);
+  render(step + 1);
+}
+if (new URLSearchParams(location.search).get('motion') !== 'static') {
+  links.forEach(link => link.onclick = event => {
+    event.preventDefault();
+    history.pushState(null,'',link.hash);
+    selectFlow();
+  });
+  window.onpopstate = selectFlow;
+  prev.onclick = () => { stop(); render(step-1); };
+  next.onclick = () => { stop(); render(step+1); };
+  reset.onclick = () => { stop(); render(0); };
+  play.onclick = () => {
+    if (timer) { stop(); render(step); return; }
+    if (step === rows.length) render(0);
+    if (!step) tick();
+    else { timer = setTimeout(tick,3600); render(step); }
+  };
+  reduce.onchange = () => { selectFlow(); play.hidden = reduce.matches; };
+  play.hidden = reduce.matches;
+  selectFlow();
+  controls.hidden = false;
+  document.body.classList.add('motion-ready');
+}
+</script>
+</html>
