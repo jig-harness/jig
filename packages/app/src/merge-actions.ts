@@ -27,6 +27,7 @@ import {
   waits,
 } from "./merge-words.ts";
 import { randomHex, ViewerError, ViewerRefusal } from "./protocol.ts";
+import { relayHref } from "./routes.ts";
 
 interface Target {
   readonly workId: string;
@@ -341,6 +342,10 @@ export class MergeActions {
 
   #open(shown: Confirmation): void {
     this.#confirmed = shown;
+    // A first pick stands open without a choice. Asking to merge chooses it,
+    // or the pane would move on when the merge takes it off the list.
+    const chosen = this.#target && relayHref("merge", this.#target.workId);
+    if (chosen && location.hash !== chosen) location.replace(chosen);
     const yes = mergeAction(() => void this.#confirm(shown));
     yes.dataset.confirmMerge = "";
     const ack = h("input");

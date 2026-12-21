@@ -248,7 +248,13 @@ test("Chromium confirms the shown comparison and waits for GitHub proof", async 
     await tick();
     await page.reload();
     await merge.waitFor({ timeout: 8_000 });
+    // The first pick opens beside the list. Asking to merge it chooses it, so
+    // the pane keeps following it once the merge takes it off the list.
+    await page.goto(`${ORIGIN}/#merge`);
+    await merge.waitFor({ timeout: 8_000 });
+    expect(new URL(page.url()).hash).toBe("#merge");
     await merge.click();
+    expect(new URL(page.url()).hash).toBe(`#merge/${encodeURIComponent(PULL)}`);
     let dialog = page.getByRole("dialog");
     expect(await dialog.getByText(HEAD, { exact: true }).count()).toBe(1);
     expect(await dialog.getByText(BASE, { exact: true }).count()).toBe(1);
