@@ -1,8 +1,11 @@
 // Scope: the measurements of a review: the findings and threads on one page of
 // a pull, and what a worker proposed for each. A page's text is never stored,
 // only a digest that shows whether it changed.
-import type { WorldReadReply } from "@jig/protocol/contract";
-import type { ReviewProposedReply } from "@jig/protocol/contract";
+import type {
+  ReviewProposedReply,
+  WorldReadReply,
+} from "@jig/protocol/contract";
+import { sql } from "drizzle-orm/sql";
 import { digestBytes } from "../../recovery-log/integrity.ts";
 import type { Queries } from "../connection.ts";
 import { canonicalJson, repoPartition } from "../records.ts";
@@ -68,6 +71,26 @@ export function foldReviewPage(tx: Queries, page: ReviewPage) {
     observedAtMs: page.observedAtMs,
     coverage: pageCoverage(page),
   };
+  if (page.reviewPage) {
+    const pageEventId = canonicalJson([
+      target,
+      page.headSha ?? null,
+      page.observedAtMs,
+    ]);
+    const pageDetails = canonicalJson({
+      version: 1,
+      page: {
+        headSha: page.headSha ?? null,
+        offset: page.reviewPage.offset,
+        total: page.reviewPage.total,
+      },
+    });
+    tx.run(
+      sql`INSERT OR IGNORE INTO observation
+        (p,source,event_id,revision,binding,occurred_ms,observed_ms,coverage,details)
+        VALUES (${shared.partition},'forge-review-page',${pageEventId},1,${target},NULL,${shared.observedAtMs},${shared.coverage},${pageDetails})`,
+    );
+  }
   for (const finding of page.summaryFindings ?? []) {
     const { sourceKind, sourceId, sourceRevision, findingId } = finding;
     keepFact(tx, {

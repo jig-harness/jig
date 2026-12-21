@@ -1,0 +1,163 @@
+import { expect, spyOn, test } from "bun:test";
+import type { WorkRoundsPayload } from "@jig/protocol/work-rounds";
+import { type LiveState, LiveViewer } from "../live-viewer.ts";
+import { ViewerError, ViewerProtocol } from "../protocol.ts";
+import { WorkRoundsSection } from "../work-rounds-section.ts";
+import { browser } from "./binding.ts";
+import { until, useDocument } from "./dom.ts";
+import { hello, NOW, scope, snapshot } from "./fixtures.ts";
+
+useDocument();
+
+const SHA1 = "1".repeat(40);
+const SHA2 = "2".repeat(40);
+const SHA3 = "3".repeat(40);
+const HOUR = 3_600_000;
+
+function liveState(): LiveState {
+  return {
+    authority: { ...hello, capabilities: ["work.read"] },
+    view: {
+      cursor: snapshot.cursor,
+      streamSeq: snapshot.streamSeq,
+      health: snapshot.health,
+      rows: new Map(),
+      inbox: new Map(),
+    },
+    phase: "live",
+    confirmedAtMs: NOW,
+    current: true,
+    problem: undefined,
+    diagnostic: undefined,
+    dataVersion: 1,
+    scopeEpoch: 1,
+    now: NOW,
+  };
+}
+
+function makePayload(rounds: WorkRoundsPayload["rounds"]): WorkRoundsPayload {
+  return {
+    ...scope,
+    workId: "pull:github.com:123:7",
+    prNumber: 7,
+    covers: ["example/app"],
+    rounds,
+  };
+}
+
+test("WorkRoundsSection renders rounds plot, distinguishes measured zero from unread gap, and steps cleanly", async () => {
+  const viewer = new LiveViewer(new ViewerProtocol(browser));
+  const state = liveState();
+  spyOn(viewer, "state", "get").mockReturnValue(state);
+  spyOn(viewer, "workRounds").mockResolvedValue(
+    makePayload([
+      {
+        round: 1,
+        headSha: SHA1,
+        startedAtMs: NOW - 3 * HOUR,
+        endedAtMs: NOW - 2 * HOUR,
+        newComments: { kind: "measured", count: 4 },
+        openThreads: { kind: "measured", count: 2 },
+        failures: { kind: "measured", count: 1 },
+        conflicts: { kind: "measured", count: 1 },
+      },
+      {
+        round: 2,
+        headSha: SHA2,
+        startedAtMs: NOW - 2 * HOUR,
+        endedAtMs: NOW - HOUR,
+        newComments: { kind: "measured", count: 0 },
+        openThreads: { kind: "measured", count: 0 },
+        failures: { kind: "measured", count: 0 },
+        conflicts: { kind: "measured", count: 0 },
+      },
+      {
+        round: 3,
+        headSha: SHA3,
+        startedAtMs: NOW - HOUR,
+        endedAtMs: null,
+        newComments: { kind: "absent" },
+        openThreads: { kind: "absent" },
+        failures: { kind: "absent" },
+        conflicts: { kind: "absent" },
+      },
+    ]),
+  );
+
+  const section = new WorkRoundsSection(viewer);
+  try {
+    section.update(state, "pull:github.com:123:7");
+    await until(() => section.root.querySelector("svg.wr-svg") !== null);
+
+    // Defaults to latest round (Round 3 = unread gap, never zero!).
+    expect(section.root.textContent).toContain("3 rounds");
+    expect(section.root.textContent).toContain("4 comments (partial)");
+    expect(section.root.textContent).toContain("Round 3 of 3");
+    expect(section.root.textContent).toContain("Unread new comments");
+    expect(section.root.textContent).toContain("Checks unknown");
+
+    // Step back to Round 2 (measured 0 new comments, checks passed, no conflict).
+    const prevBtn = () =>
+      section.root.querySelector<HTMLButtonElement>(
+        "button[aria-label='Previous round']",
+      );
+    prevBtn()?.click();
+    expect(section.root.textContent).toContain("Round 2 of 3");
+    expect(section.root.textContent).toContain("0 new comments");
+    expect(section.root.textContent).toContain("0 open threads");
+    expect(section.root.textContent).toContain("Checks passed");
+    expect(section.root.textContent).toContain("No conflict");
+
+    // Step back to Round 1 (4 new comments, 2 open threads, 1 failed check, conflict).
+    prevBtn()?.click();
+    expect(section.root.textContent).toContain("Round 1 of 3");
+    expect(section.root.textContent).toContain("4 new comments");
+    expect(section.root.textContent).toContain("2 open threads");
+    expect(section.root.textContent).toContain("1 failed check");
+    expect(section.root.textContent).toContain("Merge conflict");
+  } finally {
+    section.dispose();
+  }
+});
+
+test("WorkRoundsSection names withheld rounds and degrades cleanly on older Hubs (404)", async () => {
+  const viewer = new LiveViewer(new ViewerProtocol(browser));
+  const state = liveState();
+  spyOn(viewer, "state", "get").mockReturnValue(state);
+  const spy = spyOn(viewer, "workRounds").mockResolvedValueOnce(
+    makePayload([
+      {
+        round: 1,
+        headSha: SHA1,
+        startedAtMs: NOW - HOUR,
+        endedAtMs: null,
+        newComments: { kind: "withheld" },
+        openThreads: { kind: "withheld" },
+        failures: { kind: "withheld" },
+        conflicts: { kind: "withheld" },
+      },
+    ]),
+  );
+
+  const section = new WorkRoundsSection(viewer);
+  try {
+    section.update(state, "pull:github.com:123:7");
+    await until(() => section.root.querySelector("svg.wr-svg") !== null);
+    expect(section.root.textContent).toContain(
+      "Some rounds rest on work outside your grant and are withheld.",
+    );
+    expect(section.root.textContent).toContain("New comments withheld");
+
+    // Switching to another PR on an older Hub that answers 404 shows honest fallback.
+    spy.mockRejectedValueOnce(new ViewerError("not-found"));
+    section.update(state, "pull:github.com:123:8");
+    await until(() =>
+      (section.root.textContent ?? "").includes(
+        "The Hub does not report per-round review history yet.",
+      ),
+    );
+    expect(section.root.querySelector("svg.wr-svg")).toBeNull();
+  } finally {
+    section.dispose();
+  }
+});

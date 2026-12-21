@@ -1,0 +1,32 @@
+.wr-section { margin-block: 14px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+.wr-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.wr-title { margin: 0; font-size: 14px; font-weight: 600; }
+.wr-note { margin: 6px 0 0; font-size: 12px; }
+.wr-key { display: flex; gap: 14px; margin-block: 8px 4px; font-size: 12px; color: var(--muted); }
+.wr-key-comments::before, .wr-key-threads::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-inline-end: 5px; border-radius: 2px; vertical-align: -1px; }
+.wr-key-comments::before { background: var(--accent); opacity: 0.75; }
+.wr-key-threads::before { border: 2px solid var(--warning); border-radius: 50%; background: var(--panel); box-sizing: border-box; }
+.wr-plot-wrap { width: 100%; overflow: hidden; }
+.wr-svg { display: block; width: 100%; height: auto; font-size: 11px; }
+.wr-active-band { fill: var(--accent); opacity: 0.1; }
+.wr-grid { stroke: var(--line); stroke-width: 1; }
+.wr-axis { fill: var(--muted); text-anchor: end; font-size: 10px; }
+.wr-row-label { fill: var(--muted); text-anchor: start; font-size: 10px; }
+.wr-round-num { fill: var(--muted); text-anchor: middle; font-size: 10px; }
+.wr-selected { fill: var(--accent); font-weight: 700; }
+.wr-bar { fill: var(--accent); opacity: 0.55; }
+.wr-bar-active { opacity: 0.95; }
+.wr-mark { text-anchor: middle; font-size: 12px; font-weight: 600; }
+.wr-fail { fill: var(--error); }
+.wr-warn { fill: var(--warning); }
+.wr-ok { fill: var(--muted); }
+.wr-muted { fill: var(--muted); }
+.wr-thread-line { stroke: var(--warning); stroke-width: 1.8; fill: none; }
+.wr-thread-dot { fill: var(--panel); stroke: var(--warning); stroke-width: 1.6; }
+.wr-hit { fill: transparent; cursor: pointer; }
+.wr-caption { margin: 4px 0 8px; font-size: 11px; color: var(--muted); }
+.wr-step { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-block-end: 6px; font-size: 13px; }
+.wr-step-btn { padding: 3px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--raised); color: var(--text); font: inherit; cursor: pointer; }
+.wr-step-btn:disabled { opacity: 0.4; cursor: default; }
+.wr-reading { font-size: 12px; color: var(--muted); line-height: 1.5; }
+.wr-reading b { color: var(--text); font-weight: 600; }

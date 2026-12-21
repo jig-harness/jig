@@ -43,6 +43,7 @@ import { repoName } from "./repo.ts";
 import { hostHref, relayHref, type Route } from "./routes.ts";
 import type { WorkActions } from "./work-actions.ts";
 import { type TimeFact, tick, timeFacts } from "./work-time.ts";
+import { WorkRoundsSection } from "./work-rounds-section.ts";
 
 type Detail = WorkShowReply["payload"];
 type Extra = FeedReceiptGetReply["payload"] | FeedThreadGetReply["payload"];
@@ -232,6 +233,7 @@ export class WorkDetail {
   readonly #viewer: LiveViewer;
   readonly #actions: WorkActions;
   readonly #merge: MergeActions;
+  readonly #rounds: WorkRoundsSection;
   readonly #publication: PublicationReview;
   #show: Detail | undefined;
   #extra: { key: string; item?: Extra; message?: string } | undefined;
@@ -253,10 +255,12 @@ export class WorkDetail {
     this.#viewer = viewer;
     this.#actions = actions;
     this.#merge = new MergeActions(viewer);
+    this.#rounds = new WorkRoundsSection(viewer);
     this.#publication = new PublicationReview(viewer);
     this.#body.tabIndex = -1;
     this.root.append(
       this.#body,
+      this.#rounds.root,
       this.#publication.root,
       actions.root,
       this.#merge.dialog,
@@ -332,6 +336,7 @@ export class WorkDetail {
     this.#cancelReads();
     this.#actions.dispose();
     this.#merge.dispose();
+    this.#rounds.dispose();
     this.#publication.dispose();
   }
 
@@ -568,19 +573,7 @@ export class WorkDetail {
       .map(({ workId }) => workId);
   }
 
-  #render(): void {
-    const id = this.#id;
-    this.root.hidden = !id;
-    if (!id) {
-      this.#merge.update(this.#state, undefined);
-      this.#body.replaceChildren();
-      this.#key = "";
-      return;
-    }
-    const state = this.#state;
-    const fromFeed = state.view?.rows.get(id);
-    const row = fromFeed ?? (state.view ? this.#show?.row : undefined);
-    const status = row ? mergeStatus(row, state.now) : undefined;
+  #syncPanels(state: LiveState, row: ViewerRowUpdate | undefined): void {
     this.#merge.update(
       state,
       this.#route.section === "merge" && row?.prNumber !== undefined
@@ -592,6 +585,26 @@ export class WorkDetail {
           }
         : undefined,
     );
+    this.#rounds.update(
+      state,
+      row?.prNumber !== undefined ? row.workId : undefined,
+    );
+  }
+
+  #render(): void {
+    const id = this.#id;
+    this.root.hidden = !id;
+    if (!id) {
+      this.#syncPanels(this.#state, undefined);
+      this.#body.replaceChildren();
+      this.#key = "";
+      return;
+    }
+    const state = this.#state;
+    const fromFeed = state.view?.rows.get(id);
+    const row = fromFeed ?? (state.view ? this.#show?.row : undefined);
+    const status = row ? mergeStatus(row, state.now) : undefined;
+    this.#syncPanels(state, row);
     const approval = row && currentApproval(row);
     const key = JSON.stringify([
       id,
