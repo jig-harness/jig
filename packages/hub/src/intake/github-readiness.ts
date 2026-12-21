@@ -1,3 +1,7 @@
+import {
+  DEFAULT_HOLD_LABELS,
+  holdLabelsFromConfig,
+} from "@jig/protocol/hold-labels";
 import { mergeReadFingerprint } from "@jig/protocol/merge-readiness";
 // The extra fields of the governed pull read. Head checks, mergeability and
 // base-branch policy are selected in the same response as the pull.
@@ -28,7 +32,7 @@ const DEFAULT_POLICY: MergePolicy = {
   reviewerApp: null,
   reviewerPattern: null,
   reviewWitness: null,
-  holdLabels: ["jig:hold", "ci:hold"],
+  holdLabels: DEFAULT_HOLD_LABELS,
 };
 
 function reviewPattern(
@@ -91,31 +95,6 @@ function reviewWitness(
   return { mode, stickyMarker, shaMarker, logins, requireBot: app !== null };
 }
 
-function holdLabels(
-  root: Json,
-  ci: Json | undefined,
-): readonly string[] | undefined {
-  const dispatch = object(root.dispatch);
-  const labels = object(dispatch?.labels);
-  if (root.dispatch !== undefined && !dispatch) return undefined;
-  if (dispatch?.labels !== undefined && !labels) return undefined;
-  const enabled = labels?.enabled ?? false;
-  if (typeof enabled !== "boolean") return undefined;
-  const prefix =
-    labels?.prefix === undefined ? "jig:" : text(labels.prefix, 35);
-  const ciHold =
-    ci?.hold_label === undefined ? "ci:hold" : text(ci.hold_label, 128);
-  if (
-    !prefix ||
-    prefix !== prefix.trim() ||
-    prefix.includes(",") ||
-    !ciHold?.trim()
-  )
-    return undefined;
-  const dispatchHold = enabled ? [`${prefix}hold`] : [];
-  return [...new Set(["jig:hold", ...dispatchHold, ciHold])];
-}
-
 function dashboardMerge(root: Json): Pick<MergePolicy, "dashboardMerge"> {
   const pulls = object(root.pull_requests);
   const merge = object(pulls?.merge);
@@ -145,7 +124,7 @@ function settings(value: unknown): Omit<MergePolicy, "revision"> | undefined {
     return undefined;
   const requiredChecks =
     ci?.required_checks === undefined ? [] : strings(ci.required_checks);
-  const holds = holdLabels(root, ci);
+  const holds = holdLabelsFromConfig(root);
   const app =
     review?.reviewer_app === undefined ? null : text(review.reviewer_app, 128);
   if (!requiredChecks || !holds || app === undefined || app?.trim() === "")
