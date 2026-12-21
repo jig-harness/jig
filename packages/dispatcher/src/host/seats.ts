@@ -3,6 +3,7 @@
 // agent proposed may then wait for its owner, so it counts only toward the
 // host's limit.
 import type { HostConfig, Runner, RunnerStage } from "./config.ts";
+import type { MemoryRoom } from "./memory.ts";
 import {
   choiceReason,
   outsideRoute,
@@ -34,9 +35,13 @@ export function openSeats(
   turnsFile?: string,
   /** Whether the runner's reserve cannot be read. It is taken last. */
   isUnread: (runner: Runner) => boolean = () => false,
+  /** How many agents the host's memory holds, when the operator sized one. */
+  memory?: MemoryRoom,
 ) {
   const running = new Map<Runner, number>();
   let held = 0;
+  const agents = () => [...running.values()].reduce((sum, n) => sum + n, 0);
+  const hasMemory = () => memory?.admits(agents()) ?? true;
   const count = (runner: Runner, change: number) =>
     running.set(runner, (running.get(runner) ?? 0) + change);
 
@@ -76,7 +81,7 @@ export function openSeats(
     limit,
     enabled.reduce((sum, { slots }) => sum + slots, 0),
   );
-  const open = () => (held < limit ? free() : []);
+  const open = () => (held < limit && hasMemory() ? free() : []);
 
   /** Those whose reserve can be read, or all when it can be for none. */
   function readFirst(able: readonly Runner[], passed: string[]) {
@@ -126,13 +131,19 @@ export function openSeats(
       const inUse = runners
         .filter((runner) => !able.includes(runner))
         .reduce((sum, runner) => sum + (running.get(runner) ?? 0), 0);
+      const usableSlots = Math.min(limit, usable + inUse);
+      const byMemory = memory?.agents();
+      if (byMemory !== undefined && byMemory < usableSlots)
+        return { usableSlots: byMemory, limitedBy: "load" };
       return {
-        usableSlots: Math.min(limit, usable + inUse),
+        usableSlots,
         ...(Math.min(limit, usable) < localSlots
           ? { limitedBy: "accounts" }
           : {}),
       };
     },
+    /** Read the memory again, as before a claim. */
+    recount: () => memory?.sample(agents()),
     /** The names of the runners a new attempt could take now. */
     open: (): string =>
       open()
@@ -151,9 +162,12 @@ export function openSeats(
       totalSlots: runners.reduce((sum, { slots }) => sum + slots, 0),
       availableSlots:
         held < limit
-          ? free().reduce(
-              (sum, each) => sum + each.slots - (running.get(each) ?? 0),
-              0,
+          ? Math.min(
+              free().reduce(
+                (sum, each) => sum + each.slots - (running.get(each) ?? 0),
+                0,
+              ),
+              Math.max(0, (memory?.agents() ?? Infinity) - agents()),
             )
           : 0,
       activeAttempts: held,
@@ -177,9 +191,12 @@ export function openSeats(
 
     take(name?: string, route: Route = { stage: "pickup" }): Seat | undefined {
       if (held >= limit) return undefined;
+      memory?.sample(agents());
+      if (!hasMemory()) return undefined;
       let selected = choose(name, route);
       const first = selected.runner;
       if (!first) return undefined;
+      const unheld = memory?.started();
       let at = first;
       let started = false;
       const occupy = (change: 1 | -1) => {
@@ -195,6 +212,7 @@ export function openSeats(
         if (state !== "runs") return;
         state = "waits";
         occupy(-1);
+        unheld?.();
         freed();
       };
       return {

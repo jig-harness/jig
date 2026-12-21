@@ -1,0 +1,292 @@
+// Scope: the memory a host keeps free. With a faked reading below what the
+// next agent needs, the host takes no seat, so it claims nothing and tells the
+// Hub its usable slots are limited by load; room raises them only after it
+// lasted. Read figures come from /proc and the service's own cgroup.
+import { describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import {
+  parseHostConfig,
+  type Runner,
+} from "../../packages/dispatcher/src/host/config.ts";
+import {
+  type MemoryReading,
+  memoryRoom,
+  RAISE_MS,
+  readMemory,
+  WARM_MS,
+} from "../../packages/dispatcher/src/host/memory.ts";
+import type { HostConfig } from "../../packages/dispatcher/src/host/config.ts";
+import type { HostHub } from "../../packages/dispatcher/src/host/hub.ts";
+import { openSeats } from "../../packages/dispatcher/src/host/seats.ts";
+import { statusReport } from "../../packages/dispatcher/src/host/status.ts";
+
+const GIB = 1024 ** 3;
+const runner: Runner = {
+  name: "claude",
+  kind: "claude",
+  model: "claude-sonnet",
+  procedure: "do-item",
+  minutes: 45,
+  slots: 8,
+};
+
+/** A host of eight slots whose agents need 2 GiB each and that keeps 1 GiB. */
+function sized(reading: MemoryReading = { freeBytes: 16 * GIB }) {
+  const now = { ms: 0, reading };
+  const events: { event: string; details?: object }[] = [];
+  let changes = 0;
+  const memory = memoryRoom(
+    { perAgentMiB: 2048, keepFreeMiB: 1024 },
+    () => now.reading,
+    { now: () => now.ms },
+    (event, details) => events.push({ event, ...(details ? { details } : {}) }),
+    () => {
+      changes += 1;
+    },
+  );
+  const seats = openSeats(
+    { runners: [runner], limit: 8 },
+    () => true,
+    () => undefined,
+    undefined,
+    undefined,
+    memory,
+  );
+  return { now, seats, events, changes: () => changes };
+}
+
+describe("a host that keeps memory free", () => {
+  test("takes no seat when the free memory does not cover the next agent", () => {
+    const { now, seats, changes } = sized();
+    expect(seats.take()).toBeDefined();
+    now.ms = WARM_MS;
+    now.reading = { freeBytes: 2.5 * GIB };
+    expect(seats.take()).toBeUndefined();
+    expect(seats.capacity()).toEqual({ usableSlots: 1, limitedBy: "load" });
+    expect(seats.open()).toBe("");
+    expect(seats.counts().availableSlots).toBe(0);
+    expect(changes()).toBe(2);
+  });
+
+  test("holds back the memory of agents that just started", () => {
+    // 9 GiB less 1 GiB kept is room for four agents of 2 GiB. Agents that
+    // just started use nothing yet, and the reading stays the same.
+    const { seats, now } = sized({ freeBytes: 9 * GIB });
+    const taken = Array.from({ length: 4 }, () => seats.take());
+    expect(taken.every(Boolean)).toBe(true);
+    expect(seats.take()).toBeUndefined();
+    expect(seats.capacity()).toEqual({ usableSlots: 4, limitedBy: "load" });
+    // A later reading that still shows their memory free raises nothing
+    // before the room has lasted the whole wait after they warmed up.
+    now.ms = 1_000;
+    seats.recount();
+    now.ms = RAISE_MS + 1_000;
+    seats.recount();
+    expect(seats.capacity()).toEqual({ usableSlots: 4, limitedBy: "load" });
+    // They use it now, and an agent that ends gives its memory back.
+    now.ms = WARM_MS;
+    now.reading = { freeBytes: 1 * GIB };
+    seats.recount();
+    taken[0]?.leave();
+    now.reading = { freeBytes: 3 * GIB };
+    expect(seats.take()).toBeDefined();
+    expect(seats.take()).toBeUndefined();
+  });
+
+  test("uses what is left of the service's own limit when that is less", () => {
+    const { seats } = sized({ freeBytes: 64 * GIB, leftBytes: 3 * GIB });
+    seats.recount();
+    expect(seats.capacity()).toEqual({ usableSlots: 1, limitedBy: "load" });
+  });
+
+  test("lowers at once and raises only after a few minutes of room", () => {
+    const { now, seats } = sized({ freeBytes: 3 * GIB });
+    seats.recount();
+    const usable = () => seats.capacity().usableSlots;
+    expect(usable()).toBe(1);
+    // Memory swings around the need of a second agent.
+    for (const [atMs, free] of [
+      [10_000, 5],
+      [20_000, 3],
+      [30_000, 5],
+      [RAISE_MS, 5],
+      [RAISE_MS + 30_000 - 1, 9],
+    ] as const) {
+      now.ms = atMs;
+      now.reading = { freeBytes: free * GIB };
+      seats.recount();
+      expect(usable()).toBe(1);
+    }
+    now.ms = RAISE_MS + 30_000;
+    seats.recount();
+    // The lowest of the whole wait: room for two.
+    expect(usable()).toBe(2);
+    now.ms += 1_000;
+    now.reading = { freeBytes: 1 * GIB };
+    seats.recount();
+    expect(usable()).toBe(0);
+  });
+
+  test("never ends running agents and counts them in its usable slots", () => {
+    const { now, seats } = sized();
+    const running = [seats.take(), seats.take()];
+    now.ms = WARM_MS;
+    now.reading = { freeBytes: 0 };
+    expect(seats.take()).toBeUndefined();
+    expect(seats.capacity()).toEqual({ usableSlots: 2, limitedBy: "load" });
+    expect(seats.counts().activeAttempts).toBe(2);
+    running[0]?.leave();
+    seats.recount();
+    expect(seats.capacity()).toEqual({ usableSlots: 1, limitedBy: "load" });
+  });
+
+  test("keeps its last number while nothing can be read, and limits nothing before a first reading", () => {
+    const { now, seats, events } = sized({});
+    expect(seats.take()).toBeDefined();
+    expect(seats.capacity()).toEqual({ usableSlots: 8 });
+    now.ms = WARM_MS;
+    now.reading = { freeBytes: 3 * GIB };
+    seats.recount();
+    expect(seats.capacity()).toEqual({ usableSlots: 2, limitedBy: "load" });
+    now.ms = RAISE_MS * 2;
+    now.reading = {};
+    seats.recount();
+    seats.recount();
+    expect(seats.capacity()).toEqual({ usableSlots: 2, limitedBy: "load" });
+    expect(
+      events.filter(({ event }) => event === "memory-unreadable"),
+    ).toHaveLength(2);
+  });
+
+  test("without the setting a seat is taken as before", () => {
+    const seats = openSeats(
+      { runners: [runner], limit: 4 },
+      () => true,
+      () => undefined,
+    );
+    seats.recount();
+    expect(seats.take()).toBeDefined();
+    expect(seats.capacity()).toEqual({ usableSlots: 4 });
+  });
+});
+
+test("memory that falls between the offer and the claim is reported before the host declines", async () => {
+  const said: { usableSlots?: number; limitedBy?: string }[] = [];
+  const now = { ms: 0, reading: { freeBytes: 18 * GIB } as MemoryReading };
+  const ending = new AbortController();
+  const memory = memoryRoom(
+    { perAgentMiB: 2048, keepFreeMiB: 1024 },
+    () => now.reading,
+    { now: () => now.ms },
+    () => undefined,
+    () => status.say([]),
+  );
+  const seats = openSeats(
+    { runners: [runner], limit: 8 },
+    () => true,
+    () => undefined,
+    undefined,
+    undefined,
+    memory,
+  );
+  const status = statusReport(
+    {
+      hub: {
+        status: async (sample: (typeof said)[number]) => {
+          said.push(sample);
+        },
+      } as unknown as HostHub,
+      clock: { now: () => now.ms } as never,
+      config: { isPaused: () => false } as HostConfig,
+      log: () => undefined,
+    },
+    seats,
+    ending.signal,
+  );
+  seats.recount();
+  await status.ended();
+  expect(said.at(-1)).toMatchObject({ usableSlots: 8 });
+  expect(said.at(-1)?.limitedBy).toBeUndefined();
+  now.reading = { freeBytes: 2 * GIB };
+  expect(seats.take()).toBeUndefined();
+  await status.ended();
+  expect(said.at(-1)).toMatchObject({ usableSlots: 0, limitedBy: "load" });
+  expect(status.hasCurrentReport()).toBe(true);
+  ending.abort();
+});
+
+describe("the memory reading", () => {
+  function machine(files: Readonly<Record<string, string>>) {
+    const root = mkdtempSync(join(tmpdir(), "jig-memory-"));
+    for (const [name, text] of Object.entries(files)) {
+      mkdirSync(dirname(join(root, name)), { recursive: true });
+      writeFileSync(join(root, name), text);
+    }
+    return {
+      read: () => readMemory(root),
+      [Symbol.dispose]: () => rmSync(root, { recursive: true, force: true }),
+    };
+  }
+  const MEMINFO = "MemTotal: 32000000 kB\nMemAvailable:    8000000 kB\n";
+  const GROUP = "sys/fs/cgroup/system.slice/jig-host.service";
+
+  test("takes the available memory and what is left of the cgroup's limit", () => {
+    using host = machine({
+      "proc/meminfo": MEMINFO,
+      "proc/self/cgroup": "0::/system.slice/jig-host.service\n",
+      [`${GROUP}/memory.max`]: `${4 * GIB}\n`,
+      [`${GROUP}/memory.current`]: `${3 * GIB}\n`,
+      [`${GROUP}/memory.stat`]: `anon 1\ninactive_file ${GIB}\n`,
+    });
+    expect(host.read()).toEqual({
+      freeBytes: 8_000_000 * 1024,
+      leftBytes: 2 * GIB,
+    });
+  });
+
+  test("leaves out a cgroup without a limit, and files it cannot read", () => {
+    using unlimited = machine({
+      "proc/meminfo": MEMINFO,
+      "proc/self/cgroup": "0::/system.slice/jig-host.service\n",
+      [`${GROUP}/memory.max`]: "max\n",
+      [`${GROUP}/memory.current`]: "1\n",
+    });
+    expect(unlimited.read()).toEqual({ freeBytes: 8_000_000 * 1024 });
+    using bare = machine({});
+    expect(bare.read()).toEqual({});
+  });
+});
+
+describe("the memory settings", () => {
+  const base = {
+    instance: "hub",
+    state: "/tmp/jig-memory-state",
+    harness: {
+      program: "/bin/true",
+      manifestDigest: `sha256:${"0".repeat(64)}`,
+      packageDigest: `sha256:${"0".repeat(64)}`,
+    },
+    repositories: {},
+    execution: { model: "claude-sonnet-5-5", procedure: "do-item", minutes: 5 },
+    git: "/usr/bin/git",
+    gh: "/usr/bin/gh",
+  };
+
+  test("are optional, and keep nothing free unless asked", () => {
+    expect(parseHostConfig(base).memory).toBeUndefined();
+    expect(
+      parseHostConfig({ ...base, memory: { perAgentMiB: 4096 } }).memory,
+    ).toEqual({ perAgentMiB: 4096, keepFreeMiB: 0 });
+  });
+
+  test.each([
+    { perAgentMiB: 0 },
+    { keepFreeMiB: 1024 },
+    { perAgentMiB: 1024, keepFreeMiB: -1 },
+    { perAgentMiB: 1024, swap: 1 },
+  ])("refuse %p", (memory) => {
+    expect(() => parseHostConfig({ ...base, memory })).toThrow();
+  });
+});

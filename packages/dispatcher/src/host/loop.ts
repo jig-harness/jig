@@ -11,6 +11,7 @@ import { isDisowned, mayAnswerLater, type ReleaseReason } from "./hub.ts";
 import { keepLease, pause } from "./lease.ts";
 import { endLeftover } from "./process.ts";
 import type { ResumePublication } from "./publication.ts";
+import { type MemoryReading, memoryRoom, readMemory } from "./memory.ts";
 import { openRunners } from "./runners.ts";
 import { quotaPrivatePaths } from "./quotas.ts";
 import { openSeats } from "./seats.ts";
@@ -26,6 +27,8 @@ export interface LoopPorts extends HostPorts {
   /** Become the host's one process: the hub fences every earlier one. */
   readonly takeOver: () => Promise<unknown>;
   readonly resume?: ResumePublication;
+  /** The host's memory, which only a test fakes. */
+  readonly readMemory?: () => MemoryReading;
 }
 
 /** How the lease of an attempt ends that an earlier process held. */
@@ -67,6 +70,14 @@ export async function runHost(
     },
     join(config.state, `${config.instance}.runner-turns.json`),
     runners.isUnread,
+    config.memory &&
+      memoryRoom(
+        config.memory,
+        ports.readMemory ?? readMemory,
+        clock,
+        log,
+        () => status.say(runners.skippedRunners()),
+      ),
   );
   const runnable = config.runners.filter((runner) => runner.weight !== 0);
   const blockedUntil = () =>
@@ -334,6 +345,7 @@ export async function runHost(
       recoverNowAndThen();
       mergeNowAndThen();
       runners.lookAgain();
+      seats.recount();
       status.refresh();
       refreshBudgets();
       if (canRetry()) {

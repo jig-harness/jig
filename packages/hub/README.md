@@ -943,6 +943,23 @@ Two attempts may change the same files. Each works in a worktree of its own at
 its own base commit, and their pull requests can conflict. Every agent needs
 memory, disk and processor time of its own, so raise the slots step by step.
 
+**To keep memory free**, say what one agent needs and what must stay free, in
+MiB:
+
+```json
+"memory": { "perAgentMiB": 4096, "keepFreeMiB": 2048 }
+```
+
+Before each claim the host compares them with the machine's available memory
+and with what is left of its service's own limit (`MemoryMax`), whichever is
+less. An agent that started in the last two minutes counts as if it used its
+share already. When the memory holds fewer agents than the slots, the host
+claims nothing more, Fleet Health shows it as limited by load and the Hub
+offers the work to another host. The host lowers the number at once and raises it only
+after three minutes of room. Running agents are never ended for it. While no
+figure can be read the host keeps its last number, and the journal says
+`memory-unreadable`. Without `memory` the host's memory limits nothing.
+
 ### The workspace of an attempt
 
 Each attempt works in a new worktree, and its agent has no network. So the
