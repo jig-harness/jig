@@ -2,7 +2,11 @@
 // the repository's stable ID beside the item, so one answer proves both which
 // repository it describes and whether the item is in it.
 
-import { ACTOR, pullQuery } from "@jig/protocol/merge-readiness";
+import {
+  ACTOR,
+  pullQuery,
+  pullReadinessQuery,
+} from "@jig/protocol/merge-readiness";
 import { ISSUE_FIELD_VALUES, PRIORITY_POLICY } from "./github-priority.ts";
 
 /** The branch and the text say which Hub opened the pull request. */
@@ -10,7 +14,9 @@ export const PULL_QUERY = pullQuery(
   "JigPull",
   "createdAt headRefName headRepository { databaseId } body",
 );
-export { PULL_READINESS_QUERY } from "@jig/protocol/merge-readiness";
+export const PULL_READINESS_QUERY = pullReadinessQuery(
+  " reviewActor: author { __typename login ... on User { databaseId } }",
+);
 
 export const PULL_COMPARISON_QUERY = `query JigPullComparison($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {

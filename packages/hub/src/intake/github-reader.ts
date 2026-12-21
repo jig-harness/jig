@@ -20,7 +20,6 @@ import { repoPartition, trackerPartition } from "../storage/records.ts";
 import type {
   CoverageGapReason,
   InventoryScope,
-  SourceTarget,
 } from "../storage/source-model.ts";
 import {
   commitFacts,
@@ -30,7 +29,7 @@ import {
   pullFacts,
 } from "./github-facts.ts";
 import { baseAt, baseProblem } from "./github-base.ts";
-import { type HubMark, hubMarkOf } from "./github-hub-mark.ts";
+import { hubMarkOf } from "./github-hub-mark.ts";
 import {
   failedListedPriority,
   issuePriority,
@@ -40,7 +39,6 @@ import {
 } from "./github-priority.ts";
 import {
   FOLLOWUP_THREADS_QUERY,
-  type FollowupThreads,
   followupThreadsOf,
 } from "./github-followup-threads.ts";
 import {
@@ -60,8 +58,17 @@ import {
   againstBaseTip,
   comparisonMoved,
   readReadiness,
+  reviewEvidence,
   reviewPoints,
 } from "./github-readiness.ts";
+import { createReviewPermissionCache } from "./github-review-permission.ts";
+import type {
+  GithubReader,
+  GithubReaderOptions,
+  GithubRepository,
+  ListedIssues,
+  ManagedBase,
+} from "./github-reader-types.ts";
 import {
   answerErrors,
   below,
@@ -73,14 +80,12 @@ import {
   withoutFailed,
 } from "./graphql.ts";
 import {
-  type GovernedSource,
   type InventoryAnswer,
   type PageReader,
   type PageRequest,
   type ReadOutcome,
   type SourceAnswer,
   type SourcePage,
-  type SourceReader,
   startRead,
   type TargetAnswer,
   unread,
@@ -99,28 +104,13 @@ import {
   stableId,
 } from "./values.ts";
 
-/** One repository this reader may ask about. Its IDs decide; its name only
- * addresses the query and may go out of date. */
-export interface GithubRepository {
-  readonly repositoryId: string;
-  readonly ownerId: string;
-  readonly owner: string;
-  readonly name: string;
-  readonly baseBranch?: string;
-}
-
-export interface GithubReaderOptions extends GovernedSource {
-  readonly forgeId: string;
-  readonly repositories: readonly GithubRepository[];
-  readonly comparisonFiles?: boolean;
-  readonly budgetFor?: (repositoryId: string, priority: boolean) => string;
-  readonly deliveryBudgetKey?: string;
-  readonly tracksReadiness?: (repo: string, number: number) => boolean;
-  /** Whether a delivery said that this target's pickup or hold label changed. */
-  readonly relabelled?: (target: SourceTarget) => boolean;
-  /** A pull request that carries the mark of a Hub, this one or another. */
-  readonly onHubMark?: (mark: HubMark) => Promise<void>;
-}
+export type {
+  GithubReader,
+  GithubReaderOptions,
+  GithubRepository,
+  ListedIssues,
+  ManagedBase,
+} from "./github-reader-types.ts";
 
 /** The most pages one item may take before its read counts as incomplete. */
 const MAX_PAGES = 20;
@@ -227,6 +217,7 @@ interface Session {
   readonly forgeId: string;
   readonly repository: GithubRepository;
   readonly pages: PageReader;
+  readonly permissions: ReturnType<typeof createReviewPermissionCache>;
   readonly comparisonFiles: boolean;
   readonly markOf: (pull: Json) => Promise<void>;
   readonly comparisons: Map<string, ChangedFiles>;
@@ -490,13 +481,21 @@ async function finishPull(
   number: number,
   found: Found,
   read: PullRead,
-  managed: boolean,
 ) {
   await session.markOf(found.item);
-  const answer = read.finish(session, found);
-  return managed && session.comparisonFiles
-    ? withChangedFiles(session, number, found, answer)
-    : answer;
+  let answer = read.finish(session, found);
+  if (session.comparisonFiles)
+    answer = await withChangedFiles(session, number, found, answer);
+  if (!answer.ok || answer.value.kind !== "found") return answer;
+  const readiness = answer.value.pullReadiness;
+  if (!readiness?.points || found.item.state !== "OPEN") return answer;
+  const permission = session.permissions(
+    session.repository.repositoryId,
+    session.pages,
+    number,
+  );
+  const evidence = await reviewEvidence(read.threads.nodes, permission);
+  return ok({ ...answer.value, pullReadiness: { ...readiness, ...evidence } });
 }
 
 async function readPull(
@@ -532,7 +531,7 @@ async function readPull(
     const found = read.compared(located.value);
     const broken = read.take(found);
     if (broken) return pullReadFailure(broken, managed);
-    if (read.done) return finishPull(session, number, found, read, managed);
+    if (read.done) return finishPull(session, number, found, read);
   }
   return unread("incomplete-read");
 }
@@ -698,49 +697,6 @@ async function listItems(
     : unread("incomplete-read");
 }
 
-/** One page of the open issues of a repository, newest change first. */
-export interface ListedIssues {
-  readonly issues: readonly {
-    readonly itemId: string;
-    readonly updatedAtMs: number;
-    /** All its labels, or null when the source did not list them all. */
-    readonly labels: readonly string[] | null;
-    readonly priority?: number | null;
-  }[];
-  readonly next: string | null;
-}
-
-export interface ManagedBase {
-  readonly baseBranch: string;
-  readonly baseSha: string;
-}
-
-export interface GithubReader extends SourceReader {
-  followupThreads(
-    repositoryId: string,
-    number: number,
-    mergeSha: string,
-    signal: AbortSignal,
-  ): Promise<FollowupThreads | undefined>;
-  readPulls(
-    repositoryId: string,
-    targets: readonly SourceTarget[],
-    signal?: AbortSignal,
-  ): Promise<readonly ReadOutcome<TargetAnswer>[]>;
-  openIssues(
-    repositoryId: string,
-    cursor: string | null,
-    signal?: AbortSignal,
-  ): Promise<ReadOutcome<ListedIssues>>;
-  /** The name and tip of the managed or default branch. */
-  base(
-    repository: GithubRepository,
-    signal?: AbortSignal,
-  ): Promise<ReadOutcome<ManagedBase>>;
-  /** The last verified managed or default branch observed for `repository`. */
-  knownBase?(repository: GithubRepository): ManagedBase | undefined;
-}
-
 function listedIssue(
   node: unknown,
   rank: ReturnType<typeof issuePriority>,
@@ -827,7 +783,7 @@ async function readBase({
 }
 
 export function createGithubReader(options: GithubReaderOptions): GithubReader {
-  const { forgeId, repositories } = options;
+  const { forgeId, repositories, governed } = options;
   const issues = trackerPartition(forgeId);
   const byId = new Map(
     repositories.map((known) => [known.repositoryId, known]),
@@ -851,6 +807,7 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
     ({ kind: "repository", forgeId, ownerId, repoId: repositoryId }) as const;
 
   const comparisons: Session["comparisons"] = new Map();
+  const permissions = createReviewPermissionCache(governed.clock.wallMs);
   const open = (
     repository: GithubRepository,
     signal?: AbortSignal,
@@ -866,6 +823,10 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
         budgetKey: delivery
           ? options.deliveryBudgetKey
           : options.budgetFor?.(repository.repositoryId, priority),
+        backgroundBudgetKey: options.budgetFor?.(
+          repository.repositoryId,
+          false,
+        ),
         transport: delivery
           ? (request) => options.transport({ ...request, priority: false })
           : options.transport,
@@ -881,6 +842,7 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
       if (mark) await options.onHubMark?.(mark);
     },
     comparisons,
+    permissions,
   });
 
   const lastBase = new Map<string, ManagedBase>();

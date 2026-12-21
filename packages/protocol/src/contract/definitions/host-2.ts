@@ -1,7 +1,7 @@
 // Scope: the host definitions of the hosted hub contract, part 2 of
 // 2 of the TypeBox declaration of design/hub-protocol/schemas/host.schema.json.
 import { Type } from "typebox";
-import { OneOf } from "../portable.ts";
+import { BoundedCode, OneOf } from "../portable.ts";
 
 const resultDetails = {
   artifactDigests: Type.Optional(
@@ -337,6 +337,7 @@ export const hostPart2 = {
                 "stopped",
                 "host-shutdown",
                 "refused-before-launch",
+                "tracker-rate-limited",
               ],
               { type: "string" },
             ),
@@ -469,6 +470,7 @@ export const hostPart2 = {
   workResultExecutionMeta: Type.Object(
     {
       procedure: Type.Ref("common.schema.json#/$defs/subjectId"),
+      place: Type.Optional(BoundedCode),
       model: Type.String({ minLength: 1, maxLength: 128 }),
       effort: Type.Optional(
         Type.Enum(["low", "medium", "high", "max"], { type: "string" }),

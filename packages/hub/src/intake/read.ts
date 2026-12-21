@@ -72,6 +72,7 @@ export interface GovernedSource {
   readonly budgetKey?: string | undefined;
   readonly priority?: boolean | undefined;
   readonly timeoutMs?: number;
+  readonly backgroundBudgetKey?: string | undefined;
 }
 
 /** Why a read gave no facts, and when it may be tried again, if known. */
@@ -153,7 +154,11 @@ export interface PageRequest {
 export interface PageReader {
   /** When the read began: the source's facts are at least this fresh. */
   readonly startedAtMs: number;
-  page(request: PageRequest): Promise<ReadOutcome<SourcePage>>;
+  readonly authorityGeneration: number | undefined;
+  page(
+    request: PageRequest,
+    lane?: "background",
+  ): Promise<ReadOutcome<SourcePage>>;
 }
 
 interface ReadOrigin {
@@ -181,12 +186,14 @@ export function startRead(
   let generation = origin?.authorityGeneration;
 
   /** The generation the source is served at, which no page may change. */
-  async function verified(): Promise<ReadOutcome<number>> {
+  async function verified(
+    priority: boolean | undefined,
+  ): Promise<ReadOutcome<number>> {
     let thrown: string | undefined;
     // The registry keeps its own limits, and they can outlast this read.
     const checked = await bounded(clock, deadline, async () => {
       try {
-        return await source.scope.check(subject, source.priority);
+        return await source.scope.check(subject, priority);
       } catch (error) {
         thrown = faultKind(error);
         throw error;
@@ -209,15 +216,21 @@ export function startRead(
 
   return {
     startedAtMs: origin?.startedAtMs ?? clock.wallMs(),
-    async page(request) {
-      const served = await verified();
+    get authorityGeneration() {
+      return generation;
+    },
+    async page(request, lane) {
+      const priority = lane === "background" ? false : source.priority;
+      const budgetKey =
+        lane === "background" ? source.backgroundBudgetKey : source.budgetKey;
+      const served = await verified(priority);
       if (!served.ok) return served;
       const reset = source.quotaResetAtMs?.();
       if (reset !== undefined) return unread("quota-wait", reset);
       let thrown: string | undefined;
       const call: CallRequest<SourceAnswer> = {
         key: source.key,
-        budgetKey: source.budgetKey,
+        budgetKey,
         cost: source.pageCost ?? 1,
         deadline,
         requestId: source.requestId(),
@@ -226,8 +239,8 @@ export function startRead(
             return await source.transport({
               ...request,
               destination,
-              budgetKey: source.budgetKey,
-              priority: source.priority,
+              budgetKey,
+              priority,
               deadline,
             });
           } catch (error) {
@@ -241,7 +254,7 @@ export function startRead(
       if (outcome.ok) {
         // Keep the answer only if the source is still served at the same
         // authority generation now that it has arrived, on any page.
-        const still = await verified();
+        const still = await verified(priority);
         if (!still.ok) return still;
         if (deadline.expired()) return unread("deadline-passed");
         return ok({ ...outcome.value, authorityGeneration: served.value });

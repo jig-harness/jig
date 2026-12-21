@@ -1,7 +1,7 @@
 // Scope: one line of the Work table: what an item is, where it stands and how
 // big its change is. Everything else it has to say is in its details.
 import type { ViewerRowUpdate } from "@jig/protocol/contract";
-import { h } from "./dom.ts";
+import { h, words } from "./dom.ts";
 import { age } from "./health-model.ts";
 import {
   priorityMark,
@@ -10,7 +10,7 @@ import {
   statusBadges,
 } from "./record-presentation.ts";
 import { relayHref } from "./routes.ts";
-import { lineTime } from "./work-time.ts";
+import { elapsed, readableTime, waitingTime } from "./work-time.ts";
 
 function diffCell(row: ViewerRowUpdate): HTMLElement {
   const { additions, deletions, changedFiles } = row;
@@ -55,7 +55,7 @@ const columns = [
   "State",
   "Diff",
   "Comments",
-  "Updated",
+  "Elapsed",
 ] as const;
 
 export function tableHead(): HTMLElement {
@@ -67,6 +67,25 @@ export function tableHead(): HTMLElement {
   // Each line says the same in words, and a list has no header to point at.
   head.setAttribute("aria-hidden", "true");
   return head;
+}
+
+/** What else the Hub reports of it, in a line of its own below the columns. */
+function report(
+  { ciStatus, updatedAtMs }: ViewerRowUpdate,
+  host: string | undefined,
+  now: number,
+): HTMLElement {
+  const fact = (name: string, value: string | HTMLElement, style = "") =>
+    h("span", "", `${name} `, h("b", style, value));
+  return h(
+    "div",
+    "record-report",
+    host !== undefined && fact("Host", host),
+    ciStatus &&
+      ciStatus !== "unknown" &&
+      fact("Checks", words(ciStatus), ciStatus === "failed" ? "bad" : ""),
+    fact("Last update", readableTime(age(updatedAtMs, now))),
+  );
 }
 
 export interface RowContext {
@@ -87,17 +106,18 @@ export function tableRow(
   if ((row.autoMergeUntilMs ?? 0) > now)
     state.prepend(h("span", "tag", "Auto-merge on"));
   if (row.isDraft) state.append(h("span", "tag", "Draft"));
-  const time = lineTime(row, now);
-  if (time) state.append(time);
+  const waiting = waitingTime(row, now);
+  if (waiting)
+    state.append(
+      h(
+        "small",
+        "record-time",
+        h("span", "sr-only", "Approval wait "),
+        waiting,
+      ),
+    );
   state.classList.add("record-state");
-  const updated = h(
-    "span",
-    "record-updated",
-    h("span", "updated-word", "Updated "),
-    `${age(row.updatedAtMs, now)} ago`,
-  );
-  const host = row.hostId && hosts.get(row.hostId);
-  if (host) updated.append(h("small", "", host));
+  const time = elapsed(row, now);
   return h(
     "li",
     `work-row record-columns${active ? " selected" : ""}`,
@@ -106,6 +126,12 @@ export function tableRow(
     state,
     diffCell(row),
     commentsCell(row),
-    updated,
+    h(
+      "span",
+      "record-elapsed",
+      h("span", "column-word", "Elapsed "),
+      time ?? readableTime("—"),
+    ),
+    report(row, (row.hostId && hosts.get(row.hostId)) || undefined, now),
   );
 }

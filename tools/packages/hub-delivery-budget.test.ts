@@ -241,13 +241,12 @@ test("two readers share a durable hourly cap across a restart and an hour change
   await hub.restart();
   const a = budget(),
     b = budget();
-  const next = await Promise.all([
+  const [background, delivery] = await Promise.all([
     n(a, KEYS.linearBackground, 12),
     n(b, KEYS.linearDelivery, 12),
   ]);
-  expect(next[0]).toBeGreaterThan(0);
-  expect(next[1]).toBe(1);
-  expect(next[0]! + next[1]!).toBe(8);
+  expect(background).toBe(7);
+  expect(delivery).toBe(1);
   await hub.restart();
   expect(await n(budget(), KEYS.linear, 10)).toBe(0);
   await clock.advance(HOUR_MS);

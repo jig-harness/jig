@@ -10,6 +10,7 @@ interface Comment {
   readonly id: string;
   readonly body: string;
   readonly isJigs: boolean;
+  readonly privateMember?: true;
 }
 interface Thread {
   readonly id: string;
@@ -86,11 +87,18 @@ export function openReview({
   }
 
   return Object.assign(state, {
-    open(id: string, body: string) {
+    open(id: string, body: string, privateMember?: true) {
       threads.push({
         id,
         isResolved: false,
-        comments: [{ id: `PRRC_${id}_0`, body, isJigs: false }],
+        comments: [
+          {
+            id: `PRRC_${id}_0`,
+            body,
+            isJigs: false,
+            ...(privateMember ? { privateMember } : {}),
+          },
+        ],
       });
     },
     /** How the required check of the head ended. */
@@ -140,7 +148,19 @@ export function openReview({
               isResolved,
               comments: {
                 totalCount: comments.length,
-                nodes: comments.map(() => ({ authorAssociation: "MEMBER" })),
+                nodes: comments.map(({ privateMember }) =>
+                  privateMember
+                    ? {
+                        authorAssociation: "CONTRIBUTOR",
+                        author: { __typename: "User" },
+                        reviewActor: {
+                          __typename: "User",
+                          login: "reviewer",
+                          databaseId: 42,
+                        },
+                      }
+                    : { authorAssociation: "MEMBER" },
+                ),
               },
             })),
           ),

@@ -14,8 +14,11 @@ import {
   parseLinearWorkId,
 } from "../publisher/linear.ts";
 import { publisherMergeCycle } from "../publisher/merge-send.ts";
-import { createPublisher } from "../publisher/publish.ts";
-import { Unanswered } from "../publisher/problem.ts";
+import {
+  createPublisher,
+  type PublisherOptions,
+} from "../publisher/publish.ts";
+import { LinearRateLimited, Unanswered } from "../publisher/problem.ts";
 import type { PublicationClaim } from "../publisher/proposal.ts";
 import { publisherDirectory } from "../publisher/publications.ts";
 import { hubResults } from "../publisher/results.ts";
@@ -26,7 +29,8 @@ import {
   tokenUse,
   SettingsProblem,
 } from "../publisher/settings.ts";
-import type { Finished, HostPorts } from "./attempt.ts";
+import type { HostPorts } from "./attempt.ts";
+import type { Finished } from "./finished.ts";
 import type { HostConfig } from "./config.ts";
 import type { HostHub } from "./hub.ts";
 import { pause } from "./lease.ts";
@@ -34,7 +38,7 @@ import { claimLinearIssue, observeLinearClaim } from "./linear-claim.ts";
 import { ProgramFailed, ToolFailed } from "./process.ts";
 import { roundOf } from "./round.ts";
 
-type Recovery = Omit<Finished, "answer" | "files">;
+type Recovery = Omit<Finished, "answer" | "files" | "executionMeta">;
 type Held = Pick<Recovery, "offer" | "grant">;
 export type ResumePublication = (
   held: Held,
@@ -110,12 +114,20 @@ export function hostEffects(
   hub: HostHub,
   { now }: HostPorts["clock"],
   log: HostPorts["log"],
+  sleep: PublisherOptions["sleep"] = (
+    ms,
+    signal = new AbortController().signal,
+  ) => pause(ms, signal),
 ): Effects {
   const { instance: instanceId, state } = config;
   const settings = readSettings(config.publisherFile);
   checkTokens(settings);
   if (settings.dashboardApproval) hub.enablePublicationEvents();
   const decisions = new Map<string, WorkPublicationApprovedEvent>();
+  const approvalWaiters = new Map<
+    string,
+    (event: WorkPublicationApprovedEvent) => void
+  >();
   const keyOf = ({ workId, attempt }: { workId: string; attempt: number }) =>
     JSON.stringify([workId, attempt]);
   const ledger = effectLedger({
@@ -176,7 +188,27 @@ export function hostEffects(
     report: hubResults(hub.client, hub.self),
     dashboardDecision: (prepared) => decisions.get(keyOf(prepared)),
     now,
-    sleep: (ms, signal = new AbortController().signal) => pause(ms, signal),
+    sleep,
+    watchApproval(prepared, previousDecision) {
+      const key = keyOf(prepared);
+      const wake = new AbortController();
+      const notify = ({ id, payload }: WorkPublicationApprovedEvent) => {
+        if (
+          id !== previousDecision &&
+          payload.approvalId === prepared.id &&
+          payload.digest === prepared.preview?.digest &&
+          payload.expiresAtMs > now()
+        )
+          wake.abort();
+      };
+      approvalWaiters.set(key, notify);
+      return {
+        signal: wake.signal,
+        [Symbol.dispose]() {
+          if (approvalWaiters.get(key) === notify) approvalWaiters.delete(key);
+        },
+      };
+    },
     waits: ({ workId, attempt }, cause) =>
       log("waiting", { workId, attempt, ...cause }),
   });
@@ -199,14 +231,26 @@ export function hostEffects(
             });
             return read.issue;
           } catch (error) {
-            if (error instanceof ProgramFailed) throw error;
+            if (
+              error instanceof ProgramFailed ||
+              error instanceof LinearRateLimited
+            )
+              throw error;
             throw new ToolFailed(
               error instanceof Error ? error.message : String(error),
             );
           }
         },
         claim: (offer, grant, signal) =>
-          claimLinearIssue({ settings, offer, grant, ledger, now, signal }),
+          claimLinearIssue({
+            settings,
+            offer,
+            grant,
+            ledger,
+            now,
+            signal,
+            pauseFile: config.pauseFile,
+          }),
       }
     : undefined;
 
@@ -294,26 +338,41 @@ export function hostEffects(
       return "refusal" in checked ? checked.refusal : undefined;
     },
     publicationApproved: (event) => {
-      decisions.set(keyOf(event.payload), event);
+      const key = keyOf(event.payload);
+      decisions.set(key, event);
+      approvalWaiters.get(key)?.(event);
     },
     over: ({ workId, attempt }) => {
-      decisions.delete(keyOf({ workId, attempt }));
+      const key = keyOf({ workId, attempt });
+      decisions.delete(key);
+      approvalWaiters.delete(key);
       publisher.over({ workId, attempt });
     },
     async finish(finished) {
       const claim = claimOf(finished);
       if (!claim) return;
-      const { answer, grant, files, signal, obstacle, recheck } = finished;
+      const {
+        answer,
+        grant,
+        executionMeta,
+        files,
+        signal,
+        obstacle,
+        recheck,
+        leaseWake,
+      } = finished;
       const { workId, attempt } = claim;
       const ended =
         answer.kind === "proposed"
           ? await publisher.publish({
               claim,
               proposal: answer.proposal,
+              ...(executionMeta ? { executionMeta } : {}),
               files,
               lease: () => grant,
               obstacle,
               recheck,
+              ...(leaseWake ? { leaseWake } : {}),
               signal,
             })
           : await publisher.fail({ claim, signal }, whyNothing(answer));

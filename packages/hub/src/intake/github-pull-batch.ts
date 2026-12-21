@@ -1,5 +1,5 @@
 // Scope: the first readiness page of a bounded set of pulls in one repository.
-import { PULL_READINESS_QUERY } from "@jig/protocol/merge-readiness";
+import { PULL_READINESS_QUERY } from "./github-queries.ts";
 import { object } from "../server/wire.ts";
 import { answerErrors } from "./graphql.ts";
 import type { SourcePage } from "./read.ts";

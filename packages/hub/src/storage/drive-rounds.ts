@@ -6,6 +6,7 @@ import {
   type DriveRound,
   nextRound,
   repairedItself,
+  reviewEvidenceAt,
   type RoundDecision,
   roundsLike,
 } from "../drives/round.ts";
@@ -148,7 +149,8 @@ export function roundState(db: Queries, workId: string, nowMs: number) {
     !!comparison &&
     pullLabels.revision >= comparison.revision &&
     !changedSince(db, workId, readAtMs, headSha);
-  const readiness = isWhole ? readinessFacts(db, item, nowMs) : undefined;
+  const read = isWhole && readinessFacts(db, item, nowMs);
+  const readiness = read ? reviewEvidenceAt(read, nowMs) : undefined;
   const rounds = earlierRounds(db, workId);
   const bound = rounds.map(({ round }) => round);
   const decision = nextRound({
@@ -182,6 +184,9 @@ export function roundState(db: Queries, workId: string, nowMs: number) {
   return {
     ref,
     rounds: rounds.length,
+    ...(readiness?.reviewPermissionSkipped
+      ? { reviewPermissionSkipped: true as const }
+      : {}),
     decision:
       refused && decision.kind === "round"
         ? ({ kind: "wait", reason: "comparison-refused" } as const)
@@ -194,6 +199,7 @@ export interface RoundView {
   /** How many rounds were started. */
   readonly rounds: number;
   readonly decision: RoundDecision;
+  readonly reviewPermissionSkipped?: true;
   /** What the newest of them does, and its number among those of its kind. */
   readonly newest?: {
     readonly task: DriveRound["task"];

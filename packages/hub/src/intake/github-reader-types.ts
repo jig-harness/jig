@@ -1,0 +1,75 @@
+import type { SourceTarget } from "../storage/source-model.ts";
+import type { FollowupThreads } from "./github-followup-threads.ts";
+import type { HubMark } from "./github-hub-mark.ts";
+import type {
+  GovernedSource,
+  ReadOutcome,
+  SourceReader,
+  TargetAnswer,
+} from "./read.ts";
+
+/** One repository this reader may ask about. Its IDs decide; its name only
+ * addresses the query and may go out of date. */
+export interface GithubRepository {
+  readonly repositoryId: string;
+  readonly ownerId: string;
+  readonly owner: string;
+  readonly name: string;
+  readonly baseBranch?: string;
+}
+
+export interface GithubReaderOptions extends GovernedSource {
+  readonly forgeId: string;
+  readonly repositories: readonly GithubRepository[];
+  readonly comparisonFiles?: boolean;
+  readonly budgetFor?: (repositoryId: string, priority: boolean) => string;
+  readonly deliveryBudgetKey?: string;
+  readonly tracksReadiness?: (repo: string, number: number) => boolean;
+  /** Whether a delivery said that this target's pickup or hold label changed. */
+  readonly relabelled?: (target: SourceTarget) => boolean;
+  /** A pull request that carries the mark of a Hub, this one or another. */
+  readonly onHubMark?: (mark: HubMark) => Promise<void>;
+}
+
+/** One page of the open issues of a repository, newest change first. */
+export interface ListedIssues {
+  readonly issues: readonly {
+    readonly itemId: string;
+    readonly updatedAtMs: number;
+    /** All its labels, or null when the source did not list them all. */
+    readonly labels: readonly string[] | null;
+    readonly priority?: number | null;
+  }[];
+  readonly next: string | null;
+}
+
+export interface ManagedBase {
+  readonly baseBranch: string;
+  readonly baseSha: string;
+}
+
+export interface GithubReader extends SourceReader {
+  followupThreads(
+    repositoryId: string,
+    number: number,
+    mergeSha: string,
+    signal: AbortSignal,
+  ): Promise<FollowupThreads | undefined>;
+  readPulls(
+    repositoryId: string,
+    targets: readonly SourceTarget[],
+    signal?: AbortSignal,
+  ): Promise<readonly ReadOutcome<TargetAnswer>[]>;
+  openIssues(
+    repositoryId: string,
+    cursor: string | null,
+    signal?: AbortSignal,
+  ): Promise<ReadOutcome<ListedIssues>>;
+  /** The name and tip of the managed or default branch. */
+  base(
+    repository: GithubRepository,
+    signal?: AbortSignal,
+  ): Promise<ReadOutcome<ManagedBase>>;
+  /** The last verified managed or default branch observed for `repository`. */
+  knownBase?(repository: GithubRepository): ManagedBase | undefined;
+}
