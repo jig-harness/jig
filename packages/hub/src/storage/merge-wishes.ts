@@ -5,7 +5,7 @@ import type {
   MergeWishRequest,
 } from "@jig/protocol/contract";
 import type { RequestReceipt } from "../core/viewer/work-requests.ts";
-import type { ViewerResult } from "../core/viewer/ports.ts";
+import { forgeLoginFor, type ViewerResult } from "../core/viewer/ports.ts";
 import { wishRefusal } from "../work/merge-controls.ts";
 import {
   changed,
@@ -40,7 +40,6 @@ type Scope = Omit<MergeDecisionScope, "nowMs" | "epoch">;
 interface WishCaller extends Scope {
   readonly signal: AbortSignal;
   readonly verify: () => ViewerResult<undefined>;
-  readonly forgeLogin?: string;
   readonly newId: () => string;
 }
 
@@ -118,7 +117,8 @@ function recordWish(
     evidenceRevision !== payload.expectedEvidenceRevision
   )
     return refuse("stale-revision");
-  if (!caller.forgeLogin) return refuse("outside-scope");
+  const askedBy = forgeLoginFor(caller.access, target.repoId);
+  if (!askedBy) return refuse("outside-scope");
   const { nowMs, epoch } = scope;
   if (
     item.repositoryId &&
@@ -159,7 +159,7 @@ function recordWish(
       headSha,
       mode: payload.mode,
       stage: "waiting",
-      askedBy: caller.forgeLogin,
+      askedBy,
       askedAtMs: nowMs,
       endsAtMs: nowMs + (payload.mode === "when-ready" ? 168 : 1) * 3_600_000,
     },

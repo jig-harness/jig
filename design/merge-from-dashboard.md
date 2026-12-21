@@ -171,7 +171,8 @@ trusted to merge, and a grant that exists today must not gain merging. Either
 capability may withdraw a wish. Only a person's dashboard session can make
 one: command-line and tool tokens also say `principalKind: human`, so the
 check is for the session, and service tokens never pass. The capability needs
-the person's forge login on record. Both are checked again before sending.
+the person's forge login on record, one for each repository owner where they
+differ. Both are checked again before sending.
 
 ## How it merges
 
