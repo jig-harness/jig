@@ -7,6 +7,11 @@ import {
   isHostHelloReply,
   isHostLeftReply,
 } from "@jig/protocol/contract";
+import {
+  HELLO_V2_PATH,
+  type InstalledPackages,
+  isHelloV2Reply,
+} from "@jig/protocol/rolling-upgrade-host";
 import { keyFingerprint } from "@jig/protocol/host-proof";
 import {
   EnrollmentFailure,
@@ -16,6 +21,7 @@ import {
   createHubClient,
   type HostClock,
   type HostSigner,
+  type HubClient,
   randomId,
 } from "@jig/protocol/hub-client";
 import {
@@ -42,37 +48,69 @@ export function signer(
   };
 }
 
+/** The Hub's answer to a hello. A host that names its packages does so in
+ * version 2, which a Hub without rolling upgrades refuses before it changes
+ * anything. That Hub gets version 1, so a host can be set up before its Hub. */
+async function answered(
+  client: HubClient,
+  self: HostSigner,
+  said: object,
+  installed: InstalledPackages | undefined,
+) {
+  const hello = (v: 1 | 2, payload: object) => ({
+    kind: "host.hello",
+    v,
+    id: randomId(),
+    payload,
+  });
+  if (installed)
+    try {
+      return await client.signed(
+        HELLO_V2_PATH,
+        hello(2, { ...said, installed }),
+        self,
+        isHelloV2Reply,
+      );
+    } catch (error) {
+      if (
+        !(error instanceof HubRefusal) ||
+        error.code !== "version-incompatible"
+      )
+        throw error;
+    }
+  return await client.signed(
+    "/v1/hello",
+    hello(1, said),
+    self,
+    isHostHelloReply,
+  );
+}
+
 export function hostLifecycle(
   state: EnrollmentState,
   packageDigest: string,
   clock: HostClock,
+  /** What this host runs, if it takes part in rolling upgrades. */
+  installed?: InstalledPackages,
 ) {
   /** Say hello, optionally as the incarnation that replaces the current one. */
   async function hello(enrollment: Enrollment) {
     const { nextIncarnation, ...settled } = enrollment;
     const incarnation = nextIncarnation ?? enrollment.incarnation;
     const client = createHubClient(enrollment, clock, enrollment.recoveryEpoch);
-    const { payload } = await client.signed(
-      "/v1/hello",
-      {
-        kind: "host.hello",
-        v: 1,
-        id: randomId(),
-        payload: {
-          hostMode: enrollment.role,
-          packageDigest: `sha256:${packageDigest}`,
-          protocolVersions: [1],
-          capabilities: [],
-          // The approval decides. These commands take no ownership.
-          ownerEligible: false,
-          ...(nextIncarnation
-            ? { previousIncarnation: enrollment.incarnation }
-            : {}),
-        },
-      } as { id: string },
-      signer(enrollment, incarnation),
-      isHostHelloReply,
-    );
+    const said = {
+      hostMode: enrollment.role,
+      packageDigest: `sha256:${packageDigest}`,
+      protocolVersions: [1],
+      capabilities: [],
+      // The approval decides. These commands take no ownership.
+      ownerEligible: false,
+      ...(nextIncarnation
+        ? { previousIncarnation: enrollment.incarnation }
+        : {}),
+    };
+    const self = signer(enrollment, incarnation);
+    const { payload } = await answered(client, self, said, installed);
     if (
       payload.hostId !== enrollment.hostId ||
       payload.incarnation !== incarnation
@@ -104,6 +142,7 @@ export function hostLifecycle(
       scope,
       quarantineActive,
       recoveryEpoch,
+      ...("rollout" in payload ? { rollout: payload.rollout } : {}),
     };
   }
 

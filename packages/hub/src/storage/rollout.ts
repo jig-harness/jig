@@ -31,6 +31,7 @@ import { type FleetHost, readFleet, serves } from "./rollout-fleet.ts";
 import {
   holdsHost,
   insertSwitch,
+  pendingHandover,
   readAudit,
   readHandover,
   readState,
@@ -38,6 +39,7 @@ import {
   readTransition,
   recordAudit,
   type RolloutState,
+  settleHandover,
   settleSwitch,
   type Switch,
   writeState,
@@ -150,7 +152,7 @@ function canaryProblem(
 
 /** Whether these hosts can be missed: no more than approved are out at once, and
  * another host still serves each repository. */
-function capacityProblem(
+export function capacityProblem(
   fleet: readonly FleetHost[],
   hosts: readonly FleetHost[],
   { maxUnavailable }: RolloutState,
@@ -240,7 +242,7 @@ function reserveBatch(
   if ("code" in running) return running;
   const still = standstill(tx, running, input.trust, nowMs);
   if (still) return still;
-  if (readHandover(tx)) return refused("a Hub handover is prepared");
+  if (pendingHandover(tx, nowMs)) return refused("a Hub handover is prepared");
   const { state, transition } = running;
   const { toStep, reservationId } = input;
   const hostIds = [...new Set(input.hostIds)];
@@ -358,7 +360,8 @@ function finishRollout(
   const running = underWay(tx);
   if ("code" in running) return running;
   const { state, transition } = running;
-  if (readHandover(tx)) return refused("a Hub handover is prepared");
+  const handover = readHandover(tx);
+  if (pendingHandover(tx, nowMs)) return refused("a Hub handover is prepared");
   const fleet = readFleet(tx, state, transition, askedAt, nowMs);
   const taken = fleet.find(({ held }) => held);
   if (taken?.held)
@@ -403,6 +406,7 @@ function finishRollout(
     return refused(
       `${unnamed.enrollment.hostId} could not sign in afterwards: add ${unnamed.set.dispatcher.slice("sha256:".length)} to compatiblePackageDigests and restart the Hub first`,
     );
+  if (handover) settleHandover(tx, handover, "aborted", nowMs);
   writeState(tx, {
     ...state,
     state: "idle",
@@ -533,7 +537,7 @@ export function rolloutOperations(
           state,
           transition,
           fleet: readFleet(read, state, transition, askedAt, nowMs),
-          handover: readHandover(read),
+          handover: pendingHandover(read, nowMs),
           nowMs,
         };
       }),

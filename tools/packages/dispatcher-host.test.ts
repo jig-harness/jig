@@ -12,6 +12,8 @@ import {
   test,
 } from "bun:test";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import {
   digestOfText,
   eventually,
@@ -32,6 +34,7 @@ import {
 import { startSuite, type Suite } from "./harness/suite.ts";
 import { signedBy } from "./hub-enrollment-fixture.ts";
 import { hex } from "./hub-offer-fixture.ts";
+import { DAY, releaseKey } from "./rolling-upgrade/files-fixture.ts";
 
 const SLOW = 60_000;
 const PATCH = "diff --git a/x b/x\n";
@@ -383,6 +386,75 @@ describe.skipIf(noIsolation)("the dispatcher's loop", () => {
         reason: expect.stringContaining("expects another release manifest"),
       });
       expect(terminalOf(world)).toEqual([]);
+    },
+    SLOW,
+  );
+
+  test.each([
+    ["with rolling upgrades", true, "reserved no step for this host"],
+    ["without them", false, "no rolling upgrade"],
+  ] as const)(
+    "a host tells a Hub %s what it runs, and works for it",
+    async (_which, isOn, answer) => {
+      const { root, freshness } = releaseKey();
+      const hubDigest = `sha256:${"b".repeat(64)}`;
+      const trust = { roots: [root], revocationMaxAgeMs: DAY };
+      await using world = await openExecutionHost(
+        suite,
+        `packages-${isOn}`,
+        {},
+        isOn
+          ? (dispatcher) => ({
+              ...{ trust, hubDigest, cleanStop: true },
+              compatible: new Set([dispatcher]),
+            })
+          : undefined,
+      );
+      if (isOn)
+        expect(
+          await world.hub.hub.addRolloutFiles({
+            ...{ trust, hubDigest, actor: "operator" },
+            files: [freshness([], world.clock.now())],
+          }),
+        ).toMatchObject({ ok: true });
+      world.reportPackages();
+      const loop = world.start();
+      const reported = await loop.event("packages-reported");
+      expect(reported).toMatchObject({
+        installed: {
+          harness: world.manifestDigest,
+          plugins: { "claude-code": expect.stringMatching(/^sha256:/) },
+        },
+        rollout: isOn
+          ? { generation: 0, step: null, selection: null, reservation: null }
+          : null,
+      });
+      const known = world.hub.hub.rolloutSnapshot()?.fleet;
+      expect(known?.map(({ installed }): unknown => installed)).toEqual(
+        isOn ? [reported.installed] : undefined,
+      );
+      await world.offer();
+      await loop.event("released");
+      expect(terminalOf(world)).toEqual(["released:completed"]);
+
+      const asked = Bun.spawn(
+        [
+          process.execPath,
+          "--no-env-file",
+          join(import.meta.dir, "../../packages/dispatcher/src/main.ts"),
+          "switch",
+          "--config",
+          world.configFile,
+        ],
+        { stdout: "pipe", stderr: "pipe" },
+      );
+      const [exitCode, stdout, stderr] = await Promise.all([
+        asked.exited,
+        asked.stdout.text(),
+        asked.stderr.text(),
+      ]);
+      expectSpawnExit({ exitCode, stdout, stderr }, 1, "dispatcher switch");
+      expect(stderr).toContain(answer);
     },
     SLOW,
   );
