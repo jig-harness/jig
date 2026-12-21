@@ -835,8 +835,9 @@ Each step is on disk before it is taken, so a new dispatcher knows what the
 last one may have done. It never continues an agent: it ends what is left of
 each attempt and gives the leases back. Those attempts are spent, except one
 whose draft was [already on its way](#publish-what-an-attempt-made), and one
-whose agent had ended with a result: of an issue, a repair round or a
-follow-up. Such a result keeps waiting for its approval, which you can give
+whose result the dispatcher had already saved: of an issue, a repair round or a
+follow-up. A result is saved as soon as the agent has ended, so one whose agent
+ended in the last moment before the restart may be lost with it. Such a result keeps waiting for its approval, which you can give
 before, during or after the restart, and the new dispatcher makes each write
 that is not made yet, once. A round whose pull request's branch moved meanwhile
 pushes nothing, and Work says why. The new dispatcher has to run within five

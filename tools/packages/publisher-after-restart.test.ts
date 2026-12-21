@@ -169,7 +169,7 @@ test("a round goes on under the decision that the last process wrote with", asyn
   expect(host.forge.threadReplies).toHaveLength(1);
 });
 
-test("a kept result that is cut short or of another attempt is not published", async () => {
+test("a kept result that is damaged or of another attempt is not published", async () => {
   await using host = publisherScratch();
   const request = roundOf(host);
   await expect(host.start({ report: kill }).publish(request)).rejects.toThrow(
@@ -184,6 +184,8 @@ test("a kept result that is cut short or of another attempt is not published", a
   for (const damaged of [
     text.slice(0, 80),
     text.replace('"attempt":1', '"attempt":2'),
+    text.replace(/"artifacts":\[[^\]]*\]/, '"artifacts":null'),
+    text.replace(/"relativePath":"[^"]*"/, '"relativePath":7'),
   ]) {
     writeFileSync(path, damaged);
     expect(host.start().canResume(request, [])).toBe(false);

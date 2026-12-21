@@ -217,10 +217,25 @@ const isApproval = (
   typeof value.id === "string" &&
   (!has(value, "decision") || typeof value.decision === "string");
 
+const isArtifact = (value: unknown) =>
+  has(value, "artifactId", "kind", "relativePath", "digest", "sizeBytes") &&
+  typeof value.artifactId === "string" &&
+  typeof value.kind === "string" &&
+  typeof value.relativePath === "string" &&
+  typeof value.digest === "string" &&
+  typeof value.sizeBytes === "number";
+
+/** What the publisher reads of a kept proposal, so that a damaged one ends its
+ * attempt and not every process that finds it. */
 const isKept = (value: unknown): value is KeptResult =>
   has(value, "proposal", "files") &&
   typeof value.files === "string" &&
-  has(value.proposal, "workId", "attempt", "artifacts");
+  has(value.proposal, "workId", "attempt", "summary", "artifacts") &&
+  typeof value.proposal.workId === "string" &&
+  typeof value.proposal.attempt === "number" &&
+  typeof value.proposal.summary === "string" &&
+  Array.isArray(value.proposal.artifacts) &&
+  value.proposal.artifacts.every(isArtifact);
 
 const isWaiting = (value: unknown): value is Waiting =>
   has(value, "for", "reason", "sinceMs");
