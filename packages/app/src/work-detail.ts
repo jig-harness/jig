@@ -215,6 +215,22 @@ function sizeOf({ additions, deletions }: ViewerRowUpdate) {
 const STEADY_MS = 150;
 const steady = () => new Promise((resolve) => setTimeout(resolve, STEADY_MS));
 
+const RETRY_MS = 3_000;
+const passing = new Set(["hub-busy", "rate-limited", "recovery-paused"]);
+
+/** How long to wait before a failed read may be asked again, or undefined
+ * where the Hub's answer would stay the same. */
+export function passingMs(error: unknown): number | undefined {
+  if (error instanceof ViewerError)
+    return passing.has(error.code)
+      ? Math.max(RETRY_MS, error.retryMs ?? 0)
+      : undefined;
+  const lost =
+    error instanceof TypeError ||
+    (error instanceof DOMException && error.name === "TimeoutError");
+  return lost ? RETRY_MS : undefined;
+}
+
 /** Whether two reads describe one version of an item. */
 function sameVersion(row: ViewerRowUpdate, other: ViewerRowUpdate): boolean {
   return (
@@ -236,6 +252,7 @@ export class WorkDetail {
   #show: Detail | undefined;
   #extra: { key: string; item?: Extra; message?: string } | undefined;
   #showSignal: AbortController | undefined;
+  #again: ReturnType<typeof setTimeout> | undefined;
   #extraSignal: AbortController | undefined;
   #message: string | undefined;
   /** Which of the closed facts a person has opened, kept as records change. */
@@ -336,6 +353,7 @@ export class WorkDetail {
   }
 
   #cancelReads(): void {
+    clearTimeout(this.#again);
     this.#showSignal?.abort();
     this.#extraSignal?.abort();
     this.#showSignal = undefined;
@@ -356,6 +374,7 @@ export class WorkDetail {
       .then((show) => {
         if (controller.signal.aborted) return;
         this.#showSignal = undefined;
+        this.#message = undefined;
         const row = this.#state.view?.rows.get(id);
         if (!row || sameVersion(row, show.row)) this.#show = show;
         this.#render();
@@ -366,8 +385,17 @@ export class WorkDetail {
         if (error instanceof ViewerError && error.code === "not-found")
           this.#show = undefined;
         this.#message = diagnostic(error, "Work details unavailable.");
+        this.#askLater(id, error);
         this.#render();
       });
+  }
+
+  /** Nothing else asks again for an item that is not in the feed, so a Hub that
+   * was only slow or away would leave its page unavailable. */
+  #askLater(id: string, error: unknown): void {
+    const waitMs = passingMs(error);
+    if (waitMs === undefined) return;
+    this.#again = setTimeout(() => this.#request(id), waitMs);
   }
 
   #loadExtra(id: string, key: string, kind: "thread" | "receipt"): void {

@@ -6,7 +6,8 @@ import { createHash } from "node:crypto";
 import type { ViewerRowUpdate, WorkListRequest } from "@jig/protocol/contract";
 import { Frame, QuickLinks } from "../frame.ts";
 import type { LiveState } from "../live-viewer.ts";
-import { WorkDetail } from "../work-detail.ts";
+import { ViewerError } from "../protocol.ts";
+import { passingMs, WorkDetail } from "../work-detail.ts";
 import { WorkList } from "../work-list.ts";
 import { tableRow } from "../work-table.ts";
 import { h } from "../dom.ts";
@@ -599,6 +600,33 @@ test("the details keep what they showed while a change is read again", async () 
   show(fixture.rows({ ...issue, evidenceRevision: 5, state: "stopped" }));
   expect(said()).not.toContain("Active attempt");
   view.dispose();
+});
+
+test("an item that the Hub was too busy to read is asked for again", async () => {
+  const { view, show, fixture, said } = await delayedDetails();
+  let reads = 0;
+  fixture.viewer.show = async () => {
+    reads += 1;
+    if (reads === 1) throw new DOMException("late", "TimeoutError");
+    return { ...scope, row: issue, activeAttempt: 2 };
+  };
+  // A direct link to an item that the feed does not carry.
+  show({ ...fixture.rows({ ...issue, workId: "issue:2" }), scopeEpoch: 9 });
+  await until(() => said()?.includes("Request timed out.") ?? false);
+  await until(() => said()?.includes("Active attempt 2") ?? false, 6_000);
+  expect(said()).not.toContain("unavailable");
+  expect(reads).toBe(2);
+  view.dispose();
+}, 10_000);
+
+test("only a failure that may pass is asked about again", () => {
+  expect(passingMs(new TypeError("Connection dropped"))).toBe(3_000);
+  expect(passingMs(new ViewerError("rate-limited", undefined, 9_000))).toBe(
+    9_000,
+  );
+  expect(passingMs(new ViewerError("hub-busy"))).toBe(3_000);
+  for (const code of ["not-found", "outside-scope", "unauthorized"])
+    expect(passingMs(new ViewerError(code))).toBeUndefined();
 });
 
 test("a removed item stays hidden through later feed changes", async () => {

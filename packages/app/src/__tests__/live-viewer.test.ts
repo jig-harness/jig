@@ -445,6 +445,40 @@ test("a capacity read survives a feed update split across pages", async () => {
   }
 });
 
+test("a Hub that greets late is not taken for one that is away", async () => {
+  let greetings = 0;
+  const viewer = new LiveViewer(
+    fixture(async (message, signal) => {
+      if (message.kind === "viewer.hello") {
+        greetings += 1;
+        await Promise.race([
+          Bun.sleep(2_200),
+          new Promise((_, reject) =>
+            signal.addEventListener("abort", () => reject(signal.reason)),
+          ),
+        ]);
+        return respond(message, "viewer.hello", hello);
+      }
+      if (message.kind === "viewer.snapshot")
+        return respond(message, "viewer.snapshot", snapshot);
+      if (message.kind !== "viewer.changes") throw new Error("Unexpected read");
+      return message.payload.waitMs
+        ? pending(signal)
+        : respond(message, "viewer.batch", heartbeat);
+    }),
+  );
+  const phases = new Set<string>();
+  viewer.subscribe(({ phase }) => phases.add(phase));
+  try {
+    viewer.setActive(true);
+    await until(viewer, (state) => state.phase === "live");
+    expect(greetings).toBe(1);
+    expect(phases).not.toContain("offline");
+  } finally {
+    viewer.dispose();
+  }
+}, 10_000);
+
 test("a health refresh replaces the summary without losing feed rows", async () => {
   let health = snapshot.health;
   const asked: Message["payload"][] = [];
