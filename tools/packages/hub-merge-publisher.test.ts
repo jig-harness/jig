@@ -185,12 +185,22 @@ test("no merge begins while the Hub is being replaced, and one under way goes on
   expect(await prepare("first")).toMatchObject(ok);
   expect(await signed(reserve)).toMatchObject({ status: 426 });
   expect(await hub.hub.abortHandover(operator)).toMatchObject(ok);
-  const open = () => hub.hub.rolloutSnapshot()?.fleet[0]?.open;
+  const openOf = (named: string) =>
+    hub.hub
+      .rolloutSnapshot()
+      ?.fleet.find((host) => host.enrollment.hostId === named)?.open;
+  const open = () => openOf(enrollment.hostId);
+  expect(open()).toBe(0);
+  // A host that sends a merge is not free to change its packages. One that did
+  // not get to it in time sends nothing.
+  await signed(reserve);
+  expect(open()).toBe(1);
+  scratch.advance(30_000);
   expect(open()).toBe(0);
   const { payload } = await signed(reserve);
   const { reservation } = payload as { reservation: string };
-  // A host that sends a merge is not free to change its packages.
-  expect(open()).toBe(1);
+  const { hostId } = await openHost(scratch, hub, "second").join();
+  expect([open(), openOf(hostId)]).toEqual([1, 0]);
   expect(await prepare("second")).toMatchObject(ok);
   expect(
     await signed({ ...reserve, step: "consume", reservation }),

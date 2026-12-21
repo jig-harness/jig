@@ -8,6 +8,7 @@ import {
   standsAt,
   testedAt,
   type Transition,
+  type TransitionEdge,
   type TransitionStep,
 } from "@jig/protocol/rolling-upgrade";
 import type {
@@ -138,17 +139,16 @@ function keepInventory(
 function changedAlone(
   tx: Queries,
   { hostId, installed }: Reporting,
-  { state }: Running,
+  { generation }: RolloutState,
   steps: readonly TransitionStep[],
 ): boolean {
   const before = lastReported(tx, hostId);
   const packages = ({ platform: _, ...rest }: InstalledPackages) =>
     canonicalJson(rest);
   return (
-    state.state === "active" &&
     before !== undefined &&
     packages(before) !== packages(installed) &&
-    !readSwitches(tx, { generation: state.generation }).some(
+    !readSwitches(tx, { generation }).some(
       (given) =>
         given.hostId === hostId &&
         given.permissionId !== null &&
@@ -221,7 +221,7 @@ function report(tx: Queries, opId: string, input: Reporting, nowMs: number) {
   const state = readState(tx);
   const set = rollout && runningSet(installed, rollout.state.hubDigest);
   const steps = set ? standsAt(rollout.transition, set) : [];
-  const alone = rollout && changedAlone(tx, input, rollout, steps);
+  const alone = rollout && changedAlone(tx, input, rollout.state, steps);
   // Before the first signed file nothing is recorded, so the release before
   // this one can still take the database back.
   const news = state ? keepInventory(tx, input, nowMs) : false;
@@ -266,6 +266,31 @@ interface Asking {
   readonly trust: RolloutTrust;
 }
 
+/** What a host still waits for. It asks again, because this ends by itself. */
+function waitsFor(
+  tx: Queries,
+  { state, transition }: Running,
+  { hostId, reservationId, permissionId }: Switch,
+  { requiresDrain }: TransitionEdge,
+  askedAt: AskedAt,
+  nowMs: number,
+): string | undefined {
+  if (pendingHandover(tx, nowMs)) return "a Hub handover is prepared";
+  const open = requiresDrain ? openWork(tx, hostId, nowMs) : 0;
+  if (open)
+    return `${open} attempts, effects or merges of this host are still open`;
+  if (permissionId !== null) return undefined;
+  // Hosts can have gone since the reservation, so who is left counts again.
+  const fleet = readFleet(tx, state, transition, askedAt, nowMs);
+  return capacityProblem(
+    fleet,
+    fleet.filter(({ enrollment }) => enrollment.hostId === hostId),
+    state,
+    announcedPause(tx, reservationId),
+    nowMs,
+  );
+}
+
 /** Permit one switch. The same process may ask again after a lost reply and is
  * told the same; nobody else can use the permission, and it ends. */
 function permit(
@@ -296,16 +321,10 @@ function permit(
   const packages = set && target && hostAt(target, set);
   if (!edge || !packages || target.hub !== state.hubDigest)
     return refused(`${held.toStep} does not follow from what this host runs`);
-  if (pendingHandover(tx, nowMs))
-    return { ...refused("a Hub handover is prepared"), retry: true };
   const revoked = revokedAmong(tx, packagesOf(packages));
   if (revoked) return refused(revoked);
-  const open = edge.requiresDrain ? openWork(tx, hostId, nowMs) : 0;
-  if (open)
-    return {
-      ...refused(`${open} attempts or effects of this host are still open`),
-      retry: true,
-    };
+  const waits = waitsFor(tx, running, held, edge, askedAt, nowMs);
+  if (waits) return { ...refused(waits), retry: true };
   const permission = (
     permissionId: string,
     expiresAtMs: number,
@@ -324,16 +343,6 @@ function permit(
       ...unchanged,
       permission: permission(held.permissionId, held.expiresAtMs),
     };
-  // Hosts can have gone since the reservation, so who is left counts again.
-  const fleet = readFleet(tx, state, transition, askedAt, nowMs);
-  const missed = capacityProblem(
-    fleet,
-    fleet.filter(({ enrollment }) => enrollment.hostId === hostId),
-    state,
-    announcedPause(tx, reservationId),
-    nowMs,
-  );
-  if (missed) return { ...refused(missed), retry: true };
   // Nothing may be installed on an approval or a check that has ended.
   const expiresAtMs = Math.min(
     nowMs + PERMISSION_MS,

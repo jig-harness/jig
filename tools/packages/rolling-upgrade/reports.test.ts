@@ -23,11 +23,11 @@ const HALTED = {
 };
 
 /** A rollout whose Hub was replaced, so that the dispatchers come next. */
-async function started({ maxAgeMs = 30 * DAY } = {}) {
+async function started({ maxAgeMs = 30 * DAY, maxUnavailable = 1 } = {}) {
   const world = await openRollout();
   Object.assign(world.trust, { revocationMaxAgeMs: maxAgeMs });
   const { first } = world;
-  expect(await world.begin()).toEqual(ok);
+  expect(await world.begin(maxUnavailable)).toEqual(ok);
   expect(await world.prepare()).toEqual(ok);
   await world.replaceHub({ ...old, hub: next.hub });
   await world.present();
@@ -84,6 +84,45 @@ test("a permission that was given up may still have been used", async () => {
   ).toEqual(ok);
   await first.hello(newDispatcher, "next");
   expect(world.status()).toMatchObject({ state: "active" });
+  // It was one permission for one step, and for this host alone.
+  await first.hello(installed(old), "next");
+  expect(world.status()).toMatchObject(HALTED);
+  const resume = () =>
+    world.hub.hub.resumeRollout({
+      ...{ ...operator, because: "looked at it", approvedForMs: DAY },
+    });
+  expect(await resume()).toEqual(ok);
+  await world.second.hello(newDispatcher, "next");
+  expect(world.status()).toMatchObject(HALTED);
+});
+
+test("a reservation without a permission allows no other packages", async () => {
+  const { world, first, reserve } = await started();
+  await using _world = world;
+  await reserve();
+  expect(
+    await world.hub.hub.releaseSwitch({ ...operator, hostId: first.hostId }),
+  ).toEqual(ok);
+  await first.hello(newDispatcher, "next");
+  expect(world.status()).toMatchObject(HALTED);
+});
+
+test("the first report of a host changes nothing", async () => {
+  await using world = await openRollout();
+  const { first, second, by, transition } = world;
+  expect(await world.add(...world.files)).toEqual(ok);
+  await first.hello(installed(old));
+  await world.present(first);
+  const { transitionId } = transition;
+  expect(
+    await world.hub.hub.startRollout({
+      ...{ ...by, transitionId, approvedForMs: DAY, maxUnavailable: 2 },
+    }),
+  ).toEqual(ok);
+  expect(await second.hello(installed(old), "next")).toMatchObject({
+    rollout: { step: "baseline" },
+  });
+  expect(world.status()).toMatchObject({ state: "active" });
 });
 
 test("a process does not become another package while it runs", async () => {
@@ -121,7 +160,7 @@ test("a permission ends with the approval and with the last check of the revocat
 });
 
 test("a host waits for its permission until another one serves, unless the pause was announced", async () => {
-  const { world, first, reserve } = await started();
+  const { world, first, reserve } = await started({ maxUnavailable: 2 });
   await using _world = world;
   const ask = await reserve();
   world.scratch.advance(3 * MINUTE);

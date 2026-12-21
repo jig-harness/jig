@@ -203,6 +203,13 @@ test("a switch that is stopped shows no permission and ends no other pause", asy
   );
   expect(await one.ask().catch(String)).toContain("given up");
 
+  // A command that was killed left its pause, and the next one ends it.
+  writeFileSync(host.config.pauseFile, "switch killed");
+  const again = hostOf(world);
+  again.turns.push(() => again.stop.abort());
+  expect(await again.ask().catch(String)).toContain("given up");
+  expect(paused()).toBe(false);
+
   // It is stopped while the Hub permits the switch.
   const last = hostOf(world);
   expect(await job.complete()).toEqual(ok);
