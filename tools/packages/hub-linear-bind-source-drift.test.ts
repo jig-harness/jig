@@ -609,6 +609,7 @@ test("changed repository mapping on an active binding is refused by bind, check,
     clock: createScriptedClock({ wallMs: world.registry.clock.nowMs() }),
     fetch: makeRoutedFetch(world.url),
     log: (entry) => logs.push(JSON.stringify(entry)),
+    keptHere: () => false,
   });
   expect(refused).toContain(TEAM_ENG_ID);
 

@@ -2,7 +2,7 @@
 // parent supplies its actual namespace so a probe must establish the boundary.
 import { existsSync, readlinkSync, realpathSync } from "node:fs";
 import { reachSocket } from "./model-gateway.ts";
-import { isAbsolute, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, sep } from "node:path";
 
 export const MERGE_ISOLATION_INSIDE = "merge-isolation-inside";
 
@@ -30,9 +30,25 @@ function contains(root: string, entry: string) {
   );
 }
 
+/** A quota profile can be missing. Resolve its existing parents before
+ * comparing it to the mounts, including when a parent is a symlink. */
+function resolveMissing(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    if (code !== "ENOENT" && code !== "EACCES" && code !== "ENOTDIR")
+      throw error;
+    const parent = dirname(path);
+    if (parent === path) throw error;
+    return join(resolveMissing(parent), basename(path));
+  }
+}
+
 export function mergeMountExposes(
   declared: string | undefined,
   sources: readonly string[],
+  allowMissing = false,
 ): boolean {
   if (declared === undefined) return false;
   const paths: unknown = JSON.parse(declared);
@@ -42,7 +58,9 @@ export function mergeMountExposes(
     paths.some((path) => typeof path !== "string" || !isAbsolute(path))
   )
     return true;
-  const hidden = paths.map((path) => realpathSync(path));
+  const hidden = paths.map((path) =>
+    allowMissing ? resolveMissing(path) : realpathSync(path),
+  );
   return sources
     .map((source) => realpathSync(source))
     .some((source) =>

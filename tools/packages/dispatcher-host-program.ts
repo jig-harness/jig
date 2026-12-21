@@ -69,35 +69,47 @@ await follow(config, (hub, { now }) => {
     observe,
   });
   const ledger: LaunchLedger = {
-    async perform(lease, effect, handOver) {
+    async perform(lease, effect, handOver, beforeHandOver, beforeReserve) {
       note("perform", { lease, effect });
       const { workId, attempt, leaseId } = lease;
       // While this file exists, the ledger is busy with another attempt.
       while (existsSync(join(dirname(file), "ledger-busy")))
         await Bun.sleep(20);
-      const outcome = await effects.perform(lease, effect, async () => {
-        note("handed-over", { workId, attempt });
-        const handed = await handOver();
-        // A process beside the harness, in the attempt's control group.
-        if (existsSync(join(dirname(file), "unit-leftover"))) {
-          const [, unit] = readFileSync("/proc/self/cgroup", "utf8")
-            .trim()
-            .split("::");
-          const group = `/sys/fs/cgroup${unit}/attempt-${leaseId}`;
-          const left = Bun.spawn(
-            [
-              "/bin/sh",
-              "-c",
-              'echo $$ > "$0" && exec /bin/sleep 120',
-              `${group}/cgroup.procs`,
-            ],
-            { stdin: "ignore", stdout: "ignore", stderr: "inherit" },
-          );
-          left.unref();
-          note("unit-leftover", { pid: left.pid });
-        }
-        return handed;
-      });
+      const outcome = await effects.perform(
+        lease,
+        effect,
+        async () => {
+          note("handed-over", { workId, attempt });
+          const handed = await handOver();
+          // A process beside the harness, in the attempt's control group.
+          if (existsSync(join(dirname(file), "unit-leftover"))) {
+            const [, unit] = readFileSync("/proc/self/cgroup", "utf8")
+              .trim()
+              .split("::");
+            const group = `/sys/fs/cgroup${unit}/attempt-${leaseId}`;
+            const left = Bun.spawn(
+              [
+                "/bin/sh",
+                "-c",
+                'echo $$ > "$0" && exec /bin/sleep 120',
+                `${group}/cgroup.procs`,
+              ],
+              { stdin: "ignore", stdout: "ignore", stderr: "inherit" },
+            );
+            left.unref();
+            note("unit-leftover", { pid: left.pid });
+          }
+          return handed;
+        },
+        async () => {
+          // While this file exists, an admitted launch waits for its start.
+          const busy = join(dirname(file), "hand-over-busy");
+          if (existsSync(busy)) note("admitted", { workId, attempt });
+          while (existsSync(busy)) await Bun.sleep(20);
+          await beforeHandOver?.();
+        },
+        beforeReserve,
+      );
       note("performed", { attempt, ...outcome });
       return outcome;
     },

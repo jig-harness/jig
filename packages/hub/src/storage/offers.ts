@@ -25,6 +25,7 @@ import {
   quarantined,
 } from "./records.ts";
 import type { RecoveryMutation } from "./recovered.ts";
+import { type HeldSources, sourceIds } from "./source-bindings.ts";
 import {
   hasRetrySlot,
   retryPublicationObstacle,
@@ -299,11 +300,17 @@ function recordOffer(
   return stored;
 }
 
-function decide(tx: Queries, terms: OfferTerms, nowMs: number): Decision {
+function decide(
+  tx: Queries,
+  terms: OfferTerms,
+  nowMs: number,
+  held: HeldSources,
+): Decision {
   if (quarantined(tx, nowMs)) return refuse("quarantine-active");
   if (!hostGrantMatches(tx, "work", { ...terms, nowMs }))
     return refuse("grant-unavailable");
   const targets = heldTargets(tx, terms);
+  if (held(tx, sourceIds(targets))) return refuse("recovery-paused");
   const free = obstacle(tx, { ...terms, targets }, nowMs);
   if (!free.ok) return free;
   if (!terms.inputs.every((input) => offerEvidenceMatches(tx, input, true)))
@@ -326,8 +333,10 @@ export function offerOperations(
   mutate: RecoveryMutation,
   read: Queries,
   now: () => number,
+  held: HeldSources,
 ) {
   const viewerDispatch = viewerDispatchOperations(mutate, read, now, {
+    held,
     heldTargets,
     obstacle,
     recordOffer,
@@ -347,7 +356,7 @@ export function offerOperations(
       safeInteger(terms.lifetimeMs, "offer lifetime", 1);
       const sources = offerBody(terms).inputs.map((input) => input.partition);
       return mutate("work", ["directory", ...sources], (tx) =>
-        decide(tx, terms, safeInteger(now(), "Hub clock")),
+        decide(tx, terms, safeInteger(now(), "Hub clock"), held),
       );
     },
 

@@ -185,6 +185,8 @@ interface SourceState {
   standsFor: (authorization: string | null) => string | null;
   /** Runs before the registry answers, and may answer in its place. */
   registry?: () => Promise<Response | undefined>;
+  /** Answers a REST read made with the token of the GitHub source. */
+  rest?: (path: string) => Response | undefined;
   /** What the issue is at its source now, where that is not the sample. */
   issue: Record<string, unknown>;
   pull?: Parameters<typeof pullData>[0];
@@ -351,7 +353,8 @@ export async function openSources(
       );
     if (token !== `Bearer ${TOKENS[source]}`)
       return Response.json({ message: "Bad credentials" }, { status: 401 });
-    if (request.method === "GET") return Response.json({});
+    if (request.method === "GET")
+      return state.rest?.(path.join("/")) ?? Response.json({});
     const { query, variables } = JSON.parse(body);
     const operation = /^query (\w+)/.exec(query)?.[1] ?? "";
     asked.push(operation);
