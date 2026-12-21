@@ -505,7 +505,8 @@ describe("opencode gateway and limits", () => {
       const v6Addr = v6Server.address();
       const v6Port =
         typeof v6Addr === "object" && v6Addr !== null ? v6Addr.port : 0;
-      const v6Sock = join(scratch, "v6.sock");
+      const v6Dir = mkdtempSync(join(tmpdir(), "jig-opencode-v6-"));
+      const v6Sock = join(v6Dir, "v6.sock");
       const v6Base = new URL(`http://[::1]:${v6Port}/zen/go/v1`);
       const v6Opened = await openOpencodeGateway(
         v6Sock,
@@ -524,6 +525,7 @@ describe("opencode gateway and limits", () => {
           );
         } finally {
           v6Opened.value.close();
+          rmSync(v6Dir, { recursive: true, force: true });
         }
       }
       v6Server.close();
@@ -532,7 +534,8 @@ describe("opencode gateway and limits", () => {
       expect(await askGateway(sock, `127.0.0.1:${extraPort}`, 5_000)).toBe(
         "200",
       );
-      expect(extraHits).toBe(1);
+      // The tunnel is held: the host is asked only for a request addressed to it.
+      expect(extraHits).toBe(0);
       expect(await askGateway(sock, `127.0.0.1:${blockedPort}`, 5_000)).toBe(
         "403",
       );
