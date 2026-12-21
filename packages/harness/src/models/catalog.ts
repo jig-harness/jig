@@ -520,20 +520,23 @@ function merged(at: string, base: Partly, over: Partly): Profile {
 
 /** Refuses an identifier that another offer or another model's key claims, since a lookup by it would have two answers. */
 function uniqueIds(profiles: Profiles): void {
+  const claims = Object.entries(profiles).flatMap(([key, { suppliers }]) =>
+    Object.entries(suppliers).flatMap(([supplier, { ids }]) =>
+      ids.map((id) => ({
+        id,
+        key,
+        at: `models.${key}.suppliers.${supplier}.ids`,
+      })),
+    ),
+  );
   const seen = new Map<string, string>();
-  for (const [key, { suppliers }] of Object.entries(profiles))
-    for (const [supplier, { ids }] of Object.entries(suppliers))
-      for (const id of ids) {
-        const at = `models.${key}.suppliers.${supplier}.ids`;
-        const other =
-          seen.get(id) ??
-          (id !== key && Object.hasOwn(profiles, id)
-            ? `models.${id}`
-            : undefined);
-        if (other !== undefined)
-          refuse(at, `an identifier other than ${id}, which ${other} has`);
-        seen.set(id, at);
-      }
+  for (const { id, key, at } of claims) {
+    const isKey = id !== key && Object.hasOwn(profiles, id);
+    const other = isKey ? `models.${id}` : seen.get(id);
+    if (other !== undefined)
+      refuse(at, `an identifier other than ${id}, which ${other} has`);
+    seen.set(id, at);
+  }
 }
 
 /** A file's text and the path a refusal names. */
