@@ -276,34 +276,57 @@ function sameOriginClient(client: WindowClientLike, origin: string): boolean {
   return URL.canParse(client.url) && new URL(client.url).origin === origin;
 }
 
+async function tryFocusClient(
+  client: WindowClientLike,
+  targetUrl: string,
+): Promise<boolean> {
+  let focused = false;
+  try {
+    if (client.url !== targetUrl) {
+      if (typeof client.navigate !== "function") return false;
+      const navigated = await client.navigate(targetUrl);
+      if (navigated === null) return false;
+    }
+    await client.focus();
+    focused = true;
+  } catch (error) {
+    void error;
+  }
+  return focused;
+}
+
+function readClickPath(data: unknown): unknown {
+  if (typeof data !== "object" || data === null) return undefined;
+  return (data as { path?: unknown }).path;
+}
+
+async function focusExistingWindow(
+  worker: WorkerGlobalLike,
+  targetUrl: string,
+): Promise<boolean> {
+  if (!worker.clients.matchAll) return false;
+  const existing = await worker.clients.matchAll({
+    type: "window",
+    includeUncontrolled: true,
+  });
+  for (const entry of existing) {
+    if (!sameOriginClient(entry, worker.location.origin)) continue;
+    if (await tryFocusClient(entry, targetUrl)) return true;
+  }
+  return false;
+}
+
 async function handleNotificationClick(
   worker: WorkerGlobalLike,
   event: NotificationClickEventLike,
 ): Promise<void> {
   event.notification.close();
-  const data = event.notification.data;
-  const rawPath =
-    typeof data === "object" && data !== null && "path" in data
-      ? (data as { path?: unknown }).path
-      : undefined;
-  const targetUrl = resolvePushClickUrl(rawPath, worker.location.origin);
+  const targetUrl = resolvePushClickUrl(
+    readClickPath(event.notification.data),
+    worker.location.origin,
+  );
   try {
-    const existing = worker.clients.matchAll
-      ? await worker.clients.matchAll({
-          type: "window",
-          includeUncontrolled: true,
-        })
-      : [];
-    const client = existing.find((entry) =>
-      sameOriginClient(entry, worker.location.origin),
-    );
-    if (client) {
-      if (client.url !== targetUrl && typeof client.navigate === "function") {
-        await client.navigate(targetUrl).catch(() => undefined);
-      }
-      await client.focus();
-      return;
-    }
+    if (await focusExistingWindow(worker, targetUrl)) return;
     if (typeof worker.clients.openWindow === "function") {
       await worker.clients.openWindow(targetUrl);
     }

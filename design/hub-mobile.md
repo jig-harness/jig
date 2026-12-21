@@ -208,9 +208,8 @@ acknowledging.
   destination via [DNS pinning](../GLOSSARY.md#dns-pinning) immediately before
   each send; reject loopback, link-local, metadata, carrier-grade NAT/Tailscale, and
   private network address ranges, connect TLS directly to the pinned IP with
-  SNI verification, enforce a browser push-service destination allowlist
-  (Safari, Chrome/Chromium, Firefox, Edge, extensible per operator), and
-  forbid redirects.
+  SNI verification, enforce the built-in browser push-service destination
+  allowlist (Safari, Chrome/Chromium, Firefox, Edge), and forbid redirects.
 - **Terminal cleanup.** Delete a subscription immediately on `404` or `410`
   from the push service (without tripping the origin circuit breaker), or
   after 5 consecutive delivery failures. Honor `429` `Retry-After` without
@@ -239,9 +238,11 @@ acknowledging.
   existing open-pull transition baselines initialize to the current serial so
   pre-existing backlog sends nothing. Delivered transition receipts persist in
   `<databasePath>.push` (retained for 30 days, capped at 50,000 rows and pruned
-  periodically) so repeated webhooks, second sweeps, and Hub restarts send at
-  most one notice per device per transition (for `pr-ready`, once per verified
-  `headSha`, and at-most-once if a timeout occurs after the send started).
+  periodically) so repeated webhooks, second sweeps, and Hub restarts do not
+  re-emit a transition within that retention window (for `pr-ready`, once per
+  verified `headSha`; a timeout after the send started settles at-most-once,
+  while a process crash after a remote push send but before the local receipt
+  commit can repeat).
   Multiple undelivered transitions for a device in one coalesced pass (for
   example 200 parked decisions) collapse into one summary notification.
 

@@ -227,6 +227,64 @@ describe("service worker notificationclick handler", () => {
     expect(sw.fetchCalls).toEqual([]);
   });
 
+  test("falls back to another navigable client or openWindow when an existing client cannot navigate or rejects", async () => {
+    const sw1 = makePushWorker({
+      clients: [
+        {
+          url: `${ORIGIN}/#work`,
+          focus: async () => undefined,
+          // no navigate() method on this client
+        },
+        {
+          url: `${ORIGIN}/#merge`,
+          navigate: async () => {
+            throw new Error("navigate rejected");
+          },
+          focus: async () => undefined,
+        },
+      ],
+    });
+    await sw1.dispatch("notificationclick", {
+      notification: {
+        data: { path: "/#inbox" },
+        close: () => undefined,
+      },
+    });
+    expect(sw1.openedUrls).toEqual([`${ORIGIN}/#inbox`]);
+
+    const navigated: string[] = [];
+    let focused = false;
+    const sw2 = makePushWorker({
+      clients: [
+        {
+          url: `${ORIGIN}/#work`,
+          navigate: async () => {
+            throw new Error("stale client");
+          },
+          focus: async () => undefined,
+        },
+        {
+          url: `${ORIGIN}/#merge`,
+          navigate: async (url: string) => {
+            navigated.push(url);
+          },
+          focus: async () => {
+            focused = true;
+          },
+        },
+      ],
+    });
+    await sw2.dispatch("notificationclick", {
+      notification: {
+        data: { path: "/#merge/work_9" },
+        close: () => undefined,
+      },
+    });
+    expect(navigated).toEqual([`${ORIGIN}/#merge/work_9`]);
+    expect(focused).toBe(true);
+    expect(sw2.openedUrls).toEqual([]);
+  });
+
   test("rejects external origins, protocol-relative URLs, backslashes, scripts, and control characters", async () => {
     const hostileTargets = [
       "https://evil.example/steal",

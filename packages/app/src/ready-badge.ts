@@ -1,6 +1,6 @@
 // Scope: shows the ready-to-merge count on the page title and the installed
-// app icon (via the Badging API where supported), keeping open windows
-// consistent and clearing cleanly at zero.
+// app icon (via the Badging API where supported), keeping open windows for the
+// same instance, principal, and scope consistent and clearing cleanly at zero.
 
 export interface AppBadgeHost {
   setAppBadge?(contents?: number): Promise<void>;
@@ -68,24 +68,38 @@ function defaultChannel(name: string): BadgeChannelLike | undefined {
   return channel;
 }
 
-function parsePeerCount(data: unknown): number | undefined {
+function parsePeerMessage(
+  data: unknown,
+): { readonly scopeKey: string; readonly count: number } | undefined {
   if (typeof data !== "object" || data === null) return undefined;
-  const record = data as { type?: unknown; count?: unknown };
+  const record = data as {
+    type?: unknown;
+    scopeKey?: unknown;
+    count?: unknown;
+  };
   if (record.type !== "ready-count") return undefined;
+  if (typeof record.scopeKey !== "string" || record.scopeKey.length === 0)
+    return undefined;
   if (typeof record.count !== "number" || !Number.isFinite(record.count))
     return undefined;
-  return normalizeReadyCount(record.count);
+  return {
+    scopeKey: record.scopeKey,
+    count: normalizeReadyCount(record.count),
+  };
 }
 
 /**
  * Keeps the browser tab title and installed app icon badge aligned with the
- * viewer's live ready-to-merge count, including across multiple open windows.
+ * viewer's live ready-to-merge count, scoped strictly to `(instanceId,
+ * principalId, scopeDigest)` so peer tabs from another grant or after scope
+ * loss can never overwrite the badge.
  */
 export class ReadyBadge {
   readonly #doc: TitleDocument | undefined;
   readonly #badgeHost: AppBadgeHost | undefined;
   readonly #baseTitle: string;
   readonly #channel: BadgeChannelLike | undefined;
+  #scopeKey: string | undefined;
   #count: number | undefined;
 
   constructor(env: ReadyBadgeEnv = {}) {
@@ -101,36 +115,54 @@ export class ReadyBadge {
     const factory = env.createChannel ?? defaultChannel;
     this.#channel = factory(CHANNEL_NAME);
     this.#channel?.addEventListener("message", (event) => {
-      const peerCount = parsePeerCount(event.data);
-      if (peerCount !== undefined) this.#apply(peerCount, false);
+      const peer = parsePeerMessage(event.data);
+      if (!peer || this.#scopeKey === undefined) return;
+      if (peer.scopeKey !== this.#scopeKey) return;
+      this.#apply(peer.count, false, true);
     });
   }
 
-  /** Applies the current ready-to-merge count and shares changes with sibling tabs. */
-  update(ready: number): void {
-    this.#apply(normalizeReadyCount(ready), true);
+  /** Binds the active authority scope; clearing it ignores peer messages and
+   * unconditionally clears the page title and app icon badge. */
+  setScope(scopeKey: string | undefined): void {
+    if (this.#scopeKey === scopeKey) return;
+    this.#scopeKey = scopeKey;
+    if (scopeKey === undefined) this.#apply(0, false, true);
   }
 
-  /** Clears the page title prefix and app icon badge (for sign-out or loss of scope). */
+  /** Applies the current ready-to-merge count and shares changes with sibling
+   * tabs in the same authority scope. Always forwards explicit updates to the
+   * app icon so a delayed background push count is overwritten by live state. */
+  update(ready: number): void {
+    if (this.#scopeKey === undefined) return;
+    this.#apply(normalizeReadyCount(ready), true, true);
+  }
+
+  /** Unconditionally clears the page title prefix and app icon badge (even if
+   * a background service worker push previously set a non-zero badge). */
   clear(broadcast = false): void {
-    this.#apply(0, broadcast);
+    this.#apply(0, broadcast && this.#scopeKey !== undefined, true);
   }
 
   dispose(): void {
     this.#channel?.close();
   }
 
-  #apply(count: number, broadcast: boolean): void {
-    if (this.#count === count) return;
+  #apply(count: number, broadcast: boolean, forceBadge: boolean): void {
+    const changed = this.#count !== count;
     this.#count = count;
     if (this.#doc) {
       const next = formatReadyTitle(this.#baseTitle, count);
       if (this.#doc.title !== next) this.#doc.title = next;
     }
-    void applyAppBadge(this.#badgeHost, count);
-    if (broadcast) {
+    if (changed || forceBadge) void applyAppBadge(this.#badgeHost, count);
+    if (broadcast && changed && this.#scopeKey !== undefined) {
       try {
-        this.#channel?.postMessage({ type: "ready-count", count });
+        this.#channel?.postMessage({
+          type: "ready-count",
+          scopeKey: this.#scopeKey,
+          count,
+        });
       } catch {
         // Ignore closed or restricted BroadcastChannel instances.
       }

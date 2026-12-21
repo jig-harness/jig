@@ -477,8 +477,11 @@ export class LiveViewer {
     return this.change("push.subscribe", payload, signal);
   }
 
-  pushUnsubscribe(endpoint: string, signal: AbortSignal) {
-    return this.change("push.unsubscribe", { endpoint }, signal);
+  pushUnsubscribe(
+    selector: { readonly endpoint?: string; readonly subscriptionId?: string },
+    signal: AbortSignal,
+  ) {
+    return this.change("push.unsubscribe", selector, signal);
   }
 
   async #query<N extends DataRoute>(

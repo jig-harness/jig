@@ -289,6 +289,19 @@ function mountRelay(
     };
   }
 
+  function syncReadyBadge(listed: boolean, ready: number) {
+    const auth = state.authority;
+    if (!auth || listed) {
+      badge.setScope(undefined);
+      return;
+    }
+    badge.setScope(
+      `${auth.instanceId}\0${auth.principalId}\0${auth.scopeDigest}`,
+    );
+    if (state.view) badge.update(ready);
+    else if (state.phase === "unavailable") badge.clear(false);
+  }
+
   function paintTop() {
     const { section, workId } = route;
     const { view, phase } = state;
@@ -298,8 +311,7 @@ function mountRelay(
       .map((row) => mergeStatus(row, state.now))
       .filter((status) => status !== undefined);
     const ready = pulls.filter((status) => status === "ready").length;
-    if (view && !listed) badge.update(ready);
-    else if (phase === "unavailable") badge.clear(false);
+    syncReadyBadge(listed, ready);
     frame.update({
       section,
       workId,
@@ -415,7 +427,7 @@ function mountRelay(
     bindCredentials();
     const scopeChanged = next.scopeEpoch !== prior.scopeEpoch;
     if (scopeChanged) {
-      badge.clear(false);
+      badge.setScope(undefined);
       palette.clear();
       const clear = relayHref(route.section);
       history.replaceState(history.state, "", clear);

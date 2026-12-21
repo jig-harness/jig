@@ -11,7 +11,7 @@ import {
 import { h, notice } from "./dom.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import { OneTask } from "./one-task.ts";
-import { diagnostic, ViewerError } from "./protocol.ts";
+import { diagnostic, ViewerError, ViewerRefusal } from "./protocol.ts";
 
 export const PUSH_EVENT_LABELS: readonly (readonly [
   kind: PushEventKind,
@@ -25,6 +25,9 @@ export const PUSH_EVENT_LABELS: readonly (readonly [
 
 export interface PushSubscriptionLike {
   readonly endpoint: string;
+  readonly options?: {
+    readonly applicationServerKey?: ArrayBuffer | ArrayBufferView | null;
+  };
   getKey?(name: "p256dh" | "auth"): ArrayBuffer | null;
   toJSON?(): {
     readonly keys?: { readonly p256dh?: string; readonly auth?: string };
@@ -93,41 +96,86 @@ function extractKeys(
   return undefined;
 }
 
+function rawKeyBytes(
+  key: ArrayBuffer | ArrayBufferView | null | undefined,
+): Uint8Array | undefined {
+  if (!key) return undefined;
+  if (key instanceof ArrayBuffer) return new Uint8Array(key);
+  if (ArrayBuffer.isView(key)) {
+    return new Uint8Array(key.buffer, key.byteOffset, key.byteLength);
+  }
+  return undefined;
+}
+
+function applicationServerKeyMatches(
+  subscription: PushSubscriptionLike,
+  expectedKey: string,
+): boolean {
+  const actual = rawKeyBytes(subscription.options?.applicationServerKey);
+  if (!actual) return true;
+  const expected = decodeBase64Url(expectedKey);
+  if (actual.length !== expected.length) return false;
+  for (let i = 0; i < expected.length; i += 1) {
+    if (actual[i] !== expected[i]) return false;
+  }
+  return true;
+}
+
+async function detachBrowserSubscription(
+  subscription: PushSubscriptionLike,
+): Promise<boolean> {
+  let detached = false;
+  try {
+    detached = await subscription.unsubscribe();
+  } catch (error) {
+    void error;
+  }
+  return detached;
+}
+
+function detectStandalone(
+  win: (Window & typeof globalThis) | undefined,
+  nav: Navigator | undefined,
+): boolean {
+  if (win?.matchMedia?.("(display-mode: standalone)").matches) return true;
+  return Boolean((nav as { standalone?: boolean } | undefined)?.standalone);
+}
+
+async function lookupRegistration(
+  nav: Navigator | undefined,
+): Promise<PushRegistrationLike | undefined> {
+  if (!nav || !("serviceWorker" in nav)) return undefined;
+  // Never await navigator.serviceWorker.ready unconditionally: if /sw.js
+  // failed to register or was unregistered, .ready stays pending forever.
+  const existing = await nav.serviceWorker
+    .getRegistration("/")
+    .catch(() => undefined);
+  return existing as unknown as PushRegistrationLike | undefined;
+}
+
 function browserPushEnv(): PushBrowserEnv {
   const win = typeof window !== "undefined" ? window : undefined;
   const nav = typeof navigator !== "undefined" ? navigator : undefined;
-  const ua = nav?.userAgent ?? "";
-  const isAppleMobile = /iPhone|iPad|iPod/.test(ua);
-  const isStandalone = Boolean(
-    win?.matchMedia?.("(display-mode: standalone)").matches ||
-      (nav as { standalone?: boolean } | undefined)?.standalone,
-  );
   const hasNotification = typeof Notification !== "undefined";
-  const hasServiceWorker = Boolean(nav && "serviceWorker" in nav);
   const hasPushManager = Boolean(
-    win && "PushManager" in win && hasServiceWorker && hasNotification,
+    win &&
+      "PushManager" in win &&
+      nav &&
+      "serviceWorker" in nav &&
+      hasNotification,
   );
   return {
     isSecureContext: Boolean(win?.isSecureContext),
     hasPushManager,
-    isAppleMobile,
-    isStandalone,
+    isAppleMobile: /iPhone|iPad|iPod/.test(nav?.userAgent ?? ""),
+    isStandalone: detectStandalone(win, nav),
     permission: () =>
       hasNotification ? Notification.permission : "unsupported",
     requestPermission: () =>
       hasNotification
         ? Notification.requestPermission()
         : Promise.resolve("denied"),
-    async getRegistration() {
-      if (!nav || !("serviceWorker" in nav)) return undefined;
-      const existing = await nav.serviceWorker
-        .getRegistration("/")
-        .catch(() => undefined);
-      if (existing) return existing as unknown as PushRegistrationLike;
-      return (await nav.serviceWorker.ready.catch(
-        () => undefined,
-      )) as unknown as PushRegistrationLike | undefined;
-    },
+    getRegistration: () => lookupRegistration(nav),
   };
 }
 
@@ -153,6 +201,7 @@ export class PushSettings {
   readonly #toggle = h("input");
   readonly #kindInputs = new Map<PushEventKind, HTMLInputElement>();
   readonly #status = h("div", "push-status");
+  readonly #retry = h("button", "ghost", "Try again");
   readonly #task = new OneTask(
     () => this.#paint(),
     (error) => this.#describeError(error),
@@ -161,6 +210,7 @@ export class PushSettings {
   #live = false;
   #hubState: HubPushState = "unknown";
   #vapidPublicKey: string | undefined;
+  #subscriptionId: string | undefined;
   #maxDevices = MAX_PUSH_DEVICES_PER_VIEWER;
   #activeCount = 0;
   #enabled = false;
@@ -171,6 +221,10 @@ export class PushSettings {
     this.#viewer = viewer;
     this.#env = env;
     this.#epoch = viewer.state.scopeEpoch;
+    this.#retry.type = "button";
+    this.#retry.addEventListener("click", () => {
+      this.#task.run((signal) => this.#load(signal));
+    });
     this.#toggle.type = "checkbox";
     this.#toggle.setAttribute("role", "switch");
     this.#toggle.addEventListener("change", () => {
@@ -222,12 +276,18 @@ export class PushSettings {
     }
     this.root.hidden = state.authority?.principalKind !== "human";
     const live = state.phase === "live" && !this.root.hidden;
-    if (live === this.#live && this.#hubState !== "unknown") return;
+    const wasLive = this.#live;
+    if (live === wasLive && this.#hubState !== "unknown") return;
     this.#live = live;
-    if (live && this.#hubState === "unknown" && !this.#task.message) {
+    if (this.#shouldLoad(live, wasLive)) {
       this.#task.run((signal) => this.#load(signal));
     }
     this.#paint();
+  }
+
+  #shouldLoad(live: boolean, wasLive: boolean): boolean {
+    if (!live || this.#hubState !== "unknown") return false;
+    return !wasLive || !this.#task.message;
   }
 
   dispose(): void {
@@ -237,6 +297,7 @@ export class PushSettings {
   #resetState(): void {
     this.#hubState = "unknown";
     this.#vapidPublicKey = undefined;
+    this.#subscriptionId = undefined;
     this.#maxDevices = MAX_PUSH_DEVICES_PER_VIEWER;
     this.#activeCount = 0;
     this.#enabled = false;
@@ -252,17 +313,21 @@ export class PushSettings {
   }
 
   #onKindChange(kind: PushEventKind, input: HTMLInputElement): void {
-    if (input.checked) this.#selected.add(kind);
-    else this.#selected.delete(kind);
     if (!this.#enabled) {
+      if (input.checked) this.#selected.add(kind);
+      else this.#selected.delete(kind);
       this.#paint();
       return;
     }
-    if (this.#selected.size === 0) {
-      this.#task.run((signal) => this.#disable(signal));
+    // Keep #selected at the last Hub-confirmed set until the server commits.
+    const next = new Set(this.#selected);
+    if (input.checked) next.add(kind);
+    else next.delete(kind);
+    if (next.size === 0) {
+      this.#task.run((signal) => this.#disable(signal, next));
       return;
     }
-    this.#task.run((signal) => this.#syncKinds(signal));
+    this.#task.run((signal) => this.#syncKinds(next, signal));
   }
 
   async #currentSubscription(): Promise<{
@@ -271,9 +336,39 @@ export class PushSettings {
   }> {
     const registration = await this.#env.getRegistration();
     const subscription = registration?.pushManager
-      ? await registration.pushManager.getSubscription().catch(() => null)
+      ? await registration.pushManager.getSubscription()
       : null;
     return { registration, subscription };
+  }
+
+  #applyConfig(
+    reply: Awaited<ReturnType<LiveViewer["pushConfig"]>>,
+    subscription: PushSubscriptionLike | null,
+  ): void {
+    this.#maxDevices = reply.maxDevices;
+    this.#activeCount = reply.activeCount;
+    if (!reply.enabled || !reply.vapidPublicKey) {
+      this.#hubState = "disabled";
+      this.#vapidPublicKey = undefined;
+      this.#subscriptionId = undefined;
+      this.#enabled = false;
+      this.#notice = "Push notifications are off on this Hub.";
+      return;
+    }
+    this.#hubState = "enabled";
+    this.#vapidPublicKey = reply.vapidPublicKey;
+    this.#subscriptionId = reply.subscription?.subscriptionId;
+    this.#selected = new Set(
+      reply.subscription?.eventKinds ?? PUSH_EVENT_KINDS,
+    );
+    const keyMatches =
+      !subscription ||
+      applicationServerKeyMatches(subscription, reply.vapidPublicKey);
+    this.#enabled = Boolean(reply.subscription && subscription && keyMatches);
+    if (subscription && !keyMatches) {
+      this.#notice =
+        "This Hub rotated its push key. Turn notifications back on to re-enroll this device.";
+    }
   }
 
   async #load(signal: AbortSignal): Promise<void> {
@@ -282,6 +377,7 @@ export class PushSettings {
     if (unsupported) {
       this.#hubState = "disabled";
       this.#enabled = false;
+      this.#subscriptionId = undefined;
       this.#notice = unsupported;
       return;
     }
@@ -291,24 +387,11 @@ export class PushSettings {
         subscription?.endpoint,
         signal,
       );
-      this.#maxDevices = reply.maxDevices;
-      this.#activeCount = reply.activeCount;
-      if (!reply.enabled || !reply.vapidPublicKey) {
-        this.#hubState = "disabled";
-        this.#vapidPublicKey = undefined;
-        this.#enabled = false;
-        this.#notice = "Push notifications are off on this Hub.";
-        return;
-      }
-      this.#hubState = "enabled";
-      this.#vapidPublicKey = reply.vapidPublicKey;
-      this.#enabled = Boolean(reply.subscription && subscription);
-      this.#selected = new Set(
-        reply.subscription?.eventKinds ?? PUSH_EVENT_KINDS,
-      );
+      this.#applyConfig(reply, subscription);
     } catch (error) {
       if (error instanceof ViewerError && error.code === "not-found") {
         this.#hubState = "unsupported";
+        this.#subscriptionId = undefined;
         this.#enabled = false;
         this.#notice = "Push notifications are not available on this Hub.";
         return;
@@ -317,17 +400,62 @@ export class PushSettings {
     }
   }
 
-  async #enable(signal: AbortSignal): Promise<void> {
-    this.#notice = undefined;
+  async #ensureBrowserSubscription(
+    registration: PushRegistrationLike,
+    existing: PushSubscriptionLike | null,
+    vapidPublicKey: string,
+  ): Promise<
+    | {
+        readonly subscription: PushSubscriptionLike;
+        readonly createdNew: boolean;
+      }
+    | { readonly error: string }
+  > {
+    const pushManager = registration.pushManager;
+    if (!pushManager) {
+      return {
+        error:
+          "Service worker is not ready yet. Reload this page and try again.",
+      };
+    }
+    let current = existing;
+    if (current && !applicationServerKeyMatches(current, vapidPublicKey)) {
+      const detached = await detachBrowserSubscription(current);
+      if (!detached) {
+        return {
+          error:
+            "Could not replace the browser's old push subscription. Reload this page and try again.",
+        };
+      }
+      current = null;
+    }
+    if (current) return { subscription: current, createdNew: false };
+    const subscription = await pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: decodeBase64Url(vapidPublicKey),
+    });
+    return { subscription, createdNew: true };
+  }
+
+  async #prepareEnable(
+    signal: AbortSignal,
+    desiredKinds: ReadonlySet<PushEventKind>,
+  ): Promise<PushEventKind[] | undefined> {
     const unsupported = unsupportedBrowserReason(this.#env);
     if (unsupported) {
       this.#enabled = false;
       this.#notice = unsupported;
-      return;
+      return undefined;
+    }
+    const eventKinds = orderedKinds(desiredKinds);
+    if (eventKinds.length === 0) {
+      this.#enabled = false;
+      this.#notice = "Select at least one notification type first.";
+      return undefined;
     }
     if (!this.#vapidPublicKey) {
       await this.#load(signal);
-      if (!this.#vapidPublicKey) return;
+      if (!this.#vapidPublicKey) return undefined;
     }
     const permission =
       this.#env.permission() === "granted"
@@ -337,8 +465,54 @@ export class PushSettings {
       this.#enabled = false;
       this.#notice =
         "Notifications are blocked in your browser settings for this site.";
+      return undefined;
+    }
+    return eventKinds;
+  }
+
+  async #commitSubscription(
+    subscription: PushSubscriptionLike,
+    createdNew: boolean,
+    eventKinds: PushEventKind[],
+    signal: AbortSignal,
+  ): Promise<void> {
+    const keys = extractKeys(subscription);
+    if (!keys) {
+      this.#enabled = false;
+      if (createdNew) await detachBrowserSubscription(subscription);
+      this.#notice = "This browser did not provide push encryption keys.";
       return;
     }
+    try {
+      const reply = await this.#viewer.pushSubscribe(
+        { endpoint: subscription.endpoint, keys, eventKinds },
+        signal,
+      );
+      this.#enabled = true;
+      this.#subscriptionId = reply.subscriptionId;
+      this.#activeCount = reply.activeCount;
+      this.#maxDevices = reply.maxDevices;
+      this.#selected = new Set(reply.eventKinds);
+      this.#notice = "Notifications are on for this device.";
+    } catch (error) {
+      this.#enabled = false;
+      // Only roll back a fresh browser subscription on a definitive Hub
+      // refusal (such as budget-exhausted); keep it on inconclusive transport
+      // or timeout failures so the next reload or retry reconciles cleanly.
+      if (createdNew && error instanceof ViewerRefusal) {
+        await detachBrowserSubscription(subscription);
+      }
+      throw error;
+    }
+  }
+
+  async #enable(
+    signal: AbortSignal,
+    desiredKinds: ReadonlySet<PushEventKind> = this.#selected,
+  ): Promise<void> {
+    this.#notice = undefined;
+    const eventKinds = await this.#prepareEnable(signal, desiredKinds);
+    if (!eventKinds || !this.#vapidPublicKey) return;
     const { registration, subscription: existing } =
       await this.#currentSubscription();
     if (!registration?.pushManager) {
@@ -347,44 +521,36 @@ export class PushSettings {
         "Service worker is not ready yet. Reload this page and try again.";
       return;
     }
-    const createdNew = existing === null;
-    const subscription =
-      existing ??
-      (await registration.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: decodeBase64Url(this.#vapidPublicKey),
-      }));
-    const keys = extractKeys(subscription);
-    if (!keys) {
+    const ensured = await this.#ensureBrowserSubscription(
+      registration,
+      existing,
+      this.#vapidPublicKey,
+    );
+    if ("error" in ensured) {
       this.#enabled = false;
-      if (createdNew) await subscription.unsubscribe().catch(() => undefined);
-      this.#notice = "This browser did not provide push encryption keys.";
+      this.#notice = ensured.error;
       return;
     }
-    const kinds = orderedKinds(this.#selected);
-    const eventKinds = kinds.length > 0 ? kinds : [...PUSH_EVENT_KINDS];
-    try {
-      const reply = await this.#viewer.pushSubscribe(
-        { endpoint: subscription.endpoint, keys, eventKinds },
-        signal,
-      );
-      this.#enabled = true;
-      this.#activeCount = reply.activeCount;
-      this.#maxDevices = reply.maxDevices;
-      this.#selected = new Set(reply.eventKinds);
-      this.#notice = "Notifications are on for this device.";
-    } catch (error) {
-      this.#enabled = false;
-      if (createdNew) await subscription.unsubscribe().catch(() => undefined);
-      throw error;
-    }
+    await this.#commitSubscription(
+      ensured.subscription,
+      ensured.createdNew,
+      eventKinds,
+      signal,
+    );
   }
 
-  async #syncKinds(signal: AbortSignal): Promise<void> {
+  async #syncKinds(
+    nextKinds: ReadonlySet<PushEventKind>,
+    signal: AbortSignal,
+  ): Promise<void> {
     this.#notice = undefined;
     const { subscription } = await this.#currentSubscription();
-    if (!subscription) {
-      await this.#enable(signal);
+    if (
+      !subscription ||
+      (this.#vapidPublicKey &&
+        !applicationServerKeyMatches(subscription, this.#vapidPublicKey))
+    ) {
+      await this.#enable(signal, nextKinds);
       return;
     }
     const keys = extractKeys(subscription);
@@ -393,34 +559,69 @@ export class PushSettings {
       this.#notice = "This browser did not provide push encryption keys.";
       return;
     }
-    const eventKinds = orderedKinds(this.#selected);
+    const eventKinds = orderedKinds(nextKinds);
     const reply = await this.#viewer.pushSubscribe(
       { endpoint: subscription.endpoint, keys, eventKinds },
       signal,
     );
+    this.#subscriptionId = reply.subscriptionId;
     this.#activeCount = reply.activeCount;
     this.#maxDevices = reply.maxDevices;
     this.#selected = new Set(reply.eventKinds);
     this.#notice = "Notification preferences saved for this device.";
   }
 
-  async #disable(signal: AbortSignal): Promise<void> {
-    this.#notice = undefined;
-    const { subscription } = await this.#currentSubscription();
-    if (subscription) {
-      try {
-        const reply = await this.#viewer.pushUnsubscribe(
-          subscription.endpoint,
-          signal,
-        );
-        this.#activeCount = reply.activeCount;
-      } catch (error) {
-        if (!(error instanceof ViewerError && error.code === "not-found"))
-          throw error;
+  async #unsubscribeHub(
+    selector: { readonly endpoint?: string; readonly subscriptionId?: string },
+    signal: AbortSignal,
+  ): Promise<void> {
+    try {
+      const reply = await this.#viewer.pushUnsubscribe(selector, signal);
+      this.#activeCount = reply.activeCount;
+    } catch (error) {
+      if (!(error instanceof ViewerError && error.code === "not-found")) {
+        throw error;
       }
-      await subscription.unsubscribe().catch(() => undefined);
+    }
+  }
+
+  async #disable(
+    signal: AbortSignal,
+    nextKinds?: ReadonlySet<PushEventKind>,
+  ): Promise<void> {
+    this.#notice = undefined;
+    let subscription: PushSubscriptionLike | null = null;
+    let browserReadFailed = false;
+    try {
+      ({ subscription } = await this.#currentSubscription());
+    } catch (error) {
+      if (!this.#subscriptionId) throw error;
+      browserReadFailed = true;
+    }
+    if (subscription) {
+      await this.#unsubscribeHub({ endpoint: subscription.endpoint }, signal);
+    } else if (this.#subscriptionId) {
+      await this.#unsubscribeHub(
+        { subscriptionId: this.#subscriptionId },
+        signal,
+      );
     }
     this.#enabled = false;
+    this.#subscriptionId = undefined;
+    if (nextKinds) this.#selected = new Set(nextKinds);
+    if (browserReadFailed) {
+      this.#notice =
+        "Notifications are off on this Hub, but the browser push state could not be read. Reload this page to check.";
+      return;
+    }
+    if (subscription) {
+      const detached = await detachBrowserSubscription(subscription);
+      if (!detached) {
+        this.#notice =
+          "Notifications are off on this Hub, but the browser did not clear its push subscription. Try again or reload this page.";
+        return;
+      }
+    }
     this.#notice = "Notifications are off on this device.";
   }
 
@@ -437,12 +638,28 @@ export class PushSettings {
     return `Notifications are off on this device (${this.#activeCount} of ${this.#maxDevices} devices enabled).`;
   }
 
+  #paintStatus(): void {
+    const message = this.#statusMessage();
+    if (this.#task.message) {
+      const canRetry =
+        this.#hubState === "unknown" && this.#live && !this.#task.busy;
+      this.#status.replaceChildren(
+        ...(canRetry
+          ? [notice(this.#task.message), this.#retry]
+          : [notice(this.#task.message)]),
+      );
+      return;
+    }
+    this.#status.replaceChildren(
+      ...(message ? [h("p", "muted", message)] : []),
+    );
+  }
+
   #paint(): void {
-    const unsupported = unsupportedBrowserReason(this.#env);
     const usable =
       this.#live &&
       this.#hubState === "enabled" &&
-      unsupported === undefined &&
+      unsupportedBrowserReason(this.#env) === undefined &&
       !this.#task.busy;
     this.#toggle.checked = this.#enabled;
     this.#toggle.disabled = !usable;
@@ -450,13 +667,6 @@ export class PushSettings {
       input.checked = this.#selected.has(kind);
       input.disabled = !usable;
     }
-    const message = this.#statusMessage();
-    if (this.#task.message) {
-      this.#status.replaceChildren(notice(this.#task.message));
-    } else if (message) {
-      this.#status.replaceChildren(h("p", "muted", message));
-    } else {
-      this.#status.replaceChildren();
-    }
+    this.#paintStatus();
   }
 }

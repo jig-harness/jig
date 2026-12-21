@@ -306,13 +306,42 @@ test.skipIf(
         )
         .toBe(0);
 
-      // Open a second window and verify ready-to-merge count on page title
-      // and app icon badge stays aligned across both windows and clears at 0.
+      // Open a second window whose long-poll /feed/changes requests are held
+      // silent once live, proving page2's title and app icon badge update
+      // solely via BroadcastChannel from page1 and stay aligned when cleared.
       const page2 = await context.newPage();
+      let releasePage2Changes: (() => void) | undefined;
+      const holdPage2Changes = new Promise<void>((resolve) => {
+        releasePage2Changes = resolve;
+      });
+      let page2BlockedLongPolls = 0;
+      let page2Live = false;
+      let page2ChangesAfterLive = 0;
+      await page2.route("**/feed/changes", async (route) => {
+        const body = route.request().postDataJSON() as {
+          payload?: { waitMs?: number };
+        } | null;
+        if (page2Live || (body?.payload?.waitMs ?? 0) > 0) {
+          page2BlockedLongPolls += 1;
+          await holdPage2Changes;
+          await route.abort("aborted").catch(() => undefined);
+          return;
+        }
+        await route.continue();
+      });
+      page2.on("response", (res) => {
+        if (page2Live && res.url().includes("/feed/changes")) {
+          page2ChangesAfterLive += 1;
+        }
+      });
       await page2.goto(`${proxy.origin}/`, { waitUntil: "domcontentloaded" });
       await page2
         .getByText("Live", { exact: true })
         .waitFor({ timeout: 10_000 });
+      page2Live = true;
+      await expect
+        .poll(() => page2BlockedLongPolls, { timeout: 5_000 })
+        .toBeGreaterThanOrEqual(1);
 
       await keepReadyPull(hub, scratch.clock.now(), {
         prNumber: 99,
@@ -325,10 +354,15 @@ test.skipIf(
       await expect
         .poll(() => page2.evaluate(() => document.title), { timeout: 10_000 })
         .toBe("(1) Relay · Jig");
-      const badgeAfterReady = await page1.evaluate(
+      expect(page2ChangesAfterLive).toBe(0);
+      const badgeAfterReady1 = await page1.evaluate(
         () => window.__badgeCalls ?? [],
       );
-      expect(badgeAfterReady).toContain(1);
+      const badgeAfterReady2 = await page2.evaluate(
+        () => window.__badgeCalls ?? [],
+      );
+      expect(badgeAfterReady1).toContain(1);
+      expect(badgeAfterReady2).toContain(1);
 
       // Mark PR no longer ready (unresolved thread / no readiness) -> both windows clear to 0!
       await keepPull(
@@ -350,10 +384,17 @@ test.skipIf(
       await expect
         .poll(() => page2.evaluate(() => document.title), { timeout: 10_000 })
         .toBe("Relay · Jig");
-      const badgeAfterClear = await page1.evaluate(
+      expect(page2ChangesAfterLive).toBe(0);
+      const badgeAfterClear1 = await page1.evaluate(
         () => window.__badgeCalls ?? [],
       );
-      expect(badgeAfterClear[badgeAfterClear.length - 1]).toBe("clear");
+      const badgeAfterClear2 = await page2.evaluate(
+        () => window.__badgeCalls ?? [],
+      );
+      expect(badgeAfterClear1[badgeAfterClear1.length - 1]).toBe("clear");
+      expect(badgeAfterClear2[badgeAfterClear2.length - 1]).toBe("clear");
+      releasePage2Changes?.();
+      await page2.close();
 
       // Verify real activated /sw.js handles `push` and rejects cross-origin `notificationclick`.
       const workers = context.serviceWorkers();
