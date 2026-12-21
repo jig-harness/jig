@@ -124,9 +124,26 @@ interface SearchableItem {
   readonly title?: string;
   readonly issueKey?: string;
   readonly prNumber?: number;
+  readonly epicId?: string;
 }
 
-type CandidateFilter = (item: SearchableItem) => boolean;
+interface CandidateFilter {
+  readonly linkedIssueRepositories: readonly string[] | undefined;
+  matches(item: SearchableItem, mayHaveLinkedIssues: boolean): boolean;
+}
+
+// Pulls may have an issue link from a dispatcher, without a source edge.
+const mayLinkIssues = (repositories: readonly string[]) => {
+  const visiblePeer = sql`peer.source_kind='issue' AND peer.repo IN
+    (SELECT value FROM json_each(${JSON.stringify(repositories)}))`;
+  return sql`(i.source_kind='pull' OR EXISTS (
+    SELECT 1 FROM item_edge e JOIN source_item peer ON peer.p=e.peer_p AND peer.item=e.peer
+      WHERE e.p=i.p AND e.item=i.item AND e.relation<>'blocked-by' AND ${visiblePeer}
+    UNION ALL
+    SELECT 1 FROM item_edge e JOIN source_item peer ON peer.p=e.p AND peer.item=e.item
+      WHERE e.peer_p=i.p AND e.peer=i.item AND e.relation<>'blocked-by' AND ${visiblePeer}
+  ))`;
+};
 
 const within = (repositoryIds: readonly string[]) =>
   sql`i.repo IN (SELECT value FROM json_each(${JSON.stringify(repositoryIds)}))`;
@@ -355,9 +372,12 @@ export function workItemOperations(db: Queries, now: () => number) {
         title: string | null;
         issue_key: string | null;
         pr_number: bigint | null;
+        epic_id: string | null;
+        may_link: bigint;
       }>(
         sql`SELECT i.p,i.item,i.evidence_rev,${search ? sql`NULL` : changedMs} AS changed,
-          ${isOpen} AS open, i.repo,i.title,i.issue_key,i.pr_number FROM source_item AS i
+          ${isOpen} AS open, i.repo,i.title,i.issue_key,i.pr_number,i.epic_id,
+          ${search?.linkedIssueRepositories ? mayLinkIssues(search.linkedIssueRepositories) : sql`0`} AS may_link FROM source_item AS i
           WHERE ${within(repositoryIds)} AND (${isOpen} OR i.closed_ms>=${closedSinceMs ?? null} OR (i.p,i.item) IN
             (SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]')
               FROM json_each(${JSON.stringify(running)})))`,
@@ -373,6 +393,8 @@ export function workItemOperations(db: Queries, now: () => number) {
           title,
           issue_key,
           pr_number,
+          epic_id,
+          may_link,
         }) => {
           const ref = { partition: p, item };
           const workId = workIdOf(ref);
@@ -383,12 +405,16 @@ export function workItemOperations(db: Queries, now: () => number) {
           );
           if (
             search &&
-            !search({
-              repositoryId: repo,
-              ...(title === null ? {} : { title }),
-              ...(issue_key === null ? {} : { issueKey: issue_key }),
-              ...(pr_number === null ? {} : { prNumber: Number(pr_number) }),
-            })
+            !search.matches(
+              {
+                repositoryId: repo,
+                ...(title === null ? {} : { title }),
+                ...(issue_key === null ? {} : { issueKey: issue_key }),
+                ...(epic_id === null ? {} : { epicId: epic_id }),
+                ...(pr_number === null ? {} : { prNumber: Number(pr_number) }),
+              },
+              may_link === 1n,
+            )
           )
             return [];
           const sourceChangedMs = storedInteger(

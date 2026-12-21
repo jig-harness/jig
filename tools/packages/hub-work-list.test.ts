@@ -305,6 +305,9 @@ test("Work search filters a large inventory before loading full work rows", asyn
       [now],
     );
   });
+  await keepPull(hub, now + 1, undefined, {
+    closes: ["issue:linear:team:id-3429"],
+  });
   const first = await listed(hub, {
     filter: { titleContains: "éCLAIRAGE" },
     limit: 1,
@@ -324,4 +327,7 @@ test("Work search filters a large inventory before loading full work rows", asyn
   expect((await listed(hub, { filter: { query: "ENG-3429" } })).ids).toEqual([
     "issue:linear:team:id-3429",
   ]);
+  expect(
+    (await listed(hub, { filter: { issueKeys: ["eng-3429"] } })).ids,
+  ).toEqual([PULL, "issue:linear:team:id-3429"]);
 });

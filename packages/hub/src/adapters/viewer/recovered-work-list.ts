@@ -105,9 +105,15 @@ export function createRecoveredWorkList({
       visible(access, repoIds),
       whole ? MAX_ITEMS : limit,
       filter.includeRecentlyDone ? nowMs - RECENTLY_DONE_MS : undefined,
-      search &&
-        (({ repositoryId, ...fields }) =>
-          search({ ...fields, repoId: names.get(repositoryId) ?? "" })),
+      search && {
+        linkedIssueRepositories:
+          others.issueKeys || others.epicIds ? visible(access) : undefined,
+        matches: ({ repositoryId, ...fields }, mayHaveLinkedIssues) =>
+          search(
+            { ...fields, repoId: names.get(repositoryId) ?? "" },
+            mayHaveLinkedIssues,
+          ),
+      },
     );
     if (whole && found.total > MAX_ITEMS) return undefined;
     const rows = found.items.flatMap((work) => {
