@@ -1,0 +1,28 @@
+/* Markdown that agents and the Hub write, and code in the colours of its
+   language. Each colour is one the page already uses for text. The build puts
+   this file in the place of its import in styles.css. */
+.prose { display: grid; gap: 9px; min-width: 0; overflow-wrap: anywhere; }
+.prose > * { margin: 0; min-width: 0; }
+/* A line keeps its end, as the forge shows a comment. */
+.prose :is(p, li, h3, h4, h5, h6) { white-space: pre-line; }
+.prose :is(ul, ol) { margin: 0; padding-inline-start: 22px; }
+.prose li + li, .prose li > :is(p, ul, ol, pre) { margin-block-start: 4px; }
+.prose .prose-task { margin-inline-start: -18px; list-style: none; }
+.prose :is(h3, h4, h5, h6) { color: var(--text); font-size: 15px; font-weight: 680; }
+.prose blockquote { display: grid; gap: 6px; padding-inline-start: 12px; border-inline-start: 2px solid var(--line); }
+.prose blockquote > * { margin: 0; }
+.prose hr { width: 100%; border: 0; border-block-start: 1px solid var(--line); }
+.prose-link { overflow-wrap: anywhere; color: var(--blue); text-decoration: underline; text-underline-offset: 3px; }
+.prose-table { overflow-x: auto; }
+.prose table { border-collapse: collapse; font-size: 13px; }
+.prose :is(th, td) { padding: 5px 9px; border: 1px solid var(--line); text-align: start; vertical-align: top; }
+.prose th { background: var(--raised); color: var(--text); }
+.prose .prose-notes { font-size: 13px; }
+.prose pre.command-text { color: var(--text); }
+.prose pre code { font-size: 12px; }
+:is(.prose, .answer-option, .answer-picked, .inbox-question, .answer-form, .inbox-evidence) :not(pre) > code { padding: 1px 5px; border-radius: 5px; background: var(--raised); }
+.th-comment, .th-meta, .th-operator { color: var(--muted); }
+.th-keyword, .th-tag, .th-selector, .th-heading { color: var(--blue); font-weight: 650; }
+.th-command, .th-function, .th-type, .th-link, .th-inserted { color: var(--accent); }
+.th-string, .th-number, .th-literal, .th-code-inline { color: var(--warning); }
+.th-deleted { color: var(--error); }
