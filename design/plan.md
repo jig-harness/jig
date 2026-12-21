@@ -584,8 +584,8 @@ retired standalone dispatcher's session runtime, and a plugin Orca loads. The
 plugin still refuses a launch into a worktree `jig gc` is removing
 (`packages/harness/src/gc/kinds/worktree-guard.ts`); on `main`'s release, it
 also woke the standalone dispatcher when an agent's status changed, showed the
-dispatch line in Orca's status bar, and opened a panel on the person's inbox,
-where a park is answered.
+dispatch line in Orca's status bar. The inbox panel still accepts a
+free-text answer to a parked decision.
 [design/orca-integration.md](orca-integration.md) has how it works, in
 classes built in order. On `hub-1.0`, hosted Hub runner limits replace the
 retired standalone dispatcher's Orca-backed quota consumer

@@ -406,7 +406,9 @@ links its pull request and opens the Orca workspace that holds the work
   retired on `hub-1.0`, where Relay's Merge view handles merges.)
 - **A merge button** *(retired on `hub-1.0`)*: on `main`'s retired standalone
   dispatcher line, a merge-now entry would have run the drive's pinned merge
-  command as the person. Relay's Merge view replaces that flow on `hub-1.0`.
+  command as the person. The [frozen design](https://github.com/jig-harness/jig/blob/v0.442.5/design/orca-integration.md)
+  retains the button's input checks. Relay's Merge view replaces that flow
+  on `hub-1.0`.
 
 Every entry the panel shows is records `jig ask` reads, and every reply it
 sends is a record `jig send` writes, so an address reads the same on the

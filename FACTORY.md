@@ -76,8 +76,10 @@ away from the desk, nobody does, and the work waits at the next station. The
 [dispatcher](GLOSSARY.md) is a small program on the machine that runs the
 agent sessions. A timer runs it every few minutes, and each run, a
 [tick](GLOSSARY.md), starts the stations that should be running and are not.
-The plugin released from `main` ships the dispatcher described below.
-On this development branch, start the stations by hand or with your own scheduler.
+The sections below describe the standalone dispatcher in `v0.442.5`.
+For hosted work, [run the Hub's dispatcher](packages/hub/README.md#run-work-on-a-host)
+and [follow the work from the command line](packages/hub/README.md#follow-the-work).
+You can also run the skills by hand or with your own scheduler.
 
 ### What it starts
 

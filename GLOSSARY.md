@@ -3365,8 +3365,9 @@ make, use the entry's term instead.
   restart of a stopped review drive, and the follow-up after a merge. It ran
   as a *tick* on a timer, started sessions through a *session runtime*, and
   never answered a parked question. It was Jig's first *control plane*. On
-  the `hub-1.0` branch the hosted hub and its host dispatcher replace it.
-- **Tick** — one run of the *dispatcher*: read the tracker, the pull
+  `hub-1.0` branch, the [host dispatcher](packages/hub/README.md#run-work-on-a-host)
+  claims offers from the Hub, runs them and publishes their results.
+- **Tick** — one run of the standalone *dispatcher* in `v0.442.5`: read the tracker, the pull
   requests' drive ledgers and the running sessions, work out which stages
   are wanted and not running, report them, and start them only when told
   to. What is wanted comes from those records alone; the dispatcher keeps
@@ -3409,6 +3410,13 @@ make, use the entry's term instead.
 - **Slot** — one session the *dispatcher* may hold on a subscription
   account at once. Each account has a cap of slots (two by default); a
   *launch record* that is pending, running or unknown holds one.
+- <a id="stage-cap"></a>**Stage cap** — in `v0.442.5`, the
+  [`accounts[].stage_caps` limit](plugin/CONFIGURATION.md#the-machines-dispatch-file)
+  on the slots one stage can hold on an account, alongside
+  `max_per_account`. A cap of zero holds out that stage. The standalone
+  dispatcher counted launch records by stage. It counted a takeover or a
+  live driver with no record under `rearm`. A takeover and the record it
+  replaced on the same account counted once under the original stage.
 - <a id="slot-pool"></a>**Slot pool** — a proposed limit on how many
   sessions participating hosts can run together on one account. The
   *hub* knows the pool by a name independent of the account's credentials.
