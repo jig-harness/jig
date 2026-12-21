@@ -422,15 +422,26 @@ export function targetRepositoryOf(
 
 /** Whether the operator named a registry that holds this source's binding. */
 export const inNamedRegistry = (
+  config: SourcesConfig,
+  subject: SourceSubject,
+): boolean => namedRegistryId(config, subject) !== undefined;
+
+/** The one name of the registry that the operator named for this source. */
+export function namedRegistryId(
   { registries }: SourcesConfig,
   subject: SourceSubject,
-): boolean =>
-  registries.some(({ location }) =>
+): string | undefined {
+  const named = registries.find(({ location }) =>
     subject.kind === "repository"
       ? location.forgeId === subject.forgeId &&
         location.ownerId === subject.ownerId
       : location.trackerInstanceIds.includes(subject.trackerInstanceId),
   );
+  return (
+    named &&
+    `${named.location.forgeId}/${named.repositoryId}@${named.location.branch}`
+  );
+}
 
 /** The IDs of the repositories and teams that a named registry binds. */
 export const registrySources = (

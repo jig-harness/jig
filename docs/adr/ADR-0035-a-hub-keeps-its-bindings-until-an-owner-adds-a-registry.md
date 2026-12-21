@@ -49,11 +49,22 @@ not exist.
   registry, only the registry counts. If it is missing, unreadable or silent, the
   hub does not work the source. It never falls back to its store.
 - **Records are the same in both places:** the same fields, generations and
-  links to the version before. They can move without losing history.
+  links to the version before. One command moves an owner's records into a
+  registry with their history. The hub's store then keeps a mark that a registry
+  decides for this owner, so removing the configuration entry does not bring
+  the store back. It keeps the same mark once a named registry says something of
+  a source that the store does not know.
+- **Loosening is explicit.** The way back needs a command of its own, which says
+  what protection ends and is refused without the operator's acceptance.
 - **A restore pauses each owner in the store** until the operator confirms that no
   other hub works for it. A confirmation counts for one
   [recovery epoch](../../GLOSSARY.md#recovery-epoch), so the next restore asks
   again.
+
+- **A second hub is detected, not excluded.** Each pull request names the hub that
+  opened it, in a hidden comment. A hub that keeps a source's binding itself and
+  reads another hub's name there stops the source until the operator confirms. It
+  costs no request, and nobody may take it for a guarantee.
 
 ## Alternatives considered
 
@@ -65,6 +76,11 @@ not exist.
 - **Keep the bindings in the configuration file.** Rejected: the file has no
   history or generation, does not go through the recovery log, and a copied file
   binds a second hub.
+- **Write to the registry first and switch after.** Rejected: a kill between the
+  two leaves two places that both bind the source, and a second hub could take it
+  over in the registry while this one still trusts its store.
+- **Let the hub write to the registry.** Rejected: a hub that can write there can
+  also bind itself, so the registry would no longer check it from outside.
 - **Trust the store after a restore.** Rejected: a restored hub cannot know
   whether another one took over while it was down.
 
@@ -80,15 +96,17 @@ not exist.
 ### Costs
 
 - Without a registry nothing outside the hub excludes a second one. Two hubs that
-  are both bound to a repository do not know of each other.
+  are both bound to a repository notice each other only after one has opened a
+  pull request, and a copy of a hub has the same name and is not noticed.
 - After a restore a person has to look for other hubs and confirm each owner.
-- A person's local run cannot see a binding in a hub's store.
+- A person's local run cannot see a binding in a hub's store, only an open pull
+  request of that hub.
 
 ## Implementation
 
 The hub's store holds the bindings as `source-binding` and `source-owner` events
 of its directory. [`bind-source`](../../packages/hub/README.md#binding-a-source)
-changes them through the running hub. The rule for each reader is in
+changes and moves them through the running hub. The rule for each reader is in
 [who may publish](../../design/hosted-hub.md#who-may-publish) and in `OP-ID-11`
 of the [protocol catalog](../../design/hub-protocol/catalog-identity-and-sources.md).
 
@@ -98,3 +116,4 @@ The rules are behaviour, so tests hold them, not a pattern check:
 `tools/packages/hub-store-bindings.test.ts` and
 `tools/packages/hub-store-bindings-program.test.ts` cover a kill at each write,
 the pause after a restore, and a named registry that is never passed over.
+`tools/packages/hub-registry-moves.test.ts` covers the moves in both directions.

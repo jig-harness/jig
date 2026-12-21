@@ -2186,7 +2186,7 @@ line acts on the value: `main`'s dispatcher does.
 | `max_per_account` | both | whole number, `0` or more | `2` | the bounds of `stage_caps` and `reserve_for_workers` | The sessions the account may hold at once |
 | `reserve_for_workers` | both | whole number up to `max_per_account` | `0` | validated only | The slots kept free for workers |
 | `stages` | both | list of `pickup`, `rearm`, `followup`, `steward` | every stage | validated only | The stages whose sessions it takes |
-| `stage_caps` | both | map from a stage to a whole number | none | validated only | The most slots each stage may hold |
+| `stage_caps` | both | map from a stage to a whole number | none | validated only | The [stage cap](https://github.com/jig-harness/jig/blob/hub-1.0/GLOSSARY.md#stage-cap) limited a stage's slots on the standalone dispatcher in `v0.442.5` |
 | `tiers` | both | list of `simple`, `standard`, `complex` | every tier | validated only | The pickup complexity tiers it takes |
 | `pass_timeout` | both | duration | none: the drive's own pass deadline | validated only | The deadline of the passes the dispatcher starts on it |
 | `escalate_repairs` | both | boolean | `true` on a provider account, `false` on a subscription | validated only | Whether it hands repair drives to another account |
@@ -3013,14 +3013,20 @@ no GitHub admission window and no dashboard quota view.
 
 ### Repository start policy
 
-When priorities enforcement is active, a restrictive repository start policy
-holds fresh pickups whenever ranking cannot be evaluated. An unreadable
-weights file therefore holds every fresh pickup, including Urgent and
-High-bug work; an invalid `lanes` entry instead takes only its affected
-weighted lane out of rotation.
+> **Historical (`main` release `v0.442.5`):** The `priorities.start_policy`
+> fields below belonged to `main`'s retired standalone dispatcher
+> (`plugin/dispatch/`). On `hub-1.0`, the hosted Hub does not read
+> `priorities.start_policy.*`; the audit schema validates them for
+> compatibility with `main` repositories only.
 
-With the host's `priorities.enforce: true`, a repository can constrain its
-pickup starts in `.config/jig.yaml`:
+On `main`'s retired dispatcher, when priorities enforcement was active, a
+restrictive repository start policy held fresh pickups whenever ranking
+could not be evaluated. An unreadable weights file therefore held every
+fresh pickup, including Urgent and High-bug work; an invalid `lanes` entry
+instead took only its affected weighted lane out of rotation.
+
+With the host's `priorities.enforce: true` on `main`'s release, a repository
+could constrain its pickup starts in `.config/jig.yaml`:
 
 ```yaml
 priorities:
@@ -3030,28 +3036,30 @@ priorities:
     objective_bugs: true         # default: false
 ```
 
-| Field | Type | Default and behavior | Read by |
+| Field | Type | Default and behavior (`main` release) | Read by |
 | --- | --- | --- | --- |
-| `priorities.start_policy.unallocated` | `start`, `hold`, or a filter | `start`: admit unallocated pickups | dispatch |
-| `priorities.start_policy.hold_bug_other` | boolean | `false`: use the host's weighting for the repository's `bug-other` lane | dispatch |
-| `priorities.start_policy.objective_bugs` | boolean | `false`: keep assigned Medium, Low and unprioritized bugs in `bug-other` | dispatch |
+| `priorities.start_policy.unallocated` | `start`, `hold`, or a filter | `start`: admit unallocated pickups | dispatch (retired on `hub-1.0`; validated only by audit) |
+| `priorities.start_policy.hold_bug_other` | boolean | `false`: use the host's weighting for the repository's `bug-other` lane | dispatch (retired on `hub-1.0`; validated only by audit) |
+| `priorities.start_policy.objective_bugs` | boolean | `false`: keep assigned Medium, Low and unprioritized bugs in `bug-other` | dispatch (retired on `hub-1.0`; validated only by audit) |
 
-A filter is a mapping such as `unallocated: {types: [bug], labels: [security],
-priority: high}`. A matching type or label admits an item only when it also
-meets the priority floor, if supplied. The floor is `urgent`, `high`,
-`medium`, or `low`; missing priority is below every floor. Either list may be
-omitted, and omitting both selects all types and labels. `hold` holds every
-unallocated pickup; `start` keeps the default behavior. Held pickups and their
-reasons appear as quiet in the tick report. The policy applies only while
-priorities enforcement is enabled.
+A filter was a mapping such as `unallocated: {types: [bug], labels: [security],
+priority: high}`. A matching type or label admitted an item only when it also
+met the priority floor, if supplied. The floor was `urgent`, `high`,
+`medium`, or `low`; missing priority fell below every floor. Either list
+could be omitted, and omitting both selected all types and labels. `hold`
+held every unallocated pickup; `start` kept the default behavior. Held
+pickups and their reasons appeared as quiet in the tick report. The policy
+applied only while priorities enforcement was enabled.
 
-`hold_bug_other: true` pauses the `bug-other` lane for this repository.
-The default, `false`, leaves it under the host's lane weights. With `objective_bugs: true`, assigned Medium, Low and unprioritized
-bugs that belong to an objective enter its lane. Urgent items and High bugs
-retain their higher tiers. This option defaults to false to preserve the
+`hold_bug_other: true` paused the `bug-other` lane for that repository.
+The default, `false`, left it under the host's lane weights. With
+`objective_bugs: true`, assigned Medium, Low and unprioritized bugs that
+belonged to an objective entered its lane. Urgent items and High bugs
+retained their higher tiers. This option defaulted to false to preserve the
 existing ranking.
 
-A host can override each key independently in `$JIG_HOME/weights.local.yaml`:
+A host on `main`'s release could override each key independently in
+`$JIG_HOME/weights.local.yaml`:
 
 ```yaml
 repositories:

@@ -6,6 +6,7 @@ import { object } from "../../packages/hub/src/server/wire.ts";
 import { Database } from "bun:sqlite";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { administrationSocket } from "../../packages/hub/src/program/administration-channel.ts";
 import { isRefusal } from "../../packages/hub/src/core/source-bindings/refusals.ts";
 import { createSourceBindings } from "../../packages/hub/src/core/source-bindings/service.ts";
 import type { SourceSubject } from "../../packages/hub/src/core/source-bindings/subjects.ts";
@@ -68,9 +69,11 @@ const repository = (id: number) => ({
 export const pullDelivery = (
   overrides: Record<string, unknown> = {},
   secret: string = SECRETS.github[0],
+  deliveryId = "delivery-1",
 ) =>
   githubDelivery(pullEvent({ repository: repository(REPO_ID), ...overrides }), {
     secret,
+    deliveryId,
   });
 
 /** A signed event about an issue of the bound repository. */
@@ -334,9 +337,11 @@ async function bind(
 export async function openSources(
   instanceId: string,
   appLog?: (request: Request) => Promise<Response> | Response,
+  { bound = true } = {},
 ) {
   const registry = githubRegistry();
-  await bind(registry, instanceId);
+  if (bound) await bind(registry, instanceId);
+  else seed(registry.repository, [{ "README.md": "Source bindings.\n" }]);
   const asked: string[] = [];
   const state: SourceState = {
     down: false,
@@ -516,4 +521,27 @@ export async function until<Value>(
       throw new HubFixtureError(`timed out waiting for ${what}`);
     await Bun.sleep(50);
   }
+}
+
+/** What the running Hub answers. The command line reads a named registry itself. */
+export async function runningList(databasePath: string) {
+  const answer = await fetch("http://administration/", {
+    unix: administrationSocket(databasePath),
+    method: "POST",
+    body: JSON.stringify({
+      command: "bind-source-list",
+      instanceId: "hub",
+      actor: "operator",
+    }),
+  });
+  return (
+    (await answer.json()) as {
+      value: {
+        source: string;
+        state: string;
+        bindings: string;
+        otherHub?: string;
+      }[];
+    }
+  ).value;
 }
