@@ -169,9 +169,9 @@ Comparing revisions prevented that failure through eight steps in this
 model. It covered neither crashes nor message delivery. The hub
 admission model above now covers the same stale-revision race, crashes
 and message delivery, and its examples record the refusal. What remains
-is implementation replay: the joined gate already runs the refused
-launch against the real partition transaction and expects refusal and
-zero launches. That case ends at the refusal, so it does not show that a
+is implementation replay: the [joined gate](../GLOSSARY.md#joined-gate)
+already runs the refused launch against the real partition transaction and
+expects refusal and zero launches. That case ends at the refusal, so it does not show that a
 fresh request under revision 2 succeeds. A replay through the server's
 request handlers is also due.
 
@@ -396,13 +396,15 @@ inconclusive runs, and records a run with tool versions, model digests,
 bounds and counterexample traces ([how to run it](../formal/README.md)).
 
 `bun tools/formal/check-hub-replay.ts` replays the same recorded Lean and
-Quint cases through the test-only contract subject and the real SQLite
+Quint cases through the test-only
+[contract subject](../GLOSSARY.md#contract-subject) and the real SQLite
 storage. At each step it compares the decision, the served state, what
 survives a crash and the step's effects, and it proves that each seeded
 fault is caught, including by the storage with one guard broken. A restore
 in a case is a real recovery of a copied database, and admissions open by
-storage's own rule. Two boundaries are declared, where storage must refuse
-what the model accepts: it does not sign a receipt after a revocation or lease expiry, and it does not
+storage's own rule. Two
+[boundaries are declared](../GLOSSARY.md#declared-boundary), where storage
+must refuse what the model accepts: it does not sign a receipt after a revocation or lease expiry, and it does not
 settle or escalate an effect for a host whose grant is revoked, which is an
 open disagreement with the model
 ([both in full](../formal/README.md#replaying-the-same-cases-through-every-layer)).

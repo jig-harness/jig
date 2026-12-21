@@ -13,8 +13,9 @@ with no runtime replay of their own. The hosted-hub admission model emits
 typed examples that Bun checks by rebuilding the authority facts and
 reservations from the recorded events, comparing each decision and state
 summary with the transition they imply and checking the same safety rules,
-and the joined replay gate runs the same cases through the test-only contract
-subject and the real SQLite storage (see
+and the [joined replay gate](../GLOSSARY.md#joined-gate) runs the same cases
+through the test-only [contract subject](../GLOSSARY.md#contract-subject) and
+the real SQLite storage (see
 [Replaying the same cases through every layer](#replaying-the-same-cases-through-every-layer)).
 Working rules
 for sessions editing this tree live in [AGENTS.md](AGENTS.md).
@@ -240,8 +241,8 @@ consumption while admissions are closed, but it has no restore of its own: the
 gate gives it the model's state for those steps and reports them as not observed.
 
 Where storage must refuse a step the model accepts, the gate declares a
-boundary. It requires storage's exact refusal, no effect and unchanged records
-at that step, and stops the case there:
+[boundary](../GLOSSARY.md#declared-boundary). It requires storage's exact
+refusal, no effect and unchanged records at that step, and stops the case there:
 
 | Boundary | The model | Storage |
 |---|---|---|
