@@ -22,6 +22,7 @@ import {
   list,
   PULL,
   pullData,
+  refused,
   REPOSITORY,
   success,
 } from "./hub-read-fixture.ts";
@@ -32,7 +33,8 @@ const targets = Array.from({ length: 40 }, (_, index) => {
 });
 const headOf = (number: number) => number.toString(16).padStart(40, HEAD[0]);
 
-function standIn(delayMs = 0) {
+/** `broken` is what GitHub refuses of a query for several pulls at once. */
+function standIn(delayMs = 0, broken?: "batch" | "slow batch" | "one pull") {
   const governed = createHarness({ capacity: 1_200 });
   const facts = (number: number) =>
     pullData({
@@ -74,7 +76,14 @@ function standIn(delayMs = 0) {
       const aliases = [
         ...query.matchAll(/(pull\d+): pullRequest\(number: (\d+)\)/g),
       ];
-      return success({
+      if (aliases.length > 0 && broken === "batch")
+        return refused("invalid-reply");
+      if (aliases.length > 0 && broken === "slow batch") {
+        await governed.clock.advance(10_001);
+        return refused("invalid-reply");
+      }
+      const failed = aliases.length > 0 && broken === "one pull";
+      const data = {
         repository: {
           ...identity,
           ...(aliases.length
@@ -85,8 +94,12 @@ function standIn(delayMs = 0) {
                 ]),
               )
             : { pullRequest: facts(Number(variables.number)) }),
+          ...(failed ? { pull1: null } : {}),
         },
-      });
+      };
+      return failed
+        ? success(data, [{ path: ["repository", "pull1"] }])
+        : success(data);
     },
   });
   return {
@@ -163,3 +176,33 @@ test("a failed batch cannot hold back a newer delivery", async () => {
   });
   expect(result).toMatchObject([{ kind: "unread", reason: "stale-evidence" }]);
 });
+
+test.each([
+  // The query, then three requests for each of the three pulls.
+  ["batch", 10],
+  ["slow batch", 10],
+  // The query and two requests for each pull, and one pull read again alone.
+  ["one pull", 8],
+] as const)(
+  "a refused %s holds back no pull that answers alone",
+  async (broken, requests) => {
+    using database = openIntakeStorage();
+    const { storage } = database;
+    const { reader, clock, counts } = standIn(0, broken);
+    const refresher = createSourceRefresher({
+      storage,
+      readers: [reader],
+      nowMs: clock.wallMs,
+    });
+    const batch = targets.slice(0, 3);
+    const results = await refresher.refreshBatch(batch, (idle) =>
+      reader.readPulls(REPOSITORY.repositoryId, idle),
+    );
+    expect(results).toEqual(batch.map(() => ({ kind: "refreshed" })));
+    for (const { partition, target, number } of batch)
+      expect(storage.sourceItem(partition, target)).toMatchObject({
+        headSha: headOf(number),
+      });
+    expect(counts().requests).toBe(requests);
+  },
+);

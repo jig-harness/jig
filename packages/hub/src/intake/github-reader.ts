@@ -485,31 +485,46 @@ async function readPull(
   return unread("incomplete-read");
 }
 
+/** Failures of a query for several pulls that one pull alone may not meet. */
+const BATCH_ONLY: readonly CoverageGapReason[] = [
+  "invalid-reply",
+  "deadline-passed",
+];
+
+/** Read several pulls by one query. A pull it does not show is read again
+ * alone, because the query can fail for its size or for another pull in it. */
 async function readPullBatch(
   session: Session,
   numbers: readonly number[],
-  continueRead: (
-    origin: NonNullable<Parameters<typeof startRead>[3]>,
-  ) => Session,
+  continueRead: (origin?: Parameters<typeof startRead>[3]) => Session,
 ): Promise<readonly ReadOutcome<TargetAnswer>[]> {
   const page = await session.pages.page({
     operation: "JigPullBatch",
     query: pullBatchQuery(numbers),
     variables: address(session.repository),
   });
-  if (!page.ok) return numbers.map(() => page);
+  if (!page.ok && !BATCH_ONLY.includes(page.failure.code))
+    return numbers.map(() => page);
   const answers: ReadOutcome<TargetAnswer>[] = [];
   for (const [index, number] of numbers.entries()) {
+    if (!page.ok) {
+      answers.push(await readPull(continueRead(), number, true));
+      continue;
+    }
     const first = locate(pullPage(page.value, index), session.repository, {
       field: "pullRequest",
       id: "number",
       value: number,
     });
-    const own = continueRead({
+    const origin = {
       startedAtMs: session.pages.startedAtMs,
       authorityGeneration: page.value.authorityGeneration,
-    });
-    answers.push(await readPull(own, number, true, first));
+    };
+    answers.push(
+      first.ok
+        ? await readPull(continueRead(origin), number, true, first)
+        : await readPull(continueRead(), number, true),
+    );
   }
   return answers;
 }
