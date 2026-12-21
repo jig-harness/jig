@@ -1428,8 +1428,8 @@ reads them: a host the viewer may not see matches nothing, and a fact that the
 source never stated sorts last. `query` finds part of a title or an issue key,
 or, for a number such as `42` or `app#42`, that pull request or issue.
 `includeRecentlyDone` adds what closed at its source in the last 14 days. With
-more than 2,000 open items, the Hub answers a filter or an order with
-`hub-busy`.
+more than 10,000 open items, the Hub answers a filter or an order with
+`hub-busy`, unless a search by text, issue key or epic leaves fewer.
 
 | Work ID | Names |
 | --- | --- |
@@ -1499,7 +1499,7 @@ told and does not end the wait.
 
 | Limit | Value |
 | --- | --- |
-| Rows of one snapshot | 2,000, in pages of 50, or `limit` up to 200. The Hub answers `hub-busy` rather than cut the list. |
+| Rows of one snapshot | 10,000, in pages of 50, or `limit` up to 200. The Hub answers `hub-busy` rather than cut the list. |
 | Pages of one snapshot | Kept for 5 minutes, for the newest four snapshots of each viewer. An item that leaves one of the repositories a snapshot covers ends it. |
 | Parts of one batch | 200 changes each, kept for one minute, for the newest four batches of each viewer. A lost part gives `hub-busy`, and the reader starts again from its cursor. |
 | Changes since a cursor | 2,000 that the viewer may see. More end the cursor with `cursor-expired`. |

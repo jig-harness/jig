@@ -227,6 +227,7 @@ function unverifiedFor(
   // it never counts as a human answer, and must not mark a thread unreadable.
   const unread = (c: CommentLike, place: "thread" | "conversation") =>
     !isAppBotLogin(c.author) &&
+    c.authorAccountType !== "Bot" &&
     unverifiedAuthority(
       c,
       (as) =>

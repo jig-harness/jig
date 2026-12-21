@@ -23,7 +23,10 @@ import {
   useDrivePrSuite,
 } from "./drive-pr-harness.ts";
 
-import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import {
+  expectSpawnExit,
+  expectSpawnExitNot,
+} from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { scriptArgv } from "../../../lib/test-helpers/script-argv.ts";
 
 import { createFindingsResolveHeldFixtures } from "./drive-pr-findings-resolve-held-fixtures.ts";
@@ -395,6 +398,20 @@ describe("resolve-held-thread.ts", () => {
           ]),
         ),
       );
+    });
+
+    it("restores when the held reply is an app's that is named like a writer", async () => {
+      // The fixture keeps `example-user-2`, a person, as a writer.
+      const [finding, reply] = acceptedReplyThread("PRRT_a").comments ?? [];
+      if (finding === undefined || reply === undefined)
+        throw new TypeError("the fixture thread has no reply");
+      const r = await holdAndResolve("app-name", {
+        ...acceptedReplyThread("PRRT_a"),
+        comments: [finding, { ...reply, bot: true }],
+      });
+      expectSpawnExitNot(r, 0);
+      expect(r.resolved).toBe("");
+      expect(r.stderr).toContain("no longer from a trusted author");
     });
 
     it("drains an already-resolved thread WITHOUT a mutation", async () => {

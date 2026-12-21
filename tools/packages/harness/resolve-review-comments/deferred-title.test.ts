@@ -6,7 +6,7 @@ import { describe, expect, test } from "bun:test";
 import {
   entryHeading,
   entrySubject,
-} from "../../../../packages/harness/src/skills/resolve-review-comments/file-deferred.ts";
+} from "../../../../packages/harness/src/skills/resolve-review-comments/lib/entry-heading.ts";
 import { hasEntry } from "../../../../packages/harness/src/skills/resolve-review-comments/lib/deferred-identity.ts";
 import {
   type DeferredEntry,
