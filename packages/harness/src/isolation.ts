@@ -43,6 +43,20 @@ import {
   VERIFIED,
 } from "./isolation-check.ts";
 import { modelHostOf, openGateway } from "./model-gateway.ts";
+import {
+  isOpencodeGoBaseUrl,
+  lookAtOpencodeUsage,
+  OPENCODE_CONFIG_DIR,
+  OPENCODE_KEY_FILE_ENV,
+  opencodeAllowedHosts,
+  opencodeBaseUrlOf,
+  opencodeConfigContent,
+  opencodeExtraHostsOf,
+  opencodeProviderOf,
+  readOpencodeKey,
+  writeOpencodePolicyDir,
+} from "./opencode.ts";
+import { openOpencodeGateway } from "./opencode-gateway.ts";
 import type { Prepared } from "./prepare.ts";
 import type { InstallationRecord, InstalledTool } from "./record.ts";
 import {
@@ -77,6 +91,7 @@ const PRIVATE_IN_HOME = [
   ".codex",
   ".config/gh",
   ".config/git",
+  ".config/opencode",
   ".docker",
   ".git-credentials",
   ".gitconfig",
@@ -84,6 +99,7 @@ const PRIVATE_IN_HOME = [
   ".jig/dispatcher",
   ".jig/harness/installation.json",
   ".kube",
+  ".local/share/opencode",
   ".netrc",
   ".npmrc",
   ".ssh",
@@ -102,6 +118,7 @@ const PRIVATE_NAMED = [
   "CODEX_HOME",
   "GH_CONFIG_DIR",
   "JIG_HOME",
+  OPENCODE_KEY_FILE_ENV,
   "SSH_AUTH_SOCK",
   "XDG_RUNTIME_DIR",
 ];
@@ -125,6 +142,8 @@ export interface Isolation {
   refusal(): Refusal | undefined;
   /** The settings file the tool is started with, for a tool that takes one. */
   readonly settingsFile?: string | undefined;
+  /** Secrets read outside isolation that must still be redacted from stderr and rejected in output. */
+  readonly secrets?: readonly string[] | undefined;
   /** The git directory the agent sees in place of the real one: all of the repository it can change. */
   readonly gitView: string;
   /** Closes the way to the model. The directory it was built in is the attempt's to remove. */
@@ -208,6 +227,9 @@ function shownFor(
       ? { at: AGENT_HOME, access: "writable", from: join(scratch, "home") }
       : { at: AGENT_HOME, access: "scratch" },
     ...(tool.id === "antigravity" ? [readOnly(join(scratch, "agy"))] : []),
+    ...(tool.id === "opencode"
+      ? [readOnly(OPENCODE_CONFIG_DIR, join(scratch, "opencode-config"))]
+      : []),
     readOnly(HARNESS, harness),
     readOnly(GATEWAY, join(scratch, "model.sock")),
     readOnly(OBJECTS, join(binding.commonDir, "objects")),
@@ -365,9 +387,12 @@ function entered(
     privatePlaces: privatePlacesOf(env),
     namespaces: namespacesHere(),
     forges: forgeAddresses(record),
+    ...(way.opencodeConfig === undefined
+      ? {}
+      : { opencodeConfig: way.opencodeConfig }),
   };
   return ok({
-    env: isolatedEnv(env, tool.id),
+    env: isolatedEnv(env, tool.id, way.opencodeConfig),
     enter: (program, args, merge) => ({
       program: BUBBLEWRAP,
       args: [
@@ -378,6 +403,7 @@ function entered(
     }),
     refusal: () => way.refusal?.(),
     settingsFile: way.settingsFile,
+    secrets: way.secrets,
     gitView: join(scratch, "git"),
     end: way.close,
   });
@@ -388,6 +414,8 @@ interface Way {
   close(): void;
   refusal?(): Refusal | undefined;
   readonly settingsFile?: string | undefined;
+  readonly opencodeConfig?: string | undefined;
+  readonly secrets?: readonly string[] | undefined;
 }
 type OpenWay = (socket: string) => Promise<Outcome<Way>>;
 
@@ -403,12 +431,67 @@ function unusable(look: Exclude<CodexLook, { state: "ok" }>): Refusal {
   }
 }
 
+/** Opens the OpenCode gateway after checking key file, base URL, extra hosts, and OpenCode Go limits. */
+async function wayForOpencode(
+  prepared: Prepared,
+  snapshotPath: string,
+  from: Environment,
+  model: string,
+): Promise<Outcome<OpenWay>> {
+  const provider = opencodeProviderOf(model);
+  if (provider === undefined)
+    return unavailable(`opencode cannot determine a provider for ${model}`);
+  const peers = [
+    prepared.workspace,
+    prepared.outputDir,
+    snapshotPath,
+    prepared.tool.pluginRoot,
+  ];
+  const key = readOpencodeKey(from, peers);
+  if (!key.ok) return key;
+  const baseUrl = opencodeBaseUrlOf(from);
+  if (!baseUrl.ok) return baseUrl;
+  const extraHosts = opencodeExtraHostsOf(from);
+  if (!extraHosts.ok) return extraHosts;
+  if (isOpencodeGoBaseUrl(baseUrl.value)) {
+    const look = await lookAtOpencodeUsage(
+      baseUrl.value,
+      key.value.path,
+      key.value.key,
+    );
+    if (look.state === "rate-limited")
+      return limitReached("rate-limited", look.reason, look.resetsAtMs);
+    if (look.state === "credential-revoked")
+      return refuse("credential-revoked", look.reason);
+  }
+  const allowed = opencodeAllowedHosts(baseUrl.value, extraHosts.value);
+  const config = opencodeConfigContent(provider);
+  return ok(async (socket) => {
+    const gateway = await openOpencodeGateway(
+      socket,
+      baseUrl.value,
+      key.value.key,
+      allowed,
+    );
+    return gateway.ok
+      ? ok({
+          ...gateway.value,
+          opencodeConfig: config,
+          secrets: [key.value.key],
+        })
+      : gateway;
+  });
+}
+
 /** How the tool's agent will reach its model, with a sign-in that lasts until the deadline, or why it cannot. */
 async function wayFor(
-  tool: InstalledTool,
+  prepared: Prepared,
+  snapshotPath: string,
   from: Environment,
   deadlineAtMs: number,
+  model: string,
 ): Promise<Outcome<OpenWay>> {
+  const { tool } = prepared;
   if (tool.id === "codex") {
     const url = codexUrlOf(from);
     if (!url.ok) return url;
@@ -425,26 +508,37 @@ async function wayFor(
       return close.ok ? ok({ close: close.value }) : close;
     });
   }
+  if (tool.id === "opencode")
+    return wayForOpencode(prepared, snapshotPath, from, model);
   if (signInsOf(tool.id, from).length === 0)
     return unavailable(
       `${tool.id} has no sign-in: set one of ${isolatedTool(tool.id)?.signIn.join(", ")} in the harness's environment`,
     );
-  const model = modelHostOf(from);
-  if (!model.ok) return model;
+  const modelHost = modelHostOf(from);
+  if (!modelHost.ok) return modelHost;
   return ok(async (socket) => {
-    const close = await openGateway(socket, [model.value]);
+    const close = await openGateway(socket, [modelHost.value]);
     return close.ok ? ok({ close: close.value }) : close;
   });
 }
 
-/** What a tool finds of its own in the isolation: for Antigravity, its home and its settings file. */
+/** What a tool finds of its own in the isolation: Antigravity's home/settings or OpenCode's policy dir. */
 function ownFiles(
   { tool, workspace, outputDir }: Prepared,
   snapshotPath: string,
   from: Environment,
   scratch: string,
   readOnly: boolean,
+  model: string,
 ): Outcome<string | undefined> {
+  if (tool.id === "opencode") {
+    const provider = opencodeProviderOf(model) ?? "opencode";
+    const written = writeOpencodePolicyDir(
+      join(scratch, "opencode-config"),
+      provider,
+    );
+    return written.ok ? ok(undefined) : written;
+  }
   if (tool.id !== "antigravity") return ok(undefined);
   const home = antigravityHome(
     join(scratch, "home"),
@@ -472,6 +566,7 @@ export async function isolate(
   scratch: string,
   deadlineAtMs: number,
   readOnly = false,
+  model = "",
 ): Promise<Outcome<Isolation>> {
   const { tool, workspace } = prepared;
   const problem = bubblewrapProblem();
@@ -480,7 +575,7 @@ export async function isolate(
   const missing = helpersOf(tool).find((path) => !existsSync(path));
   if (missing !== undefined)
     return unavailable(`${tool.id} needs ${missing}, which is not there`);
-  const open = await wayFor(tool, from, deadlineAtMs);
+  const open = await wayFor(prepared, snapshotPath, from, deadlineAtMs, model);
   if (!open.ok) return open;
   let close: (() => void) | undefined;
   try {
@@ -493,7 +588,7 @@ export async function isolate(
       OBJECTS,
     );
     const own = view.ok
-      ? ownFiles(prepared, snapshotPath, from, scratch, readOnly)
+      ? ownFiles(prepared, snapshotPath, from, scratch, readOnly, model)
       : view;
     if (!own.ok) return own;
     const way = await open.value(join(scratch, "model.sock"));
