@@ -102,7 +102,6 @@ export function roundRequest(
           threadId: "thread-1",
           threadRevision: 1,
           body: "Answered.",
-          resolve: true,
         },
       ],
     });
