@@ -96,13 +96,33 @@ function stampOf(runner: Runner, unitSignIn: Env): string {
   return `${ino}:${mtimeMs}`;
 }
 
+function optionalHttpsUrl(raw: string | undefined): string | undefined {
+  if (!raw) return undefined;
+  const url = URL.canParse(raw) ? new URL(raw) : undefined;
+  const isPlain =
+    url?.protocol === "https:" &&
+    !url.username &&
+    !url.password &&
+    !url.search &&
+    !url.hash;
+  if (!isPlain)
+    throw new ProgramFailed(`${ANTHROPIC_BASE_URL} is not a plain https URL`);
+  return raw;
+}
+
 function claudeSignIn(file: string): Env {
-  const line = readFileSync(file, "utf8")
-    .split("\n")
-    .find((each) => each.startsWith(`${CLAUDE_SIGN_IN}=`));
-  const token = line?.slice(CLAUDE_SIGN_IN.length + 1).trim();
+  const lines = readFileSync(file, "utf8").split("\n");
+  const entryOf = (name: string) =>
+    lines
+      .find((each) => each.startsWith(`${name}=`))
+      ?.slice(name.length + 1)
+      .trim();
+  const token = entryOf(CLAUDE_SIGN_IN);
   if (!token) throw new ProgramFailed(`It holds no ${CLAUDE_SIGN_IN}`);
-  return { [CLAUDE_SIGN_IN]: token };
+  const baseUrl = optionalHttpsUrl(entryOf(ANTHROPIC_BASE_URL));
+  return baseUrl
+    ? { [CLAUDE_SIGN_IN]: token, [ANTHROPIC_BASE_URL]: baseUrl }
+    : { [CLAUDE_SIGN_IN]: token };
 }
 
 function providerKeySignIn(file: string, baseUrl: string): Env {
@@ -239,10 +259,7 @@ export function openRunners(options: RunnersOptions) {
     try {
       return baseUrl
         ? providerKeySignIn(signIn, baseUrl)
-        : {
-            ...singleVar(ANTHROPIC_BASE_URL, unitSignIn[ANTHROPIC_BASE_URL]),
-            ...claudeSignIn(signIn),
-          };
+        : claudeSignIn(signIn);
     } catch (error) {
       const said = error instanceof Error ? error.message : String(error);
       skip(runner, "sign-in", `The sign-in file cannot be used: ${said}`);
