@@ -2,6 +2,7 @@
 // its slots, and the runners it passes over. The newest sample replaces the
 // ones before it, so only that one is sent until it arrives.
 import type { HostStatusRequest } from "@jig/protocol/contract";
+import { HubRefusal } from "@jig/protocol/enrollment-failure";
 import type { HostPorts } from "./attempt.ts";
 import { mayAnswerLater } from "./hub.ts";
 import { pause } from "./lease.ts";
@@ -14,11 +15,23 @@ const REPORT_MS = 30_000;
 const MOST_UNPLACED = 32;
 type Sample = HostStatusRequest["payload"];
 
+/** A grant that is just changing passes. Without another try the Hub would go
+ * on with the last sample, maybe that of a pause that is over. */
+const mayPass = (error: unknown) =>
+  mayAnswerLater(error) ||
+  (error instanceof HubRefusal && error.code === "grant-stale");
+
 export function statusReport(
-  { hub, clock, log }: Pick<HostPorts, "hub" | "clock" | "log">,
+  {
+    hub,
+    clock,
+    log,
+    config,
+  }: Pick<HostPorts, "hub" | "clock" | "log" | "config">,
   counts: Seats["counts"],
   ending: AbortSignal,
 ) {
+  let paused = config.isPaused();
   let skipped: readonly Skip[] = [];
   /** Why no runner takes an offer, by its work, the newest last. */
   const unplaced = new Map<string, string>();
@@ -34,7 +47,8 @@ export function statusReport(
       hostSampleSeq: seq,
       sampledAtMs,
       ...counts(),
-      degraded: skipped.length > 0,
+      ...(paused ? { availableSlots: 0 } : {}),
+      degraded: paused || skipped.length > 0,
       accountWalls: skipped.map(({ runner, why, untilMs }) => ({
         provider: runner,
         state: "exhausted",
@@ -58,7 +72,7 @@ export function statusReport(
       try {
         await hub.status(sample());
       } catch (error) {
-        if (!mayAnswerLater(error)) {
+        if (!mayPass(error)) {
           // The work goes on without it. The feed says if this host may not.
           log("status-refused", { reason: String(error) });
           return;
@@ -83,6 +97,12 @@ export function statusReport(
     say,
     refresh() {
       if (clock.now() - sampledAtMs >= REPORT_MS) say(skipped);
+    },
+    checkPause() {
+      const current = config.isPaused();
+      if (current === paused) return;
+      paused = current;
+      say(skipped);
     },
     /** Tell the Hub why no runner takes the work, or that one does now. False
      * when it heard the same before. */
