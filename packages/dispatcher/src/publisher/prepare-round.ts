@@ -15,7 +15,12 @@ import {
   type PublicationClaim,
   readRound,
 } from "./proposal.ts";
-import type { Prepared, PreparedReply, Publication } from "./publications.ts";
+import type {
+  Prepared,
+  PreparedReply,
+  PreparedRound,
+  Publication,
+} from "./publications.ts";
 import type { PublishRequest } from "./publish.ts";
 import type { PublisherSettings } from "./settings.ts";
 import { requireOwnBranch } from "./threads.ts";
@@ -155,6 +160,33 @@ async function previewFiles(
   };
 }
 
+/** Even a host publishing without approval must stop for protections added
+ * while its agent ran. */
+async function roundProtection(
+  git: Git,
+  content: Omit<Prepared, "id" | "version"> & { round: PreparedRound },
+  files: readonly ChangedFile[],
+  config: string | undefined,
+  originalBase: string | undefined,
+) {
+  const protectedFiles = protectedPaths(files, config).sort();
+  if (!originalBase || protectedFiles.length === 0)
+    return { ...content, protectedFiles };
+  const earlier = new Set(
+    protectedPaths(files, await git.publicationPolicy(originalBase)),
+  );
+  return {
+    ...content,
+    protectedFiles,
+    round: {
+      ...content.round,
+      ...(protectedFiles.some((path) => !earlier.has(path))
+        ? { protectionChanged: true as const }
+        : {}),
+    },
+  };
+}
+
 export async function prepareRound(
   { claim, proposal, files }: PublishRequest,
   round: Round,
@@ -227,26 +259,15 @@ export async function prepareRound(
   });
   const config = await git.publicationPolicy(tip);
   const fileReview = await previewFiles(git, baseSha, made, merges);
-  const paths = protectedPaths(fileReview.files, config).sort();
-  const earlier =
-    !settings.approval && tip !== comparisonBaseSha
-      ? new Set(
-          protectedPaths(
-            fileReview.files,
-            await git.publicationPolicy(comparisonBaseSha),
-          ),
-        )
-      : undefined;
-  const guarded = {
-    ...content,
-    protectedFiles: paths,
-    round: {
-      ...content.round,
-      ...(earlier && paths.some((path) => !earlier.has(path))
-        ? { protectionChanged: true as const }
-        : {}),
-    },
-  };
+  const guarded = await roundProtection(
+    git,
+    content,
+    fileReview.files,
+    config,
+    settings.approval || tip === comparisonBaseSha
+      ? undefined
+      : comparisonBaseSha,
+  );
   if (!dashboard) return publication.prepare(guarded);
   const preview = previewOf(
     { ...content, files: fileReview.files },
