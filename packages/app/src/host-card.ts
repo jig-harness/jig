@@ -71,8 +71,16 @@ export function slotMeter(used: number, total: number): HTMLElement {
   return meter;
 }
 
+const limitReasons = new Map([
+  ["paused", "Paused"],
+  ["draining", "Draining"],
+  ["accounts", "Accounts"],
+  ["load", "Load"],
+]);
+
 function capacity(host: HostCapacityEntry, context: HostCardContext) {
   const known = loadKnown(host);
+  const reason = host.limitedBy ? limitReasons.get(host.limitedBy) : undefined;
   const load = (value: number | null) =>
     known || value === null
       ? reported(value)
@@ -90,6 +98,7 @@ function capacity(host: HostCapacityEntry, context: HostCardContext) {
         load(host.availableSlots),
       ],
       ["Total slots", reported(host.totalSlots)],
+      ...(reason ? [["Limited by", reason] as const] : []),
       ["Active attempts", load(host.activeAttemptCount)],
       [
         "Unresolved effects",
@@ -223,7 +232,7 @@ export function hostCard(
       "muted",
       host.totalSlots === null
         ? "No report yet · "
-        : `Last report ${lastReport} ago · `,
+        : `Last report ${lastReport} · `,
       h("span", "mono", host.incarnation),
     ),
     h(

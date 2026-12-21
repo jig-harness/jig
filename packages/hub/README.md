@@ -160,6 +160,12 @@ step. A Hub that already serves stops deciding and signing instead. `/ready`
 answers 503, and its log has the cause as `kind` of the event `hub.recovery`.
 Start it again to read the whole line.
 
+An error in background work that nothing waits for does not end a serving Hub.
+Its log has `hub.stray-error` with the kind of the error and the places in the
+code it came from. `hub.fatal` is the last line of a Hub that ended by an exit
+nobody asked for: it kills itself then, which leaves the log fit for the next
+start.
+
 | Cause | What happened |
 | --- | --- |
 | `log-missing` | There is no log, or the database was used with another one. |

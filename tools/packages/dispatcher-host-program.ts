@@ -123,9 +123,15 @@ await follow(config, (hub, { now }) => {
   };
   return {
     ledger,
-    async finish({ answer, offer, grant }) {
+    async finish({ answer, offer, grant, executionMeta }) {
       const { workId, attempt } = grant;
-      note("finish", { answer, repo: offer.repo, workId, attempt });
+      note("finish", {
+        answer,
+        repo: offer.repo,
+        workId,
+        attempt,
+        executionMeta,
+      });
     },
   };
 });

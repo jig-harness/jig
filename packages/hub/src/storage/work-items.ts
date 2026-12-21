@@ -334,6 +334,9 @@ export function workItemOperations(db: Queries, now: () => number) {
             repair: {
               rounds: repair.rounds,
               decision: repair.decision,
+              ...(repair.reviewPermissionSkipped
+                ? { reviewPermissionSkipped: true }
+                : {}),
               ...(repair.newest ? { newest: repair.newest } : {}),
             },
           }

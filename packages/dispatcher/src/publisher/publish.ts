@@ -58,17 +58,17 @@ import {
   type TrackerWrite,
   type Waiting,
 } from "./publications.ts";
-import { summaryOf } from "./results.ts";
+import { proposalResult, summaryOf } from "./results.ts";
 import { type PublisherSettings, tokenUse } from "./settings.ts";
 import { githubThreads, type ThreadPlace, type Written } from "./threads.ts";
 import { neverPushed, savedApproval } from "./recovery.ts";
 import { checkRoundBase, observePush, pushPrepared } from "./push.ts";
 import {
   ApprovalEnded,
-  type Cause,
   carryOut,
   causeOf,
   codeOf,
+  createPauses,
   Interrupted,
   OVER,
   person,
@@ -96,6 +96,11 @@ export interface PublisherOptions {
   readonly dashboardDecision?: (
     prepared: Prepared,
   ) => WorkPublicationApprovedEvent | undefined;
+  /** Listen for an approval of this prepared change during one pause. */
+  readonly watchApproval?: (
+    prepared: Prepared,
+    previousDecision: string | undefined,
+  ) => (Disposable & { readonly signal: AbortSignal }) | undefined;
   readonly now: () => number;
   /** Returns at once when `signal` ends. */
   readonly sleep: (ms: number, signal?: AbortSignal) => Promise<unknown>;
@@ -112,17 +117,18 @@ export interface ResumeRequest {
   readonly obstacle: () => "hold" | "hub" | undefined;
   readonly recheck: () => void;
   readonly signal: AbortSignal;
+  /** Aborts when a renewal clears a local obstacle. */
+  readonly leaseWake?: () => AbortSignal;
 }
 
 export interface PublishRequest extends ResumeRequest {
+  readonly executionMeta?: NonNullable<WorkResult["executionMeta"]>;
   readonly proposal: Proposal;
   /** Where the harness left the files the proposal names. */
   readonly files: string;
 }
 
 const RETRY_MS = 5_000;
-/** The longest pause between two tries of something that does not answer. */
-const LONGEST_MS = 300_000;
 /** How often to look for an effect whose answer was lost. */
 const LOOKS = 5;
 
@@ -171,51 +177,10 @@ export function createPublisher(options: PublisherOptions) {
       return await read(git);
     });
 
-  /** The pauses of one publication: longer each time while the same thing is
-   * missing, and written down for its owner. */
-  function pauses(
-    { claim, signal }: Pick<PublishRequest, "claim" | "signal">,
+  const pauses = (
+    request: Pick<ResumeRequest, "claim" | "signal">,
     publication: Publication,
-  ) {
-    let current: Cause | undefined;
-    let nextMs = RETRY_MS;
-    function goOn() {
-      if (current) publication.goOn();
-      current = undefined;
-    }
-    /** `steady` is for what costs nothing to look at again. */
-    async function wait(cause: Cause, pace: "steady" | "growing") {
-      if (signal.aborted) throw new Interrupted();
-      if (current?.for !== cause.for || current.reason !== cause.reason) {
-        publication.wait({ ...cause, sinceMs: now() });
-        options.waits?.(claim, cause);
-        current = cause;
-        nextMs = RETRY_MS;
-      }
-      await sleep(nextMs, signal);
-      if (signal.aborted) throw new Interrupted();
-      if (pace === "growing") nextMs = Math.min(nextMs * 2, LONGEST_MS);
-    }
-    return {
-      wait,
-      goOn,
-      /** Repeat what changes nothing until it is answered. */
-      async answered<T>(ask: () => Promise<T>): Promise<T> {
-        for (let hasWaited = false; ; hasWaited = true) {
-          if (signal.aborted) throw new Interrupted();
-          try {
-            const answer = await ask();
-            if (hasWaited) goOn();
-            return answer;
-          } catch (error) {
-            const cause = causeOf(error);
-            if (!cause) throw error;
-            await wait(cause, tokenUse.pace(error));
-          }
-        }
-      },
-    };
-  }
+  ) => createPauses(request, publication, options);
 
   async function prepare(
     request: PublishRequest,
@@ -658,38 +623,12 @@ export function createPublisher(options: PublisherOptions) {
     pause: Work["pause"],
     prepared: Prepared,
   ) {
-    const { claim, proposal } = request;
-    const asked = asks(prepared);
-    const preview =
-      settings.dashboardApproval && asked ? prepared.preview : undefined;
-    const result: WorkResult = {
-      // The owner may turn the approval off while a proposal waits for it. That
-      // is another report, and a key stands for one report.
-      idempotencyKey: `proposal:${prepared.id}${preview ? ":dashboard" : asked ? "" : ":unasked"}`,
-      workId: claim.workId,
-      attempt: claim.attempt,
-      leaseId: claim.leaseId,
-      resultKind: "proposal",
-      outcome: "proposed",
-      evidenceRevision: claim.evidenceRevision,
-      ...(prepared.patchDigest ? { patchDigest: prepared.patchDigest } : {}),
-      ...(asked ? { approvalId: prepared.id } : {}),
-      ...(preview ? { publicationPreview: preview } : {}),
-      artifactDigests: proposal.artifacts.map(
-        ({ artifactId, kind, digest, sizeBytes }) => ({
-          artifactId,
-          kind,
-          digest,
-          sizeBytes,
-        }),
-      ),
-      usage: proposal.usage,
-      ...(proposal.learningSignals
-        ? { learningSignals: proposal.learningSignals }
-        : {}),
-      summary: proposal.summary,
-      completedAtMs: prepared.preparedAtMs,
-    };
+    const result = proposalResult(
+      request,
+      prepared,
+      asks(prepared),
+      settings.dashboardApproval,
+    );
     await pause.answered(() => options.report(result));
   }
 
@@ -720,7 +659,10 @@ export function createPublisher(options: PublisherOptions) {
         pause.goOn();
         return decision.id;
       }
-      await pause.wait(cause, "steady");
+      using approval = settings.dashboardApproval
+        ? options.watchApproval?.(prepared, previousDecision)
+        : undefined;
+      await pause.wait(cause, "steady", approval?.signal);
     }
     pause.goOn();
     return undefined;
@@ -849,7 +791,7 @@ export function createPublisher(options: PublisherOptions) {
 
   /** Bring an attempt to its end and tell the hub, unless its signal is first. */
   async function finish(
-    request: Pick<PublishRequest, "claim" | "signal">,
+    request: Pick<ResumeRequest, "claim" | "signal">,
     end: (
       publication: Publication,
       pause: Work["pause"],
@@ -1014,7 +956,7 @@ export function createPublisher(options: PublisherOptions) {
     },
 
     /** Close an attempt at the hub that has nothing to publish. */
-    fail: (request: Pick<PublishRequest, "claim" | "signal">, reason: string) =>
+    fail: (request: Pick<ResumeRequest, "claim" | "signal">, reason: string) =>
       finish(request, () => ({ state: "failed", reason })),
 
     /** The attempt is over for this host. What it still proposed waits for

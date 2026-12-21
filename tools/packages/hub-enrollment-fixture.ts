@@ -151,6 +151,7 @@ export async function openHub(
     >[0]["offeredTarget"];
     /** Overrides the live feed when a test scripts offer delivery. */
     readonly feed?: HubHandler;
+    readonly status?: (handle: HubHandler) => HubHandler;
     readonly wrapLog?: (log: HostedRecoveryLog) => HostedRecoveryLog;
     /** What the configuration says about connectors, and the Hub's readers. */
     readonly connectors?: Partial<
@@ -197,6 +198,16 @@ export async function openHub(
   const signingKey =
     options.signingKey ?? generateKeyPairSync("ed25519").privateKey;
   const random = seededRandom(options.seed ?? instanceId);
+
+  function hostOverrides(handlers: Readonly<Record<string, HubHandler>> = {}) {
+    const status = handlers["host.status"];
+    return {
+      ...(options.feed ? { "host.feed": options.feed } : {}),
+      ...(status && options.status
+        ? { "host.status": options.status(status) }
+        : {}),
+    };
+  }
 
   async function start(
     port = 0,
@@ -336,7 +347,7 @@ export async function openHub(
           ...identity.handlers.host,
           ...hostOffers.handlers,
           ...connectors.handlers,
-          ...(options.feed ? { "host.feed": options.feed } : {}),
+          ...hostOverrides(identity.handlers.host),
         },
         feed: { ...identity.handlers.feed, ...viewReads },
         auth: { ...identity.handlers.auth, ...viewReads },

@@ -70,7 +70,7 @@ export async function runHost(
   const runnable = config.runners.filter((runner) => runner.weight !== 0);
   const blockedUntil = () =>
     config.isPaused() ? undefined : runners.capacityUntil(runnable);
-  const status = statusReport(ports, seats.counts, ending, {
+  const status = statusReport(ports, seats, ending, {
     accounts: runners.accountBudgets,
     blockedUntil,
   });
@@ -145,6 +145,7 @@ export async function runHost(
             signal,
             obstacle: kept.obstacle,
             recheck: kept.renewNow,
+            leaseWake: kept.wakeSignal,
           });
         }
         if (!ending.aborted) await attempts.release(slot, offer, grant, reason);
