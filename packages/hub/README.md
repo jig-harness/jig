@@ -2529,7 +2529,9 @@ their own bounds: 96 in total and 8 for one viewer. The other 32 slots serve
 every other request, operator requests included. A viewer's own reads and
 operator requests share its 24. A viewer over its share gets `rate-limited`,
 and a request that finds the shared slots taken gets `hub-busy`. Both carry
-a `retryMs` of 2,000, and neither counts toward the viewer's 240. A slot is
+a `retryMs` of 2,000, and neither counts toward the viewer's 240. A viewer
+over its 240 gets `rate-limited` with a `retryMs` of the time left in its
+minute, up to 60,000. A slot is
 freed only when the request's work settles, which can be after its response.
 
 Use `createRecoveredViewerWorkStore` with the storage that
