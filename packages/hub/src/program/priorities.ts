@@ -33,14 +33,18 @@ export const weekStart = (nowMs: number) =>
 const WEEK_MS = 7 * DAY_MS;
 
 /** What the peripheral lane is owed when the week opens: the share that the
- * last week's starts gave it and that its own starts did not repay. A debt
- * carries for one week, so the week before the last one is enough to know it. */
+ * last week's starts gave it and that its own starts did not repay, the debt
+ * that week opened with first. The first week with starts opened with none. */
 export function openingDebt(
   charges: readonly WeekCharge[],
   weekStartMs: number,
 ): number {
+  const first = charges.reduce(
+    (earliest, { atMs }) => Math.min(earliest, weekStart(atMs)),
+    weekStartMs,
+  );
   let debt = 0;
-  for (const fromMs of [weekStartMs - 2 * WEEK_MS, weekStartMs - WEEK_MS]) {
+  for (let fromMs = first; fromMs < weekStartMs; fromMs += WEEK_MS) {
     const week = charges.filter(
       ({ atMs, lane }) =>
         atMs >= fromMs && atMs < fromMs + WEEK_MS && isWeightedLane(lane),
@@ -91,6 +95,8 @@ export function createPriorities({ storage, clock, source }: PriorityOptions) {
   ];
   let turns: Turns | undefined;
   let withoutParent = new Set<string>();
+  /** The debt is fixed when a week opens, so it is worked out once a week. */
+  let opening: { readonly week: number; readonly debt: number } | undefined;
 
   const recordsNow = () =>
     priorityRecords(
@@ -107,11 +113,12 @@ export function createPriorities({ storage, clock, source }: PriorityOptions) {
     records: PriorityRecords,
     issue: SourceItemRef,
     repo: string,
+    now = true,
   ): Place {
     const facts = storage.priorityFacts(issue);
     if (!facts) return { lane: "unallocated" };
     const place = placeOf(facts, repo, records);
-    if (place.lane === "unallocated" && facts.parentUnread)
+    if (now && place.lane === "unallocated" && facts.parentUnread)
       withoutParent.add(`${repo} ${facts.key ?? issue.item}`);
     return place;
   }
@@ -119,7 +126,11 @@ export function createPriorities({ storage, clock, source }: PriorityOptions) {
   /** This week's starts as the records place them now, so a corrected record
    * also corrects what was counted. A start earned the peripheral lane its share
    * under the weights of that time, which later ones do not change. */
-  function chargesOf(records: PriorityRecords, since: number): Charge[] {
+  function chargesOf(
+    records: PriorityRecords,
+    since: number,
+    now = true,
+  ): Charge[] {
     const past = storage.ownerWeights().map(({ fromMs, weights }) => ({
       fromMs,
       share: sharesUnder(weights).peripheral,
@@ -133,7 +144,7 @@ export function createPriorities({ storage, clock, source }: PriorityOptions) {
         .find(({ partition }) => partition === issue.partition)
         ?.find(issue.item);
       const { lane, objectiveId = null } = repository
-        ? placeIssue(records, issue, repoName(repository))
+        ? placeIssue(records, issue, repoName(repository), now)
         : { lane: "unallocated" as const };
       return {
         claimId: workId,
@@ -166,13 +177,20 @@ export function createPriorities({ storage, clock, source }: PriorityOptions) {
       const records = recordsNow();
       if (records.governing.size === 0) return undefined;
       const weekStartMs = weekStart(clock.wallMs());
-      const earlier = chargesOf(records, weekStartMs - 2 * WEEK_MS);
-      const charges = earlier.filter(({ atMs }) => atMs >= weekStartMs);
+      const charges = chargesOf(records, weekStartMs);
+      if (opening?.week !== weekStartMs) {
+        const before = chargesOf(records, 0, false);
+        const debt = openingDebt(
+          before.filter(({ atMs }) => atMs < weekStartMs),
+          weekStartMs,
+        );
+        opening = { week: weekStartMs, debt };
+      }
       const { startN = {} } = turns?.week === weekStartMs ? turns : {};
       const common = {
         enforce: true,
         weights: records.lanes,
-        week: { d0: openingDebt(earlier, weekStartMs), charges },
+        week: { d0: opening.debt, charges },
         epochs: { startN },
       };
       return {
