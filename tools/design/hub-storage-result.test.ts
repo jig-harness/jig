@@ -469,27 +469,6 @@ test("a comment leaves a started attempt its evidence, a changed fact takes it",
   }
 });
 
-test("an unchanged read stands for a started attempt between apply and confirm", async () => {
-  using f = recoveryFixture();
-  using hub = await open(f);
-  const claim = await claimed(hub);
-  const next = { ...observation, sourceRevision: 2 };
-  expect(
-    await hub.recordSourceObservation({
-      ...trusted,
-      kind: "tracker",
-      observation: next,
-    }),
-  ).toEqual(accepted);
-  const input = hub.nextSourceInvalidation(
-    trackerPartition(observation.sourceInstanceId),
-  );
-  if (!input) throw new Error("the read left nothing to apply");
-  expect(await hub.applySourceInvalidation(input)).toEqual(accepted);
-  expect(await hub.reserveEffect(pushOf(claim))).toMatchObject(accepted);
-  expect(await hub.confirmSourceInvalidation(input, 215)).toEqual(accepted);
-});
-
 test("a comment that is not read yet keeps a started attempt from acting", async () => {
   using f = recoveryFixture();
   using hub = await open(f);

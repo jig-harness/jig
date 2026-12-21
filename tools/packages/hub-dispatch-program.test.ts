@@ -19,6 +19,76 @@ import {
 
 const REPO = "example-owner/sample";
 const HOLD_MS = 360_000;
+const READ_MS = 25_000;
+/** The issue reads a Hub makes of GitHub. */
+const ISSUE_READS = new Set(["JigOpenIssues", "JigRepairIssues", "JigIssue"]);
+
+/** The GraphQL query a request sends, or nothing for any other body. */
+async function queryOf(request: Request): Promise<string> {
+  try {
+    const { query } = JSON.parse(await request.clone().text());
+    return typeof query === "string" ? query : "";
+  } catch {
+    return "";
+  }
+}
+
+/** Holds every issue read at GitHub until it is released. */
+function issueReadHold() {
+  const gate = Promise.withResolvers<void>();
+  const heard = Promise.withResolvers<void>();
+  let held = true;
+  return {
+    /** The fixture's hook: an issue read waits for the release. */
+    async app(request: Request): Promise<undefined> {
+      if (!held || request.method !== "POST") return undefined;
+      const operation = /^query (\w+)/.exec(await queryOf(request))?.[1];
+      if (operation === undefined || !ISSUE_READS.has(operation))
+        return undefined;
+      heard.resolve();
+      await gate.promise;
+      return undefined;
+    },
+    /** Settles once an issue read waits. */
+    heard: heard.promise,
+    release() {
+      held = false;
+      gate.resolve();
+    },
+  };
+}
+
+/** The value of `promise`, or a failure at the deadline. */
+async function within<Value>(what: string, promise: Promise<Value>) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error(`timed out waiting for ${what}`)),
+      READ_MS,
+    );
+  });
+  try {
+    return await Promise.race([promise, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** The answer once `isWithheld` no longer holds, or a failure at the deadline. */
+async function once<Answer>(
+  what: string,
+  ask: () => Promise<Answer>,
+  isWithheld: (answer: Answer) => boolean,
+): Promise<Answer> {
+  const end = performance.now() + READ_MS;
+  for (;;) {
+    const answer = await ask();
+    if (!isWithheld(answer)) return answer;
+    if (performance.now() > end)
+      throw new Error(`timed out waiting for ${what}`);
+    await Bun.sleep(50);
+  }
+}
 
 const postgres = process.env.JIG_HUB_POSTGRES_TEST_URL;
 test.skipIf(!postgres)(
@@ -57,7 +127,34 @@ test.skipIf(!postgres)(
           return reply.payload;
         }
 
-        async function claimOnce(batch: Awaited<ReturnType<typeof poll>>) {
+        /** The evidence revision the work partition holds for `workId`. */
+        const currentRevision = (workId: string) =>
+          readHub(config.databasePath, (db) =>
+            db
+              .query<{ evidence_rev: number }, [string]>(
+                "SELECT evidence_rev FROM work_order WHERE p='work' AND work_id=?",
+              )
+              .get(workId),
+          )?.evidence_rev;
+
+        /** Whether a committed read still waits for the work partition. */
+        const readPending = () =>
+          readHub(
+            config.databasePath,
+            (db) =>
+              db
+                .query(
+                  "SELECT 1 FROM invalidation WHERE p=? AND applied_ms IS NULL",
+                )
+                .get(ISSUE_PARTITION) !== null,
+          );
+
+        /** After a restart whose issue read `hold` keeps, the offer in `batch`
+         * is refused until the read is released, and granted once it is in. */
+        async function claimOnce(
+          batch: Awaited<ReturnType<typeof poll>>,
+          hold: ReturnType<typeof issueReadHold>,
+        ) {
           const event = batch.events[0];
           if (event?.kind !== "work.offered")
             throw new Error("nothing was offered");
@@ -83,6 +180,23 @@ test.skipIf(!postgres)(
                 idempotencyKey: id,
               },
             });
+          await within("the restart's issue read", hold.heard);
+          // The offer's evidence has not moved; the read is still to come.
+          expect({
+            offered: evidenceRevision,
+            current: currentRevision(workId),
+          }).toEqual({ offered: evidenceRevision, current: evidenceRevision });
+          expect(await claim(`claim-${offerId}`)).toMatchObject({
+            payload: { code: "stale-revision" },
+          });
+          hold.release();
+          const read = await once(
+            "the offer after the read",
+            () => poll(null),
+            ({ events }) => events.length === 0,
+          );
+          expect(read.events).toEqual(batch.events);
+          await until("the read in the work partition", () => !readPending());
           const granted = await claim(`claim-${offerId}`);
           expect(granted).toMatchObject({
             status: 200,
@@ -146,11 +260,12 @@ test.skipIf(!postgres)(
             "already-offered:",
           );
         }, start);
+        const restarted = issueReadHold();
+        apis.state.app = restarted.app;
         await serve(async () => {
-          expect((await poll(null)).events).toEqual(served?.events ?? []);
-          expect((await poll(served?.cursor ?? null)).events).toEqual([]);
           if (!served) throw new Error("nothing was offered");
-          await claimOnce(served);
+          expect((await poll(served.cursor)).events).toEqual([]);
+          await claimOnce(served, restarted);
         }, start);
 
         // With a pickup label, a marked issue needs no command.
@@ -174,10 +289,11 @@ test.skipIf(!postgres)(
             },
           ]);
         }, automatic);
+        const relabelled = issueReadHold();
+        apis.state.app = relabelled.app;
         await serve(async () => {
-          const recovered = await poll(null);
-          expect(recovered.events).toEqual(labelled?.events ?? []);
-          await claimOnce(recovered);
+          if (!labelled) throw new Error("nothing was offered");
+          await claimOnce(labelled, relabelled);
         }, automatic);
         expect(apis.registry.fake.defects).toEqual([]);
       },

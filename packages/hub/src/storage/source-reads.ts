@@ -402,10 +402,7 @@ export const offerEvidenceMatches = (
   addedLabel?: string,
 ) =>
   (feedOffer
-    ? startedEvidenceMatches(tx, input, {
-        addedLabel,
-        allowUnapplied: true,
-      })
+    ? startedEvidenceMatches(tx, input, { addedLabel })
     : sourceEvidenceMatches(tx, input)) && !latestGap(tx, input)?.open;
 
 /** Whether something was heard of this item that is still to be read, so that

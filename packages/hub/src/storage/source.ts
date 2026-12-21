@@ -239,15 +239,6 @@ function appliedSource(tx: Queries, p: string, target: string) {
   );
 }
 
-/** The newest watermark recorded for a target, applied or not. */
-function latestSourceWatermark(tx: Queries, p: string, target: string) {
-  const fence = first<{ latest: bigint }>(
-    tx,
-    sql`SELECT latest FROM source_fence WHERE p=${p} AND target=${target}`,
-  );
-  return fence ? storedInteger(fence.latest, "source_fence.latest", 1) : 0;
-}
-
 interface SourceDelta {
   readonly kind: "tracker" | "forge" | "ci";
   readonly entity: string;
@@ -474,16 +465,19 @@ export function startedEvidenceMatches(
   {
     claimed,
     addedLabel,
-    allowUnapplied = false,
   }: {
     readonly claimed?: ClaimedTrackerFields | undefined;
     readonly addedLabel?: string | undefined;
-    /** The newest read may still wait for the drain to carry it over. */
-    readonly allowUnapplied?: boolean | undefined;
   } = {},
 ): boolean {
   if (sourceEvidenceMatches(tx, input)) return true;
   const { partition, target, watermark } = input;
+  const current = appliedSource(tx, partition, target)?.watermark ?? 0;
+  if (
+    current <= watermark ||
+    !sourceEvidenceMatches(tx, { partition, target, watermark: current })
+  )
+    return false;
   const admitted = trackerFacts(tx, partition, target, watermark)?.facts;
   if (admitted === undefined) return false;
   // After a claim write, the facts of the admission are a person's undoing of it.
@@ -492,23 +486,10 @@ export function startedEvidenceMatches(
     (claimed === undefined
       ? admitted === latest.facts
       : sameAfterClaim(admitted, latest.facts, claimed, latest.revision));
-  const standsAt = (at: number) =>
-    same(trackerFacts(tx, partition, target, at)) ||
-    (addedLabel !== undefined &&
-      same(trackerFacts(tx, partition, target, at, addedLabel)));
-  const current = appliedSource(tx, partition, target)?.watermark ?? 0;
-  const latest = latestSourceWatermark(tx, partition, target);
-  // A read already applied to the work partition stands on its facts until the
-  // drain confirms it.
-  if (latest === current) return current >= watermark && standsAt(current);
-  // A read committed since the work partition applied the last one is still
-  // unread there. A feed offer leaves it standing before the drain carries it
-  // over while it states the same facts.
   return (
-    allowUnapplied &&
-    latest > current &&
-    latest >= watermark &&
-    standsAt(latest)
+    same(trackerFacts(tx, partition, target, current)) ||
+    (addedLabel !== undefined &&
+      same(trackerFacts(tx, partition, target, current, addedLabel)))
   );
 }
 
