@@ -50,7 +50,11 @@ function isControl(char: string): boolean {
 /** Why one line of an answer cannot be sent, or `undefined` when it can. */
 export function lineFault(text: string): string | undefined {
   const chars = [...text];
-  if (chars.some(isControl)) return "Use one line without control characters.";
+  if (
+    chars.some(isControl) ||
+    /[\p{Cf}\p{Default_Ignorable_Code_Point}]/u.test(text)
+  )
+    return "Use one line without control characters.";
   if (text.includes("<!--")) return "Remove the hidden marker (<!--).";
   return chars.length > ANSWER_TEXT_MAX
     ? `Use at most ${ANSWER_TEXT_MAX} characters.`

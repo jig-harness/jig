@@ -19,6 +19,21 @@ export interface Voice {
   readonly links?: boolean;
 }
 
+const MAX_PROSE = 8_192;
+
+/** Preserve line breaks and indentation while making hidden characters visible. */
+export const revealProse = (text: string) =>
+  text.replace(
+    /[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}]/gu,
+    (char) =>
+      char === "\n" || char === "\t"
+        ? char
+        : `‹U+${char.codePointAt(0)?.toString(16).toUpperCase().padStart(4, "0")}›`,
+  );
+
+const clipped = (text: string) =>
+  `${revealProse(text.slice(0, MAX_PROSE))}… [Text truncated]`;
+
 const parse = (text: string): BlockNode[] =>
   parseMarkdown(text, {
     extensions: [autolinksExtension()],
@@ -26,18 +41,21 @@ const parse = (text: string): BlockNode[] =>
     headingIds: false,
   }).children;
 
-/** Only an address that opens a page or a mail, and none within this page. */
+/** Only an HTTP(S) address outside this dashboard. */
 function anchor(children: Inline[], href: string, voice: Voice): Inline[] {
   const url = URL.canParse(href) ? new URL(href) : undefined;
   if (
     voice.links === false ||
     !url ||
-    !["https:", "http:", "mailto:"].includes(url.protocol)
+    !["https:", "http:"].includes(url.protocol) ||
+    url.origin === document.location?.origin ||
+    url.username ||
+    url.password
   )
     return children;
-  const link = h("a", "", ...children);
+  const link = h("a", "prose-link", ...children);
+  if (link.textContent !== url.href) link.append(` (${url.href})`);
   link.href = url.href;
-  // The words of a link need not say where it goes.
   link.title = url.href;
   link.target = "_blank";
   link.rel = "noopener noreferrer";
@@ -47,10 +65,14 @@ function anchor(children: Inline[], href: string, voice: Voice): Inline[] {
 
 function mark(node: InlineNode, voice: Voice): Inline[] {
   switch (node.type) {
-    case "text":
-      return voice.words?.(node.value) ?? [node.value];
-    case "inlineCode":
-      return [voice.code?.(node.value) ?? h("code", "", node.value)];
+    case "text": {
+      const text = revealProse(node.value);
+      return voice.words?.(text) ?? [text];
+    }
+    case "inlineCode": {
+      const code = revealProse(node.value);
+      return [voice.code?.(code) ?? h("code", "", code)];
+    }
     case "strong":
       return [h("strong", "", ...line(node.children, voice))];
     case "emphasis":
@@ -58,16 +80,24 @@ function mark(node: InlineNode, voice: Voice): Inline[] {
     case "strike":
       return [h("del", "", ...line(node.children, voice))];
     case "link":
-      return anchor(line(node.children, voice), node.href, voice);
+      return anchor(
+        line(node.children, { ...voice, links: false }),
+        node.href,
+        voice,
+      );
     // The page loads no picture that its Hub did not ship.
     case "image":
-      return anchor([`Image: ${node.alt || node.src}`], node.src, voice);
+      return anchor(
+        [`Image: ${revealProse(node.alt || node.src)}`],
+        node.src,
+        voice,
+      );
     case "break":
       return [h("br")];
     case "footnoteReference":
       return [h("sup", "", `[${node.number}]`)];
     case "inlineHtml":
-      return [node.value];
+      return [revealProse(node.value)];
     case "inlineComponent":
       return line(node.children, voice);
   }
@@ -133,7 +163,7 @@ function block(node: BlockNode, voice: Voice): HTMLElement {
       return h(
         "pre",
         "command-text",
-        h("code", "", ...highlighted(node.value, node.lang)),
+        h("code", "", ...highlighted(revealProse(node.value), node.lang)),
       );
     case "list":
       return list(node, voice);
@@ -142,7 +172,7 @@ function block(node: BlockNode, voice: Voice): HTMLElement {
     case "thematicBreak":
       return h("hr");
     case "html":
-      return h("p", "", node.value);
+      return h("p", "", revealProse(node.value));
     case "footnotes":
       return h(
         "ol",
@@ -171,15 +201,16 @@ export function prose(
   return h(
     "div",
     `prose ${className}`.trimEnd(),
-    ...blocks(parse(text), voice),
+    ...(text.length > MAX_PROSE ? [clipped(text)] : blocks(parse(text), voice)),
   );
 }
 
 /** Text that stands within a line or a heading. One that would open a block,
  * a list by its number for one, stays as it is written. */
 export function proseLine(text: string, voice: Voice = {}): Inline[] {
+  if (text.length > MAX_PROSE) return [clipped(text)];
   const [only, ...more] = parse(text);
   return only?.type === "paragraph" && !more.length
     ? line(only.children, voice)
-    : [text];
+    : [revealProse(text)];
 }

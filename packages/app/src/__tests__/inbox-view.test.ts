@@ -187,7 +187,7 @@ test("the oldest question stands open where there is room, and nowhere else", as
 });
 
 test("an answer is confirmed in its own words, edited without losing it, and receipted", async () => {
-  const { view, said, press, input, choose, answer } = await open([
+  const { fixture, view, said, press, input, choose, answer } = await open([
     question,
     asked("next"),
   ]);
@@ -212,6 +212,7 @@ test("an answer is confirmed in its own words, edited without losing it, and rec
   expect(chosen()).toBe(false);
   expect(input("yes").checked).toBe(true);
   await answer("yes");
+  expect(fixture.github.comments.at(-1)?.body).toBe(sent?.textContent);
   expect(said(view.detail, ".send-panel > strong")).toEqual(["You · Include"]);
   expect(said(view.detail, ".inbox-stage")).toEqual(["Answered"]);
   // The receipt stays, rather than giving way to the next question.
@@ -340,5 +341,26 @@ test("a question reads as the Markdown it is", async () => {
     "a.md",
     "Slow",
   ]);
+  view.dispose();
+});
+
+test("a choice has no competing links inside its label", async () => {
+  const decision = question.decision;
+  if (!decision) throw new Error("No decision");
+  const { call } = decision.framing;
+  const item = asked("linked-choice", {
+    call: {
+      ...call,
+      options: call.options.map((option) => ({
+        ...option,
+        summary: "See [the details](https://example.com/).",
+      })),
+    },
+  });
+  const { view } = await open([item]);
+  expect(view.detail.querySelector(".answer-option")?.textContent).toContain(
+    "See the details.",
+  );
+  expect(view.detail.querySelector(".answer-option a")).toBeNull();
   view.dispose();
 });

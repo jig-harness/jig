@@ -59,6 +59,8 @@ test("a note cannot add a line or a hidden marker", () => {
     "a\nb",
     "a\u2028b",
     "a\u202eb",
+    "a\u200bb",
+    "a\ufe0fb",
     "<!-- x",
     "x".repeat(501),
   ])

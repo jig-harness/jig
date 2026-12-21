@@ -76,7 +76,7 @@ test("a text cannot run, load or hide anything through HTML", () => {
   }
 });
 
-test("a link opens only a page or a mail, and says where it goes", () => {
+test("a link opens only an HTTP(S) page and visibly names its destination", () => {
   const root = prose(
     "[the run](https://example.com/run) and https://example.com/log.",
   );
@@ -87,7 +87,11 @@ test("a link opens only a page or a mail, and says where it goes", () => {
       rel,
     ]),
   ).toEqual([
-    ["the run", "https://example.com/run", "noopener noreferrer"],
+    [
+      "the run (https://example.com/run)",
+      "https://example.com/run",
+      "noopener noreferrer",
+    ],
     [
       "https://example.com/log",
       "https://example.com/log",
@@ -98,6 +102,7 @@ test("a link opens only a page or a mail, and says where it goes", () => {
     "javascript:alert(1)",
     "data:text/html,x",
     "tel:123",
+    "mailto:review@example.com",
     "#work",
     "/github/app",
   ])
@@ -107,7 +112,9 @@ test("a link opens only a page or a mail, and says where it goes", () => {
 test("a picture is a link to it, so that the page loads none", () => {
   const root = prose("![Before](https://example.com/a.png)");
   expect(root.querySelector("img")).toBeNull();
-  expect(root.querySelector("a")?.textContent).toBe("Image: Before");
+  expect(root.querySelector("a")?.textContent).toBe(
+    "Image: Before (https://example.com/a.png)",
+  );
   expect(root.querySelector("a")?.href).toBe("https://example.com/a.png");
 });
 
@@ -131,4 +138,17 @@ test("code has the colours of its language and keeps every character", () => {
   // A language nobody knows, or none, stays plain.
   expect(highlighted("const a = 1", "nonesuch")).toEqual(["const a = 1"]);
   expect(highlighted("const a = 1")).toEqual(["const a = 1"]);
+});
+
+test("decision text shows invisible characters, in prose and inline code", () => {
+  expect(prose("left\u202eright and `a\u200bb`").textContent).toBe(
+    "left‹U+202E›right and a‹U+200B›b",
+  );
+});
+
+test("oversized Markdown has a bounded plain-text preview", () => {
+  const root = prose("**text** ".repeat(100_000));
+  expect(root.querySelector("strong")).toBeNull();
+  expect(root.textContent?.length).toBeLessThan(9_000);
+  expect(root.textContent).toContain("Text truncated");
 });

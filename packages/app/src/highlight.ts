@@ -7,8 +7,9 @@ export function highlighted(
   code: string,
   lang?: string,
 ): (HTMLElement | string)[] {
-  return tokenize(code, lang ? { lang } : {}).tokens.map(
-    ({ className, value }) =>
-      className ? h("span", `th-${className}`, value) : value,
+  const { tokens } = tokenize(code, lang ? { lang } : {});
+  if (tokens.map(({ value }) => value).join("") !== code) return [code];
+  return tokens.map(({ className, value }) =>
+    className ? h("span", `th-${className}`, value) : value,
   );
 }

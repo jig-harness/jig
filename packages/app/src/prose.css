@@ -12,7 +12,7 @@
 .prose blockquote { display: grid; gap: 6px; padding-inline-start: 12px; border-inline-start: 2px solid var(--line); }
 .prose blockquote > * { margin: 0; }
 .prose hr { width: 100%; border: 0; border-block-start: 1px solid var(--line); }
-.prose a { color: var(--blue); text-decoration: underline; text-underline-offset: 3px; }
+.prose-link { overflow-wrap: anywhere; color: var(--blue); text-decoration: underline; text-underline-offset: 3px; }
 .prose-table { overflow-x: auto; }
 .prose table { border-collapse: collapse; font-size: 13px; }
 .prose :is(th, td) { padding: 5px 9px; border: 1px solid var(--line); text-align: start; vertical-align: top; }

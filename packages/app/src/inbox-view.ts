@@ -303,7 +303,7 @@ export class InboxView {
       "answer-form",
       steps.length > 0 && h("h3", "", "Needed whichever you choose"),
       steps.length > 0 &&
-        h("ul", "", ...steps.map((step) => h("li", "", ...proseLine(step)))),
+        h("ul", "", ...steps.map((step) => h("li", "", prose(step)))),
       h(
         "fieldset",
         "",
