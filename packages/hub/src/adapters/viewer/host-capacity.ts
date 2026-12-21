@@ -1,10 +1,10 @@
 // Scope: host rows as seen by one viewer, shared by Health and host.capacity.
-import { isIP } from "node:net";
 import type {
   HostCapacityEntry,
   HostCapacityRequest,
 } from "@jig/protocol/contract";
 import { refuse, succeed, type ViewerAccess } from "../../core/viewer/ports.ts";
+import { cleanHostName, isAddressHostName } from "../../storage/host-names.ts";
 import type { RecoveredHubStorage } from "../../storage/index.ts";
 import {
   ownerOf,
@@ -48,10 +48,8 @@ export const readsFleet = ({ capabilities }: ViewerAccess) =>
   capabilities.includes("health.read") || capabilities.includes("fleet.read");
 
 function displayName(hostId: string, label: string) {
-  const name = label.replace(/[\p{Cc}\p{Cf}]/gu, "").trim();
-  return name && !isIP(name.replace(/^\[|\]$/g, ""))
-    ? name
-    : `Host ${hostId.slice(0, 8)}`;
+  const name = cleanHostName(label);
+  return name && !isAddressHostName(name) ? name : `Host ${hostId.slice(0, 8)}`;
 }
 
 function statusOf(

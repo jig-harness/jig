@@ -1,0 +1,276 @@
+// Scope: O(1) per-work-item Web Push transition detection and lock-screen-safe
+// payload rendering (single notice and burst summary). Never scans all items
+// and never places repository names, titles, comments, code, diffs, or secrets
+// into notification text.
+import { createHash } from "node:crypto";
+import {
+  MAX_PUSH_READY_COUNT,
+  type PushEventKind,
+  type PushNotificationPayload,
+} from "@jig/protocol/web-push";
+import { awaitsApproval } from "../adapters/viewer/attempt-facts.ts";
+import { readinessOf } from "../adapters/viewer/merge-facts.ts";
+import type { StoredMergeWish } from "../storage/merge-wish-rows.ts";
+import type { WorkItem } from "../storage/work-items.ts";
+
+export interface PushCandidateEvent {
+  readonly workId: string;
+  readonly kind: PushEventKind;
+  /** Stable transition key used for deduplication across restarts and sweeps. */
+  readonly dedupKey: string;
+  /** Repository (`owner/name` lower-case) required in the viewer's grant. */
+  readonly repoId: string;
+  /** Relative dashboard target path (strictly same-origin `/#...`). */
+  readonly path: string;
+  /** Hub decision serial at which this change was observed. */
+  readonly serial: number;
+  /** Optional host ID that the viewer must be allowed to see (`publication-waiting`). */
+  readonly requiresHostId?: string;
+}
+
+export interface PullReadyUpdate {
+  readonly workId: string;
+  readonly repoId: string;
+  readonly expiresAtMs: number | null;
+}
+
+export interface WorkInspection {
+  readonly events: readonly PushCandidateEvent[];
+  readonly readyPull?: PullReadyUpdate;
+}
+
+interface InspectContext {
+  readonly work: WorkItem;
+  readonly repoId: string;
+  readonly serial: number;
+  readonly nowMs: number;
+  readonly encodedId: string;
+}
+
+function readyPullResult(ctx: InspectContext): {
+  readonly event?: PushCandidateEvent;
+  readonly readyPull?: PullReadyUpdate;
+} {
+  const { work, repoId, serial, nowMs, encodedId } = ctx;
+  if (work.item.kind !== "pull") return {};
+  const ready = readinessOf(work, nowMs) === "ready";
+  const readyPull: PullReadyUpdate = {
+    workId: work.workId,
+    repoId,
+    expiresAtMs: ready ? (work.item.readinessExpiresAtMs ?? null) : null,
+  };
+  if (!ready || !work.item.headSha) return { readyPull };
+  return {
+    readyPull,
+    event: {
+      workId: work.workId,
+      kind: "pr-ready",
+      dedupKey: `pr-ready:${work.workId}:${work.item.headSha}`,
+      repoId,
+      path: `/#merge/${encodedId}`,
+      serial,
+    },
+  };
+}
+
+function approvalEvent(ctx: InspectContext): PushCandidateEvent | undefined {
+  const { work, repoId, serial, nowMs, encodedId } = ctx;
+  const attempt = work.attempt;
+  if (!awaitsApproval(work, nowMs) || attempt?.publication?.state !== "waiting")
+    return undefined;
+  return {
+    workId: work.workId,
+    kind: "publication-waiting",
+    dedupKey: `publication-waiting:${work.workId}:${attempt.number}:${attempt.publication.approvalId}`,
+    repoId,
+    path: `/#work/${encodedId}`,
+    serial,
+    requiresHostId: attempt.hostId,
+  };
+}
+
+function followupEvent(ctx: InspectContext): PushCandidateEvent | undefined {
+  const { work, repoId, serial, encodedId } = ctx;
+  if (work.settled?.followup !== "person") return undefined;
+  const attemptNo = work.attempt?.number ?? 0;
+  return {
+    workId: work.workId,
+    kind: "followup-failed",
+    dedupKey: `followup-failed:${work.workId}:${attemptNo}`,
+    repoId,
+    path: `/#work/${encodedId}`,
+    serial,
+  };
+}
+
+function parkedEvents(
+  ctx: InspectContext,
+  escalatedReservations: readonly string[],
+  mergeWish?: StoredMergeWish,
+): PushCandidateEvent[] {
+  const { work, repoId, serial, encodedId } = ctx;
+  const events: PushCandidateEvent[] = escalatedReservations.map(
+    (reservation) => ({
+      workId: work.workId,
+      kind: "need-parked",
+      dedupKey: `need-parked:effect:${reservation}`,
+      repoId,
+      path: `/#work/${encodedId}`,
+      serial,
+    }),
+  );
+  if (
+    mergeWish?.wish.stage === "needs-person" &&
+    !mergeWish.send?.acknowledged
+  ) {
+    events.push({
+      workId: work.workId,
+      kind: "need-parked",
+      dedupKey: `need-parked:merge:${mergeWish.wish.requestId}`,
+      repoId,
+      path: `/#merge/${encodedId}`,
+      serial,
+    });
+  }
+  if (work.repair?.decision.kind === "person") {
+    const attemptNo = work.attempt?.number ?? 0;
+    events.push({
+      workId: work.workId,
+      kind: "need-parked",
+      dedupKey: `need-parked:repair:${work.workId}:${attemptNo}:${work.repair.decision.reason}`,
+      repoId,
+      path: `/#work/${encodedId}`,
+      serial,
+    });
+  }
+  return events;
+}
+
+/** Extracts push-worthy transitions for a SINGLE changed work item (never scans
+ * the full store). */
+export function inspectChangedWork(input: {
+  readonly work: WorkItem;
+  readonly repoId: string;
+  readonly serial: number;
+  readonly nowMs: number;
+  readonly escalatedReservations: readonly string[];
+  readonly mergeWish?: StoredMergeWish;
+}): WorkInspection {
+  const ctx: InspectContext = {
+    work: input.work,
+    repoId: input.repoId,
+    serial: input.serial,
+    nowMs: input.nowMs,
+    encodedId: encodeURIComponent(input.work.workId),
+  };
+  const pr = readyPullResult(ctx);
+  const events = [
+    ...(pr.event ? [pr.event] : []),
+    ...[approvalEvent(ctx), followupEvent(ctx)].filter(
+      (event): event is PushCandidateEvent => event !== undefined,
+    ),
+    ...parkedEvents(ctx, input.escalatedReservations, input.mergeWish),
+  ];
+  return pr.readyPull ? { events, readyPull: pr.readyPull } : { events };
+}
+
+const SINGLE_COPY: Record<
+  PushEventKind,
+  { readonly title: string; readonly body: string }
+> = {
+  "need-parked": {
+    title: "Decision waits for you",
+    body: "A work item needs your decision in Relay.",
+  },
+  "pr-ready": {
+    title: "Ready to merge",
+    body: "A pull request is ready to merge in Relay.",
+  },
+  "followup-failed": {
+    title: "Follow-up failed",
+    body: "A merged pull request follow-up needs attention.",
+  },
+  "publication-waiting": {
+    title: "Result waits for approval",
+    body: "An agent result is waiting for your approval.",
+  },
+};
+
+const BURST_PATH: Record<PushEventKind, string> = {
+  "need-parked": "/#inbox",
+  "pr-ready": "/#merge",
+  "followup-failed": "/#work",
+  "publication-waiting": "/#work",
+};
+
+function burstTitle(kind: PushEventKind, count: number): string {
+  switch (kind) {
+    case "need-parked":
+      return `${count} decisions wait for you`;
+    case "pr-ready":
+      return `${count} pull requests ready to merge`;
+    case "followup-failed":
+      return `${count} follow-ups failed`;
+    case "publication-waiting":
+      return `${count} results wait for approval`;
+  }
+}
+
+/** Opaque deduplication tag derived from `(instanceId, key)` so neither work
+ * IDs nor repository names appear on the lock screen or in notification tags. */
+function opaqueTag(instanceId: string, key: string): string {
+  return createHash("sha256")
+    .update(`${instanceId}\0${key}`)
+    .digest("hex")
+    .slice(0, 32);
+}
+
+/** Builds a lock-screen-safe payload for 1 event or collapses a burst (`>= 2`)
+ * into ONE summary notification. Contains no repository name, title, code,
+ * secret, or comment body. */
+export function buildPushPayload(
+  instanceId: string,
+  events: readonly PushCandidateEvent[],
+  readyCount?: number,
+): PushNotificationPayload | undefined {
+  const first = events[0];
+  if (!first) return undefined;
+  const badge =
+    readyCount !== undefined &&
+    Number.isSafeInteger(readyCount) &&
+    readyCount >= 0 &&
+    readyCount <= MAX_PUSH_READY_COUNT
+      ? { readyCount }
+      : {};
+  if (events.length === 1) {
+    const copy = SINGLE_COPY[first.kind];
+    return {
+      v: 1,
+      kind: first.kind,
+      title: copy.title,
+      body: copy.body,
+      tag: opaqueTag(instanceId, first.dedupKey),
+      path: first.path,
+      ...badge,
+    };
+  }
+  const sameKind = events.every((event) => event.kind === first.kind);
+  const kind = first.kind;
+  const title = sameKind
+    ? burstTitle(kind, events.length)
+    : `${events.length} items need your attention`;
+  const path = sameKind ? BURST_PATH[kind] : "/#work";
+  const summaryKey = `summary:${sameKind ? kind : "mixed"}:${events
+    .map((e) => e.dedupKey)
+    .sort((a, b) => a.localeCompare(b))
+    .join("\n")}`;
+  return {
+    v: 1,
+    kind,
+    title,
+    body: "Open Relay to review them.",
+    tag: opaqueTag(instanceId, summaryKey),
+    path,
+    ...badge,
+  };
+}

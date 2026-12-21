@@ -362,8 +362,8 @@ async function install(cwd: string) {
 
 /** The wall clock of the installed programs, set from outside them: a preload
  * shifts what each one reads by the offset in a file, or stops it at the time
- * there. It reads the file every time, so a running Hub sees a change too. Host
- * and Hub share it, since their signed requests have to agree on the time. */
+ * there. Forward offsets advance elapsed time in each process too. Host and Hub
+ * share wall time so that their signed requests agree on the time. */
 function controlledClock(cwd: string) {
   const file = join(cwd, "clock-offset");
   const real = () => Temporal.Now.instant().epochMilliseconds;
@@ -386,10 +386,23 @@ function controlledClock(cwd: string) {
     join(cwd, "clock.js"),
     `const { readFileSync } = require("node:fs");
 const real = Date.now;
+const setting = () => readFileSync(${JSON.stringify(file)}, "utf8");
 const read = () => {
-  const text = readFileSync(${JSON.stringify(file)}, "utf8");
+  const text = setting();
   return text.startsWith("=") ? Number(text.slice(1)) : real() + Number(text);
 };
+// A forward offset models time passing between test steps. The absolute
+// freeze used by recovery drills still lets elapsed time run normally.
+const elapsed = performance.now.bind(performance);
+let offset = Number(setting());
+let advanced = 0;
+Object.defineProperty(performance, "now", { value: () => {
+  const next = Number(setting());
+  if (Number.isFinite(offset) && Number.isFinite(next))
+    advanced += Math.max(0, next - offset);
+  offset = next;
+  return elapsed() + advanced;
+} });
 Temporal.Now.instant = () => Temporal.Instant.fromEpochMilliseconds(read());
 Date.now = read;
 `,

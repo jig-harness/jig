@@ -108,7 +108,8 @@ export interface InventoryAnswer {
 
 /** A trusted reader of some sources. */
 export interface SourceReader {
-  /** Whether a repair of this Hub's own work may wait for the target. */
+  /** Whether a due read of the target may use what background reads leave: a
+   * repair of this Hub's own work may wait for it, or a delivery named it. */
   isManaged?(target: SourceTarget): boolean;
   /** The source that holds a partition's items, or a tracker namespace's
    * issues. Undefined when this reader does not read it. */

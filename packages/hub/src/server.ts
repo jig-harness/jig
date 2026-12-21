@@ -211,7 +211,7 @@ function listenerServer(
         writeFrame(
           response,
           unframed(listener, relay, frame),
-          !request.complete,
+          !request.complete || !context.accepting(),
         );
       } catch (cause) {
         reportDefect(context.onDefect, {
@@ -316,6 +316,7 @@ async function close(
         // The Hub's server never listened itself: the reservation accepts, and
         // ends once every connection it handed over has ended.
         server.close(() => undefined);
+        server.closeIdleConnections();
         reservation.close(() => {
           clearTimeout(timer);
           resolve({ ok: true, value: undefined });
@@ -335,6 +336,7 @@ async function close(
           resolve({ ok: true, value: undefined });
         }
       });
+      server.closeIdleConnections();
       if (drainMs > 0) timer = setTimeout(forceClose, drainMs);
       else forceClose();
     } catch (cause) {

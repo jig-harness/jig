@@ -10,3 +10,6 @@ export {
 /** HTTP clients opt in before receiving the optional Work timing fields. */
 export const WORK_TIMING_ACCEPT =
   'application/json; profile="urn:jig:work-timing"';
+/** Browser clients opt in before receiving optional Work timing and repo icons. */
+export const VIEWER_ICONS_ACCEPT =
+  'application/json; profile="urn:jig:work-timing urn:jig:repo-icons"';

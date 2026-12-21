@@ -1,7 +1,10 @@
-// Scope: how a repository is shown wherever its name stands: with a sign of
-// its own, so that it is told apart at a glance. The Hub sends no picture of a
-// repository, so its full name picks one of the shapes and colours here.
+// Scope: how a repository is shown wherever its name stands: with the icon
+// the Hub read from the repository when available, or a deterministic sign
+// from its full name as a fallback.
+import { isRepoIconDataUrl } from "@jig/protocol/repo-icon";
 import { h, svg } from "./dom.ts";
+
+export type RepoIcons = ReadonlyMap<string, string>;
 
 const shapes = [
   "M12 2.5 21 8v8l-9 5.5L3 16V8z M12 7l-5 3v4l5 3 5-3v-4z",
@@ -30,8 +33,20 @@ function numberOf(name: string): number {
   return hash;
 }
 
-/** Always beside the name, so it has none of its own. */
-export function repoIcon(repoId: string): SVGSVGElement {
+/** The icons of one view that were checked. A list draws the same one often. */
+const checked = new WeakMap<RepoIcons, Map<string, boolean>>();
+
+function iconUriFor(repoId: string, icons?: RepoIcons): string | undefined {
+  const candidate = icons?.get(repoId) ?? icons?.get(repoId.toLowerCase());
+  if (!icons || candidate === undefined) return undefined;
+  const known = checked.get(icons) ?? new Map<string, boolean>();
+  checked.set(icons, known);
+  const safe = known.get(candidate) ?? isRepoIconDataUrl(candidate);
+  known.set(candidate, safe);
+  return safe ? candidate : undefined;
+}
+
+function generatedBadge(repoId: string): SVGSVGElement {
   const number = numberOf(repoId);
   const node = svg("svg", {
     class: "repo-icon",
@@ -56,14 +71,42 @@ export function repoIcon(repoId: string): SVGSVGElement {
   return node;
 }
 
+/** Always beside the name, so it has none of its own. */
+export function repoIcon(
+  repoId: string,
+  icons?: RepoIcons,
+): HTMLElement | SVGSVGElement {
+  const uri = iconUriFor(repoId, icons);
+  if (uri !== undefined) {
+    const img = h("img", "repo-icon");
+    img.src = uri;
+    img.alt = "";
+    img.width = 16;
+    img.height = 16;
+    img.decoding = "async";
+    img.setAttribute("aria-hidden", "true");
+    img.addEventListener(
+      "error",
+      () => img.replaceWith(generatedBadge(repoId)),
+      { once: true },
+    );
+    return img;
+  }
+  return generatedBadge(repoId);
+}
+
 /** `brief` is for a list, where the owner would only repeat on every line. The
  * owner stays there for a screen reader and on hover. */
-export function repoName(repoId: string, brief = false): HTMLElement {
+export function repoName(
+  repoId: string,
+  brief = false,
+  icons?: RepoIcons,
+): HTMLElement {
   const slash = brief ? repoId.indexOf("/") + 1 : 0;
   const node = h(
     "span",
     "repo-name",
-    repoIcon(repoId),
+    repoIcon(repoId, icons),
     h(
       "span",
       "",

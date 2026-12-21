@@ -38,6 +38,8 @@ export interface WorkAttempt {
   readonly terminal: string | null;
   /** The model its agent runs. Absent until the agent was started. */
   readonly model?: string;
+  /** Execution place reported with the result, when known. */
+  readonly executionPlace?: string;
   readonly runnerChoice?: string;
   readonly refusal?: string;
   readonly followupSummary?: string;
@@ -160,6 +162,8 @@ const changedMs = sql`(SELECT MAX(COALESCE(NULLIF(json_extract(e.body,'$.sourceU
 const isOpen = sql`(i.closed_ms IS NULL AND i.source_state IS NOT 'closed' AND i.source_state IS NOT 'merged'
   AND i.workflow IS NOT 'done' AND i.workflow IS NOT 'cancelled')`;
 
+const BOUNDED_CODE = /^[a-z][a-z0-9-]{0,31}$/;
+
 export function workItemOperations(db: Queries, now: () => number) {
   const { sourceItem } = sourceItemOperations(db);
 
@@ -173,6 +177,7 @@ export function workItemOperations(db: Queries, now: () => number) {
       proposal: string | null;
       generation: bigint;
       model: string | null;
+      execution_place: string | null;
       runner_choice: string | null;
       refusal: string | null;
       checkout_refusal: string | null;
@@ -184,6 +189,11 @@ export function workItemOperations(db: Queries, now: () => number) {
           (SELECT json_extract(e.target_body,'$.model') FROM effect AS e
             WHERE e.p=a.p AND e.work_id=a.work_id AND e.attempt_no=a.attempt_no
               AND e.effect_kind='launch' AND e.consumed_ms IS NOT NULL ORDER BY e.consumed_ms DESC LIMIT 1) AS model,
+          (SELECT json_extract(o.details,'$.execution.place') FROM observation AS o
+            WHERE o.p=a.p AND o.work_id=a.work_id AND o.attempt_no=a.attempt_no
+              AND o.event_id LIKE '["result",%'
+              AND json_extract(o.details,'$.execution.place') IS NOT NULL
+            ORDER BY o.observed_ms DESC,o.rowid DESC LIMIT 1) AS execution_place,
           (SELECT json_extract(e.target_body,'$.runnerChoice') FROM effect AS e
             WHERE e.p=a.p AND e.work_id=a.work_id AND e.attempt_no=a.attempt_no
               AND e.effect_kind='launch' AND e.consumed_ms IS NOT NULL ORDER BY e.consumed_ms DESC LIMIT 1) AS runner_choice,
@@ -212,6 +222,11 @@ export function workItemOperations(db: Queries, now: () => number) {
       Object.entries(publicationRefusals).find(
         ([code]) => code === row.refusal,
       )?.[1];
+    const executionPlace =
+      typeof row.execution_place === "string" &&
+      BOUNDED_CODE.test(row.execution_place)
+        ? row.execution_place
+        : undefined;
     return {
       grantedAtMs: storedInteger(row.granted_ms, "attempt.granted_ms"),
       attempt: {
@@ -220,6 +235,7 @@ export function workItemOperations(db: Queries, now: () => number) {
         leaseExpiresAtMs: storedInteger(row.expires_ms, "attempt.expires_ms"),
         terminal: row.terminal,
         ...(row.model === null ? {} : { model: row.model }),
+        ...(executionPlace ? { executionPlace } : {}),
         ...(row.runner_choice == null
           ? {}
           : { runnerChoice: row.runner_choice }),

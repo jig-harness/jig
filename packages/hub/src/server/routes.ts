@@ -16,6 +16,7 @@ import {
   SWITCH_PATH,
 } from "@jig/protocol/rolling-upgrade-host";
 import { ROLLOUT_STATUS_ROUTE } from "@jig/protocol/rolling-upgrade-viewer";
+import { PUSH_ROUTES } from "@jig/protocol/web-push";
 import { RequestRefusal } from "./refusal.ts";
 import { digestHex, isNonNegativeInteger } from "./startup.ts";
 import type { HubListener, HubPrincipal, WebhookSource } from "./types.ts";
@@ -150,6 +151,10 @@ function routeTables(): Record<HubListener, ListenerRoutes> {
     name: "rollout",
     routes: { [ROLLOUT_STATUS_ROUTE.name]: ROLLOUT_STATUS_ROUTE },
   });
+  mountBinding(tables, "browser", {
+    name: "push",
+    routes: PUSH_ROUTES,
+  });
   for (const source of ["github", "linear"] as const) {
     addRoute(tables.webhooks, `/webhooks/${source}`, "POST", {
       audience: "native",
@@ -195,7 +200,12 @@ export function browserWrite(
   candidates: readonly ListenerRoute[],
 ): boolean {
   if (method !== "POST") return false;
-  if (listener === "auth" || path.startsWith("/feed/tokens/")) return true;
+  if (
+    listener === "auth" ||
+    path.startsWith("/feed/tokens/") ||
+    path.startsWith("/feed/push/")
+  )
+    return true;
   const browserRoutes = candidates.filter(
     (candidate): candidate is ContractRoute => candidate.audience === "browser",
   );
@@ -212,6 +222,9 @@ export function bodyLimit(listener: HubListener, path: string): number {
   switch (path) {
     case "/feed/merge/wish":
     case "/feed/work/publication/decide":
+    case "/feed/push/config":
+    case "/feed/push/subscribe":
+    case "/feed/push/unsubscribe":
       return 8 * 1024;
     case "/feed/merge/withdraw":
     case "/feed/work/dispatch":

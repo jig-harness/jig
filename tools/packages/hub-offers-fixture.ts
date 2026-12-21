@@ -200,7 +200,7 @@ export const stop = (
 
 /** Claim the served offer as its host would. */
 export function claim(
-  { hub, host, scratch }: Offers,
+  { hub, host, scratch }: Pick<Offers, "hub" | "host" | "scratch">,
   served: Served,
   leaseId = "lease",
   leaseMs = 60_000,

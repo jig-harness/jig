@@ -2140,10 +2140,10 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "d7319fb6f4c32e8624491b841e5dffd56bced6121b379027974b5829fa531840",
+      "specSha256": "c7e17580e50ec5c234992e4bc692a8ff7a3520742bae7eff0ac43ed47e7236ab",
       "disposition": "modeled",
       "rules": ["instance-boundary"],
-      "unchangedReason": "The instance boundary model checks the grant for the requested work. The optional schema reserves display data and the Hub still sends the same work detail."
+      "unchangedReason": "The instance boundary model checks the grant for the requested work. The opt-in ranOn display field (shared label or null) carries no host ID and leaves the modeled instance-boundary grant check unchanged."
     },
     {
       "id": "OP-VIEW-06",
@@ -2243,12 +2243,12 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "a362f780401652ae80407cd1d6b63848a2803140a46feeb213577c82f7a89f2d",
+      "specSha256": "8b05d6d9a2714c316251f35c4bcd881ef8b17c45b90986a21be5369e3d0ddf68",
       "disposition": "deferred",
       "rules": [],
       "reason": "Not one of the required rules; its ordering and authority checks stay in the verification matrix until a model covers it.",
       "issue": "#3690",
-      "unchangedReason": "The host list filters rows by the live fleet grant. Optional capacity reasons are display data outside the modeled rules."
+      "unchangedReason": "The host list keeps its live fleet-grant filtering unchanged. Documenting the bounded OP-VIEW-05 ranOn shared-label exception adds no host IDs or fleet fields to host.capacity and leaves the modeled rules unchanged."
     },
     {
       "id": "OP-VIEW-16",

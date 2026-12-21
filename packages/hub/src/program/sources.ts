@@ -55,12 +55,14 @@ import {
   createIssueLister,
   createPullLister,
   createLinearReader,
+  createRepoIconStore,
   createSourceRefresher,
   createWebhookHandlers,
   createWebhookVerifier,
   type EnumeratedScan,
   faultKind,
   type IntakeDefect,
+  type RepoIconStore,
   type SourceSchedule,
   type SourceScope,
   startSourceSchedule,
@@ -72,7 +74,12 @@ import {
 } from "../intake/linear-pickup-label.ts";
 import { startDeliveryRepair } from "../intake/delivery-repair.ts";
 import type { HubAuth, HubHandlers } from "../server/types.ts";
-import { type RecoveredHubStorage, repoPartition } from "../storage/index.ts";
+import {
+  type RecoveredHubStorage,
+  repoPartition,
+  type SourceTarget,
+} from "../storage/index.ts";
+import { HOLD_LABEL } from "../storage/retry.ts";
 import type { IssueSource } from "./issue-offers.ts";
 import { Refusal } from "./failure.ts";
 import {
@@ -98,6 +105,7 @@ import {
 } from "./sources-config.ts";
 
 import {
+  deliveryBudgetKey,
   GITHUB_READS,
   githubBudgetLimits,
   githubSourceBudget,
@@ -130,6 +138,8 @@ export interface SourceIntake {
   /** The operator's commands on the bindings this Hub keeps itself. */
   readonly bindings: SourceBindingCommands;
   readonly budgetHealth: ReturnType<typeof githubSourceBudget>["health"];
+  /** Cached visual icons of configured GitHub repositories, for browser feeds. */
+  readonly repoIcons?: RepoIconStore | undefined;
   /** Start reading. The listeners must be open, so nothing runs for a Hub
    * that could not start. */
   start(): AsyncDisposable;
@@ -142,7 +152,14 @@ export const KEYS = {
   github: GITHUB_READS,
   deliveries: "github-deliveries",
   linear: "linear-reads",
+  linearBackground: "linear-reads.background",
+  linearDelivery: "linear-reads.delivery",
 } as const;
+
+const linearDelivery = (linear: SourcesConfig["linear"]) =>
+  linear && linear.webhookSecretFiles.length > 0 && linear.callsPerHour >= 3
+    ? Math.max(1, Math.floor(linear.callsPerHour / 10))
+    : 0;
 
 const HOUR_MS = 3_600_000;
 /** GitHub takes 5,000 requests an hour from one token. */
@@ -195,6 +212,16 @@ export function governance({
   const trust = createTimeTrust(clock, TIME_TRUST);
   const outbound = kept && { ...kept, clock, registry: registry.value };
   const github = githubBudgetLimits(config);
+  const linear = config.linear?.callsPerHour ?? 0;
+  const delivery = linearDelivery(config.linear);
+  const reserve = delivery ? Math.max(2, Math.floor(linear / 5)) : 0;
+  const parent = { key: KEYS.linear, limit: linear };
+  const parents = new Map(github.parents)
+    .set(KEYS.linearBackground, {
+      ...parent,
+      reserve: { key: KEYS.linearDelivery, limit: reserve },
+    })
+    .set(KEYS.linearDelivery, parent);
   return {
     clock,
     trust,
@@ -203,7 +230,7 @@ export function governance({
       ? createRecoveredBreakerStore(outbound)
       : createMemoryBreakerStore({ recoveryEpoch: 0 }),
     budget: createWindowBudget({
-      ...(outbound ? { grant: recoveredBlocks(outbound, github.parents) } : {}),
+      ...(outbound ? { grant: recoveredBlocks(outbound, parents) } : {}),
       ...(onBudgetExhausted ? { onExhausted: onBudgetExhausted } : {}),
       clock,
       trust,
@@ -216,7 +243,9 @@ export function governance({
         ),
         ...github.limits,
         [KEYS.deliveries]: 600,
-        [KEYS.linear]: config.linear?.callsPerHour ?? 0,
+        [KEYS.linear]: linear,
+        [KEYS.linearBackground]: linear - reserve,
+        [KEYS.linearDelivery]: delivery,
       },
     }),
   };
@@ -362,6 +391,12 @@ function buildLinearSource(
   );
   const reader = createLinearReader({
     ...source,
+    ...(linearDelivery(linear)
+      ? {
+          backgroundBudgetKey: KEYS.linearBackground,
+          deliveryBudgetKey: KEYS.linearDelivery,
+        }
+      : {}),
     organizationId: linear.organizationId,
     ...(teamRepositories.size > 0 ? { teamRepositories } : {}),
     ...(github
@@ -386,11 +421,25 @@ function buildLinearSource(
   return { reader, issues };
 }
 
+function optionalRepoIconStore(
+  github: SourcesConfig["github"],
+  githubReader: Parameters<typeof createRepoIconStore>[0]["reader"] | undefined,
+  nowMs: () => number,
+): RepoIconStore | undefined {
+  return github && githubReader
+    ? createRepoIconStore({
+        repositories: github.repositories,
+        reader: githubReader,
+        nowMs,
+      })
+    : undefined;
+}
+
 export function connectSources(options: SourceIntakeOptions): SourceIntake {
   const { config, secrets, instanceId, storage, clock, onDefect } = options;
   const nowMs = clock.wallMs;
   const githubBudget = githubSourceBudget(config, clock.wallMs);
-  const { probes } = githubBudgetLimits(config);
+  const { probes, limits } = githubBudgetLimits(config);
   const governed = governance({
     ...options,
     onBudgetExhausted(wait) {
@@ -510,35 +559,43 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
     });
   }
   const { github, linear } = config;
+  /** Until when an issue whose pickup or hold label changed is read ahead. */
+  const relabelled = new Map<string, number>();
+  const keyOf = ({ partition, target }: SourceTarget) =>
+    JSON.stringify([partition, target]);
+  function noteLabel(target: SourceTarget, label: string) {
+    if (label !== github?.pickupLabel && label !== HOLD_LABEL) return;
+    for (const [key, untilMs] of relabelled)
+      if (untilMs <= nowMs()) relabelled.delete(key);
+    relabelled.set(keyOf(target), nowMs() + HOUR_MS);
+  }
   const githubReader =
     github &&
     byOwner(
       new Map(
-        github.owners.map(({ ownerId }) => [
-          ownerId,
-          createGithubReader({
-            ...source(
-              "github",
-              ownerKey(config, KEYS.github, ownerId),
-              readsOf(config, ownerId),
-              ownerId,
-            ),
-            budgetFor(repositoryId, priority) {
-              const key = ownerKey(config, KEYS.github, ownerId);
-              return priority
-                ? reserveBudgetKey(key)
-                : repositoryBudgetKey(key, repositoryId);
-            },
-            forgeId: GITHUB_FORGE,
-            repositories: github.repositories.filter(
-              (repository) => repository.ownerId === ownerId,
-            ),
-            comparisonFiles: true,
-            tracksReadiness: (repo, number) =>
-              storage.tracksPullReadiness(repo, number),
-            onHubMark: noteHub,
-          }),
-        ]),
+        github.owners.map(({ ownerId }) => {
+          const key = ownerKey(config, KEYS.github, ownerId);
+          const delivery = deliveryBudgetKey(key);
+          return [
+            ownerId,
+            createGithubReader({
+              ...source("github", key, readsOf(config, ownerId), ownerId),
+              ...(limits[delivery] ? { deliveryBudgetKey: delivery } : {}),
+              budgetFor: (id, priority) =>
+                priority ? reserveBudgetKey(key) : repositoryBudgetKey(key, id),
+              forgeId: GITHUB_FORGE,
+              repositories: github.repositories.filter(
+                (repository) => repository.ownerId === ownerId,
+              ),
+              comparisonFiles: true,
+              tracksReadiness: (repo, number) =>
+                storage.tracksPullReadiness(repo, number),
+              relabelled: (target) =>
+                (relabelled.get(keyOf(target)) ?? 0) > nowMs(),
+              onHubMark: noteHub,
+            }),
+          ];
+        }),
       ),
       github.repositories,
     );
@@ -614,6 +671,8 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
           : [];
       },
     });
+
+  const repoIcons = optionalRepoIconStore(github, githubReader, nowMs);
 
   const appToken = secrets.githubAppToken;
   const app = github?.app;
@@ -697,10 +756,12 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
     scope,
     forgeId: GITHUB_FORGE,
     ...(linear ? { linear } : {}),
+    onLabel: noteLabel,
   });
   return {
     webhook: createWebhookVerifier({ secrets, nowMs }),
     budgetHealth: githubBudget.health,
+    repoIcons,
     followupThreads: githubReader?.followupThreads,
     ...(github === undefined
       ? {}
@@ -770,6 +831,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
         ...(lister ? { lister } : {}),
         ...(linearLister ? { linearLister } : {}),
         ...(pulls ? { pulls } : {}),
+        icons: repoIcons?.lister,
         recover,
       });
       const started = schedule;

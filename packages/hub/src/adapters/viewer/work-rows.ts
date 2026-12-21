@@ -78,41 +78,70 @@ function sourceText(
     : [];
 }
 
+function offerText(
+  work: WorkItem,
+  visibleHostIds: readonly string[],
+): string[] {
+  const { offeredUntilMs, offeredTo } = work;
+  if (offeredUntilMs === undefined) return [];
+  const hostVisible =
+    offeredTo !== undefined && visibleHostIds.includes(offeredTo.hostId);
+  return [
+    hostVisible
+      ? `Offered to a host until ${time(offeredUntilMs)}.`
+      : `Offered until ${time(offeredUntilMs)}.`,
+  ];
+}
+
+function idleText(
+  work: WorkItem,
+  ended: ReturnType<typeof sourceEnd>,
+  hostVisible: boolean,
+  hasFleet: boolean,
+): string[] {
+  const { attempt, offeredUntilMs, order, item } = work;
+  const idle = attempt?.terminal !== null;
+  const baseRefusal =
+    idle && offeredUntilMs === undefined ? order?.baseRefusal : undefined;
+  const exhausted =
+    idle &&
+    work.settled === undefined &&
+    item.kind === "issue" &&
+    order?.remaining === 0 &&
+    !(hostVisible && isPublished(work));
+  const unoffered =
+    !attempt && offeredUntilMs === undefined && !ended && item.kind !== "pull";
+  return [
+    ...(baseRefusal ? [baseRefusal] : []),
+    ...(exhausted ? ["No attempts remain."] : []),
+    ...(unoffered
+      ? [hasFleet ? "No offer to a host is open." : "No offer is open."]
+      : []),
+  ];
+}
+
 /** Why the work is where it is, for a person. */
 function reasonOf(
   work: WorkItem,
   nowMs: number,
   visibleHostIds: readonly string[],
   hostVisible: boolean,
+  hasFleet: boolean,
 ): string[] {
-  const { attempt, offeredUntilMs, order, item } = work;
-  const idle = attempt?.terminal !== null;
-  const ended = sourceEnd(item);
-  const isSettled = work.settled !== undefined;
-  const baseRefusal =
-    idle && offeredUntilMs === undefined && order?.baseRefusal;
+  const ended = sourceEnd(work.item);
+  const idle = idleText(work, ended, hostVisible, hasFleet);
   return [
+    ...(work.lastDecline ? [`Last offer declined (${work.lastDecline}).`] : []),
     ...sourceText(work, ended),
     ...settledText(work),
-    ...controlText(work, nowMs),
+    ...controlText(work, nowMs, hostVisible),
     ...attemptText(work, nowMs, hostVisible),
-    ...(offeredUntilMs === undefined
-      ? []
-      : [`Offered to a host until ${time(offeredUntilMs)}.`]),
+    ...offerText(work, visibleHostIds),
     ...skippedText(work, visibleHostIds),
     ...repairText(work),
-    ...(baseRefusal ? [baseRefusal] : []),
-    ...(idle &&
-    !isSettled &&
-    item.kind === "issue" &&
-    order?.remaining === 0 &&
-    !(hostVisible && isPublished(work))
-      ? ["No attempts remain."]
-      : []),
+    ...idle.filter((line) => !line.startsWith("No offer")),
     ...mergeSentences(work, readinessOf(work, nowMs), nowMs),
-    ...(attempt || offeredUntilMs !== undefined || ended || item.kind === "pull"
-      ? []
-      : ["No offer to a host is open."]),
+    ...idle.filter((line) => line.startsWith("No offer")),
   ];
 }
 
@@ -261,6 +290,10 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
     const repoId = nameOf(item);
     if (!repoId) return undefined;
     const { visibleHostIds } = access;
+    const hasFleet =
+      access.fleetScope !== undefined
+        ? access.fleetScope !== "none"
+        : visibleHostIds.length > 0;
     const hostVisible =
       attempt !== undefined && visibleHostIds.includes(attempt.hostId);
     const blockerKinds = [
@@ -271,12 +304,7 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
       ...blockersOf(work, nowMs),
     ];
     const reason = fitted(
-      work.lastDecline
-        ? [
-            `Last offer declined (${work.lastDecline}).`,
-            ...reasonOf(work, nowMs, visibleHostIds, hostVisible),
-          ]
-        : reasonOf(work, nowMs, visibleHostIds, hostVisible),
+      reasonOf(work, nowMs, visibleHostIds, hostVisible, hasFleet),
       lastSentence,
     );
     // A request to the Hub about this work names the revision it was judged at.
