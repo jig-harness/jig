@@ -1,9 +1,11 @@
 // Scope: which issues a delivery names are still read when background reads
 // have used their share of the hour's requests.
 import { expect, test } from "bun:test";
-import { createHmac } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 import { startDeadline } from "../../packages/hub/src/core/clock.ts";
 import { governedCall } from "../../packages/hub/src/core/governed-call.ts";
+import { createDispatch } from "../../packages/hub/src/program/dispatch.ts";
+import { createPickups } from "../../packages/hub/src/program/pickups.ts";
 import { governance, KEYS } from "../../packages/hub/src/program/sources.ts";
 import type {
   HubRequest,
@@ -16,10 +18,12 @@ import {
   makeIssue,
   openLinearHub,
   PICKUP_LABEL,
+  REPO,
   REPO_ID,
   TEAM,
   WORKSPACE,
 } from "./hub-linear-fixture.ts";
+import { claim } from "./hub-offers-fixture.ts";
 import { SECRETS } from "./hub-sources-fixture.ts";
 import { LOCATION } from "./source-bindings/github-registry.ts";
 
@@ -65,6 +69,7 @@ test("an issue that a delivery names is read while the first listing has used it
     callsPerHour: CALLS,
     pageSize: 50,
     linearWebhooks: true,
+    linearPickupLabel: PICKUP_LABEL,
     overrideLinear(request) {
       if (request.operation !== "JigLinearIssueState") return undefined;
       return Response.json({
@@ -82,7 +87,10 @@ test("an issue that a delivery names is read while the first listing has used it
   });
   const { linearServer, clock, intake, hub } = env;
   for (let index = 1; index <= 40; index += 1)
-    linearServer.issues.set(`iss-${index}`, makeIssue(`iss-${index}`));
+    linearServer.issues.set(
+      `iss-${index}`,
+      makeIssue(`iss-${index}`, { labels: [] }),
+    );
   const windowOf = () => Math.floor(clock.wallMs() / HOUR_MS);
   const known = (id: string) =>
     hub.hub.sourceItem(LINEAR_PARTITION, issueTarget(TEAM, id));
@@ -111,20 +119,22 @@ test("an issue that a delivery names is read while the first listing has used it
 
   const waiting = [...linearServer.issues.keys()].filter((id) => !known(id));
   expect(waiting.length).toBeGreaterThan(CALLS - listed);
-  const [named = ""] = waiting;
-  expect((await deliver(named))?.status).toBe(200);
+  const [named = "", noisy = ""] = waiting;
+  linearServer.issues.set(named, makeIssue(named));
+  expect((await deliver(named)).status).toBe(200);
   await env.pass(() => known(named) !== undefined, 15_000);
   expect(linearServer.requests).toHaveLength(listed + 1);
 
-  // Further updates to this issue share the same limit as updates to others.
+  // Repeated updates to one issue share the same limit as updates to others.
   for (let change = 1; change <= CALLS; change += 1) {
     linearServer.issues.set(
-      named,
-      makeIssue(named, {
+      noisy,
+      makeIssue(noisy, {
+        labels: [],
         updatedAt: new Date(clock.wallMs() + change).toISOString(),
       }),
     );
-    expect((await deliver(named)).status).toBe(200);
+    expect((await deliver(noisy)).status).toBe(200);
   }
   await env.pass(() => false, 5_000).catch(() => undefined);
   expect(linearServer.requests).toHaveLength(listed + 1);
@@ -140,6 +150,24 @@ test("an issue that a delivery names is read while the first listing has used it
   ).toBe("ready");
   expect(linearServer.requests.at(-1)?.operation).toBe("JigLinearIssueState");
   expect(linearServer.requests.length).toBeLessThanOrEqual(CALLS);
+
+  const source = intake.issues;
+  if (!source) throw new Error("Missing issues source");
+  await createPickups({
+    storage: hub.hub,
+    clock,
+    random: randomBytes,
+    source,
+    inTurn: (run) => run(),
+  }).evaluate(AbortSignal.timeout(5_000));
+  const offered = await env.feed.poll(null);
+  expect(offered.events).toMatchObject([
+    {
+      kind: "work.offered",
+      payload: { workId: `issue:${WORKSPACE}:${TEAM}:${named}` },
+    },
+  ]);
+  expect(await claim(env, offered)).toMatchObject({ ok: true });
 }, 60_000);
 
 test("a GitHub issue that gets the pickup label is read after the repository's share is spent", async () => {
@@ -197,13 +225,18 @@ test("a GitHub issue that gets the pickup label is read after the repository's s
     await pause(2_000);
   }
   await pause(30_000);
-  const target = {
-    partition: "tracker:github.com",
-    target: issueTarget(REPO_ID, "12"),
-  };
-  expect(
-    await intake.issues?.refresher.refresh(target, undefined, "pickup"),
-  ).toMatchObject({ kind: "refreshed" });
+  const source = intake.issues;
+  if (!source) throw new Error("Missing issues source");
+  const dispatch = createDispatch({
+    storage: env.hub.hub,
+    clock,
+    random: randomBytes,
+    source,
+    inTurn: (run) => run(),
+  });
+  expect(await dispatch({ repo: REPO, number: "12" })).toMatchObject({
+    workId: `issue:github.com:${REPO_ID}:12`,
+  });
 }, 60_000);
 
 test("two readers share a durable hourly cap across a restart and an hour change", async () => {

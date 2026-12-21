@@ -412,6 +412,7 @@ export async function openLinearHub(
     linearServer,
     apis,
     hub,
+    host,
     scratch,
     clock,
     defects,
