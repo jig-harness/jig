@@ -80,6 +80,19 @@ export function createRegistryApi(options: RegistryApiOptions): {
 
   type Sent = Pick<HttpRequest, "graphql" | "write">;
 
+  /** What a request may send: nothing for a read, and a Git object for a
+   * caller that writes. Any other request may not be sent. */
+  const sendable = (
+    method: string,
+    path: string,
+    body: Sent["write"],
+  ): Sent | undefined => {
+    if (method === "GET" && body === undefined) return {};
+    return options.writes && method === "POST" && body && GIT_OBJECT.test(path)
+      ? { write: body }
+      : undefined;
+  };
+
   const request = (
     url: string,
     deadline: Deadline,
@@ -156,20 +169,14 @@ export function createRegistryApi(options: RegistryApiOptions): {
       return { ok: true, value: fieldsOf(answer.value.body)?.data ?? null };
     },
     async rest({ method = "GET", path, body, ...bounds }) {
-      const isRead = method === "GET" && body === undefined;
-      if (
-        !isRead &&
-        !(options.writes && method === "POST" && body && GIT_OBJECT.test(path))
-      )
-        return READ_ONLY;
-      const answer = await (isRead
-        ? call(`${ORIGIN}/${path}`, bounds)
-        : call(
-            `${ORIGIN}/${path}`,
-            bounds,
-            body ? { write: body } : {},
-            sendOnce,
-          ));
+      const sent = sendable(method, path, body);
+      if (!sent) return READ_ONLY;
+      const answer = await call(
+        `${ORIGIN}/${path}`,
+        bounds,
+        sent,
+        sent.write ? sendOnce : sendRead,
+      );
       return answer.ok
         ? { ok: true, value: { body: JSON.stringify(answer.value.body) } }
         : answer;

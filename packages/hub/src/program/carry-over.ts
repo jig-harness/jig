@@ -22,20 +22,12 @@ const unwritten = (reason: string): Answer => ({
   reason: `${reason}. The registry decides from now on, and the Hub works nothing it does not bind. Correct this and run the command again`,
 });
 
-/** Ask the running Hub what the registry lacks, write that, and ask again. */
-export async function carryOver(
+/** Write what the registry lacks. Answers why it could not, if it could not. */
+async function writeMissing(
   config: SourcesConfig,
   tokenFile: string,
-  toRegistry: () => Promise<Answer<CarryOver>>,
-): Promise<Answer> {
-  // The file is read first: a wrong one stops the command before it starts.
-  readToken(tokenFile, 0o600);
-  const first = await toRegistry();
-  if (!first.ok) return first;
-  const { owner, histories, missing } = first.value;
-  const moved = { ok: true, value: { owner, bindings: "registry" } } as const;
-  if (missing === 0) return moved;
-
+  histories: CarryOver["histories"],
+): Promise<string | undefined> {
   const clock = createSystemClock();
   const governed = governance({ config, clock });
   const apis = registryApis(config, KEYS.registry, ({ key }) =>
@@ -58,9 +50,27 @@ export async function carryOver(
   ).find((candidate) =>
     histories.every(({ subject }) => candidate.covers(subject)),
   );
-  if (!registry) return unwritten("no named registry covers every source");
+  if (!registry) return "no named registry covers every source";
   const written = await registry.extend(histories);
-  if (isRefusal(written)) return unwritten(written.reason);
+  return isRefusal(written) ? written.reason : undefined;
+}
+
+/** Ask the running Hub what the registry lacks, write that, and ask again. */
+export async function carryOver(
+  config: SourcesConfig,
+  tokenFile: string,
+  toRegistry: () => Promise<Answer<CarryOver>>,
+): Promise<Answer> {
+  // The file is read first: a wrong one stops the command before it starts.
+  readToken(tokenFile, 0o600);
+  const first = await toRegistry();
+  if (!first.ok) return first;
+  const { owner, histories, missing } = first.value;
+  const moved = { ok: true, value: { owner, bindings: "registry" } } as const;
+  if (missing === 0) return moved;
+
+  const problem = await writeMissing(config, tokenFile, histories);
+  if (problem) return unwritten(problem);
   const last = await toRegistry();
   if (!last.ok) return last;
   return last.value.missing === 0

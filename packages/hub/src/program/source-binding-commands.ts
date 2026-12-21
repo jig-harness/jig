@@ -7,7 +7,9 @@ import { CONVENTION_REPOSITORY } from "../core/source-bindings/registry-location
 import type { SourceSubject } from "../core/source-bindings/subjects.ts";
 import {
   ANOTHER_HUB,
+  type BindingPlace,
   REGISTRY_REQUIRED,
+  type ScopeAnswer,
   type SourceScope,
   UNCONFIRMED,
 } from "../intake/index.ts";
@@ -199,6 +201,30 @@ export function createSourceBindingCommands(options: SourceBindingOptions) {
     };
   };
 
+  /** Where the answer about a source is written. */
+  function placeOf(named: NamedSource, answer: ScopeAnswer): BindingPlace {
+    if ("bindings" in answer && answer.bindings) return answer.bindings;
+    if (inNamedRegistry(config, named.subject)) return "registry";
+    return answer.kind === "unavailable" && !stored(named) ? "registry" : "hub";
+  }
+
+  const stateOf = (answer: ScopeAnswer) => {
+    if (answer.kind === "outside") return "not-bound";
+    return answer.kind === "served" ? answer.kind : answer.cause;
+  };
+
+  /** One line of `list`. */
+  function listed(named: NamedSource, answer: ScopeAnswer) {
+    const isStopped =
+      answer.kind === "unavailable" && answer.cause === ANOTHER_HUB;
+    return {
+      source: named.source,
+      state: stateOf(answer),
+      bindings: placeOf(named, answer),
+      ...(isStopped ? { otherHub: stored(named)?.otherHub } : {}),
+    };
+  }
+
   return {
     ...createRegistryMoves({
       ...options,
@@ -227,28 +253,9 @@ export function createSourceBindingCommands(options: SourceBindingOptions) {
     /** Who serves each configured source now, and where that is written. */
     list: () =>
       Promise.all(
-        sources.map(async (named) => {
-          const answer = await scope.check(named.subject);
-          const otherHub = stored(named)?.otherHub;
-          return {
-            source: named.source,
-            state:
-              answer.kind === "outside"
-                ? "not-bound"
-                : answer.kind === "served"
-                  ? answer.kind
-                  : answer.cause,
-            bindings:
-              ("bindings" in answer && answer.bindings) ||
-              (inNamedRegistry(config, named.subject) ||
-              (answer.kind === "unavailable" && !stored(named))
-                ? "registry"
-                : "hub"),
-            ...(otherHub && !inNamedRegistry(config, named.subject)
-              ? { otherHub }
-              : {}),
-          };
-        }),
+        sources.map(async (named) =>
+          listed(named, await scope.check(named.subject)),
+        ),
       ),
     async confirm(owner: string, actor: string) {
       const wanted = owner.toLowerCase();

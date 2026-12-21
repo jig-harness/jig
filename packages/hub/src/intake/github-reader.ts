@@ -398,13 +398,14 @@ async function withChangedFiles(
   });
 }
 
-function finishPull(
+async function finishPull(
   session: Session,
   number: number,
   found: Found,
   read: PullRead,
   managed: boolean,
 ) {
+  await session.markOf(found.item);
   const answer = read.finish(session, found);
   return managed && session.comparisonFiles
     ? withChangedFiles(session, number, found, answer)
@@ -437,7 +438,6 @@ async function readPull(
       return page === 0
         ? ok(located.value)
         : pullReadFailure("source-moved", managed);
-    if (page === 0) await session.markOf(located.value.item);
     const found = read.compared(located.value);
     const broken = read.take(found);
     if (broken) return pullReadFailure(broken, managed);

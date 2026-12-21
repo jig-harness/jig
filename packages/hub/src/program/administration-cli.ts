@@ -206,30 +206,33 @@ const printable = (value: string) =>
     ).join(""),
   );
 
+/** What the Hub of this configuration answers one command. */
+async function answerTo(command: Command, args: string[]): Promise<Answer> {
+  const [file, ...rest] = args;
+  if (!file) throw new Refusal("invalid-configuration");
+  const { storage, sources } = checked("invalid-configuration", () =>
+    readConfig(file, "provision"),
+  );
+  const { message, tokenFile } = checked("invalid-configuration", () =>
+    commandMessage(command, rest),
+  );
+  const send = () =>
+    ask(storage.databasePath, {
+      ...message,
+      instanceId: storage.instance.instanceId,
+      actor: userInfo().username,
+    });
+  if (!tokenFile || !sources) return await send();
+  return await carryOver(sources, tokenFile, async () => {
+    const said = await send();
+    return said.ok ? { ...said, value: said.value as CarryOver } : said;
+  });
+}
+
 /** Run one command against the Hub of this configuration and print its answer. */
 export async function administer(command: Command, args: string[]) {
   try {
-    const [file, ...rest] = args;
-    if (!file) throw new Refusal("invalid-configuration");
-    const { storage, sources } = checked("invalid-configuration", () =>
-      readConfig(file, "provision"),
-    );
-    const { message, tokenFile } = checked("invalid-configuration", () =>
-      commandMessage(command, rest),
-    );
-    const send = () =>
-      ask(storage.databasePath, {
-        ...message,
-        instanceId: storage.instance.instanceId,
-        actor: userInfo().username,
-      });
-    const answer =
-      tokenFile && sources
-        ? await carryOver(sources, tokenFile, async () => {
-            const said = await send();
-            return said.ok ? { ...said, value: said.value as CarryOver } : said;
-          })
-        : await send();
+    const answer = await answerTo(command, args);
     if (answer.ok) return console.log(printable(JSON.stringify(answer.value)));
     console.error(printable(`${answer.code}: ${answer.reason}`));
   } catch (error) {

@@ -29,6 +29,7 @@ export {
   startSourceSchedule,
 } from "./schedule.ts";
 export {
+  type BindingPlace,
   type BindingScopeOptions,
   createBindingScope,
   createStoreScope,

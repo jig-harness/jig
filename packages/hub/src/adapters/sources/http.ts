@@ -218,26 +218,42 @@ export async function sendOnce(
     : await sendAs(authorization, options, request);
 }
 
+/** What a request sends. JSON makes it a POST. */
+function sending({
+  graphql,
+  write,
+  acceptedPost,
+}: Pick<HttpRequest, "graphql" | "write" | "acceptedPost">) {
+  const json = graphql ?? write;
+  return json === undefined
+    ? { method: acceptedPost ? "POST" : "GET", contentType: {}, content: {} }
+    : {
+        method: "POST",
+        contentType: { "Content-Type": "application/json" },
+        content: { body: JSON.stringify(json) },
+      };
+}
+
 async function sendAs(
   authorization: string,
   { fetch, clock, stopping }: Pick<HttpOptions, "fetch" | "clock" | "stopping">,
   request: HttpRequest,
 ): Promise<SendResult<HttpAnswer>> {
-  const { url, headers, graphql, acceptedPost, deadline } = request;
-  const json = graphql ?? request.write;
+  const { url, headers, deadline } = request;
+  const { method, contentType, content } = sending(request);
   const timeout = AbortSignal.timeout(
     Math.max(1, Math.ceil(deadline.remainingMs())),
   );
   try {
     const response = await fetch(url, {
-      method: json === undefined && !acceptedPost ? "GET" : "POST",
+      method,
       headers: {
         "User-Agent": "jig-hub",
         Authorization: authorization,
         ...headers,
-        ...(json === undefined ? {} : { "Content-Type": "application/json" }),
+        ...contentType,
       },
-      ...(json === undefined ? {} : { body: JSON.stringify(json) }),
+      ...content,
       redirect: "manual",
       tls: { rejectUnauthorized: true },
       signal: AbortSignal.any(
@@ -245,7 +261,7 @@ async function sendAs(
           (signal) => signal !== undefined,
         ),
       ),
-    } as RequestInit);
+    } as BunFetchRequestInit);
     return await readAnswer(response, request, clock.wallMs());
   } catch {
     // The request got no answer. Its own error can name an address, and the
