@@ -810,6 +810,13 @@ systemctl --user enable --now jig-dispatcher
 | `resume` | Claims again. |
 | `run` | The loop itself, as the unit starts it. Its events are JSON lines in the unit's journal: `journalctl --user -u jig-dispatcher`. |
 
+A host that reported and then made no contact for two minutes is silent. For a
+person who may see it, Fleet Health then carries a sign on its tab, and the
+host's card says since when and which results waiting for approval only that
+host can publish. The sign goes when the host calls again. A paused host still
+calls, and a removed one shows as removed, so neither is silent. After a Hub
+restart its hosts get the same two minutes to call before any is silent.
+
 The unit is the last guard against an agent that cannot be stopped. `systemctl
 --user stop` asks the dispatcher to end its attempts in order, and after that,
 or after a minute, systemd kills every process that is left in the unit,
@@ -942,6 +949,23 @@ slots, or a few waiting proposals keep the host from starting new work.
 Two attempts may change the same files. Each works in a worktree of its own at
 its own base commit, and their pull requests can conflict. Every agent needs
 memory, disk and processor time of its own, so raise the slots step by step.
+
+**To keep memory free**, say what one agent needs and what must stay free, in
+MiB:
+
+```json
+"memory": { "perAgentMiB": 4096, "keepFreeMiB": 2048 }
+```
+
+Before each claim the host compares them with the machine's available memory
+and with what is left of its service's own limit (`MemoryMax`) and of every
+control group above it, such as a slice or a container, whichever is least. From its claim until it has run for two minutes, an agent counts as if
+it used its share already. When the memory holds fewer agents than the slots, the host
+claims nothing more, Fleet Health shows it as limited by load and the Hub
+offers the work to another host. The host lowers the number at once and raises it only
+after three minutes of room. Running agents are never ended for it. While a
+figure cannot be read the host keeps its last number, and the journal says
+`memory-unreadable`. Without `memory` the host's memory limits nothing.
 
 ### The workspace of an attempt
 

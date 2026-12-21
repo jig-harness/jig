@@ -311,7 +311,7 @@ export async function openExecutionHost(
   function configure(
     edit: { manifestDigest?: string; program?: string } = {},
     runners?: { runners: readonly object[]; limit?: number },
-    extra: { installation?: string } = {},
+    extra: { installation?: string; memory?: object } = {},
   ) {
     const execution = {
       model: "claude-sonnet-5-5",
