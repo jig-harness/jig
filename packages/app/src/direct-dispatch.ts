@@ -166,9 +166,11 @@ export function activeWork(row: ViewerRowUpdate): string | undefined {
     row.linkedPulls?.some(({ state }) => state === "open")
   )
     return "Work on this issue has already started.";
-  const waiting = hubDispatchIssue(row)
+  const queued =
+    row.workflowState === "queued" || row.workflowState === "backlogged";
+  const waiting = hostedIssue(row)
     ? hostedWaiting(row)
-    : row.workflowState === "queued" || row.workflowState === "backlogged";
+    : queued && (!linearIssue(row) || hostedWaiting(row));
   return waiting ? undefined : "This issue is not waiting to start.";
 }
 
@@ -211,7 +213,7 @@ export function dispatchFault(
     return "A dependency still blocks this issue.";
   const active = activeWork(row);
   if (active) return active;
-  if (hosted) return undefined;
+  if (hostedIssue(row)) return undefined;
   if (row.assignee === undefined) return "Assignment is unknown.";
   return row.assignee === null
     ? undefined
@@ -670,7 +672,10 @@ export function restoredDispatchFields(recovery: HostedDispatchRecovery) {
   };
 }
 
-export function restoredHostedFields(hosted: HostedRecovery) {
+export const LINEAR_LABEL_UNCONFIRMED =
+  "The Hub could not confirm the Linear pickup label. Check the configured label and the Hub’s Linear key permissions.";
+
+export function restoredHostedFields(hosted: HostedRecovery, linear?: true) {
   if (hosted.phase === "pending")
     return {
       state: "hub-unknown" as const,
@@ -689,7 +694,11 @@ export function restoredHostedFields(hosted: HostedRecovery) {
     };
   return {
     state: "unlabelled" as const,
-    reason: hosted.reason ?? "The pickup label was not added on GitHub.",
+    reason:
+      hosted.reason ??
+      (linear
+        ? LINEAR_LABEL_UNCONFIRMED
+        : "The pickup label was not added on GitHub."),
     labelUncertain: false as const,
   };
 }

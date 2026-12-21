@@ -824,44 +824,52 @@ test.each([true, false])(
         },
       },
     });
-    const nowMs = env.scratch.clock.now();
     expect((await env.hub.hub.addPartition(partition)).ok).toBe(true);
-    expect(
-      (
-        await env.hub.hub.recordTrustedRead({
-          captured: env.hub.hub.captureSourceTarget({ partition, target }),
-          coverage: "complete",
-          sourceUpdatedAtMs: nowMs,
-          reads: [
-            {
-              kind: "tracker",
-              verifiedRepositoryId: String(REPO_ID),
-              observation: {
-                sourceInstanceId: WORKSPACE,
-                namespace: TEAM,
-                itemId,
-                issueKey: "ENG-42",
-                title: "Repair issue",
-                observedAtMs: nowMs,
-                state: "open",
-                workflowState: "backlogged",
-                assignee: null,
-                issueLabels: [],
-                blockedBy: [],
+    async function seed(
+      workflowState: "backlogged" | "in-progress",
+      assignee: string | null,
+    ) {
+      env.scratch.advance(1);
+      const nowMs = env.scratch.clock.now();
+      expect(
+        (
+          await env.hub.hub.recordTrustedRead({
+            captured: env.hub.hub.captureSourceTarget({ partition, target }),
+            coverage: "complete",
+            sourceUpdatedAtMs: nowMs,
+            reads: [
+              {
+                kind: "tracker",
+                verifiedRepositoryId: String(REPO_ID),
+                observation: {
+                  sourceInstanceId: WORKSPACE,
+                  namespace: TEAM,
+                  itemId,
+                  issueKey: "ENG-42",
+                  title: "Repair issue",
+                  observedAtMs: nowMs,
+                  state: "open",
+                  workflowState,
+                  assignee,
+                  issueLabels: [],
+                  blockedBy: [],
+                },
               },
-            },
-          ],
-        })
-      ).ok,
-    ).toBe(true);
-    expect(
-      await drainSourceInvalidations(env.hub.hub, partition, {
-        nowMs: env.scratch.clock.now,
-      }),
-    ).toMatchObject({ end: "drained" });
-    const revision = env.hub.hub.workItem(workId, [String(REPO_ID)])?.item
-      .evidenceRevision;
-    if (!revision) throw new Error("Missing Linear evidence");
+            ],
+          })
+        ).ok,
+      ).toBe(true);
+      expect(
+        await drainSourceInvalidations(env.hub.hub, partition, {
+          nowMs: env.scratch.clock.now,
+        }),
+      ).toMatchObject({ end: "drained" });
+      const revision = env.hub.hub.workItem(workId, [String(REPO_ID)])?.item
+        .evidenceRevision;
+      if (!revision) throw new Error("Missing Linear evidence");
+      return revision;
+    }
+    const revision = await seed("backlogged", null);
     const payload = {
       workId,
       expectedEvidenceRevision: revision,
@@ -870,6 +878,18 @@ test.each([true, false])(
     expect((await env.dispatchRequest(payload)).status).toBe(404);
     expect(labelWrites).toBe(0);
     boundRepo = String(REPO_ID);
+    for (const [workflowState, assignee] of [
+      ["in-progress", null],
+      ["backlogged", "Another operator"],
+    ] as const) {
+      const expectedEvidenceRevision = await seed(workflowState, assignee);
+      expect(
+        (await env.dispatchRequest({ ...payload, expectedEvidenceRevision }))
+          .status,
+      ).toBe(409);
+    }
+    expect(labelWrites).toBe(0);
+    payload.expectedEvidenceRevision = await seed("backlogged", null);
     const response = await env.dispatchRequest(payload);
     expect(response.status).toBe(200);
     expect(response.headers.get("x-jig-linear-pickup-label")).toBe(

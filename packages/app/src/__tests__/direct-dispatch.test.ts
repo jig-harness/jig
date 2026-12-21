@@ -150,7 +150,7 @@ async function openHosted(options?: {
     });
     writes.bind(hello);
     const panel = new WorkActions(fixture.viewer, writes);
-    panel.update(fixture.state, hostedRow);
+    panel.update(fixture.state, row);
     return { writes, panel };
   };
   return { fixture, actions, calls, confirm, reload };
@@ -481,6 +481,8 @@ test.each(["confirmed", "unconfirmed"])(
     const issueKey = "ENG-42";
     const row = {
       ...hostedRow,
+      workflowState: "backlogged" as const,
+      assignee: null,
       issueKey,
       workId: `issue:workspace:team:${issueId}`,
       issueRef: {
@@ -490,7 +492,7 @@ test.each(["confirmed", "unconfirmed"])(
         issueKey,
       },
     };
-    const { fixture, actions, calls, confirm } = await openHosted({
+    const { fixture, actions, calls, confirm, reload } = await openHosted({
       row,
       labelStatus,
     });
@@ -509,6 +511,13 @@ test.each(["confirmed", "unconfirmed"])(
         { kind: "work.dispatch", payload: { workId: row.workId } },
       ]);
       expect(find(actions.root, "Check GitHub")).toBeUndefined();
+      if (labelStatus === "unconfirmed") {
+        const { panel } = reload();
+        expect(panel.root.textContent).toContain(
+          "could not confirm the Linear pickup label",
+        );
+        panel.dispose();
+      }
     } finally {
       actions.dispose();
     }

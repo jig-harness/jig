@@ -25,6 +25,7 @@ import {
   type HostedDispatchRecovery,
   hostedDispatchRecovery,
   hubDispatchIssue,
+  LINEAR_LABEL_UNCONFIRMED,
   isPlace,
   isSender,
   issuePlace,
@@ -467,7 +468,10 @@ export class PersonalWrites {
       this.#outcomes.set(
         recovery.subject,
         recovery.kind === "dispatch" && recovery.hosted
-          ? { attempt, ...restoredHostedFields(recovery.hosted) }
+          ? {
+              attempt,
+              ...restoredHostedFields(recovery.hosted, recovery.place.linear),
+            }
           : { state: "unknown", attempt },
       );
     }
@@ -946,8 +950,7 @@ export class PersonalWrites {
       this.#record(subject, {
         state: "unlabelled",
         attempt: pending,
-        reason:
-          "The Hub could not confirm the Linear pickup label. Check the configured label and the Hub’s Linear key permissions.",
+        reason: LINEAR_LABEL_UNCONFIRMED,
       });
       return;
     }

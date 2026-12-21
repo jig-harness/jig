@@ -26,13 +26,14 @@ import {
   hostGrantMatches,
   parseStoredJson,
   quarantined,
+  trackerPartition,
 } from "./records.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import { type HeldSources, sourceIds } from "./source-bindings.ts";
 import { checkReplay, replayIdentity, saveReplay } from "./replay.ts";
 import { HOLD_LABEL } from "./retry.ts";
 import { sourceItemOperations } from "./source-items.ts";
-import type { SourceTarget } from "./source-model.ts";
+import type { SourceItemView, SourceTarget } from "./source-model.ts";
 import {
   offerEvidenceMatches,
   pickupBlocked,
@@ -130,6 +131,17 @@ function currentEvidenceRevision(
     : itemRevision;
 }
 
+function checkTrackerQueue({ workflow, assignee, presence }: SourceItemView) {
+  if (workflow === "in-progress" || assignee !== null)
+    return refuse("already-claimed");
+  if (
+    presence.assignee !== "null" ||
+    (workflow !== "queued" && workflow !== "backlogged")
+  )
+    return refuse("work-unavailable");
+  return undefined;
+}
+
 function checkIssueReady(
   tx: Queries,
   terms: OfferTerms,
@@ -141,7 +153,7 @@ function checkIssueReady(
     input.partition,
     input.target,
   );
-  if (!item || item.repositoryId !== terms.publishTo?.repositoryId)
+  if (!item || item.repositoryId !== terms.publishTo.repositoryId)
     return refuse("not-found");
   if (
     currentEvidenceRevision(tx, terms.workId, item.evidenceRevision) !==
@@ -156,6 +168,10 @@ function checkIssueReady(
   if (!blockedBy || blockedBy.coverage === "unknown")
     return refuse("work-unavailable");
   if (pickupBlocked(tx, terms.inputs)) return refuse("effect-forbidden");
+  if (input.partition !== trackerPartition(terms.publishTo.sourceInstanceId)) {
+    const unavailable = checkTrackerQueue(item);
+    if (unavailable) return unavailable;
+  }
   if (!offerEvidenceMatches(tx, input, true)) return refuse("stale-evidence");
   return undefined;
 }
