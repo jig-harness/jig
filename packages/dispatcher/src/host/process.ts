@@ -26,6 +26,9 @@ export class StillRunning extends Error {}
 
 export class ProgramFailed extends Error {}
 
+/** A tool gave no answer. It may the next time. */
+export class ToolFailed extends ProgramFailed {}
+
 function startOf(pid: number): string | undefined {
   let stat: string;
   try {
@@ -157,7 +160,13 @@ export function runTool(
     signal,
     timeoutMs,
     maxBytes = OUTPUT_LIMIT,
-  }: { signal: AbortSignal; timeoutMs: number; maxBytes?: number },
+    env,
+  }: {
+    signal: AbortSignal;
+    timeoutMs: number;
+    maxBytes?: number;
+    env?: Readonly<Record<string, string>>;
+  },
 ): Promise<string> {
   const { promise, resolve, reject } = Promise.withResolvers<string>();
   execFile(
@@ -170,6 +179,7 @@ export function runTool(
       maxBuffer: maxBytes,
       env: {
         ...process.env,
+        ...env,
         GIT_TERMINAL_PROMPT: "0",
         GH_PROMPT_DISABLED: "1",
       },
@@ -177,7 +187,7 @@ export function runTool(
     (error, stdout, stderr) => {
       if (error)
         reject(
-          new ProgramFailed(
+          new ToolFailed(
             `${program.split("/").at(-1)} failed: ${stderr.trim().slice(-400) || error.message}`,
           ),
         );

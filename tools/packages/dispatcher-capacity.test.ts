@@ -2,6 +2,8 @@
 // harness: never more than the slots, each started once, and whatever ends one
 // of them leaves the others alone.
 import { Database } from "bun:sqlite";
+import { rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import {
   afterAll,
   beforeAll,
@@ -280,4 +282,228 @@ describe.skipIf(noIsolation)("several attempts at once", () => {
     },
     SLOW,
   );
+
+  describe("on two kinds of agent", () => {
+    /** Codex first, and Claude Code beside it. */
+    const both = (world: World, plan: object, slots = 1) => {
+      world.planCodex(plan);
+      world.configure(
+        {},
+        {
+          runners: [
+            {
+              name: "codex",
+              kind: "codex",
+              model: "gpt-6.2-sol",
+              signIn: world.path("codex-home"),
+              slots,
+            },
+            { name: "claude", slots: 1 },
+          ],
+        },
+      );
+    };
+    const orders = (world: World) =>
+      world.codexCalls().filter(({ call }) => call === "order");
+    const models = (world: World) =>
+      query(
+        world,
+        "SELECT work_id,attempt_no,json_extract(target_body,'$.model') FROM effect ORDER BY work_id,attempt_no",
+      );
+    const walls = (world: World) =>
+      query(
+        world,
+        "SELECT json_extract(details,'$.payload.accountWalls') FROM observation WHERE source='host-status' ORDER BY revision",
+      ).map(([wall]) => JSON.parse(String(wall)));
+
+    test(
+      "a runner at its limit is passed over before the claim, and the Hub hears why",
+      async () => {
+        await using world = await openExecutionHost(suite, "limit");
+        const resetsAtMs = world.clock.now() + 3_600_000;
+        both(world, { limits: { state: "rate-limited", resetsAtMs } });
+        const loop = world.start();
+        await loop.event("following");
+        await offer(world, [21]);
+        expect(await loop.event("runner-skipped")).toMatchObject({
+          runner: "codex",
+          why: "limit",
+          reason: "Said so",
+        });
+        expect(await loop.event("started")).toMatchObject({
+          workId: workIdOf(21),
+          runner: "claude",
+        });
+        expect(orders(world)).toEqual([]);
+        expect(models(world)).toEqual([[workIdOf(21), 1, "claude-sonnet-5-5"]]);
+        await eventually("the Hub's word of it", () => walls(world).length > 1);
+        expect(walls(world)).toEqual([
+          [],
+          [{ provider: "codex", state: "exhausted", resetsAtMs }],
+        ]);
+      },
+      SLOW,
+    );
+
+    test(
+      "a limit reached at work spends that attempt, and the next one runs on the other runner",
+      async () => {
+        await using world = await openExecutionHost(suite, "budget");
+        both(world, {
+          refusal: { code: "budget-exhausted", retryMs: 3_600_000 },
+        });
+        const loop = world.start();
+        await loop.event("following");
+        await offer(world, [21]);
+        await loop.event("runner-skipped");
+        await loop.event("released");
+        expect(orders(world)).toMatchObject([
+          { attempt: 1, execution: { model: "gpt-6.2-sol", effort: "high" } },
+        ]);
+        await world.offer({ item: 21, offerId: hex("c"), evaluation: 2 });
+        await ready(1);
+        expect(models(world)).toEqual([
+          [workIdOf(21), 1, "gpt-6.2-sol"],
+          [workIdOf(21), 2, "claude-sonnet-5-5"],
+        ]);
+        expect(orders(world)).toHaveLength(1);
+      },
+      SLOW,
+    );
+
+    test(
+      "a host with no runner left says so, and that one is back, while no work is offered",
+      async () => {
+        await using world = await openExecutionHost(suite, "none-left");
+        const signIn = world.path("codex-home");
+        world.planCodex({ refusal: { code: "credential-revoked" } });
+        world.configure(
+          {},
+          {
+            runners: [
+              {
+                name: "codex",
+                kind: "codex",
+                model: "gpt-6.2-sol",
+                signIn,
+                slots: 1,
+              },
+            ],
+          },
+        );
+        const newest = () =>
+          JSON.parse(
+            String(
+              query(
+                world,
+                "SELECT json_extract(details,'$.payload') FROM observation WHERE source='host-status' ORDER BY revision DESC LIMIT 1",
+              )[0]?.[0] ?? "{}",
+            ),
+          );
+        const loop = world.start();
+        await loop.event("following");
+        await offer(world, [21]);
+        await loop.event("runner-skipped");
+        await loop.event("released");
+        // The Hub offers such a host nothing more.
+        await eventually("no runner and no attempt", () => {
+          const { degraded, availableSlots, activeAttempts } = newest();
+          return degraded && availableSlots === 0 && activeAttempts === 0;
+        });
+        writeFileSync(join(signIn, "auth.json"), '{"renewed":true}');
+        world.feed.push("repo.default-branch-moved", world.branchMoved());
+        await loop.event("runner-back");
+        await eventually("a free runner", () => newest().availableSlots === 1);
+        expect(newest()).toMatchObject({ degraded: false, accountWalls: [] });
+      },
+      SLOW,
+    );
+
+    test(
+      "a limit that another attempt meets meanwhile moves one that has not started",
+      async () => {
+        await using world = await openExecutionHost(suite, "meanwhile");
+        const refusal = { code: "rate-limited", retryMs: 3_600_000 };
+        both(world, { refusal }, 2);
+        // The issue's second read is the one for the agent.
+        writeFileSync(
+          world.path("gh.sh"),
+          `while [ "$last" != "\${last%/22}" ] && [ -e '${world.path("waits")}' ] &&
+            [ "$(/bin/grep -c /issues/22 '${world.path("gh.log")}')" -gt 1 ]; do /bin/sleep 0.05; done\n`,
+        );
+        writeFileSync(world.path("waits"), "");
+        const loop = world.start();
+        await loop.event("following");
+        await offer(world, [22]);
+        await loop.event("claimed");
+        await offer(world, [21]);
+        await loop.event("runner-skipped");
+        rmSync(world.path("waits"));
+        await ready(1);
+        expect(orders(world)).toMatchObject([{ workId: workIdOf(21) }]);
+        expect(models(world)).toEqual([
+          [workIdOf(21), 1, "gpt-6.2-sol"],
+          [workIdOf(22), 1, "claude-sonnet-5-5"],
+        ]);
+      },
+      SLOW,
+    );
+
+    test.each([
+      ["cannot be read", "exit 1"],
+      ["is cut off", `echo '{"number":'; exit 0`],
+    ])(
+      "an offer whose issue %s for a moment is asked for again",
+      async (_name, answer) => {
+        await using world = await openExecutionHost(suite, "unread");
+        both(world, {});
+        const fails = world.path("gh.sh");
+        writeFileSync(fails, `/bin/rm '${fails}'; ${answer}\n`);
+        const loop = world.start();
+        await loop.event("following");
+        await offer(world, [21]);
+        await loop.event("not-claimed");
+        await eventually("the order", () => orders(world)[0]);
+        expect(orders(world)).toMatchObject([{ workId: workIdOf(21) }]);
+      },
+      SLOW,
+    );
+
+    test(
+      "an issue that names a runner waits for that one, and others go on",
+      async () => {
+        await using world = await openExecutionHost(suite, "named");
+        both(world, {});
+        const loop = world.start();
+        await loop.event("following");
+        // More labels than the agent is told of, and this one after them all.
+        const others = Array.from({ length: 64 }, (_, n) => `a-${n}`);
+        const labels = [...others, "runner:claude"];
+        await world.offer({ item: 21, offerId: hex("1"), labels });
+        await ready(1);
+        await world.offer({ item: 22, offerId: hex("2"), labels });
+        await world.offer({ item: 23, offerId: hex("3") });
+        await world.offer({
+          item: 24,
+          offerId: hex("4"),
+          labels: ["runner:other"],
+        });
+        expect(await loop.event("not-claimed")).toMatchObject({
+          workId: workIdOf(24),
+          reason: "This host has no runner named other",
+        });
+        await eventually("the issue without a name", () => orders(world)[0]);
+        expect(orders(world)).toMatchObject([{ workId: workIdOf(23) }]);
+        expect(Object.keys(ends(world))).not.toContain(workIdOf(22));
+        for (const pid of isolatedAgents(suite)) process.kill(pid, "SIGTERM");
+        await ready(2);
+        expect(models(world)).toContainEqual([
+          workIdOf(22),
+          1,
+          "claude-sonnet-5-5",
+        ]);
+      },
+      SLOW,
+    );
+  });
 });
