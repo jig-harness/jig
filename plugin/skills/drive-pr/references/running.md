@@ -78,7 +78,7 @@ named as that setting's; one that names no model is reported as none), the
 `drives.ts` row names it, and every re-arm or takeover command the driver
 prints carries it. A Codex pass (`codex …`) runs on its own `-m`, else the
 standard tier of `routing.models.codex` (by default `terra`), added after
-`exec` as the model the family names (`gpt-5.6-terra`); `drive.pass_model`
+`exec` as the model the family names (`gpt-6.1-terra`); `drive.pass_model`
 is Claude Code's and is not read for it. An OpenCode pass uses its own
 `-m` or `--model`, which a dispatched drive sets from its account default
 when one is configured. Otherwise the drive uses the first OpenCode

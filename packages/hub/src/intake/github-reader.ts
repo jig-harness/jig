@@ -30,7 +30,14 @@ import {
   pullFacts,
 } from "./github-facts.ts";
 import { baseAt, baseProblem } from "./github-base.ts";
-import { issuePriority } from "./github-priority.ts";
+import { type HubMark, hubMarkOf } from "./github-hub-mark.ts";
+import {
+  failedListedPriority,
+  issuePriority,
+  issuePriorityError,
+  priorityPolicyError,
+  readIssuePriority,
+} from "./github-priority.ts";
 import {
   BASE_QUERY,
   COMMIT_QUERY,
@@ -101,6 +108,8 @@ export interface GithubReaderOptions extends GovernedSource {
   readonly comparisonFiles?: boolean;
   readonly budgetFor?: (repositoryId: string, priority: boolean) => string;
   readonly tracksReadiness?: (repo: string, number: number) => boolean;
+  /** A pull request that carries the mark of a Hub, this one or another. */
+  readonly onHubMark?: (mark: HubMark) => Promise<void>;
 }
 
 /** The most pages one item may take before its read counts as incomplete. */
@@ -215,6 +224,7 @@ interface Session {
   readonly repository: GithubRepository;
   readonly pages: PageReader;
   readonly comparisonFiles: boolean;
+  readonly markOf: (pull: Json) => Promise<void>;
   readonly comparisons: Map<string, ChangedFiles>;
 }
 
@@ -494,13 +504,14 @@ async function withChangedFiles(
   });
 }
 
-function finishPull(
+async function finishPull(
   session: Session,
   number: number,
   found: Found,
   read: PullRead,
   managed: boolean,
 ) {
+  await session.markOf(found.item);
   const answer = read.finish(session, found);
   return managed && session.comparisonFiles
     ? withChangedFiles(session, number, found, answer)
@@ -743,41 +754,6 @@ export interface GithubReader extends SourceReader {
   knownBase?(repository: GithubRepository): ManagedBase | undefined;
 }
 
-type GraphqlError = ReturnType<typeof answerErrors>[number];
-
-const priorityPolicyError = ({ path }: GraphqlError) =>
-  path[0] === "repository" && path[1] === "priorityPolicy";
-
-function issuePriorityError(error: GraphqlError) {
-  const [root, key, field] = error.path;
-  return (
-    priorityPolicyError(error) ||
-    (root === "repository" && key === "issue" && field === "issueFieldValues")
-  );
-}
-
-function readIssuePriority(
-  repository: Json,
-  issue: Json,
-  errors: readonly GraphqlError[],
-) {
-  const rank = issuePriority(
-    errors.some(priorityPolicyError) ? null : repository.priorityPolicy,
-  );
-  return errors.some(({ path }) => path[1] === "issue") ? null : rank(issue);
-}
-
-function failedListedPriority({ path }: GraphqlError) {
-  const [root, key, field, index, listField] = path;
-  return root === "repository" &&
-    key === "issues" &&
-    field === "nodes" &&
-    typeof index === "number" &&
-    listField === "issueFieldValues"
-    ? index
-    : undefined;
-}
-
 function listedIssue(
   node: unknown,
   rank: ReturnType<typeof issuePriority>,
@@ -907,6 +883,10 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
       origin,
     ),
     comparisonFiles: options.comparisonFiles === true,
+    async markOf(pull: Json) {
+      const mark = hubMarkOf(subject(repository), pull);
+      if (mark) await options.onHubMark?.(mark);
+    },
     comparisons,
   });
 

@@ -1960,7 +1960,7 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "7937779de294032770fdef02a9b2bcf0af620028b563fe926170ce28af709597",
+      "specSha256": "3c63371b48de47783b315db957d8bdfc3d67b5290e9d3383b4dfee1168dc91eb",
       "disposition": "deferred",
       "rules": [],
       "reason": "Not one of the required rules; its ordering and authority checks stay in the verification matrix until a model covers it.",

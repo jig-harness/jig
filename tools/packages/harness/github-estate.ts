@@ -59,6 +59,8 @@ export class Estate {
   readonly heads = new Map<number, string | null>();
   /** The nodes GitHub shows a writer who asks where what it names is, or what answers for the IDs asked about. */
   nodes: unknown[] | ((ids: readonly string[]) => unknown[]) = [];
+  /** The open pull requests GitHub lists of every repository. */
+  pulls: unknown[] = [];
   /** What a repository was forked from, by its name. */
   readonly parents = new Map<string, string>();
   readonly #ownerType: "Organization" | "User";
@@ -132,6 +134,8 @@ export class Estate {
     const numbered = /^repos\/acme\/app\/(pulls|issues)\/(\d+)$/.exec(route);
     if (numbered !== null)
       return this.#numbered(numbered[1] === "issues", Number(numbered[2]));
+    if (/^repos\/[^/]+\/[^/]+\/pulls\?/.test(route))
+      return json(200, this.pulls);
     if (route === "user")
       return json(200, this.account, { "x-oauth-scopes": this.scopes });
     const parent = this.parents.get(route.replace(/^repos\//, ""));

@@ -2,12 +2,21 @@
 // repository or tracker team in this Hub's own store, end a binding, list who
 // serves what, and confirm an owner after a restore. An owner with a registry
 // keeps its bindings there, and no command here changes one.
+import type { TrackerBinding } from "../core/source-bindings/mode-record.ts";
 import { isRefusal, type Refusal } from "../core/source-bindings/refusals.ts";
 import { CONVENTION_REPOSITORY } from "../core/source-bindings/registry-location.ts";
 import type { SourceSubject } from "../core/source-bindings/subjects.ts";
-import { type SourceScope, UNCONFIRMED } from "../intake/index.ts";
+import {
+  ANOTHER_HUB,
+  type BindingPlace,
+  REGISTRY_REQUIRED,
+  type ScopeAnswer,
+  type SourceScope,
+  UNCONFIRMED,
+} from "../intake/index.ts";
 import type { RecoveredHubStorage } from "../storage/index.ts";
 import { RefusedCommand } from "./administration-input.ts";
+import { createRegistryMoves, type RegistryOf } from "./registry-moves.ts";
 import {
   configuredSubjects,
   inNamedRegistry,
@@ -32,11 +41,15 @@ export interface SourceBindingOptions {
     | "bindSource"
     | "removeSource"
     | "confirmSourceOwner"
+    | "storedHistories"
+    | "moveToRegistry"
+    | "moveFromRegistry"
   >;
   readonly instanceId: string;
   readonly scope: SourceScope;
   /** Whether GitHub shows a registry of the owner by the naming convention. */
   readonly keepsRegistry: (ownerId: string) => Promise<boolean | Refusal>;
+  readonly registryOf: RegistryOf;
   readonly onChange: () => void;
 }
 
@@ -72,6 +85,14 @@ export const confirmHint = (owner: string) =>
 const unseenRegistry = ({ owner }: NamedSource) =>
   `GitHub showed no registry of ${owner}. It says the same of one that this Hub's token cannot see. If ${owner} has a registry, name it in the configuration: it then decides instead of this binding`;
 
+/** What an operator does about an owner whose registry is not named any more. */
+export const registryHint = (owner: string) =>
+  `the bindings of ${owner} are in its registry. Name it in registries again, or move them back with: main.js bind-source <configuration> from-registry ${owner}`;
+
+/** What an operator does about a source in which another Hub was seen. */
+export const anotherHubHint = (owner: string, otherHub = "another Hub") =>
+  `${otherHub} opened a pull request there. Two Hubs may be working on the same issues. Stop one of them, or end its binding. If this one stays, run: main.js bind-source <configuration> confirm ${owner}`;
+
 export const bindHint = (source: string) =>
   `Run: main.js bind-source <configuration> bind ${source}`;
 
@@ -82,15 +103,27 @@ export const unconfirmedOwners = (
 ): readonly string[] => [
   ...new Set(
     namedSources(config)
-      .filter(
-        ({ subject }) =>
+      .filter(({ subject }) => {
+        const stored = storage.storedSource(
+          subject,
+          storage.fence.recoveryEpoch,
+        );
+        return (
           !inNamedRegistry(config, subject) &&
-          storage.storedSource(subject, storage.fence.recoveryEpoch)
-            ?.confirmed === false,
-      )
+          stored?.confirmed === false &&
+          !stored.inRegistry
+        );
+      })
       .map(({ owner }) => owner),
   ),
 ];
+
+/** What the running Hub knows of one source's binding. */
+export interface KnownBinding {
+  readonly isBound: boolean;
+  readonly authorityGeneration: number;
+  readonly trackerBinding?: TrackerBinding;
+}
 
 export function createSourceBindingCommands(options: SourceBindingOptions) {
   const { config, storage, instanceId, scope, onChange } = options;
@@ -98,8 +131,12 @@ export function createSourceBindingCommands(options: SourceBindingOptions) {
   const stored = ({ subject }: NamedSource) =>
     storage.storedSource(subject, storage.fence.recoveryEpoch);
 
-  /** A configured source whose binding may be in the store. */
-  function sourceOf(name: string): NamedSource {
+  function requireStoreAnswers(named: NamedSource) {
+    if (stored(named)?.inRegistry)
+      throw new RefusedCommand(REGISTRY_REQUIRED, registryHint(named.owner));
+  }
+
+  function configured(name: string): NamedSource {
     const wanted = name.toLowerCase();
     const found = sources.find(({ source }) => source.toLowerCase() === wanted);
     if (!found)
@@ -107,11 +144,18 @@ export function createSourceBindingCommands(options: SourceBindingOptions) {
         "not-found",
         "the configuration names no such repository or team",
       );
+    return found;
+  }
+
+  /** A configured source whose binding may be in the store. */
+  function sourceOf(name: string): NamedSource {
+    const found = configured(name);
     if (inNamedRegistry(config, found.subject))
       throw new RefusedCommand(
         "registry-in-use",
         `the configuration names a registry for ${found.owner}, so its bindings are changed there`,
       );
+    requireStoreAnswers(found);
     return found;
   }
 
@@ -136,7 +180,12 @@ export function createSourceBindingCommands(options: SourceBindingOptions) {
   const REFUSED: Readonly<
     Record<string, (named: NamedSource) => readonly [string, string]>
   > = {
-    "person-required": ({ owner }) => [UNCONFIRMED, confirmHint(owner)],
+    "person-required": (named) => {
+      const otherHub = stored(named)?.otherHub;
+      return otherHub
+        ? [ANOTHER_HUB, anotherHubHint(named.owner, otherHub)]
+        : [UNCONFIRMED, confirmHint(named.owner)];
+    },
     "stale-revision": ({ source }) => [
       "target-changed",
       `${source} was bound for another repository than the configuration maps it to now. Remove the binding, then bind it again`,
@@ -148,13 +197,23 @@ export function createSourceBindingCommands(options: SourceBindingOptions) {
     ],
   };
 
+  /** What a store that takes in a registry's versions refuses by the same code. */
+  const DISAGREES: typeof REFUSED = {
+    ...REFUSED,
+    "stale-revision": ({ owner }) => [
+      "registry-disagrees",
+      `the registry holds another history of a source of ${owner}. Nothing was changed`,
+    ],
+  };
+
   async function decided(
     named: NamedSource,
     decision: ReturnType<RecoveredHubStorage["bindSource"]>,
+    refused = REFUSED,
   ) {
     const outcome = await decision;
     if (outcome.ok) return onChange();
-    const [code, reason] = REFUSED[outcome.code]?.(named) ?? [
+    const [code, reason] = refused[outcome.code]?.(named) ?? [
       outcome.code,
       "the Hub could not record this now",
     ];
@@ -170,7 +229,36 @@ export function createSourceBindingCommands(options: SourceBindingOptions) {
     };
   };
 
+  /** Where the answer about a source is written. */
+  function placeOf(named: NamedSource, answer: ScopeAnswer): BindingPlace {
+    if ("bindings" in answer && answer.bindings) return answer.bindings;
+    if (inNamedRegistry(config, named.subject)) return "registry";
+    return answer.kind === "unavailable" && !stored(named) ? "registry" : "hub";
+  }
+
+  const stateOf = (answer: ScopeAnswer) => {
+    if (answer.kind === "outside") return "not-bound";
+    return answer.kind === "served" ? answer.kind : answer.cause;
+  };
+
+  /** One line of `list`. */
+  function listed(named: NamedSource, answer: ScopeAnswer) {
+    const isStopped =
+      answer.kind === "unavailable" && answer.cause === ANOTHER_HUB;
+    return {
+      source: named.source,
+      state: stateOf(answer),
+      bindings: placeOf(named, answer),
+      ...(isStopped ? { otherHub: stored(named)?.otherHub } : {}),
+    };
+  }
+
   return {
+    ...createRegistryMoves({
+      ...options,
+      sources,
+      decided: (named, decision) => decided(named, decision, DISAGREES),
+    }),
     async bind(name: string, actor: string) {
       const named = sourceOf(name);
       const isFirst = !stored(named);
@@ -200,45 +288,55 @@ export function createSourceBindingCommands(options: SourceBindingOptions) {
       );
       return now(named);
     },
+    /** Who may work one source, and at which generation, wherever that is
+     * written. */
+    async read(name: string): Promise<KnownBinding> {
+      const named = configured(name);
+      const answer = await scope.check(named.subject);
+      if (answer.kind === "unavailable")
+        throw new RefusedCommand(
+          answer.cause,
+          `nobody can say now which Hub works ${named.source}. See bind-source <configuration> list`,
+        );
+      // The store's record also shows a team that waits because it is mapped to
+      // another repository now. Of a registry only the answer is known here.
+      const kept = inNamedRegistry(config, named.subject)
+        ? undefined
+        : stored(named)?.record;
+      const known = kept ?? (answer.kind === "served" ? answer : undefined);
+      return {
+        isBound: kept ? kept.mode === "managed" : answer.kind === "served",
+        authorityGeneration: known?.authorityGeneration ?? 0,
+        ...(known?.trackerBinding
+          ? { trackerBinding: known.trackerBinding }
+          : {}),
+      };
+    },
     /** Who serves each configured source now, and where that is written. */
     list: () =>
       Promise.all(
-        sources.map(async (named) => {
-          const answer = await scope.check(named.subject);
-          return {
-            source: named.source,
-            state:
-              answer.kind === "outside"
-                ? "not-bound"
-                : answer.kind === "served"
-                  ? answer.kind
-                  : answer.cause,
-            bindings:
-              ("bindings" in answer && answer.bindings) ||
-              (inNamedRegistry(config, named.subject) ||
-              (answer.kind === "unavailable" && !stored(named))
-                ? "registry"
-                : "hub"),
-          };
-        }),
+        sources.map(async (named) =>
+          listed(named, await scope.check(named.subject)),
+        ),
       ),
     async confirm(owner: string, actor: string) {
       const wanted = owner.toLowerCase();
-      const held = sources.filter(
-        (named) =>
-          named.owner.toLowerCase() === wanted &&
-          !inNamedRegistry(config, named.subject) &&
-          stored(named),
-      );
+      // While a registry is named, the store's bindings still need the word of the
+      // operator before they can go there. The registry decides all the same.
+      const held = sources.filter((named) => {
+        const known = named.owner.toLowerCase() === wanted && stored(named);
+        return (
+          known && !(known.inRegistry && inNamedRegistry(config, named.subject))
+        );
+      });
       const [first] = held;
       if (!first)
         throw new RefusedCommand(
           "not-found",
           "this Hub keeps no bindings of such an owner",
         );
-      // An owner is confirmed once, and its other sources change nothing.
-      for (const named of held)
-        await decided(named, storage.confirmSourceOwner(named.subject, actor));
+      requireStoreAnswers(first);
+      await decided(first, storage.confirmSourceOwner(first.subject, actor));
       return {
         owner: first.owner,
         sources: held

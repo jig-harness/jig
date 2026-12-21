@@ -42,21 +42,36 @@ const MODEL_FAMILIES: Readonly<Record<string, RuntimeFamilies>> = {
       { alias: "haiku", model: "claude-haiku-5-5", tier: "scout" },
       { alias: "sonnet", model: "claude-sonnet-5-5", tier: "execution" },
       { alias: "opus", model: "claude-opus-5-5", tier: "strategic" },
-      { alias: "fable", model: "claude-fable-5-1", tier: "judgment" },
+      {
+        alias: "fable",
+        model: "claude-fable-5-2",
+        legacyModels: ["claude-fable-5-1"],
+        tier: "judgment",
+      },
     ],
   },
   codex: {
     takesAlias: false,
     families: [
       { alias: "luna", model: "gpt-6-luna", tier: "scout" },
-      { alias: "terra", model: "gpt-5.6-terra", tier: "execution" },
+      {
+        alias: "terra",
+        model: "gpt-6.1-terra",
+        legacyModels: ["gpt-5.6-terra"],
+        tier: "execution",
+      },
       {
         alias: "sol",
         model: "gpt-6.2-sol",
         legacyModels: ["gpt-6.1-sol"],
         tier: "strategic",
       },
-      { alias: "astra", model: "gpt-6-astra", tier: "judgment" },
+      {
+        alias: "astra",
+        model: "gpt-6.3-astra",
+        legacyModels: ["gpt-6-astra"],
+        tier: "judgment",
+      },
     ],
   },
 };
