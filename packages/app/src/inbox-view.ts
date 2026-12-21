@@ -39,7 +39,7 @@ const UNCOVERED_QUESTIONS =
 const PARTIAL_EMPTY = "Unknown while source coverage is partial.";
 const INBOX_TRUNCATED = "inbox:truncated";
 const TRUNCATED_NOTICE =
-  "Showing the first 200 waiting items by priority. Open Work or Merge to see additional lower-priority items.";
+  "Showing the first 200 waiting items by priority. Additional lower-priority items are not shown here.";
 
 type Group = {
   readonly id: "answers" | "actions" | "outcomes";
@@ -123,6 +123,46 @@ function byTime(a: ViewerInboxItem, b: ViewerInboxItem): number {
   );
 }
 
+function buildGroups(
+  questions: readonly Entry[],
+  actions: readonly Entry[],
+  outcomes: readonly Entry[],
+  degraded: boolean,
+  truncated: boolean,
+  asks: boolean,
+): readonly Group[] {
+  const answersGroup: Group = {
+    id: "answers",
+    title: "Needs your answer",
+    sign: "question",
+    entries: questions,
+    known: asks && !degraded,
+    empty: degraded
+      ? PARTIAL_EMPTY
+      : asks
+        ? "No open requests in this view."
+        : UNCOVERED_QUESTIONS,
+  };
+  const actionsGroup: Group = {
+    id: "actions",
+    title: "Needs your action",
+    sign: "warning",
+    entries: actions,
+    known: !degraded && !truncated,
+    ...(actions.length === 0 && degraded ? { empty: PARTIAL_EMPTY } : {}),
+  };
+  const outcomesGroup: Group = {
+    id: "outcomes",
+    title: "Recent outcomes",
+    sign: "clock",
+    entries: outcomes,
+    empty: "Answers you send from this page appear here.",
+  };
+  return actions.length > 0 && questions.length === 0
+    ? [actionsGroup, answersGroup, outcomesGroup]
+    : [answersGroup, actionsGroup, outcomesGroup];
+}
+
 export class InboxView {
   readonly root = h("section", "list-column inbox-list");
   readonly detail = h("aside", "work-detail");
@@ -198,44 +238,20 @@ export class InboxView {
       : [...outcomes, ...questions, ...actions];
     const find = (inboxId: string | undefined) =>
       entries.find(({ item }) => item.inboxId === inboxId);
-    if (!find(this.#first))
-      this.#first = (
-        actionsFirst
-          ? (actions[0] ?? questions[0])
-          : (questions[0] ?? actions[0])
-      )?.item.inboxId;
+    const lead = actionsFirst
+      ? (actions[0] ?? questions[0])
+      : (questions[0] ?? actions[0]);
+    if (!find(this.#first)) this.#first = lead?.item.inboxId;
     const shown = selected ?? (opensFirst ? this.#first : undefined);
-    const answersGroup: Group = {
-      id: "answers",
-      title: "Needs your answer",
-      sign: "question",
-      entries: questions,
-      known: this.#asks && !degraded,
-      empty: degraded
-        ? PARTIAL_EMPTY
-        : this.#asks
-          ? "No open requests in this view."
-          : UNCOVERED_QUESTIONS,
-    };
-    const actionsGroup: Group = {
-      id: "actions",
-      title: "Needs your action",
-      sign: "warning",
-      entries: actions,
-      known: !degraded && !truncated,
-      ...(actions.length === 0 && degraded ? { empty: PARTIAL_EMPTY } : {}),
-    };
-    const outcomesGroup: Group = {
-      id: "outcomes",
-      title: "Recent outcomes",
-      sign: "clock",
-      entries: outcomes,
-      empty: "Answers you send from this page appear here.",
-    };
     this.#renderList(
-      actionsFirst
-        ? [actionsGroup, answersGroup, outcomesGroup]
-        : [answersGroup, actionsGroup, outcomesGroup],
+      buildGroups(
+        questions,
+        actions,
+        outcomes,
+        degraded,
+        truncated,
+        this.#asks,
+      ),
       shown,
     );
     this.#renderCard(find(shown), shown, selected !== undefined);

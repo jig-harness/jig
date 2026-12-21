@@ -68,24 +68,38 @@ export function titleOf({ decision, summary }: ViewerInboxItem): string {
   return decision?.framing.call.question ?? summary;
 }
 
+function escalatedKind(inboxId: string, summary: string): string {
+  if (inboxId.startsWith("merge-escalation:")) return "Unknown merge";
+  return summary.startsWith("Agent launch ")
+    ? "Unknown launch"
+    : "Unknown write";
+}
+
+function exhaustedKind(inboxId: string): string {
+  if (inboxId.startsWith("round:")) return "Repair handed off";
+  return inboxId.startsWith("followup:")
+    ? "Follow-up handed off"
+    : "Attempts spent";
+}
+
 function kindOf({
   decision,
   category,
   inboxId,
   summary,
 }: ViewerInboxItem): string {
-  if (category === "needs-decision")
-    return words(decision?.framing.class ?? "Decision");
-  if (category === "escalated-effect") {
-    if (inboxId.startsWith("merge-escalation:")) return "Unknown merge";
-    if (summary.startsWith("Agent launch ")) return "Unknown launch";
-    return "Unknown write";
+  switch (category) {
+    case "needs-decision":
+      return words(decision?.framing.class ?? "Decision");
+    case "escalated-effect":
+      return escalatedKind(inboxId, summary);
+    case "review-ready":
+      return "Needs approval";
+    case "merge-ready":
+      return "Ready to merge";
+    case "budget-exhausted":
+      return exhaustedKind(inboxId);
   }
-  if (category === "review-ready") return "Needs approval";
-  if (category === "merge-ready") return "Ready to merge";
-  if (inboxId.startsWith("round:")) return "Repair handed off";
-  if (inboxId.startsWith("followup:")) return "Follow-up handed off";
-  return "Attempts spent";
 }
 
 /** Plain-language next step for Inbox items that are not structured questions. */

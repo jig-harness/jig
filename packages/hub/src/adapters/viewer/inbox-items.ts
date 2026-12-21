@@ -67,6 +67,12 @@ function itemName({ workId, item }: WorkItem): string {
   return parts.length ? parts.join(" · ") : workId;
 }
 
+const EFFECT_KIND_LABELS: Readonly<Record<string, string>> = {
+  "git.push": "Branch push",
+  "pr.merge": "Pull request merge",
+  launch: "Agent launch",
+};
+
 const FORGE_WRITE_LABELS: Readonly<Record<string, string>> = {
   "pr-open": "Draft pull request",
   "reply-thread": "Review reply",
@@ -81,15 +87,14 @@ const TRACKER_WRITE_LABELS: Readonly<Record<string, string>> = {
   "label-set": "Issue label update",
 };
 
+const targetAction = (target: EffectTarget): string =>
+  "action" in target && typeof target.action === "string" ? target.action : "";
+
 /** Plain-language description of what write had an unknown outcome. */
 function effectWriteLabel(effectKind: string, target: EffectTarget): string {
-  if (effectKind === "git.push") return "Branch push";
-  if (effectKind === "pr.merge") return "Pull request merge";
-  if (effectKind === "launch") return "Agent launch";
-  const action =
-    "action" in target && typeof target.action === "string"
-      ? target.action
-      : "";
+  const direct = EFFECT_KIND_LABELS[effectKind];
+  if (direct) return direct;
+  const action = targetAction(target);
   if (effectKind === "forge.write")
     return FORGE_WRITE_LABELS[action] ?? "GitHub write";
   if (effectKind === "tracker.write")
@@ -112,6 +117,159 @@ export const inboxItemHash = (item: ViewerInboxItem): string =>
 export const inboxStampOf = (items: readonly ViewerInboxItem[]): string =>
   createHash("sha256").update(JSON.stringify(items)).digest("base64url");
 
+type DescribedEffect = NonNullable<ReturnType<InboxStorage["describedEffect"]>>;
+
+function effectVisible(
+  access: ViewerAccess,
+  described: DescribedEffect | undefined,
+): described is DescribedEffect {
+  if (described?.state !== "escalated") return false;
+  return (
+    access.visibleHostIds.includes(described.hostId) ||
+    (described.hostRevoked && access.fleetScope === "all")
+  );
+}
+
+function publicationEntry(
+  work: WorkItem,
+  repoId: string,
+  hostVisible: boolean,
+  nowMs: number,
+): RankedItem | undefined {
+  const publication = work.attempt?.publication;
+  if (
+    !work.open ||
+    !hostVisible ||
+    !awaitsApproval(work, nowMs) ||
+    publication?.state !== "waiting"
+  )
+    return undefined;
+  const inboxId = inboxSubjectId("publication", publication.approvalId);
+  return {
+    rank: 1,
+    item: {
+      inboxId,
+      workId: work.workId,
+      repoId,
+      occurrenceId: inboxId,
+      category: "review-ready",
+      summary: clipSummary(publicationSummary(work)),
+      createdAtMs: Math.max(0, publication.askedAtMs ?? work.changedAtMs),
+    },
+  };
+}
+
+function roundEntry(work: WorkItem, repoId: string): RankedItem | undefined {
+  if (!work.open || work.repair?.decision.kind !== "person") return undefined;
+  const { reason } = work.repair.decision;
+  const attemptNo = work.attempt?.number ?? 0;
+  const inboxId = inboxSubjectId(
+    "round",
+    `${work.workId}:${attemptNo}:${reason}`,
+  );
+  const text =
+    reason === "no-progress"
+      ? `Two repair rounds made no progress: ${itemName(work)}`
+      : `Repair limit reached — needs a person: ${itemName(work)}`;
+  return {
+    rank: 2,
+    item: {
+      inboxId,
+      workId: work.workId,
+      repoId,
+      occurrenceId: inboxId,
+      category: "budget-exhausted",
+      summary: clipSummary(text),
+      createdAtMs: Math.max(0, work.changedAtMs),
+    },
+  };
+}
+
+function followupEntry(work: WorkItem, repoId: string): RankedItem | undefined {
+  if (work.item.kind !== "pull" || work.settled?.followup !== "person")
+    return undefined;
+  const attemptNo = work.attempt?.number ?? 0;
+  const inboxId = inboxSubjectId("followup", `${work.workId}:${attemptNo}`);
+  return {
+    rank: 2,
+    item: {
+      inboxId,
+      workId: work.workId,
+      repoId,
+      occurrenceId: inboxId,
+      category: "budget-exhausted",
+      summary: clipSummary(`Follow-up needs a person: ${itemName(work)}`),
+      createdAtMs: Math.max(0, work.changedAtMs),
+    },
+  };
+}
+
+function mergeReadyEntry(
+  work: WorkItem,
+  repoId: string,
+  nowMs: number,
+  escalatedMerges: ReadonlySet<string>,
+): RankedItem | undefined {
+  if (
+    !work.open ||
+    !isOpenPull(work.item) ||
+    escalatedMerges.has(work.workId) ||
+    readinessOf(work, nowMs) !== "ready"
+  )
+    return undefined;
+  const ref = work.item.headSha ?? String(work.item.evidenceRevision);
+  const inboxId = inboxSubjectId("merge-ready", `${work.workId}:${ref}`);
+  return {
+    rank: 3,
+    item: {
+      inboxId,
+      workId: work.workId,
+      repoId,
+      occurrenceId: inboxId,
+      category: "merge-ready",
+      summary: clipSummary(`Ready to merge: ${itemName(work)}`),
+      createdAtMs: Math.max(
+        0,
+        work.pullJudgment?.checkedAtMs ?? work.changedAtMs,
+      ),
+    },
+  };
+}
+
+function exhaustedEntry(
+  work: WorkItem,
+  repoId: string,
+  hostVisible: boolean,
+): RankedItem | undefined {
+  const { attempt } = work;
+  const eligible =
+    work.open &&
+    work.item.kind === "issue" &&
+    work.controls.length === 0 &&
+    attempt !== undefined &&
+    attempt.terminal !== null &&
+    work.settled === undefined &&
+    work.order?.remaining === 0 &&
+    !(hostVisible && isPublished(work));
+  if (!eligible) return undefined;
+  const inboxId = inboxSubjectId(
+    "exhausted",
+    `${work.workId}:${attempt.number}`,
+  );
+  return {
+    rank: 4,
+    item: {
+      inboxId,
+      workId: work.workId,
+      repoId,
+      occurrenceId: inboxId,
+      category: "budget-exhausted",
+      summary: clipSummary(`No attempts remain: ${itemName(work)}`),
+      createdAtMs: Math.max(0, work.changedAtMs),
+    },
+  };
+}
+
 export function createInboxItems({
   storage,
   repositories,
@@ -125,25 +283,26 @@ export function createInboxItems({
   const repoOf = (work: WorkItem) =>
     repoNames.get(work.item.repositoryId ?? "");
 
+  function loadWork(
+    works: Map<string, WorkItem | undefined>,
+    repositoryIds: readonly string[],
+    workId: string,
+  ): WorkItem | undefined {
+    if (!works.has(workId))
+      works.set(workId, storage.workItem(workId, repositoryIds));
+    return works.get(workId);
+  }
+
   function escalatedEffectEntries(
     access: ViewerAccess,
     repositoryIds: readonly string[],
     works: Map<string, WorkItem | undefined>,
   ): RankedItem[] {
-    const load = (workId: string) => {
-      if (!works.has(workId))
-        works.set(workId, storage.workItem(workId, repositoryIds));
-      return works.get(workId);
-    };
     const entries: RankedItem[] = [];
     for (const reservationId of storage.escalatedEffects()) {
       const described = storage.describedEffect(reservationId);
-      const hostVisible =
-        described !== undefined &&
-        (access.visibleHostIds.includes(described.hostId) ||
-          (described.hostRevoked && access.fleetScope === "all"));
-      if (described?.state !== "escalated" || !hostVisible) continue;
-      const work = load(described.workId);
+      if (!effectVisible(access, described)) continue;
+      const work = loadWork(works, repositoryIds, described.workId);
       const repoId = work && repoOf(work);
       if (!work || !repoId) continue;
       const inboxId = inboxSubjectId("effect", reservationId);
@@ -173,15 +332,10 @@ export function createInboxItems({
     repositoryIds: readonly string[],
     works: Map<string, WorkItem | undefined>,
   ): { readonly entries: RankedItem[]; readonly pullIds: ReadonlySet<string> } {
-    const load = (workId: string) => {
-      if (!works.has(workId))
-        works.set(workId, storage.workItem(workId, repositoryIds));
-      return works.get(workId);
-    };
     const entries: RankedItem[] = [];
     const pullIds = new Set<string>();
     for (const stored of storage.needsPersonMergeWishes()) {
-      const work = load(stored.pullId);
+      const work = loadWork(works, repositoryIds, stored.pullId);
       const repoId = work && repoOf(work);
       if (!work || !repoId) continue;
       pullIds.add(stored.pullId);
@@ -212,140 +366,16 @@ export function createInboxItems({
     nowMs: number,
     escalatedMerges: ReadonlySet<string>,
   ): RankedItem[] {
-    const entries: RankedItem[] = [];
     const { attempt } = work;
     const hostVisible =
       attempt !== undefined && access.visibleHostIds.includes(attempt.hostId);
-
-    // 1. Publications waiting for approval (host-visible viewers only).
-    if (
-      work.open &&
-      hostVisible &&
-      awaitsApproval(work, nowMs) &&
-      attempt?.publication?.state === "waiting"
-    ) {
-      const inboxId = inboxSubjectId(
-        "publication",
-        attempt.publication.approvalId,
-      );
-      entries.push({
-        rank: 1,
-        item: {
-          inboxId,
-          workId: work.workId,
-          repoId,
-          occurrenceId: inboxId,
-          category: "review-ready",
-          summary: clipSummary(publicationSummary(work)),
-          createdAtMs: Math.max(
-            0,
-            attempt.publication.askedAtMs ?? work.changedAtMs,
-          ),
-        },
-      });
-    }
-
-    // 2a. Repair rounds handed to a person.
-    if (work.open && work.repair?.decision.kind === "person") {
-      const { reason } = work.repair.decision;
-      const attemptNo = attempt?.number ?? 0;
-      const inboxId = inboxSubjectId(
-        "round",
-        `${work.workId}:${attemptNo}:${reason}`,
-      );
-      const text =
-        reason === "no-progress"
-          ? `Two repair rounds made no progress: ${itemName(work)}`
-          : `Repair limit reached — needs a person: ${itemName(work)}`;
-      entries.push({
-        rank: 2,
-        item: {
-          inboxId,
-          workId: work.workId,
-          repoId,
-          occurrenceId: inboxId,
-          category: "budget-exhausted",
-          summary: clipSummary(text),
-          createdAtMs: Math.max(0, work.changedAtMs),
-        },
-      });
-    }
-
-    // 2b. Follow-ups handed to a person (bound to the merged PR so each
-    // merge appears once even if the issue already closed).
-    if (work.item.kind === "pull" && work.settled?.followup === "person") {
-      const attemptNo = attempt?.number ?? 0;
-      const inboxId = inboxSubjectId("followup", `${work.workId}:${attemptNo}`);
-      entries.push({
-        rank: 2,
-        item: {
-          inboxId,
-          workId: work.workId,
-          repoId,
-          occurrenceId: inboxId,
-          category: "budget-exhausted",
-          summary: clipSummary(`Follow-up needs a person: ${itemName(work)}`),
-          createdAtMs: Math.max(0, work.changedAtMs),
-        },
-      });
-    }
-
-    // 3. Pull requests ready to merge.
-    if (
-      work.open &&
-      isOpenPull(work.item) &&
-      !escalatedMerges.has(work.workId) &&
-      readinessOf(work, nowMs) === "ready"
-    ) {
-      const ref = work.item.headSha ?? String(work.item.evidenceRevision);
-      const inboxId = inboxSubjectId("merge-ready", `${work.workId}:${ref}`);
-      entries.push({
-        rank: 3,
-        item: {
-          inboxId,
-          workId: work.workId,
-          repoId,
-          occurrenceId: inboxId,
-          category: "merge-ready",
-          summary: clipSummary(`Ready to merge: ${itemName(work)}`),
-          createdAtMs: Math.max(
-            0,
-            work.pullJudgment?.checkedAtMs ?? work.changedAtMs,
-          ),
-        },
-      });
-    }
-
-    // 4. Exhausted open issues (the rest).
-    if (
-      work.open &&
-      work.item.kind === "issue" &&
-      work.controls.length === 0 &&
-      attempt !== undefined &&
-      attempt.terminal !== null &&
-      work.settled === undefined &&
-      work.order?.remaining === 0 &&
-      !(hostVisible && isPublished(work))
-    ) {
-      const inboxId = inboxSubjectId(
-        "exhausted",
-        `${work.workId}:${attempt.number}`,
-      );
-      entries.push({
-        rank: 4,
-        item: {
-          inboxId,
-          workId: work.workId,
-          repoId,
-          occurrenceId: inboxId,
-          category: "budget-exhausted",
-          summary: clipSummary(`No attempts remain: ${itemName(work)}`),
-          createdAtMs: Math.max(0, work.changedAtMs),
-        },
-      });
-    }
-
-    return entries;
+    return [
+      publicationEntry(work, repoId, hostVisible, nowMs),
+      roundEntry(work, repoId),
+      followupEntry(work, repoId),
+      mergeReadyEntry(work, repoId, nowMs, escalatedMerges),
+      exhaustedEntry(work, repoId, hostVisible),
+    ].filter((entry): entry is RankedItem => entry !== undefined);
   }
 
   return {
