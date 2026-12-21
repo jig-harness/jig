@@ -212,6 +212,30 @@ describe.skipIf(skipsIsolation("dependencies"))("an attempt's worktree", () => {
   );
 
   test(
+    "names only the hosts refused to the step that failed",
+    async () => {
+      const { root, workspace } = await worktree("steps", { left: "1.0.0" });
+      const setup = {
+        ...DERIVED,
+        commands: ["bun install --frozen-lockfile || true", "exit 3"],
+      };
+      const failure = await prepareWorkspace(root, workspace, setup, never, {
+        programs,
+      }).then(
+        () => "",
+        (error: unknown) =>
+          error instanceof Error ? error.message : String(error),
+      );
+      expect(failure).toStartWith(
+        'Setup command 2 of 2, "exit 3", failed with exit code 3',
+      );
+      expect(failure).not.toContain(`127.0.0.1:${registry.port}`);
+      expect(failure).not.toContain("refused");
+    },
+    SLOW,
+  );
+
+  test(
     "is refused when its lockfile is stale",
     async () => {
       const { root, workspace } = await worktree(

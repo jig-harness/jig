@@ -133,8 +133,11 @@ export async function openRegistryGateway(registries: readonly string[]) {
   await once(server, "listening");
   return {
     path,
-    get refused(): readonly string[] {
-      return [...denied];
+    /** What was refused since the last call, which starts the count anew. */
+    takeRefused(): readonly string[] {
+      const taken = [...denied];
+      denied.clear();
+      return taken;
     },
     [Symbol.dispose]() {
       server.close();

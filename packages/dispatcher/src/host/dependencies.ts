@@ -10,6 +10,7 @@ import { spawn } from "node:child_process";
 import { chmodSync, lstatSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
+import { isRegistry } from "./config.ts";
 import { ProgramFailed } from "./process.ts";
 import {
   MALFORMED_REQUEST,
@@ -179,10 +180,16 @@ async function openWay(registries: readonly string[]) {
 /** Note any hosts the registry gateway refused, for a failed setup step. */
 function refusedRegistriesNote(refused: readonly string[]): string {
   if (refused.length === 0) return "";
-  const hasHost = refused.some((entry) => entry !== MALFORMED_REQUEST);
-  const hint = hasHost
-    ? " (allowed hosts can be added under registries in host.json)"
-    : "";
+  const hosts = refused.filter((entry) => entry !== MALFORMED_REQUEST);
+  const unnamable = hosts.filter((host) => !isRegistry(host));
+  const notes = [];
+  if (unnamable.length < hosts.length)
+    notes.push("allowed hosts can be added under registries in host.json");
+  if (unnamable.length > 0)
+    notes.push(
+      `registries in host.json are host names in lower case, so they cannot allow ${unnamable.join(", ")}`,
+    );
+  const hint = notes.length > 0 ? ` (${notes.join("; ")})` : "";
   return `; the registry gateway refused ${refused.join(", ")}${hint}`;
 }
 
@@ -231,6 +238,8 @@ export async function prepareWorkspace(
         isolated(command, workspace, home, gateway.path, programs),
         ended,
       );
+      // Only what this step asked for: an earlier one may have got past a 403.
+      const refused = gateway.takeRefused();
       if (signal.aborted) throw new ProgramFailed(`${name} was stopped`);
       if (late.aborted)
         throw new ProgramFailed(
@@ -239,7 +248,7 @@ export async function prepareWorkspace(
             code,
             said,
             programs,
-            refused: gateway.refused,
+            refused,
             timedOutMinutes: setup.minutes,
           }),
         );
@@ -250,7 +259,7 @@ export async function prepareWorkspace(
           code,
           said,
           programs,
-          refused: gateway.refused,
+          refused,
         }),
       );
     }

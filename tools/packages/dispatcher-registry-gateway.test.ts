@@ -96,7 +96,7 @@ describe("registry gateway", () => {
     const result = await tunnelEcho(gateway.path, allowed, "hello-registry");
     expect(result.statusLine).toBe("HTTP/1.1 200 Connection Established");
     expect(result.echoed).toBe("hello-registry");
-    expect(gateway.refused).toEqual([]);
+    expect(gateway.takeRefused()).toEqual([]);
   });
 
   test("records refused unlisted host:port pairs once each, up to a small cap", async () => {
@@ -126,13 +126,14 @@ describe("registry gateway", () => {
       await sendRaw(gateway.path, `CONNECT [::1]:443 HTTP/1.1${HEAD_END}`),
     ).toBe("HTTP/1.1 403 Forbidden");
 
-    expect(gateway.refused).toEqual([
+    const refused = gateway.takeRefused();
+    expect(refused).toEqual([
       "unlisted.example:443",
       "files.example:8443",
       "[::1]:443",
     ]);
     // Header values are never kept.
-    expect(gateway.refused.join(" ")).not.toContain("dXNlcjpzZWNyZXQ");
+    expect(refused.join(" ")).not.toContain("dXNlcjpzZWNyZXQ");
 
     // Additional distinct hosts stop once the cap is reached.
     for (let i = 1; i <= 12; i += 1) {
@@ -143,7 +144,26 @@ describe("registry gateway", () => {
         ),
       ).toBe("HTTP/1.1 403 Forbidden");
     }
-    expect(gateway.refused.length).toBe(8);
+    expect(gateway.takeRefused().length).toBe(8);
+  });
+
+  test("each take holds only what was refused since the one before it", async () => {
+    using gateway = await openRegistryGateway([]);
+    for (let i = 1; i <= 8; i += 1)
+      await sendRaw(
+        gateway.path,
+        `CONNECT earlier-${i}.example:443 HTTP/1.1${HEAD_END}`,
+      );
+    expect(gateway.takeRefused().length).toBe(8);
+
+    expect(
+      await sendRaw(
+        gateway.path,
+        `CONNECT later.example:443 HTTP/1.1${HEAD_END}`,
+      ),
+    ).toBe("HTTP/1.1 403 Forbidden");
+    expect(gateway.takeRefused()).toEqual(["later.example:443"]);
+    expect(gateway.takeRefused()).toEqual([]);
   });
 
   test("records malformed requests without leaking paths, credentials, queries, or text", async () => {
@@ -165,6 +185,7 @@ describe("registry gateway", () => {
       `CONNECT  secret.example:443 HTTP/1.1${HEAD_END}`,
       `CONNECT secret.example:443 HTTP/1.0${HEAD_END}`,
       `CONNECT secret.example:443 HTTP/1.1\r\nX-Pad: ${"a".repeat(9 * 1024)}`,
+      `CONNECT secret.example:443 HTTP/1.1\n${HEAD_END}`,
     ];
 
     for (const payload of malformed) {
@@ -173,13 +194,6 @@ describe("registry gateway", () => {
       );
     }
 
-    expect(gateway.refused).toEqual(["a malformed request"]);
-    const joined = gateway.refused.join(" ");
-    expect(joined).not.toContain("/private");
-    expect(joined).not.toContain("user:password@");
-    expect(joined).not.toContain("topsecret");
-    expect(joined).not.toContain("secret.example");
-
     // Repeated malformed requests deduplicate to one slot, leaving room for real hosts.
     expect(
       await sendRaw(
@@ -187,10 +201,13 @@ describe("registry gateway", () => {
         `CONNECT archive.example:443 HTTP/1.1${HEAD_END}`,
       ),
     ).toBe("HTTP/1.1 403 Forbidden");
-    expect(gateway.refused).toEqual([
-      "a malformed request",
-      "archive.example:443",
-    ]);
+    const refused = gateway.takeRefused();
+    expect(refused).toEqual(["a malformed request", "archive.example:443"]);
+    const joined = refused.join(" ");
+    expect(joined).not.toContain("/private");
+    expect(joined).not.toContain("user:password@");
+    expect(joined).not.toContain("topsecret");
+    expect(joined).not.toContain("secret.example");
   });
 
   test("failed setup diagnostic names refused hosts and points to registries in host.json", async () => {
@@ -201,13 +218,14 @@ describe("registry gateway", () => {
         `CONNECT archive.example:443 HTTP/1.1${HEAD_END}`,
       ),
     ).toBe("HTTP/1.1 403 Forbidden");
+    const refused = gateway.takeRefused();
 
     const message = setupFailureMessage({
       name: "The dependencies were not installed: bun",
       code: 1,
       said: "error: 403 Forbidden",
       programs: ["/usr/local/bin", "/usr/bin"],
-      refused: gateway.refused,
+      refused,
     });
     expect(message).toContain("archive.example:443");
     expect(message).toContain("registries");
@@ -219,7 +237,7 @@ describe("registry gateway", () => {
       code: null,
       said: "retrying",
       programs: ["/usr/local/bin", "/usr/bin"],
-      refused: gateway.refused,
+      refused,
       timedOutMinutes: 5,
     });
     expect(timedOut).toContain("archive.example:443");
@@ -247,12 +265,32 @@ describe("registry gateway", () => {
       code: 1,
       said: "error: 403",
       programs: ["/usr/local/bin", "/usr/bin"],
-      refused: gateway.refused,
+      refused: gateway.takeRefused(),
     });
     expect(message).toContain("a malformed request");
     expect(message).not.toContain("/private/file.tgz");
     expect(message).not.toContain("user:password@");
     expect(message).not.toContain("secret.example");
+  });
+
+  test("failed setup diagnostic says which refused hosts host.json cannot name", () => {
+    const message = (refused: readonly string[]) =>
+      setupFailureMessage({
+        name: "The dependencies were not installed: bun",
+        code: 1,
+        said: "",
+        programs: ["/usr/local/bin", "/usr/bin"],
+        refused,
+      });
+    expect(message(["[::1]:443", "Registry.Example:443"])).toBe(
+      "The dependencies were not installed: bun failed with exit code 1; the registry gateway refused [::1]:443, Registry.Example:443 (registries in host.json are host names in lower case, so they cannot allow [::1]:443, Registry.Example:443)",
+    );
+    expect(message(["files.example:8443", "[::1]:443"])).toBe(
+      "The dependencies were not installed: bun failed with exit code 1; the registry gateway refused files.example:8443, [::1]:443 (allowed hosts can be added under registries in host.json; registries in host.json are host names in lower case, so they cannot allow [::1]:443)",
+    );
+    expect(message(["a malformed request"])).toBe(
+      "The dependencies were not installed: bun failed with exit code 1; the registry gateway refused a malformed request",
+    );
   });
 
   test("failed setup diagnostic is unchanged when nothing was refused", () => {
