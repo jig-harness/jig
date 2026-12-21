@@ -5,7 +5,16 @@ import type {
   PageInfo,
   ViewerRowUpdate,
 } from "@jig/protocol/contract";
-import { button, choice, h, link, paint, words } from "./dom.ts";
+import {
+  button,
+  choice,
+  h,
+  link,
+  nameMenu,
+  paint,
+  setChoices,
+  words,
+} from "./dom.ts";
 import type { EpicIssue } from "./epic-graph.ts";
 import { busiest, type Epic, epicsOf, type Step } from "./epic-progress.ts";
 import { age, duration, loadKnown, reported } from "./health-model.ts";
@@ -184,7 +193,7 @@ function waitItems({ waits, partialWaits }: Epic): HTMLElement[] {
 
 function picker(label: string): HTMLSelectElement {
   const node = h("select");
-  node.setAttribute("aria-label", label);
+  nameMenu(node, label);
   return node;
 }
 
@@ -193,7 +202,10 @@ function offer(menu: HTMLSelectElement, epics: readonly Epic[], chosen = "") {
   const key = JSON.stringify(epics.map(({ id, name }) => [id, name]));
   if (menu.dataset.key !== key) {
     menu.dataset.key = key;
-    menu.replaceChildren(...epics.map(({ id, name }) => choice(id, name)));
+    setChoices(
+      menu,
+      epics.map(({ id, name }) => choice(id, name)),
+    );
   }
   if (menu.value !== chosen) menu.value = chosen;
 }

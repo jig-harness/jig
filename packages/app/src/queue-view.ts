@@ -1,7 +1,15 @@
 // Scope: the Queue page: what waits to be picked up, and a local preview of
 // another order. The preview is this browser's alone and changes no pickup.
 import type { ViewerRowUpdate } from "@jig/protocol/contract";
-import { button, choice, h, link, replaceWithFocus } from "./dom.ts";
+import {
+  button,
+  choice,
+  h,
+  link,
+  nameMenu,
+  replaceWithFocus,
+  setChoices,
+} from "./dom.ts";
 import { age } from "./health-model.ts";
 import { icon } from "./icons.ts";
 import type { LiveState } from "./live-viewer.ts";
@@ -114,8 +122,8 @@ export class QueueView {
     this.#find.maxLength = 128;
     this.#find.placeholder = "Title or issue number";
     this.#find.setAttribute("aria-label", "Search queue");
-    this.#repo.setAttribute("aria-label", "Repository");
-    this.#order.setAttribute("aria-label", "Sort queue by");
+    nameMenu(this.#repo, "Repository");
+    nameMenu(this.#order, "Sort queue by");
     this.#order.append(...queueOrders.map((order) => choice(order)));
     this.#facets.setAttribute("role", "group");
     this.#facets.setAttribute("aria-label", "Show");
@@ -299,10 +307,10 @@ export class QueueView {
     if (this.#repo.dataset.key !== key) {
       const { value } = this.#repo;
       this.#repo.dataset.key = key;
-      this.#repo.replaceChildren(
+      setChoices(this.#repo, [
         choice("", "All repos"),
         ...repos.map((repo) => choice(repo)),
-      );
+      ]);
       this.#repo.value = repos.includes(value) ? value : "";
     }
     this.#repo.hidden = repos.length < 2;

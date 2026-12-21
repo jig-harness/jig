@@ -459,6 +459,30 @@ test("a Hub that is recovering is named as the reason a request fails", async ()
   expect(text).not.toContain("did not arrive");
 });
 
+test("the Hub token access menu follows the viewer's grant", async () => {
+  const { viewer, state, set } = await writesFixture();
+  const tokens = new CommandTokens(viewer);
+  const menu = tokens.root.querySelector<HTMLSelectElement>(
+    'select:has(option[value="read"])',
+  );
+  if (!menu) throw new Error("Access menu unavailable");
+  const authority = state.authority;
+  if (!authority) throw new Error("Viewer grant unavailable");
+  tokens.update(state);
+  menu.value = "operate";
+  tokens.update(
+    set({ authority: { ...authority, capabilities: ["work.read"] } }),
+  );
+  expect([...menu.options].map(({ value }) => value)).toEqual(["read"]);
+  expect(menu.value).toBe("read");
+  tokens.update(set({ authority }));
+  expect([...menu.options].map(({ value }) => value)).toEqual([
+    "read",
+    "operate",
+  ]);
+  tokens.dispose();
+});
+
 test("a Hub token lost in transit is found and revoked, never issued again", async () => {
   const fixture = await writesFixture();
   const { viewer } = fixture;
