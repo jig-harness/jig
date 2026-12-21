@@ -81,6 +81,11 @@ function collectSubdirTemplates(
   return found;
 }
 
+/** Whether a link or submodule at `rel` stands where a template, its folder or the folder above it belongs. */
+const inTemplatePlace = (rel: string, lower: string): boolean =>
+  /^pull_request_template(\.(md|txt))?$/.test(lower) ||
+  (PR_TEMPLATE_DIRS as readonly string[]).includes(rel);
+
 function collectDirTemplates(
   dir: string,
   entries: readonly TemplateDirEntry[],
@@ -88,23 +93,15 @@ function collectDirTemplates(
   onRefused?: OnRefused,
 ): string[] {
   const found: string[] = [];
-  for (const entry of [...entries].sort(byCodeUnit)) {
-    const lower = entry.name.toLowerCase();
-    const rel = dir === "" ? entry.name : `${dir}/${entry.name}`;
-    if (entry.kind === "other") {
-      if (
-        /^pull_request_template(\.(md|txt))?$/.test(lower) ||
-        (PR_TEMPLATE_DIRS as readonly string[]).includes(rel)
-      )
-        onRefused?.(refusedEntry(rel));
-    } else if (
-      lower === "pull_request_template.md" ||
-      lower === "pull_request_template.txt"
-    ) {
-      if (entry.kind === "file") found.push(rel);
-    } else if (lower === "pull_request_template" && entry.kind === "dir") {
+  for (const { name, kind } of [...entries].sort(byCodeUnit)) {
+    const lower = name.toLowerCase();
+    const rel = dir === "" ? name : `${dir}/${name}`;
+    if (kind === "other" && inTemplatePlace(rel, lower))
+      onRefused?.(refusedEntry(rel));
+    else if (kind === "file" && /^pull_request_template\.(md|txt)$/.test(lower))
+      found.push(rel);
+    else if (kind === "dir" && lower === "pull_request_template")
       found.push(...collectSubdirTemplates(rel, listDir(rel), onRefused));
-    }
   }
   return found;
 }
