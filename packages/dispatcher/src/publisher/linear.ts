@@ -11,7 +11,11 @@ import type {
   LinearSettings,
   LinearTeamSettings,
 } from "./linear-settings.ts";
-import { PublicationProblem, Unanswered } from "./problem.ts";
+import {
+  LinearRateLimited,
+  PublicationProblem,
+  Unanswered,
+} from "./problem.ts";
 import type { Written } from "./tracker.ts";
 
 type SnapshotTracker = NonNullable<WorkerSnapshotFile["tracker"]>;
@@ -391,8 +395,16 @@ async function readBoundedText(response: Response): Promise<string> {
   return Buffer.concat(chunks).toString("utf8");
 }
 
-function parseGraphqlReply(status: number, raw: string) {
-  if (status >= 500 || status === 429 || status === 408)
+function retryAfter(headers: Headers): number | undefined {
+  const value = headers.get("Retry-After");
+  if (value === null || !/^\d+$/.test(value)) return undefined;
+  const ms = Number(value) * 1_000;
+  return Number.isSafeInteger(ms) ? ms : undefined;
+}
+
+function parseGraphqlReply(response: Response, raw: string) {
+  const { status, headers } = response;
+  if (status >= 500 || status === 408)
     throw new Unanswered(`Linear answered ${status}`);
   const rawJson: unknown = raw ? JSON.parse(raw) : {};
   const parsed = obj(rawJson);
@@ -401,6 +413,19 @@ function parseGraphqlReply(status: number, raw: string) {
     typeof parsed.data === "object" && parsed.data !== null
       ? obj(parsed.data)
       : undefined;
+  const rateErrors = Array.isArray(parsed.errors)
+    ? parsed.errors.map((error) => obj(obj(error).extensions).code)
+    : [];
+  if (rateErrors.includes("RATELIMITED")) {
+    // Linear documents 400 as the former status for the same rate refusal.
+    if (
+      (status === 200 || status === 400) &&
+      (parsed.data === undefined || parsed.data === null) &&
+      rateErrors.every((code) => code === "RATELIMITED")
+    )
+      throw new LinearRateLimited(retryAfter(headers));
+    throw new Unanswered("Linear mutation answer included other results");
+  }
   return { status, ...(data ? { data } : {}), hasErrors };
 }
 
@@ -409,6 +434,7 @@ export function linearClient(
   endpoint: string,
   token: () => string,
 ) {
+  let rateHoldUntil = 0;
   async function graphql(
     query: string,
     variables: Record<string, unknown>,
@@ -418,6 +444,8 @@ export function linearClient(
     readonly data?: Json;
     readonly hasErrors: boolean;
   }> {
+    const remaining = rateHoldUntil - performance.now();
+    if (remaining > 0) throw new LinearRateLimited(remaining);
     const auth = linearAuthHeader(token());
     const timeout = AbortSignal.timeout(limits?.timeoutMs ?? DEADLINE_MS);
     const signal = limits?.signal
@@ -436,9 +464,21 @@ export function linearClient(
         redirect: "manual",
         signal,
       });
-      const raw = await readBoundedText(response);
-      return parseGraphqlReply(response.status, raw);
+      // Status alone proves refusal, even if the body is missing or damaged.
+      if (response.status === 429) {
+        void response.body?.cancel().catch(() => undefined);
+        throw new LinearRateLimited(retryAfter(response.headers));
+      }
+      return parseGraphqlReply(response, await readBoundedText(response));
     } catch (error) {
+      if (
+        error instanceof LinearRateLimited &&
+        error.retryAfterMs !== undefined
+      )
+        rateHoldUntil = Math.max(
+          rateHoldUntil,
+          performance.now() + error.retryAfterMs,
+        );
       if (error instanceof Unanswered) throw error;
       throw new Unanswered("Linear did not answer");
     }
@@ -565,6 +605,7 @@ export function linearClient(
   async function resolveAssigneeDetails(
     read: ReadLinearIssue,
     configured: string,
+    signal?: AbortSignal,
   ): Promise<{ readonly id: string; readonly displayName: string }> {
     if (configured === "viewer") {
       if (!read.viewerId)
@@ -577,7 +618,11 @@ export function linearClient(
         displayName: read.viewerDisplayName || read.viewerId,
       };
     }
-    const answer = await graphql(HOST_USER_QUERY, { id: configured });
+    const answer = await graphql(
+      HOST_USER_QUERY,
+      { id: configured },
+      signal && { signal },
+    );
     if (answer.status !== 200 || answer.hasErrors || !answer.data)
       throw new PublicationProblem(
         "person",
@@ -618,7 +663,12 @@ export function linearClient(
     variables: Record<string, unknown>,
     field: "issueUpdate" | "commentCreate",
     nested: "issue" | "comment",
+    signal?: AbortSignal,
   ): Promise<Written> {
+    if (signal?.aborted)
+      throw new ProgramFailed("Stopped before the Linear write");
+    // A stop waits for the answer: a write cut off under way may have happened,
+    // and only a person could settle it.
     const answer = await graphql(query, variables);
     if (answer.status >= 400 && answer.status < 500 && answer.status !== 408)
       return { refused: answer.status };
@@ -686,8 +736,12 @@ export function linearClient(
       itemId: string,
       targetState: string,
       refusal?: (read: ReadLinearIssue) => string | undefined,
+      signal?: AbortSignal,
     ): Promise<Written> {
-      const read = await readIssue(teamId, itemId, { openOnly: false });
+      const read = await readIssue(teamId, itemId, {
+        openOnly: false,
+        ...(signal && { signal }),
+      });
       const reason = refusal?.(read);
       if (reason) throw new ProgramFailed(reason);
       const target = resolveLinearState(read.teamStates, targetState);
@@ -697,6 +751,7 @@ export function linearClient(
         { id: itemId, stateId: target.id },
         "issueUpdate",
         "issue",
+        signal,
       );
     },
 
@@ -704,9 +759,13 @@ export function linearClient(
       teamId: string,
       itemId: string,
       configured: string,
+      signal?: AbortSignal,
     ): Promise<{ readonly id: string; readonly displayName: string }> {
-      const read = await readIssue(teamId, itemId, { openOnly: false });
-      return await resolveAssigneeDetails(read, configured);
+      const read = await readIssue(teamId, itemId, {
+        openOnly: false,
+        ...(signal && { signal }),
+      });
+      return await resolveAssigneeDetails(read, configured, signal);
     },
 
     async observeAssign(
@@ -725,17 +784,22 @@ export function linearClient(
       itemId: string,
       configured: string,
       refusal?: (read: ReadLinearIssue) => string | undefined,
+      signal?: AbortSignal,
     ): Promise<Written> {
-      const read = await readIssue(teamId, itemId, { openOnly: false });
+      const read = await readIssue(teamId, itemId, {
+        openOnly: false,
+        ...(signal && { signal }),
+      });
       const reason = refusal?.(read);
       if (reason) throw new ProgramFailed(reason);
-      const target = await resolveAssigneeDetails(read, configured);
+      const target = await resolveAssigneeDetails(read, configured, signal);
       if (read.assigneeId === target.id) return { revision: read.updatedAtMs };
       return await mutate(
         ASSIGN_MUTATION,
         { id: itemId, assigneeId: target.id },
         "issueUpdate",
         "issue",
+        signal,
       );
     },
 

@@ -15,8 +15,8 @@ import { executionDetails, type Finished } from "./finished.ts";
 import {
   type Answer,
   type CancelReason,
-  CLEANUP_MS,
-  type Delivery,
+  answerOrHalt,
+  type Halt,
   type HarnessSession,
   incompatibility,
   type Order,
@@ -43,8 +43,10 @@ import {
   readOpenIssue,
   readOpenIssueWithLabels,
 } from "./issue.ts";
-import { keepLease, type KeptLease, pause } from "./lease.ts";
+import { LinearClaimDeferred, retryLinearClaim } from "./linear-claim.ts";
+import { keepLease, type KeptLease, pause, untilAnswered } from "./lease.ts";
 import { type Group, openGroup, ProgramFailed, ToolFailed } from "./process.ts";
+import { LinearRateLimited } from "../publisher/problem.ts";
 import { PROCEDURES, roundOf, roundReader } from "./round.ts";
 import { tierOf } from "./pickup-tier.ts";
 import { launchSelection, routedLaunch } from "./attempt-route.ts";
@@ -144,12 +146,6 @@ export interface LaunchLedger {
   recover(): Promise<unknown>;
 }
 
-/** What ends an attempt before its answer, and the first reason it was given. */
-interface Halt {
-  readonly signal: AbortSignal;
-  readonly stop: (reason: CancelReason) => void;
-}
-
 export interface HostPorts {
   readonly mergeTick?: (signal: AbortSignal) => Promise<void>;
   readonly publicationApproved?: (
@@ -209,20 +205,6 @@ export interface Taken {
   readonly renewNow: () => void;
   /** Settles once its lease is given back. */
   readonly ended: Promise<void>;
-}
-
-/** Ask until the hub answers or `signal` ends. */
-async function untilAnswered<T>(
-  ask: () => Promise<T>,
-  signal: AbortSignal,
-): Promise<T> {
-  for (;;)
-    try {
-      return await ask();
-    } catch (error) {
-      if (!mayAnswerLater(error) || signal.aborted) throw error;
-      await pause(RETRY_MS, signal);
-    }
 }
 
 /** Whether the work is an issue of Linear and not of GitHub. */
@@ -756,32 +738,6 @@ export function hostAttempts(
     return undefined;
   }
 
-  /** Run the order to its answer, or cancel it when the attempt must stop. */
-  async function answerOrHalt(
-    session: HarnessSession,
-    order: Order,
-    refresh: () => Promise<Delivery>,
-    { signal, stop }: Halt,
-  ): Promise<Answer> {
-    const { promise: halted, resolve } = Promise.withResolvers<Answer>();
-    const cancel = () => {
-      session.cancel(order.payload, signal.reason as CancelReason, clock.now());
-      // A cancelled harness answers nothing more. Its end is waited for.
-      resolve({ kind: "ended" });
-    };
-    signal.addEventListener("abort", cancel, { once: true });
-    // The harness keeps the deadline itself. This is for one that does not.
-    const leftMs =
-      order.payload.execution.deadlineAtMs - clock.now() + CLEANUP_MS;
-    const late = setTimeout(() => stop("deadline"), leftMs);
-    try {
-      return await Promise.race([session.run(order, refresh), halted]);
-    } finally {
-      clearTimeout(late);
-      signal.removeEventListener("abort", cancel);
-    }
-  }
-
   /** Launch on a runner that can still work when its turn in the ledger comes,
    * and on another one when it cannot. */
   async function launchWhenReady(
@@ -796,13 +752,23 @@ export function hostAttempts(
   ) {
     let sourceClaimed = false;
     while (!signal.aborted) {
-      const ready = await readyToLaunch(claimed, signal, async () => {
-        if (!sourceClaimed) {
-          await assignment.beforeRead?.(signal);
-          sourceClaimed = true;
-        }
-        return read(READ_MS);
-      });
+      const ready = await readyToLaunch(claimed, signal, () =>
+        retryLinearClaim(
+          {
+            grant: claimed.grant,
+            now: clock.now,
+            signal,
+            pauseFile: config.pauseFile,
+          },
+          async (retried) => {
+            if (retried || !sourceClaimed) {
+              await assignment.beforeRead?.(signal);
+              sourceClaimed = true;
+            }
+            return read(READ_MS);
+          },
+        ),
+      );
       if (!ready) return undefined;
       const runner = claimed.seat.runner();
       const signIn =
@@ -889,7 +855,7 @@ export function hostAttempts(
     const answer: Answer =
       mismatch || signal.aborted
         ? { kind: "ended" }
-        : await answerOrHalt(session, order, refresh, halt);
+        : await answerOrHalt(session, order, refresh, halt, clock.now);
     const exitCode = await session.end();
     const elapsedMs = clock.now() - beganAtMs;
     runners.learn(runner, answer);
@@ -957,6 +923,11 @@ export function hostAttempts(
           reason = await work(claimed, ledger, { signal, stop }, lease);
         } catch (error) {
           if (!(error instanceof ProgramFailed)) throw error;
+          if (error instanceof LinearClaimDeferred)
+            reason =
+              signal.reason === "work-stopped"
+                ? "stopped"
+                : "tracker-rate-limited";
           log("not-started", { workId: grant.workId, reason: error.message });
         } finally {
           shutdown.removeEventListener("abort", onShutdown);
@@ -990,6 +961,8 @@ export function hostAttempts(
       try {
         routing = await wishOf(offer);
       } catch (error) {
+        if (error instanceof LinearRateLimited)
+          return refuse(error.message, "refused-for-now");
         if (!(error instanceof ProgramFailed)) throw error;
         return refuse(error.message, unroutable(offer.workId, error));
       }

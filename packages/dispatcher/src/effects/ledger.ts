@@ -19,6 +19,7 @@ import {
   EnrollmentFailure,
   HubRefusal,
 } from "@jig/protocol/enrollment-failure";
+import { LinearRateLimited } from "../publisher/problem.ts";
 import type { EffectHub } from "./hub.ts";
 import {
   type AppliedProof,
@@ -143,9 +144,21 @@ const isIsolated = ({ target }: Effect, extra?: ReadonlySet<string>): boolean =>
   (extra?.has(target.model) === true ||
     ISOLATED_MODELS.some((pattern) => pattern.test(target.model)));
 
-/** A try that never reached the hand-over, for a reason that passes. */
-const costsNothing = ({ step, code }: EffectTry): boolean =>
-  step === "not-started" && PASSING.has(code ?? "");
+const LINEAR_RATE_LIMIT = "Linear rate limit";
+
+export const linearRateRefusal = (proof: object | null): boolean =>
+  proof !== null &&
+  "kind" in proof &&
+  proof.kind === "tracker-http-rejected" &&
+  "httpStatus" in proof &&
+  proof.httpStatus === 429 &&
+  "reason" in proof &&
+  proof.reason === LINEAR_RATE_LIMIT;
+
+/** A transient refusal does not spend the effect's retry budget. */
+const costsNothing = ({ step, code, proof }: EffectTry): boolean =>
+  (step === "not-started" && PASSING.has(code ?? "")) ||
+  (step === "refused" && linearRateRefusal(proof));
 
 /** Whether this is the exit of the very worker that the launch started. */
 const endsRun = (effect: EffectTry, proof: AppliedProof): boolean =>
@@ -647,9 +660,22 @@ export function effectLedger(options: LedgerOptions) {
         "applied" in result
           ? applied(spent, result.applied)
           : journal.move(spent, "refused", { proof: result.refused });
-    } catch {
-      // It may have happened. Ask the destination, and else the owner.
-      return outcome(await close(spent));
+    } catch (error) {
+      if (
+        !(error instanceof LinearRateLimited) ||
+        asked.effectKind !== "tracker.write"
+      ) {
+        // It may have happened. Ask the destination, and else the owner.
+        return outcome(await close(spent));
+      }
+      ended = journal.move(spent, "refused", {
+        proof: {
+          kind: "tracker-http-rejected",
+          httpStatus: 429,
+          refusedAtMs: now(),
+          reason: LINEAR_RATE_LIMIT,
+        },
+      });
     }
     return outcome(await close(ended));
   }
