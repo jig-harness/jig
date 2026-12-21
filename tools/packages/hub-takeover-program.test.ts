@@ -274,7 +274,7 @@ test.skipIf(isSkipped)(
         const { forge, review, tracker } = world;
         const theirs = forge.head(BRANCH);
         review.check("SUCCESS");
-        await serve(async () => {
+        const logs = await serve(async () => {
           // The first read says who opened it, and the next one reads it whole.
           await world.tell();
           await world.knows("author='update-bot'");
@@ -293,6 +293,12 @@ test.skipIf(isSkipped)(
           expect(tracker.issue(NUMBER).comments).toEqual(["It is there."]);
           expect(forge.pushes).toBe(1);
         });
+        expect(logs).toContainEqual(
+          expect.objectContaining({
+            event: "hub.pull-taken-over",
+            fields: { workId: PULL },
+          }),
+        );
       },
       ["update-bot[bot]"],
     );

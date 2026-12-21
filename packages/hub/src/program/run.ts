@@ -419,10 +419,7 @@ async function serve(
       logger.log({
         level: refused ? "warn" : "info",
         event: refused ? "hub.pull-not-taken-over" : "hub.pull-taken-over",
-        fields: {
-          workId,
-          ...(refused ? { reason: refused.code, detail: refused.message } : {}),
-        },
+        fields: { workId, ...(refused ? { code: refused.code } : {}) },
       }),
     onDefect: () =>
       logger.log({
@@ -539,12 +536,15 @@ export async function run(command: "start" | "provision", args: string[]) {
               "pickups",
               "rounds",
               "followups",
+              "adoptions",
               "lapses",
               "push",
             ],
           },
           listener: { labels: ["host", "webhooks", "feed", "auth"] },
         },
+        "hub.pull-taken-over": { workId: "identifier" },
+        "hub.pull-not-taken-over": { workId: "identifier", code: "identifier" },
         "hub.attempt-lapsed": {
           hostId: "identifier",
           attempt: "finite",

@@ -1390,7 +1390,7 @@ the login.
 
 The Hub reads the pull request once more before it takes it over, and the checks
 are those of the command. The log says `hub.pull-taken-over`, or
-`hub.pull-not-taken-over` with the reason when that changes. The reasons are
+`hub.pull-not-taken-over` with the reason as `code` when that changes. The codes are
 those of the table above, `held` when the issue behind it is held or stopped, and
 `no-work` or `other-author` when the last read shows that it needs nothing or
 that somebody else opened it. The Hub tries a refused one again after ten
