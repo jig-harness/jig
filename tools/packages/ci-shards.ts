@@ -246,14 +246,23 @@ function validateInstallStep(
   return installIdx;
 }
 
+function validateBoundaryStep(
+  steps: readonly WorkflowStep[],
+  problems: string[],
+): void {
+  const boundary = steps.find((s) => s.name === "Run package boundary checks");
+  if (boundary?.if !== `${EXPR_OPEN} matrix.shard == 'boundary' }}`)
+    problems.push("packages boundary step must run on the boundary shard");
+  if (boundary?.["continue-on-error"] !== undefined)
+    problems.push("packages boundary step must not set continue-on-error");
+  validateShell(boundary?.shell, "packages boundary step", problems);
+}
+
 function validatePostgresSetupStep(
   steps: readonly WorkflowStep[],
   problems: string[],
 ): number {
   const installIdx = validateInstallStep(steps, problems);
-  const boundary = steps.find((s) => s.name === "Run package boundary checks");
-  if (boundary)
-    validateShell(boundary.shell, "packages boundary step", problems);
   const pgIdx = steps.findIndex((s) => s.id === "hub-postgres");
   if (pgIdx < 0) {
     problems.push("packages job has no 'hub-postgres' step");
@@ -513,6 +522,7 @@ export function validateWorkflowShards(
     problems,
   );
   const steps = (pkg.steps ?? []).filter(isRecord);
+  validateBoundaryStep(steps, problems);
   const pgIdx = validatePostgresSetupStep(steps, problems);
   const byPhase = collectShardRunnerSteps(steps, problems);
   for (const phase of byPhase.keys()) {
