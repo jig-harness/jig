@@ -258,6 +258,30 @@ describe("no registry is a proof only to one who sees everything", () => {
     expect(await problem()).toBeUndefined();
   });
 
+  test("a hub's open pull request shows a binding that no registry has", async () => {
+    estate = new Estate({ ownerType: "User" });
+    const pull = (ref: string, id: number, body: string | null) => ({
+      body,
+      head: { ref, repo: { id } },
+    });
+    const mark = "Text.\n\n<!-- jig:hub hub-a -->";
+    // Only a branch the publisher names, in the repository itself, counts.
+    estate.pulls = [
+      pull("jig/issue-12-1", APP.id, null),
+      pull("jig/issue-12-1", 6006, mark),
+      pull("feature", APP.id, mark),
+    ];
+    expect(await problem()).toBeUndefined();
+    estate.pulls.push(
+      pull("jig/issue-12-2", APP.id, `<!-- jig:hub other -->\n${mark}`),
+    );
+    expect(await problem()).toContain("the hub hub-a opened a pull request");
+    estate.answers.set("repos/acme/app/pulls?state=open&per_page=100", () =>
+      Response.json({ message: "Forbidden" }, { status: 403 }),
+    );
+    expect(await problem()).toContain("open pull requests, which may show");
+  });
+
   test.each<[string, (seen: Estate) => void]>([
     ["a token without the repo scope", (seen) => (seen.scopes = "read:org")],
     ["a token that names no scopes", (seen) => (seen.scopes = "")],

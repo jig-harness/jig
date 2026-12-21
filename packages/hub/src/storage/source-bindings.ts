@@ -59,6 +59,12 @@ interface StoredOwner {
   readonly actor: string;
   /** The bindings went into a registry, which alone answers for them. */
   readonly inRegistry?: true;
+  /** By source, the other Hub that was seen at work there since `sinceMs`, when
+   * the operator last spoke for the owner. */
+  readonly otherHubs?: {
+    readonly sinceMs: number;
+    readonly seen: Readonly<Record<string, string>>;
+  };
 }
 
 /** What the store says of a source whose owner has its bindings here. */
@@ -69,6 +75,9 @@ export interface StoredSource {
   readonly record: ModeRecord | undefined;
   /** The owner's bindings are in a registry, so this store answers for none. */
   readonly inRegistry?: boolean;
+  /** Another Hub that was seen at work there. Nothing starts until the operator
+   * confirms the owner again. */
+  readonly otherHub?: string;
 }
 
 export interface SourceBindingChange {
@@ -126,20 +135,27 @@ const recordDigest = (record: ModeRecord): string =>
 const inEpoch = (stored: StoredOwner | undefined, epoch: number): boolean =>
   stored?.recoveryEpoch === epoch;
 
-/** Whether the store answers for the owner now. */
-const answersFor = (stored: StoredOwner | undefined, epoch: number): boolean =>
-  inEpoch(stored, epoch) && !stored?.inRegistry;
+const otherHubAt = (stored: StoredOwner | undefined, subject: SourceSubject) =>
+  stored?.otherHubs?.seen[subjectKey(subject)];
+
+/** Whether the store answers for the owner's source now. */
+const answersFor = (
+  stored: StoredOwner | undefined,
+  subject: SourceSubject,
+  epoch: number,
+): boolean =>
+  inEpoch(stored, epoch) && !stored?.inRegistry && !otherHubAt(stored, subject);
 
 /** Whether one of these repositories or teams may start nothing now, because
  * this store says so: its binding was removed, its owner is not confirmed since
- * a restore, or its binding went into a registry that the configuration does
- * not name. One that the store never bound is not judged. */
+ * a restore, another Hub was seen there, or its binding went into a registry
+ * that the configuration does not name. One that the store never bound is not judged. */
 function heldBack(db: Queries, ids: readonly string[], epoch: number) {
   return latestEvents<StoredBinding>(db, BINDING).some(
     ({ subject, record }) =>
       ids.includes(idOf(subject)) &&
       (!isBound(record) ||
-        !answersFor(readOwner(db, ownerOf(subject))?.record, epoch)),
+        !answersFor(readOwner(db, ownerOf(subject))?.record, subject, epoch)),
   );
 }
 
@@ -225,11 +241,13 @@ export function sourceBindingReads(read: Queries) {
     ): StoredSource | undefined =>
       readQuery(() => {
         const owner = readOwner(read, ownerOf(subject));
+        const otherHub = otherHubAt(owner?.record, subject);
         return (
           owner && {
             confirmed: inEpoch(owner.record, epoch),
             record: readBinding(read, subject),
             ...(owner.record.inRegistry ? { inRegistry: true } : {}),
+            ...(otherHub ? { otherHub } : {}),
           }
         );
       }),
@@ -249,7 +267,7 @@ export function sourceBindingOperations(
     subject: SourceSubject,
     actor: string,
     nowMs: number,
-    inRegistry = false,
+    more: Pick<StoredOwner, "inRegistry" | "otherHubs"> = {},
   ) {
     const owner = ownerOf(subject);
     const revision = (readOwner(db, owner)?.revision ?? 0) + 1;
@@ -258,7 +276,7 @@ export function sourceBindingOperations(
       owner,
       recoveryEpoch: epoch,
       actor,
-      ...(inRegistry ? { inRegistry } : {}),
+      ...more,
     } satisfies StoredOwner);
   }
 
@@ -314,7 +332,7 @@ export function sourceBindingOperations(
       const { subject, instanceId, actor } = input;
       return mutate("directory", [], (db) => {
         const owner = readOwner(db, ownerOf(subject));
-        if (owner && !answersFor(owner.record, epoch))
+        if (owner && !answersFor(owner.record, subject, epoch))
           return refuse("person-required");
         if (isBound(readBinding(db, subject))) return unchanged;
         const { nowMs } = decidedNow({ nowMs: 0 }, now);
@@ -344,6 +362,38 @@ export function sourceBindingOperations(
         return changed;
       });
     },
+    /** A pull request that another Hub opened stops the source, when it is from
+     * after the binding and after the operator last spoke for the owner. Who may
+     * edit a pull request can write such a mark, so it can stop a source and
+     * never start one. */
+    noteOtherHub({
+      subject,
+      instanceId,
+      openedAtMs,
+    }: {
+      readonly subject: SourceSubject;
+      readonly instanceId: string;
+      readonly openedAtMs: number;
+    }): Promise<Decision> {
+      return mutate("directory", [], (db) => {
+        const owner = readOwner(db, ownerOf(subject));
+        const binding = readBinding(db, subject);
+        if (!owner || !binding || !isBound(binding)) return unchanged;
+        if (!answersFor(owner.record, subject, epoch)) return unchanged;
+        const { sinceMs = owner.occurredAtMs, seen = {} } =
+          owner.record.otherHubs ?? {};
+        if (openedAtMs <= Math.max(sinceMs, binding.updatedAtMs))
+          return unchanged;
+        const { nowMs } = decidedNow({ nowMs: 0 }, now);
+        keepOwner(db, subject, owner.record.actor, nowMs, {
+          otherHubs: {
+            sinceMs,
+            seen: { ...seen, [subjectKey(subject)]: instanceId },
+          },
+        });
+        return changed;
+      });
+    },
     /** The operator says that no other Hub works for the source's owner. */
     confirmSourceOwner(
       subject: SourceSubject,
@@ -353,7 +403,8 @@ export function sourceBindingOperations(
         const owner = readOwner(db, ownerOf(subject));
         if (!owner) return refuse("not-found");
         if (owner.record.inRegistry) return refuse("person-required");
-        if (inEpoch(owner.record, epoch)) return unchanged;
+        if (inEpoch(owner.record, epoch) && !owner.record.otherHubs)
+          return unchanged;
         const { nowMs } = decidedNow({ nowMs: 0 }, now);
         keepOwner(db, subject, actor, nowMs);
         return changed;
@@ -367,11 +418,12 @@ export function sourceBindingOperations(
         const owner = readOwner(db, ownerOf(subject));
         if (!owner) return refuse("not-found");
         if (owner.record.inRegistry) return unchanged;
-        if (!inEpoch(owner.record, epoch)) return refuse("person-required");
+        if (!inEpoch(owner.record, epoch) || owner.record.otherHubs)
+          return refuse("person-required");
         const { nowMs } = decidedNow({ nowMs: 0 }, now);
         if (anyOpen(db, historiesOf(db, ownerOf(subject)), nowMs))
           return refuse("exclusive-target-conflict");
-        keepOwner(db, subject, actor, nowMs, true);
+        keepOwner(db, subject, actor, nowMs, { inRegistry: true });
         return changed;
       });
     },

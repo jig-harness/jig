@@ -13,6 +13,7 @@ import {
   ISSUE_PARTITION,
   LINEAR_PARTITION,
   REPO_ID,
+  repositorySubject,
   REPO_PARTITION,
   TEAM,
   WORKSPACE,
@@ -102,6 +103,37 @@ describe("a refreshed pull request", () => {
       undefined,
     );
     expect(reads.defects).toEqual([]);
+  });
+
+  test("passes on the Hub that opened it, from the publisher's own branch only", async () => {
+    using reads = await openReads();
+    const mark = "Says two.\n\n<!-- jig:hub hub-b -->";
+    const opened = {
+      createdAt: "2026-12-16T09:00:00Z",
+      headRefName: "jig/issue-12-1",
+      headRepository: { databaseId: REPO_ID },
+      body: `<!-- jig:hub named-by-an-agent -->\n${mark}`,
+    };
+    const markOf = async (overrides: object) => {
+      reads.marks.length = 0;
+      reads.answer("JigPull", () => pullAnswer({ ...opened, ...overrides }));
+      expect((await reads.github.read(PULL)).ok).toBe(true);
+      return reads.marks;
+    };
+    expect(await markOf({})).toEqual([
+      {
+        subject: repositorySubject(REPO_ID),
+        instanceId: "hub-b",
+        openedAtMs: Date.parse(opened.createdAt),
+      },
+    ]);
+    for (const other of [
+      { body: "Says two." },
+      { headRefName: "feature" },
+      { headRepository: { databaseId: 6006 } },
+      { headRepository: null },
+    ])
+      expect(await markOf(other)).toEqual([]);
   });
 
   test("keeps the forge's decision whatever its reviews say", async () => {

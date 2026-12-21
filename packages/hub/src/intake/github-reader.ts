@@ -1,7 +1,9 @@
 // Scope: the trusted GitHub reader (OP-SRC-03): pull requests, issues and the
 // checks of a commit, each bound to the repository's stable ID.
+import { hubOfPull } from "@jig/protocol/hub-mark";
 import { changedFiles, COMPARE_OPERATION } from "./github-changed-files.ts";
 import { ok } from "../core/outcome.ts";
+import type { SourceSubject } from "../core/source-bindings/subjects.ts";
 import { object } from "../server/wire.ts";
 import { repoPartition, trackerPartition } from "../storage/records.ts";
 import type {
@@ -84,6 +86,14 @@ export interface GithubReaderOptions extends GovernedSource {
   readonly repositories: readonly GithubRepository[];
   readonly comparisonFiles?: boolean;
   readonly tracksReadiness?: (repo: string, number: number) => boolean;
+  /** A pull request that carries the mark of a Hub, this one or another. */
+  readonly onHubMark?: (mark: HubMark) => Promise<void>;
+}
+
+export interface HubMark {
+  readonly subject: SourceSubject;
+  readonly instanceId: string;
+  readonly openedAtMs: number;
 }
 
 /** The most pages one item may take before its read counts as incomplete. */
@@ -188,6 +198,7 @@ interface Session {
   readonly repository: GithubRepository;
   readonly pages: PageReader;
   readonly comparisonFiles: boolean;
+  readonly markOf: (pull: Json) => Promise<void>;
 }
 
 const address = ({ owner, name }: GithubRepository) => ({ owner, name });
@@ -426,6 +437,7 @@ async function readPull(
       return page === 0
         ? ok(located.value)
         : pullReadFailure("source-moved", managed);
+    if (page === 0) await session.markOf(located.value.item);
     const found = read.compared(located.value);
     const broken = read.take(found);
     if (broken) return pullReadFailure(broken, managed);
@@ -716,11 +728,30 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
   const subject = ({ ownerId, repositoryId }: GithubRepository) =>
     ({ kind: "repository", forgeId, ownerId, repoId: repositoryId }) as const;
 
+  /** Pass on the mark of a pull request from a branch of the repository itself.
+   * A fork's branch shows only what a stranger wrote. */
+  async function markOf(repository: GithubRepository, pull: Json) {
+    const instanceId = hubOfPull(pull.headRefName, pull.body);
+    const openedAtMs = instantMs(pull.createdAt);
+    if (
+      instanceId !== undefined &&
+      openedAtMs !== undefined &&
+      stableId(object(pull.headRepository)?.databaseId) ===
+        repository.repositoryId
+    )
+      await options.onHubMark?.({
+        subject: subject(repository),
+        instanceId,
+        openedAtMs,
+      });
+  }
+
   const open = (repository: GithubRepository, signal?: AbortSignal) => ({
     forgeId,
     repository,
     pages: startRead(options, subject(repository), signal),
     comparisonFiles: options.comparisonFiles === true,
+    markOf: (pull: Json) => markOf(repository, pull),
   });
 
   const lastBase = new Map<string, ManagedBase>();

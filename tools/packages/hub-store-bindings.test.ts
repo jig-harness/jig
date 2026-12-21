@@ -176,6 +176,60 @@ for (const place of PLACES)
     expect(hub.restoreFrom(copy).found.inRegistry).toBe(true);
   }, 60_000);
 
+for (const place of PLACES)
+  test(`another Hub's pull request that a kill leaves ${place} stops the source once it is known`, () => {
+    using hub = installation();
+    const landed = place !== "unlogged";
+    hub.start("bind");
+    hub.start("other-hub", place);
+    expect(hub.start().found.otherHub).toBe(landed ? "hub-b" : undefined);
+    expect(hub.start("other-hub").now.otherHub).toBe("hub-b");
+    for (const action of ["bind", "to-registry"] as const)
+      expect(hub.start(action).outcome).toEqual({
+        ok: false,
+        code: "person-required",
+      });
+    hub.start("confirm", place);
+    expect(hub.start().found.otherHub).toBe(landed ? undefined : "hub-b");
+    expect(hub.start("confirm").now).toMatchObject({ confirmed: true });
+    expect(hub.records()).toHaveLength(1);
+  }, 60_000);
+
+test("only a pull request from after the binding and the last word of the operator counts", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const change = { subject: SUBJECT, instanceId: "hub", actor: "operator" };
+  const other = { ...SUBJECT, repoId: "1002" };
+  const boundAt = (subject: typeof SUBJECT) =>
+    hub.hub.storedSource(subject, hub.hub.fence.recoveryEpoch)?.record
+      ?.updatedAtMs ?? 0;
+  const seen = async (subject: typeof SUBJECT, openedAtMs: number) => {
+    await hub.hub.noteOtherHub({ subject, instanceId: "hub-b", openedAtMs });
+    return hub.hub.storedSource(subject, hub.hub.fence.recoveryEpoch)?.otherHub;
+  };
+  // This store does not bind it, so it says nothing of it.
+  expect(await seen(SUBJECT, Number.MAX_SAFE_INTEGER)).toBeUndefined();
+  await hub.hub.bindSource(change);
+  const first = boundAt(SUBJECT);
+  scratch.advance(60_000);
+  await hub.hub.bindSource({ ...change, subject: other });
+  const second = boundAt(other);
+  expect(second).toBeGreaterThan(first);
+
+  expect(await seen(SUBJECT, first)).toBeUndefined();
+  expect(await seen(other, first + 1)).toBeUndefined();
+  scratch.advance(60_000);
+  expect(await seen(other, second + 1)).toBe("hub-b");
+  // The one source stops, and the time that counts for the other one stays.
+  expect(await seen(SUBJECT, first)).toBeUndefined();
+  expect(await seen(SUBJECT, first + 1)).toBe("hub-b");
+  // The binding can be ended while it waits, and confirming ends the wait.
+  expect((await hub.hub.removeSource(change)).ok).toBe(true);
+  scratch.advance(60_000);
+  await hub.hub.confirmSourceOwner(SUBJECT, "operator");
+  expect(await seen(other, second + 1)).toBeUndefined();
+});
+
 test("a backup from before the first binding gets it from the log, and waits too", () => {
   using hub = installation();
   hub.start();

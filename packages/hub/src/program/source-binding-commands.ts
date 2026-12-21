@@ -6,6 +6,7 @@ import { isRefusal, type Refusal } from "../core/source-bindings/refusals.ts";
 import { CONVENTION_REPOSITORY } from "../core/source-bindings/registry-location.ts";
 import type { SourceSubject } from "../core/source-bindings/subjects.ts";
 import {
+  ANOTHER_HUB,
   REGISTRY_REQUIRED,
   type SourceScope,
   UNCONFIRMED,
@@ -84,6 +85,10 @@ const unseenRegistry = ({ owner }: NamedSource) =>
 export const registryHint = (owner: string) =>
   `the bindings of ${owner} are in its registry. Name it in registries again, or move them back with: main.js bind-source <configuration> from-registry ${owner}`;
 
+/** What an operator does about a source in which another Hub was seen. */
+export const anotherHubHint = (owner: string, otherHub = "another Hub") =>
+  `${otherHub} opened a pull request there. Two Hubs may be working on the same issues. Stop one of them, or end its binding. If this one stays, run: main.js bind-source <configuration> confirm ${owner}`;
+
 export const bindHint = (source: string) =>
   `Run: main.js bind-source <configuration> bind ${source}`;
 
@@ -159,7 +164,12 @@ export function createSourceBindingCommands(options: SourceBindingOptions) {
   const REFUSED: Readonly<
     Record<string, (named: NamedSource) => readonly [string, string]>
   > = {
-    "person-required": ({ owner }) => [UNCONFIRMED, confirmHint(owner)],
+    "person-required": (named) => {
+      const otherHub = stored(named)?.otherHub;
+      return otherHub
+        ? [ANOTHER_HUB, anotherHubHint(named.owner, otherHub)]
+        : [UNCONFIRMED, confirmHint(named.owner)];
+    },
     "not-found": ({ source }) => ["not-bound", `${source} is not bound here`],
     "exclusive-target-conflict": ({ source }) => [
       "work-open",
@@ -219,6 +229,7 @@ export function createSourceBindingCommands(options: SourceBindingOptions) {
       Promise.all(
         sources.map(async (named) => {
           const answer = await scope.check(named.subject);
+          const otherHub = stored(named)?.otherHub;
           return {
             source: named.source,
             state:
@@ -233,6 +244,9 @@ export function createSourceBindingCommands(options: SourceBindingOptions) {
               (answer.kind === "unavailable" && !stored(named))
                 ? "registry"
                 : "hub"),
+            ...(otherHub && !inNamedRegistry(config, named.subject)
+              ? { otherHub }
+              : {}),
           };
         }),
       ),

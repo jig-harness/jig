@@ -4,7 +4,11 @@
 
 import { ACTOR, pullQuery } from "@jig/protocol/merge-readiness";
 
-export const PULL_QUERY = pullQuery("JigPull");
+/** The branch and the text say which Hub opened the pull request. */
+export const PULL_QUERY = pullQuery(
+  "JigPull",
+  "createdAt headRefName headRepository { databaseId } body",
+);
 export { PULL_READINESS_QUERY } from "@jig/protocol/merge-readiness";
 
 export const PULL_COMPARISON_QUERY = `query JigPullComparison($owner: String!, $name: String!, $number: Int!) {

@@ -40,7 +40,10 @@ import {
   createBindingScope,
   createBoundScope,
   createStoreScope,
+  ANOTHER_HUB,
   createGithubReader,
+  type HubMark,
+  subjectPartition,
   createInventoryScanner,
   createIssueLister,
   createPullLister,
@@ -407,6 +410,18 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
       requestId: randomUUID,
     };
   };
+  /** Another Hub's pull request stops a source that only this store binds. */
+  async function noteHub(mark: HubMark) {
+    if (mark.instanceId === instanceId || inNamedRegistry(config, mark.subject))
+      return;
+    const noted = await storage.noteOtherHub(mark);
+    if (!noted.ok || !noted.changed) return;
+    onDefect({
+      stage: "scope",
+      partition: subjectPartition(mark.subject),
+      cause: ANOTHER_HUB,
+    });
+  }
   const { github, linear } = config;
   const githubReader =
     github &&
@@ -427,6 +442,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
             comparisonFiles: true,
             tracksReadiness: (repo, number) =>
               storage.tracksPullReadiness(repo, number),
+            onHubMark: noteHub,
           }),
         ]),
       ),

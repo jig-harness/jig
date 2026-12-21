@@ -128,13 +128,14 @@ export function latestEvent<T>(
   family: EventFamily,
   entity: string,
 ) {
-  const row = first<{ revision: bigint; body: string }>(
+  const row = first<{ revision: bigint; occurred_ms: bigint; body: string }>(
     tx,
-    sql`SELECT revision,body FROM event_record WHERE p='directory' AND family=${family}
+    sql`SELECT revision,occurred_ms,body FROM event_record WHERE p='directory' AND family=${family}
       AND entity=${entity} ORDER BY revision DESC LIMIT 1`,
   );
   return (
     row && {
+      occurredAtMs: storedInteger(row.occurred_ms, "event_record.occurred_ms"),
       revision: storedInteger(row.revision, "event_record.revision", 1),
       record: storedBody<T>(row.body, family),
     }

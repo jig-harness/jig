@@ -69,7 +69,7 @@ test("an attempt becomes one branch and one draft pull request", async () => {
       number: 41,
       title: "Say two",
       body: expect.stringMatching(
-        /^It says two now\.\n\n<!-- jig:publication [a-f0-9]{32} -->$/,
+        /^It says two now\.\n\n<!-- jig:publication [a-f0-9]{32} -->\n<!-- jig:hub [\w.-]+ -->$/,
       ),
       draft: true,
       head: BRANCH,

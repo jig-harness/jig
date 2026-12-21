@@ -28,7 +28,8 @@ export type Action =
   | "remove"
   | "confirm"
   | "to-registry"
-  | "from-registry";
+  | "from-registry"
+  | "other-hub";
 
 /** What a registry holds in which the one binding was ended and made again
  * after the store's last version. */
@@ -102,6 +103,12 @@ async function live(
     bind: () => hub.bindSource(change),
     remove: () => hub.removeSource(change),
     confirm: () => hub.confirmSourceOwner(SUBJECT, change.actor),
+    "other-hub": () =>
+      hub.noteOtherHub({
+        subject: SUBJECT,
+        instanceId: "hub-b",
+        openedAtMs: Number.MAX_SAFE_INTEGER,
+      }),
     "to-registry": () => hub.moveToRegistry(SUBJECT, change.actor),
     "from-registry": async () =>
       hub.moveFromRegistry(

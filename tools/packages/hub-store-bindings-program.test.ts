@@ -5,7 +5,7 @@ import { expect, test } from "bun:test";
 import { copyFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
-import { replied } from "./hub-intake-fixture.ts";
+import { replied, REPO_ID } from "./hub-intake-fixture.ts";
 import { type Program, withProgram } from "./hub-program-install.ts";
 import { sendRequest } from "./hub-server-wire.ts";
 import {
@@ -217,6 +217,62 @@ test("one command binds a repository without a registry, a restart keeps it, and
       expect(JSON.stringify([restored, logs])).not.toContain(credential);
   });
 }, 120_000);
+
+test("another Hub's pull request stops the repository until the operator confirms", async () => {
+  await withProgram(async (program) => {
+    const { cwd, config, clock, run, serve, enrollment } = program;
+    await using apis = await openSources(config.instanceId);
+    apis.state.rest = absent;
+    const overrides = { sources: withoutRegistry(cwd), ...logIn(config) };
+    run("provision", overrides);
+    clock.set(-HOLD_MS);
+    const served = { source: REPO, state: "served", bindings: "hub" };
+    const logs = await serve(
+      async ({ host, webhooks }) => {
+        clock.set(0);
+        const { administer } = enrollment(host, REPO);
+        const bindSource = (args: string[], code?: number) =>
+          administer(["bind-source", ...args], code);
+        await bindSource(["bind", REPO]);
+        apis.state.pull = {
+          createdAt: new Date(clock.now() + 60_000).toISOString(),
+          headRefName: "jig/issue-12-1",
+          headRepository: { databaseId: REPO_ID },
+          body: "Says two.\n\n<!-- jig:hub hub-b -->",
+        };
+        expect(await deliver(webhooks, "github", pullDelivery())).toMatchObject(
+          { status: 202 },
+        );
+        let [seen] = await bindSource(["list"]);
+        for (
+          let looks = 0;
+          looks < 100 && seen.state === "served";
+          looks += 1
+        ) {
+          await Bun.sleep(100);
+          [seen] = await bindSource(["list"]);
+        }
+        expect(seen).toEqual({
+          ...served,
+          state: "another-hub",
+          otherHub: "hub-b",
+        });
+
+        const refused = await administer(["dispatch", `${REPO}#12`], 1);
+        expect(refused).toStartWith("another-hub: ");
+        expect(refused).toContain("confirm example-owner");
+        expect(await bindSource(["bind", REPO], 1)).toStartWith(
+          "another-hub: hub-b opened a pull request there.",
+        );
+        clock.set(120_000);
+        await bindSource(["confirm", "example-owner"]);
+        expect((await bindSource(["list"]))[0]).toEqual(served);
+      },
+      { ...apis.start, overrides },
+    );
+    expect(JSON.stringify(logs)).toContain("another-hub");
+  });
+}, 60_000);
 
 test("a registry that is named, or that the owner keeps, is never passed over for the store", async () => {
   await withProgram(async (program) => {

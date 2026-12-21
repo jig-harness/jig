@@ -22,6 +22,7 @@ export {
   configuredSource,
   createBoundScope,
 } from "./bound-scope.ts";
+export { subjectPartition } from "./targets.ts";
 export {
   type ScheduleOptions,
   type SourceSchedule,
@@ -34,6 +35,7 @@ export {
   type ScopeAnswer,
   type SourceScope,
   type StoredScope,
+  ANOTHER_HUB,
   REGISTRY_REQUIRED,
   UNCONFIRMED,
 } from "./scope.ts";
@@ -48,6 +50,7 @@ export {
   createGithubReader,
   type GithubReader,
   type GithubReaderOptions,
+  type HubMark,
   type GithubRepository,
   type ManagedBase,
 } from "./github-reader.ts";

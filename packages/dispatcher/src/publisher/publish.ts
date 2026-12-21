@@ -348,7 +348,7 @@ export function createPublisher(options: PublisherOptions) {
 
   /** What GitHub shows of the pull request, if it shows one. */
   async function opened(prepared: Prepared): Promise<AppliedProof | undefined> {
-    const mark = pullMark(directory, prepared.id);
+    const mark = pullMark(directory, prepared.id, instanceId);
     const shown = await places(prepared.repo).forge.find(prepared, mark);
     return shown?.pullRequest.headCommitSha === prepared.commit
       ? openedAs(shown)
@@ -446,7 +446,7 @@ export function createPublisher(options: PublisherOptions) {
     const { request } = work;
     const { repo, branch, baseBranch, title, body } = prepared;
     const { forge } = places(repo);
-    const mark = pullMark(directory, prepared.id);
+    const mark = pullMark(directory, prepared.id, instanceId);
     const draft = { ...prepared, body: `${body}\n\n${mark}` };
     let existing: ShownPull | undefined;
     const check = async () => {

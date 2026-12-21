@@ -17,6 +17,7 @@
     "./token-file": "./src/token-file.ts",
     "./publication-preview": "./src/publication-preview.ts",
     "./attempt-branch": "./src/attempt-branch.ts",
+    "./hub-mark": "./src/hub-mark.ts",
     "./bindings/browser": "./src/bindings/browser.ts",
     "./bindings/host": "./src/bindings/host.ts",
     "./bindings/integration": "./src/bindings/integration.ts",

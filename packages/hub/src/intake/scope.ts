@@ -92,6 +92,7 @@ export type StoredScope = (subject: SourceSubject) =>
   | {
       readonly confirmed: boolean;
       readonly inRegistry?: boolean;
+      readonly otherHub?: string;
       readonly record:
         | Pick<ModeRecord, "mode" | "pinnedInstanceId" | "authorityGeneration">
         | undefined;
@@ -103,6 +104,8 @@ export const UNCONFIRMED = "restore-unconfirmed";
 /** Why a source waits whose owner moved its bindings into a registry that the
  * configuration no longer names. The store never answers in its place. */
 export const REGISTRY_REQUIRED = "registry-required";
+/** Why a source waits in which another Hub was seen at work. */
+export const ANOTHER_HUB = "another-hub";
 
 /** Each source has one place that says who serves it: the store when it answers,
  * and `registry` for every other source. */
@@ -121,6 +124,7 @@ export function createStoreScope({
       if (!own) return await registry.check(subject);
       if (own.inRegistry) return unavailable(REGISTRY_REQUIRED);
       if (!own.confirmed) return unavailable(UNCONFIRMED);
+      if (own.otherHub) return unavailable(ANOTHER_HUB);
       return answerOf(own.record, instanceId, "hub");
     },
   };

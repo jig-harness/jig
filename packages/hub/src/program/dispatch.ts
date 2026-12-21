@@ -5,6 +5,7 @@ import type { HubClock } from "../core/clock.ts";
 import {
   type GithubRepository,
   type RefreshResult,
+  ANOTHER_HUB,
   REGISTRY_REQUIRED,
   UNCONFIRMED,
 } from "../intake/index.ts";
@@ -24,6 +25,7 @@ import {
 import {
   bindHint,
   confirmHint,
+  anotherHubHint,
   registryHint,
 } from "./source-binding-commands.ts";
 
@@ -105,6 +107,13 @@ function chosenHost(
   throw new RefusedCommand(chosen.why, NO_HOST[chosen.why]);
 }
 
+/** What the operator does about a source that waits for them. */
+const WAITS: ReadonlyMap<string, (owner: string) => string> = new Map([
+  [UNCONFIRMED, confirmHint],
+  [REGISTRY_REQUIRED, registryHint],
+  [ANOTHER_HUB, (owner: string) => anotherHubHint(owner)],
+]);
+
 async function boundRepository(
   source: IssueSource | undefined,
   repo: string,
@@ -127,21 +136,15 @@ async function boundRepository(
         ? "the registry of its owner does not bind the repository to this Hub"
         : `the repository is not bound to this Hub. ${bindHint(repo)}`,
     );
-  if (answer.kind === "unavailable" && answer.cause === UNCONFIRMED)
-    throw new RefusedCommand(
-      UNCONFIRMED,
-      confirmHint(repository.owner.toLowerCase()),
-    );
-  if (answer.kind === "unavailable" && answer.cause === REGISTRY_REQUIRED)
-    throw new RefusedCommand(
-      REGISTRY_REQUIRED,
-      registryHint(repository.owner.toLowerCase()),
-    );
-  if (answer.kind === "unavailable")
-    throw new RefusedCommand(
-      "binding-unverified",
-      `the binding of the repository could not be verified: ${answer.cause}`,
-    );
+  if (answer.kind === "unavailable") {
+    const hint = WAITS.get(answer.cause);
+    throw hint
+      ? new RefusedCommand(answer.cause, hint(repository.owner.toLowerCase()))
+      : new RefusedCommand(
+          "binding-unverified",
+          `the binding of the repository could not be verified: ${answer.cause}`,
+        );
+  }
   return { source, repository };
 }
 
