@@ -423,6 +423,10 @@ test("a hold the Hub records ends the wish, and lifting it does not revive it", 
   expect((await show(hub, headers, [ISSUE])).items[0]?.wish).toMatchObject(
     ended,
   );
+  // The page lifts it with the revision that this answer gives.
+  const [release] =
+    (await show(hub, headers, [ISSUE])).items[0]?.releases ?? [];
+  assert(release);
   expect(
     await ask(
       hub,
@@ -430,9 +434,9 @@ test("a hold the Hub records ends the wish, and lifting it does not revive it", 
       "/feed/requests/release",
       headers,
       frame("work.release", {
-        workId: ISSUE,
+        workId: release.workId,
         idempotencyKey: "release-1",
-        expectedEvidenceRevision: 41,
+        expectedEvidenceRevision: release.evidenceRevision,
       }),
     ),
   ).toMatchObject({ status: 200 });

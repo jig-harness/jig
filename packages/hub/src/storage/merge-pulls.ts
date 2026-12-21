@@ -267,9 +267,14 @@ function fullMergeDetails(
         ...new Map(
           [work, pull, ...origins]
             .filter(({ controls }) => controls.length)
-            .map(({ workId, item }) => [
+            .map(({ workId, item, order }) => [
               workId,
-              { workId, evidenceRevision: item.evidenceRevision },
+              {
+                workId,
+                // What `work.release` compares: the order's, once it has one.
+                evidenceRevision:
+                  order?.evidenceRevision ?? item.evidenceRevision,
+              },
             ]),
         ).values(),
       ].slice(0, 20)
