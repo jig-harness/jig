@@ -9,7 +9,7 @@ import {
 } from "@jig/protocol/work-rounds";
 import { sql } from "drizzle-orm/sql";
 import { type Queries, refuse } from "../connection.ts";
-import { openedPulls } from "../publication.ts";
+import { managedPulls } from "../publication.ts";
 import { canonicalJson, parseStoredJson } from "../records.ts";
 import type { SourceItemRef } from "../source-model.ts";
 import { sourceItemOf, workIdOf } from "../work-id.ts";
@@ -96,7 +96,7 @@ function resolvePullTarget(
   if (!ref) return null;
   if (workId.startsWith("pull:")) {
     const prNumber = pullNumberOf(ref.item);
-    const opened = openedPulls(tx, ref).map((row) => row.workId);
+    const opened = managedPulls(tx, ref).map(({ workId: id }) => id);
     return {
       pullRef: ref,
       prNumber,
@@ -105,7 +105,7 @@ function resolvePullTarget(
     };
   }
   if (workId.startsWith("issue:")) {
-    const opened = openedPulls(tx, ref);
+    const opened = managedPulls(tx, ref);
     const last = opened.at(-1);
     const pullRef = last ? (sourceItemOf(last.pullId) ?? null) : null;
     const prNumber = pullRef ? pullNumberOf(pullRef.item) : null;
