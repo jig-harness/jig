@@ -57,6 +57,7 @@ export {
 export type { LinkedForge } from "./linear-facts.ts";
 export {
   createLinearReader,
+  type LinearReader,
   type LinearReaderOptions,
 } from "./linear-reader.ts";
 export { issueTarget, parseTarget } from "./targets.ts";

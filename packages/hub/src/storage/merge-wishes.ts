@@ -95,8 +95,7 @@ function recordWish(
   const prior = readMergeWish(db, pullId);
   if (prior) {
     const { stage } = liveMergeWish(db, prior, item, scope);
-    if (stage !== "ended" && stage !== "merged")
-      return refuse("exclusive-target-conflict");
+    if (stage !== "ended") return refuse("exclusive-target-conflict");
   }
   const problem = wishRefusal(
     describeMergePull(db, target, scope, false),
