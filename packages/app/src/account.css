@@ -26,7 +26,11 @@
 .profile-account { color: var(--text); font-weight: 650; }
 .profile-account:hover { background: var(--raised); text-decoration: none; }
 .profile-account > .icon:last-child { margin-inline-start: auto; color: var(--muted); }
-.profile-menu > p { padding: 14px 18px; border-block-start: 1px solid var(--line); color: var(--muted); font-size: 13px; }
+.profile-menu > .sign-out { padding: 14px 18px; border-block-start: 1px solid var(--line); }
+.account-card .sign-out { margin-block-start: 16px; }
+.sign-out > p { color: var(--muted); font-size: 13px; }
+.sign-out > p:not(:empty) { margin-block-start: 10px; }
+.push-term { margin-block-start: 8px; }
 .theme-control { position: relative; display: flex; align-items: center; }
 .theme-control > span { position: absolute; inset-inline-start: 13px; display: flex; color: var(--accent); pointer-events: none; }
 .theme-control select:not([multiple]) { min-height: 36px; padding-inline-start: 38px; font-size: 13px; font-weight: 650; }

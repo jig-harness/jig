@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
 import { strict as assert } from "node:assert";
 import {
@@ -35,7 +36,7 @@ import {
   inspectChangedWork,
   type PushCandidateEvent,
 } from "../events.ts";
-import { PushStore } from "../store.ts";
+import { PushStore, subscriptionLapsed } from "../store.ts";
 import { createPushTransport } from "../transport.ts";
 import {
   initVapidKeyFile,
@@ -661,6 +662,126 @@ describe("PushStore cap, viewer isolation, and lock-screen payload privacy", () 
       expect(bobDeleteByEndpoint.removed).toBe(false);
       expect(store.countForViewer("front:alice")).toBe(10);
     }
+  });
+
+  const HOUR = 3_600_000;
+  const TERM = 7 * 24 * HOUR;
+  const ENDPOINT = "https://push.example.com/phone";
+  const device = (
+    viewer: string,
+    client: ReturnType<typeof generateClientKeys>,
+  ) => ({
+    viewer,
+    sessionHash: null as string | null,
+    grantRevision: 1,
+    endpoint: ENDPOINT,
+    p256dh: client.p256dh,
+    authSecret: client.auth,
+    eventKinds: ["pr-ready"] as const,
+    nowMs: 0,
+    currentSerial: 5,
+  });
+  const visit = (viewer: string, nowMs: number, throughFront = true) => ({
+    viewer,
+    endpoint: ENDPOINT,
+    throughFront,
+    frontTermMs: TERM,
+    nowMs,
+  });
+  const only = (store: PushStore) => {
+    const [found] = store.listSubscriptions();
+    assert(found);
+    return found;
+  };
+
+  test("a visit through the front renews a device at most once an hour, and one after the term deletes it", () => {
+    using store = new PushStore(":memory:", "inst-1");
+    store.upsertSubscription(device("front:alice", generateClientKeys()));
+    expect(store.visitDevice(visit("front:alice", HOUR - 1))).not.toBeNull();
+    expect(only(store).renewedAtMs).toBe(0);
+    // Not this person, and not through the front.
+    expect(store.visitDevice(visit("front:bob", 2 * HOUR))).toBeNull();
+    store.visitDevice(visit("front:alice", 2 * HOUR, false));
+    expect(only(store).renewedAtMs).toBe(0);
+    store.visitDevice(visit("front:alice", 2 * HOUR));
+    expect(only(store)).toMatchObject({ renewedAtMs: 2 * HOUR, version: 1 });
+
+    const end = 2 * HOUR + TERM;
+    expect(subscriptionLapsed(only(store), TERM, end - 1)).toBe(false);
+    expect(subscriptionLapsed(only(store), TERM, end)).toBe(true);
+    // A Hub that trusts no front has no term to give.
+    expect(subscriptionLapsed(only(store), 0, 2 * HOUR)).toBe(true);
+    expect(store.visitDevice(visit("front:alice", end))).toBeNull();
+    expect(store.listSubscriptions()).toEqual([]);
+  });
+
+  test("a browser session's device has no term, and a saved choice renews one that has", () => {
+    using store = new PushStore(":memory:", "inst-1");
+    const alice = device("front:alice", generateClientKeys());
+    store.upsertSubscription({ ...alice, sessionHash: "s1" });
+    expect(subscriptionLapsed(only(store), TERM, 10 * TERM)).toBe(false);
+    let nowMs = HOUR;
+    for (const next of [
+      alice,
+      alice,
+      { ...alice, eventKinds: ["need-parked"] as const },
+    ]) {
+      nowMs += 1;
+      store.upsertSubscription({ ...next, nowMs });
+      expect(only(store).renewedAtMs).toBe(nowMs);
+    }
+  });
+
+  test("another person who subscribes the same device ends the first one's notices, and only with its keys", () => {
+    using store = new PushStore(":memory:", "inst-1");
+    const client = generateClientKeys();
+    store.upsertSubscription(device("front:alice", client));
+    store.upsertSubscription(device("front:mallory", generateClientKeys()));
+    expect(store.countForViewer("front:alice")).toBe(1);
+    store.upsertSubscription(device("front:bob", client));
+    expect(store.countForViewer("front:alice")).toBe(0);
+    expect(store.countForViewer("front:bob")).toBe(1);
+  });
+
+  test("takes over the store of a Hub without the term, which still writes to it afterwards", () => {
+    const path = join(makeTempDir(), "hub.sqlite.push");
+    const insert = (db: Database, id: string) =>
+      db.run(
+        `INSERT INTO push_subscription(
+           instance_id, viewer, subscription_id, version, session_hash, grant_revision,
+           endpoint, p256dh, auth_secret, event_kinds, created_at_ms,
+           subscribed_serial, last_delivered_at_ms, failure_count, next_retry_at_ms
+         ) VALUES ('inst-1', 'front:alice', ?, 1, NULL, 1, ?, 'k', 'a', '["pr-ready"]', ?, 1, NULL, 0, NULL)`,
+        [id, `https://push.example.com/${id}`, HOUR],
+      );
+    {
+      using earlier = new Database(path);
+      earlier.exec(`CREATE TABLE push_subscription (
+        instance_id TEXT NOT NULL, viewer TEXT NOT NULL,
+        subscription_id TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 1,
+        session_hash TEXT, grant_revision INTEGER NOT NULL,
+        endpoint TEXT NOT NULL, p256dh TEXT NOT NULL, auth_secret TEXT NOT NULL,
+        event_kinds TEXT NOT NULL, created_at_ms INTEGER NOT NULL,
+        subscribed_serial INTEGER NOT NULL, last_delivered_at_ms INTEGER,
+        failure_count INTEGER NOT NULL DEFAULT 0, next_retry_at_ms INTEGER,
+        PRIMARY KEY(instance_id, viewer, subscription_id),
+        UNIQUE(instance_id, subscription_id),
+        UNIQUE(instance_id, viewer, endpoint))`);
+      insert(earlier, "before");
+    }
+    {
+      using store = new PushStore(path, "inst-1");
+      expect(only(store).renewedAtMs).toBe(HOUR);
+    }
+    {
+      using earlier = new Database(path);
+      insert(earlier, "after");
+    }
+    using again = new PushStore(path, "inst-1");
+    expect(again.listSubscriptions().map((sub) => sub.renewedAtMs)).toEqual([
+      HOUR,
+      HOUR,
+    ]);
   });
 
   test("lock-screen payloads contain no repository name, secrets, code, or comments, and validate target paths strictly", () => {

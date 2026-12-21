@@ -23,6 +23,10 @@ export const PUSH_SUBSCRIBE_PATH = "/feed/push/subscribe";
 export const PUSH_UNSUBSCRIBE_PATH = "/feed/push/unsubscribe";
 
 export const MAX_PUSH_DEVICES_PER_VIEWER = 10;
+/** Days without a visit after which a device behind a trusted front gets no
+ * more notices, and the most an operator may set. */
+export const DEFAULT_PUSH_TERM_DAYS = 7;
+export const MAX_PUSH_TERM_DAYS = 30;
 export const MAX_PUSH_READY_COUNT = 100_000;
 
 export const PUSH_EVENT_KINDS = [
@@ -69,13 +73,20 @@ const PUSH_CONFIG_REPLY = closed({
   v: literal(1),
   id,
   replyTo: id,
-  payload: closed({
-    enabled: bool,
-    vapidPublicKey: nullable(base64urlKey),
-    maxDevices: safeInt(1, 100),
-    activeCount: safeInt(0, 100),
-    subscription: nullable(PUSH_SUBSCRIPTION_SUMMARY),
-  }),
+  payload: closed(
+    {
+      enabled: bool,
+      vapidPublicKey: nullable(base64urlKey),
+      maxDevices: safeInt(1, 100),
+      activeCount: safeInt(0, 100),
+      subscription: nullable(PUSH_SUBSCRIPTION_SUMMARY),
+    },
+    {
+      /** Behind a trusted front: days without a visit after which the device's
+       * notices stop. */
+      termDays: safeInt(1, MAX_PUSH_TERM_DAYS),
+    },
+  ),
 });
 export type PushConfigReply = ReadShape<typeof PUSH_CONFIG_REPLY>;
 

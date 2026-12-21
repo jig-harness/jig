@@ -19,6 +19,9 @@ const MAX_DELIVERED_ROWS = 50_000;
 const MAX_TRANSITION_ROWS = 100_000;
 const PENDING_TTL_MS = 60 * 60_000;
 const MAX_PENDING_PER_SUB = 256;
+/** A device that asks more often than this is renewed once, so that reading
+ * the settings again and again writes nothing. */
+const RENEWAL_INTERVAL_MS = 3_600_000;
 
 export interface StoredPushSubscription {
   readonly instanceId: string;
@@ -32,6 +35,8 @@ export interface StoredPushSubscription {
   readonly authSecret: string;
   readonly eventKinds: readonly PushEventKind[];
   readonly createdAtMs: number;
+  /** When the person last asked from this device, to within an hour. */
+  readonly renewedAtMs: number;
   readonly subscribedSerial: number;
   readonly lastDeliveredAtMs: number | null;
   readonly failureCount: number;
@@ -83,6 +88,7 @@ interface RawSubscriptionRow {
   auth_secret: string;
   event_kinds: string;
   created_at_ms: number;
+  renewed_at_ms: number | null;
   subscribed_serial: number;
   last_delivered_at_ms: number | null;
   failure_count: number;
@@ -135,6 +141,7 @@ function toSubscription(row: RawSubscriptionRow): StoredPushSubscription {
     authSecret: row.auth_secret,
     eventKinds: parseKinds(row.event_kinds),
     createdAtMs: Number(row.created_at_ms),
+    renewedAtMs: Number(row.renewed_at_ms ?? row.created_at_ms),
     subscribedSerial: Number(row.subscribed_serial),
     lastDeliveredAtMs:
       row.last_delivered_at_ms === null
@@ -161,6 +168,18 @@ function toPending(row: RawPendingRow): StoredPendingPush | undefined {
       : {}),
     enqueuedAtMs: Number(row.enqueued_at_ms),
   };
+}
+
+/** Whether a device subscribed through a trusted front has not been seen for
+ * the whole term. The front ends access without telling the Hub, so only a
+ * request it lets through proves that the person still has any. A browser
+ * session has an end of its own. */
+export function subscriptionLapsed(
+  { sessionHash, renewedAtMs }: StoredPushSubscription,
+  frontTermMs: number,
+  nowMs: number,
+): boolean {
+  return sessionHash === null && renewedAtMs + frontTermMs <= nowMs;
 }
 
 /** Companion local SQLite path beside the Hub database, never in backups. */
@@ -265,6 +284,19 @@ export class PushStore implements Disposable {
     this.#db.exec("PRAGMA foreign_keys = ON");
     if (path !== ":memory:") this.#db.exec("PRAGMA journal_mode = WAL");
     this.#db.exec(SCHEMA);
+    this.#addRenewal();
+  }
+
+  /** An earlier Hub made the table without this column. It names the columns
+   * it writes, so it also runs on the table with it. */
+  #addRenewal(): void {
+    const columns = this.#db
+      .query<{ name: string }, []>("PRAGMA table_info(push_subscription)")
+      .all();
+    if (!columns.some(({ name }) => name === "renewed_at_ms"))
+      this.#db.exec(
+        "ALTER TABLE push_subscription ADD COLUMN renewed_at_ms INTEGER",
+      );
   }
 
   countForViewer(viewer: string): number {
@@ -304,6 +336,56 @@ export class PushStore implements Disposable {
     };
   }
 
+  /** The viewer's own subscription for this device, which a request through the
+   * trusted front renews. One whose term has passed is deleted instead. */
+  visitDevice(input: {
+    readonly viewer: string;
+    readonly endpoint: string;
+    readonly throughFront: boolean;
+    readonly frontTermMs: number;
+    readonly nowMs: number;
+  }): { subscriptionId: string; eventKinds: readonly PushEventKind[] } | null {
+    const { viewer, endpoint, throughFront, frontTermMs, nowMs } = input;
+    const row = this.#db
+      .query<RawSubscriptionRow, [string, string, string]>(
+        "SELECT * FROM push_subscription WHERE instance_id=? AND viewer=? AND endpoint=?",
+      )
+      .get(this.#instanceId, viewer, endpoint);
+    if (!row) return null;
+    const found = toSubscription(row);
+    const { subscriptionId, eventKinds } = found;
+    if (subscriptionLapsed(found, frontTermMs, nowMs)) {
+      this.deleteById(subscriptionId);
+      return null;
+    }
+    if (
+      throughFront &&
+      found.sessionHash === null &&
+      nowMs - found.renewedAtMs >= RENEWAL_INTERVAL_MS
+    )
+      this.#db.run(
+        "UPDATE push_subscription SET renewed_at_ms=? WHERE instance_id=? AND subscription_id=?",
+        [nowMs, this.#instanceId, subscriptionId],
+      );
+    return { subscriptionId, eventKinds };
+  }
+
+  /** The keys never leave the browser, so whoever sends them holds the device:
+   * what another person subscribed on it ends. */
+  #endOthersOnDevice(input: UpsertSubscriptionInput): void {
+    this.#db.run(
+      `DELETE FROM push_subscription
+       WHERE instance_id=? AND viewer<>? AND endpoint=? AND p256dh=? AND auth_secret=?`,
+      [
+        this.#instanceId,
+        input.viewer,
+        input.endpoint,
+        input.p256dh,
+        input.authSecret,
+      ],
+    );
+  }
+
   #updateExistingSubscription(
     existing: RawSubscriptionRow,
     input: UpsertSubscriptionInput,
@@ -317,10 +399,11 @@ export class PushStore implements Disposable {
     if (sameIdentity && sameKinds(prevKinds, input.eventKinds)) {
       // Idempotent repeat: preserve version, cursor, receipts, and backoff.
       this.#db.run(
-        `UPDATE push_subscription SET grant_revision=?
+        `UPDATE push_subscription SET grant_revision=?, renewed_at_ms=?
          WHERE instance_id=? AND viewer=? AND subscription_id=?`,
         [
           input.grantRevision,
+          input.nowMs,
           this.#instanceId,
           input.viewer,
           existing.subscription_id,
@@ -347,7 +430,8 @@ export class PushStore implements Disposable {
       this.#db.run(
         `UPDATE push_subscription
          SET version=?, session_hash=?, grant_revision=?, p256dh=?, auth_secret=?,
-             event_kinds=?, subscribed_serial=?, failure_count=0, next_retry_at_ms=NULL
+             event_kinds=?, subscribed_serial=?, renewed_at_ms=?,
+             failure_count=0, next_retry_at_ms=NULL
          WHERE instance_id=? AND viewer=? AND subscription_id=?`,
         [
           nextVersion,
@@ -357,6 +441,7 @@ export class PushStore implements Disposable {
           input.authSecret,
           kindsJson,
           input.currentSerial,
+          input.nowMs,
           this.#instanceId,
           input.viewer,
           existing.subscription_id,
@@ -373,13 +458,15 @@ export class PushStore implements Disposable {
       );
       this.#db.run(
         `UPDATE push_subscription
-         SET version=?, grant_revision=?, event_kinds=?, subscribed_serial=?
+         SET version=?, grant_revision=?, event_kinds=?, subscribed_serial=?,
+             renewed_at_ms=?
          WHERE instance_id=? AND viewer=? AND subscription_id=?`,
         [
           nextVersion,
           input.grantRevision,
           kindsJson,
           input.currentSerial,
+          input.nowMs,
           this.#instanceId,
           input.viewer,
           existing.subscription_id,
@@ -398,6 +485,7 @@ export class PushStore implements Disposable {
     const kindsJson = JSON.stringify(input.eventKinds);
     return this.#db
       .transaction((): UpsertSubscriptionResult => {
+        this.#endOthersOnDevice(input);
         const existing = this.#db
           .query<RawSubscriptionRow, [string, string, string]>(
             "SELECT * FROM push_subscription WHERE instance_id=? AND viewer=? AND endpoint=?",
@@ -414,8 +502,8 @@ export class PushStore implements Disposable {
           `INSERT INTO push_subscription(
              instance_id, viewer, subscription_id, version, session_hash, grant_revision,
              endpoint, p256dh, auth_secret, event_kinds, created_at_ms,
-             subscribed_serial, last_delivered_at_ms, failure_count, next_retry_at_ms
-           ) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, NULL)`,
+             renewed_at_ms, subscribed_serial, last_delivered_at_ms, failure_count, next_retry_at_ms
+           ) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, NULL)`,
           [
             this.#instanceId,
             input.viewer,
@@ -426,6 +514,7 @@ export class PushStore implements Disposable {
             input.p256dh,
             input.authSecret,
             kindsJson,
+            input.nowMs,
             input.nowMs,
             input.currentSerial,
           ],

@@ -12,6 +12,18 @@ import { h, notice } from "./dom.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import { OneTask } from "./one-task.ts";
 import { diagnostic, ViewerError, ViewerRefusal } from "./protocol.ts";
+import {
+  applicationServerKeyMatches,
+  browserPushEnv,
+  currentSubscription,
+  decodeBase64Url,
+  detachBrowserSubscription,
+  extractKeys,
+  oneAtATime,
+  type PushBrowserEnv,
+  type PushRegistrationLike,
+  type PushSubscriptionLike,
+} from "./push-device.ts";
 
 export const PUSH_EVENT_LABELS: readonly (readonly [
   kind: PushEventKind,
@@ -23,161 +35,7 @@ export const PUSH_EVENT_LABELS: readonly (readonly [
   ["publication-waiting", "A result waits for approval"],
 ];
 
-export interface PushSubscriptionLike {
-  readonly endpoint: string;
-  readonly options?: {
-    readonly applicationServerKey?: ArrayBuffer | ArrayBufferView | null;
-  };
-  getKey?(name: "p256dh" | "auth"): ArrayBuffer | null;
-  toJSON?(): {
-    readonly keys?: { readonly p256dh?: string; readonly auth?: string };
-  };
-  unsubscribe(): Promise<boolean>;
-}
-
-export interface PushManagerLike {
-  getSubscription(): Promise<PushSubscriptionLike | null>;
-  subscribe(options: {
-    readonly userVisibleOnly: true;
-    readonly applicationServerKey: Uint8Array<ArrayBuffer>;
-  }): Promise<PushSubscriptionLike>;
-}
-
-export interface PushRegistrationLike {
-  readonly pushManager?: PushManagerLike;
-}
-
-export interface PushBrowserEnv {
-  readonly isSecureContext: boolean;
-  readonly hasPushManager: boolean;
-  readonly isAppleMobile: boolean;
-  readonly isStandalone: boolean;
-  permission(): NotificationPermission | "unsupported";
-  requestPermission(): Promise<NotificationPermission>;
-  getRegistration(): Promise<PushRegistrationLike | undefined>;
-}
-
 type HubPushState = "unknown" | "unsupported" | "disabled" | "enabled";
-
-export function decodeBase64Url(input: string): Uint8Array<ArrayBuffer> {
-  const padded = input.replace(/-/g, "+").replace(/_/g, "/");
-  const padLen = (4 - (padded.length % 4)) % 4;
-  const binary = atob(padded + "=".repeat(padLen));
-  const bytes = new Uint8Array(new ArrayBuffer(binary.length));
-  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
-  return bytes;
-}
-
-export function encodeBase64Url(buffer: ArrayBuffer): string {
-  const bytes = new Uint8Array(buffer);
-  let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary)
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/, "");
-}
-
-function extractKeys(
-  subscription: PushSubscriptionLike,
-): { readonly p256dh: string; readonly auth: string } | undefined {
-  const rawP256dh = subscription.getKey?.("p256dh");
-  const rawAuth = subscription.getKey?.("auth");
-  if (rawP256dh && rawAuth) {
-    return {
-      p256dh: encodeBase64Url(rawP256dh),
-      auth: encodeBase64Url(rawAuth),
-    };
-  }
-  const keys = subscription.toJSON?.().keys;
-  if (typeof keys?.p256dh === "string" && typeof keys?.auth === "string") {
-    return { p256dh: keys.p256dh, auth: keys.auth };
-  }
-  return undefined;
-}
-
-function rawKeyBytes(
-  key: ArrayBuffer | ArrayBufferView | null | undefined,
-): Uint8Array | undefined {
-  if (!key) return undefined;
-  if (key instanceof ArrayBuffer) return new Uint8Array(key);
-  if (ArrayBuffer.isView(key)) {
-    return new Uint8Array(key.buffer, key.byteOffset, key.byteLength);
-  }
-  return undefined;
-}
-
-function applicationServerKeyMatches(
-  subscription: PushSubscriptionLike,
-  expectedKey: string,
-): boolean {
-  const actual = rawKeyBytes(subscription.options?.applicationServerKey);
-  if (!actual) return true;
-  const expected = decodeBase64Url(expectedKey);
-  if (actual.length !== expected.length) return false;
-  for (let i = 0; i < expected.length; i += 1) {
-    if (actual[i] !== expected[i]) return false;
-  }
-  return true;
-}
-
-async function detachBrowserSubscription(
-  subscription: PushSubscriptionLike,
-): Promise<boolean> {
-  let detached = false;
-  try {
-    detached = await subscription.unsubscribe();
-  } catch (error) {
-    void error;
-  }
-  return detached;
-}
-
-function detectStandalone(
-  win: (Window & typeof globalThis) | undefined,
-  nav: Navigator | undefined,
-): boolean {
-  if (win?.matchMedia?.("(display-mode: standalone)").matches) return true;
-  return Boolean((nav as { standalone?: boolean } | undefined)?.standalone);
-}
-
-async function lookupRegistration(
-  nav: Navigator | undefined,
-): Promise<PushRegistrationLike | undefined> {
-  if (!nav || !("serviceWorker" in nav)) return undefined;
-  // Never await navigator.serviceWorker.ready unconditionally: if /sw.js
-  // failed to register or was unregistered, .ready stays pending forever.
-  const existing = await nav.serviceWorker
-    .getRegistration("/")
-    .catch(() => undefined);
-  return existing as unknown as PushRegistrationLike | undefined;
-}
-
-function browserPushEnv(): PushBrowserEnv {
-  const win = typeof window !== "undefined" ? window : undefined;
-  const nav = typeof navigator !== "undefined" ? navigator : undefined;
-  const hasNotification = typeof Notification !== "undefined";
-  const hasPushManager = Boolean(
-    win &&
-      "PushManager" in win &&
-      nav &&
-      "serviceWorker" in nav &&
-      hasNotification,
-  );
-  return {
-    isSecureContext: Boolean(win?.isSecureContext),
-    hasPushManager,
-    isAppleMobile: /iPhone|iPad|iPod/.test(nav?.userAgent ?? ""),
-    isStandalone: detectStandalone(win, nav),
-    permission: () =>
-      hasNotification ? Notification.permission : "unsupported",
-    requestPermission: () =>
-      hasNotification
-        ? Notification.requestPermission()
-        : Promise.resolve("denied"),
-    getRegistration: () => lookupRegistration(nav),
-  };
-}
 
 function unsupportedBrowserReason(env: PushBrowserEnv): string | undefined {
   if (!env.isSecureContext)
@@ -200,6 +58,7 @@ export class PushSettings {
   readonly #env: PushBrowserEnv;
   readonly #toggle = h("input");
   readonly #kindInputs = new Map<PushEventKind, HTMLInputElement>();
+  readonly #term = h("p", "muted push-term");
   readonly #status = h("div", "push-status");
   readonly #retry = h("button", "ghost", "Try again");
   readonly #task = new OneTask(
@@ -213,6 +72,7 @@ export class PushSettings {
   #subscriptionId: string | undefined;
   #maxDevices = MAX_PUSH_DEVICES_PER_VIEWER;
   #activeCount = 0;
+  #termDays: number | undefined;
   #enabled = false;
   #selected = new Set<PushEventKind>(PUSH_EVENT_KINDS);
   #notice: string | undefined;
@@ -229,7 +89,7 @@ export class PushSettings {
     this.#toggle.setAttribute("role", "switch");
     this.#toggle.addEventListener("change", () => {
       const wantOn = this.#toggle.checked;
-      this.#task.run((signal) =>
+      this.#change((signal) =>
         wantOn ? this.#enable(signal) : this.#disable(signal),
       );
     });
@@ -259,8 +119,9 @@ export class PushSettings {
       h(
         "p",
         "muted",
-        "Get a notice on this device when work needs you. Lock-screen notices carry no repository names, code, or comments.",
+        "Get a notice on this device when work needs you. A notice has fixed text, without titles, repository names, code, or comments.",
       ),
+      this.#term,
       switchRow,
       fieldset,
       this.#status,
@@ -281,8 +142,26 @@ export class PushSettings {
     this.#live = live;
     if (this.#shouldLoad(live, wasLive)) {
       this.#task.run((signal) => this.#load(signal));
-    }
+    } else if (live) void this.recheck();
     this.#paint();
+  }
+
+  /** The person may block notices, and the browser may drop its subscription,
+   * without this page: read both again, and the Hub only when the switch is
+   * wrong. */
+  async recheck(): Promise<void> {
+    const epoch = this.#epoch;
+    const idle = () =>
+      this.#hubState === "enabled" && !this.#task.busy && this.#epoch === epoch;
+    if (!idle()) return;
+    const found = await currentSubscription(this.#env).catch(() => undefined);
+    if (!found || !idle()) return;
+    if (this.#enabled !== this.#deviceReceives(found.subscription))
+      this.#task.run((signal) => this.#load(signal));
+  }
+
+  #deviceReceives(subscription: PushSubscriptionLike | null): boolean {
+    return subscription !== null && this.#env.permission() === "granted";
   }
 
   #shouldLoad(live: boolean, wasLive: boolean): boolean {
@@ -300,6 +179,7 @@ export class PushSettings {
     this.#subscriptionId = undefined;
     this.#maxDevices = MAX_PUSH_DEVICES_PER_VIEWER;
     this.#activeCount = 0;
+    this.#termDays = undefined;
     this.#enabled = false;
     this.#selected = new Set<PushEventKind>(PUSH_EVENT_KINDS);
     this.#notice = undefined;
@@ -324,25 +204,18 @@ export class PushSettings {
     if (input.checked) next.add(kind);
     else next.delete(kind);
     if (next.size === 0) {
-      this.#task.run((signal) => this.#disable(signal, next));
+      this.#change((signal) => this.#disable(signal, next));
       return;
     }
-    this.#task.run((signal) => this.#syncKinds(next, signal));
+    this.#change((signal) => this.#syncKinds(next, signal));
+  }
+
+  #change(work: (signal: AbortSignal) => Promise<void>): void {
+    this.#task.run((signal) => oneAtATime(() => work(signal)));
   }
 
   #isCancelled(signal: AbortSignal, epoch: number): boolean {
     return signal.aborted || this.#epoch !== epoch;
-  }
-
-  async #currentSubscription(): Promise<{
-    readonly registration: PushRegistrationLike | undefined;
-    readonly subscription: PushSubscriptionLike | null;
-  }> {
-    const registration = await this.#env.getRegistration();
-    const subscription = registration?.pushManager
-      ? await registration.pushManager.getSubscription()
-      : null;
-    return { registration, subscription };
   }
 
   #applyConfig(
@@ -351,6 +224,7 @@ export class PushSettings {
   ): void {
     this.#maxDevices = reply.maxDevices;
     this.#activeCount = reply.activeCount;
+    this.#termDays = reply.termDays;
     if (!reply.enabled || !reply.vapidPublicKey) {
       this.#hubState = "disabled";
       this.#vapidPublicKey = undefined;
@@ -368,7 +242,9 @@ export class PushSettings {
     const keyMatches =
       !subscription ||
       applicationServerKeyMatches(subscription, reply.vapidPublicKey);
-    this.#enabled = Boolean(reply.subscription && subscription && keyMatches);
+    this.#enabled =
+      Boolean(reply.subscription && keyMatches) &&
+      this.#deviceReceives(subscription);
     if (subscription && !keyMatches) {
       this.#notice =
         "This Hub rotated its push key. Turn notifications back on to re-enroll this device.";
@@ -386,7 +262,7 @@ export class PushSettings {
       this.#notice = unsupported;
       return;
     }
-    const { subscription } = await this.#currentSubscription();
+    const { subscription } = await currentSubscription(this.#env);
     if (this.#isCancelled(signal, epoch)) return;
     try {
       const reply = await this.#viewer.pushConfig(
@@ -539,8 +415,9 @@ export class PushSettings {
     this.#notice = undefined;
     const eventKinds = await this.#prepareEnable(signal, desiredKinds, epoch);
     if (!eventKinds || !this.#vapidPublicKey) return;
-    const { registration, subscription: existing } =
-      await this.#currentSubscription();
+    const { registration, subscription: existing } = await currentSubscription(
+      this.#env,
+    );
     if (this.#isCancelled(signal, epoch)) return;
     if (!registration?.pushManager) {
       this.#enabled = false;
@@ -576,7 +453,7 @@ export class PushSettings {
   ): Promise<void> {
     const epoch = this.#epoch;
     this.#notice = undefined;
-    const { subscription } = await this.#currentSubscription();
+    const { subscription } = await currentSubscription(this.#env);
     if (this.#isCancelled(signal, epoch)) return;
     if (
       !subscription ||
@@ -659,7 +536,7 @@ export class PushSettings {
     let subscription: PushSubscriptionLike | null = null;
     let browserReadFailed = false;
     try {
-      ({ subscription } = await this.#currentSubscription());
+      ({ subscription } = await currentSubscription(this.#env));
     } catch (error) {
       if (this.#isCancelled(signal, epoch)) return;
       if (!this.#subscriptionId) throw error;
@@ -719,7 +596,16 @@ export class PushSettings {
     );
   }
 
+  #paintTerm(): void {
+    const days = this.#termDays;
+    this.#term.hidden = days === undefined;
+    if (days === undefined) return;
+    const text = `Notices stop if you don’t open the dashboard on this device for ${days === 1 ? "a day" : `${days} days`}. Until then they can still arrive after your access ends at the gateway.`;
+    if (this.#term.textContent !== text) this.#term.textContent = text;
+  }
+
   #paint(): void {
+    this.#paintTerm();
     const usable =
       this.#live &&
       this.#hubState === "enabled" &&

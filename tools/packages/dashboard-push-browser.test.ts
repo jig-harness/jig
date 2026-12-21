@@ -39,6 +39,7 @@ const chromiumPath =
 async function openServeProxy(
   assetsSocket: () => string,
   feedSocket: () => string,
+  signedIn: () => boolean,
 ) {
   const server = createServer((incoming, reply) => {
     const headers: Record<string, string> = {};
@@ -48,7 +49,7 @@ async function openServeProxy(
       if (k && k !== "host" && k !== "connection") headers[k] = v;
     }
     headers["x-forwarded-host"] = incoming.headers.host ?? "";
-    headers["tailscale-user-login"] = "alice@example.com";
+    if (signedIn()) headers["tailscale-user-login"] = "alice@example.com";
     const path = incoming.url ?? "/";
     const out = httpRequest(
       {
@@ -117,24 +118,25 @@ function browserPushShimScript(
       configurable: true,
       value: async () => { window.__badgeCalls.push("clear"); },
     });
-    let perm = "default";
+    let perm = localStorage.getItem("test-push-subscribed") ? "granted" : "default";
     window.Notification = Object.assign(function Notification() {}, {
       get permission() { return perm; },
       requestPermission: async () => { perm = "granted"; return "granted"; },
     });
     if (!("PushManager" in window)) window.PushManager = function PushManager() {};
-    let currentSub = null;
+    // A browser keeps its subscription when the page loads again.
+    const KEPT = "test-push-subscribed";
     const makeSub = () => ({
       endpoint: ${JSON.stringify(endpoint)},
       toJSON: () => ({
         endpoint: ${JSON.stringify(endpoint)},
         keys: { p256dh: ${JSON.stringify(p256dh)}, auth: ${JSON.stringify(auth)} },
       }),
-      unsubscribe: async () => { currentSub = null; return true; },
+      unsubscribe: async () => { localStorage.removeItem(KEPT); return true; },
     });
     const fakePushManager = {
-      getSubscription: async () => currentSub,
-      subscribe: async () => { currentSub = makeSub(); return currentSub; },
+      getSubscription: async () => localStorage.getItem(KEPT) ? makeSub() : null,
+      subscribe: async () => { localStorage.setItem(KEPT, "1"); return makeSub(); },
     };
     const origGetReg = navigator.serviceWorker?.getRegistration?.bind(navigator.serviceWorker);
     if (origGetReg) {
@@ -169,9 +171,12 @@ test.skipIf(
 
     let assetsSocket = "";
     let feedSocket = "";
+    let signedIn = true;
+    let deliveries = 0;
     const proxy = await openServeProxy(
       () => assetsSocket,
       () => feedSocket,
+      () => signedIn,
     );
     let hub = await openWork(scratch, {
       relay,
@@ -180,7 +185,10 @@ test.skipIf(
         vapid,
         lookup: PUBLIC_DNS,
         coalesceMs: 20,
-        sendRaw: async () => ({ status: 201, retryAfterHeader: null }),
+        sendRaw: async () => {
+          deliveries += 1;
+          return { status: 201, retryAfterHeader: null };
+        },
       },
     });
     assert(hub.listeners.auth);
@@ -280,7 +288,10 @@ test.skipIf(
           { timeout: 5_000 },
         )
         .toBe(1);
-      expect(await toggle.isChecked()).toBe(true);
+      // The switch follows the Hub's reply, which comes after its commit.
+      await expect
+        .poll(() => toggle.isChecked(), { timeout: 5_000 })
+        .toBe(true);
 
       // Uncheck one event kind -> Hub PushStore updates eventKinds in place.
       await pushPanel.getByLabel("Ready to merge").click();
@@ -305,6 +316,63 @@ test.skipIf(
           { timeout: 5_000 },
         )
         .toBe(0);
+
+      // Sign out with the switch on: the device's notices end in the browser
+      // and at the Hub before the gateway takes the person's access.
+      await toggle.click();
+      await expect
+        .poll(() => toggle.isChecked(), { timeout: 5_000 })
+        .toBe(true);
+      // Opening any page of the dashboard is the visit that renews the device.
+      const visit = page1.waitForRequest(
+        (request) =>
+          request.url().endsWith("/feed/push/config") &&
+          (request.postData() ?? "").includes(fakeEndpoint),
+        { timeout: 10_000 },
+      );
+      await page1.goto(`${proxy.origin}/#work`);
+      await page1.reload({ waitUntil: "domcontentloaded" });
+      expect((await (await visit).response())?.status()).toBe(200);
+      await page1.goto(`${proxy.origin}/#account`);
+      await expect
+        .poll(() => toggle.isChecked(), { timeout: 5_000 })
+        .toBe(true);
+      await page1.getByRole("button", { name: /Profile for alice/ }).click();
+      const profile = page1.getByRole("dialog", { name: "Profile" });
+      await profile.getByRole("button", { name: "Sign out" }).click();
+      await profile
+        .getByText("This device gets no more notices.")
+        .waitFor({ timeout: 5_000 });
+      expect(
+        pushOf(hub).store.countForViewer("front:alice:40example.com"),
+      ).toBe(0);
+      await expect
+        .poll(() => toggle.isChecked(), { timeout: 5_000 })
+        .toBe(false);
+      await profile.getByRole("button", { name: "Close profile" }).click();
+      signedIn = false;
+      expect((await context.request.get(proxy.origin)).status()).toBe(403);
+      await keepReadyPull(hub, scratch.clock.now(), {
+        prNumber: 98,
+        headSha: "d".repeat(40),
+        repository: WIDGETS,
+      });
+      await pushOf(hub).flush();
+      expect(deliveries).toBe(0);
+      await keepPull(
+        hub,
+        scratch.clock.now() + 1_000,
+        { coverage: "complete", events: [] },
+        {
+          repository: WIDGETS,
+          facts: { prNumber: 98, headSha: "d".repeat(40), state: "merged" },
+        },
+      );
+      signedIn = true;
+      await page1.reload({ waitUntil: "domcontentloaded" });
+      await page1
+        .getByText("Live", { exact: true })
+        .waitFor({ timeout: 10_000 });
 
       // Open a second window whose long-poll /feed/changes requests are held
       // silent once live, proving page2's title and app icon badge update

@@ -3,202 +3,107 @@
 // (page title, Badging API, and multi-window consistency).
 import { describe, expect, test } from "bun:test";
 import type {
-  PushConfigReply,
   PushEventKind,
-  PushSubscribeReply,
   PushSubscribeRequest,
-  PushUnsubscribeReply,
 } from "@jig/protocol/web-push";
-import type { LiveState, LiveViewer } from "../live-viewer.ts";
 import { ViewerError, ViewerRefusal } from "../protocol.ts";
 import {
   decodeBase64Url,
   encodeBase64Url,
-  PUSH_EVENT_LABELS,
-  PushSettings,
   type PushBrowserEnv,
   type PushSubscriptionLike,
-} from "../push-settings.ts";
+} from "../push-device.ts";
+import { PUSH_EVENT_LABELS, PushSettings } from "../push-settings.ts";
 import { ReadyBadge } from "../ready-badge.ts";
 import { useDocument } from "./dom.ts";
+import {
+  AUTH_BYTES,
+  flush,
+  humanLiveState,
+  makeFakeEnv,
+  makeFakeSubscription,
+  makeFakeViewer,
+  OTHER_VAPID_PUB_BYTES,
+  P256DH_BYTES,
+  type UnsubscribeSelector,
+  VAPID_PUBLIC_KEY,
+} from "./push-fixture.ts";
 
 useDocument();
 
-const VAPID_PUB_BYTES = new Uint8Array(65);
-VAPID_PUB_BYTES[0] = 0x04;
-VAPID_PUB_BYTES.fill(0x2a, 1);
-const VAPID_PUBLIC_KEY = encodeBase64Url(VAPID_PUB_BYTES.buffer);
-
-const P256DH_BYTES = new Uint8Array(65);
-P256DH_BYTES[0] = 0x04;
-P256DH_BYTES.fill(0x11, 1);
-const AUTH_BYTES = new Uint8Array(16).fill(0x22);
-
-const OTHER_VAPID_PUB_BYTES = new Uint8Array(65);
-OTHER_VAPID_PUB_BYTES[0] = 0x04;
-OTHER_VAPID_PUB_BYTES.fill(0x5b, 1);
-
-function humanLiveState(
-  scopeEpoch = 1,
-  phase: "live" | "connecting" = "live",
-): LiveState {
-  return {
-    authority: {
-      instanceId: "inst_1",
-      principalId: "front:alice:40example.com",
-      principalKind: "human",
-      fleetScope: "all",
-      scopeDigest: "digest_1",
-      grantRevision: 1,
-      grantExpiresAtMs: Date.UTC(2027, 0, 5, 12),
-      capabilities: ["work.read", "work.operate", "fleet.read"],
-      csrfToken: "csrf-token-1",
-    },
-    view: undefined,
-    confirmedAtMs: undefined,
-    current: true,
-    phase,
-    problem: undefined,
-    diagnostic: undefined,
-    now: Date.UTC(2026, 11, 21, 12),
-    scopeEpoch,
-    dataVersion: 1,
-  } as unknown as LiveState;
-}
-
-function flush(): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, 0));
-}
-
-function makeFakeSubscription(
-  endpoint: string,
-  options: {
-    applicationServerKey?: ArrayBuffer | ArrayBufferView | null;
-    unsubscribeResult?: boolean | Error;
-  } = {},
-) {
-  let unsubscribed = false;
-  const sub: PushSubscriptionLike = {
-    endpoint,
-    options:
-      options.applicationServerKey !== undefined
-        ? { applicationServerKey: options.applicationServerKey }
-        : { applicationServerKey: VAPID_PUB_BYTES.buffer },
-    getKey(name) {
-      return name === "p256dh" ? P256DH_BYTES.buffer : AUTH_BYTES.buffer;
-    },
-    async unsubscribe() {
-      if (options.unsubscribeResult instanceof Error) {
-        throw options.unsubscribeResult;
-      }
-      const ok = options.unsubscribeResult ?? true;
-      if (ok) unsubscribed = true;
-      return ok;
-    },
-  };
-  return { sub, wasUnsubscribed: () => unsubscribed };
-}
-
-function makeFakeEnv(
-  options: {
-    isSecureContext?: boolean;
-    hasPushManager?: boolean;
-    isAppleMobile?: boolean;
-    isStandalone?: boolean;
-    permission?: NotificationPermission | "unsupported";
-    requestResult?: NotificationPermission;
-    initialSub?: PushSubscriptionLike | null;
-    newEndpoint?: string;
-    noRegistration?: boolean;
-    getSubscriptionError?: Error;
-  } = {},
-) {
-  let currentSub: PushSubscriptionLike | null = options.initialSub ?? null;
-  let permission: NotificationPermission | "unsupported" =
-    options.permission ?? "default";
-  let subscribeCalls = 0;
-  let lastApplicationServerKey: Uint8Array | undefined;
-  let createdTracker: ReturnType<typeof makeFakeSubscription> | undefined;
-  let failGetSubscription: Error | undefined = options.getSubscriptionError;
-
-  const env: PushBrowserEnv = {
-    isSecureContext: options.isSecureContext ?? true,
-    hasPushManager: options.hasPushManager ?? true,
-    isAppleMobile: options.isAppleMobile ?? false,
-    isStandalone: options.isStandalone ?? false,
-    permission: () => permission,
-    async requestPermission() {
-      const next = options.requestResult ?? "granted";
-      permission = next;
-      return next;
-    },
-    async getRegistration() {
-      if (options.noRegistration) return undefined;
-      return {
-        pushManager: {
-          async getSubscription() {
-            if (failGetSubscription) throw failGetSubscription;
-            return currentSub;
-          },
-          async subscribe(opts) {
-            subscribeCalls += 1;
-            lastApplicationServerKey = opts.applicationServerKey;
-            createdTracker = makeFakeSubscription(
-              options.newEndpoint ?? "https://push.example.test/sub/device-1",
-              { applicationServerKey: opts.applicationServerKey },
-            );
-            currentSub = createdTracker.sub;
-            return createdTracker.sub;
-          },
-        },
-      };
-    },
-  };
-  return {
-    env,
-    subscribeCalls: () => subscribeCalls,
-    lastApplicationServerKey: () => lastApplicationServerKey,
-    createdUnsubscribed: () => createdTracker?.wasUnsubscribed() ?? false,
-    setGetSubscriptionError: (error: Error | undefined) => {
-      failGetSubscription = error;
-    },
-    clearSub: () => {
-      currentSub = null;
-    },
-  };
-}
-
-type UnsubscribeSelector = {
-  readonly endpoint?: string;
-  readonly subscriptionId?: string;
-};
-
-function makeFakeViewer(handlers: {
-  pushConfig: (
-    endpoint: string | undefined,
-  ) => Promise<PushConfigReply["payload"]>;
-  pushSubscribe?: (
-    payload: PushSubscribeRequest["payload"],
-  ) => Promise<PushSubscribeReply["payload"]>;
-  pushUnsubscribe?: (
-    selector: UnsubscribeSelector,
-  ) => Promise<PushUnsubscribeReply["payload"]>;
-}): LiveViewer {
-  return {
-    state: humanLiveState(),
-    pushConfig: (endpoint: string | undefined) => handlers.pushConfig(endpoint),
-    pushSubscribe: (payload: PushSubscribeRequest["payload"]) =>
-      handlers.pushSubscribe
-        ? handlers.pushSubscribe(payload)
-        : Promise.reject(new ViewerRefusal("not-found")),
-    pushUnsubscribe: (selector: UnsubscribeSelector) =>
-      handlers.pushUnsubscribe
-        ? handlers.pushUnsubscribe(selector)
-        : Promise.reject(new ViewerRefusal("not-found")),
-  } as unknown as LiveViewer;
-}
-
 describe("PushSettings", () => {
+  for (const change of ["denied", "withdrawn", "expired"] as const) {
+    test(`shows Off when the browser's permission or subscription is ${change}`, async () => {
+      const existing = makeFakeSubscription("https://push.example.test/device");
+      const fakeEnv = makeFakeEnv({
+        initialSub: existing.sub,
+        permission: change === "denied" ? "denied" : "granted",
+      });
+      const viewer = makeFakeViewer({
+        async pushConfig(endpoint) {
+          return {
+            enabled: true,
+            vapidPublicKey: VAPID_PUBLIC_KEY,
+            maxDevices: 10,
+            activeCount: 1,
+            subscription: endpoint
+              ? { subscriptionId: "sub_1", eventKinds: ["pr-ready"] }
+              : null,
+          };
+        },
+      });
+      const settings = new PushSettings(viewer, fakeEnv.env);
+      settings.update(humanLiveState());
+      await flush();
+      const toggle = settings.root.querySelector<HTMLInputElement>(
+        'input[role="switch"]',
+      );
+      expect(toggle?.checked).toBe(change !== "denied");
+      if (change === "withdrawn") fakeEnv.setPermission("denied");
+      if (change === "expired") fakeEnv.clearSub();
+      settings.update(humanLiveState(1, "connecting"));
+      settings.update(humanLiveState());
+      await flush();
+      expect(fakeEnv.prompts()).toBe(0);
+      expect(toggle?.checked).toBe(false);
+      settings.dispose();
+    });
+  }
+
+  test("says after how long without a visit the notices stop, where they do", async () => {
+    for (const [termDays, said] of [
+      [
+        7,
+        "Notices stop if you don’t open the dashboard on this device for 7 days.",
+      ],
+      [
+        1,
+        "Notices stop if you don’t open the dashboard on this device for a day.",
+      ],
+      [undefined, undefined],
+    ] as const) {
+      const settings = new PushSettings(
+        makeFakeViewer({
+          pushConfig: async () => ({
+            enabled: true,
+            vapidPublicKey: VAPID_PUBLIC_KEY,
+            maxDevices: 10,
+            activeCount: 0,
+            subscription: null,
+            ...(termDays ? { termDays } : {}),
+          }),
+        }),
+        makeFakeEnv().env,
+      );
+      settings.update(humanLiveState());
+      await flush();
+      const term = settings.root.querySelector<HTMLElement>(".push-term");
+      expect(term?.hidden).toBe(said === undefined);
+      if (said) expect(term?.textContent).toContain(said);
+      settings.dispose();
+    }
+  });
+
   test("renders the four event kinds in plain words and toggles device subscription on, updates kinds, and turns off", async () => {
     const subscribedCalls: PushSubscribeRequest["payload"][] = [];
     const unsubscribedSelectors: UnsubscribeSelector[] = [];

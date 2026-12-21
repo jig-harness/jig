@@ -17,6 +17,7 @@ import { mergeStatus } from "./merge-evidence.ts";
 import { SearchPalette } from "./palette.ts";
 import { PersonalWrites } from "./personal-write.ts";
 import { ViewerProtocol } from "./protocol.ts";
+import { endDevicePush, PushVisits } from "./push-device.ts";
 import { PushSettings } from "./push-settings.ts";
 import { QueueView } from "./queue-view.ts";
 import { ReadyBadge } from "./ready-badge.ts";
@@ -111,7 +112,14 @@ function mountRelay(
     locks: navigator.locks,
   });
   const writes = new PersonalWrites(viewer, vault);
-  const profile = new ProfileMenu(themeControl(signal));
+  const visits = new PushVisits(viewer);
+  let push: PushSettings | undefined;
+  const endDevice = async () => {
+    const ended = await endDevicePush(viewer);
+    await push?.recheck();
+    return ended;
+  };
+  const profile = new ProfileMenu(themeControl(signal), endDevice);
   const apple = /Mac|iPhone|iPad/.test(navigator.platform);
   const frame = new Frame(profile.root, apple ? "⌘ K" : "Ctrl K");
   const { find } = frame;
@@ -243,29 +251,30 @@ function mountRelay(
       content = fleet;
       grid.replaceChildren(fleet.root, detail.root);
     } else if (route.section === "account") {
-      const push = new PushSettings(viewer);
+      const settings = new PushSettings(viewer);
+      push = settings;
       const tokens = new CommandTokens(
         viewer,
         storage,
         globalThis.navigator?.locks,
       );
-      const card = new AccountCard();
+      const card = new AccountCard(endDevice);
       refresh = () => {
         card.update(state);
-        push.update(state);
+        settings.update(state);
         credentials.update();
         tokens.update(state);
       };
       content = {
         dispose: () => {
-          push.dispose();
+          settings.dispose();
           credentials.clear();
           tokens.dispose();
         },
       };
       grid.replaceChildren(
         card.root,
-        h("div", "list-column", push.root, credentials.root, tokens.root),
+        h("div", "list-column", settings.root, credentials.root, tokens.root),
       );
     } else mountRecords(route.section);
   }
@@ -435,6 +444,7 @@ function mountRelay(
       rebuild();
     }
     syncWorkerAfterState(prior, next, scopeChanged);
+    visits.update(next);
     palette.update(
       next,
       prior.dataVersion !== next.dataVersion || prior.phase !== next.phase,
@@ -522,6 +532,7 @@ function mountRelay(
     unsubscribeWrites();
     vault.close();
     badge.dispose();
+    visits.dispose();
     content?.dispose();
     detail.dispose();
     viewer.dispose();

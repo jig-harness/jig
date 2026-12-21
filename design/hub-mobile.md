@@ -173,8 +173,10 @@ app icon badge) are built.
   Subscriptions are keyed by `(instanceId, viewer, subscriptionId)` (unique
   per `(instanceId, viewer, endpoint)`), storing `sessionHash` (when bound to
   a browser session), `grantRevision`, `endpoint`, `p256dh`, `authSecret`,
-  `eventKinds`, `createdAtMs`, `subscribedSerial`, `lastDeliveredAtMs`,
-  `failureCount`, and `nextRetryAtMs`.
+  `eventKinds`, `createdAtMs`, `renewedAtMs`, `subscribedSerial`,
+  `lastDeliveredAtMs`, `failureCount`, and `nextRetryAtMs`. A Hub that made the
+  store without `renewedAtMs` gains the column at its next start, and that
+  earlier Hub still runs on the store with it.
 - Enforce a per-viewer cap on active subscriptions (10 devices per viewer),
   rejecting excess registrations cleanly (`budget-exhausted`, HTTP 409) and
   pruning expired endpoints.
@@ -188,7 +190,7 @@ human browser viewer, exact `Origin` match, and valid `X-Jig-Csrf` token:
 
 | Operation | Route | Behavior |
 | --- | --- | --- |
-| `push.config` | `POST /feed/push/config` | Returns `{ enabled, vapidPublicKey, maxDevices, activeCount, subscription }` for the bound Hub instance (returning only the caller's own matching `endpoint` summary, never another viewer's). |
+| `push.config` | `POST /feed/push/config` | Returns `{ enabled, vapidPublicKey, maxDevices, activeCount, subscription }` for the bound Hub instance (returning only the caller's own matching `endpoint` summary, never another viewer's), and `termDays` to a viewer behind a trusted front. From such a viewer it is also the visit that renews the device ([below](#when-a-devices-notices-end)). |
 | `push.subscribe` | `POST /feed/push/subscribe` | Validates HTTPS-only port-443 endpoint URL, `p256dh` (65-byte P-256 point) / `auth` (16-byte) keys, allowed `eventKinds` (`need-parked`, `pr-ready`, `followup-failed`, `publication-waiting`), and egress policy with [DNS pinning](../GLOSSARY.md#dns-pinning) before upserting the device subscription bound to `(instanceId, viewer, grantRevision)`. |
 | `push.unsubscribe` | `POST /feed/push/unsubscribe` | Deletes the caller's own matching subscription (by `endpoint` or `subscriptionId`) immediately and idempotently. |
 
@@ -196,6 +198,37 @@ Viewer revocation (`revoke hub.json viewer <viewer>`), logout
 (`/auth/logout`, `/auth/logout-all`), and grant narrowing that removes all
 accessible repositories delete the affected subscriptions synchronously before
 acknowledging.
+
+#### When a device's notices end
+
+A trusted front ends a person's access without telling the Hub, and a
+subscription made through it carries no browser session. Nothing but the
+person's next request through the front can then prove that they still have
+access, so such a subscription has a term:
+
+- **Term.** 7 days without a visit, or the operator's `pushFrontTermDays` (1 to
+  30). The Hub checks the term before it encrypts a notice and again right
+  before it sends, and its sweep every 30 seconds deletes what has lapsed. A
+  Hub that no longer trusts a front ends these subscriptions at once.
+- **Visit.** While it is open, on any page, the dashboard asks `push.config`
+  once an hour with this browser's subscription. The Hub renews the term only
+  for the same person, the same device and a request through the front, and
+  writes at most once an hour. The term can therefore end up to an hour early.
+- **Another person in the same browser.** When the Hub does not know the
+  browser's subscription as this person's, the dashboard drops it, and nothing
+  more arrives. When they subscribe the same browser subscription themselves,
+  its keys prove that they hold the device, and the Hub deletes the earlier
+  person's.
+- **Sign out.** The dashboard's **Sign out** drops the subscription in the
+  browser and deletes it at the Hub, each whether or not the other can, and
+  then sends the person to the access gateway. The Hub knows no sign-out
+  address of the gateway, so the dashboard says this step and does not take it.
+- **What stays.** When access ends only at the gateway and the person did not
+  sign out in the dashboard, notices can still arrive until the term since
+  their last visit has passed: at most 7 days by default. They have fixed text
+  without titles or repository content, and opening one leads to the gateway.
+  To end them at once, revoke the viewer at the Hub
+  (`revoke hub.json viewer <viewer>`).
 
 #### Governed delivery and payload safety
 
@@ -216,7 +249,7 @@ acknowledging.
   deleting the subscription or tripping the breaker.
 - **Re-check grants before every send.** Immediately before encrypting each
   notification (`aes128gcm` Web Push encryption + ES256 VAPID JWT), re-verify
-  the viewer's active grant, browser session, repository access, and host
+  the viewer's active grant, browser session or term, repository access, and host
   visibility (for `publication-waiting`). Never emit a notification for a
   repository the viewer can no longer read.
 - **Audience-safe minimal payloads only.** Send only an opaque event kind, a
