@@ -495,9 +495,9 @@ from different suppliers.
 - **Every fact names its source and the day it was read.** The loader
   refuses a fact without them, an unknown field, a value of the wrong kind
   and an identifier used twice, and names the field.
-- **A fact older than 30 days is marked old** wherever it is shown. It is
-  never dropped and never fails a gate: a build must not turn red because
-  a month passed.
+- **A fact older than the current 30-day threshold is marked old.** It is
+  never dropped and never fails a gate. The owner still needs to confirm
+  the threshold.
 - **An installation adds its own file**, `~/.jig/models.yaml`, in the same
   form. It replaces single fields, adds suppliers and adds models. Every
   value keeps the layer it came from, `jig` or `installation`, and its own
@@ -518,7 +518,7 @@ in the list names another model than the profile does.
 | Reader | What it does | Changes a route? |
 | --- | --- | --- |
 | `jig models` | shows a person the facts when they set a runner | no |
-| a check of the Hub's runners when a host starts | warns about an effort the model does not take, a retired or unknown model, and a Scout family set for pickup or repair | no: it warns, and the runner still works as written |
+| a check of the Hub's runners when a host starts | warns about an effort the model does not take, a retired or unknown model, and flags a Scout family set for pickup or repair | the owner still needs to decide whether to warn or refuse for each stage |
 | the runner's default model and effort per stage and tier | proposes both where a person left them out, with the profile's advice as the reason | only once a person accepts the proposal into the configuration |
 | Work's page for an attempt | shows the cost at list price and the day of that price, beside the runner's existing reason | no |
 | the tier table in [M0's mappings](../modules/M0-instruction-architecture/mappings.md#model-tiers-per-vendor) | is written from the families list and the catalog, and checked | no |
@@ -530,9 +530,16 @@ A public score decides none of them, alone or combined: the suppliers'
 tables run one benchmark at different efforts and in different harnesses,
 and report different numbers for the same model.
 
-**What each attempt must record.** A Hub keeps an attempt's model, stage,
-tokens, start, end and result. A profile improves from use only when these
-are kept as well, each as a field and not as text:
+**Open owner decisions.** Moving `terra` to `gpt-6.1-terra`, `fable`
+to `claude-fable-5-2`, or `astra` to `gpt-6.3-astra` requires a separate routing
+decision. Profiles for the `gemini`, `deepseek`, `glm` and `kimi` model
+lines remain unclassified pending tier decisions. The owner also still needs to decide whether to build attempt
+recording next and whether the Hub should warn or refuse when a Scout
+runner is set for pickup or repair.
+
+**What measurement requires.** A Hub keeps an attempt's model, stage,
+tokens, start, end and result. For profiles to improve from use, the
+report would also need these fields:
 
 - the effort, the complexity tier, the runner and the supplier, as they
   were applied, and the model that answered where the runtime reports it;
@@ -665,9 +672,10 @@ refused `do_item` section does today; it is never read as absent.
    markers, a reported value holding a delimiter recorded `unknown`.
 6. **`work-batch` and the audit criterion.**
 7. **Model profiles.** The catalog, its loader and `jig models`; then the
-   fields each attempt records; then the Hub's check of its runners and
-   the cost on Work; then M0's table written from the catalog; last the
-   proposed defaults, once the records hold 30 runs for a stage and tier.
+   proposed attempt fields, subject to the owner's decision; then the
+   Hub's runner check and the cost on Work; then M0's table written from
+   the catalog; last the
+   proposed defaults, once the records hold enough runs for a stage and tier.
    Done when a runner set to an effort its model does not take is
    reported at the host's start, and a price changed in the catalog
    changes every place that shows it.
