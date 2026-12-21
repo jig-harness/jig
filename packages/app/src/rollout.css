@@ -5,3 +5,4 @@
 .rollout-host .health-heading { margin-block-end: 8px; }
 .rollout-host h3 { overflow-wrap: anywhere; font-size: 14px; }
 .rollout dd { overflow-wrap: anywhere; }
+.rollout :is(dt, .health-heading > :last-child) { flex: none; overflow-wrap: normal; }
