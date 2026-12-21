@@ -22,6 +22,7 @@ import {
 } from "../../../packages/harness/src/clients/state.ts";
 import {
   MS_PER_DAY,
+  pinsDir,
   statePath,
   toolVersionsDir,
 } from "../../../packages/harness/src/clients/types.ts";
@@ -290,20 +291,29 @@ describe.skipIf(skipsIsolation("client-hardening"))(
       if (!rollbackTampered.ok)
         expect(rollbackTampered.code).toBe("authority-unverified");
 
-      // 6. Session pin protects a version from pruning before guardedAttempt runs
+      // 6. Session pin protects a version from pruning before guardedAttempt runs, and fails closed if unwritable
       const recNow = readRecord(recPath, place.caller);
       expect(recNow.ok).toBe(true);
       if (recNow.ok) {
-        const releasePin = pinSessionClients(home, recNow.value.tools);
-        try {
-          const prunedPinned = await pruneClientVersions(home, place, {
-            pruneDays: 0,
-            nowMs: now() + 30 * MS_PER_DAY,
-          });
-          expect(prunedPinned.ok).toBe(true);
-        } finally {
-          releasePin();
+        const pinned = pinSessionClients(home, recNow.value.tools);
+        expect(pinned.ok).toBe(true);
+        if (pinned.ok) {
+          try {
+            const prunedPinned = await pruneClientVersions(home, place, {
+              pruneDays: 0,
+              nowMs: now() + 30 * MS_PER_DAY,
+            });
+            expect(prunedPinned.ok).toBe(true);
+          } finally {
+            pinned.value();
+          }
         }
+        // Replacing pinsDir with a regular file forces pinSessionClients to fail closed
+        rmSync(pinsDir(home), { recursive: true, force: true });
+        writeFileSync(pinsDir(home), "not-a-dir", { mode: 0o600 });
+        const failedPin = pinSessionClients(home, recNow.value.tools);
+        expect(failedPin.ok).toBe(false);
+        rmSync(pinsDir(home), { force: true });
       }
 
       // 7. Stale expectedRevision and concurrent exclusiveInstallLock both refuse switchInstallationTool cleanly

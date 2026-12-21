@@ -9,6 +9,7 @@ import { HANDSHAKE_BYTES } from "./frames.ts";
 import { type Arrival, Inbox, STOPS } from "./inbox.ts";
 import {
   type Installed,
+  installationRevision,
   managedProblem,
   type Place,
   readInstalled,
@@ -160,6 +161,39 @@ function refreshInstalledAtOrder(
   return installed;
 }
 
+/**
+ * Reads `installation.json`, publishes a durable session pin for its tools,
+ * and re-reads `installation.json` to confirm the revision did not switch
+ * before the pin became visible to concurrent pruning (Dekker ordering).
+ */
+function acquirePinnedInstalled(
+  asked: Handshake["payload"],
+  place: Place,
+): Outcome<{ readonly installed: Installed; readonly release: () => void }> {
+  const home = dirname(dirname(place.recordPath));
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const first = refreshInstalledAtOrder(asked, place);
+    if (!first.ok) return first;
+    const pinned = pinSessionClients(home, first.value.record.tools);
+    if (!pinned.ok) return pinned;
+    const second = refreshInstalledAtOrder(asked, place);
+    if (!second.ok) {
+      pinned.value();
+      return second;
+    }
+    if (
+      installationRevision(second.value.record) ===
+      installationRevision(first.value.record)
+    )
+      return ok({ installed: second.value, release: pinned.value });
+    pinned.value();
+  }
+  return refuse(
+    "dependency-unavailable",
+    "installation record kept changing while pinning the attempt's client version; retry",
+  );
+}
+
 async function converse(
   inbox: Inbox,
   write: WriteFrame,
@@ -184,15 +218,11 @@ async function converse(
           order.id,
         );
   const { asked, isManaged } = shaken.value;
-  // Re-read the installation record at the attempt boundary and pin its tools
-  // before async preparation so concurrent pruning cannot remove the selected version.
-  const refreshed = refreshInstalledAtOrder(asked, place);
-  if (!refreshed.ok) return fail(write, refreshed, order.id);
-  const home = dirname(dirname(place.recordPath));
-  const releasePin = pinSessionClients(home, refreshed.value.record.tools);
+  const pinned = acquirePinnedInstalled(asked, place);
+  if (!pinned.ok) return fail(write, pinned, order.id);
   try {
     const end = await runOrder(order, isManaged, {
-      installed: refreshed.value,
+      installed: pinned.value.installed,
       inbox,
       write,
       root: realpathSync.native(place.caller.cwd),
@@ -202,7 +232,7 @@ async function converse(
     if (typeof end !== "number") return fail(write, end.broken, order.id);
     return trailingExit(inbox, order) ?? end;
   } finally {
-    releasePin();
+    pinned.value.release();
   }
 }
 

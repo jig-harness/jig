@@ -314,11 +314,12 @@ export async function switchInstallationTool(
 /**
  * Pins the tools selected for an incoming work order before asynchronous
  * preparation runs so concurrent pruning cannot remove the selected version.
+ * Fails closed if the pin cannot be persisted durably.
  */
 export function pinSessionClients(
   home: string,
   tools: readonly InstalledTool[],
-): () => void {
+): Outcome<() => void> {
   const dir = pinsDir(home);
   const pinFile = join(dir, `pin-${process.pid}-${randomUUID()}.json`);
   const record: ClientPin = {
@@ -336,15 +337,14 @@ export function pinSessionClients(
   try {
     writeAtomic(pinFile, `${JSON.stringify(record)}\n`, 0o600);
   } catch (error) {
-    swallow(
-      error,
-      "session client pin write is best-effort when home is read-only",
+    return refuse(
+      "dependency-unavailable",
+      `cannot record session client pin in ${dir} (${errorName(error)})`,
     );
-    return () => undefined;
   }
-  return () => {
+  return ok(() => {
     rmSync(pinFile, { force: true });
-  };
+  });
 }
 
 /** Builds a `KeptVersion` entry for an installed tool from `metadata.json` or its pinned digest. */
