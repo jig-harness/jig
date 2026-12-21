@@ -774,6 +774,7 @@ test("an adapter that does not answer by the deadline is given up on, its signal
 test("a call without an expiry of its own ends once deadlineMs have passed", async () => {
   const { root } = scratchRepo("spec-safety-");
   let wasAborted = false;
+  const called = Promise.withResolvers<void>();
   const slow: SpecAdapter = {
     ...stub("slow", "slow"),
     detect: (_root, signal) =>
@@ -781,19 +782,29 @@ test("a call without an expiry of its own ends once deadlineMs have passed", asy
         signal.addEventListener("abort", () => {
           wasAborted = true;
         });
+        called.resolve();
       }),
   };
-  // The hanging call ends only through the deadline's timer. The test reads the
-  // wait that timer was given, since a pause of the machine distorts any
-  // measured span.
-  using timers = spyOn(globalThis, "setTimeout");
-  const result = await resolveSpec(issue(""), root, {
+  // The test holds the deadline's timer and lets it end by hand, since a pause
+  // of the machine distorts any measured span.
+  let end = () => {};
+  using timers = spyOn(globalThis, "setTimeout").mockImplementation(((
+    callback: () => void,
+  ) => {
+    end = callback;
+    return 0;
+  }) as unknown as typeof setTimeout);
+  const resolving = resolveSpec(issue(""), root, {
     registry: [slow],
     config: only("slow"),
     deadlineMs: 50,
   });
+  await called.promise;
+  await new Promise((resolve) => setImmediate(resolve));
   expect(timers.mock.calls.map(([, ms]) => ms)).toEqual([50]);
-  expect(result.unresolved).toEqual([
+  expect(wasAborted).toBe(false);
+  end();
+  expect((await resolving).unresolved).toEqual([
     "slow adapter (could not tell whether its layout is present: no answer within 0.05 seconds)",
   ]);
   expect(wasAborted).toBe(true);
