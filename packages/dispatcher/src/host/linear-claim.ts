@@ -232,20 +232,35 @@ export interface ClaimRecord {
   revision?: number;
 }
 
-/** The issue's update time after the claim's last write. The journal keeps
- * it too, also of a write whose answer a killed host never saved: recovery
- * observes such a write on Linear and records its revision there. */
-export function claimRevision(
-  { revision }: ClaimRecord,
+/** What the claim is known to have written. The journal keeps it too, also of
+ * a write whose answer a killed host never saved: recovery observes such a
+ * write on Linear and records the issue's update time then, which may be that
+ * of a person's change. So a field that no write set is not the claim's. */
+export function writtenClaim(
+  record: ClaimRecord,
   tries: readonly EffectTry[],
-): number | undefined {
+): ClaimRecord {
   const written = tries.flatMap(({ request, proof }) =>
     request.effectKind === "tracker.write" &&
     proof?.kind === "tracker-write-applied"
-      ? [proof.trackerRevision]
+      ? [{ action: request.target.action, revision: proof.trackerRevision }]
       : [],
   );
-  return written.length > 0 ? Math.max(revision ?? 0, ...written) : revision;
+  if (written.length === 0) return record;
+  const { stateId, assigneeId } = record.claimed ?? {};
+  const has = (action: string) =>
+    written.some((made) => made.action === action);
+  return {
+    ...record,
+    claimed: {
+      ...(stateId && has("state-transition") ? { stateId } : {}),
+      ...(assigneeId && has("assign") ? { assigneeId } : {}),
+    },
+    revision: Math.max(
+      record.revision ?? 0,
+      ...written.map(({ revision }) => revision),
+    ),
+  };
 }
 
 /** How a launch ends that started no worker. */

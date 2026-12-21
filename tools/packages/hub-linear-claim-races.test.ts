@@ -360,6 +360,43 @@ test("a killed host's claim is put back when Linear took its write and the host 
   expect(logged(world, "claim-undone")).toBe(true);
 }, 40_000);
 
+test("a claim whose answer was lost leaves the claimant that a person assigned before recovery read the issue", async () => {
+  await using world = await openClaimWorld();
+  const { ports } = world.host;
+  const { offer, grant } = await world.host.claimNewest();
+  const slot = ports.slots.open();
+  const record: ClaimRecord = {};
+  const save = () =>
+    slot.write({ phase: "granted", offer, grant, claim: record });
+  save();
+  const killed = new AbortController();
+  // Linear takes the state write, its answer is lost, and a person assigns.
+  world.linear.answerEarly((query) => {
+    if (!query.includes("mutation JigLinearUpdateState")) return undefined;
+    world.linear.answerEarly(undefined);
+    Object.assign(world.issue, {
+      state: PROGRESS,
+      assignee: VIEWER_A,
+      updatedAt,
+    });
+    killed.abort();
+    return new Response(null, { status: 502 });
+  });
+  await expect(
+    ports.linear?.claim(offer, grant, killed.signal, record, save),
+  ).rejects.toThrow();
+  const stop = new AbortController();
+  const next = runHost(
+    { ...ports, takeOver: world.host.takeOver },
+    stop.signal,
+  );
+  await until(() => released(world) !== undefined);
+  stop.abort();
+  await next;
+  expect(world.issue).toMatchObject({ state: PROGRESS, assignee: VIEWER_A });
+  expect(logged(world, "claim-left")).toBe(true);
+}, 40_000);
+
 test.each([
   ["state", { state: { id: "st-review", name: "In Review", type: "started" } }],
   ["assignee", { assignee: { id: "user-p", displayName: "A person" } }],
