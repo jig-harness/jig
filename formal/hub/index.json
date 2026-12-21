@@ -1651,9 +1651,10 @@
       "version": 1,
       "risk": "C",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "107ae3d21c20e20952330d3a4218affb88c3b8d5ce98972705a6bc57486ae0fb",
+      "specSha256": "4d721d2ac282205e9cd9825a389e1df8dd0773ac9f847bbbb7a882b44bf5dd03",
       "disposition": "modeled",
-      "rules": ["dependency-recovery"]
+      "rules": ["dependency-recovery"],
+      "unchangedReason": "Account observations add advisory telemetry. The enrolled host and incarnation still control who may record a sample."
     },
     {
       "id": "OP-HOST-04",
@@ -2105,9 +2106,10 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "537758e0e486168d17e15042ee060cb2518b97f7a650da154f76aaad9227e3a2",
+      "specSha256": "fc13c97976bf31a3233c29be4a4f8ee9ae5e7222b17d4b452f4ce181beefe818",
       "disposition": "modeled",
-      "rules": ["instance-boundary"]
+      "rules": ["instance-boundary"],
+      "unchangedReason": "Account and wait data use the same grant and repository intersection already represented in the viewer model."
     },
     {
       "id": "OP-VIEW-03",

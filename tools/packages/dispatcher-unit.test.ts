@@ -631,6 +631,48 @@ describe("a runner that cannot work", () => {
     );
   });
 
+  test("an unreadable gateway keeps the limit learned from a refused run across restart", () => {
+    const gateway: Runner = {
+      ...RUNNER,
+      kind: "claude",
+      signIn: join(scratch, "gateway-sign-in"),
+      baseUrl: "https://gateway.invalid",
+      account: { name: "Team Gateway", provider: "openscale", shared: true },
+    };
+    const open = () =>
+      openRunners({
+        config: {
+          state: scratch,
+          instance: "learned-budget",
+          harness: harness("exit 2"),
+          runners: [gateway],
+        },
+        unitSignIn: {},
+        clock,
+        log: () => undefined,
+        changed: () => undefined,
+      });
+    const untilMs = nowMs + 600_000;
+    open().learn(gateway, {
+      kind: "refused",
+      code: "rate-limited",
+      reason: "Private provider detail",
+      retryAtMs: untilMs,
+    });
+    const restarted = open();
+    restarted.lookAgain();
+    expect(restarted.accountBudgets()).toEqual([
+      {
+        name: "Team Gateway",
+        provider: "openscale",
+        shared: true,
+        windows: [],
+        readAtMs: null,
+        limitUntilMs: untilMs,
+      },
+    ]);
+  });
+
   test("an outside wall remains when a longer sign-in skip is mended", async () => {
     const state = { state: scratch, instance: "outside-shorter" };
     const seen = openRunners({

@@ -642,6 +642,14 @@ export const viewerPart1 = {
         ),
       ),
       escalatedEffects: Type.Integer({ minimum: 0, maximum: 10000 }),
+      accounts: Type.Optional(
+        Type.Array(Type.Ref("common.schema.json#/$defs/accountBudget"), {
+          maxItems: 1000,
+        }),
+      ),
+      capacityWaitUntilMs: Type.Optional(
+        Type.Ref("common.schema.json#/$defs/epochMs"),
+      ),
       hosts: Type.Optional(
         Type.Array(Type.Ref("#/$defs/hostCapacityEntry"), { maxItems: 200 }),
       ),

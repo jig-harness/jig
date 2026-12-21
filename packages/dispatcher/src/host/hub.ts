@@ -7,6 +7,7 @@ import {
   type HostStatusRequest,
   isHostBatchReply,
   isHostStatusReply,
+  isHostStatusRequest,
   isLeaseReleaseReply,
   isLeaseRenewReply,
   isWorkGrantedReply,
@@ -121,8 +122,38 @@ export function hostHub(state: EnrollmentState, clock: HostClock) {
       return payload;
     },
 
-    async status(sample: HostStatusRequest["payload"]): Promise<void> {
-      await ask("/v1/status", "host.status", sample, isHostStatusReply);
+    async status(
+      sample: HostStatusRequest["payload"],
+      onLegacy?: () => void,
+    ): Promise<void> {
+      if (
+        !isHostStatusRequest({
+          kind: "host.status",
+          v: 1,
+          id: "local-sample",
+          payload: sample,
+        })
+      )
+        throw new EnrollmentFailure(
+          "invalid-arguments",
+          "The host status report is invalid",
+        );
+      const { accountBudgets, quotaWaits, quotaBlockedUntilMs, ...prior } =
+        sample;
+      try {
+        await ask("/v1/status", "host.status", sample, isHostStatusReply);
+      } catch (error) {
+        if (
+          (!accountBudgets &&
+            !quotaWaits &&
+            quotaBlockedUntilMs === undefined) ||
+          !(error instanceof HubRefusal) ||
+          error.code !== "invalid-request"
+        )
+          throw error;
+        await ask("/v1/status", "host.status", prior, isHostStatusReply);
+        onLegacy?.();
+      }
     },
 
     async claim(claim: Claim): Promise<Grant> {
