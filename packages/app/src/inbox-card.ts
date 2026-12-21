@@ -10,6 +10,7 @@ import { age } from "./health-model.ts";
 import { icon } from "./icons.ts";
 import { prose, proseLine, revealProse } from "./prose.ts";
 import { recordLinks } from "./record-presentation.ts";
+import { repoName } from "./repo.ts";
 import { relayHref } from "./routes.ts";
 
 export type Stage = "Open" | "Answered" | "Outcome unknown";
@@ -42,8 +43,8 @@ export function stageText(stage: Stage): HTMLElement {
   return node;
 }
 
-const place = (item: ViewerInboxItem, { host }: Origin) =>
-  [item.repoId, host].filter(Boolean).join(" · ");
+const place = (item: ViewerInboxItem, { host }: Origin, brief = false) =>
+  h("span", "", repoName(item.repoId, brief), host && ` · ${host}`);
 
 export function entryRow(
   { item, stage }: Entry,
@@ -69,12 +70,7 @@ export function entryRow(
       ),
     ),
     h("div", "inbox-line", title, icon("open", 18)),
-    h(
-      "div",
-      "inbox-line",
-      h("span", "", place(item, origin)),
-      stageText(stage),
-    ),
+    h("div", "inbox-line", place(item, origin, true), stageText(stage)),
   );
 }
 
@@ -89,7 +85,7 @@ export function originOf(item: ViewerInboxItem, origin: Origin): HTMLElement[] {
   open.append(icon("arrow", 15));
   open.dataset.focus = "open-work";
   return [
-    h("div", "inbox-line", h("span", "", place(item, origin)), open),
+    h("div", "inbox-line", place(item, origin), open),
     ...(row
       ? [
           h(
