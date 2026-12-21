@@ -92,6 +92,31 @@ test("start keeps the operator connection out of the configuration", () => {
     expect(
       readConfig(join(dir, "sw-off.json"), "start").server.serviceWorker,
     ).toBe(false);
+    const term = (fields: object) => {
+      writeFileSync(
+        join(dir, "term.json"),
+        JSON.stringify({ ...JSON.parse(text), ...fields }),
+      );
+      return readConfig(join(dir, "term.json"), "provision").pushFrontTermDays;
+    };
+    expect(term({})).toBe(7);
+    expect(term({ pushFrontTermDays: 30 })).toBe(30);
+    // A Hub that trusts no front lets no device keep notices through one.
+    const { frontSecretFile, ...own } = JSON.parse(text);
+    writeFileSync(
+      join(dir, "own.json"),
+      JSON.stringify({
+        ...own,
+        authMode: "hub",
+        listeners: { ...own.listeners, auth: loopback },
+      }),
+    );
+    expect(frontSecretFile).toBeString();
+    expect(
+      readConfig(join(dir, "own.json"), "provision").pushFrontTermDays,
+    ).toBe(0);
+    for (const pushFrontTermDays of [0, 31, 1.5, "7", null])
+      expect(() => term({ pushFrontTermDays })).toThrow();
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

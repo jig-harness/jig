@@ -19,7 +19,7 @@ import {
   type TestHub,
 } from "./hub-enrollment-fixture.ts";
 import { ask, browser, frame, terms } from "./hub-viewer-requests.ts";
-import { ISSUE, keepPull, PULL } from "./hub-work-fixture.ts";
+import { ISSUE, keepPull, PULL, WIDGETS } from "./hub-work-fixture.ts";
 
 export const HEAD = "a".repeat(40);
 export const BASE = "b".repeat(40);
@@ -57,6 +57,7 @@ export async function keep(
     hold?: boolean;
     draft?: boolean;
     behind?: boolean;
+    repository?: typeof WIDGETS;
     wire?: Parameters<typeof readReadiness>;
   } = {},
 ) {
@@ -75,6 +76,7 @@ export async function keep(
     hold,
     draft,
     behind,
+    repository = WIDGETS,
     wire,
   } = options;
   const readiness: PullReadinessFacts = {
@@ -122,7 +124,8 @@ export async function keep(
     at,
     { coverage: "complete", events: [] },
     {
-      closes: [ISSUE],
+      closes: repository === WIDGETS ? [ISSUE] : [],
+      repository,
       readiness,
       facts: {
         prNumber,

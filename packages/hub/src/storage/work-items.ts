@@ -12,6 +12,8 @@ import {
   type AgentRun,
   agentRunOf,
   matchesOpeningBase,
+  openedPullEffect,
+  openedPullNumber,
   openedPulls,
   type PublicationWithApproval,
   publicationOf,
@@ -352,19 +354,99 @@ export function workItemOperations(db: Queries, now: () => number) {
     return holdLabel ? { holdLabel } : {};
   }
 
+  /** Which of these items the Hub has records of, read once for a whole list.
+   * Most items of a tracker have none, and asking for each would cost seconds. */
+  function recordedWork(workIds: readonly string[]) {
+    const among = (ids: readonly string[]) =>
+      sql`(SELECT value FROM json_each(${JSON.stringify(ids)}))`;
+    const ids = (table: "attempt" | "offer") =>
+      new Set(
+        db
+          .all<{ id: string }>(
+            sql`SELECT DISTINCT work_id AS id FROM ${sql.raw(table)}
+              WHERE p='work' AND work_id IN ${among(workIds)}`,
+          )
+          .map(({ id }) => id),
+      );
+    // One pass over what the lookup of a single pull request reads as well.
+    const opened = db.all<{ work_id: string; number: string | null }>(
+      sql`SELECT e.work_id,${openedPullNumber} AS number FROM effect AS e WHERE ${openedPullEffect}`,
+    );
+    const openers = new Set(opened.map(({ work_id }) => work_id));
+    const numbers = new Set(opened.map(({ number }) => number));
+    const attempted = ids("attempt");
+    const offered = ids("offer");
+    const orders = db.all<{ id: string; target: string }>(
+      sql`SELECT work_id AS id,target FROM work_order
+        WHERE p='work' AND work_id IN ${among(workIds)}`,
+    );
+    const ordered = new Set(orders.map(({ id }) => id));
+    const targets = [...workIds, ...orders.map(({ target }) => target)];
+    const controlled = new Set(
+      db
+        .all<{ target: string }>(
+          sql`SELECT DISTINCT target FROM control_request
+            WHERE p='work' AND target IN ${among(targets)}`,
+        )
+        .map(({ target }) => target),
+    );
+    return {
+      attempted: (id: string) => attempted.has(id),
+      ordered: (id: string) => ordered.has(id),
+      offered: (id: string) => offered.has(id),
+      controlled: (id: string) => controlled.has(id),
+      /** Whether an attempt opened a pull request for it, or opened it. */
+      published: (id: string) =>
+        openers.has(id) ||
+        (id.startsWith("pull:") &&
+          numbers.has(id.slice(id.lastIndexOf(":") + 1))),
+    };
+  }
+
+  type RecordedWork = ReturnType<typeof recordedWork>;
+
+  /** A pull request also has the controls of the work that opened it. */
+  function controlsOf(
+    workId: string,
+    target: string,
+    nowMs: number,
+    records: RecordedWork | undefined,
+  ) {
+    const isIdle =
+      records &&
+      !records.published(workId) &&
+      !records.controlled(workId) &&
+      !records.controlled(target);
+    return isIdle ? [] : blockingControls(db, workId, target, nowMs);
+  }
+
+  const repairOf = (
+    repair: NonNullable<ReturnType<typeof roundState>>,
+  ): NonNullable<WorkItem["repair"]> => ({
+    rounds: repair.rounds,
+    decision: repair.decision,
+    ...(repair.reviewPermissionSkipped
+      ? { reviewPermissionSkipped: true }
+      : {}),
+    ...(repair.newest ? { newest: repair.newest } : {}),
+  });
+
   function load(
     workId: string,
     ref: SourceItemRef,
     sourceChangedMs: number,
     sourceOpen: boolean,
+    records?: RecordedWork,
   ): WorkItem | undefined {
     const item = sourceItem(ref.partition, ref.item);
     if (!item) return undefined;
     const nowMs = now();
-    const ordered = orderOf(workId);
-    const newest = newestAttempt(workId);
+    const has = (kind: keyof RecordedWork) => !records || records[kind](workId);
+    const ordered = has("ordered") ? orderOf(workId) : undefined;
+    const target = ordered?.target ?? workId;
+    const newest = has("attempted") ? newestAttempt(workId) : undefined;
     const judgment = pullJudgment(db, item, nowMs);
-    const settled = settledPull(ref, nowMs);
+    const settled = has("published") ? settledPull(ref, nowMs) : undefined;
     const repair = roundState(db, workId, nowMs);
     return {
       workId,
@@ -374,27 +456,18 @@ export function workItemOperations(db: Queries, now: () => number) {
       ...(judgment ? { pullJudgment: judgment } : {}),
       ...(item.kind === "pull" ? pullState(workId, ref, item, nowMs) : {}),
       ...(settled ? { settled } : {}),
-      ...(repair
-        ? {
-            repair: {
-              rounds: repair.rounds,
-              decision: repair.decision,
-              ...(repair.reviewPermissionSkipped
-                ? { reviewPermissionSkipped: true }
-                : {}),
-              ...(repair.newest ? { newest: repair.newest } : {}),
-            },
-          }
-        : {}),
+      ...(repair ? { repair: repairOf(repair) } : {}),
       ...(ordered ? { order: ordered.order } : {}),
       ...(newest ? { attempt: newest.attempt } : {}),
-      ...placement(
-        workId,
-        nowMs,
-        ordered !== undefined,
-        newest?.attempt.terminal === null,
-      ),
-      controls: blockingControls(db, workId, ordered?.target ?? workId, nowMs),
+      ...(has("offered") || ordered
+        ? placement(
+            workId,
+            nowMs,
+            ordered !== undefined,
+            newest?.attempt.terminal === null,
+          )
+        : {}),
+      controls: controlsOf(workId, target, nowMs, records),
       ...issueHold(item, sourceOpen),
     };
   }
@@ -542,11 +615,14 @@ export function workItemOperations(db: Queries, now: () => number) {
           closedSinceMs,
           search,
         );
+        const shown = matching.slice(0, limit);
+        if (!shown.length)
+          return { items: [], total: matching.length, revision };
+        const records = recordedWork(shown.map(({ workId }) => workId));
         return {
-          items: matching
-            .slice(0, limit)
+          items: shown
             .map(({ workId, ref, sourceChangedMs, sourceOpen }) =>
-              load(workId, ref, sourceChangedMs, sourceOpen),
+              load(workId, ref, sourceChangedMs, sourceOpen, records),
             )
             .filter((item) => item !== undefined),
           total: matching.length,

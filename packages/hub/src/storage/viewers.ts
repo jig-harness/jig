@@ -4,10 +4,12 @@
 // the work partition like a host's, so a request prepared under an earlier
 // revision is refused there.
 import { sql } from "drizzle-orm/sql";
-import type {
-  LiveViewerGrant,
-  ViewerProof,
-  ViewerTokenRecord,
+import {
+  forgeLoginFor,
+  type LiveViewerGrant,
+  repositoryOwner,
+  type ViewerProof,
+  type ViewerTokenRecord,
 } from "../core/viewer/ports.ts";
 import { digestBytes } from "../recovery-log/integrity.ts";
 import {
@@ -278,19 +280,28 @@ function endedProof(
 // A GitHub user login is a label, never the identity used to sign in.
 const FORGE_LOGIN = /^[a-z0-9](?:-?[a-z0-9]){0,38}$/i;
 
-function validViewerTerms({
-  forgeLogin,
-  principalKind,
-  capabilities,
-}: ViewerTerms) {
-  const hasLogin =
-    typeof forgeLogin === "string" &&
-    forgeLogin.length <= 39 &&
-    FORGE_LOGIN.test(forgeLogin);
-  if (forgeLogin !== undefined && !hasLogin) return false;
+const isLogin = (value: unknown) =>
+  typeof value === "string" && value.length <= 39 && FORGE_LOGIN.test(value);
+
+function validViewerTerms(terms: ViewerTerms) {
+  const { forgeLogin, forgeLogins, principalKind, capabilities } = terms;
+  const owners = new Set(terms.repositories.map(repositoryOwner));
+  if (forgeLogin !== undefined && (forgeLogins || !isLogin(forgeLogin)))
+    return false;
+  if (
+    forgeLogins &&
+    !Object.entries(forgeLogins).every(
+      ([owner, login]) => owners.has(owner) && isLogin(login),
+    )
+  )
+    return false;
   return (
     !capabilities.includes("work.merge") ||
-    (principalKind === "human" && hasLogin)
+    (principalKind === "human" &&
+      (forgeLogin !== undefined || forgeLogins !== undefined) &&
+      terms.repositories.every(
+        (repoId) => forgeLoginFor(terms, repoId) !== undefined,
+      ))
   );
 }
 

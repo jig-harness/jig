@@ -45,6 +45,8 @@ export interface ListingResult {
   readonly read: number;
   /** When the source can answer again, if a failure named it. */
   readonly holdUntilAtMs: number | null;
+  /** The source refused or put off this pass, so facts may be missing. */
+  readonly short?: boolean;
 }
 
 export interface IssueLister {
@@ -102,7 +104,7 @@ export function createPullLister(options: {
               cause: result.code,
             });
           if (result.kind === "unread" && ENDS_PASS.includes(result.reason))
-            return { read, holdUntilAtMs: result.holdUntilAtMs };
+            return { read, holdUntilAtMs: result.holdUntilAtMs, short: true };
           read += 1;
         }
       }
@@ -157,7 +159,7 @@ export function createIssueLister(options: IssueListerOptions): IssueLister {
       if (RETRY_PAGE.includes(code)) resumeAt(cursor);
       if (cause !== undefined)
         options.onDefect({ stage: "read", partition, cause });
-      return { listing: listing(false), holdUntilAtMs };
+      return { listing: listing(false), holdUntilAtMs, short: true };
     }
     let cursor = earlier?.cursor ?? null;
     for (let page = 1; page <= maxPages; page += 1) {
@@ -179,14 +181,18 @@ export function createIssueLister(options: IssueListerOptions): IssueLister {
       if (cursor === null) break;
     }
     if (cursor !== earlier?.cursor) resumeAt(cursor);
-    return { listing: listing(cursor === null), holdUntilAtMs: null };
+    return {
+      listing: listing(cursor === null),
+      holdUntilAtMs: null,
+      short: false,
+    };
   }
 
   async function nextReads(repositoryId: string, signal: AbortSignal) {
     const remaining = pending.get(repositoryId);
-    if (remaining) return { due: remaining, holdUntilAtMs: null };
+    if (remaining) return { due: remaining, holdUntilAtMs: null, short: false };
     const since = await storage.listingStart(partition);
-    const { listing, holdUntilAtMs } = await listOpen(
+    const { listing, holdUntilAtMs, short } = await listOpen(
       repositoryId,
       since,
       signal,
@@ -198,19 +204,26 @@ export function createIssueLister(options: IssueListerOptions): IssueLister {
         ? {}
         : { expectedRepositoryId: options.repositoryFor(repositoryId) }),
     });
-    return { due, holdUntilAtMs };
+    return { due, holdUntilAtMs, short };
   }
 
   return {
     async list(repositoryId, signal) {
-      const { due, holdUntilAtMs } = await nextReads(repositoryId, signal);
+      const { due, holdUntilAtMs, short } = await nextReads(
+        repositoryId,
+        signal,
+      );
       let read = 0;
       let consumed = 0;
-      const finish = (hold: number | null): ListingResult => {
+      const finish = (hold: number | null, ended = short): ListingResult => {
         if (consumed < due.length)
           pending.set(repositoryId, due.slice(consumed));
         else pending.delete(repositoryId);
-        return { read, holdUntilAtMs: hold };
+        return {
+          read,
+          holdUntilAtMs: hold,
+          ...(ended ? { short: true } : {}),
+        };
       };
       for (const captured of due) {
         if (read >= MAX_READS || signal.aborted) break;
@@ -225,7 +238,7 @@ export function createIssueLister(options: IssueListerOptions): IssueLister {
             cause: result.code,
           });
         if (result.kind === "unread" && ENDS_PASS.includes(result.reason))
-          return finish(result.holdUntilAtMs);
+          return finish(result.holdUntilAtMs, true);
         read += 1;
       }
       return finish(holdUntilAtMs);

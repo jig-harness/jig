@@ -179,6 +179,10 @@ export async function openHub(
     readonly githubPickupLabel?: string;
     /** Optional source for direct viewer dispatch (`OP-VIEW-21`). */
     readonly dispatchSource?: IssueSource | (() => IssueSource | undefined);
+    /** What Health says of the sources, for a Hub that reads them. */
+    readonly sourceHealth?: (
+      hub: RecoveredHubStorage,
+    ) => Parameters<typeof feedReads>[0]["sourceHealth"];
     readonly inTurn?: InTurn;
     /** What each start of a Hub that takes part in rolling upgrades runs. */
     readonly rollout?: () => Rollout;
@@ -294,6 +298,7 @@ export async function openHub(
     };
     const feed = feedReads({
       ...views,
+      sourceHealth: options.sourceHealth?.(hub),
       ...(options.repoIcons ? { repoIcons: options.repoIcons } : {}),
     });
     const viewReads = {

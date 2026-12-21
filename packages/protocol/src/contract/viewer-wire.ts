@@ -98,6 +98,7 @@ export function viewerDeadlineMs(route: string): number {
   switch (route) {
     case "viewer.changes":
       return 40_000;
+    case "viewer.hello":
     case "viewer.snapshot":
     case "work.list":
     case "work.show":

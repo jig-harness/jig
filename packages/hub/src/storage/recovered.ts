@@ -95,6 +95,7 @@ import { settlementOperations } from "./settlement.ts";
 import { sourceBatchOperations } from "./source-batch.ts";
 import { sourceItemOperations } from "./source-items.ts";
 import { pullReadinessOperations } from "./pull-readiness.ts";
+import { sourceGapOperations } from "./source-gaps.ts";
 import { sourceListingOperations } from "./source-listing.ts";
 import { sourceReadOperations } from "./source-reads.ts";
 import {
@@ -492,7 +493,7 @@ export async function recoverHubStorage(
     Object.assign(
       sourceItemOperations(read),
       sourceListingOperations(read),
-      pullReadinessOperations(read),
+      Object.assign(sourceGapOperations(read), pullReadinessOperations(read)),
     ),
     Object.assign(
       inventoryOperations(read, mutate),
