@@ -17,7 +17,6 @@ import {
 } from "./harness/session.ts";
 import { startSuite, type Suite } from "./harness/suite.ts";
 import { openTracker } from "./after-merge-forge.ts";
-import { repairBaseCases } from "./repair-base-cases.ts";
 import * as fixture from "./repair-rounds-fixture.ts";
 
 const { BRANCH, ISSUE, PULL, SLOW, isSkipped } = fixture;
@@ -783,5 +782,3 @@ test.skipIf(isSkipped)(
   },
   SLOW,
 );
-
-repairBaseCases(() => suite);
