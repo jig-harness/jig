@@ -2082,10 +2082,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "be0041ac99ab03862f79f3d3ec5d5a4a82d70853a7bee19cd93d34291819f841",
+      "specSha256": "6a6a842e06d0e14a24eb585c3b49815f3327414ddcbe8aa2968c32226ddc767a",
       "disposition": "modeled",
       "rules": ["source-intake"],
-      "unchangedReason": "The section now also says which times of an agent's run and of a wait for approval a viewer's row carries. They are read for display from stored proofs. The model takes a verified snapshot as given and has no viewer rows."
+      "unchangedReason": "Viewer row timing is optional and its HTTP profile leaves source-binding models unchanged"
     },
     {
       "id": "OP-VIEW-01",

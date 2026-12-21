@@ -174,6 +174,51 @@ test("a launch that its host escalated waits for that host until it is revoked",
   });
 });
 
+test("the launch start survives escalation, revocation and replay of the owner's settlement", async () => {
+  await using on = await enrolled();
+  const launch = await on.reserve("start-to-settlement");
+  const { reservationId, invocationId } = launch;
+  const startedAtMs = on.scratch.clock.now();
+  const evidence = () => {
+    using db = new Database(on.hub.config.databasePath, { readonly: true });
+    const row = db
+      .query<{ evidence: string }, [string]>(
+        "SELECT evidence FROM effect WHERE reservation = ?",
+      )
+      .get(reservationId);
+    return JSON.parse(row?.evidence ?? "{}");
+  };
+  expect(await on.hub.hub.consumeEffect(launch)).toMatchObject({ ok: true });
+  expect(
+    await on.hub.hub.settleEffect(
+      { ...launch, id: "started" },
+      {
+        resolution: "confirmed-applied",
+        appliedProof: {
+          kind: "launch-started",
+          workerRunId: invocationId,
+          startedAtMs,
+        },
+      },
+    ),
+  ).toMatchObject({ state: "running" });
+  on.copy();
+  expect(
+    await on.hub.hub.escalateEffect({ ...launch, id: "escalate" }),
+  ).toMatchObject({ ok: true });
+  expect(evidence()).toMatchObject({ startedAtMs });
+  await on.revoke();
+  expect(evidence()).toMatchObject({ startedAtMs });
+  expect(await on.resolve({ reservationId, ...GONE })).toMatchObject({
+    state: "operator-resolved",
+  });
+  expect(evidence()).toMatchObject({ startedAtMs });
+  await on.restoreCopy();
+  expect(on.state(reservationId)).toBe("operator-resolved");
+  expect(evidence()).toMatchObject({ startedAtMs });
+  expect(on.holding()).toEqual([]);
+});
+
 test("a host that is enrolled again has no say on what it left before its revocation", async () => {
   await using on = await enrolled();
   const launch = await on.reserve("started");

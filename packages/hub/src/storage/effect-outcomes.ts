@@ -121,12 +121,11 @@ export function provesWrite(
   }
 }
 
-/** What a launch that started left as its evidence. */
-function startOf(effect: Effect) {
-  return parseStoredJson(effect.evidence) as {
-    readonly workerRunId?: unknown;
-    readonly startedAtMs?: unknown;
-  };
+function startedRun(effect: Effect): unknown {
+  const evidence = parseStoredJson(effect.evidence);
+  return typeof evidence === "object" && evidence && "workerRunId" in evidence
+    ? evidence.workerRunId
+    : undefined;
 }
 
 function appliedState(
@@ -139,7 +138,7 @@ function appliedState(
   // This Hub admits no paged review, so no launch has a page to report.
   if (proof.kind === "launch-exited")
     return effect.status === "running" &&
-      proof.workerRunId === startOf(effect).workerRunId &&
+      proof.workerRunId === startedRun(effect) &&
       proof.reviewPageResult === undefined
       ? "settled"
       : undefined;
@@ -251,15 +250,7 @@ export function effectOutcomeOperations(
                 "appliedProof" in evidence ? evidence.appliedProof : {},
               )} WHERE p='work' AND reservation=${input.reservationId}`,
             );
-          else {
-            // The proof of the end takes the place of the start's. When the
-            // agent started stays known.
-            const { startedAtMs } = startOf(effect);
-            releaseSettledEffect(tx, input, state, {
-              ...evidence,
-              ...(startedAtMs === undefined ? {} : { startedAtMs }),
-            });
-          }
+          else releaseSettledEffect(tx, input, state, evidence);
           saveReplay(tx, identity, "work", opId, { state });
           return { ...changed, state };
         },

@@ -656,7 +656,9 @@ and disables the corresponding action. Never infer permission from a field.
   the field is left out, never sent as zero. A start without an end is a
   running agent only while `state` is `running`. `approvalAskedAtMs` says
   since when a result waits for approval, and is left out once it does not.
-  Send all three only to a viewer who may see the attempt's host.
+  Send all three only to a viewer who may see the attempt's host and whose
+  HTTP request accepts `application/json; profile="urn:jig:work-timing"`.
+  Readers may ask an earlier Hub with this header and receive rows without times.
 - **Inbox.** For an actionable `needs-decision` card, project `decision`
   with matching `occurrenceId` and `questionDigest`, the station address
   (`receiver`), decision `key`, typed `destination` (pull in the card's
