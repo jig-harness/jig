@@ -8,7 +8,36 @@ const UNCONCLUDED_GIT_OP_MARKERS = [
   "REVERT_HEAD",
   "rebase-merge",
   "rebase-apply",
+  // A multi-commit cherry-pick or revert keeps its remaining commits here.
+  // A bare `git commit` at a stop removes CHERRY_PICK_HEAD / REVERT_HEAD but
+  // not this list, so the operation stays open with commits still to apply.
+  // Checked last, so a stop that still holds its HEAD file names that.
+  "sequencer/todo",
 ];
+
+/**
+ * The commands that conclude or abort the operation `marker` names, for a
+ * refusal to print. A sequencer left with commits to apply belongs to a
+ * cherry-pick or a revert, and git's own state does not say which.
+ */
+export function gitOperationAdvice(marker: string): string {
+  switch (marker) {
+    case "MERGE_HEAD":
+      return "commit the merge, or abort it (git merge --abort)";
+    case "CHERRY_PICK_HEAD":
+      return "git cherry-pick --continue, or git cherry-pick --abort";
+    case "REVERT_HEAD":
+      return "git revert --continue, or git revert --abort";
+    case "sequencer/todo":
+      return "git cherry-pick --continue / git revert --continue, or git cherry-pick --abort / git revert --abort";
+    case "rebase-apply":
+      return "git rebase --continue / git am --continue, or git rebase --abort / git am --abort";
+    case "rebase-merge":
+      return "git rebase --continue, or git rebase --abort";
+    default:
+      return "conclude or abort it";
+  }
+}
 
 /**
  * `process.argv.slice(1)` under a bare `bun -e <script>` is exactly the
@@ -30,7 +59,8 @@ process.exit(0);
 
 /**
  * Is there an UNCONCLUDED merge, cherry-pick, revert, rebase, or `git am`
- * sitting in this worktree's git directory? `git status --porcelain` — even
+ * sitting in this worktree's git directory, or a multi-commit cherry-pick or
+ * revert with commits still to apply? `git status --porcelain` — even
  * with an explicit untracked-files mode and `--ignore-submodules=none` —
  * answers "is anything uncommitted", not "is a git operation still open":
  * resolving a conflict back to a tree that matches what was already committed

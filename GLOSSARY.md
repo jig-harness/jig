@@ -907,13 +907,13 @@ make, use the entry's term instead.
   branches afterwards, often by automation. In the *boundary map* the term
   means something else: a group of workspace packages that release together
   under one tag prefix (`hub-v`).
-- **Program branch** — a long-lived branch that one program of work lands on
+- <a id="program-branch"></a>**Program branch** — a long-lived branch that one program of work lands on
   instead of the *integration branch*, so the program's changes reach
   installations only when the branch is merged back. A program may also
   freeze the integration branch meanwhile, as Jig's hosted hub program does
   by choice
   ([ADR-0033](docs/adr/ADR-0033-the-hosted-hub-replaces-code-in-place-on-a-program-branch.md)).
-- **Replace in place** — building a replacement by moving or rewriting the
+- <a id="replace-in-place"></a>**Replace in place** — building a replacement by moving or rewriting the
   old code directly and deleting what it supersedes in the same change,
   instead of building the new code beside the old and deleting the old in
   one change at the end. Code with no place in the target architecture is
@@ -2158,7 +2158,7 @@ make, use the entry's term instead.
   no known format has no transparent chat acknowledgements. It is never triaged or answered, and the held thread
   resolves over it; anything else is a new comment
   ([configuration](plugin/CONFIGURATION.md#review)).
-- **CI hold** — an opt-in label on a pull request that the repository's
+- <a id="ci-hold"></a>**CI hold** — an opt-in label on a pull request that the repository's
   continuous-integration workflows honour: while it is present they skip
   their expensive jobs and a required check fails or is cancelled (the
   *held-head check*); removing it runs every required check again on the
@@ -2186,7 +2186,7 @@ make, use the entry's term instead.
   counted into by a *PR drive loop* and by a review loop run by hand alike, so
   the drive's round budget, its *drive ledger* and the decline ladder's round
   read one number ([records](plugin/RECORDS.md#on-the-machine)).
-- **Mirror run** — the run a continuous-integration workflow makes for an
+- <a id="mirror-run"></a>**Mirror run** — the run a continuous-integration workflow makes for an
   event of a pull-request label other than the *CI hold*'s, where labels
   change too often for each event to run real CI: it skips the expensive
   jobs, cancels no other run, and its required check repeats the result of

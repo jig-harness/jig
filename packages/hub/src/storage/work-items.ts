@@ -145,6 +145,7 @@ export function workItemOperations(db: Queries, now: () => number) {
       model: string | null;
       runner_choice: string | null;
       refusal: string | null;
+      checkout_refusal: string | null;
     }>(
       db,
       sql`SELECT attempt_no,host_id,expires_ms,granted_ms,terminal,proposal,
@@ -155,6 +156,7 @@ export function workItemOperations(db: Queries, now: () => number) {
           (SELECT json_extract(e.target_body,'$.runnerChoice') FROM effect AS e
             WHERE e.p=a.p AND e.work_id=a.work_id AND e.attempt_no=a.attempt_no
               AND e.effect_kind='launch' AND e.consumed_ms IS NOT NULL ORDER BY e.consumed_ms DESC LIMIT 1) AS runner_choice,
+          json_extract(a.proposal,'$.checkoutRefusal') AS checkout_refusal,
           (SELECT json_extract(c.arguments,'$.refusal') FROM control_request AS c
             WHERE c.p=a.p AND c.target=a.work_id AND c.action='hold' AND c.actor='hub'
             AND c.request_id LIKE 'refused:%' AND json_extract(c.arguments,'$.attempt')=a.attempt_no
@@ -173,9 +175,11 @@ export function workItemOperations(db: Queries, now: () => number) {
       storedInteger(row.generation, "authority generation", 1),
     );
     const agentRun = agentRunOf(db, workId, number);
-    const refusal = Object.entries(publicationRefusals).find(
-      ([code]) => code === row.refusal,
-    )?.[1];
+    const refusal =
+      row.checkout_refusal ??
+      Object.entries(publicationRefusals).find(
+        ([code]) => code === row.refusal,
+      )?.[1];
     return {
       grantedAtMs: storedInteger(row.granted_ms, "attempt.granted_ms"),
       attempt: {

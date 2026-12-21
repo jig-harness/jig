@@ -105,6 +105,7 @@ import {
   validationPlanCommand,
 } from "../../../../../plugin/shared/drive/overlay.ts";
 import {
+  gitOperationAdvice,
   git,
   gitCallTimeoutSeconds,
   run,
@@ -234,13 +235,11 @@ async function resolveFiles(
  */
 /**
  * The refusal drive-pr `SKILL.md` § 5's validation plan's resolve snippet
- * makes, for the five markers the shared probe checks (MERGE_HEAD,
- * CHERRY_PICK_HEAD, REVERT_HEAD, rebase-merge, rebase-apply). The snippet
- * also refuses on `sequencer/todo`; the probe does not yet, for any of its
- * callers. Mid-operation, `git diff <base>` compares against a working tree
- * that still holds the whole incoming operation, so the plan inflates to it:
- * measured at 78 files and a Testbox demand, versus 13 once the merge was
- * committed. An unreadable probe fails closed — "cannot confirm" is not
+ * makes, for every marker the shared probe checks. Mid-operation,
+ * `git diff <base>` compares against a working tree that still holds the
+ * whole incoming operation, so the plan inflates to it: measured at 78 files
+ * and a Testbox demand, versus 13 once the merge was committed. An
+ * unreadable probe fails closed — "cannot confirm" is not
  * "confirmed none".
  *
  * One case is planned rather than refused, and `true` says so: a merge whose
@@ -286,8 +285,7 @@ async function openOperation(
       : [
           "Mid-operation, the diff against the base includes the whole incoming operation,",
           "not just this branch, so the plan would validate the wrong file set.",
-          "Conclude it (commit the merge / git rebase --continue) or abort it",
-          "(git merge/cherry-pick/revert/rebase --abort; git am --abort for a paused am), then re-run.",
+          `Conclude or abort it (${gitOperationAdvice(op.marker)}), then re-run.`,
         ]),
   );
 }

@@ -9,7 +9,6 @@ import type {
   ViewerSnapshotRequest,
   WorkListRequest,
 } from "@jig/protocol/contract";
-import type { BrowserCalls } from "@jig/protocol/bindings/browser";
 import {
   currentApproval,
   mergeDeadline,
@@ -20,6 +19,7 @@ import {
   diagnosticDetail,
   type Mutation,
   ViewerError,
+  type ViewerCalls,
   ViewerRefusal,
   type ViewerProtocol,
 } from "./protocol.ts";
@@ -50,10 +50,11 @@ type SessionRoute =
   | DataRoute
   | "viewer.snapshot"
   | "request.show"
+  | "rollout.status"
   | "viewer.token.list"
   | Mutation;
 type Answer<N extends SessionRoute> = Exclude<
-  BrowserCalls[N]["reply"],
+  ViewerCalls[N]["reply"],
   { kind: "error" }
 >["payload"];
 type ScopeStamp = Partial<
@@ -430,7 +431,7 @@ export class LiveViewer {
   /** A change the Hub records. Repeat it only with the same idempotency key. */
   change<N extends Mutation>(
     kind: N,
-    payload: BrowserCalls[N]["request"]["payload"],
+    payload: ViewerCalls[N]["request"]["payload"],
     signal: AbortSignal,
   ): Promise<Answer<N>> {
     const csrfToken = this.#authority?.csrfToken;
@@ -441,6 +442,10 @@ export class LiveViewer {
 
   request(requestId: string, signal: AbortSignal) {
     return this.#call("request.show", { requestId }, signal);
+  }
+
+  rollout(signal: AbortSignal) {
+    return this.#call("rollout.status", {}, signal);
   }
 
   tokens(pageCursor: string | undefined, signal: AbortSignal) {
@@ -455,7 +460,7 @@ export class LiveViewer {
 
   async #query<N extends DataRoute>(
     kind: N,
-    payload: BrowserCalls[N]["request"]["payload"],
+    payload: ViewerCalls[N]["request"]["payload"],
     signal: AbortSignal,
   ): Promise<Answer<N>> {
     const { view } = this.state;
@@ -469,7 +474,7 @@ export class LiveViewer {
 
   async #call<N extends SessionRoute>(
     kind: N,
-    payload: BrowserCalls[N]["request"]["payload"],
+    payload: ViewerCalls[N]["request"]["payload"],
     signal: AbortSignal,
     csrfToken?: string,
   ): Promise<Answer<N>> {
@@ -492,7 +497,8 @@ export class LiveViewer {
       if (scopeEpoch !== this.#scopeEpoch) throw new ViewerError("superseded");
       // A revoked token's reply carries neither a grant nor a time.
       const stamp = "serverTimeMs" in reply.payload ? reply.payload : {};
-      this.#checkStamp(stamp, reply.meta?.serverTimeMs, sent);
+      const meta = "meta" in reply ? reply.meta : undefined;
+      this.#checkStamp(stamp, meta?.serverTimeMs, sent);
       this.#emit();
       return reply.payload as Answer<N>;
     } catch (error) {

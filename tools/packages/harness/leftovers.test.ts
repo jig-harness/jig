@@ -37,6 +37,7 @@ import {
   message,
   newAttempt,
   planAgent,
+  sleepingProcess,
 } from "./session.ts";
 import {
   declare,
@@ -152,7 +153,7 @@ describe.skipIf(skipsIsolation("a killed harness"))("a killed harness", () => {
       isolatedProcesses(suite).length > 0 || sleeps.some(isSleeping);
     expect([isAgentThere(), isAlive(stray)]).toEqual([true, true]);
     expect(existsSync(join(directory, "git"))).toBe(true);
-    return { session, stray, directory, isAgentThere };
+    return { session, stray, directory, isAgentThere, sleeps };
   };
   const killGuard = async (session: Dispatcher): Promise<void> => {
     const guards = guardsOf(session.pid);
@@ -179,11 +180,31 @@ describe.skipIf(skipsIsolation("a killed harness"))("a killed harness", () => {
   test(
     "takes the agent, what it started and its temporary directory with it",
     async () => {
-      const { session, stray, directory, isAgentThere } =
+      const { session, stray, directory, isAgentThere, sleeps } =
         await stubborn("killed");
+      const guards = guardsOf(session.pid);
+      expect(guards).toHaveLength(1);
+      const isolated = isolatedProcesses(suite);
+      expect(isolated.length).toBeGreaterThan(0);
+      const children = [...isolated, ...sleeps.map(sleepingProcess), stray];
+      expect(children).not.toContain(undefined);
       await session.killed();
-      expect(await soon(() => !isAgentThere() && !isAlive(stray))).toBe(true);
-      expect(await soon(() => underWay().length === 0)).toBe(true);
+      expect(
+        await soon(
+          () =>
+            !isAgentThere() &&
+            children.every((pid) => pid !== undefined && !isAlive(pid)),
+        ),
+      ).toBe(true);
+      // The guard unlinks the active record after writing the ended record.
+      // Poll only for its name, since opening it would race with that unlink.
+      expect(
+        await soon(
+          () =>
+            !readdirSync(attempts).some((name) => name.endsWith(".json")) &&
+            !guards.some(isAlive),
+        ),
+      ).toBe(true);
       expect(existsSync(directory)).toBe(false);
       const [entry, ...more] = ended();
       expect(more).toEqual([]);
