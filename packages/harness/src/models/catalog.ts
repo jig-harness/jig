@@ -175,7 +175,9 @@ const day: Read<string> = (value, at) => {
 };
 
 function mapping(value: unknown, at: string): Value {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
+  return typeof value === "object" &&
+    value !== null &&
+    Object.getPrototypeOf(value) === Object.prototype
     ? (value as Value)
     : refuse(at, "a mapping");
 }
@@ -398,7 +400,7 @@ const profileOf =
     const given = mapping(value, at);
     onlyKnown(given, at, MODEL_FACTS, OTHER_FIELDS);
     const sources: Sources = entries(
-      given.sources ?? {},
+      given.sources === undefined ? {} : given.sources,
       `${at}.sources`,
       source,
     );

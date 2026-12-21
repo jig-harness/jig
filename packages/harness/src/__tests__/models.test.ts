@@ -133,6 +133,17 @@ group("what is refused", () => {
     expect(reasonOf(changed)).toContain(reason);
   });
 
+  test.each([
+    ["version: 1\nmodels: 2026-12-21", "models"],
+    [ownFile("    sources: null"), "models.gpt-6.2-sol.sources"],
+    [
+      ownFile("    suppliers:\n      openai: 2026-12-21"),
+      "models.gpt-6.2-sol.suppliers.openai",
+    ],
+  ])("rejects a scalar where a mapping is required (%s)", (own, at) => {
+    expect(reasonOf(SHIPPED, own)).toContain(`own: ${at}: expected a mapping`);
+  });
+
   test("a measurement in the shipped file", () => {
     const measured =
       "    measured:\n      - { stage: pickup, runs: 3, from: 2026-12-01, to: 2026-12-02, minutes: 4 }\n";
