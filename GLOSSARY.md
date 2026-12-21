@@ -2408,9 +2408,11 @@ make, use the entry's term instead.
   entry `re-detected` and records that commit as the entry's last confirmed
   commit. An entry the reviewer forwards from an earlier review without
   checking it again is **carried forward**: it keeps the commit at which it
-  was last confirmed and says nothing about the current head, so the drive
-  treats it as unverified and checks its claim against the head itself
-  before acting on it ([drive-pr](plugin/skills/drive-pr/README.md)).
+  was last confirmed, when that commit is known, and says nothing about the
+  current head. The drive treats such an entry as unverified; for a
+  blocking entry it checks the claim against the head itself before acting
+  on it, while an explicitly non-blocking entry needs no answer
+  ([drive-pr](plugin/skills/drive-pr/README.md)).
 - **Skip notice (reviewer)** — a block in the reviewer's *sticky comment*,
   found by a marker string (`review.skip_notice_marker`), saying it did not
   review a pushed commit, for example because the push left nothing to
