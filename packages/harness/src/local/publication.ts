@@ -292,7 +292,10 @@ export function unmanagedGuard(
     if (problem === undefined) return null;
     const reason = `${problem.code}: ${act.act} was not sent: ${problem.reason}`;
     say(`jig: ${reason}\n`);
-    return failed(AUTHORITY_UNVERIFIED, reason).failure;
+    return {
+      ...failed(AUTHORITY_UNVERIFIED, reason).failure,
+      ...(problem.managedTarget === true ? { managedTarget: true } : {}),
+    };
   };
 }
 
