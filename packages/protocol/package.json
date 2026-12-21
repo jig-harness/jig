@@ -26,6 +26,7 @@
     "./rolling-upgrade": "./src/rolling-upgrade/index.ts",
     "./rolling-upgrade-host": "./src/rolling-upgrade/host-messages.ts",
     "./rolling-upgrade-viewer": "./src/rolling-upgrade/viewer-messages.ts",
+    "./delivered-usage": "./src/delivered-usage.ts",
     "./health-totals": "./src/health-totals.ts",
     "./health-use": "./src/health-use.ts",
     "./work-rounds": "./src/work-rounds.ts",

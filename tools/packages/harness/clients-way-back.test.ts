@@ -53,7 +53,7 @@ while [ "$#" -gt 0 ]; do
     *) shift ;;
   esac
 done
-printf 'diff --git a/a b/a\\n--- /dev/null\\n+++ b/a\\n@@ -0,0 +1 @@\\n+x\\n' > "$OUT/patch.diff"
+printf 'diff --git a/a b/a\\nnew file mode 100644\\n--- /dev/null\\n+++ b/a\\n@@ -0,0 +1 @@\\n+x\\n' > "$OUT/patch.diff"
 echo '{"schema":"jig-worker-result/v1","summary":"ran","checksPassed":true,"artifacts":[{"artifactId":"p1","kind":"patch","relativePath":"patch.diff"}]}' > "$OUT/jig-result.json"
 echo '{"type":"result","usage":{"input_tokens":1,"output_tokens":1}}'
 `;

@@ -47,7 +47,8 @@ interface Work {
   readonly payload: Fields;
 }
 
-const PATCH = "diff --git a/x b/x\n";
+const PATCH =
+  "diff --git a/x b/x\nnew file mode 100644\n--- /dev/null\n+++ b/x\n@@ -0,0 +1 @@\n+x\n";
 const PULL = { prNumber: 7, headSha: HEAD };
 const PAGE = { inventoryDigest: digestOf("inventory"), offset: 0, total: 2 };
 const THREAD = { threadId: "t1", threadRevision: 2 };

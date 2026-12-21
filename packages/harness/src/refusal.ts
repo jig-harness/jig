@@ -28,6 +28,10 @@ export interface Refusal {
   readonly code: RefusalCode;
   readonly reason: string;
   readonly malformedHandIn?: true;
+  /** True when the refusal was specifically a patch that did not apply to the starting commit. */
+  readonly patchInvalid?: true;
+  /** Authority proof found a target managed by a hub. */
+  readonly managedTarget?: true;
   /** Of a reached limit: when it starts again, or undefined inside when nobody said. */
   readonly limit?: { readonly resetsAtMs: number | undefined };
 }
@@ -50,9 +54,13 @@ export const refuse = (code: RefusalCode, reason: string): Refusal => ({
 });
 
 /** Marks an invalid hand-in that can be sent back for one format correction. */
-export const malformedHandIn = (reason: string): Refusal => ({
+export const malformedHandIn = (
+  reason: string,
+  patchInvalid?: true,
+): Refusal => ({
   ...refuse("proposal-mismatch", reason),
   malformedHandIn: true,
+  ...(patchInvalid === true ? { patchInvalid: true as const } : {}),
 });
 
 /** A reached limit of the model's account: no failure of the work, and with the time it ends when one is known. */

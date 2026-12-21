@@ -72,8 +72,7 @@ type SessionRoute =
   | "viewer.snapshot"
   | "request.show"
   | "rollout.status"
-  | "health.totals"
-  | "health.use"
+  | `health.${"totals" | "deliveries" | "use"}`
   | "work.rounds"
   | "viewer.token.list"
   | "push.config"
@@ -492,6 +491,9 @@ export class LiveViewer {
   }
   readonly healthUse = (signal: AbortSignal) =>
     this.#call("health.use", {}, signal);
+
+  healthDeliveries = (days: 7 | 14, signal: AbortSignal) =>
+    this.#call("health.deliveries", { days }, signal);
 
   workRounds(workId: string, signal: AbortSignal) {
     return this.#call("work.rounds", { workId }, signal);

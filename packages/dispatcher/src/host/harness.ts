@@ -161,6 +161,7 @@ export async function startHarness(
   signIn: Readonly<Record<string, string>> = {},
   apart?: { readonly group: Group; readonly clock: HostClock },
   checkoutGit = "/usr/bin/git",
+  extraEnv: Readonly<Record<string, string>> = {},
 ) {
   const { program } = release;
   const [command = program, ...args] = apart?.group.within(program, [
@@ -168,7 +169,12 @@ export async function startHarness(
   ]) ?? [program, "stdio"];
   const child = spawn(command, args, {
     cwd,
-    env: { ...process.env, ...signIn, JIG_CHECKOUT_GIT: checkoutGit },
+    env: {
+      ...process.env,
+      ...extraEnv,
+      ...signIn,
+      JIG_CHECKOUT_GIT: checkoutGit,
+    },
     stdio: ["pipe", "pipe", "inherit"],
   });
   const { pid } = child;

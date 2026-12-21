@@ -22,7 +22,10 @@ import {
 import { basename, dirname, join, resolve } from "node:path";
 import {
   parseToken,
+  permissionsFile,
+  permissionsText,
   type StoredToken,
+  type TokenPermissions,
   tokenText,
 } from "@jig/protocol/token-file";
 import { checked, diagnostic, Refusal } from "./failure.ts";
@@ -113,8 +116,15 @@ function destination(file: string): string {
   );
 }
 
+/** Every file touched by renewing `dest`: the token, its permissions sidecar, lock and staging paths. */
+function renewalPaths(dest: string): readonly string[] {
+  const perms = permissionsFile(dest);
+  return [dest, `${dest}.next`, `${dest}.lock`, perms, `${perms}.next`];
+}
+
 /** One installation, or `installations` with one per owner. A file belongs to
- * one installation only. */
+ * one installation only, and no token destination may collide with another's
+ * sidecar, lock or staging path. */
 function readConfig(file: string): RenewalConfig {
   const { appId, installations, ...one } = Object(
     JSON.parse(readFileSync(file, "utf8")),
@@ -130,11 +140,14 @@ function readConfig(file: string): RenewalConfig {
           installation,
           ({ installationId }) => installationId,
         );
-  const files = listed.flatMap(({ tokens }) =>
-    tokens.map(({ file }) => destination(file)),
-  );
-  if (new Set(files).size !== files.length)
-    fail("A token file belongs to one installation");
+  const owned = new Set<string>();
+  for (const { tokens } of listed)
+    for (const { file: raw } of tokens)
+      for (const path of renewalPaths(destination(raw))) {
+        if (owned.has(path))
+          fail("A token file or its renewal files collide with another entry");
+        owned.add(path);
+      }
   return { appId: contractId(appId, "appId"), installations: listed };
 }
 
@@ -163,15 +176,32 @@ function appToken(appId: string, key: KeyObject): string {
   return `${signed}.${signature.toString("base64url")}`;
 }
 
+/** Permissions explicitly granted in GitHub's response; empty (fail-closed) when omitted or invalid. */
+function grantedPermissions(value: unknown): TokenPermissions {
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    return {};
+  const entries = Object.entries(value as Record<string, unknown>);
+  if (
+    entries.length === 0 ||
+    !entries.every(
+      ([name, level]) =>
+        /^[a-z_]{1,64}$/.test(name) &&
+        (level === "read" || level === "write" || level === "admin"),
+    )
+  )
+    return {};
+  return Object.fromEntries(entries) as TokenPermissions;
+}
+
 /** Ask GitHub for one token. No text of its answer is ever repeated. */
 async function ask(
   appId: string,
   installationId: string,
   { repositories, permissions }: TokenRequest,
   key: KeyObject,
-): Promise<Required<StoredToken>> {
+): Promise<Required<StoredToken> & { readonly permissions: TokenPermissions }> {
   let status: number;
-  let body: { token?: unknown; expires_at?: unknown };
+  let body: { token?: unknown; expires_at?: unknown; permissions?: unknown };
   try {
     const response = await fetch(
       `${API}/app/installations/${installationId}/access_tokens`,
@@ -202,7 +232,11 @@ async function ask(
       : undefined;
   if (!stored?.endsAt)
     throw new RenewalProblem("GitHub's answer holds no token with an end");
-  return { token: stored.token, endsAt: stored.endsAt };
+  return {
+    token: stored.token,
+    endsAt: stored.endsAt,
+    permissions: grantedPermissions(body.permissions),
+  };
 }
 
 /** One renewal of a file at a time, so that no slower one puts an older token
@@ -281,6 +315,10 @@ export async function renewTokens(args: readonly string[]): Promise<void> {
         using _turn = takeTurn(file);
         const token = await ask(config.appId, installationId, request, key);
         replace(file, tokenText(token));
+        replace(
+          permissionsFile(file),
+          permissionsText(token.token, token.endsAt, token.permissions),
+        );
         console.log(
           JSON.stringify({
             event: "github-token-renewed",
