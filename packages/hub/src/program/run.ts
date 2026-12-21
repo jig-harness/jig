@@ -204,11 +204,15 @@ async function serve(
   const {
     issues: issueSource,
     budgetHealth,
+    sourceHealth,
     followupThreads,
     repoIcons,
   } = intake ?? {};
   const rollout = rolloutOptions(config, hubDigest);
-  const pushConfig = pushRuntimeConfig(config.vapidKey);
+  const pushConfig = pushRuntimeConfig(
+    config.vapidKey,
+    config.pushFrontTermDays,
+  );
   using pushStore = openOptionalPushStore(
     storage.databasePath,
     storage.instance.instanceId,
@@ -250,6 +254,7 @@ async function serve(
   const feed = feedReads({
     ...views,
     budgetHealth,
+    sourceHealth,
     repoIcons,
   });
   const viewReads = {

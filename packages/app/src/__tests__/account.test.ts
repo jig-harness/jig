@@ -44,7 +44,7 @@ test("the name and initials come from the identity the Hub reports", () => {
 
 test("the menu names the person, leads to Account and tells how to leave", () => {
   const theme = h("label", "", "Theme");
-  const menu = new ProfileMenu(theme);
+  const menu = new ProfileMenu(theme, async () => true);
   document.body.append(menu.root);
   menu.update(stateOf(maya), false);
   const open = menu.root.querySelector<HTMLElement>("[aria-haspopup]");
@@ -58,10 +58,8 @@ test("the menu names the person, leads to Account and tells how to leave", () =>
   expect(dialog?.querySelector("header small")?.textContent).toBe(
     "maya.chen@example.org",
   );
-  const leave = dialog?.querySelector<HTMLElement>(":scope > p");
-  expect(leave?.textContent).toContain("access gateway");
+  const leave = dialog?.querySelector<HTMLElement>(".sign-out");
   expect(leave?.hidden).toBe(false);
-  expect(dialog?.textContent).not.toContain("Sign out");
 
   const close = () =>
     dialog?.querySelector<HTMLElement>("[aria-label='Close profile']");
@@ -80,8 +78,42 @@ test("the menu names the person, leads to Account and tells how to leave", () =>
   expect(dialog?.open).toBe(false);
 });
 
+test("Sign out ends this device's notices first, then names the gateway", async () => {
+  for (const ended of [true, false]) {
+    const calls: PromiseWithResolvers<boolean>[] = [];
+    const endDevice = () => {
+      const call = Promise.withResolvers<boolean>();
+      calls.push(call);
+      return call.promise;
+    };
+    const menu = new ProfileMenu(h("label"), endDevice);
+    const card = new AccountCard(endDevice);
+    for (const view of [menu, card]) {
+      view.update(stateOf(maya), false);
+      const button =
+        view.root.querySelector<HTMLButtonElement>(".sign-out > button");
+      const said = view.root.querySelector(".sign-out > p");
+      expect(button?.textContent).toBe("Sign out");
+      button?.click();
+      button?.click();
+      expect(said?.textContent).not.toContain("gateway");
+      expect(calls).toHaveLength(1);
+      calls.pop()?.resolve(ended);
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(said?.textContent).toContain(
+        ended ? "gets no more notices" : "could not be ended",
+      );
+      expect(said?.textContent).toContain("access gateway");
+    }
+    // The next person does not read what the last one was told.
+    menu.update(stateOf({ ...maya, principalId: "front:bob" }), false);
+    expect(menu.root.querySelector(".sign-out > p")?.textContent).toBe("");
+  }
+});
+
 test("a click beside the menu closes it, and one inside does not", () => {
-  const menu = new ProfileMenu(h("label"));
+  const menu = new ProfileMenu(h("label"), async () => true);
   document.body.append(menu.root);
   menu.update(stateOf(maya), false);
   const dialog = menu.root.querySelector("dialog");
@@ -110,8 +142,8 @@ test("a click beside the menu closes it, and one inside does not", () => {
 });
 
 test("a lost connection takes the person out of the page", () => {
-  const menu = new ProfileMenu(h("label"));
-  const card = new AccountCard();
+  const menu = new ProfileMenu(h("label"), async () => true);
+  const card = new AccountCard(async () => true);
   for (const view of [menu, card]) view.update(stateOf(maya), false);
   for (const view of [menu, card]) {
     view.update(stateOf(undefined), false);
@@ -123,7 +155,7 @@ test("a lost connection takes the person out of the page", () => {
 });
 
 test("the card says how long and what for, and stays as a person left it", () => {
-  const card = new AccountCard();
+  const card = new AccountCard(async () => true);
   card.update(stateOf(maya));
   const said = () =>
     [...card.root.querySelectorAll("dd")].map((node) => node.textContent);
