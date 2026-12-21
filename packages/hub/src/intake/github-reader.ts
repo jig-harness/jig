@@ -849,9 +849,11 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
       return repository && subject(repository);
     },
     isManaged(target) {
-      if (options.deliveryBudgetKey && options.relabelled?.(target))
-        return true;
       const parsed = parseTarget(target);
+      if (parsed?.kind === "issue")
+        return Boolean(
+          options.deliveryBudgetKey && options.relabelled?.(target),
+        );
       const repository = repositoryOf(
         target.partition,
         targetNamespace(target),

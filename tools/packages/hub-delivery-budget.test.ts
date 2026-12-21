@@ -224,6 +224,18 @@ test("a GitHub issue that gets the pickup label is read after the repository's s
     await change(20 + index, PICKUP_LABEL);
     await pause(2_000);
   }
+  // A label on a pull does not turn it into managed work.
+  for (let number = 30; number < 34; number += 1) {
+    expect(
+      (
+        await deliver({
+          action: "labeled",
+          label: { name: PICKUP_LABEL },
+          pull_request: { number, updated_at: at() },
+        })
+      ).status,
+    ).toBe(202);
+  }
   await pause(30_000);
   const source = intake.issues;
   if (!source) throw new Error("Missing issues source");
