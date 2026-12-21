@@ -34,6 +34,7 @@ import {
   type ReplyCorrelation,
   replyTraceId,
   withoutHostCapacityReason,
+  withoutTokenRenewals,
   withoutViewerTiming,
   withoutWorkRanOn,
 } from "./reply.ts";
@@ -327,7 +328,12 @@ async function dispatchMessage(
   const withReason = request.hostCapacityReason
     ? timed
     : withoutHostCapacityReason(timed);
-  const reply = request.workRanOn ? withReason : withoutWorkRanOn(withReason);
+  const withRanOn = request.workRanOn
+    ? withReason
+    : withoutWorkRanOn(withReason);
+  const reply = request.tokenRenewals
+    ? withRanOn
+    : withoutTokenRenewals(withRanOn);
   checkReply(reply, route, correlation.replyTo);
   return tool
     ? {
@@ -420,6 +426,7 @@ async function authenticateRequest(
     repoIcons: headers.get("accept") === VIEWER_ICONS_ACCEPT,
     hostCapacityReason: headers.get("x-jig-host-capacity-reason") === "1",
     workRanOn: headers.get("x-jig-work-ran-on") === "1",
+    tokenRenewals: headers.get("x-jig-token-renewals") === "1",
     ...deliveryHint(listener, headers),
     message: undefined,
     rawBody,

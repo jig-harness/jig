@@ -89,7 +89,8 @@ export interface RecoveredFeedOptions {
     repositoryIds: readonly string[],
   ) => Required<
     Pick<ViewerHealthSummary, "hubCircuitBreakers" | "degradedSources">
-  >;
+  > &
+    Pick<ViewerHealthSummary, "tokenRenewals">;
   readonly repoIcons?: (
     repositories: readonly BoundRepository[],
   ) => Readonly<Record<string, string>>;

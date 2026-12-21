@@ -10,8 +10,14 @@ import { chmodSync, closeSync, existsSync, openSync } from "node:fs";
 import {
   MAX_PUSH_DEVICES_PER_VIEWER,
   PUSH_EVENT_KINDS,
+  type PushAlertState,
   type PushEventKind,
 } from "@jig/protocol/web-push";
+import { PUSH_STORE_SCHEMA } from "./store-schema.ts";
+import {
+  initTokenAlarmStore,
+  reconcileTokenAlarmRows,
+} from "./token-alarms.ts";
 
 const MAX_CONSECUTIVE_FAILURES = 5;
 const DELIVERED_RETENTION_MS = 30 * 24 * 3_600_000;
@@ -52,6 +58,7 @@ export interface StoredPendingPush {
   readonly path: string;
   readonly serial: number;
   readonly requiresHostId?: string;
+  readonly alert?: PushAlertState;
   readonly enqueuedAtMs: number;
 }
 
@@ -104,6 +111,7 @@ interface RawPendingRow {
   path: string;
   serial: number;
   requires_host_id: string | null;
+  alert: string | null;
   enqueued_at_ms: number;
 }
 
@@ -166,6 +174,9 @@ function toPending(row: RawPendingRow): StoredPendingPush | undefined {
     ...(row.requires_host_id !== null
       ? { requiresHostId: row.requires_host_id }
       : {}),
+    ...(row.alert === "alarm" || row.alert === "clear"
+      ? { alert: row.alert }
+      : {}),
     enqueuedAtMs: Number(row.enqueued_at_ms),
   };
 }
@@ -199,82 +210,6 @@ function ensurePrivateFile(path: string): void {
   }
 }
 
-const SCHEMA = `
-CREATE TABLE IF NOT EXISTS push_subscription (
-  instance_id TEXT NOT NULL,
-  viewer TEXT NOT NULL,
-  subscription_id TEXT NOT NULL,
-  version INTEGER NOT NULL DEFAULT 1,
-  session_hash TEXT,
-  grant_revision INTEGER NOT NULL,
-  endpoint TEXT NOT NULL,
-  p256dh TEXT NOT NULL,
-  auth_secret TEXT NOT NULL,
-  event_kinds TEXT NOT NULL,
-  created_at_ms INTEGER NOT NULL,
-  subscribed_serial INTEGER NOT NULL,
-  last_delivered_at_ms INTEGER,
-  failure_count INTEGER NOT NULL DEFAULT 0,
-  next_retry_at_ms INTEGER,
-  PRIMARY KEY(instance_id, viewer, subscription_id),
-  UNIQUE(instance_id, subscription_id),
-  UNIQUE(instance_id, viewer, endpoint)
-);
-CREATE TABLE IF NOT EXISTS push_delivered (
-  instance_id TEXT NOT NULL,
-  subscription_id TEXT NOT NULL,
-  dedup_key TEXT NOT NULL,
-  delivered_at_ms INTEGER NOT NULL,
-  PRIMARY KEY(instance_id, subscription_id, dedup_key),
-  FOREIGN KEY(instance_id, subscription_id)
-    REFERENCES push_subscription(instance_id, subscription_id)
-    ON DELETE CASCADE
-);
-CREATE INDEX IF NOT EXISTS push_delivered_age
-  ON push_delivered(instance_id, delivered_at_ms);
-CREATE TABLE IF NOT EXISTS push_pending (
-  instance_id TEXT NOT NULL,
-  subscription_id TEXT NOT NULL,
-  dedup_key TEXT NOT NULL,
-  work_id TEXT NOT NULL,
-  repo_id TEXT NOT NULL,
-  kind TEXT NOT NULL,
-  path TEXT NOT NULL,
-  serial INTEGER NOT NULL,
-  requires_host_id TEXT,
-  enqueued_at_ms INTEGER NOT NULL,
-  PRIMARY KEY(instance_id, subscription_id, dedup_key),
-  FOREIGN KEY(instance_id, subscription_id)
-    REFERENCES push_subscription(instance_id, subscription_id)
-    ON DELETE CASCADE
-);
-CREATE INDEX IF NOT EXISTS push_pending_sub_age
-  ON push_pending(instance_id, subscription_id, enqueued_at_ms);
-CREATE TABLE IF NOT EXISTS push_transition (
-  instance_id TEXT NOT NULL,
-  dedup_key TEXT NOT NULL,
-  first_serial INTEGER NOT NULL,
-  seen_at_ms INTEGER NOT NULL,
-  PRIMARY KEY(instance_id, dedup_key)
-);
-CREATE INDEX IF NOT EXISTS push_transition_age
-  ON push_transition(instance_id, seen_at_ms);
-CREATE TABLE IF NOT EXISTS push_state (
-  instance_id TEXT PRIMARY KEY,
-  last_serial INTEGER NOT NULL,
-  seeded_at_ms INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS push_ready_pull (
-  instance_id TEXT NOT NULL,
-  work_id TEXT NOT NULL,
-  repo_id TEXT NOT NULL,
-  expires_at_ms INTEGER NOT NULL,
-  PRIMARY KEY(instance_id, work_id)
-);
-CREATE INDEX IF NOT EXISTS push_ready_repo
-  ON push_ready_pull(instance_id, repo_id, expires_at_ms);
-`;
-
 export class PushStore implements Disposable {
   readonly #db: Database;
   readonly #instanceId: string;
@@ -287,8 +222,9 @@ export class PushStore implements Disposable {
     this.#db.exec("PRAGMA busy_timeout = 5000");
     this.#db.exec("PRAGMA foreign_keys = ON");
     if (path !== ":memory:") this.#db.exec("PRAGMA journal_mode = WAL");
-    this.#db.exec(SCHEMA);
+    this.#db.exec(PUSH_STORE_SCHEMA);
     this.#addRenewal();
+    initTokenAlarmStore(this.#db);
   }
 
   /** An earlier Hub made the table without this column. It names the columns
@@ -691,8 +627,8 @@ export class PushStore implements Disposable {
           this.#db.run(
             `INSERT OR IGNORE INTO push_pending(
                instance_id, subscription_id, dedup_key, work_id, repo_id,
-               kind, path, serial, requires_host_id, enqueued_at_ms
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+               kind, path, serial, requires_host_id, alert, enqueued_at_ms
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             [
               this.#instanceId,
               entry.subscriptionId,
@@ -703,6 +639,7 @@ export class PushStore implements Disposable {
               entry.path,
               entry.serial,
               entry.requiresHostId ?? null,
+              entry.alert ?? null,
               nowMs,
             ],
           );
@@ -725,6 +662,12 @@ export class PushStore implements Disposable {
       .immediate();
   }
 
+  reconcileTokenAlarms(
+    states: readonly { readonly ownerId: string; readonly alarmed: boolean }[],
+  ) {
+    return reconcileTokenAlarmRows(this.#db, this.#instanceId, states);
+  }
+
   listPendingForSubscription(
     subscriptionId: string,
     nowMs: number,
@@ -733,7 +676,7 @@ export class PushStore implements Disposable {
     return this.#db
       .query<RawPendingRow, [string, string, number]>(
         `SELECT subscription_id, dedup_key, work_id, repo_id, kind, path,
-                serial, requires_host_id, enqueued_at_ms
+                serial, requires_host_id, alert, enqueued_at_ms
          FROM push_pending
          WHERE instance_id=? AND subscription_id=? AND enqueued_at_ms>=?
          ORDER BY enqueued_at_ms, dedup_key`,

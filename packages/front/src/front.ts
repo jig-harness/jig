@@ -62,6 +62,7 @@ const PASSED = [
   "x-jig-csrf",
   "x-jig-host-capacity-reason",
   "x-jig-instance-id",
+  "x-jig-token-renewals",
   "x-jig-work-ran-on",
 ];
 const DEVICE_HEADERS = ["sec-ch-ua-mobile", "user-agent"];

@@ -16,6 +16,7 @@ import {
   howToRead,
 } from "./health-page.ts";
 import { HealthTotalsSection } from "./health-totals-section.ts";
+import { tokenRenewalAlerts } from "./health-token-renewals.ts";
 import { hostCard } from "./host-card.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import { diagnostic, ViewerError } from "./protocol.ts";
@@ -565,6 +566,7 @@ export class FleetHealth {
         alerts.push("Not live. Values are from the last report.");
       if (view.health.quarantineActive)
         alerts.push("The Hub is in quarantine. It offers no new work.");
+      alerts.push(...tokenRenewalAlerts(view.health));
       if (this.#healthProblem) alerts.push(this.#healthProblem);
     }
     paint(this.#alerts, alerts.map(notice));

@@ -23,6 +23,9 @@ import { basename, dirname, join, resolve } from "node:path";
 import {
   parseToken,
   type StoredToken,
+  type TokenRenewalStatus,
+  tokenRenewalStatusText,
+  tokenStatusFile,
   tokenText,
 } from "@jig/protocol/token-file";
 import { checked, diagnostic, Refusal } from "./failure.ts";
@@ -245,11 +248,22 @@ function replace(file: string, text: string): void {
 }
 
 /** When the token in use ends, as far as its file says. */
-function endOf(file: string): string {
+function parsedEndOf(file: string): Temporal.Instant | undefined {
+  let endsAt: Temporal.Instant | undefined;
   try {
-    return String(parseToken(readFileSync(file, "utf8"))?.endsAt ?? "unknown");
+    endsAt = parseToken(readFileSync(file, "utf8"))?.endsAt;
+  } catch (error) {
+    void error;
+  }
+  return endsAt;
+}
+
+/** Write the non-secret renewal result beside the token file. */
+function recordStatus(file: string, status: TokenRenewalStatus): void {
+  try {
+    replace(tokenStatusFile(file), tokenRenewalStatusText(status));
   } catch {
-    return "unknown";
+    // A missing or unwritable directory already fails the renewal log.
   }
 }
 
@@ -281,6 +295,11 @@ export async function renewTokens(args: readonly string[]): Promise<void> {
         using _turn = takeTurn(file);
         const token = await ask(config.appId, installationId, request, key);
         replace(file, tokenText(token));
+        recordStatus(file, {
+          ok: true,
+          checkedAt: Temporal.Now.instant(),
+          endsAt: token.endsAt,
+        });
         console.log(
           JSON.stringify({
             event: "github-token-renewed",
@@ -290,13 +309,21 @@ export async function renewTokens(args: readonly string[]): Promise<void> {
           }),
         );
       } catch (error) {
+        const reason = reasonOf(error);
+        const currentEnd = parsedEndOf(file);
+        recordStatus(file, {
+          ok: false,
+          checkedAt: Temporal.Now.instant(),
+          ...(currentEnd ? { endsAt: currentEnd } : {}),
+          reason,
+        });
         console.error(
           JSON.stringify({
             event: "github-token-renewal-failed",
             installationId,
             file,
-            reason: reasonOf(error),
-            currentTokenEndsAt: endOf(file),
+            reason,
+            currentTokenEndsAt: String(currentEnd ?? "unknown"),
           }),
         );
         process.exitCode = 1;

@@ -60,6 +60,7 @@ import {
 } from "../../packages/hub/src/viewer/feed-reads.ts";
 import { healthTotalsHandler } from "../../packages/hub/src/viewer/health-totals.ts";
 import { workRoundsHandler } from "../../packages/hub/src/viewer/work-rounds.ts";
+import type { SourcesConfig } from "../../packages/hub/src/program/sources-config.ts";
 import { rolloutStatusHandler } from "../../packages/hub/src/viewer/rollout-status.ts";
 import type { PushDeliveryHandle } from "../../packages/hub/src/push/delivery.ts";
 import {
@@ -192,6 +193,8 @@ export async function openHub(
     readonly quarantine?: boolean;
     /** Optional Web Push configuration (enabled when VAPID key is provided). */
     readonly push?: PushRuntimeConfig;
+    /** Optional configured sources for token renewal alarms in Web Push. */
+    readonly sources?: SourcesConfig;
     /** Optional repository icon store for browser viewer feeds. */
     readonly repoIcons?: FeedReadOptions["repoIcons"];
   } = {},
@@ -390,6 +393,7 @@ export async function openHub(
       recoveryEpoch: hub.fence.recoveryEpoch,
       storage: hub,
       repositories,
+      ...(options.sources ? { sources: options.sources } : {}),
       clock: pushClock,
       config: options.push,
       defaultCoalesceMs: 20,

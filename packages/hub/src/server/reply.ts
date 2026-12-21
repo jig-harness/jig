@@ -134,6 +134,21 @@ export function withoutWorkRanOn(reply: HubReply): HubReply {
   return { ...reply, message: { ...message, payload: rest } };
 }
 
+/** Older viewers use a closed schema for `viewerHealthSummary`. */
+export function withoutTokenRenewals(reply: HubReply): HubReply {
+  const message = object(reply.message);
+  const payload = object(message?.payload);
+  if (!message || !payload || typeof message.kind !== "string") return reply;
+  const section = hostCapacityRows.get(message.kind);
+  const container = section ? object(payload[section]) : undefined;
+  if (!section || !container || !("tokenRenewals" in container)) return reply;
+  const { tokenRenewals: _tokenRenewals, ...rest } = container;
+  return {
+    ...reply,
+    message: { ...message, payload: { ...payload, [section]: rest } },
+  };
+}
+
 export function checkReply(
   reply: HubReply,
   route: ListenerRoute,
