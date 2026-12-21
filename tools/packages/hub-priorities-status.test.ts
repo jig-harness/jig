@@ -4,6 +4,7 @@ import { expect, test } from "bun:test";
 import type { PrioritiesOverview } from "../../packages/hub/src/program/priorities-overview.ts";
 import {
   isPrioritiesStatusReply,
+  MAX_PRIORITY_LIST,
   MAX_PRIORITY_PROBLEMS,
   MAX_PRIORITY_TEXT,
   PRIORITIES_STATUS_PATH,
@@ -100,6 +101,30 @@ test("a viewer of the whole fleet reads the priorities, within the limits of the
     unallocated: 4,
   });
   expect(body.payload.problems).toHaveLength(MAX_PRIORITY_PROBLEMS);
+});
+
+test("a record too long for the reply is cut and says so", async () => {
+  const [record] = OVERVIEW.records;
+  if (!record) throw new Error("Missing test record");
+  const long = {
+    ...OVERVIEW,
+    records: [
+      {
+        ...record,
+        objectives: Array.from(
+          { length: MAX_PRIORITY_LIST + 1 },
+          () => record.objectives[0] ?? { ...record.objectives },
+        ),
+      },
+    ],
+  } as PrioritiesOverview;
+  await using hub = await openStatus("priorities-long", long);
+  await hub.allow();
+  const { status, body } = await hub.read();
+  expect(status).toBe(200);
+  expect(isPrioritiesStatusReply(body)).toBe(true);
+  expect(body.payload.records[0]?.objectives).toHaveLength(MAX_PRIORITY_LIST);
+  expect(body.payload.problems[0]).toContain("leaves out");
 });
 
 test("a narrower viewer gets the answer of a Hub without priorities", async () => {

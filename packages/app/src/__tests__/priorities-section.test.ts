@@ -75,19 +75,19 @@ test("Health shows each objective with its share and what it started", async () 
       [...children].map(({ textContent }) => textContent),
     ),
   ).toEqual([
-    ["First goalCore · 60% of the lane", "3 started"],
-    ["Second goalTactical · 100% of the lane", "0 started"],
+    ["First goalCore · 60% of the lane", "3 started or offered"],
+    ["Second goalTactical · 100% of the lane", "0 started or offered"],
   ]);
   expect(
     [...card.querySelectorAll(".health-facts div")].map(({ children }) =>
       [...children].map(({ textContent }) => textContent),
     ),
   ).toEqual([
-    ["Core, 50%", "3 started"],
-    ["Other bugs, 0%", "0 started"],
-    ["Urgent, before all lanes", "1 started"],
-    ["High bugs, before the lanes", "2 started"],
-    ["In no objective, last", "4 started"],
+    ["Core, 50%", "3 started or offered"],
+    ["Other bugs, 0%", "0 started or offered"],
+    ["Urgent, before all lanes", "1 started or offered"],
+    ["High bugs, before the lanes", "2 started or offered"],
+    ["In no objective, last", "4 started or offered"],
   ]);
   // Work that the feed does not list is only counted.
   const links = [...card.querySelectorAll(".priority-work a")];
@@ -107,7 +107,18 @@ test("the section says when no record orders anything", async () => {
   const { textContent } = section(view);
   expect(textContent).toContain("The tracker’s priority decides.");
   expect(textContent).toContain("revision 8, orders no repository");
-  expect(textContent).not.toContain("started");
+  // What started counts also without a record.
+  expect(textContent).toContain("1 started or offered");
+});
+
+test("a first read that fails says so", async () => {
+  using view = open({
+    priorities: () => Promise.reject(new ViewerError("dependency-unavailable")),
+  });
+  await shown(view);
+  expect(section(view).querySelector(".checking-text")?.textContent).toMatch(
+    /unavailable/i,
+  );
 });
 
 test("a Hub that serves no priorities leaves the page as it was and is asked rarely", async () => {

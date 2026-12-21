@@ -22,6 +22,8 @@ export const PRIORITIES_STATUS_PATH = "/feed/priorities/status";
 export const MAX_OBJECTIVE_WORK = 20;
 export const MAX_PRIORITY_PROBLEMS = 100;
 export const MAX_PRIORITY_TEXT = 1_000;
+/** The most records, objectives of a record, or repositories of a record. */
+export const MAX_PRIORITY_LIST = 500;
 
 const id = text(IDENTIFIER_PATTERN);
 const name = boundedString(1, MAX_PRIORITY_TEXT);
@@ -43,8 +45,8 @@ const RECORD = closed({
   level: name,
   scope: name,
   revision: safeInt(0),
-  repositories: listOf(boundedString(3, 256), 0, 500),
-  objectives: listOf(OBJECTIVE, 0, 500),
+  repositories: listOf(boundedString(3, 256), 0, MAX_PRIORITY_LIST),
+  objectives: listOf(OBJECTIVE, 0, MAX_PRIORITY_LIST),
 });
 
 const REQUEST = closed({
@@ -64,7 +66,7 @@ const PAYLOAD = closed({
   /** The owner's record that the Hub keeps, also when it governs nothing. */
   individualRevision: nullable(safeInt(0)),
   /** Empty when the tracker's priority alone decides. */
-  records: listOf(RECORD, 0, 500),
+  records: listOf(RECORD, 0, MAX_PRIORITY_LIST),
   lanes: listOf(
     closed({ lane, sharePercent: percent, started: safeInt(0) }),
     0,

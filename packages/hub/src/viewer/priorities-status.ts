@@ -4,6 +4,7 @@
 // them gets an answer. To anyone else, and without a source of issues, the Hub
 // answers as one that never heard of it.
 import {
+  MAX_PRIORITY_LIST,
   MAX_PRIORITY_PROBLEMS,
   MAX_PRIORITY_TEXT,
   type PrioritiesStatusRequest,
@@ -29,25 +30,37 @@ export interface PrioritiesStatusOptions {
 const short = (text: string) => text.slice(0, MAX_PRIORITY_TEXT);
 const percent = (share: number) => Math.round(share * 100);
 
+const OMITTED =
+  "the dashboard leaves out some records, objectives or repositories; the priorities command shows them all";
+
 function statusOf(overview: PrioritiesOverview) {
   const { individual, records, lanes, problems, ...counts } = overview;
+  let omitted = false;
+  const bounded = <T>(list: readonly T[]) => {
+    omitted ||= list.length > MAX_PRIORITY_LIST;
+    return list.slice(0, MAX_PRIORITY_LIST);
+  };
+  const shown = bounded(records).map(({ objectives, scope, ...record }) => ({
+    ...record,
+    scope: short(scope),
+    repositories: bounded(record.repositories),
+    objectives: bounded(objectives).map(({ name, share, ...objective }) => ({
+      ...objective,
+      name: short(name),
+      sharePercent: percent(share),
+    })),
+  }));
   return {
     ...counts,
     individualRevision: individual?.revision ?? null,
-    records: records.map(({ objectives, scope, ...record }) => ({
-      ...record,
-      scope: short(scope),
-      objectives: objectives.map(({ name, share, ...objective }) => ({
-        ...objective,
-        name: short(name),
-        sharePercent: percent(share),
-      })),
-    })),
+    records: shown,
     lanes: lanes.map(({ share, ...lane }) => ({
       ...lane,
       sharePercent: percent(share),
     })),
-    problems: problems.slice(0, MAX_PRIORITY_PROBLEMS).map(short),
+    problems: [...(omitted ? [OMITTED] : []), ...problems]
+      .slice(0, MAX_PRIORITY_PROBLEMS)
+      .map(short),
   };
 }
 

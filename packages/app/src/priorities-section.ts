@@ -61,7 +61,7 @@ function objectiveRow(objective: PrioritiesObjective, rows: Rows): HTMLElement {
         h("b", "", name),
         h("small", "muted", `${lanes[lane]} · ${sharePercent}% of the lane`),
       ),
-      h("span", "", `${reported(started)} started`),
+      h("span", "", `${reported(started)} started or offered`),
     ),
     workLinks(work, rows),
   );
@@ -101,12 +101,21 @@ function card(
     ...status.lanes.map(
       ({ lane, sharePercent, started }): Fact => [
         `${lanes[lane]}, ${sharePercent}%`,
-        `${reported(started)} started`,
+        `${reported(started)} started or offered`,
       ],
     ),
-    ["Urgent, before all lanes", `${reported(status.urgent)} started`],
-    ["High bugs, before the lanes", `${reported(status.highBugs)} started`],
-    ["In no objective, last", `${reported(status.unallocated)} started`],
+    [
+      "Urgent, before all lanes",
+      `${reported(status.urgent)} started or offered`,
+    ],
+    [
+      "High bugs, before the lanes",
+      `${reported(status.highBugs)} started or offered`,
+    ],
+    [
+      "In no objective, last",
+      `${reported(status.unallocated)} started or offered`,
+    ],
   ];
   return h(
     "section",
@@ -130,7 +139,7 @@ function card(
         "checking-text",
         `The individual record, revision ${individualRevision}, orders no repository.`,
       ),
-    records.length > 0 && facts(...counted),
+    facts(...counted),
     ...records.map((record) => recordBlock(record, rows)),
     status.problems.length > 0 &&
       h(
@@ -145,6 +154,15 @@ function card(
       ),
   );
 }
+
+/** The card before the Hub answered once. */
+const unread = (problem: string) =>
+  h(
+    "section",
+    "health-card priorities",
+    h("div", "health-heading", h("h2", "", "Priorities")),
+    h("p", "checking-text", problem),
+  );
 
 export class PrioritiesSection {
   readonly root = h("div", "priorities-section");
@@ -198,6 +216,7 @@ export class PrioritiesSection {
       if (reading.signal.aborted) return;
       if (error instanceof ViewerError && error.code === "not-found") {
         this.#status = undefined;
+        this.#problem = undefined;
         nextMs = unservedMs;
       } else if (this.#viewer.state.phase !== "live") nextMs = 0;
       else this.#problem = diagnostic(error, "Priorities unavailable.");
@@ -208,14 +227,19 @@ export class PrioritiesSection {
     this.#render(state);
   }
 
+  /** A Hub that serves no priorities, or not to this viewer, has no card. */
   #render({ phase, view }: LiveState): void {
     const status = this.#status;
-    this.root.hidden = !status;
     const problem =
       phase === "live" ? this.#problem : "Not live. This is the last report.";
+    this.root.hidden = !status && !this.#problem;
     paint(
       this.root,
-      status ? [card(status, view?.rows ?? new Map(), problem)] : [],
+      status
+        ? [card(status, view?.rows ?? new Map(), problem)]
+        : this.#problem
+          ? [unread(this.#problem)]
+          : [],
     );
   }
 }
