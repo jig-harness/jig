@@ -52,7 +52,6 @@ export {
 } from "./github-reader.ts";
 export {
   createIssueLister,
-  createPullLister,
   type IssueLister,
   type IssueListerOptions,
   type ListingResult,
@@ -81,3 +80,5 @@ export {
   type ScanResult,
   type ScanStorage,
 } from "./inventory-scan.ts";
+
+export { createPullLister } from "./pull-listing.ts";

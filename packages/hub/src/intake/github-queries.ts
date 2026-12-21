@@ -2,37 +2,10 @@
 // the repository's stable ID beside the item, so one answer proves both which
 // repository it describes and whether the item is in it.
 
-import {
-  ACTOR,
-  PULL_READINESS_QUERY,
-  pullQuery,
-} from "@jig/protocol/merge-readiness";
+import { ACTOR, pullQuery } from "@jig/protocol/merge-readiness";
 
 export const PULL_QUERY = pullQuery("JigPull");
-export { PULL_READINESS_QUERY };
-
-const pullField = "pullRequest(number: $number) {";
-const [repositoryFields, pullFields] = PULL_READINESS_QUERY.slice(
-  PULL_READINESS_QUERY.indexOf("repository("),
-  PULL_READINESS_QUERY.lastIndexOf("}"),
-).split(pullField);
-
-export const PULL_BATCH_SIZE = 8;
-
-/** Alias the same first page used for a single pull. Later pages keep their
- * own cursors and use the single-pull query. */
-export function pullBatchQuery(numbers: readonly number[]): string {
-  const fields = pullFields?.trimEnd().slice(0, -1) ?? "";
-  const pulls = numbers.map(
-    (number, index) =>
-      `pull${index}: pullRequest(number: ${number}) {${fields
-        .replaceAll("$number", String(number))
-        .replaceAll(/, after: \$(threads|history)/g, "")}`,
-  );
-  return `query JigPullBatch($owner: String!, $name: String!) {
-    ${repositoryFields}${pulls.join("\n")} }
-  }`;
-}
+export { PULL_READINESS_QUERY } from "@jig/protocol/merge-readiness";
 
 export const PULL_COMPARISON_QUERY = `query JigPullComparison($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {

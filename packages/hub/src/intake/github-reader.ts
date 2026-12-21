@@ -2,6 +2,11 @@
 // checks of a commit, each bound to the repository's stable ID.
 import { changedFiles, COMPARE_OPERATION } from "./github-changed-files.ts";
 import { ok } from "../core/outcome.ts";
+import {
+  PULL_BATCH_SIZE,
+  pullBatchQuery,
+  pullPage,
+} from "./github-pull-batch.ts";
 import { object } from "../server/wire.ts";
 import { repoPartition, trackerPartition } from "../storage/records.ts";
 import type {
@@ -26,8 +31,6 @@ import {
   PULL_QUERY,
   PULL_COMPARISON_QUERY,
   PULL_READINESS_QUERY,
-  PULL_BATCH_SIZE,
-  pullBatchQuery,
   PULLS_QUERY,
   REPAIR_ISSUES_QUERY,
 } from "./github-queries.ts";
@@ -118,10 +121,13 @@ function visible(
 
 /** Where an answer holds one item, and the ID it must carry there. */
 interface Sought {
-  readonly field: "pullRequest" | "issue" | "object" | `pull${number}`;
+  readonly field: "pullRequest" | "issue" | "object";
   readonly id: "number" | "oid";
   readonly value: string | number;
 }
+
+/** Where a pull's answer holds the policy file of its base commit. */
+const POLICY_FILE = ["repository", "pullRequest", "baseRef", "target", "file"];
 
 /**
  * Find one item. Only an answer that shows the expected repository and says
@@ -135,20 +141,12 @@ function locate(
 ): ReadOutcome<Located> {
   const enclosing = visible(answer, repository);
   if (!enclosing) return unread("not-visible");
+  // GitHub reports a file that the commit does not hold as an error. That is a
+  // whole answer: the base has no policy of its own.
+  const errors = answerErrors(answer).filter(
+    (error) => !missing(error, POLICY_FILE),
+  );
   const path = ["repository", field];
-  const policyFile = [...path, "baseRef", "target", "file"];
-  // A missing policy is a whole answer. Errors on a sibling pull in a batch
-  // belong to that pull, while an error on the repository still affects all.
-  const errors = answerErrors(answer).filter((error) => {
-    const [root, sibling] = error.path;
-    const anotherPull =
-      /^pull\d+$/.test(field) &&
-      root === "repository" &&
-      typeof sibling === "string" &&
-      /^pull\d+$/.test(sibling) &&
-      sibling !== field;
-    return !anotherPull && !missing(error, policyFile);
-  });
   const found = object(enclosing[field]);
   if (found) {
     const repo = String(enclosing.nameWithOwner).toLowerCase();
@@ -488,8 +486,8 @@ async function readPullBatch(
   if (!page.ok) return numbers.map(() => page);
   const answers: ReadOutcome<TargetAnswer>[] = [];
   for (const [index, number] of numbers.entries()) {
-    const first = locate(page.value, session.repository, {
-      field: `pull${index}`,
+    const first = locate(pullPage(page.value, index), session.repository, {
+      field: "pullRequest",
       id: "number",
       value: number,
     });
