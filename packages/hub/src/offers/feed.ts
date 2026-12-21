@@ -1,5 +1,5 @@
-// Scope: a host's feed (OP-HOST-01): the offers made to it, each served once
-// after the position its cursor names, in a poll held until there is one.
+// Scope: a host's feed (OP-HOST-01): ready offers after the cursor and any
+// passed offers it remembers, in a poll held until there is one.
 import { createHmac, timingSafeEqual } from "node:crypto";
 import {
   type HostFeedRequest,
@@ -23,6 +23,7 @@ interface Mark {
   readonly grantRevision: number;
   readonly after: number;
   readonly publicationAfter?: number;
+  readonly deferred: readonly number[];
 }
 
 /** Cursors only this Hub instance can make. They are authenticated, not
@@ -37,13 +38,17 @@ function cursorCodec(key: Uint8Array) {
       grantRevision,
       after,
       publicationAfter,
+      deferred,
     }: Mark): string {
+      const [firstDeferred] = deferred;
       const body = JSON.stringify([
         hostId,
         recoveryEpoch,
         grantRevision,
-        after,
+        // An older Hub resumes before the first deferred offer.
+        firstDeferred === undefined ? after : firstDeferred - 1,
         publicationAfter ?? 0,
+        ...(deferred.length ? [[after, deferred]] : []),
       ]);
       return Buffer.concat([seal(body), Buffer.from(body)]).toString(
         "base64url",
@@ -61,10 +66,26 @@ function cursorCodec(key: Uint8Array) {
         hostId,
         recoveryEpoch,
         grantRevision,
-        after,
+        safeAfter,
         publicationAfter = 0,
-      ] = parseStoredJson(body) as [string, number, number, number, number?];
-      return { hostId, recoveryEpoch, grantRevision, after, publicationAfter };
+        scan,
+      ] = parseStoredJson(body) as [
+        string,
+        number,
+        number,
+        number,
+        number?,
+        [number, number[]]?,
+      ];
+      const [after, deferred] = scan ?? [safeAfter, []];
+      return {
+        hostId,
+        recoveryEpoch,
+        grantRevision,
+        after,
+        publicationAfter,
+        deferred,
+      };
     },
   };
 }
@@ -122,7 +143,11 @@ export function hostFeed(options: HubIdentityOptions) {
       return { after: 0, resetReason: "restore-resync" };
     if (mark.grantRevision !== enrollment.grantRevision)
       return { after: 0, resetReason: "grant-narrowed" };
-    return { after: mark.after, publicationAfter: mark.publicationAfter ?? 0 };
+    return {
+      after: mark.after,
+      publicationAfter: mark.publicationAfter ?? 0,
+      deferred: mark.deferred,
+    };
   }
 
   function look(request: HubRequest, message: HostFeedRequest) {
@@ -135,6 +160,7 @@ export function hostFeed(options: HubIdentityOptions) {
     const {
       after,
       publicationAfter = 0,
+      deferred = [],
       resetReason,
     } = position(cursor, enrollment);
     const decisions = message.payload.publicationEvents
@@ -148,18 +174,19 @@ export function hostFeed(options: HubIdentityOptions) {
         )
       : [];
     const remaining = maxEvents - decisions.length;
-    const offers =
+    const page =
       remaining === 0
-        ? []
+        ? { ready: [], after, deferred }
         : hub.openOffers({
             hostId,
             boot,
             grantRevision,
             after,
+            deferred,
             takesOver,
             limit: remaining,
           });
-    const hasEvents = offers.length + decisions.length > 0;
+    const hasEvents = page.ready.length + decisions.length > 0;
     return {
       due: hasEvents || resetReason !== undefined,
       // An offer must not leave under a grant that ended since this look.
@@ -169,14 +196,18 @@ export function hostFeed(options: HubIdentityOptions) {
           hostId,
           recoveryEpoch,
           grantRevision,
-          after: offers.at(-1)?.streamSeq ?? after,
+          after: page.after,
+          deferred: page.deferred,
           publicationAfter: decisions.at(-1)?.seq ?? publicationAfter,
         }),
         grantRevision,
         grantExpiresAtMs,
         serverTimeMs: now(),
         ...(resetReason === undefined ? {} : { reset: true, resetReason }),
-        events: [...decisions.map(({ event }) => event), ...offers.map(event)],
+        events: [
+          ...decisions.map(({ event }) => event),
+          ...page.ready.map(event),
+        ],
       },
     };
   }

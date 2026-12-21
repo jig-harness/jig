@@ -6,6 +6,7 @@ import {
   COMPARE_OPERATION,
   comparisonTree,
   exceptionCandidates,
+  isTruncatedTree,
   regularPaths,
   rememberComparison,
   TREE_OPERATION,
@@ -29,7 +30,7 @@ import {
   pullFacts,
 } from "./github-facts.ts";
 import { baseAt, baseProblem } from "./github-base.ts";
-import { readEarlierLine } from "./github-earlier-line.ts";
+import { authorOf, readEarlierLine } from "./github-earlier-line.ts";
 import { hubMarkOf } from "./github-hub-mark.ts";
 import { readRepositoryIcon } from "./github-repo-icon.ts";
 import {
@@ -358,6 +359,8 @@ async function withFileModes(
   if (!baseTree || !headTree || headTarget?.oid !== inventory.headSha)
     return null;
 
+  const hasGlobExclusions = globs.some((glob) => glob.startsWith("!"));
+
   async function treeAt(head: string) {
     const reply = await session.pages.page({
       operation: TREE_OPERATION,
@@ -368,14 +371,24 @@ async function withFileModes(
         head,
       },
     });
-    return reply.ok ? comparisonTree(reply.value.data, head) : undefined;
+    if (!reply.ok) return { kind: "error" as const };
+    if (isTruncatedTree(reply.value.data, head))
+      return { kind: "truncated" as const };
+    const modes = comparisonTree(reply.value.data, head);
+    return modes
+      ? { kind: "tree" as const, modes }
+      : { kind: "error" as const };
   }
   const before = await treeAt(baseTree);
-  const after = before ? await treeAt(headTree) : undefined;
-  // A temporary gap withholds merge admission and preserves standing wishes.
-  return before && after
-    ? { ...inventory, regularPaths: regularPaths(candidates, before, after) }
-    : null;
+  if (before.kind === "error") return null;
+  if (before.kind === "truncated") return hasGlobExclusions ? null : inventory;
+  const after = await treeAt(headTree);
+  if (after.kind === "error") return null;
+  if (after.kind === "truncated") return hasGlobExclusions ? null : inventory;
+  return {
+    ...inventory,
+    regularPaths: regularPaths(candidates, before.modes, after.modes),
+  };
 }
 
 /** Whether a later look at an open pull still shows the comparison read. */
@@ -479,7 +492,12 @@ async function finishPull(
       found.item,
     );
     if (!line.ok) return line;
-    readiness = { ...readiness, earlierLine: line.value };
+    const author = authorOf(found.item);
+    readiness = {
+      ...readiness,
+      earlierLine: line.value,
+      ...(author === undefined ? {} : { author }),
+    };
     answer = ok({ ...answer.value, pullReadiness: readiness });
   }
   if (!readiness?.points || found.item.state !== "OPEN") return answer;

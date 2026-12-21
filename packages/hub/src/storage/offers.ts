@@ -112,11 +112,21 @@ export interface OfferTerms
 export interface OfferPosition extends Omit<CheckedHost, "nowMs"> {
   readonly after: number;
   readonly limit: number;
+  /** Positions passed while their evidence could still become claimable. */
+  readonly deferred: readonly number[];
   /** The host takes work on pull requests that were handed over. */
   readonly takesOver: boolean;
 }
 
 const AUDIENCE = "dispatcher";
+// A cursor fits in 4096 characters even with this many full-width positions.
+const MAX_DEFERRED = 160;
+
+type OfferPage = {
+  readonly ready: readonly OfferedWork[];
+  readonly after: number;
+  readonly deferred: readonly number[];
+};
 
 export interface PendingOffer {
   readonly work_id: string;
@@ -144,10 +154,8 @@ export function claimable(
   );
 }
 
-/** Whether a pending offer is shown to its host now. Later offers may pass one
- * that can never be claimed, because its pull request was merged. They wait
- * behind one that can still resume, but not behind a withheld follow-up. A
- * round whose pull request was merged is passed too, by the follow-up first. */
+/** Whether to serve a pending offer, revisit it later, or pass it. A withheld
+ * follow-up is reconsidered separately, as is a round on a merged pull. */
 function standingOf(
   tx: Queries,
   offer: PendingOffer,
@@ -559,47 +567,87 @@ export function offerOperations(
       });
     },
 
-    /** The offers of one host after a position, oldest first. One that was
-     * claimed, stopped or superseded, that expired, or whose evidence or grant
-     * has changed since, is left out. */
-    openOffers(position: OfferPosition): readonly OfferedWork[] {
-      const { hostId, boot, grantRevision } = position;
-      const { limit, takesOver } = position;
-      let after = safeInteger(position.after, "feed position");
-      return readQuery(() => {
-        const nowMs = now();
-        const ready: OfferedWork[] = [];
-        while (ready.length < limit) {
-          const size = limit - ready.length;
-          const pending = read.all<
-            PendingOffer & {
-              stream_seq: bigint;
-              delta: string;
-            }
-          >(
-            sql`SELECT o.work_id,o.host_id,o.boot,o.grant_rev,o.payload,s.stream_seq,s.delta
-              FROM offer AS o JOIN stream_delta AS s ON s.p=o.p AND s.audience=${AUDIENCE}
-                AND s.binding=o.host_id AND json_extract(s.delta,'$.offerId')=o.offer_id
-              WHERE o.p='work' AND o.host_id=${identifier(hostId)} AND o.status='pending'
-                AND o.expires_ms>${nowMs} AND o.boot=${boot} AND o.grant_rev=${grantRevision}
-                AND s.stream_seq>${after} ORDER BY s.stream_seq LIMIT ${size}`,
-          );
-          for (const offer of pending) {
-            after = storedInteger(
-              offer.stream_seq,
-              "stream_delta.stream_seq",
-              1,
-            );
-            const standing = standingOf(read, offer, nowMs);
-            if (standing === "passed") continue;
-            if (standing === "waits") return ready;
-            const event = decodeEvent(offer.delta, offer.stream_seq);
-            if (takesOver || !("takenOver" in event.target)) ready.push(event);
-          }
-          if (pending.length < size) break;
-        }
-        return ready;
-      });
+    /** Ready offers in feed order, including ones passed on an earlier poll. */
+    openOffers(position: OfferPosition): OfferPage {
+      return readQuery(() => openPage(read, position, now()));
     },
   });
+}
+
+type FeedOffer = PendingOffer & { stream_seq: bigint; delta: string };
+
+function* pendingInFeed(read: Queries, position: OfferPosition, nowMs: number) {
+  const { boot, grantRevision, deferred } = position;
+  const hostId = identifier(position.hostId);
+  const after = safeInteger(position.after, "feed position");
+  const eligible = deferred.length
+    ? sql`(s.stream_seq>${after} OR s.stream_seq IN (${sql.join(
+        deferred.map((seq) => sql`${seq}`),
+        sql`,`,
+      )}))`
+    : sql`s.stream_seq>${after}`;
+  let scanned = deferred.length ? 0 : after;
+  const size = Math.max(32, position.limit);
+  for (;;) {
+    const pending = read.all<FeedOffer>(
+      sql`SELECT o.work_id,o.host_id,o.boot,o.grant_rev,o.payload,s.stream_seq,s.delta
+        FROM offer AS o JOIN stream_delta AS s ON s.p=o.p AND s.audience=${AUDIENCE}
+          AND s.binding=o.host_id AND json_extract(s.delta,'$.offerId')=o.offer_id
+        WHERE o.p='work' AND o.host_id=${hostId} AND o.status='pending'
+          AND o.expires_ms>${nowMs} AND o.boot=${boot} AND o.grant_rev=${grantRevision}
+          AND ${eligible} AND s.stream_seq>${scanned} ORDER BY s.stream_seq LIMIT ${size}`,
+    );
+    for (const offer of pending) {
+      scanned = storedInteger(offer.stream_seq, "stream_delta.stream_seq", 1);
+      yield { offer, seq: scanned };
+    }
+    if (pending.length < size) return;
+  }
+}
+
+function offerForHost(
+  read: Queries,
+  offer: FeedOffer,
+  nowMs: number,
+  takesOver: boolean,
+) {
+  const standing = standingOf(read, offer, nowMs);
+  if (standing !== "ready") return standing;
+  const event = decodeEvent(offer.delta, offer.stream_seq);
+  // A newer dispatcher may resume this cursor with takeover support.
+  return !takesOver && "takenOver" in event.target ? "waits" : event;
+}
+
+function openPage(
+  read: Queries,
+  position: OfferPosition,
+  nowMs: number,
+): OfferPage {
+  const { after, limit, takesOver, deferred } = position;
+  let watermark = after;
+  const ready: OfferedWork[] = [];
+  const waiting: number[] = [];
+  let resumeThrough: number | undefined;
+  for (const { offer, seq } of pendingInFeed(read, position, nowMs)) {
+    watermark = Math.max(watermark, seq);
+    const event = offerForHost(read, offer, nowMs, takesOver);
+    if (event === "passed") continue;
+    if (event === "waits") {
+      if (waiting.length < MAX_DEFERRED) waiting.push(seq);
+      // Keep excess positions in the next scan. An offer beyond this point
+      // can repeat until claimed, but none is dropped to fit the cursor.
+      else resumeThrough ??= seq - 1;
+      continue;
+    }
+    ready.push(event);
+    if (ready.length === limit) {
+      waiting.push(...deferred.filter((pending) => pending > seq));
+      break;
+    }
+  }
+  return {
+    ready,
+    after: resumeThrough ?? watermark,
+    deferred: waiting,
+  };
 }

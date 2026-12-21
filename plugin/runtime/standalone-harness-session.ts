@@ -18,8 +18,11 @@ import {
 
 /** The most a handshake frame holds, its newline included. */
 const FRAME_BYTES = 16 * 1024;
-/** How long the harness has to answer the handshake and end that session. */
-export const HANDSHAKE_MS = 2_000;
+/**
+ * How long the harness has to start, verify its installed build, reply and exit.
+ * Match the dispatcher's handshake budget so those checks can finish on a busy host.
+ */
+export const HANDSHAKE_MS = 10_000;
 const NEWLINE = 10;
 const STOP_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 

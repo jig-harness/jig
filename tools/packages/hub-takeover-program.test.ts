@@ -17,6 +17,7 @@ import {
   withProgram,
 } from "./hub-program-install.ts";
 import { list } from "./hub-read-fixture.ts";
+import { readHub } from "./hub-sources-fixture.ts";
 import { ledger } from "./hub-takeover-fixture.ts";
 import { isSkipped, plan, PULL, SLOW } from "./repair-rounds-fixture.ts";
 import { openReview, type Review } from "./repair-rounds-forge.ts";
@@ -39,6 +40,8 @@ interface World extends FirstRun {
   readonly tracker: Tracker;
   tell(): Promise<void>;
   says(text: string): Promise<unknown>;
+  /** The Hub's record of the pull request is so. */
+  knows(what: string): Promise<unknown>;
   /** The bot makes its branch anew. */
   rebase(text: string): string;
 }
@@ -52,13 +55,25 @@ async function withBot(
       options?: { crash: boolean },
     ) => Promise<unknown>,
   ) => Promise<void>,
+  takeOverAuthors?: readonly string[],
 ) {
   await withProgram(async (program: Program) => {
     const { config, clock } = program;
     await using world = await openFirstRun(suite, program, {
       approval: false,
     });
-    const { forge, apis, sources } = world;
+    const { forge, apis } = world;
+    const { github } = world.sources;
+    const sources = {
+      ...world.sources,
+      github: {
+        ...github,
+        repositories: github.repositories.map((repository) => ({
+          ...repository,
+          ...(takeOverAuthors ? { takeOverAuthors } : {}),
+        })),
+      },
+    };
     forge.fork(BRANCH, "The sample, updated.\n");
     forge.pulls.push({
       number: NUMBER,
@@ -102,6 +117,7 @@ async function withBot(
       ...review.read(),
       ...(isOpen() ? {} : tracker.read(NUMBER)),
       number: NUMBER,
+      author: { __typename: "Bot", login: "update-bot", databaseId: 77 },
       headRefName: BRANCH,
       headRepository: { databaseId: REPO_ID },
       isDraft: false,
@@ -116,6 +132,18 @@ async function withBot(
         review.publish(world.cwd, "##[error]It is red.");
         await world.tellOfPull(NUMBER);
       },
+      knows: (what: string) =>
+        eventually(
+          what,
+          () =>
+            readHub(config.databasePath, (db) =>
+              db
+                .query(
+                  `SELECT 1 FROM source_item WHERE pr_number=? AND ${what}`,
+                )
+                .all(NUMBER),
+            ).length > 0,
+        ),
       says: (text: string) =>
         eventually(`Work says "${text}"`, async () => {
           const shown = await world.work(PULL);
@@ -234,6 +262,46 @@ test.skipIf(isSkipped)(
         expect(forge.pushes).toBe(1);
       });
     });
+  },
+  SLOW,
+);
+
+test.skipIf(isSkipped)(
+  "a listed bot's pull request is taken over without a command, once it is red",
+  async () => {
+    await withBot(
+      async (world, serve) => {
+        const { forge, review, tracker } = world;
+        const theirs = forge.head(BRANCH);
+        review.check("SUCCESS");
+        const logs = await serve(async () => {
+          // The first read says who opened it, and the next one reads it whole.
+          await world.tell();
+          await world.knows("author='update-bot'");
+          await world.tell();
+          await world.knows("readiness_expires IS NOT NULL");
+          repairs(world, "The sample, repaired.\n");
+          expect(world.attempts(PULL)).toEqual([]);
+          review.check("FAILURE");
+          await world.tell();
+          await world.event("released", PULL);
+          expect(forge.show("-s", "--format=%P", BRANCH)).toBe(theirs);
+          review.check("SUCCESS");
+          followsUp(tracker.merge(NUMBER, "squash"));
+          await world.tell();
+          await world.event("released", PULL, 2);
+          expect(tracker.issue(NUMBER).comments).toEqual(["It is there."]);
+          expect(forge.pushes).toBe(1);
+        });
+        expect(logs).toContainEqual(
+          expect.objectContaining({
+            event: "hub.pull-taken-over",
+            fields: { workId: PULL },
+          }),
+        );
+      },
+      ["update-bot[bot]"],
+    );
   },
   SLOW,
 );

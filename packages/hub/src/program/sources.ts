@@ -80,6 +80,7 @@ import {
   type SourceTarget,
 } from "../storage/index.ts";
 import { HOLD_LABEL } from "../storage/retry.ts";
+import { byListedAuthor } from "./adoptions.ts";
 import type { IssueSource } from "./issue-offers.ts";
 import { Refusal } from "./failure.ts";
 import {
@@ -440,6 +441,7 @@ function optionalRepoIconStore(
 
 export function connectSources(options: SourceIntakeOptions): SourceIntake {
   const { config, secrets, instanceId, storage, clock, onDefect } = options;
+  const isByListedAuthor = byListedAuthor(config.github, storage);
   const nowMs = clock.wallMs;
   const githubBudget = githubSourceBudget(config, clock.wallMs);
   const { probes, limits } = githubBudgetLimits(config);
@@ -593,7 +595,8 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
               comparisonFiles: true,
               tracksReadiness: (repo, number) =>
                 storage.tracksPullReadiness(repo, number),
-              isTakenOver: (workId) => storage.isTakenOver(workId),
+              isTakenOver: (workId) =>
+                storage.isTakenOver(workId) || isByListedAuthor(workId),
               relabelled: (target) =>
                 (relabelled.get(keyOf(target)) ?? 0) > nowMs(),
               onHubMark: noteHub,
@@ -671,6 +674,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
               repoPartition(GITHUB_FORGE, repositoryId),
               `${repository.owner}/${repository.name}`,
               nowMs(),
+              repository.takeOverAuthors,
             )
           : [];
       },
