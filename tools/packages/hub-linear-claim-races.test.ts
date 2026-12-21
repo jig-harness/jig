@@ -214,27 +214,10 @@ describe("a claim that cannot go on", () => {
   }, 40_000);
 });
 
-/** Claim the offered issue for this host, and leave the rest to the test. */
-async function claimOffered({ host }: ClaimWorld) {
-  const { events } = await host.hub.feed(null, host.shutdown.signal);
-  const offer = events.findLast((e) => e.kind === "work.offered")?.payload;
-  if (!offer) throw new Error("No work was offered");
-  const { workId, offerId, evidenceRevision, evaluationGeneration } = offer;
-  const grant = await host.hub.claim({
-    idempotencyKey: `claim-${offerId}`,
-    workId,
-    offerId,
-    expectedEvidenceRevision: evidenceRevision,
-    evaluationGeneration,
-    grantRevision: offer.grantRevision,
-  });
-  return { offer, grant };
-}
-
 test("a host that is killed after a claim's first write goes on with the next offer", async () => {
   await using world = await openClaimWorld();
   const { ports } = world.host;
-  const { offer, grant } = await claimOffered(world);
+  const { offer, grant } = await world.host.claimNewest();
   ports.slots.open().write({ phase: "granted", offer, grant });
   const killed = new AbortController();
   after(world, "claim-state", () => killed.abort());
@@ -296,7 +279,7 @@ test("a follow-up makes both its writes while the Hub has yet to read each of th
 test("an issue left In Progress starts by itself after a retry, and not while it is held", async () => {
   await using world = await openClaimWorld({ state: PROGRESS });
   // As a host leaves it that ends before the launch and spends the attempt.
-  const { grant } = await claimOffered(world);
+  const { grant } = await world.host.claimNewest();
   const { hub } = world.host;
   await hub.release(grant, "refused-before-launch");
   const source = world.intake.issues;

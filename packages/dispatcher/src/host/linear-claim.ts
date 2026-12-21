@@ -201,10 +201,10 @@ async function performClaimWrite(
     );
     if (outcome.state === "refused" && linearRateRefusal(outcome.proof))
       throw new LinearRateLimited(retryAfterMs);
-    // `untilRead` has waited for as long as a read may take.
+    // It has waited for the read already, and does not start to wait anew.
     if (outcome.state === "not-started" && outcome.code === "hub-busy")
       throw new ProgramFailed(
-        "The Hub has not read a change of the Linear issue in time",
+        "The issue changed during the claim, and the Hub could not read it",
       );
     if (isClaimed(outcome, effect.target.action)) return;
     await pause(RETRY_MS, signal);
@@ -213,22 +213,12 @@ async function performClaimWrite(
 
 export class LinearClaimDeferred extends ProgramFailed {}
 
-/** How the lease of a pickup ends that may be offered again, or undefined when
- * `error` speaks against the attempt itself. */
-export function endBeforeLaunch(error: ProgramFailed, signal: AbortSignal) {
-  const isDeferred = error instanceof LinearClaimDeferred;
-  if (!isDeferred && !(error instanceof IssueIneligible)) return undefined;
-  if (signal.reason === "work-stopped") return "stopped";
-  return isDeferred ? "tracker-rate-limited" : "source-ineligible";
+/** How a pickup ends that costs no attempt, because its source kept it from
+ * starting an agent. */
+export function freeEnd(error: ProgramFailed) {
+  if (error instanceof LinearClaimDeferred) return "tracker-rate-limited";
+  return error instanceof IssueIneligible ? "source-ineligible" : undefined;
 }
-
-/** Whether a claim may be taken back. After the rate limit the next offer goes
- * on with it, and without the lease it may be another attempt's by now. */
-export const mayUndoClaim = (signal: AbortSignal, error?: unknown) =>
-  !(error instanceof LinearClaimDeferred) &&
-  (!signal.aborted ||
-    signal.reason === "work-stopped" ||
-    signal.reason === "host-shutdown");
 
 /** What a claim changed of its issue, so that it can be taken back. */
 export interface ClaimRecord {
@@ -255,6 +245,10 @@ export async function claimLinearIssue(options: ClaimOptions): Promise<void> {
   }
 }
 
+/** Why an attempt ends that keeps its lease until it gives it back. After any
+ * other end another attempt may already work on the issue. */
+const STILL_HELD = new Set<unknown>(["work-stopped", "host-shutdown"]);
+
 /** Take back what a claim wrote, unless somebody has changed the issue since.
  * The attempt still holds the issue, and its ledger admits one write of each
  * kind, so this one asks for no admission. It repeats nothing: whatever stops
@@ -263,7 +257,8 @@ export async function undoLinearClaim(
   settings: PublisherSettings,
   { workId }: Pick<Grant, "workId">,
   { before, claimed = {}, state, revision }: ClaimRecord,
-  mayWrite: boolean,
+  ended: AbortSignal,
+  why?: unknown,
 ): Promise<{ readonly state: string; readonly reason: string } | undefined> {
   const work = parseLinearWorkId(workId);
   const org = work && settings.linear?.[work.organizationId];
@@ -272,7 +267,8 @@ export async function undoLinearClaim(
     state: shown ?? "assigned",
     reason,
   });
-  if (!mayWrite) return left("The claim goes on with the next offer");
+  if (why instanceof LinearClaimDeferred)
+    return left("The claim goes on with the next offer");
   try {
     const client = linearClient(
       work.organizationId,
@@ -280,16 +276,17 @@ export async function undoLinearClaim(
       tokenUse.of(org.tokenFile),
     );
     const { teamId, itemId } = work;
-    const ended = await client.undoClaim(
+    const shown = await client.undoClaim(
       teamId,
       itemId,
       before,
       claimed,
       revision,
+      () => !ended.aborted || STILL_HELD.has(ended.reason),
     );
-    return ended === "undone"
+    return shown === "undone"
       ? undefined
-      : left("The issue was changed since the claim", ended.stateName);
+      : left("The issue was changed since the claim", shown.stateName);
   } catch (error) {
     return left(error instanceof Error ? error.message : String(error));
   }

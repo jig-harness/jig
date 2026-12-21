@@ -37,12 +37,7 @@ import {
   readMergeWithThreads,
 } from "./followup.ts";
 import { type Issue, IssueIneligible, readIssueFields } from "./issue.ts";
-import {
-  type ClaimRecord,
-  endBeforeLaunch,
-  mayUndoClaim,
-  retryLinearClaim,
-} from "./linear-claim.ts";
+import { type ClaimRecord, freeEnd, retryLinearClaim } from "./linear-claim.ts";
 import {
   keepLease,
   type KeptLease,
@@ -123,7 +118,7 @@ interface Assignment {
   /** Optional idempotent tracker claim before taking the initial snapshot. */
   readonly beforeRead?: (signal: AbortSignal) => Promise<void>;
   /** Take that claim back, because no agent starts. */
-  readonly undoClaim?: (mayWrite: boolean) => Promise<void>;
+  readonly undoClaim?: (ended: AbortSignal, why?: unknown) => Promise<void>;
   /** Its time starts when this is called. */
   readonly order: (
     frozen: ReturnType<Workspace["freeze"]>,
@@ -204,7 +199,8 @@ export interface HostPorts {
     readonly undoClaim: (
       grant: Grant,
       record: ClaimRecord,
-      mayWrite: boolean,
+      ended: AbortSignal,
+      why?: unknown,
     ) => Promise<void>;
   };
   /** Files of the dashboard's merges that no agent may reach. */
@@ -483,8 +479,8 @@ export function hostAttempts(
         ? {
             beforeRead: (signal: AbortSignal) =>
               linear.claim(offer, grant, signal, record),
-            undoClaim: (mayWrite: boolean) =>
-              linear.undoClaim(grant, record, mayWrite),
+            undoClaim: (ended: AbortSignal, why?: unknown) =>
+              linear.undoClaim(grant, record, ended, why),
           }
         : {}),
       async read(signal, timeoutMs, isRunning) {
@@ -830,7 +826,7 @@ export function hostAttempts(
       beforeHandOver,
     }).catch(async (error: unknown) => {
       if (error !== prevented) {
-        await assignment.undoClaim?.(mayUndoClaim(signal, error));
+        await assignment.undoClaim?.(signal, error);
         throw error;
       }
       if (refusal) await refusal();
@@ -838,8 +834,11 @@ export function hostAttempts(
       return undefined;
     });
     if (!started) {
-      await assignment.undoClaim?.(mayUndoClaim(signal));
-      return "refused-before-launch";
+      await assignment.undoClaim?.(signal);
+      // Only the Hub knows whether a launch was admitted, and then it counts.
+      return assignment.undoClaim && signal.reason === "host-shutdown"
+        ? "source-ineligible"
+        : "refused-before-launch";
     }
     const { session, order, runId, mismatch } = started;
     const runner = seat.runner();
@@ -924,7 +923,9 @@ export function hostAttempts(
           reason = await work(claimed, ledger, { signal, stop }, lease);
         } catch (error) {
           if (!(error instanceof ProgramFailed)) throw error;
-          reason = endBeforeLaunch(error, signal) ?? reason;
+          const free = freeEnd(error);
+          if (free)
+            reason = signal.reason === "work-stopped" ? "stopped" : free;
           log("not-started", { workId: grant.workId, reason: error.message });
         } finally {
           shutdown.removeEventListener("abort", onShutdown);

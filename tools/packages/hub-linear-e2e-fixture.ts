@@ -317,19 +317,14 @@ export function startStandInLinearServer(
     return "claim-state";
   }
 
-  function applyAssignment(
-    org: OrgConfig,
-    found: StandInLinearIssue,
-    assigneeId: string | null,
-  ): LinearMutationKind {
+  /** Any user it does not know goes by its ID. */
+  function assigneeOf(org: OrgConfig, id: string | null) {
+    if (id === null) return null;
     const { viewer } = org;
-    const displayName =
-      assigneeId === viewer.id ? viewer.displayName : (assigneeId ?? "");
-    found.assignee =
-      assigneeId === null ? null : { id: assigneeId, displayName };
-    found.updatedAt = nextIso();
-    mutations.assignUpdates += 1;
-    return "claim-assign";
+    return {
+      id,
+      displayName: id === viewer.id ? viewer.displayName : id,
+    };
   }
 
   async function handleIssueUpdate(
@@ -350,8 +345,12 @@ export function startStandInLinearServer(
       if (outcome instanceof Response) return outcome;
       kind = outcome;
     }
-    if (typeof input.assigneeId === "string" || input.assigneeId === null)
-      kind = applyAssignment(org, found, input.assigneeId);
+    if (typeof input.assigneeId === "string" || input.assigneeId === null) {
+      found.assignee = assigneeOf(org, input.assigneeId);
+      found.updatedAt = nextIso();
+      mutations.assignUpdates += 1;
+      kind = "claim-assign";
+    }
     const { updatedAt } = found;
     if (kind) await onAfterMutation?.(kind, { issueId: id });
     return Response.json({
