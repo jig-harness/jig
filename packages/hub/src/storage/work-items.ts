@@ -250,6 +250,19 @@ export function workItemOperations(db: Queries, now: () => number) {
     );
   }
 
+  function placement(
+    workId: string,
+    nowMs: number,
+    hasOrder: boolean,
+    running: boolean,
+  ) {
+    const offer = openOffer(workId, nowMs);
+    if (offer) return offer;
+    if (!hasOrder || running) return {};
+    const decline = lastDecline(db, workId, nowMs);
+    return decline ? { lastDecline: decline } : {};
+  }
+
   function orderOf(workId: string) {
     const row = first<{
       target: string;
@@ -323,11 +336,6 @@ export function workItemOperations(db: Queries, now: () => number) {
     const judgment = pullJudgment(db, item, nowMs);
     const settled = settledPull(ref, nowMs);
     const repair = roundState(db, workId, nowMs);
-    const offer = openOffer(workId, nowMs);
-    const declined =
-      offer || newest?.attempt.terminal === null
-        ? undefined
-        : lastDecline(db, workId, nowMs);
     return {
       workId,
       item,
@@ -350,8 +358,12 @@ export function workItemOperations(db: Queries, now: () => number) {
         : {}),
       ...(ordered ? { order: ordered.order } : {}),
       ...(newest ? { attempt: newest.attempt } : {}),
-      ...offer,
-      ...(declined ? { lastDecline: declined } : {}),
+      ...placement(
+        workId,
+        nowMs,
+        ordered !== undefined,
+        newest?.attempt.terminal === null,
+      ),
       controls: blockingControls(db, workId, ordered?.target ?? workId, nowMs),
     };
   }
