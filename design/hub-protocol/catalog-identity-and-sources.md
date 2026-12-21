@@ -659,6 +659,16 @@ and disables the corresponding action. Never infer permission from a field.
   Treat `mergeCommand` as display text only. Never offer this merge, sent
   with a token the browser holds, on a phone. A merge the Hub carries out
   ([merge-from-dashboard.md](../merge-from-dashboard.md)) may be asked for there.
+- **Times.** `agentStartedAtMs` and `agentEndedAtMs` say when the agent of the
+  newest attempt ran, from the host's `launch-started` and `launch-exited`
+  proofs. A pull request without an attempt of its own tells of the attempt
+  that opened it. A grant or an admission is no start, so without the proof
+  the field is left out, never sent as zero. A start without an end is a
+  running agent only while `state` is `running`. `approvalAskedAtMs` says
+  since when a result waits for approval, and is left out once it does not.
+  Send all three only to a viewer who may see the attempt's host and whose
+  HTTP request accepts `application/json; profile="urn:jig:work-timing"`.
+  Readers may ask an earlier Hub with this header and receive rows without times.
 - **Inbox.** For an actionable `needs-decision` card, project `decision`
   with matching `occurrenceId` and `questionDigest`, the station address
   (`receiver`), decision `key`, typed `destination` (pull in the card's

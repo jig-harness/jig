@@ -1,4 +1,4 @@
-import type { ErrorEnvelope } from "@jig/protocol/contract";
+import { type ErrorEnvelope, WORK_TIMING_ACCEPT } from "@jig/protocol/contract";
 import type { BrowserCalls } from "@jig/protocol/bindings/browser";
 import {
   type AudienceBinding,
@@ -215,6 +215,7 @@ export class ViewerProtocol {
     const [timeoutMs, responseBytes] = limits[kind];
     const id = `r-${randomHex(16)}`;
     const headers = new Headers({
+      accept: WORK_TIMING_ACCEPT,
       "content-type": "application/json",
       traceparent: `00-${randomHex(16)}-${randomHex(8)}-01`,
     });
