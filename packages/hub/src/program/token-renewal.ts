@@ -22,7 +22,10 @@ import {
 import { basename, dirname, join, resolve } from "node:path";
 import {
   parseToken,
+  permissionsFile,
+  permissionsText,
   type StoredToken,
+  type TokenPermissions,
   tokenText,
 } from "@jig/protocol/token-file";
 import { checked, diagnostic, Refusal } from "./failure.ts";
@@ -163,15 +166,34 @@ function appToken(appId: string, key: KeyObject): string {
   return `${signed}.${signature.toString("base64url")}`;
 }
 
+function grantedPermissions(
+  value: unknown,
+  fallback: Permissions,
+): TokenPermissions {
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    return fallback;
+  const entries = Object.entries(value as Record<string, unknown>);
+  if (
+    entries.length === 0 ||
+    !entries.every(
+      ([name, level]) =>
+        /^[a-z_]{1,64}$/.test(name) &&
+        (level === "read" || level === "write" || level === "admin"),
+    )
+  )
+    return fallback;
+  return Object.fromEntries(entries) as TokenPermissions;
+}
+
 /** Ask GitHub for one token. No text of its answer is ever repeated. */
 async function ask(
   appId: string,
   installationId: string,
   { repositories, permissions }: TokenRequest,
   key: KeyObject,
-): Promise<Required<StoredToken>> {
+): Promise<Required<StoredToken> & { readonly permissions: TokenPermissions }> {
   let status: number;
-  let body: { token?: unknown; expires_at?: unknown };
+  let body: { token?: unknown; expires_at?: unknown; permissions?: unknown };
   try {
     const response = await fetch(
       `${API}/app/installations/${installationId}/access_tokens`,
@@ -202,7 +224,11 @@ async function ask(
       : undefined;
   if (!stored?.endsAt)
     throw new RenewalProblem("GitHub's answer holds no token with an end");
-  return { token: stored.token, endsAt: stored.endsAt };
+  return {
+    token: stored.token,
+    endsAt: stored.endsAt,
+    permissions: grantedPermissions(body.permissions, permissions),
+  };
 }
 
 /** One renewal of a file at a time, so that no slower one puts an older token
@@ -281,6 +307,10 @@ export async function renewTokens(args: readonly string[]): Promise<void> {
         using _turn = takeTurn(file);
         const token = await ask(config.appId, installationId, request, key);
         replace(file, tokenText(token));
+        replace(
+          permissionsFile(file),
+          permissionsText(token.endsAt, token.permissions),
+        );
         console.log(
           JSON.stringify({
             event: "github-token-renewed",

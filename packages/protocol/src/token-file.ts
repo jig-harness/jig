@@ -31,6 +31,66 @@ export function parseToken(text: string): StoredToken | undefined {
 export const tokenText = ({ token, endsAt }: Required<StoredToken>): string =>
   `${token}\n${endsAt.toString()}\n`;
 
+export type TokenPermissionLevel = "read" | "write" | "admin";
+export type TokenPermissions = Readonly<Record<string, TokenPermissionLevel>>;
+
+export interface StoredTokenPermissions {
+  readonly endsAt: Temporal.Instant;
+  readonly permissions: TokenPermissions;
+}
+
+const PERMISSION_NAME = /^[a-z_]{1,64}$/;
+
+/** Sibling metadata file written beside a renewed installation token. */
+export const permissionsFile = (tokenFile: string): string =>
+  `${tokenFile}.permissions`;
+
+export const permissionsText = (
+  endsAt: Temporal.Instant,
+  permissions: TokenPermissions,
+): string => `${JSON.stringify({ endsAt: endsAt.toString(), permissions })}\n`;
+
+/** Undefined when the text does not hold a valid permissions record. */
+export function parseTokenPermissions(
+  text: string,
+): StoredTokenPermissions | undefined {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch (error) {
+    if (error instanceof SyntaxError) return undefined;
+    throw error;
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))
+    return undefined;
+  const { endsAt, permissions } = parsed as Record<string, unknown>;
+  if (typeof endsAt !== "string" || !END.test(endsAt)) return undefined;
+  if (
+    typeof permissions !== "object" ||
+    permissions === null ||
+    Array.isArray(permissions)
+  )
+    return undefined;
+  const entries = Object.entries(permissions as Record<string, unknown>);
+  if (
+    !entries.every(
+      ([name, level]) =>
+        PERMISSION_NAME.test(name) &&
+        (level === "read" || level === "write" || level === "admin"),
+    )
+  )
+    return undefined;
+  try {
+    return {
+      endsAt: Temporal.Instant.from(endsAt),
+      permissions: Object.fromEntries(entries) as TokenPermissions,
+    };
+  } catch (error) {
+    if (error instanceof RangeError) return undefined;
+    throw error;
+  }
+}
+
 /** Whether the token has ended, or will have within `ms`. */
 export const endsWithin = (
   { endsAt }: StoredToken,

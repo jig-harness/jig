@@ -37,7 +37,8 @@ import { hex } from "./hub-offer-fixture.ts";
 import { DAY, releaseKey } from "./rolling-upgrade/files-fixture.ts";
 
 const SLOW = 60_000;
-const PATCH = "diff --git a/x b/x\n";
+const PATCH =
+  "diff --git a/x b/x\nnew file mode 100644\n--- /dev/null\n+++ b/x\n@@ -0,0 +1 @@\n+x\n";
 const PICKUP = {
   files: {
     "a.patch": PATCH,

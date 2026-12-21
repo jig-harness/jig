@@ -15,7 +15,12 @@ import {
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
-import { parseToken } from "../../packages/protocol/src/token-file.ts";
+import {
+  parseToken,
+  parseTokenPermissions,
+  permissionsFile,
+  type TokenPermissions,
+} from "../../packages/protocol/src/token-file.ts";
 import { prepareProtocol } from "./hub-server-install.ts";
 import { buildPackage } from "./build-package.ts";
 import {
@@ -104,11 +109,19 @@ test("each file gets a token of its own rights, privately, with its end", async 
     },
   ]);
   for (const [at, file] of [hubFile, publisherFile].entries()) {
-    const { token, endsAtMs } = issuer.issued[at] ?? {};
+    const { token, endsAtMs, asked } = issuer.issued[at] ?? {};
     expect(held(file)?.token).toBe(token ?? "");
     expect(held(file)?.endsAt?.epochMilliseconds).toBe(endsAtMs);
     expect(statSync(file).mode & 0o777).toBe(0o600);
     expect(existsSync(`${file}.next`)).toBe(false);
+    const meta = permissionsFile(file);
+    expect(statSync(meta).mode & 0o777).toBe(0o600);
+    expect(existsSync(`${meta}.next`)).toBe(false);
+    const parsedMeta = parseTokenPermissions(readFileSync(meta, "utf8"));
+    expect(parsedMeta?.endsAt.epochMilliseconds).toBe(endsAtMs);
+    expect(parsedMeta?.permissions).toEqual(
+      (asked as { permissions?: TokenPermissions }).permissions,
+    );
   }
   expect(rows(ran.stdout).map(({ event }) => event)).toEqual([
     "github-token-renewed",

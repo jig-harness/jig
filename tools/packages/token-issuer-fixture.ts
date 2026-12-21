@@ -84,8 +84,16 @@ export function tokenIssuer() {
       await state.made();
       const expires_at =
         Temporal.Instant.fromEpochMilliseconds(endsAtMs).toString();
+      const permissions =
+        typeof asked === "object" && asked !== null && "permissions" in asked
+          ? (asked as { permissions?: unknown }).permissions
+          : undefined;
       return Response.json(
-        { ...(state.forgets ? {} : { token }), expires_at },
+        {
+          ...(state.forgets ? {} : { token }),
+          expires_at,
+          ...(permissions === undefined ? {} : { permissions }),
+        },
         { status: 201 },
       );
     },

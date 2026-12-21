@@ -52,6 +52,7 @@ type Decision =
 export interface RefusedHandIn {
   readonly envelope: Readonly<Record<string, unknown>>;
   readonly decisions: readonly Decision[];
+  readonly patchInvalid?: true;
 }
 
 /** Reads paths for inspection even when another field in the envelope is invalid. */
@@ -169,10 +170,17 @@ function keepsResultField(
     );
 }
 
-function keepsDecision(decision: Decision, made: Collected): boolean {
+function keepsDecision(
+  decision: Decision,
+  made: Collected,
+  patchInvalid?: true,
+): boolean {
   if (decision.kind === "patch")
-    return made.refs.some(
-      ({ kind, digest }) => kind === "patch" && digest === decision.digest,
+    return (
+      patchInvalid === true ||
+      made.refs.some(
+        ({ kind, digest }) => kind === "patch" && digest === decision.digest,
+      )
     );
   const corrected = made.contents.find(({ kind }) => kind === decision.kind);
   if (decision.value === undefined && corrected === undefined) return true;
@@ -218,7 +226,10 @@ export function correctionProblem(
   )
     return changed("followup-verdict");
   for (const decision of original.decisions) {
-    if (artifacts[decision.kind] && !keepsDecision(decision, made))
+    if (
+      artifacts[decision.kind] &&
+      !keepsDecision(decision, made, original.patchInvalid)
+    )
       return changed(decision.kind);
   }
   return undefined;
@@ -264,7 +275,14 @@ export function keepRefusedHandIn(
       session.say(
         `refused hand-in saved at ${kept}; numbered files follow the result's artifact list`,
       );
-    return copied;
+    return copied.ok
+      ? ok({
+          ...copied.value,
+          ...(refusal.patchInvalid === true
+            ? { patchInvalid: true as const }
+            : {}),
+        })
+      : copied;
   } catch (error) {
     if (kept) removeAttemptDirectory(kept);
     return refuse(
