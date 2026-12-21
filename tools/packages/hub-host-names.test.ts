@@ -140,8 +140,20 @@ test("two concurrent approvals for the same name assign distinct names", async (
     },
   };
   const [a, b] = await Promise.all([
-    joinHub(hub.pin, { ...request, label: "Cedar" }, stateA, () => {}, barrier),
-    joinHub(hub.pin, { ...request, label: "Cedar" }, stateB, () => {}, barrier),
+    joinHub(
+      hub.pin,
+      { ...request, label: "Cedar" },
+      stateA,
+      () => undefined,
+      barrier,
+    ),
+    joinHub(
+      hub.pin,
+      { ...request, label: "Cedar" },
+      stateB,
+      () => undefined,
+      barrier,
+    ),
   ]);
   const names = await hostNames(hub);
   const pair = [names.get(a.hostId) ?? "", names.get(b.hostId) ?? ""].sort();
@@ -191,13 +203,14 @@ test("a restart keeps the name, re-join with the same key keeps it unless taken,
   // Re-join with the exact same key fingerprint (without rejoinHostId) gets its name back.
   const prior = hub.admin.hosts().find((h) => h.hostId === joinedB.hostId);
   expect(prior?.label).toBe("Alder");
+  if (!prior) throw new Error("missing prior host");
   await hostB.leave("operator-leave");
   const started = await hub.hub.startJoin({
     joinId: "0123456789abcdef0123456789abcdef",
     pollTokenHash: "poll-hash-same-key",
     userCode: "SAMEKEY1",
     publicKey: "pub",
-    keyFingerprint: prior!.keyFingerprint,
+    keyFingerprint: prior.keyFingerprint,
     encryptionPublicKey: "enc",
     encryptionKeyFingerprint: "sha256:enc",
     role: "dispatcher",
@@ -210,7 +223,7 @@ test("a restart keeps the name, re-join with the same key keeps it unless taken,
   expect(started.ok).toBe(true);
   const approvedSameKey = await hub.admin.approve({
     userCode: "SAMEKEY1",
-    keyFingerprint: prior!.keyFingerprint,
+    keyFingerprint: prior.keyFingerprint,
     encryptionKeyFingerprint: "sha256:enc",
     ownerEligible: true,
     actor: "operator",

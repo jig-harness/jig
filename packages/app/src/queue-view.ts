@@ -26,7 +26,7 @@ import {
   type QueueOrder,
   queueOrders,
 } from "./queue.ts";
-import { displayHost, visibleHosts } from "./query.ts";
+import { hasFleetAccess, visibleHosts } from "./query.ts";
 import { priorityName, recordId } from "./record-presentation.ts";
 import { repoName } from "./repo.ts";
 import { relayHref } from "./routes.ts";
@@ -68,26 +68,33 @@ function dependency({ row, needs }: QueueItem): HTMLElement {
   );
 }
 
+/** Where a queued issue stands without naming a machine. */
+function queueStanding({ state }: ViewerRowUpdate): string {
+  if (state === "running") return "Running";
+  if (state === "queued") return "Offered";
+  return "Waiting";
+}
+
 /** What else the Hub says of its pickup. */
 function standing({ state, blockerKinds }: ViewerRowUpdate) {
   if (state === "stopped" || blockerKinds?.includes("stopped"))
     return "Stopped";
   if (blockerKinds?.includes("hold")) return "On hold";
-  if (state === "queued") return "Offered";
   return state === "blocked" ? "Blocked" : undefined;
 }
 
 function dispatch(
   row: ViewerRowUpdate,
   hosts: ReadonlyMap<string, string>,
+  showHost: boolean,
 ): HTMLElement {
+  const host = showHost && row.hostId ? hosts.get(row.hostId) : undefined;
   const said = standing(row);
   return h(
     "span",
     "rq-host",
-    row.hostId === null ? "Unclaimed" : displayHost(row, hosts) || "Unknown",
-    said !== undefined &&
-      h("small", said === "Offered" ? "" : "checking-text", said),
+    host ?? queueStanding(row),
+    said !== undefined && h("small", "checking-text", said),
   );
 }
 
@@ -430,7 +437,7 @@ export class QueueView {
         h("h3", "", title),
       ),
       dependency(item),
-      dispatch(row, hosts),
+      dispatch(row, hosts, hasFleetAccess(this.#state)),
       h(
         "span",
         "rq-age",

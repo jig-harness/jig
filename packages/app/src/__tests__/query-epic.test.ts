@@ -116,9 +116,10 @@ test("an explicit null host and a hidden host have different presentations", () 
   expect(displayHost(ready, new Map())).toBe("Nobody has taken this yet");
   expect(displayHost({ ...ready, state: "merged" }, new Map())).toBe("");
   expect(displayHost(withoutHost, new Map())).toBe("");
-  expect(displayHost({ ...ready, hostId: "peer" }, new Map())).toBe(
-    "On a host",
-  );
+  expect(displayHost({ ...ready, hostId: "peer" }, new Map())).toBe("");
+  expect(
+    displayHost({ ...ready, hostId: "peer" }, new Map([["peer", "Cedar"]])),
+  ).toBe("Cedar");
 });
 
 const ref = (namespace: string, issueId: string): IssueDependencyRef => ({

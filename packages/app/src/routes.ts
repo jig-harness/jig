@@ -25,7 +25,8 @@ function subject(value: string | undefined): string | undefined {
 }
 
 export function relayRoute(hash: string): Route {
-  const [view, second, third] = hash.replace(/^#/, "").split("/");
+  const [path = ""] = hash.replace(/^#/, "").split("?");
+  const [view, second, third] = path.split("/");
   if (view === "health") {
     const hostId = subject(second);
     return { section: view, ...(hostId ? { hostId } : {}) };

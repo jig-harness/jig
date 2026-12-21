@@ -268,8 +268,10 @@ test("work.show serves ranOn for shared hosts, nulls personal hosts for users, o
   });
 
   // 5. Front forwards X-Jig-Work-Ran-On: 1 to the Hub.
+  const feedOrigin = hub.listeners.feed?.origin;
+  if (!feedOrigin) throw new Error("missing feed listener");
   const front = createFront({
-    hubUrl: hub.listeners.feed!.origin,
+    hubUrl: feedOrigin,
     dashboardOrigin: "https://relay.example.test",
     secret: FRONT_SECRET,
   });

@@ -59,7 +59,7 @@ export function isAddressHostName(name: string): boolean {
 }
 
 /** Whether a join suggestion carries no useful human name. */
-export function isMeaninglessHostName(name: string): boolean {
+function isMeaninglessHostName(name: string): boolean {
   const length = Array.from(name).length;
   if (length === 0 || length > MAX_NAME_LENGTH) return true;
   const lowered = name.toLowerCase().replace(/\.$/, "");
@@ -83,7 +83,7 @@ export function safeDisplayLabel(raw: string): string | undefined {
   return cleaned;
 }
 
-export function poolPrefixOf(name: string): string | undefined {
+function poolPrefixOf(name: string): string | undefined {
   const match = POOL_PATTERN.exec(name);
   const prefix = match?.[1];
   return prefix && /[a-z0-9]/i.test(prefix) ? prefix : undefined;
