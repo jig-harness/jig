@@ -236,16 +236,15 @@ export function createPublisher(options: PublisherOptions) {
       git.commitFiles(mergeSha),
     ]);
     if (parents.length !== 1 || commits === 1) return files;
-    if (commits === undefined) return undefined;
+    if (commits === undefined || commits < 1 || commits > 20) return undefined;
     const listed = await tracker.pullFiles(prNumber);
     if (!listed) return undefined;
-    const links = await git.linkPaths(mergeSha, listed);
-    const extra = listed.map((path) => ({
-      change: "M",
-      path,
-      ...(links.has(path) ? { link: true as const } : {}),
-    }));
-    return combineFiles(files, extra);
+    const recent = await git.recentCommitFiles(mergeSha, commits);
+    const wanted = new Set(listed);
+    const matched = recent.filter(({ path }) => wanted.has(path));
+    const seen = new Set(matched.map(({ path }) => path));
+    if (listed.some((path) => !seen.has(path))) return undefined;
+    return combineFiles(files, matched);
   }
 
   async function prepareFollowupResult(

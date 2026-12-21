@@ -793,3 +793,143 @@ test("a follow-up reads protection from the actual merge target, even when the c
   });
   expect(recheckHost.forge.issueComments).toEqual([]);
 });
+
+test("a rebase-merged follow-up catches a protected rename and a deleted symlink in an earlier commit", async () => {
+  // Case 1: earlier rebased commit renames a protected path to an unprotected one
+  await using renameHost = publisherScratch();
+  renameHost.remote.commit(POLICY, protecting(""));
+  renameHost.remote.commit(".github/workflows/ci.yml", "on: push\n");
+  renameHost.remote.git("mv", ".github/workflows/ci.yml", "notes.md");
+  renameHost.remote.git("commit", "--quiet", "-m", "Rename workflow out");
+  const merge1 = renameHost.remote.commit("README.md", "final rebased\n");
+  renameHost.remote.git("push", "--quiet", "origin", "main");
+  renameHost.forge.issues.push({
+    number: 7,
+    title: "Issue",
+    body: "",
+    state: "open",
+    created_at: "2026-12-19T00:00:00Z",
+    updated_at: "2026-12-19T00:00:00Z",
+  });
+  renameHost.forge.pulls.push({
+    number: 41,
+    title: "Renamed PR",
+    body: "Closes #7.",
+    draft: false,
+    head: BRANCH,
+    base: "main",
+    merged: true,
+    mergeCommitSha: merge1,
+    mergedAt: "2026-12-20T00:00:00Z",
+    commits: 2,
+    files: [
+      { filename: "notes.md", previous_filename: ".github/workflows/ci.yml" },
+      "README.md",
+    ],
+  });
+  const makeProposal = (host: PublisherScratch, mergeSha: string) => {
+    const verdict = JSON.stringify({
+      mergeSha,
+      settledArms: [{ armId: "tracker", status: "settled" }],
+      summary: "Settled.",
+    });
+    const updates = JSON.stringify({
+      updates: [
+        {
+          sourceInstanceId: REPO,
+          itemId: "7",
+          action: "comment",
+          comment: "Merged.",
+        },
+      ],
+    });
+    return {
+      workId: PULL_WORK,
+      attempt: 1,
+      evidenceRevision: 1,
+      mergeSha,
+      settledArms: ["tracker"],
+      artifacts: [
+        measure(host, "followup-verdict", "verdict.json", verdict),
+        measure(host, "tracker-update", "updates.json", updates),
+      ],
+      usage: { inputTokens: 10, outputTokens: 20 },
+      summary: "Followed up.",
+    } as unknown as Proposal;
+  };
+  let renameWaited = false;
+  renameHost.onWait(() => {
+    renameWaited = true;
+    renameHost.stop.abort();
+  });
+  expect(
+    await renameHost.start({ settings: { dashboardApproval: true } }).publish(
+      renameHost.request(makeProposal(renameHost, merge1), {
+        workId: PULL_WORK,
+        baseSha: merge1,
+        followup: { prNumber: 41 },
+      }),
+    ),
+  ).toBeUndefined();
+  expect(renameWaited).toBe(true);
+  expect(renameHost.reports[0]).toMatchObject({
+    approvalId: expect.any(String),
+    publicationPreview: {
+      protectedFiles: [".github/workflows/ci.yml"],
+    },
+  });
+
+  // Case 2: earlier rebased commit replaces a symlink with a plain file
+  await using linkHost = publisherScratch();
+  linkHost.remote.commit(POLICY, protecting(""));
+  const top = linkHost.remote.git("rev-parse", "--show-toplevel").trim();
+  symlinkSync("target", join(top, "tools"));
+  linkHost.remote.git("add", "tools");
+  linkHost.remote.git("commit", "--quiet", "-m", "Existing symlink");
+  linkHost.remote.git("rm", "--quiet", "tools");
+  linkHost.remote.commit("tools", "plain file now\n");
+  const merge2 = linkHost.remote.commit("README.md", "final rebased\n");
+  linkHost.remote.git("push", "--quiet", "origin", "main");
+  linkHost.forge.issues.push({
+    number: 7,
+    title: "Issue",
+    body: "",
+    state: "open",
+    created_at: "2026-12-19T00:00:00Z",
+    updated_at: "2026-12-19T00:00:00Z",
+  });
+  linkHost.forge.pulls.push({
+    number: 41,
+    title: "Replaced symlink PR",
+    body: "Closes #7.",
+    draft: false,
+    head: BRANCH,
+    base: "main",
+    merged: true,
+    mergeCommitSha: merge2,
+    mergedAt: "2026-12-20T00:00:00Z",
+    commits: 2,
+    files: ["tools", "README.md"],
+  });
+  let linkWaited = false;
+  linkHost.onWait(() => {
+    linkWaited = true;
+    linkHost.stop.abort();
+  });
+  expect(
+    await linkHost.start({ settings: { dashboardApproval: true } }).publish(
+      linkHost.request(makeProposal(linkHost, merge2), {
+        workId: PULL_WORK,
+        baseSha: merge2,
+        followup: { prNumber: 41 },
+      }),
+    ),
+  ).toBeUndefined();
+  expect(linkWaited).toBe(true);
+  expect(linkHost.reports[0]).toMatchObject({
+    approvalId: expect.any(String),
+    publicationPreview: {
+      protectedFiles: ["tools"],
+    },
+  });
+});

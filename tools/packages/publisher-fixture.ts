@@ -103,7 +103,10 @@ interface Pull {
   readonly mergeCommitSha?: string;
   readonly mergedAt?: string;
   readonly commits?: number;
-  readonly files?: readonly string[];
+  readonly files?: readonly (
+    | string
+    | { readonly filename: string; readonly previous_filename?: string }
+  )[];
 }
 
 interface TrackerIssue {
@@ -271,7 +274,11 @@ function scriptedForge(headOf: (branch: string) => string) {
     if (!found) return Response.json({}, { status: 404 });
     const page = Number(searchParams.get("page") ?? "1");
     const items =
-      page === 1 ? (found.files ?? []).map((filename) => ({ filename })) : [];
+      page === 1
+        ? (found.files ?? []).map((entry) =>
+            typeof entry === "string" ? { filename: entry } : entry,
+          )
+        : [];
     return Response.json(items);
   }
 

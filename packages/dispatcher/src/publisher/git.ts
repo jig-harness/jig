@@ -168,17 +168,9 @@ export function gitRepository(
     );
   }
 
-  /** How two trees differ, by file. */
-  async function changes(from: string, to: string): Promise<ChangedFile[]> {
-    const listed = await done([
-      "diff-tree",
-      "-r",
-      "-z",
-      "--no-renames",
-      "--raw",
-      from,
-      to,
-    ]);
+  /** Parse `git --raw -z --no-renames` output into changed files with link
+   * marks from both old and new modes. */
+  function parseRawChanges(listed: string): ChangedFile[] {
     const fields = listed.split("\0").filter(Boolean);
     const files: ChangedFile[] = [];
     for (let at = 0; at + 1 < fields.length; at += 2) {
@@ -194,6 +186,20 @@ export function gitRepository(
       });
     }
     return files;
+  }
+
+  /** How two trees differ, by file. */
+  async function changes(from: string, to: string): Promise<ChangedFile[]> {
+    const listed = await done([
+      "diff-tree",
+      "-r",
+      "-z",
+      "--no-renames",
+      "--raw",
+      from,
+      to,
+    ]);
+    return parseRawChanges(listed);
   }
 
   /** The widths of the conflict markers that Git writes into these files. */
@@ -480,35 +486,27 @@ export function gitRepository(
       return changes(parent ?? EMPTY_TREE, sha);
     },
 
-    /** Paths among `paths` that are symbolic links or submodules at `sha`. */
-    async linkPaths(
+    /** The raw file changes (preserving old and new link/submodule modes)
+     * across the last `count` first-parent commits ending at `sha`. */
+    async recentCommitFiles(
       sha: string,
-      paths: readonly string[],
-    ): Promise<ReadonlySet<string>> {
-      const links = new Set<string>();
-      for (let at = 0; at < paths.length; at += 100) {
-        const chunk = paths.slice(at, at + 100);
-        const { code, stdout } = await git([
-          "ls-tree",
-          "-z",
-          sha,
-          "--",
-          ...chunk,
-        ]);
-        if (code !== 0)
-          throw new PublicationProblem(
-            "person",
-            "This host's git could not inspect the merged files",
-          );
-        for (const entry of stdout.split("\0").filter(Boolean)) {
-          const tab = entry.indexOf("\t");
-          if (tab < 0) continue;
-          const mode = entry.slice(0, entry.indexOf(" "));
-          if (mode === "120000" || mode === "160000")
-            links.add(entry.slice(tab + 1));
-        }
-      }
-      return links;
+      count: number,
+    ): Promise<ChangedFile[]> {
+      const listed = await done([
+        "log",
+        "-n",
+        String(count),
+        "--first-parent",
+        "-m",
+        "--root",
+        "-r",
+        "-z",
+        "--no-renames",
+        "--raw",
+        "--format=",
+        sha,
+      ]);
+      return parseRawChanges(listed);
     },
 
     /** Read policy from the fetched base or a round's verified comparison. */

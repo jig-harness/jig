@@ -101,20 +101,29 @@ export function githubTracker(api: string, repo: string, token: () => string) {
       };
     },
 
-    /** Every path changed by a pull request, or undefined if incomplete. */
+    /** Every path changed by a pull request (including both sides of a
+     * rename), or undefined if incomplete. */
     async pullFiles(prNumber: number): Promise<readonly string[] | undefined> {
-      const files: string[] = [];
+      const namesOf = (entry: unknown): readonly string[] | undefined => {
+        const { filename, previous_filename: previous } = object(entry);
+        if (typeof filename !== "string" || !filename) return undefined;
+        if (previous === undefined) return [filename];
+        return typeof previous === "string" && previous
+          ? [filename, previous]
+          : undefined;
+      };
+      const files = new Set<string>();
       for (let page = 1; page <= 30; page += 1) {
         const shown = readable(
           await ask(`/pulls/${prNumber}/files?per_page=${PAGE}&page=${page}`),
         );
         if (!Array.isArray(shown)) return undefined;
         for (const entry of shown) {
-          const { filename } = object(entry);
-          if (typeof filename !== "string" || !filename) return undefined;
-          files.push(filename);
+          const names = namesOf(entry);
+          if (!names) return undefined;
+          for (const name of names) files.add(name);
         }
-        if (shown.length < PAGE) return files;
+        if (shown.length < PAGE) return [...files];
       }
       // GitHub caps the list at 3,000 files; fail closed when truncated.
       return undefined;
