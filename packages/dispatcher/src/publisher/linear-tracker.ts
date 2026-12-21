@@ -1,0 +1,216 @@
+// Scope: Linear-backed follow-up tracker adapter and Linear pickup title helper
+// for the publisher. Keeps GitHub merge verification alongside Linear reads,
+// comments (with pull request link + HMAC mark), and workflow state transitions.
+import { issueItemOfBranch } from "@jig/protocol/attempt-branch";
+import { githubApi, object } from "./forge.ts";
+import {
+  linearClient,
+  type LinearRoute,
+  linearRoute,
+  parseLinearWorkId,
+  resolveLinearState,
+  withIssueKey,
+} from "./linear.ts";
+import { PublicationProblem, StateStays, Unanswered } from "./problem.ts";
+import { type PublisherSettings, tokenUse } from "./settings.ts";
+import {
+  commitsOf,
+  githubTracker,
+  type Tracker,
+  type Written,
+} from "./tracker.ts";
+
+const momentOf = (value: unknown): number => {
+  try {
+    return Temporal.Instant.from(String(value)).epochMilliseconds;
+  } catch {
+    throw new Unanswered("GitHub did not say when it was merged");
+  }
+};
+
+/** Resolve and validate a Linear route for a pickup or follow-up claim. */
+function requireLinearRoute(
+  settings: PublisherSettings,
+  workId: string,
+  repo: string,
+): LinearRoute | undefined {
+  if (!parseLinearWorkId(workId)) return undefined;
+  const checked = linearRoute(settings.linear, workId, repo);
+  if ("refusal" in checked)
+    throw new PublicationProblem("person", checked.refusal);
+  return checked.route;
+}
+
+/** Verify a Linear pickup issue's key from Linear and include it in the title. */
+export async function linearPickupTitle(
+  settings: PublisherSettings,
+  workId: string,
+  repo: string,
+  title: string,
+): Promise<string> {
+  const route = requireLinearRoute(settings, workId, repo);
+  if (!route) return title;
+  const client = linearClient(
+    route.work.organizationId,
+    route.org.endpoint,
+    tokenUse.of(route.org.tokenFile),
+  );
+  const read = await client.readIssue(route.work.teamId, route.work.itemId, {
+    openOnly: false,
+  });
+  return withIssueKey(title, read.issueKey);
+}
+
+/** Tracker adapter for settling a Linear issue after its GitHub PR merges. */
+function linearFollowupTracker(
+  settings: PublisherSettings,
+  route: LinearRoute,
+  repo: string,
+  githubToken: () => string,
+) {
+  const { ask, readable } = githubApi(settings.forge.api, repo, githubToken);
+  const linearToken = tokenUse.of(route.org.tokenFile);
+  const client = linearClient(
+    route.work.organizationId,
+    route.org.endpoint,
+    linearToken,
+  );
+  const { teamId, itemId } = route.work;
+
+  return {
+    token: linearToken,
+    prUrl: (prNumber: number) =>
+      `${settings.forge.git}/${repo}/pull/${prNumber}`,
+    async merge(prNumber: number, mergeSha: string) {
+      const pull = object(readable(await ask(`/pulls/${prNumber}`)));
+      const branch = object(pull.head).ref;
+      const baseBranch = object(pull.base).ref;
+      const branchItem =
+        typeof branch === "string" ? issueItemOfBranch(branch) : undefined;
+      if (
+        pull.merged !== true ||
+        pull.merge_commit_sha !== mergeSha ||
+        branchItem !== itemId ||
+        typeof baseBranch !== "string"
+      )
+        throw new PublicationProblem(
+          "person",
+          "GitHub does not show this merge of a pull request for this Linear issue",
+        );
+      return {
+        issue: itemId,
+        baseBranch,
+        text: typeof pull.body === "string" ? pull.body : "",
+        mergedAtMs: momentOf(pull.merged_at),
+        commits: commitsOf(pull),
+      };
+    },
+
+    async issue(number: string, targetState?: string) {
+      const state = await client.isClosed(
+        teamId,
+        number,
+        targetState ?? route.team.settleState,
+      );
+      return {
+        isClosed: state.isClosed,
+        inTargetState: state.inTargetState,
+        revision: state.revision,
+        targetState: state.targetStateName,
+        issueKey: state.issueKey,
+      };
+    },
+
+    commented: (number: string, mark: string, _sinceMs: number) =>
+      client.commented(teamId, number, mark),
+
+    filed: async () => undefined as number | undefined,
+
+    comment: (number: string, body: string, mark: string): Promise<Written> =>
+      client.comment(teamId, number, body, mark),
+
+    file: async (): Promise<Written> => ({ refused: 400 }),
+
+    close(number: string, targetState?: string): Promise<Written> {
+      const target = targetState ?? route.team.settleState ?? "Done";
+      return client.applyState(teamId, number, target, (read) => {
+        if (
+          read.isClosed &&
+          read.stateId !== resolveLinearState(read.teamStates, target).id
+        )
+          throw new StateStays(
+            "The issue was closed in another state, so that state stays",
+          );
+        return undefined;
+      });
+    },
+  };
+}
+
+/** Whether a prepared publication's Linear route (if any) is still configured. */
+export function linearAllowed(
+  settings: PublisherSettings,
+  prepared: {
+    readonly workId: string;
+    readonly repo: string;
+    readonly followup?: { readonly issueWorkId?: string };
+  },
+): boolean {
+  const id = prepared.followup?.issueWorkId ?? prepared.workId;
+  if (!parseLinearWorkId(id)) return true;
+  return !("refusal" in linearRoute(settings.linear, id, prepared.repo));
+}
+
+/** Pick the GitHub or Linear follow-up tracker and token checker for a merge. */
+export function followupTrackerFor(
+  settings: PublisherSettings,
+  repo: string,
+  issueWorkId: string | undefined,
+  githubToken: ReturnType<typeof tokenUse.of>,
+): {
+  readonly tracker: FollowupTracker;
+  readonly token: ReturnType<typeof tokenUse.of>;
+  readonly issueWorkId?: string;
+  readonly prUrl?: string;
+  readonly label: string;
+} {
+  const route = issueWorkId
+    ? requireLinearRoute(settings, issueWorkId, repo)
+    : undefined;
+  if (!route)
+    return {
+      tracker: githubTracker(settings.forge.api, repo, githubToken),
+      token: githubToken,
+      label: "GitHub",
+    };
+  const linear = linearFollowupTracker(settings, route, repo, githubToken);
+  return {
+    tracker: linear,
+    token: linear.token,
+    ...(issueWorkId ? { issueWorkId } : {}),
+    prUrl: `${settings.forge.git}/${repo}/pull/`,
+    label: "Linear",
+  };
+}
+
+export type FollowupTracker = Omit<
+  Tracker,
+  "issue" | "close" | "comment" | "pullFiles"
+> & {
+  readonly comment: (
+    number: string,
+    body: string,
+    mark: string,
+  ) => Promise<Written>;
+  readonly issue: (
+    number: string,
+    targetState?: string,
+  ) => Promise<{
+    readonly isClosed: boolean;
+    readonly inTargetState?: boolean;
+    readonly revision: number;
+    readonly targetState?: string;
+    readonly issueKey?: string;
+  }>;
+  readonly close: (number: string, targetState?: string) => Promise<Written>;
+};

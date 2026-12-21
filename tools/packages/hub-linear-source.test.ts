@@ -7,6 +7,9 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { hostAttempts } from "../../packages/dispatcher/src/host/attempt.ts";
+import type { Runner } from "../../packages/dispatcher/src/host/config.ts";
+import { ToolFailed } from "../../packages/dispatcher/src/host/process.ts";
+import { openSeats } from "../../packages/dispatcher/src/host/seats.ts";
 import { createGraphqlTransport } from "../../packages/hub/src/adapters/sources/graphql-transport.ts";
 import {
   createIssueLister,
@@ -748,51 +751,77 @@ describe("Linear pickup offer rules (same rules as GitHub)", () => {
     expect(work.issues).toEqual([]);
   });
 
-  test("existing dispatcher refuses a Linear pickup offer before claiming it", async () => {
-    let claimed = 0;
-    const events: { event: string; details?: object }[] = [];
-    const attempts = hostAttempts(
-      {
-        config: {
-          repositories: { [REPO]: "/tmp/unused" },
-          registries: {},
-          attempts: "/tmp/unused-attempts",
-          unpublished: "/tmp/unused-unpublished",
-          git: "/usr/bin/git",
-          gh: "/usr/bin/gh",
-          execution: {
-            model: "claude-opus-5-5",
-            effort: "medium",
-            procedure: "do-item",
-            minutes: 10,
-          },
-          harness: {
-            program: "/usr/bin/true",
-            manifestDigest: "a".repeat(64),
-            packageDigest: "b".repeat(64),
-          },
-          isPaused: () => false,
-        } as never,
-        hub: {
-          claim: async () => {
-            claimed += 1;
-            throw new HubFixtureError("must not claim Linear pickup");
-          },
-        } as never,
-        slot: {} as never,
-        ledger: {} as never,
-        finish: async () => undefined,
-        clock: {
-          now: () => 1_765_900_000_000,
-          sleep: async () => undefined,
-        } as never,
-        log: (event, details) =>
-          events.push({ event, ...(details ? { details } : {}) }),
-      },
-      new AbortController().signal,
-    );
-    const result = await attempts.take(
-      {
+  test.each<
+    [string, (() => Promise<{ labels: string[] }>) | undefined, string, string]
+  >([
+    [
+      "on a host that reads no Linear issue",
+      undefined,
+      "refused",
+      "This host reads only GitHub issues for pickup",
+    ],
+    [
+      "whose label names a runner the host does not have",
+      async () => ({ labels: ["runner:other"] }),
+      "refused",
+      "This host has no runner named other",
+    ],
+    [
+      "that Linear does not show for a moment",
+      () => Promise.reject(new ToolFailed("Linear did not answer")),
+      "refused-for-now",
+      "Linear did not answer",
+    ],
+  ])(
+    "a Linear pickup %s is not claimed",
+    async (_name, readIssue, outcome, reason) => {
+      let claimed = 0;
+      const events: { event: string; details?: object }[] = [];
+      const runner = { name: "claude", kind: "claude", slots: 1 } as Runner;
+      const seats = openSeats(
+        { runners: [runner], limit: 1 },
+        () => true,
+        () => undefined,
+      );
+      const attempts = hostAttempts(
+        {
+          ...(readIssue ? { linear: { readIssue } as never } : {}),
+          config: {
+            runners: [runner],
+            repositories: { [REPO]: "/tmp/unused" },
+            registries: {},
+            attempts: "/tmp/unused-attempts",
+            unpublished: "/tmp/unused-unpublished",
+            git: "/usr/bin/git",
+            gh: "/usr/bin/gh",
+            harness: {
+              program: "/usr/bin/true",
+              manifestDigest: "a".repeat(64),
+              packageDigest: "b".repeat(64),
+            },
+            isPaused: () => false,
+          } as never,
+          hub: {
+            claim: async () => {
+              claimed += 1;
+              throw new HubFixtureError("must not claim Linear pickup");
+            },
+          } as never,
+          slots: {} as never,
+          ledger: {} as never,
+          finish: async () => undefined,
+          clock: {
+            now: () => 1_765_900_000_000,
+            sleep: async () => undefined,
+          } as never,
+          log: (event, details) =>
+            events.push({ event, ...(details ? { details } : {}) }),
+        },
+        seats,
+        { isUsable: () => true, ready: async () => ({}) } as never,
+        new AbortController().signal,
+      );
+      const result = await attempts.take({
         streamSeq: 1,
         offerId: "offer-linear-1",
         workId: `issue:${WORKSPACE}:${TEAM}:12`,
@@ -803,17 +832,16 @@ describe("Linear pickup offer rules (same rules as GitHub)", () => {
         evaluationGeneration: 1,
         grantRevision: 1,
         offerExpiresAtMs: 1_765_900_600_000,
-      },
-      () => undefined,
-    );
-    expect(result).toBe("refused");
-    expect(claimed).toBe(0);
-    expect(events).toContainEqual({
-      event: "not-claimed",
-      details: {
-        workId: `issue:${WORKSPACE}:${TEAM}:12`,
-        reason: "This host reads only GitHub issues for pickup",
-      },
-    });
-  });
+      });
+      expect(result).toBe(outcome as typeof result);
+      expect(claimed).toBe(0);
+      expect(events).toContainEqual({
+        event: "not-claimed",
+        details: {
+          workId: `issue:${WORKSPACE}:${TEAM}:12`,
+          reason,
+        },
+      });
+    },
+  );
 });

@@ -213,6 +213,10 @@ export function linearFacts(
       nullable(issue.assignee, ({ displayName }) => text(displayName, 256)),
     ),
     ...stated(
+      "assigneeId",
+      nullable(issue.assignee, ({ id }) => stableId(id)),
+    ),
+    ...stated(
       "parentIssueId",
       nullable(issue.parent, ({ id }) => stableId(id)),
     ),

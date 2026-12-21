@@ -59,7 +59,10 @@ export interface PublicationClaim {
   readonly round?: RoundClaim;
   /** The merged pull request that a follow-up settles. `baseSha` is then its
    * merge commit. Absent for any other work. */
-  readonly followup?: { readonly prNumber: number };
+  readonly followup?: {
+    readonly prNumber: number;
+    readonly issueWorkId?: string;
+  };
 }
 
 export const digestOf = (bytes: string | Uint8Array) =>

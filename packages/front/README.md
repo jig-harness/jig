@@ -133,7 +133,7 @@ themselves. An issue shows how far it is:
 | --- | --- |
 | Offered | The Hub offers the issue to a host. |
 | Running | A host works on it. **Stop attempt** and **Hold** ask the host to end the attempt. The row says `Stop requested` until the host confirms it or its lease ends, and `Stopped` after that. |
-| Approval | A pickup waits for the owner of the host only when it changes a protected path; a repair round or follow-up always waits. Work lists the protected paths with a **Publish** button, and the row shows the command that publishes it on that host. |
+| Approval | Shown only while a result waits for the owner of the host (a pickup, repair round or follow-up that changes a protected path). Work lists the protected paths with a **Publish** button, and the row shows the command that publishes it on that host. |
 | Draft PR | The pull request is open, with a link to it. |
 
 While the page has no connection, for example after the computer slept, it dims
@@ -160,11 +160,46 @@ what it last knew and says from when that is. It connects again by itself.
 - **The address** must be `dashboardOrigin`, or the answer is `421`.
 - **Requests:** the page's files and `POST /feed/*`. The Hub's readiness probe
   and `/mcp` are not reachable.
+- **Signing in to GitHub:** with `githubAppClientId` in `front.json`, the
+  client ID of the Hub's GitHub App, the page can
+  [sign the person in through the App](#sign-in-to-github-through-the-hubs-app).
+  GitHub answers its two sign-in addresses to no web page, so the front passes
+  `POST /github/device/code` and `POST /github/access-token` on to
+  `https://github.com`, only for a person it knows and from `dashboardOrigin`.
+  It names the App itself, passes only the flow's fields both ways, and keeps
+  and logs nothing. `GET /github/app` tells the page whether to offer it. The Hub never sees these requests.
 - **Headers:** a short list. `X-Jig-Front-Secret`, `X-Jig-Viewer`, cookies and
   `Authorization` from a browser are dropped. `Origin` and `X-Jig-Csrf` pass
   unchanged, because the Hub refuses a write without them.
 - **Replies** pass as they arrive, with the Hub's own security and cache
   headers. Closing the page ends its waiting request.
+
+## Sign in to GitHub through the Hub's App
+
+A person can sign in to GitHub on the account page instead of making and
+pasting a token. GitHub's device flow shows a code to enter at
+`github.com/login/device`; the page then holds a token that acts as the person,
+limited to what both the person and the App may do, and a refresh token that
+renews it before it ends after eight hours. Both stay in the browser and are
+kept like a pasted token: encrypted while local unlock is on, and as they are
+while it is off, which is how a desktop starts. Neither the Hub nor the host ever holds
+them. When the person revokes the App's access on GitHub, or the refresh token
+ends, every act stops and asks to sign in again; no other token stands in.
+
+A phone is not offered the sign-in. Its credential must not be able to merge,
+and the App's token has every permission of the App, so a phone keeps using a
+pasted token without access to repository contents.
+
+The owner sets it up once:
+
+1. In the settings of the App the Hub already uses, turn on **Enable Device
+   Flow**, and keep **Expire user authorization tokens** on. The App needs
+   Issues *read and write*, and Pull requests *read and write* for answers on
+   pull requests.
+2. Add `"githubAppClientId": "<the App's client ID>"` to `front.json` and restart
+   the front. The client ID is public; the App's private key stays where it is.
+
+Without it the page offers the pasted token only, which keeps working.
 
 The front does not decide who may see what. That is the Hub's grant, and
 `revoke hub.json viewer <viewer>` ends it at once.

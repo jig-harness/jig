@@ -1661,10 +1661,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "3340a17a97c6806e87566f44296edb5a1a395ee3a7e153b5837749a8de62aa9d",
+      "specSha256": "532ec2c8d7af0358b9eb1edc9bd1e5017bdef3f686281352b7f5a0d468f833cd",
       "disposition": "modeled",
       "rules": ["access", "publication", "recovery", "source-intake"],
-      "unchangedReason": "The models use an abstract work target. The recorded base branch gives that target a stable destination and leaves the modeled claim, grant and recovery transitions intact."
+      "unchangedReason": "The models use an abstract work target. Adding optional issueWorkId on followup targets and optional Linear metadata on the worker snapshot leaves the modeled claim, grant and recovery transitions intact."
     },
     {
       "id": "OP-HOST-05",
@@ -1693,10 +1693,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "fde6683f2aa263a21c363e09fefba3a99f68196b748b5e63156a609af74cd3e6",
+      "specSha256": "ffd05b974208fa62fe7d4fe851d1151007864e6809d04eace194dbf3dadbec2c",
       "disposition": "modeled",
       "rules": ["publication", "recovery", "review-pages"],
-      "unchangedReason": "Wording only: a pickup waits for approval only when it changes a protected path, and its preview carries no diff. The proposal fields and the decision and consumption checks the model covers are unchanged."
+      "unchangedReason": "Publisher approval gating for repair rounds and follow-ups is host policy; Hub work.result transitions are unchanged."
     },
     {
       "id": "OP-HOST-08",
@@ -1839,9 +1839,10 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "e5a7ea05ccb7eb57751e8511a242088857abd19ac0571e24d6b54abc0a5ae9da",
+      "specSha256": "09f82614aa399128be8bfc9304f2eefd077c577ceee3f4af36aa213cc553da62",
       "disposition": "modeled",
-      "rules": ["scheduling"]
+      "rules": ["scheduling"],
+      "unchangedReason": "The models use an abstract work target. Adding optional issueWorkId on followup targets leaves the modeled decline and scheduling transitions intact."
     },
     {
       "id": "OP-ID-01",
@@ -2297,12 +2298,25 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "efcd97f5507e54f880b8895b90256a78699336603102b834bd6b544d681dfbfb",
+      "specSha256": "ccd4489dcabd6bf90fcdbfb41d97f61e40a3bca7e931de5bd0d9b804cb10d88b",
       "disposition": "deferred",
       "rules": [],
       "reason": "The scoped preview is exercised through the real viewer route and still owes formal scope coverage.",
       "issue": "#4017",
-      "unchangedReason": "Wording only: the preview's displayed content narrows to protected paths and a pickup carries no diff. The read stays display-only and its fields are unchanged."
+      "unchangedReason": "Preview prose updated to reflect that round and follow-up previews omit diffs; Hub work.publication.show transitions are unchanged."
+    },
+    {
+      "id": "OP-VIEW-21",
+      "kind": "work.dispatch",
+      "version": 1,
+      "risk": "A",
+      "spec": "design/hub-protocol/catalog-identity-and-sources.md",
+      "specSha256": "182d694cff2d6708d4ae826826a6ff395a11c64522ad7cc0d70c57b88d2e32ab",
+      "disposition": "deferred",
+      "rules": [],
+      "reason": "The scheduling model covers offer admission and replay. Direct dashboard dispatch is exercised through the real viewer route and contract cases and still owes a dedicated formal transition.",
+      "issue": "#4117",
+      "unchangedReason": "The new direct dashboard dispatch transition is recorded as a deferred formal obligation in #4117."
     },
     {
       "id": "OP-WORK-01",

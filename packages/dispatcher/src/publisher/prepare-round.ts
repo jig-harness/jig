@@ -1,5 +1,10 @@
 // Scope: prepare a repair round and check its comparison before publication.
-import { previewOf } from "./dashboard-preview.ts";
+import {
+  combineFiles,
+  ownFiles,
+  previewOf,
+  protectedPaths,
+} from "./dashboard-preview.ts";
 import type { githubForge } from "./forge.ts";
 import {
   BASE_MOVED,
@@ -22,6 +27,9 @@ import { requireOwnBranch } from "./threads.ts";
 type Git = ReturnType<typeof gitRepository>;
 type Forge = ReturnType<typeof githubForge>;
 type Round = NonNullable<PublicationClaim["round"]>;
+/** Runs what fetches into the repository's copy and reads what it fetched,
+ * while no other attempt fetches into it. */
+type Alone = <T>(run: () => Promise<T>) => Promise<T>;
 
 const COMPARISON_BASE_MOVED =
   "The pull request's base moved after the result was prepared";
@@ -56,8 +64,7 @@ function repliesOf(
 }
 
 async function roundParents(
-  forge: Forge,
-  git: Git,
+  { forge, git, alone }: { forge: Forge; git: Git; alone: Alone },
   claim: PublicationClaim,
   { branch, prNumber, merges }: Round,
   dashboard: boolean,
@@ -72,14 +79,15 @@ async function roundParents(
     );
   if (!dashboard && (merges || claim.baseBranch !== undefined))
     await forge.requireBase(prNumber, branch, baseBranch);
-  if (merges) await git.prepare(baseBranch, merges, BASE_MOVED);
-  await git.prepare(branch, claim.baseSha, BRANCH_MOVED);
+  await alone(async () => {
+    if (merges) await git.prepare(baseBranch, merges, BASE_MOVED);
+    await git.prepare(branch, claim.baseSha, BRANCH_MOVED);
+  });
   return baseBranch;
 }
 
 async function comparisonPolicy(
-  forge: Forge,
-  git: Git,
+  { forge, git, alone }: { forge: Forge; git: Git; alone: Alone },
   expected: {
     prNumber: number;
     branch: string;
@@ -100,15 +108,15 @@ async function comparisonPolicy(
       reference.baseBranch !== expected.baseBranch)
   )
     throw new PublicationProblem("failed", COMPARISON_BASE_MOVED);
-  await git.prepare(
-    reference.baseBranch,
-    expected.baseSha,
-    COMPARISON_BASE_MOVED,
-  );
-  return {
-    baseBranch: reference.baseBranch,
-    config: await git.publicationPolicy(expected.baseSha),
-  };
+  const config = await alone(async () => {
+    await git.prepare(
+      reference.baseBranch,
+      expected.baseSha,
+      COMPARISON_BASE_MOVED,
+    );
+    return await git.publicationPolicy(expected.baseSha);
+  });
+  return { baseBranch: reference.baseBranch, config };
 }
 
 /** A conflict preview names the paths edited by the agent and also shows the
@@ -120,12 +128,8 @@ async function previewFiles(
   merges: string | undefined,
 ) {
   if (!merges) return { files };
-  const comparison = await git.publicationFiles(head, sha);
-  const combined = new Map(files.map((file) => [file.path, file]));
-  for (const file of comparison)
-    if (!combined.has(file.path)) combined.set(file.path, file);
   return {
-    files: [...combined.values()],
+    files: combineFiles(files, await git.publicationFiles(head, sha)),
     conflict: {
       outside: files
         .filter(({ merge }) => merge === "outside")
@@ -145,11 +149,13 @@ export async function prepareRound(
   {
     forge,
     git,
+    alone,
     settings,
     now,
   }: {
     readonly forge: Forge;
     readonly git: Git;
+    readonly alone: Alone;
     readonly settings: PublisherSettings;
     readonly now: () => number;
   },
@@ -159,11 +165,14 @@ export async function prepareRound(
   const { repo, baseSha, workId, attempt } = claim;
   const { patch, replies } = readRound(claim, proposal, files);
   const patchDigest = patchDigestOf(proposal);
-  const dashboard =
-    settings.dashboardApproval === true &&
-    settings.approval &&
-    !!comparisonBaseSha;
-  const baseBranch = await roundParents(forge, git, claim, round, dashboard);
+  const hasComparison = settings.approval && !!comparisonBaseSha;
+  const dashboard = settings.dashboardApproval === true && hasComparison;
+  const baseBranch = await roundParents(
+    { forge, git, alone },
+    claim,
+    round,
+    hasComparison,
+  );
   const preparedAtMs = now();
   const title = roundTitle(claim, "threadOutcomes" in proposal, baseBranch);
   const seconds = Math.floor(preparedAtMs / 1_000);
@@ -195,19 +204,40 @@ export async function prepareRound(
     },
     preparedAtMs,
   };
-  if (!dashboard) return publication.prepare(content);
-  const policy = await comparisonPolicy(forge, git, {
-    prNumber,
-    branch,
-    headSha: baseSha,
-    baseSha: comparisonBaseSha,
-    baseBranch: merges ? baseBranch : claim.baseBranch,
-  });
+  if (!hasComparison) return publication.prepare(content);
+  const policy = await comparisonPolicy(
+    { forge, git, alone },
+    {
+      prNumber,
+      branch,
+      headSha: baseSha,
+      baseSha: comparisonBaseSha,
+      baseBranch: merges ? baseBranch : claim.baseBranch,
+    },
+  );
   const fileReview = await previewFiles(git, baseSha, made, merges);
+  const own = await ownFiles(git, content, merges);
+  const protectedFiles = protectedPaths(own, policy.config).sort();
+  const guarded = {
+    ...content,
+    baseBranch: policy.baseBranch,
+    protectedFiles,
+    round: {
+      ...content.round,
+      comparisonBaseSha,
+      ...(merges
+        ? {
+            comparisonFiles: fileReview.files.map(({ path }) => path).sort(),
+          }
+        : {}),
+    },
+  };
+  if (!dashboard || protectedFiles.length === 0)
+    return publication.prepare(guarded);
   const preview = previewOf(
-    { ...content, files: fileReview.files },
+    { ...guarded, files: fileReview.files },
     policy.config,
-    await git.publicationDiff(baseSha, made.sha),
+    undefined,
     {
       prNumber,
       headSha: baseSha,
@@ -217,15 +247,9 @@ export async function prepareRound(
       replies: content.round.replies.map(({ mark: _mark, ...reply }) => reply),
       ...(fileReview.conflict ? { conflict: fileReview.conflict } : {}),
     },
+    own,
   );
-  if (!preview) return publication.prepare(content);
-  return publication.prepare({
-    ...content,
-    preview,
-    round: merges
-      ? { ...content.round, comparisonFiles: preview.files }
-      : content.round,
-  });
+  return publication.prepare({ ...guarded, ...(preview ? { preview } : {}) });
 }
 
 export const comparisonMoved = (reason: string | undefined) =>
@@ -233,12 +257,25 @@ export const comparisonMoved = (reason: string | undefined) =>
   reason === BASE_MOVED ||
   reason === COMPARISON_BASE_MOVED;
 
+function comparisonOf(prepared: Prepared) {
+  const preview = prepared.preview?.round;
+  if (preview) return preview;
+  const { round } = prepared;
+  return round?.comparisonBaseSha
+    ? {
+        prNumber: round.prNumber,
+        baseSha: round.comparisonBaseSha,
+        baseBranch: prepared.baseBranch,
+      }
+    : undefined;
+}
+
 export async function requireRoundComparison(
   prepared: Prepared,
   headSha: string,
   { forge, git }: { forge: Forge; git: Git },
 ) {
-  const round = prepared.preview?.round;
+  const round = comparisonOf(prepared);
   if (!round)
     throw new PublicationProblem(
       "person",

@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
-import { harnessEnv } from "./harness-env.ts";
+import { harnessEnv, scheduledZone } from "./harness-env.ts";
 import { stateInodeCheck } from "../../../../packages/harness/src/shared/fixture-health.ts";
 import {
   readReceipt,
@@ -38,6 +38,17 @@ test("filesystems without an inode count are reported as unsupported", () => {
   });
 });
 
+test("scheduledZone stays on the same weekday across every UTC hour boundary", () => {
+  for (let hour = 0; hour < 24; hour++) {
+    const start = Temporal.Instant.from(
+      `2026-12-20T${String(hour).padStart(2, "0")}:59:59.999Z`,
+    );
+    const { tz, weekday } = scheduledZone(start);
+    const later = start.add({ minutes: 5 }).toZonedDateTimeISO(tz);
+    expect(later.dayOfWeek % 7).toBe(weekday);
+  }
+});
+
 test.each([
   [false, "report-only"],
   [true, "no scratch collection plan"],
@@ -49,7 +60,7 @@ test.each([
     const store = join(state, "test-fixtures-v1");
     for (const name of ["first", "second"])
       mkdirSync(join(store, name), { recursive: true });
-    const today = Temporal.Now.zonedDateTimeISO("UTC").dayOfWeek % 7;
+    const { tz, weekday: today } = scheduledZone();
     const collectDay = collect ? today : (today + 1) % 7;
     const config = join(home, ".jig");
     mkdirSync(config);
@@ -79,7 +90,7 @@ test.each([
           JIG_GC_HEAVY_LOCK: undefined,
           JIG_TEST_FIXTURE_REGISTRY_LIMIT: "1",
           RESOURCE_LOCK_BYPASS: "1",
-          TZ: "UTC",
+          TZ: tz,
         }),
         stdout: "pipe",
         stderr: "pipe",

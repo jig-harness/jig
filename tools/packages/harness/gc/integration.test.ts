@@ -22,6 +22,7 @@ import {
 } from "../../../../packages/harness/src/gc/receipts.ts";
 import { dump } from "../../../../plugin/shared/yaml.ts";
 import type { Receipt } from "../../../../packages/harness/src/gc/types.ts";
+import { scheduledZone } from "./harness-env.ts";
 
 import { run, runInstall, script, setup } from "./integration-fixture.ts";
 
@@ -65,9 +66,10 @@ test.each([
   ["on another day only reports", 1, false],
 ])("the installed job's scheduled run %s", (_case, days, collects) => {
   const f = setup();
-  // The run reads the weekday in its own time zone, so it is given one.
-  f.env.TZ = "UTC";
-  const collect_day = (new Date().getUTCDay() + days) % 7;
+  // Pick a fixed-offset zone far from midnight so setup and child agree on the weekday.
+  const { tz, weekday } = scheduledZone();
+  f.env.TZ = tz;
+  const collect_day = (weekday + days) % 7;
   writeFileSync(
     f.homeFile,
     dump({ gc: { ...f.machine, collect_day, min_free_bytes: 0 } }),

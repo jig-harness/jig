@@ -3,6 +3,14 @@
 // none answers for every owner no other token names. An ambiguous mapping is
 // refused rather than chosen between.
 import { sameLogin } from "./github.ts";
+import { APP_TOKEN } from "./github-sign-in.ts";
+
+/** What a sign-in through the Hub's GitHub App keeps beside its token. */
+export interface AppSignIn {
+  readonly refreshToken: string;
+  readonly expiresAtMs: number;
+  readonly refreshExpiresAtMs: number;
+}
 
 export interface StoredCredential {
   readonly token: string;
@@ -13,6 +21,8 @@ export interface StoredCredential {
   readonly dispatchTo: string;
   /** Renewed on every save, so a confirmation notices a replaced token. */
   readonly revision: string;
+  /** Present for a sign-in through the GitHub App, whose token ends. */
+  readonly app?: AppSignIn;
 }
 
 const LOGIN = /^[a-z\d](?:[a-z\d]|-(?=[a-z\d])){0,38}$/i;
@@ -79,11 +89,30 @@ export function withCredential(
   ];
 }
 
+function isAppSignIn(value: unknown): value is AppSignIn {
+  if (typeof value !== "object" || value === null) return false;
+  const { refreshToken, expiresAtMs, refreshExpiresAtMs } = value as Record<
+    string,
+    unknown
+  >;
+  return (
+    typeof refreshToken === "string" &&
+    refreshToken.startsWith("ghr_") &&
+    Number.isSafeInteger(expiresAtMs) &&
+    Number.isSafeInteger(refreshExpiresAtMs)
+  );
+}
+
 function isCredential(value: unknown): value is StoredCredential {
   if (typeof value !== "object" || value === null) return false;
   const read = value as Partial<Record<keyof StoredCredential, unknown>>;
+  const signedIn = read.app !== undefined;
   return (
-    isToken(read.token) &&
+    (signedIn
+      ? isAppSignIn(read.app) &&
+        typeof read.token === "string" &&
+        APP_TOKEN.test(read.token)
+      : isToken(read.token)) &&
     isLogin(read.login) &&
     Number.isSafeInteger(read.accountId) &&
     Array.isArray(read.owners) &&

@@ -133,6 +133,10 @@ test.skipIf(isSkipped)(
         await world.dispatch(12);
         const proposal = await world.waiting(12, "approval");
         expect(started()).toBe(1);
+        expect(await world.event("started", 12)).toMatchObject({
+          runner: "claude",
+        });
+        expect(world.passedOver()).toEqual(["unsigned"]);
         expect(world.ghEnvironment()).not.toContain(SIGN_IN);
         await world.control("hold", 12);
         world.approve(proposal);
@@ -294,8 +298,8 @@ test.skipIf(isSkipped)(
         expect(forge.pulls).toHaveLength(3);
         expect(started()).toBe(1);
 
-        // The harness dies while its agent works. The unit ends the agent, and
-        // the unit's next run proves that to the Hub.
+        // The harness dies while its agent works. The dispatcher ends what is
+        // left in the attempt's control group and tells the Hub.
         world.openIssue(14);
         plan(world, "The sample, once more.\n", true);
         await world.dispatch(14);
@@ -305,7 +309,7 @@ test.skipIf(isSkipped)(
         await world.event("released", 14);
         expect(isolatedProcesses(suite)).toEqual([]);
         expect(started()).toBe(1);
-        expect(world.attempts(14)).toEqual(["released:host-shutdown"]);
+        expect(world.attempts(14)).toEqual(["failed"]);
         expect(world.effects(14)).toEqual(["1 launch settled"]);
 
         // So nothing holds the issue, but its one attempt is spent.
