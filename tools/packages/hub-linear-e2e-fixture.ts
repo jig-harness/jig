@@ -317,6 +317,21 @@ export function startStandInLinearServer(
     return "claim-state";
   }
 
+  function applyAssignment(
+    org: OrgConfig,
+    found: StandInLinearIssue,
+    assigneeId: string | null,
+  ): LinearMutationKind {
+    const { viewer } = org;
+    const displayName =
+      assigneeId === viewer.id ? viewer.displayName : (assigneeId ?? "");
+    found.assignee =
+      assigneeId === null ? null : { id: assigneeId, displayName };
+    found.updatedAt = nextIso();
+    mutations.assignUpdates += 1;
+    return "claim-assign";
+  }
+
   async function handleIssueUpdate(
     org: OrgConfig,
     variables: Record<string, unknown>,
@@ -335,21 +350,8 @@ export function startStandInLinearServer(
       if (outcome instanceof Response) return outcome;
       kind = outcome;
     }
-    if (typeof input.assigneeId === "string" || input.assigneeId === null) {
-      found.assignee =
-        input.assigneeId === null
-          ? null
-          : {
-              id: input.assigneeId,
-              displayName:
-                input.assigneeId === org.viewer.id
-                  ? org.viewer.displayName
-                  : input.assigneeId,
-            };
-      found.updatedAt = nextIso();
-      mutations.assignUpdates += 1;
-      kind = "claim-assign";
-    }
+    if (typeof input.assigneeId === "string" || input.assigneeId === null)
+      kind = applyAssignment(org, found, input.assigneeId);
     const { updatedAt } = found;
     if (kind) await onAfterMutation?.(kind, { issueId: id });
     return Response.json({

@@ -480,11 +480,12 @@ export function startedEvidenceMatches(
     return false;
   const admitted = trackerFacts(tx, partition, target, watermark)?.facts;
   if (admitted === undefined) return false;
+  // After a claim write, the facts of the admission are a person's undoing of it.
   const same = (latest: ReturnType<typeof trackerFacts>) =>
     latest !== undefined &&
-    (admitted === latest.facts ||
-      (claimed !== undefined &&
-        sameAfterClaim(admitted, latest.facts, claimed, latest.revision)));
+    (claimed === undefined
+      ? admitted === latest.facts
+      : sameAfterClaim(admitted, latest.facts, claimed, latest.revision));
   return (
     same(trackerFacts(tx, partition, target, current)) ||
     (addedLabel !== undefined &&

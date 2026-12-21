@@ -4,8 +4,6 @@
 // the two. What a person did in that time still stops the pickup.
 import { describe, expect, test } from "bun:test";
 import { setTimeout as sleep } from "node:timers/promises";
-import { drainSourceInvalidations } from "../../packages/hub/src/intake/drain.ts";
-import { trackerPartition } from "../../packages/hub/src/storage/index.ts";
 import { linearClient } from "../../packages/dispatcher/src/publisher/linear.ts";
 import {
   LINEAR_WRITE_KEY_A,
@@ -16,81 +14,16 @@ import {
   TEAM_A,
   VIEWER_A,
 } from "./hub-linear-e2e-fixture.ts";
-import { openAttempts } from "./hub-linear-e2e-harness.ts";
-import { openE2eWorld } from "./hub-linear-e2e-world.ts";
-
-const ID = "lin-70";
-const WORK_ID = `issue:${ORG_A}:${TEAM_A}:${ID}`;
-const PARTITION = trackerPartition(ORG_A);
-const TARGET = JSON.stringify([TEAM_A, ID]);
-const now = () => Temporal.Now.instant().epochMilliseconds;
-
-async function openClaimWorld() {
-  const world = await openE2eWorld(false);
-  const issue = makeLinearIssue(ID);
-  world.linear.issues.set(ID, issue);
-  await world.offerPickup(ID);
-  const reads: Promise<void>[] = [];
-  let deliveries = 0;
-
-  /** Linear's delivery reached the Hub, which has yet to read the issue. */
-  async function announce() {
-    deliveries += 1;
-    const told = await world.storage.recordWebhookDelivery({
-      partition: PARTITION,
-      target: TARGET,
-      authenticatedIdentity: `linear:${deliveries}`,
-      bodyDigest: `sha256:${String(deliveries).padStart(64, "0")}`,
-      receivedAtMs: now(),
-    });
-    expect(told.ok).toBe(true);
-    await drainSourceInvalidations(world.storage, PARTITION, { nowMs: now });
-  }
-
-  return {
-    ...world,
-    issue,
-    host: openAttempts(world),
-    announce,
-    /** Announce a change now and read the issue after a while. */
-    async announceAndRead(afterMs = 700) {
-      await announce();
-      reads.push(sleep(afterMs).then(() => world.pollLinear()));
-    },
-    remaining: () =>
-      world.storage
-        .pickupWork({
-          partition: PARTITION,
-          repositoryIds: [TEAM_A],
-          label: "ready-for-hub",
-          workIdOf: () => WORK_ID,
-        })
-        .issues.find(({ workId }) => workId === WORK_ID)?.remaining,
-    async [Symbol.asyncDispose]() {
-      await Promise.all(reads);
-      await world[Symbol.asyncDispose]();
-    },
-  };
-}
-
-type ClaimWorld = Awaited<ReturnType<typeof openClaimWorld>>;
-
-/** Run `act` once, right after Linear made the claim's `kind` of write. */
-function after(
-  world: ClaimWorld,
-  kind: "claim-state" | "claim-assign",
-  act: () => Promise<void> | void,
-) {
-  let done = false;
-  world.linear.setOnAfterMutation(async (made) => {
-    if (made !== kind || done) return;
-    done = true;
-    await act();
-  });
-}
-
-const released = (world: ClaimWorld) =>
-  world.host.events.findLast(({ event }) => event === "released")?.details;
+import {
+  after,
+  type ClaimWorld,
+  ID,
+  now,
+  openClaimWorld,
+  PARTITION,
+  released,
+  TARGET,
+} from "./hub-linear-claim-world.ts";
 
 describe("a claim whose own writes come back while it goes on", () => {
   const returns: [string, (world: ClaimWorld) => void][] = [

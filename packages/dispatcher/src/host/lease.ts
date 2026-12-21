@@ -63,24 +63,49 @@ interface Asked {
   readonly code?: string;
 }
 
-/** Whether a change of the issue keeps an effect from starting, or one that the
- * Hub could not read in time. */
-export const changedMeanwhile = ({ state, code }: Asked) =>
-  state === "not-started" && (code === "stale-revision" || code === "hub-busy");
+/** What keeps an effect from starting without speaking against the work itself:
+ * its issue changed, the Hub did not read a change in time, or it was away. */
+const NOT_NOW = new Set([
+  "stale-revision",
+  "hub-busy",
+  "hub-unreachable",
+  "unverified-reply",
+  "deadline-passed",
+  "recovery-paused",
+  "quarantine-active",
+  // The ledger's words for a try whose answer never came.
+  "reserving",
+  "reserved",
+  "consuming",
+  "never-reserved",
+  "never-consumed",
+  "never-handed-over",
+]);
+
+/** Whether the same work may be offered and started later. */
+export const mayStartLater = ({ state, code }: Asked) =>
+  state === "not-started" && NOT_NOW.has(code ?? "");
 
 /** How long an effect waits for the Hub to read a change of its issue. */
 const READ_WAIT_MS = 120_000;
 const READ_RETRY_MS = 2_000;
+const LONGEST_READ_RETRY_MS = 10_000;
 
 /** Ask for an effect until the Hub has read what was announced of its issue.
  * That may be this attempt's own write, or a person's change that ends it: the
- * Hub decides once it has read it, so nothing is assumed here. */
+ * Hub decides once it has read it, so nothing is assumed here. `again` runs
+ * before each further try, for what may have changed meanwhile. */
 export async function untilRead<Outcome extends Asked>(
   ask: () => Promise<Outcome>,
   signal: AbortSignal,
+  again?: () => Promise<void>,
 ): Promise<Outcome> {
   const until = performance.now() + READ_WAIT_MS;
-  for (;;) {
+  for (
+    let waitMs = READ_RETRY_MS;
+    ;
+    waitMs = Math.min(waitMs * 2, LONGEST_READ_RETRY_MS)
+  ) {
     const outcome = await ask();
     if (
       outcome.state !== "not-started" ||
@@ -89,7 +114,8 @@ export async function untilRead<Outcome extends Asked>(
       performance.now() >= until
     )
       return outcome;
-    await pause(READ_RETRY_MS, signal);
+    await pause(waitMs, signal);
+    if (!signal.aborted) await again?.();
   }
 }
 

@@ -3,6 +3,7 @@
 import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { hostLifecycle } from "../../packages/dispatcher/src/enrollment/lifecycle.ts";
 import { openEnrollmentState } from "../../packages/dispatcher/src/enrollment/state.ts";
 import { hostAttempts } from "../../packages/dispatcher/src/host/attempt.ts";
 import { readHostConfig } from "../../packages/dispatcher/src/host/config.ts";
@@ -11,7 +12,7 @@ import { hostEffects } from "../../packages/dispatcher/src/host/publication.ts";
 import { openSeats } from "../../packages/dispatcher/src/host/seats.ts";
 import { openSlots } from "../../packages/dispatcher/src/host/slot.ts";
 import { HubFixtureError } from "./hub-server-data.ts";
-import type { openE2eWorld } from "./hub-linear-e2e-world.ts";
+import { HOST_PACKAGE, type openE2eWorld } from "./hub-linear-e2e-world.ts";
 
 const clock = {
   now: () => Temporal.Now.instant().epochMilliseconds,
@@ -104,18 +105,19 @@ export function openAttempts(world: Awaited<ReturnType<typeof openE2eWorld>>) {
   };
   const effects = hostEffects(config, state.current().hostId, hub, clock, log);
   const shutdown = new AbortController();
+  const ports = {
+    ...effects,
+    config,
+    hub,
+    slots: openSlots(
+      join(config.state, `${config.instance}.attempts`),
+      join(config.state, `${config.instance}.attempt.json`),
+    ),
+    clock,
+    log,
+  };
   const attempts = hostAttempts(
-    {
-      ...effects,
-      config,
-      hub,
-      slots: openSlots(
-        join(config.state, `${config.instance}.attempts`),
-        join(config.state, `${config.instance}.attempt.json`),
-      ),
-      clock,
-      log,
-    },
+    ports,
     openSeats(
       config,
       () => true,
@@ -132,9 +134,19 @@ export function openAttempts(world: Awaited<ReturnType<typeof openE2eWorld>>) {
   return {
     events,
     shutdown,
+    hub,
+    ports,
+    /** Become the host's one process, as after a restart. */
+    async takeOver() {
+      const host = hostLifecycle(state, HOST_PACKAGE, clock);
+      hub.speakAs((await host.restart()).incarnation);
+    },
     agentRan: () => existsSync(capture),
-    /** Take the newest offer, and wait until its lease is given back. */
-    async takeNewest() {
+    /** The text of the issue that the agent was given. */
+    issueText: () =>
+      JSON.parse(readFileSync(capture, "utf8")).snapshot.tracker.body as string,
+    /** Take the newest offer. */
+    async start() {
       const feed = await hub.feed(null, shutdown.signal);
       const offer = feed.events.findLast((e) => e.kind === "work.offered");
       if (offer?.kind !== "work.offered")
@@ -142,7 +154,11 @@ export function openAttempts(world: Awaited<ReturnType<typeof openE2eWorld>>) {
       const taken = await attempts.take(offer.payload);
       if (typeof taken === "string") throw new HubFixtureError(taken);
       if ("reason" in taken) throw new HubFixtureError(taken.reason);
-      await taken.ended;
+      return taken;
+    },
+    /** Take the newest offer, and wait until its lease is given back. */
+    async takeNewest() {
+      await (await this.start()).ended;
     },
   };
 }

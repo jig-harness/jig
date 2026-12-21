@@ -201,12 +201,34 @@ async function performClaimWrite(
     );
     if (outcome.state === "refused" && linearRateRefusal(outcome.proof))
       throw new LinearRateLimited(retryAfterMs);
+    // `untilRead` has waited for as long as a read may take.
+    if (outcome.state === "not-started" && outcome.code === "hub-busy")
+      throw new ProgramFailed(
+        "The Hub has not read a change of the Linear issue in time",
+      );
     if (isClaimed(outcome, effect.target.action)) return;
     await pause(RETRY_MS, signal);
   }
 }
 
 export class LinearClaimDeferred extends ProgramFailed {}
+
+/** How the lease of a pickup ends that may be offered again, or undefined when
+ * `error` speaks against the attempt itself. */
+export function endBeforeLaunch(error: ProgramFailed, signal: AbortSignal) {
+  const isDeferred = error instanceof LinearClaimDeferred;
+  if (!isDeferred && !(error instanceof IssueIneligible)) return undefined;
+  if (signal.reason === "work-stopped") return "stopped";
+  return isDeferred ? "tracker-rate-limited" : "source-ineligible";
+}
+
+/** Whether a claim may be taken back. After the rate limit the next offer goes
+ * on with it, and without the lease it may be another attempt's by now. */
+export const mayUndoClaim = (signal: AbortSignal, error?: unknown) =>
+  !(error instanceof LinearClaimDeferred) &&
+  (!signal.aborted ||
+    signal.reason === "work-stopped" ||
+    signal.reason === "host-shutdown");
 
 /** What a claim changed of its issue, so that it can be taken back. */
 export interface ClaimRecord {
@@ -351,16 +373,20 @@ async function tryClaim(options: ClaimOptions): Promise<void> {
         claim.assignee,
         signal,
       ));
-    const refusal = (shown: typeof read, isMoved = false) =>
-      claimRefusal(shown, {
+    const refusal = (shown: typeof read, isMoved = false) => {
+      const reason = claimRefusal(shown, {
         ...(resolved ? { stateId: resolved.id } : {}),
         ...(assignee ? { assigneeId: assignee.id } : {}),
         isMoved,
       });
+      // The last read before the first write shows what there is to give back.
+      const { stateId, assigneeId } = shown;
+      if (!reason && record.revision === undefined)
+        record.before = { stateId, assigneeId };
+      return reason;
+    };
     const reason = refusal(read);
     if (reason) throw new ProgramFailed(reason);
-    const { stateId, assigneeId } = read;
-    record.before ??= { stateId, assigneeId };
     record.claimed = {
       ...(resolved ? { stateId: resolved.id } : {}),
       ...(assignee ? { assigneeId: assignee.id } : {}),

@@ -39,13 +39,14 @@ import {
 import { type Issue, IssueIneligible, readIssueFields } from "./issue.ts";
 import {
   type ClaimRecord,
-  LinearClaimDeferred,
+  endBeforeLaunch,
+  mayUndoClaim,
   retryLinearClaim,
 } from "./linear-claim.ts";
 import {
-  changedMeanwhile,
   keepLease,
   type KeptLease,
+  mayStartLater,
   pause,
   untilAnswered,
   untilRead,
@@ -625,21 +626,25 @@ export function hostAttempts(
     { slot, offer, grant, seat }: Claimed,
     ledger: LaunchLedger,
     { workflow, commit, order: orderOf }: Assignment,
-    frozen: Parameters<Assignment["order"]>[0],
+    given: Parameters<Assignment["order"]>[0],
     {
       signIn,
       signal,
       beforeHandOver,
+      readAgain,
     }: {
       signIn: SignIn;
       signal: AbortSignal;
       beforeHandOver: () => Promise<void>;
+      /** The Hub had yet to read a change, which `given` may lack. */
+      readAgain: () => Promise<Parameters<Assignment["order"]>[0]>;
     },
   ) {
     const { workId, attempt, leaseId, grantRevision, evidenceRevision } = grant;
     const runId = randomId();
     let session: HarnessSession | undefined;
     let order: Order | undefined;
+    let frozen = given;
     let mismatch: string | undefined;
     const verifyRunner = () => {
       if (!runners.canLaunch(seat.runner())) throw new RunnerLimited();
@@ -717,19 +722,19 @@ export function hostAttempts(
         },
         prepareReserve,
       );
-    const outcome = await untilRead(ask, signal).catch(
-      async (error: unknown) => {
-        await session?.end();
-        throw error;
-      },
-    );
+    const outcome = await untilRead(ask, signal, async () => {
+      frozen = await readAgain();
+    }).catch(async (error: unknown) => {
+      await session?.end();
+      throw error;
+    });
     if (session && order && outcome.state === "running")
       return { session, order, runId, mismatch };
     await session?.end();
     const { state, code } = outcome;
     log("launch-refused", { workId, attempt, state, code });
-    if (changedMeanwhile(outcome))
-      throw new IssueIneligible("The issue changed before the launch");
+    if (workflow === "pickup" && mayStartLater(outcome))
+      throw new IssueIneligible(`The launch was not admitted: ${code}`);
     return undefined;
   }
 
@@ -746,24 +751,24 @@ export function hostAttempts(
     }: { signal: AbortSignal; beforeHandOver: () => Promise<void> },
   ) {
     let sourceClaimed = false;
-    while (!signal.aborted) {
-      const ready = await readyToLaunch(claimed, signal, () =>
-        retryLinearClaim(
-          {
-            grant: claimed.grant,
-            now: clock.now,
-            signal,
-            pauseFile: config.pauseFile,
-          },
-          async (retried) => {
-            if (retried || !sourceClaimed) {
-              await assignment.beforeRead?.(signal);
-              sourceClaimed = true;
-            }
-            return read(READ_MS);
-          },
-        ),
+    const readIssue = () =>
+      retryLinearClaim(
+        {
+          grant: claimed.grant,
+          now: clock.now,
+          signal,
+          pauseFile: config.pauseFile,
+        },
+        async (retried) => {
+          if (retried || !sourceClaimed) {
+            await assignment.beforeRead?.(signal);
+            sourceClaimed = true;
+          }
+          return read(READ_MS);
+        },
       );
+    while (!signal.aborted) {
+      const ready = await readyToLaunch(claimed, signal, readIssue);
       if (!ready) return undefined;
       const runner = claimed.seat.runner();
       const signIn =
@@ -776,6 +781,7 @@ export function hostAttempts(
           signIn,
           signal,
           beforeHandOver,
+          readAgain: readIssue,
         });
       } catch (error) {
         if (!(error instanceof RunnerLimited)) throw error;
@@ -824,7 +830,7 @@ export function hostAttempts(
       beforeHandOver,
     }).catch(async (error: unknown) => {
       if (error !== prevented) {
-        await assignment.undoClaim?.(!(error instanceof LinearClaimDeferred));
+        await assignment.undoClaim?.(mayUndoClaim(signal, error));
         throw error;
       }
       if (refusal) await refusal();
@@ -832,7 +838,7 @@ export function hostAttempts(
       return undefined;
     });
     if (!started) {
-      await assignment.undoClaim?.(true);
+      await assignment.undoClaim?.(mayUndoClaim(signal));
       return "refused-before-launch";
     }
     const { session, order, runId, mismatch } = started;
@@ -918,16 +924,7 @@ export function hostAttempts(
           reason = await work(claimed, ledger, { signal, stop }, lease);
         } catch (error) {
           if (!(error instanceof ProgramFailed)) throw error;
-          if (error instanceof LinearClaimDeferred)
-            reason =
-              signal.reason === "work-stopped"
-                ? "stopped"
-                : "tracker-rate-limited";
-          else if (error instanceof IssueIneligible)
-            reason =
-              signal.reason === "work-stopped"
-                ? "stopped"
-                : "source-ineligible";
+          reason = endBeforeLaunch(error, signal) ?? reason;
           log("not-started", { workId: grant.workId, reason: error.message });
         } finally {
           shutdown.removeEventListener("abort", onShutdown);
