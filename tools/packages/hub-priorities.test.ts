@@ -438,6 +438,25 @@ test("the order over all repositories knows every objective", async () => {
   ]);
 });
 
+test("a record read after the week opened recounts what it owes", async () => {
+  await using hub = await openPriorities(null);
+  await hub.send({ record: INDIVIDUAL });
+  await hub.put(100, { labels: [] });
+  await hub.put(200, { labels: [] });
+  for (const number of [31, 32]) {
+    await hub.put(number, { parent: 100 });
+    await hub.offered();
+    await claim(hub, await hub.feed.poll(null), `lease-${number}`);
+  }
+  hub.scratch.advance(7 * 86_400_000);
+  // Without the repository's record those starts were in no objective.
+  expect(hub.overall()?.week.d0).toBe(0);
+  hub.file(file(REPOSITORY_RECORD));
+  const [repository] = hub.source.repositories;
+  if (repository) await hub.source.reader.base(repository, signal);
+  expect(hub.overall()?.week.d0).toBeCloseTo(0.2);
+});
+
 test("a week opens with what the last one owed the peripheral lane", async () => {
   await using hub = await openPriorities(file(REPOSITORY_RECORD));
   await hub.put(100, { labels: [] });

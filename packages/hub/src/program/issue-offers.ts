@@ -52,7 +52,14 @@ export interface IssueSource {
   readonly repositories: readonly GithubRepository[];
   readonly scope: SourceScope;
   readonly refresher: Pick<SourceRefresher, "refresh" | "refreshUnmoved">;
-  readonly reader: Pick<GithubReader, "base" | "knownBase" | "knownPriorities">;
+  readonly reader: Pick<
+    GithubReader,
+    | "base"
+    | "knownBase"
+    | "knownPriorities"
+    | "holdLabels"
+    | "holdLabelsObservedAtMs"
+  >;
   /** An open issue with this label is offered without a command. */
   readonly pickupLabel?: string | undefined;
   /** Mapped Linear teams that offer work into the configured repositories. */

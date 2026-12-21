@@ -72,14 +72,15 @@ import {
   createLinearPickupLabel,
   createLinearStartCheck,
 } from "../intake/linear-pickup-label.ts";
+import { DEFAULT_HOLD_LABELS } from "@jig/protocol/hold-labels";
 import { startDeliveryRepair } from "../intake/delivery-repair.ts";
+import { targetNamespace } from "../intake/targets.ts";
 import type { HubAuth, HubHandlers } from "../server/types.ts";
 import {
   type RecoveredHubStorage,
   repoPartition,
   type SourceTarget,
 } from "../storage/index.ts";
-import { HOLD_LABEL } from "../storage/retry.ts";
 import { byListedAuthor } from "./adoptions.ts";
 import type { IssueSource } from "./issue-offers.ts";
 import { Refusal } from "./failure.ts";
@@ -569,7 +570,14 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
   const keyOf = ({ partition, target }: SourceTarget) =>
     JSON.stringify([partition, target]);
   function noteLabel(target: SourceTarget, label: string) {
-    if (label !== github?.pickupLabel && label !== HOLD_LABEL) return;
+    const repoId = targetNamespace(target);
+    const holds = repoId ? storage.repoHoldLabels(repoId) : DEFAULT_HOLD_LABELS;
+    if (
+      label !== github?.pickupLabel &&
+      holds !== null &&
+      !holds.includes(label)
+    )
+      return;
     for (const [key, untilMs] of relabelled)
       if (untilMs <= nowMs()) relabelled.delete(key);
     relabelled.set(keyOf(target), nowMs() + HOUR_MS);

@@ -19,15 +19,38 @@ export type PrioritiesFile =
   | { readonly kind: "missing" }
   | { readonly kind: "unread"; readonly why: string };
 
-export const prioritiesRecordError = ({
+const prioritiesRecordError = ({
   path,
 }: ReturnType<typeof answerErrors>[number]) =>
   path[0] === "repository" && path[1] === "prioritiesRecord";
 
-/** Undefined when the answer says nothing about the file. */
-export function prioritiesFile(
+type AnswerErrors = ReturnType<typeof answerErrors>;
+
+/** Keeps the record that an answer carries and answers its other errors. */
+export type KeepPriorities = (
   repository: Json,
-  errors: ReturnType<typeof answerErrors>,
+  errors: AnswerErrors,
+) => AnswerErrors;
+
+/** The last record that an answer with the base carried, per repository. */
+export function createPrioritiesCache() {
+  const last = new Map<string, PrioritiesFile>();
+  return {
+    keep:
+      (key: string): KeepPriorities =>
+      (repository, errors) => {
+        const file = prioritiesFile(repository, errors);
+        if (file) last.set(key, file);
+        return errors.filter((error) => !prioritiesRecordError(error));
+      },
+    get: (key: string) => last.get(key),
+  };
+}
+
+/** Undefined when the answer says nothing about the file. */
+function prioritiesFile(
+  repository: Json,
+  errors: AnswerErrors,
 ): PrioritiesFile | undefined {
   if (errors.some(prioritiesRecordError))
     return { kind: "unread", why: `GitHub did not return ${PATH}` };

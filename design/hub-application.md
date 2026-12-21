@@ -69,8 +69,13 @@ from its tested app build, including the installable
    [snapshot and changes](hub-protocol/catalog-identity-and-sources.md)
    across routes. Key its in-memory Query entry by instance, principal,
    grant revision, scope digest and views. Stage all pages and keep page
-   one's cursor. Suppress independent focus refetches and automatic
-   mutation retries.
+   one's cursor; a load stopped in the middle goes on from the page it
+   reached while the Hub keeps that snapshot. Suppress independent focus
+   refetches and automatic mutation retries. Keep the last confirmed view
+   and its cursor on the device as
+   [ADR-0016 v1.15](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-21--the-dashboard-keeps-its-last-list-on-the-device-v115)
+   allows: shown at a start as of its time, never evidence for an act,
+   resumed from its cursor after hello confirms the same scope.
 2. Hold one 30-second poll with a longer request deadline. On a split
    revision retain the last committed cursor and request consecutive
    parts by batch identifier and index. Check scope, grant, sequence and

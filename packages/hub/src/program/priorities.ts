@@ -95,19 +95,28 @@ export function createPriorities({ storage, clock, source }: PriorityOptions) {
   ];
   let turns: Turns | undefined;
   let withoutParent = new Set<string>();
-  /** The debt is fixed when a week opens, so it is worked out once a week. */
-  let opening: { readonly week: number; readonly debt: number } | undefined;
+  /** The debt is fixed when a week opens, so it is worked out once a week
+   * and again when a record read later places the past starts anew. */
+  let opening:
+    | { readonly week: number; readonly records: string; readonly debt: number }
+    | undefined;
 
-  const recordsNow = () =>
-    priorityRecords(
-      storage.ownerPriorities(),
-      new Map(
-        source.repositories.map((repository) => [
+  /** The records as read now, and what was read, to tell when it changes. */
+  const readNow = () => {
+    const owner = storage.ownerPriorities();
+    const files = source.repositories.map(
+      (repository) =>
+        [
           repoName(repository),
           source.reader.knownPriorities?.(repository),
-        ]),
-      ),
+        ] as const,
     );
+    return {
+      records: priorityRecords(owner, new Map(files)),
+      read: JSON.stringify([owner ?? null, files]),
+    };
+  };
+  const recordsNow = () => readNow().records;
 
   function placeIssue(
     records: PriorityRecords,
@@ -174,17 +183,17 @@ export function createPriorities({ storage, clock, source }: PriorityOptions) {
      * tracker's priority decides. */
     order(): PriorityOrder | undefined {
       withoutParent = new Set();
-      const records = recordsNow();
+      const { records, read } = readNow();
       if (records.governing.size === 0) return undefined;
       const weekStartMs = weekStart(clock.wallMs());
       const charges = chargesOf(records, weekStartMs);
-      if (opening?.week !== weekStartMs) {
+      if (opening?.week !== weekStartMs || opening.records !== read) {
         const before = chargesOf(records, 0, false);
         const debt = openingDebt(
           before.filter(({ atMs }) => atMs < weekStartMs),
           weekStartMs,
         );
-        opening = { week: weekStartMs, debt };
+        opening = { week: weekStartMs, records: read, debt };
       }
       const { startN = {} } = turns?.week === weekStartMs ? turns : {};
       const common = {
