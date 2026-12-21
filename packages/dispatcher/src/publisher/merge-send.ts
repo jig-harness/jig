@@ -8,7 +8,12 @@ import {
 import { randomId } from "@jig/protocol/hub-client";
 import type { HostHub } from "../host/hub.ts";
 import type { HostConfig } from "../host/config.ts";
-import { mergeGithub, type Target } from "./merge-github.ts";
+import {
+  type AllowedMethods,
+  mergeGithub,
+  type MergeMethod,
+  type Target,
+} from "./merge-github.ts";
 import { privateFiles, proveMergeIsolation } from "./merge-proof.ts";
 import type { ReportingMerge, SendingMerge } from "./merge-settings.ts";
 import { ownerOf, SettingsProblem } from "./owner-files.ts";
@@ -95,6 +100,19 @@ function ownerLog(log: Log) {
     said.set(owner, problem);
     if (problem) log("merge-off", { owner, reason: problem });
     else log("merge-ready", { owner });
+  };
+}
+
+/** Logs why a merge waits once, not at every look at it. */
+function waitLog(log: Log): Log {
+  const said = new Map<string, string>();
+  return (event, details) => {
+    if (event === "merge-waiting") {
+      const { requestId, reason } = details as Target & { reason: string };
+      if (said.get(requestId) === reason) return;
+      said.set(requestId, reason);
+    }
+    log(event, details);
   };
 }
 
@@ -227,8 +245,10 @@ export function publisherMergeCycle(
   if (!merge.send) return reportingCycle(config, merge, hub, now, log);
   const readOwners = ownerStates(config, settings, merge, now);
   const say = ownerLog(log);
+  const tell = waitLog(log);
   let nextRepository = 0;
   const cursors = new Map<string, string>();
+  const sentMethods = new Map<string, MergeMethod>();
   const repositories = [...new Set(settings.repositories)];
   return async (signal: AbortSignal) => {
     const toHub = askHub(hub, signal);
@@ -281,6 +301,7 @@ export function publisherMergeCycle(
     const forge = mergeGithub({
       api: settings.forge.api,
       identity: merge.identity,
+      sentMethods,
       token(repo) {
         const token = owners.get(ownerOf(repo))?.token;
         if (token === undefined)
@@ -295,7 +316,7 @@ export function publisherMergeCycle(
         ? { ...poll, repositories: ready, isolated: true, frontSecretDigest }
         : { ...poll, isolated: false, frontSecretDigest },
       signal,
-      log,
+      tell,
       now,
     );
   };
@@ -308,8 +329,9 @@ async function observe(
   reservation: string,
   signal: AbortSignal,
   log: Log,
+  method?: MergeMethod,
 ) {
-  const outcome = await forge.observe(target, signal);
+  const outcome = await forge.observe(target, method, signal);
   log(`merge-${outcome?.kind ?? "unconfirmed"}`, named(target));
   if (outcome)
     await ask({
@@ -343,7 +365,11 @@ export async function sendMergeTick(
     await ask({ step: "access-ended", requestId });
     return;
   }
-  if (read.kind !== "ready") return;
+  if (read.kind !== "ready") {
+    if (read.reason)
+      log("merge-waiting", { ...named(target), reason: read.reason });
+    return;
+  }
   const reserved = await ask({
     step: "reserve",
     requestId,
@@ -368,7 +394,7 @@ export async function sendMergeTick(
     ask,
     target,
     reservation,
-    read.evidence,
+    read,
     started,
     attempt,
     log,
@@ -381,7 +407,11 @@ async function handoff(
   ask: Ask,
   target: Target,
   reservation: string,
-  evidence: string,
+  read: {
+    readonly evidence: string;
+    readonly method: MergeMethod;
+    readonly allowed: AllowedMethods;
+  },
   started: { readonly monotonic: number; readonly wall: number },
   signal: AbortSignal,
   log: Log,
@@ -406,7 +436,10 @@ async function handoff(
   }
   if (
     final.kind !== "ready" ||
-    final.evidence !== evidence ||
+    final.evidence !== read.evidence ||
+    final.method !== read.method ||
+    final.allowed.merge !== read.allowed.merge ||
+    final.allowed.squash !== read.allowed.squash ||
     performance.now() - started.monotonic > 25_000 ||
     now() - started.wall > 25_000 ||
     signal.aborted
@@ -422,12 +455,19 @@ async function handoff(
     );
     return;
   }
-  log("merge-sending", named(target));
-  const outcome = await forge.send(target, signal);
+  log("merge-sending", { ...named(target), method: final.method });
+  const outcome = await forge.send(
+    target,
+    {
+      method: final.method,
+      ...(final.title === undefined ? {} : { title: final.title }),
+    },
+    signal,
+  );
   if (outcome) {
     log(`merge-${outcome.kind}`, named(target));
     await ask({ step: "settle", requestId, reservation, outcome });
     return;
   }
-  await observe(forge, ask, target, reservation, signal, log);
+  await observe(forge, ask, target, reservation, signal, log, final.method);
 }

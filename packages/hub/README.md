@@ -1146,8 +1146,17 @@ publisher token. This setting gives up GitHub's branch rules as an independent
 guard when the account can bypass them. The publisher requires GitHub to
 report the exact comparison as `CLEAN` before a send.
 
+The publisher makes a merge commit, or a squash where the repository or a
+ruleset allows only that. A repository that allows both names its choice in
+`pull_requests.merge.method` on the base branch. The confirmation in the
+dashboard does not name the method. When no method is usable, for example
+because the setting has another value or names one that GitHub does not allow,
+nothing is sent, the request keeps waiting until it expires, and the
+dispatcher's log says `merge-waiting` with the reason.
+
 GitHub's write pins the head. The publisher checks the base just before the
-write and checks both parents on read-back. If the base moves between the read
+write and checks the parents on read-back: the base and the head of a merge
+commit, the base alone of a squash. If the base moves between the read
 and the write, read-back can detect it after the merge.
 
 An unanswered send stays in Verifying. The publisher reads the pull request
@@ -1617,7 +1626,7 @@ told and does not end the wait.
 | Changes since a cursor | 2,000 that the viewer may see. More end the cursor with `cursor-expired`. |
 | Waiting polls | 8 for each viewer and 96 in all. |
 
-`inbox` is always empty, and `health` does not name degraded sources yet.
+`inbox` is always empty.
 
 #### Which items a viewer sees
 
@@ -3186,6 +3195,18 @@ Hub's request path through `governedCall` with
 [DNS pinning](../../GLOSSARY.md#dns-pinning), HTTPS-only port-443 checks,
 private/loopback/link-local/metadata IP blocking, no redirects, and live
 grant/repository/host re-verification immediately before encryption.
+
+A trusted front does not tell the Hub when it ends a person's access. A device
+subscribed through one therefore gets notices only for 7 days after the person
+last opened the dashboard on it. Set `"pushFrontTermDays"` (1 to 30) in the
+Hub configuration for another term; remove the field before you go back to a
+release that does not know it. If you end access only at the front, a notice
+can still arrive until that term has passed. It has fixed text without titles
+or repository content. To stop notices at once, also revoke the viewer here:
+
+```sh
+bun --no-env-file --no-install main.js revoke hub.json viewer front:alice@example.com
+```
 
 ## Slack notifications and [Socket Mode](../../GLOSSARY.md#socket-mode) chat bridge
 

@@ -543,6 +543,75 @@ describe("Hub Web Push end-to-end", () => {
     expect(sent).toHaveLength(1);
   });
 
+  test("a device behind the front that nobody opens gets nothing after its term, and a visit starts the term again", async () => {
+    using scratch = enrollmentScratch();
+    const vapid = makeVapid(scratch.directory);
+    const device = makeDevice();
+    const endpoint = "https://fcm.googleapis.com/alice/phone";
+    let sent = 0;
+    await using hub = await openWork(scratch, {
+      push: {
+        vapid,
+        lookup: PUBLIC_DNS,
+        coalesceMs: 10,
+        frontTermDays: 3,
+        sendRaw: async () => {
+          sent += 1;
+          return { status: 201, retryAfterHeader: null };
+        },
+      },
+    });
+    await hub.admin.allowViewer(terms);
+    const alice = await browser(hub, asAlice);
+    const subscribe = await ask(
+      hub,
+      "feed",
+      "/feed/push/subscribe",
+      alice,
+      frame("push.subscribe", {
+        endpoint,
+        keys: device.keys,
+        eventKinds: ["pr-ready"],
+      }),
+    );
+    expect(subscribe.status).toBe(200);
+    let prNumber = 20;
+    const readyPull = async () => {
+      prNumber += 1;
+      await keepReadyPull(hub, scratch.clock.now(), {
+        prNumber,
+        headSha: String(prNumber).repeat(20),
+        repository: WIDGETS,
+      });
+      await pushOf(hub).flush();
+    };
+    const day = 24 * 3_600_000;
+    scratch.advance(2 * day);
+    const visited = await ask(
+      hub,
+      "feed",
+      "/feed/push/config",
+      alice,
+      frame("push.config", { endpoint }),
+    );
+    expect(visited.payload).toMatchObject({
+      termDays: 3,
+      subscription: { eventKinds: ["pr-ready"] },
+    });
+    scratch.advance(2 * day);
+    await readyPull();
+    expect(sent).toBe(1);
+
+    // From here the gateway lets nothing of this person through any more, and
+    // the Hub, whose grant still holds, hears nothing of it.
+    scratch.advance(day);
+    await readyPull();
+    expect(sent).toBe(1);
+    expect(pushOf(hub).store.countForViewer("front:alice:40example.com")).toBe(
+      0,
+    );
+  });
+
   test("200 parked decisions collapse into 1 summary notification, and no scan over all items happens per send", async () => {
     using scratch = enrollmentScratch();
     const vapid = makeVapid(scratch.directory);
