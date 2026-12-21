@@ -1,6 +1,9 @@
 import { computerBrowser } from "./computer-browser.ts";
 import { randomUUID } from "node:crypto";
-import { WORK_TIMING_ACCEPT } from "@jig/protocol/contract";
+import {
+  VIEWER_ICONS_ACCEPT,
+  WORK_TIMING_ACCEPT,
+} from "@jig/protocol/contract";
 import type { IncomingMessage } from "node:http";
 import {
   type AuthContext,
@@ -405,7 +408,10 @@ async function authenticateRequest(
     ...(target.path.startsWith("/feed/merge/")
       ? { computerBrowser: computerBrowser(headers) }
       : {}),
-    workTiming: headers.get("accept") === WORK_TIMING_ACCEPT,
+    workTiming:
+      headers.get("accept") === WORK_TIMING_ACCEPT ||
+      headers.get("accept") === VIEWER_ICONS_ACCEPT,
+    repoIcons: headers.get("accept") === VIEWER_ICONS_ACCEPT,
     ...deliveryHint(listener, headers),
     message: undefined,
     rawBody,

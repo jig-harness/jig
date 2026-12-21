@@ -127,7 +127,7 @@ export interface SourceIntake {
   readonly bindings: SourceBindingCommands;
   readonly budgetHealth: ReturnType<typeof githubSourceBudget>["health"];
   /** Cached visual icons of configured GitHub repositories, for browser feeds. */
-  readonly repoIcons?: RepoIconStore;
+  readonly repoIcons?: RepoIconStore | undefined;
   /** Start reading. The listeners must be open, so nothing runs for a Hub
    * that could not start. */
   start(): AsyncDisposable;
@@ -373,6 +373,20 @@ function buildLinearReader(
   });
 }
 
+function optionalRepoIconStore(
+  github: SourcesConfig["github"],
+  githubReader: Parameters<typeof createRepoIconStore>[0]["reader"] | undefined,
+  nowMs: () => number,
+): RepoIconStore | undefined {
+  return github && githubReader
+    ? createRepoIconStore({
+        repositories: github.repositories,
+        reader: githubReader,
+        nowMs,
+      })
+    : undefined;
+}
+
 export function connectSources(options: SourceIntakeOptions): SourceIntake {
   const { config, secrets, instanceId, storage, clock, onDefect } = options;
   const nowMs = clock.wallMs;
@@ -601,14 +615,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
       },
     });
 
-  const repoIcons =
-    github &&
-    githubReader &&
-    createRepoIconStore({
-      repositories: github.repositories,
-      reader: githubReader,
-      nowMs,
-    });
+  const repoIcons = optionalRepoIconStore(github, githubReader, nowMs);
 
   const appToken = secrets.githubAppToken;
   const app = github?.app;
@@ -697,7 +704,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
   return {
     webhook: createWebhookVerifier({ secrets, nowMs }),
     budgetHealth: githubBudget.health,
-    ...(repoIcons ? { repoIcons } : {}),
+    repoIcons,
     ...(github === undefined
       ? {}
       : {
@@ -766,7 +773,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
         ...(lister ? { lister } : {}),
         ...(linearLister ? { linearLister } : {}),
         ...(pulls ? { pulls } : {}),
-        ...(repoIcons ? { icons: repoIcons.lister } : {}),
+        icons: repoIcons?.lister,
         recover,
       });
       const started = schedule;

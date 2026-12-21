@@ -218,8 +218,8 @@ async function serve(
   const inTurn = takeTurns();
   const feed = feedReads({
     ...views,
-    ...(budgetHealth ? { budgetHealth } : {}),
-    ...(repoIcons ? { repoIcons } : {}),
+    budgetHealth,
+    repoIcons,
   });
   const viewReads = {
     ...workReadHandlers(views),

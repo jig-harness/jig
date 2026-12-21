@@ -33,7 +33,7 @@ export interface ScheduleOptions extends WorkNotice {
   readonly linearLister?: IssueLister;
   readonly pulls?: IssueLister;
   /** Refreshes each GitHub repository's visual icon when unseen or moved. */
-  readonly icons?: IssueLister;
+  readonly icons?: IssueLister | undefined;
   /** Let each held dependency try its recovery check, if that is due. */
   readonly recover: (signal: AbortSignal) => Promise<void>;
   readonly onDefect: OnDefect;

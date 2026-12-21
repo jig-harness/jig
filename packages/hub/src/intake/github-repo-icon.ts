@@ -32,8 +32,8 @@ export interface IconRepository {
 }
 
 export interface RepoIconResult {
-  /** Commit SHA observed on the base branch when available, for caching. */
-  readonly baseSha: string | null;
+  /** Commit SHA observed on the base branch, for caching. */
+  readonly baseSha: string;
   /** Validated base64 `data:` URI, or null when no valid icon exists. */
   readonly icon: string | null;
 }
@@ -90,13 +90,25 @@ function refPrefix(baseBranch: string | undefined): string {
   return baseBranch === undefined ? "HEAD" : `refs/heads/${baseBranch}`;
 }
 
+function parseConfigYaml(
+  text: string,
+): { readonly ok: true; readonly value: unknown } | { readonly ok: false } {
+  try {
+    return { ok: true, value: Bun.YAML.parse(text) };
+  } catch (error) {
+    if (error instanceof SyntaxError) return { ok: false };
+    throw error;
+  }
+}
+
 /**
  * Extract `repository.icon` from `.config/jig.yaml`:
- * - `undefined`: unset or null, so conventional paths are scanned.
- * - `null`: declared but malformed, so no icon is shown (never falls back).
+ * - `undefined`: config absent or `repository.icon` unset/null, so scan conventional paths.
+ * - `null`: config present but unreadable/malformed, or `repository.icon` malformed (never falls back).
  * - `string`: normalized relative `.svg` or `.png` path.
  */
 function configuredIconPath(configBlob: unknown): string | null | undefined {
+  if (configBlob === null || configBlob === undefined) return undefined;
   const blob = object(configBlob);
   if (
     !blob ||
@@ -105,19 +117,21 @@ function configuredIconPath(configBlob: unknown): string | null | undefined {
     typeof blob.text !== "string" ||
     blob.text.length > MAX_CONFIG_CHARS
   )
+    return null;
+  const parsed = parseConfigYaml(blob.text);
+  if (!parsed.ok) return null;
+  if (parsed.value === null || parsed.value === undefined) return undefined;
+  const root = object(parsed.value);
+  if (!root) return null;
+  if (!Object.hasOwn(root, "repository") || root.repository == null)
     return undefined;
-  let parsed: unknown;
-  try {
-    parsed = Bun.YAML.parse(blob.text);
-  } catch (error) {
-    if (error instanceof SyntaxError) return undefined;
-    throw error;
-  }
-  const repository = object(object(parsed)?.repository);
-  if (!repository || !Object.hasOwn(repository, "icon")) return undefined;
-  const raw = repository.icon;
-  if (raw === undefined || raw === null) return undefined;
-  return typeof raw === "string" ? normalizeRepoIconPath(raw) : null;
+  const repository = object(root.repository);
+  if (!repository) return null;
+  if (!Object.hasOwn(repository, "icon") || repository.icon == null)
+    return undefined;
+  return typeof repository.icon === "string"
+    ? normalizeRepoIconPath(repository.icon)
+    : null;
 }
 
 function encodeSvgBlob(blob: Json): string | null {
@@ -157,9 +171,9 @@ async function encodePngBlob(
     !/^[A-Za-z0-9+/]+={0,2}$/.test(compact)
   )
     return ok(null);
-  const bytes = Buffer.from(compact, "base64");
+  const bytes = new Uint8Array(Buffer.from(compact, "base64"));
   if (!isPngBytes(bytes)) return ok(null);
-  const uri = `data:image/png;base64,${bytes.toString("base64")}`;
+  const uri = `data:image/png;base64,${Buffer.from(bytes).toString("base64")}`;
   return ok(isRepoIconDataUrl(uri) ? uri : null);
 }
 
@@ -186,38 +200,92 @@ async function decodeIconBlob(
   return ok(null);
 }
 
-function optionalError(
+function isMissingOptionalBlob(
   error: ReturnType<typeof answerErrors>[number],
 ): boolean {
   return (
+    error.notFound &&
+    error.path.length === 2 &&
     error.path[0] === "repository" &&
     typeof error.path[1] === "string" &&
     ALLOWED_ICON_FIELDS.has(error.path[1])
   );
 }
 
+async function queryRepository(
+  pages: PageReader,
+  repository: IconRepository,
+  request: {
+    readonly operation: string;
+    readonly query: string;
+    readonly variables: Record<string, string>;
+  },
+): Promise<ReadOutcome<Json>> {
+  const answer = await pages.page(request);
+  if (!answer.ok) return answer;
+  const enclosing = visibleRepository(answer.value.data, repository);
+  if (!enclosing) return unread("not-visible");
+  const errors = answerErrors(answer.value);
+  if (errors.some((error) => !isMissingOptionalBlob(error)))
+    return unread("incomplete-read");
+  return ok(enclosing);
+}
+
 async function readCustomIcon(
   pages: PageReader,
   repository: IconRepository,
-  prefix: string,
+  baseSha: string,
   path: string,
 ): Promise<ReadOutcome<string | null>> {
-  const answer = await pages.page({
+  const enclosing = await queryRepository(pages, repository, {
     operation: "JigRepoIconObject",
     query: REPO_ICON_OBJECT_QUERY,
     variables: {
       owner: repository.owner,
       name: repository.name,
-      path: `${prefix}:${path}`,
+      path: `${baseSha}:${path}`,
     },
   });
-  if (!answer.ok) return answer;
-  const enclosing = visibleRepository(answer.value.data, repository);
-  if (!enclosing) return unread("not-visible");
-  const errors = answerErrors(answer.value);
-  if (errors.some((error) => !optionalError(error)))
-    return unread("incomplete-read");
-  return await decodeIconBlob(pages, repository, path, enclosing.icon);
+  if (!enclosing.ok) return enclosing;
+  return await decodeIconBlob(pages, repository, path, enclosing.value.icon);
+}
+
+async function readConfiguredIcon(
+  pages: PageReader,
+  repository: IconRepository,
+  enclosing: Json,
+  baseSha: string,
+  configured: string,
+): Promise<ReadOutcome<RepoIconResult>> {
+  const standardIndex = STANDARD_REPO_ICON_PATHS.indexOf(
+    configured as (typeof STANDARD_REPO_ICON_PATHS)[number],
+  );
+  const decoded =
+    standardIndex >= 0
+      ? await decodeIconBlob(
+          pages,
+          repository,
+          configured,
+          enclosing[`p${standardIndex}`],
+        )
+      : await readCustomIcon(pages, repository, baseSha, configured);
+  return decoded.ok ? ok({ baseSha, icon: decoded.value }) : decoded;
+}
+
+async function scanConventionalIcons(
+  pages: PageReader,
+  repository: IconRepository,
+  enclosing: Json,
+  baseSha: string,
+): Promise<ReadOutcome<RepoIconResult>> {
+  for (const [index, path] of STANDARD_REPO_ICON_PATHS.entries()) {
+    const rawBlob = enclosing[`p${index}`];
+    if (!object(rawBlob)) continue;
+    const decoded = await decodeIconBlob(pages, repository, path, rawBlob);
+    if (!decoded.ok) return decoded;
+    if (decoded.value !== null) return ok({ baseSha, icon: decoded.value });
+  }
+  return ok({ baseSha, icon: null });
 }
 
 /** Read the repository's visual icon as a validated base64 `data:` URI. */
@@ -232,7 +300,7 @@ export async function readRepositoryIcon(
       `${prefix}:${path}`,
     ]),
   );
-  const answer = await pages.page({
+  const queried = await queryRepository(pages, repository, {
     operation: "JigRepoIcon",
     query: REPO_ICON_QUERY,
     variables: {
@@ -243,37 +311,20 @@ export async function readRepositoryIcon(
       ...pathVars,
     },
   });
-  if (!answer.ok) return answer;
-  const enclosing = visibleRepository(answer.value.data, repository);
-  if (!enclosing) return unread("not-visible");
-  const errors = answerErrors(answer.value);
-  if (errors.some((error) => !optionalError(error)))
-    return unread("incomplete-read");
+  if (!queried.ok) return queried;
+  const enclosing = queried.value;
   const base = baseAt(enclosing, repository.baseBranch);
-  const baseSha = base.ok ? base.value.baseSha : null;
+  if (!base.ok) return base;
+  const { baseSha } = base.value;
   const configured = configuredIconPath(enclosing.config);
   if (configured === null) return ok({ baseSha, icon: null });
-  if (configured !== undefined) {
-    const standardIndex = STANDARD_REPO_ICON_PATHS.indexOf(
-      configured as (typeof STANDARD_REPO_ICON_PATHS)[number],
-    );
-    const decoded =
-      standardIndex >= 0
-        ? await decodeIconBlob(
-            pages,
-            repository,
-            configured,
-            enclosing[`p${standardIndex}`],
-          )
-        : await readCustomIcon(pages, repository, prefix, configured);
-    return decoded.ok ? ok({ baseSha, icon: decoded.value }) : decoded;
-  }
-  for (const [index, path] of STANDARD_REPO_ICON_PATHS.entries()) {
-    const rawBlob = enclosing[`p${index}`];
-    if (!object(rawBlob)) continue;
-    const decoded = await decodeIconBlob(pages, repository, path, rawBlob);
-    if (!decoded.ok) return decoded;
-    if (decoded.value !== null) return ok({ baseSha, icon: decoded.value });
-  }
-  return ok({ baseSha, icon: null });
+  return configured !== undefined
+    ? await readConfiguredIcon(
+        pages,
+        repository,
+        enclosing,
+        baseSha,
+        configured,
+      )
+    : await scanConventionalIcons(pages, repository, enclosing, baseSha);
 }

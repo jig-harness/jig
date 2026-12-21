@@ -1,1 +1,39 @@
-"https://example.com/icon.svg"
+{
+  "kind": "viewer.snapshot",
+  "v": 1,
+  "id": "vs-icon-bad-rep",
+  "replyTo": "vs-icon-bad",
+  "meta": {
+    "serverTimeMs": 1765900501000,
+    "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+    "spanId": "00f067aa0ba902b7",
+    "requestId": "vs-icon-bad",
+    "retryMs": null
+  },
+  "payload": {
+    "cursor": "cur_v_g11_s1402",
+    "page": {
+      "limit": 50,
+      "nextCursor": null,
+      "hasMore": false,
+      "watermarkRevision": 1402,
+      "totalEstimate": 0
+    },
+    "streamSeq": 1402,
+    "grantRevision": 11,
+    "grantExpiresAtMs": 1765910000000,
+    "scopeDigest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+    "serverTimeMs": 1765900501000,
+    "rows": [],
+    "inbox": [],
+    "health": {
+      "quarantineActive": false,
+      "activeHosts": 1,
+      "degradedSources": [],
+      "escalatedEffects": 0
+    },
+    "repoIcons": {
+      "acme/app": "https://example.com/icon.svg"
+    }
+  }
+}

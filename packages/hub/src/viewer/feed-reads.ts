@@ -27,10 +27,10 @@ export interface FeedReadOptions {
   >;
   readonly repositories: readonly BoundRepository[];
   readonly now: () => number;
-  readonly budgetHealth?: Parameters<
-    typeof createRecoveredFeed
-  >[0]["budgetHealth"];
-  readonly repoIcons?: Pick<RepoIconStore, "iconsFor" | "onChange">;
+  readonly budgetHealth?:
+    | Parameters<typeof createRecoveredFeed>[0]["budgetHealth"]
+    | undefined;
+  readonly repoIcons?: Pick<RepoIconStore, "iconsFor" | "onChange"> | undefined;
 }
 
 type Route = "viewer.changes" | "viewer.snapshot";
@@ -118,6 +118,7 @@ export function feedReads({
   async function settled(
     payload: ViewerChangesRequest["payload"],
     access: ViewerAccess,
+    allowIcons: boolean,
     signal: AbortSignal,
   ): Promise<void> {
     const { waitMs = 0 } = payload;
@@ -131,13 +132,13 @@ export function feedReads({
     ]);
     // Listen before the first read, so no decision falls between the two.
     const unsubscribe = hub.onDecision(wake);
-    const unsubscribeIcons = repoIcons?.onChange(wake);
+    const unsubscribeIcons = allowIcons ? repoIcons?.onChange(wake) : undefined;
     over.addEventListener("abort", wake, { once: true });
     try {
       let since: ReturnType<typeof feed.quietSince>;
       while (!over.aborted && viewers.verifyAccess(access).ok) {
         woken = Promise.withResolvers<void>();
-        since = feed.quietSince(payload, access, since);
+        since = feed.quietSince(payload, access, since, allowIcons);
         if (!since) return;
         await woken.promise;
       }
@@ -152,6 +153,7 @@ export function feedReads({
     handlers: {
       async "viewer.snapshot"(request) {
         const { access } = sessionOf(request);
+        const allowIcons = request.repoIcons === true;
         const leave = enter(access, false);
         try {
           const message = request.message as ViewerSnapshotRequest;
@@ -159,7 +161,7 @@ export function feedReads({
           let watermark: number | undefined;
           for (;;) {
             const reader = await current(access, request.signal);
-            const found = feed.snapshot(payload, reader, watermark);
+            const found = feed.snapshot(payload, reader, watermark, allowIcons);
             if (found)
               return answer(
                 "viewer.snapshot",
@@ -176,13 +178,14 @@ export function feedReads({
 
       async "viewer.changes"(request) {
         const { access } = sessionOf(request);
+        const allowIcons = request.repoIcons === true;
         const leave = enter(access, true);
         try {
           const message = request.message as ViewerChangesRequest;
           const { payload } = message;
-          await settled(payload, access, request.signal);
+          await settled(payload, access, allowIcons, request.signal);
           const reader = await current(access, request.signal);
-          const batch = viewerValue(feed.changes(payload, reader));
+          const batch = viewerValue(feed.changes(payload, reader, allowIcons));
           return answer("viewer.batch", message, batch, reader);
         } finally {
           leave();

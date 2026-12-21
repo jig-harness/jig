@@ -1870,17 +1870,17 @@
     },
     {
       "path": "accepted/repo-icon-data-url.json",
-      "schemaRef": "common.schema.json#/$defs/repoIconDataUrl",
+      "schemaRef": "viewer.schema.json#/$defs/viewerSnapshotReply",
       "expect": "accept",
-      "description": "A bounded base64 SVG data URI for a repository icon"
+      "description": "viewer.snapshot reply carrying a bounded base64 SVG data URI in repoIcons"
     },
     {
       "path": "rejected/repo-icon-data-url-external.json",
-      "schemaRef": "common.schema.json#/$defs/repoIconDataUrl",
+      "schemaRef": "viewer.schema.json#/$defs/viewerSnapshotReply",
       "expect": "reject",
       "expectedKeywords": ["pattern"],
-      "expectedInstancePath": "",
-      "description": "Repository icons reject external URLs"
+      "expectedInstancePath": "/payload/repoIcons/acme~1app",
+      "description": "viewer.snapshot repoIcons rejects external URLs"
     }
   ]
 }

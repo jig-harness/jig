@@ -39,22 +39,7 @@ function iconUriFor(repoId: string, icons?: RepoIcons): string | undefined {
   return isRepoIconDataUrl(candidate) ? candidate : undefined;
 }
 
-/** Always beside the name, so it has none of its own. */
-export function repoIcon(
-  repoId: string,
-  icons?: RepoIcons,
-): HTMLElement | SVGSVGElement {
-  const uri = iconUriFor(repoId, icons);
-  if (uri !== undefined) {
-    const img = h("img", "repo-icon");
-    img.src = uri;
-    img.alt = "";
-    img.width = 16;
-    img.height = 16;
-    img.decoding = "async";
-    img.setAttribute("aria-hidden", "true");
-    return img;
-  }
+function generatedBadge(repoId: string): SVGSVGElement {
   const number = numberOf(repoId);
   const node = svg("svg", {
     class: "repo-icon",
@@ -77,6 +62,30 @@ export function repoIcon(
     }),
   );
   return node;
+}
+
+/** Always beside the name, so it has none of its own. */
+export function repoIcon(
+  repoId: string,
+  icons?: RepoIcons,
+): HTMLElement | SVGSVGElement {
+  const uri = iconUriFor(repoId, icons);
+  if (uri !== undefined) {
+    const img = h("img", "repo-icon");
+    img.src = uri;
+    img.alt = "";
+    img.width = 16;
+    img.height = 16;
+    img.decoding = "async";
+    img.setAttribute("aria-hidden", "true");
+    img.addEventListener(
+      "error",
+      () => img.replaceWith(generatedBadge(repoId)),
+      { once: true },
+    );
+    return img;
+  }
+  return generatedBadge(repoId);
 }
 
 /** `brief` is for a list, where the owner would only repeat on every line. The

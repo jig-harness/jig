@@ -21,11 +21,13 @@ import { openWork } from "./hub-work-fixture.ts";
 const SVG =
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16"/></svg>';
 const SVG_URI = `data:image/svg+xml;base64,${Buffer.from(SVG, "utf8").toString("base64")}`;
-const PNG_BYTES = Uint8Array.from([
+const PNG_B64 =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgaEj4DwADRAHgtDe/gwAAAABJRU5ErkJggg==";
+const PNG_BYTES = new Uint8Array(Buffer.from(PNG_B64, "base64"));
+const TRUNCATED_PNG = Uint8Array.from([
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49,
   0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01,
 ]);
-const PNG_B64 = Buffer.from(PNG_BYTES).toString("base64");
 const PNG_URI = `data:image/png;base64,${PNG_B64}`;
 const BLOB_OID = "a".repeat(40);
 const SECOND_SHA = "c".repeat(40);
@@ -54,8 +56,71 @@ test("portable icon validators accept bounded SVG/PNG and reject unsafe inputs",
   );
   expect(isPngBytes(PNG_BYTES)).toBe(true);
   expect(isPngBytes(PNG_BYTES.slice(0, 8))).toBe(false);
+  expect(isPngBytes(TRUNCATED_PNG)).toBe(false);
+  expect(isSvgBytes(Buffer.from("<svg><unclosed></svg>", "utf8"))).toBe(false);
+  expect(
+    isSvgBytes(Buffer.from("<svg><script>alert(1)</script></svg>", "utf8")),
+  ).toBe(false);
+  expect(isSvgBytes(Buffer.from('<svg onload="alert(1)"/>', "utf8"))).toBe(
+    false,
+  );
+  expect(
+    isSvgBytes(
+      Buffer.from("<svg><foreignObject><div/></foreignObject></svg>", "utf8"),
+    ),
+  ).toBe(false);
+  expect(
+    isSvgBytes(
+      Buffer.from(
+        '<svg><image href="https://evil.example/a.png"/></svg>',
+        "utf8",
+      ),
+    ),
+  ).toBe(false);
+  expect(
+    isSvgBytes(
+      Buffer.from(
+        '<svg><image href="&#104;ttps://evil.example/a.png"/></svg>',
+        "utf8",
+      ),
+    ),
+  ).toBe(false);
+  expect(
+    isSvgBytes(
+      Buffer.from(
+        "<svg><style>@import url(https://evil.example/a.css);</style></svg>",
+        "utf8",
+      ),
+    ),
+  ).toBe(false);
+  expect(
+    isSvgBytes(
+      Buffer.from(
+        '<?xml-stylesheet type="text/css" href="https://evil.example/a.css"?><svg/>',
+        "utf8",
+      ),
+    ),
+  ).toBe(false);
+  expect(
+    isSvgBytes(
+      Buffer.from(
+        '<!DOCTYPE svg [<!ENTITY x SYSTEM "file:///etc/passwd">]><svg/>',
+        "utf8",
+      ),
+    ),
+  ).toBe(false);
   expect(isRepoIconDataUrl(SVG_URI)).toBe(true);
   expect(isRepoIconDataUrl(PNG_URI)).toBe(true);
+  expect(
+    isRepoIconDataUrl(
+      `data:image/png;base64,${Buffer.from(TRUNCATED_PNG).toString("base64")}`,
+    ),
+  ).toBe(false);
+  expect(
+    isRepoIconDataUrl(
+      `data:image/svg+xml;base64,${Buffer.from("<svg><script>x</script></svg>", "utf8").toString("base64")}`,
+    ),
+  ).toBe(false);
   expect(isRepoIconDataUrl("https://example.com/favicon.svg")).toBe(false);
   expect(isRepoIconDataUrl("javascript:alert(1)")).toBe(false);
   expect(
@@ -158,7 +223,7 @@ test("honors explicit repository.icon and refuses fallback when declared invalid
   const customSvg =
     '<svg xmlns="http://www.w3.org/2000/svg"><circle r="8"/></svg>';
   reads.answer("JigRepoIconObject", ({ variables }) => {
-    expect(variables.path).toBe("HEAD:assets/brand/mark.svg");
+    expect(variables.path).toBe(`${BASE}:assets/brand/mark.svg`);
     return repoReply({
       icon: {
         oid: BLOB_OID,
@@ -405,4 +470,270 @@ test("viewer feed delivers scoped repoIcons to browser viewers only and pushes u
   expect(cleared.ok).toBe(true);
   if (!cleared.ok) throw new Error("clear failed");
   expect(cleared.value.repoIcons).toEqual({});
+});
+
+test("malformed, truncated, or binary .config/jig.yaml fails closed without falling back to favicon.svg", async () => {
+  using reads = await openReads({ capacity: 10 });
+  const fallbackBlob = {
+    oid: BLOB_OID,
+    byteSize: SVG.length,
+    isBinary: false,
+    isTruncated: false,
+    text: SVG,
+  };
+  for (const badConfig of [
+    {
+      byteSize: 32,
+      isBinary: false,
+      isTruncated: false,
+      text: "repository: [\n",
+    },
+    { byteSize: 32, isBinary: true, isTruncated: false, text: null },
+    { byteSize: 32, isBinary: false, isTruncated: true, text: "repository:\n" },
+    { byteSize: 12, isBinary: false, isTruncated: false, text: "not-a-map\n" },
+  ]) {
+    reads.answer("JigRepoIcon", () =>
+      repoReply({ config: badConfig, p0: fallbackBlob }),
+    );
+    expect(await reads.github.repoIcon?.(REPOSITORY.repositoryId)).toEqual({
+      ok: true,
+      value: { baseSha: BASE, icon: null },
+    });
+  }
+  // Empty YAML file still allows conventional scan.
+  reads.answer("JigRepoIcon", () =>
+    repoReply({
+      config: {
+        byteSize: 10,
+        isBinary: false,
+        isTruncated: false,
+        text: "# empty\n",
+      },
+      p0: fallbackBlob,
+    }),
+  );
+  expect(await reads.github.repoIcon?.(REPOSITORY.repositoryId)).toEqual({
+    ok: true,
+    value: { baseSha: BASE, icon: SVG_URI },
+  });
+});
+
+test("field errors other than NOT_FOUND and unavailable base fail as incomplete reads", async () => {
+  using reads = await openReads({ capacity: 8 });
+  const fallbackBlob = {
+    oid: BLOB_OID,
+    byteSize: SVG.length,
+    isBinary: false,
+    isTruncated: false,
+    text: SVG,
+  };
+  // Transient error on config must not bypass override and fall back.
+  reads.answer("JigRepoIcon", () => ({
+    kind: "success",
+    value: {
+      data: {
+        repository: {
+          databaseId: REPO_ID,
+          nameWithOwner: "example-owner/sample",
+          owner: { databaseId: OWNER_ID },
+          defaultBranchRef: { name: "main", target: { oid: BASE } },
+          ref: null,
+          config: null,
+          p0: fallbackBlob,
+        },
+      },
+      errors: [{ path: ["repository", "config"], type: "INTERNAL" }],
+    },
+  }));
+  const configErr = await reads.github.repoIcon?.(REPOSITORY.repositoryId);
+  expect(configErr?.ok).toBe(false);
+
+  // Transient error on p0 must not select p1 or clear an existing icon.
+  reads.answer("JigRepoIcon", () => ({
+    kind: "success",
+    value: {
+      data: {
+        repository: {
+          databaseId: REPO_ID,
+          nameWithOwner: "example-owner/sample",
+          owner: { databaseId: OWNER_ID },
+          defaultBranchRef: { name: "main", target: { oid: BASE } },
+          ref: null,
+          config: null,
+          p0: null,
+          p1: fallbackBlob,
+        },
+      },
+      errors: [{ path: ["repository", "p0"], type: "SERVICE_UNAVAILABLE" }],
+    },
+  }));
+  const pathErr = await reads.github.repoIcon?.(REPOSITORY.repositoryId);
+  expect(pathErr?.ok).toBe(false);
+
+  // NOT_FOUND on config/p0 is allowed and lets p1 match.
+  reads.answer("JigRepoIcon", () => ({
+    kind: "success",
+    value: {
+      data: {
+        repository: {
+          databaseId: REPO_ID,
+          nameWithOwner: "example-owner/sample",
+          owner: { databaseId: OWNER_ID },
+          defaultBranchRef: { name: "main", target: { oid: BASE } },
+          ref: null,
+          config: null,
+          p0: null,
+          p1: fallbackBlob,
+        },
+      },
+      errors: [
+        { path: ["repository", "config"], type: "NOT_FOUND" },
+        { path: ["repository", "p0"], type: "NOT_FOUND" },
+      ],
+    },
+  }));
+  expect(await reads.github.repoIcon?.(REPOSITORY.repositoryId)).toEqual({
+    ok: true,
+    value: { baseSha: BASE, icon: SVG_URI },
+  });
+
+  // Unavailable baseRef fails as incomplete instead of caching baseSha: null.
+  reads.answer("JigRepoIcon", () =>
+    success({
+      repository: {
+        databaseId: REPO_ID,
+        nameWithOwner: "example-owner/sample",
+        owner: { databaseId: OWNER_ID },
+        defaultBranchRef: null,
+        ref: null,
+        config: null,
+        p0: fallbackBlob,
+      },
+    }),
+  );
+  const noBase = await reads.github.repoIcon?.(REPOSITORY.repositoryId);
+  expect(noBase?.ok).toBe(false);
+});
+
+test("RepoIconStore keeps cached icon forever for unchanged baseSha and backs off failed reads without a loop", async () => {
+  let now = 5_000_000;
+  let knownSha = BASE;
+  let shouldFail = false;
+  let calls = 0;
+
+  const store = createRepoIconStore({
+    repositories: [REPOSITORY],
+    nowMs: () => now,
+    reader: {
+      knownBase: () => ({ baseBranch: "main", baseSha: knownSha }),
+      async repoIcon() {
+        calls += 1;
+        if (shouldFail) {
+          return {
+            ok: false,
+            failure: { code: "incomplete-read", holdUntilAtMs: null },
+          };
+        }
+        return { ok: true, value: { baseSha: knownSha, icon: SVG_URI } };
+      },
+    },
+  });
+  const visible = [
+    { repositoryId: REPOSITORY.repositoryId, repoId: "example-owner/sample" },
+  ];
+  const controller = new AbortController();
+
+  await store.lister.list(REPOSITORY.repositoryId, controller.signal);
+  expect(calls).toBe(1);
+
+  // Even 3 hours later, unchanged baseSha makes zero reads.
+  now += 3 * 3_600_000;
+  expect(
+    await store.lister.list(REPOSITORY.repositoryId, controller.signal),
+  ).toEqual({ read: 0, holdUntilAtMs: null });
+  expect(calls).toBe(1);
+
+  // Base moves and read fails without holdUntilAtMs: preserves old icon and backs off.
+  knownSha = SECOND_SHA;
+  shouldFail = true;
+  const failed = await store.lister.list(
+    REPOSITORY.repositoryId,
+    controller.signal,
+  );
+  expect(failed.read).toBe(0);
+  expect(failed.holdUntilAtMs).not.toBeNull();
+  expect((failed.holdUntilAtMs ?? 0) > now).toBe(true);
+  expect(calls).toBe(2);
+  expect(store.iconsFor(visible)).toEqual({ "example-owner/sample": SVG_URI });
+
+  // Immediate re-invocation does not loop against GitHub.
+  now += 60_000;
+  const backedOff = await store.lister.list(
+    REPOSITORY.repositoryId,
+    controller.signal,
+  );
+  expect(backedOff.read).toBe(0);
+  expect(calls).toBe(2);
+});
+
+test("viewer feed bounds total repoIcons payload size with 50 near-64KiB icons and never refuses a page", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const now = 3_000_000;
+  const bigSvg = `<svg xmlns="http://www.w3.org/2000/svg"><!--${"x".repeat(60_000)}--><rect width="1" height="1"/></svg>`;
+  const bigUri = `data:image/svg+xml;base64,${Buffer.from(bigSvg, "utf8").toString("base64")}`;
+  const repos = Array.from({ length: 50 }, (_, index) => ({
+    repositoryId: String(2000 + index),
+    repoId: `example/repo-${String(index).padStart(2, "0")}`,
+  }));
+  const allIcons = Object.fromEntries(
+    repos.map(({ repoId }) => [repoId, bigUri]),
+  );
+  const feed = createRecoveredFeed({
+    storage: hub.hub,
+    repositories: repos,
+    cursorKey: randomBytes(32),
+    recoveryEpoch: 1,
+    now: () => now,
+    repoIcons: (visible) =>
+      Object.fromEntries(
+        visible.flatMap(({ repoId }) =>
+          allIcons[repoId] ? [[repoId, allIcons[repoId]]] : [],
+        ),
+      ),
+  });
+  const browserAccess: ViewerAccess = {
+    instanceId: "inst-1",
+    principalId: "alice",
+    principalKind: "human",
+    audience: "browser",
+    fleetScope: "none",
+    grantRevision: 1,
+    grantExpiresAtMs: now + 3_600_000,
+    scopeDigest: `sha256:${"2".repeat(64)}`,
+    capabilities: ["work.read"],
+    repositories: repos.map(({ repoId }) => repoId),
+    teamIds: [],
+    visibleHostIds: [],
+  };
+
+  const snap = feed.snapshot({ views: ["work"] }, browserAccess);
+  expect(snap?.ok).toBe(true);
+  if (!snap?.ok) throw new Error("snapshot failed");
+  const snapBytes = Buffer.byteLength(JSON.stringify(snap.value), "utf8");
+  expect(snapBytes).toBeLessThan(2_000_000);
+  const includedCount = Object.keys(snap.value.repoIcons ?? {}).length;
+  expect(includedCount).toBeGreaterThan(0);
+  expect(includedCount).toBeLessThan(50);
+
+  // An older dashboard that did not opt in receives no repoIcons at all.
+  const olderSnap = feed.snapshot(
+    { views: ["work"] },
+    browserAccess,
+    undefined,
+    false,
+  );
+  expect(olderSnap?.ok).toBe(true);
+  if (!olderSnap?.ok) throw new Error("older snapshot failed");
+  expect(olderSnap.value.repoIcons).toBeUndefined();
 });

@@ -5,6 +5,9 @@ import { useDocument } from "./dom.ts";
 useDocument();
 
 const SVG_URI = `data:image/svg+xml;base64,${Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>', "utf8").toString("base64")}`;
+const SCRIPT_SVG_URI = `data:image/svg+xml;base64,${Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>', "utf8").toString("base64")}`;
+const EXTERNAL_SVG_URI = `data:image/svg+xml;base64,${Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><image href="https://evil.example/x.png"/></svg>', "utf8").toString("base64")}`;
+const TRUNCATED_PNG_URI = `data:image/png;base64,${Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]).toString("base64")}`;
 
 test("a repository keeps its sign, and others mostly have another", () => {
   const sign = (name: string) => repoIcon(name).innerHTML;
@@ -45,4 +48,27 @@ test("a repository with a validated icon renders an image, and unsafe URIs fall 
   const fallback = repoIcon("example/unsafe", icons);
   expect(fallback.tagName.toLowerCase()).toBe("svg");
   expect(repoIcon("example/other", icons).tagName.toLowerCase()).toBe("svg");
+});
+
+test("app re-validates icon data URIs for scripts, external addresses, truncated PNGs, and falls back on image error", () => {
+  const icons = new Map([
+    ["example/script", SCRIPT_SVG_URI],
+    ["example/external", EXTERNAL_SVG_URI],
+    ["example/truncated", TRUNCATED_PNG_URI],
+    ["example/valid", SVG_URI],
+  ]);
+  expect(repoIcon("example/script", icons).tagName.toLowerCase()).toBe("svg");
+  expect(repoIcon("example/external", icons).tagName.toLowerCase()).toBe("svg");
+  expect(repoIcon("example/truncated", icons).tagName.toLowerCase()).toBe(
+    "svg",
+  );
+
+  // If a decoded <img> still fails to load in the browser, replace with generated badge.
+  const host = document.createElement("div");
+  const img = repoIcon("example/valid", icons);
+  host.append(img);
+  expect(host.querySelector("img.repo-icon")).not.toBeNull();
+  img.dispatchEvent(new Event("error"));
+  expect(host.querySelector("img.repo-icon")).toBeNull();
+  expect(host.querySelector("svg.repo-icon")).not.toBeNull();
 });

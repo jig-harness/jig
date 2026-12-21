@@ -47,6 +47,48 @@ const authorization = (source: SourceName, token: string | undefined) =>
     ? token
     : `Bearer ${token}`;
 
+const SHA_40 = /^[a-f0-9]{40}$/;
+
+function validGithubRepo(
+  source: SourceName,
+  owner: unknown,
+  name: unknown,
+): boolean {
+  return (
+    source === "github" &&
+    typeof owner === "string" &&
+    typeof name === "string" &&
+    /^[a-z0-9][a-z0-9-]*$/i.test(owner) &&
+    /^[a-z0-9._-]+$/i.test(name) &&
+    name !== "." &&
+    name !== ".."
+  );
+}
+
+function githubFileRoute(
+  source: SourceName,
+  operation: string,
+  variables: Fields,
+): string | undefined {
+  const { owner, name, base, head, oid } = variables;
+  if (!validGithubRepo(source, owner, name)) return undefined;
+  if (operation === BLOB_OPERATION) {
+    return typeof oid === "string" && SHA_40.test(oid)
+      ? `git/blobs/${oid}`
+      : undefined;
+  }
+  if (
+    typeof base !== "string" ||
+    typeof head !== "string" ||
+    !SHA_40.test(base) ||
+    !SHA_40.test(head)
+  )
+    return undefined;
+  return operation === TREE_OPERATION
+    ? `git/trees/${head}?recursive=1`
+    : `compare/${base}...${head}?per_page=1`;
+}
+
 export function createGraphqlTransport(options: GraphqlTransportOptions): {
   readonly send: SourceTransport;
   readonly probe: (input: { deadline: Deadline }) => Promise<ProbeSend>;
@@ -109,37 +151,14 @@ export function createGraphqlTransport(options: GraphqlTransportOptions): {
     budgetKey,
     priority,
   }) => {
-    const { owner, name, base, head, oid } = variables;
-    const validRepo =
-      source === "github" &&
-      typeof owner === "string" &&
-      typeof name === "string" &&
-      /^[a-z0-9][a-z0-9-]*$/i.test(owner) &&
-      /^[a-z0-9._-]+$/i.test(name) &&
-      name !== "." &&
-      name !== "..";
-    let route: string | undefined;
-    if (validRepo && operation === BLOB_OPERATION) {
-      if (typeof oid === "string" && /^[a-f0-9]{40}$/.test(oid))
-        route = `git/blobs/${oid}`;
-    } else if (
-      validRepo &&
-      typeof base === "string" &&
-      typeof head === "string" &&
-      /^[a-f0-9]{40}$/.test(base) &&
-      /^[a-f0-9]{40}$/.test(head)
-    ) {
-      route =
-        operation === TREE_OPERATION
-          ? `git/trees/${head}?recursive=1`
-          : `compare/${base}...${head}?per_page=1`;
-    }
+    const route = githubFileRoute(source, operation, variables);
     if (route === undefined) return { kind: "refused", code: "invalid-reply" };
+    const { owner, name } = variables;
     const answer = await sendRead(options, {
       key,
       budgetKey,
       priority,
-      url: `https://api.github.com/repos/${owner}/${name}/${route}`,
+      url: `https://api.github.com/repos/${String(owner)}/${String(name)}/${route}`,
       authorization: authorization(source, token()),
       headers: {},
       deadline,
