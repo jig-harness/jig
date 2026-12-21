@@ -100,8 +100,13 @@ test("one command binds a repository without a registry, a restart keeps it, and
       expect(await bindSource(["bind", "example-owner/unknown"], 1)).toBe(
         "not-found: the configuration names no such repository or team",
       );
+      // A backup from before the first binding: the log still has it.
+      run("backup", overrides, undefined, [backup]);
       const bound = { source: REPO, state: "served", authorityGeneration: 1 };
-      expect(await bindSource(["bind", REPO])).toEqual(bound);
+      expect(await bindSource(["bind", REPO])).toEqual({
+        ...bound,
+        note: expect.stringContaining("that this Hub's token cannot see"),
+      });
       // A second command changes nothing.
       expect(await bindSource(["bind", REPO])).toEqual(bound);
       expect(await bindSource(["bind", TEAM])).toMatchObject({
@@ -125,7 +130,10 @@ test("one command binds a repository without a registry, a restart keeps it, and
       ).toMatchObject({ hostId });
       // Work is open, so the binding stays.
       expect(await bindSource(["remove", REPO], 1)).toStartWith("work-open: ");
-      run("backup", overrides, undefined, [backup]);
+      for (const wrong of [["bind"], ["confirm"], ["list", REPO]])
+        expect(await bindSource(wrong, 1)).toContain(
+          "expected bind-source <configuration> list",
+        );
     }, start);
 
     // A restart needs no command, and no request for a registry.
@@ -148,7 +156,10 @@ test("one command binds a repository without a registry, a restart keeps it, and
       rmSync(databasePath + suffix, { force: true });
     copyFileSync(backup, databasePath);
     // GitHub is not needed: the store itself says who holds the sources.
-    apis.state.rest = () => new Response("unavailable", { status: 503 });
+    apis.state.rest = () => {
+      looked += 1;
+      return new Response("unavailable", { status: 503 });
+    };
     const restored = await runBeside("restore", start);
     expectSpawnExit(restored, 0, "restore");
     expect(JSON.parse(restored.stdout)).toMatchObject({
@@ -239,8 +250,14 @@ test("a registry that is named, or that the owner keeps, is never passed over fo
       // One that cannot be read might be there.
       apis.state.rest = () => Response.json({}, { status: 403 });
       expect(await bind(1)).toStartWith("registry-unread: ");
+      // This run saw one, so it did not become no registry at all.
       apis.state.rest = absent;
-      expect(await bind()).toMatchObject({ state: "served" });
+      expect(await bind(1)).toStartWith("registry-unread: ");
+    }, withSources(alone));
+    await serve(async ({ host }) => {
+      expect(
+        await enrollment(host).administer(["bind-source", "bind", REPO]),
+      ).toMatchObject({ state: "served" });
     }, withSources(alone));
 
     // The store holds a binding now. The registry decides all the same.

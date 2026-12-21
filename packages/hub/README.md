@@ -1526,8 +1526,8 @@ The Hub reads the source within half a minute, without a restart. A second
 the binding is in the `hub` or in a `registry`.
 
 `bind-source hub.json remove example-owner/sample` ends a binding. It is refused
-as `work-open` while an offer, an attempt or an unsettled effect of the source is
-open.
+as `work-open` while an offer, an attempt, an unsettled effect or a dashboard
+merge of the source is open. No offer is made after it.
 
 **What this does not protect against.** The record is inside the Hub, so nothing
 outside stops a second Hub that somebody also binds to the repository. The two
@@ -1538,8 +1538,9 @@ it enforced from outside, use a registry.
 Before the first `bind` for a GitHub owner, the Hub asks GitHub once whether the
 owner keeps a registry named `.jig-hub-authority`. If so, or if GitHub gives no
 clear answer, `bind` is refused and changes nothing. GitHub also says "not found"
-about a private repository that the token may not see. If your organization keeps
-registries, ask before you bind.
+about a private repository that the token may not see, so the first `bind` says so
+in its `note`. If the owner has a registry, name it in `registries`: it then
+decides instead of the binding you made.
 
 ### Tighten security later
 

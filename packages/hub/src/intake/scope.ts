@@ -1,6 +1,7 @@
 // Scope: whether this Hub instance may take in facts about a source, answered
 // from the verified source bindings (OP-ID-11) and nothing else.
 import { isRefusal } from "../core/source-bindings/refusals.ts";
+import type { VerifiedBinding } from "../core/source-bindings/binding.ts";
 import type { ModeRecord } from "../core/source-bindings/mode-record.ts";
 import { NO_REGISTRY } from "../core/source-bindings/registry-location.ts";
 import type { SourceBindings } from "../core/source-bindings/service.ts";
@@ -10,11 +11,19 @@ import {
 } from "../core/source-bindings/subjects.ts";
 import { refusalCause } from "./defect.ts";
 
+/** Where the answer is written: a registry, or this Hub's own store. Nobody has
+ * written one for a source that is outside without a place. */
+export type BindingPlace = "registry" | "hub";
+
 export type ScopeAnswer =
   /** This instance holds the source at this authority generation. */
-  | { readonly kind: "served"; readonly authorityGeneration: number }
+  | {
+      readonly kind: "served";
+      readonly authorityGeneration: number;
+      readonly bindings?: BindingPlace;
+    }
   /** A verified answer says it does not. */
-  | { readonly kind: "outside" }
+  | { readonly kind: "outside"; readonly bindings?: BindingPlace }
   /** The binding could not be verified now, so nothing may be concluded. */
   | { readonly kind: "unavailable"; readonly cause: string };
 
@@ -28,6 +37,26 @@ const OUTSIDE = { kind: "outside" } as const satisfies ScopeAnswer;
 
 const unavailable = (cause: string) =>
   ({ kind: "unavailable", cause }) as const satisfies ScopeAnswer;
+
+/** What one record says of its source. Only a managed binding pinned to this
+ * instance serves it. */
+const answerOf = (
+  record:
+    | Pick<VerifiedBinding, "mode" | "authorityGeneration">
+    | Pick<ModeRecord, "mode" | "authorityGeneration" | "pinnedInstanceId">
+    | undefined,
+  instanceId: string,
+  bindings: BindingPlace,
+): ScopeAnswer =>
+  record?.mode === "managed" &&
+  "pinnedInstanceId" in record &&
+  record.pinnedInstanceId === instanceId
+    ? {
+        kind: "served",
+        authorityGeneration: record.authorityGeneration,
+        bindings,
+      }
+    : { kind: "outside", bindings };
 
 export interface BindingScopeOptions {
   readonly registries: readonly Pick<SourceBindings, "covers" | "verify">[];
@@ -54,9 +83,7 @@ async function verify(
     return binding.reason.startsWith(NO_REGISTRY)
       ? OUTSIDE
       : unavailable(refusalCause(binding.code, binding.reason));
-  return binding.mode === "managed" && binding.pinnedInstanceId === instanceId
-    ? { kind: "served", authorityGeneration: binding.authorityGeneration }
-    : OUTSIDE;
+  return answerOf(binding, instanceId, "registry");
 }
 
 /** What the Hub's own store says of a source: undefined when a registry has to
@@ -89,13 +116,7 @@ export function createStoreScope({
       const own = stored(subject);
       if (!own) return await registry.check(subject);
       if (!own.confirmed) return unavailable(UNCONFIRMED);
-      return own.record?.mode === "managed" &&
-        own.record.pinnedInstanceId === instanceId
-        ? {
-            kind: "served",
-            authorityGeneration: own.record.authorityGeneration,
-          }
-        : OUTSIDE;
+      return answerOf(own.record, instanceId, "hub");
     },
   };
 }

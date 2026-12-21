@@ -28,8 +28,10 @@ import {
   latestEvent,
   latestEvents,
 } from "./enrollment-records.ts";
+import { inFlight } from "./merge-branch.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import { canonicalJson, decidedNow } from "./records.ts";
+import type { ExclusiveTarget } from "./work.ts";
 
 const BINDING = "source-binding";
 const OWNER = "source-owner";
@@ -74,6 +76,10 @@ const ownerOf = (subject: SourceSubject): string =>
       : [subject.kind, subject.trackerInstanceId],
   );
 
+/** The ID that work and grants name the source by. */
+const idOf = (subject: SourceSubject): string =>
+  subject.kind === "repository" ? subject.repoId : subject.trackerNamespace;
+
 const readOwner = (db: Queries, owner: string) =>
   latestEvent<StoredOwner>(db, OWNER, owner);
 
@@ -92,9 +98,39 @@ const recordDigest = (record: ModeRecord): string =>
 const inEpoch = (stored: StoredOwner | undefined, epoch: number): boolean =>
   stored?.recoveryEpoch === epoch;
 
-/** Whether a repository that this store bound may start nothing now: its
- * binding was removed, or its owner is not confirmed since a restore. One that
- * the store never bound, or whose binding a registry holds, is not judged. */
+/** Whether one of these repositories or teams may start nothing now, because
+ * this store says so: its binding was removed, or its owner is not confirmed
+ * since a restore. One that the store never bound is not judged. */
+function heldBack(db: Queries, ids: readonly string[], epoch: number) {
+  return latestEvents<StoredBinding>(db, BINDING).some(
+    ({ subject, record }) =>
+      ids.includes(idOf(subject)) &&
+      (!isBound(record) ||
+        !inEpoch(readOwner(db, ownerOf(subject))?.record, epoch)),
+  );
+}
+
+export type HeldSources = (db: Queries, ids: readonly string[]) => boolean;
+
+/** The repositories and teams that work on these targets concerns. */
+export const sourceIds = (targets: readonly ExclusiveTarget[]) =>
+  targets.map((target) =>
+    target.kind === "branch" ? target.repositoryId : target.workspaceId,
+  );
+
+/** Whether an offer for these repositories and teams has to wait. The caller asks inside the
+ * decision that records the offer, because a source can be removed after it
+ * was found bound. A source with a named registry is not judged here. */
+export const heldSources =
+  (epoch: number, registrySources: readonly string[] = []): HeldSources =>
+  (db, ids) =>
+    heldBack(
+      db,
+      ids.filter((id) => !registrySources.includes(id)),
+      epoch,
+    );
+
+/** The same of a repository whose pull request the dashboard would merge. */
 export function repositoryPaused(
   db: Queries,
   repositories: readonly {
@@ -110,25 +146,21 @@ export function repositoryPaused(
     )
   )
     return false;
-  return latestEvents<StoredBinding>(db, BINDING).some(
-    ({ subject, record }) =>
-      subject.kind === "repository" &&
-      subject.repoId === repositoryId &&
-      (!isBound(record) ||
-        !inEpoch(readOwner(db, ownerOf(subject))?.record, epoch)),
-  );
+  return heldBack(db, [repositoryId], epoch);
 }
 
-/** Whether an offer, an attempt or an unsettled effect of the source is still
- * open. An attempt keeps its targets until its last effect settles. */
+/** Whether an offer, an attempt, an unsettled effect or a merge of the source is
+ * still open. An attempt keeps its targets until its last effect settles, and a
+ * merge that was handed over stays open until its outcome is known. */
 function hasOpenWork(
   db: Queries,
   subject: SourceSubject,
   nowMs: number,
+  epoch: number,
 ): boolean {
-  const id =
-    subject.kind === "repository" ? subject.repoId : subject.trackerNamespace;
+  const id = idOf(subject);
   /** A branch names its repository second, an assignment its workspace first. */
+  const pulls = `pull:${subject.kind === "repository" ? subject.forgeId : ""}:${id}:`;
   const names = (
     kind: string,
     target: string,
@@ -143,6 +175,9 @@ function hasOpenWork(
       SELECT 1 FROM offer, json_each(offer.payload,'$.targets') AS target
         WHERE offer.p='work' AND offer.status='pending' AND offer.expires_ms>${nowMs}
           AND ${names("json_extract(target.value,'$.kind')", "json_extract(target.value,'$.id')")}
+      UNION ALL
+      SELECT 1 FROM merge_wish
+        WHERE p='work' AND substr(pull_id,1,${pulls.length})=${pulls} AND ${inFlight(nowMs, epoch)}
       LIMIT 1`,
   );
 }
@@ -192,7 +227,7 @@ export function sourceBindingOperations(
     db: Queries,
     { subject, actor }: SourceBindingChange,
     nowMs: number,
-    fields: Parameters<typeof nextRecord>[2],
+    fieldsAt: (atMs: number) => Parameters<typeof nextRecord>[2],
   ) {
     const latest = readBinding(db, subject) ?? null;
     // The clock may have gone back since the last version, which stays first.
@@ -204,7 +239,7 @@ export function sourceBindingOperations(
         recordDigest: latest && recordDigest(latest),
       },
       atMs,
-      fields,
+      fieldsAt(atMs),
     );
     insertEvent(
       db,
@@ -228,10 +263,10 @@ export function sourceBindingOperations(
         if (isBound(readBinding(db, subject))) return unchanged;
         const { nowMs } = decidedNow({ nowMs: 0 }, now);
         if (!owner) keepOwner(db, subject, actor, nowMs);
-        keepBinding(db, input, nowMs, {
+        keepBinding(db, input, nowMs, () => ({
           mode: "managed",
           pinnedInstanceId: instanceId,
-        });
+        }));
         return changed;
       });
     },
@@ -241,13 +276,13 @@ export function sourceBindingOperations(
       return mutate("directory", ["work"], (db) => {
         if (!isBound(readBinding(db, subject))) return refuse("not-found");
         const { nowMs } = decidedNow({ nowMs: 0 }, now);
-        if (hasOpenWork(db, subject, nowMs))
+        if (hasOpenWork(db, subject, nowMs, epoch))
           return refuse("exclusive-target-conflict");
-        keepBinding(db, input, nowMs, {
+        keepBinding(db, input, nowMs, (drainedAtMs) => ({
           mode: "unmanaged",
           pinnedInstanceId: null,
-          drainedRemoval: { authorizedBy: actor, drainedAtMs: nowMs },
-        });
+          drainedRemoval: { authorizedBy: actor, drainedAtMs },
+        }));
         return changed;
       });
     },

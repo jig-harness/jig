@@ -151,9 +151,9 @@ Detailed specifications for Boundaries 1, 2 and 3. See
 
 - **Disposition / Scope:** `new` · `cutover`
 - **Owner:** `dispatcher` / `harness` / `hub`
-- **Sender → Recipient / Audience:** Every publication entry point (hub, dispatcher, standalone local harness) → Owner-controlled forge/tracker mode registry · `outbound`
+- **Sender → Recipient / Audience:** Every publication entry point (hub, dispatcher, standalone local harness) → Owner-controlled forge/tracker mode registry · `outbound`; or the hub → its own store, with no request
 - **Hub instance / Subject:** Stable `(forgeId, repoId)` or `(trackerInstanceId, trackerNamespace, itemId)`
-- **Permission:** Read access to the organization's trusted forge/tracker mode registry
+- **Permission:** For a source that a registry binds, read access to that registry. For one that the hub's own store binds, none outside the hub: only the hub reads its store
 - **Where the answer is:** One place per source. A registry that the operator's
   configuration names for the owner always decides alone, and a missing or
   unreadable one fails closed. Without such an entry the hub's own store decides

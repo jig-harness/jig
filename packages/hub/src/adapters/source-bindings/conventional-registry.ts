@@ -88,14 +88,11 @@ async function discover({
   return { location, repositoryId: String(found.id), rulesetAttestations: [] };
 }
 
-/** Whether the owner keeps a registry by the convention, asked now. A refusal
- * leaves that open. */
-export async function keepsRegistry(
-  options: Omit<ConventionalRegistryOptions, "checkpointKeys">,
-): Promise<boolean | Refusal> {
-  const found = await discover(options);
-  if (!isRefusal(found)) return true;
-  return found.reason.startsWith(NO_REGISTRY) ? false : found;
+export interface ConventionalRegistry
+  extends Pick<SourceBindings, "covers" | "verify"> {
+  /** Whether GitHub shows one now. A refusal leaves that open, also for one
+   * that this Hub verified before and cannot see any more. */
+  shown(): Promise<boolean | Refusal>;
 }
 
 const sameRegistry = (one: Registry, other: Registry) =>
@@ -109,7 +106,7 @@ const sameRegistry = (one: Registry, other: Registry) =>
  * none of that history, so it is refused until the Hub starts again. */
 export function conventionalBindings(
   options: ConventionalRegistryOptions,
-): Pick<SourceBindings, "covers" | "verify"> {
+): ConventionalRegistry {
   const { api, nowMs, checkpointKeys } = options;
   let known: { registry: Registry; service: SourceBindings } | undefined;
   let discovery: Promise<SourceBindings | Refusal> | undefined;
@@ -144,6 +141,11 @@ export function conventionalBindings(
       subject.kind === "repository" &&
       subject.forgeId === FORGE_ID &&
       subject.ownerId === options.ownerId,
+    async shown() {
+      const found = await find();
+      if (!isRefusal(found)) return true;
+      return found.reason.startsWith(NO_REGISTRY) ? false : found;
+    },
     async verify(subject) {
       const age = nowMs() - foundAtMs;
       if (discovery === undefined || age < 0 || age >= DISCOVERED_FOR_MS) {

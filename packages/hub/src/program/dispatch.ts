@@ -55,6 +55,7 @@ const REASONS = {
   "already-published": "an attempt has published a pull request for this issue",
   "attempts-exhausted": "the issue has no attempts remaining",
   "stale-evidence": "the issue keeps changing; try again",
+  "recovery-paused": "the repository's binding ended meanwhile",
 } as const;
 
 function refused(code: string): RefusedCommand {
@@ -117,7 +118,9 @@ async function boundRepository(
   if (answer.kind === "outside")
     throw new RefusedCommand(
       "not-bound",
-      `the repository is not bound to this Hub. ${bindHint(repo)}`,
+      answer.bindings === "registry"
+        ? "the registry of its owner does not bind the repository to this Hub"
+        : `the repository is not bound to this Hub. ${bindHint(repo)}`,
     );
   if (answer.kind === "unavailable" && answer.cause === UNCONFIRMED)
     throw new RefusedCommand(

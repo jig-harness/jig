@@ -127,10 +127,15 @@ const messages: Record<
   },
   "bind-source": {
     takes: [1, 2],
-    message: (_values, [verb, target]) => ({
-      command: `bind-source-${verb}`,
-      target,
-    }),
+    message(_values, [verb = "", target]) {
+      if ((verb === "list") !== (target === undefined))
+        throw new Refusal(
+          "invalid-configuration",
+          undefined,
+          "expected bind-source <configuration> list, or bind or remove with a repository or team, or confirm with an owner",
+        );
+      return { command: `bind-source-${verb}`, target };
+    },
   },
   "resolve-effect": {
     takes: [0, 1],
