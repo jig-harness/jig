@@ -6,7 +6,7 @@
 	clip-path: inset(50%);
 }
 .merge-demo,
-.merge-demo label,
+.merge-scenario,
 .merge-status strong,
 .switch,
 .preview-link,
@@ -24,7 +24,7 @@
 	font-size: 12px;
 	margin: 6px 0 14px;
 }
-.merge-demo select {
+.merge-demo button.pick {
 	padding: 6px;
 	color: var(--text);
 }
@@ -243,16 +243,17 @@ html:has(dialog[open]) {
 	.mg .mg-id .record-id {
 		min-height: 32px;
 	}
-	.merge-demo select,
+	.merge-demo button.pick,
 	.preview-link {
 		min-height: 44px;
 	}
-	.merge-demo label {
+	.merge-scenario {
 		gap: 4px;
 	}
-	.merge-demo select {
+	.merge-demo button.pick {
 		max-width: 132px;
-		padding: 4px 2px;
+		padding: 4px 8px;
+		gap: 4px;
 	}
 	.merge-demo {
 		gap: 6px;
@@ -273,6 +274,7 @@ html:has(dialog[open]) {
 @media (max-width: 650px) {
 	.mg .mg-item {
 		grid-template-columns: 34px 1fr auto;
+		grid-template-areas: "rank change change" "priority priority priority" "holds holds lines";
 	}
 	.mg .mg-state {
 		grid-area: priority;
@@ -290,10 +292,10 @@ html:has(dialog[open]) {
 	.tracking .mg-state {
 		margin: 0;
 	}
-	.merge-demo label svg {
+	.merge-scenario > svg {
 		display: none;
 	}
-	.merge-demo select {
+	.merge-demo button.pick {
 		max-width: 132px;
 	}
 	.merge-demo {
@@ -351,4 +353,18 @@ html:has(dialog[open]) {
 	.merge-control[data-active] .merge-status {
 		min-height: 115px;
 	}
+}
+.open-merge {display:none}
+.relay-path {margin:14px 0;padding:12px;background:var(--panel2);border-radius:10px}
+.relay-path > div {display:flex;align-items:center;gap:6px;color:var(--mint);font-size:13px;font-weight:650}
+.merge-dialog .relay-path p {font-size:13px;margin:6px 0 0;color:var(--text)}
+.merge-dialog {max-height:calc(100dvh - 32px)}
+.merge-dialog .confirm-body {overflow:auto;overflow-wrap:anywhere;min-height:0}
+.merge-dialog footer {flex:none}
+@media (max-width:965px) {
+  .mg-target .open-merge {display:flex;gap:4px;align-items:center;font-size:13px;color:var(--mint);margin-top:5px}
+  .merge-control > .btn.primary {width:100%}
+}
+@media (max-width:360px) {
+  .merge-dialog footer .btn {padding:8px 10px;font-size:13px}
 }

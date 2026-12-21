@@ -101,3 +101,17 @@ export function checkBase(
     eventBase(env) ?? eventDefault(env) ?? defaultBranch(root, hosting);
   return name === null ? null : remoteRef(root, name);
 }
+
+/**
+ * The hosting service's default branch as a revision, where releases are made:
+ * the one the CI event names, else the clone's `origin/HEAD`. A branch checked
+ * against another base may have merged it, with the releases it holds. Like
+ * the base, it is never `repository.base_branch`. Null when neither answers.
+ */
+export function releaseRef(
+  root: string,
+  env: Env = process.env,
+): string | null {
+  const name = eventDefault(env) ?? defaultBranch(root, null);
+  return name === null ? null : remoteRef(root, name);
+}
