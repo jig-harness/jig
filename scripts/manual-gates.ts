@@ -76,15 +76,13 @@ function manualSelection(
   // Each executable file is judged by the areas its own paths match, the
   // same direct ownership the untested-file rule reads: a generator's source
   // seeds its area for the generator's check, not as the file's test owner.
+  // An executable with no direct owner also needs the full run.
   const documentationOnly = (file: string) => {
     const owners = areasOf(file.replaceAll("\\", "/"), doc);
-    return (
-      owners.length > 0 &&
-      owners.every((id) => {
-        const area = doc.areas[id];
-        return area !== undefined && profileOf(area, doc) === "docs";
-      })
-    );
+    return owners.every((id) => {
+      const area = doc.areas[id];
+      return area !== undefined && profileOf(area, doc) === "docs";
+    });
   };
   if (
     files.some(
