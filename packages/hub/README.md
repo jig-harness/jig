@@ -1614,6 +1614,28 @@ the Hub reads only the other.
   restart or a restore does not start the hour again. After a jump of the clock
   the next hour starts only when its time can be trusted. Allow for the hourly
   scan, which reads each open pull request of a GitHub repository.
+  The 90-second pull poll reads up to eight managed pulls per GitHub query
+  for each repository. It sends another two requests for each new head/base
+  pair to verify its changed files, and two more when a changed file may be
+  exempt from the protected paths. It then reuses that verified comparison while
+  the two commits and the protected paths match. When a query for several pulls is refused or takes too
+  long, each of them is read alone. A stand-in with 40 unchanged open pulls in one
+  repository takes 280 requests in its first hour, including the cold
+  comparisons, and 200 in a warm hour. The previous poll needed 4,800. Allow
+  extra requests for scans, longer review histories, new commits, deliveries,
+  issue listings and publication.
+- **Choosing the GitHub allowance.** Start with `github.callsPerHour: 1200`
+  for a Hub serving 40 managed pulls. Inspect the authenticated REST and
+  GraphQL response headers with the **installation credential used by the
+  Hub**. `X-RateLimit-Limit` is the allowance for that installation and
+  resource, `X-RateLimit-Remaining` is what is left in the current window, and
+  `X-RateLimit-Reset` is its end. Compare those figures against peak traffic
+  from everything using the installation, including the registry and
+  publisher. GraphQL uses points, which can exceed one per Hub request:
+  a query for eight pulls takes about nine.
+  [GitHub describes how to read these headers](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api#checking-the-status-of-your-rate-limit).
+  The Hub writes `hub.source-budget-exhausted` once per spent source and
+  budget window with its next retry time in `retryAtMs`.
 - **`app`** enables GitHub delivery repair for one configured repository.
   Set `sources.github.app.id` to the App ID as a string and
   `sources.github.app.privateKeyFile` to the absolute path of the private
@@ -2821,7 +2843,9 @@ their own bounds: 96 in total and 8 for one viewer. The other 32 slots serve
 every other request, operator requests included. A viewer's own reads and
 operator requests share its 24. A viewer over its share gets `rate-limited`,
 and a request that finds the shared slots taken gets `hub-busy`. Both carry
-a `retryMs` of 2,000, and neither counts toward the viewer's 240. A slot is
+a `retryMs` of 2,000, and neither counts toward the viewer's 240. A viewer
+over its 240 gets `rate-limited` with a `retryMs` of the time left in its
+minute, up to 60,000. A slot is
 freed only when the request's work settles, which can be after its response.
 
 Use `createRecoveredViewerWorkStore` with the storage that

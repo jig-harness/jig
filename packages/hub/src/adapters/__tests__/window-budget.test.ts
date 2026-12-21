@@ -71,3 +71,31 @@ test("a request settles in the hour it was reserved in", async () => {
     failure: { code: "reservation-unknown" },
   });
 });
+
+test("reports each spent source once with its next hour", async () => {
+  const { clock, trust } = createHarness();
+  const waits: unknown[] = [];
+  const budget = createWindowBudget({
+    clock,
+    trust,
+    perHour: { "github-reads": 1 },
+    onExhausted: (wait) => waits.push(wait),
+  });
+  const firstReset = (Math.floor(clock.wallMs() / HOUR_MS) + 1) * HOUR_MS;
+  for (let hour = 0; hour < 2; hour++) {
+    for (let call = 0; call < 4; call++) {
+      const result = await budget.reserve({
+        key: "github-reads",
+        kind: "call",
+        cost: 1,
+        requestId: `read-${hour}-${call}`,
+      });
+      expect(result.ok).toBe(call === 0);
+    }
+    await clock.advance(HOUR_MS);
+  }
+  expect(waits).toEqual([
+    { source: "github-reads", retryAtMs: firstReset },
+    { source: "github-reads", retryAtMs: firstReset + HOUR_MS },
+  ]);
+});

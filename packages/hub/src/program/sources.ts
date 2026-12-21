@@ -19,7 +19,10 @@ import {
   type RecoveredOutboundOptions,
   recoveredBlocks,
 } from "../adapters/recovered-outbound.ts";
-import { createWindowBudget } from "../adapters/window-budget.ts";
+import {
+  type BudgetWait,
+  createWindowBudget,
+} from "../adapters/window-budget.ts";
 import { createRegistry } from "../core/breaker-registry.ts";
 import {
   createTimeTrust,
@@ -91,6 +94,7 @@ export interface SourceIntakeOptions {
   readonly clock: HubClock;
   readonly fetch: Fetch;
   readonly onDefect: (defect: IntakeDefect) => void;
+  readonly onBudgetExhausted?: (wait: BudgetWait) => void;
 }
 
 export interface SourceIntake {
@@ -146,7 +150,8 @@ export function governance({
   config,
   clock,
   kept,
-}: Pick<SourceIntakeOptions, "config" | "clock"> & {
+  onBudgetExhausted,
+}: Pick<SourceIntakeOptions, "config" | "clock" | "onBudgetExhausted"> & {
   readonly kept?: Pick<RecoveredOutboundOptions, "storage" | "onFault">;
 }): GovernedDependencies {
   const entry = (key: string, destination: string) => ({
@@ -177,6 +182,7 @@ export function governance({
       : createMemoryBreakerStore({ recoveryEpoch: 0 }),
     budget: createWindowBudget({
       ...(outbound ? { grant: recoveredBlocks(outbound) } : {}),
+      ...(onBudgetExhausted ? { onExhausted: onBudgetExhausted } : {}),
       clock,
       trust,
       perHour: {
@@ -333,8 +339,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
   const { config, secrets, instanceId, storage, clock, onDefect } = options;
   const nowMs = clock.wallMs;
   const governed = governance({
-    config,
-    clock,
+    ...options,
     kept: {
       storage,
       onFault: (key, code) =>
@@ -479,9 +484,11 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
 
   const pulls =
     github &&
+    githubReader &&
     createPullLister({
       ...notice,
       refresher,
+      reader: githubReader,
       targets(repositoryId) {
         const repository = github.repositories.find(
           (repo) => repo.repositoryId === repositoryId,
