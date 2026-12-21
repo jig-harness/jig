@@ -205,8 +205,10 @@ function saveStored(
     }
     writePrivate(file, JSON.stringify({ schema: SCHEMA, accounts }));
   } catch (error) {
-    if (!fileError(error)) throw error;
-    log?.("account-budgets-not-saved", { reason: error.message });
+    // The readings are shown, never obeyed: a launch goes on without them.
+    log?.("account-budgets-not-saved", {
+      reason: error instanceof Error ? error.message : String(error),
+    });
   }
 }
 

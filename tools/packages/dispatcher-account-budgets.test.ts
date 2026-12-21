@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { afterAll, expect, test } from "bun:test";
 import {
   chmodSync,
@@ -658,4 +659,35 @@ test("changing unitSignIn CODEX_HOME across restart isolates persisted budgets",
     readAtMs: null,
     windows: [],
   });
+});
+
+test("a budget file that cannot be saved never stops a launch", async () => {
+  const dir = join(scratch, "save-held");
+  const codexHome = join(dir, "codex");
+  mkdirSync(codexHome, { recursive: true, mode: 0o700 });
+  const nowMs = 1_766_395_000_000;
+  const runner = baseRunner({ name: "Codex Held", signIn: codexHome });
+  const logs: string[] = [];
+  const runners = openRunners({
+    config: {
+      state: dir,
+      instance: "host-held",
+      harness: writeHarness(
+        "held-ok",
+        `printf '{"schema":"jig-runner-limits/v1","state":"ok","resetsAtMs":null,"reason":"ok","windows":[{"name":"short","usedPercent":12,"resetsAtMs":${nowMs + 3_600_000}}]}\\n'`,
+      ),
+      runners: [runner],
+    },
+    unitSignIn: {},
+    clock: { now: () => nowMs, sleep: () => Promise.resolve() },
+    log: (event) => logs.push(event),
+    changed: () => undefined,
+  });
+  using lock = new Database(join(dir, "host-held.account-budgets.json.lock"));
+  lock.run("BEGIN EXCLUSIVE");
+  expect(
+    await runners.ready(runner, new AbortController().signal),
+  ).toBeDefined();
+  expect(logs).toContain("account-budgets-not-saved");
+  expect(runners.accountBudgets()[0]?.windows[0]?.usedPercent).toBe(12);
 });
