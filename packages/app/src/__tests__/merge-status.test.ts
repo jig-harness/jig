@@ -58,3 +58,10 @@ test("the Hub's own waits come before the host's reason", () => {
     status(pressed({ reason: "rules-blocked", host: "builder" }, ["checks"])),
   ).toEqual(["In line", "Requested by octo. Waiting for checks to finish."]);
 });
+
+test("a reservation that ran out with a host's reason is held up, not sending", () => {
+  const item = pressed({ reason: "draft", host: "builder" });
+  const wish = { ...item.wish, stage: "sending" } as MergeControl["wish"];
+  expect(status({ ...item, ...(wish ? { wish } : {}) })[0]).toBe("Held up");
+  expect(status(pressed())[0]).toBe("In line");
+});

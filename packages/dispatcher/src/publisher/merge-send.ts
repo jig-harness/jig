@@ -123,10 +123,12 @@ function remember(said: Map<string, string>, key: string, value: string) {
   if (oldest !== undefined) said.delete(oldest);
 }
 
-/** Tells the Hub why a merge waits once for each new reason. An older Hub
+/** Tells the Hub why a merge waits once for each new reason. A reservation
+ * drops the Hub's reason, so it is told again after one. An older Hub
  * refuses the step; its page then says only that the merge is in line. */
-function waitTeller(told: Map<string, string>, ask: Ask): Ask {
+export function waitTeller(told: Map<string, string>, ask: Ask): Ask {
   return async (payload, requestSignal) => {
+    if (payload.step === "reserve") told.delete(payload.requestId);
     if (payload.step !== "waiting") return ask(payload, requestSignal);
     if (told.get(payload.requestId) === payload.reason) return { step: "idle" };
     const reply = await ask(payload, requestSignal);
@@ -391,8 +393,14 @@ export async function sendMergeTick(
       code: read.code,
       ...(read.reason ? { reason: read.reason } : {}),
     });
+    // The merge waits either way; an older Hub refuses the step.
     await ask({ step: "waiting", requestId, reason: read.code }).catch(
-      () => undefined,
+      (error: unknown) =>
+        log("merge-wait-untold", {
+          ...named(target),
+          code: read.code,
+          error: error instanceof Error ? error.message : String(error),
+        }),
     );
     return;
   }

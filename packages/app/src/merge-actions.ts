@@ -82,6 +82,9 @@ function activeStatus(
 ): [string, string] | undefined {
   if (wish.stage === "ended") return undefined;
   const standing = wish.mode === "when-ready";
+  // The Hub drops a host's reason at each reservation, so a sending wish
+  // with one has a reservation that ran out: it waits again.
+  const held = !waitsFor.length && wish.waitReason;
   const by = standing
     ? `Switched on by ${wish.askedBy} until ${wishDeadline.format(wish.endsAtMs)}.`
     : `Requested by ${wish.askedBy}.`;
@@ -104,6 +107,7 @@ function activeStatus(
         "GitHub’s answer does not match this request. A person must check it on GitHub.",
       ];
     case "sending":
+      if (held) return ["Held up", `${by} ${hostWaitText(held)}`];
       return [
         stages.sending,
         `${by} ${wish.headSha.slice(0, 7)} is about to be sent.`,
@@ -112,8 +116,8 @@ function activeStatus(
       return [stages.checking, `${by} An agent is checking this commit.`];
     case "waiting":
       // The Hub's own waits come first: until they clear, no host is asked.
-      return !waitsFor.length && wish.waitReason
-        ? ["Held up", `${by} ${hostWaitText(wish.waitReason)}`]
+      return held
+        ? ["Held up", `${by} ${hostWaitText(held)}`]
         : [
             standing ? "Auto-merge on" : stages.waiting,
             `${by} ${waiting(waitsFor)}`,

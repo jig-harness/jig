@@ -59,7 +59,7 @@ type Inspection =
 
 /** Why a publisher leaves a merge waiting. The dashboard has a sentence for
  * each; it names the host for a code it does not know. */
-export type MergeWaitCode =
+type MergeWaitCode =
   | "github-unread"
   | "permission-unread"
   | "rules-unread"

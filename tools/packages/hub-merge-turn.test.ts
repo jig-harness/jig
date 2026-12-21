@@ -5,8 +5,11 @@ import { expect, test } from "bun:test";
 import type {
   PublisherMergeReply,
   PublisherMergeRequest,
-} from "@jig/protocol/contract";
-import { sendMergeTick } from "../../packages/dispatcher/src/publisher/merge-send.ts";
+} from "../../packages/protocol/src/contract/entry.ts";
+import {
+  sendMergeTick,
+  waitTeller,
+} from "../../packages/dispatcher/src/publisher/merge-send.ts";
 import { enrollmentScratch } from "./hub-enrollment-fixture.ts";
 import { openWork } from "./hub-work-fixture.ts";
 import {
@@ -218,9 +221,28 @@ test("a host whose Hub refuses the reason goes on, and the page says In line", a
     return (await signed(payload)).payload as PublisherMergeReply["payload"];
   };
   const signal = new AbortController().signal;
-  await sendMergeTick(forge, older, publisherPoll, signal);
+  const logged: string[] = [];
+  await sendMergeTick(forge, older, publisherPoll, signal, (event) =>
+    logged.push(event),
+  );
   expect(asked).toEqual(["poll", "waiting"]);
+  expect(logged).toEqual(["merge-waiting", "merge-wait-untold"]);
   const [after] = (await show(hub, headers, [pullOf(7)])).items;
   expect(after?.wish).toMatchObject({ stage: "waiting" });
   expect(after?.wish?.waitReason).toBeUndefined();
+});
+
+test("a host tells each new reason once, and again after a reservation", async () => {
+  const asked: string[] = [];
+  const tell = waitTeller(new Map(), async (payload) => {
+    asked.push(payload.step);
+    return { step: "idle" };
+  });
+  const waiting = { step: "waiting", requestId: "r", reason: "draft" } as const;
+  await tell(waiting);
+  await tell(waiting);
+  await tell({ ...waiting, reason: "conflict" });
+  await tell({ step: "reserve", requestId: "r", evidence: EVIDENCE });
+  await tell({ ...waiting, reason: "conflict" });
+  expect(asked).toEqual(["waiting", "waiting", "reserve", "waiting"]);
 });

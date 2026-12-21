@@ -121,7 +121,7 @@ export function refusalText(code: string): string {
 }
 
 /** Why the host that was offered a merge leaves it waiting, and what a person
- * can do. The publisher's `MergeWaitCode` names each. */
+ * can do. The publisher names each with a wait code. */
 const hostWaits: Readonly<Record<string, string>> = {
   "github-unread":
     "The host could not read this pull request on GitHub. It tries again.",
@@ -147,7 +147,7 @@ const hostWaits: Readonly<Record<string, string>> = {
   "method-not-allowed":
     "The repository or a branch rule doesn’t allow the merge method in .config/jig.yaml. Change one of them.",
   "no-method":
-    "This repository allows neither a merge commit nor a squash. Allow one in its settings on GitHub.",
+    "Neither a merge commit nor a squash is allowed here, by the repository’s settings or by a branch rule on GitHub. Allow one of them.",
 };
 
 export function hostWaitText({
