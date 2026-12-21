@@ -9,7 +9,8 @@ import { countedAt, countedSql, newestSql, readEvidence } from "./model.ts";
 import { dayOf, horizons } from "./periods.ts";
 import { changeOf, evidenceChanged, progressOf, trimmedOf } from "./publish.ts";
 import { encodeStats } from "./stats.ts";
-import { dayTotals, storedTotals, totalKey } from "./totals.ts";
+import { type Openings, openingsOf } from "./samples.ts";
+import { mergeTotals, storedTotals, totalKey } from "./totals.ts";
 
 /** Reconcile stored `run` totals in `work` when a launch effect gains start or
  * exit evidence after a terminal result was already recorded. */
@@ -60,6 +61,7 @@ function changedCycleBoundaries(
   tx: Queries,
   partition: string,
   day: number,
+  openings: Openings,
 ): string[] {
   const trimmed = trimmedOf(tx, partition, day);
   const held = new Map(
@@ -69,7 +71,7 @@ function changedCycleBoundaries(
       sql`resolution='day' AND start_ms=${day} AND measure='cycle-time-ms'`,
     ).map((total) => [totalKey(total), total]),
   );
-  const now = dayTotals(tx, partition, day);
+  const now = mergeTotals(tx, partition, day, openings);
   const changed = new Set<string>();
   for (const [key, total] of now)
     if (isCycleChanged(total, held.get(key), trimmed))
@@ -77,6 +79,7 @@ function changedCycleBoundaries(
   for (const [key, prior] of held)
     if (
       prior.withdrawnAtMs == null &&
+      prior.stats.count + prior.stats.missing > 0 &&
       !now.has(key) &&
       !trimmed.has(canonicalJson(["merge", prior.boundary]))
     )
@@ -85,7 +88,8 @@ function changedCycleBoundaries(
 }
 
 /** Reconcile settled `cycle-time-ms` totals in a repository partition when late
- * launch or PR-opening proofs in `work` change what a merge's cycle time is. */
+ * launch or PR-opening proofs in `work` change what a merge's cycle time is. It
+ * reads every kept merge again, so it belongs at the end of a pass. */
 export function reconcileCycleTimes(
   tx: Queries,
   partition: string,
@@ -101,8 +105,9 @@ export function reconcileCycleTimes(
       AND ${countedSql}>=${dailyMs} AND ${countedSql}<${dayMs}`,
   );
   const days = new Set(merges.map((row) => dayOf(countedAt(row))));
+  const openings = openingsOf(tx);
   for (const day of days) {
-    const boundaries = changedCycleBoundaries(tx, partition, day);
+    const boundaries = changedCycleBoundaries(tx, partition, day, openings);
     if (boundaries.length === 0) continue;
     evidenceChanged(
       tx,

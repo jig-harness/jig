@@ -115,14 +115,9 @@ function upkeep(
   purge: RecoveryPurge,
   clock: () => number,
 ) {
-  const publishAndPurge = [
-    publishNextDay,
-    publishNextMonth,
-    reconcileCycleTimes,
-    erasePurged,
-  ];
+  const publishAndPurge = [publishNextDay, publishNextMonth, erasePurged];
   const scanCharges = chargeUpkeep();
-  const expire = [trimEvidence, expireTotals];
+  const expire = [trimEvidence, expireTotals, reconcileCycleTimes];
   return {
     /** The partitions that hold measurements. */
     measuredPartitions: (): string[] =>
