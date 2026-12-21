@@ -106,6 +106,7 @@ function seededRandom(seed: string) {
 export function enrollmentScratch({ realTime = false } = {}) {
   const directory = mkdtempSync(join(tmpdir(), "jig-enrollment-"));
   let nowMs = 1_800_000_000_000;
+  let advancedMs = 0;
   const clock: HostClock = {
     now: realTime ? systemNow : () => nowMs,
     sleep: () => Promise.resolve(),
@@ -113,8 +114,10 @@ export function enrollmentScratch({ realTime = false } = {}) {
   return {
     directory,
     clock,
+    elapsedMs: () => advancedMs,
     advance(ms: number) {
       nowMs += ms;
+      if (ms > 0) advancedMs += ms;
     },
     [Symbol.dispose]: () => rmSync(directory, { recursive: true, force: true }),
   };
@@ -386,14 +389,19 @@ export async function openHub(
     });
     assert(started.ok, JSON.stringify(started));
     const notices = connectors.start();
-    const pushClock = { ...createSystemClock(), wallMs: scratch.clock.now };
+    const sysClock = createSystemClock();
+    const pushClock = {
+      ...sysClock,
+      wallMs: scratch.clock.now,
+      monotonicMs: () => sysClock.monotonicMs() + scratch.elapsedMs(),
+    };
     pushDelivery = startOptionalPushDelivery({
       instanceId,
       dashboardOrigin,
       recoveryEpoch: hub.fence.recoveryEpoch,
       storage: hub,
       repositories,
-      ...(options.sources ? { sources: options.sources } : {}),
+      sources: options.sources,
       clock: pushClock,
       config: options.push,
       defaultCoalesceMs: 20,

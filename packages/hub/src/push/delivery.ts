@@ -25,8 +25,11 @@ import {
   subscriptionLapsed,
 } from "./store.ts";
 import {
+  buildTokenAlarmRows,
   canSeeTokenAlarm,
-  collectTokenAlarmPending,
+  isTokenAlarmCurrent,
+  ownerAlarmStates,
+  ownerIdOfTokenWork,
   ownerReposMap,
 } from "./token-alarms.ts";
 import type { PushSendOutcome, PushTransport } from "./transport.ts";
@@ -285,7 +288,12 @@ function revalidatePendingItem(
 ): PushCandidateEvent | undefined {
   if (!sub.eventKinds.includes(item.kind)) return undefined;
   if (item.kind === "token-renewal") {
-    if (!canSeeTokenAlarm(viewer, item.workId, env.ownerRepos))
+    const ownerId = ownerIdOfTokenWork(item.workId);
+    if (
+      !ownerId ||
+      !canSeeTokenAlarm(viewer, item.workId, env.ownerRepos) ||
+      !isTokenAlarmCurrent(env.store.tokenAlarmState(ownerId), item.dedupKey)
+    )
       return undefined;
     return {
       workId: item.workId,
@@ -361,8 +369,14 @@ function authorizeEvent(
   viewer: StoredViewer,
   event: PushCandidateEvent,
 ): boolean {
-  if (event.kind === "token-renewal")
-    return canSeeTokenAlarm(viewer, event.workId, env.ownerRepos);
+  if (event.kind === "token-renewal") {
+    const ownerId = ownerIdOfTokenWork(event.workId);
+    return (
+      ownerId !== undefined &&
+      canSeeTokenAlarm(viewer, event.workId, env.ownerRepos) &&
+      isTokenAlarmCurrent(env.store.tokenAlarmState(ownerId), event.dedupKey)
+    );
+  }
   const currentWork = env.storage.workItem(event.workId, env.allRepositoryIds);
   const currentRepo = currentWork
     ? env.repoNames.get(currentWork.item.repositoryId ?? "")
@@ -681,6 +695,68 @@ export function startPushDelivery(
     if (drained.truncated) dirty = true;
   }
 
+  async function sendBatch(
+    sub: StoredPushSubscription,
+    viewer: StoredViewer,
+    batch: readonly PushCandidateEvent[],
+  ): Promise<boolean> {
+    const built = buildEncryptedPush({
+      instanceId,
+      dashboardOrigin,
+      vapid,
+      store,
+      sub,
+      viewer,
+      events: batch,
+      nowMs: clock.wallMs(),
+    });
+    if (!built) {
+      store.deleteById(sub.subscriptionId);
+      return false;
+    }
+
+    const tracked = inFlight.track(
+      sub.viewer,
+      sub.subscriptionId,
+      stopping.signal,
+    );
+    try {
+      const outcome = await transport.send({
+        endpoint: sub.endpoint,
+        body: built.body,
+        authorization: built.authorization,
+        topic: built.topic,
+        signal: tracked.signal,
+        authorizeBeforeWrite: async () => {
+          if (tracked.signal.aborted || !(await storage.ready())) return false;
+          const freshSub = store.findById(sub.subscriptionId);
+          if (!freshSub || freshSub.version !== sub.version) return false;
+          const freshCheck = checkViewerEligibility(
+            storage,
+            freshSub,
+            frontTermMs,
+            clock.wallMs(),
+          );
+          if (freshCheck.kind !== "ok") return false;
+          return batch.every((event) =>
+            authorizeEvent(env, freshCheck.viewer, event),
+          );
+        },
+      });
+      if (stopping.signal.aborted) return false;
+      settleOutcome({
+        outcome,
+        sub,
+        events: batch,
+        store,
+        nowMs: clock.wallMs(),
+      });
+      return outcome.kind === "delivered" || outcome.kind === "uncertain";
+    } finally {
+      tracked.release();
+    }
+  }
+
   async function deliverOne(subId: string): Promise<void> {
     if (stopping.signal.aborted || !(await storage.ready())) return;
     const sub = store.findById(subId);
@@ -714,60 +790,12 @@ export function startPushDelivery(
       store.deletePendingKeys(sub.subscriptionId, dropKeys);
     if (finalEvents.length === 0) return;
 
-    const built = buildEncryptedPush({
-      instanceId,
-      dashboardOrigin,
-      vapid,
-      store,
-      sub,
-      viewer: eligibility.viewer,
-      events: finalEvents,
-      nowMs: clock.wallMs(),
-    });
-    if (!built) {
-      store.deleteById(sub.subscriptionId);
-      return;
-    }
-
-    const tracked = inFlight.track(
-      sub.viewer,
-      sub.subscriptionId,
-      stopping.signal,
-    );
-    try {
-      const outcome = await transport.send({
-        endpoint: sub.endpoint,
-        body: built.body,
-        authorization: built.authorization,
-        topic: built.topic,
-        signal: tracked.signal,
-        authorizeBeforeWrite: async () => {
-          if (tracked.signal.aborted || !(await storage.ready())) return false;
-          const freshSub = store.findById(sub.subscriptionId);
-          if (!freshSub || freshSub.version !== sub.version) return false;
-          const freshNow = clock.wallMs();
-          const freshCheck = checkViewerEligibility(
-            storage,
-            freshSub,
-            frontTermMs,
-            freshNow,
-          );
-          if (freshCheck.kind !== "ok") return false;
-          return finalEvents.every((event) =>
-            authorizeEvent(env, freshCheck.viewer, event),
-          );
-        },
-      });
-      if (stopping.signal.aborted) return;
-      settleOutcome({
-        outcome,
-        sub,
-        events: finalEvents,
-        store,
-        nowMs: clock.wallMs(),
-      });
-    } finally {
-      tracked.release();
+    // Never collapse token-renewal health alerts into mixed work bursts.
+    const tokenEvents = finalEvents.filter((e) => e.kind === "token-renewal");
+    const workEvents = finalEvents.filter((e) => e.kind !== "token-renewal");
+    for (const batch of [tokenEvents, workEvents]) {
+      if (batch.length === 0) continue;
+      if (!(await sendBatch(sub, eligibility.viewer, batch))) return;
     }
   }
 
@@ -811,15 +839,20 @@ export function startPushDelivery(
     nowMs: number,
   ): void {
     if (!options.sources) return;
-    const pending = collectTokenAlarmPending({
-      sources: options.sources,
-      subs,
-      viewerOf: (viewerId) => activePushViewer(storage, viewerId, nowMs),
-      reconcile: (states) => store.reconcileTokenAlarms(states),
-      ownerRepos: env.ownerRepos,
+    const states = ownerAlarmStates(options.sources, nowMs);
+    if (states.length === 0) return;
+    store.commitTokenAlarms(
+      states,
+      (transitions) =>
+        buildTokenAlarmRows({
+          transitions,
+          subs,
+          viewerOf: (viewerId) => activePushViewer(storage, viewerId, nowMs),
+          ownerRepos: env.ownerRepos,
+          nowMs,
+        }),
       nowMs,
-    });
-    if (pending.length > 0) store.commitPendingAndCursor(0, pending, nowMs);
+    );
   }
 
   async function drain(): Promise<void> {

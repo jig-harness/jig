@@ -15,8 +15,10 @@ import {
 } from "@jig/protocol/web-push";
 import { PUSH_STORE_SCHEMA } from "./store-schema.ts";
 import {
+  commitTokenAlarmTransitions,
   initTokenAlarmStore,
-  reconcileTokenAlarmRows,
+  readTokenAlarmState,
+  type TokenAlarmTransition,
 } from "./token-alarms.ts";
 
 const MAX_CONSECUTIVE_FAILURES = 5;
@@ -662,10 +664,25 @@ export class PushStore implements Disposable {
       .immediate();
   }
 
-  reconcileTokenAlarms(
+  commitTokenAlarms(
     states: readonly { readonly ownerId: string; readonly alarmed: boolean }[],
-  ) {
-    return reconcileTokenAlarmRows(this.#db, this.#instanceId, states);
+    buildRows: (
+      transitions: readonly TokenAlarmTransition[],
+    ) => readonly StoredPendingPush[],
+    nowMs: number,
+  ): void {
+    commitTokenAlarmTransitions({
+      db: this.#db,
+      instanceId: this.#instanceId,
+      states,
+      buildRows,
+      maxPendingPerSub: MAX_PENDING_PER_SUB,
+      nowMs,
+    });
+  }
+
+  tokenAlarmState(ownerId: string) {
+    return readTokenAlarmState(this.#db, this.#instanceId, ownerId);
   }
 
   listPendingForSubscription(

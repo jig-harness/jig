@@ -1,7 +1,7 @@
 // Scope: Web Push state machine and authorization for per-owner GitHub token
-// renewal alarms and all-clear recovery notices. Persists one incident counter
-// per owner in the companion push database so repeated failures send one alarm,
-// recovery without restart sends one all-clear, and restarts never duplicate.
+// renewal alarms and all-clear recovery notices. Commits incident transitions
+// and pending notices in one SQLite transaction so restarts never lose or
+// duplicate notices, and verifies currency before sending.
 import type { Database } from "bun:sqlite";
 import type { PushAlertState } from "@jig/protocol/web-push";
 import type { SourcesConfig } from "../program/sources-config.ts";
@@ -15,6 +15,11 @@ export interface TokenAlarmTransition {
   readonly ownerId: string;
   readonly alert: PushAlertState;
   readonly incident: number;
+}
+
+export interface TokenAlarmStateRow {
+  readonly incident: number;
+  readonly active: boolean;
 }
 
 /** Creates the token-alarm incident table and adds the optional `alert` column
@@ -35,49 +40,149 @@ CREATE TABLE IF NOT EXISTS push_token_alarm (
     db.exec("ALTER TABLE push_pending ADD COLUMN alert TEXT");
 }
 
-/** Reconciles each owner's current alarm state against stored incident state,
- * returning only transitions (0->1 alarm, 1->0 clear). */
-export function reconcileTokenAlarmRows(
+function reconcileOneOwner(
   db: Database,
   instanceId: string,
-  states: readonly { readonly ownerId: string; readonly alarmed: boolean }[],
-): readonly TokenAlarmTransition[] {
-  if (states.length === 0) return [];
-  return db
-    .transaction(() => {
-      const transitions: TokenAlarmTransition[] = [];
-      for (const { ownerId, alarmed } of states) {
-        const row = db
-          .query<{ incident: number; active: number }, [string, string]>(
-            "SELECT incident, active FROM push_token_alarm WHERE instance_id=? AND owner_id=?",
-          )
-          .get(instanceId, ownerId);
-        if (!row) {
-          const incident = alarmed ? 1 : 0;
-          db.run(
-            "INSERT INTO push_token_alarm(instance_id, owner_id, incident, active) VALUES (?, ?, ?, ?)",
-            [instanceId, ownerId, incident, alarmed ? 1 : 0],
-          );
-          if (alarmed) transitions.push({ ownerId, alert: "alarm", incident });
-        } else if (Number(row.active) === 0 && alarmed) {
-          const incident = Number(row.incident) + 1;
-          db.run(
-            "UPDATE push_token_alarm SET incident=?, active=1 WHERE instance_id=? AND owner_id=?",
-            [incident, instanceId, ownerId],
-          );
-          transitions.push({ ownerId, alert: "alarm", incident });
-        } else if (Number(row.active) === 1 && !alarmed) {
-          const incident = Number(row.incident);
-          db.run(
-            "UPDATE push_token_alarm SET active=0 WHERE instance_id=? AND owner_id=?",
-            [instanceId, ownerId],
-          );
-          transitions.push({ ownerId, alert: "clear", incident });
-        }
-      }
-      return transitions;
-    })
-    .immediate();
+  ownerId: string,
+  alarmed: boolean,
+): TokenAlarmTransition | undefined {
+  const row = db
+    .query<{ incident: number; active: number }, [string, string]>(
+      "SELECT incident, active FROM push_token_alarm WHERE instance_id=? AND owner_id=?",
+    )
+    .get(instanceId, ownerId);
+  if (!row) {
+    const incident = alarmed ? 1 : 0;
+    db.run(
+      "INSERT INTO push_token_alarm(instance_id, owner_id, incident, active) VALUES (?, ?, ?, ?)",
+      [instanceId, ownerId, incident, alarmed ? 1 : 0],
+    );
+    return alarmed ? { ownerId, alert: "alarm", incident } : undefined;
+  }
+  const active = Number(row.active) !== 0;
+  if (!active && alarmed) {
+    const incident = Number(row.incident) + 1;
+    db.run(
+      "UPDATE push_token_alarm SET incident=?, active=1 WHERE instance_id=? AND owner_id=?",
+      [incident, instanceId, ownerId],
+    );
+    return { ownerId, alert: "alarm", incident };
+  }
+  if (active && !alarmed) {
+    const incident = Number(row.incident);
+    db.run(
+      "UPDATE push_token_alarm SET active=0 WHERE instance_id=? AND owner_id=?",
+      [instanceId, ownerId],
+    );
+    return { ownerId, alert: "clear", incident };
+  }
+  return undefined;
+}
+
+/** Atomically reconciles every owner's alarm state and inserts pending push
+ * rows for any emitted transitions inside ONE SQLite transaction. */
+export function commitTokenAlarmTransitions(input: {
+  readonly db: Database;
+  readonly instanceId: string;
+  readonly states: readonly {
+    readonly ownerId: string;
+    readonly alarmed: boolean;
+  }[];
+  readonly buildRows: (
+    transitions: readonly TokenAlarmTransition[],
+  ) => readonly StoredPendingPush[];
+  readonly maxPendingPerSub: number;
+  readonly nowMs: number;
+}): void {
+  const { db, instanceId, states, buildRows, maxPendingPerSub, nowMs } = input;
+  if (states.length === 0) return;
+  db.transaction(() => {
+    const transitions: TokenAlarmTransition[] = [];
+    for (const { ownerId, alarmed } of states) {
+      const next = reconcileOneOwner(db, instanceId, ownerId, alarmed);
+      if (next) transitions.push(next);
+    }
+    if (transitions.length === 0) return;
+    const entries = buildRows(transitions);
+    const touchedSubs = new Set<string>();
+    for (const entry of entries) {
+      const exists = db
+        .query<{ one: number }, [string, string]>(
+          "SELECT 1 AS one FROM push_subscription WHERE instance_id=? AND subscription_id=?",
+        )
+        .get(instanceId, entry.subscriptionId);
+      if (!exists) continue;
+      touchedSubs.add(entry.subscriptionId);
+      db.run(
+        `INSERT OR IGNORE INTO push_pending(
+           instance_id, subscription_id, dedup_key, work_id, repo_id,
+           kind, path, serial, requires_host_id, alert, enqueued_at_ms
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          instanceId,
+          entry.subscriptionId,
+          entry.dedupKey,
+          entry.workId,
+          entry.repoId,
+          entry.kind,
+          entry.path,
+          entry.serial,
+          entry.requiresHostId ?? null,
+          entry.alert ?? null,
+          nowMs,
+        ],
+      );
+    }
+    for (const subId of touchedSubs) {
+      db.run(
+        `DELETE FROM push_pending WHERE rowid IN (
+           SELECT rowid FROM push_pending
+           WHERE instance_id=? AND subscription_id=?
+           ORDER BY enqueued_at_ms DESC, rowid DESC LIMIT -1 OFFSET ?
+         )`,
+        [instanceId, subId, maxPendingPerSub],
+      );
+    }
+  }).immediate();
+}
+
+export function readTokenAlarmState(
+  db: Database,
+  instanceId: string,
+  ownerId: string,
+): TokenAlarmStateRow | null {
+  const row = db
+    .query<{ incident: number; active: number }, [string, string]>(
+      "SELECT incident, active FROM push_token_alarm WHERE instance_id=? AND owner_id=?",
+    )
+    .get(instanceId, ownerId);
+  return row
+    ? { incident: Number(row.incident), active: Number(row.active) !== 0 }
+    : null;
+}
+
+export function ownerIdOfTokenWork(workId: string): string | undefined {
+  return workId.startsWith(TOKEN_ALARM_WORK_PREFIX)
+    ? workId.slice(TOKEN_ALARM_WORK_PREFIX.length)
+    : undefined;
+}
+
+/** Verifies that a queued token-renewal notice still matches the owner's
+ * current incident state (dropping stale alarms after recovery or stale clears
+ * after a newer failure). */
+export function isTokenAlarmCurrent(
+  state: TokenAlarmStateRow | null,
+  dedupKey: string,
+): boolean {
+  if (!state) return false;
+  const parts = dedupKey.split(":");
+  const alert = parts.at(-1);
+  const incident = Number(parts.at(-2));
+  if (!Number.isSafeInteger(incident) || incident !== state.incident)
+    return false;
+  if (alert === "alarm") return state.active;
+  if (alert === "clear") return !state.active;
+  return false;
 }
 
 export function ownerReposMap(
@@ -101,30 +206,39 @@ export function canSeeTokenAlarm(
   ownerRepos: ReadonlyMap<string, readonly string[]>,
 ): boolean {
   if (!viewer.capabilities.includes("health.read")) return false;
-  if (!workId.startsWith(TOKEN_ALARM_WORK_PREFIX)) return false;
-  const ownerId = workId.slice(TOKEN_ALARM_WORK_PREFIX.length);
+  const ownerId = ownerIdOfTokenWork(workId);
+  if (!ownerId) return false;
   const repos = ownerRepos.get(ownerId) ?? [];
   return repos.some((repo) => viewer.repositories.includes(repo));
 }
 
-export function collectTokenAlarmPending(input: {
-  readonly sources: SourcesConfig;
+/** Current alarm state for every configured GitHub owner, including owners
+ * reverted to a static token with no sidecar (`alarmed: false`). */
+export function ownerAlarmStates(
+  sources: SourcesConfig,
+  nowMs: number,
+): readonly { readonly ownerId: string; readonly alarmed: boolean }[] {
+  const inspected = new Map(
+    inspectTokenRenewals(sources, nowMs).map(({ ownerId, alarmed }) => [
+      ownerId,
+      alarmed,
+    ]),
+  );
+  return (sources.github?.owners ?? []).map(({ ownerId }) => ({
+    ownerId,
+    alarmed: inspected.get(ownerId) ?? false,
+  }));
+}
+
+export function buildTokenAlarmRows(input: {
+  readonly transitions: readonly TokenAlarmTransition[];
   readonly subs: readonly StoredPushSubscription[];
   readonly viewerOf: (viewerId: string) => StoredViewer | undefined;
-  readonly reconcile: (
-    states: readonly { readonly ownerId: string; readonly alarmed: boolean }[],
-  ) => readonly TokenAlarmTransition[];
   readonly ownerRepos: ReadonlyMap<string, readonly string[]>;
   readonly nowMs: number;
 }): readonly StoredPendingPush[] {
-  const { sources, subs, viewerOf, reconcile, ownerRepos, nowMs } = input;
-  const inspected = inspectTokenRenewals(sources, nowMs);
-  if (inspected.length === 0) return [];
-  const transitions = reconcile(
-    inspected.map(({ ownerId, alarmed }) => ({ ownerId, alarmed })),
-  );
+  const { transitions, subs, viewerOf, ownerRepos, nowMs } = input;
   if (transitions.length === 0 || subs.length === 0) return [];
-
   const rows: StoredPendingPush[] = [];
   for (const { ownerId, alert, incident } of transitions) {
     const workId = `${TOKEN_ALARM_WORK_PREFIX}${ownerId}`;

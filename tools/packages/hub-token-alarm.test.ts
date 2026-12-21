@@ -29,6 +29,7 @@ import {
   asBob,
   BOB,
   decryptPush,
+  keepReadyPull,
   makeDevice,
   makeVapid,
   PUBLIC_DNS,
@@ -195,7 +196,9 @@ async function setupDrill() {
     carol: PushNotificationPayload[];
   } = { alice: [], bob: [], carol: [] };
 
+  let failPush = false;
   const sendRaw: RawPushSender = async (input) => {
+    if (failPush) return { status: 429, retryAfterHeader: "5" };
     for (const [who, entry] of Object.entries(devices) as [
       keyof typeof devices,
       (typeof devices)["alice"],
@@ -297,7 +300,18 @@ async function setupDrill() {
       .health;
   }
 
-  return { scratch, hub, issuer, renewer, received, health };
+  return {
+    scratch,
+    hub,
+    issuer,
+    renewer,
+    received,
+    health,
+    widgetTokenFile,
+    setFailPush: (next: boolean) => {
+      failPush = next;
+    },
+  };
 }
 
 test("drill: stand-in GitHub revokes access -> Health + one Web Push alarm -> recovery without restart -> all-clear once", async () => {
@@ -558,4 +572,88 @@ test("edge cases: static PAT omitted, superseded failure cleared, separate regis
       reason: "Token file is missing or unreadable",
     },
   ]);
+
+  // Non-ENOENT filesystem error on the sidecar (e.g. EISDIR) is flagged unreadable, not absent.
+  writeFileSync(tokenFile, `ghs_ok\n${newerEnd.toString()}\n`, {
+    mode: 0o600,
+  });
+  mkdirSync(`${tokenFile}.status.json`);
+  expect(inspectTokenRenewals(cfg, now)).toMatchObject([
+    {
+      ownerId: "10",
+      state: "failed",
+      alarmed: true,
+      reason: "Token renewal status is unreadable",
+    },
+  ]);
 });
+
+test("regressions: static PAT recovery, stale alarm drop after outage, and separate work/token batches", async () => {
+  const {
+    scratch,
+    hub,
+    issuer,
+    renewer,
+    received,
+    widgetTokenFile,
+    setFailPush,
+  } = await setupDrill();
+  using _scratch = scratch;
+  await using _hub = hub;
+
+  await pushOf(hub).flush();
+  expect(received.alice).toEqual([]);
+
+  // 1. Token alarm + work event ready in the same flush must NOT collapse into one mixed notice.
+  issuer.refuses = 403;
+  issuer.refusing = "4711";
+  expectSpawnExit(await renewer.renew(), 1);
+  scratch.advance(1_000);
+  await keepReadyPull(hub, scratch.clock.now(), {
+    prNumber: 71,
+    headSha: "c".repeat(40),
+  });
+  await pushOf(hub).flush();
+  expect(received.alice).toHaveLength(2);
+  expect(received.alice.map(({ kind, path }) => [kind, path])).toEqual([
+    ["token-renewal", "/#health"],
+    ["pr-ready", "/#merge/pull%3Agithub.com%3A1001%3A71"],
+  ]);
+
+  // 2. Reverting to a static PAT and removing the sidecar closes the active incident and sends one all-clear.
+  writeFileSync(widgetTokenFile, "ghp_fallbackpat\n", { mode: 0o600 });
+  rmSync(`${widgetTokenFile}.status.json`);
+  await pushOf(hub).flush();
+  expect(received.alice).toHaveLength(3);
+  expect(received.alice[2]).toMatchObject({
+    kind: "token-renewal",
+    alert: "clear",
+    path: "/#health",
+  });
+
+  // 3. If push service fails during an alarm and the renewal recovers before retry, stale alarm is dropped.
+  issuer.refuses = 403;
+  issuer.refusing = "4711";
+  expectSpawnExit(await renewer.renew(), 1);
+  setFailPush(true);
+  await pushOf(hub).flush();
+  expect(received.alice).toHaveLength(3);
+
+  issuer.refuses = undefined;
+  issuer.refusing = undefined;
+  expectSpawnExit(await renewer.renew(), 0);
+  setFailPush(false);
+  scratch.advance(6_000);
+  await pushOf(hub).flush();
+  expect(received.alice).toHaveLength(4);
+  expect(received.alice[3]).toMatchObject({
+    kind: "token-renewal",
+    alert: "clear",
+    path: "/#health",
+  });
+
+  // 4. Sidecar write failure after replacing token must fail the renewal command.
+  rmSync(`${widgetTokenFile}.status.json`);
+  mkdirSync(`${widgetTokenFile}.status.json`);
+  expectSpawnExit(await renewer.renew(), 1);
+}, 30_000);

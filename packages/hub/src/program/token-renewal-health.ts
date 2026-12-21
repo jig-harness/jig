@@ -2,7 +2,7 @@
 // renewal status file without ever exposing the token itself. Detects failed
 // renewals, missing or unreadable files, dead timers (less than leadMs before
 // expiry), and expired tokens.
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import {
   parseToken,
@@ -61,14 +61,24 @@ function readStatusFile(file: string): {
   readonly status?: TokenRenewalStatus;
   readonly corrupt: boolean;
 } {
-  const path = tokenStatusFile(file);
-  if (!existsSync(path)) return { corrupt: false };
   try {
-    const status = parseTokenRenewalStatus(readFileSync(path, "utf8"));
+    const text = readFileSync(tokenStatusFile(file), "utf8");
+    const status = parseTokenRenewalStatus(text);
     return status ? { status, corrupt: false } : { corrupt: true };
-  } catch {
-    return { corrupt: true };
+  } catch (error) {
+    const code = (error as { code?: unknown } | null)?.code;
+    return { corrupt: code !== "ENOENT" };
   }
+}
+
+function failedReason(
+  status: TokenRenewalStatus | undefined,
+  superseded: boolean,
+  fallback: string,
+): string {
+  return !superseded && status && !status.ok && status.reason
+    ? status.reason
+    : fallback;
 }
 
 function evaluateExpiring(
@@ -91,10 +101,7 @@ function evaluateExpiring(
       state: "expired",
       checkedAtMs,
       endsAtMs,
-      reason:
-        !superseded && status && !status.ok && status.reason
-          ? status.reason
-          : "GitHub token has expired",
+      reason: failedReason(status, superseded, "GitHub token has expired"),
       alarmed: true,
     };
   }
@@ -125,13 +132,7 @@ function evaluateExpiring(
       alarmed: true,
     };
   }
-  return {
-    state: "ok",
-    checkedAtMs,
-    endsAtMs,
-    reason: null,
-    alarmed: false,
-  };
+  return { state: "ok", checkedAtMs, endsAtMs, reason: null, alarmed: false };
 }
 
 function inspectFile(

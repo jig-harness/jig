@@ -108,9 +108,9 @@ test("service worker renders lock-screen-safe token renewal alarm and all-clear 
     },
     skipWaiting: async () => undefined,
     fetch: async () => new Response(""),
-    addEventListener(type: string, listener: (event: unknown) => void) {
+    addEventListener: ((type: string, listener: (event: unknown) => void) => {
       listeners.set(type, listener);
-    },
+    }) as WorkerGlobalLike["addEventListener"],
   };
   attachServiceWorker(worker, "jig-relay-test");
   const push = listeners.get("push");

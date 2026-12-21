@@ -2399,7 +2399,9 @@ raises the alarm at least 20 minutes before the token ends). When Web Push is
 enabled on the Hub, viewers with `health.read` for that owner receive one
 lock-screen-safe alarm notice; repeated failures send no duplicate. Once
 renewals succeed again (without restarting the Hub), Health clears and one
-all-clear notice is sent.
+all-clear notice is sent. New Web Push subscriptions include token renewal
+alarms by default; devices enrolled before this release enable "A GitHub token
+renewal fails or recovers" on the Account page.
 
 To update an existing renewal timer after upgrading the Hub, replace
 `/usr/local/lib/jig-renew-tokens` with the new Hub build owned by `root`, run

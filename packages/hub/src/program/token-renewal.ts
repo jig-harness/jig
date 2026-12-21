@@ -258,12 +258,12 @@ function parsedEndOf(file: string): Temporal.Instant | undefined {
   return endsAt;
 }
 
-/** Write the non-secret renewal result beside the token file. */
-function recordStatus(file: string, status: TokenRenewalStatus): void {
+/** Write the non-secret renewal result beside the token file on failure. */
+function recordFailureStatus(file: string, status: TokenRenewalStatus): void {
   try {
     replace(tokenStatusFile(file), tokenRenewalStatusText(status));
-  } catch {
-    // A missing or unwritable directory already fails the renewal log.
+  } catch (error) {
+    void error;
   }
 }
 
@@ -295,11 +295,14 @@ export async function renewTokens(args: readonly string[]): Promise<void> {
         using _turn = takeTurn(file);
         const token = await ask(config.appId, installationId, request, key);
         replace(file, tokenText(token));
-        recordStatus(file, {
-          ok: true,
-          checkedAt: Temporal.Now.instant(),
-          endsAt: token.endsAt,
-        });
+        replace(
+          tokenStatusFile(file),
+          tokenRenewalStatusText({
+            ok: true,
+            checkedAt: Temporal.Now.instant(),
+            endsAt: token.endsAt,
+          }),
+        );
         console.log(
           JSON.stringify({
             event: "github-token-renewed",
@@ -311,7 +314,7 @@ export async function renewTokens(args: readonly string[]): Promise<void> {
       } catch (error) {
         const reason = reasonOf(error);
         const currentEnd = parsedEndOf(file);
-        recordStatus(file, {
+        recordFailureStatus(file, {
           ok: false,
           checkedAt: Temporal.Now.instant(),
           ...(currentEnd ? { endsAt: currentEnd } : {}),
