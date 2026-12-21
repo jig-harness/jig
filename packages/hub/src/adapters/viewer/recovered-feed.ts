@@ -82,6 +82,14 @@ export interface RecoveredFeedOptions {
   readonly budgetHealth?: (
     repositoryIds: readonly string[],
   ) => ViewerHealthSummary["sourceBudgetWaits"];
+  /** What is held back from the sources of these repositories, and which of
+   * them are short of facts. Only a Hub that reads sources can say, so an empty
+   * list of sources means that none is short only where holds come with it. */
+  readonly sourceHealth?: (
+    repositoryIds: readonly string[],
+  ) => Required<
+    Pick<ViewerHealthSummary, "hubCircuitBreakers" | "degradedSources">
+  >;
   readonly repoIcons?: (
     repositories: readonly BoundRepository[],
   ) => Readonly<Record<string, string>>;
@@ -167,6 +175,7 @@ export function createRecoveredFeed({
   recoveryEpoch,
   now,
   budgetHealth,
+  sourceHealth,
   repoIcons,
 }: RecoveredFeedOptions) {
   const { visible, rowOf } = workRows({ storage, repositories });
@@ -256,6 +265,9 @@ export function createRecoveredFeed({
     return {
       ...summary,
       ...(sourceBudgetWaits?.length ? { sourceBudgetWaits } : {}),
+      ...(access.capabilities.includes("health.read")
+        ? sourceHealth?.(repositoryIds)
+        : {}),
       quarantineActive: storage.quarantine().active,
       activeHosts: access.visibleHostIds.length,
       hosts: fleet.hosts(access).items,

@@ -1611,7 +1611,7 @@ told and does not end the wait.
 | Changes since a cursor | 2,000 that the viewer may see. More end the cursor with `cursor-expired`. |
 | Waiting polls | 8 for each viewer and 96 in all. |
 
-`inbox` is always empty, and `health` does not name degraded sources yet.
+`inbox` is always empty.
 
 #### Which items a viewer sees
 

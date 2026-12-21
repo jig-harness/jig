@@ -326,3 +326,79 @@ test("fleet viewers opt in to capacity reasons while older viewers keep their re
     payload: { health: { hosts: [{ limitedBy: "accounts" }] } },
   });
 });
+
+test("a host's last day is in Health and in its capacity, and is read once a minute", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openHub(scratch, "capacity-day");
+  const host = await openHost(scratch, hub).join(request);
+  await hub.admin.allowViewer({
+    ...terms,
+    capabilities: ["work.read", "health.read"],
+    fleetScope: "all",
+  });
+  const status = async (hostSampleSeq: number, availableSlots: number) => {
+    const send = signedBy(
+      host,
+      hub.pin,
+      scratch.clock,
+      "/v1/status",
+      frame("host.status", {
+        hostSampleSeq,
+        sampledAtMs: scratch.clock.now(),
+        totalSlots: 4,
+        availableSlots,
+        activeAttempts: 4 - availableSlots,
+        degraded: false,
+      }),
+    );
+    expect((await send()).status).toBe(200);
+  };
+  const lastDay = async () => {
+    const [snapshot, capacity] = await Promise.all([
+      ask(
+        hub,
+        "feed",
+        "/feed/snapshot",
+        asAlice,
+        frame("viewer.snapshot", { views: ["health"] }),
+      ),
+      ask(
+        hub,
+        "feed",
+        "/feed/fleet/hosts",
+        asAlice,
+        frame("host.capacity", {}),
+      ),
+    ]);
+    type Hosts = { metrics24h?: { slotUtilizationPct: number } }[];
+    const { health } = snapshot.payload as unknown as {
+      health: { hosts: Hosts };
+    };
+    const { items } = capacity.payload as unknown as { items: Hosts };
+    expect(items).toEqual(health.hosts);
+    return items[0]?.metrics24h;
+  };
+  await status(1, 2);
+  // One sample says nothing of a length of time.
+  expect(await lastDay()).toBeUndefined();
+  scratch.advance(60_000);
+  await status(2, 4);
+  expect(await lastDay()).toEqual({
+    completedAttempts: 0,
+    failedAttempts: 0,
+    abortedAttempts: 0,
+    medianAttemptDurationMs: 0,
+    slotUtilizationPct: 50,
+    tokenSummary: {
+      inputTokens: 0,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+    },
+  } as never);
+  scratch.advance(30_000);
+  await status(3, 4);
+  expect((await lastDay())?.slotUtilizationPct).toBe(50);
+  scratch.advance(30_000);
+  expect((await lastDay())?.slotUtilizationPct).toBeCloseTo(100 / 3);
+});

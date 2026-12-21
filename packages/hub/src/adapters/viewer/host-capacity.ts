@@ -6,6 +6,7 @@ import type {
 import { refuse, succeed, type ViewerAccess } from "../../core/viewer/ports.ts";
 import { cleanHostName, isAddressHostName } from "../../storage/host-names.ts";
 import type { RecoveredHubStorage } from "../../storage/index.ts";
+import { viewerSubject } from "../../storage/viewers.ts";
 import {
   ownerOf,
   sameGrant,
@@ -29,6 +30,7 @@ export interface FleetOptions {
     | "enrollments"
     | "feedAskedAt"
     | "hostCapacityFacts"
+    | "hostMetrics24h"
     | "quarantine"
     | "workItem"
   >;
@@ -79,6 +81,61 @@ function capacityReason(
   return limitedBy === undefined ? {} : { limitedBy };
 }
 
+/** How long a host's last day is kept. It moves slowly and takes a read of every
+ * attempt in it, while a health summary is built for each page of a snapshot. */
+const METRICS_MS = 60_000;
+const MAX_METRICS = 1_000;
+
+type Metrics = NonNullable<HostCapacityEntry["metrics24h"]>;
+
+function lastDay({
+  storage,
+  repositories,
+  now,
+}: Pick<FleetOptions, "storage" | "repositories" | "now">) {
+  const kept = new Map<string, { atMs: number; metrics: Metrics | null }>();
+  return (
+    { principalId, grantRevision }: ViewerAccess,
+    hostId: string,
+  ): Metrics | null => {
+    const key = JSON.stringify([principalId, grantRevision, hostId]);
+    const nowMs = now();
+    const prior = kept.get(key);
+    if (prior && nowMs >= prior.atMs && nowMs - prior.atMs < METRICS_MS)
+      return prior.metrics;
+    const read = storage.hostMetrics24h(
+      { subject: viewerSubject(principalId), grantRevision, repositories },
+      hostId,
+    );
+    const metrics = read.ok ? read.metrics : null;
+    if (kept.size >= MAX_METRICS) kept.clear();
+    kept.set(key, { atMs: nowMs, metrics });
+    return metrics;
+  };
+}
+
+type Sample = NonNullable<
+  ReturnType<RecoveredHubStorage["hostCapacityFacts"]>["sample"]
+>;
+
+/** A viewer of part of the fleet's work is told only of the slots it fills. */
+function slotsOf(
+  enrolledSlots: number,
+  report: Sample["report"] | undefined,
+  all: boolean,
+  activeAttemptCount: number,
+) {
+  if (!report) return NONE;
+  const totalSlots = report.totalSlots ?? enrolledSlots;
+  return {
+    totalSlots,
+    usedSlots: all ? report.activeAttempts : activeAttemptCount,
+    availableSlots: all
+      ? report.availableSlots
+      : Math.max(0, totalSlots - activeAttemptCount),
+  };
+}
+
 export function createHostCapacity({
   storage,
   repositories,
@@ -88,6 +145,7 @@ export function createHostCapacity({
 }: FleetOptions) {
   const cursors = viewerCursors(cursorKey);
   const startedAtMs = now();
+  const metricsOf = lastDay({ storage, repositories, now });
 
   function hosts(access: ViewerAccess, after = "", limit = 200) {
     if (!readsFleet(access) || access.fleetScope === "none")
@@ -115,16 +173,13 @@ export function createHostCapacity({
         200,
         attempts.filter(includesWork).length,
       );
-      const totalSlots = report?.totalSlots ?? host.totalSlots;
-      const slotCounts = report
-        ? {
-            totalSlots,
-            usedSlots: all ? report.activeAttempts : activeAttemptCount,
-            availableSlots: all
-              ? report.availableSlots
-              : Math.max(0, totalSlots - activeAttemptCount),
-          }
-        : NONE;
+      const slotCounts = slotsOf(
+        host.totalSlots,
+        report,
+        all,
+        activeAttemptCount,
+      );
+      const metrics24h = metricsOf(access, hostId);
       const common = {
         hostId,
         displayName: displayName(hostId, label ?? host.label),
@@ -140,6 +195,7 @@ export function createHostCapacity({
         incarnation: boot,
         packageSetStatus: "compatible" as const,
         ...capacityReason(boot, sample),
+        ...(metrics24h ? { metrics24h } : {}),
         accountWalls:
           all && sample?.boot === boot ? (report?.accountWalls ?? []) : [],
         circuitBreakerStates: [],
