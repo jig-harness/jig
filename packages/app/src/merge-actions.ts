@@ -21,6 +21,7 @@ import {
 import {
   changedConfirmation,
   ends,
+  hostWaitText,
   refusalText,
   stages,
   unavailable,
@@ -52,7 +53,7 @@ function targetKey(target: Target | undefined) {
   );
 }
 
-function status(item: MergeControl): [string, string] {
+export function status(item: MergeControl): [string, string] {
   const { wish, waitsFor, button } = item;
   if (
     wish?.stage === "ended" &&
@@ -110,10 +111,13 @@ function activeStatus(
     case "checking":
       return [stages.checking, `${by} An agent is checking this commit.`];
     case "waiting":
-      return [
-        standing ? "Auto-merge on" : stages.waiting,
-        `${by} ${waiting(waitsFor)}`,
-      ];
+      // The Hub's own waits come first: until they clear, no host is asked.
+      return !waitsFor.length && wish.waitReason
+        ? ["Held up", `${by} ${hostWaitText(wish.waitReason)}`]
+        : [
+            standing ? "Auto-merge on" : stages.waiting,
+            `${by} ${waiting(waitsFor)}`,
+          ];
   }
 }
 

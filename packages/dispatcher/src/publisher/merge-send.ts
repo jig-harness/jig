@@ -108,11 +108,30 @@ function waitLog(log: Log): Log {
   const said = new Map<string, string>();
   return (event, details) => {
     if (event === "merge-waiting") {
-      const { requestId, reason } = details as Target & { reason: string };
-      if (said.get(requestId) === reason) return;
-      said.set(requestId, reason);
+      const { requestId, code } = details as Target & { code: string };
+      if (said.get(requestId) === code) return;
+      remember(said, requestId, code);
     }
     log(event, details);
+  };
+}
+
+function remember(said: Map<string, string>, key: string, value: string) {
+  said.delete(key);
+  said.set(key, value);
+  const oldest = said.size > 256 ? said.keys().next().value : undefined;
+  if (oldest !== undefined) said.delete(oldest);
+}
+
+/** Tells the Hub why a merge waits once for each new reason. An older Hub
+ * refuses the step; its page then says only that the merge is in line. */
+function waitTeller(told: Map<string, string>, ask: Ask): Ask {
+  return async (payload, requestSignal) => {
+    if (payload.step !== "waiting") return ask(payload, requestSignal);
+    if (told.get(payload.requestId) === payload.reason) return { step: "idle" };
+    const reply = await ask(payload, requestSignal);
+    remember(told, payload.requestId, payload.reason);
+    return reply;
   };
 }
 
@@ -246,12 +265,13 @@ export function publisherMergeCycle(
   const readOwners = ownerStates(config, settings, merge, now);
   const say = ownerLog(log);
   const tell = waitLog(log);
+  const told = new Map<string, string>();
   let nextRepository = 0;
   const cursors = new Map<string, string>();
   const sentMethods = new Map<string, MergeMethod>();
   const repositories = [...new Set(settings.repositories)];
   return async (signal: AbortSignal) => {
-    const toHub = askHub(hub, signal);
+    const toHub = waitTeller(told, askHub(hub, signal));
     const ask: Ask = async (payload, requestSignal = signal) => {
       const reply = await toHub(payload, requestSignal);
       const repo = payload.step === "poll" ? payload.forRepository : undefined;
@@ -366,8 +386,14 @@ export async function sendMergeTick(
     return;
   }
   if (read.kind !== "ready") {
-    if (read.reason)
-      log("merge-waiting", { ...named(target), reason: read.reason });
+    log("merge-waiting", {
+      ...named(target),
+      code: read.code,
+      ...(read.reason ? { reason: read.reason } : {}),
+    });
+    await ask({ step: "waiting", requestId, reason: read.code }).catch(
+      () => undefined,
+    );
     return;
   }
   const reserved = await ask({
@@ -420,7 +446,7 @@ async function handoff(
   const { requestId } = target;
   // This is the last read before the single, head-pinned HTTP handoff.
   const final = signal.aborted
-    ? ({ kind: "waiting" } as const)
+    ? ({ kind: "waiting", code: "github-unread" } as const)
     : await forge.inspect(target, signal);
   if (final.kind === "access-ended") {
     await ask(

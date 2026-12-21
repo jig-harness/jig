@@ -1402,12 +1402,12 @@
       "kind": "merge.send",
       "version": 1,
       "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
-      "specSha256": "d8bd4c9e87731a4aa2ad90a49a39ed557acbe434bf7bd23203b20c2c28048bae",
+      "specSha256": "e6a84965729c101d6852a49ea016bff49c8199df0514855806e5d8040d527765",
       "risk": "D",
       "disposition": "not-modeled",
       "rules": [],
       "reason": "The dashboard publisher has signed delivery and single-writer interleaving tests.",
-      "unchangedReason": "A host that sends no merges reports its isolation with a separate step that names no repository, so it never enters the signed single-writer consume path."
+      "unchangedReason": "The waiting step only records a reason on a waiting request and the next reservation drops it; a press pinned to a moved base passes the same signed single-writer reserve and consume checks before any send."
     },
     {
       "id": "OP-EXT-01",

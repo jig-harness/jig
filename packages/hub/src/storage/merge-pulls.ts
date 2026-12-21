@@ -274,18 +274,37 @@ export function liveMergeWish(
       return { ...wish, headSha: standing.head };
     return wish;
   }
+  const waits = waitsItsTurn(stored, wish, nowMs);
+  const { evidenceRevision, baseRef, baseSha } = stored;
   const endReason = comparisonEnd(db, item, {
-    ...stored,
+    evidenceRevision,
     headSha: wish.headSha,
+    baseRef,
+    ...(waits ? {} : { baseSha }),
   });
   const reason =
     endReason ??
-    (item.baseSha && item.baseSha !== stored.baseSha
+    (!waits && item.baseSha && item.baseSha !== baseSha
       ? "base-changed"
       : undefined);
   return reason
     ? { ...wish, stage: "ended" as const, endReason: reason }
     : wish;
+}
+
+/** A press that holds no live reservation stays valid while its base branch
+ * moves on. It is pinned to the new base and judged again before it is sent;
+ * a new head, another base branch or a hold still end it. */
+function waitsItsTurn(
+  stored: StoredMergeWish,
+  wish: StoredMergeWish["wish"],
+  nowMs: number,
+) {
+  return (
+    wish.mode === "merge" &&
+    (wish.stage === "waiting" ||
+      (wish.stage === "sending" && (stored.send?.until ?? 0) <= nowMs))
+  );
 }
 
 function fullMergeDetails(
@@ -441,17 +460,20 @@ export function describeMergePull(
 }
 
 /** A switch follows the latest proved head and re-enters the queue against the
- * current base tip. An existing reservation always keeps its pinned target. */
+ * current base tip; a single press keeps its head and takes the new tip at its
+ * turn. An existing reservation always keeps its pinned target. */
 export function standingComparison(
   db: Queries,
   stored: StoredMergeWish,
   scope: MergeDecisionScope,
 ): StoredMergeWish {
-  if (stored.wish.mode !== "when-ready") return stored;
+  if (stored.wish.mode === "check-and-merge") return stored;
   for (const target of mergePulls(db, stored.pullId, scope)) {
     const { item } = target.pull;
     const wish = liveMergeWish(db, stored, item, scope);
-    if (wish.stage === "ended") return { ...stored, wish };
+    // A single press ends where it is read, as it always has.
+    if (wish.stage === "ended")
+      return stored.wish.mode === "when-ready" ? { ...stored, wish } : stored;
     if (
       stored.wish.stage === "sending" &&
       (stored.send?.until ?? 0) > scope.nowMs

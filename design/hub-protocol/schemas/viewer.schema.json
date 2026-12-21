@@ -3470,6 +3470,22 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 512
+        },
+        "waitReason": {
+          "type": "object",
+          "required": ["reason", "host"],
+          "properties": {
+            "reason": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,63}$"
+            },
+            "host": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          "additionalProperties": false
         }
       },
       "additionalProperties": false
