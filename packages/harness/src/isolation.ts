@@ -18,7 +18,7 @@ import { dirname, join, sep } from "node:path";
 import type { AgentEnd } from "./agent.ts";
 import { AGENT_HOME, type Environment, isolatedEnv } from "./agent-env.ts";
 import {
-  ACCOUNT_CERTIFICATE,
+  GATEWAY_CERTIFICATE,
   HOST_PORT,
   ANTIGRAVITY_PROFILE_ENV,
   antigravityHome,
@@ -44,8 +44,10 @@ import {
   type Place,
   VERIFIED,
 } from "./isolation-check.ts";
-import { certificateIn, openGoogleGateway } from "./google-account.ts";
-import { modelHostOf, openGateway } from "./model-gateway.ts";
+import { isCodexTool } from "./clients/types.ts";
+import { openGoogleGateway } from "./google-account.ts";
+import { certificateIn } from "./held-hosts.ts";
+import { modelHostOf, openHeldGateway } from "./model-gateway.ts";
 import {
   isOpencodeGoBaseUrl,
   lookAtOpencodeUsage,
@@ -233,12 +235,11 @@ function shownFor(
     tool.id === "antigravity"
       ? { at: AGENT_HOME, access: "writable", from: join(scratch, "home") }
       : { at: AGENT_HOME, access: "scratch" },
-    ...(tool.id === "antigravity"
-      ? [
-          readOnly(join(scratch, "agy")),
-          readOnly(ACCOUNT_CERTIFICATE, certificateIn(scratch)),
-        ]
-      : []),
+    ...(tool.id === "antigravity" ? [readOnly(join(scratch, "agy"))] : []),
+    // Codex's gateway admits no tunnel, so it has no certificate to trust.
+    ...(isCodexTool(tool.id)
+      ? []
+      : [readOnly(GATEWAY_CERTIFICATE, certificateIn(scratch))]),
     ...(tool.id === "opencode"
       ? [readOnly(OPENCODE_CONFIG_DIR, join(scratch, "opencode-config"))]
       : []),
@@ -560,7 +561,7 @@ async function wayFor(
   const modelHost = modelHostOf(from);
   if (!modelHost.ok) return modelHost;
   return ok(async (socket) => {
-    const close = await openGateway(socket, [modelHost.value]);
+    const close = await openHeldGateway(socket, [modelHost.value]);
     return close.ok ? ok({ close: close.value }) : close;
   });
 }

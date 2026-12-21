@@ -6,7 +6,7 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 import {
-  ACCOUNT_CERTIFICATE,
+  GATEWAY_CERTIFICATE,
   ANTIGRAVITY_HOSTS_ENV,
   antigravityUsage,
   isAntigravityOrchestrator,
@@ -194,6 +194,8 @@ const TABLE = {
       settings: {
         CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
         DISABLE_AUTOUPDATER: "1",
+        // The gateway answers for the model's host itself (held-hosts.ts).
+        NODE_EXTRA_CA_CERTS: GATEWAY_CERTIFICATE,
       },
     },
     // No settings file and no MCP server of the host or the checkout applies:
@@ -327,7 +329,7 @@ const TABLE = {
     managed: {
       on: "isolation",
       signIn: [],
-      settings: { AGY_CA_CERT: ACCOUNT_CERTIFICATE },
+      settings: { AGY_CA_CERT: GATEWAY_CERTIFICATE },
     },
     promptOnStdin: false,
     readOnly: ["review.respond"],
@@ -371,6 +373,8 @@ const TABLE = {
         // The checkout's own opencode.json and .opencode would start its MCP servers.
         OPENCODE_DISABLE_PROJECT_CONFIG: "1",
         XDG_CONFIG_HOME: OPENCODE_CONFIG_DIR,
+        // The gateway answers for the hosts it tunnels to itself (held-hosts.ts).
+        NODE_EXTRA_CA_CERTS: GATEWAY_CERTIFICATE,
       },
     },
     order: (launch) => [
