@@ -24,7 +24,7 @@ import {
   areaShapedLabels,
   batchableSizeOf,
   type Excluded,
-  isKnownAreaLabel,
+  isKnownAreaOrContextLabel,
   sanitizeForDisplay,
   soloFlagOf,
 } from "./eligibility.ts";
@@ -200,7 +200,7 @@ function gapBlockers(gap: LabellingGap, policy: BatchPolicy): string[] {
           ? ["an epic by issue type"]
           : []),
       ...areaShapedLabels(labels, policy).filter(
-        (l) => !isKnownAreaLabel(l, policy),
+        (l) => !isKnownAreaOrContextLabel(l, policy),
       ),
     ]),
   ];

@@ -10,11 +10,13 @@ import {
   sanitizeForDisplay,
   stateStanding,
 } from "../../../../packages/harness/src/skills/work-batch/lib/eligibility.ts";
+import { gapLines } from "../../../../packages/harness/src/skills/work-batch/lib/gaps.ts";
 import { parseCatalog } from "../../../../plugin/shared/change-areas/change-areas-catalog.ts";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  areaNamedBy,
   batchPolicy,
   policyFrom,
 } from "../../../../packages/harness/src/skills/work-batch/lib/policy.ts";
@@ -304,6 +306,9 @@ categories:
   - id: agent
     prefix: "agent:"
     labels: [{ id: frontend }]
+  - id: area
+    prefix: "area:"
+    labels: [{ id: frontend }]
   - id: team
     prefix: "team:"
     labels: [{ id: core }]
@@ -318,8 +323,31 @@ categories:
     issue("ENG-1", { labels: ["small", "web", "bug", label] });
 
   it("admits an issue whose only context label the taxonomy declares", () => {
-    for (const label of ["domain:ledger", "agent:frontend"])
+    for (const label of ["domain:ledger", "agent:frontend", "area:frontend"])
       expect(excludeReason(only(label), declared, none)).toBeNull();
+  });
+
+  it("still holds back an unknown area-shaped label beside other context", () => {
+    const candidate = only("domain:ledger");
+    candidate.labels.push("area:fronted");
+    expect(excludeReason(candidate, declared, none)).toEqual({
+      kind: "unknown-area-label",
+      labels: ["area:fronted"],
+    });
+  });
+
+  it("does not report a taxonomy context label as a labelling-gap blocker", () => {
+    const gap = {
+      identifier: "ENG-1",
+      title: "Without a size",
+      url: null,
+      labels: ["web", "bug", "area:frontend"],
+      missing: ["size" as const],
+      isEpic: false,
+    };
+    expect(gapLines([gap], declared).at(-1)).toBe(
+      "  ENG-1  Without a size  (no size)",
+    );
   });
 
   it("still holds back a context label the taxonomy does not declare", () => {
@@ -331,7 +359,8 @@ categories:
 
   it("adds no label outside the context prefixes, and names no area", () => {
     expect(declared.knownContextLabels).not.toContain("team:core");
-    expect(declared.knownAreaLabels).not.toContain("domain:ledger");
+    expect(declared.knownAreaLabels).not.toContain("area:frontend");
+    expect(areaNamedBy(declared, "area:frontend")).toBeUndefined();
     expect(declared.areaLabelPrefixes).toEqual(policy().areaLabelPrefixes);
   });
 

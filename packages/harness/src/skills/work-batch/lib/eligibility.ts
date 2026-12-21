@@ -165,6 +165,21 @@ export function isKnownAreaLabel(label: string, policy: BatchPolicy): boolean {
   return policy.knownAreaLabels.includes(label.toLowerCase());
 }
 
+function isKnownContextLabel(label: string, policy: BatchPolicy): boolean {
+  return policy.knownContextLabels.includes(label.toLowerCase());
+}
+
+/** Whether an area-shaped label is recognized as an area or as context. */
+export function isKnownAreaOrContextLabel(
+  label: string,
+  policy: BatchPolicy,
+): boolean {
+  return (
+    isKnownAreaLabel(label, policy) ||
+    (isContextLabel(label, policy) && isKnownContextLabel(label, policy))
+  );
+}
+
 type Check = (
   issue: PoolIssue,
   policy: BatchPolicy,
@@ -250,20 +265,17 @@ const contextReason: Check = (issue, policy) => {
   if (policy.contextPrefixes === null) return null;
   const context = issue.labels.filter((l) => isContextLabel(l, policy));
   if (context.length === 0) return { kind: "no-context-label" };
-  return context.some((l) =>
-    policy.knownContextLabels.includes(l.toLowerCase()),
-  )
+  return context.some((l) => isKnownContextLabel(l, policy))
     ? null
     : { kind: "unknown-context-label", labels: [...context].sort() };
 };
 
-// An area label nothing knows (a typo, a retired area) names no area, and the
-// batch ranks on the areas its items share. One known area label beside it
-// is enough: the typo is someone else's cleanup.
+// An area-shaped label can also be known context when prefixes overlap.
+// One recognized label with an area prefix is enough for this check.
 const areaReason: Check = (issue, policy) => {
   const areaShaped = areaShapedLabels(issue.labels, policy);
   return areaShaped.length > 0 &&
-    !areaShaped.some((l) => isKnownAreaLabel(l, policy))
+    !areaShaped.some((l) => isKnownAreaOrContextLabel(l, policy))
     ? { kind: "unknown-area-label", labels: [...areaShaped].sort() }
     : null;
 };
