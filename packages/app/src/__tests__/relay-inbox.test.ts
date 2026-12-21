@@ -143,6 +143,9 @@ test("Relay hides Inbox tab count and card actions for kept unconfirmed items, t
       ".work-detail .publication-result button",
     );
     expect(publishBtn?.textContent).toBe("Publish");
+    expect(root.querySelector(".inbox-publication-commit")?.textContent).toBe(
+      "a".repeat(40),
+    );
     publishBtn?.click();
     await until(() => sent.length > 0);
     expect(sent[0]).toEqual([
@@ -159,6 +162,21 @@ test("Relay hides Inbox tab count and card actions for kept unconfirmed items, t
     expect(
       root.querySelector(".work-detail .hub-actions:not([hidden])"),
     ).not.toBeNull();
+    const form = root.querySelector<HTMLFormElement>(
+      ".work-detail .hub-actions form",
+    );
+    const verb = form?.querySelector("select");
+    expect(verb).not.toBeNull();
+    if (verb) verb.value = "retry";
+    verb?.dispatchEvent(new Event("change"));
+    form?.dispatchEvent(
+      new Event("submit", { bubbles: true, cancelable: true }),
+    );
+    await until(() => sent.length === 2);
+    expect(sent[1]).toEqual([
+      "work.retry",
+      expect.objectContaining({ expectedInboxId: exhaustedItem.inboxId }),
+    ]);
   } finally {
     unmount();
     root.remove();

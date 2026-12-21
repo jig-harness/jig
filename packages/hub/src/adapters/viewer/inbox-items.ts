@@ -7,6 +7,7 @@ import { createHash } from "node:crypto";
 import type { EffectTarget, ViewerInboxItem } from "@jig/protocol/contract";
 import type { ViewerAccess } from "../../core/viewer/ports.ts";
 import type { RecoveredHubStorage, WorkItem } from "../../storage/index.ts";
+import { inboxSubjectId, retryInboxId } from "../../storage/work-id.ts";
 import { awaitsApproval, isPublished } from "./attempt-facts.ts";
 import {
   inConflict,
@@ -28,8 +29,6 @@ export interface InboxSnapshot {
 }
 
 const MAX_SUMMARY = 256;
-const MAX_SUBJECT_ID = 128;
-const SUBJECT_ID = /^[A-Za-z0-9._:/-]+$/;
 
 export type InboxStorage = Pick<
   RecoveredHubStorage,
@@ -44,14 +43,6 @@ export type InboxStorage = Pick<
 interface RankedItem {
   readonly rank: number;
   readonly item: ViewerInboxItem;
-}
-
-/** Stable `subjectId` (`<= 128` chars, contract charset) for an Inbox item. */
-function inboxSubjectId(prefix: string, key: string): string {
-  const direct = `${prefix}:${key}`;
-  if (direct.length <= MAX_SUBJECT_ID && SUBJECT_ID.test(direct)) return direct;
-  const digest = createHash("sha256").update(key).digest("hex").slice(0, 32);
-  return `${prefix}:${digest}`;
 }
 
 /** Clip text cleanly to the contract's 256-character summary limit. */
@@ -195,7 +186,7 @@ function followupEntry(work: WorkItem, repoId: string): RankedItem | undefined {
   if (work.item.kind !== "pull" || work.settled?.followup !== "person")
     return undefined;
   const attemptNo = work.attempt?.number ?? 0;
-  const inboxId = inboxSubjectId("followup", `${work.workId}:${attemptNo}`);
+  const inboxId = retryInboxId(work.workId, attemptNo);
   return {
     rank: 2,
     item: {
@@ -340,10 +331,7 @@ function exhaustedEntry(
     work.order?.remaining === 0 &&
     !(hostVisible && isPublished(work));
   if (!eligible) return undefined;
-  const inboxId = inboxSubjectId(
-    "exhausted",
-    `${work.workId}:${attempt.number}`,
-  );
+  const inboxId = retryInboxId(work.workId, attempt.number);
   return {
     rank: 5,
     item: {

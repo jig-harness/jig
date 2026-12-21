@@ -110,7 +110,7 @@ export class Frame {
       merge: [state.ready, " ready to merge"],
       inbox: [
         state.decisions,
-        state.decisions === 1 ? " open decision" : " open decisions",
+        state.decisions === 1 ? " item waiting" : " items waiting",
       ],
     };
     for (const [name, { node, count }] of this.#tabs) {

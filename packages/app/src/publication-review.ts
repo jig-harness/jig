@@ -97,6 +97,7 @@ export class PublicationReview {
   #timer: ReturnType<typeof setTimeout> | undefined;
   #sending = false;
   #retry: Intent | undefined;
+  #showRevision = false;
 
   constructor(viewer: LiveViewer) {
     this.#viewer = viewer;
@@ -116,6 +117,7 @@ export class PublicationReview {
     if (key === this.#key) return;
     this.dispose();
     this.#key = key;
+    this.#showRevision = route.section === "inbox";
     if (available) {
       this.#session = new AbortController();
       const { signal } = this.#session;
@@ -171,7 +173,14 @@ export class PublicationReview {
   }
 
   async #submit(intent: Intent, signal: AbortSignal): Promise<void> {
-    if (this.#sending || signal.aborted) return;
+    if (
+      this.#sending ||
+      signal.aborted ||
+      !this.#status?.canApprove ||
+      this.#status.attempt !== intent.attempt ||
+      this.#status.preview?.digest !== intent.digest
+    )
+      return;
     this.#sending = true;
     clearTimeout(this.#timer);
     this.#message = undefined;
@@ -242,7 +251,28 @@ export class PublicationReview {
     status: Status,
     signal: AbortSignal,
   ) {
-    const group = h("div", "publication-result", ...protectedList(preview));
+    const group = h(
+      "div",
+      "publication-result",
+      ...(this.#showRevision
+        ? [
+            h("p", "", h("strong", "", revealed(preview.title))),
+            h(
+              "p",
+              "",
+              "Commit ",
+              h("code", "inbox-publication-commit", preview.commit),
+            ),
+            h(
+              "details",
+              "",
+              h("summary", "", "View patch"),
+              h("pre", "inbox-publication-patch", preview.diff),
+            ),
+          ]
+        : []),
+      ...protectedList(preview),
+    );
     if (!status.canApprove) return group;
     const intent: Intent = this.#retry ?? {
       workId,

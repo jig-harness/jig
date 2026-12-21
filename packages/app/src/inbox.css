@@ -12,3 +12,12 @@
   font-size: 14px;
   line-height: 1.55;
 }
+
+.inbox-publication-commit,
+.inbox-publication-patch {
+  overflow-wrap: anywhere;
+}
+
+.inbox-publication-patch {
+  white-space: pre-wrap;
+}

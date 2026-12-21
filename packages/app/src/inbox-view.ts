@@ -379,6 +379,7 @@ export class InboxView {
     this.#actions?.update(
       this.#state,
       isExhausted ? this.#state.view?.rows.get(item.workId) : undefined,
+      isExhausted ? item.inboxId : undefined,
     );
   }
 

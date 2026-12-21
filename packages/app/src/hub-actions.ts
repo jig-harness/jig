@@ -130,6 +130,7 @@ export class HubActions {
   readonly #scopeField: HTMLElement;
   readonly #intents = new Map<string, Intent>();
   #row: ViewerRowUpdate | undefined;
+  #retryInboxId: string | undefined;
   readonly #task = new OneTask(
     () => this.#paint(),
     (error) =>
@@ -187,12 +188,19 @@ export class HubActions {
     this.#describe();
   }
 
-  update(state: LiveState, row: ViewerRowUpdate | undefined): void {
+  update(
+    state: LiveState,
+    row: ViewerRowUpdate | undefined,
+    retryInboxId?: string,
+  ): void {
     if (state.scopeEpoch !== this.#epoch) {
       this.#epoch = state.scopeEpoch;
       this.#intents.clear();
     }
-    if (row?.workId !== this.#row?.workId) {
+    if (
+      row?.workId !== this.#row?.workId ||
+      retryInboxId !== this.#retryInboxId
+    ) {
       this.dispose();
       this.#reason.value = "";
       this.#quickReason.value = "";
@@ -202,6 +210,7 @@ export class HubActions {
     if (asked && asked.state !== "sending" && isShown(asked, row))
       this.#intents.delete(row.workId);
     this.#row = row;
+    this.#retryInboxId = retryInboxId;
     this.root.hidden =
       !row || !state.authority?.capabilities.includes("work.operate");
     const recorded = this.#intent?.state === "recorded";
@@ -259,10 +268,19 @@ export class HubActions {
       expectedEvidenceRevision: row.evidenceRevision,
     };
     const note = reason ? { reason } : {};
+    const expectedInboxId = this.#retryInboxId;
     const viewer = this.#viewer;
     const send: Intent["send"] = {
       retry: (signal: AbortSignal) =>
-        viewer.change("work.retry", { ...bound, ...note }, signal),
+        viewer.change(
+          "work.retry",
+          {
+            ...bound,
+            ...note,
+            ...(expectedInboxId === undefined ? {} : { expectedInboxId }),
+          },
+          signal,
+        ),
       hold: (signal: AbortSignal) =>
         viewer.change("work.hold", { ...bound, reason }, signal),
       release: (signal: AbortSignal) =>
