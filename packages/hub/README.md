@@ -1728,9 +1728,11 @@ the Hub reads only the other.
   comparisons, and 200 in a warm hour. The previous poll needed 4,800. Allow
   extra requests for scans, longer review histories, new commits, deliveries,
   issue listings and publication.
-- **Linear's allowance.** With webhooks enabled, listings usually get four
-  fifths of `linear.callsPerHour`. Delivery reads have their own share of the
-  remainder, leaving room for offer checks and explicit dispatch. Polling-only
+- **Linear's allowance.** With webhooks enabled and at least ten calls per
+  hour, listings can spend at most four fifths of `linear.callsPerHour`, rounded
+  up. Delivery reads can spend up to one tenth, rounded down, leaving room for
+  offer checks and explicit dispatch. With three to nine calls per hour, two
+  calls stay free of listings and one of those is for deliveries. Polling-only
   installations continue to use the whole allowance.
 - **Choosing the GitHub allowance.** Start with `github.callsPerHour: 1200`
   for a Hub serving 40 managed pulls. The Hub gives one fifth of each owner's
