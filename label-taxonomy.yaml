@@ -132,6 +132,17 @@ categories:
         notes: >-
           Hosted-hub program item: pull requests branch from and target hub-1.0
 
+  # Why a clean-up closed the issue, so that everything it closed can be found.
+  - id: closed
+    prefix: "closed:"
+    recommended: false
+    max: 1
+    notes: the clean-up that closed the issue
+    labels:
+      - id: hub-cutover
+        color: BFDADC
+        notes: closed after a check against the hosted Hub, December 2026
+
   # The issue asking for a recurring reflection class's structural fix:
   # `pattern:<class>`, the slug being the class's name. `/jig:reflect` and
   # `/jig:review-reflections` find a class's issue by this label

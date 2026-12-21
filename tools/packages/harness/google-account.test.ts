@@ -13,11 +13,11 @@ import {
   isSignInLost,
   refusedHostRefusal,
 } from "../../../packages/harness/src/antigravity.ts";
+import { openGoogleGateway } from "../../../packages/harness/src/google-account.ts";
 import {
   certificateFor,
   certificateIn,
-  openGoogleGateway,
-} from "../../../packages/harness/src/google-account.ts";
+} from "../../../packages/harness/src/held-hosts.ts";
 import { refuse } from "../../../packages/harness/src/refusal.ts";
 
 const HOST = "www.googleapis.com";
@@ -190,13 +190,13 @@ test("ends a connection that asks nothing in time", async () => {
 });
 
 test("makes a certificate that vouches for its one host and for no other", () => {
-  const { cert } = certificateFor(HOST);
+  const { cert } = certificateFor([HOST]);
   const read = new X509Certificate(cert);
   expect(read.subjectAltName).toBe(`DNS:${HOST}`);
   expect(read.checkHost("oauth2.googleapis.com")).toBeUndefined();
   expect(read.ca).toBe(false);
   expect(read.verify(read.publicKey)).toBe(true);
-  expect(certificateFor(HOST).cert).not.toBe(cert);
+  expect(certificateFor([HOST]).cert).not.toBe(cert);
 });
 
 test("says that the isolation refused an address, and which one", () => {

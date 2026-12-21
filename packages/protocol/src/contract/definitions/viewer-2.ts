@@ -1,7 +1,7 @@
 // Scope: the viewer definitions of the hosted hub contract, part 2 of
 // 2 of the TypeBox declaration of design/hub-protocol/schemas/viewer.schema.json.
 import { Type } from "typebox";
-import { OneOf } from "../portable.ts";
+import { BoundedCode, OneOf } from "../portable.ts";
 
 export const viewerPart2 = {
   workListSortSpec: Type.Object(
@@ -94,6 +94,18 @@ export const viewerPart2 = {
           scopeDigest: Type.Ref("common.schema.json#/$defs/sha256Digest"),
           serverTimeMs: Type.Ref("common.schema.json#/$defs/epochMs"),
           row: Type.Ref("#/$defs/viewerRowUpdate"),
+          ranOn: Type.Optional(
+            Type.Object(
+              {
+                place: Type.Optional(BoundedCode),
+                name: OneOf([
+                  Type.String({ minLength: 1, maxLength: 128 }),
+                  Type.Null(),
+                ]),
+              },
+              { additionalProperties: false },
+            ),
+          ),
           approvalHistory: Type.Optional(
             Type.Ref("common.schema.json#/$defs/approvalEvidence"),
           ),

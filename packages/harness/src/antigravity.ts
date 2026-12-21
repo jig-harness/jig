@@ -49,8 +49,8 @@ export const ANTIGRAVITY_SIGN_IN =
 /** The hosts an isolated run may reach, as `host:port` separated by commas; Google's own when unset. */
 export const ANTIGRAVITY_HOSTS_ENV = "JIG_ANTIGRAVITY_HOSTS";
 
-/** Where an isolated run finds the certificate it trusts for its account's address (google-account.ts). */
-export const ACCOUNT_CERTIFICATE = "/run/jig/account.pem";
+/** Where an isolated run finds the certificate it trusts for the hosts the gateway answers for (held-hosts.ts). */
+export const GATEWAY_CERTIFICATE = "/run/jig/gateway.pem";
 
 /** The model's service and the renewal of the sign-in. Telemetry and the updater are not among them. */
 const GOOGLE_HOSTS = [
