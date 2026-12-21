@@ -403,14 +403,9 @@ links its pull request and opens the Orca workspace that holds the work
   separates a person's action from a pass's (the shared-login risk recorded in
   [MECHANISMS.md](../plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions)),
   and the panel offers the answer line to copy.
-- **A merge button** on a merge-now entry: a person's click runs the
-  drive's pinned merge command, exactly as the line gives it and only after
-  it passes the command's strict forms, as that person and nothing else. A
-  panel has no network route, so the button opens no write route into the
-  host. Until the dashboard's stage 3 brings a proof that a person is present,
-  this button is the only merge control Jig's interfaces offer; the dashboard's
-  page gives the link and the
-  [pinned merge command](dispatch-board.md#the-merge-command) to copy.
+- **A merge button** *(retired on `hub-1.0`)*: on `main`'s retired standalone
+  dispatcher line, a merge-now entry would have run the drive's pinned merge
+  command as the person. Relay's Merge view replaces that flow on `hub-1.0`.
 
 Every entry the panel shows is records `jig ask` reads, and every reply it
 sends is a record `jig send` writes, so an address reads the same on the
@@ -441,10 +436,11 @@ the page, a phone reaches the dashboard through a front only.
 ## Build order
 
 One pull request each; each is usable on its own. Steps 1 to 6 and the
-first parts of 8 and 9 are built, and step 7 is answered. The steps still
-open run in parallel where nothing orders them: the dispatcher's usage reading
-(step 4's ask, once Orca offers it) and the panel's option picking and merge button
-(step 9).
+first parts of 8 and 9 are built, and step 7 is answered. On `hub-1.0`, the
+retired standalone dispatcher's `orca account usage --json` consumer
+(step 4's ask for the local tick) is replaced by Hub runner limits, and step
+9's Orca-panel merge button is replaced by Relay's Merge view; the panel's
+option picking remains open.
 
 1. **This design** and its plan item.
 2. **The board from Jig's side** (built), after `drive-pr` links the card
@@ -480,8 +476,9 @@ open run in parallel where nothing orders them: the dispatcher's usage reading
 8. **The status bar item**, after `jig` prints the newest tick's line as
    JSON.
 9. **The Jig panel.** First the spike on fixtures that picks the drawing
-   mode and the sidebar's fit, then the inbox with its answer box, then its
-   merge button. Each is
+   mode and the sidebar's fit, then the inbox with its answer box; the
+   legacy panel merge button is retired on `hub-1.0` (Relay's Merge view
+   replaces it). Each is
    its own pull request. The board and the threads are the dashboard's: the
    plugin's reading by `minReader`, its "Open the dashboard" command, and its
    install from the Orca catalog and the host's staged folder are steps of

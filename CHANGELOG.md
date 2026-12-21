@@ -8884,8 +8884,10 @@ Every need on the dispatch dashboard's Needs you is now a framed decision a pers
   front, and a QR code of it, for opening the dashboard from a phone. Name the
   front's token-free HTTPS address as the new `dashboard.front` setting in the
   machine's dispatch file (accepted only with `require_token: false`, and
-  never with a user name, password, query or fragment; it is printed as
-  configured, so it must carry no token in its path either). `--access` then
+  never with a user name, password, query, fragment, or escaped semicolon path
+  delimiter; it is printed in canonical URL form—lowercase hostname, default
+  HTTPS port omitted, and trailing slash normalized—so it must carry no token
+  in its path either). `--access` then
   prints that address as text and, on a terminal wide enough to draw it, a QR
   code of the same address beneath it, black on white in colors it sets
   itself, or in plain characters under `NO_COLOR`. The code carries no token:

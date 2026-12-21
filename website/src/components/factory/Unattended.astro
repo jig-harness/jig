@@ -71,7 +71,7 @@ const parts = await Promise.all(
     </ol>
     <ReturnRail line={f.line} />
     <figcaption id="tick-cap">
-      Figure: one tick of the dispatcher. It reads what it does not own, starts what should be running and is not, and tells a person about each stop only a person settles. Under the line, the dispatcher's rail taps up into the stations it starts. A person merges, and the dispatcher never does.
+      Figure: one tick of the dispatcher. It reads what it does not own, starts what should be running and is not, and tells a person about each stop only a person settles. Under the line, the dispatcher's rail taps up into the stations it starts. A person merges by default; the dispatcher merges only under an approved opt-in policy.
     </figcaption>
   </figure>
 

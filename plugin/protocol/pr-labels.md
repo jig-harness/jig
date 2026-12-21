@@ -77,13 +77,15 @@ drive backs. It still removes them, and still writes the readiness label.
 
 ## Readiness label
 
-The readiness label is the merge signal: a person merges a pull request that
-carries it. Only the dispatcher's tick writes it, from facts read on the pull
-request's head, whatever route finished the pull request: a drive that
-converged, or work finished by hand. It sits beside a state label, so a pull
-request a drive finished can carry `converged` and `ready`, and one finished
-by hand carries `ready` alone. `converged` keeps saying only that the drive
-converged.
+On `main`'s retired standalone dispatcher (`v0.442.5`), the readiness label
+was the merge signal: a person merged a pull request that carried it, and
+only the standalone dispatcher's tick wrote it from facts read on the pull
+request's head, whatever route finished the pull request (a converged drive
+or work finished by hand). On `hub-1.0`, the hosted Hub tracks merge
+readiness without projecting `jig:ready` from a host tick. On `main`'s
+release it sat beside a state label, so a pull request a drive finished could
+carry `converged` and `ready`, and one finished by hand carried `ready`
+alone. `converged` kept saying only that the drive converged.
 
 <!-- protocol:generated source=plugin/shared/pr-labels/projection.ts#READINESS_LABELS -->
 

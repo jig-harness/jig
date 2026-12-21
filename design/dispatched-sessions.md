@@ -49,8 +49,11 @@ the process runtime implements, and on the
 transcript when the run left no report. It amends
 [ADR-0011](../docs/adr/ADR-0011-the-dispatcher-targets-orca-first.md).
 
-These are settled and not reopened here: a run's conclusion is kept in
-structured form and its raw output is not; the agent that did the work
+These were the design constraints for `main`'s release (`v0.442.5`): a run's
+conclusion is kept in structured form (though the frozen `v0.442.5` wrapper
+still persisted bounded diagnostic output even for reported runs, as noted
+below; on `hub-1.0`, the hosted Hub removes attempt scratch directories and
+records only structured `work.result` payloads); the agent that did the work
 writes the report, and no second agent summarises transcripts; the steward
 reads a transcript only when a run ended without a report; a run's tab
 closes on every exit; the process runtime is chosen in the host's
@@ -242,7 +245,13 @@ asked about it.
 
 ### How long transcripts are kept
 
-Jig keeps no copy of a reported run's transcript or output. The vendor's own
+On `main`'s frozen release (`v0.442.5`), Jig kept no copy of a reported run's
+transcript, while the frozen wrapper still persisted bounded diagnostic output
+even when a closing report existed (with only the launch token stripped,
+rather than full transcript credential redaction), kept until launch-record
+cleanup (`receipts_days`). On `hub-1.0`, the hosted Hub deletes attempt
+scratch directories and reports only structured `work.result` payloads. On
+`main`'s release, the vendor's own
 transcript stays where the vendor writes it, under the account's
 configuration directory, for as long as the vendor keeps it; Jig never
 deletes a vendor's files.
@@ -265,10 +274,11 @@ steward's digest carries an excerpt of the copy, at most 64 KiB: the run's
 last assistant turns and every tool error after its last success. The copy
 is removed seven days after the steward's cause is applied, which leaves a
 person time to look, and at the latest after the machine file's
-`receipts_days` (30 by default), with the launch record. A run's bounded
-output, where the wrapper keeps one for the steward, follows the same rule:
-it is kept only for a run without a report, and removed with the
-transcript's copy.
+`receipts_days` (30 by default), with the launch record. On `main`'s frozen
+`v0.442.5` release, the wrapper's bounded diagnostic output was written even
+for reported runs (stripping only the launch token, without transcript
+credential redaction) and cleaned up on the same `receipts_days` retention
+schedule rather than removed immediately on report.
 
 ### The process runtime
 

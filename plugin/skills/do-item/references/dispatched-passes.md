@@ -97,7 +97,11 @@ report. In such a pass:
   repeated for each member refused: only those members are held, and the
   rest of the batch is launched again without them. A refusal with no
   `updatedAt` (the item could not be read) records plain `failed`.
-  A closing report is narrative only and never quiets a pickup.
+  On `main`'s frozen dispatcher release (`v0.442.5`), a closing report did
+  not quiet a pickup in general, except that a `gates-failed` closing report
+  suppressed relaunches unless red-base recovery applied; on `hub-1.0`, the
+  hosted Hub uses structured work results rather than `pickup-relaunch`
+  closing reports.
 - **Never pick on the person's behalf** to finish unattended: a question
   the pass cannot settle from the repository's rules is the person's.
 - **The pass has a deadline** (`dispatch.pickup_deadline`, 3 hours by

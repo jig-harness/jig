@@ -33,14 +33,14 @@ them, and the plugin ships the skills.
 | 3 | Open | A pull request shaped by the repository's declared policy: draft or ready, its base, its size. Several small items from one area can share one. | `do-item`; [`work-batch`](plugin/skills/work-batch/README.md) for a batch |
 | 4 | Drive | Review rounds run unattended. Each round waits for the reviewers and gives every finding one recorded outcome. Then it fixes, verifies, pushes and resolves. An arbiter rules on contested findings. | [`drive-pr`](plugin/skills/drive-pr/README.md), [`resolve-review-comments`](plugin/skills/resolve-review-comments/README.md), the [`review-arbiter`](plugin/agents/review-arbiter.md) agent |
 | 5 | Repair | Red CI or a conflict with the base gets a bounded repair round, and the drive checks again. | `drive-pr` with [`resolve-conflicts`](plugin/skills/resolve-conflicts/SKILL.md); [`fix-ci`](plugin/skills/fix-ci/SKILL.md) run on its own |
-| 6 | Merge | A person merges. | a person |
+| 6 | Merge | A person merges by default. A repository may opt in to [delegated merge](plugin/CONFIGURATION.md#delegated-merge) at the certified head. | a person |
 | 7 | Follow up | After a merge, the repository's follow-up settles what the merge owes. Deferred review findings become tracked follow-up items. | The repository's follow-up command, [`followup`](plugin/skills/followup/README.md) unless the repository names its own, started by a person or a scheduler of your own; on main's release, by the [dispatcher](plugin/README.md#the-dispatcher) |
 
 Follow-up items enter the line again at station 1, so the line is itself a
 loop. At station 4 the review rounds run unattended, as one
 [PR drive loop](GLOSSARY.md), a drive for short. A drive stops on one named
-end state, such as converged, waiting on a person, or in conflict. It never
-approves and never merges. On `main`'s release, with nobody at the keyboard,
+end state, such as converged, waiting on a person, or in conflict. A drive
+never approves and never merges. On `main`'s release, with nobody at the keyboard,
 the [dispatcher](#with-nobody-at-the-keyboard) starts stations 1, 4 and 7;
 on this line, start them by hand or from a scheduler of your own.
 
@@ -60,13 +60,13 @@ Every change follows the same pull-request loop, and the stations run it:
    request ready, and the reviewers that wait for that join. The loop ends
    when a later round settles with nothing left, every expected reviewer has
    reported on the current head, and the build is clean.
-4. **Merge.** A person merges once no conflict is left, and the follow-up
-   updates the tracker.
+4. **Merge.** A person merges by default once no conflict remains. Under an
+   approved opt-in policy, the dispatcher merges an eligible certified head.
+   The follow-up then updates the tracker.
 
 On the roadmap:
-[a converged drive arming the merge it certified](ROADMAP.md#9-delegated-merge-pull_requestsmerge-auto-on-converged).
-It would change "a person merges", so it gets a decision of its own. Also on
-the roadmap:
+[hardening delegated merge against branch edits and settling merge labels](ROADMAP.md#9-delegated-merge-pull_requestsmerge-auto-on-converged).
+Also on the roadmap:
 [a drive's repair round running `fix-ci`](ROADMAP.md#later).
 
 ## With nobody at the keyboard
@@ -208,7 +208,9 @@ never the dispatcher.
 
 ### What it never does
 
-- **Merge.** A person merges, here as at station 6.
+- **Merge.** A person merges by default, here as at station 6. The
+  dispatcher merges only an eligible certified head under an approved
+  opt-in policy.
 - **Answer a parked question.** The question is a person's, and so is the
   answer.
 - **Start a second session on a claimed item.** A stalled pickup, or an item
@@ -372,9 +374,11 @@ Jig automates the stations and keeps these decisions with people:
 - The dilemmas `decide` escalates, and the review findings a drive marks for
   a person.
 - The answer to a parked question, and what to do about a stage that drifts.
-- The merge.
-  [Delegating it](ROADMAP.md#9-delegated-merge-pull_requestsmerge-auto-on-converged),
-  for a repository that chooses to, is on the roadmap.
+- The merge by default. A repository may opt in to
+  [delegated merge](plugin/CONFIGURATION.md#delegated-merge) at the
+  certified head;
+  [hardening that opt-in](ROADMAP.md#9-delegated-merge-pull_requestsmerge-auto-on-converged)
+  is on the roadmap.
 - Promotion to production ([M10](modules/M10-environments-deploy/)).
 - Changes to the scaffolding that agents propose from their own sessions
   (M8).

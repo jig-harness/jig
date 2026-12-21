@@ -114,23 +114,21 @@ its Later group. The later page work checks these against the checkout it
 builds and keeps each planned addition in its feature's **On the roadmap**
 field.
 
-In particular, pickup, re-arm, re-drive and follow-up machinery ships, but
-the claim that the line carries those transitions unattended remains **On
-the roadmap**, tied to item 33, until that item's live-host checks are
-recorded. Neither a successful unit test nor a screenshot clears that bar.
-The unattended layer runs with Orca as its session runtime. A plain-process
-runtime is planned in the [sessions design issue](https://github.com/jig-harness/jig/issues/1017);
-it does not make the shipped skills themselves Orca-only.
+In particular, on `main`'s retired standalone release, pickup, re-arm,
+re-drive and follow-up machinery shipped while unattended-operation claims
+stayed **On the roadmap** pending live-host checks; on `hub-1.0`, the
+hosted hub (item 49) replaces that retired standalone dispatcher (retired
+item 33). The skills themselves remain independent of Orca.
 
 | Layer | Capability | Status and evidence or open work |
 |-------|------------|----------------------------------|
 | What runs by itself | Agents file issues after duplicate search and label validation; a person starts pickup; agents build, open, review, repair CI or conflicts, and stop ready or for a decision | Shipped: `file-issue`, `do-item`, `work-batch`, `drive-pr`, `resolve-review-comments`, `resolve-conflicts`, `fix-ci`; [delivery lifecycle](../docs/LIFECYCLE.md) |
 | What runs by itself | Apply the item's model route to its implementer and record it on the pull request | Planned: recording it on the pull request, [#1319](https://github.com/jig-harness/jig/issues/1319); deriving and reporting the route, and applying it in a dispatched pass behind declared rules, are shipped |
 | What runs by itself | The drive's CI-repair round invoking `fix-ci` | Planned: Later; the drive's own repair round and the standalone `fix-ci` skill are shipped |
-| What runs by itself | Dispatcher pickup, re-arm after a usage limit or answered question, re-drive of a stale pull request, and repository follow-up | Shipped machinery: [dispatcher](../plugin/README.md#the-dispatcher) and the [`followup`](../plugin/skills/followup/README.md) skill it starts by default; unattended operation claim planned: item 33's live-host checks |
-| What runs by itself | Accounts and caps, guarded recovery proposals, notifications, dispatch labels, operator commands, serialized areas, outcome log | Shipped machinery: [dispatcher](../plugin/README.md#the-dispatcher), `steward`, `operator`; unattended operation claim planned: item 33 |
-| What runs by itself | Mechanically held pass boundaries and each need settled at its source | Planned: items 40 and 50 |
-| What runs by itself | Launch guard and a view inside Orca of what waits for a person | Shipped: the [Jig plugin for Orca](orca-integration.md#the-jig-plugin-for-orca) (launch guard, status bar, inbox panel); planned: item 34's answer picks and merge button |
+| What runs by itself | Dispatcher pickup, re-arm after a usage limit or answered question, re-drive of a stale pull request, and repository follow-up | Retired on `hub-1.0` (replaced by the hosted hub, item 49); `main`'s frozen release shipped the standalone [dispatcher](../plugin/README.md#the-dispatcher) and [`followup`](../plugin/skills/followup/README.md) |
+| What runs by itself | Accounts and caps, guarded recovery proposals, notifications, dispatch labels, operator commands, serialized areas, outcome log | Retired on `hub-1.0` (replaced by the hosted hub, item 49); `main`'s frozen release shipped the standalone [dispatcher](../plugin/README.md#the-dispatcher), `steward`, and `operator` |
+| What runs by itself | Mechanically held pass boundaries and each need settled at its source | Planned: item 50 (pass trust boundary mechanisms shipped; accepted risks in [MECHANISMS.md](../plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions)) |
+| What runs by itself | Launch guard and a view inside Orca of what waits for a person | Shipped: the [Jig plugin for Orca](orca-integration.md#the-jig-plugin-for-orca) (launch guard, status bar, inbox panel); planned: item 34's answer picks (the panel merge button is retired; Relay covers pinned merges) |
 | What runs by itself | One place to watch and steer the line | Planned: item 42. The local dashboard was removed on `hub-1.0`. |
 | What runs by itself | Hub across machines and dispatchers | The hosted hub is tracked in item 49. |
 | What runs by itself | Delegated merge | Opt-in [policy](../plugin/CONFIGURATION.md#delegated-merge) available. Enabling it on Jig is separate work under item 9 |
@@ -213,7 +211,7 @@ design round. The visitor-page work must:
 - Keep FEATURES.md's problem, skills, practice and On the roadmap fields
   parseable, extending `features.ts` and its tests if layer placement needs
   a field. Planned autonomy statements must stay in On the roadmap while
-  item 33's evidence is absent. A shipped machinery label cannot stand in
+  hosted-hub live evidence is absent. A shipped machinery label cannot stand in
   for that evidence.
 - Update navigation, search, Markdown twins, `llms.txt`, repository-link
   routing and anchor tests for moved content, so human and agent readers
@@ -635,7 +633,7 @@ design from changes to the site.
    Keep the [Protocol routes](../tools/protocol/README.md) stable. Verify
    claim status, both themes, keyboard and touch, static links, search,
    redirects, Markdown and the parser contract above. Planned autonomy
-   claims wait for item 33's live-host evidence.
+   claims wait for hosted-hub live evidence.
 3. **Confirm publication** before merging the change to the deployed site.
    Merging to `main` triggers deployment. The design prototype stays outside
    the site's source tree.

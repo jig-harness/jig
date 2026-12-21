@@ -181,7 +181,10 @@ Start it again to read the whole line.
 No command makes a lost or refused log again, and a database backup cannot be
 opened without it. Set up a new Hub:
 
-1. Stop the Hub. Keep a copy of the database to look things up in.
+1. Stop the Hub and verify the Hub process is no longer running before moving
+   files, rotating credentials, or reinstalling. Keep any preserved copy of
+   the database, configuration, or evidence restricted to the service account
+   (0600 files in a 0700 directory) and encrypt any copy moved off-host.
 2. Move the old database, the log and every file whose name begins with theirs
    out of the directory.
 3. Give the configuration a new `instanceId` and a new signing key, so nothing
@@ -207,7 +210,8 @@ bun --no-env-file --no-install main.js backup hub.json /srv/backups/hub.sqlite
 
 To restore it:
 
-1. Stop the Hub, and keep it from starting again by itself.
+1. Stop the Hub, keep it from starting again by itself, and verify the Hub
+   process is no longer running before touching the database files.
 2. Delete the database with its `-wal` and `-shm` files, and copy the backup to
    `databasePath`, owned by the service account.
 3. Open the copy with the `restore` command. It verifies the

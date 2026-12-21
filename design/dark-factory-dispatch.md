@@ -16,15 +16,13 @@ and tells a person when a stage stops on something only a person can
 settle. It never merges: that stays a person's
 ([ADR-0003](../docs/adr/ADR-0003-a-person-merges.md)).
 
-This is the design of [plan.md](plan.md) item 33 for `main`'s release
+This is the historical design of retired plan item 33 for `main`'s release
 (`v0.442.5`); the standalone dispatcher and its `jig dispatch` subcommands
-run only on `main`'s release and are retired on the hosted-hub line. Every
-step of its [build order](#build-order) through step 12 shipped on `main`'s
-release; steps 13 to 20, which split the refresh
-into [cadences](#refresh-cadences), are a plan waiting for a
-person's review; the item stays open on the roadmap until its "Done when"
-checks run on a host running Orca, each named at its own build step. It
-builds on driving any pull request from anywhere: the
+run only on `main`'s release and are retired on the hosted-hub line
+(`hub-1.0`). Steps 1 to 12 of its [build order](#build-order) shipped on
+`main`'s release, and the remaining refresh-cadence steps (13 to 20) and
+live-host checks were retired from the plan and roadmap with the standalone
+dispatcher. It builds on driving any pull request from anywhere: the
 [drive ledger](../plugin/skills/drive-pr/README.md#where-its-state-lives)
 on each pull request, the re-arm of a stopped drive and the takeover of a
 wedged one are in `drive-pr`, and so are the framed park (a park that
