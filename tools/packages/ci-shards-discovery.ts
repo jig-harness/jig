@@ -135,10 +135,72 @@ function isPostgresEnvRead(
 }
 
 const JS_TS_MODULE = /\.(?:[cm]?[jt]s|[jt]sx)$/i;
-const EMPTY_REEXPORT = /\bexport\b[^;]*\{\s*\}\s*from\b/;
 const MAY_HAVE_REQUIRE = /\brequire\b|\\u/;
 const MAY_HAVE_ESCAPED_ENV = /\\(?:u|x|[0-7]|\r?\n)/;
 const MAY_HAVE_ENV_ROOT = /(?:process|Bun|\\u)/;
+const IDENT_CHAR = /[A-Za-z0-9_$]/;
+
+function isIdentChar(ch: string | undefined): boolean {
+  return ch !== undefined && IDENT_CHAR.test(ch);
+}
+
+function commentEnd(source: string, i: number): number | undefined {
+  if (source[i] !== "/") return undefined;
+  if (source[i + 1] === "/") {
+    const end = source.indexOf("\n", i + 2);
+    return end === -1 ? source.length : end + 1;
+  }
+  if (source[i + 1] === "*") {
+    const end = source.indexOf("*/", i + 2);
+    return end === -1 ? source.length : end + 2;
+  }
+  return undefined;
+}
+
+function skipIgnorable(source: string, start: number): number {
+  let i = start;
+  while (i < source.length) {
+    const afterComment = commentEnd(source, i);
+    if (afterComment !== undefined) {
+      i = afterComment;
+      continue;
+    }
+    if (/\s/.test(source[i] ?? "")) i++;
+    else break;
+  }
+  return i;
+}
+
+function isKeywordAt(source: string, pos: number, word: string): boolean {
+  return (
+    source.startsWith(word, pos) &&
+    !isIdentChar(source[pos - 1]) &&
+    !isIdentChar(source[pos + word.length])
+  );
+}
+
+function isEmptyReexportAt(source: string, pos: number): boolean {
+  if (!isKeywordAt(source, pos, "export")) return false;
+  let cursor = skipIgnorable(source, pos + 6);
+  if (isKeywordAt(source, cursor, "type"))
+    cursor = skipIgnorable(source, cursor + 4);
+  if (source[cursor] !== "{") return false;
+  cursor = skipIgnorable(source, cursor + 1);
+  if (source[cursor] !== "}") return false;
+  cursor = skipIgnorable(source, cursor + 1);
+  return isKeywordAt(source, cursor, "from");
+}
+
+/** Whether `source` contains an empty re-export (`export {} from`, comments allowed) that oxc's module summary omits. */
+function hasEmptyReexport(source: string): boolean {
+  if (!source.includes("export") || !source.includes("from")) return false;
+  let pos = source.indexOf("export");
+  while (pos !== -1) {
+    if (isEmptyReexportAt(source, pos)) return true;
+    pos = source.indexOf("export", pos + 6);
+  }
+  return false;
+}
 
 export interface DiscoveryStats {
   parsedFiles: number;
@@ -575,7 +637,7 @@ type StaticLinkSummary = {
 };
 
 function needsAstForStaticLinks(source: string, parsed: ParseResult): boolean {
-  if (EMPTY_REEXPORT.test(source)) return true;
+  if (hasEmptyReexport(source)) return true;
   return parsed.module.staticImports.some(
     (imp) =>
       imp.entries.length === 0 &&

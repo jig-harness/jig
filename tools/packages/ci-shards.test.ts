@@ -265,6 +265,8 @@ test("discovery catches alternate test extensions, destructuring, namespace impo
       'export * from "./recovery-log/postgres-fixture";\n',
     "tools/packages/reexport-empty.test.ts":
       'export {} from "./local-pg-fixture";\n',
+    "tools/packages/reexport-empty-comment.test.ts":
+      'export /* side effect */ { /* comment */ } from "./local-pg-fixture";\n',
     "tools/packages/import-type-empty.test.ts":
       'import type {} from "./local-pg-fixture";\n',
     "tools/packages/unrelated-import.test.ts":
@@ -282,6 +284,7 @@ test("discovery catches alternate test extensions, destructuring, namespace impo
     "tools/packages/loop-clear-alias.test.ts",
     "tools/packages/namespace_test.ts",
     "tools/packages/reexport-all-pg.test.ts",
+    "tools/packages/reexport-empty-comment.test.ts",
     "tools/packages/reexport-empty.test.ts",
     "tools/packages/via-cycle-b.test.ts",
     "tools/packages/via-dir-index.test.ts",
