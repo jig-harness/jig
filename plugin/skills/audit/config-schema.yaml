@@ -926,6 +926,12 @@ fields:
     read_by: [drive-pr, dispatch]
     since: 0.308.0
 
+  pull_requests.publish.protected_paths:
+    type: list
+    items: string
+    repository_only: true
+    read_by: [dispatch]
+    since: next
   pull_requests.merge.mode:
     type: enum
     values: [merge, shadow]

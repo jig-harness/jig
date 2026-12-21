@@ -982,6 +982,27 @@ test("workspace_name is retired: a file that keeps it gets only a notice", () =>
   ]);
 });
 
+test("pull_requests.publish.protected_paths is a repository-only list of globs", () => {
+  expect(field("pull_requests.publish.protected_paths")).toMatchObject({
+    type: "list",
+    items: "string",
+    repository_only: true,
+    read_by: ["dispatch"],
+  });
+  expect(
+    checkConfig(
+      { pull_requests: { publish: { protected_paths: ["scripts/ci/**"] } } },
+      schema,
+    ),
+  ).toEqual([]);
+  expect(
+    checkConfig(
+      { pull_requests: { publish: { protected_paths: "scripts/ci/**" } } },
+      schema,
+    ).map((f) => `${f.id}:${f.severity}`),
+  ).toEqual(["type:pull_requests.publish.protected_paths:error"]);
+});
+
 test("dispatch.person accepts only usable recipient logins", () => {
   const pattern = field("dispatch.person")?.pattern;
   expect(pattern).toBeDefined();

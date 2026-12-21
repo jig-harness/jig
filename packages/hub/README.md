@@ -775,12 +775,18 @@ GitHub.
 A finished pickup becomes its draft pull request at once: the pull request is
 where the change is checked, reviewed and gated by its merge. The publisher
 waits for the owner of the host only when the change touches a protected path,
-and before each repair round and follow-up. Protected paths are `.github/`,
-`.config/`, any `CODEOWNERS` file and any `hooks/` directory, plus
-`pull_requests.merge.protected_paths` in `.config/jig.yaml` on the branch the
-pull request goes into (the claim's managed base branch, otherwise the default
-branch). When that file is missing or cannot be read, every changed file is
-protected. `"approval": false` in the settings turns every wait off.
+and before each repair round and follow-up. Protected paths for publishing are
+the files that can act on a push alone — `.github/`, `.config/`, any
+`CODEOWNERS` file, any `hooks/`, `.githooks/`, `.husky/` or `.lefthook/`
+directory, `lefthook.{yml,yaml}`/`.lefthook.{yml,yaml}`,
+`.pre-commit-config.yaml`, any `action.yml` or `action.yaml`, `.gitmodules`,
+and any symbolic link or submodule — plus `pull_requests.publish.protected_paths` in `.config/jig.yaml`
+on the branch the pull request goes into (the claim's managed base branch,
+otherwise the default branch). When that key is absent from a readable file,
+only the fixed list applies; when `.config/jig.yaml` is missing or cannot be
+read, or the key is malformed, every changed file is protected.
+`pull_requests.merge.protected_paths` guards merges only and does not gate
+publishing. `"approval": false` in the settings turns every wait off.
 
 On the host, these commands show and approve what waits:
 

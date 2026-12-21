@@ -323,6 +323,25 @@ Before opening, `do-item pr-plan` warns when a merge commit brings in commits fr
 a parent outside the planned base, naming those commits. Merges of the base
 produce no warning. A failed history or configured catalog read stops planning.
 
+### Publishing
+
+A finished pickup on the hosted Hub opens its draft pull request at once,
+unless it changes a file that can act on a branch push alone — `.github/**`,
+`.config/**`, any `CODEOWNERS` file, any `hooks/`, `.githooks/`, `.husky/` or
+`.lefthook/` directory, `lefthook.yml`/`lefthook.yaml`/`.lefthook.yml`/`.lefthook.yaml`,
+`.pre-commit-config.yaml`, any `action.yml` or `action.yaml`, `.gitmodules`, or
+any symbolic link or submodule — or a path matched by
+`pull_requests.publish.protected_paths` in `.config/jig.yaml` on the branch the
+pull request goes into. When the key is absent from a readable `.config/jig.yaml`,
+only that fixed list asks for the host owner's approval; when `.config/jig.yaml`
+is missing or cannot be read on the base branch, or the key is malformed, every
+changed file asks for approval. `pull_requests.merge.protected_paths` guards
+merges only and does not affect publishing.
+
+| Field | Type | Default | Read by | What it is |
+|-------|------|---------|---------|------------|
+| `pull_requests.publish.protected_paths` | list of path globs | none (fixed list alone) | dispatch | Additional paths that ask for the host owner's approval before the hosted Hub's publisher pushes or opens a pull request |
+
 ### Delegated merge
 
 Delegated merge, where the dispatcher merges an eligible pull request through
@@ -342,7 +361,7 @@ records the decision.
 | `pull_requests.merge.check` | `none`, `always` (default) | Whether the Hub requires a separate Jig check before it will send a dashboard merge |
 | `pull_requests.merge.identity.app_id` | positive integer | The dedicated GitHub App that makes the merge |
 | `pull_requests.merge.identity.installation_id` | positive integer | The App installation, which must select exactly the target repository |
-| `pull_requests.merge.protected_paths` | list of path globs | Paths that refuse a delegated merge |
+| `pull_requests.merge.protected_paths` | list of path globs | Paths that refuse a delegated merge or require confirmation to merge from the dashboard (does not affect publishing) |
 | `pull_requests.merge.classes` | ordered list | The classes of pull request the policy may merge, each with its selectors and checks |
 
 #### Shadow mode
@@ -2551,6 +2570,8 @@ pull_requests:
     - login: renovate[bot]
       update_types: [patch, minor, pin, lockfile]
     - dependabot[bot]
+  publish:                               # optional extra paths that wait for publish approval
+    protected_paths: ["scripts/ci/**"]
   merge:                                 # opt in on the default branch after provisioning the merge App
     mode: merge                          # or shadow: record what it would merge, merge nothing
     check: always                        # require a Jig check before a dashboard send

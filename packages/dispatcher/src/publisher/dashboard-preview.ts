@@ -5,39 +5,64 @@ import type { ChangedFile, gitRepository } from "./git.ts";
 import { PublicationProblem } from "./problem.ts";
 import type { Prepared } from "./publications.ts";
 
+/** Files that can run code or alter a gate on a branch push alone. */
 const alwaysProtected = [
   new Bun.Glob(".github/**"),
   new Bun.Glob(".config/**"),
   new Bun.Glob("**/CODEOWNERS"),
   new Bun.Glob("**/hooks/**"),
+  new Bun.Glob("**/.githooks/**"),
+  new Bun.Glob("**/.husky/**"),
+  new Bun.Glob("**/.lefthook/**"),
+  new Bun.Glob("lefthook.{yml,yaml}"),
+  new Bun.Glob(".lefthook.{yml,yaml}"),
+  new Bun.Glob(".pre-commit-config.yaml"),
+  new Bun.Glob("**/action.{yml,yaml}"),
+  new Bun.Glob(".gitmodules"),
 ];
+
+const isMapping = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+function parsePatterns(patterns: unknown): Bun.Glob[] | undefined {
+  if (patterns === undefined) return [];
+  if (
+    !Array.isArray(patterns) ||
+    patterns.length > 128 ||
+    !patterns.every(
+      (pattern) =>
+        typeof pattern === "string" &&
+        pattern.trim() !== "" &&
+        pattern.length <= 512,
+    )
+  )
+    return undefined;
+  return patterns.map((pattern: string) => new Bun.Glob(pattern));
+}
 
 function configuredProtection(text: string | undefined) {
   if (text === undefined || text.length > 65_536) return undefined;
   try {
-    const config = Bun.YAML.parse(text) as {
-      pull_requests?: { merge?: { protected_paths?: unknown } };
-    } | null;
-    const patterns = config?.pull_requests?.merge?.protected_paths;
-    if (
-      !Array.isArray(patterns) ||
-      patterns.length > 128 ||
-      !patterns.every(
-        (pattern) => typeof pattern === "string" && pattern.length <= 512,
-      )
-    )
-      return undefined;
-    return patterns.map((pattern: string) => new Bun.Glob(pattern));
+    const config = Bun.YAML.parse(text);
+    if (!isMapping(config)) return undefined;
+    if (config.pull_requests === undefined) return [];
+    if (!isMapping(config.pull_requests)) return undefined;
+    if (config.pull_requests.publish === undefined) return [];
+    if (!isMapping(config.pull_requests.publish)) return undefined;
+    return parsePatterns(config.pull_requests.publish.protected_paths);
   } catch (error) {
     if (error instanceof SyntaxError) return undefined;
     throw error;
   }
 }
 
-/** The paths that a person must approve before they are published. Without a
- * readable policy on the base branch every path is one: an unknown policy can
- * never make a file less protected. A link or submodule can bring any files to
- * its path, so it is always one. */
+/** The paths that a person must approve before they are published: the fixed
+ * list of files that can act on a push alone, plus any globs in
+ * `pull_requests.publish.protected_paths` on the base branch. When that key is
+ * absent from a readable `.config/jig.yaml`, only the fixed list applies.
+ * Without a readable policy on the base branch every path is protected: an
+ * unknown policy can never make a file less protected. A link or submodule can
+ * bring any files to its path, so it is always protected. */
 export function protectedPaths(
   files: readonly Pick<ChangedFile, "path" | "link">[],
   config: string | undefined,
