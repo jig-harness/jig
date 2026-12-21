@@ -26,6 +26,11 @@ import type { InstallationRecord } from "../../../packages/harness/src/record.ts
 import type { ToolId } from "../../../packages/harness/src/tools.ts";
 import { writeSignIn } from "./codex-account.ts";
 import {
+  agentBundleKey,
+  configuredTestCache,
+  reuseOrCompile,
+} from "./compile-cache.ts";
+import {
   buildName,
   lockedTool,
   makeRelease,
@@ -189,25 +194,40 @@ function writeAgent(dir: string): string {
 }
 
 /** The same agent as one program, for an isolation in which neither this repository nor its runtime is there. */
-function compileAgent(dir: string): string {
+async function compileAgent(
+  dir: string,
+  cacheDir: string | undefined,
+): Promise<string> {
   const program = join(dir, "isolated-agent");
-  const built = Bun.spawnSync(
-    [
-      process.execPath,
-      "build",
-      "--compile",
-      "--no-compile-autoload-dotenv",
-      "--no-compile-autoload-bunfig",
-      AGENT_PROGRAM,
-      "--outfile",
-      program,
-    ],
-    { cwd: dir, stdout: "pipe", stderr: "pipe" },
-  );
-  if (built.exitCode !== 0)
-    throw new ReleaseError(
-      `the agent did not compile: ${built.stderr.toString()}`,
+  const build = async (target: string) => {
+    const child = Bun.spawn(
+      [
+        process.execPath,
+        "build",
+        "--compile",
+        "--no-compile-autoload-dotenv",
+        "--no-compile-autoload-bunfig",
+        AGENT_PROGRAM,
+        "--outfile",
+        target,
+      ],
+      { cwd: dir, stdout: "pipe", stderr: "pipe" },
     );
+    const [exitCode, stderr] = await Promise.all([
+      child.exited,
+      new Response(child.stderr).text(),
+    ]);
+    if (exitCode !== 0)
+      throw new ReleaseError(`the agent did not compile: ${stderr}`);
+  };
+  if (cacheDir !== undefined)
+    await reuseOrCompile(
+      cacheDir,
+      await agentBundleKey(AGENT_PROGRAM),
+      program,
+      build,
+    );
+  else await build(program);
   // Codex is installed with these beside it, and refused without them.
   for (const name of ["codex-code-mode-host", "codex-exec-server"])
     writeFileSync(join(dir, name), "", { mode: 0o755 });
@@ -302,19 +322,24 @@ export async function startSuite({
   const started = performance.now();
   const { privateKey: key } = generateKeyPairSync("ed25519");
   const release = at("release");
-  const manifest = await makeRelease({
-    root: ROOT,
-    out: release,
-    key,
-    sequence: 3,
-    ...(editHarness && { edit: editHarness }),
-    tools: [
-      lockedTool("claude-code", claudePluginRoot ?? pluginRoot),
-      lockedTool("codex", pluginRoot),
-    ],
-  });
-  const buildMs = performance.now() - started;
   const agentDir = at("agent");
+  const cacheDir = configuredTestCache();
+  const [manifest, isolatedAgent] = await Promise.all([
+    makeRelease({
+      root: ROOT,
+      out: release,
+      key,
+      sequence: 3,
+      ...(editHarness && { edit: editHarness }),
+      ...(cacheDir !== undefined && { cacheDir }),
+      tools: [
+        lockedTool("claude-code", claudePluginRoot ?? pluginRoot),
+        lockedTool("codex", pluginRoot),
+      ],
+    }),
+    managed ? compileAgent(agentDir, cacheDir) : Promise.resolve(undefined),
+  ]);
+  const buildMs = performance.now() - started;
   const agent = writeAgent(agentDir);
   const decoys = at("decoys");
   writeDecoys(decoys);
@@ -330,7 +355,7 @@ export async function startSuite({
   const model = startModel();
   writeSignIn(at("codex-sign-in"));
   return {
-    isolatedAgent: managed ? compileAgent(agentDir) : undefined,
+    isolatedAgent,
     model,
     scratch,
     forge,
