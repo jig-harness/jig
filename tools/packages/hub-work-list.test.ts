@@ -268,7 +268,7 @@ test("a row says that nobody has taken its work", async () => {
 test("the Hub refuses to judge a part of the work as if it were all", () => {
   const list = createRecoveredWorkList({
     storage: {
-      openWorkItems: () => ({ items: [], total: 2_001, revision: 1 }),
+      openWorkItems: () => ({ items: [], total: 10_001, revision: 1 }),
       linkedItems: () => ({ links: [], unseenBlocker: false, published: [] }),
     },
     repositories: [],
@@ -330,4 +330,46 @@ test("Work search filters a large inventory before loading full work rows", asyn
   expect(
     (await listed(hub, { filter: { issueKeys: ["eng-3429"] } })).ids,
   ).toEqual([PULL, "issue:linear:team:id-3429"]);
+});
+
+test("the dashboard opens with more than 2,000 open items", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  storeWork(hub, (db) => {
+    db.run(`WITH RECURSIVE issues(n) AS (
+        VALUES(100) UNION ALL SELECT n+1 FROM issues WHERE n<2499
+      )
+      INSERT INTO source_item (p,item,source_kind,source_state,repo,issue_key,
+        family_revision,evidence_rev,title,workflow,presence)
+      SELECT 'tracker:linear', json_array('team', 'id-'||n), 'issue', 'open',
+        '1001', 'ENG-'||n, '{}', n, 'Issue '||n, 'backlogged', '{}' FROM issues`);
+  });
+  const views = ["work", "merge", "inbox"];
+  let total = 0;
+  let pageCursor: string | null = null;
+  do {
+    const answer = await ask(
+      hub,
+      "feed",
+      "/feed/snapshot",
+      asAlice,
+      frame("viewer.snapshot", {
+        views,
+        limit: 200,
+        ...(pageCursor ? { pageCursor } : {}),
+      }),
+    );
+    expect(answer.status).toBe(200);
+    const { rows, page } = answer.payload as unknown as {
+      rows: readonly object[];
+      page: { nextCursor: string | null };
+    };
+    total += rows.length;
+    pageCursor = page.nextCursor;
+  } while (pageCursor);
+  // The issue and the pull request that every test Hub here has come on top.
+  expect(total).toBe(2_402);
+  expect(
+    await listed(hub, { sort: [{ field: "priority", direction: "asc" }] }),
+  ).toMatchObject({ totalEstimate: 2_402, hasMore: true });
 });

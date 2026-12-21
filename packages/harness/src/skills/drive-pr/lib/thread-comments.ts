@@ -21,7 +21,7 @@ import {
 import type { CommentLike } from "./answer-forms.ts";
 
 const THREAD_FIELDS =
-  "isResolved repository{nameWithOwner} pullRequest{number repository{nameWithOwner}} comments(first:100){pageInfo{hasNextPage} nodes{url author{login} authorAssociation viewerDidAuthor createdAt lastEditedAt body}}";
+  "isResolved repository{nameWithOwner} pullRequest{number repository{nameWithOwner}} comments(first:100){pageInfo{hasNextPage} nodes{url author{login __typename} authorAssociation viewerDidAuthor createdAt lastEditedAt body}}";
 const THREAD_QUERY = `query($id:ID!){node(id:$id){... on PullRequestReviewThread{${THREAD_FIELDS}}}}`;
 
 /** A complete review-thread read, including its current resolution state. */
@@ -52,6 +52,9 @@ function parseComment(comment: unknown): CommentLike | null {
     return null;
   return {
     author: comment.author.login,
+    ...(typeof comment.author.__typename === "string"
+      ? { authorAccountType: comment.author.__typename }
+      : {}),
     association: comment.authorAssociation,
     ...(comment.viewerDidAuthor === true
       ? { authorRepositoryWriter: true }
@@ -131,7 +134,14 @@ export async function verifyParkComments(
       ...comment,
       authorRepositoryWriter:
         comment.authorRepositoryWriter ??
-        (await trust(comment.author, comment.association, self)),
+        (await trust(
+          comment.author,
+          comment.association,
+          self,
+          ...(comment.authorAccountType === undefined
+            ? []
+            : [comment.authorAccountType]),
+        )),
     })),
   );
 }
