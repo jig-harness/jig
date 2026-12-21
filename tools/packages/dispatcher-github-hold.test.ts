@@ -47,6 +47,7 @@ import {
   DEFAULT_HOLD_LABELS,
   parseHoldLabels,
 } from "../../packages/protocol/src/hold-labels.ts";
+import { unshimmedGit } from "../../lib/test-helpers/unshimmed-git.ts";
 import { git } from "../plugin/artifact.ts";
 import {
   enrollmentScratch,
@@ -476,7 +477,7 @@ exec cat "$f"`,
           signIn: signInFile,
         },
       ],
-      git: Bun.which("git") ?? "/usr/bin/git",
+      git: unshimmedGit() ?? "/usr/bin/git",
       gh: ghBin,
     });
     const clock = { now: () => hubScratch.clock.now(), sleep };
@@ -639,7 +640,8 @@ exec cat "$f"`,
     ]);
     const offer1 = await world.nextOffer();
     const taken1 = await world.attempts.take(offer1);
-    expect(taken1).toBe("refused");
+    // The host declines before claiming; a changed issue ends the decline.
+    expect(taken1).toEqual({ reason: "policy-refused", legacy: "refused" });
     expect(world.ghCalls()).toBe(1);
     expect(world.launches()).toBe(0);
     expect(world.events).toContainEqual(
@@ -658,7 +660,7 @@ exec cat "$f"`,
     const offer2 = await world.nextOffer();
     const taken2 = await world.attempts.take(offer2);
     expect(typeof taken2).toBe("object");
-    if (typeof taken2 === "object") await taken2.ended;
+    if (typeof taken2 === "object" && "ended" in taken2) await taken2.ended;
     expect(world.launches()).toBe(1);
     expect(world.finished()).toBe(1);
   });
@@ -699,7 +701,7 @@ exec cat "$f"`,
       expect({ taken1: typeof taken1, events: world.events }).toMatchObject({
         taken1: "object",
       });
-      if (typeof taken1 === "object") await taken1.ended;
+      if (typeof taken1 === "object" && "ended" in taken1) await taken1.ended;
 
       // Exactly 2 gh calls (wishOf + pre-launch read): zero extra GitHub requests.
       expect(world.ghCalls()).toBe(2);
@@ -727,7 +729,7 @@ exec cat "$f"`,
       const offer2 = await world.nextOffer();
       const taken2 = await world.attempts.take(offer2);
       expect(typeof taken2).toBe("object");
-      if (typeof taken2 === "object") await taken2.ended;
+      if (typeof taken2 === "object" && "ended" in taken2) await taken2.ended;
       expect(world.launches()).toBe(1);
       expect(world.finished()).toBe(1);
     },
@@ -748,7 +750,7 @@ exec cat "$f"`,
     expect({ taken: typeof taken, events: world.events }).toMatchObject({
       taken: "object",
     });
-    if (typeof taken === "object") await taken.ended;
+    if (typeof taken === "object" && "ended" in taken) await taken.ended;
     expect(world.launches()).toBe(1);
     expect(world.ghCalls()).toBe(3);
     // The Hub acts on the hold. The read for the running agent still answers.
@@ -764,7 +766,7 @@ exec cat "$f"`,
     const offer1 = await world.nextOffer();
     const taken1 = await world.attempts.take(offer1);
     expect(typeof taken1).toBe("object");
-    if (typeof taken1 === "object") await taken1.ended;
+    if (typeof taken1 === "object" && "ended" in taken1) await taken1.ended;
 
     expect(world.launches()).toBe(0);
     expect(world.events).toContainEqual(

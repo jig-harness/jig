@@ -5,6 +5,7 @@ import {
   isLeaseReleaseRequest,
   isLeaseRenewRequest,
   isWorkClaimRequest,
+  isWorkDeclineRequest,
   type WorkOfferedEvent,
 } from "@jig/protocol/contract";
 import type { IdentityContext } from "../identity/context.ts";
@@ -33,6 +34,7 @@ const REFUSED: Partial<Record<Refused["code"], RefusalCode>> = {
   "key-reused": "key-reused",
   "lease-expired": "lease-expired",
   "not-found": "not-found",
+  "outside-scope": "outside-scope",
   "stale-evidence": "stale-revision",
   "work-unavailable": "offer-expired",
 };
@@ -53,7 +55,10 @@ function granted<Result extends Decision>(
 
 export function leaseHandlers(
   context: LeaseHandlerOptions,
-): Record<"work.claim" | "lease.renew" | "lease.release", HubHandler> {
+): Record<
+  "work.claim" | "work.decline" | "lease.renew" | "lease.release",
+  HubHandler
+> {
   const { hub, instance, now } = context;
 
   function callingHost({ principal }: HubRequest) {
@@ -72,6 +77,20 @@ export function leaseHandlers(
   }
 
   return {
+    async "work.decline"(request) {
+      const { message } = request;
+      if (!isWorkDeclineRequest(message))
+        throw new RequestRefusal("invalid-request");
+      const host = callingHost(request);
+      const { value: recordedAtMs } = granted(
+        await hub.declineOffer({ ...host, ...message.payload, id: message.id }),
+      );
+      return reply(context, message, "work.declined", {
+        offerId: message.payload.offerId,
+        recordedAtMs,
+      });
+    },
+
     async "work.claim"(request) {
       const { message } = request;
       if (!isWorkClaimRequest(message))

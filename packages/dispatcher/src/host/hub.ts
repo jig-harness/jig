@@ -11,6 +11,8 @@ import {
   isLeaseReleaseReply,
   isLeaseRenewReply,
   isWorkGrantedReply,
+  isWorkDeclineReply,
+  type WorkDeclineRequest,
   isWorldReadReply,
   type LeaseReleaseRequest,
   type LeaseRenewReply,
@@ -36,6 +38,7 @@ const FEED_WAIT_MS = 30_000;
 /** The hub answers a held poll within this. */
 const FEED_DEADLINE_MS = 40_000;
 
+export type DeclineReason = WorkDeclineRequest["payload"]["reason"];
 export type Claim = WorkClaimRequest["payload"];
 export type Grant = WorkGrantedReply["payload"] & {
   /** When the lease ends on this machine's clock. */
@@ -178,6 +181,36 @@ export function hostHub(state: EnrollmentState, clock: HostClock) {
     },
 
     acceptsExecutionPlace: () => capacityReports,
+
+    async decline(
+      {
+        offerId,
+        workId,
+      }: Pick<WorkDeclineRequest["payload"], "offerId" | "workId">,
+      reason: DeclineReason,
+      signal: AbortSignal,
+    ): Promise<boolean> {
+      try {
+        const { payload } = await ask(
+          "/v1/work/decline",
+          "work.decline",
+          { offerId, workId, reason, idempotencyKey: `decline:${offerId}` },
+          isWorkDeclineReply,
+          { deadlineMs: 2_000, signal },
+        );
+        if (payload.offerId !== offerId)
+          throw new EnrollmentFailure(
+            "unverified-reply",
+            "The Hub declined another offer",
+          );
+        return true;
+      } catch (error) {
+        // Releases before this route leave the offer with its original expiry.
+        if (error instanceof HubRefusal && error.code === "not-found")
+          return false;
+        throw error;
+      }
+    },
 
     async claim(claim: Claim): Promise<Grant> {
       const askedAtMs = clock.now();

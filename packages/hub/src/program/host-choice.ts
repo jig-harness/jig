@@ -5,6 +5,7 @@
 // With several hosts, it also needs a free slot and a recent feed request.
 // An automatic offer gets a shorter window when another host could serve it.
 import type { StoredEnrollment } from "../storage/enrollment-records.ts";
+import type { DeclineReason } from "../storage/offer-declines.ts";
 import type { HostLoad } from "../storage/host-load.ts";
 import type { RecoveredHubStorage } from "../storage/index.ts";
 import { grantedHosts, type InTurn, OFFER_MS } from "./issue-offers.ts";
@@ -27,11 +28,15 @@ export type NoHost =
 
 export type HostChoice =
   | { readonly host: StoredEnrollment }
-  | { readonly host?: undefined; readonly why: NoHost };
+  | { readonly host?: undefined; readonly why: NoHost | DeclineReason };
 
 type Storage = Pick<
   RecoveredHubStorage,
-  "enrollments" | "hostLoads" | "feedAskedAt" | "expiredOfferTurns"
+  | "enrollments"
+  | "hostLoads"
+  | "feedAskedAt"
+  | "expiredOfferTurns"
+  | "declinedHosts"
 >;
 
 /** The hosts as they are now. An offer is chosen for in its own turn, since
@@ -78,8 +83,12 @@ export function hostChoice(storage: Storage, nowMs: number) {
       (host) => loadOf(host.hostId).ready && present(host),
     );
     if (!ready.length) return { why: "grant-unavailable" };
+    const declined =
+      workId === undefined ? undefined : storage.declinedHosts(workId, serving);
     const open = ready.filter(
-      (host) => (!several && !loadOf(host.hostId).capacity) || free(host) > 0,
+      (host) =>
+        !declined?.has(host.hostId) &&
+        ((!several && !loadOf(host.hostId).capacity) || free(host) > 0),
     );
     const expired =
       workId !== undefined && open.length > 1
@@ -94,7 +103,9 @@ export function hostChoice(storage: Storage, nowMs: number) {
         loadOf(a.hostId).held - loadOf(b.hostId).held ||
         a.hostId.localeCompare(b.hostId),
     );
-    return host ? { host } : { why: "hosts-busy" };
+    return host
+      ? { host }
+      : { why: declined?.values().next().value ?? "hosts-busy" };
   }
 
   return {

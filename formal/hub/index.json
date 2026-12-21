@@ -1842,10 +1842,10 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "09f82614aa399128be8bfc9304f2eefd077c577ceee3f4af36aa213cc553da62",
+      "specSha256": "c33a2dc2bd3eca218fe4ec6aec93fd1bd2c14dd39b51564751a30547f9be65d5",
       "disposition": "modeled",
       "rules": ["scheduling"],
-      "unchangedReason": "The models use an abstract work target. Adding optional issueWorkId on followup targets leaves the modeled decline and scheduling transitions intact."
+      "unchangedReason": "The scheduling model abstracts host eligibility as an input. Recording the reason and refining when a host is eligible leaves its evaluation generation and single-claim transitions intact."
     },
     {
       "id": "OP-ID-01",

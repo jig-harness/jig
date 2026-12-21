@@ -248,6 +248,7 @@ describe("Linear production hostAttempts integration", () => {
     });
     const taken = await attempts.take(offer);
     if (typeof taken === "string") throw new Error(taken);
+    if ("reason" in taken) throw new Error(taken.reason);
     await taken.ended;
     expect(nextReadAfterMs ?? 0).toBeGreaterThanOrEqual(200);
     expect(world.linear.mutations.claimStateUpdates).toBe(1);
@@ -613,6 +614,7 @@ describe("Linear production hostAttempts integration", () => {
       );
       const taken = await attempts.take(offer);
       if (typeof taken === "string") throw new Error(taken);
+      if ("reason" in taken) throw new Error(taken.reason);
       if (mode === "draining host") {
         await throttled.promise;
         // The switch marker must wake the claim long before Retry-After.

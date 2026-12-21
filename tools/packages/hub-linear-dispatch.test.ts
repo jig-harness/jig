@@ -12,6 +12,8 @@ import {
   createLinearStartCheck,
 } from "../../packages/hub/src/intake/linear-pickup-label.ts";
 import type { SourceRequest } from "../../packages/hub/src/intake/index.ts";
+import { hostHub } from "../../packages/dispatcher/src/host/hub.ts";
+import { reofferDispatches } from "../../packages/hub/src/program/dispatch.ts";
 import { createPickups } from "../../packages/hub/src/program/pickups.ts";
 import { trackerPartition } from "../../packages/hub/src/storage/index.ts";
 import { ORIGIN } from "./hub-enrollment-fixture.ts";
@@ -363,4 +365,39 @@ test("a Linear dispatch reaches no other repository by a forged team, issue or k
     capabilities: ["work.read", "work.operate"],
   });
   expect((await env.dispatchRequest(press)).status).toBeGreaterThanOrEqual(400);
+});
+
+test("an explicit Linear dispatch can be rebuilt after a decline and an issue change", async () => {
+  const { env, workId, seed } = await openLinearDispatch();
+  await using _env = env;
+  const answer = await env.dispatchRequest({
+    workId,
+    expectedEvidenceRevision: await seed("backlog"),
+    idempotencyKey: "linear-work-changed",
+  });
+  expect(answer.status).toBe(200);
+  const served = await env.feed.poll(null);
+  const event = served.events[0];
+  if (event?.kind !== "work.offered") throw new Error("Missing first offer");
+  const signal = new AbortController().signal;
+  const host = hostHub(env.host.state, env.scratch.clock);
+  expect(await host.decline(event.payload, "policy-refused", signal)).toBe(
+    true,
+  );
+  await seed("unstarted");
+  await reofferDispatches(
+    {
+      storage: env.hub.hub,
+      inTurn: env.inTurn,
+      random: randomBytes,
+      clock: { wallMs: env.scratch.clock.now },
+    },
+    env.source,
+    signal,
+  );
+  const next = await env.feed.poll(null);
+  expect(next.events[0]?.payload).toMatchObject({
+    workId,
+    evaluationGeneration: 2,
+  });
 });
