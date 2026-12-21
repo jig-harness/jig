@@ -1055,10 +1055,9 @@ the Slack app's manifest, `jig chat setup` and
 hub are left out. It follows the features for teams (item 63, then the
 [teams](https://github.com/jig-harness/jig/issues/3586) and
 [messaging](https://github.com/jig-harness/jig/issues/3588) stage of
-expanding the hosted Hub): the dashboard and its notifications do this job
-until then. One pull request per step, in the design's order; the
-hub's placement waits on the hub's first stage and the cross-host commands
-on its third (item 49).
+expanding the hosted Hub). One pull request per step, in the design's order;
+the hub's placement waits on the hub's first stage and the cross-host
+commands on its third (item 49).
 
 Done when, on a host with Slack configured, a parked drive posts its
 decision into its pull request's thread, a click on an option re-arms the
