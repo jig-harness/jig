@@ -438,7 +438,7 @@ function touches(
 
 /**
  * Whether `check` runs whatever the change: it is listed in `ALWAYS_RUN`, it
- * is the contract freshness check, or the checkout lacks an object its
+ * is the contract freshness check, or the checkout cannot read an object its
  * `GIT_READ_MODELS` entry reads.
  */
 function alwaysOwed(root: string, check: string): boolean {

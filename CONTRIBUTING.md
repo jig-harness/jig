@@ -810,7 +810,8 @@ in the entry's `source`; for files read at one pinned commit, declare the
 full commit id and the paths in `GIT_READ_MODELS` and read each with
 `git --no-replace-objects show <commit>:<path> --`; otherwise list the check in
 `ALWAYS_RUN` with its reason. A `GIT_READ_MODELS` check runs on every change
-in a checkout that lacks one of its objects, such as a shallow clone.
+in a checkout that cannot read one of its objects without fetching, such as a
+shallow or partial clone.
 Checks listed in `ALWAYS_RUN` are not audited.
 
 The same planner, on the same base, decides which of the gate stages in

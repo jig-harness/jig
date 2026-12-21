@@ -40,8 +40,13 @@ export function immutableGitRead(
 }
 
 /**
- * Whether the repository at `root` holds every object `model` reads: a
- * shallow or partial clone can hold the base without the pinned commit.
+ * Whether the repository at `root` can read every object `model` reads,
+ * without fetching: a shallow or partial clone can hold the base without the
+ * pinned commit, and an object can be present yet unreadable. Each blob is
+ * read in full, as the check reads it, with lazy fetching from a promisor
+ * remote off, so the probe neither contacts a remote nor changes the object
+ * database. A git too old to know `--no-lazy-fetch` fails the probe, so the
+ * check runs.
  */
 export function modelAvailable(root: string, model: GitReadModel): boolean {
   if (!FULL_ID.test(model.revision)) return false;
@@ -52,13 +57,14 @@ export function modelAvailable(root: string, model: GitReadModel): boolean {
           "git",
           "-C",
           root,
+          "--no-lazy-fetch",
           NO_REPLACE,
           "cat-file",
-          "-e",
+          "blob",
           `${model.revision}:${path}`,
         ],
         // Its answer is the exit status; what it prints is not read.
-        { stdout: "pipe", stderr: "pipe" },
+        { stdout: "ignore", stderr: "pipe" },
       ).exitCode === 0,
   );
 }

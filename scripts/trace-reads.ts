@@ -41,6 +41,7 @@ import {
   type Tree,
 } from "./scope-inputs.ts";
 import { immutableGitRead } from "./git-read-model.ts";
+import { execArgv } from "./strace-argv.ts";
 
 /** A check the audit cannot trace, or a repository it cannot read. */
 export class TraceError extends Error {}
@@ -132,6 +133,8 @@ const QUOTED = /"((?:[^"\\]|\\.)*)"/g;
  */
 const PROC_INDIRECT =
   /^(?:\/proc\/(?:self|thread-self|\d+)(?:\/task\/\d+)?\/(?:(?:cwd|root)(?:\/|$)|fd\/\d+\/)|\/dev\/(?:fd\/\d+|std(?:in|out|err))\/)/;
+const INCOMPLETE_ARGV = (pid: number) =>
+  `process ${pid} started a program whose arguments the trace did not show in full`;
 const LINE = /^(\d+)\s+(?:<\.\.\. (\w+) resumed>|(\w+)\()(.*)$/;
 /**
  * What strace writes for a process whose call it never decoded:
@@ -257,7 +260,8 @@ class TraceReader {
   readonly blind = new Set<string>();
   private readonly cwd = new Map<number, string>();
   private readonly argvOf = new Map<number, string[]>();
-  private readonly pendingArgv = new Map<number, string[]>();
+  /** For each `execve` still running, how to take its arguments once it succeeds. */
+  private readonly pendingArgv = new Map<number, () => void>();
   private first: number | undefined;
   /** Processes whose start the trace has shown: the first, and each fork's child. */
   private readonly started = new Set<number>();
@@ -404,8 +408,7 @@ class TraceReader {
 
   private resumed({ pid, name, rest }: Line): void {
     const started = this.pendingArgv.get(pid);
-    if (name === "execve" && SUCCEEDED.test(rest) && started)
-      this.argvOf.set(pid, started);
+    if (name === "execve" && SUCCEEDED.test(rest) && started) started();
     this.pendingArgv.delete(pid);
   }
 
@@ -421,11 +424,16 @@ class TraceReader {
   }
 
   private exec({ pid, rest }: Line): void {
-    const started = this.quoted(
-      rest.slice(rest.indexOf("["), rest.indexOf("]") + 1),
-    );
-    if (rest.includes("<unfinished")) this.pendingArgv.set(pid, started);
-    else if (SUCCEEDED.test(rest)) this.argvOf.set(pid, started);
+    const decoded = execArgv(rest);
+    const started = decoded?.map((arg) => this.text(arg)) ?? [];
+    const adopt = () => {
+      // Arguments shown only in part could read as another, covered
+      // command; the process keeps none, so nothing exempts its reads.
+      if (!decoded) this.blind.add(INCOMPLETE_ARGV(pid));
+      this.argvOf.set(pid, started);
+    };
+    if (rest.includes("<unfinished")) this.pendingArgv.set(pid, adopt);
+    else if (SUCCEEDED.test(rest)) adopt();
   }
 
   /** Paths named relative to a descriptor (`openat` and the like); false when there are none. */

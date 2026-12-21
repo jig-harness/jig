@@ -1,16 +1,19 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import {
+  chmodSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   renameSync,
   rmSync,
   symlinkSync,
+  truncateSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { expectSpawnExitNot } from "../lib/test-helpers/expect-spawn-exit.ts";
 import { skipsOnWindows } from "../lib/test-helpers/windows-skip.ts";
 import { load as loadYaml } from "../lib/vendor/js-yaml.mjs";
 import {
@@ -32,6 +35,7 @@ import {
   runPlan,
 } from "./gates-scope-base.ts";
 import { type GateRun, scopeRun } from "./gates.ts";
+import { modelAvailable } from "./git-read-model.ts";
 import { importClosure, workingTree } from "./scope-inputs.ts";
 import { git, write } from "../lib/test-helpers/gate-fixtures.ts";
 
@@ -784,5 +788,53 @@ describe("a check that reads one immutable git revision", () => {
     const missing = relayFixture(false);
     write(missing.root, "docs/readme.md", "changed\n");
     expect(scoped(plan(missing.root, missing.base)).run).toContain(RELAY);
+  });
+
+  test("runs, and fetches nothing, in a partial clone whose promisor remote holds the pinned objects", () => {
+    const partial = relayFixture(false);
+    git(partial.root, "config", "extensions.partialClone", "origin");
+    git(partial.root, "config", "remote.origin.promisor", "true");
+    git(partial.root, "config", "remote.origin.url", jig);
+    write(partial.root, "docs/readme.md", "changed\n");
+    expect(scoped(plan(partial.root, partial.base)).run).toContain(RELAY);
+    const fetched = Bun.spawnSync(
+      [
+        "git",
+        "-C",
+        partial.root,
+        "--no-lazy-fetch",
+        "cat-file",
+        "-e",
+        model.revision,
+      ],
+      { stdout: "pipe", stderr: "pipe" },
+    );
+    expectSpawnExitNot(fetched, 0, "the pinned commit was fetched");
+  });
+
+  test("a pinned blob the checkout holds but cannot read is not available", () => {
+    const root = mkdtempSync(join(tmpdir(), "jig-gates-unreadable-"));
+    temps.push(root);
+    git(root, "init", "-q", "-b", "main");
+    // Random text compresses poorly, so a cut leaves the object's header readable.
+    write(
+      root,
+      "pinned.txt",
+      Buffer.from(crypto.getRandomValues(new Uint8Array(60000))).toString(
+        "base64",
+      ),
+    );
+    git(root, "add", "-A");
+    git(root, "commit", "-q", "-m", "pinned");
+    const revision = git(root, "rev-parse", "HEAD").trim();
+    const pinned = { revision, paths: ["pinned.txt"] };
+    expect(modelAvailable(root, pinned)).toBe(true);
+    const blob = git(root, "rev-parse", "HEAD:pinned.txt").trim();
+    const loose = join(root, ".git/objects", blob.slice(0, 2), blob.slice(2));
+    chmodSync(loose, 0o644);
+    truncateSync(loose, 4000);
+    // Present: git still finds the object by its header.
+    git(root, "cat-file", "-e", `${revision}:pinned.txt`);
+    expect(modelAvailable(root, pinned)).toBe(false);
   });
 });

@@ -544,6 +544,46 @@ describe.skipIf(
         paths: ["<git dir>/HEAD"],
       });
   });
+
+  test("a read is covered only when the trace shows every argument of its git", () => {
+    const revision = "760af669d64643a486cc4315aa521cc6b83f3087";
+    const model = { revision, paths: ["plugin/CONFIGURATION.md"] };
+    const spec = `${revision}:plugin/CONFIGURATION.md`;
+    const run = (argv: string) =>
+      auditTrace(
+        parseTrace(
+          [
+            `1 execve("/usr/bin/git", [${argv}], 0x1 /* 1 var */) = 0`,
+            `1 openat(AT_FDCWD</repo>, "/repo/.git/HEAD", O_RDONLY) = 3`,
+          ].join("\n"),
+          ROOT,
+        ),
+        { ...inputs([]), git: model },
+        tree([]),
+        ROOT,
+        none,
+        ["/repo/.git"],
+      );
+    const read = `"git", "--no-replace-objects", "show", "${spec}", "--"`;
+    // A bracket inside an argument does not end the argument list.
+    expect(run(`${read}, "a]b"`).map((v) => v.path)).toEqual([
+      "<git dir>/HEAD",
+    ]);
+    // An argument list strace cut short is reported, and covers nothing.
+    for (const cut of [`${read}, ...`, `${read}, "plu"...`])
+      expect(run(cut)).toEqual([
+        {
+          path: "",
+          problem:
+            "process 1 started a program whose arguments the trace did not show in full",
+        },
+        {
+          path: "<git dir>/HEAD",
+          problem:
+            "reads git's repository state, which the file model cannot bound",
+        },
+      ]);
+  });
 });
 
 const temps: string[] = [];
