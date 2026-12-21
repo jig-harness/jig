@@ -3,7 +3,10 @@
 // with a placeholder key; the harness outside injects the real API key from
 // the key file and forwards them to the provider's base URL alone, without
 // following redirects. CONNECT tunnels admit only the base URL's host and
-// operator-listed extra hosts, with no key injected, and refuse every other host.
+// operator-listed extra hosts, with no key injected, and refuse every other host;
+// an admitted tunnel passes on only the requests addressed to its own host
+// (held-hosts.ts).
+import { dirname } from "node:path";
 import type { Duplex } from "node:stream";
 import { parseHttpDateMs } from "../../../plugin/shared/time.ts";
 import {
@@ -15,6 +18,7 @@ import {
   sendUpstreamHttp,
 } from "./codex-gateway.ts";
 import { resetAt, resetText } from "./codex-sign-in.ts";
+import { gatewayCertificate, holdHosts } from "./held-hosts.ts";
 import { authorityOf, type ModelHost, tunnelConnect } from "./model-gateway.ts";
 import {
   limitReached,
@@ -197,7 +201,17 @@ export async function openOpencodeGateway(
   baseUrl: URL,
   key: string,
   allowedHosts: readonly ModelHost[],
+  trust?: string,
 ): Promise<Outcome<OpencodeGateway>> {
+  const tls = gatewayCertificate(
+    dirname(path),
+    allowedHosts.map(({ host }) => host),
+  );
+  if (!tls.ok) return tls;
+  const held = await holdHosts(path, allowedHosts, tls.value, {
+    trust,
+  });
+  if (!held.ok) return held;
   let last: Refusal | undefined;
   let asked = 0;
   let heard = 0;
@@ -236,9 +250,10 @@ export async function openOpencodeGateway(
     (client, reply) => void answer(client, reply),
     (request, socket, head) => {
       socket.on("error", () => socket.destroy());
-      const matched = allowedHosts.find(
-        (entry) => request.url === authorityOf(entry),
-      );
+      const matched =
+        held.value.hosts[
+          allowedHosts.findIndex((entry) => request.url === authorityOf(entry))
+        ];
       if (matched === undefined) {
         socket.end(`HTTP/1.1 403 Forbidden${HEAD_END}`);
         return;
@@ -247,11 +262,15 @@ export async function openOpencodeGateway(
     },
     { maxHeaderSize: HEAD_BYTES },
   );
-  if (!closeServer.ok) return closeServer;
+  if (!closeServer.ok) {
+    held.value.close();
+    return closeServer;
+  }
   return ok({
     refusal: () => last,
     close: () => {
       closeServer.value();
+      held.value.close();
       for (const socket of tunnels) socket.destroy();
     },
   });

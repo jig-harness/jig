@@ -1,5 +1,6 @@
 // The one way out of an isolated agent's network, spoken to directly: which
-// address it takes as the model's, and which requests it refuses.
+// address it takes as the model's, and which connections it refuses. What an
+// admitted connection may ask is held-hosts.test.ts's.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
@@ -12,7 +13,7 @@ import {
 import {
   askGateway,
   modelHostOf,
-  openGateway,
+  openHeldGateway,
 } from "../../../packages/harness/src/model-gateway.ts";
 
 const MODEL = { host: "127.0.0.1", port: 0 };
@@ -26,7 +27,7 @@ beforeAll(async () => {
   await new Promise<void>((done) => model.listen(0, MODEL.host, done));
   const address = model.address();
   MODEL.port = typeof address === "object" ? (address?.port ?? 0) : 0;
-  const opened = await openGateway(path, [MODEL]);
+  const opened = await openHeldGateway(path, [MODEL]);
   if (!opened.ok) throw new Error(opened.reason);
   close = opened.value;
 });
@@ -51,15 +52,16 @@ test("only an https address is the model's", () => {
     expect(at(url)).toMatchObject({ code: "dependency-unavailable" });
 });
 
-test("a request goes to the model's host and port alone, and within the head's size", async () => {
+test("a connection is admitted for the model's host and port alone, and within the head's size", async () => {
   const target = `${MODEL.host}:${MODEL.port}`;
   const asked = (what: string) => askGateway(path, what, 5_000);
   expect(await asked(target)).toBe("200");
-  expect(reached).toHaveLength(1);
+  // The gateway holds it: the model is asked only for a request addressed to it.
+  expect(reached).toHaveLength(0);
   const long = `${target} HTTP/1.1\r\nX: ${"x".repeat(9_000)}\r\nY:`;
   for (const other of [`${MODEL.host}:1`, `localhost:${MODEL.port}`, long])
     expect(await asked(other)).toBe("403");
-  expect(reached).toHaveLength(1);
+  expect(reached).toHaveLength(0);
 });
 
 test("an answer that comes in pieces is read whole", async () => {
@@ -74,21 +76,20 @@ test("an answer that comes in pieces is read whole", async () => {
 });
 
 test("a gateway for several hosts takes each of them and nothing else", async () => {
-  const several = join(scratch, "several.sock");
-  const opened = await openGateway(several, [
+  const own = mkdtempSync(join(tmpdir(), "jig-gateway-several-"));
+  const several = join(own, "several.sock");
+  const opened = await openHeldGateway(several, [
     { host: "oauth.invalid", port: 443 },
     MODEL,
   ]);
   if (!opened.ok) throw new Error(opened.reason);
-  const before = reached.length;
-  expect(await askGateway(several, `${MODEL.host}:${MODEL.port}`, 5_000)).toBe(
-    "200",
-  );
-  expect(reached).toHaveLength(before + 1);
+  for (const one of ["oauth.invalid:443", `${MODEL.host}:${MODEL.port}`])
+    expect(await askGateway(several, one, 5_000)).toBe("200");
   for (const other of ["play.invalid:443", `${MODEL.host}:${MODEL.port + 1}`])
     expect(await askGateway(several, other, 5_000)).toBe("403");
-  expect(reached).toHaveLength(before + 1);
+  expect(reached).toHaveLength(0);
   opened.value();
+  rmSync(own, { recursive: true, force: true });
 });
 
 test("Antigravity reaches Google's model hosts, or the ones it is given", () => {
