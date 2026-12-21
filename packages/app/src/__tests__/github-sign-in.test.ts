@@ -307,22 +307,39 @@ test("two accounts that renew at the same time both keep their new tokens", asyn
 });
 
 test("two tabs renew a sign-in once, and both use the new token", async () => {
-  // Without local unlock both tabs stay open for hours.
-  const { vault, front, time, github, secondTab } = await signedIn(
-    { locks: browserLocks() },
-    false,
-  );
-  const other = secondTab();
-  other.bind(hello);
-  time.wall += 8 * HOUR;
-  await Promise.all(
-    [vault, other].map((tab) => tab.accountFor(REPO)?.door.pull(REPO, 8)),
-  );
-  expect(renewals(front)).toBe(1);
-  expect(bearers(github.calls).slice(-2)).toEqual([
-    `Bearer ${front.token()}`,
-    `Bearer ${front.token()}`,
-  ]);
+  for (const unlock of [false, true]) {
+    const { vault, front, time, github, storage, secondTab } = await signedIn(
+      { locks: browserLocks() },
+      unlock,
+    );
+    const other = secondTab();
+    other.bind(hello);
+    time.wall += 8 * HOUR;
+    if (unlock) for (const tab of [vault, other]) await tab.unlock();
+    // A browser tells every tab but the writing one, as soon as it is written.
+    const setItem = storage.setItem;
+    let events = 0;
+    storage.setItem = (key, value) => {
+      setItem(key, value);
+      events += 1;
+      queueMicrotask(() => other.storageChanged(key));
+    };
+    await Promise.all(
+      [vault, other].map((tab) => tab.accountFor(REPO)?.door.pull(REPO, 8)),
+    );
+    expect(events).toBe(1);
+    expect(renewals(front)).toBe(1);
+    expect(bearers(github.calls).slice(-2)).toEqual([
+      `Bearer ${front.token()}`,
+      `Bearer ${front.token()}`,
+    ]);
+    expect(other.state.status).toBe("open");
+    // Any other change of the list still closes the second tab's session.
+    await vault.add({ ...newCredential, owners: "another", token: TOKEN });
+    storage.setItem = setItem;
+    await Bun.sleep(5);
+    expect(other.state.status).toBe(unlock ? "locked" : "open");
+  }
 });
 
 test("a renewed sign-in that the browser refuses to store works on and says so", async () => {

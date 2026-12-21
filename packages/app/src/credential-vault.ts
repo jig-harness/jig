@@ -169,6 +169,22 @@ function contextOf(viewer: ViewerIdentity, handle: UnlockHandle): string {
   ]);
 }
 
+/** `kept` with each renewed pair that `held` has later: storage may have
+ * refused it. */
+function newest(
+  kept: readonly StoredCredential[],
+  held: readonly StoredCredential[],
+): readonly StoredCredential[] {
+  return kept.map(
+    (one) =>
+      held.find(
+        ({ revision, app }) =>
+          revision === one.revision &&
+          (app?.expiresAtMs ?? 0) > (one.app?.expiresAtMs ?? 0),
+      ) ?? one,
+  );
+}
+
 function validMinutes(value: unknown): value is number {
   return (
     Number.isInteger(value) &&
@@ -427,15 +443,33 @@ export class CredentialVault {
       throw new VaultRefusal(
         "The tokens kept here changed in another tab. Reload this page.",
       );
-    // A renewed pair that storage refused is newer than the stored one.
-    return kept.map(
-      (one) =>
-        session.credentials.find(
-          (held) =>
-            held.revision === one.revision &&
-            (held.app?.expiresAtMs ?? 0) > (one.app?.expiresAtMs ?? 0),
-        ) ?? one,
-    );
+    return newest(kept, session.credentials);
+  }
+
+  /** Another tab stored the list. When it only renewed sign-ins, this session
+   * takes the new pairs and stays open, with whatever act waits in it; any
+   * other change closes it. */
+  async #follow(session: Session): Promise<void> {
+    const kept = await this.#latest(session).catch(() => undefined);
+    const current = this.#session;
+    if (!current || session.controller.signal.aborted) return;
+    const same =
+      kept?.length === current.credentials.length &&
+      kept.every(
+        ({ revision }, at) => revision === current.credentials[at]?.revision,
+      );
+    if (same)
+      this.#session = {
+        ...current,
+        credentials: newest(kept, current.credentials),
+      };
+    else this.#reopen();
+  }
+
+  #reopen(): void {
+    this.#drop();
+    this.#problem = undefined;
+    this.resume();
   }
 
   /** The sign-in of `login` as `kept` holds it, and whether it is due. */
@@ -556,9 +590,10 @@ export class CredentialVault {
   /** Another tab changed or forgot the credentials this one may hold. */
   storageChanged(key: string | null): void {
     if (key !== null && key !== CREDENTIALS_KEY && key !== UNLOCK_KEY) return;
-    this.#drop();
-    this.#problem = undefined;
-    this.resume();
+    const session = this.#session;
+    if (key === CREDENTIALS_KEY && session && this.#stored())
+      void this.#follow(session);
+    else this.#reopen();
   }
 
   #wall(): number {
