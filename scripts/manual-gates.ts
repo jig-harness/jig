@@ -5,7 +5,10 @@ import { join } from "node:path";
 import { resolveBaseRef } from "../lib/base-ref.ts";
 import { repoFiles } from "../lib/files.ts";
 import { swallow } from "../plugin/shared/errors.ts";
-import { deepestProfile } from "../plugin/shared/change-areas/catalog.ts";
+import {
+  deepestProfile,
+  profileOf,
+} from "../plugin/shared/change-areas/catalog.ts";
 import {
   changedFilesFromWorktree,
   defaultGitRunner,
@@ -17,7 +20,11 @@ import {
   selectsDeepest,
   TEST_PATH,
 } from "./area-validation.ts";
-import { manualPlanChange, validDocument } from "./change-areas.ts";
+import {
+  manualPlanChange,
+  resolveAreas,
+  validDocument,
+} from "./change-areas.ts";
 import {
   fileReader,
   TEST_FILE,
@@ -62,16 +69,26 @@ function manualSelection(
   const { validation, unmatched } = manualPlanChange(files, doc);
   if (unmatched.length)
     return { full: true, reason: "the change has paths outside the catalog" };
-  const deepest = deepestProfile(doc);
-  if (deepest !== undefined && selectsDeepest(validation, doc))
+  // With no declared profile, `selectsDeepest` means every suite runs.
+  if (selectsDeepest(validation, doc)) {
+    const deepest = deepestProfile(doc);
     return {
       full: true,
-      reason: `the change selects the ${deepest} profile`,
+      reason:
+        deepest === undefined
+          ? "the catalog declares no validation profile"
+          : `the change selects the ${deepest} profile`,
     };
+  }
+  // Each executable file is judged alone: beside a tested area, the whole
+  // change's profiles would hide a file that only documentation covers.
+  // Past the deepest-profile return, no file adds the deepest profile, so a
+  // file's profiles are those of the areas it matches.
   const documentationOnly = (file: string) =>
-    manualPlanChange([file], doc).validation.profiles.every(
-      (profile) => profile === "docs",
-    );
+    resolveAreas([file], doc.areas).seedAreas.every((id) => {
+      const area = doc.areas[id];
+      return area !== undefined && profileOf(area, doc) === "docs";
+    });
   if (
     files.some(
       (file) =>
