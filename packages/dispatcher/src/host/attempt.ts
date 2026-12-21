@@ -33,7 +33,7 @@ import {
 import {
   FOLLOWUP_PROCEDURE,
   type FollowupTarget,
-  readMerge,
+  readMergeWithThreads,
 } from "./followup.ts";
 import {
   clip,
@@ -570,7 +570,9 @@ export function hostAttempts(
       base: mergeSha,
       async read(signal, timeoutMs) {
         const limits = { signal, timeoutMs };
-        return await readMerge(
+        return await readMergeWithThreads(
+          () => hub.world(workId, true, { signal, deadlineMs: timeoutMs }),
+          grant.evidenceRevision,
           config,
           offer.repo,
           target,

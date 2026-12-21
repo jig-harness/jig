@@ -168,13 +168,21 @@ export function hostHub(state: EnrollmentState, clock: HostClock) {
       return { ...payload, endsAtMs: askedAtMs + leftMs };
     },
 
-    /** The pull request, threads and failed checks of a round this host runs. */
-    async world(workId: string): Promise<WorldReadReply["payload"]> {
+    /** The snapshot of a repair round, or review evidence for a follow-up. */
+    async world(
+      workId: string,
+      threadsOnly = false,
+      limits?: RequestLimits,
+    ): Promise<WorldReadReply["payload"]> {
       const { payload } = await ask(
         "/v1/read",
         "world.read",
-        { workId, include: ["pr", "threads", "ci"] },
+        {
+          workId,
+          include: threadsOnly ? ["threads"] : ["pr", "threads", "ci"],
+        },
         isWorldReadReply,
+        limits,
       );
       return payload;
     },

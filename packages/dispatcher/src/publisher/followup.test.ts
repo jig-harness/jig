@@ -38,6 +38,7 @@ async function prepare(
     marks = [] as readonly string[],
     text = "Closes #12.",
     managedBase = "stable",
+    issueWorkId = undefined as string | undefined,
   } = {},
 ) {
   const artifact = (
@@ -71,7 +72,13 @@ async function prepare(
     summary: "Did it.",
   } as unknown as Proposal;
   const seen = async (...asked: (string | number)[]) =>
-    marks.some((mark) => asked.includes(mark)) ? 1 : undefined;
+    marks.some((mark) =>
+      asked.some(
+        (prefix) => typeof prefix === "string" && mark.startsWith(prefix),
+      ),
+    )
+      ? { revision: 1 }
+      : undefined;
   const shown = {
     merge: async () => ({
       issue: "12",
@@ -88,6 +95,8 @@ async function prepare(
     tracker: shown,
     managedBase,
     directory: scratch,
+    origin: "https://github.com",
+    ...(issueWorkId ? { issueWorkId } : {}),
   });
   const { writes, leftOut } = prepared.followup;
   return {
@@ -156,21 +165,44 @@ test("whatever is not written is named", async () => {
       { ...file, title: "Two" },
       { ...file, title: "Three", itemId: "13" },
       { ...ITEM, action: "state-transition", state: "reopened" },
+      { ...CLOSE, itemId: "13" },
+      { ...file, sourceInstanceId: "other/repo", title: "Elsewhere" },
       { ...ITEM, action: "assign", assignee: "somebody" },
     ],
     { marks: [filed("Two"), comment] },
   );
-  expect(writes).toMatchObject([{ action: "create-followup", title: "One" }]);
+  expect(writes).toEqual([]);
   const named = [
     "#13",
     "reopened",
+    "state-transition on",
+    "other/repo",
     "assign",
     '"One" has no assignee',
-    '"One" again',
-    '"Two" is already filed',
+    "already filed one",
     "already wrote one",
   ];
   expect(leftOut).toEqual(named.map((text) => expect.stringContaining(text)));
+});
+
+test("combine all deferrals for the same issue into one filing", async () => {
+  const file = { ...ITEM, action: "create-followup" };
+  const { writes } = await prepare([
+    { ...file, title: "First", comment: "The first deferral." },
+    { ...file, title: "Second", comment: "The second deferral." },
+    CLOSE,
+  ]);
+  expect(writes.map(({ action }) => action)).toEqual([
+    "create-followup",
+    "comment",
+    "state-transition",
+  ]);
+  expect(writes[0]).toMatchObject({
+    title: "First",
+    body: expect.stringContaining(
+      "The first deferral.\n\n### Second\n\nThe second deferral.",
+    ),
+  });
 });
 
 test("a comment that GitHub would refuse is refused before anything is written", async () => {
@@ -184,4 +216,70 @@ test("the marks of a merge need this host's secret", () => {
   const own = marksOf(scratch, REPO, 41, MERGE);
   expect(marksOf(scratch, REPO, 41, MERGE).comment).toBe(own.comment);
   expect(marksOf(elsewhere, REPO, 41, MERGE).comment).not.toBe(own.comment);
+});
+
+test("the agent's text notifies nobody, links nowhere else and hides nothing", async () => {
+  const text = [
+    "Ping @someone, &#64;someone and @example-owner/team.",
+    "See [this](https://evil.test/x), <https://evil.test/y> and www.evil.test.",
+    "[other](/elsewhere/repo/issues/1) elsewhere/repo#5 elsewhere#5",
+    `https://github.com/${REPO}/../../elsewhere/repo/issues/1`,
+    "https://github.com/elsewhere/repo/issues/2",
+    '<a href="//evil.test">x</a><!-- jig:followup hidden -->',
+    "[ref]: //evil.test",
+  ].join("\n");
+  const { writes } = await prepare([
+    {
+      ...ITEM,
+      action: "create-followup",
+      title: "Ask\n@someone",
+      comment: text,
+    },
+    { ...ITEM, action: "comment", comment: text },
+  ]);
+  const [filed, comment] = writes as readonly {
+    title?: string;
+    body: string;
+  }[];
+  expect(filed?.title).not.toMatch(/@\w|\n/);
+  for (const { body } of [filed, comment] as readonly { body: string }[]) {
+    const [said = ""] = body.split(
+      /\n\n(?:Left over from|<!-- jig:followup [0-9a-f]{32})/,
+    );
+    expect(said).not.toMatch(/@\w|&#|:\/\/|www\.|\]\(|\]:|<[a-z!/]|\w#\d/i);
+    expect(said).toContain("evil.test");
+  }
+  const own = `See #45, ${REPO}#46 and [it](https://github.com/${REPO}/pull/41).`;
+  const kept = await prepare([{ ...ITEM, action: "comment", comment: own }]);
+  expect(kept.body).toBe(own);
+});
+
+test("what a retry leaves for later is kept when an earlier try filed the issue", async () => {
+  const file = { ...ITEM, action: "create-followup", comment: "Found later." };
+  const { filed, comment } = marksOf(scratch, REPO, 41, MERGE);
+  const first = await prepare([{ ...file, title: "Second" }], {
+    marks: [filed("First")],
+  });
+  expect(first.actions).toEqual(["comment"]);
+  expect(first.body).toContain("### Second\n\nFound later.");
+  const said = await prepare([{ ...file, title: "Second" }], {
+    marks: [filed("First"), comment],
+  });
+  expect(said.actions).toEqual([]);
+  expect(said.leftOut).toContainEqual(expect.stringContaining('"Second"'));
+});
+
+test("what a Linear merge leaves for later stands in its comment", async () => {
+  const item = { sourceInstanceId: "org", itemId: "12" };
+  const { actions, body, leftOut } = await prepare(
+    [
+      { ...item, action: "create-followup", title: "Retry", comment: "Later." },
+      { ...item, action: "comment", comment: "Merged." },
+    ],
+    { issueWorkId: "issue:org:team:12" },
+  );
+  expect(actions).toEqual(["comment"]);
+  expect(body).toContain("Merged.");
+  expect(body).toContain("### Retry\n\nLater.");
+  expect(leftOut).toEqual([expect.stringContaining('"Retry"')]);
 });

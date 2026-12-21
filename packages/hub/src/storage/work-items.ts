@@ -39,6 +39,7 @@ export interface WorkAttempt {
   readonly model?: string;
   readonly runnerChoice?: string;
   readonly refusal?: string;
+  readonly followupSummary?: string;
   /** Absent without proof that its agent started. */
   readonly agentRun?: AgentRun;
   /** Absent until it has a result. */
@@ -173,6 +174,7 @@ export function workItemOperations(db: Queries, now: () => number) {
       runner_choice: string | null;
       refusal: string | null;
       checkout_refusal: string | null;
+      followup_summary: string | null;
     }>(
       db,
       sql`SELECT attempt_no,host_id,expires_ms,granted_ms,terminal,proposal,
@@ -184,6 +186,7 @@ export function workItemOperations(db: Queries, now: () => number) {
             WHERE e.p=a.p AND e.work_id=a.work_id AND e.attempt_no=a.attempt_no
               AND e.effect_kind='launch' AND e.consumed_ms IS NOT NULL ORDER BY e.consumed_ms DESC LIMIT 1) AS runner_choice,
           json_extract(a.proposal,'$.checkoutRefusal') AS checkout_refusal,
+          json_extract(a.proposal,'$.followupSummary') AS followup_summary,
           (SELECT json_extract(c.arguments,'$.refusal') FROM control_request AS c
             WHERE c.p=a.p AND c.target=a.work_id AND c.action='hold' AND c.actor='hub'
             AND c.request_id LIKE 'refused:%' AND json_extract(c.arguments,'$.attempt')=a.attempt_no
@@ -219,6 +222,9 @@ export function workItemOperations(db: Queries, now: () => number) {
           ? {}
           : { runnerChoice: row.runner_choice }),
         ...(refusal ? { refusal } : {}),
+        ...(row.followup_summary
+          ? { followupSummary: row.followup_summary }
+          : {}),
         ...(agentRun ? { agentRun } : {}),
         ...(publication ? { publication } : {}),
       },

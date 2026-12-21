@@ -817,7 +817,7 @@ test.skipIf(isSkipped)(
         const verdict = { mergeSha, settledArms, summary: "It is there." };
         plan({ "followup-verdict": JSON.stringify(verdict) }, {}, false);
         await world.control("retry", PULL);
-        await world.approveRound();
+        await world.event("released", PULL, 5);
         await world.says("Its follow-up is done");
         expect(world.attempts(PULL)).toHaveLength(5);
         expect(world.attempts(PULL).at(-1)).toBe("completed");

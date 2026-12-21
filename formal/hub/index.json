@@ -1696,10 +1696,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "ffd05b974208fa62fe7d4fe851d1151007864e6809d04eace194dbf3dadbec2c",
+      "specSha256": "22c999d3772d1efb2a94e66827ba41a3cdf58524da3a970f1c499c8af5317447",
       "disposition": "modeled",
       "rules": ["publication", "recovery", "review-pages"],
-      "unchangedReason": "Publisher approval gating for repair rounds and follow-ups is host policy; Hub work.result transitions are unchanged."
+      "unchangedReason": "Explicit follow-up approval is host policy. The Hub records the terminal settlement summary alongside the existing proposal, with the same result and publication transitions in the models."
     },
     {
       "id": "OP-HOST-08",
