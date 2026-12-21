@@ -101,6 +101,7 @@ interface Pull {
   readonly base: string;
   /** GitHub leaves this commit as it was when the base branch moves on. */
   readonly recordedBase?: string;
+  readonly recordedHeadSha?: string;
   readonly merged?: boolean;
   readonly mergeCommitSha?: string;
   readonly mergedAt?: string;
@@ -161,7 +162,9 @@ function scriptedForge(headOf: (branch: string) => string) {
       : {}),
     head: {
       ref: pull.head,
-      sha: pull.merged ? pull.mergeCommitSha : headOf(pull.head),
+      sha: pull.merged
+        ? pull.mergeCommitSha
+        : (pull.recordedHeadSha ?? headOf(pull.head)),
       repo: { full_name: script.name },
     },
     base: { ref: pull.base, sha: pull.recordedBase ?? headOf(pull.base) },
