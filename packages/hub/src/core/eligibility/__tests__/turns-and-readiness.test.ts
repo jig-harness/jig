@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { evaluatePrReadiness, isPrDriveSettled } from "../readiness.ts";
 import {
   launchGroupOrder,
+  MAX_STARTS_WAITED,
   orderAcrossRepositories,
   rotateRepositories,
   type TurnOffer,
@@ -179,6 +180,55 @@ describe("fair cross-repository turn-sharing", () => {
       "org/a#a1",
       "org/unlisted#u1",
     ]);
+  });
+
+  test("with one free slot a repository with ready work starts within five starts, whatever the others hold", () => {
+    expect(MAX_STARTS_WAITED).toBe(4);
+    // One slot at a time; the busy repository always has urgent and core work.
+    const run = (quiet: readonly string[], carried: boolean) => {
+      const repos = ["org/busy", ...quiet];
+      const waited = Object.fromEntries(repos.map((repo) => [repo, 0]));
+      const started: string[] = [];
+      for (let n = 0; n < 60; n++) {
+        const [first] = orderAcrossRepositories({
+          offers: [
+            offer("org/busy", `u${n}`, { lane: "urgent", expedited: true }),
+            offer("org/busy", `c${n}`, { objectiveId: "busy" }),
+            ...quiet.map((repo) => offer(repo, "1", { lane: "unallocated" })),
+          ],
+          repoOrder: repos,
+          turnState: { turnIndex: n },
+          hostRanking: {
+            enforce: true,
+            weights: DEFAULT_WEIGHTS,
+            week: { d0: 0, charges: [] },
+            epochs: { startN: {} },
+            objectives: [{ id: "busy", lane: "core" }],
+            ...(carried ? { startsWaited: { ...waited } } : {}),
+          },
+        }).ordered;
+        const repo = first?.repo ?? "";
+        started.push(repo);
+        for (const other of repos)
+          waited[other] = other === repo ? 0 : (waited[other] ?? 0) + 1;
+      }
+      // The most starts of others between two of each quiet repository's.
+      return quiet.map((repo) =>
+        Math.max(
+          ...started
+            .join(",")
+            .split(repo)
+            .slice(0, -1)
+            .map((gap) => gap.split(",").filter(Boolean).length),
+        ),
+      );
+    };
+    expect(run(["org/quiet"], false)).toEqual([-Infinity]);
+    expect(run(["org/quiet"], true)).toEqual([4]);
+    // Two that wait as long take the next two starts, the longer one first:
+    // each waits at most one start more.
+    for (const gap of run(["org/quiet", "org/still"], true))
+      expect(gap).toBeOneOf([MAX_STARTS_WAITED, MAX_STARTS_WAITED + 1]);
   });
 
   test("hostRanking gives each objective its share over all repositories", () => {

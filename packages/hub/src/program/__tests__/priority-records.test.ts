@@ -16,7 +16,8 @@ import {
   placeOf,
   priorityRecords,
 } from "../priority-records.ts";
-import { openingDebt, weekStart } from "../priorities.ts";
+import { openingDebt, startsWaited, weekStart } from "../priorities.ts";
+import { createPrioritiesCommand } from "../priorities-command.ts";
 
 const SHOP = "example-owner/shop";
 const SITE = "example-owner/site";
@@ -98,8 +99,10 @@ const FILES = new Map<string, PrioritiesFile>([
 const WEIGHTS = `lanes: { bug-other: 0 }
 accounts: { first: 10 }
 repositories:
-  ${SITE}: { unallocated: hold }
-  ${SHOP}: { objective_bugs: true }
+  ${SITE}: { unallocated: hold, hold_bug_other: true }
+  ${SHOP}:
+    unallocated: { labels: [safety, quality], priority: high }
+    objective_bugs: true
 `;
 
 const setting = (record = INDIVIDUAL, weights: string | null = null) => ({
@@ -158,6 +161,20 @@ describe("the records in force", () => {
       expect.stringContaining(`${SHOP}: its record is not YAML`),
     );
     expect(records.problems).toContain(`${SITE}: too large`);
+    // Named also where the individual record governs.
+    expect(records.problems).toContain(
+      `${LABS}: it has no priorities record, so only the individual record places its issues`,
+    );
+    const alone = priorityRecords(
+      undefined,
+      new Map<string, PrioritiesFile>([
+        [SITE, SITE_FILE],
+        [LABS, { kind: "missing" as const }],
+      ]),
+    );
+    expect(alone.problems).toEqual([
+      `${LABS}: it has no priorities record, so none of its issues is in an objective`,
+    ]);
     expect(records.problems).toContainEqual(
       expect.stringContaining("individual objective pilot references"),
     );
@@ -187,6 +204,30 @@ describe("the records in force", () => {
     expect(share("individual:owner:checks")).toBeCloseTo(0.15);
     expect(share("repository:example-owner/site:upstream")).toBeCloseTo(0.25);
     expect(core.reduce((sum, o) => sum + (o.share ?? 0), 0)).toBeCloseTo(1);
+  });
+
+  test("the view gives each objective the part of its lane that the order gives it", async () => {
+    const owner = setting();
+    const records = priorityRecords(owner, FILES);
+    const show = createPrioritiesCommand({
+      storage: {
+        ownerPriorities: () => owner,
+        enrollments: () => [],
+      } as never,
+      clock: { wallMs: () => 0 },
+      priorities: {
+        state: () => ({ records, weekStartMs: 0, charges: [] }),
+        withoutParent: () => [],
+      },
+    });
+    const view = await show({ actor: "operator" });
+    const shareOf = (name: string) =>
+      view.records
+        .flatMap(({ objectives }) => objectives)
+        .find((o) => o.name === name)?.share;
+    // Two records share the core lane: half of one record is a quarter of it.
+    expect(shareOf("upstream")).toBe(0.25);
+    expect(shareOf("checks")).toBe(0.15);
   });
 
   test("a record for another repository does not count", () => {
@@ -219,17 +260,38 @@ describe("what an owner may hand over", () => {
       expect(() => individualRecord(text)).toThrow(why);
   });
 
-  test("weights name what only an earlier dispatcher used, and refuse a mistake", () => {
-    expect(ownerWeights(WEIGHTS)).toMatchObject({
-      lanes: { core: 50, "bug-other": 0 },
+  test("weights keep each repository's holds, name what only an earlier dispatcher used, and refuse a mistake", () => {
+    expect(ownerWeights(WEIGHTS)).toEqual({
+      lanes: expect.objectContaining({ core: 50, "bug-other": 0 }),
       objectiveBugs: [SHOP],
-      unused: ["accounts", `repositories.${SITE}.unallocated`],
+      holds: {
+        [SITE]: { unallocated: "hold", otherBugs: true },
+        [SHOP]: {
+          unallocated: { labels: ["safety", "quality"], priority: 2 },
+          otherBugs: false,
+        },
+      },
+      unused: ["accounts"],
     });
+    // The holds are kept with the setting and read back with it.
+    expect(priorityRecords(setting(INDIVIDUAL, WEIGHTS), FILES).holds).toEqual(
+      ownerWeights(WEIGHTS).holds,
+    );
     for (const [text, why] of [
       ["lanes: { core: 101 }", "0 to 100"],
       ["lanes: { other: 1 }", "unknown lane"],
       ["repositories: 3", "not a mapping"],
       [`repositories: { ${SHOP}: { objective_bugs: 1 } }`, "true or false"],
+      [`repositories: { ${SHOP}: { hold_bug_other: yes } }`, "true or false"],
+      [`repositories: { ${SHOP}: { unallocated: later } }`, "start, hold"],
+      [
+        `repositories: { ${SHOP}: { unallocated: { types: [bug] } } }`,
+        "no issue types",
+      ],
+      [
+        `repositories: { ${SHOP}: { unallocated: { priority: soon } } }`,
+        "start, hold",
+      ],
     ] as const)
       expect(() => ownerWeights(text)).toThrow(why);
   });
@@ -426,4 +488,14 @@ describe("the debt a week opens with", () => {
     } as WeekCharge;
     expect(openingDebt([urgent, ...week(MONDAY, 10, 0)], MONDAY)).toBe(0);
   });
+});
+
+test("a repository waits the starts made since its last one, an open offer included", () => {
+  const start = (repo: string | null, atMs: number) => ({ repo, atMs });
+  expect(
+    startsWaited(
+      [start(SHOP, 3), start(SITE, 1), start(null, 4), start(SHOP, 2)],
+      [SHOP, SITE, LABS],
+    ),
+  ).toEqual({ [SHOP]: 1, [SITE]: 3, [LABS]: 4 });
 });

@@ -7,6 +7,7 @@ import type { WorkOfferedEvent } from "@jig/protocol/contract";
 import { randomId } from "@jig/protocol/hub-client";
 import { readPrivate, removePrivate, writePrivate } from "../private-file.ts";
 import type { Claim, Grant, ReleaseReason } from "./hub.ts";
+import type { ClaimRecord } from "./linear-claim.ts";
 import type { ProcessName } from "./process.ts";
 
 export type Offer = WorkOfferedEvent["payload"];
@@ -15,13 +16,23 @@ export type Held =
   /** The hub was asked, or is about to be. */
   | { readonly phase: "claiming"; readonly offer: Offer; readonly claim: Claim }
   /** The hub granted the attempt, and nothing was started for it. */
-  | { readonly phase: "granted"; readonly offer: Offer; readonly grant: Grant }
+  | {
+      readonly phase: "granted";
+      readonly offer: Offer;
+      readonly grant: Grant;
+      /** What a Linear claim has written, so that the next host can take it
+       * back when this one was killed. */
+      readonly claim?: ClaimRecord;
+    }
   /** The harness may run. Until `process` is written it has no order. */
   | {
       readonly phase: "launched";
       readonly offer: Offer;
       readonly grant: Grant;
       readonly process?: ProcessName;
+      /** The claim, kept until a worker is known to have started: the launch
+       * ledger says whether one did. */
+      readonly claim?: ClaimRecord;
     }
   /** Nothing of the attempt runs any more, and the hub is to be told. */
   | {
@@ -30,6 +41,13 @@ export type Held =
       readonly grant: Grant;
       readonly reason: ReleaseReason;
     };
+
+/** What is held as a launch starts: a claim stays until a worker started. */
+export const launchedHeld = (
+  offer: Offer,
+  grant: Grant,
+  claim: ClaimRecord | undefined,
+): Held => ({ phase: "launched", offer, grant, ...(claim ? { claim } : {}) });
 
 const PHASES = ["claiming", "granted", "launched", "ending"];
 

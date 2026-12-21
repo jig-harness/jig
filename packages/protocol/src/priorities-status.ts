@@ -33,7 +33,7 @@ const percent = safeInt(0, 100);
 const OBJECTIVE = closed({
   name,
   lane,
-  /** Its part of the lane. */
+  /** Its part of the lane over all repositories, as the order gives it. */
   sharePercent: percent,
   started: safeInt(0),
   /** The newest of the started issues, by `workId`. */
@@ -71,6 +71,15 @@ const PAYLOAD = closed({
     closed({ lane, sharePercent: percent, started: safeInt(0) }),
     0,
     4,
+  ),
+  /** By repository, what of its work starts only on a dispatch. */
+  holds: listOf(
+    closed({
+      repository: boundedString(3, 256),
+      held: listOf(name, 1, 3),
+    }),
+    0,
+    MAX_PRIORITY_LIST,
   ),
   /** Starts that no share counts. */
   urgent: safeInt(0),

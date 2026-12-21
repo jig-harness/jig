@@ -119,3 +119,42 @@ export function refusalText(code: string): string {
     ? (refusals[code] ?? tryAgain)
     : tryAgain;
 }
+
+/** Why the host that was offered a merge leaves it waiting, and what a person
+ * can do. The publisher names each with a wait code. */
+const hostWaits: Readonly<Record<string, string>> = {
+  "github-unread":
+    "The host could not read this pull request on GitHub. It tries again.",
+  "permission-unread":
+    "GitHub did not confirm that the requester may merge here. Check their access on GitHub.",
+  "rules-unread":
+    "The host could not read the branch rules on GitHub. Check what its merge sign-in may read.",
+  "not-open": "GitHub shows this pull request as closed. Open it on GitHub.",
+  draft: "GitHub shows this as a draft. Mark it ready on GitHub.",
+  conflict: "GitHub reports a merge conflict. Fix it on the branch.",
+  "github-computing":
+    "GitHub is still working out whether this can merge. The host tries again.",
+  "rules-blocked":
+    "A branch rule on GitHub is not met yet: a review, a check or an update from the base. Open the pull request on GitHub to see which.",
+  moved:
+    "GitHub shows a newer commit or base than the Hub. Waiting for fresh facts from GitHub.",
+  "threads-open": "A review thread is still open on GitHub. Resolve it there.",
+  "hold-label": "A hold label is on the pull request. Remove it to merge.",
+  "method-unreadable":
+    "The merge method in .config/jig.yaml on the base branch can’t be read. Fix `pull_requests.merge.method`.",
+  "methods-unknown":
+    "GitHub did not say which merge methods this repository allows. The host tries again.",
+  "method-not-allowed":
+    "The repository or a branch rule doesn’t allow the merge method in .config/jig.yaml. Change one of them.",
+  "no-method":
+    "Neither a merge commit nor a squash is allowed here, by the repository’s settings or by a branch rule on GitHub. Allow one of them.",
+};
+
+export function hostWaitText({
+  reason,
+  host,
+}: NonNullable<MergeWish["waitReason"]>): string {
+  return Object.hasOwn(hostWaits, reason)
+    ? (hostWaits[reason] ?? "")
+    : `The host ${host} holds this back for a reason this page doesn’t know (${reason}). Ask the host’s owner.`;
+}

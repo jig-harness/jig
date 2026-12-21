@@ -1,4 +1,4 @@
-import type { MergeShowRequest } from "@jig/protocol/contract";
+import type { MergeControl, MergeShowRequest } from "@jig/protocol/contract";
 import type { IdentityContext } from "../identity/context.ts";
 import { reply } from "../identity/joins.ts";
 import { viewerValue } from "../identity/refusals.ts";
@@ -7,6 +7,7 @@ import type { ViewerSessions } from "../identity/viewer-sessions.ts";
 import { RequestRefusal } from "../server/refusal.ts";
 import type { HubHandler, HubRequest } from "../server/types.ts";
 import type { MergeDecisionScope } from "../storage/merge-pulls.ts";
+import { withoutWait } from "../storage/merge-wish-rows.ts";
 import type { MergeCommand } from "../storage/merge-wishes.ts";
 import { checkAuthority } from "../viewer/recovery-authority.ts";
 
@@ -31,6 +32,10 @@ function scopeFor(request: HubRequest, options: MergeOptions) {
     computer: request.computerBrowser === true,
   };
 }
+
+/** A page from before the reason existed refuses a reply that has it. */
+const withoutReason = (item: MergeControl): MergeControl =>
+  item.wish ? { ...item, wish: withoutWait(item.wish) } : item;
 
 function refusal(code: string): RequestRefusal {
   switch (code) {
@@ -94,6 +99,9 @@ export function mergeHandlers(
       viewerValue(verifyAccess(scope.access));
       return reply(context, message, "merge.status", {
         ...shown,
+        ...(request.mergeWaitReason
+          ? {}
+          : { items: shown.items.map(withoutReason) }),
         ...grant(scope.access),
       });
     },

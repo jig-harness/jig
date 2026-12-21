@@ -34,7 +34,7 @@ const OMITTED =
   "the dashboard leaves out some records, objectives or repositories; the priorities command shows them all";
 
 function statusOf(overview: PrioritiesOverview) {
-  const { individual, records, lanes, problems, ...counts } = overview;
+  const { individual, records, lanes, holds, problems, ...counts } = overview;
   let omitted = false;
   const bounded = <T>(list: readonly T[]) => {
     omitted ||= list.length > MAX_PRIORITY_LIST;
@@ -57,6 +57,10 @@ function statusOf(overview: PrioritiesOverview) {
     lanes: lanes.map(({ share, ...lane }) => ({
       ...lane,
       sharePercent: percent(share),
+    })),
+    holds: bounded(holds).map(({ repository, held }) => ({
+      repository: short(repository),
+      held: held.map(short),
     })),
     problems: [...(omitted ? [OMITTED] : []), ...problems]
       .slice(0, MAX_PRIORITY_PROBLEMS)

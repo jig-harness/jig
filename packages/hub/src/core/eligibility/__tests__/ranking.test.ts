@@ -339,3 +339,38 @@ describe("priority lane ranking", () => {
     ]);
   });
 });
+
+describe("work in no objective that an owner holds", () => {
+  test("only what carries a named label and the priority starts, and the reason names the way past", () => {
+    const result = rankItems(
+      [
+        candidate("1", {
+          lane: "unallocated",
+          priority: 2,
+          labels: ["safety"],
+        }),
+        candidate("2", {
+          lane: "unallocated",
+          priority: 3,
+          labels: ["safety"],
+        }),
+        candidate("3", { lane: "unallocated", priority: 1, labels: ["docs"] }),
+        candidate("4", { lane: "unallocated", labels: ["safety"] }),
+        candidate("5", { lane: "core", priority: 4 }),
+      ],
+      policy({ unallocatedPolicy: { labels: ["safety"], priority: 2 } }),
+    );
+    expect(result.ordered.map((r) => r.workId)).toEqual([
+      "acme/app#5",
+      "acme/app#1",
+    ]);
+    expect(result.withheld.map((w) => w.workId)).toEqual([
+      "acme/app#2",
+      "acme/app#3",
+      "acme/app#4",
+    ]);
+    expect(result.withheld[0]?.detail).toBe(
+      "unallocated work starts here only with a label of safety and priority High or higher; a dispatch of the issue still starts it",
+    );
+  });
+});

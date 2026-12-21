@@ -426,6 +426,62 @@ test("other weights leave alone what earlier starts earned the peripheral lane",
   expect(earned()).toEqual([0.1, 0.1]);
 });
 
+test("the owner's holds keep work outside the objectives waiting, and a dispatch still starts it", async () => {
+  await using hub = await openPriorities(file(REPOSITORY_RECORD));
+  const held = `repositories:\n  ${REPO}: { unallocated: hold }\n`;
+  const shown = await hub.send({ record: INDIVIDUAL, weights: held });
+  expect(shown).toMatchObject({
+    unused: [],
+    holds: [{ repository: REPO, held: ["work in no objective"] }],
+  });
+  await hub.put(100, { labels: [] });
+  await hub.put(41, {});
+  await hub.put(42, { parent: 100 });
+  expect(await hub.offered()).toEqual([42]);
+  expect(hub.reasons(41)).toEqual([
+    {
+      code: "unallocated-held",
+      detail:
+        "unallocated work is held by policy (hold); a dispatch of the issue still starts it",
+    },
+  ]);
+  await hub.dispatch({ repo: REPO, number: "41" });
+  const { events } = await hub.feed.poll(null);
+  expect(
+    events.flatMap(({ payload }) =>
+      "workId" in payload ? [payload.workId.split(":").at(-1)] : [],
+    ),
+  ).toContain("41");
+  // Without the hold it starts by itself again.
+  await hub.send({ record: INDIVIDUAL, weights: "lanes: {}" });
+  await hub.put(43, {});
+  expect(await hub.offered()).toContain(43);
+});
+
+test("an owner's hold of other bugs keeps them waiting in that repository", async () => {
+  await using hub = await openPriorities(file(REPOSITORY_RECORD));
+  const bug = { labels: [LABEL, "bug"], assigned: true, priority: 3 };
+  await hub.send({
+    record: INDIVIDUAL,
+    weights: `repositories:\n  ${REPO}: { hold_bug_other: true }\n`,
+  });
+  await hub.put(51, bug);
+  expect(await hub.offered()).toEqual([]);
+  expect(hub.reasons(51)).toEqual([
+    expect.objectContaining({ code: "lane-paused" }),
+  ]);
+  await hub.send({ record: INDIVIDUAL, weights: "lanes: {}" });
+  expect(await hub.offered()).toEqual([51]);
+});
+
+test("the order over all repositories counts the starts each repository waited", async () => {
+  await using hub = await openPriorities(file(REPOSITORY_RECORD));
+  await hub.put(100, { labels: [] });
+  await hub.put(31, { parent: 100 });
+  await hub.offered();
+  expect(hub.overall()?.startsWaited).toEqual({ [REPO]: 0 });
+});
+
 test("the order over all repositories knows every objective", async () => {
   await using hub = await openPriorities(file(REPOSITORY_RECORD));
   await putBacklog(hub);

@@ -39,10 +39,14 @@ const status: PrioritiesStatus = {
     { lane: "core", sharePercent: 50, started: 3 },
     { lane: "bug-other", sharePercent: 0, started: 0 },
   ],
+  holds: [{ repository: "example/site", held: ["work in no objective"] }],
   urgent: 1,
   highBugs: 2,
   unallocated: 4,
-  problems: ["Second goal: no host may work in example/later"],
+  problems: [
+    "Second goal: no host may work in example/later",
+    "example/web: it has no priorities record, so none of its issues is in an objective",
+  ],
 };
 
 type View = ReturnType<typeof setup>;
@@ -58,7 +62,7 @@ function open(options: Parameters<typeof setup>[0]) {
   return Object.assign(view, { [Symbol.dispose]: () => view.fleet.dispose() });
 }
 
-test("Health shows each objective with its share and what it started", async () => {
+test("Health shows each objective with its share of the lane over all repositories, the holds, and a missing record", async () => {
   using view = open({ priorities: () => Promise.resolve(status) });
   await shown(view);
   const { view: feed } = view.state();
@@ -75,16 +79,22 @@ test("Health shows each objective with its share and what it started", async () 
       [...children].map(({ textContent }) => textContent),
     ),
   ).toEqual([
-    ["First goalCore · 60% of the lane", "3 started or offered"],
-    ["Second goalTactical · 100% of the lane", "0 started or offered"],
+    [
+      "First goalCore · 60% of the lane over all repositories",
+      "3 started or offered",
+    ],
+    [
+      "Second goalTactical · 100% of the lane over all repositories",
+      "0 started or offered",
+    ],
   ]);
   expect(
     [...card.querySelectorAll(".health-facts div")].map(({ children }) =>
       [...children].map(({ textContent }) => textContent),
     ),
   ).toEqual([
-    ["Core, 50%", "3 started or offered"],
-    ["Other bugs, 0%", "0 started or offered"],
+    ["Core, 50% of the starts in lanes", "3 started or offered"],
+    ["Other bugs, 0% of the starts in lanes", "0 started or offered"],
     ["Urgent, before all lanes", "1 started or offered"],
     ["High bugs, before the lanes", "2 started or offered"],
     ["In no objective, last", "4 started or offered"],
@@ -94,9 +104,13 @@ test("Health shows each objective with its share and what it started", async () 
   expect(links.map((link) => link.getAttribute("href"))).toEqual([
     `#work/${encodeURIComponent(row.workId)}`,
   ]);
-  expect(card.querySelector(".health-list")?.textContent).toBe(
-    status.problems[0] ?? "",
+  const [held, problems] = [...card.querySelectorAll(".health-list")];
+  expect(held?.textContent).toBe("example/site: work in no objective");
+  expect(card.textContent).toContain(
+    "A dispatch of a held issue still starts it.",
   );
+  // A repository without a record shows while another record governs.
+  expect(problems?.textContent).toBe(status.problems.join(""));
 });
 
 test("the section says when no record orders anything", async () => {

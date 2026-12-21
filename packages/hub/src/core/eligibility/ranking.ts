@@ -6,6 +6,7 @@ import {
   type ObjectiveSpec,
   type PriorityLane,
   type RankingPolicy,
+  type UnallocatedFilter,
   type UnallocatedPolicy,
   WEIGHTED_LANES,
   type WeightedLane,
@@ -310,13 +311,33 @@ function orderLanePool(
   );
 }
 
+const LEVELS = ["Urgent", "High", "Medium", "Low"];
+const DISPATCH = "; a dispatch of the issue still starts it";
+
+/** What a filter asks of work in no objective, in words. */
+export const filterText = ({ labels, priority }: UnallocatedFilter) =>
+  [
+    ...(labels ? [`a label of ${labels.join(", ")}`] : []),
+    ...(priority ? [`priority ${LEVELS[priority - 1]} or higher`] : []),
+  ].join(" and ");
+
 function unallocatedHoldReason(
   policy: UnallocatedPolicy,
   candidate: RankCandidate,
 ): string | null {
   if (policy === "start") return null;
   if (policy === "hold-unless-urgent" && candidate.priority === 1) return null;
-  return `unallocated work is held by policy (${policy})`;
+  if (typeof policy === "string")
+    return `unallocated work is held by policy (${policy})${DISPATCH}`;
+  const { labels, priority } = policy;
+  const labelled =
+    labels === undefined ||
+    labels.some((label) => candidate.labels?.includes(label));
+  const urgent =
+    priority === undefined ||
+    (candidate.priority !== undefined && candidate.priority <= priority);
+  if (labelled && urgent) return null;
+  return `unallocated work starts here only with ${filterText(policy)}${DISPATCH}`;
 }
 
 function rankUnenforced(candidates: readonly RankCandidate[]): RankingResult {
@@ -365,7 +386,7 @@ function partitionCandidates(
         workId: candidate.workId,
         code: "lane-paused",
         lane,
-        detail: `lane ${lane} is out of rotation (weight 0 or unreadable)`,
+        detail: `lane ${lane} is out of rotation (weight 0 or unreadable)${DISPATCH}`,
       });
       continue;
     }

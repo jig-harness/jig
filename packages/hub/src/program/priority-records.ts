@@ -19,6 +19,7 @@ import {
   laneShares,
   type ObjectiveSpec,
   objectiveShares,
+  type UnallocatedPolicy,
   WEIGHTED_LANES,
   type WeightedLane,
   type WorkItemState,
@@ -43,10 +44,19 @@ export interface GoverningRecord
   readonly objectives: readonly PlacedObjective[];
 }
 
+/** What of one repository's work starts only on a command. */
+export interface RepositoryHold {
+  readonly unallocated: UnallocatedPolicy;
+  /** Bugs in no objective that are not urgent nor an assigned High one. */
+  readonly otherBugs: boolean;
+}
+
 export interface OwnerWeights {
   readonly lanes: Readonly<Record<WeightedLane, number | null>>;
   /** The repositories where an objective keeps its own Medium and Low bugs. */
   readonly objectiveBugs: readonly string[];
+  /** By repository, in lower case. */
+  readonly holds: Readonly<Record<string, RepositoryHold>>;
 }
 
 export interface PriorityRecords extends OwnerWeights {
@@ -55,7 +65,42 @@ export interface PriorityRecords extends OwnerWeights {
   readonly problems: readonly string[];
 }
 
-const DEFAULTS: OwnerWeights = { lanes: DEFAULT_WEIGHTS, objectiveBugs: [] };
+const DEFAULTS: OwnerWeights = {
+  lanes: DEFAULT_WEIGHTS,
+  objectiveBugs: [],
+  holds: {},
+};
+
+const PRIORITY_NAMES = ["urgent", "high", "medium", "low"];
+
+const names = (value: unknown) =>
+  Array.isArray(value) &&
+  value.length > 0 &&
+  value.every((name) => typeof name === "string" && name)
+    ? (value as string[])
+    : undefined;
+
+/** A repository's `unallocated` as an earlier dispatcher read it: `start`,
+ * `hold`, or labels and a lowest priority. Issue types are not read here. */
+function unallocatedOf(value: unknown, repo: string): UnallocatedPolicy {
+  if (value === undefined) return "start";
+  if (value === "start" || value === "hold") return value;
+  // Anything but a mapping has a key that no filter knows.
+  const { labels, priority, ...rest } = object(value) ?? { other: true };
+  const level = PRIORITY_NAMES.indexOf(String(priority)) + 1;
+  const listed = names(labels);
+  const filter = {
+    ...(listed ? { labels: listed } : {}),
+    ...(level ? { priority: level } : {}),
+  };
+  const given = [labels, priority].filter((field) => field !== undefined);
+  const size = Object.keys(filter).length;
+  if (Object.keys(rest).length || !size || size !== given.length)
+    throw new InvalidCommand(
+      `the weights: repositories.${repo}.unallocated is start, hold, or labels and a priority (the Hub reads no issue types)`,
+    );
+  return filter;
+}
 
 /** The record that an owner hands over, checked as its own tools check it. */
 export function individualRecord(text: string): PrioritiesRecord {
@@ -87,18 +132,31 @@ export function ownerWeights(
     throw new InvalidCommand("the weights: `repositories` is not a mapping");
   const unused = values.accounts === undefined ? [] : ["accounts"];
   const objectiveBugs: string[] = [];
+  const holds: Record<string, RepositoryHold> = {};
   for (const [repo, value] of Object.entries(repositories)) {
-    const { objective_bugs: bugs = false, ...rest } = object(value) ?? {};
-    if (!object(value) || typeof bugs !== "boolean")
+    const {
+      objective_bugs: bugs = false,
+      hold_bug_other: otherBugs = false,
+      unallocated: raw,
+      ...rest
+    } = object(value) ?? {};
+    if (
+      !object(value) ||
+      typeof bugs !== "boolean" ||
+      typeof otherBugs !== "boolean"
+    )
       throw new InvalidCommand(
-        `the weights: repositories.${repo} is not a mapping with a true or false objective_bugs`,
+        `the weights: repositories.${repo} is not a mapping with a true or false objective_bugs and hold_bug_other`,
       );
     if (bugs) objectiveBugs.push(repo.toLowerCase());
+    const unallocated = unallocatedOf(raw, repo);
+    if (unallocated !== "start" || otherBugs)
+      holds[repo.toLowerCase()] = { unallocated, otherBugs };
     unused.push(
       ...Object.keys(rest).map((key) => `repositories.${repo}.${key}`),
     );
   }
-  return { lanes: weights, objectiveBugs, unused };
+  return { lanes: weights, objectiveBugs, holds, unused };
 }
 
 /** The lane shares that stored weights gave. */
@@ -110,12 +168,15 @@ function storedWeights(text: string | null): OwnerWeights | undefined {
   const value = object(parseStoredJson(text));
   const lanes = object(value?.lanes);
   const bugs = value?.objectiveBugs;
+  const holds = object(value?.holds ?? {});
   return lanes &&
     Object.keys(lanes).every(isWeightedLane) &&
-    Array.isArray(bugs)
+    Array.isArray(bugs) &&
+    holds
     ? {
         lanes: { ...DEFAULT_WEIGHTS, ...(lanes as OwnerWeights["lanes"]) },
         objectiveBugs: bugs.filter((repo) => typeof repo === "string"),
+        holds: holds as OwnerWeights["holds"],
       }
     : undefined;
 }
@@ -168,6 +229,24 @@ function ownerRecord(owner: OwnerPriorities | undefined) {
     : (value as PrioritiesRecord);
 }
 
+/** Each repository without a record of its own, and what orders it then. */
+function missingRecords(
+  files: ReadonlyMap<string, PrioritiesFile | undefined>,
+  governing: ReadonlyMap<string, GoverningRecord>,
+): string[] {
+  return [...files].flatMap(([repo, file]) =>
+    file?.kind === "missing"
+      ? [
+          `${repo}: it has no priorities record, so ${
+            governing.get(repo)?.level === "individual"
+              ? "only the individual record places its issues"
+              : "none of its issues is in an objective"
+          }`,
+        ]
+      : [],
+  );
+}
+
 /** Put the owner's setting on top of the repositories' records. The individual
  * record governs each repository that it names, by a selector or a reference.
  * Every other repository keeps its own. */
@@ -205,6 +284,7 @@ export function priorityRecords(
     const chosen = names(repo) ? personal : record && placed(record, records);
     if (chosen?.objectives.length) governing.set(repo, chosen);
   }
+  problems.push(...missingRecords(files, governing));
   return { ...(weights ?? DEFAULTS), governing, problems };
 }
 

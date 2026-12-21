@@ -59,7 +59,11 @@ function objectiveRow(objective: PrioritiesObjective, rows: Rows): HTMLElement {
         "span",
         "",
         h("b", "", name),
-        h("small", "muted", `${lanes[lane]} · ${sharePercent}% of the lane`),
+        h(
+          "small",
+          "muted",
+          `${lanes[lane]} · ${sharePercent}% of the lane over all repositories`,
+        ),
       ),
       h("span", "", `${reported(started)} started or offered`),
     ),
@@ -100,7 +104,7 @@ function card(
   const counted: Fact[] = [
     ...status.lanes.map(
       ({ lane, sharePercent, started }): Fact => [
-        `${lanes[lane]}, ${sharePercent}%`,
+        `${lanes[lane]}, ${sharePercent}% of the starts in lanes`,
         `${reported(started)} started or offered`,
       ],
     ),
@@ -141,6 +145,20 @@ function card(
       ),
     facts(...counted),
     ...records.map((record) => recordBlock(record, rows)),
+    status.holds.length > 0 &&
+      h(
+        "section",
+        "priority-record",
+        h("h3", "", "Held: starts only on a dispatch"),
+        h(
+          "ul",
+          "health-list",
+          ...status.holds.map(({ repository, held }) =>
+            h("li", "", `${repository}: ${held.join("; ")}`),
+          ),
+        ),
+        h("p", "muted", "A dispatch of a held issue still starts it."),
+      ),
     status.problems.length > 0 &&
       h(
         "section",

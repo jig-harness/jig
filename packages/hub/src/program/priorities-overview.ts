@@ -5,14 +5,18 @@ import { MAX_OBJECTIVE_WORK } from "@jig/protocol/priorities-status";
 import type { HubClock } from "../core/clock.ts";
 import {
   cleanNumber,
+  filterText,
   laneShares,
-  objectiveShares,
   WEIGHTED_LANES,
 } from "../core/eligibility/index.ts";
 import type { RecoveredHubStorage } from "../storage/index.ts";
 import { grantedHosts } from "./issue-offers.ts";
 import type { Priorities } from "./priorities.ts";
-import type { GoverningRecord } from "./priority-records.ts";
+import {
+  allObjectives,
+  type GoverningRecord,
+  type RepositoryHold,
+} from "./priority-records.ts";
 
 export interface PrioritiesOverviewOptions {
   readonly storage: Pick<
@@ -22,6 +26,15 @@ export interface PrioritiesOverviewOptions {
   readonly clock: Pick<HubClock, "wallMs">;
   readonly priorities: Pick<Priorities, "state" | "withoutParent">;
 }
+
+/** What of a repository's work starts only on a command, in words. */
+const holdText = ({ unallocated, otherBugs }: RepositoryHold): string[] => [
+  ...(unallocated === "hold" ? ["work in no objective"] : []),
+  ...(typeof unallocated === "object"
+    ? [`work in no objective without ${filterText(unallocated)}`]
+    : []),
+  ...(otherBugs ? ["bugs in no objective"] : []),
+];
 
 /** Where an objective selects issues that no host may start. */
 function unserved(
@@ -59,6 +72,8 @@ export function prioritiesOverview(options: PrioritiesOverviewOptions) {
   const started = (lane: string) => startsOf(lane).length;
   const shares = laneShares(lanes);
   const inForce = [...new Set(governing.values())];
+  // The part of its lane that the order over all repositories gives each.
+  const parts = new Map(allObjectives(records).map((o) => [o.id, o.share]));
   const owner = storage.ownerPriorities();
   return {
     individual: owner
@@ -79,7 +94,6 @@ export function prioritiesOverview(options: PrioritiesOverviewOptions) {
         ),
         objectives: WEIGHTED_LANES.flatMap((lane) => {
           const own = objectives.filter((o) => o.lane === lane);
-          const parts = objectiveShares(own);
           return own.map(({ id, name }) => {
             const starts = startsOf(lane, id);
             return {
@@ -100,6 +114,10 @@ export function prioritiesOverview(options: PrioritiesOverviewOptions) {
       lane,
       share: cleanNumber(shares[lane]),
       started: started(lane),
+    })),
+    holds: Object.entries(records.holds).map(([repository, hold]) => ({
+      repository,
+      held: holdText(hold),
     })),
     urgent: started("urgent"),
     highBugs: started("bug-high"),

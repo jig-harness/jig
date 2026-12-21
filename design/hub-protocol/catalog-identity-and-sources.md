@@ -681,6 +681,12 @@ and disables the corresponding action. Never infer permission from a field.
   Send all three only to a viewer who may see the attempt's host and whose
   HTTP request accepts `application/json; profile="urn:jig:work-timing"`.
   Readers may ask an earlier Hub with this header and receive rows without times.
+- **Model and repair rounds.** `agentModel` is the recorded launch model of the
+  item's newest attempt, once its host proved that it started. Only a viewer
+  who may see that host receives the model. `repairRounds` counts started
+  repair attempts on a pull request the Hub opened, including zero when none
+  started. For other items the count is omitted. Clients with the updated row
+  schema request both fields with `X-Jig-Work-Run-Facts: 1`.
 - **Inbox.** For an actionable `needs-decision` card, project `decision`
   with matching `occurrenceId` and `questionDigest`, the station address
   (`receiver`), decision `key`, typed `destination` (pull in the card's
@@ -983,7 +989,7 @@ contains no host ID.
 - **Preconditions:** 1 to 50 distinct `workIds`
 - **State transition / Durable decision point:** Read-only answer `merge.status` with one `mergeControl` for each pull request of the requested items: the button and switch on offer, what it waits for, the protected paths it changes, its live or most recent wish and its last merge check with whether that still holds (`current`). Only an answer for a single `workId` carries the check's findings and the protected paths themselves; a longer one carries their counts (`findingCount`, `total`). `protectedPaths` holds the whole list or only its count, never both, and above 50 paths only the count. `digest` is the SHA-256 of the list as canonical JSON, sorted by code point; the app recomputes it and offers no confirmation when it differs
 - **Allowed effects:** Display only. A shown button admits nothing; `merge.wish` evaluates everything again
-- **Transport / Route & Proof:** `POST /feed/merge/show` (`feed`/`auth`). A wish or check changes without a new `evidenceRevision`, so the app asks again after every `viewer.changes` answer for the rows on screen that have a live wish, at most 30 seconds apart, and after each of its own commands. No feed message changes
+- **Transport / Route & Proof:** `POST /feed/merge/show` (`feed`/`auth`). A wish or check changes without a new `evidenceRevision`, so the app asks again after every `viewer.changes` answer for the rows on screen that have a live wish, at most 30 seconds apart, and after each of its own commands. No feed message changes. Viewers that send `X-Jig-Merge-Wait-Reason: 1` may receive `waitReason` in a control's wish; others get the same answer without it, because an older app refuses the field
 - **Limits, Timeouts & Retries:** Response max 1 MiB and 50 controls; 2s deadline; safe idempotent retry. `truncated: true` marks a cut answer. Items the grant does not cover are left out
 - **Coded failure modes:** `invalid-request`, `unauthorized`, `token-revoked`, `outside-scope`, `grant-stale`, `rate-limited`, `recovery-paused`, `internal-defect`
 
