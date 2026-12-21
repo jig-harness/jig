@@ -5,6 +5,7 @@ import type {
 } from "@jig/protocol/contract";
 import { h, paint } from "./dom.ts";
 import { age } from "./health-model.ts";
+import { utcText } from "./wall-time.ts";
 
 const STALE_MS = 5 * 60_000;
 const MAX_DATE_MS = 8_640_000_000_000_000;
@@ -38,7 +39,7 @@ function resetTime(atMs: number | null, now: number) {
   const due = atMs <= now;
   const label = due ? "Reset due" : timeUntil(atMs, now);
   const time = h("time", "budget-reset", label);
-  time.dateTime = new Date(atMs).toISOString();
+  time.dateTime = utcText(atMs);
   time.title = dateTime.format(atMs);
   time.setAttribute("aria-label", due ? label : `Resets ${label}`);
   return time;
