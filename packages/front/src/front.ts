@@ -63,6 +63,7 @@ const PASSED = [
   "x-jig-csrf",
   "x-jig-host-capacity-reason",
   "x-jig-instance-id",
+  "x-jig-merge-wait-reason",
   "x-jig-work-ran-on",
   "x-jig-work-run-facts",
 ];

@@ -1,22 +1,32 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import {
+  chmodSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   renameSync,
   rmSync,
   symlinkSync,
+  truncateSync,
   unlinkSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
 import { skipsOnWindows } from "../lib/test-helpers/windows-skip.ts";
 import { load as loadYaml } from "../lib/vendor/js-yaml.mjs";
 import {
   parseInventory,
   runChecks,
 } from "../modules/M2-generated-artifact-freshness/reference/inventory/run-generated-checks.ts";
-import { ALWAYS_RUN, changeSet, type Plan, plan } from "./gates-scope.ts";
+import {
+  ALWAYS_RUN,
+  GIT_READ_MODELS,
+  changeSet,
+  type Plan,
+  plan,
+} from "./gates-scope.ts";
 import {
   FULL_RUN_BRANCHES,
   basePlan,
@@ -25,6 +35,7 @@ import {
   runPlan,
 } from "./gates-scope-base.ts";
 import { type GateRun, scopeRun } from "./gates.ts";
+import { modelAvailable } from "./git-read-model.ts";
 import { importClosure, workingTree } from "./scope-inputs.ts";
 import { git, write } from "../lib/test-helpers/gate-fixtures.ts";
 
@@ -671,4 +682,190 @@ describe("the gate runner's generated-file stage", () => {
       "generated-file checks: 1 of 2 run (inputs changed since 0123456789ab)",
     );
   });
+});
+
+const RELAY =
+  "bun design/prototypes/relay-website/builder/build-catalog.mjs --check";
+const RELAY_SOURCE =
+  "design/prototypes/relay-website/builder/build-catalog.mjs";
+
+describe("a check that reads one immutable git revision", () => {
+  const supportsNoLazyFetch =
+    Bun.spawnSync(["git", "--no-lazy-fetch", "--version"], {
+      stdout: "pipe",
+      stderr: "pipe",
+    }).exitCode === 0;
+  const testWithProbe = test.skipIf(!supportsNoLazyFetch);
+  const model = GIT_READ_MODELS[RELAY] as {
+    revision: string;
+    paths: readonly string[];
+  };
+
+  /**
+   * A repository whose only generated check is the relay check. With
+   * `objects`, it borrows Jig's object database, so it holds the pinned
+   * commit; without, it lacks it, as a shallow clone can.
+   */
+  function relayFixture(objects: boolean): { root: string; base: string } {
+    const root = mkdtempSync(join(tmpdir(), "jig-gates-relay-"));
+    temps.push(root);
+    git(root, "init", "-q", "-b", "main");
+    git(root, "config", "core.fileMode", "true");
+    write(
+      root,
+      ".config/change-areas.yaml",
+      `areas:
+  relay:
+    title: Relay
+    paths: ["**"]
+    generated:
+      - outputs: ["out/catalog.js"]
+        source: ["${RELAY_SOURCE}"]
+        command: "bun ${RELAY_SOURCE}"
+        check: "${RELAY}"
+`,
+    );
+    write(root, RELAY_SOURCE, `const revision = "${model.revision}";\n`);
+    write(root, "out/catalog.js", "catalog\n");
+    write(root, "docs/readme.md", "prose\n");
+    for (const file of importClosure(workingTree(jig), [PLANNER_ENTRY]))
+      write(root, file, readFileSync(join(jig, file), "utf8"));
+    for (const stub of [
+      "scripts/gates.ts",
+      "scripts/gates-scope-base.ts",
+      "scripts/check-generated-files.ts",
+    ])
+      write(root, stub, "export {};\n");
+    git(root, "add", "-A");
+    git(root, "commit", "-q", "-m", "base");
+    git(root, "update-ref", "refs/remotes/origin/main", "HEAD");
+    if (objects) {
+      const common = git(
+        jig,
+        "rev-parse",
+        "--path-format=absolute",
+        "--git-common-dir",
+      ).trim();
+      writeFileSync(
+        join(root, ".git/objects/info/alternates"),
+        `${join(common, "objects")}\n`,
+      );
+    }
+    return { root, base: git(root, "rev-parse", "HEAD").trim() };
+  }
+
+  test("is modelled and is not always run", () => {
+    expect(ALWAYS_RUN[RELAY]).toBeUndefined();
+    expect(model.revision).toMatch(/^[0-9a-f]{40}$/);
+  });
+
+  test("declares the revision and every path the real builder reads", () => {
+    const builder = readFileSync(join(jig, RELAY_SOURCE), "utf8");
+    const catalog = parseInventory(
+      loadYaml(readFileSync(join(jig, ".config/change-areas.yaml"), "utf8")),
+    );
+    expect(catalog.some((entry) => entry.check === RELAY)).toBe(true);
+    expect(/const revision="([0-9a-f]+)"/.exec(builder)?.[1]).toBe(
+      model.revision,
+    );
+    expect(builder).toContain(
+      'execFileSync("git",["--no-replace-objects","show",revision+":plugin/"+p,"--"]',
+    );
+    const loaded = [...builder.matchAll(/\bload\('([^']+)'\)/g)].map(
+      (match) => `plugin/${match[1]}`,
+    );
+    expect([...new Set(loaded)].sort()).toEqual([...model.paths].sort());
+  });
+
+  testWithProbe(
+    "skips an unrelated change and runs when its pinned revision moves",
+    () => {
+      const unrelated = relayFixture(true);
+      write(unrelated.root, "docs/readme.md", "changed\n");
+      expect(scoped(plan(unrelated.root, unrelated.base)).skip).toContain(
+        RELAY,
+      );
+      const moved = relayFixture(true);
+      write(
+        moved.root,
+        RELAY_SOURCE,
+        'const revision = "0123456789abcdef0123456789abcdef01234567";\n',
+      );
+      expect(scoped(plan(moved.root, moved.base)).run).toContain(RELAY);
+    },
+  );
+
+  test.skipIf(supportsNoLazyFetch)(
+    "runs on an unrelated change when Git cannot disable lazy fetching",
+    () => {
+      const available = relayFixture(true);
+      for (const path of model.paths)
+        git(available.root, "cat-file", "-e", `${model.revision}:${path}`);
+      write(available.root, "docs/readme.md", "changed\n");
+      expect(scoped(plan(available.root, available.base)).run).toContain(RELAY);
+    },
+  );
+
+  testWithProbe(
+    "runs on an unrelated change in a checkout that lacks the pinned objects",
+    () => {
+      const missing = relayFixture(false);
+      write(missing.root, "docs/readme.md", "changed\n");
+      expect(scoped(plan(missing.root, missing.base)).run).toContain(RELAY);
+    },
+  );
+
+  testWithProbe(
+    "runs, and fetches nothing, in a partial clone whose promisor remote holds the pinned objects",
+    () => {
+      const partial = relayFixture(false);
+      git(partial.root, "config", "extensions.partialClone", "origin");
+      git(partial.root, "config", "remote.origin.promisor", "true");
+      git(partial.root, "config", "remote.origin.url", jig);
+      write(partial.root, "docs/readme.md", "changed\n");
+      expect(scoped(plan(partial.root, partial.base)).run).toContain(RELAY);
+      const fetched = Bun.spawnSync(
+        [
+          "git",
+          "-C",
+          partial.root,
+          "--no-lazy-fetch",
+          "cat-file",
+          "-e",
+          model.revision,
+        ],
+        { stdout: "pipe", stderr: "pipe" },
+      );
+      expectSpawnExit(fetched, 1, "the pinned commit should still be missing");
+    },
+  );
+
+  testWithProbe(
+    "a pinned blob the checkout holds but cannot read is not available",
+    () => {
+      const root = mkdtempSync(join(tmpdir(), "jig-gates-unreadable-"));
+      temps.push(root);
+      git(root, "init", "-q", "-b", "main");
+      // Random text compresses poorly, so a cut leaves the object's header readable.
+      write(
+        root,
+        "pinned.txt",
+        Buffer.from(crypto.getRandomValues(new Uint8Array(60000))).toString(
+          "base64",
+        ),
+      );
+      git(root, "add", "-A");
+      git(root, "commit", "-q", "-m", "pinned");
+      const revision = git(root, "rev-parse", "HEAD").trim();
+      const pinned = { revision, paths: ["pinned.txt"] };
+      expect(modelAvailable(root, pinned)).toBe(true);
+      const blob = git(root, "rev-parse", "HEAD:pinned.txt").trim();
+      const loose = join(root, ".git/objects", blob.slice(0, 2), blob.slice(2));
+      chmodSync(loose, 0o644);
+      truncateSync(loose, 4000);
+      // Present: git still finds the object by its header.
+      git(root, "cat-file", "-e", `${revision}:pinned.txt`);
+      expect(modelAvailable(root, pinned)).toBe(false);
+    },
+  );
 });

@@ -63,15 +63,15 @@ test("publisher mode requires the exact GitHub CLEAN comparison and requester wr
     method: "merge",
     allowed: { merge: true, squash: true },
   });
-  for (const patch of [
-    { mergeStateStatus: "HAS_HOOKS" },
-    { headRefOid: "d".repeat(40) },
-    { isDraft: true },
-    { reviewThreads: { ...empty, totalCount: 1 } },
-    { baseRef: { target: { oid: appCommit } } },
-  ]) {
+  for (const [patch, code] of [
+    [{ mergeStateStatus: "HAS_HOOKS" }, "rules-blocked"],
+    [{ headRefOid: "d".repeat(40) }, "moved"],
+    [{ isDraft: true }, "draft"],
+    [{ reviewThreads: { ...empty, totalCount: 1 } }, "github-unread"],
+    [{ baseRef: { target: { oid: appCommit } } }, "moved"],
+  ] as const) {
     Object.assign(pull, patch);
-    expect(await forge.inspect(target)).toEqual({ kind: "waiting" });
+    expect(await forge.inspect(target)).toEqual({ kind: "waiting", code });
     Object.assign(pull, fixturePull());
   }
   permission = "read";
@@ -119,9 +119,15 @@ test("the dedicated App requires evidence of installation and enforceable branch
     identity: "app",
     fetch: request as typeof fetch,
   });
-  expect(await forge.inspect(target)).toEqual({ kind: "waiting" });
+  expect(await forge.inspect(target)).toEqual({
+    kind: "waiting",
+    code: "rules-unread",
+  });
   onInstallation = true;
-  expect(await forge.inspect(target)).toEqual({ kind: "waiting" });
+  expect(await forge.inspect(target)).toEqual({
+    kind: "waiting",
+    code: "rules-unread",
+  });
   bypass = [];
   expect(await forge.inspect(target)).toMatchObject({ kind: "ready" });
 });
@@ -378,7 +384,10 @@ test("linear history, malformed rules, unresolved policy objects, and in-process
 
   // Malformed rule entry without a string type fails closed.
   rules = [{ ruleset_id: 5 }];
-  expect(await pubForge.inspect(target)).toEqual({ kind: "waiting" });
+  expect(await pubForge.inspect(target)).toEqual({
+    kind: "waiting",
+    code: "rules-unread",
+  });
   rules = [];
 
   // Present file entry with unresolved object: null fails closed.

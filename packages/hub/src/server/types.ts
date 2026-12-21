@@ -199,6 +199,7 @@ export interface HubRequest extends HubRateLimitRequest {
   readonly repoIcons?: boolean;
   readonly hostCapacityReason?: boolean;
   readonly workRanOn?: boolean;
+  readonly mergeWaitReason?: boolean;
   readonly query: string;
   readonly recoveryEpoch: number;
   /** The delivery ID a webhook source put in a header. No signature covers it,

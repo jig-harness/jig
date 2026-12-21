@@ -47,6 +47,7 @@ import {
   type Suite,
 } from "./suite.ts";
 
+const ROOT = join(import.meta.dir, "..", "..", "..");
 const SLOW = 60_000;
 /** How soon after its harness nothing of an attempt is left. */
 const GONE_MS = 5_000;
@@ -75,6 +76,7 @@ describe.skipIf(skipsIsolation("a killed harness"))("a killed harness", () => {
   let attempts: string;
   let sessions: Dispatcher[] = [];
   let strays: number[] = [];
+  let settlers: Bun.Subprocess[] = [];
   let directories: string[] = [];
 
   beforeAll(async () => {
@@ -90,6 +92,9 @@ describe.skipIf(skipsIsolation("a killed harness"))("a killed harness", () => {
     planAgent(suite, conflictPlan());
   });
   afterEach(async () => {
+    for (const child of settlers) child.kill("SIGKILL");
+    await Promise.all(settlers.map(({ exited }) => exited));
+    settlers = [];
     for (const session of sessions) await session.killed();
     for (const pid of [...strays, ...isolatedProcesses(suite).map(Number)])
       kill(pid);
@@ -253,6 +258,94 @@ describe.skipIf(skipsIsolation("a killed harness"))("a killed harness", () => {
       const ran = await next.session.ended();
       expectSpawnExit(ran, 0, "the start after a killed harness");
       expect(ran.stderr).toContain("ended 1 process left by attempt 3 of w7\n");
+    },
+    SLOW,
+  );
+
+  async function pauseSettler(file: string, operation: "linkSync" | "rmSync") {
+    const child = Bun.spawn(
+      [
+        process.execPath,
+        "--no-env-file",
+        "--eval",
+        `
+        import { spyOn } from "bun:test";
+        import * as fs from "node:fs";
+        const [file, operation] = process.argv.slice(1);
+        const original = fs[operation];
+        spyOn(fs, operation).mockImplementation((...args) => {
+          if (operation === "linkSync") original(...args);
+          const path = operation === "linkSync" ? args[1] : args[0];
+          if (path === file + ".settling") {
+            console.log("holding lock");
+            process.kill(process.pid, "SIGSTOP");
+          }
+          if (operation === "rmSync") original(...args);
+        });
+        const { settleLeftovers } = await import("./packages/harness/src/leftovers.ts");
+        await settleLeftovers(${JSON.stringify(attempts)}, console.log);
+      `,
+        file,
+        operation,
+      ],
+      { cwd: ROOT, stdout: "pipe", stderr: "inherit" },
+    );
+    settlers.push(child);
+    const reader = child.stdout.getReader();
+    try {
+      const first = await reader.read();
+      expect(new TextDecoder().decode(first.value)).toContain("holding lock");
+    } finally {
+      reader.releaseLock();
+    }
+    return child;
+  }
+
+  async function killSettler(child: Bun.Subprocess) {
+    child.kill("SIGKILL");
+    await child.exited;
+    expect(child.signalCode).toBe("SIGKILL");
+  }
+
+  test(
+    "a SIGKILL during lock reclaim leaves the next harness free to run an agent",
+    async () => {
+      const { session, stray, directory, isAgentThere } =
+        await stubborn("cut-reclaim");
+      await killGuard(session);
+      await session.killed();
+      expect(await soon(() => !isAgentThere())).toBe(true);
+      const [record] = readdirSync(attempts).filter((name) =>
+        name.endsWith(".json"),
+      );
+      expect(record).toBeDefined();
+      const file = join(attempts, String(record));
+      const holder = await pauseSettler(file, "linkSync");
+      const competing = open("while-cleaner-lives");
+      await competing.session.send(handshake(installed, true));
+      expect(await competing.session.next()).toMatchObject({
+        kind: "error",
+        payload: {
+          reason: expect.stringContaining("being settled by another process"),
+        },
+      });
+      expectSpawnExit(await competing.session.ended(), 1);
+      expect([existsSync(file), isAlive(stray)]).toEqual([true, true]);
+      await killSettler(holder);
+
+      const reclaimer = await pauseSettler(file, "rmSync");
+      await killSettler(reclaimer);
+      expect(existsSync(`${file}.settling`)).toBe(true);
+
+      planAgent(suite, conflictPlan());
+      const next = open("after-reclaimer-was-killed");
+      await shakeHands(next.session);
+      await propose(next);
+      await next.session.close();
+      expectSpawnExit(await next.session.ended(), 0);
+      expect([existsSync(file), existsSync(directory), isAlive(stray)]).toEqual(
+        [false, false, false],
+      );
     },
     SLOW,
   );

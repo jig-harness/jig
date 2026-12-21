@@ -1,6 +1,7 @@
 // Scope: source items as work: each with its order, newest attempt, live offer
 // and the holds and stops in force. A read names the repositories it may see
 // first; an item outside them is found no more than one that does not exist.
+import { matchedHoldLabel } from "@jig/protocol/hold-labels";
 import { publicationRefusals } from "@jig/protocol/publication-preview";
 import { sql } from "drizzle-orm/sql";
 import { first, type Queries, readQuery, storedInteger } from "./connection.ts";
@@ -21,6 +22,7 @@ import {
 import { pullJudgment } from "./pull-readiness.ts";
 import { type Settlement, settlementOf } from "./pull-settlement.ts";
 import { everTaken } from "./pull-takeover.ts";
+import { type RepoHoldLabels, repoHoldLabels } from "./repo-hold-labels.ts";
 import { keptEvents } from "./source-history.ts";
 import { type DeclineReason, lastDecline } from "./offer-declines.ts";
 import { sourceItemOperations } from "./source-items.ts";
@@ -80,6 +82,10 @@ export interface WorkItem {
   readonly baseChanged?: true;
   readonly pullJudgment?: NonNullable<ReturnType<typeof pullJudgment>>;
   readonly controls: readonly ("hold" | "stop")[];
+  /** The hold label currently present on an open issue, if any. */
+  readonly holdLabel?: string;
+  /** True when the repository's `.config/jig.yaml` hold policy was observed invalid. */
+  readonly holdPolicyInvalid?: true;
   readonly autoMergeUntilMs?: number;
   /** The newest pull request that an attempt opened, once it has ended: this
    * item itself, or the one this issue led to. */
@@ -361,6 +367,20 @@ export function workItemOperations(db: Queries, now: () => number) {
     };
   }
 
+  function issueHold(
+    item: SourceItemView,
+    sourceOpen: boolean,
+    records: RecordedWork | undefined,
+  ) {
+    if (item.kind !== "issue" || !sourceOpen) return {};
+    const holds = records
+      ? records.holdLabels(item.repositoryId)
+      : repoHoldLabels(db, item.repositoryId);
+    if (holds === null) return { holdPolicyInvalid: true as const };
+    const holdLabel = matchedHoldLabel(item.labels, holds);
+    return holdLabel ? { holdLabel } : {};
+  }
+
   /** Which of these items the Hub has records of, read once for a whole list.
    * Most items of a tracker have none, and asking for each would cost seconds. */
   function recordedWork(workIds: readonly string[]) {
@@ -398,7 +418,15 @@ export function workItemOperations(db: Queries, now: () => number) {
         )
         .map(({ target }) => target),
     );
+    // One read of the hold labels for each repository of the list.
+    const holdLabels = new Map<string, RepoHoldLabels>();
     return {
+      holdLabels(repositoryId: string | null): RepoHoldLabels {
+        if (!repositoryId) return repoHoldLabels(db, repositoryId);
+        if (!holdLabels.has(repositoryId))
+          holdLabels.set(repositoryId, repoHoldLabels(db, repositoryId));
+        return holdLabels.get(repositoryId) ?? null;
+      },
       attempted: (id: string) => attempted.has(id),
       ordered: (id: string) => ordered.has(id),
       offered: (id: string) => offered.has(id),
@@ -478,6 +506,7 @@ export function workItemOperations(db: Queries, now: () => number) {
           )
         : {}),
       controls: controlsOf(workId, target, nowMs, records),
+      ...issueHold(item, sourceOpen, records),
     };
   }
 

@@ -364,20 +364,29 @@ know, and an older dispatcher then waits for approval before it publishes.
 
 ### Publishing
 
-A finished pickup on the hosted Hub opens its draft pull request at once,
-unless it changes a file in the publisher's fixed approval list — automation
-and forge files that can act or alter gates on a push or checkout (`.github/**`,
-`.config/**`, any `CODEOWNERS` file, any `action.yml` or `action.yaml`,
-`.gitmodules`, and any symbolic link or submodule) plus checked-in hook paths
-(any `hooks/`, `.githooks/`, `.husky/` or `.lefthook/` directory, Lefthook's
-configuration files, and `.pre-commit-config.yaml`) and the settings from which
-an agent runs commands when it opens the checkout (`.claude/settings.json`,
-`.claude/settings.local.json`, `.codex/config.toml`, `.codex/hooks.json` and
-`.mcp.json`, in any directory) — or a path matched by
+A finished pickup on the hosted Hub opens its draft pull request at once, unless
+it changes a path in the fixed approval list or one matched by
 `pull_requests.publish.protected_paths` in `.config/jig.yaml` on the branch the
-pull request goes into. Repositories whose branch-push workflows invoke
-additional scripts or local action helper files outside those paths should list
-them in `pull_requests.publish.protected_paths`.
+pull request goes into. Dashboard merges use the same fixed list, matched
+without regard to letter case: `.github/**`, `.config/**`, any `CODEOWNERS`,
+`action.yml`, `action.yaml`, `.gitmodules`, `.mcp.json` or `hooks.json`, git
+hook and hook-manager paths (`.githooks/`, `.husky/`, `.lefthook/`, Lefthook,
+`pre-commit`, Overcommit, `rusty-hook` and `simple-git-hooks` files), agent and
+editor folders at any depth (`.claude/`, `.codex/`, `.cursor/`, `.gemini/`,
+`.agents/`, `.opencode/`, `.vscode/` and their peers), and every `hooks/`
+folder. The one exception: a regular JavaScript, TypeScript, Vue or Svelte file
+in a `hooks/` folder below `src/` or `app/` (such as
+`apps/web/src/hooks/use-auth.ts`; not `.mjs`, `.cjs`, `.mts` or `.cts`) without
+the executable bit, unless its path has a git hook name, a hidden folder, a
+`script`, `scripts`, `tool`, `tools`, `git`, `ci` or `bin` folder, or a folder
+whose name contains `plugin`, `extension` or an agent's name (`claude`, `codex`,
+`cursor`, `gemini`, `opencode`). Publishing also waits for any symbolic link or
+submodule, wherever it lies. The dashboard reads file modes only for such source
+files and for paths that an exclusion names, and exempts no renamed one. Neither
+place sees what a hook, an agent setting or a package script calls, or a local
+`core.hooksPath`: list such files, and scripts that branch-push workflows run,
+in `pull_requests.publish.protected_paths` and
+`pull_requests.merge.protected_paths`.
 
 The publisher reads the committed regular file `.config/jig.yaml` on the base
 branch directly (never from the user layer or environment overrides). When

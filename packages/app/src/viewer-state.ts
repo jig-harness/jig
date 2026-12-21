@@ -44,6 +44,30 @@ export class SnapshotAssembly {
   #first: SnapshotPage | undefined;
   #serverTimeMs: number | undefined;
 
+  /** Rows read so far. */
+  get received(): number {
+    return this.#rows.size;
+  }
+
+  /** The rows read so far, to be read while the rest comes. Nobody confirms
+   * them, and the view is no position to go on from. */
+  sofar(): CommittedView | undefined {
+    const first = this.#first;
+    if (!first) return undefined;
+    const repoIcons = parseRepoIcons(first.repoIcons);
+    return {
+      cursor: first.cursor,
+      streamSeq: first.streamSeq,
+      ...(this.#serverTimeMs !== undefined
+        ? { serverTimeMs: this.#serverTimeMs }
+        : {}),
+      rows: new Map(this.#rows),
+      inbox: new Map(this.#inbox),
+      health: first.health,
+      ...(repoIcons !== undefined ? { repoIcons } : {}),
+    };
+  }
+
   add(part: SnapshotPage, serverTimeMs?: number): string | CommittedView {
     if (this.#first === undefined) this.#serverTimeMs = serverTimeMs;
     const first = this.#first ?? part;

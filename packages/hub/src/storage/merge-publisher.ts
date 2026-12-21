@@ -32,9 +32,11 @@ import {
 } from "./merge-publisher-proof.ts";
 import {
   currentMergeWish,
+  noteMergeWait,
   readMergeWishRow,
   type StoredMergeWish,
   wishByRequest,
+  withoutWait,
   writeMergeWish,
 } from "./merge-wish-rows.ts";
 import {
@@ -47,6 +49,7 @@ import type { RecoveryMutation } from "./recovered.ts";
 import { checkedGenerationAndGrant } from "./replay.ts";
 import { combinationProblem } from "./rollout-gate.ts";
 import { repositoryPaused } from "./source-bindings.ts";
+import { readEnrollments } from "./enrollment-records.ts";
 import { readViewer } from "./viewers.ts";
 
 type Request = PublisherMergeRequest["payload"];
@@ -429,7 +432,7 @@ function reserve(
   writeMergeWish(db, {
     ...stored,
     send,
-    wish: { ...stored.wish, stage: "sending" },
+    wish: { ...withoutWait(stored.wish), stage: "sending" },
   });
   return {
     ...changed,
@@ -571,6 +574,27 @@ function afterRefusal(
   });
 }
 
+/** Only a host that may send merges in the repository says why one waits. */
+function noteWait(
+  db: Queries,
+  stored: StoredMergeWish,
+  reason: string,
+  caller: MergePublisherHost,
+  epoch: number,
+): Result {
+  const proof = proofOf(db, caller, caller.nowMs, epoch);
+  if (!proof?.repositories.includes(stored.repoId))
+    return refuse("effect-forbidden");
+  const label =
+    readEnrollments(db).find(({ hostId }) => hostId === caller.hostId)?.label ||
+    caller.hostId;
+  const noted = noteMergeWait(db, stored, reason, label.slice(0, 128), {
+    epoch,
+    nowMs: caller.nowMs,
+  });
+  return { ...(noted ? changed : unchanged), payload: { step: "idle" } };
+}
+
 export function mergePublisherOperations(
   mutate: RecoveryMutation,
   epoch: number,
@@ -621,6 +645,8 @@ export function mergePublisherOperations(
           return refuse("not-found");
         if (request.step === "settle")
           return settle(db, stored, request, caller, epoch);
+        if (request.step === "waiting")
+          return noteWait(db, stored, request.reason, caller, epoch);
         if (quarantined(db, caller.nowMs)) return refuse("quarantine-active");
         const act = request.step === "reserve" ? "start" : "continue";
         if (combinationProblem(db, caller, act))

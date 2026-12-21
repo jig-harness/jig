@@ -2,6 +2,10 @@
 // whether it is due, whether an offered or a running one still stands, and what
 // its attempt may change. All of it is decided again from the stored facts.
 import type { EffectTarget } from "@jig/protocol/contract";
+import {
+  DEFAULT_HOLD_LABELS,
+  matchedHoldLabel,
+} from "@jig/protocol/hold-labels";
 import { sql } from "drizzle-orm/sql";
 import { first, type Queries } from "./connection.ts";
 import { blockingControls } from "./controls-in-force.ts";
@@ -11,7 +15,13 @@ import { readinessFacts } from "./pull-readiness.ts";
 import { settlementOf } from "./pull-settlement.ts";
 import { takeoverOf } from "./pull-takeover.ts";
 import { canonicalJson, parseStoredJson } from "./records.ts";
-import { hasRetrySlot, HOLD_LABEL } from "./retry.ts";
+import {
+  pullRepositoryId,
+  type RepoHoldLabels,
+  repoHoldLabels,
+  sourceIneligibleUntil,
+} from "./repo-hold-labels.ts";
+import { hasRetrySlot } from "./retry.ts";
 import { sourceItemOperations } from "./source-items.ts";
 import type { SourceItemRef } from "./source-model.ts";
 import { sourceItemOf } from "./work-id.ts";
@@ -22,6 +32,8 @@ const FOLLOWUP_TRIES = 3;
 /** How a follow-up ends that the tracker's rate limit kept from starting. It
  * costs no try, because the limit passes by itself. */
 const THROTTLED = "released:tracker-rate-limited";
+/** How a follow-up ends when the host's pre-launch read found the issue held. */
+const INELIGIBLE = "released:source-ineligible";
 /** What a follow-up settles: a comment on the issue and its end, and an issue
  * for everything the change left for later. */
 export const FOLLOWUP_ARMS = ["tracker", "deferrals"] as const;
@@ -42,12 +54,20 @@ export type FollowupState =
       readonly kind: "working" | "unsettled" | "held" | "person" | "done";
     };
 
-const isHeldAtSource = (tx: Queries, { partition, item }: SourceItemRef) =>
-  !!first(
-    tx,
-    sql`SELECT 1 FROM item_facet WHERE p=${partition} AND item=${item}
-      AND facet='issue-label' AND value_text=${HOLD_LABEL}`,
-  );
+const isHeldAtSource = (
+  tx: Queries,
+  { partition, item }: SourceItemRef,
+  holdLabels: RepoHoldLabels,
+) => {
+  if (holdLabels === null) return true;
+  const labels = tx
+    .all<{ value_text: string }>(
+      sql`SELECT value_text FROM item_facet WHERE p=${partition} AND item=${item}
+        AND facet='issue-label'`,
+    )
+    .map(({ value_text }) => value_text);
+  return matchedHoldLabel(labels, holdLabels) !== undefined;
+};
 
 /** The holds and stops on the issue that a follow-up settles, also the hold
  * that a label asks for. They keep it from acting as much as its own do. */
@@ -55,12 +75,13 @@ export function issueControls(
   tx: Queries,
   { issue }: Followup,
   nowMs?: number,
+  holdLabels: RepoHoldLabels = DEFAULT_HOLD_LABELS,
 ): readonly ("hold" | "stop")[] {
   const ref = sourceItemOf(issue);
   const target = ref ? canonicalJson([ref.partition, ref.item]) : issue;
   return [
     ...blockingControls(tx, issue, target, nowMs),
-    ...(ref && isHeldAtSource(tx, ref) ? ["hold" as const] : []),
+    ...(ref && isHeldAtSource(tx, ref, holdLabels) ? ["hold" as const] : []),
   ];
 }
 
@@ -83,8 +104,14 @@ export function followupOfAttempt(
 /** How every follow-up of this pull request ended, oldest first, and whether
  * any attempt on it is still open. */
 function attemptsOn(tx: Queries, workId: string) {
-  const rows = tx.all<{ terminal: string | null; isFollowup: bigint }>(
-    sql`SELECT a.terminal,json_extract(o.payload,'$.followup') IS NOT NULL AS isFollowup
+  const rows = tx.all<{
+    terminal: string | null;
+    isFollowup: bigint;
+    launched: bigint;
+  }>(
+    sql`SELECT a.terminal,json_extract(o.payload,'$.followup') IS NOT NULL AS isFollowup,
+      EXISTS (SELECT 1 FROM effect AS e WHERE e.p=a.p AND e.work_id=a.work_id
+        AND e.attempt_no=a.attempt_no AND e.effect_kind='launch') AS launched
       FROM attempt AS a
       JOIN attempt_recovery AS r ON r.p=a.p AND r.work_id=a.work_id AND r.attempt_no=a.attempt_no
       JOIN offer AS o ON o.p=r.p AND o.offer_id=r.offer_id
@@ -94,7 +121,10 @@ function attemptsOn(tx: Queries, workId: string) {
     isOpen: rows.some(({ terminal }) => terminal === null),
     ends: rows
       .filter(({ isFollowup }) => isFollowup === 1n)
-      .map(({ terminal }) => terminal),
+      .map(({ terminal, launched }) => ({
+        terminal,
+        launched: launched === 1n,
+      })),
   };
 }
 
@@ -133,7 +163,8 @@ export function followupState(
   };
   const { isOpen, ends } = attemptsOn(tx, workId);
   if (isOpen) return { kind: "working" };
-  if (ends.includes("completed")) return { kind: "done" };
+  if (ends.some(({ terminal }) => terminal === "completed"))
+    return { kind: "done" };
   const elsewhere = followedUpElsewhere(tx, ref, settled.mergeSha);
   if (elsewhere) return { kind: elsewhere };
   const unsettled = first(
@@ -142,12 +173,19 @@ export function followupState(
   );
   if (unsettled) return { kind: "unsettled" };
   const target = canonicalJson([ref.partition, ref.item]);
+  const holdLabels = repoHoldLabels(tx, pullRepositoryId(workId));
+  const issueRef = sourceItemOf(followup.issue);
   if (
     blockingControls(tx, workId, target, nowMs).length ||
-    issueControls(tx, followup, nowMs).length
+    issueControls(tx, followup, nowMs, holdLabels).length ||
+    (issueRef &&
+      sourceIneligibleUntil(tx, workId, issueRef, nowMs) !== undefined)
   )
     return { kind: "held" };
-  const tries = ends.filter((terminal) => terminal !== THROTTLED);
+  const tries = ends.filter(
+    ({ terminal, launched }) =>
+      terminal !== THROTTLED && !(terminal === INELIGIBLE && !launched),
+  );
   if (tries.length >= FOLLOWUP_TRIES && !hasRetrySlot(tx, workId))
     return { kind: "person" };
   return { kind: "due", followup, repo: opened.repoId.toLowerCase() };

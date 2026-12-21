@@ -3,15 +3,35 @@
  * Shared fixtures and probes live in drive-pr-harness.ts.
  */
 
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, setDefaultTimeout } from "bun:test";
 
 import { ACTOR, HELD_PUSH, useDrivePrSuite } from "./drive-pr-harness.ts";
 
 import { createStateDurabilityFixtures } from "./drive-pr-state-durability-fixtures.ts";
 import { createStateClaimFixtures } from "./drive-pr-state-claim-fixtures.ts";
-import { claimRow, heldClaims, putClaim, writeState } from "./state-rows.ts";
+import {
+  claimRow,
+  heldClaims,
+  lockNames,
+  putClaim,
+  readState,
+  writeState,
+} from "./state-rows.ts";
 
 useDrivePrSuite();
+
+// These cases start many real processes, and the suite's 30s default is a
+// machine-speed assumption they cannot make: a starved runner needs longer.
+// This is the budget the suite's other driver cases declare.
+setDefaultTimeout(120_000);
+
+/** Wait until a stalled command has got as far as its case needs, however slowly it starts. */
+async function reached(point: () => boolean): Promise<void> {
+  const deadline = Date.now() + 60_000;
+  while (!point() && Date.now() < deadline) await Bun.sleep(25);
+  expect(point()).toBe(true);
+}
+
 describe("drive-state.ts durability", () => {
   const stateDurabilityFixtures = createStateDurabilityFixtures();
   const { stateDirFor, state } = stateDurabilityFixtures;
@@ -121,7 +141,8 @@ describe("drive-state.ts durability", () => {
         expect(winners).toHaveLength(1);
         expect(results.filter((r) => r.exitCode === 1)).toHaveLength(7);
       }
-    });
+      // 90 processes, so twice the file's budget.
+    }, 240_000);
 
     it("two keys differing only by CASE are two claims", async () => {
       // Thread ids and fingerprints are case-sensitive: two ids differing
@@ -477,12 +498,7 @@ describe("drive-state.ts durability", () => {
         ]);
         expect(after.exitCode).toBe(1);
       }
-      // Real per-PR-lock contention (the state lock's own 1s sleep-and-retry
-      // backoff, not mocked) is legitimately slower than bun's 5s default
-      // under any nontrivial concurrent load, hence a wider budget than a
-      // single round would need — kept smaller than the sibling 8x8 probe's
-      // 90s since this test is 4x4.
-    }, 45_000);
+    });
 
     it("a claim racing release-held --all observes the CLEAR, never a stale pre-clear snapshot", async () => {
       // `release-held --all` checks every held key for a live claim, clears
@@ -509,7 +525,7 @@ describe("drive-state.ts durability", () => {
       const releaseAll = state(d, ["release-held", "999", "--all"], {
         DRIVE_PR_RELEASE_ALL_TEST_DELAY: "2",
       });
-      await new Promise((r) => setTimeout(r, 500));
+      await reached(() => lockNames(d).length > 0);
       const claim = await state(d, [
         "claim-held",
         "999",
@@ -527,7 +543,7 @@ describe("drive-state.ts durability", () => {
       expect(claim.stdout).toBe("");
       // No orphaned claim left behind on either side.
       expect(heldClaims(d, "999")).toEqual([]);
-    }, 15_000);
+    });
 
     it("release-held --all's post-clear cleanup never deletes a RE-HELD key's fresh claim", async () => {
       // A claim is keyed by the key STRING alone — it encodes no generation.
@@ -551,7 +567,7 @@ describe("drive-state.ts durability", () => {
       const releaseAll = state(d, ["release-held", "999", "--all"], {
         DRIVE_PR_RELEASE_ALL_CLEANUP_TEST_DELAY: "2",
       });
-      await new Promise((r) => setTimeout(r, 500));
+      await reached(() => Bun.deepEquals(readState(d, "999")?.held, []));
       await hold(d, "PRRT_a");
       const claim = await state(d, [
         "claim-held",
@@ -569,7 +585,7 @@ describe("drive-state.ts durability", () => {
       expect(claim.exitCode).toBe(0);
       expect(claim.stdout).not.toBe("");
       expect(claimRow(d, "999", "held", "PRRT_a")?.token).toBe(claim.stdout);
-    }, 15_000);
+    });
 
     it("an ABANDONED claim is reclaimable after the staleness window, like the per-PR lock", async () => {
       const d = stateDirFor("claim-stale");

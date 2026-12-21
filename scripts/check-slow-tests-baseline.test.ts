@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
 import { unshimmedGit } from "../lib/test-helpers/unshimmed-git.ts";
+import { exceptOnWindows } from "../lib/test-helpers/windows-skip.ts";
 import { withoutLeakyGitEnv } from "../plugin/shared/guarded-git-spawn.ts";
 import { BASE_ENV, renamesSince } from "./check-slow-tests-baseline.ts";
 import { SLOW_TESTS_BASELINE_FILE } from "./test-durations.ts";
@@ -397,21 +398,28 @@ files:
       "tests/untracked.test.ts is not tracked by git",
     );
 
-    rmSync(join(root, "tests/b.test.ts"));
-    symlinkSync("a.test.ts", join(root, "tests/b.test.ts"));
-    write(
-      root,
-      SLOW_TESTS_BASELINE_FILE,
-      `version: 1
+    exceptOnWindows(
+      "creating a file symlink may require elevated privileges on Windows",
+      () => {
+        rmSync(join(root, "tests/b.test.ts"));
+        symlinkSync("a.test.ts", join(root, "tests/b.test.ts"));
+        write(
+          root,
+          SLOW_TESTS_BASELINE_FILE,
+          `version: 1
 files:
   - path: tests/b.test.ts
     issue: "#100"
     reason: "A symlink."
 `,
+        );
+        const linked = runCheck(root);
+        expectSpawnExit(linked, 1, "symlinked test file");
+        expect(linked.stderr.toString()).toContain(
+          "tests/b.test.ts is a symlink",
+        );
+      },
     );
-    const linked = runCheck(root);
-    expectSpawnExit(linked, 1, "symlinked test file");
-    expect(linked.stderr.toString()).toContain("tests/b.test.ts is a symlink");
 
     write(root, "README.md", "not a test\n");
     git(root, ["add", "README.md"]);
