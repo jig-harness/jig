@@ -352,6 +352,16 @@ describe("stand-in Linear GraphQL server: listing, auth, paging, budget, complex
     expect(linearServer.requests).toHaveLength(sent);
     await clock.advance(90_000);
     expect((await reader.openIssues(TEAM, null)).ok).toBe(true);
+
+    quotaSpent = true;
+    resetAtMs = clock.wallMs() + 1_000_000_000_000;
+    expect(await reader.openIssues(TEAM, "page-1")).toMatchObject({
+      ok: false,
+      failure: {
+        code: "quota-wait",
+        holdUntilAtMs: clock.wallMs() + 300_000,
+      },
+    });
   });
 });
 

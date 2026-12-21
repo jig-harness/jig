@@ -27,6 +27,9 @@ const PROBE_QUERY = {
   linear: "query JigProbe { organization { id } }",
 } as const satisfies Record<SourceName, string>;
 
+const LINEAR_QUOTA_WINDOW_MS = 3_600_000;
+const DEFAULT_LINEAR_QUOTA_WAIT_MS = 300_000;
+
 export interface GraphqlTransportOptions extends HttpOptions {
   readonly source: SourceName;
   readonly key: string;
@@ -66,7 +69,11 @@ export function createGraphqlTransport(options: GraphqlTransportOptions): {
       return answer;
     const now = clock.wallMs();
     const named = answer.resetAtMs ?? 0;
-    resetAtMs = Math.max(resetAtMs, named > now ? named : now + 300_000);
+    const nextReset =
+      named > now && named <= now + LINEAR_QUOTA_WINDOW_MS
+        ? named
+        : now + DEFAULT_LINEAR_QUOTA_WAIT_MS;
+    resetAtMs = Math.max(resetAtMs, nextReset);
     return { ...answer, resetAtMs };
   }
 
