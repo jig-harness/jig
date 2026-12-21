@@ -1,7 +1,10 @@
 // Scope: late launch proofs reconcile already-settled cycle-time-ms (day and
 // month) and attempt-duration-ms totals without losing data integrity.
 import { strict as assert } from "node:assert";
+import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
+import { drizzle } from "drizzle-orm/bun-sqlite";
+import { reconcileCycleTimes } from "../../packages/hub/src/storage/measurement/cycle-upkeep.ts";
 import {
   effectDigest,
   journalGenesis,
@@ -9,6 +12,7 @@ import {
 import {
   ALPHA,
   BETA,
+  DAY,
   DAY_ONE,
   deliveryOf,
   HOUR,
@@ -243,4 +247,42 @@ test("cycle-time-ms carries contributing cross-repo launch boundary and withhold
   expect(readCycle(m, onlyAlpha, "day", DAY_ONE)).toEqual([
     { kind: "withheld" },
   ]);
+});
+
+test("reconciling cycle times reads the openings once and no checks, however many merges are kept", async () => {
+  using f = recoveryFixture();
+  using _hub = (await startedHub(f)).hub;
+  const { partition } = ALPHA.pull;
+  const insert = f.db.query(
+    `INSERT INTO observation(p,source,event_id,revision,binding,occurred_ms,observed_ms,coverage,details)
+      VALUES (?,'forge-landed',?,1,?,?,?,'complete','{"landed":{},"version":1}')`,
+  );
+  for (const number of [11, 12, 13, 14]) {
+    const target = `["pull",${number}]`;
+    const atMs = DAY_ONE + (number % 2) * DAY + HOUR;
+    insert.run(
+      partition,
+      JSON.stringify([target, "merge"]),
+      target,
+      atMs,
+      atMs,
+    );
+  }
+  f.db
+    .query("INSERT INTO measurement_progress(p,day_ms,month_ms) VALUES (?,?,0)")
+    .run(partition, DAY_ONE + 2 * DAY);
+  using client = new Database(f.config.databasePath, { safeIntegers: true });
+  const queries: string[] = [];
+  const tx = drizzle(client, {
+    logger: { logQuery: (query) => queries.push(query) },
+  });
+
+  reconcileCycleTimes(tx, partition, DAY_ONE + 2 * DAY + HOUR);
+  expect(queries.length).toBeGreaterThan(0);
+  queries.length = 0;
+  reconcileCycleTimes(tx, partition, DAY_ONE + 2 * DAY + HOUR);
+  const reading = (words: string) =>
+    queries.filter((query) => query.includes(words)).length;
+  expect(reading("'pr-open'")).toBe(1);
+  expect(reading("o.source='ci'")).toBe(0);
 });

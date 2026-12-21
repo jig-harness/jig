@@ -190,16 +190,17 @@ function readyAttempt(
       : !grantContinues(db, input, attempt.grant_rev)
   )
     return grantStale;
-  if (
-    !currentAttemptEvidence(
-      db,
-      input.workId,
-      input.attempt,
-      input.expectedEvidenceRevision,
-      input.nowMs,
-    )
-  )
-    return conflict("stale-evidence");
+  const evidence = currentAttemptEvidence(
+    db,
+    input.workId,
+    input.attempt,
+    input.expectedEvidenceRevision,
+    input.nowMs,
+  );
+  if (evidence !== "current")
+    return conflict(
+      evidence === "unread" ? "evidence-unread" : "stale-evidence",
+    );
   return { ok: true, attempt } as const;
 }
 

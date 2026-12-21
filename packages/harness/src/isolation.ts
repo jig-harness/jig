@@ -31,7 +31,7 @@ import { type CodexLook, lookAtCodex } from "./codex-sign-in.ts";
 import { writeGitView } from "./git-view.ts";
 import { ISOLATED_COMMAND } from "./isolated-agent.ts";
 import {
-  mergeMountExposes,
+  exposedPrivate,
   MERGE_ISOLATION_INSIDE,
 } from "./merge-isolation-inside.ts";
 import {
@@ -292,7 +292,7 @@ export async function mergeIsolationProbe(
 ) {
   if (
     bubblewrapProblem() ||
-    paths.length !== 3 ||
+    paths.length > 3 ||
     paths.some((path) => !path.startsWith("/") || !existsSync(path))
   )
     return false;
@@ -383,13 +383,10 @@ function entered(
     ...shownFor(prepared, snapshotPath, binding, record.harness.path, scratch),
   ];
   const sources = shown.flatMap(({ from }) => (from ? [from] : []));
-  if (mergeMountExposes(env.JIG_MERGE_PRIVATE_PATHS, sources))
+  const exposed = exposedPrivate(env, sources);
+  if (exposed)
     return unavailable(
-      `${tool.id} was not started: a managed mount exposes the publisher's private files`,
-    );
-  if (mergeMountExposes(env.JIG_QUOTA_PRIVATE_PATHS, sources, true))
-    return unavailable(
-      `${tool.id} was not started: a managed mount exposes the host's quota profile`,
+      `${tool.id} was not started: a managed mount exposes ${exposed}`,
     );
   const expected: Expected = {
     tool: tool.id,

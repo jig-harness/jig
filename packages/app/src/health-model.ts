@@ -3,6 +3,7 @@
 import type {
   HostCapacityEntry,
   ViewerHealthSummary,
+  ViewerRowUpdate,
 } from "@jig/protocol/contract";
 
 const second = 1_000;
@@ -188,4 +189,19 @@ export function tallyText(tally: Tally, hosts: number): string {
   return tally.hosts === hosts
     ? sum
     : `${sum} from ${tally.hosts} of ${hosts} hosts`;
+}
+
+/** A host that reported and then stopped calling. A paused host still calls,
+ * and a removed one says so, so neither is silent. */
+export const isSilent = (host: HostCapacityEntry): boolean =>
+  host.status === "offline" && host.lastSeenAtMs > 0;
+
+/** The results waiting for approval that only this host can publish. */
+export function heldResults(
+  rows: Iterable<ViewerRowUpdate>,
+  hostId: string,
+): ViewerRowUpdate[] {
+  return [...rows].filter(
+    (row) => row.hostId === hostId && row.approvalAskedAtMs !== undefined,
+  );
 }

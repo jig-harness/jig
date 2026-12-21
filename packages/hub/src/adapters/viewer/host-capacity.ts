@@ -55,6 +55,7 @@ function displayName(hostId: string, label: string) {
 }
 
 function statusOf(
+  startedAtMs: number,
   host: { status: string; boot: string },
   sample: ReturnType<RecoveredHubStorage["hostCapacityFacts"]>["sample"],
   askedAtMs: number,
@@ -63,8 +64,9 @@ function statusOf(
 ): HostCapacityEntry["status"] {
   if (host.status === "revoked") return "revoked";
   // A dispatcher may report only what changed. Its feed requests show that
-  // it is there, and its last report still holds.
-  const contactMs = Math.max(sample?.seen ?? 0, askedAtMs);
+  // it is there, and its last report still holds. A Hub that just started
+  // has heard no request yet, so its start counts as contact.
+  const contactMs = Math.max(sample?.seen ?? 0, askedAtMs, startedAtMs);
   if (sample?.boot !== host.boot || nowMs - contactMs > STALE_MS)
     return "offline";
   if (quarantined) return "quarantined";
@@ -142,6 +144,7 @@ export function createHostCapacity({
   now,
 }: FleetOptions) {
   const cursors = viewerCursors(cursorKey);
+  const startedAtMs = now();
   const metricsOf = lastDay({ storage, repositories, now });
 
   function hosts(access: ViewerAccess, after = "", limit = 200) {
@@ -182,6 +185,7 @@ export function createHostCapacity({
         hostId,
         displayName: displayName(hostId, label ?? host.label),
         status: statusOf(
+          startedAtMs,
           host,
           sample,
           storage.feedAskedAt(hostId) ?? 0,

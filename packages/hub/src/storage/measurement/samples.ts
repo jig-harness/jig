@@ -3,7 +3,7 @@
 // about the same run or the same charge is counted once.
 import { sql } from "drizzle-orm/sql";
 import { first, type Queries, storedInteger } from "../connection.ts";
-import { agentRunOf, openedPulls } from "../publication.ts";
+import { agentRunOf, allOpenedPulls } from "../publication.ts";
 import { canonicalJson } from "../records.ts";
 import { workIdOf } from "../work-id.ts";
 import { type Boundary, union, workBoundary } from "./boundary.ts";
@@ -225,16 +225,29 @@ function firstLaunch(
     : { startedAtMs: earliest, extraBoundary: union(boundaries) };
 }
 
-function cycleTimeSample(tx: Queries, row: Evidence): Sample {
+/** The work that opened a pull, by the pull's own work ID. */
+export type Openings = (pullId: string) => readonly string[];
+
+/** Every opening, read once and only when a merge asks: a search for each merge
+ * would read all effects again for every one of them. */
+export function openingsOf(tx: Queries): Openings {
+  let byPull: Map<string, { readonly workId: string }[]> | undefined;
+  return (pullId) => {
+    byPull ??= Map.groupBy(allOpenedPulls(tx), (opened) => opened.pullId);
+    return (byPull.get(pullId) ?? []).map(({ workId }) => workId);
+  };
+}
+
+function cycleTimeSample(
+  tx: Queries,
+  row: Evidence,
+  openings: Openings,
+): Sample {
   if (isDisputed(row) || row.occurredAtMs === null)
     return sample("cycle-time-ms", null);
-  const ref = { partition: row.partition, item: row.binding };
-  const pullId = workIdOf(ref);
+  const pullId = workIdOf({ partition: row.partition, item: row.binding });
   if (!pullId) return sample("cycle-time-ms", null);
-  const workIds = [
-    ...new Set([pullId, ...openedPulls(tx, ref).map(({ workId }) => workId)]),
-  ];
-  const launch = firstLaunch(tx, workIds);
+  const launch = firstLaunch(tx, [...new Set([pullId, ...openings(pullId)])]);
   if (launch === null) return sample("cycle-time-ms", null);
   const value =
     row.occurredAtMs < launch.startedAtMs
@@ -325,7 +338,11 @@ const outcome = (row: Evidence, part: string, name: string): Dimensions => ({
 });
 
 /** What a piece of evidence adds to the totals of the day it is counted on. */
-export function samplesOf(tx: Queries, row: Evidence): readonly Sample[] {
+export function samplesOf(
+  tx: Queries,
+  row: Evidence,
+  openings: Openings,
+): readonly Sample[] {
   switch (row.kind) {
     case "run":
       return runSamples(tx, row);
@@ -351,7 +368,7 @@ export function samplesOf(tx: Queries, row: Evidence): readonly Sample[] {
     case "review":
       return eventSamples(row);
     case "merge":
-      return [counted(row, "merges"), cycleTimeSample(tx, row)];
+      return [counted(row, "merges"), cycleTimeSample(tx, row, openings)];
     case "check":
       return [
         counted(row, "check-runs", outcome(row, "observation", "status")),
