@@ -11,6 +11,7 @@ import {
 import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { type Program, withProgram } from "./hub-program-install.ts";
+import { within } from "./hub-server-inbox.ts";
 import { sendRequest } from "./hub-server-wire.ts";
 
 /** The configuration fields of a log in a file. JSON leaves out the others. */
@@ -42,6 +43,151 @@ async function readiness(feed: string) {
   });
   return reply.status;
 }
+
+/** A module that runs `action` in the Hub once the trigger file exists. */
+function faultModule(program: Program, action: string) {
+  const { in: at } = paths(program);
+  const trigger = at("fault-now");
+  writeFileSync(
+    at("fault.js"),
+    `
+      import { existsSync, rmSync } from "node:fs";
+      const timer = setInterval(() => {
+        if (!existsSync(${JSON.stringify(trigger)})) return;
+        rmSync(${JSON.stringify(trigger)});
+        clearInterval(timer);
+        ${action};
+      }, 5);
+      timer.unref();
+    `,
+  );
+  return { preload: at("fault.js"), pull: () => writeFileSync(trigger, "") };
+}
+
+/** Two dispatchers on one machine, each with its own state directory. */
+const twoDispatchers = ({ enrollment }: Program, host: string) => [
+  enrollment(host),
+  enrollment(host, undefined, "second-state"),
+];
+
+test("the installed Hub recovers after process.exit with unfolded dispatcher writes", async () => {
+  await withProgram(async (program) => {
+    const { run, serve, clock } = program;
+    const { log } = paths(program);
+    const wal = `${log}-wal`;
+    const overrides = logAt(log);
+    const fault = faultModule(program, "process.exit(0)");
+    run("provision", overrides);
+    clock.set(-360_000);
+    let acknowledged: object[] = [];
+    let crashed: { signal: unknown; stderr: string } | undefined;
+    await serve(
+      async ({ host }) => {
+        clock.set(0);
+        const hosts = twoDispatchers(program, host);
+        for (const dispatcher of hosts) await dispatcher.join();
+        const main = stamps(log);
+        const size = statSync(wal).size;
+        const replies = await Promise.all(
+          hosts.map((dispatcher) => dispatcher.host("restart")),
+        );
+        acknowledged = replies.map(
+          ({ hostId, grantRevision, incarnation, grantExpiresAtMs }) => ({
+            hostId,
+            grantRevision,
+            incarnation,
+            grantExpiresAtMs,
+          }),
+        );
+        expect(replies.map((reply) => reply.grantRevision)).toEqual([2, 2]);
+        expect(stamps(log)).toEqual(main);
+        expect(statSync(wal).size).toBeGreaterThan(size);
+      },
+      {
+        overrides,
+        preload: fault.preload,
+        async fault(child, stderr) {
+          fault.pull();
+          expect(await within(child.exited, 5000)).toBeDefined();
+          crashed = { signal: child.signalCode, stderr: await stderr };
+        },
+      },
+    );
+    await serve(
+      async ({ host, feed }) => {
+        expect(await readiness(feed)).toBe(200);
+        for (const [i, dispatcher] of twoDispatchers(program, host).entries())
+          expect(await dispatcher.host("status")).toMatchObject(
+            acknowledged[i] ?? {},
+          );
+      },
+      { overrides },
+    );
+    expect(crashed?.signal).toBe("SIGKILL");
+    expect(crashed?.stderr).toEndWith(
+      '{"event":"hub.fatal","reason":"process.exit"}\n',
+    );
+  });
+}, 90_000);
+
+test.each([
+  [
+    "uncaughtException",
+    "setTimeout(function stray() { throw new RangeError('stray-secret') }, 0)",
+  ],
+  [
+    "unhandledRejection",
+    "(function stray() { void Promise.reject(new RangeError('stray-secret')) })()",
+  ],
+])(
+  "the installed Hub goes on after %s and logs where it came from",
+  async (reason, action) => {
+    await withProgram(async (program) => {
+      const { run, serve, clock } = program;
+      const overrides = logAt(paths(program).log);
+      const { preload, pull } = faultModule(program, action);
+      run("provision", overrides);
+      clock.set(-360_000);
+      const lines = await serve(
+        async ({ host, feed }) => {
+          clock.set(0);
+          const [dispatcher] = twoDispatchers(program, host);
+          await dispatcher?.join();
+          pull();
+          const trigger = paths(program).in("fault-now");
+          for (let tries = 0; existsSync(trigger) && tries < 500; tries++)
+            await Bun.sleep(10);
+          expect(existsSync(trigger)).toBe(false);
+          expect(await dispatcher?.host("restart")).toMatchObject({
+            grantRevision: 2,
+          });
+          expect(await readiness(feed)).toBe(200);
+        },
+        { overrides, preload },
+      );
+      const strays = lines.filter(({ event }) => event === "hub.stray-error");
+      expect(strays).toEqual([
+        expect.objectContaining({ reason, error: "RangeError" }),
+      ]);
+      expect(JSON.stringify(strays)).toMatch(/"stray fault\.js:\d+:\d+"/);
+      expect(JSON.stringify(lines)).not.toContain("stray-secret");
+    });
+  },
+  90_000,
+);
+
+test("an error escaping the Hub command is fatal and logs only its kind and place", async () => {
+  await withProgram(async ({ runBeside }) => {
+    const result = await runBeside("missing-private-marker.json");
+    const { event, reason, at } = JSON.parse(result.stderr);
+    expect({ event, reason }).toEqual({
+      event: "hub.fatal",
+      reason: "uncaughtException",
+    });
+    expect(at).toContainEqual(expect.stringMatching(/main\.js:\d+:\d+$/));
+    expect(result.stderr).not.toContain("private-marker");
+  });
+}, 60_000);
 
 test("provision, start, decide, kill, start, back up and restore with the log in a file", async () => {
   await withProgram(async (program) => {
