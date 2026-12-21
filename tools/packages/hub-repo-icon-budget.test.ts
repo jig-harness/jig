@@ -153,7 +153,7 @@ test("repoIcon sends zero GitHub requests when the 20% GitHub budget reserve is 
   expect(store.iconsFor(visible)).toEqual({ "example-owner/sample": SVG_URI });
 });
 
-test("configured baseBranch reads .config/jig.yaml and custom icon from that merge target (#4129)", async () => {
+test("configured baseBranch reads .config/jig.yaml and custom icon from that merge target", async () => {
   using reads = await openReads({ capacity: 6 });
   const { scope } = await openBindings();
   const harness = createHarness({ capacity: 6 });

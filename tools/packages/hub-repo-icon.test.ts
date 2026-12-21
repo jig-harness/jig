@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { crc32 } from "node:zlib";
 import { expect, test } from "bun:test";
 import {
   isPngBytes,
@@ -9,6 +10,7 @@ import {
   MAX_REPO_ICON_BYTES,
   normalizeRepoIconPath,
 } from "../../packages/protocol/src/repo-icon.ts";
+import { boundRepoIcons } from "../../packages/hub/src/adapters/viewer/icon-budget.ts";
 import { createRecoveredFeed } from "../../packages/hub/src/adapters/viewer/recovered-feed.ts";
 import type { ViewerAccess } from "../../packages/hub/src/core/viewer/ports.ts";
 import { BLOB_OPERATION } from "../../packages/hub/src/intake/github-repo-icon.ts";
@@ -548,6 +550,22 @@ test("malformed, truncated, or binary .config/jig.yaml fails closed without fall
     ok: true,
     value: { baseSha: BASE, icon: SVG_URI },
   });
+});
+
+test("a PNG of more pixels than an icon needs is refused, and so is the 501st icon of a reply", () => {
+  const sized = (width: number, height: number) => {
+    const bytes = Buffer.from(PNG_BYTES);
+    bytes.writeUInt32BE(width, 16);
+    bytes.writeUInt32BE(height, 20);
+    bytes.writeUInt32BE(crc32(bytes.subarray(12, 29)), 29);
+    return isPngBytes(bytes);
+  };
+  expect(sized(2048, 2048)).toBe(true);
+  expect(sized(20_000, 20_000)).toBe(false);
+  const many = Object.fromEntries(
+    Array.from({ length: 501 }, (_, index) => [`example/r${index}`, SVG_URI]),
+  );
+  expect(Object.keys(boundRepoIcons(many))).toHaveLength(500);
 });
 
 test("a .config/jig.yaml nested too deep for the parser shows no icon and is read once", async () => {
