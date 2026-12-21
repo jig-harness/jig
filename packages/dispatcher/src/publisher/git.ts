@@ -563,8 +563,13 @@ export function gitRepository(
       return parseRawChanges(listed);
     },
 
-    /** Read policy from the fetched base or a round's verified comparison. */
+    /** Read policy from the fetched base or a round's verified comparison.
+     * Only a regular file blob counts: a symlink or submodule at the policy
+     * path returns undefined so protection fails closed. */
     async publicationPolicy(at = BASE) {
+      const entry = await git(["ls-tree", "-z", at, "--", ".config/jig.yaml"]);
+      if (entry.code !== 0 || !/^100(644|755) blob /.test(entry.stdout))
+        return undefined;
       const config = await git(["show", `${at}:.config/jig.yaml`]);
       return config.code === 0 ? config.stdout : undefined;
     },
