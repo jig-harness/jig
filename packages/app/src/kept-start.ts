@@ -101,16 +101,19 @@ export class KeptStart {
     );
     this.#kept = kept;
     this.#shown = shown;
-    this.#expireAt(kept.scope.grantExpiresAtMs, expired);
+    // Timed on the monotonic clock: setting the device's clock back does not
+    // keep the rows past their grant.
+    const left = kept.scope.grantExpiresAtMs - this.now();
+    this.#expireAt(performance.now() + left, expired);
     return { ...kept.view, rows: shown };
   }
 
-  #expireAt(atMs: number, expired: () => void): void {
-    const waitMs = Math.max(0, atMs - this.now());
+  #expireAt(atMark: number, expired: () => void): void {
+    const waitMs = Math.max(0, atMark - performance.now());
     this.#expiry = setTimeout(
       () => {
-        if (this.now() >= atMs) expired();
-        else this.#expireAt(atMs, expired);
+        if (performance.now() >= atMark) expired();
+        else this.#expireAt(atMark, expired);
       },
       Math.min(waitMs, TIMER_MAX_MS),
     );
