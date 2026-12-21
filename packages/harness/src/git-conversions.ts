@@ -5,11 +5,9 @@ import { execFile } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { devNull, EOL, tmpdir } from "node:os";
 import { join } from "node:path";
-import { deflateSync } from "node:zlib";
-import type { GitObjects } from "./git-objects.ts";
 import { Malformed } from "./malformed.ts";
 import { errorName } from "./refusal.ts";
-import { type Checkpoint, checkPoint, Stopped, yieldInput } from "./time.ts";
+import { type Checkpoint, checkPoint, Stopped } from "./time.ts";
 
 export type ConversionConfig = ReadonlyMap<string, string>;
 
@@ -17,8 +15,6 @@ interface Place {
   readonly workspace: string;
   readonly gitDir: string;
   readonly commonDir: string;
-  readonly commit: string;
-  readonly objects: GitObjects;
 }
 
 interface BlobEntry {
@@ -169,29 +165,55 @@ function attributesFile({ path }: BlobEntry): boolean {
   return path === ".gitattributes" || path.endsWith("/.gitattributes");
 }
 
-/** Copy only hash-verified blobs into the conversion repository. */
+/**
+ * Pack the named blobs without opening the source repository's config.
+ * Git's index verification recomputes the object IDs before the pack is used.
+ */
 async function copyBlobs(
-  objects: GitObjects,
-  gitDir: string,
+  source: string,
+  worktree: string,
+  env: NodeJS.ProcessEnv & { readonly GIT_DIR: string },
   entries: readonly BlobEntry[],
   copied: Set<string>,
   checkpoint?: Checkpoint,
-): Promise<Problem | undefined> {
-  for (const [index, { path, sha }] of entries.entries()) {
-    if (index > 0 && index % 64 === 0) await yieldInput();
-    if (copied.has(sha)) continue;
-    checkPoint(checkpoint);
-    const read = objects.read(sha, checkpoint);
-    if (!read.ok || read.object?.type !== "blob")
-      return problem(`cannot verify the committed blob for ${path}`);
-    const body = read.object.body;
-    const directory = join(gitDir, "objects", sha.slice(0, 2));
-    mkdirSync(directory, { recursive: true });
-    const blob = Buffer.concat([Buffer.from(`blob ${body.length}\0`), body]);
-    writeFileSync(join(directory, sha.slice(2)), deflateSync(blob));
-    copied.add(sha);
-  }
-  return undefined;
+): Promise<void> {
+  const shas = new Set(
+    entries.map(({ sha }) => sha).filter((sha) => !copied.has(sha)),
+  );
+  if (shas.size === 0) return;
+  const target = join(env.GIT_DIR, "objects", "pack", "pack");
+  const pack = (
+    await git(
+      [
+        "-c",
+        "core.bigFileThreshold=64m",
+        "pack-objects",
+        "--window=0",
+        "--threads=1",
+        target,
+      ],
+      worktree,
+      { ...env, GIT_OBJECT_DIRECTORY: source },
+      checkpoint,
+      `${[...shas].join("\n")}\n`,
+    )
+  ).trim();
+  if (!/^[0-9a-f]{40}$/.test(pack))
+    throw new Malformed("cannot copy the committed blobs for checkout");
+  await git(
+    [
+      "-c",
+      "core.bigFileThreshold=64m",
+      "index-pack",
+      "--verify",
+      "--threads=1",
+      `${target}-${pack}.pack`,
+    ],
+    worktree,
+    env,
+    checkpoint,
+  );
+  for (const sha of shas) copied.add(sha);
 }
 
 export interface CheckoutConversions {
@@ -225,7 +247,7 @@ export async function checkoutConversions(
     const worktree = join(scratch, "worktree");
     mkdirSync(worktree);
     mkdirSync(join(gitDir, "refs"), { recursive: true });
-    mkdirSync(join(gitDir, "objects"));
+    mkdirSync(join(gitDir, "objects", "pack"), { recursive: true });
     writeFileSync(join(gitDir, "HEAD"), "ref: refs/heads/checkout\n");
     writeFileSync(
       join(gitDir, "config"),
@@ -242,14 +264,8 @@ export async function checkoutConversions(
       GIT_NO_LAZY_FETCH: "1",
     };
     const copied = new Set<string>();
-    const missingAttributes = await copyBlobs(
-      place.objects,
-      gitDir,
-      attributes,
-      copied,
-      checkpoint,
-    );
-    if (missingAttributes) return missingAttributes;
+    const source = join(place.commonDir, "objects");
+    await copyBlobs(source, worktree, env, attributes, copied, checkpoint);
     const index = entries
       .map(({ mode, sha, path }) => `${mode.toString(8)} ${sha}\t${path}\0`)
       .join("");
@@ -269,14 +285,14 @@ export async function checkoutConversions(
     );
     if ("problem" in selected) return selected;
     const paths = new Set(selected);
-    const missingBlobs = await copyBlobs(
-      place.objects,
-      gitDir,
+    await copyBlobs(
+      source,
+      worktree,
+      env,
       entries.filter(({ path }) => paths.has(path)),
       copied,
       checkpoint,
     );
-    if (missingBlobs) return missingBlobs;
     if (selected.length !== 0)
       await git(
         [

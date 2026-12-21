@@ -233,6 +233,16 @@ describe.skipIf(
     );
   });
 
+  test("autocrlf accepts a large binary Git checks out unchanged", async () => {
+    await convertedCheckout(
+      "large.bin",
+      "# let Git detect binary files\n",
+      Buffer.alloc((64 << 20) + 1),
+      async (_working, verify) => expect(await verify()).toBeUndefined(),
+      ["core.autocrlf", "true"],
+    );
+  }, 20_000);
+
   test("a CRLF patch from the agent's Git view applies to canonical blobs", async () => {
     await convertedCheckout(
       "line.txt",
