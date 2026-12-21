@@ -23,6 +23,7 @@ export interface Look {
   readonly reason: string;
   readonly windows?: unknown;
   readonly readAtMs?: number;
+  readonly cause?: unknown;
 }
 
 export function quotaPrivatePaths(

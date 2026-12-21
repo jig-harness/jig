@@ -59,6 +59,7 @@ const PASSED = [
   "content-type",
   "origin",
   "traceparent",
+  "x-jig-account-reasons",
   "x-jig-csrf",
   "x-jig-host-capacity-reason",
   "x-jig-instance-id",

@@ -33,6 +33,7 @@ import {
   type ReplyContext,
   type ReplyCorrelation,
   replyTraceId,
+  withoutAccountReasons,
   withoutHostCapacityReason,
   withoutViewerTiming,
   withoutWorkRanOn,
@@ -327,7 +328,12 @@ async function dispatchMessage(
   const withReason = request.hostCapacityReason
     ? timed
     : withoutHostCapacityReason(timed);
-  const reply = request.workRanOn ? withReason : withoutWorkRanOn(withReason);
+  const withPlace = request.workRanOn
+    ? withReason
+    : withoutWorkRanOn(withReason);
+  const reply = request.accountReasons
+    ? withPlace
+    : withoutAccountReasons(withPlace);
   checkReply(reply, route, correlation.replyTo);
   return tool
     ? {
@@ -420,6 +426,7 @@ async function authenticateRequest(
     repoIcons: headers.get("accept") === VIEWER_ICONS_ACCEPT,
     hostCapacityReason: headers.get("x-jig-host-capacity-reason") === "1",
     workRanOn: headers.get("x-jig-work-ran-on") === "1",
+    accountReasons: headers.get("x-jig-account-reasons") === "1",
     ...deliveryHint(listener, headers),
     message: undefined,
     rawBody,
