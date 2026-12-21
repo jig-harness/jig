@@ -12,6 +12,7 @@ import {
   wirePublicKey,
 } from "@jig/protocol/host-proof";
 import type { ForgeReader } from "../effects/forge-reading.ts";
+import type { GithubReader } from "../intake/github-reader.ts";
 import { digestBytes } from "../recovery-log/integrity.ts";
 import type {
   JoinApproval,
@@ -32,6 +33,7 @@ export interface HubIdentityOptions {
   readonly now: () => number;
   /** Where the Hub reads what became of a push or a pull request. */
   readonly forge?: ForgeReader;
+  readonly followupThreads?: GithubReader["followupThreads"] | undefined;
   /** What the trusted front sends with each request it verified. */
   readonly frontSecret?: string;
   /** The configured GitHub label that requests evaluation of an open issue. */

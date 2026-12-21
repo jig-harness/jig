@@ -116,3 +116,32 @@ export function named<Value>(
     ? names[name]
     : undefined;
 }
+
+/** The nodes of one page, or undefined when the answer does not hold them. */
+export function nodesOf(connection: unknown): readonly unknown[] | undefined {
+  const nodes = object(connection)?.nodes;
+  return Array.isArray(nodes) ? nodes : undefined;
+}
+
+/** One list gathered over the pages of a read. */
+export class Gathered {
+  readonly nodes: unknown[] = [];
+  cursor: string | null = null;
+  done = false;
+  readonly #seen = new Set<string | null>();
+
+  /** Take the list's part of one page. False when the page does not hold its
+   * nodes, does not say whether the list goes on, or names a page that was
+   * already asked for. A finished list ignores later pages. */
+  add(connection: unknown): boolean {
+    if (this.done) return true;
+    const nodes = nodesOf(connection);
+    const next = nextCursor(connection);
+    if (!nodes || next === undefined || this.#seen.has(next)) return false;
+    this.#seen.add(next);
+    this.nodes.push(...nodes);
+    this.done = next === null;
+    this.cursor = next ?? this.cursor;
+    return true;
+  }
+}

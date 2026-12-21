@@ -205,6 +205,8 @@ function endText(
   terminal: string,
   hostVisible: boolean,
 ): string[] {
+  const followupSummary = hostVisible && work.attempt?.followupSummary;
+  if (followupSummary) return followupSummary.split("\n");
   const refusal = hostVisible ? work.attempt?.refusal : undefined;
   if (terminal === "failed" && isFollowup(work))
     return [`${capital(nameOf(work))} failed.`, ...(refusal ? [refusal] : [])];

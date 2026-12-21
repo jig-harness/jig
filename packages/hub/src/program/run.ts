@@ -185,7 +185,12 @@ async function serve(
     sources: intake,
     onDefect,
   });
-  const { issues: issueSource, budgetHealth, repoIcons } = intake ?? {};
+  const {
+    issues: issueSource,
+    budgetHealth,
+    followupThreads,
+    repoIcons,
+  } = intake ?? {};
   const rollout = rolloutOptions(config, hubDigest);
   const identityOptions = {
     hub: authority,
@@ -200,6 +205,7 @@ async function serve(
     now: clock.wallMs,
     ...(config.frontSecret ? { frontSecret: config.frontSecret } : {}),
     ...(intake?.forge ? { forge: intake.forge } : {}),
+    followupThreads,
     random: randomBytes,
     dashboardApprovalHosts: config.dashboardApprovalHosts,
     ...(sources?.github ? { repositoryOf } : {}),
@@ -307,6 +313,7 @@ async function serve(
     },
     {
       ...identity.administration,
+      modelPerformance: authority.modelPerformance,
       bindings: intake?.bindings,
       rollout: createRolloutCommands(authority, rollout, hubDigest),
       dispatch: createDispatch({

@@ -35,9 +35,10 @@ export interface PublisherSettings {
   /** Those of them whose review threads a repair round may resolve once it has
    * replied. In every other one it only replies. */
   readonly resolveThreads: readonly string[];
-  /** Wait for the owner's approval of a pull request that changes a protected
-   * file, and of each round and follow-up. On unless turned off. */
+  /** Wait for the owner's approval of changes to protected files. */
   readonly approval: boolean;
+  /** Require approval before writing any follow-up, including unprotected merges. */
+  readonly followupApproval?: boolean;
   readonly merge?: MergeSettings;
   readonly linear?: LinearSettings;
   /** The owner may give that approval in the dashboard. */
@@ -56,6 +57,7 @@ const FIELDS = [
   "committer",
   "approval",
   "dashboardApproval",
+  "followupApproval",
   "server",
   "merge",
   "linear",
@@ -130,6 +132,20 @@ function committerOf(value: unknown): PublisherSettings["committer"] {
   return { name, email };
 }
 
+function approvalsOf(settings: Record<string, unknown>) {
+  const { approval = true, followupApproval, dashboardApproval } = settings;
+  if (typeof approval !== "boolean") return fail("approval");
+  if (followupApproval !== undefined && typeof followupApproval !== "boolean")
+    return fail("followupApproval");
+  if (dashboardApproval !== undefined && typeof dashboardApproval !== "boolean")
+    return fail("dashboardApproval");
+  return {
+    approval,
+    ...(dashboardApproval === true ? { dashboardApproval } : {}),
+    ...(followupApproval === true ? { followupApproval } : {}),
+  };
+}
+
 export function parseSettings(text: string): PublisherSettings {
   let value: unknown;
   try {
@@ -140,13 +156,7 @@ export function parseSettings(text: string): PublisherSettings {
   const settings = record(value, "format");
   const unknown = Object.keys(settings).find((name) => !FIELDS.includes(name));
   if (unknown !== undefined) return fail("field");
-  const {
-    repositories,
-    resolveThreads = [],
-    approval = true,
-    dashboardApproval,
-    server = GITHUB,
-  } = settings;
+  const { repositories, resolveThreads = [], server = GITHUB } = settings;
   if (
     !Array.isArray(repositories) ||
     repositories.length === 0 ||
@@ -159,9 +169,6 @@ export function parseSettings(text: string): PublisherSettings {
   )
     return fail("resolveThreads");
   const tokenFiles = tokenFilesOf(settings, repositories);
-  if (typeof approval !== "boolean") return fail("approval");
-  if (dashboardApproval !== undefined && typeof dashboardApproval !== "boolean")
-    return fail("dashboardApproval");
   const merge = mergeSettings(settings.merge);
   // One merge credential would answer for every owner.
   if (merge && Object.keys(tokenFiles).length !== 1)
@@ -170,11 +177,10 @@ export function parseSettings(text: string): PublisherSettings {
   return {
     ...(merge ? { merge } : {}),
     ...(linear ? { linear } : {}),
-    ...(dashboardApproval === true ? { dashboardApproval } : {}),
+    ...approvalsOf(settings),
     repositories,
     resolveThreads,
     tokenFiles,
-    approval,
     committer: committerOf(settings.committer),
     forge: forgeOf(server),
   };

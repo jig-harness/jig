@@ -118,8 +118,8 @@ export async function openBindings() {
 }
 
 /** A migrated database with the partitions of the sources under test. */
-export function openIntakeStorage() {
-  const provisioned = fixture();
+export function openIntakeStorage(scratchRoot?: string) {
+  const provisioned = fixture(scratchRoot);
   addPartitions(provisioned.db);
   const storage = openHubStorage(provisioned.config);
   return {

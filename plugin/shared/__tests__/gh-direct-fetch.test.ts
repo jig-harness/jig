@@ -762,7 +762,7 @@ describe("gh-direct-fetch integration over real loopback HTTP", () => {
   });
 
   it("detects test mode, explicit transport flags, and fake gh binaries cleanly", () => {
-    const dir = mkdtempSync(join(tmpdir(), "gh-direct-detect-"));
+    const dir = mkdtempSync(join(tmpdir(), "..gh-direct-detect-"));
     try {
       const binDir = join(dir, "bin");
       mkdirSync(binDir, { recursive: true });

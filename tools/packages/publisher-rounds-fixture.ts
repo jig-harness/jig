@@ -150,7 +150,9 @@ export function followupRequest(
     link = false,
     base = "main",
     mainPolicy,
+    assignee,
   }: {
+    assignee?: string;
     policy?: string;
     changedPath?: string;
     changedText?: string;
@@ -216,6 +218,7 @@ export function followupRequest(
         action: "create-followup",
         title: "Deferred item",
         comment: "Later.",
+        ...(assignee ? { assignee } : {}),
       },
       { ...item, action: "comment", comment: "Merged in #41." },
       { ...item, action: "state-transition", state: "closed" },
