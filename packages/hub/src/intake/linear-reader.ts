@@ -292,22 +292,22 @@ export function createLinearReader(options: LinearReaderOptions): LinearReader {
     async read(target, signal, priority) {
       const parsed =
         target.partition === partition ? parseTarget(target) : undefined;
-      return parsed?.kind === "issue" && parsed.namespace !== null
-        ? await readIssue(
-            open(
-              parsed.namespace,
-              signal,
-              priority === "repair"
-                ? delivery
-                : priority === "pickup"
-                  ? urgent
-                  : background,
-            ),
-            parsed.itemId,
-            forge,
-            teamRepositories?.get(parsed.namespace),
-          )
-        : unread("outside-scope");
+      if (parsed?.kind !== "issue" || parsed.namespace === null)
+        return unread("outside-scope");
+      const { itemId, namespace } = parsed;
+      const readFrom = (source: GovernedSource) =>
+        readIssue(
+          open(namespace, signal, source),
+          itemId,
+          forge,
+          teamRepositories?.get(namespace),
+        );
+      if (priority !== "repair")
+        return await readFrom(priority === "pickup" ? urgent : background);
+      const answer = await readFrom(delivery);
+      return !answer.ok && answer.failure.code === "budget-exhausted"
+        ? await readFrom({ ...background, priority: true })
+        : answer;
     },
     async openIssues(teamId, cursor, signal) {
       return await listOpenIssues(open(teamId, signal), cursor);

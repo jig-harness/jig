@@ -170,6 +170,54 @@ test("an issue that a delivery names is read while the first listing has used it
   expect(await claim(env, offered)).toMatchObject({ ok: true });
 }, 60_000);
 
+test("due Linear issues can use spare listing capacity", async () => {
+  await using env = await openLinearHub({
+    callsPerHour: 10,
+    linearWebhooks: true,
+  });
+  const { linearServer, clock, hub, intake } = env;
+  for (const id of ["done-1", "done-2"]) {
+    linearServer.issues.set(
+      id,
+      makeIssue(id, {
+        state: { name: "Done", type: "completed" },
+        completedAt: new Date(clock.wallMs()).toISOString(),
+      }),
+    );
+    expect(
+      (
+        await signed(intake, "linear", {
+          type: "Issue",
+          action: "update",
+          organizationId: WORKSPACE,
+          webhookTimestamp: clock.wallMs(),
+          createdAt: new Date(clock.wallMs()).toISOString(),
+          data: {
+            id,
+            teamId: TEAM,
+            updatedAt: new Date(clock.wallMs()).toISOString(),
+          },
+        })
+      ).status,
+    ).toBe(200);
+  }
+  await using _running = intake.start();
+  await env.pass(
+    () =>
+      ["done-1", "done-2"].every(
+        (id) =>
+          hub.hub.sourceItem(LINEAR_PARTITION, issueTarget(TEAM, id))
+            ?.workflow === "done",
+      ),
+    15_000,
+  );
+  expect(
+    linearServer.requests.filter(
+      ({ operation }) => operation === "JigLinearIssue",
+    ),
+  ).toHaveLength(2);
+}, 60_000);
+
 test("a GitHub issue that gets the pickup label is read after the repository's share is spent", async () => {
   await using env = await openLinearHub({
     githubCallsPerHour: 10,
