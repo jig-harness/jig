@@ -324,3 +324,41 @@ test("after a sign-out the page keeps nothing more on the device", async () => {
     viewer.dispose();
   }
 });
+
+test("a page hidden while a refused page waits stays offline", async () => {
+  const viewer = new LiveViewer(
+    fixture((message, signal) => {
+      if (message.kind === "viewer.hello")
+        return respond(message, "viewer.hello", hello);
+      if (message.kind === "viewer.snapshot") {
+        if (message.payload.pageCursor === "2")
+          return respond(
+            message,
+            "error",
+            { code: "rate-limited", reason: "Too many reads", retryMs: 60_000 },
+            429,
+          );
+        return respond(message, "viewer.snapshot", {
+          ...snapshot,
+          page: { ...snapshot.page, hasMore: true, nextCursor: "2" },
+        });
+      }
+      if (message.kind !== "viewer.changes") throw new Error("Unexpected read");
+      if (message.payload.waitMs) return pending(signal);
+      return respond(message, "viewer.batch", heartbeat);
+    }),
+  );
+  try {
+    viewer.setActive(true);
+    await until(viewer, ({ phase }) => phase === "busy");
+    const after: string[] = [];
+    viewer.subscribe(({ phase }) => after.push(phase));
+    viewer.setActive(false);
+    // The aborted wait ends at once; one turn of the event loop lets it go on.
+    await Bun.sleep(0);
+    expect(after.at(-1)).toBe("offline");
+    expect(after).not.toContain("catching-up");
+  } finally {
+    viewer.dispose();
+  }
+});

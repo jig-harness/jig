@@ -402,6 +402,7 @@ export class LiveViewer {
         load.waits += 1;
         const remaining = this.#retryUntilLocal - this.#clock.mark();
         await pause(Math.max(backoff, remaining), signal);
+        signal.throwIfAborted();
         this.#phase = "catching-up";
         this.#problem = undefined;
         this.#diagnostic = undefined;

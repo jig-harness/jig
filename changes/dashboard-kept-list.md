@@ -14,3 +14,5 @@ release: minor
   shows while the rest comes. The kept list is removed at sign-out, when the
   grant ends or narrows, and with *Forget this device* on the Account page;
   private browsing or a full disk leave the page working without it.
+- A page hidden while the Hub's wait for a refused list page runs shows it is
+  offline, not that it is catching up.
