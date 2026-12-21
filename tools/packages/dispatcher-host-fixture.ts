@@ -31,6 +31,8 @@ import {
 } from "./hub-enrollment-fixture.ts";
 import { OFFER, workIdOf, workOffers } from "./hub-offer-fixture.ts";
 
+import { registerPackageTestUnit } from "./package-test-units.ts";
+
 const REPO = "acme/app";
 const ITEM = 12;
 const WAIT_MS = 30_000;
@@ -306,6 +308,7 @@ export async function openExecutionHost(
     const output = at("events-unit.jsonl");
     const unit = `jig-host-test-${crypto.randomUUID()}`;
     units.push(unit);
+    registerPackageTestUnit(`${unit}.service`);
     const { exitCode, stdout, stderr } = Bun.spawnSync([
       "systemd-run",
       "--user",
