@@ -4153,9 +4153,11 @@ make, use the entry's term instead.
   again. A due hold with an unknown result stays active until a validated
   probe closes it.
 - <a id="degraded-source"></a>**Degraded source** — a source named in
-  `health.degradedSources[]`. [Fleet Health](#fleet-health) shows it as
-  degraded. A viewer without `health.read` cannot infer source health from
-  an empty list.
+  `health.degradedSources[]`: a repository or tracker with a read that the
+  Hub still owes itself. [Fleet Health](#fleet-health) shows it as degraded.
+  An empty list says that no source is short of facts only beside
+  `health.hubCircuitBreakers`, which a viewer without `health.read` does not
+  get.
 - <a id="escalated-effect"></a>**Escalated effect** — a Hub-managed effect
   whose outcome needs a person to settle. The Hub counts these effects in
   `health.escalatedEffects`.
