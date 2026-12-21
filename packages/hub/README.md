@@ -1086,7 +1086,9 @@ to Contents and Pull requests, and read access to Checks and Commit statuses.
 GitHub's own rules must hold the App back on the base branch: an active
 ruleset that requires a pull request, with the App on no bypass list of any
 ruleset that applies there. The publisher asks GitHub for the branch's rules
-and for whether this App can bypass them. For a branch without rulesets it
+and for whether this App can bypass them. A check that only classic protection
+requires beside a ruleset leaves the wish waiting: name it in the ruleset too.
+For a branch without rulesets it
 accepts classic branch protection with administrator enforcement and no bypass
 allowances, which the App can read only with read access to Administration. A
 missing or unreadable rule leaves the wish waiting.

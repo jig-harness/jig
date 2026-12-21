@@ -178,22 +178,28 @@ function bypassEmpty(value: unknown) {
   );
 }
 
-/** Whether rulesets hold this App back on the branch: at least one requires a
- * pull request, and the App may bypass none that applies. GitHub answers
- * `current_user_can_bypass` for the token that asks. */
+/** GitHub's rules that hold this App back on a branch. `checks` are the checks
+ * they require. Without it, no required check can be passed by. */
+interface Guard {
+  readonly checks?: ReadonlySet<unknown>;
+}
+
+/** The rulesets' guard: at least one requires a pull request, and the App may
+ * bypass none that applies. GitHub answers `current_user_can_bypass` for the
+ * token that asks. */
 async function rulesetGuard(
   request: ReturnType<typeof githubRequest>,
   repo: string,
   rules: readonly unknown[],
   signal?: AbortSignal,
-) {
+): Promise<Guard | undefined> {
   const entries = rules.map(record);
   // A full page may hide another rule.
   if (
     entries.length === RULES_PAGE ||
     !entries.some(({ type }) => type === "pull_request")
   )
-    return false;
+    return undefined;
   const ids = [...new Set(entries.map((rule) => rule.ruleset_id))];
   const held = await Promise.all(
     ids.map(async (id) => {
@@ -213,24 +219,46 @@ async function rulesetGuard(
       );
     }),
   );
-  return held.every(Boolean);
+  if (!held.every(Boolean)) return undefined;
+  const checks = entries.flatMap(({ type, parameters }) => {
+    const required = record(parameters).required_status_checks;
+    return type === "required_status_checks" && Array.isArray(required)
+      ? required.map((check) => record(check).context)
+      : [];
+  });
+  return { checks: new Set(checks) };
 }
 
-/** Whether GitHub's own rules hold this App back on the branch. A missing
- * rule, or one that cannot be read, does not establish a guard. */
+/** Whether the guard covers each check that GitHub requires. One that only
+ * classic protection requires may be open to a bypass this App can't read. */
+function coversChecks({ checks }: Guard, body: unknown) {
+  if (!checks) return true;
+  const repo = record(record(record(body).data).repository);
+  const head = record(record(record(repo.pullRequest).headRef).target);
+  const contexts = nodes(record(head.statusCheckRollup).contexts) ?? [];
+  return contexts
+    .map(record)
+    .every(
+      ({ isRequired, name, context }) =>
+        isRequired !== true || checks.has(name ?? context),
+    );
+}
+
+/** GitHub's own rules that hold this App back on the branch. A missing rule,
+ * or one that cannot be read, does not establish a guard. */
 async function branchGuard(
   request: ReturnType<typeof githubRequest>,
   repo: string,
   branch: string,
   signal?: AbortSignal,
-) {
+): Promise<Guard | undefined> {
   const rules = await request(
     `${repo}/rules/branches/${branchPath(branch)}?per_page=${RULES_PAGE}`,
     "GET",
     undefined,
     signal,
   );
-  if (rules.status !== 200 || !Array.isArray(rules.body)) return false;
+  if (rules.status !== 200 || !Array.isArray(rules.body)) return undefined;
   if (rules.body.length)
     return await rulesetGuard(request, repo, rules.body, signal);
   // Classic protection is readable only with access to Administration.
@@ -242,40 +270,37 @@ async function branchGuard(
   );
   const policy = record(protection.body);
   const reviews = record(policy.required_pull_request_reviews);
-  return (
-    protection.status === 200 &&
+  return protection.status === 200 &&
     record(policy.enforce_admins).enabled === true &&
     bypassEmpty(reviews.bypass_pull_request_allowances)
-  );
+    ? {}
+    : undefined;
 }
 
-async function appGuards(
+async function appGuard(
   options: Github,
   request: ReturnType<typeof githubRequest>,
   target: Target,
   signal?: AbortSignal,
-) {
+): Promise<Guard | undefined> {
   const installation = await request(
     `${options.api}/installation/repositories?per_page=100`,
     "GET",
     undefined,
     signal,
   );
-  if (installation.status !== 200) return false;
+  if (installation.status !== 200) return undefined;
   const { repositories, total_count: total } = record(installation.body);
-  return (
-    Array.isArray(repositories) &&
+  return Array.isArray(repositories) &&
     repositories.length === total &&
-    repositories.some(
-      (repo) => String(record(repo).id) === target.repositoryId,
-    ) &&
-    (await branchGuard(
-      request,
-      `${options.api}/repos/${target.repo}`,
-      target.baseRef,
-      signal,
-    ))
-  );
+    repositories.some((repo) => String(record(repo).id) === target.repositoryId)
+    ? await branchGuard(
+        request,
+        `${options.api}/repos/${target.repo}`,
+        target.baseRef,
+        signal,
+      )
+    : undefined;
 }
 
 const trailer = (target: Target) =>
@@ -305,11 +330,11 @@ export function mergeGithub(options: Github) {
         return { kind: "access-ended" };
       if (!["write", "maintain", "admin"].includes(String(permission)))
         return { kind: "waiting" };
-      if (
-        options.identity === "app" &&
-        !(await appGuards(options, request, target, signal))
-      )
-        return { kind: "waiting" };
+      const guard: Guard | undefined =
+        options.identity === "app"
+          ? await appGuard(options, request, target, signal)
+          : {};
+      if (!guard) return { kind: "waiting" };
       const [owner, name] = target.repo.split("/");
       const graphql = options.api.endsWith("/api/v3")
         ? options.api.replace(/\/v3$/, "/graphql")
@@ -324,7 +349,7 @@ export function mergeGithub(options: Github) {
         signal,
       );
       const evidence =
-        answer.status === 200
+        answer.status === 200 && coversChecks(guard, answer.body)
           ? readyEvidence(answer.body, target, options.identity)
           : undefined;
       return evidence ? { kind: "ready", evidence } : { kind: "waiting" };

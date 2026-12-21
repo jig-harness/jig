@@ -118,7 +118,9 @@ function ownerStates(
       problem = reasonOf(error, "The merge token cannot be read");
     }
     // A file that is not there holds nothing that an agent could reach.
-    const exposed = existsSync(file) && !(await isIsolated(file, signal));
+    const exposed =
+      (token !== undefined || existsSync(file)) &&
+      !(await isIsolated(file, signal));
     return {
       owner,
       exposed,

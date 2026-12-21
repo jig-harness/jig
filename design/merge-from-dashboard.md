@@ -228,10 +228,10 @@ both keys sit under one account. A second host, a second owner, or a second
 person with `work.merge`, needs the dedicated App.
 
 The check of the last row asks GitHub which rulesets apply to the base branch
-and whether the App itself can bypass them. One must require a pull request. A
-branch without rulesets needs classic protection that administrators cannot
-pass either. A missing or unreadable rule is no guard, and the App then sends
-nothing.
+and whether the App itself can bypass them. One must require a pull request, and
+every check that GitHub requires must be in one of them. A branch without
+rulesets needs classic protection that administrators cannot pass either. A
+missing or unreadable rule is no guard, and the App then sends nothing.
 
 **One merge credential per owner.** The dedicated App has one installation and
 one token for each owner whose repositories the host serves, and an owner may

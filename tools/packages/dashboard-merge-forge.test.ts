@@ -126,6 +126,7 @@ test("the dedicated App merges under rulesets it cannot bypass, and under nothin
   let rules: object = [];
   let rulesets: Record<string, object> = {};
   const asked: string[] = [];
+  let contexts: object[] = [];
   let query = "";
   const request = async (url: string, init?: RequestInit) => {
     const path = url.slice(origin.length);
@@ -149,7 +150,15 @@ test("the dedicated App merges under rulesets it cannot bypass, and under nothin
         repository: {
           databaseId: 1001,
           nameWithOwner: target.repo,
-          pullRequest: fixturePull(),
+          pullRequest: {
+            ...fixturePull(),
+            headRef: {
+              target: {
+                oid: target.headSha,
+                statusCheckRollup: { contexts: { ...empty, nodes: contexts } },
+              },
+            },
+          },
         },
       },
     });
@@ -185,6 +194,26 @@ test("the dedicated App merges under rulesets it cannot bypass, and under nothin
   expect(await kind([checks], { 6: held })).toBe("waiting");
   expect(await kind([], {})).toBe("waiting");
   expect(await kind({ message: "Forbidden" }, {})).toBe("waiting");
+  // A required check that no ruleset names is held by classic protection only,
+  // whose bypasses this App can't read.
+  const named = (...names: string[]) => ({
+    ...checks,
+    parameters: {
+      required_status_checks: names.map((context) => ({ context })),
+    },
+  });
+  contexts = [
+    { name: "gates", isRequired: true },
+    { context: "review", isRequired: true },
+    { name: "extra", isRequired: false },
+  ];
+  const known = { 5: held, 6: held };
+  expect(await kind([pullRequest], known)).toBe("waiting");
+  expect(await kind([pullRequest, named("gates")], known)).toBe("waiting");
+  expect(await kind([pullRequest, named("gates", "review")], known)).toBe(
+    "ready",
+  );
+  contexts = [];
   const page = Array.from({ length: 100 }, () => pullRequest);
   expect(await kind(page, { 5: held })).toBe("waiting");
 });
