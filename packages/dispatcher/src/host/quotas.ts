@@ -85,6 +85,11 @@ function accountKey({ kind }: Runner, credential: string | undefined): string {
 const accountOf = (runner: Runner) =>
   accountKey(runner, runner.quotaSource ?? runner.signIn);
 
+/** Opaque digest of the account a runner reads quotas from, safe to store on disk. */
+export function accountDigest(runner: Runner): string {
+  return createHash("sha256").update(accountOf(runner)).digest("hex");
+}
+
 function isWindow(value: unknown): value is Window {
   if (!value || typeof value !== "object") return false;
   const { name, usedPercent, resetsAtMs } = value as Record<string, unknown>;
