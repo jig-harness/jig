@@ -171,7 +171,7 @@ export function createIssueLister(options: IssueListerOptions): IssueLister {
         await storage.recordRepoHoldLabels?.(
           namespace,
           answer.value.holdLabels,
-          nowMs(),
+          answer.value.holdLabelsObservedAtMs ?? nowMs(),
         );
       segment.push(...answer.value.issues);
       for (const issue of answer.value.issues) all.set(issue.itemId, issue);

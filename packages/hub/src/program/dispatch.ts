@@ -194,7 +194,10 @@ async function resolveHoldLabels(
   base:
     | {
         readonly ok: true;
-        readonly value: { readonly holdLabels?: RepoHoldLabels };
+        readonly value: {
+          readonly holdLabels?: RepoHoldLabels;
+          readonly holdLabelsObservedAtMs?: number;
+        };
       }
     | { readonly ok: false },
 ): Promise<RepoHoldLabels> {
@@ -202,12 +205,16 @@ async function resolveHoldLabels(
     await storage.recordRepoHoldLabels(
       repositoryId,
       base.value.holdLabels,
-      clock.wallMs(),
+      base.value.holdLabelsObservedAtMs ?? clock.wallMs(),
     );
     return base.value.holdLabels;
   }
   if (!base.ok && source.reader.holdLabels?.(repositoryId) === null) {
-    await storage.recordRepoHoldLabels(repositoryId, null, clock.wallMs());
+    await storage.recordRepoHoldLabels(
+      repositoryId,
+      null,
+      source.reader.holdLabelsObservedAtMs?.(repositoryId) ?? clock.wallMs(),
+    );
     return null;
   }
   return storage.repoHoldLabels(repositoryId);

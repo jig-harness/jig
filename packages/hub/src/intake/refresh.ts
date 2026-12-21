@@ -189,13 +189,14 @@ export function createSourceRefresher(
         ? {
             repositoryId: found.reads[0].repositoryId,
             holdLabels: found.pullReadiness.policy?.holdLabels ?? null,
+            observedAtMs: nowMs(),
           }
         : undefined);
     if (holds)
       await storage.recordRepoHoldLabels?.(
         holds.repositoryId,
         holds.holdLabels,
-        nowMs(),
+        holds.observedAtMs,
       );
   }
 

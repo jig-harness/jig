@@ -562,4 +562,69 @@ test("cached hold-all policy refreshes when .config/jig.yaml removes the label, 
     world.scratch.clock.now() + 1_000,
   );
   expect(world.store.followupsToOffer(FORGE, String(REPO_ID))).toEqual([ROUND]);
+
+  // Round-2 regression: a slower older read cannot overwrite a newer policy or
+  // invalid-policy state in storage.
+  const newerAt = world.scratch.clock.now() + 5_000;
+  await world.store.recordRepoHoldLabels(String(REPO_ID), null, newerAt);
+  await world.store.recordRepoHoldLabels(
+    String(REPO_ID),
+    ["jig:hold", "ci:hold"],
+    newerAt - 2_000,
+  );
+  expect(world.store.repoHoldLabels(String(REPO_ID))).toBeNull();
+  expect(world.store.followupsToOffer(FORGE, String(REPO_ID))).toEqual([]);
+
+  // Round-2 regression: a non-NOT_FOUND GraphQL error on priorityPolicy during
+  // JigBase records an invalid hold policy (null) instead of reusing a stale one.
+  await using errOffers = await openOffers();
+  await errOffers.join();
+  const rawBase = baseAnswer();
+  assert(rawBase.kind === "success");
+  const baseWithPolicyError = {
+    ...rawBase,
+    value: {
+      ...rawBase.value,
+      errors: [
+        {
+          type: "INTERNAL",
+          message: "policy blob read failed",
+          path: ["repository", "priorityPolicy"],
+        },
+      ],
+    },
+  };
+  errOffers.reads.answer("JigBase", () => baseWithPolicyError);
+  errOffers.reads.answer("JigIssue", () =>
+    withPolicy(
+      issueAnswer({ number: 12, labels: list([{ name: LABEL }]) }),
+      "ci:\n  hold_label: 'checks:held'\n",
+    ),
+  );
+  expect(
+    await errOffers.reads.refresher.refresh({
+      partition: PARTITION,
+      target: issueTarget(String(REPO_ID), "12"),
+    }),
+  ).toEqual(REFRESHED);
+  expect(errOffers.hub.hub.repoHoldLabels(String(REPO_ID))).toEqual([
+    "jig:hold",
+    "checks:held",
+  ]);
+  errOffers.scratch.advance(2_000);
+  const errPickups = createPickups({
+    storage: errOffers.hub.hub,
+    clock: {
+      wallMs: errOffers.scratch.clock.now,
+      sleep: async () => "elapsed" as const,
+    },
+    random: randomBytes,
+    source: errOffers.source,
+    label: LABEL,
+    inTurn: errOffers.inTurn,
+  });
+  await errPickups.evaluate(signal);
+  expect(errOffers.source.reader.holdLabels?.(String(REPO_ID))).toBeNull();
+  expect(errOffers.hub.hub.repoHoldLabels(String(REPO_ID))).toBeNull();
+  expect((await errOffers.feed.poll(null)).events).toEqual([]);
 });

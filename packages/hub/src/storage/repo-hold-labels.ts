@@ -50,6 +50,15 @@ function decodeHoldLabels(body: string): RepoHoldLabels {
   return DEFAULT_HOLD_LABELS;
 }
 
+function latestHoldLabelsRecord(db: Queries, repositoryId: string) {
+  return first<{ revision: bigint; occurred_ms: bigint; body: string }>(
+    db,
+    sql`SELECT revision,occurred_ms,body FROM event_record
+      WHERE p='work' AND family=${HOLD_LABELS_FAMILY} AND entity=${repositoryId}
+      ORDER BY revision DESC LIMIT 1`,
+  );
+}
+
 /** The hold labels configured for `repositoryId`, `null` when `.config/jig.yaml`
  * was observed invalid, or `DEFAULT_HOLD_LABELS` when none have been stored. */
 export function repoHoldLabels(
@@ -57,25 +66,30 @@ export function repoHoldLabels(
   repositoryId: string | null | undefined,
 ): RepoHoldLabels {
   if (!repositoryId) return DEFAULT_HOLD_LABELS;
-  const row = first<{ body: string }>(
-    db,
-    sql`SELECT body FROM event_record
-      WHERE p='work' AND family=${HOLD_LABELS_FAMILY} AND entity=${repositoryId}
-      ORDER BY revision DESC LIMIT 1`,
-  );
+  const row = latestHoldLabelsRecord(db, repositoryId);
   return row ? decodeHoldLabels(row.body) : DEFAULT_HOLD_LABELS;
 }
 
-/** Whether storing `holdLabels` for `repositoryId` would change the stored set. */
+/** Whether storing `holdLabels` for `repositoryId` at `observedAtMs` should write.
+ * Older observations (`observedAtMs < prior.occurred_ms`) are fenced out so a
+ * slow concurrent read cannot overwrite a newer policy or invalid-policy state. */
 function needsHoldLabelsWrite(
   db: Queries,
   repositoryId: string,
   holdLabels: RepoHoldLabels,
+  observedAtMs: number,
 ): boolean {
-  return !sameHoldLabels(repoHoldLabels(db, repositoryId), holdLabels);
+  const prior = latestHoldLabelsRecord(db, repositoryId);
+  if (
+    prior &&
+    observedAtMs < storedInteger(prior.occurred_ms, "repo-hold-labels time")
+  )
+    return false;
+  const current = prior ? decodeHoldLabels(prior.body) : DEFAULT_HOLD_LABELS;
+  return !sameHoldLabels(current, holdLabels);
 }
 
-/** Record `holdLabels` for `repositoryId` in the work partition when changed. */
+/** Record `holdLabels` for `repositoryId` in the work partition when newer and changed. */
 function saveRepoHoldLabels(
   tx: Queries,
   repositoryId: string,
@@ -84,12 +98,9 @@ function saveRepoHoldLabels(
 ): boolean {
   const repo = identifier(repositoryId);
   const atMs = safeInteger(observedAtMs, "hold labels observation time");
-  const prior = first<{ revision: bigint; body: string }>(
-    tx,
-    sql`SELECT revision,body FROM event_record
-      WHERE p='work' AND family=${HOLD_LABELS_FAMILY} AND entity=${repo}
-      ORDER BY revision DESC LIMIT 1`,
-  );
+  const prior = latestHoldLabelsRecord(tx, repo);
+  if (prior && atMs < storedInteger(prior.occurred_ms, "repo-hold-labels time"))
+    return false;
   const current = prior ? decodeHoldLabels(prior.body) : DEFAULT_HOLD_LABELS;
   if (sameHoldLabels(current, holdLabels)) return false;
   const next =
@@ -173,7 +184,7 @@ export function repoHoldLabelOperations(
     ) {
       const repo = identifier(repositoryId);
       const atMs = safeInteger(observedAtMs, "hold labels observation time");
-      if (readQuery(() => !needsHoldLabelsWrite(read, repo, holdLabels)))
+      if (readQuery(() => !needsHoldLabelsWrite(read, repo, holdLabels, atMs)))
         return Promise.resolve(unchanged);
       return mutate("work", [], (tx) =>
         saveRepoHoldLabels(tx, repo, holdLabels, atMs) ? changed : unchanged,

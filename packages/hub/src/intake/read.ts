@@ -97,6 +97,7 @@ export type TargetAnswer =
       readonly repoHoldLabels?: {
         readonly repositoryId: string;
         readonly holdLabels: readonly string[] | null;
+        readonly observedAtMs: number;
       };
     }
   /** The answer shows the enclosing repository or team, and not the item. */

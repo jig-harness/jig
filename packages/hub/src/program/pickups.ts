@@ -331,8 +331,12 @@ export function createPickups(options: PickupOptions) {
       : source.reader.holdLabels?.(repositoryId) === null
         ? null
         : undefined;
+    const observedAtMs = base.ok
+      ? (base.value.holdLabelsObservedAtMs ?? clock.wallMs())
+      : (source.reader.holdLabelsObservedAtMs?.(repositoryId) ??
+        clock.wallMs());
     if (holds !== undefined)
-      await storage.recordRepoHoldLabels(repositoryId, holds, clock.wallMs());
+      await storage.recordRepoHoldLabels(repositoryId, holds, observedAtMs);
   }
 
   async function readBases(wanted: ReadonlySet<string>, signal: AbortSignal) {

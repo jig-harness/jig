@@ -5,19 +5,29 @@ import {
 } from "@jig/protocol/hold-labels";
 import { ok } from "../core/outcome.ts";
 import { object } from "../server/wire.ts";
-import type { ManagedBase } from "./github-reader.ts";
+import type { GithubRepository, ManagedBase } from "./github-reader-types.ts";
 import { priorityPolicyError } from "./github-priority.ts";
-import { type answerErrors, missing } from "./graphql.ts";
-import { type ReadOutcome, unread } from "./read.ts";
+import { BASE_QUERY } from "./github-queries.ts";
+import { answerErrors, missing } from "./graphql.ts";
+import {
+  type PageReader,
+  type ReadOutcome,
+  type SourceAnswer,
+  unread,
+} from "./read.ts";
 import type { Json } from "./values.ts";
 
+/** Git object expression for `.config/jig.yaml` on the repository's base branch. */
+export const issuePolicyRef = ({ baseBranch }: GithubRepository) =>
+  `${baseBranch === undefined ? "HEAD" : `refs/heads/${baseBranch}`}:.config/jig.yaml`;
+
 /** Where an issue/base answer holds the `.config/jig.yaml` blob. */
-export const ISSUE_POLICY_PATH = ["repository", "priorityPolicy"];
+const ISSUE_POLICY_PATH = ["repository", "priorityPolicy"];
 
 const SHA = /^[a-f0-9]{40}$/;
 
 /** An integration branch cannot be a branch the publisher may write. */
-export function baseProblem(branch: string): string | undefined {
+function baseProblem(branch: string): string | undefined {
   if (
     !branch ||
     branch.length > 255 ||
@@ -84,4 +94,123 @@ export function baseAt(
   return typeof sha === "string" && SHA.test(sha)
     ? ok({ baseBranch: branch, baseSha: sha })
     : unread("invalid-reply");
+}
+
+const INVALID_POLICY = unread(
+  "invalid-reply",
+  null,
+  "The repository's .config/jig.yaml hold labels are invalid.",
+);
+
+/** Validate a `JigBase` response, distinguishing unreadable/invalid hold policy
+ * so callers fail closed and record the invalid-policy state. */
+function validateBaseAnswer(
+  found: Json | undefined,
+  configured: string | undefined,
+  errors: readonly ReturnType<typeof answerErrors>[number][],
+):
+  | {
+      readonly ok: true;
+      readonly base: ManagedBase;
+      readonly holdLabels: readonly string[];
+    }
+  | {
+      readonly ok: false;
+      readonly invalidPolicy: boolean;
+      readonly failure: Extract<ReadOutcome<ManagedBase>, { ok: false }>;
+    } {
+  if (!found)
+    return { ok: false, invalidPolicy: false, failure: unread("not-visible") };
+  if (
+    errors.some(
+      (error) =>
+        priorityPolicyError(error) && !missing(error, ISSUE_POLICY_PATH),
+    )
+  )
+    return { ok: false, invalidPolicy: true, failure: INVALID_POLICY };
+  if (errors.some((error) => !missing(error, ISSUE_POLICY_PATH)))
+    return { ok: false, invalidPolicy: false, failure: unread("not-visible") };
+  const base = baseAt(found, configured);
+  if (!base.ok) return { ok: false, invalidPolicy: false, failure: base };
+  const holdLabels = locateHoldLabels(found, errors);
+  if (!holdLabels)
+    return { ok: false, invalidPolicy: true, failure: INVALID_POLICY };
+  return { ok: true, base: base.value, holdLabels };
+}
+
+/** Fenced in-memory cache of repository hold labels, keyed by repository ID.
+ * Observations older than the stored read-start time are ignored. */
+export function createHoldLabelCache() {
+  const entries = new Map<
+    string,
+    {
+      readonly holdLabels: readonly string[] | null;
+      readonly observedAtMs: number;
+    }
+  >();
+  return {
+    remember(
+      repositoryId: string,
+      holdLabels: readonly string[] | null,
+      observedAtMs: number,
+    ) {
+      const prior = entries.get(repositoryId);
+      if (prior && observedAtMs < prior.observedAtMs) return;
+      entries.set(repositoryId, { holdLabels, observedAtMs });
+    },
+    get: (repositoryId: string) => entries.get(repositoryId)?.holdLabels,
+    observedAtMs: (repositoryId: string) =>
+      entries.get(repositoryId)?.observedAtMs,
+  };
+}
+
+/** Read a repository's managed base branch and `.config/jig.yaml` hold policy. */
+export async function readBase(
+  {
+    pages,
+    repository,
+    rememberHoldLabels,
+  }: {
+    readonly pages: PageReader;
+    readonly repository: GithubRepository;
+    readonly rememberHoldLabels: (
+      labels: readonly string[] | null,
+      observedAtMs: number,
+    ) => void;
+  },
+  visible: (
+    answer: SourceAnswer,
+    repository: GithubRepository,
+  ) => Json | undefined,
+): Promise<ReadOutcome<ManagedBase>> {
+  const configured = repository.baseBranch;
+  const invalid =
+    configured === undefined ? undefined : baseProblem(configured);
+  if (invalid) return unread("invalid-reply", null, invalid);
+  const answer = await pages.page({
+    operation: "JigBase",
+    query: BASE_QUERY,
+    variables: {
+      owner: repository.owner,
+      name: repository.name,
+      ref: `refs/heads/${configured ?? "HEAD"}`,
+      policy: issuePolicyRef(repository),
+    },
+  });
+  if (!answer.ok) return answer;
+  const checked = validateBaseAnswer(
+    visible(answer.value, repository),
+    configured,
+    answerErrors(answer.value),
+  );
+  if (!checked.ok) {
+    if (checked.invalidPolicy) rememberHoldLabels(null, pages.startedAtMs);
+    return checked.failure;
+  }
+  rememberHoldLabels(checked.holdLabels, pages.startedAtMs);
+  return ok({
+    ...checked.base,
+    holdLabels: checked.holdLabels,
+    holdLabelsObservedAtMs: pages.startedAtMs,
+  });
 }

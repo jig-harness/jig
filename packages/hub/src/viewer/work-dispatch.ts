@@ -227,7 +227,11 @@ async function resolveBase(
   const base = await source.reader.base(repository, signal);
   if (base.ok) return base.value;
   if (source.reader.holdLabels?.(repository.repositoryId) === null)
-    await hub.recordRepoHoldLabels(repository.repositoryId, null, nowMs);
+    await hub.recordRepoHoldLabels(
+      repository.repositoryId,
+      null,
+      source.reader.holdLabelsObservedAtMs?.(repository.repositoryId) ?? nowMs,
+    );
   if (base.failure.code === "budget-exhausted") {
     const known =
       source.reader.knownBase?.(repository) ??
@@ -356,7 +360,7 @@ export function workDispatchActions(
           await hub.recordRepoHoldLabels(
             repository.repositoryId,
             base.holdLabels,
-            clock.wallMs(),
+            base.holdLabelsObservedAtMs ?? clock.wallMs(),
           );
         const offerId = random(16).toString("hex");
         const decision = await hub.dispatchViewerWork(
