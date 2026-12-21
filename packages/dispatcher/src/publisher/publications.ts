@@ -266,6 +266,9 @@ export function openPublications(root: string) {
         write(folder, "prepared", prepared);
         return prepared as Prepared;
       },
+      /** Whether the Hub has answered that it holds the proposal. */
+      proposed: (id: string) => read(folder, "proposed", isApproval)?.id === id,
+      propose: (id: string) => write(folder, "proposed", { id }),
       approved(id: string) {
         const approval = read(folder, "approval", isApproval);
         return approval?.id === id && approval.decision === undefined;

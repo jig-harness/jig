@@ -68,6 +68,7 @@ export function neverPushed(
   if (claim.round || claim.followup || publication.ended()) return undefined;
   const prepared = publication.prepared();
   return prepared?.patchDigest &&
+    publication.proposed(prepared.id) &&
     !prepared.round &&
     !prepared.followup &&
     history.every(({ request }) => request.effectKind !== "git.push")

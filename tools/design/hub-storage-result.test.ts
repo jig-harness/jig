@@ -388,7 +388,27 @@ test("the next incarnation of a host may make the one push of an issue's recorde
     const push = { ...pushOf(claim), ...successor };
     expect(await hub.reserveEffect(push)).toMatchObject(answer);
     if (answer === lost) continue;
-    // The lease is the successor's now, for this push and no agent.
+    // The lease is the successor's now, for this one push and no agent.
+    const other = {
+      effectKind: "git.push",
+      workId: id,
+      attempt: 1,
+      target: { ...pushTarget, expectedNewHeadSha: "5".repeat(40) },
+    } as const;
+    f.db.run(
+      `UPDATE effect SET status='confirmed-applied',consumed_ms=205,invocation='${"5".repeat(32)}' WHERE reservation='${reservationId}'`,
+    );
+    f.db.run("UPDATE exclusive_target SET reservation=NULL");
+    expect(
+      await hub.reserveEffect({
+        ...push,
+        ...other,
+        id: "other",
+        idempotencyKey: "other",
+        reservationId: "6".repeat(32),
+        effectDigest: effectDigest(other),
+      }),
+    ).toMatchObject({ ok: false, code: "effect-forbidden" });
     expect(await hub.reserveEffect({ ...pushOf(claim), id: "late" })).toEqual(
       expect.objectContaining({ ok: false }),
     );

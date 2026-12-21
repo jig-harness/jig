@@ -361,3 +361,35 @@ test("a restart after the push of an unasked pickup opens its draft", async () =
   ).toEqual({ state: "published", pullRequest: 41 });
   expect(host.forge.pulls).toMatchObject([{ draft: true, head: BRANCH }]);
 });
+
+test("only a result that the Hub has heard of can wait for the next process", async () => {
+  await using host = publisherScratch();
+  const request = host.request(host.propose(host.patch()));
+  const unheard = host.start({
+    report: () => {
+      throw new Killed();
+    },
+  });
+  await expect(unheard.publish(request)).rejects.toThrow(Killed);
+  expect(host.start().canResume(request, [])).toBe(false);
+
+  // The Hub hears of it, and this process ends while the owner is asked.
+  host.onWait(() => {
+    throw new Killed();
+  });
+  await expect(host.start().publish(request)).rejects.toThrow(Killed);
+  const { id } = JSON.parse(host.cli("proposals").stdout);
+  expect(host.start().canResume(request, [])).toBe(true);
+  host.onWait(() => expectSpawnExit(host.cli("approve", id), 0));
+  expect(
+    await host.start().resume(
+      request,
+      () => [],
+      async () => undefined,
+    ),
+  ).toEqual({ state: "published", pullRequest: 41 });
+  expect(host.effects.effects.map(({ effectKind }) => effectKind)).toEqual([
+    "git.push",
+    "forge.write",
+  ]);
+});

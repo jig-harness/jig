@@ -829,6 +829,7 @@ export function createPublisher(options: PublisherOptions) {
       const { round, followup, patchDigest } = prepared;
       if (round) return await carryRound(work, request, prepared, round);
       await propose(request, pause, prepared);
+      publication.propose(prepared.id);
       if (followup) {
         await approved(work, prepared);
         return await publishFollowup(work, prepared, followup);

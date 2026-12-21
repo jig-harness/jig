@@ -615,16 +615,24 @@ function sameEffect(
  * it already made. One still under way counts, whichever targets it holds. A
  * runtime fence proves the worker can no longer run, so a later launch needs a
  * new attempt. A write that the owner found was never made may be asked for
- * again. */
-function alreadyAsked(tx: Queries, request: EffectReservation): boolean {
+ * again. A successor pushes once, whatever the branch. */
+function alreadyAsked(
+  tx: Queries,
+  request: EffectReservation,
+  successor: boolean,
+): boolean {
   const { workId, attempt, effectKind, effectDigest, target } = request;
+  const same =
+    successor && isGitPushTarget(target)
+      ? sql`effect_kind='git.push'`
+      : sameEffect(effectKind, target);
   return !!first(
     tx,
     sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}
       AND status NOT IN ('abandoned','definite-refusal')
       AND (status<>'confirmed-absent' OR json_extract(evidence,'$.absenceEvidence.kind')='runtime-fence')
       AND (status<>'operator-resolved' OR json_extract(evidence,'$.operatorDecision.decision')<>'absent')
-      AND (digest=${effectDigest} OR ${sameEffect(effectKind, target)}) LIMIT 1`,
+      AND (digest=${effectDigest} OR ${same}) LIMIT 1`,
   );
 }
 
@@ -797,7 +805,11 @@ export function effectOperations(
           )
             return conflict("exclusive-target-conflict");
           if (
-            alreadyAsked(tx, request) ||
+            alreadyAsked(
+              tx,
+              request,
+              current.attempt.offer_boot !== input.boot,
+            ) ||
             replacesAnother(tx, request) ||
             // Its proof names the pushed commit, so without one it never settles.
             !hasDraftPush(tx, request)
