@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { accountHealth } from "../../packages/hub/src/adapters/viewer/account-budgets.ts";
 import {
   enrollmentScratch,
   openHost,
@@ -83,6 +84,21 @@ test("the Hub shows one shared budget, keeps unknowns, and excludes account data
     status: 200,
     payload: { health: { accounts: [shared, unknown, sameName] } },
   });
+  // A scope that shows a shared host for one repository shows no account.
+  for (const fleetScope of ["owned", "team-scoped"] as const)
+    expect(
+      accountHealth(
+        hub.hub,
+        {
+          capabilities: ["work.read", "health.read"],
+          fleetScope,
+          visibleHostIds: [first.hostId, second.hostId],
+        },
+        [],
+        true,
+        nowMs,
+      ),
+    ).toEqual({});
   await allow("none");
   const narrow = await read();
   expect(narrow.status).toBe(200);

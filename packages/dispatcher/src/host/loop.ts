@@ -286,15 +286,12 @@ export async function runHost(
   }
 
   let reading: Promise<void> | undefined;
-  let nextBudgetRead = 0;
   function refreshBudgets() {
-    if (reading || clock.now() < nextBudgetRead) return;
-    const first = nextBudgetRead === 0;
-    nextBudgetRead = clock.now() + 60_000;
+    if (reading !== undefined) return;
     reading = runners
       .refreshBudgets(ending)
       .then((read) => {
-        if (!first || read) status.say(runners.skippedRunners());
+        if (read) status.say(runners.skippedRunners());
       })
       .catch(() => {
         if (!ending.aborted) log("budget-read-unavailable");

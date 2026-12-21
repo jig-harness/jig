@@ -673,6 +673,46 @@ describe("a runner that cannot work", () => {
     ]);
   });
 
+  test("an idle account's budget is read once in four minutes, also when reading fails", async () => {
+    const reads = join(scratch, "budget-reads");
+    writeFileSync(reads, "");
+    const account = (name: string): Runner => ({
+      ...RUNNER,
+      name,
+      kind: "codex",
+      signIn: join(scratch, name),
+      account: { name, provider: "openai", shared: false },
+    });
+    const seen = openRunners({
+      config: {
+        state: scratch,
+        instance: "idle-budget",
+        harness: harness(
+          `echo read >> ${reads}; case "$CODEX_HOME" in *broken) exit 1;; esac; ${limits("ok", null)}`,
+        ),
+        runners: [account("working"), account("broken")],
+      },
+      unitSignIn: {},
+      clock,
+      log: () => undefined,
+      changed: () => undefined,
+    });
+    const count = () => readFileSync(reads, "utf8").trim().split("\n").length;
+    const started = nowMs;
+    try {
+      expect(await seen.refreshBudgets(signal)).toBe(true);
+      expect(count()).toBe(2);
+      nowMs = started + 239_000;
+      expect(await seen.refreshBudgets(signal)).toBe(false);
+      expect(count()).toBe(2);
+      nowMs = started + 240_000;
+      expect(await seen.refreshBudgets(signal)).toBe(true);
+      expect(count()).toBe(4);
+    } finally {
+      nowMs = started;
+    }
+  });
+
   test("an outside wall remains when a longer sign-in skip is mended", async () => {
     const state = { state: scratch, instance: "outside-shorter" };
     const seen = openRunners({

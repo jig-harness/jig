@@ -60,6 +60,9 @@ export const SIGN_IN_VARS = [
 ] as const;
 
 type Env = Readonly<Record<string, string>>;
+/** How long an idle account goes without asking its provider. The page calls a
+ * reading old after five minutes. */
+const IDLE_READ_MS = 240_000;
 const isCodexRunner = (kind: Runner["kind"]) => kind === "codex";
 
 /** Why a runner is passed over: its account's limit, or its sign-in. */
@@ -382,7 +385,9 @@ export function openRunners(options: RunnersOptions) {
       : look(runner, env, signal);
   }
 
+  const measuredAt = new Map<Runner, number>();
   async function measure(runner: Runner, env: Env, signal: AbortSignal) {
+    measuredAt.set(runner, clock.now());
     const seen = await seeLimits(runner, env, signal);
     if (seen?.readAtMs !== undefined)
       budgets.remember(runner, seen, seen.readAtMs);
@@ -428,6 +433,8 @@ export function openRunners(options: RunnersOptions) {
           (!runner.quotaSource && !isCodexRunner(runner.kind))
         )
           continue;
+        const last = measuredAt.get(runner);
+        if (last !== undefined && clock.now() - last < IDLE_READ_MS) continue;
         const env = envOf(runner);
         if (env && (await measure(runner, env, signal))) read = true;
       }

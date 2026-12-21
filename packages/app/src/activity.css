@@ -64,6 +64,7 @@
 .account-budget { border-top: 1px solid var(--line); font-size: 13px; }
 .account-budget summary { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) max-content; align-items: center; gap: 8px; padding-block: 9px; cursor: pointer; }
 .budget-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.account-budget[open] .budget-name { white-space: normal; overflow-wrap: anywhere; }
 .budget-name::before { content: "› "; }
 .account-budget[open] .budget-name::before { content: "⌄ "; }
 .budget-usage { display: flex; align-items: center; gap: 5px; white-space: nowrap; }

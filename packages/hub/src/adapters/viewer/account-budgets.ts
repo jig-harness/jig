@@ -123,7 +123,7 @@ function visibleWait(
 
 export function accountHealth(
   storage: Storage,
-  access: ViewerAccess,
+  access: Pick<ViewerAccess, "capabilities" | "fleetScope" | "visibleHostIds">,
   repositories: readonly BoundRepository[],
   showHealth: boolean,
   nowMs: number,
@@ -135,9 +135,10 @@ export function accountHealth(
     reports,
     nowMs,
   );
+  // A narrower scope may show a shared host, never whose accounts it uses.
   const canSeeAccounts =
     showHealth &&
-    access.fleetScope !== "none" &&
+    access.fleetScope === "all" &&
     (access.capabilities.includes("health.read") ||
       access.capabilities.includes("fleet.read"));
   return {

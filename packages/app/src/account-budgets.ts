@@ -52,16 +52,29 @@ function fullest({ windows }: AccountBudget) {
   return windows.toSorted((a, b) => used(b) - used(a))[0];
 }
 
-function remaining(window: AccountBudgetWindow | undefined) {
-  if (window?.usedPercent == null)
+const isLimited = ({ limitUntilMs }: AccountBudget, now: number) =>
+  limitUntilMs !== null && limitUntilMs > now;
+
+/** What the account has left. At its limit, only a share within the reserve
+ * explains it, and an old figure is told as past. */
+function remaining(account: AccountBudget, now: number, stale: boolean) {
+  const window = fullest(account);
+  const free = window?.usedPercent == null ? null : 100 - window.usedPercent;
+  if (
+    isLimited(account, now) &&
+    (free === null || stale || free > (window?.reservePercent ?? 0))
+  )
+    return h("strong", "budget-usage", "Limit reached");
+  if (free === null || window?.usedPercent == null)
     return h("span", "muted budget-usage", "Not reported");
+  const left = `${Math.round(free)}% left`;
+  if (stale) return h("span", "muted budget-usage", `Was ${left}`);
   const gauge = h("meter");
   gauge.min = 0;
   gauge.max = 100;
   gauge.value = window.usedPercent;
   gauge.setAttribute("aria-label", "Share used");
-  const left = Math.round(100 - window.usedPercent);
-  return h("span", "budget-usage", gauge, h("span", "", `${left}% left`));
+  return h("span", "budget-usage", gauge, h("span", "", left));
 }
 
 function windowDetail(window: AccountBudgetWindow, now: number) {
@@ -101,7 +114,7 @@ function budgetRow(
     "summary",
     "",
     h("span", "budget-name", account.name),
-    remaining(window),
+    remaining(account, now, stale),
     h(
       "span",
       "budget-timing",
@@ -172,6 +185,7 @@ export function paintAccountBudgets(
     })
     .sort(
       (a, b) =>
+        Number(isLimited(b.account, now)) - Number(isLimited(a.account, now)) ||
         used(fullest(b.account)) - used(fullest(a.account)) ||
         a.account.name.localeCompare(b.account.name),
     );
