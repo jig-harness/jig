@@ -1,5 +1,6 @@
 import { computerBrowser } from "./computer-browser.ts";
 import { randomUUID } from "node:crypto";
+import { WORK_TIMING_ACCEPT } from "@jig/protocol/contract";
 import type { IncomingMessage } from "node:http";
 import {
   type AuthContext,
@@ -29,6 +30,7 @@ import {
   type ReplyContext,
   type ReplyCorrelation,
   replyTraceId,
+  withoutViewerTiming,
 } from "./reply.ts";
 import {
   bodyLimit,
@@ -313,8 +315,9 @@ async function dispatchMessage(
     request.message,
   );
   if (!context.accepting()) throw new RequestRefusal("recovery-paused");
-  const reply =
+  const answer =
     local ?? (await replyForRoute(context, request, route.name, correlation));
+  const reply = request.workTiming ? answer : withoutViewerTiming(answer);
   checkReply(reply, route, correlation.replyTo);
   return tool
     ? {
@@ -402,6 +405,7 @@ async function authenticateRequest(
     target.path.startsWith("/feed/merge/")
       ? { computerBrowser: computerBrowser(headers) }
       : {}),
+    workTiming: headers.get("accept") === WORK_TIMING_ACCEPT,
     ...deliveryHint(listener, headers),
     message: undefined,
     rawBody,
