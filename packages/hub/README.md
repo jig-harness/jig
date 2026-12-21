@@ -497,8 +497,11 @@ The attempt's agent launch stays for its host to settle when it returns, and
 keeps back no other round, follow-up or retry: an isolated agent reaches no
 forge, and the ended attempt can reserve no push, pull request or tracker
 write. A host that returns finds the attempt closed. An attempt whose result
-waits for its owner is never ended this way, because only its own host holds
-the change: a pull request is therefore published once, by that host.
+waits for its owner is not ended this way, because only its own host holds
+the change: a pull request is therefore published once, by that host. If that
+host never returns, stop the work. The Hub then ends the attempt as
+`released:stopped` within the same time, and the issue can be tried again once
+you release the stop.
 
 Relay can approve results only while `dashboardApprovalHosts` names every
 active dispatcher host. Until a new host's ID is added there, the results of

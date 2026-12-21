@@ -59,7 +59,15 @@ export function savedApproval(
     : undefined;
 }
 
-/** A pickup whose result the Hub has and whose push was never asked for. A
+/** The steps of a try before its hand-over: nothing of it can have happened. */
+const UNSENT: readonly EffectTry["step"][] = [
+  "reserving",
+  "reserved",
+  "consuming",
+  "not-started",
+];
+
+/** A pickup whose result the Hub has and whose push was never handed over. A
  * later process of this host may still wait for its approval and push it. */
 export function neverPushed(
   claim: PublicationClaim,
@@ -72,7 +80,10 @@ export function neverPushed(
     publication.proposed(prepared.id) &&
     !prepared.round &&
     !prepared.followup &&
-    history.every(({ request }) => request.effectKind !== "git.push")
+    history.every(
+      ({ request, step }) =>
+        request.effectKind !== "git.push" || UNSENT.includes(step),
+    )
     ? { prepared, patchDigest: prepared.patchDigest }
     : undefined;
 }

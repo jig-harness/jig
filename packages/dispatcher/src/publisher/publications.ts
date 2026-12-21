@@ -232,7 +232,12 @@ export function openPublications(root: string) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
       throw error;
     }
-    const value: unknown = JSON.parse(text);
+    let value: unknown;
+    try {
+      value = JSON.parse(text);
+    } catch {
+      // Cut short, so it is damaged as well.
+    }
     if (!valid(value))
       throw new PublicationProblem(
         "person",

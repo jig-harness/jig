@@ -399,6 +399,7 @@ test.skipIf(isSkipped)(
 );
 
 const recoveryCuts = [
+  ["before the push was admitted", "beforeConsume", "published"],
   ["before the push", "beforePush", "missing"],
   ["after the push", "afterPush", "published"],
   ["after the forge accepted the draft", "afterPull", "published"],
@@ -463,7 +464,9 @@ test.skipIf(isSkipped).each(recoveryCuts)(
           world.openIssue(issue);
           plan(world, "The approved change.\n", false, baseBranch);
           await world.dispatch(issue);
-          world.approve(await world.waiting(issue, "approval"));
+          const proposal = await world.waiting(issue, "approval");
+          if (cut === "beforeConsume") world.killRoundPushBefore("consume");
+          world.approve(proposal);
           await world.event("recovered", issue);
 
           if (cut === "afterPull") {
@@ -514,6 +517,7 @@ test.skipIf(isSkipped).each(recoveryCuts)(
             expect(world.attempts(issue)).toEqual(["completed"]);
             expect(world.effects(issue)).toEqual([
               "1 launch settled",
+              ...(cut === "beforeConsume" ? ["1 git.push abandoned"] : []),
               "1 git.push confirmed-applied",
               ...(outcome === "held" ? ["1 forge.write confirmed-absent"] : []),
               "1 forge.write confirmed-applied",

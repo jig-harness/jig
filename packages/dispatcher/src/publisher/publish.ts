@@ -999,8 +999,7 @@ export function createPublisher(options: PublisherOptions) {
           savedApproval(request.claim, publication, history)
         );
       } catch (error) {
-        if (error instanceof PublicationProblem || error instanceof SyntaxError)
-          return false;
+        if (error instanceof PublicationProblem) return false;
         throw error;
       }
     },
