@@ -19,6 +19,7 @@ import {
   readState,
   readSwitches,
   readTransition,
+  releasesOf,
   runningSet,
 } from "./rollout-rows.ts";
 
@@ -78,6 +79,19 @@ export function isWithdrawn(
         !revokedBy(revocations, { manifests: [digest] }) &&
         isWholeRelease(db, digest, set),
     )
+  );
+}
+
+/** Whether a dispatcher that names nothing but itself may not come back: it is
+ * revoked, or each release that lists it is. */
+export function isDispatcherWithdrawn(db: Queries, digest: string): boolean {
+  const revocations = readRevocations(db);
+  if (!revocations.length) return false;
+  if (revokedBy(revocations, { components: [digest] })) return true;
+  const releases = releasesOf(db, digest);
+  return (
+    releases.length > 0 &&
+    releases.every((each) => revokedBy(revocations, { manifests: [each] }))
   );
 }
 

@@ -221,6 +221,29 @@ test("a revoked dispatcher cannot come back with the older hello", async () => {
   });
 });
 
+test("nor can a dispatcher whose every release is revoked", async () => {
+  await using world = await openRollout();
+  const { second, release, files, transition } = world;
+  const { sourceManifestDigest, targetManifestDigest } = transition;
+  const revoke = (sequence: number, manifest: string) =>
+    world.add(
+      release.revocation(
+        revocationOf(sequence, { manifestDigests: [manifest] }),
+      ),
+    );
+  // No release that the Hub knows lists it yet.
+  expect(await revoke(1, `sha256:${"9".repeat(64)}`)).toEqual(ok);
+  await second.host.restart();
+  expect(await world.add(...files)).toEqual(ok);
+  // The release that it does not belong to says nothing about it.
+  expect(await revoke(2, targetManifestDigest)).toEqual(ok);
+  await second.host.restart();
+  expect(await revoke(3, sourceManifestDigest)).toEqual(ok);
+  await expect(second.host.restart()).rejects.toMatchObject({
+    code: "version-incompatible",
+  });
+});
+
 test("a host asks again when the rollout ended during its hello", async () => {
   await using world = await openRollout();
   using known = spyOn(world.hub.hub, "knowsDispatcher").mockReturnValue(true);
