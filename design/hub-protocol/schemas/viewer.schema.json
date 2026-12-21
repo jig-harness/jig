@@ -1647,6 +1647,16 @@
           "minimum": 0,
           "maximum": 10000
         },
+        "accounts": {
+          "type": "array",
+          "items": {
+            "$ref": "common.schema.json#/$defs/accountBudget"
+          },
+          "maxItems": 1000
+        },
+        "capacityWaitUntilMs": {
+          "$ref": "common.schema.json#/$defs/epochMs"
+        },
         "hosts": {
           "type": "array",
           "items": {

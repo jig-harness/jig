@@ -481,7 +481,7 @@ probe in the `drive-pr-*.test.ts` suite.
 ### 1. Summary-only findings create no thread
 
 The reviewer emits findings it cannot anchor to a diff line in its sticky
-comment — in the `ai-review-backlog` blob, or as body bullets whose path never
+comment — in the `ai-review-backlog` blob (its [sticky backlog](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#sticky-backlog)), or as body bullets whose path never
 received an inline comment. Thread count is `0` while a real medium finding is
 live, and there is no `threadId` to reply to.
 
