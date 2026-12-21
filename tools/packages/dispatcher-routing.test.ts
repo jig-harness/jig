@@ -7,6 +7,7 @@ import {
   type Runner,
 } from "../../packages/dispatcher/src/host/config.ts";
 import { openSeats } from "../../packages/dispatcher/src/host/seats.ts";
+import { openRunners } from "../../packages/dispatcher/src/host/runners.ts";
 
 const runner = (name: string, fields: Partial<Runner> = {}): Runner => ({
   name,
@@ -16,6 +17,63 @@ const runner = (name: string, fields: Partial<Runner> = {}): Runner => ({
   minutes: 45,
   slots: 4,
   ...fields,
+});
+
+test("startup reports Scout pickup refusal and repair warnings without blocking other models", () => {
+  const runners = [
+    runner("quick", { model: "claude-3-5-haiku-20241022" }),
+    runner("fixer", { kind: "codex", model: "gpt-6-luna", stages: ["repair"] }),
+    runner("go", {
+      kind: "opencode",
+      model: "opencode-go/claude-haiku-5-5#low",
+    }),
+    runner("other", { model: "claude-local-haiku-tuned", stages: ["pickup"] }),
+  ];
+  const events: { event: string; details: object | undefined }[] = [];
+  openRunners({
+    config: {
+      harness: { program: "", manifestDigest: "", packageDigest: "" },
+      runners,
+    },
+    unitSignIn: {},
+    clock: { now: () => 0, sleep: () => Promise.resolve() },
+    log: (event, details) => events.push({ event, details }),
+    changed: () => undefined,
+  });
+  expect(events).toContainEqual({
+    event: "runner-pickup-refused",
+    details: {
+      runner: "quick",
+      reason: expect.stringContaining("choose another model"),
+    },
+  });
+  expect(events).toContainEqual({
+    event: "runner-repair-warning",
+    details: {
+      runner: "fixer",
+      reason: expect.stringContaining("choose another model"),
+    },
+  });
+  expect(events).not.toContainEqual({
+    event: "runner-pickup-refused",
+    details: expect.objectContaining({ runner: "fixer" }),
+  });
+  expect(events).toContainEqual({
+    event: "runner-model-unclassified",
+    details: {
+      runner: "other",
+      reason: expect.stringContaining("not classified"),
+    },
+  });
+  const seats = openSeats(
+    { runners, limit: 8 },
+    () => true,
+    () => undefined,
+  );
+  expect(seats.take()?.runner().name).toBe("other");
+  expect(seats.take("quick")).toBeUndefined();
+  expect(seats.take("go")).toBeUndefined();
+  expect(seats.take("fixer", { stage: "repair" })?.runner().name).toBe("fixer");
 });
 
 test("routing skips runners outside the stage or pickup tier and explains why", () => {
