@@ -48,6 +48,7 @@ const authorization = (source: SourceName, token: string | undefined) =>
 
 export function createGraphqlTransport(options: GraphqlTransportOptions): {
   readonly send: SourceTransport;
+  readonly write: SourceTransport;
   readonly probe: (input: { deadline: Deadline }) => Promise<ProbeSend>;
   readonly quotaResetAtMs: () => number | undefined;
 } {
@@ -155,19 +156,41 @@ export function createGraphqlTransport(options: GraphqlTransportOptions): {
         priority,
         destination: GRAPHQL_URL[source],
       });
+    return sendOperation(sendRead, {
+      operation,
+      query,
+      variables,
+      deadline,
+      budgetKey,
+      priority,
+      destination: GRAPHQL_URL[source],
+    });
+  };
+
+  const sendOperation = async (
+    send: typeof sendRead,
+    {
+      query,
+      variables,
+      deadline,
+      budgetKey,
+      priority,
+    }: Parameters<SourceTransport>[0],
+  ) => {
     const answer = await sendGraphql(
-      sendRead,
+      send,
       request(query, variables, deadline, { budgetKey, priority }),
     );
     if (answer.kind !== "success") return answer;
     const body = fieldsOf(answer.value.body);
     return body === null
-      ? { kind: "refused", code: "invalid-reply" }
+      ? { kind: "refused" as const, code: "invalid-reply" as const }
       : ({ kind: "success", value: body } satisfies SendResult<SourceAnswer>);
   };
 
   return {
     send,
+    write: (request) => sendOperation(sendOnce, request),
     quotaResetAtMs,
     async probe({ deadline }) {
       // A recovery check is one request, and is never repeated.

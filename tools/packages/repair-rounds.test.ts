@@ -292,8 +292,13 @@ test.skipIf(isSkipped)(
       const host = JSON.parse(readFileSync(hostFile, "utf8"));
       const [repair, pickup] = host.runners;
       host.runners = [
-        { ...pickup, stages: ["pickup"] },
-        { ...repair, stages: ["repair", "review"] },
+        { ...pickup, stages: ["pickup"], effort: "low" },
+        {
+          ...repair,
+          stages: ["repair", "review"],
+          effort: "medium",
+          supplier: "sample-supplier",
+        },
         { ...pickup, name: "followup", stages: ["followup"] },
       ];
       writeFileSync(hostFile, JSON.stringify(host));
@@ -353,6 +358,33 @@ test.skipIf(isSkipped)(
         await world.approveRound();
         await world.event("released", PULL);
         expect(world.attempts(PULL)).toEqual(["completed"]);
+        const routes = readHub(world.program.config.databasePath, (db) =>
+          db
+            .query(`SELECT json_extract(target_body,'$.route') FROM effect
+            WHERE effect_kind='launch' ORDER BY consumed_ms`)
+            .values()
+            .flat(),
+        );
+        expect(routes.map((route) => JSON.parse(String(route)))).toEqual([
+          { runner: "claude", supplier: "custom", effort: "low" },
+          { runner: "unsigned", supplier: "sample-supplier", effort: "medium" },
+        ]);
+        const performance = JSON.parse(world.program.run("model-performance"));
+        expect(performance).toMatchObject({
+          schema: "jig-model-performance/v1",
+          rows: expect.arrayContaining([
+            expect.objectContaining({
+              kind: "pickup",
+              attempts: 1,
+              sample: "too few",
+            }),
+            expect.objectContaining({
+              kind: "review.respond",
+              attempts: 1,
+              mergedShare: null,
+            }),
+          ]),
+        });
         expect(forge.pushes).toBe(2);
         expect(forge.show(`${BRANCH}:README.md`)).toBe("The sample, answered.");
         expect(forge.show("main:README.md")).toBe("The sample.");

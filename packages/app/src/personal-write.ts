@@ -11,10 +11,9 @@ import type {
 import type {
   Account,
   CredentialVault,
-  StorageLike,
   ViewerIdentity,
 } from "./credential-vault.ts";
-import { isPhone, type PageAddress, transportFault } from "./device.ts";
+import { transportFault } from "./device.ts";
 import {
   activeWork,
   buildHostedPrepared,
@@ -24,7 +23,8 @@ import {
   hostedConfirmationChanged,
   type HostedDispatchRecovery,
   hostedDispatchRecovery,
-  hostedIssue,
+  hubDispatchIssue,
+  LINEAR_LABEL_UNCONFIRMED,
   isPlace,
   isSender,
   issuePlace,
@@ -64,9 +64,11 @@ import {
   lineFault,
   type Pick,
 } from "./structured-answer.ts";
+import { type PageConditions, thisPage } from "./page-conditions.ts";
 import { utcText } from "./wall-time.ts";
 
-export { dispatchFault, hostedIssue };
+export { dispatchFault, hubDispatchIssue, type PageConditions };
+export { hostedIssue } from "./direct-dispatch.ts";
 
 /** Comments this much older than the question are still read, to warn about one. */
 const ANSWER_MARGIN_MS = 24 * 60 * 60_000;
@@ -314,31 +316,6 @@ export type Outcome = { readonly attempt: PreparedWrite } & (
     }
 );
 
-export interface PageConditions {
-  readonly address: () => PageAddress;
-  readonly phone: () => boolean;
-  readonly present: () => boolean;
-  readonly locks: LockManager | undefined;
-  readonly storage?: StorageLike | undefined;
-}
-
-function pageStorage(): StorageLike | undefined {
-  try {
-    return globalThis.localStorage;
-  } catch (error) {
-    void error;
-    return undefined;
-  }
-}
-
-const thisPage: PageConditions = {
-  address: () => location,
-  phone: isPhone,
-  present: () => navigator.onLine && document.visibilityState === "visible",
-  locks: globalThis.navigator?.locks,
-  storage: pageStorage(),
-};
-
 const stopped = {
   state: "refused",
   reason: "Something changed before this was sent. Nothing was sent.",
@@ -466,7 +443,10 @@ export class PersonalWrites {
       this.#outcomes.set(
         recovery.subject,
         recovery.kind === "dispatch" && recovery.hosted
-          ? { attempt, ...restoredHostedFields(recovery.hosted) }
+          ? {
+              attempt,
+              ...restoredHostedFields(recovery.hosted, recovery.place.linear),
+            }
           : { state: "unknown", attempt },
       );
     }
@@ -751,7 +731,7 @@ export class PersonalWrites {
       place,
       this.dispatchSubject(row),
       idempotencyKey,
-      this.vault.accountFor(place.repo),
+      place.linear ? undefined : this.vault.accountFor(place.repo),
     );
   }
 
@@ -760,7 +740,7 @@ export class PersonalWrites {
     signal: AbortSignal,
     confirm = false,
   ): Promise<PreparedDispatch> {
-    if (hostedIssue(row)) return this.#checkHostedDispatch(row, signal);
+    if (hubDispatchIssue(row)) return this.#checkHostedDispatch(row, signal);
     const subject = this.dispatchSubject(row);
     const place = this.#eligible(row, row);
     const account = this.#account(place.repo);
@@ -817,7 +797,9 @@ export class PersonalWrites {
     if (fault) refuse(fault);
     return (
       dispatchPlace(now, this.#viewer.state.authority?.githubPickupLabel) ??
-      refuse("Dispatch from the browser supports GitHub issues only.")
+      refuse(
+        "Dispatch from the browser supports GitHub and bound Linear issues.",
+      )
     );
   }
 
@@ -940,6 +922,14 @@ export class PersonalWrites {
             },
       );
       refuse(step.reason);
+    }
+    if (pending.place.linear && !step.linearLabelConfirmed) {
+      this.#record(subject, {
+        state: "unlabelled",
+        attempt: pending,
+        reason: LINEAR_LABEL_UNCONFIRMED,
+      });
+      return;
     }
     await this.#labelAfterHubDispatch(pending);
   }
@@ -1115,9 +1105,7 @@ export class PersonalWrites {
     if (state === "hub-unknown")
       refuse("Repeat or check the earlier Hub dispatch first.");
     if (state === "unlabelled")
-      refuse(
-        "Already dispatched by the Hub. Finish the GitHub label step instead.",
-      );
+      refuse("Already dispatched by the Hub. Check the pickup label status.");
     if (state === "sending" || state === "writing") refuse("Already sending.");
     if (state === "refused") this.#record(subject, undefined);
   }

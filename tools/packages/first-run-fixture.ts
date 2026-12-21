@@ -36,6 +36,8 @@ import {
   sourcesConfig,
 } from "./hub-sources-fixture.ts";
 
+import { registerPackageTestUnit } from "./package-test-units.ts";
+
 export const REPO = "example-owner/sample";
 const FORGE_TOKEN = "example-publisher-token";
 const OWNER = "front:owner@example.com";
@@ -58,10 +60,12 @@ const has =
 const isEvent = (value: unknown): value is Event => has("event")(value);
 const isProposal = (value: unknown): value is Proposal => has("id")(value);
 
-/** The JSON lines of a program's output. */
+/** The JSON lines of a program's output. The program may still be writing the
+ * last one, which has no line end yet. */
 const parsed = <T>(text: string, isOne: (value: unknown) => value is T) =>
   text
     .split("\n")
+    .slice(0, -1)
     .filter((line) => line.startsWith("{"))
     .map((line): unknown => JSON.parse(line))
     .filter(isOne);
@@ -226,6 +230,7 @@ globalThis.setTimeout = Object.assign(
 
   /** Install the unit the program prints, and start it. */
   function startUnit() {
+    registerPackageTestUnit(unit);
     mkdirSync(join(units, `${unit}.d`), { recursive: true });
     writeFileSync(join(units, unit), cli(["unit", "--config", hostFile]));
     const {

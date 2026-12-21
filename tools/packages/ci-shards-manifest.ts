@@ -15,7 +15,6 @@ export type PhaseKind = "walkthrough" | "retry" | "checkpoint";
 export interface ShardPhase {
   readonly kind: PhaseKind;
   readonly files: readonly string[];
-  readonly parallel?: number;
   /** Per-file required passing test names (non-empty for walkthrough/checkpoint). */
   readonly requiredCases?: Readonly<Record<string, readonly string[]>>;
 }
@@ -40,7 +39,6 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
     phases: [
       {
         kind: "walkthrough",
-        parallel: 1,
         files: ["tools/packages/first-run.test.ts"],
         requiredCases: {
           "tools/packages/first-run.test.ts": [
@@ -60,7 +58,6 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
     phases: [
       {
         kind: "walkthrough",
-        parallel: 1,
         files: ["tools/packages/repair-rounds.test.ts"],
         requiredCases: {
           "tools/packages/repair-rounds.test.ts": [
@@ -83,7 +80,6 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
     phases: [
       {
         kind: "walkthrough",
-        parallel: 1,
         files: [
           "tools/packages/first-run-owners.test.ts",
           "tools/packages/repair-base.test.ts",
@@ -120,7 +116,6 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
     phases: [
       {
         kind: "walkthrough",
-        parallel: 1,
         files: [
           "tools/packages/hub-program.test.ts",
           "tools/packages/hub-sources-program.test.ts",

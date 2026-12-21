@@ -427,6 +427,29 @@ held the prior grant has applied the new one. If the command fails with
 the prior grant admits nothing, and the next start finishes it. Run the command
 again to see it confirmed.
 
+## Compare models by kind of work
+
+Run `bun main.js model-performance hub.json` on the Hub. Its administration
+socket returns one row per model and kind of work for launches in the past
+28 days. The report counts each attempt once. `sample` is `too few` below 30
+known outcomes, and a share or median of fewer than 30 values is `null`. It
+uses a model reported in token evidence when available and counts
+configured-model fallbacks separately. A run with several reported models counts
+once under a null model and increments `mixedModelAttempts`.
+
+`mergedShare` uses the attempts with known outcomes and includes failed pickups
+that finished and published nothing. Interruptions and open or unverified pulls
+have an unknown outcome, and so has a repair that was cut short.
+`medianRounds` uses settled pulls opened by the Hub, including pulls with zero
+repair launches. `medianMinutes` uses recorded agent start and exit times.
+The report has no per-attempt identifiers, runner names, credentials or prompt
+text.
+
+A runner that uses a custom endpoint may set `supplier` to the provider's
+public name in lower case, such as `sample-provider`. The dispatcher records
+`custom` when the endpoint has no supplier name. This setting records a fact
+for comparison and has no effect on provider selection or sign-in.
+
 ## Offer an issue to a host
 
 An administrator offers one GitHub issue to an enrolled host:
