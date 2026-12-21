@@ -339,8 +339,11 @@ describe("dispatcher runner kinds", () => {
         (c) => c.call === "order",
       );
       expect(allOrders[2]?.model).toBe("claude-sonnet-5-5");
+      // Standard Claude with signIn and no baseUrl receives only its own token
+      // (plus any unit ANTHROPIC_BASE_URL gateway), never provider credentials.
       expect(allOrders[2]?.env).toEqual({
         CLAUDE_CODE_OAUTH_TOKEN: "claude-only-secret",
+        ANTHROPIC_BASE_URL: "https://unit-endpoint.example/anthropic",
       });
     },
     SLOW,

@@ -228,9 +228,20 @@ describe("runner kinds sign-in isolation and skip recovery", () => {
     });
 
     // A claude runner without signIn preserves unit ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN + ANTHROPIC_BASE_URL.
+    const claudeFile = join(scratch, "claude-sign-in.env");
+    writeFileSync(claudeFile, `${CLAUDE_SIGN_IN}=of-its-own\n`);
+    const signedClaude: Runner = {
+      ...claude,
+      name: "claude-own",
+      signIn: claudeFile,
+    };
     const unitApiRunners = openRunners({
-      config: { harness: harness(limits("unknown", null)), runners: [claude] },
+      config: {
+        harness: harness(limits("unknown", null)),
+        runners: [claude, signedClaude, custom, codex],
+      },
       unitSignIn: {
+        [CLAUDE_SIGN_IN]: "of-the-unit",
         ANTHROPIC_AUTH_TOKEN: "unit-auth",
         ANTHROPIC_BASE_URL: "https://unit-gateway.example/anthropic",
         CODEX_HOME: codexHome,
@@ -241,8 +252,24 @@ describe("runner kinds sign-in isolation and skip recovery", () => {
       changed: () => undefined,
     });
     expect(await unitApiRunners.ready(claude, signal)).toEqual({
+      [CLAUDE_SIGN_IN]: "of-the-unit",
       ANTHROPIC_AUTH_TOKEN: "unit-auth",
       ANTHROPIC_BASE_URL: "https://unit-gateway.example/anthropic",
+    });
+    // A claude runner with signIn and no baseUrl keeps only its own token plus any unit ANTHROPIC_BASE_URL.
+    expect(await unitApiRunners.ready(signedClaude, signal)).toEqual({
+      [CLAUDE_SIGN_IN]: "of-its-own",
+      ANTHROPIC_BASE_URL: "https://unit-gateway.example/anthropic",
+    });
+    // A claude runner with baseUrl overrides unit ANTHROPIC_BASE_URL with its own.
+    expect(await unitApiRunners.ready(custom, signal)).toEqual({
+      ANTHROPIC_AUTH_TOKEN: "provider-secret-key",
+      ANTHROPIC_BASE_URL: "https://provider.example/anthropic",
+      ANTHROPIC_API_KEY: "",
+    });
+    // Non-Claude runners never inherit unit ANTHROPIC_BASE_URL.
+    expect(await unitApiRunners.ready(codex, signal)).toEqual({
+      CODEX_HOME: codexHome,
     });
 
     runners.learn(custom, {

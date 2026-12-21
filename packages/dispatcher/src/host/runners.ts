@@ -239,7 +239,10 @@ export function openRunners(options: RunnersOptions) {
     try {
       return baseUrl
         ? providerKeySignIn(signIn, baseUrl)
-        : claudeSignIn(signIn);
+        : {
+            ...singleVar(ANTHROPIC_BASE_URL, unitSignIn[ANTHROPIC_BASE_URL]),
+            ...claudeSignIn(signIn),
+          };
     } catch (error) {
       const said = error instanceof Error ? error.message : String(error);
       skip(runner, "sign-in", `The sign-in file cannot be used: ${said}`);
