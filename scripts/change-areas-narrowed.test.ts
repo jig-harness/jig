@@ -20,6 +20,7 @@ const HUB_NARROWED = new Set([
   "bun.lock",
   ".config/change-areas.yaml",
   "scripts/gates.ts",
+  "packages/README.md",
 ]);
 
 const planOf = (files: string[], narrowed?: ReadonlySet<string>) =>
@@ -69,7 +70,7 @@ test("a narrowed file beside one that is not still runs the whole suite", () => 
   expect(plan.validation.profiles).toContain("deep");
 });
 
-test("only a pull request into hub-1.0 narrows, and only those three files", () => {
+test("only a pull request into hub-1.0 narrows, and only its listed paths", () => {
   expect(narrowedFiles({ GITHUB_BASE_REF: "hub-1.0" })).toEqual(HUB_NARROWED);
   for (const base of ["main", "", "constructor", undefined])
     expect(narrowedFiles({ GITHUB_BASE_REF: base }).size, String(base)).toBe(0);

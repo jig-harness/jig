@@ -40,6 +40,7 @@ import type { VerifiedBinding } from "../core/source-bindings/binding.ts";
 import { createSourceBindings } from "../core/source-bindings/service.ts";
 import type { SourceSubject } from "../core/source-bindings/subjects.ts";
 import type { ForgeReader } from "../effects/forge-reading.ts";
+import type { GithubReader } from "../intake/github-reader.ts";
 import {
   configuredSource,
   type BindingScopeOptions,
@@ -125,6 +126,7 @@ export interface SourceIntake {
   readonly issues?: IssueSource;
   /** Reads a repository, when a GitHub source is configured. */
   readonly forge?: ForgeReader;
+  readonly followupThreads?: GithubReader["followupThreads"] | undefined;
   /** The operator's commands on the bindings this Hub keeps itself. */
   readonly bindings: SourceBindingCommands;
   readonly budgetHealth: ReturnType<typeof githubSourceBudget>["health"];
@@ -699,6 +701,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
   return {
     webhook: createWebhookVerifier({ secrets, nowMs }),
     budgetHealth: githubBudget.health,
+    followupThreads: githubReader?.followupThreads,
     ...(github === undefined
       ? {}
       : {

@@ -2,14 +2,19 @@ import { expect, spyOn, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { repoFiles } from "../lib/files.ts";
+import { fileReader } from "./test-reach.ts";
 import {
   CATALOG,
   type Catalog,
   catalogProblems,
   checkChangeAreas,
+  narrowedFiles,
+  planChange,
   readCatalog,
   resolveAreas,
   uncoveredFiles,
+  validDocument,
 } from "./change-areas.ts";
 
 const root = resolve(import.meta.dir, "..");
@@ -232,5 +237,25 @@ test("a catalog that repeats an area is refused, not read as its last copy", () 
     expect(() => readCatalog(path)).toThrow(/duplicated mapping key/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the package overview routes as prose and package inputs still select package checks", () => {
+  const catalog = validDocument(root);
+  const overview = planChange(
+    ["packages/README.md"],
+    catalog,
+    repoFiles(root),
+    fileReader(root),
+    narrowedFiles({ GITHUB_BASE_REF: "hub-1.0" }),
+  );
+  expect(overview.areas).toEqual(["docs"]);
+  expect(overview.matrix.include).toEqual([{ part: "checks" }]);
+  for (const path of [
+    "packages/hub/README.md",
+    "packages/boundaries.json",
+    "packages/hub/src/main.ts",
+  ]) {
+    expect(resolveAreas([path], catalog.areas).areas).toContain("packages");
   }
 });

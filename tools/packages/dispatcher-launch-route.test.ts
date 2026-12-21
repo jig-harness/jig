@@ -1,0 +1,86 @@
+// Scope: what a host tells the Hub of a launch, and that a Hub from before the
+// route was recorded still admits it.
+import { expect, test } from "bun:test";
+import {
+  launchSelection,
+  routedLaunch,
+} from "../../packages/dispatcher/src/host/attempt-route.ts";
+import type { LaunchLedger } from "../../packages/dispatcher/src/host/attempt.ts";
+import type { Seat } from "../../packages/dispatcher/src/host/seats.ts";
+
+const seat = {
+  route: { stage: "pickup" },
+  reason: () => undefined,
+  runner: () => ({
+    name: "sample",
+    kind: "claude",
+    model: "claude-sonnet-5-5",
+    procedure: "do-item",
+    minutes: 5,
+    slots: 1,
+  }),
+} as unknown as Seat;
+const lease = {
+  workId: "issue:github.com:1:2",
+  attempt: 1,
+  leaseId: "a".repeat(32),
+  grantRevision: 1,
+  evidenceRevision: 1,
+};
+const target = {
+  workflow: "pickup" as const,
+  ...launchSelection(seat, {}),
+  workspaceDigest: `sha256:${"a".repeat(64)}`,
+  bindingAuthorityGeneration: 1,
+};
+const unused = () => Promise.reject(new Error("not asked"));
+
+/** A Hub that answers each launch with the next code, then admits it. */
+function hubAnswering(...codes: string[]) {
+  const asked: boolean[] = [];
+  const ledger = {
+    perform(_lease: unknown, effect: { target: object }) {
+      asked.push("route" in effect.target);
+      const code = codes.shift();
+      return Promise.resolve(
+        code
+          ? { state: "not-started", code, reported: true }
+          : { state: "running" },
+      );
+    },
+  } as unknown as LaunchLedger;
+  return { asked, ledger };
+}
+
+test("a Hub that does not know the route is asked again without it, once for an attempt", async () => {
+  const { asked, ledger } = hubAnswering("invalid-request", "hub-busy");
+  const attempt = {};
+  const launch = () =>
+    routedLaunch(ledger, attempt).perform(
+      lease,
+      { effectKind: "launch", target },
+      unused,
+    );
+  expect(await launch()).toMatchObject({ code: "hub-busy" });
+  expect(await launch()).toMatchObject({ state: "running" });
+  expect(asked).toEqual([true, false, false]);
+  // The next attempt asks with it, because the Hub may be newer by then.
+  await routedLaunch(ledger, {}).perform(
+    lease,
+    { effectKind: "launch", target },
+    unused,
+  );
+  expect(asked.at(-1)).toBe(true);
+});
+
+test("any other refusal of a launch stands", async () => {
+  const { asked, ledger } = hubAnswering("lease-lost");
+  expect(
+    await routedLaunch(ledger, {}).perform(
+      lease,
+      { effectKind: "launch", target },
+      unused,
+    ),
+  ).toMatchObject({ code: "lease-lost" });
+  expect(asked).toEqual([true]);
+});
