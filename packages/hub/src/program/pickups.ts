@@ -443,7 +443,7 @@ export function createPickups(options: PickupOptions) {
     } = decidePickups(candidates, meta, before, {
       order: known ? priorities?.order() : undefined,
     });
-    if (known) priorities?.noteReady(new Set(offers.map(({ lane }) => lane)));
+    if (known) priorities?.noteReady(offers.map(({ lane }) => lane));
     return offers;
   }
 

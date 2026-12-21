@@ -16,7 +16,10 @@ import { load } from "../../../../plugin/shared/yaml.ts";
 import {
   DEFAULT_WEIGHTS,
   isWeightedLane,
+  laneShares,
   type ObjectiveSpec,
+  objectiveShares,
+  WEIGHTED_LANES,
   type WeightedLane,
   type WorkItemState,
 } from "../core/eligibility/index.ts";
@@ -97,6 +100,10 @@ export function ownerWeights(
   }
   return { lanes: weights, objectiveBugs, unused };
 }
+
+/** The lane shares that stored weights gave. */
+export const sharesUnder = (text: string | null) =>
+  laneShares((storedWeights(text) ?? DEFAULTS).lanes);
 
 function storedWeights(text: string | null): OwnerWeights | undefined {
   if (text === null) return DEFAULTS;
@@ -201,6 +208,27 @@ export function priorityRecords(
   return { ...(weights ?? DEFAULTS), governing, problems };
 }
 
+/** The objectives of all records in force, for the order over all repositories.
+ * Each record that has objectives in a lane gets an equal part of that lane. */
+export function allObjectives({
+  governing,
+}: Pick<PriorityRecords, "governing">): ObjectiveSpec[] {
+  const records = [...new Set(governing.values())];
+  return WEIGHTED_LANES.flatMap((lane) => {
+    const own = records
+      .map(({ objectives }) => objectives.filter((o) => o.lane === lane))
+      .filter(({ length }) => length > 0);
+    return own.flatMap((objectives) => {
+      const parts = objectiveShares(objectives);
+      return objectives.map(({ id, lane }) => ({
+        id,
+        lane,
+        share: (parts.get(id) ?? 0) / own.length,
+      }));
+    });
+  });
+}
+
 type Found = { readonly depth: number; readonly at: number };
 
 const nearer = (a: Found | undefined, b: Found) =>
@@ -232,7 +260,7 @@ function placeIn(
     .filter(({ scope, depth }) => depth >= 0 && same(scope, repo));
   const named = declared
     .filter(({ label }) => !label)
-    .reduce<Found | undefined>(nearer, undefined);
+    .reduce<Found | undefined>((best, found) => nearer(best, found), undefined);
   return (named ?? declared[0])?.at;
 }
 

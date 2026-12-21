@@ -124,6 +124,7 @@ async function openPriorities(file: File | "denied") {
   const start = () => {
     const priorities = createPriorities({ storage: hub.hub, clock, source });
     return {
+      priorities,
       command: createPrioritiesCommand({
         storage: hub.hub,
         clock,
@@ -161,6 +162,7 @@ async function openPriorities(file: File | "denied") {
       await hub.restart();
       program = start();
     },
+    overall: () => program.priorities.order()?.overall,
     send: (input: object) => program.command({ actor: "operator", ...input }),
     /** The issues that one evaluation offers, in their order. */
     async offered() {
@@ -355,14 +357,14 @@ test("starts of the week count until Monday, also after a restart", async () => 
   });
 });
 
-test("an issue whose parent was never read is named unless an objective names it", async () => {
+test("an issue whose parent was never read is named unless an objective has it anyway", async () => {
   await using hub = await openPriorities(file(REPOSITORY_RECORD));
   await hub.put(41, { parent: 999 });
   await hub.put(100, { parent: 998 });
   expect(await hub.offered()).toEqual([100, 41]);
   expect(await hub.send({})).toMatchObject({
     problems: [
-      `${REPO} #41: a parent was not read, and no objective names the issue itself, so it goes last`,
+      `${REPO} #41: a parent was not read, and what was read is in no objective, so it goes last`,
     ],
   });
 });
@@ -382,4 +384,56 @@ test("a lane that had nothing to start claims no arrears", async () => {
   await hub.put(56, { parent: 200 });
   await hub.put(57, { parent: 200 });
   expect(await hub.offered()).toEqual([54, 56, 55, 57]);
+});
+
+test("an issue that is only offered keeps its lane in the count", async () => {
+  await using hub = await openPriorities(file(REPOSITORY_RECORD));
+  await hub.put(100, { labels: [] });
+  await hub.put(200, { labels: [] });
+  await hub.put(61, { parent: 200 });
+  expect(await hub.offered()).toEqual([61]);
+  const waiting = await hub.feed.poll(null);
+  for (const number of [51, 52, 53, 54, 55, 56]) {
+    await hub.put(number, { parent: 100 });
+    await hub.offered();
+    const served = await hub.feed.poll(waiting.cursor);
+    await claim(hub, served, `lease-${number}`);
+    // Core has nothing left to start, so it counts anew; tactical has 61.
+    await hub.offered();
+  }
+  await hub.put(57, { parent: 100 });
+  await hub.put(62, { parent: 200 });
+  expect((await hub.offered()).slice(-2)).toEqual([62, 57]);
+});
+
+test("other weights leave alone what earlier starts earned the peripheral lane", async () => {
+  await using hub = await openPriorities(file(REPOSITORY_RECORD));
+  await hub.put(100, { labels: [] });
+  await hub.put(200, { labels: [] });
+  await hub.put(31, { parent: 100 });
+  await hub.offered();
+  await claim(hub, await hub.feed.poll(null));
+  hub.scratch.advance(1_000);
+  const lanes =
+    "lanes: { core: 0, tactical: 50, peripheral: 50, bug-other: 0 }";
+  await hub.send({ record: INDIVIDUAL, weights: lanes });
+  await hub.put(32, { parent: 100 });
+  await hub.offered();
+  const earned = () =>
+    hub.overall()?.week.charges.map((charge) => charge.peripheralShare);
+  expect(earned()).toEqual([0.1, 0.5]);
+  await hub.send({ remove: true });
+  expect(earned()).toEqual([0.1, 0.1]);
+});
+
+test("the order over all repositories knows every objective", async () => {
+  await using hub = await openPriorities(file(REPOSITORY_RECORD));
+  await putBacklog(hub);
+  await hub.offered();
+  await hub.send({ record: INDIVIDUAL });
+  expect(hub.overall()?.objectives).toMatchObject([
+    { lane: "core", share: 1 },
+    { lane: "tactical", share: 0.5 },
+    { lane: "tactical", share: 0.5 },
+  ]);
 });

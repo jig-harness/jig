@@ -290,8 +290,7 @@ export function eligibilityInput(
       ),
     ),
     limits: { offerTtlMs: OFFER_MS },
-    // Its lanes and their starts are the same for every repository.
-    ...(order ? { hostRanking: order.policyOf("") } : {}),
+    ...(order ? { hostRanking: order.overall } : {}),
   };
 }
 

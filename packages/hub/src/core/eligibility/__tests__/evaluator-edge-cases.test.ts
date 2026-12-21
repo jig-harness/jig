@@ -662,6 +662,42 @@ describe("pure eligibility evaluator edge cases", () => {
     ).toContain("acme/bad#b1");
   });
 
+  test("hostRanking gives each objective its share over all repositories", () => {
+    const core = (repoName: string, id: string, objectiveId: string) =>
+      pickup(id, { repo: repoName, lane: "core", objectiveId });
+    const result = evaluateEligibility({
+      nowMs: NOW,
+      repos: [repo("acme/app"), repo("acme/site")],
+      items: [
+        core("acme/app", "1", "a"),
+        core("acme/app", "2", "a"),
+        core("acme/app", "3", "a"),
+        core("acme/site", "1", "b"),
+        core("acme/site", "2", "b"),
+        core("acme/site", "3", "b"),
+      ],
+      hostRanking: {
+        enforce: true,
+        weights: { core: 100, tactical: 0, peripheral: 0, "bug-other": 0 },
+        week: { d0: 0, charges: [] },
+        epochs: { startN: {} },
+        objectives: [
+          { id: "a", lane: "core", share: 0.75 },
+          { id: "b", lane: "core", share: 0.25 },
+        ],
+      },
+    });
+    // Taking turns by repository would alternate them.
+    expect(result.offers.map((o) => o.workId)).toEqual([
+      "acme/app#1",
+      "acme/app#2",
+      "acme/site#1",
+      "acme/app#3",
+      "acme/site#2",
+      "acme/site#3",
+    ]);
+  });
+
   test("hostRanking paused-lane pickup never starves active-lane pickup in serialized area or overlap bound", () => {
     const hostRanking = {
       enforce: true,

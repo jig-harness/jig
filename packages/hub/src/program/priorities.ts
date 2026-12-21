@@ -6,7 +6,6 @@
 import type { HubClock } from "../core/clock.ts";
 import {
   isWeightedLane,
-  laneShares,
   type RankingPolicy,
   WEIGHTED_LANES,
   type WeekCharge,
@@ -17,10 +16,12 @@ import type { RecoveredHubStorage, SourceItemRef } from "../storage/index.ts";
 import { type IssueSource, repoName } from "./issue-offers.ts";
 import { issueNames, linearIssueNames } from "./pickup-input.ts";
 import {
+  allObjectives,
   type Place,
   placeOf,
   type PriorityRecords,
   priorityRecords,
+  sharesUnder,
 } from "./priority-records.ts";
 
 const DAY_MS = 86_400_000;
@@ -32,7 +33,7 @@ export const weekStart = (nowMs: number) =>
 export interface PriorityOptions {
   readonly storage: Pick<
     RecoveredHubStorage,
-    "ownerPriorities" | "priorityFacts" | "issueStarts"
+    "ownerPriorities" | "ownerWeights" | "priorityFacts" | "issueStarts"
   >;
   readonly clock: Pick<HubClock, "wallMs">;
   readonly source: Pick<
@@ -43,7 +44,10 @@ export interface PriorityOptions {
 
 /** The order at one moment. */
 export interface PriorityOrder {
+  /** How the issues of one repository rank. */
   readonly policyOf: (repo: string) => RankingPolicy;
+  /** How those of all repositories go together. */
+  readonly overall: RankingPolicy;
   readonly placeOf: (issue: SourceItemRef, repo: string) => Place;
 }
 
@@ -55,6 +59,8 @@ interface Turns {
   readonly ready: ReadonlySet<string>;
   readonly startN: Partial<Record<WeightedLane, number>>;
 }
+
+type Charge = WeekCharge & { readonly pending: boolean };
 
 export function createPriorities({ storage, clock, source }: PriorityOptions) {
   const names = [
@@ -89,10 +95,18 @@ export function createPriorities({ storage, clock, source }: PriorityOptions) {
   }
 
   /** This week's starts as the records place them now, so a corrected record
-   * also corrects what was counted. */
-  function chargesOf(records: PriorityRecords, since: number): WeekCharge[] {
-    const { peripheral: peripheralShare } = laneShares(records.lanes);
-    return storage.issueStarts(since).map(({ workId, atMs, ...issue }) => {
+   * also corrects what was counted. A start earned the peripheral lane its share
+   * under the weights of that time, which later ones do not change. */
+  function chargesOf(records: PriorityRecords, since: number): Charge[] {
+    const past = storage.ownerWeights().map(({ fromMs, weights }) => ({
+      fromMs,
+      share: sharesUnder(weights).peripheral,
+    }));
+    const byDefault = sharesUnder(null).peripheral;
+    const shareAt = (atMs: number) =>
+      past.findLast(({ fromMs }) => fromMs <= atMs)?.share ?? byDefault;
+    return storage.issueStarts(since).map((start) => {
+      const { workId, atMs, pending, ...issue } = start;
       const repository = names
         .find(({ partition }) => partition === issue.partition)
         ?.find(issue.item);
@@ -103,8 +117,9 @@ export function createPriorities({ storage, clock, source }: PriorityOptions) {
         claimId: workId,
         lane: lane === "excluded" ? "unallocated" : lane,
         objective: objectiveId,
-        peripheralShare,
+        peripheralShare: shareAt(atMs),
         atMs,
+        pending,
       };
     });
   }
@@ -131,14 +146,18 @@ export function createPriorities({ storage, clock, source }: PriorityOptions) {
       const weekStartMs = weekStart(clock.wallMs());
       const charges = chargesOf(records, weekStartMs);
       const { startN = {} } = turns?.week === weekStartMs ? turns : {};
+      const common = {
+        enforce: true,
+        weights: records.lanes,
+        week: { d0: 0, charges },
+        epochs: { startN },
+      };
       return {
         policyOf: (repo) => ({
-          enforce: true,
-          weights: records.lanes,
-          week: { d0: 0, charges },
-          epochs: { startN },
+          ...common,
           objectives: records.governing.get(repo)?.objectives ?? [],
         }),
+        overall: { ...common, objectives: allObjectives(records) },
         placeOf: (issue, repo) => placeIssue(records, issue, repo),
       };
     },
@@ -151,10 +170,12 @@ export function createPriorities({ storage, clock, source }: PriorityOptions) {
           source.reader.knownPriorities?.(repository) !== undefined,
       ),
 
-    /** Note which lanes have an issue to start. One that had none begins to
-     * count now. */
-    noteReady(lanes: ReadonlySet<string>) {
+    /** Note which lanes have an issue to start: one of these, or one that no
+     * host took yet. A lane that had none begins to count now. */
+    noteReady(offerable: Iterable<string>) {
       const { weekStartMs, charges } = state();
+      const pending = charges.filter((charge) => charge.pending);
+      const lanes = new Set([...offerable, ...pending.map(({ lane }) => lane)]);
       const kept = turns?.week === weekStartMs ? turns : undefined;
       const N = charges.filter(({ lane }) => isWeightedLane(lane)).length;
       const startN = { ...kept?.startN };

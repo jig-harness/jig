@@ -111,7 +111,7 @@ export function prioritiesOverview(options: PrioritiesOverviewOptions) {
         .withoutParent()
         .map(
           (issue) =>
-            `${issue}: a parent was not read, and no objective names the issue itself, so it goes last`,
+            `${issue}: a parent was not read, and what was read is in no objective, so it goes last`,
         ),
     ],
   };
