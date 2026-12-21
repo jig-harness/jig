@@ -38,7 +38,9 @@ test("Accounts order real figures ahead of unknowns and disclose reserves on ope
   try {
     await view.settled();
     const rows = [
-      ...view.fleet.root.querySelectorAll(".account-budget summary"),
+      ...view.fleet.root.querySelectorAll<HTMLElement>(
+        ".account-budget summary",
+      ),
     ];
     expect(rows).toHaveLength(2);
     expect(rows[0]?.textContent).toContain("Team Claude");
