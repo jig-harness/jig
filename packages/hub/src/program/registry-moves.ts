@@ -15,7 +15,11 @@ import {
 } from "../core/source-bindings/subjects.ts";
 import type { RecoveredHubStorage } from "../storage/index.ts";
 import { RefusedCommand } from "./administration-input.ts";
-import { inNamedRegistry, type SourcesConfig } from "./sources-config.ts";
+import {
+  inNamedRegistry,
+  namedRegistryId,
+  type SourcesConfig,
+} from "./sources-config.ts";
 
 /** The registry that the configuration names for a source, for reading. */
 export type RegistryOf = (
@@ -25,6 +29,8 @@ export type RegistryOf = (
 /** What the command line has to bring into the registry. */
 export interface CarryOver {
   readonly owner: string;
+  /** The registry that this Hub reads, and no other, may be written. */
+  readonly registry: string | undefined;
   readonly histories: readonly SourceHistory[];
   /** How many versions the registry lacked when the Hub looked. */
   readonly missing: number;
@@ -96,23 +102,35 @@ export function createRegistryMoves<Source extends NamedSource>({
      * that ended in between, and nothing is served until they are there. */
     async toRegistry(owner: string, actor: string): Promise<CarryOver> {
       const [named] = heldByRegistry(owner);
-      const histories = storage.storedHistories(named.subject);
-      if (histories.length === 0)
+      const before = storage.storedHistories(named.subject);
+      if (before.length === 0)
         throw new RefusedCommand(
           "not-found",
           `this Hub keeps no bindings of ${owner}`,
         );
-      let missing = 0;
-      for (const { subject, records } of histories) {
-        const lacking = followOn(await versionsOf(subject), records);
-        if (!lacking)
+      const held = new Map<string, readonly ModeRecord[]>();
+      for (const { subject, records } of before) {
+        const versions = await versionsOf(subject);
+        if (!followOn(versions, records))
           throw disagrees(
             `the registry holds another history of ${subjectKey(subject)}`,
           );
-        missing += lacking.length;
+        held.set(subjectKey(subject), versions);
       }
       await decided(named, storage.moveToRegistry(named.subject, actor));
-      return { owner: named.owner, histories, missing };
+      // The store takes no change from here on, so these are the last versions.
+      const histories = storage.storedHistories(named.subject);
+      const lacking = histories.map(
+        ({ subject, records }) =>
+          (followOn(held.get(subjectKey(subject)) ?? [], records) ?? records)
+            .length,
+      );
+      return {
+        owner: named.owner,
+        registry: namedRegistryId(config, named.subject),
+        histories,
+        missing: lacking.reduce((sum, count) => sum + count, 0),
+      };
     },
 
     /** The store answers for the owner again, once the configuration no longer
@@ -139,12 +157,15 @@ export function createRegistryMoves<Source extends NamedSource>({
           latest.pinnedInstanceId !== instanceId
         )
           throw disagrees(`the registry binds ${key} to another Hub`);
-        if (latest) histories.push({ subject, records });
+        histories.push({ subject, records });
       }
-      if (histories.length === 0)
+      if (
+        histories.every(({ records }) => records.length === 0) &&
+        storage.storedHistories(named.subject).length === 0
+      )
         throw new RefusedCommand(
           "not-found",
-          `the registry holds no binding of ${owner}`,
+          `neither the registry nor this Hub holds a binding of ${owner}`,
         );
       await decided(named, storage.moveFromRegistry(histories, actor));
       return {

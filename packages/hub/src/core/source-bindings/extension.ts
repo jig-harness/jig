@@ -4,6 +4,8 @@
 // branch with one conditional update, so a writer that ends anywhere leaves
 // the registry without any of them or with all.
 import { MAX_SWAPS, requireRoom, swapFiles } from "./changes.ts";
+import { sha256Hex } from "./digest.ts";
+import { verifyModeHistoryFrom } from "./history.ts";
 import { type ModeRecord, serializeModeRecord } from "./mode-record.ts";
 import { isOid, write } from "./reader.ts";
 import { messageOf, refuse } from "./refusals.ts";
@@ -64,6 +66,22 @@ async function plan(
     refuse(
       `registry-disagrees: the next version of ${state.path} does not follow the one the registry holds`,
     );
+  // Nothing is written of a history that a reader would refuse afterwards.
+  verifyModeHistoryFrom(
+    state.path,
+    state.latest && {
+      text: serializeModeRecord(state.latest),
+      digest: state.recordDigest ?? "",
+      record: state.latest,
+      everManaged: true,
+    },
+    await Promise.all(
+      missing.map(async (record) => {
+        const text = serializeModeRecord(record);
+        return { text, digest: await sha256Hex(text) };
+      }),
+    ),
+  );
   return { state, missing };
 }
 

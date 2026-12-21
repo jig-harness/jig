@@ -102,6 +102,30 @@ test("an owner's bindings move into a registry and back, with their history, and
     });
 
     const empty = head();
+    // A command with another registry in its file writes nowhere.
+    await live(named, async () => {
+      const { registries, ...rest } = named;
+      const other = {
+        ...rest,
+        registries: registries.map((one) => ({ ...one, repositoryId: "1" })),
+      };
+      const strayed = await runBeside("bind-source", starting(other), [
+        "to-registry",
+        OWNER,
+        "--token-file",
+        token("admin"),
+      ]);
+      expect(strayed.stderr).toStartWith("registry-not-written: ");
+      expect(strayed.stderr).toContain("names another registry");
+      expect(head()).toBe(empty);
+    });
+    // The registry stayed empty, so the operator can still turn back.
+    await live(named, async (bindSource) => {
+      await bindSource(["from-registry", OWNER, "--without-outside-check"]);
+    });
+    await live(alone, async (bindSource) => {
+      expect(await bindSource(["list"])).toEqual(state("served", "hub"));
+    });
     await live(named, async (bindSource, toRegistry) => {
       // A named registry decides at once, and it binds nothing yet.
       expect(await bindSource(["list"])).toEqual(
@@ -229,11 +253,12 @@ test("a registry that binds the owner to another Hub is neither overwritten nor 
       ).toStartWith("registry-disagrees: ");
     }, starting(named));
     expect(apis.registry.repository.refs.get("refs/heads/main")).toBe(before);
-    // Nothing was decided either: without the entry the store still answers.
+    // The registry gave the source away, so removing its entry does not bring
+    // the store's older binding back.
     await serve(async ({ host }) => {
       expect(
         await enrollment(host).administer(["bind-source", "list"]),
-      ).toMatchObject([{ state: "served", bindings: "hub" }]);
+      ).toMatchObject([{ state: "registry-required" }]);
     }, starting(alone));
   });
 }, 120_000);

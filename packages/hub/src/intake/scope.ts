@@ -64,13 +64,16 @@ export interface BindingScopeOptions {
   /** Keep a verified answer for `forMs` instead of asking the registry at every
    * check. A source that moved away can be served that much longer. */
   readonly reuse?: { readonly forMs: number; readonly nowMs: () => number };
+  /** Told what a registry says of a source. Nothing rests on an answer that
+   * this could not record. */
+  readonly onVerified?: (binding: VerifiedBinding) => Promise<boolean>;
 }
 
 /** Only a managed binding pinned to this instance serves a source. A source
  * that no registry covers, or whose owner keeps none, is outside; one that several registries cover, or
  * whose verification fails, stays unknown. */
 async function verify(
-  { registries, instanceId }: BindingScopeOptions,
+  { registries, instanceId, onVerified }: BindingScopeOptions,
   subject: SourceSubject,
 ): Promise<ScopeAnswer> {
   const [registry, ...others] = registries.filter((candidate) =>
@@ -83,6 +86,8 @@ async function verify(
     return binding.reason.startsWith(NO_REGISTRY)
       ? OUTSIDE
       : unavailable(refusalCause(binding.code, binding.reason));
+  if (onVerified && !(await onVerified(binding)))
+    return unavailable("answer-not-recorded");
   return answerOf(binding, instanceId, "registry");
 }
 

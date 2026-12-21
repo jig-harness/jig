@@ -10,7 +10,11 @@ import { isRefusal } from "../core/source-bindings/refusals.ts";
 import type { CarryOver } from "./registry-moves.ts";
 import { governance, KEYS, namedRegistries } from "./sources.ts";
 import { registryApis } from "./source-owners.ts";
-import { readToken, type SourcesConfig } from "./sources-config.ts";
+import {
+  namedRegistryId,
+  readToken,
+  type SourcesConfig,
+} from "./sources-config.ts";
 
 export type Answer<Value = unknown> =
   | { readonly ok: true; readonly value: Value }
@@ -26,8 +30,12 @@ const unwritten = (reason: string): Answer => ({
 async function writeMissing(
   config: SourcesConfig,
   tokenFile: string,
-  histories: CarryOver["histories"],
+  { histories, registry: read }: CarryOver,
 ): Promise<string | undefined> {
+  if (
+    histories.some(({ subject }) => namedRegistryId(config, subject) !== read)
+  )
+    return "the configuration file names another registry than the running Hub reads";
   const clock = createSystemClock();
   const governed = governance({ config, clock });
   const apis = registryApis(config, KEYS.registry, ({ key }) =>
@@ -65,11 +73,11 @@ export async function carryOver(
   readToken(tokenFile, 0o600);
   const first = await toRegistry();
   if (!first.ok) return first;
-  const { owner, histories, missing } = first.value;
+  const { owner, missing } = first.value;
   const moved = { ok: true, value: { owner, bindings: "registry" } } as const;
   if (missing === 0) return moved;
 
-  const problem = await writeMissing(config, tokenFile, histories);
+  const problem = await writeMissing(config, tokenFile, first.value);
   if (problem) return unwritten(problem);
   const last = await toRegistry();
   if (!last.ok) return last;

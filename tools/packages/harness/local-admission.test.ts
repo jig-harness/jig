@@ -264,7 +264,8 @@ describe("no registry is a proof only to one who sees everything", () => {
       body,
       head: { ref, repo: { id } },
     });
-    const mark = "Text.\n\n<!-- jig:hub hub-a -->";
+    const own = `<!-- jig:publication ${"0".repeat(32)} -->`;
+    const mark = `Text.\n\n${own}\n<!-- jig:hub hub-a -->`;
     // Only a branch the publisher names, in the repository itself, counts.
     estate.pulls = [
       pull("jig/issue-12-1", APP.id, null),
@@ -273,7 +274,7 @@ describe("no registry is a proof only to one who sees everything", () => {
     ];
     expect(await problem()).toBeUndefined();
     estate.pulls.push(
-      pull("jig/issue-12-2", APP.id, `<!-- jig:hub other -->\n${mark}`),
+      pull("jig/issue-12-2", APP.id, `${own}\n<!-- jig:hub other -->\n${mark}`),
     );
     expect(await problem()).toContain("the hub hub-a opened a pull request");
     estate.answers.set("repos/acme/app/pulls?state=open&per_page=100", () =>

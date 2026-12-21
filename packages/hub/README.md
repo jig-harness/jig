@@ -1541,10 +1541,11 @@ use a registry.
 
 **What the Hub notices.** Each pull request that Jig opens ends with a hidden
 comment that names its Hub. When this Hub reads one that another Hub opened in a
-repository bound here, it stops that repository: it offers no work and sends no
-merge, `list` shows `another-hub` with that Hub's `instanceId`, and the log has
-the same word. Only a pull request opened after the binding, and after you last
-confirmed the owner, counts. Stop one of the two Hubs. If this one stays:
+repository bound here, it stops that repository: it offers no work, refuses a
+claim of an offer made before, and sends no merge. Work that a host has already
+claimed goes on. `list` shows `another-hub` with that Hub's `instanceId`, and the
+log has the same word. Only a pull request opened after the binding, and after
+you last confirmed the owner, counts. Stop one of the two Hubs. If this one stays:
 
 ```sh
 bun main.js bind-source hub.json confirm example-owner
@@ -1615,8 +1616,9 @@ place decides, also when a step fails:
 
 If the registry is missing, cannot be read or does not bind a source here, the
 Hub does not work the source. It never falls back to a record in its own store,
-and `bind-source` refuses to change one. After `to-registry` that stays so when
-somebody removes the entry from `registries`: the owner's sources then wait as
+and `bind-source` refuses to change one. After `to-registry`, or once the
+registry has said something of a source that the Hub's store does not know, that
+stays so when somebody removes the entry from `registries`: the owner's sources then wait as
 `registry-required` until the entry is back.
 
 **Back to the Hub's store.** This lifts the protection against a second Hub, so
@@ -1628,7 +1630,8 @@ bun main.js bind-source hub.json from-registry example-owner --without-outside-c
 
 It copies the registry's later versions into the store. The registry goes on
 deciding until you remove its entry from `registries` and restart the Hub, so do
-that next. The records in the registry stay as they are.
+that next, and change nothing in the registry meanwhile: what the Hub has not
+read before it stops, it cannot know afterwards. The records in the registry stay as they are.
 
 - **`registries`** takes the entries of the
   [registry configuration](src/core/source-bindings/README.md#the-github-registry).

@@ -148,6 +148,16 @@ test("a broken history, or a repository the registry declares never enrolled, is
   expect(await service(store).extend([broken])).toEqual(
     refused("registry-disagrees"),
   );
+  // The first version links, and a later one does not.
+  const [bound, , again] = history.records;
+  const torn = {
+    ...history,
+    records: [bound, again].filter((record) => record !== undefined),
+  };
+  expect(await service(store).extend([torn])).toEqual(
+    refused("history-disputed"),
+  );
+  expect(await versionsAt(store, REPO_PATH)).toEqual([]);
   const declared = await seededStore({
     "org-default.json": serializeOrgDefault({
       schemaVersion: 1,

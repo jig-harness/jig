@@ -4,7 +4,6 @@
 // They need a secret of this host, so nobody can leave one in advance.
 import { createHmac, randomBytes } from "node:crypto";
 import { join } from "node:path";
-import { hubMark } from "@jig/protocol/hub-mark";
 import { readPrivate, writePrivate } from "../private-file.ts";
 
 export interface Marks {
@@ -29,14 +28,9 @@ function markName(directory: string, scope: readonly (string | number)[]) {
       .slice(0, 32);
 }
 
-/** What a pull request ends with: the mark that finds it again, and the Hub it
- * was opened for. */
-export const pullMark = (
-  directory: string,
-  publicationId: string,
-  instanceId: string,
-) =>
-  `<!-- jig:publication ${markName(directory, ["pr-open", publicationId])()} -->\n${hubMark(instanceId)}`;
+/** The mark in a pull request that finds it again. */
+export const pullMark = (directory: string, publicationId: string) =>
+  `<!-- jig:publication ${markName(directory, ["pr-open", publicationId])()} -->`;
 
 /** The marks of one merge, under the secret in the publisher's directory. */
 export function marksOf(

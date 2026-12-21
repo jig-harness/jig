@@ -16,6 +16,7 @@ import {
   serializeModeRecord,
 } from "../../packages/hub/src/core/source-bindings/mode-record.ts";
 import { provision } from "../../packages/hub/src/storage/program.ts";
+import { HubFixtureError } from "./hub-server-data.ts";
 import { enrollmentScratch } from "./hub-enrollment-fixture.ts";
 import {
   configuredPublisher,
@@ -26,7 +27,7 @@ import {
 import { hubFiles } from "./hub-restore-fixture.ts";
 import { type Action, PLACES, SUBJECT } from "./hub-store-bindings-fixture.ts";
 import { FORGE, REPO_ID } from "./hub-intake-fixture.ts";
-import { ISSUE, openOffers } from "./hub-offers-fixture.ts";
+import { claim, ISSUE, openOffers } from "./hub-offers-fixture.ts";
 import { openWork, storeWork } from "./hub-work-fixture.ts";
 
 const fixture = join(import.meta.dirname, "hub-store-bindings-fixture.ts");
@@ -228,6 +229,87 @@ test("only a pull request from after the binding and the last word of the operat
   scratch.advance(60_000);
   await hub.hub.confirmSourceOwner(SUBJECT, "operator");
   expect(await seen(other, second + 1)).toBeUndefined();
+  // Each word of the operator counts from its own time.
+  scratch.advance(60_000);
+  const spoken = scratch.clock.now();
+  await hub.hub.confirmSourceOwner(SUBJECT, "operator");
+  expect(await seen(other, spoken - 1)).toBeUndefined();
+  expect(await seen(other, spoken + 1)).toBe("hub-b");
+});
+
+test("a named registry that decided for itself keeps the store from answering again", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const { hub: storage } = hub;
+  const change = { subject: SUBJECT, instanceId: "hub", actor: "operator" };
+  const stored = () =>
+    storage.storedSource(SUBJECT, storage.fence.recoveryEpoch);
+  const says = async (
+    authorityGeneration: number,
+    pinnedInstanceId?: string,
+  ) => {
+    const facts = {
+      subject: SUBJECT,
+      authorityGeneration,
+      head: "a".repeat(40),
+      verifiedAtMs: 1,
+    };
+    await storage.noteRegistry(
+      pinnedInstanceId
+        ? { ...facts, mode: "managed", pinnedInstanceId }
+        : { ...facts, mode: "unmanaged", proof: "explicit-record" },
+    );
+    return stored()?.inRegistry;
+  };
+  // An owner that this store does not know has nothing to keep back.
+  expect(await says(1, "hub-b")).toBeUndefined();
+  expect(stored()).toBeUndefined();
+  await storage.bindSource(change);
+  // A registry without a version, or with one from here, decided nothing new.
+  expect(await says(0)).toBeUndefined();
+  expect(await says(1, "hub")).toBeUndefined();
+  expect(await says(1, "hub-b")).toBe(true);
+
+  // An append-only registry without a version bound the source to nobody.
+  const back = (records: readonly ModeRecord[]) =>
+    storage.moveFromRegistry([{ subject: SUBJECT, records }], "operator");
+  expect((await back([])).ok).toBe(true);
+  expect(stored()).toMatchObject({ record: { authorityGeneration: 1 } });
+  expect(await says(2)).toBe(true);
+  const [first] = storage.storedHistories(SUBJECT)[0]?.records ?? [];
+  if (!first) throw new HubFixtureError("nothing is bound");
+  expect(await back([{ ...first, pinnedInstanceId: "hub-b" }])).toMatchObject({
+    ok: false,
+    code: "stale-revision",
+  });
+  expect(stored()?.inRegistry).toBe(true);
+});
+
+test("an offer from before another Hub was seen is not claimed", async () => {
+  await using offers = await openOffers();
+  const { hub, dispatch } = offers;
+  await offers.join();
+  const subject = {
+    kind: "repository",
+    forgeId: FORGE,
+    ownerId: "9001",
+    repoId: String(REPO_ID),
+  } as const;
+  await hub.hub.bindSource({ subject, instanceId: "hub", actor: "operator" });
+  const { cursor } = await offers.feed.poll(null);
+  await dispatch();
+  const served = await offers.feed.poll(cursor);
+  await hub.hub.noteOtherHub({
+    subject,
+    instanceId: "hub-b",
+    openedAtMs: Number.MAX_SAFE_INTEGER,
+  });
+  expect(await claim(offers, served)).toMatchObject({
+    ok: false,
+    code: "work-unavailable",
+  });
+  await hub.hub.confirmSourceOwner(subject, "operator");
+  expect(await claim(offers, served, "later")).toMatchObject({ ok: true });
 });
 
 test("a backup from before the first binding gets it from the log, and waits too", () => {

@@ -432,6 +432,8 @@ to its store. One command moves an owner's bindings there. The hub first
 records in its store that a registry now decides for this owner, with no work of the
 owner open. Then the operator's own process writes the missing versions in one
 conditional update. Running it again completes a move that ended between the two.
+The hub records the same when a named registry answers with a version that its
+store does not hold, for example a transfer to another hub.
 That record stays: without the configured registry the owner's sources wait. Only an
 explicit command, which warns about what is lost, ends it. The rest of this section describes the registry.
 

@@ -107,12 +107,13 @@ describe("a refreshed pull request", () => {
 
   test("passes on the Hub that opened it, from the publisher's own branch only", async () => {
     using reads = await openReads();
-    const mark = "Says two.\n\n<!-- jig:hub hub-b -->";
+    const own = `<!-- jig:publication ${"0".repeat(32)} -->`;
+    const mark = `Says two.\n\n${own}\n<!-- jig:hub hub-b -->`;
     const opened = {
       createdAt: "2026-12-16T09:00:00Z",
       headRefName: "jig/issue-12-1",
       headRepository: { databaseId: REPO_ID },
-      body: `<!-- jig:hub named-by-an-agent -->\n${mark}`,
+      body: `${own}\n<!-- jig:hub named-by-an-agent -->\n${mark}`,
     };
     const markOf = async (overrides: object) => {
       reads.marks.length = 0;
@@ -129,6 +130,8 @@ describe("a refreshed pull request", () => {
     ]);
     for (const other of [
       { body: "Says two." },
+      // Text about marks is none.
+      { body: "Look for `<!-- jig:hub hub-b -->`\n<!-- jig:hub hub-b -->" },
       { headRefName: "feature" },
       { headRepository: { databaseId: 6006 } },
       { headRepository: null },

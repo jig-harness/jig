@@ -32,6 +32,7 @@ import type { DriveRound } from "../drives/round.ts";
 import { roundHeld, roundRuns, roundStands } from "./drive-rounds.ts";
 import { type Followup, followupStands, issueControls } from "./followup.ts";
 import { retrySlotObstacle } from "./retry.ts";
+import { type HeldSources, heldBranches } from "./source-bindings.ts";
 import { offerEvidenceMatches, pickupBlocked } from "./source-reads.ts";
 import {
   type ClaimedTrackerFields,
@@ -498,12 +499,17 @@ function claim(
   return { ...changed, attempt };
 }
 
-export function decideWorkClaim(tx: Queries, input: WorkClaim & ClaimEvidence) {
+export function decideWorkClaim(
+  tx: Queries,
+  input: WorkClaim & ClaimEvidence,
+  held: HeldSources,
+) {
   const offer = getOffer(tx, input.offerId);
   if (!offer) return refuse("work-unavailable");
   const body = decodeOffer(offer.payload);
   if (body.inputs.some(({ partition }) => !readHead(tx, partition)))
     return refuse("missing-partition");
+  if (heldBranches(held, tx, body.targets)) return refuse("work-unavailable");
   if (body.automatic && pickupBlocked(tx, body.inputs))
     return refuse("stale-evidence");
   // The pull request of an earlier attempt may have been merged since.

@@ -5,6 +5,7 @@
 // one before it, so a move into a registry keeps generation and history. From
 // that move on, the registry alone says who works the owner's sources.
 import { sql } from "drizzle-orm/sql";
+import type { VerifiedBinding } from "../core/source-bindings/binding.ts";
 import { nextRecord } from "../core/source-bindings/changes.ts";
 import {
   followOn,
@@ -175,6 +176,22 @@ function heldBack(
 
 export type HeldSources = (db: Queries, ids: readonly string[]) => boolean;
 
+/** Whether a claim has to wait: another Hub can be seen after the offer. An
+ * offer always names the branch that its work goes to. */
+export const heldBranches = (
+  held: HeldSources,
+  db: Queries,
+  targets: readonly { readonly kind: string; readonly id: string }[],
+): boolean =>
+  held(
+    db,
+    targets.flatMap(({ kind, id }) => {
+      if (kind !== "branch") return [];
+      const [instance, repository] = JSON.parse(id) as readonly string[];
+      return [sourceId(instance ?? "", repository ?? "")];
+    }),
+  );
+
 /** The repositories and teams that work on these targets concerns. */
 export const sourceIds = (targets: readonly ExclusiveTarget[]) =>
   targets.map((target) =>
@@ -255,6 +272,29 @@ function hasOpenWork(
       LIMIT 1`,
   );
 }
+
+/** Whether a registry's answer is one of the versions kept here. The generation
+ * rises with every change of who works the source. */
+const isKept = (db: Queries, binding: VerifiedBinding): boolean =>
+  historiesOf(db, ownerOf(binding.subject)).some(
+    ({ subject, records }) =>
+      subjectKey(subject) === subjectKey(binding.subject) &&
+      records.some(
+        ({ authorityGeneration, mode, pinnedInstanceId }) =>
+          authorityGeneration === binding.authorityGeneration &&
+          mode === binding.mode &&
+          pinnedInstanceId ===
+            (binding.mode === "managed" ? binding.pinnedInstanceId : null),
+      ),
+  );
+
+/** The versions a registry has after the ones kept here. None when the store is
+ * ahead: the registry never bound the source to anyone since. Undefined when
+ * the two hold different histories. */
+const laterThan = (
+  kept: SourceHistory["records"],
+  records: SourceHistory["records"],
+) => followOn(kept, records) ?? (followOn(records, kept) ? [] : undefined);
 
 /** What anyone may ask of the store, also of a backup that is not open yet. */
 export function sourceBindingReads(read: Queries) {
@@ -419,7 +459,9 @@ export function sourceBindingOperations(
         return changed;
       });
     },
-    /** The operator says that no other Hub works for the source's owner. */
+    /** The operator says that no other Hub works for the source's owner. The
+     * time of each such word counts, because pull requests from before it do
+     * not. */
     confirmSourceOwner(
       subject: SourceSubject,
       actor: string,
@@ -428,8 +470,6 @@ export function sourceBindingOperations(
         const owner = readOwner(db, ownerOf(subject));
         if (!owner) return refuse("not-found");
         if (owner.record.inRegistry) return refuse("person-required");
-        if (inEpoch(owner.record, epoch) && !owner.record.otherHubs)
-          return unchanged;
         const { nowMs } = decidedNow({ nowMs: 0 }, now);
         keepOwner(db, subject, actor, nowMs);
         return changed;
@@ -452,6 +492,25 @@ export function sourceBindingOperations(
         return changed;
       });
     },
+    /** What the named registry says of a source. Once it says something that is
+     * not known here, it has decided for itself, and this store does not answer
+     * for the owner again when the configuration stops naming it. */
+    noteRegistry(binding: VerifiedBinding): Promise<Decision> {
+      const { subject } = binding;
+      return mutate("directory", [], (db) => {
+        const owner = readOwner(db, ownerOf(subject))?.record;
+        if (
+          !owner ||
+          owner.inRegistry ||
+          binding.authorityGeneration === 0 ||
+          isKept(db, binding)
+        )
+          return unchanged;
+        const { nowMs } = decidedNow({ nowMs: 0 }, now);
+        keepOwner(db, subject, owner.actor, nowMs, { inRegistry: true });
+        return changed;
+      });
+    },
     /** This store answers for the owner of these sources again, with every
      * version that its registry holds. */
     moveFromRegistry(
@@ -471,7 +530,7 @@ export function sourceBindingOperations(
         if (anyOpen(db, histories, nowMs))
           return refuse("exclusive-target-conflict");
         for (const { subject, records } of histories) {
-          const later = followOn(kept.get(subjectKey(subject)) ?? [], records);
+          const later = laterThan(kept.get(subjectKey(subject)) ?? [], records);
           if (!later) return refuse("stale-revision");
           for (const record of later)
             keepRecord(db, { subject, actor }, record);

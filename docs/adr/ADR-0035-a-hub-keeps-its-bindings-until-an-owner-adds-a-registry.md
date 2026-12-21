@@ -52,7 +52,8 @@ not exist.
   links to the version before. One command moves an owner's records into a
   registry with their history. The hub's store then keeps a mark that a registry
   decides for this owner, so removing the configuration entry does not bring
-  the store back.
+  the store back. It keeps the same mark once a named registry says something of
+  a source that the store does not know.
 - **Loosening is explicit.** The way back needs a command of its own, which says
   what protection ends and is refused without the operator's acceptance.
 - **A restore pauses each owner in the store** until the operator confirms that no

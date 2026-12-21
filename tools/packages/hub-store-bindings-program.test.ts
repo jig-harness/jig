@@ -239,7 +239,7 @@ test("another Hub's pull request stops the repository until the operator confirm
             createdAt: new Date(clock.now() + 60_000).toISOString(),
             headRefName: "jig/issue-12-1",
             headRepository: { databaseId: REPO_ID },
-            body: `Says two.\n\n<!-- jig:hub ${hub} -->`,
+            body: `Says two.\n\n<!-- jig:publication ${"0".repeat(32)} -->\n<!-- jig:hub ${hub} -->`,
           };
           const reads = () =>
             apis.asked.filter((operation) => operation === "JigPull").length;

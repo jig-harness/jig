@@ -33,10 +33,12 @@ import {
   type ProbeSend,
   runProbe,
 } from "../core/governed-call.ts";
+import type { VerifiedBinding } from "../core/source-bindings/binding.ts";
 import { createSourceBindings } from "../core/source-bindings/service.ts";
 import type { ForgeReader } from "../effects/forge-reading.ts";
 import {
   configuredSource,
+  type BindingScopeOptions,
   createBindingScope,
   createBoundScope,
   createStoreScope,
@@ -268,6 +270,7 @@ export function sourceScope({
   stored,
   nowMs,
   reuseMs,
+  onVerified,
 }: {
   readonly config: SourcesConfig;
   readonly registries: ReturnType<typeof registriesOf>;
@@ -275,6 +278,7 @@ export function sourceScope({
   readonly stored: StoredScope;
   readonly nowMs: () => number;
   readonly reuseMs?: number;
+  readonly onVerified?: BindingScopeOptions["onVerified"];
 }): SourceScope {
   return createStoreScope({
     stored: (subject) =>
@@ -284,6 +288,7 @@ export function sourceScope({
       registries: [...named, ...conventional.values()],
       instanceId,
       ...(reuseMs === undefined ? {} : { reuse: { forMs: reuseMs, nowMs } }),
+      ...(onVerified ? { onVerified } : {}),
     }),
   });
 }
@@ -373,6 +378,10 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
   const apiOf: ApiOf = (ownerId) => registry(ownerId).api;
   const registries = registriesOf(config, apiOf, nowMs);
   const sources = configuredSubjects(config).map(configuredSource);
+  /** The store has to know when a named registry has gone its own way. */
+  const noteRegistry = async (binding: VerifiedBinding) =>
+    !inNamedRegistry(config, binding.subject) ||
+    (await storage.noteRegistry(binding)).ok;
   const scope = createBoundScope({
     scope: sourceScope({
       config,
@@ -382,6 +391,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
         storage.storedSource(subject, storage.fence.recoveryEpoch),
       nowMs,
       reuseMs: reuseFor(sources.length),
+      onVerified: noteRegistry,
     }),
     sources,
     storage,
@@ -415,7 +425,9 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
     if (mark.instanceId === instanceId || inNamedRegistry(config, mark.subject))
       return;
     const noted = await storage.noteOtherHub(mark);
-    if (!noted.ok || !noted.changed) return;
+    // The read fails with it, so the pull request is read again.
+    if (!noted.ok) throw new Error(`a Hub's mark is not kept: ${noted.code}`);
+    if (!noted.changed) return;
     onDefect({
       stage: "scope",
       partition: subjectPartition(mark.subject),

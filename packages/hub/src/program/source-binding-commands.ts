@@ -172,6 +172,10 @@ export function createSourceBindingCommands(options: SourceBindingOptions) {
         ? [ANOTHER_HUB, anotherHubHint(named.owner, otherHub)]
         : [UNCONFIRMED, confirmHint(named.owner)];
     },
+    "stale-revision": ({ owner }) => [
+      "registry-disagrees",
+      `the registry holds another history of a source of ${owner}. Nothing was changed`,
+    ],
     "not-found": ({ source }) => ["not-bound", `${source} is not bound here`],
     "exclusive-target-conflict": ({ source }) => [
       "work-open",
@@ -272,9 +276,7 @@ export function createSourceBindingCommands(options: SourceBindingOptions) {
           "this Hub keeps no bindings of such an owner",
         );
       requireStoreAnswers(first);
-      // An owner is confirmed once, and its other sources change nothing.
-      for (const named of held)
-        await decided(named, storage.confirmSourceOwner(named.subject, actor));
+      await decided(first, storage.confirmSourceOwner(first.subject, actor));
       return {
         owner: first.owner,
         sources: held
