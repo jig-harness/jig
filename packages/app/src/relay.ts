@@ -100,6 +100,7 @@ function mountRelay(
     unlock: deviceUnlock,
     phone: isPhone,
     address: () => location,
+    locks: navigator.locks,
   });
   const writes = new PersonalWrites(viewer, vault);
   const apple = /Mac|iPhone|iPad/.test(navigator.platform);

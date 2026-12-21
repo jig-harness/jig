@@ -57,7 +57,14 @@ export class CredentialsView {
   readonly #code = h("div", "sign-in-code");
   readonly #addForm: HTMLFormElement;
   readonly #mergeField: HTMLElement;
+  readonly #signInHint = h(
+    "p",
+    "muted",
+    "Sign in through the Hub's GitHub App: GitHub shows you as the author, and the sign-in renews itself. Or use a token of your own:",
+  );
   #key = "";
+  /** Whether the front offers the sign-in, once it was asked. */
+  #offered: boolean | undefined;
 
   constructor(vault: CredentialVault, phone: () => boolean) {
     this.#vault = vault;
@@ -79,14 +86,15 @@ export class CredentialsView {
     this.#addForm = h(
       "form",
       "facet-grid",
+      this.#signInHint,
+      this.#signIn,
+      this.#code,
       h(
         "p",
         "muted",
-        "Sign in through the Hub's GitHub App: GitHub shows you as the author, and the sign-in renews itself. Or use a fine-grained token with write access to issues and pull requests only. Either goes to GitHub and never to the Hub. ",
+        "Use a fine-grained token with write access to issues and pull requests only. It goes to GitHub and never to the Hub. ",
         sourceLink("Create one on GitHub", NEW_TOKEN),
       ),
-      this.#signIn,
-      this.#code,
       field("GitHub token", this.#token),
       field(
         "Owners it answers for",
@@ -148,13 +156,26 @@ export class CredentialsView {
     const kept = await this.#vault.finishSignIn(code, {
       owners: this.#owners.value,
       dispatchTo: this.#dispatchTo.value,
-      cannotMerge: this.#cannotMerge.checked,
     });
     this.#code.replaceChildren();
     if (!kept) return;
     this.#owners.value = "";
     this.#dispatchTo.value = "";
-    this.#cannotMerge.checked = false;
+  }
+
+  /** Offer the sign-in only where the front knows the Hub's App. */
+  async #askOffer(): Promise<void> {
+    this.#offered = false;
+    // Without an answer, the next change of the page asks again.
+    this.#offered = await this.#vault.signInOffered().catch(() => undefined);
+    this.#showSignIn();
+  }
+
+  #showSignIn(): void {
+    const hidden = !this.#offered || this.#phone();
+    this.#signInHint.hidden = hidden;
+    this.#signIn.hidden = hidden;
+    this.#code.hidden = hidden;
   }
 
   /** Nothing typed may outlive a lock or the page. */
@@ -179,6 +200,8 @@ export class CredentialsView {
     const writable = state.status === "empty" || state.status === "open";
     this.#addForm.hidden = !writable;
     if (!writable) this.clear();
+    if (writable && this.#offered === undefined) void this.#askOffer();
+    this.#showSignIn();
     this.#add.disabled = state.busy;
     this.#signIn.disabled = state.busy;
     this.#mergeField.hidden = !phone;

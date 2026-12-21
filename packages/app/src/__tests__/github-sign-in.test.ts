@@ -2,7 +2,7 @@
 // the renewal of the token from its refresh token, and what every act does
 // once GitHub no longer accepts the sign-in.
 import { expect, test } from "bun:test";
-import type { VaultHost } from "../credential-vault.ts";
+import { CredentialVault, type VaultHost } from "../credential-vault.ts";
 import { GitHubError, gitHubReason } from "../github.ts";
 import type { FrontFetch } from "../github-sign-in.ts";
 import { hello } from "./fixtures.ts";
@@ -14,7 +14,19 @@ import {
 } from "./personal-fixtures.ts";
 
 const HOUR = 3_600_000;
-const choice = { owners: "", dispatchTo: "factory", cannotMerge: true };
+const choice = { owners: "", dispatchTo: "factory" };
+
+/** One lock at a time by name, as every tab of a browser shares them. */
+function browserLocks(): LockManager {
+  let last: Promise<unknown> = Promise.resolve();
+  return {
+    request: (_name: string, _options: LockOptions, work: () => unknown) => {
+      const turn = last.then(work);
+      last = turn.catch(() => undefined);
+      return turn;
+    },
+  } as unknown as LockManager;
+}
 
 /** The front as the page sees it, standing in for GitHub's device flow. */
 class FakeFront {
@@ -24,8 +36,11 @@ class FakeFront {
   revoked = false;
   issued = 0;
   readonly asked: { path: string; body: Record<string, string> }[] = [];
+  /** Holds each renewal's answer back until it resolves. */
+  gate: Promise<void> | undefined;
   readonly #used = new Set<string>();
-  #refresh = "";
+  /** Every refresh token given out and not taken back yet. */
+  readonly #live = new Set<string>();
 
   token = () => `ghu_${String(this.issued).padStart(36, "t")}`;
 
@@ -46,23 +61,34 @@ class FakeFront {
     }
     if (body.grant_type === "refresh_token") {
       const refresh = body.refresh_token ?? "";
-      if (this.revoked || refresh !== this.#refresh || this.#used.has(refresh))
+      if (this.revoked || !this.#live.has(refresh) || this.#used.has(refresh))
         return Response.json({ error: "bad_refresh_token" });
       this.#used.add(refresh);
+      if (this.gate !== undefined) {
+        // The page hangs up when its request is aborted.
+        const { signal } = init;
+        await Promise.race([
+          this.gate,
+          new Promise((_, reject) =>
+            signal?.addEventListener("abort", () => reject(signal.reason)),
+          ),
+        ]);
+      }
     }
     this.issued += 1;
-    this.#refresh = `ghr_${String(this.issued).padStart(76, "r")}`;
+    const issued = `ghr_${String(this.issued).padStart(76, "r")}`;
+    this.#live.add(issued);
     return Response.json({
       access_token: this.token(),
       expires_in: 28_800,
-      refresh_token: this.#refresh,
+      refresh_token: issued,
       refresh_token_expires_in: 15_811_200,
       token_type: "bearer",
     });
   };
 }
 
-function signInFixture() {
+function signInFixture(host: Partial<VaultHost> = {}) {
   const front = new FakeFront();
   const held: { github?: ReturnType<typeof vaultFixture>["github"] } = {};
   /** GitHub refuses a token of a sign-in it took back. */
@@ -80,17 +106,36 @@ function signInFixture() {
     front: front.fetch,
     sleep: async () => undefined,
     transport,
+    phone: () => false,
+    ...host,
   });
   held.github = fixture.github;
-  return { front, ...fixture };
+  /** The same browser's second tab. */
+  const secondTab = () =>
+    new CredentialVault({
+      storage: fixture.storage,
+      unlock: fixture.unlock,
+      phone: () => false,
+      address: () => ({ protocol: "https:", hostname: "relay.example" }),
+      transport,
+      front: front.fetch,
+      wall: () => fixture.time.wall,
+      elapsed: () => fixture.time.elapsed,
+      ...host,
+    });
+  return { front, secondTab, ...fixture };
 }
 
 const bearers = (calls: { init: RequestInit }[]) =>
   calls.map(({ init }) => new Headers(init.headers).get("authorization"));
 
-async function signedIn() {
-  const fixture = signInFixture();
+const renewals = (front: FakeFront) =>
+  front.asked.filter(({ body }) => body.grant_type === "refresh_token").length;
+
+async function signedIn(host: Partial<VaultHost> = {}, unlock = true) {
+  const fixture = signInFixture(host);
   fixture.vault.bind(hello);
+  await fixture.vault.setUnlock(unlock);
   const code = await fixture.vault.startSignIn();
   if (!code) throw new Error(String(fixture.vault.state.problem));
   expect(await fixture.vault.finishSignIn(code, choice)).toBe(true);
@@ -184,4 +229,134 @@ test("once GitHub takes the sign-in back, every act stops with a plain message a
     code: "signed-out",
   });
   expect(github.calls.length).toBe(after);
+});
+
+test("a lock or a forget during a renewal keeps nothing and opens nothing", async () => {
+  for (const end of ["lock", "forget"] as const) {
+    const { vault, front, time, storage } = await signedIn();
+    time.wall += 8 * HOUR;
+    await vault.unlock();
+    const kept = storage.text;
+    const gate = Promise.withResolvers<void>();
+    front.gate = gate.promise;
+    const act = vault.accountFor(REPO)?.door.pull(REPO, 8);
+    const refused = expect(act).rejects.toThrow();
+    while (renewals(front) === 0) await Bun.sleep(1);
+    vault[end]();
+    gate.resolve();
+    await refused;
+    await Bun.sleep(5);
+    expect(vault.state.status).toBe(end === "lock" ? "locked" : "empty");
+    expect(vault.accountFor(REPO)).toBeUndefined();
+    if (end === "lock") expect(storage.text).toBe(kept);
+    else expect(storage.text).not.toContain("sealed");
+  }
+});
+
+test("a lock or a forget while the renewed pair is sealed stores nothing", async () => {
+  for (const end of ["lock", "forget"] as const) {
+    const { vault, time, storage, unlock } = await signedIn();
+    const sealing = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<void>();
+    const open = unlock.open.bind(unlock);
+    unlock.open = async (handle) => {
+      const key = await open(handle);
+      return {
+        open: key.open,
+        seal: async (plain, context) => {
+          sealing.resolve();
+          await gate.promise;
+          return await key.seal(plain, context);
+        },
+      };
+    };
+    time.wall += 8 * HOUR;
+    await vault.unlock();
+    const kept = storage.text;
+    const refused = expect(
+      vault.accountFor(REPO)?.door.pull(REPO, 8),
+    ).rejects.toThrow();
+    await sealing.promise;
+    vault[end]();
+    gate.resolve();
+    await refused;
+    expect(vault.state.status).toBe(end === "lock" ? "locked" : "empty");
+    expect(vault.accountFor(REPO)).toBeUndefined();
+    if (end === "lock") expect(storage.text).toBe(kept);
+    else expect(storage.text).not.toContain("sealed");
+  }
+});
+
+test("two accounts that renew at the same time both keep their new tokens", async () => {
+  const { vault, front, time, github } = await signedIn();
+  github.user = { id: 42, login: "Other" };
+  const code = await vault.startSignIn();
+  if (!code) throw new Error(String(vault.state.problem));
+  expect(await vault.finishSignIn(code, { ...choice, owners: "another" })).toBe(
+    true,
+  );
+  const act = () =>
+    Promise.all(vault.state.accounts.map(({ door }) => door.pull(REPO, 8)));
+  for (const passes of [1, 2]) {
+    time.wall += 8 * HOUR;
+    await vault.unlock();
+    await act();
+    expect(renewals(front)).toBe(2 * passes);
+    vault.lock();
+  }
+});
+
+test("two tabs renew a sign-in once, and both use the new token", async () => {
+  // Without local unlock both tabs stay open for hours.
+  const { vault, front, time, github, secondTab } = await signedIn(
+    { locks: browserLocks() },
+    false,
+  );
+  const other = secondTab();
+  other.bind(hello);
+  time.wall += 8 * HOUR;
+  await Promise.all(
+    [vault, other].map((tab) => tab.accountFor(REPO)?.door.pull(REPO, 8)),
+  );
+  expect(renewals(front)).toBe(1);
+  expect(bearers(github.calls).slice(-2)).toEqual([
+    `Bearer ${front.token()}`,
+    `Bearer ${front.token()}`,
+  ]);
+});
+
+test("a renewed sign-in that the browser refuses to store works on and says so", async () => {
+  const { vault, front, time, github, storage } = await signedIn({}, false);
+  const setItem = storage.setItem.bind(storage);
+  storage.setItem = () => {
+    throw new Error("quota");
+  };
+  for (const _ of [1, 2]) {
+    time.wall += 8 * HOUR;
+    await vault.accountFor(REPO)?.door.pull(REPO, 8);
+    expect(bearers(github.calls).at(-1)).toBe(`Bearer ${front.token()}`);
+    expect(vault.state.problem).toContain("sign in with GitHub again");
+  }
+  expect(renewals(front)).toBe(2);
+  storage.setItem = setItem;
+});
+
+test("a phone is refused the sign-in, whose token may be able to merge", async () => {
+  const { vault, front } = signInFixture({ phone: () => true });
+  vault.bind(hello);
+  expect(await vault.signInOffered()).toBe(false);
+  expect(await vault.startSignIn()).toBeUndefined();
+  expect(vault.state.problem).toContain("A phone cannot sign in");
+  expect(front.asked).toEqual([]);
+});
+
+test("the sign-in is offered only when the front knows the App", async () => {
+  for (const [answer, offered] of [
+    [Response.json({ signIn: true }), true],
+    [Response.json({ signIn: false }), false],
+    [new Response("Not found.", { status: 404 }), false],
+  ] as const) {
+    const { vault } = signInFixture({ front: async () => answer });
+    expect(await vault.signInOffered()).toBe(offered);
+  }
 });

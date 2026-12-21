@@ -26,12 +26,12 @@ import {
   type TokenSource,
 } from "./github.ts";
 import {
-  type AppTokens,
   type DeviceCode,
   type FrontFetch,
   finishSignIn,
   RENEW_BEFORE_MS,
   renewSignIn,
+  signInOffered,
   SignInEnded,
   SignInProblem,
   startSignIn,
@@ -99,13 +99,13 @@ export interface VaultState {
 }
 export interface NewCredential extends NewSignIn {
   readonly token: string;
+  /** The person states that this token cannot merge, which a phone requires. */
+  readonly cannotMerge: boolean;
 }
 /** What the person chooses for a sign-in through the GitHub App. */
 export interface NewSignIn {
   readonly owners: string;
   readonly dispatchTo: string;
-  /** The person states that this token cannot merge, which a phone requires. */
-  readonly cannotMerge: boolean;
 }
 export interface VaultHost {
   readonly storage: StorageLike;
@@ -117,6 +117,8 @@ export interface VaultHost {
   readonly front?: FrontFetch;
   /** Waits between two questions of a sign-in. */
   readonly sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
+  /** The browser's locks, which every tab of this origin shares. */
+  readonly locks?: LockManager;
   readonly wall?: () => number;
   readonly elapsed?: () => number;
 }
@@ -283,7 +285,11 @@ export class CredentialVault {
   /** Tests a token with GitHub, then keeps it under the current protection. */
   async add(input: NewCredential): Promise<boolean> {
     return this.#run(async (signal) => {
-      this.#admit(input);
+      if (this.#host.phone() && !input.cannotMerge)
+        throw new VaultRefusal(
+          "Use a token without merge rights on a phone, and confirm that it has none.",
+        );
+      this.#admit();
       const token = input.token.trim();
       if (!isToken(token))
         throw new VaultRefusal(
@@ -297,7 +303,7 @@ export class CredentialVault {
   async startSignIn(): Promise<DeviceCode | undefined> {
     let code: DeviceCode | undefined;
     await this.#run(async (signal) => {
-      this.#admit({ cannotMerge: true });
+      this.#admitSignIn();
       code = await startSignIn(this.#front(), this.#wall(), signal);
     });
     return code;
@@ -307,7 +313,7 @@ export class CredentialVault {
    * and keeps both of its tokens like a pasted one. */
   async finishSignIn(code: DeviceCode, input: NewSignIn): Promise<boolean> {
     return this.#run(async (signal) => {
-      this.#admit(input);
+      this.#admitSignIn();
       const sleep =
         this.#host.sleep ??
         ((ms: number, abort: AbortSignal) =>
@@ -330,17 +336,28 @@ export class CredentialVault {
   }
 
   /** What every new credential must pass before anything is asked. */
-  #admit(input: Pick<NewSignIn, "cannotMerge">): void {
+  #admit(): void {
     const fault = transportFault(this.#host.address(), this.#host.phone());
     if (fault) throw new VaultRefusal(fault);
-    if (this.#host.phone() && !input.cannotMerge)
-      throw new VaultRefusal(
-        "Use a token without merge rights on a phone, and confirm that it has none.",
-      );
     this.#requireWritable();
     // A browser that blocks storage says so before the device asks anything.
     this.#write(PROBE_KEY, "1");
     this.#host.storage.removeItem(PROBE_KEY);
+  }
+
+  /** The App's token carries every permission of the App, so nobody can state
+   * that it cannot merge, which a phone's credential must not. */
+  #admitSignIn(): void {
+    if (this.#host.phone())
+      throw new VaultRefusal(
+        "A phone cannot sign in through the GitHub App, whose token may be able to merge. Use a token without merge rights.",
+      );
+    this.#admit();
+  }
+
+  /** Whether this page can offer the sign-in: its front knows the App. */
+  async signInOffered(): Promise<boolean> {
+    return !this.#host.phone() && (await signInOffered(this.#front()));
   }
 
   async #adopt(
@@ -355,7 +372,7 @@ export class CredentialVault {
       throw new VaultRefusal("Use GitHub account or organization names.");
     const door = new GitHubDoor(token, signal, this.#host.transport);
     const { id, login } = await door.account();
-    const next = withCredential(this.#session?.credentials ?? [], {
+    const added = {
       token,
       login,
       accountId: id,
@@ -363,55 +380,125 @@ export class CredentialVault {
       dispatchTo,
       revision: randomHex(16),
       ...(app ? { app } : {}),
-    });
-    await this.#keep(next, this.#protecting(), signal);
+    };
+    await this.#keep(
+      (kept) => withCredential(kept, added),
+      this.#protecting(),
+      signal,
+    );
   }
 
   #front(): FrontFetch {
     return this.#host.front ?? ((url, init) => fetch(url, init));
   }
 
-  readonly #renewing = new Map<string, Promise<string>>();
+  /** Runs after every earlier change of the kept list, in this tab and, where
+   * the browser has locks, in every other one. */
+  async #inTurn<T>(signal: AbortSignal, work: () => Promise<T>): Promise<T> {
+    const admitted = async () => {
+      signal.throwIfAborted();
+      return await work();
+    };
+    const { locks } = this.#host;
+    if (locks)
+      return await locks.request(CREDENTIALS_KEY, { signal }, admitted);
+    const turn = this.#turn.then(admitted);
+    this.#turn = turn.then(
+      () => undefined,
+      () => undefined,
+    );
+    return await turn;
+  }
+  #turn: Promise<void> = Promise.resolve();
 
-  /** The token of a sign-in, renewed first when it ends within five minutes.
-   * One renewal at a time per account: GitHub takes a refresh token once. */
+  /** The kept list as storage has it now. Another tab may have renewed a
+   * sign-in since `session` read it. */
+  async #latest(session: Session): Promise<readonly StoredCredential[]> {
+    const stored = this.#stored();
+    const { key, handle } = session;
+    let read: unknown;
+    if (stored && this.#owns(stored)) {
+      if (stored.kind === "plain") read = key ? undefined : stored.credentials;
+      else if (key && stored.handle.id === handle?.id)
+        read = parse(await key.open(stored, contextOf(stored, stored.handle)));
+    }
+    const kept = readCredentials(read);
+    if (!kept)
+      throw new VaultRefusal(
+        "The tokens kept here changed in another tab. Reload this page.",
+      );
+    // A renewed pair that storage refused is newer than the stored one.
+    return kept.map(
+      (one) =>
+        session.credentials.find(
+          (held) =>
+            held.revision === one.revision &&
+            (held.app?.expiresAtMs ?? 0) > (one.app?.expiresAtMs ?? 0),
+        ) ?? one,
+    );
+  }
+
+  /** The sign-in of `login` as `kept` holds it, and whether it is due. */
+  #signInOf(kept: readonly StoredCredential[], login: string) {
+    const credential = kept.find((one) => sameLogin(one.login, login));
+    if (!credential?.app) throw new SignInEnded("The sign-in is gone.");
+    const { token, app } = credential;
+    const due = app.expiresAtMs - this.#wall() <= RENEW_BEFORE_MS;
+    if (due && app.refreshExpiresAtMs <= this.#wall())
+      throw new SignInEnded("The sign-in has ended.");
+    return { credential, token, app, due };
+  }
+
+  /** The token of a sign-in, renewed first when it ends within five minutes. */
   #tokenOf(login: string): TokenSource {
     return async () => {
-      const kept = this.#session?.credentials.find((one) =>
-        sameLogin(one.login, login),
-      );
-      if (!kept?.app) throw new SignInEnded("The sign-in is gone.");
-      if (kept.app.expiresAtMs - this.#wall() > RENEW_BEFORE_MS)
-        return kept.token;
-      if (kept.app.refreshExpiresAtMs <= this.#wall())
-        throw new SignInEnded("The sign-in has ended.");
-      const running = this.#renewing.get(login);
-      if (running !== undefined) return running;
-      const renewal = this.#renew(kept, kept.app).finally(() =>
-        this.#renewing.delete(login),
-      );
-      this.#renewing.set(login, renewal);
-      return renewal;
+      const session = this.#session;
+      if (!session) throw new SignInProblem("The credentials are locked.");
+      const { token, due } = this.#signInOf(session.credentials, login);
+      if (!due) return token;
+      const { signal } = session.controller;
+      return await this.#inTurn(signal, () => this.#renew(login, signal));
     };
   }
 
-  /** Trade the refresh token, then keep the new pair under the same
-   * protection before the new token is used. */
-  async #renew(kept: StoredCredential, app: AppSignIn): Promise<string> {
+  /** Trade the refresh token, which GitHub takes once, and keep the new pair
+   * under the same protection. `signal` ends with the session, after which
+   * nothing is kept or stored. */
+  async #renew(login: string, signal: AbortSignal): Promise<string> {
     const session = this.#session;
-    const tokens: AppTokens = await renewSignIn(
+    if (!session) throw new SignInProblem("The credentials are locked.");
+    let credentials = await this.#latest(session);
+    signal.throwIfAborted();
+    const { credential, app, due, ...current } = this.#signInOf(
+      credentials,
+      login,
+    );
+    if (!due) {
+      // Another act or tab renewed it meanwhile.
+      this.#session = { ...session, credentials };
+      return current.token;
+    }
+    const { token, ...renewed } = await renewSignIn(
       this.#front(),
       app.refreshToken,
       this.#wall(),
+      signal,
     );
-    if (this.#session !== session || !session)
-      throw new SignInProblem("The credentials were locked meanwhile.");
-    const { token, ...renewed } = tokens;
-    const credentials = session.credentials.map((one) =>
-      one === kept ? { ...one, token, app: renewed } : one,
+    signal.throwIfAborted();
+    credentials = credentials.map((one) =>
+      one === credential ? { ...one, token, app: renewed } : one,
     );
-    await this.#store(credentials, session.key, session.handle);
+    // The old pair is spent, so this page uses the new one even when the
+    // browser refuses to store it.
     this.#session = { ...session, credentials };
+    try {
+      await this.#store(credentials, session.key, session.handle, signal);
+    } catch {
+      signal.throwIfAborted();
+      this.#problem =
+        "This browser refused to keep the renewed GitHub sign-in. It works until this page locks or closes; then sign in with GitHub again.";
+      this.#changed();
+    }
     return token;
   }
 
@@ -419,11 +506,10 @@ export class CredentialVault {
     const session = this.#session;
     // Without the readable list, removing one could delete them all.
     if (!session) return;
-    const left = session.credentials.filter(
-      (kept) => !sameLogin(kept.login, login),
-    );
-    if (left.length === 0) return this.forget();
-    await this.#run((signal) => this.#keep(left, this.#protecting(), signal));
+    const others = (kept: readonly StoredCredential[]) =>
+      kept.filter((one) => !sameLogin(one.login, login));
+    if (others(session.credentials).length === 0) return this.forget();
+    await this.#run((signal) => this.#keep(others, this.#protecting(), signal));
   }
 
   /** Deletes every kept credential, readable or not. */
@@ -443,7 +529,7 @@ export class CredentialVault {
       const { minutes } = this.#settings();
       if (this.#stored()) {
         this.#requireWritable();
-        await this.#keep(this.#session?.credentials ?? [], unlock, signal);
+        await this.#keep((kept) => kept, unlock, signal);
       }
       this.#write(UNLOCK_KEY, JSON.stringify({ unlock, minutes }));
     });
@@ -536,23 +622,34 @@ export class CredentialVault {
     );
   }
 
+  /** Changes the kept list as it is once its turn comes. */
   async #keep(
-    credentials: readonly StoredCredential[],
+    change: (kept: readonly StoredCredential[]) => readonly StoredCredential[],
     unlock: boolean,
     signal: AbortSignal,
   ): Promise<void> {
-    const viewer = this.#viewer;
-    if (!viewer) throw new VaultRefusal("Connect to the Hub first.");
-    const fault = mappingFault(credentials);
-    if (fault) throw new VaultRefusal(fault);
+    if (!this.#viewer) throw new VaultRefusal("Connect to the Hub first.");
+    const changed = (kept: readonly StoredCredential[]) => {
+      const credentials = change(kept);
+      const fault = mappingFault(credentials);
+      if (fault) throw new VaultRefusal(fault);
+      return credentials;
+    };
+    // A change that cannot be kept asks the device nothing.
+    changed(this.#session?.credentials ?? []);
     let key = unlock ? this.#session?.key : undefined;
     let handle = unlock ? this.#session?.handle : undefined;
     if (unlock && (!key || !handle))
       ({ key, handle } = await this.#host.unlock.enroll(signal));
-    signal.throwIfAborted();
-    await this.#store(credentials, key, handle, signal);
-    const opened = this.#session?.key ? this.#session : undefined;
-    this.#start(credentials, key, handle, opened);
+    await this.#inTurn(signal, async () => {
+      const session = this.#session;
+      // Another tab may have kept the first one meanwhile.
+      if (!session) this.#requireWritable();
+      const credentials = changed(session ? await this.#latest(session) : []);
+      await this.#store(credentials, key, handle, signal);
+      const opened = this.#session?.key ? this.#session : undefined;
+      this.#start(credentials, key, handle, opened);
+    });
   }
 
   /** Write the list, sealed with `key` when there is one. */
@@ -560,7 +657,7 @@ export class CredentialVault {
     credentials: readonly StoredCredential[],
     key: UnlockKey | undefined,
     handle: UnlockHandle | undefined,
-    signal?: AbortSignal,
+    signal: AbortSignal,
   ): Promise<void> {
     const viewer = this.#viewer;
     if (!viewer) throw new VaultRefusal("Connect to the Hub first.");
@@ -572,7 +669,7 @@ export class CredentialVault {
       );
       stored = { v: 1, kind: "sealed", ...viewer, handle, ...sealed };
     }
-    signal?.throwIfAborted();
+    signal.throwIfAborted();
     this.#write(CREDENTIALS_KEY, JSON.stringify(stored));
   }
 

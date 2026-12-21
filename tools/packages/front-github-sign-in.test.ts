@@ -3,6 +3,7 @@
 // GitHub's answer reaches the page. The Hub is never asked.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
+import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createFront } from "../../packages/front/src/front.ts";
@@ -10,6 +11,7 @@ import { createFront } from "../../packages/front/src/front.ts";
 const ORIGIN = "https://hub.example.test";
 const CLIENT_ID = "Iv23exampleclient";
 const SERVE = "http://localhost";
+const DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
 
 const asked: { path: string; form: Record<string, string> }[] = [];
 let hubAsked = 0;
@@ -68,10 +70,20 @@ async function front(clientId: string | undefined = CLIENT_ID) {
     dashboardOrigin: ORIGIN,
     secret: "f".repeat(32),
     githubOrigin: github.url.origin,
+    signInBodyMs: 200,
     ...(clientId ? { githubAppClientId: clientId } : {}),
   });
   await new Promise<void>((resolve) => server.listen(unix, resolve));
   return {
+    unix,
+    offer: () =>
+      fetch(`${SERVE}/github/app`, {
+        unix,
+        headers: {
+          "X-Forwarded-Host": new URL(ORIGIN).host,
+          "Tailscale-User-Login": "alice@example.com",
+        },
+      }),
     post: (path: string, body: object, headers: Record<string, string> = {}) =>
       fetch(`${SERVE}${path}`, {
         unix,
@@ -150,6 +162,22 @@ test("another site, an unknown field, a stranger or a front without an App asks 
       await page.post("/github/device/code", { client_id: "another-app" }),
       await page.post("/github/access-token", { client_secret: "x" }),
       await page.post("/github/access-token", { grant_type: "password" }),
+      // Each step has exactly its own fields.
+      await page.post("/github/access-token", {}),
+      await page.post("/github/access-token", { grant_type: "refresh_token" }),
+      await page.post("/github/access-token", {
+        grant_type: "refresh_token",
+        device_code: "abc123",
+      }),
+      await page.post("/github/access-token", {
+        grant_type: DEVICE_GRANT,
+        refresh_token: `ghr_${"c".repeat(76)}`,
+      }),
+      await page.post("/github/access-token", {
+        grant_type: DEVICE_GRANT,
+        device_code: "abc123",
+        refresh_token: `ghr_${"c".repeat(76)}`,
+      }),
       await page.post(
         "/github/device/code",
         {},
@@ -157,7 +185,7 @@ test("another site, an unknown field, a stranger or a front without an App asks 
       ),
     ];
     expect(refused.map(({ status }) => status)).toEqual([
-      403, 400, 400, 400, 403,
+      403, 400, 400, 400, 400, 400, 400, 400, 400, 403,
     ]);
   }
   {
@@ -167,3 +195,41 @@ test("another site, an unknown field, a stranger or a front without an App asks 
   expect(asked).toEqual([]);
   expect(hubAsked).toBe(0);
 });
+
+test("the page learns whether the front knows the App", async () => {
+  for (const [clientId, signIn] of [
+    [CLIENT_ID, true],
+    ["", false],
+  ] as const) {
+    using page = await front(clientId);
+    const response = await page.offer();
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ signIn });
+  }
+});
+
+test("a page that stops sending a step loses its connection, and GitHub is not asked", async () => {
+  asked.length = 0;
+  using page = await front();
+  const closed = Promise.withResolvers<void>();
+  const socket = connect(page.unix, () => {
+    socket.write(
+      [
+        "POST /github/access-token HTTP/1.1",
+        "Host: localhost",
+        `X-Forwarded-Host: ${new URL(ORIGIN).host}`,
+        "Tailscale-User-Login: alice@example.com",
+        `Origin: ${ORIGIN}`,
+        "Content-Type: application/json",
+        "Content-Length: 100",
+        "",
+        '{"grant_type":',
+      ].join("\r\n"),
+    );
+  });
+  socket.on("close", () => closed.resolve());
+  socket.on("error", () => closed.resolve());
+  socket.resume();
+  await closed.promise;
+  expect(asked).toEqual([]);
+}, 5_000);

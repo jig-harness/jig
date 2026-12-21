@@ -10,7 +10,9 @@ import {
 } from "node:http";
 import {
   isSignInPath,
+  OFFER_PATH,
   type SignInOptions,
+  signInOffer,
   signInStep,
 } from "./github-sign-in.ts";
 
@@ -196,6 +198,8 @@ export function serveThrough(
     const [asked = ""] = (incoming.url ?? "").split("?");
     if (incoming.method === "POST" && isSignInPath(asked))
       return signInStep(options, incoming, reply, asked, headers.origin);
+    if (incoming.method === "GET" && asked === OFFER_PATH)
+      return signInOffer(options, reply);
     const path = served(incoming.method, incoming.url);
     if (!path) return answer(reply, 404, "Not found.");
     return passOn(options, incoming, reply, path, headers, person);

@@ -296,8 +296,9 @@ The result is one more kept credential of the person's account: chosen by
 owner, kept, encrypted and forgotten as a pasted token is.
 
 - **Where the refresh token lives: in the browser,** in the same vault as
-  a pasted token, behind
-  [ADR-0023](ADR-0023-browser-actions-use-a-local-unlock.md)'s local unlock.
+  a pasted token, encrypted while
+  [ADR-0023](ADR-0023-browser-actions-use-a-local-unlock.md)'s local unlock
+  is on.
   Keeping it in the front would put a credential that writes as the person
   on the machine that runs the Hub and its hosts, which this decision keeps
   free of any: nothing the Hub or a host holds can write as the person.
@@ -307,10 +308,13 @@ owner, kept, encrypted and forgotten as a pasted token is.
   client ID itself, and neither stores nor logs a token. The Hub never
   receives these requests.
 - **No silent fallback.** The page renews the token from its refresh token
-  shortly before it ends, one renewal at a time per account, since GitHub
-  takes each refresh token once. When GitHub refuses the renewal, or
+  shortly before it ends, one renewal at a time across the browser's tabs,
+  since GitHub takes each refresh token once. When GitHub refuses the renewal, or
   answers 401 to the token, the act stops with a message to sign in again;
   no other kept token answers in its place.
+- **Not on a phone.** ADR-0023 keeps a credential that can merge off a
+  phone. The App's token has every permission of the App, and the page
+  cannot prove which those are, so a phone keeps to a pasted token.
 - **Separate from the Hub's own token.** The Hub's installation token and
   the person's token come from the same App and serve different acts:
   neither is used for the other's.

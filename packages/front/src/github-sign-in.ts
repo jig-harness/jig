@@ -10,21 +10,30 @@ export interface SignInOptions {
   readonly githubAppClientId?: string;
   /** GitHub's web origin; only tests name another. */
   readonly githubOrigin?: string;
+  /** How long a page may take to send a step; only tests shorten it. */
+  readonly signInBodyMs?: number;
 }
 
 const PATHS: Readonly<Record<string, string>> = {
   "/github/device/code": "/login/device/code",
   "/github/access-token": "/login/oauth/access_token",
 };
-/** What the page may send, by path, with the shape of each value. */
-const ASKED: Readonly<Record<string, Readonly<Record<string, RegExp>>>> = {
-  "/github/device/code": {},
-  "/github/access-token": {
-    device_code: /^[A-Za-z0-9]{1,100}$/,
-    refresh_token: /^ghr_[A-Za-z0-9_]{20,400}$/,
-    grant_type:
-      /^(?:urn:ietf:params:oauth:grant-type:device_code|refresh_token)$/,
-  },
+/** The steps the page may send, by path: exactly these fields, each of its
+ * shape. */
+const STEPS: Readonly<
+  Record<string, readonly Readonly<Record<string, RegExp>>[]>
+> = {
+  "/github/device/code": [{}],
+  "/github/access-token": [
+    {
+      device_code: /^[A-Za-z0-9]{1,100}$/,
+      grant_type: /^urn:ietf:params:oauth:grant-type:device_code$/,
+    },
+    {
+      refresh_token: /^ghr_[A-Za-z0-9_]{20,400}$/,
+      grant_type: /^refresh_token$/,
+    },
+  ],
 };
 /** What GitHub's answer may hand back to the page. */
 const ANSWERED = [
@@ -40,7 +49,10 @@ const ANSWERED = [
   "error",
 ];
 const BODY_BYTES = 4_096;
+const BODY_MS = 10_000;
 const GITHUB_MS = 15_000;
+/** Where the page asks whether the front knows the App. */
+export const OFFER_PATH = "/github/app";
 
 export const isSignInPath = (path: string): boolean => path in PATHS;
 
@@ -73,22 +85,36 @@ async function bodyOf(
   return value as Record<string, unknown>;
 }
 
-/** The form GitHub gets: the App's own client ID and the page's flow fields,
+/** The form GitHub gets: the App's own client ID and the fields of one step,
  * or undefined when the page sent anything else. */
 function formOf(
   clientId: string,
   path: string,
   asked: Record<string, unknown>,
 ): URLSearchParams | undefined {
-  const shapes = ASKED[path] ?? {};
-  const form = new URLSearchParams({ client_id: clientId });
-  for (const [name, value] of Object.entries(asked)) {
-    const shape = shapes[name];
-    if (!shape || typeof value !== "string" || !shape.test(value))
-      return undefined;
-    form.set(name, value);
-  }
-  return form;
+  const fields = Object.entries(asked);
+  const known = STEPS[path]?.some(
+    (step) =>
+      fields.length === Object.keys(step).length &&
+      fields.every(
+        ([name, value]) =>
+          typeof value === "string" && step[name]?.test(value) === true,
+      ),
+  );
+  return known
+    ? new URLSearchParams({
+        client_id: clientId,
+        ...(asked as Record<string, string>),
+      })
+    : undefined;
+}
+
+/** Tell the page whether it can offer the sign-in. */
+export function signInOffer(
+  { githubAppClientId }: SignInOptions,
+  answer: ServerResponse,
+): void {
+  reply(answer, 200, { signIn: Boolean(githubAppClientId) });
 }
 
 /** Pass one step of the flow on. The request already came from a person. */
@@ -106,10 +132,20 @@ export async function signInStep(
   // Another site's page cannot send the dashboard's origin.
   if (origin !== options.dashboardOrigin)
     return reply(answer, 403, { error: "wrong_origin" });
-  const form = await bodyOf(incoming).then(
-    (asked) => formOf(clientId, path, asked),
-    () => undefined,
+  const gone = new AbortController();
+  answer.once("close", () => gone.abort());
+  // A page that stops sending loses its connection.
+  const late = setTimeout(
+    () => incoming.destroy(new Unreadable("too slow")),
+    options.signInBodyMs ?? BODY_MS,
   );
+  const form = await bodyOf(incoming)
+    .then(
+      (asked) => formOf(clientId, path, asked),
+      () => undefined,
+    )
+    .finally(() => clearTimeout(late));
+  if (answer.destroyed || gone.signal.aborted) return;
   if (!form) return reply(answer, 400, { error: "invalid_request" });
   let answered: Record<string, unknown>;
   try {
@@ -124,7 +160,7 @@ export async function signInStep(
         },
         body: form,
         redirect: "manual",
-        signal: AbortSignal.timeout(GITHUB_MS),
+        signal: AbortSignal.any([gone.signal, AbortSignal.timeout(GITHUB_MS)]),
       },
     );
     if (!response.ok) return reply(answer, 502, { error: "github_refused" });

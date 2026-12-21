@@ -40,6 +40,19 @@ const REFRESH_TOKEN = /^ghr_[A-Za-z0-9_]{20,400}$/;
 const DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
 /** A token is renewed this long before it ends, so no act meets its end. */
 export const RENEW_BEFORE_MS = 5 * 60_000;
+/** The front gives GitHub 15 seconds; every act waits for a renewal. */
+const RENEWAL_MS = 20_000;
+
+/** Whether the front knows the Hub's GitHub App. */
+export async function signInOffered(fetch: FrontFetch): Promise<boolean> {
+  const response = await fetch("/github/app", {
+    credentials: "same-origin",
+    cache: "no-store",
+    redirect: "error",
+  });
+  const body: unknown = response.ok ? await response.json() : undefined;
+  return Object(body).signIn === true;
+}
 
 async function ask(
   fetch: FrontFetch,
@@ -177,11 +190,14 @@ export async function renewSignIn(
   fetch: FrontFetch,
   refreshToken: string,
   nowMs: number,
+  signal: AbortSignal,
 ): Promise<AppTokens> {
-  const body = await ask(fetch, "/github/access-token", {
-    refresh_token: refreshToken,
-    grant_type: "refresh_token",
-  });
+  const body = await ask(
+    fetch,
+    "/github/access-token",
+    { refresh_token: refreshToken, grant_type: "refresh_token" },
+    AbortSignal.any([signal, AbortSignal.timeout(RENEWAL_MS)]),
+  );
   if (body.error === undefined) return tokensOf(body, nowMs);
   // A revoked App, an ended or a used refresh token all answer this way.
   throw new SignInEnded("GitHub no longer accepts this sign-in.");
