@@ -147,3 +147,27 @@ test("the budgeted open-issue scan backfills, changes and clears priority at the
     "JigOpenIssues",
   ]);
 });
+
+test("a numeric configured option can be ranked on a partial field page", async () => {
+  using reads = await openReads();
+  const policy =
+    "issue_tracker: { facets: { priority: { store: field, field: Severity, values: { urgent: 1 } } } }";
+  reads.answer("JigIssue", () =>
+    answer(
+      "issue",
+      list([{ field: { name: "Severity" }, value: 1 }], "extra-values"),
+      policy,
+    ),
+  );
+  await reads.refresher.refresh(TARGET);
+  expect(
+    reads.storage.sourceItem(TARGET.partition, TARGET.target)?.priority,
+  ).toBe(1);
+  reads.answer("JigIssue", () =>
+    answer("issue", list([], "extra-values"), policy),
+  );
+  await reads.refresher.refresh(TARGET);
+  expect(
+    reads.storage.sourceItem(TARGET.partition, TARGET.target)?.priority,
+  ).toBe(1);
+});

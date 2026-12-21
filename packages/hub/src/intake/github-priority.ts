@@ -46,27 +46,29 @@ function optionRanks(value: unknown) {
     const names = configured.get(rank) ?? rank;
     return {
       rank: index + 1,
-      names: (Array.isArray(names) ? names : [names]).filter(
-        (name): name is string => typeof name === "string" && fold(name) !== "",
-      ),
+      names: (Array.isArray(names) ? names : [names]).flatMap((name) => {
+        if (typeof name === "number" && Number.isFinite(name))
+          return [String(name)];
+        return typeof name === "string" && fold(name) !== "" ? [name] : [];
+      }),
     };
   });
 }
 
 function fieldValue(fields: unknown, selected: string) {
   const list = object(fields);
-  if (
-    !Array.isArray(list?.nodes) ||
-    object(list.pageInfo)?.hasNextPage !== false
-  )
-    return undefined;
+  if (!Array.isArray(list?.nodes)) return { value: null, complete: true };
   const matches = list.nodes.map(object).filter((node) => {
     const name = object(node?.field)?.name;
     return typeof name === "string" && fold(name) === selected;
   });
-  return matches.length === 1
-    ? (matches[0]?.name ?? matches[0]?.value)
-    : undefined;
+  return {
+    value:
+      matches.length === 1
+        ? (matches[0]?.name ?? matches[0]?.value)
+        : undefined,
+    complete: object(list.pageInfo)?.hasNextPage === false,
+  };
 }
 
 /** The same mapping is used by a detailed issue read and by its listing. */
@@ -80,8 +82,10 @@ export function issuePriority(policy: unknown) {
     return () => (policy === undefined ? undefined : null);
   const selected = fold(field);
   const ranks = optionRanks(entry.values);
-  return (issue: Json): number | null => {
-    const value = fieldValue(issue.issueFieldValues, selected);
+  return (issue: Json): number | null | undefined => {
+    const { value, complete } = fieldValue(issue.issueFieldValues, selected);
+    // A cut page can reveal the configured field, but cannot prove it absent.
+    if (value === undefined && !complete) return undefined;
     const matches = ranks.filter(({ names }) =>
       names.some((name) =>
         typeof value === "number"

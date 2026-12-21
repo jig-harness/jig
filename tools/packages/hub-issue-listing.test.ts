@@ -261,3 +261,39 @@ test("a capped listing resumes from its next page without treating skipped pages
   expect(await list()).toMatchObject({ pages: 1, issues: [13] });
   expect(stateOf(reads, 12)).toBe("open");
 });
+
+test("a complete multi-pass listing reads an issue missing from every page", async () => {
+  using listing = await openListing({ 12: EARLY, 13: EARLY, 14: EARLY }, 1);
+  const { reads, state, list } = listing;
+  for (const number of [12, 13, 14])
+    await reads.refresher.refresh({
+      partition: ISSUE_PARTITION,
+      target: target(number),
+    });
+  delete state.issues[14];
+  state.closed.add("14");
+  reads.answer("JigOpenIssues", ({ variables }) =>
+    variables.cursor === null
+      ? openIssuesAnswer({ 12: EARLY }, "page-2")
+      : openIssuesAnswer({ 13: EARLY }),
+  );
+  expect((await list()).issues).toEqual([]);
+  expect((await list()).issues).toEqual([14]);
+  expect(stateOf(reads, 14)).toBe("closed");
+});
+
+test("issues due beyond a pass's read cap are serviced before another segment", async () => {
+  const beginning = Object.fromEntries(
+    Array.from({ length: 102 }, (_, index) => [index + 1, EARLY]),
+  );
+  using listing = await openListing({ ...beginning, 103: EARLY }, 1);
+  const { reads, list } = listing;
+  reads.answer("JigOpenIssues", ({ variables }) =>
+    variables.cursor === null
+      ? openIssuesAnswer(beginning, "page-2")
+      : openIssuesAnswer({ 103: EARLY }),
+  );
+  expect((await list()).issues).toHaveLength(100);
+  expect((await list()).issues).toEqual([101, 102]);
+  expect((await list()).issues).toEqual([103]);
+});
