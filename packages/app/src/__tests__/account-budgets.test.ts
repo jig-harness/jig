@@ -129,6 +129,45 @@ test("an account at its limit never shows its other figures as free", async () =
   }
 });
 
+test("an account without a figure says why, and a figure says how old it is", async () => {
+  const none = { ...gateway, limitUntilMs: null };
+  const view = setup({
+    fleetScope: "all",
+    health: {
+      accounts: [
+        { ...subscription, name: "A", readAtMs: NOW - 120_000 },
+        { ...none, name: "B", noReading: "no-limit-published" },
+        {
+          ...none,
+          name: "C",
+          provider: "anthropic",
+          noReading: "not-permitted",
+        },
+        { ...none, name: "D", noReading: "a-later-code" },
+      ],
+    },
+  });
+  try {
+    await view.settled();
+    const rows = [
+      ...view.fleet.root.querySelectorAll<HTMLElement>(".account-budget"),
+    ].map((row) => ({
+      row: row.querySelector("summary")?.textContent ?? "",
+      all: row.textContent ?? "",
+    }));
+    expect(rows[0]?.row).toContain("2m old");
+    expect(rows[0]?.all).toContain("Read 2m ago.");
+    expect(rows[1]?.row).toContain("No limit to show");
+    expect(rows[1]?.all).toContain("A flat plan");
+    expect(rows[2]?.row).toContain("Can’t be read");
+    expect(rows[2]?.all).toContain("full sign-in");
+    expect(rows[3]?.row).toContain("Not reported");
+    for (const { all } of rows.slice(1)) expect(all).not.toMatch(/unknown/i);
+  } finally {
+    view.fleet.dispose();
+  }
+});
+
 test("viewers without fleet scope see only when work waits for capacity", async () => {
   const view = setup({
     fleetScope: "none",

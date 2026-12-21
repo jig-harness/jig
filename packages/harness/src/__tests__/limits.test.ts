@@ -73,11 +73,11 @@ test("Claude limits reuses the recorded subscription windows without running a m
 });
 
 test.each([
-  ["a refused credential", 403, token],
-  ["an unreadable answer", 200, token],
+  ["a refused credential", 403, token, "not-permitted"],
+  ["an unreadable answer", 200, token, undefined],
 ])(
   "Claude limits is unknown on %s and omits the sign-in",
-  async (_label, status, body) => {
+  async (_label, status, body, cause) => {
     let requests = 0;
     const fetchImpl = Object.assign(
       async () => {
@@ -97,6 +97,7 @@ test.each([
         resetsAtMs: null,
         windows: [],
       });
+      expect(JSON.parse(line).cause).toBe(cause);
       expect(line).not.toContain(token);
     } finally {
       rmSync(dir, { recursive: true, force: true });

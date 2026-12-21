@@ -2063,6 +2063,22 @@
       "schemaRef": "host.schema.json#/$defs/workOfferedEvent",
       "expect": "accept",
       "description": "The follow-up of a taken-over pull request that has no issue behind it"
+    },
+    {
+      "path": "accepted/host-status-no-reading.json",
+      "schemaRef": "host.schema.json#/$defs/hostStatusRequest",
+      "expect": "accept",
+      "description": "A host says why an account has no reading"
+    },
+    {
+      "path": "rejected/host-status-no-reading-invalid.json",
+      "schemaRef": "host.schema.json#/$defs/hostStatusRequest",
+      "expect": "reject",
+      "description": "Rejects a reason that is a sentence instead of a code",
+      "expectedKeywords": [
+        "pattern"
+      ],
+      "expectedInstancePath": "/payload/accountBudgets/1/noReading"
     }
   ]
 }

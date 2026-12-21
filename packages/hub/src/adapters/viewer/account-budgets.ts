@@ -34,6 +34,10 @@ function activeAccount(account: AccountBudget, nowMs: number): AccountBudget {
     ...account,
     readAtMs: hasActive ? account.readAtMs : null,
     windows,
+    // The windows it read have reset since, so there is nothing new to show yet.
+    ...(account.readAtMs !== null && !hasActive
+      ? { noReading: "not-read-yet" }
+      : {}),
   };
 }
 

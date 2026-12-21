@@ -21,6 +21,8 @@ const providers: Record<Runner["kind"], AccountBudgetProvider> = {
   antigravity: "google",
   opencode: "opencode",
 };
+/** Those whose limits can be read before a launch. */
+const publishers = new Set<AccountBudgetProvider>(["anthropic", "openai"]);
 const windowNames = ["short", "weekly"] as const;
 type WindowName = (typeof windowNames)[number];
 
@@ -43,6 +45,35 @@ export interface AccountBudgetsOptions {
   readonly unitSignIn?: Readonly<Record<string, string>>;
   readonly log?: (event: string, details?: object) => void;
 }
+
+/** Why an account has no reading. A dashboard says each in words, and one it
+ * does not know as "not reported". */
+export type NoReading =
+  | "no-limit-published"
+  | "not-permitted"
+  | "sign-in-ended"
+  | "read-failed"
+  | "not-read-yet";
+
+/** The provider behind a gateway's address, when it is a known one. */
+function gatewayProvider(baseUrl: string): AccountBudgetProvider {
+  const { hostname } = new URL(baseUrl);
+  const isAt = (domain: string) =>
+    hostname === domain || hostname.endsWith(`.${domain}`);
+  if (isAt("openscale.so")) return "openscale";
+  if (isAt("melious.ai")) return "melious";
+  return isAt("opencode.ai") ? "opencode" : "other";
+}
+
+/** Whether the runner's program or provider can say how much is used. */
+export const publishesLimit = (runner: Runner) =>
+  canTrackBudget(runner) && publishers.has(providers[runner.kind]);
+
+/** A failed sign-in says more than that there is no limit to show. */
+const reasonFor = (runner: Runner, why: NoReading): NoReading =>
+  publishesLimit(runner) || why === "sign-in-ended"
+    ? why
+    : "no-limit-published";
 
 export function canTrackBudget(runner: Runner): boolean {
   return (
@@ -236,6 +267,7 @@ function budgetFor(
   index: number,
   read: StoredRead | undefined,
   limitUntilMs: number | null,
+  noReading: NoReading,
   nowMs: number,
 ): AccountBudget {
   const { account, kind, baseUrl, reserve } = runner;
@@ -248,11 +280,14 @@ function budgetFor(
     : `Account ${index + 1}`;
   return {
     name: account?.name ?? safeRunnerName,
-    provider: account?.provider ?? (baseUrl ? "other" : providers[kind]),
+    provider:
+      account?.provider ??
+      (baseUrl ? gatewayProvider(baseUrl) : providers[kind]),
     shared: account?.shared ?? false,
     readAtMs: active.length > 0 && read ? read.atMs : null,
     windows: formatWindows(active, reserve),
     limitUntilMs,
+    ...(active.length === 0 ? { noReading } : {}),
   };
 }
 
@@ -325,6 +360,7 @@ export function accountBudgets(
 
     report(
       whenLimited: (runner: Runner) => number | null,
+      whyUnread: (runner: Runner) => NoReading,
       nowMs: number,
     ): AccountBudget[] {
       return runners.map((runner, index) =>
@@ -333,6 +369,7 @@ export function accountBudgets(
           index,
           canTrackBudget(runner) ? reads.get(keyOf(runner)) : undefined,
           whenLimited(runner),
+          reasonFor(runner, whyUnread(runner)),
           nowMs,
         ),
       );

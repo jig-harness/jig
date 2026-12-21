@@ -5,12 +5,18 @@ import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { HostClock } from "@jig/protocol/hub-client";
-import { accountBudgets, canTrackBudget } from "./account-budgets.ts";
+import {
+  accountBudgets,
+  canTrackBudget,
+  type NoReading,
+  publishesLimit,
+} from "./account-budgets.ts";
 import type { HostConfig, Runner } from "./config.ts";
 import type { Answer } from "./harness.ts";
 import { ProgramFailed, runTool, ToolFailed } from "./process.ts";
 import {
   accountDigest,
+  activeWindows,
   DEFAULT_LIMIT_MS,
   type Look,
   outsideLimit,
@@ -396,6 +402,27 @@ export function openRunners(options: RunnersOptions) {
   }
 
   const measuredAt = new Map<string, number>();
+  /** The accounts whose last read brought nothing, and the sign-in it used. */
+  const unanswered = new Map<string, { why: NoReading; stamp: string }>();
+  function whyUnread(runner: Runner): NoReading {
+    if (skips.get(runner)?.why === "sign-in") return "sign-in-ended";
+    return unanswered.get(keyOf(runner))?.why ?? "not-read-yet";
+  }
+
+  /** Why a read brought nothing, or undefined when it brought windows. */
+  function noReadingOf(
+    { quotaSource }: Runner,
+    seen: Look | undefined,
+  ): NoReading | undefined {
+    if (quotaSource && !quotaSignIn(quotaSource, clock.now()))
+      return "sign-in-ended";
+    if (seen?.cause === "not-permitted") return "not-permitted";
+    if (seen?.state === "credential-revoked") return "sign-in-ended";
+    return activeWindows(seen?.windows, clock.now()).length > 0
+      ? undefined
+      : "read-failed";
+  }
+
   async function measure(runner: Runner, env: Env, signal: AbortSignal) {
     const atMs = clock.now();
     measuredAt.set(keyOf(runner), atMs);
@@ -403,6 +430,13 @@ export function openRunners(options: RunnersOptions) {
     const seen = await seeLimits(runner, env, signal);
     if (seen?.readAtMs !== undefined)
       budgets.remember(runner, seen, seen.readAtMs);
+    const why = signal.aborted ? undefined : noReadingOf(runner, seen);
+    if (why)
+      unanswered.set(keyOf(runner), {
+        why,
+        stamp: stampOf(runner, unitSignIn),
+      });
+    else unanswered.delete(keyOf(runner));
     return seen;
   }
 
@@ -416,9 +450,19 @@ export function openRunners(options: RunnersOptions) {
     }
   }
 
-  const canRefreshBudget = (runner: Runner) =>
-    canTrackBudget(runner) &&
-    (Boolean(runner.quotaSource) || isCodexRunner(runner.kind));
+  /** Whether to read the account when nothing starts on it. A sign-in that may
+   * not read its usage is asked once, and again when its file changes. */
+  function canRefreshBudget(runner: Runner): boolean {
+    if (!canTrackBudget(runner)) return false;
+    if (runner.quotaSource || isCodexRunner(runner.kind)) return true;
+    const last = unanswered.get(keyOf(runner));
+    return (
+      publishesLimit(runner) &&
+      runner.signIn !== undefined &&
+      (last?.why !== "not-permitted" ||
+        last.stamp !== stampOf(runner, unitSignIn))
+    );
+  }
 
   function isIdleReadDue(runner: Runner, key: string, nowMs: number): boolean {
     const last =
@@ -436,7 +480,7 @@ export function openRunners(options: RunnersOptions) {
   }
 
   return {
-    accountBudgets: () => budgets.report(limitedUntil, clock.now()),
+    accountBudgets: () => budgets.report(limitedUntil, whyUnread, clock.now()),
 
     /** A future reset only when every candidate is stopped by an account limit. */
     capacityUntil(candidates: readonly Runner[]): number | undefined {

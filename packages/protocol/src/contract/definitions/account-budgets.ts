@@ -1,6 +1,6 @@
 // Scope: account readings shared by host reports and viewer health.
 import { Type } from "typebox";
-import { OneOf } from "../portable.ts";
+import { BoundedCode, OneOf } from "../portable.ts";
 
 const percent = Type.Number({ minimum: 0, maximum: 100 });
 
@@ -40,6 +40,8 @@ export const accountBudgetDefinitions = {
         maxItems: 2,
       }),
       readAtMs: Type.Ref("#/$defs/nullableEpochMs"),
+      /** Why there is no reading, when the host knows. */
+      noReading: Type.Optional(BoundedCode),
       limitUntilMs: Type.Ref("#/$defs/nullableEpochMs"),
     },
     { additionalProperties: false },
