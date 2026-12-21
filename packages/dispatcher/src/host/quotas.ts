@@ -3,6 +3,7 @@
 import { createHash } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { errnoCode, swallow } from "../../../../plugin/shared/errors.ts";
 import { readPrivate, writePrivate } from "../private-file.ts";
 import type { HostConfig, QuotaWindow, Runner } from "./config.ts";
 import { holdAlone } from "./process.ts";
@@ -50,7 +51,12 @@ export function quotaSignIn(profile: string): string | undefined {
     return typeof oauth.accessToken === "string"
       ? oauth.accessToken
       : undefined;
-  } catch {
+  } catch (error) {
+    // Parser errors can include the credential file's contents.
+    swallow(
+      errnoCode(error) ?? "unreadable credential",
+      "Claude quota sign-in unavailable",
+    );
     return undefined;
   }
 }
@@ -152,7 +158,8 @@ function recorded(file: string): number | undefined {
 export function outsideLimit(config: ReportsConfig, runner: Runner) {
   try {
     return recorded(reportFile(config, runner));
-  } catch {
+  } catch (error) {
+    swallow(error, "Outside limit report unavailable");
     return undefined;
   }
 }
