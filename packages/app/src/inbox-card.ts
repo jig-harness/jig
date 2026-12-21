@@ -41,7 +41,7 @@ export function inboxRank({ category, inboxId }: ViewerInboxItem): number {
     case "review-ready":
       return inboxId.startsWith("pull-review:") ? 4 : 1;
     case "budget-exhausted":
-      return inboxId.startsWith("round:") || inboxId.startsWith("followup:")
+      return inboxId.startsWith("round:") || inboxId.startsWith("followup")
         ? 2
         : 5;
     case "merge-ready":
@@ -79,7 +79,7 @@ function escalatedKind(inboxId: string, summary: string): string {
 
 function exhaustedKind(inboxId: string): string {
   if (inboxId.startsWith("round:")) return "Repair handed off";
-  return inboxId.startsWith("followup:")
+  return inboxId.startsWith("followup")
     ? "Follow-up handed off"
     : "Attempts spent";
 }
@@ -142,6 +142,8 @@ export function guidanceOf({
     case "budget-exhausted":
       if (inboxId.startsWith("round:"))
         return "Automatic repair rounds stopped for this pull request. Open it in Work to inspect the latest rounds and take over.";
+      if (inboxId.startsWith("followup-manual:"))
+        return "The follow-up needs a person to check what happened. Open it in Work to review the evidence.";
       if (inboxId.startsWith("followup:"))
         return "Automatic follow-up retries are exhausted. Grant another retry here or open in Work to inspect what failed.";
       return "No automatic attempts remain for this item. Grant a retry here or open in Work to review what happened.";

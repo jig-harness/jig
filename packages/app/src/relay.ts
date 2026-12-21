@@ -377,6 +377,7 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
       listed,
       ready,
       decisions: waiting.open,
+      decisionsPartial: Boolean(view?.health.degradedSources.length),
       capacityWaiting:
         phase === "live" && (view?.health.capacityWaitUntilMs ?? 0) > state.now,
       hostSilent: phase === "live" && !!view?.health.hosts?.some(isSilent),

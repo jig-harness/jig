@@ -8,7 +8,7 @@ import type { EffectTarget, ViewerInboxItem } from "@jig/protocol/contract";
 import type { ViewerAccess } from "../../core/viewer/ports.ts";
 import type { RecoveredHubStorage, WorkItem } from "../../storage/index.ts";
 import { inboxSubjectId, retryInboxId } from "../../storage/work-id.ts";
-import { awaitsApproval, isPublished } from "./attempt-facts.ts";
+import { awaitsApproval, isFollowup, isPublished } from "./attempt-facts.ts";
 import {
   inConflict,
   isLiveAttempt,
@@ -186,7 +186,9 @@ function followupEntry(work: WorkItem, repoId: string): RankedItem | undefined {
   if (work.item.kind !== "pull" || work.settled?.followup !== "person")
     return undefined;
   const attemptNo = work.attempt?.number ?? 0;
-  const inboxId = retryInboxId(work.workId, attemptNo);
+  const inboxId = isFollowup(work)
+    ? retryInboxId(work.workId, attemptNo)
+    : inboxSubjectId("followup-manual", work.workId);
   return {
     rank: 2,
     item: {

@@ -602,7 +602,7 @@ test("follow-up handed to a person on a merged PR appears even though PR is clos
     }),
   ]);
   const followupInboxId = snap.inbox[0]?.inboxId;
-  assert(followupInboxId);
+  assert(followupInboxId?.startsWith("followup-manual:"));
 
   // Confirm earlier line followed up -> leaves via inboxRemovals.
   scratch.advance(1000);

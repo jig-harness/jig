@@ -32,6 +32,7 @@ export interface FrameState {
   readonly listed: boolean;
   readonly ready: number;
   readonly decisions: number;
+  readonly decisionsPartial?: boolean;
   readonly capacityWaiting?: boolean;
   /** A host the viewer may see stopped calling the Hub. */
   readonly hostSilent?: boolean;
@@ -121,11 +122,16 @@ export class Frame {
         continue;
       }
       const [number, words] = waiting[name] ?? [0, ""];
-      const said = number ? `${number}${words}` : "";
+      const partial = name === "inbox" && state.decisionsPartial;
+      const label = partial ? `${number}+` : String(number);
+      const description = partial
+        ? " items shown. Some waiting items may be missing."
+        : words;
+      const said = number ? label + description : "";
       count.hidden = !said;
       if (count.textContent !== said)
         // The words are for those who do not see where the number stands.
-        count.replaceChildren(String(number), h("span", "sr-only", words));
+        count.replaceChildren(label, h("span", "sr-only", description));
     }
     this.#linkLists(shown, workId);
     this.find.hidden = listed;

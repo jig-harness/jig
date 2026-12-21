@@ -45,6 +45,12 @@ const TRUNCATED_NOTICE =
 const UNCONFIRMED_NOTICE =
   "Saved on this device. Waiting for the Hub to confirm whether this item still waits for you.";
 
+type RetryRead = {
+  key: string;
+  controller: AbortController;
+  row?: ViewerRowUpdate;
+};
+
 type Group = {
   readonly id: "answers" | "actions" | "outcomes";
   readonly title: string;
@@ -180,6 +186,8 @@ export class InboxView {
   readonly root = h("section", "list-column inbox-list");
   readonly detail = h("aside", "work-detail");
   readonly #writes: PersonalWrites;
+  readonly #viewer: LiveViewer | undefined;
+  #retryRead: RetryRead | undefined;
   readonly #send: SendPanel;
   readonly #publication: PublicationReview | undefined;
   readonly #actions: HubActions | undefined;
@@ -204,6 +212,7 @@ export class InboxView {
     this.#state = state;
     this.#scopeEpoch = state.scopeEpoch;
     this.#writes = writes;
+    this.#viewer = viewer;
     this.#send = new SendPanel(writes);
     this.#publication = viewer ? new PublicationReview(viewer) : undefined;
     this.#actions = viewer ? new HubActions(viewer) : undefined;
@@ -285,6 +294,7 @@ export class InboxView {
     this.#send.cancel();
     this.#publication?.dispose();
     this.#actions?.dispose();
+    this.#retryRead?.controller.abort();
   }
 
   #originOf({ workId }: ViewerInboxItem): Origin {
@@ -386,9 +396,41 @@ export class InboxView {
     );
     this.#actions?.update(
       this.#state,
-      isExhausted ? this.#state.view?.rows.get(item.workId) : undefined,
+      this.#retryRow(isExhausted ? item : undefined),
       isExhausted ? item.inboxId : undefined,
     );
+  }
+
+  /** A closed follow-up can have an Inbox card without an open Work row. */
+  #retryRow(item: ViewerInboxItem | undefined): ViewerRowUpdate | undefined {
+    const { view, phase, authority, scopeEpoch } = this.#state;
+    const row = item && view?.rows.get(item.workId);
+    const viewer = this.#viewer;
+    const key =
+      item &&
+      !row &&
+      viewer &&
+      phase === "live" &&
+      authority?.capabilities.includes("work.operate")
+        ? JSON.stringify([scopeEpoch, item.inboxId, item.createdAtMs])
+        : undefined;
+    if (this.#retryRead?.key === key) return row ?? this.#retryRead?.row;
+    this.#retryRead?.controller.abort();
+    this.#retryRead = undefined;
+    if (key && item && viewer) {
+      const read: RetryRead = { key, controller: new AbortController() };
+      this.#retryRead = read;
+      const { signal } = read.controller;
+      void viewer
+        .show(item.workId, signal)
+        .then(({ row: current }) => {
+          if (signal.aborted) return;
+          read.row = current;
+          this.#actions?.update(this.#state, current, item.inboxId);
+        })
+        .catch(() => undefined);
+    }
+    return row;
   }
 
   #cardBody(item: ViewerInboxItem, kept: boolean): HTMLElement[] {

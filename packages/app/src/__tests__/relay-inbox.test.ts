@@ -35,6 +35,13 @@ const exhaustedRow: ViewerRowUpdate = {
   updatedAtMs: NOW - 120_000,
 };
 
+const followupItem: ViewerInboxItem = {
+  ...exhaustedItem,
+  inboxId: "followup:pull:github.com:1001:24:3",
+  workId: "pull:github.com:1001:24",
+  summary: "Follow-up needs a person: PR #24 · Check the rollout",
+};
+
 function mockViewer(initial: LiveState) {
   let current = initial;
   const listeners = new Set<(state: LiveState) => void>();
@@ -64,6 +71,14 @@ function mockViewer(initial: LiveState) {
       listeners.clear();
     },
     forgetDevice: async () => undefined,
+    show: async () => ({
+      row: {
+        ...exhaustedRow,
+        workId: followupItem.workId,
+        state: "merged",
+        evidenceRevision: 12,
+      },
+    }),
     publication: async () => ({
       preview: { ...content, digest },
       attempt: 1,
@@ -95,6 +110,7 @@ test("Relay hides Inbox tab count and card actions for kept unconfirmed items, t
     inbox: new Map([
       [pubItem.inboxId, pubItem],
       [exhaustedItem.inboxId, exhaustedItem],
+      [followupItem.inboxId, followupItem],
     ]),
   };
   const { viewer, set, sent } = mockViewer({
@@ -130,7 +146,7 @@ test("Relay hides Inbox tab count and card actions for kept unconfirmed items, t
 
     // Once the Hub confirms the view, tab shows 2 and direct Publish control mounts inside Inbox.
     set({ kept: false, current: true, phase: "live", dataVersion: 2 });
-    expect(inboxTab()?.textContent).toContain("2");
+    expect(inboxTab()?.textContent).toContain("3");
     expect(root.querySelector(".work-detail .inbox-stage")?.textContent).toBe(
       "Waiting",
     );
@@ -179,6 +195,36 @@ test("Relay hides Inbox tab count and card actions for kept unconfirmed items, t
       "work.retry",
       expect.objectContaining({ expectedInboxId: exhaustedItem.inboxId }),
     ]);
+
+    location.hash = `#inbox/${encodeURIComponent(followupItem.inboxId)}`;
+    window.dispatchEvent(new Event("hashchange"));
+    const followupButton = (label: string) =>
+      [
+        ...root.querySelectorAll<HTMLButtonElement>(
+          ".work-detail .quick-actions button",
+        ),
+      ].find(
+        (button) => button.textContent === label && !button.closest("[hidden]"),
+      );
+    await until(() => followupButton("Retry follow-up") !== undefined);
+    followupButton("Retry follow-up")?.click();
+    followupButton("Retry it")?.click();
+    await until(() => sent.length === 3);
+    expect(sent[2]).toEqual([
+      "work.retry",
+      expect.objectContaining({
+        workId: followupItem.workId,
+        expectedEvidenceRevision: 12,
+        expectedInboxId: followupItem.inboxId,
+      }),
+    ]);
+    set({
+      view: {
+        ...view,
+        health: { ...view.health, degradedSources: ["inbox:truncated"] },
+      },
+    });
+    expect(inboxTab()?.textContent).toContain("3+");
   } finally {
     unmount();
     root.remove();
