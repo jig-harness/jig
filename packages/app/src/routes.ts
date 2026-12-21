@@ -4,6 +4,7 @@ const SECTIONS = [
   "epic",
   "health",
   "inbox",
+  "queue",
   "account",
 ] as const;
 export type Section = (typeof SECTIONS)[number];
