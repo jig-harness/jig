@@ -7,6 +7,8 @@ const mode = Type.Enum(["app", "publisher"], { type: "string" });
 const requestId = common("subjectId");
 const reservation = common("hex128");
 const evidence = common("sha256Digest");
+/** Open-ended, so that a page that knows fewer reasons still reads the rest. */
+const waitReason = Type.String({ pattern: "^[a-z][a-z0-9-]{0,63}$" });
 const target = Type.Object(
   {
     actionKind: Type.Literal("merge.send"),
@@ -71,6 +73,12 @@ export const effectsMergeSend = {
           closed,
         ),
         Type.Object({ step: Type.Literal("access-ended"), requestId }, closed),
+        // Why the host leaves an offered merge waiting. An older Hub refuses
+        // the step and the page says only that the merge is in line.
+        Type.Object(
+          { step: Type.Literal("waiting"), requestId, reason: waitReason },
+          closed,
+        ),
         Type.Object(
           {
             step: Type.Literal("settle"),

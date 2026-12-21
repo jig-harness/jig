@@ -1180,6 +1180,17 @@ because the setting has another value or names one that GitHub does not allow,
 nothing is sent, the request keeps waiting until it expires, and the
 dispatcher's log says `merge-waiting` with the reason.
 
+A dispatcher that leaves an offered merge waiting tells the Hub why with the
+`waiting` step, once for each new reason, and the Merge page names the reason
+and what a person can do. The reason stays until the merge goes on. The Hub,
+the page and the dispatchers can be updated in any order: until all have it,
+the page says In line.
+
+Each press stays valid until its turn. When an earlier merge moves the base
+branch, a waiting press is pinned to the new base and judged again there: its
+head unchanged, checks green, review current and no hold. Until then it is not
+offered. A new head, another base branch or a hold still end it.
+
 GitHub's write pins the head. The publisher checks the base just before the
 write and checks the parents on read-back: the base and the head of a merge
 commit, the base alone of a squash. If the base moves between the read

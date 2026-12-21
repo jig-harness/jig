@@ -245,7 +245,11 @@ export async function configuredPublisher(
   expect(await signed({ ...publisherPoll, isolated: false })).toMatchObject({
     status: 200,
   });
-  const headers = { ...(await browser(hub)), ...DESKTOP };
+  const headers = {
+    ...(await browser(hub)),
+    ...DESKTOP,
+    "x-jig-merge-wait-reason": "1",
+  };
   expect(await firstControl(hub, headers)).toMatchObject({ button: "none" });
   expect(await signed(publisherPoll)).toMatchObject({
     status: 200,

@@ -49,8 +49,38 @@ type Inspection =
       readonly title?: string;
     }
   | { readonly kind: "access-ended" }
-  /** `reason` says in plain words why no merge method can be used. */
-  | { readonly kind: "waiting"; readonly reason?: string };
+  /** `code` names why the merge waits for the Hub and the page; `reason` says
+   * in plain words why no merge method can be used. */
+  | {
+      readonly kind: "waiting";
+      readonly code: MergeWaitCode;
+      readonly reason?: string;
+    };
+
+/** Why a publisher leaves a merge waiting. The dashboard has a sentence for
+ * each; it names the host for a code it does not know. */
+type MergeWaitCode =
+  | "github-unread"
+  | "permission-unread"
+  | "rules-unread"
+  | "not-open"
+  | "draft"
+  | "conflict"
+  | "github-computing"
+  | "rules-blocked"
+  | "moved"
+  | "threads-open"
+  | "hold-label"
+  | "method-unreadable"
+  | "methods-unknown"
+  | "method-not-allowed"
+  | "no-method";
+
+const waiting = (code: MergeWaitCode, reason?: string): Inspection => ({
+  kind: "waiting",
+  code,
+  ...(reason === undefined ? {} : { reason }),
+});
 
 const record = (value: unknown): Json =>
   typeof value === "object" && value !== null && !Array.isArray(value)
@@ -138,26 +168,27 @@ function cleanPull(
   identity: Github["identity"],
 ) {
   const envelope = record(body);
-  if (envelope.errors !== undefined) return undefined;
+  if (envelope.errors !== undefined) return "github-unread";
   const repo = record(record(envelope.data).repository);
+  const pull = record(repo.pullRequest);
   if (
     String(repo.databaseId) !== target.repositoryId ||
-    String(repo.nameWithOwner).toLowerCase() !== target.repo
+    String(repo.nameWithOwner).toLowerCase() !== target.repo ||
+    pull.number !== target.prNumber
   )
-    return undefined;
-  const pull = record(repo.pullRequest);
-  const base = record(pull.baseRef);
+    return "github-unread";
+  if (pull.state !== "OPEN") return "not-open";
+  if (pull.isDraft !== false) return "draft";
   if (
-    pull.number !== target.prNumber ||
-    pull.state !== "OPEN" ||
-    pull.isDraft !== false ||
-    pull.mergeable !== "MERGEABLE" ||
-    !mergeStateAllowed(pull.mergeStateStatus, identity) ||
     pull.headRefOid !== target.headSha ||
     pull.baseRefName !== target.baseRef ||
-    record(base.target).oid !== target.baseSha
+    record(record(pull.baseRef).target).oid !== target.baseSha
   )
-    return undefined;
+    return "moved";
+  if (pull.mergeable === "CONFLICTING") return "conflict";
+  if (pull.mergeable !== "MERGEABLE") return "github-computing";
+  if (!mergeStateAllowed(pull.mergeStateStatus, identity))
+    return "rules-blocked";
   return pull;
 }
 
@@ -260,9 +291,10 @@ function chooseMethod(
   configured: ReturnType<typeof configuredMethod>,
 ):
   | { readonly method: MergeMethod; readonly allowed: AllowedMethods }
-  | { readonly reason: string } {
+  | { readonly code: MergeWaitCode; readonly reason: string } {
   if (!configured.ok)
     return {
+      code: "method-unreadable",
       reason: `Nothing was merged: ${METHOD} is not merge or squash, or the file cannot be read`,
     };
   if (
@@ -270,6 +302,7 @@ function chooseMethod(
     typeof repo.squashMergeAllowed !== "boolean"
   )
     return {
+      code: "methods-unknown",
       reason:
         "Nothing was merged: GitHub did not say which merge methods the repository allows",
     };
@@ -280,6 +313,7 @@ function chooseMethod(
   const wanted = configured.method ?? (allowed.merge ? "merge" : "squash");
   if (allowed[wanted]) return { method: wanted, allowed };
   return {
+    code: configured.method ? "method-not-allowed" : "no-method",
     reason: configured.method
       ? `Nothing was merged: ${METHOD} asks for ${wanted}, which the repository or a branch rule does not allow`
       : "Nothing was merged: the repository and its branch rules allow neither a merge commit nor a squash",
@@ -293,7 +327,7 @@ function readyInspection(
   ruleset: AllowedMethods,
 ): Inspection {
   const pull = cleanPull(value, target, identity);
-  if (!pull) return { kind: "waiting" };
+  if (typeof pull === "string") return waiting(pull);
   const repo = record(record(record(value).data).repository);
   const head = record(record(pull.headRef).target);
   const baseTarget = record(record(pull.baseRef).target);
@@ -304,19 +338,23 @@ function readyInspection(
       ? []
       : nodes(record(head.statusCheckRollup).contexts);
   const chosen = chooseMethod(repo, ruleset, configuredMethod(baseTarget));
+  if (head.oid !== target.headSha) return waiting("moved");
   if (
-    head.oid !== target.headSha ||
     !threads ||
     !labels ||
     !checks ||
-    threads.length !== record(pull.reviewThreads).totalCount ||
-    threads.some((item) => record(item).isResolved !== true) ||
+    threads.length !== record(pull.reviewThreads).totalCount
+  )
+    return waiting("github-unread");
+  if (threads.some((item) => record(item).isResolved !== true))
+    return waiting("threads-open");
+  if (
     labels.some((label) =>
       DEFAULT_HOLD_LABELS.includes(String(record(label).name)),
     )
   )
-    return { kind: "waiting" };
-  if ("reason" in chosen) return { kind: "waiting", reason: chosen.reason };
+    return waiting("hold-label");
+  if ("reason" in chosen) return waiting(chosen.code, chosen.reason);
   const title =
     typeof pull.title === "string"
       ? pull.title.replace(/\s+/g, " ").trim()
@@ -565,7 +603,7 @@ export function mergeGithub(options: Github) {
         undefined,
         signal,
       );
-      if (access.status !== 200) return { kind: "waiting" };
+      if (access.status !== 200) return waiting("permission-unread");
       const permission = record(access.body).permission;
       if (
         permission === "read" ||
@@ -574,12 +612,12 @@ export function mergeGithub(options: Github) {
       )
         return { kind: "access-ended" };
       if (!["write", "maintain", "admin"].includes(String(permission)))
-        return { kind: "waiting" };
+        return waiting("permission-unread");
       const ruleset =
         options.identity === "app"
           ? await appGuards(options, request, target, signal)
           : await publisherRules(request, repo, target.baseRef, signal);
-      if (!ruleset) return { kind: "waiting" };
+      if (!ruleset) return waiting("rules-unread");
       const [owner, name] = target.repo.split("/");
       const graphql = options.api.endsWith("/api/v3")
         ? options.api.replace(/\/v3$/, "/graphql")
@@ -595,7 +633,7 @@ export function mergeGithub(options: Github) {
       );
       return answer.status === 200
         ? readyInspection(answer.body, target, options.identity, ruleset)
-        : { kind: "waiting" };
+        : waiting("github-unread");
     },
 
     async send(
