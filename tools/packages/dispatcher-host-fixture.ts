@@ -105,13 +105,17 @@ async function buildProgram(directory: string) {
   writeFileSync(join(directory, "package.json"), '{"type":"module"}');
 }
 
-function createClone(at: string, files: Readonly<Record<string, string>>) {
+function createClone(
+  at: string,
+  files: Readonly<Record<string, string>>,
+  repo: string,
+) {
   mkdirSync(at);
   const run = (...args: string[]) => git(at, args).trim();
   run("init", "-q");
   run("config", "user.name", "Jig");
   run("config", "user.email", "jig@example");
-  run("remote", "add", "origin", `https://${FORGE_HOST}/${REPO}.git`);
+  run("remote", "add", "origin", `https://${FORGE_HOST}/${repo}.git`);
   writeFileSync(join(at, "README.md"), "The app.\n");
   for (const [name, text] of Object.entries(files)) {
     mkdirSync(dirname(join(at, name)), { recursive: true });
@@ -204,16 +208,21 @@ export async function openExecutionHost(
   ) => ReturnType<
     NonNullable<NonNullable<Parameters<typeof openHub>[2]>["rollout"]>
   >,
-  options: { fleet?: FleetFixture; totalSlots?: number } = {},
+  options: {
+    fleet?: FleetFixture;
+    totalSlots?: number;
+    liveRepo?: string;
+  } = {},
 ) {
-  const { fleet, totalSlots } = options;
+  const { fleet, totalSlots, liveRepo } = options;
+  const repo = liveRepo ?? REPO;
   const scratch = enrollmentScratch({ realTime: true });
   const at = (...parts: string[]) => join(scratch.directory, ...parts);
   const home = await installInto(suite, `host-${name}`);
   expectSpawnExit(home.ran, 0, "jig install");
   const program = at("program");
   await buildProgram(program);
-  const baseSha = createClone(at("clone"), files);
+  const baseSha = createClone(at("clone"), files, repo);
 
   const targetOf = (item: number) => ({
     targetKind: "pickup" as const,
@@ -233,24 +242,28 @@ export async function openExecutionHost(
     fleet?.hub ??
     (await openHub(scratch, "hub", {
       hostPackage,
-      offeredTarget: (offerId) => targets.get(offerId),
-      feed: (input) => {
-        const { principal } = input;
-        const found =
-          principal.kind === "host"
-            ? hub.hub.findCredential(principal.credentialId)
-            : undefined;
-        const id = found?.enrollment.hostId;
-        if (id) hub.hub.feedAsked(id);
-        return ((id && feeds.get(id)) || feed.handler)(input);
-      },
+      ...(liveRepo
+        ? {}
+        : {
+            offeredTarget: (offerId) => targets.get(offerId),
+            feed: (input: Parameters<HubHandler>[0]) => {
+              const { principal } = input;
+              const found =
+                principal.kind === "host"
+                  ? hub.hub.findCredential(principal.credentialId)
+                  : undefined;
+              const id = found?.enrollment.hostId;
+              if (id) hub.hub.feedAsked(id);
+              return ((id && feeds.get(id)) || feed.handler)(input);
+            },
+          }),
       ...(rollout ? { rollout: () => rollout(`sha256:${hostPackage}`) } : {}),
     }));
   const host = openHost(scratch, hub, "host", hostPackage);
   const enrolled = await host.join({
     ...request,
     ...(totalSlots !== undefined
-      ? { scope: { repositories: [REPO], queues: ["default"] } }
+      ? { scope: { repositories: [repo], queues: ["default"] } }
       : {}),
     totalSlots: totalSlots ?? request.totalSlots,
   });
@@ -261,7 +274,7 @@ export async function openExecutionHost(
     state: "open",
     title: "Add it",
     body: "Why.",
-    repository_url: `https://api.${FORGE_HOST}/repos/${REPO}`,
+    repository_url: `https://api.${FORGE_HOST}/repos/${repo}`,
     labels: [{ name: "small" }],
   };
   const setIssue = (edit: object = {}, number = ITEM) =>
@@ -311,7 +324,7 @@ export async function openExecutionHost(
         packageDigest: harness.digest,
         ...edit,
       },
-      repositories: { [REPO]: at("clone") },
+      repositories: { [repo]: at("clone") },
       ...(runners
         ? {
             ...runners,
@@ -407,6 +420,7 @@ export async function openExecutionHost(
       openExecutionHost(suite, name, files, undefined, {
         fleet: { hub, feeds, rememberTarget, offerWork },
         totalSlots,
+        ...(liveRepo ? { liveRepo } : {}),
       }),
     baseSha,
     setIssue,
@@ -473,7 +487,7 @@ export async function openExecutionHost(
       const offer: Omit<Offer, "streamSeq"> = {
         offerId,
         workId: workIdOf(item),
-        repo: REPO,
+        repo,
         actionKind: "pickup",
         target,
         evidenceRevision: evidence,

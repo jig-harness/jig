@@ -101,10 +101,15 @@ function chosenHost(
   storage: RecoveredHubStorage,
   repo: string,
   nowMs: number,
+  workId: string,
 ): StoredEnrollment {
-  const chosen = hostChoice(storage, nowMs).pick(repo);
+  const chosen = hostChoice(storage, nowMs).pick(repo, undefined, workId);
   if (chosen.host) return chosen.host;
-  throw new RefusedCommand(chosen.why, NO_HOST[chosen.why]);
+  throw new RefusedCommand(
+    chosen.why,
+    NO_HOST[chosen.why as NoHost] ??
+      `The last offer was declined (${chosen.why}).`,
+  );
 }
 
 /** What the operator does about a source that waits for them. */
@@ -180,7 +185,7 @@ export function createDispatch(options: DispatchOptions) {
     }
 
     checkFree();
-    const host = chosenHost(storage, repo, clock.wallMs());
+    const host = chosenHost(storage, repo, clock.wallMs(), workId);
     const signal = AbortSignal.timeout(READ_MS);
     const base = await source.reader.base(repository, signal);
 

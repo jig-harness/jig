@@ -271,7 +271,12 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
       ...blockersOf(work, nowMs),
     ];
     const reason = fitted(
-      reasonOf(work, nowMs, visibleHostIds, hostVisible),
+      work.lastDecline
+        ? [
+            `Last offer declined (${work.lastDecline}).`,
+            ...reasonOf(work, nowMs, visibleHostIds, hostVisible),
+          ]
+        : reasonOf(work, nowMs, visibleHostIds, hostVisible),
       lastSentence,
     );
     // A request to the Hub about this work names the revision it was judged at.

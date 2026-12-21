@@ -197,6 +197,7 @@ describe("Linear production hostAttempts integration", () => {
     );
     const taken = await attempts.take(offer);
     if (typeof taken === "string") throw new Error(taken);
+    if ("reason" in taken) throw new Error(taken.reason);
     await taken.ended;
     expect(issue.state.name).toBe("In Progress");
     expect(issue.assignee?.displayName).toBe(VIEWER_A.displayName);
@@ -436,6 +437,7 @@ describe("Linear production hostAttempts integration", () => {
     );
     const taken = await attempts.take(offer);
     if (typeof taken === "string") throw new Error(taken);
+    if ("reason" in taken) throw new Error(taken.reason);
     await taken.ended;
     expect(events).toContainEqual(
       expect.objectContaining({ event: "not-started" }),

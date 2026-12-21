@@ -446,6 +446,24 @@ authority after any binding change.
 - **Limits, Timeouts & Retries:** Body max 16 KiB; 2s deadline; safe idempotent retry
 - **Coded failure modes:** `invalid-request`, `signature-invalid`, `credential-revoked`, `outside-scope`, `stale-recovery-epoch`, `incarnation-fenced`, `not-found`, `recovery-paused`, `internal-defect`
 
+The waiting work keeps the latest decline reason visible. Re-offering does
+not spend a try. An eligible host has a current grant for the repository,
+has polled its feed as required, has room, and has no decline that still
+stands for this work. The Hub considers the next eligible host as soon as the
+decline is recorded, including for explicit dispatch, repair and follow-up.
+
+| Decline reason | When the host can receive the work again |
+| --- | --- |
+| `no-capacity` | It has room after an increase in usable slots or an attempt ends. |
+| `draining` | It reports that it resumed and has room. |
+| `account-wall` | The account constraint for this work clears after a reset or repaired sign-in. |
+| Other reasons | The work changes or the host starts a new process. |
+
+A status sample that merely repeats the earlier facts leaves the decline in
+force. A single host can leave work waiting too. A duplicate decline returns
+its original recorded time. A late decline for a claimed, expired or
+superseded offer leaves the work as it is.
+
 ## Boundary 5: Plugin, harness and worker
 
 All operations in Boundary 5 execute locally between the thin agent plugin,

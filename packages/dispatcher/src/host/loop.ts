@@ -4,6 +4,7 @@ import { join } from "node:path";
 // while attempts run, because that is how a stop arrives at once.
 import { HubRefusal } from "@jig/protocol/enrollment-failure";
 import { SettingsProblem } from "../publisher/settings.ts";
+import type { Decline } from "./attempt-refusal.ts";
 import { type HostPorts, hostAttempts, type Taken } from "./attempt.ts";
 import { type CancelReason, CLEANUP_MS } from "./harness.ts";
 import { isDisowned, mayAnswerLater, type ReleaseReason } from "./hub.ts";
@@ -184,12 +185,27 @@ export async function runHost(
     }
   }
 
-  function noteQuotaWait(offers: readonly Offer[]) {
-    if (config.isPaused() || seats.counts().activeAttempts >= config.limit)
-      return;
-    const untilMs = blockedUntil();
-    if (untilMs === undefined) return;
-    for (const { workId } of offers) status.place(workId, undefined, untilMs);
+  async function decline(offer: Offer, refusal: Decline) {
+    status.checkPause();
+    // These declines rely on the sample that describes the constraint.
+    if (["no-capacity", "draining", "account-wall"].includes(refusal.reason)) {
+      const sent = await Promise.race([
+        Promise.resolve(status.ended()).then(() => true),
+        pause(2_000, ending).then(() => false),
+      ]);
+      if (!sent) return "refused-for-now";
+    }
+    try {
+      return (await hub.decline(offer, refusal.reason, ending))
+        ? "refused"
+        : refusal.legacy;
+    } catch (error) {
+      if (ending.aborted) return "refused";
+      if (mayAnswerLater(error)) return "refused-for-now";
+      if (isDisowned(error)) throw error;
+      log("decline-refused", { workId: offer.workId, reason: String(error) });
+      return refusal.legacy;
+    }
   }
 
   async function takeFrom(offers: readonly Offer[]) {
@@ -197,14 +213,13 @@ export async function runHost(
     try {
       for (const offer of offers) {
         if (ending.aborted) break;
-        const free = seats.open();
-        if (free === "" || config.isPaused()) {
-          missed = {};
-          noteQuotaWait(offers.slice(offers.indexOf(offer)));
-          break;
-        }
-        const taken = await attempts.take(offer);
-        if (taken === "no-runner") missed ??= { unless: seats.open() };
+        const answer = await attempts.take(offer);
+        const taken =
+          typeof answer === "object" && "reason" in answer
+            ? await decline(offer, answer)
+            : answer;
+        if (taken === "no-runner")
+          missed ??= config.isPaused() ? {} : { unless: seats.open() };
         else if (taken === "refused-for-now") isRefusedForNow = true;
         else {
           considered.add(offer.offerId);
@@ -237,11 +252,8 @@ export async function runHost(
         : [],
     );
     if (fresh.length === 0) return;
-    if (canTake()) taking = takeFrom(fresh);
-    else {
-      missed = {};
-      noteQuotaWait(fresh);
-    }
+    if (!taking) taking = takeFrom(fresh);
+    else missed = {};
   }
 
   let nextRecovery = clock.now() + RECOVER_MS;

@@ -464,11 +464,7 @@ export function startPickups(
     source?.linear && source.linear.teams.length > 0
       ? source.linear.pickupLabel
       : undefined;
-  if (
-    source === undefined ||
-    (githubLabel === undefined && linearLabel === undefined)
-  )
-    return undefined;
+  if (!source) return undefined;
   const { evaluate } = createPickups({
     ...options,
     source,
@@ -477,7 +473,34 @@ export function startPickups(
   const stopping = new AbortController();
   const { signal } = stopping;
 
-  async function run(): Promise<void> {
+  async function reofferDispatches(from: IssueSource) {
+    for (const previous of storage.declinedDispatches()) {
+      const { repo, workId } = previous;
+      const repository = from.repositories.find(
+        (candidate) => repoName(candidate) === repo,
+      );
+      if (
+        !repository ||
+        !hostChoice(storage, clock.wallMs()).pick(repo, undefined, workId).host
+      )
+        continue;
+      const bound = await from.scope.check(
+        repositorySubject(from, repository),
+        true,
+      );
+      if (bound.kind !== "served") continue;
+      await offerToHost(options, { repo, workId }, (host, lifetimeMs) =>
+        storage.reofferDispatch({
+          ...host,
+          previous,
+          offerId: options.random(16).toString("hex"),
+          lifetimeMs,
+        }),
+      );
+    }
+  }
+
+  async function run(from: IssueSource): Promise<void> {
     let seen: number | undefined;
     let dueAtMs: number | null = null;
     while (!signal.aborted) {
@@ -489,7 +512,19 @@ export function startPickups(
         ) {
           // Read before the evaluation, so one made during it counts as new.
           seen = decisions;
-          dueAtMs = await evaluate(signal);
+          await reofferDispatches(from);
+          const due =
+            githubLabel === undefined && linearLabel === undefined
+              ? null
+              : await evaluate(signal);
+          // A feed request changes presence without recording a decision.
+          const retry = storage.declinedDispatches().length
+            ? clock.wallMs() + RETRY_MS
+            : null;
+          dueAtMs =
+            due === null || retry === null
+              ? (due ?? retry)
+              : Math.min(due, retry);
         }
       } catch {
         dueAtMs = clock.wallMs() + RETRY_MS;
@@ -499,7 +534,7 @@ export function startPickups(
     }
   }
 
-  const running = run();
+  const running = run(source);
   return {
     async [Symbol.asyncDispose]() {
       stopping.abort();

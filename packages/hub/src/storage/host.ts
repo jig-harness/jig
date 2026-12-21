@@ -67,6 +67,24 @@ function recordHostObservation<Result>(
   });
 }
 
+/** The active process's last accepted report, including work-specific walls. */
+export function latestHostSample(
+  db: Queries,
+  { hostId, boot }: Pick<CheckedHost, "hostId" | "boot">,
+) {
+  const row = first<{ details: string }>(
+    db,
+    sql`SELECT details FROM observation
+    WHERE p=${hostPartition(hostId)} AND source='host-status' AND event_id=${boot}
+    ORDER BY revision DESC LIMIT 1`,
+  );
+  return (
+    row &&
+    (parseStoredJson(row.details) as { payload: HostStatusRequest["payload"] })
+      .payload
+  );
+}
+
 /** A runner that its host passes over. */
 export interface SkippedRunner {
   readonly name: string;

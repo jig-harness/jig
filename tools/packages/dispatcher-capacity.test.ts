@@ -3,8 +3,13 @@
 // of them leaves the others alone.
 import { Database } from "bun:sqlite";
 import { rmSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { hostHub } from "../../packages/dispatcher/src/host/hub.ts";
+import { trackerPartition } from "../../packages/hub/src/storage/index.ts";
+import { createDispatch } from "../../packages/hub/src/program/dispatch.ts";
+import { takeTurns } from "../../packages/hub/src/program/issue-offers.ts";
+import { startPickups } from "../../packages/hub/src/program/pickups.ts";
 import { hostChoice } from "../../packages/hub/src/program/host-choice.ts";
 import { RequestRefusal } from "../../packages/hub/src/server/refusal.ts";
 import { isHostStatusRequest } from "../../packages/protocol/src/contract/entry.ts";
@@ -38,6 +43,14 @@ import {
   openHub,
   signedBy,
 } from "./hub-enrollment-fixture.ts";
+import { ISSUE } from "./hub-offers-fixture.ts";
+import {
+  baseAnswer,
+  issueAnswer,
+  list,
+  openReads,
+  REPOSITORY,
+} from "./hub-read-fixture.ts";
 import { hex, workIdOf } from "./hub-offer-fixture.ts";
 
 const SLOW = 90_000;
@@ -471,6 +484,88 @@ describe.skipIf(noIsolation)("several attempts at once", () => {
         world,
         "SELECT json_extract(details,'$.payload.accountWalls') FROM observation WHERE source='host-status' ORDER BY revision",
       ).map(([wall]) => JSON.parse(String(wall)));
+
+    test(
+      "a Codex-pinned issue is handed off to the second dispatcher before expiry",
+      async () => {
+        await using first = await openExecutionHost(
+          suite,
+          "declines-pin",
+          {},
+          undefined,
+          {
+            totalSlots: 2,
+            liveRepo: ISSUE.repo,
+          },
+        );
+        await using second = await first.peer("takes-pin", 1);
+        first.configure(
+          {},
+          { runners: [{ name: "claude", slots: 2 }], limit: 2 },
+        );
+        both(second, {});
+        first.setIssue({ labels: [{ name: "runner:codex" }] });
+        second.setIssue({ labels: [{ name: "runner:codex" }] });
+        const storage = first.hub.hub;
+        const forgeId = "github.com";
+        await storage.addPartition(trackerPartition(forgeId));
+        using reads = await openReads({
+          storage,
+          nowMs: first.clock.now,
+          forgeId,
+        });
+        reads.answer("JigBase", () => baseAnswer(second.baseSha));
+        reads.answer("JigIssue", () =>
+          issueAnswer({ labels: list([{ name: "runner:codex" }]) }),
+        );
+        const source = {
+          forgeId,
+          repositories: [REPOSITORY],
+          reader: reads.github,
+          refresher: reads.refresher,
+          scope: reads.scope,
+        };
+        const options = {
+          storage,
+          source,
+          inTurn: takeTurns(),
+          random: randomBytes,
+          clock: {
+            wallMs: first.clock.now,
+            async sleep(ms: number, signal: AbortSignal) {
+              await Bun.sleep(Math.min(ms, 50));
+              return signal.aborted
+                ? ("aborted" as const)
+                : ("elapsed" as const);
+            },
+          },
+          onDefect: () => {
+            throw new Error("Offer scheduling failed");
+          },
+        };
+        await using _scheduler = startPickups(options);
+        first.start();
+        second.start();
+        const firstId = first.host.state.current().hostId;
+        const secondId = second.host.state.current().hostId;
+        await eventually("both dispatchers are in the feed", () =>
+          [firstId, secondId].every(
+            (id) => storage.feedAskedAt(id) !== undefined,
+          ),
+        );
+        const offered = await createDispatch(options)(ISSUE);
+        expect(offered.hostId).toBe(firstId);
+        await eventually(
+          "the Codex worker starts",
+          () => orders(second)[0],
+          10_000,
+        );
+        expect(
+          query(first, "SELECT work_id,attempt_no,host_id FROM attempt"),
+        ).toEqual([[offered.workId, 1, secondId]]);
+      },
+      SLOW,
+    );
 
     test(
       "an outside limit report survives a dispatcher start and names the skip",
