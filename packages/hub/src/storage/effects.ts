@@ -44,7 +44,7 @@ import {
   withinFollowup,
 } from "./followup.ts";
 import { grantContinues } from "./enrollment-records.ts";
-import { editedIssueAdmits } from "./edited-issue.ts";
+import { editedIssueAdmits, startWithdrawn } from "./edited-issue.ts";
 import { madeEffect } from "./publication.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import {
@@ -193,27 +193,33 @@ function readyAttempt(
   )
     return grantStale;
   const { workId, attempt: number, expectedEvidenceRevision, nowMs } = input;
-  const evidence = currentAttemptEvidence(
-    db,
-    workId,
-    number,
-    expectedEvidenceRevision,
-    nowMs,
-  );
-  // An edit of the issue after the agent finished leaves its result standing.
-  const edited =
-    evidence === "stale" &&
-    publishing !== undefined &&
-    attempt.proposal !== null &&
-    editedIssueAdmits(
+  /** An edit of the issue after the agent finished leaves its result standing,
+   * a withdrawn start does not. */
+  const resultEvidence = (found: ReturnType<typeof currentAttemptEvidence>) => {
+    if (found === "unread") return found;
+    if (startWithdrawn(db, workId, number)) return "stale";
+    if (found === "current") return found;
+    return editedIssueAdmits(
       db,
       workId,
       number,
       expectedEvidenceRevision,
       nowMs,
       pickupLabels,
-    );
-  if (evidence !== "current" && !edited)
+    )
+      ? "current"
+      : "stale";
+  };
+  const strict = currentAttemptEvidence(
+    db,
+    workId,
+    number,
+    expectedEvidenceRevision,
+    nowMs,
+  );
+  const finished = publishing !== undefined && attempt.proposal !== null;
+  const evidence = finished ? resultEvidence(strict) : strict;
+  if (evidence !== "current")
     return conflict(
       evidence === "unread" ? "evidence-unread" : "stale-evidence",
     );

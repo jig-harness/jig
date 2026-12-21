@@ -7,6 +7,7 @@ import type { EffectLedger } from "../../packages/dispatcher/src/effects/ledger.
 import {
   claim,
   deliver,
+  ISSUE,
   LEASE,
   type Offers,
   openOffers,
@@ -68,12 +69,22 @@ function issueRead(fields: Record<string, unknown> = {}) {
 }
 
 /** An attempt that claimed the issue, finished and proposed its result. */
-async function started() {
+async function started(addedLabel?: string) {
   const offers = await openOffers();
   const { hub, host, reads, scratch, feed } = offers;
   reads.answer("JigIssue", () => issueRead());
   await offers.join();
-  await offers.dispatch();
+  const storage = new Proxy(hub.hub, {
+    get: (_, key) =>
+      key === "offerWork"
+        ? (terms: Parameters<typeof hub.hub.offerWork>[0]) =>
+            hub.hub.offerWork({
+              ...terms,
+              ...(addedLabel ? { addedLabel } : {}),
+            })
+        : Reflect.get(hub.hub, key, hub.hub),
+  });
+  await (addedLabel ? offers.dispatch(ISSUE, {}, storage) : offers.dispatch());
   const served = await feed.poll(null);
   expect(await claim(offers, served, LEASE, 7_200_000)).toMatchObject({
     ok: true,
@@ -233,6 +244,24 @@ test.each([
       scratch.clock.now(),
     );
     expect(await attempt.push()).toMatchObject(publishes ? done : refused);
+  },
+);
+
+test.each([
+  ["nothing else", {}],
+  ["another title", { title: "A clearer title" }],
+] as const)(
+  "a label from the dashboard's start that is taken off again with %s stops the result",
+  async (_, fields) => {
+    await using attempt = await started("from-dashboard");
+    const { offers } = attempt;
+    await edit(offers, { labels: labels("ready", "from-dashboard") });
+    expect(await attempt.push()).toMatchObject(done);
+    await edit(offers, fields);
+    expect(await attempt.draft()).toMatchObject(refused);
+    await edit(offers, { labels: labels("ready", "from-dashboard") });
+    expect(await attempt.draft()).toMatchObject(done);
+    expect(attempt.opens()).toBe(1);
   },
 );
 

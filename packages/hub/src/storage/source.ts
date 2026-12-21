@@ -493,6 +493,30 @@ export function startedEvidenceMatches(
   );
 }
 
+/** Whether a later read showed `label`, which a dispatch from the dashboard put
+ * on the issue, and the latest one no longer does: somebody took it off. The
+ * facts can then be those of the admission again. */
+export function addedLabelTakenOff(
+  tx: Queries,
+  { partition, target, watermark }: SourcePosition,
+  label: string,
+): boolean {
+  const current = appliedSource(tx, partition, target)?.watermark ?? 0;
+  const admitted = trackerFacts(tx, partition, target, watermark);
+  const latest = trackerFacts(tx, partition, target, current);
+  if (!admitted || !latest) return false;
+  const labels = observed(latest.facts)?.issueLabels;
+  if (Array.isArray(labels) && labels.includes(label)) return false;
+  return !!first(
+    tx,
+    sql`SELECT 1 FROM observation AS o,
+      json_each(o.details,'$.observation.issueLabels') AS label
+    WHERE o.p=${partition} AND o.source='tracker' AND o.binding=${target}
+      AND o.revision>${admitted.revision} AND o.revision<${latest.revision}
+      AND substr(o.event_id,1,10)<>'connector:' AND label.value=${label} LIMIT 1`,
+  );
+}
+
 /** What a person may change in an issue while its agent works. None of it says
  * that the work is no longer wanted. */
 const EDITABLE = [

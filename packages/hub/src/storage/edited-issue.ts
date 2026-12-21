@@ -6,7 +6,11 @@ import { sql } from "drizzle-orm/sql";
 import { first, type Queries, readHead } from "./connection.ts";
 import { blockingControls } from "./controls-in-force.ts";
 import { repoHoldLabels } from "./repo-hold-labels.ts";
-import { editedEvidenceMatches, type SourcePosition } from "./source.ts";
+import {
+  addedLabelTakenOff,
+  editedEvidenceMatches,
+  type SourcePosition,
+} from "./source.ts";
 import { latestGap } from "./source-reads.ts";
 import { appliedClaimFields, decodeOffer } from "./work.ts";
 
@@ -57,4 +61,25 @@ export function editedIssueAdmits(
       editedEvidenceMatches(tx, position, { claimed, pickupLabels, holdLabels })
     );
   });
+}
+
+/** Whether a person took off the pickup label that the dispatch from the
+ * dashboard put on the issue of this attempt, which withdraws the start. */
+export function startWithdrawn(
+  tx: Queries,
+  workId: string,
+  attempt: number,
+): boolean {
+  const offer = first<{ payload: string }>(
+    tx,
+    sql`SELECT offer.payload FROM attempt_recovery AS r
+    JOIN offer ON offer.p=r.p AND offer.offer_id=r.offer_id
+    WHERE r.p='work' AND r.work_id=${workId} AND r.attempt_no=${attempt}`,
+  );
+  if (!offer) return false;
+  const { inputs, addedLabel } = decodeOffer(offer.payload);
+  return (
+    addedLabel !== undefined &&
+    inputs.some((position) => addedLabelTakenOff(tx, position, addedLabel))
+  );
 }
