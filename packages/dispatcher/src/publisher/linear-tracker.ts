@@ -13,7 +13,12 @@ import {
 } from "./linear.ts";
 import { PublicationProblem, StateStays, Unanswered } from "./problem.ts";
 import { type PublisherSettings, tokenUse } from "./settings.ts";
-import { githubTracker, type Tracker, type Written } from "./tracker.ts";
+import {
+  commitsOf,
+  githubTracker,
+  type Tracker,
+  type Written,
+} from "./tracker.ts";
 
 const momentOf = (value: unknown): number => {
   try {
@@ -97,6 +102,7 @@ function linearFollowupTracker(
         baseBranch,
         text: typeof pull.body === "string" ? pull.body : "",
         mergedAtMs: momentOf(pull.merged_at),
+        commits: commitsOf(pull),
       };
     },
 
@@ -187,7 +193,10 @@ export function followupTrackerFor(
   };
 }
 
-export type FollowupTracker = Omit<Tracker, "issue" | "close" | "comment"> & {
+export type FollowupTracker = Omit<
+  Tracker,
+  "issue" | "close" | "comment" | "pullFiles"
+> & {
   readonly comment: (
     number: string,
     body: string,
