@@ -67,7 +67,8 @@ export function lensBrief(input: BriefInput): string {
   const lensFence = fence(input.lensText);
   const diffFence = fence(input.diff);
   // Shared change context precedes per-lens text so parallel lens reviewers
-  // running against the same change share one prompt-cache prefix.
+  // running against the same change share one
+  // [prompt-cache prefix](../../../../../GLOSSARY.md#prompt-cache-prefix).
   return `# Review lens run
 
 You review one change through one review lens, and nothing else. Your
