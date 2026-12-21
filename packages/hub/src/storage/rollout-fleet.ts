@@ -48,14 +48,18 @@ export interface FleetHost {
 }
 
 /** What a host still has under way: attempts that have not ended, a proposal
- * that waits for its owner too, and effects whose outcome is open. */
-export function openWork(db: Queries, hostId: string): number {
+ * that waits for its owner too, effects whose outcome is open, and a merge that
+ * it sends or that GitHub has not confirmed. */
+export function openWork(db: Queries, hostId: string, nowMs: number): number {
   const row = first<{ n: bigint }>(
     db,
     sql`SELECT (SELECT count(*) FROM attempt WHERE p='work' AND host_id=${hostId} AND terminal IS NULL)
       + (SELECT count(*) FROM (SELECT * FROM effect WHERE ${outstandingEffect}) AS e JOIN attempt AS a
           ON a.p=e.p AND a.work_id=e.work_id AND a.attempt_no=e.attempt_no
-          WHERE a.host_id=${hostId} AND a.terminal IS NOT NULL) AS n`,
+          WHERE a.host_id=${hostId} AND a.terminal IS NOT NULL)
+      + (SELECT count(*) FROM merge_wish WHERE p='work' AND json_extract(body,'$.send.hostId')=${hostId}
+          AND (json_extract(body,'$.wish.stage')='verifying' OR (json_extract(body,'$.wish.stage')='sending'
+            AND CAST(json_extract(body,'$.send.until') AS INTEGER)>${nowMs}))) AS n`,
   );
   return storedInteger(row?.n, "open work of a host");
 }
@@ -82,7 +86,7 @@ function hostOf(
     revoked: Boolean(set && isWithdrawn(db, revocations, transition, set)),
     present: (lastContactAtMs ?? -Infinity) > nowMs - PRESENT_MS,
     lastContactAtMs,
-    open: openWork(db, hostId),
+    open: openWork(db, hostId, nowMs),
     held,
   };
 }

@@ -12,7 +12,7 @@ import {
 } from "@jig/protocol/rolling-upgrade";
 import type { Queries } from "./connection.ts";
 import {
-  readHandover,
+  pendingHandover,
   readInventory,
   readManifest,
   readRevocations,
@@ -92,8 +92,7 @@ function moving(
       s.hostId === hostId && s.status === "permitted" && s.expiresAtMs > nowMs,
   );
   if (mayInstall) return "switching";
-  const handover = readHandover(db);
-  return handover && handover.expiresAtMs > nowMs ? "handover" : undefined;
+  return pendingHandover(db, nowMs) ? "handover" : undefined;
 }
 
 /** `start` asks for new work; `continue` for what already runs. */

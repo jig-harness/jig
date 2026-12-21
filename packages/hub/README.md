@@ -580,11 +580,12 @@ While a rollout is active:
   one job that it completed, and only then lets others follow. Another host must
   still serve each repository, unless you announce the pause with
   `--announced-pause`.
-- A reserved host gets its permission once it holds no attempt and no write with
-  an open outcome. For at most 15 minutes it then gets no new work, and
-  `release-host` is refused. What it reports after its next start settles the
-  move. A host
-  that changed its packages without a permission halts the rollout.
+- A reserved host gets its permission once it holds no attempt and no write or
+  merge with an open outcome, and once another host serves its repositories. For
+  at most 15 minutes, and never past the approval, the transition or the last
+  revocation check, it then gets no new work, and `release-host` is refused.
+  What it reports after its next start settles the move. A host that changed its
+  packages without a permission halts the rollout.
 - A Hub that starts with the prepared package, within ten minutes and after a
   clean stop, goes on at once. Any other start with that package waits out the
   [quarantine](#opening-recovered-storage). Starts blocked for more than 30
@@ -597,7 +598,8 @@ While a rollout is active:
   new work begins, and hosts that run packages of both releases stop. A newer
   statement lets them go on at once. After a transition has expired or was
   revoked, `finish --leave <host>` for each host that stays behind ends the
-  rollout, and work goes on with what runs then. The same ends it after you
+  rollout, and work goes on with what runs then. A host that got its permission
+  and never came back needs `release-host` first. The same ends it after you
   installed a Hub that no step lists: name every host.
 
 Afterwards `compatiblePackageDigests` alone says which dispatchers may sign in,
@@ -639,7 +641,7 @@ For each host, after the Hub's administrator has reserved its step:
 
 The host stays paused between the first step and the last. When the command was
 killed, run it again: it gets the same permission. A host that restarts with its
-old packages gets new work once the permission has ended.
+old packages gets new work once the permission has ended and you ran `resume`.
 
 ## Run work on a host
 

@@ -127,6 +127,15 @@ export const readAudit = (db: Queries, limit: number) =>
       recordedAtMs: storedInteger(recorded_ms, "rollout audit time"),
     }));
 
+/** Whether the operator announced that these hosts leave nobody to serve. */
+export const announcedPause = (db: Queries, reservationId: string): boolean =>
+  first(
+    db,
+    sql`SELECT 1 FROM rollout_audit WHERE p='directory' AND action='reserve'
+      AND json_extract(evidence,'$.reservationId')=${reservationId}
+      AND json_extract(evidence,'$.announcedPause')=1 LIMIT 1`,
+  ) !== undefined;
+
 function damaged(what: string): never {
   throw new HubStorageError("invalid-database", `invalid stored ${what}`);
 }
@@ -201,6 +210,18 @@ export function readInventory(
       WHERE p='directory' AND host_id=${hostId} AND boot=${boot}`,
   );
   return row && inventoryOf(row);
+}
+
+/** What the host last reported, whichever process said it. */
+export function lastReported(
+  db: Queries,
+  hostId: string,
+): InstalledPackages | undefined {
+  const row = first<{ packages: string }>(
+    db,
+    sql`SELECT packages FROM rollout_inventory WHERE p='directory' AND host_id=${hostId}`,
+  );
+  return row && (parseStoredJson(row.packages) as InstalledPackages);
 }
 
 /** The exchange that `host.hello` version 2 speaks. Only it reports packages. */
@@ -316,6 +337,16 @@ export interface Handover {
   readonly targetDigest: string;
   readonly preparedAtMs: number;
   readonly expiresAtMs: number;
+}
+
+/** The handover that holds up everything else. One that ran out holds nothing,
+ * but a Hub that still starts with its package must wait out the quarantine. */
+export function pendingHandover(
+  db: Queries,
+  nowMs: number,
+): Handover | undefined {
+  const handover = readHandover(db);
+  return handover && handover.expiresAtMs > nowMs ? handover : undefined;
 }
 
 /** The handover that was prepared and is not settled. */
