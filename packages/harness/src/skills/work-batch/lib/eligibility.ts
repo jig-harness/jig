@@ -443,7 +443,7 @@ const DESCRIBE: Describers = {
   "no-context-label": (_r, policy) =>
     `no context label; add one starting with ${codes(policy.contextPrefixes ?? [])} and re-run`,
   "unknown-context-label": (r) =>
-    `context label(s) ${codes(r.labels)} name nothing the configuration knows; fix the label (or add it to the catalog, do_item.agents.codearea_areas or do_item.agents.labels) and re-run`,
+    `context label(s) ${codes(r.labels)} name nothing the configuration knows; fix the label (or add it to the label taxonomy, the catalog, do_item.agents.codearea_areas or do_item.agents.labels) and re-run`,
   "unknown-area-label": (r) =>
     `area label(s) ${codes(r.labels)} name no known area; fix the label (or add it to the catalog or do_item.agents.codearea_areas) and re-run`,
   "has-open-children": () => "an epic, or has open children",
