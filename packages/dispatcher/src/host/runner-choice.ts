@@ -50,13 +50,28 @@ export function outsideRoute(runner: Runner, { stage, tier }: Route) {
   return undefined;
 }
 
+/** The turns that an earlier process left. Those that cannot be read start
+ * anew: they only share work out, so they must not keep the host from it. */
+function savedCredits(file: string | undefined): Map<string, number> {
+  const text = file && readPrivate(file);
+  if (!text) return new Map();
+  try {
+    const saved: unknown = JSON.parse(text);
+    return new Map(
+      Object.entries(saved ?? {}).filter(([, credit]) =>
+        Number.isFinite(credit),
+      ),
+    );
+  } catch (error) {
+    if (error instanceof SyntaxError) return new Map();
+    throw error;
+  }
+}
+
 /** Smooth weighted turns: each eligible runner earns its weight, and the
  * chosen runner spends the total. An unavailable runner earns nothing. */
 export function runnerTurn(file?: string) {
-  const text = file && readPrivate(file);
-  const credits = new Map<string, number>(
-    text ? Object.entries(JSON.parse(text)) : [],
-  );
+  const credits = savedCredits(file);
   const pending = new Map<Runner, number>();
   const weight = (runner: Runner) => runner.weight ?? 1;
   const totalOf = (eligible: readonly Runner[]) =>

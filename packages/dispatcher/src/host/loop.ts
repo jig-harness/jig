@@ -11,6 +11,7 @@ import { keepLease, pause } from "./lease.ts";
 import { endLeftover } from "./process.ts";
 import type { ResumePublication } from "./publication.ts";
 import { openRunners } from "./runners.ts";
+import { quotaPrivatePaths } from "./quotas.ts";
 import { openSeats } from "./seats.ts";
 import type { Held, Offer, Slot } from "./slot.ts";
 import { statusReport } from "./status.ts";
@@ -46,9 +47,12 @@ export async function runHost(
   const runners = openRunners({
     config,
     unitSignIn: ports.signIn ?? {},
-    forEvery: ports.mergePrivatePaths
-      ? { JIG_MERGE_PRIVATE_PATHS: JSON.stringify(ports.mergePrivatePaths) }
-      : {},
+    forEvery: {
+      ...(ports.mergePrivatePaths
+        ? { JIG_MERGE_PRIVATE_PATHS: JSON.stringify(ports.mergePrivatePaths) }
+        : {}),
+      ...quotaPrivatePaths(config.runners),
+    },
     clock,
     log,
     changed: (skipped) => status.say(skipped),
@@ -61,6 +65,7 @@ export async function runHost(
       status.freed();
     },
     join(config.state, `${config.instance}.runner-turns.json`),
+    runners.isUnread,
   );
   const status = statusReport(ports, seats.counts, ending);
   const attempts = hostAttempts(ports, seats, runners, ending, status.place);
@@ -184,7 +189,7 @@ export async function runHost(
           break;
         }
         const taken = await attempts.take(offer);
-        if (taken === "no-runner") missed ??= { unless: free };
+        if (taken === "no-runner") missed ??= { unless: seats.open() };
         else if (taken === "refused-for-now") isRefusedForNow = true;
         else {
           considered.add(offer.offerId);
@@ -292,7 +297,8 @@ export async function runHost(
   try {
     await recover();
     // It also ends what the last process said of its runners.
-    status.say([]);
+    runners.lookAgain();
+    status.say(runners.skippedRunners());
     log("following", { paused: config.isPaused(), limit: config.limit });
     await follow();
   } catch (error) {
