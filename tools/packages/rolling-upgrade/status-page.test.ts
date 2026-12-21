@@ -1,11 +1,13 @@
 // Scope: the status of a rolling upgrade as the dashboard asks a whole Hub for
 // it: who gets which part, and what a Hub answers that takes part in none.
+import { strict as assert } from "node:assert";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
 import { browser } from "../../../packages/app/src/__tests__/binding.ts";
 import { LiveViewer } from "../../../packages/app/src/live-viewer.ts";
 import { ViewerProtocol } from "../../../packages/app/src/protocol.ts";
 import { createFront } from "../../../packages/front/src/front.ts";
+import { statusOf } from "../../../packages/hub/src/rollout/status.ts";
 import {
   FRONT_SECRET,
   ORIGIN,
@@ -22,6 +24,7 @@ import {
 import { cliToken } from "../hub-work-fixture.ts";
 import {
   installed,
+  MINUTE,
   next,
   old,
   openRollout,
@@ -141,6 +144,25 @@ test("who may not see the hosts gets no host, no count of them and no text that 
   const text = JSON.stringify(answer);
   for (const { hostId } of [first, second]) expect(text).not.toContain(hostId);
   expect(text).not.toContain("operator");
+});
+
+test("who may see some hosts gets those, and counts of no other", async () => {
+  await using world = await openRollout();
+  const { hub, first, second } = world;
+  await halted(world);
+  // Nobody has answered for three minutes, so every host counts as away.
+  world.scratch.advance(3 * MINUTE);
+  const snapshot = hub.hub.rolloutSnapshot();
+  assert(snapshot);
+  expect(statusOf(snapshot)).toMatchObject({ unavailable: 2 });
+  const part = statusOf(snapshot, new Set([first.hostId]));
+  expect(part).toMatchObject({
+    approval: null,
+    stoppedBecause: null,
+    unavailable: 1,
+    installations: [{ hostId: first.hostId }],
+  });
+  expect(JSON.stringify(part)).not.toContain(second.hostId);
 });
 
 test("only a signed-in person with access to health reads the status", async () => {
