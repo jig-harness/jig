@@ -401,7 +401,11 @@ else:
 - `CLAUDE_CODE_OAUTH_TOKEN`: a subscription account's token, from
   `claude setup-token`;
 - `ANTHROPIC_API_KEY`, or `ANTHROPIC_AUTH_TOKEN` with `ANTHROPIC_BASE_URL`
-  (an `https` address), for an account billed by use or a gateway.
+  (an `https` address), for an account billed by use or a gateway. When both
+  `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN` are set (and no sign-in of
+  another tool is present), the harness starts `claude-code` for the provider's
+  own model name (`execution.model`) and the model gateway admits only that
+  base address; without both, `execution.model` alone names the tool.
 
 For a dispatcher that runs as a systemd service, put the line
 `CLAUDE_CODE_OAUTH_TOKEN=...` into a file outside every checkout that only the
@@ -465,9 +469,9 @@ sign-in itself, and the harness never opens it:
   Runs side by side renew their own copies. That holds while Google's
   renewal token serves more than once, which no signed-in run has shown yet;
   nothing is written back, so an agent cannot replace the runner's sign-in.
-- **Google's hosts alone.** The way out takes `cloudcode-pa.googleapis.com`
-  and `oauth2.googleapis.com` on port 443 and refuses the rest, the client's
-  telemetry and its updater included. `JIG_ANTIGRAVITY_HOSTS` lists others as
+- **Google's hosts alone.** The way out takes `cloudcode-pa.googleapis.com`,
+  `daily-cloudcode-pa.googleapis.com` and `oauth2.googleapis.com` on port 443
+  and refuses the rest, the client's telemetry and its updater included. `JIG_ANTIGRAVITY_HOSTS` lists others as
   `host:port` separated by commas.
 
 The agent can read its sign-in, as with Claude Code. A result or file of its

@@ -447,6 +447,13 @@ describe.skipIf(skipsIsolation("opencode"))("a managed OpenCode", () => {
     const meta = limited.answer?.meta as { retryMs: number | null };
     expect(meta.retryMs).toBeGreaterThan(0);
 
+    // An agent that waits out the limit until its deadline -> the limit, not the deadline
+    setPlan({ asksLast: "and waits", files: {} });
+    const waited = await order("inrun-429-waits", undefined, {
+      deadlineAtMs: Temporal.Now.instant().epochMilliseconds + 5_000,
+    });
+    expect(payloadOf(waited.answer).code).toBe("budget-exhausted");
+
     // Stdout error event -> budget-exhausted
     setPlan({
       files: {},

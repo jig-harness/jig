@@ -261,6 +261,7 @@ function accountRefusal(
         "unauthorized",
         `the model's service refused the sign-in of ${tool} while the agent ran`,
       );
+    case 402:
     case 429:
       return limitReached(
         "budget-exhausted",
@@ -427,6 +428,9 @@ async function runVerified(
     isolation,
     usageStream,
   );
+  // An agent may wait for its account until the deadline. Then the account is
+  // why it has no result, and the dispatcher must hear so to pass it over.
+  if (end === LATE) return isolation?.refusal() ?? end;
   if (!("stdout" in end)) return end;
   if (isolation !== undefined) {
     const { tool, outputDir } = prepared;
