@@ -10,6 +10,7 @@ import {
   statusBadges,
 } from "./record-presentation.ts";
 import { relayHref } from "./routes.ts";
+import { lineTime } from "./work-time.ts";
 
 function diffCell(row: ViewerRowUpdate): HTMLElement {
   const { additions, deletions, changedFiles } = row;
@@ -86,6 +87,8 @@ export function tableRow(
   if ((row.autoMergeUntilMs ?? 0) > now)
     state.prepend(h("span", "tag", "Auto-merge on"));
   if (row.isDraft) state.append(h("span", "tag", "Draft"));
+  const time = lineTime(row, now);
+  if (time) state.append(time);
   state.classList.add("record-state");
   const updated = h(
     "span",

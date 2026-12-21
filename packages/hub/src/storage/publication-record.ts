@@ -17,6 +17,7 @@ export interface PublicationDecision {
 
 interface StoredProposal {
   readonly approvalId?: string;
+  readonly recordedAtMs?: number;
   readonly publicationPreview?: PublicationPreview;
   readonly decision?: PublicationDecision;
   readonly roundComparisonMoved?: true;

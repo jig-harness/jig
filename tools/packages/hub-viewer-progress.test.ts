@@ -8,6 +8,7 @@ import type {
   ViewerRowUpdate,
   ViewerSnapshotReply,
   WorkListReply,
+  WorkShowReply,
 } from "../../packages/protocol/src/contract/entry.ts";
 import { repoPartition } from "../../packages/hub/src/storage/index.ts";
 import {
@@ -290,25 +291,193 @@ test("an attempt names its agent and model to who may see its host", async () =>
   expect(JSON.stringify(bob.row())).not.toContain("gpt");
 });
 
+const launch = {
+  effectKind: "launch",
+  target: {
+    workflow: "pickup",
+    model: "gpt-6.2-sol",
+    workspaceDigest: PATCH,
+    bindingAuthorityGeneration: 1,
+  },
+} as const;
+const RUN = "7".repeat(32);
+const times = (row?: ViewerRowUpdate) => [
+  row?.agentStartedAtMs,
+  row?.agentEndedAtMs,
+  row?.approvalAskedAtMs,
+];
+
+const modern = {
+  ...asAlice,
+  Accept: 'application/json; profile="urn:jig:work-timing"',
+};
+
+async function readTimes(
+  hub: TestHub,
+  headers: Record<string, string>,
+  workId = WORK,
+) {
+  const list = await ask(
+    hub,
+    "feed",
+    "/feed/work/list",
+    headers,
+    frame("work.list", {}),
+  );
+  const detail = await ask(
+    hub,
+    "feed",
+    "/feed/work/show",
+    headers,
+    frame("work.show", { workId }),
+  );
+  expect([list.status, detail.status]).toEqual([200, 200]);
+  const { items } = list.payload as unknown as WorkListReply["payload"];
+  const { row } = detail.payload as unknown as WorkShowReply["payload"];
+  return [
+    times(items.find((row) => row.workId === workId)),
+    times(row),
+    times((await follow(hub, headers)).row(workId)),
+  ];
+}
+
+test("a row says since when its agent runs, when it ended and since when it waits", async () => {
+  using scratch = enrollmentScratch();
+  const { hub, report, propose } = await running(scratch);
+  await using _ = hub;
+  using ledger = hostLedger(scratch);
+  const alice = await follow(hub, modern);
+  const bob = await follow(hub, { ...modern, ...asBob });
+  const legacy = await follow(hub, asAlice);
+  // The grant says nothing of a start.
+  expect(times(alice.row())).toEqual([undefined, undefined, undefined]);
+
+  const started = scratch.clock.now();
+  await ledger.perform(lease, launch, async () => ({
+    applied: {
+      kind: "launch-started",
+      workerRunId: RUN,
+      startedAtMs: started,
+    },
+  }));
+  expect(times(await alice.changed())).toEqual([started, undefined, undefined]);
+  expect(await readTimes(hub, modern)).toEqual(
+    Array(3).fill([started, undefined, undefined]),
+  );
+  expect(await readTimes(hub, asAlice)).toEqual(
+    Array(3).fill([undefined, undefined, undefined]),
+  );
+  expect(times(await legacy.changed())).toEqual([
+    undefined,
+    undefined,
+    undefined,
+  ]);
+
+  scratch.advance(60_000);
+  const ended = scratch.clock.now();
+  await ledger.exited(WORK, 1, {
+    kind: "launch-exited",
+    workerRunId: RUN,
+    exitCode: 0,
+    zeroLiveProcesses: true,
+    exitedAtMs: ended,
+  });
+  expect(times(await alice.changed())).toEqual([started, ended, undefined]);
+
+  scratch.advance(5_000);
+  const asked = scratch.clock.now();
+  await propose({ approvalId: APPROVAL });
+  expect(times(await alice.changed())).toEqual([started, ended, asked]);
+
+  await ledger.perform(lease, push, branch);
+  expect(times(await alice.changed())).toEqual([started, ended, undefined]);
+
+  // The pull request tells of the run that opened it.
+  await keepPull(hub, scratch.clock.now(), undefined, { repository: WIDGETS });
+  await ledger.perform(lease, pullRequest, seven);
+  await alice.changed();
+  expect(times(alice.row(PULL))).toEqual([started, ended, undefined]);
+  expect(await readTimes(hub, modern, PULL)).toEqual(
+    Array(3).fill([started, ended, undefined]),
+  );
+
+  await report({}, "2".repeat(32));
+  await alice.changed();
+  expect(times(alice.row())).toEqual([started, ended, undefined]);
+  // Who may not see the host learns of no run on it.
+  await bob.changed();
+  for (const [workId, row] of [
+    [WORK, bob.row()],
+    [PULL, bob.row(PULL)],
+  ] as const) {
+    expect(row).toMatchObject({ workId });
+    expect(times(row)).toEqual([undefined, undefined, undefined]);
+  }
+});
+
+test("a run that ended at once is no unknown one, and a launch that failed never started", async () => {
+  using scratch = enrollmentScratch();
+  const { hub } = await running(scratch);
+  await using _ = hub;
+  using ledger = hostLedger(scratch);
+  const alice = await follow(hub, modern);
+  const at = scratch.clock.now();
+  await ledger.perform(lease, launch, async () => ({
+    refused: {
+      kind: "launch-spawn-failed",
+      refusedAtMs: at,
+      reason: "No program",
+    },
+  }));
+  await alice.changed();
+  expect(times(alice.row())).toEqual([undefined, undefined, undefined]);
+  await ledger.perform(lease, launch, async () => ({
+    applied: { kind: "launch-started", workerRunId: RUN, startedAtMs: at },
+  }));
+  await ledger.exited(WORK, 1, {
+    kind: "launch-exited",
+    workerRunId: RUN,
+    exitCode: 0,
+    zeroLiveProcesses: true,
+    exitedAtMs: at,
+  });
+  await alice.changed();
+  expect(times(alice.row())).toEqual([at, at, undefined]);
+});
+
 test("a pull request of another repository is not taken for one of this", async () => {
   using scratch = enrollmentScratch();
   const { hub, propose } = await running(scratch);
   await using _ = hub;
   using ledger = hostLedger(scratch);
+  const startedAtMs = scratch.clock.now();
+  await ledger.perform(lease, launch, async () => ({
+    applied: { kind: "launch-started", workerRunId: RUN, startedAtMs },
+  }));
+  await ledger.exited(WORK, 1, {
+    kind: "launch-exited",
+    workerRunId: RUN,
+    exitCode: 0,
+    zeroLiveProcesses: true,
+    exitedAtMs: startedAtMs,
+  });
   await propose();
   await keepPull(hub, scratch.clock.now(), undefined, { repository: WIDGETS });
   await ledger.perform(lease, push, branch);
   await ledger.perform(lease, pullRequest, seven);
-  expect((await follow(hub, asAlice)).row()).toHaveProperty("linkedPulls");
+  const linked = await follow(hub, modern);
+  expect(linked.row()).toHaveProperty("linkedPulls");
+  expect(linked.row(PULL)).toMatchObject({ agentStartedAtMs: startedAtMs });
   // As if the host's scope held a second repository, with a number 7 too.
   storeWork(hub, (db) => {
     db.run(
       "UPDATE effect SET target_body=json_set(target_body,'$.repo','sample/other')",
     );
   });
-  const after = await follow(hub, asAlice);
+  const after = await follow(hub, modern);
   expect(after.row()).not.toHaveProperty("linkedPulls");
   expect(after.row(PULL)).not.toHaveProperty("linkedIssues");
+  expect(after.row(PULL)).not.toHaveProperty("agentStartedAtMs");
 });
 
 test("who may not see the host sees only a running attempt while a result waits", async () => {
