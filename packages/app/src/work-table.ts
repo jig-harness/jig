@@ -10,7 +10,7 @@ import {
   statusBadges,
 } from "./record-presentation.ts";
 import { relayHref } from "./routes.ts";
-import { elapsed, waitingTime } from "./work-time.ts";
+import { elapsed, readableTime, waitingTime } from "./work-time.ts";
 
 function diffCell(row: ViewerRowUpdate): HTMLElement {
   const { additions, deletions, changedFiles } = row;
@@ -75,7 +75,7 @@ function report(
   host: string | undefined,
   now: number,
 ): HTMLElement {
-  const fact = (name: string, value: string, style = "") =>
+  const fact = (name: string, value: string | HTMLElement, style = "") =>
     h("span", "", `${name} `, h("b", style, value));
   return h(
     "div",
@@ -84,7 +84,7 @@ function report(
     ciStatus &&
       ciStatus !== "unknown" &&
       fact("Checks", words(ciStatus), ciStatus === "failed" ? "bad" : ""),
-    fact("Last update", age(updatedAtMs, now)),
+    fact("Last update", readableTime(age(updatedAtMs, now))),
   );
 }
 
@@ -107,7 +107,15 @@ export function tableRow(
     state.prepend(h("span", "tag", "Auto-merge on"));
   if (row.isDraft) state.append(h("span", "tag", "Draft"));
   const waiting = waitingTime(row, now);
-  if (waiting) state.append(h("small", "record-time", waiting));
+  if (waiting)
+    state.append(
+      h(
+        "small",
+        "record-time",
+        h("span", "sr-only", "Approval wait "),
+        waiting,
+      ),
+    );
   state.classList.add("record-state");
   const time = elapsed(row, now);
   return h(
@@ -120,9 +128,9 @@ export function tableRow(
     commentsCell(row),
     h(
       "span",
-      `record-elapsed${time ? "" : " none"}`,
-      time && h("span", "column-word", "Elapsed "),
-      time ?? "—",
+      "record-elapsed",
+      h("span", "column-word", "Elapsed "),
+      time ?? readableTime("—"),
     ),
     report(row, (row.hostId && hosts.get(row.hostId)) || undefined, now),
   );

@@ -34,6 +34,12 @@ const line = (row: ViewerRowUpdate, hosts = new Map<string, string>()) =>
 const cell = (row: ViewerRowUpdate, name: string) =>
   line(row).querySelector(`.record-${name}`)?.textContent;
 
+function visibleText(element: Element | null | undefined): string | undefined {
+  const copy = element?.cloneNode(true) as Element | undefined;
+  for (const part of copy?.querySelectorAll(".sr-only") ?? []) part.remove();
+  return copy?.textContent ?? undefined;
+}
+
 test("a line names a priority only where one is set", () => {
   const said = (priority?: number | null) =>
     cell(
@@ -371,15 +377,13 @@ test("the details lead to the epic of an item", async () => {
 const MINUTE = 60_000;
 const started = { ...issue, agentStartedAtMs: NOW - 72 * MINUTE };
 const report = (row: ViewerRowUpdate, hosts?: Map<string, string>) =>
-  [...line(row, hosts).querySelectorAll(".record-report > *")].map(
-    ({ textContent }) => textContent,
-  );
+  [...line(row, hosts).querySelectorAll(".record-report > *")].map(visibleText);
 
 test("a line says how long the work runs or took, and how long it waits", () => {
-  const times = (row: ViewerRowUpdate) => [
-    cell(row, "elapsed"),
-    cell(row, "time"),
-  ];
+  const times = (row: ViewerRowUpdate) =>
+    ["elapsed", "time"].map((name) =>
+      visibleText(line(row).querySelector(`.record-${name}`)),
+    );
   expect(times(started)).toEqual(["Elapsed 1h 12m", undefined]);
   const done = { ...started, agentEndedAtMs: NOW - 49 * MINUTE };
   expect(times(done)).toEqual(["Elapsed 23m", undefined]);
@@ -392,12 +396,21 @@ test("a line says how long the work runs or took, and how long it waits", () => 
   ).toEqual(["Elapsed 23m", "8m"]);
   // A pull request says it as well.
   expect(
-    cell({ ...ready, agentStartedAtMs: NOW, agentEndedAtMs: NOW }, "elapsed"),
+    times({ ...ready, agentStartedAtMs: NOW, agentEndedAtMs: NOW })[0],
   ).toBe("Elapsed <1m");
   // Nobody knows how long an agent worked that was lost, or when one started
   // before the Hub kept that.
-  expect(times({ ...started, state: "checking" })).toEqual(["—", undefined]);
-  expect(times(issue)).toEqual(["—", undefined]);
+  expect(times({ ...started, state: "checking" })).toEqual([
+    "Elapsed —",
+    undefined,
+  ]);
+  expect(times(issue)).toEqual(["Elapsed —", undefined]);
+  expect(
+    line(issue).querySelector(".record-elapsed .sr-only")?.textContent,
+  ).toBe("Unknown");
+  expect(
+    line(started).querySelector(".record-elapsed .sr-only")?.textContent,
+  ).toBe("1 hour 12 minutes");
 });
 
 test("the line below the columns holds only what the Hub reports", () => {
@@ -426,7 +439,9 @@ test("the list and details show unknown for a visible older run that opened a pu
     hostId: null,
     linkedIssues: [{ ...linkedIssue, linkSource: "dispatcher" }],
   } satisfies ViewerRowUpdate;
-  expect(cell(opening, "elapsed")).toBe("—");
+  expect(visibleText(line(opening).querySelector(".record-elapsed"))).toBe(
+    "Elapsed —",
+  );
   const { view } = await details(opening);
   expect(view.root.querySelector(".detail-fold summary")?.textContent).toBe(
     "Time since pickup · Unknown",
@@ -450,9 +465,12 @@ test("the clock of a line and of the details goes on in place", async () => {
   const clock = () => list.root.querySelector("[data-since]");
   // Its line is written anew only when the age of its last change moves on.
   const first = clock();
-  expect(first?.textContent).toBe("1h 12m");
+  expect(visibleText(first)).toBe("1h 12m");
   list.update({ ...fixture.state, now: NOW + MINUTE / 2 }, undefined, true);
-  expect(clock()?.textContent).toBe("1h 13m");
+  expect(visibleText(clock())).toBe("1h 13m");
+  expect(clock()?.querySelector(".sr-only")?.textContent).toBe(
+    "1 hour 13 minutes",
+  );
   expect(clock()).toBe(first);
   list.dispose();
 
@@ -460,10 +478,10 @@ test("the clock of a line and of the details goes on in place", async () => {
   await Bun.sleep(0);
   show();
   const summary = view.root.querySelector(".detail-fold summary");
-  expect(summary?.textContent).toBe("Time since pickup · 1h 12m");
+  expect(visibleText(summary)).toBe("Time since pickup · 1h 12m");
   show({ ...other.state, now: NOW + MINUTE });
   expect(view.root.querySelector(".detail-fold summary")).toBe(summary);
-  expect(summary?.textContent).toBe("Time since pickup · 1h 13m");
+  expect(visibleText(summary)).toBe("Time since pickup · 1h 13m");
   view.dispose();
 });
 
@@ -475,9 +493,7 @@ test("the details keep the wait for approval apart from the agent's time", async
     approvalAskedAtMs: NOW - 8 * MINUTE,
   });
   expect(
-    [...view.root.querySelectorAll(".detail-fold summary")].map(
-      ({ textContent }) => textContent,
-    ),
+    [...view.root.querySelectorAll(".detail-fold summary")].map(visibleText),
   ).toEqual(["Waiting for approval · 8m", "Time taken · 23m"]);
   view.dispose();
 });
@@ -544,7 +560,7 @@ test("a line that grows older keeps the focus on its links", async () => {
   first?.focus();
   list.update(fixture.set({ now: NOW + 120_000 }), undefined, true);
   expect(
-    list.root.querySelector(".record-report > :last-child")?.textContent,
+    visibleText(list.root.querySelector(".record-report > :last-child")),
   ).toBe("Last update 19m");
   expect(page()).not.toBe(first);
   expect(document.activeElement).toBe(page());

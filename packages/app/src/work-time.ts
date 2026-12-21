@@ -22,8 +22,26 @@ function lasted(ms: number): string {
 const between = (fromMs: number, toMs: number) =>
   lasted(Math.max(0, toMs - fromMs));
 
+const units = { m: "minute", h: "hour", d: "day" };
+
+function spokenTime(text: string): string {
+  if (text === "—") return "Unknown";
+  if (text === "<1m") return "less than 1 minute";
+  return text.replace(
+    /(\d+)([mhd])/g,
+    (_, count, unit: keyof typeof units) =>
+      `${count} ${units[unit]}${count === "1" ? "" : "s"}`,
+  );
+}
+
+export function readableTime(text: string, style = ""): HTMLElement {
+  const compact = h("span", "", text);
+  compact.setAttribute("aria-hidden", "true");
+  return h("span", style, compact, h("span", "sr-only", spokenTime(text)));
+}
+
 function clock(sinceMs: number, now: number): HTMLElement {
-  const text = h("span", "clock", between(sinceMs, now));
+  const text = readableTime(between(sinceMs, now), "clock");
   text.dataset.since = String(sinceMs);
   return text;
 }
@@ -32,7 +50,12 @@ function clock(sinceMs: number, now: number): HTMLElement {
 export function tick(root: HTMLElement, now: number): void {
   for (const each of root.querySelectorAll<HTMLElement>("[data-since]")) {
     const text = between(Number(each.dataset.since), now);
-    if (each.textContent !== text) each.textContent = text;
+    const compact = each.firstElementChild;
+    const spoken = each.lastElementChild;
+    if (compact && spoken && compact.textContent !== text) {
+      compact.textContent = text;
+      spoken.textContent = spokenTime(text);
+    }
   }
 }
 
@@ -46,7 +69,7 @@ function agentTime(
   const { agentStartedAtMs: started, agentEndedAtMs: ended } = row;
   if (started === undefined) return { kind: "no-start", time: "Unknown" };
   if (ended !== undefined)
-    return { kind: "took", time: between(started, ended) };
+    return { kind: "took", time: readableTime(between(started, ended)) };
   return row.state === "running"
     ? { kind: "running", time: clock(started, now) }
     : { kind: "no-end", time: "Unknown" };
