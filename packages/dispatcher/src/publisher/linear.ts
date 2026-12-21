@@ -220,6 +220,7 @@ const HOST_HISTORY_QUERY = `query JigHostLinearHistory($team: String!, $issue: I
         state { type }
         history(first: 50) {
           nodes { createdAt fromState { type } toState { type } }
+          pageInfo { hasNextPage }
         }
       }
     }
@@ -650,7 +651,8 @@ export function linearClient(
       };
     },
 
-    /** Whether somebody reopened the issue since, and it is still open. */
+    /** Whether somebody reopened the issue since, and it is still open. When
+     * more has happened since than one page shows, it counts as reopened. */
     async reopened(teamId: string, itemId: string, sinceMs: number) {
       const answer = await graphql(HOST_HISTORY_QUERY, {
         team: teamId,
@@ -659,14 +661,17 @@ export function linearClient(
       const { node } = verifiedTeamNode(answer, teamId, itemId);
       const isClosed = (state: unknown) =>
         CLOSED_TYPES.has(str(obj(state).type));
+      if (isClosed(node.state)) return false;
+      const since = nodesOf(node.history).filter(
+        ({ createdAt }) => epochMs(createdAt) >= sinceMs,
+      );
       return (
-        !isClosed(node.state) &&
-        nodesOf(node.history).some(
-          ({ createdAt, fromState, toState }) =>
-            isClosed(fromState) &&
-            OPEN_TYPES.has(str(obj(toState).type)) &&
-            epochMs(createdAt) >= sinceMs,
-        )
+        since.some(
+          ({ fromState, toState }) =>
+            isClosed(fromState) && OPEN_TYPES.has(str(obj(toState).type)),
+        ) ||
+        (since.length === nodesOf(node.history).length &&
+          obj(obj(node.history).pageInfo).hasNextPage === true)
       );
     },
 

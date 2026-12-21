@@ -68,7 +68,10 @@ test("a Linear issue counts as reopened only by a move back after the merge", as
                   {
                     id: "item",
                     state: { type: state },
-                    history: { nodes: history },
+                    history: {
+                      nodes: history,
+                      pageInfo: { hasNextPage: history.length >= 50 },
+                    },
                   },
                 ],
               },
@@ -89,4 +92,11 @@ test("a Linear issue counts as reopened only by a move back after the merge", as
       move("2026-12-19T01:00:00Z", "completed", "started"),
     ),
   ).toBe(false);
+  // More has happened since the merge than one page shows, so nobody can tell.
+  const later = Array.from({ length: 50 }, () => ({
+    createdAt: "2026-12-20T02:00:00Z",
+  }));
+  expect(await reopened("started", ...later)).toBe(true);
+  const older = { createdAt: "2026-12-19T02:00:00Z" };
+  expect(await reopened("started", ...later.slice(1), older)).toBe(false);
 });

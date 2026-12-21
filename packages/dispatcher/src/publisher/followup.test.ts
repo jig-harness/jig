@@ -254,6 +254,21 @@ test("the agent's text notifies nobody, links nowhere else and hides nothing", a
   expect(kept.body).toBe(own);
 });
 
+test("what a retry leaves for later is kept when an earlier try filed the issue", async () => {
+  const file = { ...ITEM, action: "create-followup", comment: "Found later." };
+  const { filed, comment } = marksOf(scratch, REPO, 41, MERGE);
+  const first = await prepare([{ ...file, title: "Second" }], {
+    marks: [filed("First")],
+  });
+  expect(first.actions).toEqual(["comment"]);
+  expect(first.body).toContain("### Second\n\nFound later.");
+  const said = await prepare([{ ...file, title: "Second" }], {
+    marks: [filed("First"), comment],
+  });
+  expect(said.actions).toEqual([]);
+  expect(said.leftOut).toContainEqual(expect.stringContaining('"Second"'));
+});
+
 test("what a Linear merge leaves for later stands in its comment", async () => {
   const item = { sourceInstanceId: "org", itemId: "12" };
   const { actions, body, leftOut } = await prepare(

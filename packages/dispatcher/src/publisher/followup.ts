@@ -127,7 +127,7 @@ async function filing(
   if (!first) return { prior, leftOut };
   if (prior)
     leftOut.push(
-      "create-followup: an earlier follow-up of this merge already filed one",
+      `create-followup: an earlier follow-up of this merge already filed one, so this one files no ${filings.map(({ title }) => `"${title}"`).join(", ")}`,
     );
   return {
     prior,
@@ -284,7 +284,7 @@ export async function prepareFollowup(
     marks.comment,
     found.updates.filter(
       (update): update is Filing =>
-        linear !== undefined &&
+        (linear !== undefined || filings.prior !== undefined) &&
         isFiling(update) &&
         update.sourceInstanceId === expectedSource &&
         update.itemId === issue,
