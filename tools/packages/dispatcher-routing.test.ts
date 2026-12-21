@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -220,3 +220,30 @@ test("a runner whose reserve cannot be read is taken only when no other can be",
   expect(take()?.runner().name).toBe("shared");
   expect(take("shared")?.runner().name).toBe("shared");
 });
+
+test.each(["{", "null", '{"a":"5","b":null}'])(
+  "turns that cannot be read start anew: %s",
+  (text) => {
+    const state = mkdtempSync(join(tmpdir(), "jig-runner-turns-"));
+    try {
+      const file = join(state, "turns.json");
+      writeFileSync(file, text);
+      const runners = [runner("a", { weight: 2 }), runner("b", { weight: 1 })];
+      const seats = openSeats(
+        { runners, limit: 1 },
+        () => true,
+        () => undefined,
+        file,
+      );
+      const names = Array.from({ length: 3 }, () => {
+        const seat = seats.take();
+        seat?.started();
+        seat?.leave();
+        return seat?.runner().name;
+      });
+      expect(names).toEqual(["a", "b", "a"]);
+    } finally {
+      rmSync(state, { recursive: true, force: true });
+    }
+  },
+);

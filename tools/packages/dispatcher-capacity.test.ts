@@ -410,6 +410,13 @@ describe.skipIf(noIsolation)("several attempts at once", () => {
         rmSync(busy);
         expect(await loop.event("started")).toMatchObject({ runner: "claude" });
         expect(called(world, "handed-over")).toHaveLength(1);
+        // The withdrawn launch is on record too, and Work shows the real one.
+        expect(
+          query(
+            world,
+            "SELECT json_extract(target_body,'$.model') FROM effect WHERE effect_kind='launch' AND consumed_ms IS NOT NULL ORDER BY consumed_ms",
+          ),
+        ).toEqual([["gpt-6.2-sol"], ["claude-sonnet-5-5"]]);
       },
       SLOW,
     );

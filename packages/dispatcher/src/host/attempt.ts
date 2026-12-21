@@ -982,11 +982,11 @@ export function hostAttempts(
       const { wish, route } = routing;
       const seat = seats.take(wish, route);
       if (!seat) return unavailableRunner(offer.workId, wish, route);
-      place(offer.workId);
       let taken: Taken | undefined;
       try {
         const signIn = await signInAt(seat, shutdown);
-        if (!signIn) return "no-runner";
+        if (!signIn) return unavailableRunner(offer.workId, wish, route);
+        place(offer.workId);
         const problem = await harnessProblem(workflow, signIn);
         if (problem) return refuse(problem);
         if (shutdown.aborted || config.isPaused()) return "refused";

@@ -145,10 +145,10 @@ export function workItemOperations(db: Queries, now: () => number) {
           (SELECT generation FROM instance_root WHERE singleton=1) AS generation,
           (SELECT json_extract(e.target_body,'$.model') FROM effect AS e
             WHERE e.p=a.p AND e.work_id=a.work_id AND e.attempt_no=a.attempt_no
-              AND e.effect_kind='launch' AND e.consumed_ms IS NOT NULL LIMIT 1) AS model,
+              AND e.effect_kind='launch' AND e.consumed_ms IS NOT NULL ORDER BY e.consumed_ms DESC LIMIT 1) AS model,
           (SELECT json_extract(e.target_body,'$.runnerChoice') FROM effect AS e
             WHERE e.p=a.p AND e.work_id=a.work_id AND e.attempt_no=a.attempt_no
-              AND e.effect_kind='launch' AND e.consumed_ms IS NOT NULL LIMIT 1) AS runner_choice,
+              AND e.effect_kind='launch' AND e.consumed_ms IS NOT NULL ORDER BY e.consumed_ms DESC LIMIT 1) AS runner_choice,
           (SELECT json_extract(c.arguments,'$.refusal') FROM control_request AS c
             WHERE c.p=a.p AND c.target=a.work_id AND c.action='hold' AND c.actor='hub'
             AND c.request_id LIKE 'refused:%' AND json_extract(c.arguments,'$.attempt')=a.attempt_no
