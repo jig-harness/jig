@@ -108,7 +108,7 @@ test.each([
   ["prefix: 'ops:'", ["jig:hold", "checks:held"]],
   ["enabled: 'true'\n    prefix: 'ops:'", null],
   ["enabled: 1\n    prefix: 'ops:'", null],
-  ["enabled:\n    prefix: 'ops:'", null],
+  ["enabled:\n    prefix: 'ops:'", ["jig:hold", "checks:held"]],
   ["enabled: true\n    prefix: 'ops,team:'", null],
   ["enabled: true\n    prefix: ' ops:'", null],
   ["enabled: true\n    prefix: 'ops: '", null],
