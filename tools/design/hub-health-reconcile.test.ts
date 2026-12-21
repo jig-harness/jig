@@ -23,72 +23,139 @@ import {
 } from "./hub-storage-recovery-fixture.ts";
 import { sha } from "./hub-storage-read-fixture.ts";
 
-test("late launch proof reconciles settled cycle-time-ms day and month totals", async () => {
-  using f = recoveryFixture();
-  const m = await startedHub(f);
-  using _hub = m.hub;
-  const reader = await m.grantReader(["owner/repository"]);
-  let seq = 0;
-  let digest = journalGenesis(journal);
+type Started = Awaited<ReturnType<typeof startedHub>>;
 
-  // PR #7 was claimed on DAY_ONE (launch reserved/consumed, not yet settled)
-  // and merged at NOON + 4h; DAY_ONE and January settle BEFORE the late launch
-  // proof arrives.
-  const pullWork = deliveryOf("pull:forge:repository:7", "repository", "d");
-  await m.startAttempt(pullWork, 1, [ALPHA.pull]);
+async function reserveAndConsumeLaunch(
+  m: Started,
+  opts: {
+    work: ReturnType<typeof deliveryOf>;
+    tag: string;
+    reservationId: string;
+    invocationId: string;
+    workspaceDigit: string;
+    deadlineMs: number;
+    nowMs: number;
+  },
+) {
   const launchBase = {
     ...runner,
     authorityGeneration: 1,
-    workId: pullWork.workId,
+    workId: opts.work.workId,
     attempt: 1,
-    leaseId: pullWork.leaseId,
-    reservationId: "1".repeat(32),
-    invocationId: "2".repeat(32),
+    leaseId: opts.work.leaseId,
+    reservationId: opts.reservationId,
+    invocationId: opts.invocationId,
   };
   const launchTarget = {
     workflow: "ci.repair",
     model: "model-a",
-    workspaceDigest: `sha256:${"1".repeat(64)}`,
+    workspaceDigest: `sha256:${opts.workspaceDigit.repeat(64)}`,
     bindingAuthorityGeneration: 1,
   } as const;
   expect(
     await m.hub.reserveEffect({
       ...launchBase,
-      id: "wire-res-late",
-      idempotencyKey: "res:late-launch",
+      id: `wire-res-${opts.tag}`,
+      idempotencyKey: `res:${opts.tag}`,
       effectKind: "launch",
       target: launchTarget,
       effectDigest: effectDigest({
         effectKind: "launch",
-        workId: pullWork.workId,
+        workId: opts.work.workId,
         attempt: 1,
         target: launchTarget,
       }),
       expectedEvidenceRevision: 1,
-      evidenceDeadlineAtMs: Date.UTC(2026, 2, 1),
-      nowMs: NOON + HOUR,
+      evidenceDeadlineAtMs: opts.deadlineMs,
+      nowMs: opts.nowMs,
     }),
   ).toMatchObject({ ok: true });
   const link = chainLink(
-    seq + 1,
-    digest,
+    1,
+    journalGenesis(journal),
     "consume-pending",
-    "1".repeat(32),
-    "2".repeat(32),
+    opts.reservationId,
+    opts.invocationId,
   );
-  seq = link.seq;
-  digest = link.entryDigest;
   expect(
     await m.hub.consumeEffect({
       ...launchBase,
       journalTipSeq: link.seq,
       journalTipDigest: link.entryDigest,
       anchorExtension: [link],
-      id: "wire-con-late",
+      id: `wire-con-${opts.tag}`,
       expectedEvidenceRevision: 1,
-      nowMs: NOON + HOUR,
+      nowMs: opts.nowMs,
     }),
   ).toMatchObject({ ok: true });
+  return launchBase;
+}
+
+async function settleLaunchStarted(
+  m: Started,
+  launchBase: Awaited<ReturnType<typeof reserveAndConsumeLaunch>>,
+  opts: {
+    tag: string;
+    workerRunId: string;
+    startedAtMs: number;
+    nowMs: number;
+  },
+) {
+  expect(
+    await m.hub.settleEffect(
+      {
+        ...launchBase,
+        id: `wire-run-${opts.tag}`,
+        idempotencyKey: `run:${opts.tag}`,
+        nowMs: opts.nowMs,
+      },
+      {
+        resolution: "confirmed-applied",
+        appliedProof: {
+          kind: "launch-started",
+          workerRunId: opts.workerRunId,
+          startedAtMs: opts.startedAtMs,
+        },
+      },
+    ),
+  ).toMatchObject({ ok: true });
+}
+
+function readCycle(
+  m: Started,
+  reader: Awaited<ReturnType<Started["grantReader"]>>,
+  resolution: "day" | "month",
+  startMs: number,
+) {
+  const out = m.hub.measurementTotals(reader, {
+    resolution,
+    startMs,
+    measure: "cycle-time-ms",
+  });
+  assert(out.ok);
+  return out.groups.map((g) => g.value);
+}
+
+test("late launch proof reconciles settled cycle-time-ms day and month totals", async () => {
+  using f = recoveryFixture();
+  const m = await startedHub(f);
+  using _hub = m.hub;
+  const reader = await m.grantReader(["owner/repository"]);
+
+  // PR #7 was claimed on DAY_ONE (launch reserved/consumed, not yet settled)
+  // and merged at NOON + 4h; DAY_ONE and January settle BEFORE the late launch
+  // proof arrives.
+  const pullWork = deliveryOf("pull:forge:repository:7", "repository", "d");
+  await m.startAttempt(pullWork, 1, [ALPHA.pull]);
+  const launchBase = await reserveAndConsumeLaunch(m, {
+    work: pullWork,
+    tag: "late-launch",
+    reservationId: "1".repeat(32),
+    invocationId: "2".repeat(32),
+    workspaceDigit: "1",
+    deadlineMs: Date.UTC(2026, 2, 1),
+    nowMs: NOON + HOUR,
+  });
   await m.readPull(ALPHA, {
     state: "merged",
     landed: {
@@ -102,56 +169,31 @@ test("late launch proof reconciles settled cycle-time-ms day and month totals", 
   m.clock.ms = Date.UTC(2026, 1, 2, 12, 0, 0);
   await m.settle();
   const monthStart = Date.UTC(2026, 0, 1, 0, 0, 0);
-  const readCycle = (resolution: "day" | "month", startMs: number) => {
-    const out = m.hub.measurementTotals(reader, {
-      resolution,
-      startMs,
-      measure: "cycle-time-ms",
-    });
-    assert(out.ok);
-    return out.groups.map((g) => g.value);
-  };
-  expect(readCycle("day", DAY_ONE)).toEqual([{ kind: "absent", missing: 1 }]);
-  expect(readCycle("month", monthStart)).toEqual([
+  expect(readCycle(m, reader, "day", DAY_ONE)).toEqual([
+    { kind: "absent", missing: 1 },
+  ]);
+  expect(readCycle(m, reader, "month", monthStart)).toEqual([
     { kind: "absent", missing: 1 },
   ]);
 
   // Late launch proof arrives; repo upkeep reconciles BOTH day and month.
-  expect(
-    await m.hub.settleEffect(
-      {
-        ...launchBase,
-        id: "wire-run-late",
-        idempotencyKey: "run:late-launch",
-        nowMs: m.clock.ms,
-      },
-      {
-        resolution: "confirmed-applied",
-        appliedProof: {
-          kind: "launch-started",
-          workerRunId: "worker-late-1",
-          startedAtMs: NOON + HOUR,
-        },
-      },
-    ),
-  ).toMatchObject({ ok: true });
+  await settleLaunchStarted(m, launchBase, {
+    tag: "late-launch",
+    workerRunId: "worker-late-1",
+    startedAtMs: NOON + HOUR,
+    nowMs: m.clock.ms,
+  });
   await m.settle();
-  expect(readCycle("day", DAY_ONE)).toEqual([
+  const expected = [
     expect.objectContaining({
       kind: "measured",
       count: 1,
       total: 3 * HOUR,
       missing: 0,
     }),
-  ]);
-  expect(readCycle("month", monthStart)).toEqual([
-    expect.objectContaining({
-      kind: "measured",
-      count: 1,
-      total: 3 * HOUR,
-      missing: 0,
-    }),
-  ]);
+  ];
+  expect(readCycle(m, reader, "day", DAY_ONE)).toEqual(expected);
+  expect(readCycle(m, reader, "month", monthStart)).toEqual(expected);
 });
 
 test("cycle-time-ms carries contributing cross-repo launch boundary and withholds from narrowed viewers", async () => {
@@ -162,75 +204,21 @@ test("cycle-time-ms carries contributing cross-repo launch boundary and withhold
   // Claim PR #7 on ALPHA with inputs spanning BOTH ALPHA and BETA.
   const pullWork = deliveryOf("pull:forge:repository:7", "repository", "d");
   await m.startAttempt(pullWork, 1, [ALPHA.pull, BETA.pull]);
-  const launchBase = {
-    ...runner,
-    authorityGeneration: 1,
-    workId: pullWork.workId,
-    attempt: 1,
-    leaseId: pullWork.leaseId,
+  const launchBase = await reserveAndConsumeLaunch(m, {
+    work: pullWork,
+    tag: "cross-cycle",
     reservationId: "5".repeat(32),
     invocationId: "6".repeat(32),
-  };
-  const launchTarget = {
-    workflow: "ci.repair",
-    model: "model-a",
-    workspaceDigest: `sha256:${"2".repeat(64)}`,
-    bindingAuthorityGeneration: 1,
-  } as const;
-  expect(
-    await m.hub.reserveEffect({
-      ...launchBase,
-      id: "wire-res-cross-cycle",
-      idempotencyKey: "res:cross-cycle",
-      effectKind: "launch",
-      target: launchTarget,
-      effectDigest: effectDigest({
-        effectKind: "launch",
-        workId: pullWork.workId,
-        attempt: 1,
-        target: launchTarget,
-      }),
-      expectedEvidenceRevision: 1,
-      evidenceDeadlineAtMs: NOON + 4 * HOUR,
-      nowMs: NOON + HOUR,
-    }),
-  ).toMatchObject({ ok: true });
-  const link = chainLink(
-    1,
-    journalGenesis(journal),
-    "consume-pending",
-    "5".repeat(32),
-    "6".repeat(32),
-  );
-  expect(
-    await m.hub.consumeEffect({
-      ...launchBase,
-      journalTipSeq: link.seq,
-      journalTipDigest: link.entryDigest,
-      anchorExtension: [link],
-      id: "wire-con-cross-cycle",
-      expectedEvidenceRevision: 1,
-      nowMs: NOON + HOUR,
-    }),
-  ).toMatchObject({ ok: true });
-  expect(
-    await m.hub.settleEffect(
-      {
-        ...launchBase,
-        id: "wire-run-cross-cycle",
-        idempotencyKey: "run:cross-cycle",
-        nowMs: NOON + HOUR,
-      },
-      {
-        resolution: "confirmed-applied",
-        appliedProof: {
-          kind: "launch-started",
-          workerRunId: "worker-cross-1",
-          startedAtMs: NOON + HOUR,
-        },
-      },
-    ),
-  ).toMatchObject({ ok: true });
+    workspaceDigit: "2",
+    deadlineMs: NOON + 4 * HOUR,
+    nowMs: NOON + HOUR,
+  });
+  await settleLaunchStarted(m, launchBase, {
+    tag: "cross-cycle",
+    workerRunId: "worker-cross-1",
+    startedAtMs: NOON + HOUR,
+    nowMs: NOON + HOUR,
+  });
   await m.readPull(ALPHA, {
     state: "merged",
     landed: {
@@ -242,13 +230,7 @@ test("cycle-time-ms carries contributing cross-repo launch boundary and withhold
     },
   });
 
-  const wide = m.hub.measurementTotals(both, {
-    resolution: "day",
-    startMs: DAY_ONE,
-    measure: "cycle-time-ms",
-  });
-  assert(wide.ok);
-  expect(wide.groups.map((g) => g.value)).toEqual([
+  expect(readCycle(m, both, "day", DAY_ONE)).toEqual([
     expect.objectContaining({
       kind: "measured",
       count: 1,
@@ -258,11 +240,7 @@ test("cycle-time-ms carries contributing cross-repo launch boundary and withhold
   ]);
 
   const onlyAlpha = await m.grantReader(["owner/repository"]);
-  const narrowed = m.hub.measurementTotals(onlyAlpha, {
-    resolution: "day",
-    startMs: DAY_ONE,
-    measure: "cycle-time-ms",
-  });
-  assert(narrowed.ok);
-  expect(narrowed.groups.map((g) => g.value)).toEqual([{ kind: "withheld" }]);
+  expect(readCycle(m, onlyAlpha, "day", DAY_ONE)).toEqual([
+    { kind: "withheld" },
+  ]);
 });
