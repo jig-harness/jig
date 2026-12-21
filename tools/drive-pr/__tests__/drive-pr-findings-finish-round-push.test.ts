@@ -23,13 +23,14 @@ import {
   PREV,
   binDir,
   gitCleanEnv,
-  makeStalledSequencerRepo,
   makeUnresolvedMergeRepo,
   writeFixture,
   useDrivePrSuite,
 } from "./drive-pr-harness.ts";
 
 import { scriptArgv } from "../../../lib/test-helpers/script-argv.ts";
+
+import { makeStalledSequencerRepo } from "./stalled-sequencer-repo.ts";
 
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 
@@ -318,7 +319,7 @@ describe("finish-round.ts", () => {
       { cwd: repo.dir, env: gitCleanEnv(), stdout: "pipe", stderr: "pipe" },
     );
     const r = await finishRound({ repo });
-    expect(r.exitCode).toBe(3);
+    expectSpawnExit(r, 3);
     expect(r.report.state).toBe("REFUSED_UNCLEAN");
     expect(String(r.report.reason)).toContain("sequencer/todo");
     expect(String(r.report.reason)).toContain("git cherry-pick --continue");
