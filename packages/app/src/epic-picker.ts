@@ -58,7 +58,6 @@ export class EpicPicker {
   #matches: readonly EpicMatch[] = [];
   /** The epic that Enter would pick. */
   #active: string | undefined;
-  #key = "";
 
   constructor(onPick: (id: string) => void) {
     this.#onPick = onPick;
@@ -133,9 +132,11 @@ export class EpicPicker {
     this.#showButton();
     if (this.#popup.hidden) return;
     this.#find();
-    if (!this.#matches.some(({ epic }) => epic.id === this.#active))
-      this.#active = this.#matches[0]?.epic.id;
-    this.#showList();
+    const retainActive = this.#matches.some(
+      ({ epic }) => epic.id === this.#active,
+    );
+    if (!retainActive) this.#active = this.#matches[0]?.epic.id;
+    this.#showList(retainActive);
   }
 
   open(): void {
@@ -218,26 +219,20 @@ export class EpicPicker {
     return option;
   }
 
-  #showList(): void {
-    const key = JSON.stringify([
-      this.#input.value,
-      this.#chosen,
-      this.#counted,
-    ]);
-    // New reports must not throw a list back that a person scrolled.
-    const top = key === this.#key ? this.#list.scrollTop : 0;
-    this.#key = key;
+  #showList(keepScroll = false): void {
+    // A feed update preserves the scroll position while the active epic remains.
+    const top = keepScroll ? this.#list.scrollTop : 0;
     this.#list.replaceChildren(
       ...this.#matches.map((match, index) => this.#option(match, index)),
     );
     this.#list.hidden = !this.#matches.length;
     this.#none.hidden = !!this.#matches.length;
     this.#list.scrollTop = top;
-    this.#mark();
+    this.#mark(!keepScroll);
   }
 
   /** The browser's focus stays in the field, so the list says where it is. */
-  #mark(): void {
+  #mark(scroll = true): void {
     const at = this.#matches.findIndex(({ epic }) => epic.id === this.#active);
     for (const [index, option] of [...this.#list.children].entries())
       option.classList.toggle("active", index === at);
@@ -247,7 +242,7 @@ export class EpicPicker {
       return;
     }
     this.#input.setAttribute("aria-activedescendant", option.id);
-    option.scrollIntoView({ block: "nearest" });
+    if (scroll) option.scrollIntoView({ block: "nearest" });
   }
 
   #pick(id: string): void {

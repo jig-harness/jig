@@ -5,13 +5,7 @@
 @import "./prose.css";
 @import "./repo.css";
 @import "./epic-picker.css";
-
-@font-face {
-  font-family: Manrope;
-  src: url("./manrope.ttf") format("truetype");
-  font-weight: 200 800;
-  font-display: swap;
-}
+@import "./font.css";
 
 :root {
   color-scheme: dark;

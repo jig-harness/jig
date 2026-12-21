@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import type {
   HostCapacityEntry,
   ViewerRowUpdate,
@@ -458,7 +458,13 @@ test("the menu of epics is worked from its field", async () => {
   expect(said(".epic-about").at(-1)).toBe("Has #51 Read it");
   expect(active()).toEqual(["Data import"]);
   // New reports leave what a person typed, and where they are.
-  view.update(stateOf([epic, part(2), data, read]));
+  const scroll = spyOn(HTMLElement.prototype, "scrollIntoView");
+  try {
+    view.update(stateOf([epic, part(2), data, read]));
+    expect(scroll).not.toHaveBeenCalled();
+  } finally {
+    scroll.mockRestore();
+  }
   expect([field.value, ...active()]).toEqual(["51", "Data import"]);
   press("Enter");
   expect([menu.hidden, document.activeElement]).toEqual([true, opener]);
