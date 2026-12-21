@@ -258,7 +258,7 @@ describe("stand-in Linear GraphQL server: listing, auth, paging, budget, complex
     expect(JSON.stringify(defects)).not.toContain(LINEAR_PERSONAL_KEY);
   });
 
-  test("stops listing pass on Linear complexity rate-limit headers and holds until complexity reset", async () => {
+  test("stops listing pass on Linear complexity rate-limit headers and backs off before the complexity reset", async () => {
     let resetAtMs = 0;
     let quotaSpent = true;
     await using env = await openLinearHub({
@@ -340,21 +340,33 @@ describe("stand-in Linear GraphQL server: listing, auth, paging, budget, complex
     });
 
     const result = await lister.list(TEAM, new AbortController().signal);
-    expect(result.holdUntilAtMs).toBe(resetAtMs);
+    const holdUntilAtMs = clock.wallMs() + 2_000;
+    expect(result.holdUntilAtMs).toBe(holdUntilAtMs);
     expect(
       linearServer.requests.filter(
         (r) => r.operation === "JigLinearOpenIssues",
       ),
     ).toHaveLength(2);
-    quotaSpent = false;
     const sent = linearServer.requests.length;
     const held = await reader.openIssues(TEAM, null);
     expect(held).toMatchObject({
       ok: false,
-      failure: { code: "quota-wait", holdUntilAtMs: resetAtMs },
+      failure: { code: "quota-wait", holdUntilAtMs },
     });
     expect(linearServer.requests).toHaveLength(sent);
-    await clock.advance(90_000);
+    await clock.advance(2_000);
+    expect(await reader.openIssues(TEAM, "page-1")).toMatchObject({
+      ok: false,
+      failure: { code: "quota-wait", holdUntilAtMs: clock.wallMs() + 4_000 },
+    });
+    await clock.advance(4_000);
+    resetAtMs = clock.wallMs() + 1_000;
+    expect(await reader.openIssues(TEAM, "page-1")).toMatchObject({
+      ok: false,
+      failure: { code: "quota-wait", holdUntilAtMs: resetAtMs },
+    });
+    await clock.advance(1_000);
+    quotaSpent = false;
     expect((await reader.openIssues(TEAM, null)).ok).toBe(true);
 
     quotaSpent = true;
@@ -363,7 +375,7 @@ describe("stand-in Linear GraphQL server: listing, auth, paging, budget, complex
       ok: false,
       failure: {
         code: "quota-wait",
-        holdUntilAtMs: clock.wallMs() + 300_000,
+        holdUntilAtMs: clock.wallMs() + 2_000,
       },
     });
   });

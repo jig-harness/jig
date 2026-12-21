@@ -2434,7 +2434,8 @@
                     "superseded",
                     "stopped",
                     "host-shutdown",
-                    "refused-before-launch"
+                    "refused-before-launch",
+                    "tracker-rate-limited"
                   ]
                 }
               }

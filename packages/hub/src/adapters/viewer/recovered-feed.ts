@@ -35,6 +35,14 @@ import {
 import { accountHealth } from "./account-budgets.ts";
 import { createHostCapacity, type FleetOptions } from "./host-capacity.ts";
 import { inConflict, isOpenPull } from "./merge-facts.ts";
+import {
+  boundRepoIcons,
+  iconHeadroom,
+  iconsDigest,
+  jsonBytes,
+  MAX_FEED_REPLY_BYTES,
+  MAX_REPO_ICONS_BYTES,
+} from "./icon-budget.ts";
 import { type BoundRepository, workRows } from "./work-rows.ts";
 
 type View = ViewerSnapshotRequest["payload"]["views"][number];
@@ -74,6 +82,9 @@ export interface RecoveredFeedOptions {
   readonly budgetHealth?: (
     repositoryIds: readonly string[],
   ) => ViewerHealthSummary["sourceBudgetWaits"];
+  readonly repoIcons?: (
+    repositories: readonly BoundRepository[],
+  ) => Readonly<Record<string, string>>;
 }
 
 const healthStampOf = (health: ViewerHealthSummary) =>
@@ -103,6 +114,7 @@ interface FeedCursor {
   readonly position: FeedPosition;
   readonly streamSeq: number;
   readonly healthStamp?: string;
+  readonly iconDigest?: string | undefined;
 }
 
 interface PageCursor {
@@ -155,6 +167,7 @@ export function createRecoveredFeed({
   recoveryEpoch,
   now,
   budgetHealth,
+  repoIcons,
 }: RecoveredFeedOptions) {
   const { visible, rowOf } = workRows({ storage, repositories });
   const cursors = viewerCursors(cursorKey);
@@ -184,6 +197,38 @@ export function createRecoveredFeed({
     views.includes("health") &&
     (access.capabilities.includes("health.read") ||
       access.capabilities.includes("fleet.read"));
+
+  const wantsIcons = (
+    access: ViewerAccess,
+    views: readonly View[],
+    allowIcons: boolean,
+  ) =>
+    allowIcons &&
+    access.audience === "browser" &&
+    (views.includes("work") ||
+      views.includes("merge") ||
+      views.includes("inbox"));
+
+  function iconsOf(
+    access: ViewerAccess,
+    query: Query,
+    allowIcons: boolean,
+  ): Readonly<Record<string, string>> | undefined {
+    if (!wantsIcons(access, query.views, allowIcons) || !repoIcons)
+      return undefined;
+    const allowed = new Set(within(access, query));
+    const shown = repositories.filter(({ repositoryId }) =>
+      allowed.has(repositoryId),
+    );
+    const allowedRepos = new Set(shown.map(({ repoId }) => repoId));
+    const raw = repoIcons(shown);
+    const scoped: Record<string, string> = {};
+    for (const [repoId, uri] of Object.entries(raw)) {
+      if (allowedRepos.has(repoId)) scoped[repoId] = uri;
+    }
+    const bounded = boundRepoIcons(scoped, MAX_REPO_ICONS_BYTES);
+    return Object.keys(bounded).length > 0 ? bounded : undefined;
+  }
 
   function health(access: ViewerAccess, views: readonly View[]) {
     const summary: ViewerHealthSummary = {
@@ -249,22 +294,16 @@ export function createRecoveredFeed({
       readonly total: number;
       readonly position: FeedPosition;
     },
+    includeIcons: boolean,
+    allowIcons: boolean,
   ): ViewerResult<Snapshot> {
     const owner = ownerOf(access);
     const rows = found.rows.slice(0, limit);
     const last = rows.at(-1);
     const hasMore = found.rows.length > limit;
     const summary = health(access, query.views);
-    return succeed({
-      // Every page names the place the first one was read at, so following the
-      // feed from it misses nothing that changed between the pages.
-      cursor: feedCursor({
-        owner,
-        query,
-        position: found.position,
-        streamSeq: watermark,
-        healthStamp: healthStampOf(summary),
-      }),
+    const availableIcons = iconsOf(access, query, allowIcons);
+    const base = {
       page: {
         limit,
         hasMore,
@@ -284,6 +323,27 @@ export function createRecoveredFeed({
       rows: rows.map(({ body }) => storedRow(body)),
       inbox: [],
       health: summary,
+    };
+    const delivered =
+      includeIcons && availableIcons
+        ? boundRepoIcons(availableIcons, iconHeadroom(base))
+        : undefined;
+    const shownIcons =
+      delivered && Object.keys(delivered).length > 0 ? delivered : undefined;
+    const cursorIcons = includeIcons ? shownIcons : availableIcons;
+    return succeed({
+      // Every page names the place the first one was read at, so following the
+      // feed from it misses nothing that changed between the pages.
+      cursor: feedCursor({
+        owner,
+        query,
+        position: found.position,
+        streamSeq: watermark,
+        healthStamp: healthStampOf(summary),
+        iconDigest: iconsDigest(cursorIcons),
+      }),
+      ...base,
+      ...(shownIcons ? { repoIcons: shownIcons } : {}),
     });
   }
 
@@ -300,6 +360,8 @@ export function createRecoveredFeed({
     query: Query,
     limit: number,
     { watermark, sort, workId }: Omit<PageCursor, "owner">,
+    includeIcons: boolean,
+    allowIcons: boolean,
   ): ViewerResult<Snapshot> | undefined {
     const found = storage.snapshotPage(
       snapshotKey(access, query),
@@ -308,7 +370,10 @@ export function createRecoveredFeed({
       limit + 1,
       now(),
     );
-    return found && page(access, query, limit, watermark, found);
+    return (
+      found &&
+      page(access, query, limit, watermark, found, includeIcons, allowIcons)
+    );
   }
 
   function laterPage(
@@ -316,6 +381,7 @@ export function createRecoveredFeed({
     query: Query,
     limit: number,
     pageCursor: string,
+    allowIcons: boolean,
   ): ViewerResult<Snapshot> {
     const cursor = opened<PageCursor>("viewer.snapshot", pageCursor);
     const owner = ownerOf(access);
@@ -324,7 +390,7 @@ export function createRecoveredFeed({
       return refuse("grant-changed", "The grant changed between the pages.");
     return (
       (own?.owner.epoch === owner.epoch
-        ? keptPage(access, query, limit, own)
+        ? keptPage(access, query, limit, own, false, allowIcons)
         : undefined) ??
       refuse("cursor-invalid", "No such page of this snapshot is kept.")
     );
@@ -338,23 +404,39 @@ export function createRecoveredFeed({
     query: Query,
     limit: number,
     watermark: number | undefined,
+    allowIcons: boolean,
   ): ViewerResult<Snapshot> | undefined {
     if (watermark !== undefined)
-      return keptPage(access, query, limit, {
-        watermark,
-        sort: "",
-        workId: "",
-      });
+      return keptPage(
+        access,
+        query,
+        limit,
+        {
+          watermark,
+          sort: "",
+          workId: "",
+        },
+        true,
+        allowIcons,
+      );
     const built = build(access, query);
     if (!built) return tooMany();
     const { rows, position } = built;
     return rows.length > limit
       ? undefined
-      : page(access, query, limit, position.atMs, {
-          rows,
-          position,
-          total: rows.length,
-        });
+      : page(
+          access,
+          query,
+          limit,
+          position.atMs,
+          {
+            rows,
+            position,
+            total: rows.length,
+          },
+          true,
+          allowIcons,
+        );
   }
 
   function reset(reason: ResetReason, streamSeq = 0): Batch {
@@ -393,12 +475,34 @@ export function createRecoveredFeed({
     streamSeq: number,
     cursorAt: (streamSeq: number) => string,
     healthDelta: ViewerHealthSummary | undefined,
+    repoIconsDelta: Readonly<Record<string, string>> | undefined,
   ): readonly Batch[] {
-    const total = Math.max(1, Math.ceil(deltas.length / MAX_DELTAS));
+    const rowParts = Math.max(1, Math.ceil(deltas.length / MAX_DELTAS));
+    const slices = Array.from({ length: rowParts }, (_, index) =>
+      deltas.slice(index * MAX_DELTAS, (index + 1) * MAX_DELTAS),
+    );
+    const firstPart = slices[0] ?? [];
+    const firstRowsBytes = jsonBytes({
+      updates: firstPart.flatMap((delta) =>
+        "row" in delta ? [delta.row] : [],
+      ),
+      removals: firstPart.flatMap((delta) =>
+        "gone" in delta ? [delta.gone] : [],
+      ),
+      ...(healthDelta ? { healthDelta } : {}),
+    });
+    const separateIcons =
+      repoIconsDelta !== undefined &&
+      firstPart.length > 0 &&
+      firstRowsBytes + jsonBytes(repoIconsDelta) + 64 > MAX_FEED_REPLY_BYTES;
+    const total = rowParts + (separateIcons ? 1 : 0);
     const batchId = crypto.randomUUID().replaceAll("-", "");
     return Array.from({ length: total }, (_, index) => {
-      const part = deltas.slice(index * MAX_DELTAS, (index + 1) * MAX_DELTAS);
+      const part = slices[index] ?? [];
       const seq = streamSeq + index;
+      const attachIcons =
+        repoIconsDelta !== undefined &&
+        (separateIcons ? index === total - 1 : index === 0);
       return {
         cursor: index === total - 1 ? cursorAt(seq) : null,
         ...(total > 1
@@ -406,6 +510,7 @@ export function createRecoveredFeed({
           : {}),
         streamSeq: seq,
         ...(index === 0 && healthDelta ? { healthDelta } : {}),
+        ...(attachIcons ? { repoIcons: repoIconsDelta } : {}),
         updates: part.flatMap((delta) => ("row" in delta ? [delta.row] : [])),
         removals: part.flatMap((delta) =>
           "gone" in delta ? [delta.gone] : [],
@@ -468,7 +573,12 @@ export function createRecoveredFeed({
       : { nowMs, position: changes.position, deltas };
   }
 
-  function changesFrom(cursor: FeedCursor, sent: string, access: ViewerAccess) {
+  function changesFrom(
+    cursor: FeedCursor,
+    sent: string,
+    access: ViewerAccess,
+    allowIcons: boolean,
+  ) {
     const { owner, query, streamSeq } = cursor;
     const found = read(query, cursor.position, access);
     if (!found) return reset("cursor-expired", streamSeq);
@@ -479,6 +589,10 @@ export function createRecoveredFeed({
       watchesHealth(query.views) && healthStamp !== cursor.healthStamp
         ? summary
         : undefined;
+    const icons = iconsOf(access, query, allowIcons);
+    const nextIconDigest = iconsDigest(icons);
+    const repoIconsDelta =
+      cursor.iconDigest === nextIconDigest ? undefined : (icons ?? {});
     const cursorAt = (seq: number) =>
       feedCursor({
         owner,
@@ -486,8 +600,9 @@ export function createRecoveredFeed({
         position,
         streamSeq: seq,
         healthStamp,
+        iconDigest: nextIconDigest,
       });
-    if (!deltas.length && !healthDelta)
+    if (!deltas.length && !healthDelta && repoIconsDelta === undefined)
       return {
         cursor: cursorAt(streamSeq),
         streamSeq,
@@ -499,6 +614,7 @@ export function createRecoveredFeed({
       Math.max(nowMs, streamSeq + 1),
       cursorAt,
       healthDelta,
+      repoIconsDelta,
     );
     if (parts.length > 1)
       hold(
@@ -530,12 +646,13 @@ export function createRecoveredFeed({
       payload: ViewerSnapshotRequest["payload"],
       access: ViewerAccess,
       watermark?: number,
+      allowIcons = true,
     ): ViewerResult<Snapshot> | undefined {
       const query = queryOf(payload);
       const { limit = PAGE, pageCursor } = payload;
       return pageCursor === undefined
-        ? firstPage(access, query, limit, watermark)
-        : laterPage(access, query, limit, pageCursor);
+        ? firstPage(access, query, limit, watermark, allowIcons)
+        : laterPage(access, query, limit, pageCursor, allowIcons);
     },
 
     /** Copy the rows of a snapshot that has more than one page. */
@@ -570,6 +687,7 @@ export function createRecoveredFeed({
       { cursor: sent, batchId }: ViewerChangesRequest["payload"],
       access: ViewerAccess,
       since?: FeedPosition,
+      allowIcons = true,
     ): FeedPosition | undefined {
       const cursor = opened<FeedCursor>("viewer.changes", sent);
       if (!cursor || batchId !== undefined || !follows(cursor.owner, access))
@@ -577,6 +695,11 @@ export function createRecoveredFeed({
       if (
         watchesHealth(cursor.query.views) &&
         cursor.healthStamp !== healthStampOf(health(access, cursor.query.views))
+      )
+        return undefined;
+      if (
+        cursor.iconDigest !==
+        iconsDigest(iconsOf(access, cursor.query, allowIcons))
       )
         return undefined;
       const found = read(cursor.query, since ?? cursor.position, access);
@@ -588,6 +711,7 @@ export function createRecoveredFeed({
     changes(
       payload: ViewerChangesRequest["payload"],
       access: ViewerAccess,
+      allowIcons = true,
     ): ViewerResult<Batch> {
       const { cursor: sent, batchId, partIndex } = payload;
       if ((batchId === undefined) !== (partIndex === undefined))
@@ -601,7 +725,7 @@ export function createRecoveredFeed({
       if (cursor.owner.epoch !== owner.epoch)
         return succeed(reset("cursor-expired", cursor.streamSeq));
       return batchId === undefined
-        ? succeed(changesFrom(cursor, sent, access))
+        ? succeed(changesFrom(cursor, sent, access, allowIcons))
         : heldPart(payload, access);
     },
   };

@@ -252,6 +252,11 @@ export const common: ContractDocument = {
       maxLength: 200,
       pattern: "^[a-z0-9._-]+/[a-z0-9._-]+$",
     }),
+    repoIconDataUrl: Type.String({
+      minLength: 30,
+      maxLength: 87500,
+      pattern: "^data:image/(?:svg\\+xml|png);base64,[A-Za-z0-9+/]+={0,2}$",
+    }),
     branchName: Type.String({ minLength: 1, maxLength: 255 }),
     relativePath: Type.String({
       minLength: 1,

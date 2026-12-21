@@ -321,6 +321,7 @@ export class WorkList {
       ranked,
       selected: this.#selected,
       paged: this.#pages.index > 1 || !!this.#page?.page.hasMore,
+      repoIcons: this.#state.view?.repoIcons,
     };
   }
 
@@ -348,6 +349,7 @@ export class WorkList {
         listed: this.#listed,
         hosts,
         selected: this.#selected,
+        repoIcons: this.#state.view?.repoIcons,
       };
       const table = h(
         "ul",

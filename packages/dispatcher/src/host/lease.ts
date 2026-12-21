@@ -44,6 +44,20 @@ export async function pause(ms: number, signal: AbortSignal): Promise<void> {
   signal.removeEventListener("abort", done);
 }
 
+/** Ask until the hub answers or `signal` ends. */
+export async function untilAnswered<T>(
+  ask: () => Promise<T>,
+  signal: AbortSignal,
+): Promise<T> {
+  for (;;)
+    try {
+      return await ask();
+    } catch (error) {
+      if (!mayAnswerLater(error) || signal.aborted) throw error;
+      await pause(RETRY_MS, signal);
+    }
+}
+
 export function keepLease(
   hub: Pick<HostHub, "renew">,
   clock: HostClock,
