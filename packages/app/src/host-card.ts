@@ -85,7 +85,10 @@ function capacity(host: HostCapacityEntry, context: HostCardContext) {
       slotMeter(host.usedSlots, host.totalSlots),
     facts(
       ["Slots in use", load(host.usedSlots)],
-      ["Slots available", load(host.availableSlots)],
+      [
+        context.wholeFleet ? "Slots available" : "Slots unused by visible work",
+        load(host.availableSlots),
+      ],
       ["Total slots", reported(host.totalSlots)],
       ["Active attempts", load(host.activeAttemptCount)],
       [

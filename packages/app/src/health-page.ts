@@ -232,8 +232,9 @@ export function capacityNow(
   hosts: readonly HostCapacityEntry[],
   { wholeFleet, hostId, complete, current }: HealthScope,
 ): HTMLElement[] {
-  const { usedSlots, totalSlots, excluded } = fleetTotals(hosts);
-  const counted = hosts.length - excluded;
+  const recent = hosts.filter(({ hostId }) => current(hostId));
+  const { usedSlots, totalSlots, excluded } = fleetTotals(recent);
+  const counted = recent.length - excluded;
   const title = heading(
     "Capacity now",
     hostId ? "One host" : wholeFleet ? "Whole fleet" : "",
@@ -247,6 +248,7 @@ export function capacityNow(
   const left = unavailable
     ? ` ${reported(unavailable)} offline, quarantined or revoked left out.`
     : "";
+  const stale = recent.length < hosts.length ? " Older reports left out." : "";
   const missing = unreported ? ` ${reported(unreported)} not reported.` : "";
   const coverage = hostId
     ? []
@@ -254,11 +256,10 @@ export function capacityNow(
         h(
           "p",
           "muted",
-          `${coverageOf(hosts.length, complete)}.${left}${missing}`,
+          `${coverageOf(hosts.length, complete)}.${left}${missing}${stale}`,
         ),
       ];
   if (!counted) return [title, unknown, ...coverage];
-  const old = !hosts.every((host) => current(host.hostId));
   return [
     title,
     h(
@@ -270,9 +271,9 @@ export function capacityNow(
         reported(usedSlots),
         h("small", "", ` / ${reported(totalSlots)}`),
       ),
-      ` slots in use${old ? ", partly from an older report" : ""}`,
+      " slots in use",
     ),
-    slots(hosts),
+    slots(recent),
     ...coverage,
   ];
 }

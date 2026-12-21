@@ -115,7 +115,8 @@ export function createHostCapacity({
         lastSeenAtMs,
         incarnation: boot,
         packageSetStatus: "compatible" as const,
-        accountWalls: [],
+        accountWalls:
+          all && sample?.boot === boot ? (report?.accountWalls ?? []) : [],
         circuitBreakerStates: [],
         activeAttemptCount,
         unresolvedEffectCount: Math.min(

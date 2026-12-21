@@ -111,6 +111,29 @@ test("the Hub pages named hosts, keeps an unreported host distinct from zero, an
       ]),
     },
   });
+  const cursor = (snapshot.payload as unknown as { cursor: string }).cursor;
+  const changed = await ask(
+    hub,
+    "feed",
+    "/feed/changes",
+    asAlice,
+    frame("viewer.changes", { cursor, waitMs: 0 }),
+  );
+  expect(changed).toMatchObject({
+    status: 200,
+    payload: {
+      healthDelta: {
+        hosts: expect.arrayContaining([
+          expect.objectContaining({
+            hostId: reported.hostId,
+            displayName: "Workshop North",
+            status: "offline",
+          }),
+        ]),
+      },
+    },
+  });
+
   await allow("none");
   expect(await read({})).toMatchObject({ status: 200, payload: { items: [] } });
   expect(

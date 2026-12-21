@@ -154,7 +154,7 @@ test("an owned scope shows the returned workload and drops a peer host", async (
     if (!card) throw new Error("Missing shared host card");
     expect(card.textContent).toContain("Workload you can see");
     expect(fact(card, "Slots in use")).toBe("12");
-    expect(fact(card, "Slots available")).toBe("31");
+    expect(fact(card, "Slots unused by visible work")).toBe("31");
     expect(fact(card, "Total slots")).toBe("97");
     // 97 - 12, 97 - 31 and 97 - 12 - 31 would reveal other people's work.
     for (const derived of ["85", "66", "54"])
@@ -486,7 +486,8 @@ test("fleet totals say when a failed read leaves them behind", async () => {
     fail = true;
     view.change({ now: NOW + 30_000 });
     await until(() => view.text().includes("Host capacity unavailable."));
-    expect(view.text()).toContain("partly from an older report");
+    expect(view.text()).not.toContain("13 / 101");
+    expect(view.text()).toContain("Older reports left out");
     view.change({}, { hosts: [mine, shared] });
     expect(view.text()).not.toContain("older report");
   } finally {
