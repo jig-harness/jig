@@ -128,12 +128,15 @@ worse:
    unregister `/sw.js` and clear `jig-relay-` caches on the next load without
    affecting other workers or caches on the same origin. The page works
    identically without a worker.
-5. **Backward and forward compatibility.** `loadRelay` accepts both the
-   current 14-file PWA artifact and the previous 8-file pre-PWA artifact
-   (verified against `expectedRelayDigest`), so a newer Hub loads and serves
-   an older page bundle unchanged. A newer page loading from an older Hub or
-   front receives `404` for `/sw.js`, skips worker registration silently and
-   works identically.
+5. **Backward and forward compatibility.** The Hub and `packages/app` ship
+   together as one digested release set (an older Hub binary verifies only the
+   pre-PWA artifact layout, so upgrade Hub and app together). Across a browser
+   tab and server skew: a newer Hub's `loadRelay` also accepts a pre-PWA app
+   artifact (verified against `expectedRelayDigest`) and serves an older open
+   page unchanged; conversely, a newer page talking to an older Hub (for
+   example after a rollback) or behind an older `packages/front` receives `404`
+   for `/sw.js`, skips worker registration silently, and keeps working
+   identically.
 6. **Plain offline navigation page.** When a `GET` navigation request fails
    because the network is down or the front/proxy answers `502`/`503`/`504`
    with a non-HTML body (Hub unreachable), the worker returns a minimal static
