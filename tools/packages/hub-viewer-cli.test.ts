@@ -346,6 +346,28 @@ test("a cancelled Hub call keeps cancellation separate from transport failure", 
   }
 });
 
+test("the CLI waits for a busy Hub that greets late", async () => {
+  const late = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request) {
+      const { id } = (await request.json()) as { id: string };
+      await Bun.sleep(2_200);
+      return Response.json(frame("viewer.hello", hello, id));
+    },
+  });
+  try {
+    const connection = connectHub(
+      { JIG_HUB_URL: late.url.origin, JIG_HUB_TOKEN: "fixture-token" },
+      new AbortController().signal,
+    );
+    if (!("client" in connection)) throw new Error("no connection");
+    expect((await connection.client.hello()).ok).toBe(true);
+  } finally {
+    await late.stop(true);
+  }
+}, 10_000);
+
 test("reconnect delays stay positive and bounded in attempts", () => {
   let retries = 0;
   for (;;) {

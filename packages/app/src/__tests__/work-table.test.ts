@@ -636,6 +636,34 @@ test("only a failure that may pass is asked about again, ever later", () => {
     expect(passingMs(new ViewerError(code), 0)).toBeUndefined();
 });
 
+test("a Hub that never answers is asked seven times, and only for the item open", async () => {
+  const { view, show, fixture } = await delayedDetails();
+  const asked: string[] = [];
+  fixture.viewer.show = async (id: string) => {
+    asked.push(id);
+    throw new DOMException("late", "TimeoutError");
+  };
+  const later = globalThis.setTimeout;
+  // A minute passes in a fifth of a second.
+  const sped = (run: () => void, ms = 0) => later(run, ms / 300);
+  globalThis.setTimeout = Object.assign(sped, later);
+  try {
+    show(fixture.set({ dataVersion: 8 }));
+    await until(() => asked.length === 7, 3_000);
+    await new Promise((resolve) => later(resolve, 400));
+    expect(asked).toHaveLength(7);
+    // An item left behind is not asked for again, and closing asks nothing.
+    show(fixture.set({ dataVersion: 9 }));
+    await until(() => asked.length === 8);
+    view.update(fixture.state, { section: "work" });
+    await new Promise((resolve) => later(resolve, 200));
+    expect(asked).toHaveLength(8);
+  } finally {
+    globalThis.setTimeout = later;
+    view.dispose();
+  }
+});
+
 test("a feed change does not ask before the time the Hub named", async () => {
   const { view, show, fixture, said } = await delayedDetails();
   const asked: number[] = [];
