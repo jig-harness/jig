@@ -38,6 +38,15 @@ administrator can remove the text. Leave out passwords and personal details.
 A reason has at most 256 characters on `work retry` and `work stop`, and 512
 on `work hold` and `work release`.
 
+## Refused hand-ins
+
+The dispatcher log names the host directory that holds a refused hand-in.
+On the worker host, read `reason.txt` there and match the numbered copies
+to the artifact list in `jig-result.json`. These copies can contain private
+repository material. Delete the named directory after inspection when its
+files are no longer needed. For a failed follow-up, use **Retry follow-up**
+on the dashboard work record, or read its revision and use `work retry`.
+
 ## Receipts and watches
 
 Read the work's current evidence revision before sending a request. Set

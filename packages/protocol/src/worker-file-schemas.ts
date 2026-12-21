@@ -1,5 +1,7 @@
 // The same closed file schemas used by the compiled proposal validators.
-import { Errors } from "typebox/value";
+import { isDeepStrictEqual } from "node:util";
+import type { TSchema } from "typebox";
+import { Check, Errors } from "typebox/value";
 import common from "../generated/contract/schemas/common.schema.json";
 import worker from "../generated/contract/schemas/worker.schema.json";
 
@@ -84,4 +86,54 @@ export function workerFileProblem(kind: Kind, value: unknown): string {
       ? `/${(params.requiredProperties as string[])[0]}`
       : "";
   return `does not fit its schema at ${instancePath}${missing || (instancePath ? "" : "/")} (${keyword})`;
+}
+
+type CorrectionSchema = TSchema & {
+  readonly type?: string;
+  readonly items?: CorrectionSchema | boolean;
+  readonly prefixItems?: readonly CorrectionSchema[];
+  readonly properties?: Readonly<Record<string, CorrectionSchema>>;
+};
+
+const validField = (schema: TSchema, value: unknown): boolean =>
+  Check(references, schema, value);
+
+/** A correction keeps the parts of the original file that already conformed. */
+function keepsField(
+  schema: CorrectionSchema,
+  before: unknown,
+  after: unknown,
+): boolean {
+  if (validField(schema, before)) return isDeepStrictEqual(before, after);
+  if (Array.isArray(before) && schema.type === "array")
+    return before.every((member, index) => {
+      const item = schema.prefixItems?.[index] ?? schema.items;
+      return (
+        typeof item !== "object" ||
+        keepsField(
+          item,
+          member,
+          Array.isArray(after) ? after[index] : undefined,
+        )
+      );
+    });
+  if (typeof before !== "object" || before === null || !schema.properties)
+    return true;
+  return Object.entries(schema.properties).every(([key, field]) =>
+    keepsField(
+      field,
+      Reflect.get(before, key),
+      typeof after === "object" && after !== null
+        ? Reflect.get(after, key)
+        : undefined,
+    ),
+  );
+}
+
+export function keepsWorkerFileDecision(
+  kind: Kind,
+  before: unknown,
+  after: unknown,
+): boolean {
+  return keepsField(selectedSchema(kind, before), before, after);
 }

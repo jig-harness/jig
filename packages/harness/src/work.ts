@@ -27,7 +27,7 @@ import { prepare, type Prepared, type Session } from "./prepare.ts";
 import { orderPrompt } from "./prompt.ts";
 import { proposalOf } from "./proposal.ts";
 import { newId, type Order, readIncoming, replyBody } from "./protocol.ts";
-import { keepRefusedHandIn } from "./refused-handin.ts";
+import { keepRefusedHandIn, type RefusedHandIn } from "./refused-handin.ts";
 import { resetText } from "./codex-sign-in.ts";
 import {
   EXIT,
@@ -302,6 +302,7 @@ async function answerOf(
   startedAtMs: number,
   isolation: Isolation | undefined,
   models: readonly ModelUsage[] | undefined,
+  original?: RefusedHandIn,
 ): Promise<{ readonly reply: string } | Ending> {
   const payload = proposalOf(
     order,
@@ -310,6 +311,7 @@ async function answerOf(
     startedAtMs,
     isolation?.secrets,
     { models },
+    original,
   );
   if (!payload.ok)
     return accountRefusal(prepared.tool.id, end, isolation, payload) ?? payload;
@@ -464,7 +466,11 @@ async function runVerified(
   };
   const secrets = isolation?.secrets ?? [];
   const allModels: ModelUsage[] = [];
-  const run = async (correction?: Refusal) => {
+  let usageComplete = true;
+  const run = async (correction?: {
+    reason: Refusal;
+    original: RefusedHandIn;
+  }) => {
     const { id } = prepared.tool;
     const { model } = order.payload.execution;
     const usageStream =
@@ -476,7 +482,7 @@ async function runVerified(
       attempt,
       isolation,
       usageStream,
-      correction,
+      correction?.reason,
     );
     if (end === LATE) return isolation?.refusal() ?? end;
     if (!("stdout" in end)) return end;
@@ -496,6 +502,7 @@ async function runVerified(
       ? usageStream.finish()
       : TOOLS[id].usage(end.stdout, model);
     if (models) allModels.push(...models);
+    else usageComplete = false;
     return answerOf(
       order,
       prepared,
@@ -503,32 +510,25 @@ async function runVerified(
       end,
       startedAtMs,
       isolation,
-      models && allModels,
+      usageComplete ? allModels : undefined,
+      correction?.original,
     );
   };
 
   const first = await run();
   if (!("malformedHandIn" in first) || first.malformedHandIn !== true)
     return first;
-  if (!keepRefusedHandIn(prepared, session, first, secrets))
-    return refuse(
-      "internal-defect",
-      "the refused hand-in held the agent's sign-in",
-    );
+  const original = keepRefusedHandIn(prepared, session, first, secrets);
+  if (!original.ok) return original;
   await yieldInput();
   const stop = checkpoint();
   if (stop !== undefined) return stop;
   session.say(`correcting the hand-in once: ${first.reason}`);
-  const second = await run(first);
-  if (
-    "malformedHandIn" in second &&
-    second.malformedHandIn === true &&
-    !keepRefusedHandIn(prepared, session, second, secrets)
-  )
-    return refuse(
-      "internal-defect",
-      "the refused hand-in held the agent's sign-in",
-    );
+  const second = await run({ reason: first, original: original.value });
+  if ("ok" in second && second.code === "proposal-mismatch") {
+    const saved = keepRefusedHandIn(prepared, session, second, secrets);
+    if (!saved.ok) return saved;
+  }
   return second;
 }
 

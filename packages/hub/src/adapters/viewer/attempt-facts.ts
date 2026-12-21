@@ -205,9 +205,10 @@ function endText(
   terminal: string,
   hostVisible: boolean,
 ): string[] {
+  const refusal = hostVisible ? work.attempt?.refusal : undefined;
   if (terminal === "failed" && isFollowup(work))
-    return [`${capital(nameOf(work))} failed.`];
-  if (hostVisible && work.attempt?.refusal) return [work.attempt.refusal];
+    return [`${capital(nameOf(work))} failed.`, ...(refusal ? [refusal] : [])];
+  if (refusal) return [refusal];
   if (hostVisible && isPublished(work)) return resultText(work);
   return [
     hostVisible && SHORT_CODE.test(terminal)

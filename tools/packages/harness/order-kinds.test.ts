@@ -242,7 +242,7 @@ describe.skipIf(skipsIsolation("order kinds"))(
               {
                 mergeSha: MERGE,
                 settledArms: [{ armId: "tracker", status: "done" }],
-                summary: "Pending.",
+                summary: "One arm is left.",
               },
             ],
           },
@@ -283,6 +283,63 @@ describe.skipIf(skipsIsolation("order kinds"))(
         }
       },
     );
+
+    test("a correction cannot change a readable tracker request", async () => {
+      const { followup } = WORK;
+      const tracker = (comment: string) => ({
+        updates: [
+          {
+            sourceInstanceId: "forge",
+            itemId: "12",
+            action: "comment",
+            comment,
+          },
+        ],
+      });
+      const invalid = planOf({
+        ...followup,
+        files: {
+          ...followup.files,
+          "verdict.json": ["followup-verdict", { bad: true }],
+          "update.json": ["tracker-update", tracker("Original")],
+        },
+      });
+      const { answer } = await roundTrip("changed-request", followup, {
+        ...invalid,
+        correctedFiles: planOf({
+          ...followup,
+          files: {
+            ...followup.files,
+            "update.json": ["tracker-update", tracker("Changed")],
+          },
+        }).files,
+      });
+      expect(answer).toMatchObject({
+        kind: "worker.refused",
+        payload: {
+          reason: expect.stringContaining("changed a readable decision"),
+        },
+      });
+    });
+
+    test("a refused envelope still leaves its readable files for inspection", async () => {
+      const { followup } = WORK;
+      const initial = planOf(followup);
+      const files = initial.files as Record<string, string>;
+      const result = JSON.parse(files["jig-result.json"] ?? "");
+      const { ran } = await roundTrip("refused-envelope", followup, {
+        ...initial,
+        files: {
+          ...files,
+          "jig-result.json": JSON.stringify({ ...result, summary: false }),
+        },
+      });
+      const saved = /refused hand-in saved at ([^;]+);/.exec(ran.stderr)?.[1];
+      expect(saved).toBeDefined();
+      expect(
+        readFileSync(join(saved ?? "", "1-followup-verdict"), "utf8"),
+      ).toContain('"settledArms"');
+    });
 
     test("a pickup is refused with the evidence of another item", async () => {
       const evidence = {

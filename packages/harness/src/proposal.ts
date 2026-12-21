@@ -17,6 +17,7 @@ import {
   RESULT_FILE,
   type ResultField,
 } from "./result.ts";
+import { correctionProblem, type RefusedHandIn } from "./refused-handin.ts";
 import { now } from "./time.ts";
 import { type ModelUsage, readsOnly, TOOLS } from "./tools.ts";
 
@@ -154,6 +155,7 @@ export function proposalOf(
   startedAtMs: number,
   extraSecrets: readonly string[] = [],
   streamedUsage?: { readonly models: readonly ModelUsage[] | undefined },
+  original?: RefusedHandIn,
 ): Outcome<Readonly<Record<string, unknown>>> {
   const ended = endProblem(prepared.tool.id, end);
   if (ended !== undefined) return ended;
@@ -174,6 +176,9 @@ export function proposalOf(
     proposal,
   );
   if (readOnly !== undefined) return readOnly;
+  const changed =
+    original && correctionProblem(order.kind, original, proposal, made);
+  if (changed !== undefined) return changed;
   const usage = usageOf(
     order,
     prepared.tool,
