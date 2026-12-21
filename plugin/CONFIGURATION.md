@@ -323,6 +323,40 @@ Before opening, `do-item pr-plan` warns when a merge commit brings in commits fr
 a parent outside the planned base, naming those commits. Merges of the base
 produce no warning. A failed history or configured catalog read stops planning.
 
+### Publishing
+
+A finished pickup on the hosted Hub opens its draft pull request at once,
+unless it changes a file in the publisher's fixed approval list — automation
+and forge files that can act or alter gates on a push or checkout (`.github/**`,
+`.config/**`, any `CODEOWNERS` file, any `action.yml` or `action.yaml`,
+`.gitmodules`, and any symbolic link or submodule) plus checked-in hook paths
+(any `hooks/`, `.githooks/`, `.husky/` or `.lefthook/` directory, Lefthook's
+configuration files, and `.pre-commit-config.yaml`) and the settings from which
+an agent runs commands when it opens the checkout (`.claude/settings.json`,
+`.claude/settings.local.json`, `.codex/config.toml`, `.codex/hooks.json` and
+`.mcp.json`, in any directory) — or a path matched by
+`pull_requests.publish.protected_paths` in `.config/jig.yaml` on the branch the
+pull request goes into. Repositories whose branch-push workflows invoke
+additional scripts or local action helper files outside those paths should list
+them in `pull_requests.publish.protected_paths`.
+
+The publisher reads the committed regular file `.config/jig.yaml` on the base
+branch directly (never from the user layer or environment overrides). When
+`pull_requests.publish.protected_paths` is absent from a readable file, only
+the fixed list asks for the host owner's approval; when `.config/jig.yaml` is
+missing, a symlink, larger than 65,536 characters, or unreadable, or when
+`pull_requests` / `pull_requests.publish` has an unknown key, a `null`, more
+than 128 patterns, or a pattern that is empty, longer than 512 characters or
+malformed, every changed file asks for approval.
+`pull_requests.merge.protected_paths` guards merges only and does not affect
+publishing. A Jig release without this field refuses the whole `pull_requests`
+section when it finds it: add it to a branch only once every Jig that reads that
+branch knows it.
+
+| Field | Type | Default | Read by | What it is |
+|-------|------|---------|---------|------------|
+| `pull_requests.publish.protected_paths` | list of path globs | none (fixed list alone) | dispatch | Additional paths that ask for the host owner's approval before the hosted Hub's publisher pushes or opens a pull request |
+
 ### Delegated merge
 
 Delegated merge, where the dispatcher merges an eligible pull request through
@@ -342,7 +376,7 @@ records the decision.
 | `pull_requests.merge.check` | `none`, `always` (default) | Whether the Hub requires a separate Jig check before it will send a dashboard merge |
 | `pull_requests.merge.identity.app_id` | positive integer | The dedicated GitHub App that makes the merge |
 | `pull_requests.merge.identity.installation_id` | positive integer | The App installation, which must select exactly the target repository |
-| `pull_requests.merge.protected_paths` | list of path globs | Paths that refuse a delegated merge |
+| `pull_requests.merge.protected_paths` | list of path globs | Paths that refuse a delegated merge or require confirmation to merge from the dashboard (does not affect publishing) |
 | `pull_requests.merge.classes` | ordered list | The classes of pull request the policy may merge, each with its selectors and checks |
 
 #### Shadow mode
@@ -2552,6 +2586,8 @@ pull_requests:
     - login: renovate[bot]
       update_types: [patch, minor, pin, lockfile]
     - dependabot[bot]
+  publish:                               # optional extra paths that wait for publish approval
+    protected_paths: ["scripts/ci/**"]
   merge:                                 # opt in on the default branch after provisioning the merge App
     mode: merge                          # or shadow: record what it would merge, merge nothing
     check: always                        # require a Jig check before a dashboard send

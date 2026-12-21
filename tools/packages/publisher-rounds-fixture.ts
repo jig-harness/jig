@@ -11,7 +11,7 @@ import { BRANCH, type PublisherScratch, REPO } from "./publisher-fixture.ts";
 export const POLICY = ".config/jig.yaml";
 export const PULL_WORK = "pull:github.com:12345:41";
 export const protecting = (paths: string) =>
-  `pull_requests: { merge: { protected_paths: [${paths}] } }\n`;
+  `pull_requests: { publish: { protected_paths: [${paths}] } }\n`;
 export const published = { state: "published", pullRequest: 41 } as const;
 
 export function measure(
