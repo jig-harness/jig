@@ -19,7 +19,9 @@ import {
   LINEAR_WRITE_KEY_A,
   makeLinearIssue,
   ORG_A,
+  type StandInLinearIssue,
   TEAM_A,
+  TEAM_OTHER,
   VIEWER_A,
 } from "./hub-linear-e2e-fixture.ts";
 import { openE2eWorld } from "./hub-linear-e2e-world.ts";
@@ -271,6 +273,71 @@ describe("Linear production hostAttempts integration", () => {
       state: "not-started",
       code: "stale-revision",
     });
+  }, 60_000);
+
+  test("a claim is refused with the reason, and writes nothing over what a person did after the offer", async () => {
+    await using world = await openE2eWorld(false);
+    const issue = makeLinearIssue("lin-7");
+    world.linear.issues.set(issue.id, issue);
+    await world.offerPickup("lin-7");
+    const config = readHostConfig(world.hostConfigFile);
+    const state = openEnrollmentState(config.state, config.instance);
+    const hub = hostHub(state, clock);
+    const { signal } = new AbortController();
+    const effects = hostEffects(
+      config,
+      state.current().hostId,
+      hub,
+      clock,
+      () => undefined,
+    );
+    const { events } = await hub.feed(null, signal);
+    const offer = events.find((e) => e.kind === "work.offered")?.payload;
+    if (!offer) throw new Error("No work was offered");
+    const grant = await hub.claim({
+      idempotencyKey: "claim-after-a-person",
+      workId: offer.workId,
+      offerId: offer.offerId,
+      expectedEvidenceRevision: offer.evidenceRevision,
+      evaluationGeneration: offer.evaluationGeneration,
+      grantRevision: offer.grantRevision,
+    });
+    const claim = () => effects.linear?.claim(offer, grant, signal);
+    const person = { id: "user-person", displayName: "A person" };
+    const review = { id: "st-review", name: "In Review", type: "started" };
+    const acts: [Partial<StandInLinearIssue>, string][] = [
+      [{ assignee: person }, "assigned to someone else"],
+      [{ labels: ["ready-for-hub", "jig:hold"] }, "has the label jig:hold"],
+      [
+        { state: review as StandInLinearIssue["state"] },
+        "already in In Review",
+      ],
+      [{ trashed: true }, "closed or trashed"],
+      [{ teamId: TEAM_OTHER }, "does not belong to team"],
+    ];
+    const offered = { ...issue };
+    for (const [act, reason] of acts) {
+      Object.assign(issue, offered, act);
+      await expect(claim()).rejects.toThrow(reason);
+      expect(issue).toMatchObject(act);
+      expect(world.linear.mutations.stateUpdates).toBe(0);
+      expect(world.linear.mutations.assignUpdates).toBe(0);
+    }
+
+    // The person is faster than the second write of the claim.
+    Object.assign(issue, offered);
+    world.linear.setOnAfterMutation((kind) => {
+      if (kind === "claim-state") issue.assignee = person;
+    });
+    await expect(claim()).rejects.toThrow("assigned to someone else");
+    expect(world.linear.mutations.stateUpdates).toBe(1);
+    expect(world.linear.mutations.assignUpdates).toBe(0);
+    expect(issue.assignee).toEqual(person);
+    // The refused write is known not to have happened, so another try may go on.
+    issue.assignee = null;
+    await claim();
+    expect(world.linear.mutations.stateUpdates).toBe(1);
+    expect(world.linear.mutations.assignUpdates).toBe(1);
   }, 60_000);
 
   test("bad Linear claim state is contained as not-started and does not crash hostAttempts.take", async () => {

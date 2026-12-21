@@ -167,6 +167,7 @@ export function startStandInLinearServer(
     settleStateUpdates: 0,
   };
   let onAfterMutation = options.onAfterMutation;
+  let keepsHiddenText = true;
 
   function pagedComments(
     comments: readonly StandInLinearComment[],
@@ -333,10 +334,16 @@ export function startStandInLinearServer(
       return Response.json({
         data: { commentCreate: { success: false, comment: null } },
       });
+    const id =
+      typeof input.id === "string"
+        ? input.id
+        : `comment-${found.comments.length + 1}`;
+    if (found.comments.some((comment) => comment.id === id))
+      return Response.json({ errors: [{ message: "The ID is taken" }] });
     const at = nextIso();
     const comment: StandInLinearComment = {
-      id: `comment-${found.comments.length + 1}`,
-      body,
+      id,
+      body: keepsHiddenText ? body : body.replaceAll(/<!--.*?-->/gs, ""),
       createdAt: at,
       updatedAt: at,
       author: org.viewer.displayName,
@@ -533,6 +540,10 @@ export function startStandInLinearServer(
     url: `${server.url.origin}/graphql`,
     issues,
     mutations,
+    /** Drop HTML comments from what is posted from now on. */
+    dropHiddenText() {
+      keepsHiddenText = false;
+    },
     setOnAfterMutation(fn: typeof onAfterMutation) {
       onAfterMutation = fn;
     },

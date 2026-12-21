@@ -4,6 +4,7 @@
 import type { EffectLedger } from "../effects/ledger.ts";
 import type { AppliedProof, TrackerTarget } from "../publisher/effects.ts";
 import {
+  claimRefusal,
   linearClient,
   linearRoute,
   parseLinearWorkId,
@@ -126,7 +127,11 @@ async function performClaimWrite(
       lease,
       effect,
       async () => {
-        const result = await handOver();
+        // Thrown only before the write is sent: the issue may not be claimed.
+        const result = await handOver().catch((error: unknown) => {
+          if (!(error instanceof ProgramFailed)) throw error;
+          return { refused: 409, reason: error.message };
+        });
         return "revision" in result
           ? {
               applied: {
@@ -140,7 +145,10 @@ async function performClaimWrite(
                 kind: "tracker-http-rejected",
                 httpStatus: result.refused,
                 refusedAtMs: now(),
-                reason: `Linear answered ${result.refused}`,
+                reason:
+                  "reason" in result
+                    ? result.reason
+                    : `Linear answered ${result.refused}`,
               },
             };
       },
@@ -151,6 +159,8 @@ async function performClaimWrite(
       },
     );
     if (outcome.state === "applied" && outcome.reported) return;
+    if (outcome.state === "refused" && "reason" in outcome.proof)
+      throw new ProgramFailed(String(outcome.proof.reason));
     const transient =
       (outcome.state === "applied" && !outcome.reported) ||
       (outcome.state === "not-started" && PASSING.has(outcome.code));
@@ -178,7 +188,6 @@ export async function claimLinearIssue(options: {
   if ("refusal" in checked) throw new ProgramFailed(checked.refusal);
   const { work, org, team } = checked.route;
   const { claim } = team;
-  if (!claim) return;
   try {
     const token = tokenUse.of(org.tokenFile);
     token.lasts();
@@ -187,8 +196,19 @@ export async function claimLinearIssue(options: {
       openOnly: true,
       signal,
     });
-    if (claim.state) {
-      const resolved = resolveLinearState(read.teamStates, claim.state);
+    const resolved =
+      claim?.state && resolveLinearState(read.teamStates, claim.state);
+    const assignee =
+      claim?.assignee &&
+      (await client.resolveAssignee(work.teamId, work.itemId, claim.assignee));
+    const refusal = (shown: typeof read) =>
+      claimRefusal(shown, {
+        ...(resolved ? { stateId: resolved.id } : {}),
+        ...(assignee ? { assigneeId: assignee.id } : {}),
+      });
+    const reason = refusal(read);
+    if (reason) throw new ProgramFailed(reason);
+    if (resolved) {
       await performClaimWrite(
         ledger,
         grant,
@@ -204,17 +224,13 @@ export async function claimLinearIssue(options: {
           },
         },
         token,
-        () => client.applyState(work.teamId, work.itemId, resolved.name),
+        () =>
+          client.applyState(work.teamId, work.itemId, resolved.name, refusal),
         now,
         signal,
       );
     }
-    if (claim.assignee) {
-      const assignee = await client.resolveAssignee(
-        work.teamId,
-        work.itemId,
-        claim.assignee,
-      );
+    if (assignee) {
       await performClaimWrite(
         ledger,
         grant,
@@ -230,7 +246,8 @@ export async function claimLinearIssue(options: {
           },
         },
         token,
-        () => client.applyAssign(work.teamId, work.itemId, assignee.id),
+        () =>
+          client.applyAssign(work.teamId, work.itemId, assignee.id, refusal),
         now,
         signal,
       );

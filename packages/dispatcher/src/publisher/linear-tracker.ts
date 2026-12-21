@@ -119,8 +119,8 @@ function linearFollowupTracker(
 
     filed: async () => undefined as number | undefined,
 
-    comment: (number: string, body: string): Promise<Written> =>
-      client.comment(teamId, number, body),
+    comment: (number: string, body: string, mark: string): Promise<Written> =>
+      client.comment(teamId, number, body, mark),
 
     file: async (): Promise<Written> => ({ refused: 400 }),
 
@@ -179,7 +179,12 @@ export function followupTrackerFor(
   };
 }
 
-export type FollowupTracker = Omit<Tracker, "issue" | "close"> & {
+export type FollowupTracker = Omit<Tracker, "issue" | "close" | "comment"> & {
+  readonly comment: (
+    number: string,
+    body: string,
+    mark: string,
+  ) => Promise<Written>;
   readonly issue: (
     number: string,
     targetState?: string,

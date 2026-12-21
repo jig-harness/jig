@@ -3,6 +3,7 @@
 // Every query checks organization.id and team.id so an issue of another team or
 // organization is always refused. Credentials are never logged.
 import type { WorkerSnapshotFile } from "@jig/protocol/worker-files";
+import { createHash } from "node:crypto";
 import { clip, CUT } from "../host/issue.ts";
 import { ProgramFailed } from "../host/process.ts";
 import type {
@@ -26,6 +27,7 @@ const BODY_LIMIT = 32_768;
 const COMMENT_LIMIT = 8_192;
 const LABEL_LIMIT = 64;
 const MAX_COMMENT_PAGES = 20;
+const HOLD_LABEL = "jig:hold";
 const OPEN_TYPES = new Set(["triage", "backlog", "unstarted", "started"]);
 const CLOSED_TYPES = new Set(["completed", "canceled", "duplicate"]);
 
@@ -47,6 +49,7 @@ interface ReadLinearIssue {
   readonly stateId: string;
   readonly stateName: string;
   readonly stateType: string;
+  readonly isClosed: boolean;
   readonly assigneeId: string | null;
   readonly assigneeDisplayName: string | null;
   readonly updatedAtMs: number;
@@ -62,6 +65,38 @@ interface ReadLinearIssue {
     readonly hasNextPage: boolean;
     readonly endCursor: string | null;
   };
+}
+
+/** Why a pickup may not claim the issue as Linear shows it now. The Hub offered
+ * what it last read, so a person may have acted on the issue since. */
+export function claimRefusal(
+  read: ReadLinearIssue,
+  target: { readonly stateId?: string; readonly assigneeId?: string },
+): string | undefined {
+  if (read.isClosed) return "The Linear issue is closed or trashed";
+  if (read.issue.labels.includes(HOLD_LABEL))
+    return `The Linear issue has the label ${HOLD_LABEL}`;
+  if (
+    target.assigneeId !== undefined &&
+    read.assigneeId !== null &&
+    read.assigneeId !== target.assigneeId
+  )
+    return "The Linear issue is assigned to someone else";
+  if (
+    target.stateId !== undefined &&
+    read.stateType === "started" &&
+    read.stateId !== target.stateId
+  )
+    return `The Linear issue is already in ${read.stateName}`;
+  return undefined;
+}
+
+/** The ID a marked comment is created under. Linear takes the ID from its
+ * caller and makes one comment for it, so the comment is found, and never made
+ * twice, also when Linear does not keep the hidden mark in the text. */
+export function commentIdOf(mark: string): string {
+  const hex = createHash("sha256").update(mark).digest("hex");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }
 
 export interface LinearRoute {
@@ -193,8 +228,8 @@ const ASSIGN_MUTATION = `mutation JigLinearAssign($id: String!, $assigneeId: Str
   }
 }`;
 
-const COMMENT_MUTATION = `mutation JigLinearComment($issueId: String!, $body: String!) {
-  commentCreate(input: { issueId: $issueId, body: $body }) {
+const COMMENT_MUTATION = `mutation JigLinearComment($id: String!, $issueId: String!, $body: String!) {
+  commentCreate(input: { id: $id, issueId: $issueId, body: $body }) {
     success
     comment { id updatedAt }
   }
@@ -476,10 +511,8 @@ export function linearClient(
     const stateType = str(state.type);
     if (!stateId || !stateName || !stateType)
       throw new ProgramFailed("Linear issue has no workflow state");
-    if (
-      options.openOnly &&
-      (node.trashed === true || !OPEN_TYPES.has(stateType))
-    )
+    const isClosed = node.trashed === true || !OPEN_TYPES.has(stateType);
+    if (options.openOnly && isClosed)
       throw new ProgramFailed("The Linear issue is closed or trashed");
     const {
       snapshot: comments,
@@ -499,6 +532,7 @@ export function linearClient(
       stateId,
       stateName,
       stateType,
+      isClosed,
       assigneeId: str(assignee.id) || null,
       assigneeDisplayName: str(assignee.displayName) || null,
       updatedAtMs: epochMs(node.updatedAt),
@@ -608,8 +642,11 @@ export function linearClient(
       teamId: string,
       itemId: string,
       targetState: string,
+      refusal?: (read: ReadLinearIssue) => string | undefined,
     ): Promise<Written> {
       const read = await readIssue(teamId, itemId, { openOnly: false });
+      const reason = refusal?.(read);
+      if (reason) throw new ProgramFailed(reason);
       const target = resolveLinearState(read.teamStates, targetState);
       if (read.stateId === target.id) return { revision: read.updatedAtMs };
       return await mutate(
@@ -644,8 +681,11 @@ export function linearClient(
       teamId: string,
       itemId: string,
       configured: string,
+      refusal?: (read: ReadLinearIssue) => string | undefined,
     ): Promise<Written> {
       const read = await readIssue(teamId, itemId, { openOnly: false });
+      const reason = refusal?.(read);
+      if (reason) throw new ProgramFailed(reason);
       const target = await resolveAssigneeDetails(read, configured);
       if (read.assigneeId === target.id) return { revision: read.updatedAtMs };
       return await mutate(
@@ -658,7 +698,10 @@ export function linearClient(
 
     async commented(teamId: string, itemId: string, mark: string) {
       const read = await readIssue(teamId, itemId, { openOnly: false });
-      const firstHit = read.comments.find((c) => c.body.includes(mark));
+      const id = commentIdOf(mark);
+      const isMarked = (c: { id: string; body: string }) =>
+        c.id === id || c.body.includes(mark);
+      const firstHit = read.comments.find(isMarked);
       if (firstHit) return firstHit.updatedAtMs;
       let page = read.commentsPageInfo;
       const seenCursors = new Set<string>();
@@ -673,7 +716,7 @@ export function linearClient(
           );
         seenCursors.add(page.endCursor);
         const next = await nextCommentPage(teamId, itemId, page.endCursor);
-        const hit = next.raw.find((c) => c.body.includes(mark));
+        const hit = next.raw.find(isMarked);
         if (hit) return hit.updatedAtMs;
         page = next.pageInfo;
       }
@@ -684,12 +727,13 @@ export function linearClient(
       teamId: string,
       itemId: string,
       body: string,
+      mark: string,
     ): Promise<Written> {
       // Confirm org & team scope before posting.
       await readIssue(teamId, itemId, { openOnly: false });
       return await mutate(
         COMMENT_MUTATION,
-        { issueId: itemId, body },
+        { id: commentIdOf(mark), issueId: itemId, body },
         "commentCreate",
         "comment",
       );

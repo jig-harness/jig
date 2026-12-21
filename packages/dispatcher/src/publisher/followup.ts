@@ -364,7 +364,7 @@ function makeWrite(
     case "create-followup":
       return tracker.file(write.title, write.body);
     case "comment":
-      return tracker.comment(issue, write.body);
+      return tracker.comment(issue, write.body, write.mark);
     case "state-transition":
       return tracker.close(issue, write.state);
   }
@@ -376,11 +376,9 @@ const WHAT: Readonly<Record<TrackerWrite["action"], string>> = {
   "state-transition": "Closing the issue",
 };
 
-class Reverted extends Error {
-  override name = "Reverted";
-  constructor() {
-    super("The merge was reverted, so the issue stays open");
-  }
+/** Why the issue keeps the state it has. */
+class StateStays extends Error {
+  override name = "StateStays";
 }
 
 /** Make the writes of a follow-up in order. A reverted merge closes nothing. */
@@ -425,7 +423,17 @@ export async function carryFollowup(
           if (write.action !== "state-transition") return await seen();
           await git.prepare(baseBranch, mergeSha);
           if (await git.isReverted(mergeSha, followup.prNumber))
-            throw new Reverted();
+            throw new StateStays(
+              "The merge was reverted, so the issue stays open",
+            );
+          const { isClosed, inTargetState } = await tracker.issue(
+            followup.issue,
+            write.state,
+          );
+          if (isClosed && inTargetState === false)
+            throw new StateStays(
+              "The issue was closed in another state, so that state stays",
+            );
           return await seen();
         },
         async () => {
@@ -445,7 +453,7 @@ export async function carryFollowup(
         },
       );
     } catch (error) {
-      if (!(error instanceof Reverted)) throw error;
+      if (!(error instanceof StateStays)) throw error;
       return { ...ended, undone: error.message };
     }
   return ended;
