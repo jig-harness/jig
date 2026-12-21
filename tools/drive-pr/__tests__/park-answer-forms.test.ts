@@ -212,6 +212,25 @@ describe("one park interpretation for local state and the published ledger", () 
     expect(result.unread).toEqual([item]);
   });
 
+  it("keeps a verified answer usable beside an unreadable GitHub App comment", async () => {
+    const result = await parkAnswers(12, [item], "example/repo", [], {
+      threadComments: async () => ({
+        comments: [
+          comment("approve"),
+          {
+            ...comment("choose Remove", "review"),
+            authorAccountType: "Bot",
+            authorRepositoryWriter: null,
+          },
+        ],
+        isResolved: false,
+      }),
+    });
+    if ("unreadable" in result) throw new Error("fixture unreadable");
+    expect(result.answered).toHaveLength(1);
+    expect(result.unread).toEqual([]);
+  });
+
   it("refuses a thread history containing a malformed comment node", () => {
     expect(
       parseThreadComments({
