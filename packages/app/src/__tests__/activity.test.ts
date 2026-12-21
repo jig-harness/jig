@@ -74,7 +74,7 @@ function stateOf(
 type Answer = { items: ViewerRowUpdate[]; nextCursor?: string };
 function open(
   state: LiveState,
-  answer: (read: number) => Answer = () => ({ items: [] }),
+  answer: (read: number) => Answer | Promise<Answer> = () => ({ items: [] }),
 ) {
   const asked: WorkListRequest["payload"][] = [];
   const letters = { on: true };
@@ -83,7 +83,7 @@ function open(
       state,
       list: async (payload: WorkListRequest["payload"]) => {
         asked.push(payload);
-        const { items, nextCursor = null } = answer(asked.length);
+        const { items, nextCursor = null } = await answer(asked.length);
         return { items, page: { nextCursor } };
       },
     } as unknown as LiveViewer,
@@ -228,9 +228,35 @@ test("an issue that leaves the feed has its closure read again", async () => {
   await until(() => said(".act-coverage")[0]?.includes("14 days") === true);
   view.update(stateOf([epic, part(2), part(3), part(4)]));
   expect(asked).toHaveLength(1);
+  expect(said(".act-coverage")).toEqual(["Closed in last 14 days included"]);
   view.update(stateOf([epic, part(2), part(4)]));
   expect(asked).toHaveLength(2);
+  // Until that read tells of it, the count is not whole.
+  expect(said(".act-coverage")).toEqual(["Loading recently closed work…"]);
   await until(() => said(".act-note strong")[0] === "3");
+  expect(said(".act-coverage")).toEqual(["Closed in last 14 days included"]);
+  view.dispose();
+});
+
+test("a read that began before an issue closed does not complete the count", async () => {
+  const second = Promise.withResolvers<Answer>();
+  const { view, asked, said } = open(
+    stateOf([epic, part(2), part(3)]),
+    (read) => (read === 1 ? { items: [closed(4)] } : second.promise),
+  );
+  const told = () => [
+    ...said(".act-coverage"),
+    ...said(".epic-open .epic-part"),
+  ];
+  view.update(stateOf([epic, part(2)]));
+  expect(asked).toHaveLength(1);
+  // The next read begins as soon as the first one ends.
+  await until(() => said(".act-note strong")[0] === "2");
+  expect(asked).toHaveLength(2);
+  expect(told()).toEqual(["Loading recently closed work…"]);
+  second.resolve({ items: [closed(3), closed(4)] });
+  await until(() => said(".act-note strong")[0] === "3");
+  expect(told()).toEqual(["Closed in last 14 days included", "66% done"]);
   view.dispose();
 });
 
@@ -413,6 +439,9 @@ test("an epic is found by name, ID or repository, or by an issue in it", () => {
   expect(first?.epic.name).toBe("Account access");
   expect(found("51")).toEqual(["Data import has 51"]);
   expect(found("5")).toEqual(["Data import", "Account access has 5"]);
+  // The epic's own text may hold the ID of an issue in it.
+  const release = findEpics(epicsOf([issue(1, "Release 51"), part(51)]), "51");
+  expect(release.map(({ child }) => child?.issueKey)).toEqual(["51"]);
   expect(found("nothing")).toEqual([]);
 });
 
