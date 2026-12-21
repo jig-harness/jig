@@ -21,6 +21,7 @@ import {
   placeOf,
   type PriorityRecords,
   priorityRecords,
+  type RepositoryHold,
   sharesUnder,
 } from "./priority-records.ts";
 
@@ -88,7 +89,39 @@ interface Turns {
   readonly startN: Partial<Record<WeightedLane, number>>;
 }
 
-type Charge = WeekCharge & { readonly pending: boolean };
+type Charge = WeekCharge & {
+  readonly pending: boolean;
+  readonly repo: string | null;
+};
+
+/** For each repository, how many starts the Hub made since its last one: all
+ * of them for one that never started. An offer that no host took yet counts. */
+export function startsWaited(
+  starts: readonly Pick<Charge, "repo" | "atMs">[],
+  repos: readonly string[],
+): Record<string, number> {
+  const order = [...starts].sort((a, b) => a.atMs - b.atMs);
+  const waited = Object.fromEntries(repos.map((repo) => [repo, order.length]));
+  order.forEach(({ repo }, at) => {
+    if (repo !== null) waited[repo] = order.length - 1 - at;
+  });
+  return waited;
+}
+
+/** The ranking of one repository under the owner's holds of it. */
+function heldPolicy(
+  policy: RankingPolicy,
+  hold: RepositoryHold | undefined,
+): RankingPolicy {
+  if (!hold) return policy;
+  return {
+    ...policy,
+    unallocatedPolicy: hold.unallocated,
+    ...(hold.otherBugs
+      ? { weights: { ...policy.weights, "bug-other": 0 } }
+      : {}),
+  };
+}
 
 export function createPriorities({ storage, clock, source }: PriorityOptions) {
   const names = [
@@ -144,10 +177,12 @@ export function createPriorities({ storage, clock, source }: PriorityOptions) {
       const repository = names
         .find(({ partition }) => partition === issue.partition)
         ?.find(issue.item);
-      const { lane, objectiveId = null } = repository
-        ? placeIssue(records, issue, repoName(repository), atMs >= notedFrom)
+      const repo = repository ? repoName(repository) : null;
+      const { lane, objectiveId = null } = repo
+        ? placeIssue(records, issue, repo, atMs >= notedFrom)
         : { lane: "unallocated" as const };
       return {
+        repo,
         claimId: workId,
         lane: lane === "excluded" ? "unallocated" : lane,
         objective: objectiveId,
@@ -171,12 +206,14 @@ export function createPriorities({ storage, clock, source }: PriorityOptions) {
      * because the Hub never read one of their parents. */
     withoutParent: (): readonly string[] => [...withoutParent],
 
-    /** The order now. Without a record in force there is none, and the
-     * tracker's priority decides. */
+    /** The order now. Without a record in force or a hold there is none, and
+     * the tracker's priority decides. */
     order(): PriorityOrder | undefined {
       withoutParent = new Set();
       const records = recordsNow();
-      if (records.governing.size === 0) return undefined;
+      const { governing, holds } = records;
+      if (governing.size === 0 && Object.keys(holds).length === 0)
+        return undefined;
       const weekStartMs = weekStart(clock.wallMs());
       // Every start as the records and issues place it now, so what was read
       // late also corrects the debt the week opened with.
@@ -189,12 +226,18 @@ export function createPriorities({ storage, clock, source }: PriorityOptions) {
         week: { d0: openingDebt(all, weekStartMs), charges },
         epochs: { startN },
       };
+      const repos = source.repositories.map(repoName);
       return {
-        policyOf: (repo) => ({
+        policyOf: (repo) =>
+          heldPolicy(
+            { ...common, objectives: governing.get(repo)?.objectives ?? [] },
+            holds[repo.toLowerCase()],
+          ),
+        overall: {
           ...common,
-          objectives: records.governing.get(repo)?.objectives ?? [],
-        }),
-        overall: { ...common, objectives: allObjectives(records) },
+          objectives: allObjectives(records),
+          startsWaited: startsWaited(all, repos),
+        },
         placeOf: (issue, repo) => placeIssue(records, issue, repo),
       };
     },

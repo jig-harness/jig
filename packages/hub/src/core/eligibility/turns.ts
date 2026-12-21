@@ -192,6 +192,25 @@ function hostWithholdReason<T extends TurnOffer>(
   return null;
 }
 
+/** How many starts of other repositories a repository with ready work waits
+ * for at most: the one after them is its own. Shares and lanes decide the
+ * rest. */
+export const MAX_STARTS_WAITED = 4;
+
+/** The best offer of each repository that waited its most first, the one that
+ * waited longest ahead; then the order as it was. */
+function withDueTurns<T extends TurnOffer>(
+  ordered: readonly T[],
+  repos: readonly string[],
+  waited: Readonly<Record<string, number>>,
+): T[] {
+  const due = repos
+    .filter((repo) => (waited[repo] ?? 0) >= MAX_STARTS_WAITED)
+    .flatMap((repo) => ordered.find((offer) => offer.repo === repo) ?? [])
+    .sort((a, b) => (waited[b.repo] ?? 0) - (waited[a.repo] ?? 0));
+  return [...due, ...ordered.filter((offer) => !due.includes(offer))];
+}
+
 function interleaveHostPrioritized<T extends TurnOffer>(
   orderedRepos: readonly string[],
   items: readonly T[],
@@ -243,7 +262,11 @@ function interleaveHostPrioritized<T extends TurnOffer>(
       !isWeightedLane(i.lane),
   );
   return {
-    ordered: [...urgent, ...bugHigh, ...weighted, ...unallocated],
+    ordered: withDueTurns(
+      [...urgent, ...bugHigh, ...weighted, ...unallocated],
+      orderedRepos,
+      hostRanking.startsWaited ?? {},
+    ),
     withheld,
   };
 }

@@ -1329,8 +1329,9 @@ default weights. The setting survives a restart and a restore. An older Hub
 ignores it.
 
 The second command, and each of the others, prints what is in force: each
-record with its revision, its objectives with their share of the lane, how many
-issues each one started since Monday, 00:00 UTC, and under `problems` what does
+record with its revision, its objectives with the part of their lane that the
+order over all repositories gives them, how many issues each one started since
+Monday, 00:00 UTC, the holds of each repository, and under `problems` what does
 not count.
 
 **The order.**
@@ -1354,6 +1355,13 @@ for one week, counted under the records and issues as last read. A lane that had
 nothing to start, not even an offer that no host took yet, does not catch up for
 that time.
 
+**No repository waits for long.** A repository with ready work waits for at
+most 4 starts of other repositories; the next start is its own, with its first
+issue in this order. Where several wait that long, the one that waited longest
+goes first. This holds also for a repository without a record and ahead of
+urgent work elsewhere. An open offer counts as a start. The rest of the order
+stays as above.
+
 **What belongs to an objective.** An issue that the objective names by its key,
 one below an epic that it names, or one that carries a named label, itself or on
 an epic above it. The first objective of the record that matches counts. The Hub
@@ -1368,16 +1376,23 @@ reference to one of the repository's objectives. Every other repository keeps
 its own record.
 
 **Nothing stops for a broken record.** A repository's record that is missing or
-broken orders nothing: its issues go after those of the objectives, by the
-tracker's priority. An objective
+broken orders nothing, and is named under `problems`: its issues go after those
+of the objectives, by the tracker's priority. An objective
 of yours that refers to it matches nothing until the record is repaired. An
 objective may name a repository that no host may work in: nothing starts there,
 its other issues do, and its share is lent. It counts from the moment that a
 host with a [grant](#enroll-a-host) for that repository and issues of it exist.
 
-The weights file may be the one of an earlier dispatcher. The answer lists under
-`unused` what the Hub has no use for: `accounts`, and holds of unallocated work.
-Only an issue with the pickup label starts here, so leave the label off instead.
+**Holds.** The weights file may be the one of an earlier dispatcher, and its
+holds count. Under `repositories.<owner>/<name>`, `unallocated: hold` keeps the
+issues outside every objective from starting by themselves, and
+`unallocated: { labels: [...], priority: high }` starts only those of them with
+one of the labels and at least that priority. The Hub reads no issue types, so
+it refuses `types`. `hold_bug_other: true` does the same for bugs outside every
+objective that are not urgent nor an assigned High bug. A held issue waits with
+`unallocated-held` or `lane-paused`, which says so. A `dispatch` of the issue
+still starts it. The answer lists under `unused` what the Hub has no use for,
+such as `accounts`.
 
 ## Take over a pull request
 
