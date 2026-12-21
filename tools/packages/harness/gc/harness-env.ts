@@ -13,3 +13,17 @@ export function harnessEnv(
     ),
   );
 }
+
+/**
+ * A fixed-offset time zone at least six hours away from midnight at `now`,
+ * paired with its weekday (0 = Sunday .. 6 = Saturday), so a spawned
+ * `gc --scheduled` run never crosses midnight between setup and execution.
+ */
+export function scheduledZone(now = Temporal.Now.instant()): {
+  readonly tz: "UTC" | "Etc/GMT+12";
+  readonly weekday: number;
+} {
+  const utcHour = now.toZonedDateTimeISO("UTC").hour;
+  const tz = utcHour >= 6 && utcHour < 18 ? "UTC" : "Etc/GMT+12";
+  return { tz, weekday: now.toZonedDateTimeISO(tz).dayOfWeek % 7 };
+}

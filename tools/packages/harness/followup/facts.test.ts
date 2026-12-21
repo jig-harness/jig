@@ -4,6 +4,8 @@ import {
   itemOf,
   parsePrView,
 } from "../../../../packages/harness/src/skills/followup/lib/facts.ts";
+import { settlingBranch } from "../../../../packages/harness/src/skills/followup/lib/integration.ts";
+import { failed, ok, type Outcome } from "../../../../plugin/shared/outcome.ts";
 
 describe("change-area plan facts", () => {
   test("refuses a parseable but incomplete plan", () => {
@@ -171,5 +173,76 @@ describe("the forge's closing references", () => {
     expect(
       parsePrView(view({ closingIssuesReferences: [{ number: 12 }] }))?.closing,
     ).toBeNull();
+  });
+});
+
+describe("the branch a follow-up settles into", () => {
+  const asked: string[] = [];
+  /** A forge that reviews the branches `reviewed` maps to true; one it does not map cannot be read. */
+  const forge =
+    (reviewed: Record<string, boolean> = {}) =>
+    async (name: string): Promise<Outcome<boolean, "unreadable">> => {
+      asked.push(name);
+      const answer = reviewed[name];
+      return answer === undefined
+        ? failed("unreadable", "the rules did not read")
+        : ok(answer);
+    };
+  const both = (branch: string) => ok({ integration: branch, policy: branch });
+
+  test("is the pull request's base when the forge reviews it", async () => {
+    expect(
+      await settlingBranch("next", "main", "main", forge({ next: true })),
+    ).toEqual(both("next"));
+  });
+
+  test("stays the integration branch when the base takes direct pushes", async () => {
+    expect(
+      await settlingBranch("layer", "main", "main", forge({ layer: false })),
+    ).toEqual(both("main"));
+  });
+
+  test("asks the forge nothing for a pull request into the default branch", async () => {
+    asked.length = 0;
+    expect(await settlingBranch("main", "main", "main", forge())).toEqual(
+      both("main"),
+    );
+    expect(await settlingBranch("main", "next", "main", forge())).toEqual(
+      both("main"),
+    );
+    expect(asked).toEqual([]);
+  });
+
+  test("fails when the forge cannot say", async () => {
+    expect((await settlingBranch("next", "main", "main", forge())).ok).toBe(
+      false,
+    );
+  });
+
+  test("keeps a configured integration branch the forge reviews", async () => {
+    expect(
+      await settlingBranch("next", "next", "main", forge({ next: true })),
+    ).toEqual(both("next"));
+  });
+
+  test("settles into a configured integration branch open to direct pushes under the default branch's settings", async () => {
+    const settled = ok({ integration: "next", policy: "main" });
+    expect(
+      await settlingBranch("next", "next", "main", forge({ next: false })),
+    ).toEqual(settled);
+    expect(
+      await settlingBranch(
+        "layer",
+        "next",
+        "main",
+        forge({ next: false, layer: false }),
+      ),
+    ).toEqual(settled);
+  });
+
+  test("fails when the integration branch's rules do not read", async () => {
+    expect((await settlingBranch("next", "next", "main", forge())).ok).toBe(
+      false,
+    );
   });
 });

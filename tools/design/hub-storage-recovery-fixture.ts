@@ -34,8 +34,8 @@ export const initial = {
   recoveryEpoch: 0,
 };
 
-export function recoveryFixture() {
-  const f = fixture();
+export function recoveryFixture(scratchRoot?: string) {
+  const f = fixture(scratchRoot);
   const path = join(f.dir, "anchor.sqlite");
   const anchor = openLocalRecoveryAnchor(path, {
     instanceId: initial.instanceId,

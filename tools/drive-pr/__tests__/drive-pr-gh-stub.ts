@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { writeFakeProgram } from "../../../lib/test-helpers/fake-program.ts";
 import { PULL_DOCUMENT_JQ } from "./drive-pr-pull-document.ts";
 import { QUERY_FIXTURE_CASE } from "./drive-pr-query-fixture.ts";
-import { RUN_FORGE_FIXTURE } from "./drive-pr-run-forge.ts";
+import { POLICY_READS, RUN_FORGE_FIXTURE } from "./drive-pr-run-forge.ts";
 
 const SCRIPTS = join(
   import.meta.dir,
@@ -457,7 +457,7 @@ resolve_pr_view_hooks() {
   fi
   return 0
 }
-
+${POLICY_READS}
 # REST pull read: \`gh api -i repos/{owner}/{repo}/pulls/<N>\`.
 rest_pr=""
 if [ "\${1:-}" = "api" ]; then

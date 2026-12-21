@@ -19,8 +19,8 @@ export const instance = {
   manifestDigest: "manifest",
 };
 
-export function fixture() {
-  const dir = mkdtempSync(join(tmpdir(), "jig-hub-storage-"));
+export function fixture(scratchRoot = tmpdir()) {
+  const dir = mkdtempSync(join(scratchRoot, "jig-hub-storage-"));
   const config = { databasePath: join(dir, "hub.sqlite"), instance };
   const db = new Database(config.databasePath, { create: true });
   migrateHub(db);
