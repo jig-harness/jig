@@ -54,6 +54,7 @@ import {
 import { joinOperations } from "./joins.ts";
 import { measurementOperations } from "./measurement/index.ts";
 import { purgedThrough } from "./purged.ts";
+import { hostCapacityStorage } from "./host-capacity.ts";
 import { hostLoadOperations } from "./host-load.ts";
 import { lapseOperations } from "./lapse.ts";
 import { leaseOperations } from "./lease.ts";
@@ -540,7 +541,11 @@ export async function recoverHubStorage(
     Object.assign(
       workItemOperations(read, now),
       feedOperations(read, writer.keepDerived),
-      Object.assign(load, rollouts),
+      Object.assign(
+        load,
+        rollouts,
+        hostCapacityStorage(read, writer.mutate, now),
+      ),
     ),
     {
       onDecision: writer.onDecision,

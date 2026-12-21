@@ -10,6 +10,7 @@ import type { Skip } from "./runners.ts";
 import type { Seats } from "./seats.ts";
 
 const RETRY_MS = 5_000;
+const REPORT_MS = 30_000;
 /** As many as one sample may name. */
 const MOST_UNPLACED = 32;
 type Sample = HostStatusRequest["payload"];
@@ -36,13 +37,15 @@ export function statusReport(
   const unplaced = new Map<string, string>();
   let hasNews = false;
   let seq = 0;
+  let sampledAtMs = 0;
   let sending: Promise<void> | undefined;
 
   function sample(): Sample {
     seq += 1;
+    sampledAtMs = clock.now();
     return {
       hostSampleSeq: seq,
-      sampledAtMs: clock.now(),
+      sampledAtMs,
       ...counts(),
       ...(paused ? { availableSlots: 0 } : {}),
       degraded: paused || skipped.length > 0,
@@ -92,6 +95,9 @@ export function statusReport(
 
   return {
     say,
+    refresh() {
+      if (clock.now() - sampledAtMs >= REPORT_MS) say(skipped);
+    },
     checkPause() {
       const current = config.isPaused();
       if (current === paused) return;
