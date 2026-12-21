@@ -18,6 +18,7 @@ import {
   reserveReached,
   sharedQuota,
 } from "./quotas.ts";
+import { runnerModelTier, scoutPickupRefusal } from "./runner-model.ts";
 
 /** How long a runner is passed over when nobody said until when. */
 const UNKNOWN_MS = DEFAULT_LIMIT_MS;
@@ -181,6 +182,7 @@ export interface RunnersOptions {
 
 export function openRunners(options: RunnersOptions) {
   const { config, unitSignIn, forEvery = {}, clock, log, changed } = options;
+  for (const runner of config.runners) reportModelPolicy(runner, log);
   const shared = sharedQuota(clock);
   const budgets = accountBudgets(config.runners);
   const skips = new Map<Runner, Skip & { readonly stamp: string }>();
@@ -480,6 +482,27 @@ export function openRunners(options: RunnersOptions) {
       if (why === "limit") learnLimit(runner, untilMs);
     },
   };
+}
+
+function reportModelPolicy(runner: Runner, log: RunnersOptions["log"]) {
+  const { name, stages } = runner;
+  const tier = runnerModelTier(runner);
+  if (tier === undefined)
+    log("runner-model-unclassified", {
+      runner: name,
+      reason: "Model not classified",
+    });
+  if (tier !== "scout") return;
+  if (!stages || stages.includes("pickup"))
+    log("runner-pickup-refused", {
+      runner: name,
+      reason: scoutPickupRefusal(runner),
+    });
+  if (!stages || stages.includes("repair"))
+    log("runner-repair-warning", {
+      runner: name,
+      reason: `${name} uses a Scout model for repairs (ADR-0009). Remove repair from its stages or choose another model.`,
+    });
 }
 
 export type Runners = ReturnType<typeof openRunners>;
