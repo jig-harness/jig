@@ -7,6 +7,7 @@ import { strict as assert } from "node:assert";
 import { appendFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { openEnrollmentState } from "../../../packages/dispatcher/src/enrollment/state.ts";
+import { BUDGET_WINDOW_MS } from "../../../packages/hub/src/core/outbound-budget.ts";
 import { signedBy } from "../hub-enrollment-fixture.ts";
 import { type Program, withProgram } from "../hub-program-install.ts";
 import { openSources, sourcesConfig } from "../hub-sources-fixture.ts";
@@ -85,8 +86,10 @@ async function open(program: Program, kind: StoreKind) {
   const store = await openStore(kind, cwd, config);
   const overrides = { ...log, sources };
   const start = { ...apis.start, overrides };
+  // These recovery tests jump wall time to the quarantine deadline within one hour.
   const startedAtMs =
-    Math.floor(Temporal.Now.instant().epochMilliseconds / 1_000) * 1_000;
+    Math.floor(Temporal.Now.instant().epochMilliseconds / BUDGET_WINDOW_MS) *
+    BUDGET_WINDOW_MS;
   clock.freeze(startedAtMs);
   let listeners: Listeners | undefined;
   const address = () => listeners ?? assert.fail("the Hub does not serve");
