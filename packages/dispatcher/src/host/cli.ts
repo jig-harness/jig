@@ -46,7 +46,13 @@ type Effects = (
   hostId: string,
 ) => Pick<
   HostPorts,
-  "ledger" | "finish" | "refuses" | "over" | "publicationApproved"
+  | "ledger"
+  | "finish"
+  | "refuses"
+  | "over"
+  | "mergeTick"
+  | "mergePrivatePaths"
+  | "publicationApproved"
 > & { readonly resume?: ResumePublication };
 
 /** Take the agent's sign-in out of this process's environment, which git and
@@ -72,9 +78,10 @@ export async function follow(
   const shutdown = new AbortController();
   for (const signal of ["SIGTERM", "SIGINT"] as const)
     process.once(signal, () => shutdown.abort());
+  const hostEffects = effects(hub, clock, state.current().hostId);
   const isOver = await runHost(
     {
-      ...effects(hub, clock, state.current().hostId),
+      ...hostEffects,
       signIn,
       config,
       hub,

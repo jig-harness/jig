@@ -307,6 +307,7 @@ globalThis.setTimeout = Object.assign(
     control,
     startUnit,
     sources: sourcesConfig(cwd, apis.registry),
+    publisherToken: settings.tokenFile,
     /** What git and gh were started with. */
     ghEnvironment: () => readFileSync(env, "utf8"),
     hubIsAt(listeners: { host: string; feed: string; webhooks: string }) {
@@ -467,6 +468,9 @@ globalThis.setTimeout = Object.assign(
           )
           .values(workIdOf(issue)),
       ).map((row) => row.join(" ")),
+    /** Everything the dispatcher wrote. */
+    output: () =>
+      readFileSync(output, "utf8") + readFileSync(at("dispatcher.err"), "utf8"),
     async duringRestart(action: () => void | Promise<void>) {
       writeFileSync(restartGate, "");
       try {

@@ -439,11 +439,12 @@ describe("a runner that cannot work", () => {
     signIn: codexHome,
   };
 
-  function open(said: string, runner = codex) {
+  function open(said: string, runner = codex, forEvery = {}) {
     const told: (readonly Skip[])[] = [];
     const runners = openRunners({
       config: { harness: harness(said), runners: [runner] },
       unitSignIn: { [CLAUDE_SIGN_IN]: "of-the-unit" },
+      forEvery,
       clock,
       log: () => undefined,
       changed: (skipped) => told.push(skipped),
@@ -525,6 +526,19 @@ describe("a runner that cannot work", () => {
     expect(await runners.ready(withFile, signal)).toEqual({
       [CLAUDE_SIGN_IN]: "of-the-file",
     });
+  });
+
+  test("gives every harness what each must be given, whatever its kind", async () => {
+    const paths = { JIG_MERGE_PRIVATE_PATHS: '["/merge/token"]' };
+    const { signIn: _, ...own } = { ...codex, ...RUNNER, kind: "claude" };
+    const claude = own as Runner;
+    const file = join(scratch, "claude-own.env");
+    writeFileSync(file, `${CLAUDE_SIGN_IN}=of-the-file\n`);
+    const withFile = { ...claude, signIn: file };
+    for (const runner of [codex, claude, withFile])
+      expect(
+        await open("exit 2", runner, paths).runners.ready(runner, signal),
+      ).toMatchObject(paths);
   });
 });
 

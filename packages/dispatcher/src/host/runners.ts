@@ -86,6 +86,8 @@ export interface RunnersOptions {
   readonly config: Pick<HostConfig, "harness" | "runners">;
   /** The sign-in the unit holds for Claude Code. */
   readonly unitSignIn: Env;
+  /** What every harness is given besides its sign-in. */
+  readonly forEvery?: Env;
   readonly clock: HostClock;
   readonly log: (event: string, details?: object) => void;
   /** Told of all that are passed over, whenever that changes. */
@@ -93,7 +95,7 @@ export interface RunnersOptions {
 }
 
 export function openRunners(options: RunnersOptions) {
-  const { config, unitSignIn, clock, log, changed } = options;
+  const { config, unitSignIn, forEvery = {}, clock, log, changed } = options;
   const skips = new Map<Runner, Skip & { readonly stamp: string }>();
 
   const tell = () =>
@@ -172,7 +174,8 @@ export function openRunners(options: RunnersOptions) {
      * cannot work now and is passed over from here. */
     async ready(runner: Runner, signal: AbortSignal): Promise<Env | undefined> {
       if (!isUsable(runner)) return undefined;
-      const env = envOf(runner);
+      const signIn = envOf(runner);
+      const env = signIn && { ...signIn, ...forEvery };
       // Claude Code cannot be asked before it runs.
       if (!env || runner.kind === "claude") return env;
       const seen = await look(runner, env, signal);

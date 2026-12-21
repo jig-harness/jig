@@ -145,6 +145,7 @@ export interface Finished {
 }
 
 export interface HostPorts {
+  readonly mergeTick?: (signal: AbortSignal) => Promise<void>;
   readonly publicationApproved?: (
     event: import("@jig/protocol/contract").WorkPublicationApprovedEvent,
   ) => void;
@@ -160,6 +161,8 @@ export interface HostPorts {
   readonly refuses?: (offer: Offer) => string | undefined;
   /** An attempt is over for this host, however it ended. */
   readonly over?: (grant: Grant) => void;
+  /** Files of the dashboard's merges that no agent may reach. */
+  readonly mergePrivatePaths?: readonly string[];
   /** The unit's sign-in for Claude Code, for the harness alone. */
   readonly signIn?: Readonly<Record<string, string>>;
   readonly clock: HostClock;
