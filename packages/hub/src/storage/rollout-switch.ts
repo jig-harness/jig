@@ -88,12 +88,11 @@ type Settled = "switched" | "unchanged" | "unpermitted" | undefined;
 
 /** What this report says about the switch that holds the host. */
 function outcomeOf(
-  held: Switch | undefined,
+  held: Switch,
   steps: readonly TransitionStep[],
   boot: string,
   nowMs: number,
 ): Settled {
-  if (!held) return undefined;
   // Packages change with the process, never under it.
   if (steps.some(({ step }) => step === held.toStep))
     return held.status === "permitted" && held.boot !== boot
@@ -140,9 +139,9 @@ function changedAlone(
   tx: Queries,
   { hostId, installed }: Reporting,
   { generation }: RolloutState,
+  before: InstalledPackages | undefined,
   steps: readonly TransitionStep[],
 ): boolean {
-  const before = lastReported(tx, hostId);
   const packages = ({ platform: _, ...rest }: InstalledPackages) =>
     canonicalJson(rest);
   return (
@@ -209,6 +208,39 @@ function standingOf(
   };
 }
 
+/** What a report means for the rollout under way: it settles the switch that
+ * holds the host, or shows that the host changed its packages by itself. */
+function settleRollout(
+  tx: Queries,
+  opId: string,
+  input: Reporting,
+  running: Running,
+  before: InstalledPackages | undefined,
+  nowMs: number,
+) {
+  const { hostId, boot, installed } = input;
+  const { state, transition } = running;
+  const steps = standsAt(transition, runningSet(installed, state.hubDigest));
+  const held = readSwitches(tx, "open").find((s) => s.hostId === hostId);
+  if (held) {
+    const outcome = outcomeOf(held, steps, boot, nowMs);
+    if (outcome) settleReported(tx, opId, input, running, held, outcome, nowMs);
+    const open = !outcome && holdsHost(held, nowMs) ? held : undefined;
+    return { news: outcome !== undefined, open };
+  }
+  const alone = changedAlone(tx, input, state, before, steps);
+  if (alone) {
+    writeState(tx, halted(state, hostId));
+    recordAudit(tx, opId, nowMs, {
+      action: "settle",
+      actor: hostId,
+      result: "unpermitted",
+      evidence: { installed },
+    });
+  }
+  return { news: alone, open: undefined };
+}
+
 function report(tx: Queries, opId: string, input: Reporting, nowMs: number) {
   const { hostId, boot, installed } = input;
   const running = underWay(tx);
@@ -219,12 +251,10 @@ function report(tx: Queries, opId: string, input: Reporting, nowMs: number) {
   if (readEnrollment(tx, hostId)?.boot !== boot)
     return { ok: false, code: "incarnation-fenced" } as const;
   const state = readState(tx);
-  const set = rollout && runningSet(installed, rollout.state.hubDigest);
-  const steps = set ? standsAt(rollout.transition, set) : [];
-  const alone = rollout && changedAlone(tx, input, rollout.state, steps);
+  const before = lastReported(tx, hostId);
   // Before the first signed file nothing is recorded, so the release before
   // this one can still take the database back.
-  const news = state ? keepInventory(tx, input, nowMs) : false;
+  const isNew = state ? keepInventory(tx, input, nowMs) : false;
   if (!rollout) {
     const generation = state?.generation ?? 0;
     const standing: HostStanding = {
@@ -233,24 +263,11 @@ function report(tx: Queries, opId: string, input: Reporting, nowMs: number) {
       selection: null,
       reservation: null,
     };
-    return { ...(news ? changed : unchanged), standing };
+    return { ...(isNew ? changed : unchanged), standing };
   }
-  const held = readSwitches(tx, "open").find((s) => s.hostId === hostId);
-  const outcome = outcomeOf(held, steps, boot, nowMs);
-  if (held && outcome)
-    settleReported(tx, opId, input, rollout, held, outcome, nowMs);
-  if (alone && !held) {
-    writeState(tx, halted(rollout.state, hostId));
-    recordAudit(tx, opId, nowMs, {
-      action: "settle",
-      actor: hostId,
-      result: "unpermitted",
-      evidence: { installed },
-    });
-  }
-  const open = held && !outcome && holdsHost(held, nowMs) ? held : undefined;
+  const { news, open } = settleRollout(tx, opId, input, rollout, before, nowMs);
   return {
-    ...(news || outcome ? changed : unchanged),
+    ...(isNew || news ? changed : unchanged),
     standing: standingOf(rollout, installed, open),
   };
 }

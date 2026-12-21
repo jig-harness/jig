@@ -197,15 +197,17 @@ test("no merge begins while the Hub is being replaced, and one under way goes on
   expect(open()).toBe(1);
   scratch.advance(30_000);
   expect(open()).toBe(0);
+  await keep(hub, scratch.clock.now(), { paths: ["src/widget.ts"] });
+  await signed(publisherPoll);
   const { payload } = await signed(reserve);
   const { reservation } = payload as { reservation: string };
-  const { hostId } = await openHost(scratch, hub, "second").join();
-  expect([open(), openOf(hostId)]).toEqual([1, 0]);
+  expect(open()).toBe(1);
   expect(await prepare("second")).toMatchObject(ok);
   expect(
     await signed({ ...reserve, step: "consume", reservation }),
   ).toMatchObject({ status: 200 });
-  expect(open()).toBe(1);
+  const { hostId } = await openHost(scratch, hub, "second").join();
+  expect([open(), openOf(hostId)]).toEqual([1, 0]);
   await signed({
     step: "settle",
     requestId,
