@@ -399,9 +399,11 @@ export const offerEvidenceMatches = (
   tx: Queries,
   input: SourcePosition,
   feedOffer = false,
+  addedLabel?: string,
 ) =>
-  (feedOffer ? startedEvidenceMatches : sourceEvidenceMatches)(tx, input) &&
-  !latestGap(tx, input)?.open;
+  (feedOffer
+    ? startedEvidenceMatches(tx, input, addedLabel)
+    : sourceEvidenceMatches(tx, input)) && !latestGap(tx, input)?.open;
 
 /** Whether the Hub read this item after everything it heard of it. */
 export function readUpToDate(db: Queries, item: SourceTarget): boolean {

@@ -4,7 +4,7 @@ type: adr
 status: amended
 description: "The dispatch dashboard's page may post a parked decision's answer: from the browser, to the forge's API, with the fine-grained token the person pasted into that browser for the target repository's owner, one per forge account, which the host never receives; the dashboard's server writes nothing itself, and its one route that leads to a write is a guarded act route on its private socket, off by default, that hands a granted person's confirmed act to `jig send` and marks the answer `via: hub`, never attested; the dispatcher never relays an answer, and the answer is trusted as one `jig send` writes from a terminal while a shared login leaves separating a pass's comment from a person's as an accepted risk"
 lifecycle: permanent
-version: "1.3"
+version: "1.4"
 last_updated: 2026-12-21
 owner: maintainers
 decision_date: 2026-11-12
@@ -206,11 +206,11 @@ person's latest answer counts.
   repository adds a mapping per repository and nothing a person can tell
   apart. Owner is the granularity the tokens are chosen by; a repository
   that needs another account than its owner's would reopen it.
-- **A sign-in through a GitHub App** (weighed in v1.3). GitHub's device
+- **A sign-in through a GitHub App** (weighed in v1.4). GitHub's device
   flow gives the page a token that acts as the person, limited to what
   both the person and the App may do, which ends after eight hours and
   renews from a refresh token. Taken as an option beside the pasted token:
-  see [the amendment](#2026-12-21--sign-in-through-the-hubs-github-app-v13).
+  see [the amendment](#2026-12-21--sign-in-through-the-hubs-github-app-v14).
 - **Copy and paste only.** Rejected: it keeps the host read-only at the
   cost of the slowest step on a phone, and adds no safety a pass holding
   the login does not already bypass.
@@ -286,7 +286,18 @@ merge, ten sends a minute and one act in flight per target. Browser Send
 stays, and is the way to answer where acts are off. Answers the route
 sends are marked `via: "hub"` and are never attested.
 
-### 2026-12-21 · Sign in through the Hub's GitHub App (v1.3)
+### 2026-12-20 · Direct Hub dispatch from the hosted Hub's dashboard (v1.3)
+
+Cross-references [ADR-0023 v1.2](ADR-0023-browser-actions-use-a-local-unlock.md#2026-12-20--the-hosted-hubs-dashboard-dispatches-directly-to-the-hub-v12).
+Dispatching a hosted GitHub issue from the Hub's dashboard sends the Hub's own
+`work.dispatch` (`OP-VIEW-21`) command first under the person's dashboard
+session, `Origin` and `X-Jig-Csrf` checks, and `work.operate` grant, and then
+adds the configured pickup label on GitHub from the browser as the visible
+record. This is a Hub command, not a Hub forge write: the Hub never holds or
+uses a personal forge token for it, no new browser credential is introduced,
+and browser Send for parked answers stays unchanged.
+
+### 2026-12-21 · Sign in through the Hub's GitHub App (v1.4)
 
 Touches the Decision and Alternatives sections. Besides a pasted
 fine-grained token, the page may sign the person in through the GitHub App

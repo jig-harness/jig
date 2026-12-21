@@ -494,7 +494,7 @@ const reasons: Record<GitHubFailure, string> = {
     "GitHub did not assign that account. Check who receives dispatched work for this token.",
   "server-fault": "GitHub could not complete the request.",
   "signed-out":
-    "GitHub no longer accepts your sign-in. Sign in with GitHub again; nothing was sent.",
+    "GitHub no longer accepts your sign-in. Sign in with GitHub again; nothing was written on GitHub.",
 };
 
 /** What a failure means, without GitHub's message or the request. */
