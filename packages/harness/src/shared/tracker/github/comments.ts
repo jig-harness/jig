@@ -22,6 +22,7 @@ import {
   type PermissionStore,
 } from "../../permission-cache.ts";
 import { parseMs } from "../../../../../../plugin/shared/time.ts";
+import { authorLogin } from "../../drive/trusted-automation.ts";
 import { isAppBotLogin, repositoryAuthorTrust } from "../../trusted-authors.ts";
 import { UNKNOWN_ASSOCIATION } from "../../../../../../plugin/shared/tracker/comment-port.ts";
 import type { TrackerUser } from "../../../../../../plugin/shared/tracker/port.ts";
@@ -41,7 +42,7 @@ query TrackerComments($owner: String!, $name: String!, $number: Int!, $after: St
       id
       comments(first: ${PAGE}, after: $after) {
         pageInfo { hasNextPage endCursor }
-        nodes { id url body createdAt lastEditedAt authorAssociation viewerDidAuthor author { login ... on Node { id } } }
+        nodes { id url body createdAt lastEditedAt authorAssociation viewerDidAuthor author { __typename login ... on Node { id } } }
       }
     }
   }
@@ -74,16 +75,18 @@ export interface CommentNode {
 /** The user a comment names, or `null` for a deleted account (GitHub's ghost). */
 function authorOf(v: unknown): TrackerUser | null {
   if (typeof v !== "object" || v === null) return null;
-  const { login, id } = v as Record<string, unknown>;
-  return typeof login === "string" && login !== "" && typeof id === "string"
-    ? { id, name: login }
-    : null;
+  const { id } = v as Record<string, unknown>;
+  const name = authorLoginOf(v);
+  return name !== null && typeof id === "string" ? { id, name } : null;
 }
 
+/** The login a comment's author goes by, an app's as `<name>[bot]` so it is never taken for a person of that name. */
 function authorLoginOf(v: unknown): string | null {
   if (typeof v !== "object" || v === null) return null;
-  const { login } = v as Record<string, unknown>;
-  return typeof login === "string" && login !== "" ? login : null;
+  const { login, __typename: type } = v as Record<string, unknown>;
+  return typeof login === "string" && login !== ""
+    ? authorLogin(typeof type === "string" ? type : "", login)
+    : null;
 }
 
 function permissionStoreFor(client: Client): PermissionStore | null {
