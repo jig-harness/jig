@@ -3,7 +3,9 @@
 // pull request, and then the next issue does. Whatever is killed, stopped or
 // held on the way, there are never two agents, two pushes or two pull requests.
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { writeSignIn } from "./harness/codex-account.ts";
 import { eventually, hasUserManager } from "./dispatcher-host-fixture.ts";
 import { type FirstRun, openFirstRun } from "./first-run-fixture.ts";
 import { skipsIsolation } from "./harness/isolated-host.ts";
@@ -78,11 +80,11 @@ async function withFirstRun(
     program: Program,
   ) => Promise<void>,
   baseBranch?: string,
-  limitedCodex = false,
+  extra?: Parameters<typeof openFirstRun>[3],
 ) {
   await withProgram(async (program: Program) => {
     const { config, clock } = program;
-    await using world = await openFirstRun(suite, program, {}, limitedCodex);
+    await using world = await openFirstRun(suite, program, {}, extra);
     const { sources } = world;
     if (baseBranch !== undefined)
       for (const repo of sources.github.repositories)
@@ -108,8 +110,33 @@ async function withFirstRun(
   });
 }
 
-const withLimitedCodex = (run: Parameters<typeof withFirstRun>[0]) =>
-  withFirstRun(run, undefined, true);
+const withLimitedCodex = (run: Parameters<typeof withFirstRun>[0]) => {
+  const signIn = join(suite.scratch, "limited-codex");
+  mkdirSync(signIn, { mode: 0o700 });
+  writeSignIn(signIn, {
+    limits: {
+      ordinaryUsageAllowed: false,
+      rateLimits: {
+        secondary: {
+          usedPercent: 100,
+          resetsAt: Math.ceil(Date.now() / 1_000) + 3600,
+        },
+      },
+    },
+  });
+  return withFirstRun(run, undefined, {
+    tools: ["claude-code", "codex"],
+    runner: {
+      name: "limited",
+      kind: "codex",
+      model: "gpt-6.2-sol",
+      procedure: "do-item",
+      minutes: 5,
+      slots: 1,
+      signIn,
+    },
+  });
+};
 
 test.skipIf(isSkipped)(
   "take an issue from dispatch to one draft pull request, and then the next issue",

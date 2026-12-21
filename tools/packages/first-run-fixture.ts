@@ -12,14 +12,15 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import type { Runner } from "../../packages/dispatcher/src/host/config.ts";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { eventually } from "./dispatcher-host-fixture.ts";
-import { writeSignIn } from "./harness/codex-account.ts";
 import { openForge } from "./first-run-forge.ts";
 import {
   FORGE_HOST,
   homeEnv,
   installInto,
+  type InstalledWith,
   SIGN_IN,
   type Suite,
 } from "./harness/suite.ts";
@@ -76,7 +77,7 @@ export async function openFirstRun(
   suite: Suite,
   program: Program,
   publisher: object = {},
-  limitedCodex = false,
+  extra?: InstalledWith & { runner: Runner },
 ) {
   const { cwd, config, enrollment } = program;
   const at = (...parts: string[]) => join(cwd, ...parts);
@@ -91,23 +92,8 @@ export async function openFirstRun(
     suite,
     `first-run-${crypto.randomUUID()}`,
     suite.release,
-    { tools: limitedCodex ? ["claude-code", "codex"] : ["claude-code"] },
+    extra,
   );
-  const codexSignIn = at("limited-codex");
-  if (limitedCodex) {
-    mkdirSync(codexSignIn, { mode: 0o700 });
-    writeSignIn(codexSignIn, {
-      limits: {
-        ordinaryUsageAllowed: false,
-        rateLimits: {
-          secondary: {
-            usedPercent: 100,
-            resetsAt: Math.ceil(Date.now() / 1_000) + 3600,
-          },
-        },
-      },
-    });
-  }
   expectSpawnExit(home.ran, 0, "jig install");
   const { harness, manifest } = home.record();
 
@@ -150,6 +136,17 @@ exec /bin/cat "${cwd}/issue-\${last##*/}.json"
   );
   chmodSync(gh, 0o755);
 
+  // The unsigned runner is skipped before a signed-in runner does the work.
+  const runners: Runner[] = ["unsigned", "claude"].map((name) => ({
+    name,
+    kind: "claude",
+    model: "claude-sonnet-5-5",
+    procedure: "do-item",
+    minutes: 5,
+    slots: 1,
+    ...(name === "unsigned" ? { signIn: at("no-sign-in.env") } : {}),
+  }));
+  if (extra) runners.splice(1, 0, extra.runner);
   const hostFile = at("host.json");
   writeFileSync(
     hostFile,
@@ -162,20 +159,7 @@ exec /bin/cat "${cwd}/issue-\${last##*/}.json"
         packageDigest: harness.digest,
       },
       repositories: { [REPO]: forge.clone },
-      // The first has no sign-in yet, so the second does the work.
-      runners: (limitedCodex
-        ? ["unsigned", "limited", "claude"]
-        : ["unsigned", "claude"]
-      ).map((name) => ({
-        name,
-        kind: name === "limited" ? "codex" : "claude",
-        model: name === "limited" ? "gpt-6.2-sol" : "claude-sonnet-5-5",
-        procedure: "do-item",
-        minutes: 5,
-        slots: 1,
-        ...(name === "unsigned" ? { signIn: at("no-sign-in.env") } : {}),
-        ...(name === "limited" ? { signIn: codexSignIn } : {}),
-      })),
+      runners,
       limit: 1,
       git: suite.git,
       gh,
@@ -260,7 +244,7 @@ globalThis.setTimeout = Object.assign(
         "[Service]",
         ...variables,
         // Model the user manager's default cwd using the disposable home.
-        ...(limitedCodex ? [`WorkingDirectory=${home.home}`] : []),
+        ...(extra ? [`WorkingDirectory=${home.home}`] : []),
         "RestartSec=1",
         `StandardOutput=append:${output}`,
         `StandardError=append:${at("dispatcher.err")}`,
