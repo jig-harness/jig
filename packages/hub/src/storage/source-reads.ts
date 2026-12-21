@@ -405,6 +405,17 @@ export const offerEvidenceMatches = (
     ? startedEvidenceMatches(tx, input, { addedLabel })
     : sourceEvidenceMatches(tx, input)) && !latestGap(tx, input)?.open;
 
+/** Whether something was heard of this item that is still to be read, so that
+ * nobody knows yet what changed. Not once a read of it failed: when the next
+ * one comes is then open. */
+export function readPending(db: Queries, item: SourceTarget): boolean {
+  const watermark = latestWatermark(db, item);
+  if (!watermark || sourceEvidenceMatches(db, { ...item, watermark }))
+    return false;
+  const gap = latestGap(db, item);
+  return !gap?.open || gap.watermark < watermark;
+}
+
 /** Whether the Hub read this item after everything it heard of it. */
 export function readUpToDate(db: Queries, item: SourceTarget): boolean {
   const watermark = latestWatermark(db, item);

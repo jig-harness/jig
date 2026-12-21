@@ -2286,6 +2286,25 @@
             },
             {
               "type": "object",
+              "required": ["step", "isolated", "dashboardOrigin"],
+              "properties": {
+                "step": {
+                  "type": "string",
+                  "const": "report"
+                },
+                "isolated": {
+                  "type": "boolean"
+                },
+                "dashboardOrigin": {
+                  "type": "string",
+                  "pattern": "^https://[^/]+$",
+                  "maxLength": 255
+                }
+              },
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
               "required": ["step", "requestId", "evidence"],
               "properties": {
                 "step": {

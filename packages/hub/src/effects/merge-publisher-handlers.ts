@@ -1,4 +1,7 @@
-import { isPublisherMergeRequest } from "@jig/protocol/contract";
+import {
+  isPublisherMergeRequest,
+  type PublisherMergeRequest,
+} from "@jig/protocol/contract";
 import { type IdentityContext, secretHash } from "../identity/context.ts";
 import { reply } from "../identity/joins.ts";
 import {
@@ -16,6 +19,28 @@ function wireCode(code: string): RefusalCode {
   return isRefusalCode(code) ? code : "internal-defect";
 }
 
+type Payload = PublisherMergeRequest["payload"];
+
+/** What the Hub believes of a report. A host that sends must show that it
+ * checked the front's current secret. A host that sends no merges holds no
+ * secret, so it is trusted for that statement as for `isolated` itself. */
+function checkedReport(context: IdentityContext, requested: Payload): Payload {
+  if (requested.step !== "poll" && requested.step !== "report")
+    return requested;
+  const sameOrigin = requested.dashboardOrigin === context.dashboardOrigin;
+  if (requested.step === "report")
+    return { ...requested, isolated: requested.isolated && sameOrigin };
+  return {
+    ...requested,
+    isolated:
+      requested.isolated &&
+      sameOrigin &&
+      !!context.frontSecret &&
+      requested.frontSecretDigest ===
+        `sha256:${secretHash(context.frontSecret)}`,
+  };
+}
+
 export function mergePublisherHandler(
   context: IdentityContext,
   options: MergeOptions,
@@ -31,19 +56,7 @@ export function mergePublisherHandler(
     if (!owner?.live || owner.enrollment.role !== "dispatcher")
       throw new RequestRefusal("outside-scope");
     const { enrollment } = owner;
-    const requested = message.payload;
-    const payload =
-      requested.step === "poll"
-        ? {
-            ...requested,
-            isolated:
-              requested.isolated &&
-              requested.dashboardOrigin === context.dashboardOrigin &&
-              !!context.frontSecret &&
-              requested.frontSecretDigest ===
-                `sha256:${secretHash(context.frontSecret)}`,
-          }
-        : requested;
+    const payload = checkedReport(context, message.payload);
     const result = await hub.publisherMerge(payload, {
       caller: {
         hostId: enrollment.hostId,
