@@ -41,6 +41,10 @@ const PRECEDENCE: readonly string[] = [
 /** The repository the naming convention expects under each owner. */
 export const CONVENTION_REPOSITORY = ".jig-hub-authority";
 
+/** How a refusal's reason starts when the owner has no conventional registry, as
+ * far as the credential can see. Every other failure leaves that open. */
+export const NO_REGISTRY = "registry-absent";
+
 const ID_FIELDS = ["forgeId", "owner", "ownerId", "repository"] as const;
 
 const REGISTRY_FIELDS = [...ID_FIELDS, "branch"] as const;

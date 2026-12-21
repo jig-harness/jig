@@ -69,9 +69,11 @@ export function statusReport(
   function say(latest: readonly Skip[]) {
     skipped = latest;
     hasNews = true;
-    sending ??= send().finally(() => {
-      sending = undefined;
-    });
+    sending ??= Promise.resolve()
+      .then(send)
+      .finally(() => {
+        sending = undefined;
+      });
   }
 
   return {

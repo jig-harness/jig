@@ -13,9 +13,11 @@ import { outboundOperations } from "./outbound.ts";
 import { sourceItemOperations } from "./source-items.ts";
 import { sourceListingOperations } from "./source-listing.ts";
 import { sourceReadOperations } from "./source-reads.ts";
+import { sourceBindingReads } from "./source-bindings.ts";
 import { sourceOperations } from "./source.ts";
 import { workOperations } from "./work.ts";
 
+export { subjectId } from "./source-bindings.ts";
 export {
   type Decision,
   HubStorageError,
@@ -55,6 +57,7 @@ export function openHubStorage(config: ListenerStorageConfig) {
   );
   return {
     ...directoryOperations(db, mutate),
+    ...sourceBindingReads(db),
     ...sourceOperations(db, mutate),
     ...sourceReadOperations(db, mutate),
     ...sourceItemOperations(db),

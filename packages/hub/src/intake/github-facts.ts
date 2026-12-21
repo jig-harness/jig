@@ -244,6 +244,7 @@ export const issueLabels = (issue: Json) =>
 export function issueFacts(
   issue: Json,
   context: GithubContext,
+  priority?: number | null,
 ): Found | undefined {
   const { forgeId, repositoryId, observedAtMs } = context;
   const labels = members(issue.labels, labelName, MAX_MEMBERS);
@@ -274,6 +275,7 @@ export function issueFacts(
     issueKey: String(number),
     observedAtMs,
     state: named(ISSUE_STATE, issue.state),
+    ...stated("priority", priority),
     ...stated("issueLabels", wholeList(labels)),
     ...stated("blockedBy", wholeList(blockers)),
     ...assignee,

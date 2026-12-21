@@ -70,8 +70,13 @@ bun --no-env-file --no-install main.js provision hub.json
 bun --no-env-file --no-install main.js start hub.json
 ```
 
-A Hub that also reads GitHub and Linear needs a
-[`sources` field](#configuring-the-sources).
+To give it work, name a repository in the
+[`sources` field](#configuring-the-sources), start the Hub and
+[bind the repository](#binding-a-source) with one command:
+
+```sh
+bun --no-env-file --no-install main.js bind-source hub.json bind example-owner/sample
+```
 
 Provisioning migrates the database and pins the instance, generation and
 manifest. It also makes the recovery log, which no other command does. Run
@@ -207,9 +212,11 @@ To restore it:
    [recovery epoch](../../GLOSSARY.md#recovery-epoch) and the
    [authority generation](../../GLOSSARY.md#authority-generation),
    starts the quarantine of at least six minutes and exits. It opens no
-   listener, and prints the new epoch and generation, the end of the quarantine
-   and the sources it refused.
+   listener, and prints the new epoch and generation, the end of the quarantine,
+   the sources it refused and the owners that wait for you.
 4. Start the Hub.
+5. [Confirm each waiting owner](#source-bindings-at-a-restore), once no other
+   Hub works for it.
 
 ```sh
 bun --no-env-file --no-install main.js restore hub.json
@@ -257,10 +264,27 @@ nothing in the log.
 
 #### Source bindings at a restore
 
-A source can move to another Hub after a backup was written. So `restore` asks
-the registry of every repository and team in the
-[`sources` field](#configuring-the-sources) who holds it now, before it changes
-the database or the recovery log. A Hub without `sources` has nothing to ask.
+While this Hub was down, somebody may have started another one from the same
+backup, or bound a source to a new Hub. The backup cannot know that.
+
+**Bindings in the Hub's own store.** Nothing outside the Hub can say it either.
+So after every restore the Hub pauses each owner whose bindings it keeps itself:
+it reads none of the owner's sources, offers no work and sends no merge.
+`restore` lists these owners in `unconfirmedOwners`, and `bind-source … list`
+shows their sources as `restore-unconfirmed`. Look at the other machines that
+may run a Hub for the owner. When none does, say so, once for each owner:
+
+```sh
+bun main.js bind-source hub.json confirm example-owner
+```
+
+The [recovery log](#independent-hub-recovery-log) keeps who confirmed and when.
+The next restore asks again. For a Linear organization, give its ID as the owner.
+
+**Bindings in a registry.** For an owner with a [registry](#tighten-security-later),
+`restore` asks the registry who holds each source now, before it changes the
+database or the recovery log. No confirmation is needed. A source in `sources`
+that the backup does not know and that no registry binds is refused the same way.
 
 | What the registry says | What `restore` does |
 | --- | --- |
@@ -269,7 +293,7 @@ the database or the recovery log. A Hub without `sources` has nothing to ask.
 | Nothing: the registry could not be read. | Logs the same event, then stops as `registry-unavailable`. Nothing has changed, and `start` still refuses the copy. |
 
 After `registry-unavailable`, make the registry reachable or replace the token
-in `registryTokenFile`, then run `restore` again. That token only has to read: a
+that reads it, then run `restore` again. That token only has to read: a
 restore needs no registry-write credential, so one revoked after the activation
 stays revoked. To go on without a source, take it out of `sources` first. The other refusals need no second restore: the running Hub
 asks the registry itself before it reads a source, and serves one again only
@@ -407,7 +431,9 @@ That host finds the offer in its feed. A refusal stores no offer and names the r
 | Refusal | Why |
 | --- | --- |
 | `quarantine-active` | The Hub is in its first six minutes, or recovers from a restore. |
-| `not-bound`, `binding-unverified` | The configuration does not name the repository, its source binding gives it to another Hub, or the binding could not be verified now. |
+| `not-bound` | The configuration does not name the repository, nobody [bound it](#binding-a-source), or its registry gives it to another Hub. |
+| `restore-unconfirmed` | The Hub was restored, and [nobody confirmed the owner](#source-bindings-at-a-restore) yet. |
+| `binding-unverified` | The registry of the owner could not be read, or cannot be trusted now. |
 | `no-host`, `outside-scope` | No host is enrolled, or no host's grant names the repository. |
 | `grant-unavailable` | No host whose grant names the repository has connected with its current grant, or, with several hosts, asked for its feed in the last two minutes. |
 | `hosts-busy` | With several hosts, each host that may serve the repository has no free slot; or each one reported that none of its runners can start an agent. |
@@ -752,6 +778,8 @@ agent, with a number of slots:
 | `model`, `effort`, `procedure`, `minutes` | As in `execution`. `effort` may be left out. The model must be one of the kind (`<provider>/<model>` for `opencode`), except on a `claude` runner with `baseUrl`, which takes the provider's own model name. An `antigravity` runner takes pickup and review procedures only. |
 | `baseUrl` | The provider's HTTPS base address (required for `opencode`, optional for `claude` against an Anthropic-compatible endpoint, refused for `codex` and `antigravity`). Passed to that runner's harness alone. |
 | `signIn` | Where the runner's sign-in is, as an absolute path. For `claude` without `baseUrl`, a private file like `agent.env`; without it, `agent.env` itself. For `claude` with `baseUrl`, a required `0600` file whose first line holds the provider's API key (passed as `ANTHROPIC_AUTH_TOKEN`, with `ANTHROPIC_BASE_URL` set and `ANTHROPIC_API_KEY` empty). For `codex`, the directory of a sign-in made for this host alone, never your own `~/.codex`; without it, `CODEX_HOME` of the dispatcher's environment. For `antigravity`, a required `0700` directory of the host's own where `agy login` ran (never your own home); with `execution` alone, `JIG_ANTIGRAVITY_HOME` of the dispatcher's environment. For `opencode`, a required `0600` key file outside checkouts whose first line holds the provider's API key, passed as `JIG_OPENCODE_KEY_FILE`. |
+| `reserve` | Percentages kept for other consumers in the `short` and `weekly` windows. For example, `{"weekly": 40}` stops new launches at 60% used, until that window resets. |
+| `quotaSource` | For Claude subscriptions, the absolute path to a separate full Claude Code sign-in directory for the same account. Keep it outside every agent's mounted directories and separate from the runner's `signIn`. Refused with `baseUrl`. |
 | `slots` | How many agents of this runner may run at once. All runners together have at most 200. |
 | `stages` | Kinds of work this runner serves. Choose from `pickup`, `repair` (check and conflict repair), `followup` and `review` (review-response rounds). Leave out to serve every kind, or `pickup` and `review` for `antigravity`, which takes no other. |
 | `tiers` | Pickup complexity tiers this runner serves. Choose from `simple`, `standard` and `complex`. Leave out to serve every tier. The host reads the same route as do-item from the offered commit. An unreadable route uses `complex`. |
@@ -768,6 +796,27 @@ runner. The host looks again at the offers beyond the slots as soon as a slot is
 free. An offer ends after ten minutes. The Hub then replaces the offer of an
 issue with the [pickup label](#offers-without-the-command), so that issue keeps
 waiting. An issue that you offered with `dispatch` needs the command again.
+
+For a Claude subscription, sign into Claude Code with `CLAUDE_CONFIG_DIR`
+pointing to the private quota directory on this host. The dispatcher reads the
+full sign-in's `.credentials.json` only for `jig limits claude`. Keep using the
+setup token for the agent itself. A quota reading is reused across runners
+that name the same sign-in source. Before launch, the dispatcher checks the
+reserve against the shared reading, refreshing it after at most one minute or
+on window reset. Outside reports take effect even while a reading is fresh.
+When a window is absent or unreadable, dispatch continues.
+
+Only Claude Code renews that sign-in, when it runs with that directory. The
+dispatcher never does, so a sign-in that you also use stays yours. Its access
+ends after some hours without use. From then until Claude Code renews it, the
+runner gets work only when no other runner can take it, and the journal says
+`quota-unread`. So name a directory in which Claude Code runs regularly.
+
+A consumer sharing a runner's account can report a reached limit from the host
+using the dispatcher command `report-limit --config <file> --runner <name>`.
+Add `--reset <ISO timestamp>` when the service names its reset. Otherwise the
+host holds the account for one hour. Work shows the account wall, and the host
+journal records that it came from an outside consumer.
 
 **To choose the runner of one issue**, give the issue the label `runner:<name>`
 before you dispatch it. Then it waits for that runner. The host does not claim an
@@ -1471,21 +1520,6 @@ the Hub reads only the other.
 
 ```json
 "sources": {
-  "registries": [
-    {
-      "forgeId": "github.com",
-      "owner": "example-owner",
-      "ownerId": "9001",
-      "repository": ".jig-hub-authority",
-      "repositoryId": "4004",
-      "branch": "main",
-      "trackerInstanceIds": ["<Linear organization ID>"],
-      "rulesetAttestations": [
-        { "id": 70, "updatedAt": "2026-01-02T03:04:05.678Z" }
-      ]
-    }
-  ],
-  "registryTokenFile": "/run/secrets/hub-registry-token",
   "github": {
     "webhookSecretFiles": ["/run/secrets/github-webhook"],
     "tokenFile": "/run/secrets/github-read-token",
@@ -1511,25 +1545,6 @@ the Hub reads only the other.
 }
 ```
 
-- **`registries`** takes the entries of the
-  [registry configuration](src/core/source-bindings/README.md#the-github-registry).
-  It may be empty: an owner it does not name is bound by the
-  `.jig-hub-authority` repository under that owner, on its default branch. Name
-  the registry here all the same. Only an entry can carry the
-  [ruleset attestation](src/core/source-bindings/README.md#who-may-bypass-the-ruleset)
-  that lets a token with read access prove the registry is protected. Without
-  one the token must be able to edit the ruleset, which a running Hub should
-  not hold. The convention also says nothing about a tracker, so a Linear
-  organization has to be in an entry's `trackerInstanceIds`.
-  The Hub looks for a conventional registry again every five minutes. If the
-  repository or its default branch is another one than before, the Hub refuses
-  it until a restart, because it cannot compare the two histories.
-- **`checkpointKeys`** is optional. A registry that holds a signed
-  [checkpoint](src/core/source-bindings/README.md#checkpoints-authority-and-continuity-proof)
-  binds nothing until the Hub knows the key that signed it. Each entry has the
-  `ownerId` of the registry's owner, the `keyId` and the `publicKey`, and counts
-  for that owner's registry only. These are public keys, so they stand in
-  `hub.json` itself. List the new key beside the old one to rotate.
 - **Secret files** follow the rules of the Hub's other secret files. Each one
   holds one value, and a message names the file at most. `webhookSecretFiles`
   takes one or two files, each with at least 16 characters; `linear` may omit
@@ -1542,15 +1557,13 @@ the Hub reads only the other.
   OAuth access token (sent as `Bearer`). The Hub reads the file again for every
   request, so the host can
   [renew a token that expires](#renewing-the-github-tokens). Read access to the
-  repositories and teams is enough, and for the registry token read access to
-  its metadata and contents, given an attestation.
+  repositories and teams is enough.
 - **`owners`** in `github` takes the place of `tokenFile` when the
   repositories belong to more than one GitHub owner, such as one person's
   organizations reached through different accounts. Each entry names an
   owner's `ownerId` and the `tokenFile` of that owner's credential, such as the
-  token of the App's installation on that owner. Leave out
-  `registryTokenFile` then: each owner's file also reads that owner's registry,
-  so give its token read access to `.jig-hub-authority` as well. A request for
+  token of the App's installation on that owner. Each owner's file also reads
+  that owner's [registry](#tighten-security-later), if there is one. A request for
   one owner's repository or registry carries only that owner's token, and
   each owner has its own breaker and budget, so one owner's outage or spent
   hour holds none of the other's reads. An owner's reads and its registry
@@ -1620,22 +1633,125 @@ the Hub reads only the other.
 - **IDs** are the sources' stable IDs, of at most 128 characters. The Hub takes
   up to 50 repositories and 50 teams.
 
-When a registry has bound a source to this Hub, the Hub
+### Binding a source
+
+Naming a repository in `sources` does not start any work. The Hub works a
+repository or a Linear team only once it is **bound**: a record says that this
+Hub, and no other, may work it. The Hub keeps that record in its own store. You
+need no other repository, token or permission.
+
+With the Hub running, bind each source once. Name a team by its ID:
+
+```sh
+bun main.js bind-source hub.json bind example-owner/sample
+bun main.js bind-source hub.json bind "<Linear team ID>"
+bun main.js bind-source hub.json list
+```
+
+The Hub reads the source within half a minute, without a restart. A second
+`bind` changes nothing. A team that `teamRepositories` maps to a repository is
+bound for that repository. When you map it to another one, the Hub stops working
+the team until you `remove` the binding and `bind` it again. `list` shows each configured source: `served`,
+`not-bound`, `restore-unconfirmed` or why a registry gave no answer, and whether
+the binding is in the `hub` or in a `registry`.
+
+`bind-source hub.json remove example-owner/sample` ends a binding. It is refused
+as `work-open` while an offer, an attempt, an unsettled effect or a dashboard
+merge of the source is open. No offer is made after it.
+
+**What this does not protect against.** The record is inside the Hub, so nothing
+outside stops a second Hub that somebody also binds to the repository. The two
+would not know of each other, and could work on the same issue. Run one Hub for
+an owner. After a restore, [confirm that](#source-bindings-at-a-restore). To have
+it enforced from outside, use a registry.
+
+Before the first `bind` for a GitHub owner, the Hub asks GitHub once whether the
+owner keeps a registry named `.jig-hub-authority`. If so, or if GitHub gives no
+clear answer, `bind` is refused and changes nothing. GitHub also says "not found"
+about a private repository that the token may not see, so the first `bind` says so
+in its `note`. If the owner has a registry, name it in `registries`: it then
+decides instead of the binding you made.
+
+### Tighten security later
+
+A **registry** is a protected Git repository of the owner that says which Hub
+works each source. Because it is outside every Hub, a second Hub and an old
+backup are shut out: they read there that the source is not theirs. It costs a
+repository, a [ruleset](../../GLOSSARY.md#ruleset) and a token that reads both.
+It is optional, and can be added at any time.
+
+The [registry guide](src/core/source-bindings/README.md#the-github-registry)
+shows how to make one. Then name it in `sources` and restart the Hub:
+
+```json
+"registries": [
+  {
+    "forgeId": "github.com",
+    "owner": "example-owner",
+    "ownerId": "9001",
+    "repository": ".jig-hub-authority",
+    "repositoryId": "4004",
+    "branch": "main",
+    "trackerInstanceIds": ["<Linear organization ID>"],
+    "rulesetAttestations": [
+      { "id": 70, "updatedAt": "2026-01-02T03:04:05.678Z" }
+    ]
+  }
+],
+"registryTokenFile": "/run/secrets/hub-registry-token"
+```
+
+From then on the registry alone decides for that owner. If it is missing, cannot
+be read or does not bind a source here, the Hub does not work the source. It
+never falls back to a record in its own store, and it refuses to bind or remove
+a repository of that owner. So write the bindings into the registry before you
+name it. No command moves them from the store yet. For Linear teams, `bind-source`
+can [write them there anew](#binding-and-checking-linear-teams-in-a-registry).
+
+- **`registries`** takes the entries of the
+  [registry configuration](src/core/source-bindings/README.md#the-github-registry).
+  An owner that has no entry, and no binding in the Hub's store, is bound by the
+  `.jig-hub-authority` repository under that owner, on its default branch, if
+  there is one. Name the registry here all the same. Only an entry can carry the
+  [ruleset attestation](src/core/source-bindings/README.md#who-may-bypass-the-ruleset)
+  that lets a token with read access prove the registry is protected. Without
+  one the token must be able to edit the ruleset, which a running Hub should
+  not hold. The convention also says nothing about a tracker: only an entry's
+  `trackerInstanceIds` puts a Linear organization under a registry.
+  The Hub looks for a conventional registry again every five minutes. If the
+  repository or its default branch is another one than before, the Hub refuses
+  it until a restart, because it cannot compare the two histories.
+- **`registryTokenFile`** holds the token that reads the registries: read access
+  to their metadata and contents, given an attestation. Leave it out with
+  `github.owners`, where each owner's `tokenFile` needs that access instead.
+- **`checkpointKeys`** is optional. A registry that holds a signed
+  [checkpoint](src/core/source-bindings/README.md#checkpoints-authority-and-continuity-proof)
+  binds nothing until the Hub knows the key that signed it. Each entry has the
+  `ownerId` of the registry's owner, the `keyId` and the `publicKey`, and counts
+  for that owner's registry only. These are public keys, so they stand in
+  `hub.json` itself. List the new key beside the old one to rotate.
+
+### How the Hub checks a binding
+
+When a source is bound to this Hub, the Hub
 [adds its partitions](#adding-a-partition) before it writes anything about it.
 A source that is not bound, or whose registry does not answer, is asked again
-every five minutes.
+every five minutes, and right after a `bind-source` command.
 
-`createBindingScope` tells the parts which repositories and teams this Hub
-serves. One verification sends 14 requests to a binding registry, and more when
+`createStoreScope` and `createBindingScope` tell the parts which repositories and
+teams this Hub serves. The Hub's own store answers at once and costs no request.
+One verification sends 14 requests to a binding registry, and more when
 it has several rulesets. So the Hub reuses a served answer for 16 seconds per
 configured source, and for at least a minute. A source that moves to another Hub
 can be served that much longer. A verification that found a source outside
 this Hub is reused for five seconds. An outage is never kept as an answer.
 
-#### Binding and checking Linear teams (`bind-source`)
+#### Binding and checking Linear teams in a registry
 
-The installed Hub includes `bind-source` to inspect and manage Linear team
-bindings in the authority registry using the Linear read token alone (it never
+Without a registry, [one command](#binding-a-source) binds a team in the running
+Hub, and the commands below do not apply. When a named registry holds the Linear
+organization, `bind-source` inspects and manages its team bindings in that
+registry, using the Linear read token alone (it never
 reads a Linear write key and never sends Linear mutations):
 
 ```sh
@@ -1655,6 +1771,11 @@ bun --no-env-file --no-install main.js bind-source hub.json bind "$team" "$repos
 bun --no-env-file --no-install main.js bind-source hub.json list
 bun --no-env-file --no-install main.js bind-source hub.json remove "$team" --registry-token "$registry_token_file" --drained
 ```
+
+With `--publisher`, `--registry-token`, `--dry-run` or `--drained`, and for
+`check`, the command only ever works on the registry. `list` shows the
+registry's records when a named registry holds every configured source, and
+otherwise asks the running Hub.
 
 `check` lists current Linear matches, exclusions, and possible dispatcher
 claim refusals. The running Hub also checks stops, holds, running work, limits,
@@ -1806,7 +1927,7 @@ Set it up as root, on the machine that runs the Hub and the dispatcher:
    `github-token-renewed` for each file. Only then start the timer with
    `systemctl enable --now jig-renew-tokens.timer`, name the new files in
    `hub.json` and `publisher.json`, and restart the Hub and the dispatcher
-   once. `registryTokenFile` and `github.tokenFile` may be the same
+   once. A `registryTokenFile` and `github.tokenFile` may be the same
    file; with `github.owners` each owner's file is both. Keep the personal tokens until this has run for a day: naming their
    files again is the way back.
 
@@ -1936,8 +2057,8 @@ and every scan has its own turn, so a busy source holds up no other.
   the transport reads `x-ratelimit-complexity-*`, `x-complexity`, and
   `x-ratelimit-requests-*` headers to hold until the spent window resets.
 
-A source is first read once its registry has been asked about it. Four sources
-are asked about at a time, so one slow registry does not hold up the others.
+A source is first read once its binding has been checked. Four sources
+are checked at a time, so one slow registry does not hold up the others.
 
 A reader never repeats a failed request. The
 [transports](src/adapters/sources/) repeat one that met an outage once, charge

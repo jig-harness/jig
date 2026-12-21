@@ -310,6 +310,12 @@ test("the conventional registry is looked for again after a while", async () => 
   }
 });
 
+/** GitHub's answer when the owner has no registry by the convention. */
+const absentRegistry = ({ url }: Request) =>
+  url.endsWith("/repos/example-owner/.jig-hub-authority")
+    ? Response.json({ message: "Not Found" }, { status: 404 })
+    : undefined;
+
 /** Past the reuse of a verified answer and of a discovered registry. */
 const REDISCOVERY_MS = 361_000;
 
@@ -322,6 +328,13 @@ test.each([
       const head = repository.refs.get("refs/heads/main") ?? "";
       repository.refs.set("refs/heads/trunk", head);
       repository.defaultBranch = "trunk";
+    },
+  ],
+  [
+    "that cannot be seen any more",
+    "registry-undiscovered",
+    async ({ state }: OpenHub) => {
+      state.app = async (request) => absentRegistry(request);
     },
   ],
 ])(
@@ -469,6 +482,42 @@ test("a conventional registry of another owner binds nothing", async () => {
     cause: expect.stringContaining("registry-undiscovered"),
   });
   expect(hub.added).toEqual([]);
+});
+
+test("a source without a registry is read soon after the operator binds it", async () => {
+  await using hub = await open(
+    ({ registries: _, registryTokenFile: __, linear: ___, ...sources }) =>
+      sources,
+  );
+  hub.state.app = async (request) => absentRegistry(request);
+  let bound = false;
+  hub.storage.storedSource = () =>
+    bound
+      ? {
+          confirmed: true,
+          record: {
+            schemaVersion: 1,
+            mode: "managed",
+            pinnedInstanceId: INSTANCE,
+            authorityGeneration: 1,
+            updatedAtMs: 1,
+            priorDigest: null,
+          },
+        }
+      : undefined;
+  hub.storage.bindSource = async () => {
+    bound = true;
+    return { ok: true, changed: true };
+  };
+  await using _running = hub.intake.start();
+  await hub.pass(() => hub.defects.length > 0, 60_000);
+  expect(hub.defects[0]).toMatchObject({ stage: "scope", cause: "not-bound" });
+  expect(hub.asked).toEqual([]);
+
+  await hub.intake.bindings.bind("example-owner/sample", "operator");
+  // An unbound source is otherwise checked again after five minutes.
+  await hub.pass(() => hub.asked.includes("JigOpenIssues"), 60_000);
+  expect(hub.added).toEqual([REPO_PARTITION, ISSUE_PARTITION]);
 });
 
 test("a delivery finds the partitions of its source, or is sent again", async () => {
