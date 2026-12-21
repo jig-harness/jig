@@ -1,5 +1,6 @@
 // Scope: whether this Hub instance may take in facts about a source, answered
 // from the verified source bindings (OP-ID-11) and nothing else.
+import type { TrackerBinding } from "../core/source-bindings/mode-record.ts";
 import { isRefusal } from "../core/source-bindings/refusals.ts";
 import type { SourceBindings } from "../core/source-bindings/service.ts";
 import {
@@ -10,7 +11,11 @@ import { refusalCause } from "./defect.ts";
 
 export type ScopeAnswer =
   /** This instance holds the source at this authority generation. */
-  | { readonly kind: "served"; readonly authorityGeneration: number }
+  | {
+      readonly kind: "served";
+      readonly authorityGeneration: number;
+      readonly trackerBinding?: TrackerBinding;
+    }
   /** A verified answer says it does not. */
   | { readonly kind: "outside" }
   /** The binding could not be verified now, so nothing may be concluded. */
@@ -51,7 +56,13 @@ async function verify(
   if (isRefusal(binding))
     return unavailable(refusalCause(binding.code, binding.reason));
   return binding.mode === "managed" && binding.pinnedInstanceId === instanceId
-    ? { kind: "served", authorityGeneration: binding.authorityGeneration }
+    ? {
+        kind: "served",
+        authorityGeneration: binding.authorityGeneration,
+        ...(binding.trackerBinding === undefined
+          ? {}
+          : { trackerBinding: binding.trackerBinding }),
+      }
     : OUTSIDE;
 }
 

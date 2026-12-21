@@ -2,6 +2,7 @@
 // three steps with an edge in each direction between them.
 import { strict as assert } from "node:assert";
 import { expect, test } from "bun:test";
+import { createRolloutCommands } from "../../../packages/hub/src/program/rollout-commands.ts";
 import type { Transition } from "../../../packages/protocol/src/rolling-upgrade/index.ts";
 import { reserveLaunch } from "../hub-enrollment-effects.ts";
 import { hex } from "../hub-offer-fixture.ts";
@@ -251,4 +252,13 @@ test("a rollout ends on a Hub that none of its steps lists, and work goes on", a
   expect(await work.renew()).toMatchObject({
     value: [{ status: "renewed" }],
   });
+});
+
+test("a Hub that lost its release key says how the rollout under way ends", async () => {
+  await using world = await openRollout();
+  const without = createRolloutCommands(world.hub.hub, undefined, old.hub);
+  const finish = () => without({ action: "finish", leave: [], ...operator });
+  await expect(finish()).rejects.toThrow("takes part in no rollout");
+  expect(await world.begin()).toEqual(ok);
+  await expect(finish()).rejects.toThrow("put `rollout` back");
 });

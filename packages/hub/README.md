@@ -578,11 +578,12 @@ While a rollout is active:
   one job that it completed, and only then lets others follow. Another host must
   still serve each repository, unless you announce the pause with
   `--announced-pause`.
-- A reserved host gets its permission once it holds no attempt and no write with
-  an open outcome. For at most 15 minutes it then gets no new work, and
-  `release-host` is refused. What it reports after its next start settles the
-  move. A host
-  that changed its packages without a permission halts the rollout.
+- A reserved host gets its permission, for at most 15 minutes. Where the
+  transition asks for a drained host, as for each new dispatcher, the host first
+  holds no attempt and no write with an open outcome. While the permission lasts
+  the host gets no new work, and `release-host` is refused. What it reports after
+  its next start settles the move. A host that changed its packages without a
+  permission halts the rollout.
 - A Hub that starts with the prepared package, within ten minutes and after a
   clean stop, goes on at once. Any other start with that package waits out the
   [quarantine](#opening-recovered-storage). Starts blocked for more than 30
@@ -597,6 +598,8 @@ While a rollout is active:
   revoked, `finish --leave <host>` for each host that stays behind ends the
   rollout, and work goes on with what runs then. The same ends it after you
   installed a Hub that no step lists: name every host.
+- Keep `rollout` in the configuration until `finish`. Without it these rules
+  still hold, and the commands that end them are refused.
 
 Afterwards `compatiblePackageDigests` alone says which dispatchers may sign in,
 so `finish` is refused until it names the new ones.
@@ -1621,6 +1624,42 @@ it has several rulesets. So the Hub reuses a served answer for 16 seconds per
 configured source, and for at least a minute. A source that moves to another Hub
 can be served that much longer. A verification that found a source outside
 this Hub is reused for five seconds. An outage is never kept as an answer.
+
+#### Binding and checking Linear teams (`bind-source`)
+
+The installed Hub includes `bind-source` to inspect and manage Linear team
+bindings in the authority registry using the Linear read token alone (it never
+reads a Linear write key and never sends Linear mutations):
+
+```sh
+# Set these to the team key or UUID, target repository, and registry token file.
+team=ENG
+repository=example-owner/example-repository
+registry_token_file=/run/secrets/registry-writer.token
+
+# Check the current Linear workspace without writing.
+bun --no-env-file --no-install main.js bind-source hub.json check "$team" "$repository" --publisher publisher.json
+
+# Preview the binding change.
+bun --no-env-file --no-install main.js bind-source hub.json bind "$team" "$repository" --publisher publisher.json --registry-token "$registry_token_file" --dry-run
+
+# Drain work and stop the Hub and dispatcher before activating or removing a binding.
+bun --no-env-file --no-install main.js bind-source hub.json bind "$team" "$repository" --publisher publisher.json --registry-token "$registry_token_file" --drained
+bun --no-env-file --no-install main.js bind-source hub.json list
+bun --no-env-file --no-install main.js bind-source hub.json remove "$team" --registry-token "$registry_token_file" --drained
+```
+
+`check` lists current Linear matches, exclusions, and possible dispatcher
+claim refusals. The running Hub also checks stops, holds, running work, limits,
+and host readiness, so it may offer fewer issues. With `--json`, see
+`linearMatches`, `linearExclusions`, and `hubOfferLimitations`.
+
+`bind` pins the target repository by stable ID and records the Linear team's key
+and name. The Hub refuses a binding whose repository mapping changed, and
+`bind` and `check` report renamed or archived teams. `bind` and `remove` are
+idempotent when nothing drifted. They select each registry owner's credential
+and use a conditional ref swap. A mid-flight kill leaves either the old or the
+new binding intact.
 
 ### Recovering GitHub deliveries
 
