@@ -32,16 +32,14 @@ import { availableParallelism } from "node:os";
 import {
   copyFileSync,
   existsSync,
-  mkdirSync,
   mkdtempSync,
   opendirSync,
-  readdirSync,
   readFileSync,
   rmSync,
   statSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { cli } from "../lib/cli.ts";
 import { swallow } from "../plugin/shared/errors.ts";
 import { main as withResourceLock } from "../plugin/shared/resource-lock.ts";
@@ -74,7 +72,7 @@ export const TEST_ARGS = ["test", "--timeout", "30000"];
 /** How long one run waits for another worktree's run, in seconds. */
 export const DEFAULT_LOCK_TIMEOUT = "3600";
 
-/** Optional per-file duration JSON path(s) or directory(s) (comma-separated) for balanced sharding and scheduling. */
+/** Optional per-file duration JSON path(s) (comma-separated) for balanced sharding and scheduling. */
 export const TIMINGS_ENV = "JIG_TEST_TIMINGS";
 
 /** Set to "1" alongside JIG_TEST_TIMINGS to write measured timings back to the first timings file. */
@@ -82,40 +80,6 @@ export const UPDATE_TIMINGS_ENV = "JIG_TEST_UPDATE_TIMINGS";
 
 /** Optional path to copy the JUnit XML report to before the temp directory is removed. */
 export const JUNIT_COPY_ENV = "JIG_TEST_JUNIT_COPY";
-
-/** Optional dedicated per-shard output JSON path for measured durations (safe with `--shard`). */
-export const TIMINGS_OUT_ENV = "JIG_TEST_TIMINGS_OUT";
-
-const TIMINGS_ENV_VARS = [TIMINGS_ENV, UPDATE_TIMINGS_ENV, TIMINGS_OUT_ENV];
-
-function withoutTimingsEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  const next = { ...env };
-  for (const key of TIMINGS_ENV_VARS) delete next[key];
-  return next;
-}
-
-/** Expand comma-separated file or directory entries into timing JSON paths. */
-function expandTimingPaths(raw: string): string[] {
-  const out: string[] = [];
-  for (const entry of raw
-    .split(",")
-    .map((p) => p.trim())
-    .filter(Boolean)) {
-    try {
-      if (existsSync(entry) && statSync(entry).isDirectory()) {
-        for (const name of readdirSync(entry)
-          .filter((file) => file.endsWith(".json"))
-          .sort())
-          out.push(join(entry, name));
-        continue;
-      }
-    } catch (error) {
-      swallow(error, `${entry} could not be read as a timings directory`);
-    }
-    out.push(entry);
-  }
-  return out;
-}
 
 /** How many test files one run executes at once. */
 export function workers(platform = process.platform): number {
@@ -232,29 +196,23 @@ export function timingsArgs(
   env: Record<string, string | undefined>,
 ): string[] {
   const { options } = parseTestArgs(extra);
-  const sharded = optionGiven(options, "--shard");
   // Every shard would rewrite the timing input another shard reads, so an
   // explicit combination is refused rather than silently accepted.
-  if (optionGiven(options, "--update-timings") && sharded)
+  if (
+    optionGiven(options, "--update-timings") &&
+    optionGiven(options, "--shard")
+  )
     throw new InputError(
       "bun run test refuses --update-timings with --shard: shards share the timing input",
     );
   const hasTimings = optionGiven(options, "--timings");
-  const files = expandTimingPaths(env[TIMINGS_ENV]?.trim() ?? "");
-  const outFile = env[TIMINGS_OUT_ENV]?.trim() ?? "";
-  if (outFile && !hasTimings && !optionGiven(options, "--update-timings")) {
-    const resolvedOut = resolve(outFile);
-    if (sharded && files.some((file) => resolve(file) === resolvedOut))
-      throw new InputError(
-        "bun run test refuses JIG_TEST_TIMINGS_OUT matching a shared JIG_TEST_TIMINGS input under --shard",
-      );
-    const inputs = files.filter((file) => resolve(file) !== resolvedOut);
-    return [
-      `--timings=${outFile}`,
-      ...inputs.map((file) => `--timings=${file}`),
-      "--update-timings",
-    ];
-  }
+  const raw = env[TIMINGS_ENV]?.trim() ?? "";
+  const files = raw
+    ? raw
+        .split(",")
+        .map((p) => p.trim())
+        .filter(Boolean)
+    : [];
   const args: string[] = [];
   if (!hasTimings) for (const file of files) args.push(`--timings=${file}`);
   // A sharded run rewrites the timing input every invocation, so a later
@@ -264,7 +222,7 @@ export function timingsArgs(
     env[UPDATE_TIMINGS_ENV] === "1" &&
     (hasTimings || files.length > 0) &&
     !optionGiven(options, "--update-timings") &&
-    !sharded;
+    !optionGiven(options, "--shard");
   if (update) args.push("--update-timings");
   return args;
 }
@@ -421,7 +379,7 @@ export function lockEnv(
   return {
     // Scrub before Bun starts: its implicit child environment retains
     // startup values even after a test preload deletes process.env keys.
-    ...withoutTimingsEnv(scrubbed),
+    ...scrubbed,
     // Bun's --parallel coordinator sets FORCE_COLOR=1 in workers when run on a
     // terminal unless NO_COLOR is set; default NO_COLOR so subprocess tests see
     // plain stdout/stderr instead of ANSI color escapes.
@@ -483,8 +441,6 @@ if (import.meta.main)
     const report = join(work, "junit.xml");
     const tail = join(work, "output-tail.txt");
     const nightly = Boolean(process.env[BASELINE_ENV]);
-    const timingsOut = process.env[TIMINGS_OUT_ENV]?.trim();
-    if (timingsOut) mkdirSync(dirname(timingsOut), { recursive: true });
     try {
       const { options, passthrough } = splitArgs(extra);
       const command = testCommand(

@@ -144,7 +144,11 @@ export interface Work {
   /** Throws while the token would end before a write begins. */
   readonly token: { readonly lasts: () => void };
   readonly pause: {
-    readonly wait: (cause: Cause, pace: "steady" | "growing") => Promise<void>;
+    readonly wait: (
+      cause: Cause,
+      pace: "steady" | "growing",
+      wake?: AbortSignal,
+    ) => Promise<void>;
     readonly goOn: () => void;
     readonly answered: <T>(ask: () => Promise<T>) => Promise<T>;
   };
@@ -162,7 +166,7 @@ export interface PauseOptions {
 /** The pauses of one publication: longer each time while the same thing is
  * missing, and written down for its owner. */
 export function createPauses(
-  { claim, signal, wake }: Pick<ResumeRequest, "claim" | "signal" | "wake">,
+  { claim, signal }: Pick<ResumeRequest, "claim" | "signal">,
   publication: Publication,
   options: PauseOptions,
 ): Work["pause"] {
@@ -173,7 +177,11 @@ export function createPauses(
     current = undefined;
   }
   /** `steady` is for what costs nothing to look at again. */
-  async function wait(cause: Cause, pace: "steady" | "growing") {
+  async function wait(
+    cause: Cause,
+    pace: "steady" | "growing",
+    wake?: AbortSignal,
+  ) {
     if (signal.aborted) throw new Interrupted();
     if (current?.for !== cause.for || current.reason !== cause.reason) {
       publication.wait({ ...cause, sinceMs: options.now() });
@@ -181,14 +189,12 @@ export function createPauses(
       current = cause;
       nextMs = RETRY_MS;
     }
-    const woken = wake?.();
     await options.sleep(
       nextMs,
-      woken ? AbortSignal.any([signal, woken]) : signal,
+      wake ? AbortSignal.any([signal, wake]) : signal,
     );
     if (signal.aborted) throw new Interrupted();
-    if (pace === "growing" && !woken?.aborted)
-      nextMs = Math.min(nextMs * 2, LONGEST_MS);
+    if (pace === "growing") nextMs = Math.min(nextMs * 2, LONGEST_MS);
   }
   return {
     wait,
@@ -224,7 +230,7 @@ export async function unobstructed({
     obstacle = request.obstacle()
   ) {
     waited = true;
-    await pause.wait(HELD[obstacle], "steady");
+    await pause.wait(HELD[obstacle], "steady", request.leaseWake?.());
   }
   if (waited) pause.goOn();
   return waited;

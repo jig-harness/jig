@@ -1,11 +1,19 @@
 import { strict as assert } from "node:assert";
 import { expect, test } from "bun:test";
 import { createPrivateKey } from "node:crypto";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { LiveViewer } from "../../packages/app/src/live-viewer.ts";
 import { ViewerProtocol } from "../../packages/app/src/protocol.ts";
 import { browser } from "../../packages/app/src/__tests__/binding.ts";
 import { createFront } from "../../packages/front/src/front.ts";
+import { openEnrollmentState } from "../../packages/dispatcher/src/enrollment/state.ts";
+import { parseHostConfig } from "../../packages/dispatcher/src/host/config.ts";
+import { hostHub } from "../../packages/dispatcher/src/host/hub.ts";
+import { pause } from "../../packages/dispatcher/src/host/lease.ts";
+import { runHost } from "../../packages/dispatcher/src/host/loop.ts";
+import { hostEffects } from "../../packages/dispatcher/src/host/publication.ts";
+import { openSlots } from "../../packages/dispatcher/src/host/slot.ts";
 import { hubEffects } from "../../packages/dispatcher/src/effects/hub.ts";
 import { openEffectJournal } from "../../packages/dispatcher/src/effects/journal.ts";
 import { effectLedger } from "../../packages/dispatcher/src/effects/ledger.ts";
@@ -34,7 +42,8 @@ import {
   WORK,
 } from "./hub-work-result-fixture.ts";
 import { ask, bearer, frame, terms } from "./hub-viewer-requests.ts";
-import { BRANCH, publisherScratch } from "./publisher-fixture.ts";
+import { openForge } from "./first-run-forge.ts";
+import { BRANCH, publisherScratch, REPO, TOKEN } from "./publisher-fixture.ts";
 
 const COMPUTER = "Mozilla/5.0 (X11; Linux x86_64) Gecko/20100101 Firefox/150.0";
 const PHONE =
@@ -497,3 +506,153 @@ test("the host's next process hears the approval of a result that the last one l
     { kind: "work.publication.approved", id: requestId, payload: { digest } },
   ]);
 });
+
+test("the active publisher wakes from a signed feed approval and still waits on a hold", async () => {
+  await using world = await openWorld();
+  await using scratch = publisherScratch();
+  const forge = openForge(join(scratch.root, "http-forge"), REPO, TOKEN);
+  using _closeForge = { [Symbol.dispose]: forge.stop };
+  const state = join(world.scratch.directory, "host");
+  const config = parseHostConfig({
+    instance: "hub",
+    state,
+    harness: {
+      program: "/usr/bin/true",
+      manifestDigest: `sha256:${"a".repeat(64)}`,
+      packageDigest: `sha256:${"b".repeat(64)}`,
+    },
+    repositories: { [REPO]: forge.clone },
+    execution: { model: "claude-opus-5-5", procedure: "do-item", minutes: 1 },
+    git: "/usr/bin/git",
+    gh: "/usr/bin/true",
+  });
+  writeFileSync(
+    config.publisherFile,
+    JSON.stringify({
+      repositories: [REPO],
+      tokenFile: scratch.tokenFile,
+      dashboardApproval: true,
+      server: forge.server,
+      committer: { name: "Jig", email: "jig@example.test" },
+    }),
+    { mode: 0o600 },
+  );
+
+  const { clock } = world.scratch;
+  const hub = hostHub(openEnrollmentState(state, "hub"), clock);
+  const sleeping = Promise.withResolvers<AbortSignal>();
+  const delivered = Promise.withResolvers<void>();
+  let receivedApproval = false;
+  const feed: typeof hub.feed = async (cursor, signal) => {
+    if (receivedApproval) delivered.resolve();
+    const batch = await hub.feed(cursor, signal);
+    receivedApproval ||= batch.events.some(
+      ({ kind }) => kind === "work.publication.approved",
+    );
+    return batch;
+  };
+  const onHold = Promise.withResolvers<void>();
+  const leaseWake = new AbortController();
+  const stop = new AbortController();
+  let held = false;
+  const effects = hostEffects(
+    config,
+    world.enrollment.hostId,
+    hub,
+    clock,
+    (event, details) => {
+      if (
+        event === "waiting" &&
+        Reflect.get(details ?? {}, "for") === "release"
+      )
+        onHold.resolve();
+    },
+    (_ms, signal = stop.signal) => {
+      sleeping.resolve(signal);
+      return pause(60_000, signal);
+    },
+  );
+  const loop = runHost(
+    {
+      ...effects,
+      hub: { ...hub, feed },
+      config,
+      clock,
+      log: () => undefined,
+      slots: openSlots(join(state, "attempts"), join(state, "attempt.json")),
+      takeOver: async () => undefined,
+    },
+    stop.signal,
+  );
+  const target = {
+    targetKind: "pickup",
+    itemId: WORK,
+    baseSha: forge.baseSha,
+  } as const;
+  const atMs = clock.now();
+  const offer = {
+    offerId: "a".repeat(32),
+    workId: WORK,
+    repo: REPO,
+    actionKind: "pickup",
+    target,
+    streamSeq: 1,
+    evidenceRevision: 1,
+    evaluationGeneration: 1,
+    grantRevision: 1,
+    offerExpiresAtMs: atMs + 60_000,
+  } as const;
+  const publication = effects.finish({
+    offer,
+    grant: {
+      ...offer,
+      instanceId: "hub",
+      hostId: world.enrollment.hostId,
+      incarnation: hub.self().incarnation,
+      attempt: 1,
+      leaseId: LEASE,
+      authorityGeneration: 1,
+      serverTimeMs: atMs,
+      leaseExpiresAtMs: atMs + 300_000,
+      endsAtMs: atMs + 300_000,
+    },
+    answer: {
+      kind: "proposed",
+      proposal: scratch.propose(forge.patchOf("Approved from the feed.\n")),
+    },
+    files: scratch.files,
+    signal: stop.signal,
+    obstacle: () => (held ? "hold" : undefined),
+    recheck: () => undefined,
+    leaseWake: () => leaseWake.signal,
+  });
+
+  try {
+    const signal = await sleeping.promise;
+    expect(signal.aborted).toBe(false);
+    const { preview } = await world.show();
+    assert(preview);
+    held = true;
+    await world.decide({
+      workId: WORK,
+      attempt: 1,
+      digest: preview.digest,
+      action: "approve",
+      idempotencyKey: "approve-over-active-feed",
+      protectedFilesRead: true,
+    });
+    await delivered.promise;
+    expect(signal.aborted).toBe(true);
+    await onHold.promise;
+    expect(forge.pushes).toBe(0);
+    expect(forge.pulls).toHaveLength(0);
+    held = false;
+    leaseWake.abort();
+    await publication;
+    expect(forge.pushes).toBe(1);
+    expect(forge.pulls).toMatchObject([{ draft: true, head: BRANCH }]);
+  } finally {
+    stop.abort();
+    await Promise.all([loop, publication]);
+  }
+}, 15_000);

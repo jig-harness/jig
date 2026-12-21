@@ -47,7 +47,6 @@ export const ROOT_TOOLCHAIN = [
   "tsconfig.json",
   ".gitignore",
   "tools/packages/artifact-check.ts",
-  "tools/packages/artifact-scope.ts",
   "tools/packages/child.ts",
   "lib/base-ref.ts",
   "lib/cli.ts",

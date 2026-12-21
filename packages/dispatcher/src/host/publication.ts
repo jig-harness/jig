@@ -14,7 +14,10 @@ import {
   parseLinearWorkId,
 } from "../publisher/linear.ts";
 import { publisherMergeCycle } from "../publisher/merge-send.ts";
-import { createPublisher } from "../publisher/publish.ts";
+import {
+  createPublisher,
+  type PublisherOptions,
+} from "../publisher/publish.ts";
 import { Unanswered } from "../publisher/problem.ts";
 import type { PublicationClaim } from "../publisher/proposal.ts";
 import { publisherDirectory } from "../publisher/publications.ts";
@@ -29,7 +32,7 @@ import {
 import type { Finished, HostPorts } from "./attempt.ts";
 import type { HostConfig } from "./config.ts";
 import type { HostHub } from "./hub.ts";
-import { openWake, pause } from "./lease.ts";
+import { pause } from "./lease.ts";
 import { claimLinearIssue, observeLinearClaim } from "./linear-claim.ts";
 import { ProgramFailed, ToolFailed } from "./process.ts";
 import { roundOf } from "./round.ts";
@@ -110,30 +113,22 @@ export function hostEffects(
   hub: HostHub,
   { now }: HostPorts["clock"],
   log: HostPorts["log"],
+  sleep: PublisherOptions["sleep"] = (
+    ms,
+    signal = new AbortController().signal,
+  ) => pause(ms, signal),
 ): Effects {
   const { instance: instanceId, state } = config;
   const settings = readSettings(config.publisherFile);
   checkTokens(settings);
   if (settings.dashboardApproval) hub.enablePublicationEvents();
   const decisions = new Map<string, WorkPublicationApprovedEvent>();
-  const wakes = new Map<string, ReturnType<typeof openWake>>();
+  const approvalWaiters = new Map<
+    string,
+    (event: WorkPublicationApprovedEvent) => void
+  >();
   const keyOf = ({ workId, attempt }: { workId: string; attempt: number }) =>
     JSON.stringify([workId, attempt]);
-  const combineWake = (
-    attempt: { workId: string; attempt: number },
-    leaseWake?: () => AbortSignal,
-  ) => {
-    const key = keyOf(attempt);
-    let local = wakes.get(key);
-    if (!local) {
-      local = openWake();
-      wakes.set(key, local);
-    }
-    return () =>
-      leaseWake
-        ? AbortSignal.any([leaseWake(), local.signal()])
-        : local.signal();
-  };
   const ledger = effectLedger({
     journal: openEffectJournal(
       join(state, `${instanceId}.effects.sqlite`),
@@ -192,7 +187,27 @@ export function hostEffects(
     report: hubResults(hub.client, hub.self),
     dashboardDecision: (prepared) => decisions.get(keyOf(prepared)),
     now,
-    sleep: (ms, signal = new AbortController().signal) => pause(ms, signal),
+    sleep,
+    watchApproval(prepared, previousDecision) {
+      const key = keyOf(prepared);
+      const wake = new AbortController();
+      const notify = ({ id, payload }: WorkPublicationApprovedEvent) => {
+        if (
+          id !== previousDecision &&
+          payload.approvalId === prepared.id &&
+          payload.digest === prepared.preview?.digest &&
+          payload.expiresAtMs > now()
+        )
+          wake.abort();
+      };
+      approvalWaiters.set(key, notify);
+      return {
+        signal: wake.signal,
+        [Symbol.dispose]() {
+          if (approvalWaiters.get(key) === notify) approvalWaiters.delete(key);
+        },
+      };
+    },
     waits: ({ workId, attempt }, cause) =>
       log("waiting", { workId, attempt, ...cause }),
   });
@@ -247,27 +262,21 @@ export function hostEffects(
     const history = () => ledger.history(workId, attempt);
     if (!publisher.canResume({ claim }, history())) return undefined;
     return async (lease) => {
-      const key = keyOf(claim);
-      try {
-        const ended = await publisher.resume(
-          {
-            claim,
-            ...lease,
-            wake: combineWake(claim, lease.wake),
-            lease: () => ({ ...grant, grantRevision: hub.grantRevision() }),
-          },
-          history,
-          recover,
-        );
-        if (ended?.state === "published")
-          rmSync(join(config.unpublished, leaseId), {
-            recursive: true,
-            force: true,
-          });
-        if (ended) log("finished", { workId, attempt, ...ended });
-      } finally {
-        wakes.delete(key);
-      }
+      const ended = await publisher.resume(
+        {
+          claim,
+          ...lease,
+          lease: () => ({ ...grant, grantRevision: hub.grantRevision() }),
+        },
+        history,
+        recover,
+      );
+      if (ended?.state === "published")
+        rmSync(join(config.unpublished, leaseId), {
+          recursive: true,
+          force: true,
+        });
+      if (ended) log("finished", { workId, attempt, ...ended });
     };
   };
 
@@ -318,46 +327,38 @@ export function hostEffects(
     publicationApproved: (event) => {
       const key = keyOf(event.payload);
       decisions.set(key, event);
-      wakes.get(key)?.wake();
+      approvalWaiters.get(key)?.(event);
     },
     over: ({ workId, attempt }) => {
       const key = keyOf({ workId, attempt });
       decisions.delete(key);
-      wakes.delete(key);
+      approvalWaiters.delete(key);
       publisher.over({ workId, attempt });
     },
     async finish(finished) {
       const claim = claimOf(finished);
       if (!claim) return;
-      const { answer, grant, files, signal, obstacle, recheck, wake } =
+      const { answer, grant, files, signal, obstacle, recheck, leaseWake } =
         finished;
       const { workId, attempt } = claim;
-      const key = keyOf(claim);
-      try {
-        const ended =
-          answer.kind === "proposed"
-            ? await publisher.publish({
-                claim,
-                proposal: answer.proposal,
-                files,
-                lease: () => grant,
-                obstacle,
-                recheck,
-                wake: combineWake(claim, wake),
-                signal,
-              })
-            : await publisher.fail(
-                { claim, signal, wake: combineWake(claim, wake) },
-                whyNothing(answer),
-              );
-        if (ended?.state === "published")
-          rmSync(files, { recursive: true, force: true });
-        else if (answer.kind === "proposed")
-          log("unpublished", { workId, attempt, files });
-        if (ended) log("finished", { workId, attempt, ...ended });
-      } finally {
-        wakes.delete(key);
-      }
+      const ended =
+        answer.kind === "proposed"
+          ? await publisher.publish({
+              claim,
+              proposal: answer.proposal,
+              files,
+              lease: () => grant,
+              obstacle,
+              recheck,
+              ...(leaseWake ? { leaseWake } : {}),
+              signal,
+            })
+          : await publisher.fail({ claim, signal }, whyNothing(answer));
+      if (ended?.state === "published")
+        rmSync(files, { recursive: true, force: true });
+      else if (answer.kind === "proposed")
+        log("unpublished", { workId, attempt, files });
+      if (ended) log("finished", { workId, attempt, ...ended });
     },
   };
 }

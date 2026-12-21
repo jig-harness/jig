@@ -139,7 +139,7 @@ export async function runHost(
             signal,
             obstacle: kept.obstacle,
             recheck: kept.renewNow,
-            wake: kept.wakeSignal,
+            leaseWake: kept.wakeSignal,
           });
         }
         if (!ending.aborted) await attempts.release(slot, offer, grant, reason);
@@ -147,7 +147,7 @@ export async function runHost(
         leave();
       }
     })();
-    void keepTrack({ renewNow: lease.renewNow, wake: lease.wake, ended });
+    void keepTrack({ renewNow: lease.renewNow, ended });
   }
 
   const open = new Set<Taken>();
@@ -268,24 +268,6 @@ export async function runHost(
     }
   }
 
-  let feedDown = false;
-  function noteFeedRecovered() {
-    if (!feedDown) return;
-    feedDown = false;
-    for (const taken of open) {
-      taken.renewNow();
-      taken.wake?.();
-    }
-  }
-
-  function noteFeedError(error: unknown): boolean {
-    if (error instanceof HubRefusal && error.code === "invalid-cursor")
-      return true;
-    if (!mayAnswerLater(error)) throw error;
-    feedDown = true;
-    return false;
-  }
-
   async function follow() {
     let cursor: string | null = null;
     while (!ending.aborted) {
@@ -301,12 +283,13 @@ export async function runHost(
       const signal = AbortSignal.any([ending, poll.signal]);
       try {
         const batch = await hub.feed(cursor, signal);
-        noteFeedRecovered();
         ({ cursor } = batch);
         receive(batch.events);
       } catch (error) {
         if (signal.aborted) continue;
-        if (noteFeedError(error)) cursor = null;
+        if (error instanceof HubRefusal && error.code === "invalid-cursor")
+          cursor = null;
+        else if (!mayAnswerLater(error)) throw error;
         log("feed-failed", { reason: String(error) });
         await pause(RETRY_MS, signal);
       }

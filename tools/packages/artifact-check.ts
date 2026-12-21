@@ -24,19 +24,10 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
 import { isBuiltin } from "node:module";
+import { analyze } from "eslint-scope";
 import { parseSync } from "oxc-parser";
 import { isRecord } from "../../lib/record.ts";
-import {
-  type AstNode,
-  isNode,
-  ownNameStarts,
-  walkAst,
-} from "./artifact-scope.ts";
 import { exitProblem } from "./exit-status.ts";
-
-const JS_TRANSPILER = new Bun.Transpiler({ loader: "js" });
-const TS_TRANSPILER = new Bun.Transpiler({ loader: "ts" });
-const TSX_TRANSPILER = new Bun.Transpiler({ loader: "tsx" });
 
 /** What an artifact holds: the program and its manifest. */
 export const EXPECTED_FILES = ["main.js", "package.json"];
@@ -158,6 +149,36 @@ const modulesFor = (name: string | undefined): ReadonlySet<string> =>
     ...((name === undefined ? undefined : EXTRA_MODULES.get(name))?.modules ??
       []),
   ]);
+
+type AstNode = { type: string; [key: string]: unknown };
+
+function isNode(value: unknown): value is AstNode {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    typeof (value as AstNode).type === "string"
+  );
+}
+
+function childNodes(node: AstNode): AstNode[] {
+  const out: AstNode[] = [];
+  for (const [key, value] of Object.entries(node)) {
+    if (key === "type" || key === "start" || key === "end") continue;
+    if (Array.isArray(value)) {
+      for (const item of value) if (isNode(item)) out.push(item);
+    } else if (isNode(value)) out.push(value);
+  }
+  return out;
+}
+
+function walkAst(
+  node: AstNode,
+  visit: (node: AstNode, parent: AstNode | undefined) => void,
+  parent?: AstNode,
+): void {
+  visit(node, parent);
+  for (const child of childNodes(node)) walkAst(child, visit, node);
+}
 
 /** The name a member expression reads: `x.name` or `x["name"]`. */
 function propertyName(member: AstNode): string | undefined {
@@ -301,6 +322,46 @@ function isLoaderShape(node: AstNode, parent: AstNode): boolean {
  */
 const SHADOWABLE = new Set([...ROOT_NAMES, "module"]);
 
+type Variable = ReturnType<
+  typeof analyze
+>["scopes"][number]["variables"][number];
+
+/** A script's top-level `var`: CommonJS keeps the runtime's value under it. */
+const isRuntimeVar = (variable: Variable): boolean =>
+  variable.scope.block.type === "Program" &&
+  variable.defs.every(
+    (def) => def.type === "Variable" && def.parent?.kind === "var",
+  );
+
+/** Where each of the code's own variables is declared and read. */
+function ownNameStarts(program: AstNode, isModule: boolean): Set<unknown> {
+  // CommonJS runs a script inside a function, so it gets that scope here too.
+  const { scopes } = analyze(
+    program as unknown as Parameters<typeof analyze>[0],
+    {
+      ecmaVersion: 2026,
+      sourceType: isModule ? "module" : "script",
+      nodejsScope: !isModule,
+    },
+  );
+  const own = scopes
+    .flatMap((scope) => scope.variables)
+    .filter(
+      (variable) =>
+        SHADOWABLE.has(variable.name) &&
+        variable.defs.length > 0 &&
+        (isModule || !isRuntimeVar(variable)),
+    );
+  return new Set(
+    own
+      .flatMap((variable) => [
+        ...variable.identifiers,
+        ...variable.references.map((reference) => reference.identifier),
+      ])
+      .map((identifier) => identifier.range?.[0]),
+  );
+}
+
 /**
  * Renames each of the runtime's names where the code declares its own, so that
  * no check below takes the variable for the runtime's object. What the runtime
@@ -308,13 +369,11 @@ const SHADOWABLE = new Set([...ROOT_NAMES, "module"]);
  * matched by its position, which a shorthand property's key shares.
  */
 function renameDeclaredNames(program: AstNode, isModule: boolean): void {
-  const own = ownNameStarts(program, isModule, SHADOWABLE);
-  if (own.size === 0) return;
+  const own = ownNameStarts(program, isModule);
   walkAst(program, (node) => {
     if (
       node.type === "Identifier" &&
       typeof node.name === "string" &&
-      typeof node.start === "number" &&
       SHADOWABLE.has(node.name) &&
       own.has(node.start)
     )
@@ -472,7 +531,7 @@ function staticProblems(
   allowed: ReadonlySet<string>,
   allowHubServer: boolean,
 ): string[] {
-  const parsed = parseSync(file, text, { sourceType });
+  const parsed = parseSync(file, text, { range: true, sourceType });
   if (parsed.errors.length > 0 || !isNode(parsed.program))
     return [
       `${file} cannot be parsed: ${parsed.errors.map((e) => e.message).join("; ")}`,
@@ -542,7 +601,7 @@ function pluginImportAllowed(
 
 /** Runtime load expressions whose paths Bun's import scan cannot settle. */
 function computedPluginLoads(file: string, text: string): string[] | null {
-  const parsed = parseSync(file, text, { lang: "js" });
+  const parsed = parseSync(file, text, { lang: "js", range: true });
   if (parsed.errors.length || !isNode(parsed.program)) return null;
   const problems = new Set<string>();
   renameDeclaredNames(parsed.program, parsed.program.sourceType === "module");
@@ -582,7 +641,9 @@ function pluginModuleProblems(
   file: string,
 ): string[] {
   const text = readFileSync(importer, "utf8").replace(/^#!.*/, "");
-  const scanner = file.endsWith("x") ? TSX_TRANSPILER : TS_TRANSPILER;
+  const scanner = new Bun.Transpiler({
+    loader: file.endsWith("x") ? "tsx" : "ts",
+  });
   try {
     const problems = computedPluginLoads(file, scanner.transformSync(text));
     if (problems === null) return ["its runtime imports could not be parsed"];
@@ -725,7 +786,9 @@ function importProblems(
   allowHubServer: boolean,
 ): string[] {
   const problems: string[] = [];
-  for (const entry of JS_TRANSPILER.scanImports(text.replace(/^#!.*/, ""))) {
+  for (const entry of new Bun.Transpiler({ loader: "js" }).scanImports(
+    text.replace(/^#!.*/, ""),
+  )) {
     if (
       !allowed.has(moduleName(entry.path)) &&
       !(allowHubServer && hubImports(entry.path))

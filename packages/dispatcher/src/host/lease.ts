@@ -44,19 +44,6 @@ export async function pause(ms: number, signal: AbortSignal): Promise<void> {
   signal.removeEventListener("abort", done);
 }
 
-/** Wakes a waiting `pause` without ending the attempt. */
-export function openWake() {
-  let current = new AbortController();
-  return {
-    signal: () => current.signal,
-    wake() {
-      const previous = current;
-      current = new AbortController();
-      previous.abort();
-    },
-  };
-}
-
 export function keepLease(
   hub: Pick<HostHub, "renew">,
   clock: HostClock,
@@ -65,7 +52,7 @@ export function keepLease(
   recovering = false,
 ) {
   const over = new AbortController();
-  const woken = openWake();
+  let unblocked = new AbortController();
   let wake = new AbortController();
   let cutoff: ReturnType<typeof setTimeout> | undefined;
   let hasWorker = !recovering;
@@ -76,14 +63,6 @@ export function keepLease(
 
   const obstacle = (): "hold" | "hub" | undefined =>
     isHeld ? "hold" : !confirmed || clock.now() >= endsAtMs ? "hub" : undefined;
-
-  const notifyIfUnblocked = (
-    wasObstructed: "hold" | "hub" | undefined,
-    wasRetrying: boolean,
-  ) => {
-    const changed = wasObstructed !== undefined && obstacle() !== wasObstructed;
-    if (changed || (wasRetrying && !isHeld)) woken.wake();
-  };
 
   /** End the worker in time for its cleanup, also while the hub is asked. */
   function runsUntil(atMs: number) {
@@ -118,7 +97,6 @@ export function keepLease(
     }
     if (over.signal.aborted) return undefined;
     const wasObstructed = obstacle();
-    const wasRetrying = retryMs > RETRY_MS;
     const { status, stopReason } = renewal;
     isHeld = status === "work-stopped" && stopReason === "hold";
     if (status !== "renewed" && !isHeld) {
@@ -134,7 +112,11 @@ export function keepLease(
     confirmed = true;
     retryMs = RETRY_MS;
     runsUntil(renewal.endsAtMs);
-    notifyIfUnblocked(wasObstructed, wasRetrying);
+    if (wasObstructed && !obstacle()) {
+      const wasWaiting = unblocked;
+      unblocked = new AbortController();
+      wasWaiting.abort();
+    }
     return RENEW_MS;
   }
 
@@ -155,10 +137,8 @@ export function keepLease(
   return {
     /** Ask the hub now whether the work may go on. */
     renewNow: () => wake.abort(),
-    /** Wake any pause waiting on this lease's state. */
-    wake: woken.wake,
     /** Aborts when a lease state change unblocks a waiting publication. */
-    wakeSignal: woken.signal,
+    wakeSignal: () => unblocked.signal,
     /** The worker has ended. Only the hub's word ends the attempt from now. */
     workerEnded() {
       hasWorker = false;
@@ -168,6 +148,7 @@ export function keepLease(
     obstacle,
     async [Symbol.asyncDispose]() {
       over.abort();
+      unblocked.abort();
       clearTimeout(cutoff);
       await ended;
     },

@@ -97,6 +97,11 @@ export interface PublisherOptions {
   readonly dashboardDecision?: (
     prepared: Prepared,
   ) => WorkPublicationApprovedEvent | undefined;
+  /** Listen for an approval of this prepared change during one pause. */
+  readonly watchApproval?: (
+    prepared: Prepared,
+    previousDecision: string | undefined,
+  ) => (Disposable & { readonly signal: AbortSignal }) | undefined;
   readonly now: () => number;
   /** Returns at once when `signal` ends. */
   readonly sleep: (ms: number, signal?: AbortSignal) => Promise<unknown>;
@@ -113,8 +118,8 @@ export interface ResumeRequest {
   readonly obstacle: () => "hold" | "hub" | undefined;
   readonly recheck: () => void;
   readonly signal: AbortSignal;
-  /** Aborts when an external change may unblock a waiting pause. */
-  readonly wake?: () => AbortSignal;
+  /** Aborts when a renewal clears a local obstacle. */
+  readonly leaseWake?: () => AbortSignal;
 }
 
 export interface PublishRequest extends ResumeRequest {
@@ -180,7 +185,7 @@ export function createPublisher(options: PublisherOptions) {
     });
 
   const pauses = (
-    request: Pick<ResumeRequest, "claim" | "signal" | "wake">,
+    request: Pick<ResumeRequest, "claim" | "signal">,
     publication: Publication,
   ) => createPauses(request, publication, options);
 
@@ -706,7 +711,10 @@ export function createPublisher(options: PublisherOptions) {
         pause.goOn();
         return decision.id;
       }
-      await pause.wait(cause, "steady");
+      using approval = settings.dashboardApproval
+        ? options.watchApproval?.(prepared, previousDecision)
+        : undefined;
+      await pause.wait(cause, "steady", approval?.signal);
     }
     pause.goOn();
     return undefined;
@@ -839,7 +847,7 @@ export function createPublisher(options: PublisherOptions) {
 
   /** Bring an attempt to its end and tell the hub, unless its signal is first. */
   async function finish(
-    request: Pick<ResumeRequest, "claim" | "signal" | "wake">,
+    request: Pick<ResumeRequest, "claim" | "signal">,
     end: (
       publication: Publication,
       pause: Work["pause"],
@@ -996,10 +1004,8 @@ export function createPublisher(options: PublisherOptions) {
     },
 
     /** Close an attempt at the hub that has nothing to publish. */
-    fail: (
-      request: Pick<ResumeRequest, "claim" | "signal" | "wake">,
-      reason: string,
-    ) => finish(request, () => ({ state: "failed", reason })),
+    fail: (request: Pick<ResumeRequest, "claim" | "signal">, reason: string) =>
+      finish(request, () => ({ state: "failed", reason })),
 
     /** The attempt is over for this host. What it still proposed waits for
      * nobody any more, because an approval could not publish it. */

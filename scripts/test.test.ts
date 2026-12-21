@@ -13,7 +13,6 @@ import {
   DEFAULT_LOCK_TIMEOUT,
   lockEnv,
   TIMINGS_ENV,
-  TIMINGS_OUT_ENV,
   testCommand,
   timingsArgs,
   UPDATE_TIMINGS_ENV,
@@ -243,58 +242,6 @@ test("JIG_TEST_TIMINGS and JIG_TEST_UPDATE_TIMINGS add --timings flags unless ca
     "--timings=timings.json",
     "./website/",
   ]);
-});
-
-test("JIG_TEST_TIMINGS expands directories and JIG_TEST_TIMINGS_OUT writes a dedicated shard file safely", () => {
-  const dir = mkdtempSync(join(tmpdir(), "jig-test-timings-"));
-  try {
-    writeFileSync(join(dir, "shard-2.json"), '{"version":1,"files":{}}');
-    writeFileSync(join(dir, "shard-1.json"), '{"version":1,"files":{}}');
-    writeFileSync(join(dir, "notes.txt"), "ignored");
-    const out = join(dir, "out", "shard-1.json");
-    expect(
-      timingsArgs(["--shard=1/4"], {
-        [TIMINGS_ENV]: dir,
-        [TIMINGS_OUT_ENV]: out,
-      }),
-    ).toEqual([
-      `--timings=${out}`,
-      `--timings=${join(dir, "shard-1.json")}`,
-      `--timings=${join(dir, "shard-2.json")}`,
-      "--update-timings",
-    ]);
-    // Cold cache (empty directory): still writes this shard's measured durations.
-    const empty = join(dir, "empty");
-    mkdirSync(empty);
-    expect(
-      timingsArgs(["--shard=2/4"], {
-        [TIMINGS_ENV]: empty,
-        [TIMINGS_OUT_ENV]: out,
-      }),
-    ).toEqual([`--timings=${out}`, "--update-timings"]);
-    // Writing back into a shared input file under --shard is refused.
-    expect(() =>
-      timingsArgs(["--shard=1/4"], {
-        [TIMINGS_ENV]: dir,
-        [TIMINGS_OUT_ENV]: join(dir, "shard-1.json"),
-      }),
-    ).toThrow(/refuses JIG_TEST_TIMINGS_OUT/);
-    // Subprocesses must not inherit CI timing paths.
-    const scrubbed = lockEnv(
-      {
-        PATH: process.env.PATH,
-        [TIMINGS_ENV]: dir,
-        [TIMINGS_OUT_ENV]: out,
-        [UPDATE_TIMINGS_ENV]: "1",
-      },
-      "linux",
-    );
-    expect(scrubbed[TIMINGS_ENV]).toBeUndefined();
-    expect(scrubbed[TIMINGS_OUT_ENV]).toBeUndefined();
-    expect(scrubbed[UPDATE_TIMINGS_ENV]).toBeUndefined();
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
 });
 
 test("a run says who holds the lock, waits LOCK_TIMEOUT for a live holder and gives up with the lock's status", () => {

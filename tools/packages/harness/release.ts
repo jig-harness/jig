@@ -38,11 +38,6 @@ import {
 import { pluginTreeDigest } from "../../../packages/harness/src/plugin-tree.ts";
 import { TOOL_IDS } from "../../../packages/harness/src/tools.ts";
 import { buildPackage } from "../build-package.ts";
-import {
-  harnessBundleKey,
-  harnessSourceKey,
-  reuseOrCompile,
-} from "./compile-cache.ts";
 
 const PACKAGE = "packages/harness";
 const USAGE =
@@ -168,8 +163,6 @@ export interface ReleaseRequest {
   readonly tools: readonly LockedTool[];
   /** Changes the bundled program before it is compiled: how a test makes a successor whose program differs. */
   readonly edit?: (bundle: string) => string;
-  /** Opt-in test cache directory for compiled harness binaries. Never set by release CLIs. */
-  readonly cacheDir?: string;
 }
 
 /** Refuses an output folder that holds anything, so a release never replaces or removes a file. */
@@ -186,7 +179,6 @@ async function compileInto(
   root: string,
   program: string,
   edit?: (bundle: string) => string,
-  cacheDir?: string,
 ): Promise<void> {
   const dist = mkdtempSync(join(tmpdir(), "jig-harness-bundle-"));
   try {
@@ -194,16 +186,7 @@ async function compileInto(
     const main = join(dist, "main.js");
     if (edit !== undefined)
       writeFileSync(main, edit(readFileSync(main, "utf8")));
-    if (cacheDir !== undefined) {
-      await reuseOrCompile(
-        cacheDir,
-        harnessBundleKey(readFileSync(main)),
-        program,
-        (target) => compileHarness(dist, target),
-      );
-    } else {
-      compileHarness(dist, program);
-    }
+    compileHarness(dist, program);
   } finally {
     rmSync(dist, { recursive: true, force: true });
   }
@@ -213,25 +196,13 @@ async function compileInto(
 export async function makeRelease(
   request: ReleaseRequest,
 ): Promise<ReleaseManifest> {
-  const { root, out, key, sequence, tools, cacheDir } = request;
+  const { root, out, key, sequence, tools } = request;
   freshFolder(out);
   const staged = mkdtempSync(join(dirname(out), ".jig-release-"));
   try {
+    generateProtocol(root);
     const program = join(staged, buildName());
-    if (cacheDir !== undefined && request.edit === undefined) {
-      await reuseOrCompile(
-        cacheDir,
-        harnessSourceKey(root),
-        program,
-        async (target) => {
-          generateProtocol(root);
-          await compileInto(root, target);
-        },
-      );
-    } else {
-      generateProtocol(root);
-      await compileInto(root, program, request.edit, cacheDir);
-    }
+    await compileInto(root, program, request.edit);
     const manifest: ReleaseManifest = {
       sequence,
       protocolVersion: PROTOCOL,
