@@ -1,0 +1,69 @@
+{
+  "given": {
+    "viewers": {
+      "v1": {
+        "grantRevision": 11,
+        "grantExpiresAtMs": 1765910000000,
+        "read": ["sandbox/app"],
+        "operate": ["sandbox/app"]
+      }
+    },
+    "work": {
+      "issue:github.com:1001:12": {
+        "repo": "sandbox/app",
+        "evidenceRevision": 5
+      }
+    }
+  },
+  "cases": [
+    {
+      "id": "dispatch-cli-cannot-dispatch",
+      "title": "A CLI credential cannot send a dashboard dispatch command even when it speaks for an operator.",
+      "operation": {
+        "opId": "OP-VIEW-21",
+        "kind": "work.dispatch",
+        "version": 1,
+        "audience": "feed"
+      },
+      "source": "design/hub-protocol/catalog-identity-and-sources.md#op-view-21--workdispatch-v-1",
+      "workflows": ["skill:operator"],
+      "catches": ["grant"],
+      "clockMs": 1765900500000,
+      "given": {},
+      "caller": {
+        "viewerId": "v1",
+        "principalKind": "human",
+        "grantRevision": 11,
+        "via": "cli"
+      },
+      "request": {
+        "body": {
+          "kind": "work.dispatch",
+          "v": 1,
+          "id": "dispatch-cli-cannot-dispatch",
+          "payload": {
+            "workId": "issue:github.com:1001:12",
+            "expectedEvidenceRevision": 5,
+            "idempotencyKey": "dispatch-12"
+          }
+        }
+      },
+      "expect": {
+        "status": 403,
+        "reply": {
+          "kind": "error",
+          "v": 1,
+          "id": { "$type": "string" },
+          "replyTo": "dispatch-cli-cannot-dispatch",
+          "payload": {
+            "code": "outside-scope",
+            "reason": { "$type": "string" }
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": []
+      }
+    }
+  ]
+}
