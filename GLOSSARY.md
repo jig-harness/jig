@@ -2188,10 +2188,18 @@ make, use the entry's term instead.
 - **Transparent follow-up** — a review bot's comment after a reply the drive
   is holding open until its fix is pushed, which carries no new finding: a
   confirmation marked with the bot's confirmation marker, or a chat
-  acknowledgement from a bot `review.bots` lists whose severity format is
-  known, with no outcome token and no line matching that format; a bot with
-  no known format has no transparent chat acknowledgements. It is never triaged or answered, and the held thread
-  resolves over it; anything else is a new comment
+  acknowledgement from a bot the effective reviewer-bot list names, carrying
+  its chat marker, with no outcome token and no severity line of the bot's
+  finding shape, and whose severity format is known to be its own (one
+  `review.severity_formats` declares, or a built-in one; not Jig's format
+  assumed for the configured reviewer). The effective list is `review.bots`
+  when set, an explicit list replacing the known reviewer app's default,
+  including an empty list, and otherwise the known reviewer app's bot login,
+  when `review.reviewer_app` names an app Jig knows. A bot outside the list,
+  or one without a severity format known to be its own, gets no transparent
+  chat acknowledgements, while its confirmation marker measured on its own
+  comments still applies. It is never triaged or answered, and the held
+  thread resolves over it; anything else is a new comment
   ([configuration](plugin/CONFIGURATION.md#review)).
 - <a id="ci-hold"></a>**CI hold** — an opt-in label on a pull request that the repository's
   continuous-integration workflows honour: while it is present they skip
