@@ -39,6 +39,7 @@ import {
 } from "./record-presentation.ts";
 import { relayHref, type Route } from "./routes.ts";
 import type { WorkActions } from "./work-actions.ts";
+import { type TimeFact, tick, timeFacts } from "./work-time.ts";
 
 type Detail = WorkShowReply["payload"];
 type Extra = FeedReceiptGetReply["payload"] | FeedThreadGetReply["payload"];
@@ -444,8 +445,8 @@ export class WorkDetail {
   }
 
   /** A fact under its name, open once a person asks for it. */
-  #fold(name: string, value: string, note: string): HTMLElement {
-    const summary = h("summary", "", `${name} · ${value}`);
+  #fold({ name, time, note }: TimeFact): HTMLElement {
+    const summary = h("summary", "", `${name} · `, time);
     summary.dataset.focus = `fold-${name}`;
     const fold = h("details", "detail-fold", summary, h("p", "muted", note));
     fold.open = this.#opened.has(name);
@@ -454,21 +455,6 @@ export class WorkDetail {
       else if (fold.isConnected) this.#opened.delete(name);
     });
     return fold;
-  }
-
-  /** What the design has a place for and no Hub reports yet. */
-  #unreported(row: ViewerRowUpdate): HTMLElement[] {
-    return [
-      ...(row.hostId
-        ? [
-            this.#fold(
-              "Time since pickup",
-              "Unknown",
-              "The Hub does not report when work was picked up, or how long it was active, stalled or waiting.",
-            ),
-          ]
-        : []),
-    ];
   }
 
   /** A pull request as Merge shows it. Its history is a step away in Work. */
@@ -532,7 +518,7 @@ export class WorkDetail {
       recordIntroduction(row, this.#route, status, this.#state),
       recordFacts(row, this.#state, committed, detail),
       ...[sizeOf(row)].filter((line) => line !== undefined),
-      ...this.#unreported(row),
+      ...timeFacts(row, this.#state.now).map((fact) => this.#fold(fact)),
       linkedRecords(row),
     ];
     if (detail?.approvalHistory)
@@ -593,7 +579,10 @@ export class WorkDetail {
       this.#message,
       !!this.#showSignal,
     ]);
-    if (key === this.#key) return;
+    if (key === this.#key) {
+      tick(this.#body, state.now);
+      return;
+    }
     this.#key = key;
     if (row) this.#renderRecord(row, status, fromFeed !== undefined);
     else {
