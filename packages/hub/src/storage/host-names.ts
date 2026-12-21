@@ -22,7 +22,7 @@ const CONTAINER_ID = /^[0-9a-f]{12,64}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const LOCALHOST = /^(?:localhost[46]?(?:\..+)?|ip6-localhost|ip6-loopback)$/;
 const IPV4_LABEL =
-  /^(?:[a-z][a-z0-9]{0,15}[-_.])?(\d{1,3})([-_.])(\d{1,3})\2(\d{1,3})\2(\d{1,3})(?:[-_.][a-z0-9-]+)*$/;
+  /^(?:[a-z][a-z0-9]{0,15}[-_.])?(\d{1,3})([-_.])(\d{1,3})\2(\d{1,3})\2(\d{1,3})(?:[-_.][a-z0-9._-]*)?$/;
 const POOL_PATTERN = /^([^#]+)#$/;
 
 export function cleanHostName(raw: string): string {
