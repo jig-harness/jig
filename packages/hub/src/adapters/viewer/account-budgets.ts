@@ -20,6 +20,23 @@ type Storage = Pick<
 >;
 type Reports = ReturnType<Storage["accountReports"]>;
 
+function mergeAccount(
+  account: AccountBudget,
+  prior: AccountBudget | undefined,
+  nowMs: number,
+): AccountBudget {
+  const newest =
+    !prior || (account.readAtMs ?? 0) > (prior.readAtMs ?? 0) ? account : prior;
+  const limitUntilMs = Math.max(
+    account.limitUntilMs ?? 0,
+    prior?.limitUntilMs ?? 0,
+  );
+  return {
+    ...newest,
+    limitUntilMs: limitUntilMs > nowMs ? limitUntilMs : null,
+  };
+}
+
 function budgets(
   reports: Reports,
   visibleHostIds: readonly string[],
@@ -32,19 +49,7 @@ function budgets(
       const key = account.shared
         ? JSON.stringify([account.provider, account.name])
         : JSON.stringify([hostId, index]);
-      const prior = selected.get(key);
-      const newest =
-        (account.readAtMs ?? 0) > (prior?.readAtMs ?? 0) || !prior
-          ? account
-          : prior;
-      const limitUntilMs = Math.max(
-        account.limitUntilMs ?? 0,
-        prior?.limitUntilMs ?? 0,
-      );
-      selected.set(key, {
-        ...newest,
-        limitUntilMs: limitUntilMs > nowMs ? limitUntilMs : null,
-      });
+      selected.set(key, mergeAccount(account, selected.get(key), nowMs));
     }
   }
   return [...selected.values()].slice(0, 1000);

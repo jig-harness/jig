@@ -57,6 +57,13 @@ export class Frame {
     nav.setAttribute("aria-label", "Relay");
     for (const [section, label] of tabs) {
       const count = h("b", `count ${section}`);
+      if (section === "health") {
+        count.hidden = true;
+        count.append(
+          "!",
+          h("span", "sr-only", " Work waits for account capacity"),
+        );
+      }
       const node = link("", relayHref(section));
       node.append(icon(section, 19), label, count);
       nav.append(node);
@@ -98,11 +105,6 @@ export class Frame {
       setCurrent(node, name === shown);
       if (name === "health") {
         count.hidden = !state.capacityWaiting;
-        if (state.capacityWaiting && !count.textContent)
-          count.append(
-            "!",
-            h("span", "sr-only", " Work waits for account capacity"),
-          );
         continue;
       }
       const [number, words] = waiting[name] ?? [0, ""];
