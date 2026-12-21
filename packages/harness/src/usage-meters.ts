@@ -170,6 +170,20 @@ function claudeTotals(table: unknown): readonly Used[] | undefined {
   return read.length > 0 && read.length === entries.length ? read : undefined;
 }
 
+/** Whether `answers` are all that `totals` holds. Claude Code prints neither a
+ * sub-agent's last answer nor its own small requests, but its total has them.
+ * An answer states its input when it starts, and its output only at its end. */
+function areAll(answers: Iterable<Used | undefined>, totals: readonly Used[]) {
+  const asked = (all: Iterable<Used | undefined>) =>
+    [...all].reduce<number | undefined>(
+      (sum, one) =>
+        plus(sum, plus(one?.input, plus(one?.cacheRead, one?.cacheWrite))),
+      0,
+    );
+  const sum = asked(answers);
+  return sum !== undefined && sum === asked(totals);
+}
+
 /** The model of a message Claude Code wrote itself, such as one on a failed request. */
 const NO_MODEL = "<synthetic>";
 
@@ -185,7 +199,7 @@ function claudeMeter(): Meter {
   let turns: number | undefined = 0;
   let hasGap = false;
   /** The answers that a result has counted, which can be repeated after it. */
-  const counted = new Set<string>();
+  const counted = new Map<string, Used | undefined>();
   /** The answers since, some of which have not stated their usage yet. */
   const since = new Map<string, Used | undefined>();
   const current = new Map<unknown, { id: string; model: string }>();
@@ -214,7 +228,7 @@ function claudeMeter(): Meter {
     const session = claudeTotals(line.modelUsage);
     if (session === undefined) return;
     totals = session;
-    for (const id of since.keys()) counted.add(id);
+    for (const [id, used] of since) counted.set(id, used);
     since.clear();
   };
   const take = (text: string): boolean => {
@@ -249,7 +263,10 @@ function claudeMeter(): Meter {
         ? undefined
         : {
             models: byModel([...(totals ?? []), ...stated()]),
-            calls: counted.size + since.size,
+            calls:
+              totals === undefined || areAll(counted.values(), totals)
+                ? counted.size + since.size
+                : undefined,
             includesChildren: true,
             turns: results > 0 ? turns : undefined,
             isWhole: totals !== undefined && since.size === 0 && !hasGap,

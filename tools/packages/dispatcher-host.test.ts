@@ -175,6 +175,7 @@ describe.skipIf(noIsolation)("the dispatcher's loop", () => {
       await world.offer();
       const { sleep } = await agentEvent(suite, "staying");
       await eventually("its usage", world.hasUsage);
+      writeFileSync(world.path("measure-fails"), "");
       await world.hub.hub.recordWorkControl({
         requestId: "control",
         target: "work",
@@ -210,6 +211,8 @@ describe.skipIf(noIsolation)("the dispatcher's loop", () => {
           runEvidence: { coverage: "partial" },
         },
       });
+      // A Hub that fails on the report each time does not keep the slot.
+      expect(await loop.event("usage-refused")).toMatchObject({ attempt: 1 });
     },
     SLOW,
   );

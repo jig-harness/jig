@@ -50,11 +50,50 @@ describe("Claude Code", () => {
           reasoning: 323,
         },
       ],
-      calls: 5,
+      // Claude Code's own small request is in the total and in no answer.
+      calls: undefined,
       includesChildren: true,
       turns: 4,
       isWhole: true,
     });
+  });
+
+  test("calls are stated only when the answers printed are all of the total", () => {
+    const usage = (input_tokens: number, cache_read_input_tokens: number) => ({
+      input_tokens,
+      cache_read_input_tokens,
+      cache_creation_input_tokens: 0,
+      output_tokens: 1,
+    });
+    const answer = (id: string, read: number) =>
+      JSON.stringify({
+        type: "assistant",
+        message: { id, model: HAIKU, usage: usage(2, read) },
+      });
+    const result = (inputTokens: number, cacheReadInputTokens: number) =>
+      JSON.stringify({
+        type: "result",
+        num_turns: 1,
+        modelUsage: {
+          [HAIKU]: {
+            inputTokens,
+            outputTokens: 9,
+            cacheReadInputTokens,
+            cacheCreationInputTokens: 0,
+          },
+        },
+      });
+    const read = (...lines: string[]) =>
+      meter("claude-code", `${lines.join("\n")}\n`);
+    const answers = [answer("a", 10), answer("b", 20)];
+    expect(read(...answers, result(4, 30))).toMatchObject({
+      calls: 2,
+      isWhole: true,
+    });
+    // A sub-agent's last answer is in the total, and is not printed.
+    const hidden = read(...answers, result(6, 60));
+    expect(hidden).toMatchObject({ models: [{ input: 6 }], isWhole: true });
+    expect(hidden?.calls).toBeUndefined();
   });
 
   test("a stopped run is the sum of its answers, each counted once", () => {
@@ -98,7 +137,7 @@ describe("Claude Code", () => {
       meter("claude-code", text),
     );
     expect(after?.models[0]?.input).toBe((before?.models[0]?.input ?? 0) + 5);
-    expect(after?.calls).toBe((before?.calls ?? 0) + 1);
+    expect(after?.calls).toBeUndefined();
     expect(after?.isWhole).toBe(false);
   });
 

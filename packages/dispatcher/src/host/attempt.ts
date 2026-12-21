@@ -44,6 +44,7 @@ import {
   pause,
   untilAnswered,
   untilRead,
+  fewTimes,
   untilSettled,
 } from "./lease.ts";
 import { type Group, openGroup, ProgramFailed } from "./process.ts";
@@ -450,8 +451,12 @@ export function hostAttempts(
     );
     if (isBack) log("released", { workId, attempt, reason });
     // The lease is back by now, so this report ends nothing.
-    const told = measured && (async () => ports.measure?.(grant, measured));
-    if (told) await untilSettled(told, shutdown, refused("usage-refused"));
+    if (measured)
+      await untilSettled(
+        fewTimes(async () => ports.measure?.(grant, measured)),
+        shutdown,
+        refused("usage-refused"),
+      );
     slot.clear();
   }
 

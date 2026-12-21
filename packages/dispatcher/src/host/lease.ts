@@ -60,6 +60,26 @@ export async function untilAnswered<T>(
     }
 }
 
+/** How often a report that nothing waits for may fail in the hub itself. */
+const MOST_FAILURES = 3;
+
+/** `ask`, which a hub that fails on it every time refuses in the end, so that
+ * it holds no slot. A hub that cannot be reached is still waited for. */
+export function fewTimes(ask: () => Promise<unknown>): () => Promise<unknown> {
+  let failures = 0;
+  return async () => {
+    try {
+      return await ask();
+    } catch (error) {
+      if (!(error instanceof HubRefusal) || error.code !== "internal-defect")
+        throw error;
+      failures += 1;
+      if (failures < MOST_FAILURES) throw error;
+      throw new HubRefusal("usage-not-taken", error.message);
+    }
+  };
+}
+
 /** Ask until the hub answers, and say whether it agreed. A refusal is told to
  * `refused`; a fenced process leaves the lease to the one that comes after it. */
 export async function untilSettled(
