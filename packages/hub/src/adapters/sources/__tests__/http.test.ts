@@ -1,25 +1,41 @@
 import { describe, expect, test } from "bun:test";
-import { createHarness, TRACKER } from "../../../core/__tests__/harness.ts";
+import {
+  createHarness,
+  TRACKER,
+  unreachableExhausted,
+} from "../../../core/__tests__/harness.ts";
 import { startDeadline } from "../../../core/clock.ts";
+import { governedCall } from "../../../core/governed-call.ts";
 import { createGraphqlTransport, GRAPHQL_URL } from "../graphql-transport.ts";
 import type { Fetch } from "../http.ts";
 import { createRegistryApi } from "../registry-api.ts";
 
 const NOW_S = 1_765_900_000;
 
-function open(answer: () => Response | Promise<Response>, capacity = 100) {
+function open(
+  answer: () => Response | Promise<Response>,
+  capacity = 100,
+  onSleep?: () => Promise<void> | void,
+) {
   const governed = createHarness({ capacity });
   const sent: { url: string; init: RequestInit }[] = [];
   const fetch: Fetch = async (url, init) => {
     sent.push({ url, init });
     return await answer();
   };
-  const { clock, budget } = governed;
+  const { clock, budget, store } = governed;
   let requests = 0;
   const http = {
     fetch,
-    clock: { ...clock, sleep: () => Promise.resolve("elapsed" as const) },
+    clock: {
+      ...clock,
+      sleep: async () => {
+        await onSleep?.();
+        return "elapsed" as const;
+      },
+    },
     budget,
+    store,
     requestId: () => {
       requests += 1;
       return `request-${requests}`;
@@ -50,7 +66,7 @@ function open(answer: () => Response | Promise<Response>, capacity = 100) {
     transport("github").probe({
       deadline: startDeadline(clock, { allowancesMs: [10_000] }),
     });
-  return { sent, ask, api, clock, probe };
+  return { governed, sent, ask, api, clock, probe };
 }
 
 const json = (body: unknown, status = 200, headers = {}) =>
@@ -228,6 +244,125 @@ test("an outage is repeated once, and only while the budget allows it", async ()
   const spent = open(flaky, 0);
   expect(await spent.ask("github")).toMatchObject({ exhausted: true });
   expect(spent.sent).toHaveLength(1);
+});
+
+test("an outage is not repeated once another call has opened the hold", async () => {
+  let openHold: (() => Promise<void>) | undefined;
+  const held = open(
+    () => json({}, 503),
+    100,
+    async () => {
+      await openHold?.();
+    },
+  );
+  openHold = async () => {
+    await governedCall(held.governed, {
+      key: TRACKER,
+      cost: 1,
+      requestId: "concurrent-opener",
+      deadline: startDeadline(held.clock, { allowancesMs: [10_000] }),
+      send: async () => unreachableExhausted,
+    });
+  };
+  const answer = await held.ask("github");
+  expect(answer).toEqual({
+    kind: "remote-failure",
+    cause: "server-fault",
+    exhausted: false,
+  });
+  expect(held.sent).toHaveLength(1);
+  // Only the concurrent call that opened the hold spent a budget unit.
+  expect(held.governed.budget.charged()).toBe(1);
+});
+
+test("a repeat whose hold opens while reserving refunds the budget and sends nothing", async () => {
+  const governed = createHarness({ capacity: 100 });
+  const sent: string[] = [];
+  let opened = false;
+  const transport = createGraphqlTransport({
+    source: "github",
+    key: TRACKER,
+    token: () => "example-token",
+    fetch: async (url) => {
+      sent.push(url);
+      return json({}, 503);
+    },
+    clock: { ...governed.clock, sleep: () => Promise.resolve("elapsed") },
+    store: governed.store,
+    requestId: () => "retry-request",
+    budget: {
+      ...governed.budget,
+      async reserve(request, signal) {
+        const reserved = await governed.budget.reserve(request, signal);
+        if (!opened) {
+          opened = true;
+          await governedCall(governed, {
+            key: TRACKER,
+            cost: 1,
+            requestId: "opener-during-reserve",
+            deadline: startDeadline(governed.clock, {
+              allowancesMs: [10_000],
+            }),
+            send: async () => unreachableExhausted,
+          });
+        }
+        return reserved;
+      },
+    },
+  });
+  const answer = await transport.send({
+    destination: GRAPHQL_URL.github,
+    operation: "Sample",
+    query: "query Sample { viewer { login } }",
+    variables: {},
+    deadline: startDeadline(governed.clock, { allowancesMs: [10_000] }),
+  });
+  expect(answer).toEqual({
+    kind: "remote-failure",
+    cause: "server-fault",
+    exhausted: false,
+  });
+  expect(sent).toHaveLength(1);
+  // The retry's reservation was refunded; only the opener spent one unit.
+  expect(governed.budget.charged()).toBe(1);
+});
+
+test("an unavailable breaker store stops the repeat without hiding exhaustion", async () => {
+  const governed = createHarness({ capacity: 100 });
+  const sent: string[] = [];
+  const transport = createGraphqlTransport({
+    source: "github",
+    key: TRACKER,
+    token: () => "example-token",
+    fetch: async (url) => {
+      sent.push(url);
+      return json({}, 503);
+    },
+    clock: { ...governed.clock, sleep: () => Promise.resolve("elapsed") },
+    budget: governed.budget,
+    requestId: () => "retry-request",
+    store: {
+      ...governed.store,
+      read: async () => ({
+        ok: false,
+        failure: { code: "store-unavailable" },
+      }),
+    },
+  });
+  const answer = await transport.send({
+    destination: GRAPHQL_URL.github,
+    operation: "Sample",
+    query: "query Sample { viewer { login } }",
+    variables: {},
+    deadline: startDeadline(governed.clock, { allowancesMs: [10_000] }),
+  });
+  expect(answer).toEqual({
+    kind: "remote-failure",
+    cause: "server-fault",
+    exhausted: true,
+  });
+  expect(sent).toHaveLength(1);
+  expect(governed.budget.charged()).toBe(0);
 });
 
 test("a request follows no redirect, checks certificates and names no user", async () => {

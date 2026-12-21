@@ -80,6 +80,9 @@ async function open(
       return { ok: true, changed: true };
     },
   } as unknown as RecoveredHubStorage;
+  let inFlight = 0;
+  let idle = Promise.withResolvers<void>();
+  idle.resolve();
   const intake = connectSources({
     config: readSources(change(sources)),
     secrets: SECRETS,
@@ -93,6 +96,8 @@ async function open(
         credential: new Headers(init.headers).get("authorization"),
       });
       if (options.silent) return unanswered(init.signal);
+      if (inFlight === 0) idle = Promise.withResolvers<void>();
+      inFlight += 1;
       const { host, pathname, search } = new URL(url);
       return fetch(
         new URL(
@@ -100,10 +105,48 @@ async function open(
           apis.start.env.JIG_TEST_SOURCES_URL,
         ),
         init,
-      );
+      )
+        .then(async (response) => {
+          const body = await response.arrayBuffer();
+          return new Response(body, {
+            status: response.status,
+            statusText: response.statusText,
+            headers: response.headers,
+          });
+        })
+        .finally(() => {
+          inFlight -= 1;
+          if (inFlight === 0) idle.resolve();
+        });
     },
     onDefect: (defect) => defects.push(defect),
   });
+  /** Wait with a deadline for every in-flight loopback request to finish. */
+  async function settle(deadlineMs = 5_000) {
+    const end = performance.now() + deadlineMs;
+    for (;;) {
+      if (inFlight > 0) {
+        const remaining = end - performance.now();
+        if (remaining <= 0)
+          throw new Error(
+            `loopback still in flight after ${deadlineMs} ms: ${JSON.stringify(defects)}`,
+          );
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          await Promise.race([
+            idle.promise,
+            new Promise<void>((resolve) => {
+              timer = setTimeout(resolve, remaining);
+            }),
+          ]);
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      if (inFlight === 0) return;
+    }
+  }
   return {
     ...apis,
     sources,
@@ -114,6 +157,7 @@ async function open(
     added,
     sent,
     intake,
+    settle,
     /** One verified delivery, as the listener hands it on. */
     deliver: (overrides: Record<string, unknown> = {}) => {
       const { body } = pullDelivery(overrides);
@@ -129,7 +173,7 @@ async function open(
         if (check()) return passed;
         await clock.advance(1_000);
         // The loopback answers take real time.
-        await Bun.sleep(5);
+        await settle();
       }
       throw new Error(
         `nothing after ${limitMs} ms: ${JSON.stringify(defects)}`,
@@ -430,6 +474,7 @@ test("a source that comes back is asked one question, then read again", async ()
   await hub.deliver();
   await using _running = hub.intake.start();
   await hub.pass(() => gap(hub.db).status === "open", 60_000);
+  await hub.settle();
   const { asked } = hub;
   // While the hold lasts nothing but its recovery check is sent.
   const before = asked.filter((name) => name.startsWith("JigPull")).length;
