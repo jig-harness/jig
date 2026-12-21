@@ -9,8 +9,10 @@ import { isHostBatchReply } from "../../packages/protocol/src/contract/entry.ts"
 import { signedBy } from "./hub-enrollment-fixture.ts";
 import { provisionAnchor, withProgram } from "./hub-program-install.ts";
 import { list } from "./hub-read-fixture.ts";
+import { sendRequest } from "./hub-server-wire.ts";
 import {
   ISSUE_PARTITION,
+  issueDelivery,
   openSources,
   readHub,
   sourcesConfig,
@@ -20,18 +22,72 @@ import {
 const REPO = "example-owner/sample";
 const HOLD_MS = 360_000;
 const READ_MS = 25_000;
+/** The issue reads a Hub makes of GitHub. */
+const ISSUE_READS = new Set(["JigOpenIssues", "JigRepairIssues", "JigIssue"]);
 
-/** The answer once the Hub has read its sources again, as it does after each
- * start. Until then its feed leaves out an offer that rests on one of them, and
- * a claim of it is refused as `stale-revision`. */
-async function onceRead<Answer>(
+/** The GraphQL query a request sends, or nothing for any other body. */
+async function queryOf(request: Request): Promise<string> {
+  try {
+    const { query } = JSON.parse(await request.clone().text());
+    return typeof query === "string" ? query : "";
+  } catch {
+    return "";
+  }
+}
+
+/** Holds every issue read at GitHub until it is released. */
+function issueReadHold() {
+  const gate = Promise.withResolvers<void>();
+  const heard = Promise.withResolvers<void>();
+  let held = true;
+  return {
+    /** The fixture's hook: an issue read waits for the release. */
+    async app(request: Request): Promise<undefined> {
+      if (!held || request.method !== "POST") return undefined;
+      const operation = /^query (\w+)/.exec(await queryOf(request))?.[1];
+      if (operation === undefined || !ISSUE_READS.has(operation))
+        return undefined;
+      heard.resolve();
+      await gate.promise;
+      return undefined;
+    },
+    /** Settles once an issue read waits. */
+    heard: heard.promise,
+    release() {
+      held = false;
+      gate.resolve();
+    },
+  };
+}
+
+/** The value of `promise`, or a failure at the deadline. */
+async function within<Value>(what: string, promise: Promise<Value>) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error(`timed out waiting for ${what}`)),
+      READ_MS,
+    );
+  });
+  try {
+    return await Promise.race([promise, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** The answer once `isWithheld` no longer holds, or a failure at the deadline. */
+async function once<Answer>(
+  what: string,
   ask: () => Promise<Answer>,
   isWithheld: (answer: Answer) => boolean,
 ): Promise<Answer> {
   const end = performance.now() + READ_MS;
   for (;;) {
     const answer = await ask();
-    if (!isWithheld(answer) || performance.now() > end) return answer;
+    if (!isWithheld(answer)) return answer;
+    if (performance.now() > end)
+      throw new Error(`timed out waiting for ${what}`);
     await Bun.sleep(50);
   }
 }
@@ -73,13 +129,24 @@ test.skipIf(!postgres)(
           return reply.payload;
         }
 
-        const pollOnceRead = () =>
-          onceRead(
-            () => poll(null),
-            ({ events }) => events.length === 0,
-          );
+        /** The newest evidence revision the Hub has recorded of an issue. */
+        const currentRevision = (number: string) =>
+          readHub(config.databasePath, (db) =>
+            db
+              .query<{ latest: number }, [string, string]>(
+                "SELECT latest FROM source_fence WHERE p=? AND target=?",
+              )
+              .get(ISSUE_PARTITION, JSON.stringify(["1001", number])),
+          )?.latest;
 
-        async function claimOnce(batch: Awaited<ReturnType<typeof poll>>) {
+        /** After a restart whose issue reads `hold` keeps, a delivery names the
+         * offered issue. The offer in `batch` is withheld and its claim refused
+         * until the Hub has read the issue again, then it is granted. */
+        async function claimOnce(
+          batch: Awaited<ReturnType<typeof poll>>,
+          hold: ReturnType<typeof issueReadHold>,
+          webhooks: string,
+        ) {
           const event = batch.events[0];
           if (event?.kind !== "work.offered")
             throw new Error("nothing was offered");
@@ -91,6 +158,8 @@ test.skipIf(!postgres)(
             grantRevision,
             target,
           } = event.payload;
+          if (target.targetKind !== "pickup")
+            throw new Error("no issue was offered");
           const claim = (id: string) =>
             ask("/v1/work/claim", {
               kind: "work.claim",
@@ -105,7 +174,36 @@ test.skipIf(!postgres)(
                 idempotencyKey: id,
               },
             });
-          const granted = await onceRead(
+          await within("the restart's issue read", hold.heard);
+          expect(currentRevision(target.itemId)).toBe(evidenceRevision);
+          const delivered = await sendRequest(new URL(webhooks), {
+            path: "/webhooks/github",
+            ...issueDelivery("2026-12-16T11:00:00Z", Number(target.itemId)),
+          });
+          expect(delivered.status).toBe(202);
+          expect({
+            offered: evidenceRevision,
+            current: currentRevision(target.itemId),
+          }).toEqual({
+            offered: evidenceRevision,
+            current: evidenceRevision + 1,
+          });
+          expect((await poll(null)).events).toEqual([]);
+          expect(await claim(`claim-${offerId}`)).toMatchObject({
+            status: 409,
+            payload: { code: "stale-revision" },
+          });
+          hold.release();
+          const read = await once(
+            "the offer after the read",
+            () => poll(null),
+            ({ events }) => events.length === 0,
+          );
+          expect(read.events).toEqual(batch.events);
+          // Another read of the restart may still be on its way to the work
+          // partition. A host asks again, and so does this one.
+          const granted = await once(
+            "the grant after the read",
             () => claim(`claim-${offerId}`),
             ({ payload }) => payload.code === "stale-revision",
           );
@@ -171,11 +269,12 @@ test.skipIf(!postgres)(
             "already-offered:",
           );
         }, start);
-        await serve(async () => {
-          expect((await pollOnceRead()).events).toEqual(served?.events ?? []);
-          expect((await poll(served?.cursor ?? null)).events).toEqual([]);
+        const restarted = issueReadHold();
+        apis.state.app = restarted.app;
+        await serve(async ({ webhooks }) => {
           if (!served) throw new Error("nothing was offered");
-          await claimOnce(served);
+          expect((await poll(served.cursor)).events).toEqual([]);
+          await claimOnce(served, restarted, webhooks);
         }, start);
 
         // With a pickup label, a marked issue needs no command.
@@ -199,10 +298,11 @@ test.skipIf(!postgres)(
             },
           ]);
         }, automatic);
-        await serve(async () => {
-          const recovered = await pollOnceRead();
-          expect(recovered.events).toEqual(labelled?.events ?? []);
-          await claimOnce(recovered);
+        const relabelled = issueReadHold();
+        apis.state.app = relabelled.app;
+        await serve(async ({ webhooks }) => {
+          if (!labelled) throw new Error("nothing was offered");
+          await claimOnce(labelled, relabelled, webhooks);
         }, automatic);
         expect(apis.registry.fake.defects).toEqual([]);
       },
