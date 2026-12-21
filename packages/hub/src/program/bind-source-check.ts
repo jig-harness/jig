@@ -19,6 +19,7 @@ import {
   type LinearUserInfo,
   type LinearWorkspaceInfo,
 } from "./bind-source-client.ts";
+import { teamsInRegistry } from "./bind-source-route.ts";
 import { GITHUB_FORGE, type SourcesConfig } from "./sources-config.ts";
 
 const CLOSED_TYPES = new Set(["completed", "canceled", "duplicate"]);
@@ -66,7 +67,11 @@ function removeBindingCommand(options: {
   readonly configFile: string;
   readonly teamId: string;
   readonly registryTokenFile?: string | undefined;
+  readonly keptByHub?: boolean | undefined;
 }): string {
+  // The running Hub changes its own bindings; a registry's change while it is stopped.
+  if (options.keptByHub)
+    return `bind-source ${options.configFile} remove ${options.teamId}`;
   const reg = options.registryTokenFile
     ? ` --registry-token ${options.registryTokenFile}`
     : "";
@@ -79,7 +84,10 @@ function repairBindingCommand(options: {
   readonly repository: string;
   readonly publisherFile?: string | undefined;
   readonly registryTokenFile?: string | undefined;
+  readonly keptByHub: boolean;
 }): string {
+  if (options.keptByHub)
+    return `${removeBindingCommand(options)} && bind-source ${options.configFile} bind ${options.teamId}`;
   const pub = options.publisherFile
     ? ` --publisher ${options.publisherFile}`
     : "";
@@ -87,6 +95,15 @@ function repairBindingCommand(options: {
     ? ` --registry-token ${options.registryTokenFile}`
     : "";
   return `${removeBindingCommand(options)} && bind-source ${options.configFile} bind ${options.teamId} ${options.repository}${pub}${reg} --drained`;
+}
+
+/** Refuse to write a team's binding into a registry that nobody named for it. */
+export function requireTeamRegistry(sources: SourcesConfig, teamId: string) {
+  if (teamsInRegistry(sources) || !sources.linear) return;
+  throw new BindSourceError(
+    "sources.registries[].trackerInstanceIds",
+    `Add organization "${sources.linear.organizationId}" to sources.registries[].trackerInstanceIds. Without a registry, bind the team in the running Hub: bind-source <hub.json> bind ${teamId}`,
+  );
 }
 
 export function expectedTrackerBinding(
@@ -108,6 +125,7 @@ function archivedTeamError(
   options?: {
     readonly configFile?: string | undefined;
     readonly registryTokenFile?: string | undefined;
+    readonly keptByHub?: boolean | undefined;
   },
 ): BindSourceError {
   const repair = options?.configFile
@@ -115,6 +133,7 @@ function archivedTeamError(
         configFile: options.configFile,
         teamId: team.id,
         registryTokenFile: options.registryTokenFile,
+        keptByHub: options.keptByHub,
       })}`
     : "";
   return new BindSourceError(
@@ -148,6 +167,7 @@ export function resolveLinearTeam(
     readonly allowArchived?: boolean;
     readonly configFile?: string | undefined;
     readonly registryTokenFile?: string | undefined;
+    readonly keptByHub?: boolean | undefined;
   },
 ): LinearTeamInfo {
   const trimmed = query.trim();
@@ -255,6 +275,7 @@ export function assertActiveBindingMatches(options: {
     repository: repoFullName(options.setup.repository),
     publisherFile: options.publisherFile,
     registryTokenFile: options.registryTokenFile,
+    keptByHub: !teamsInRegistry(options.sources),
   });
   throw new BindSourceError(
     drift.setting,
@@ -504,15 +525,6 @@ export async function validateLinearTeamSetup(options: {
     throw new BindSourceError(
       "sources.linear",
       "Configure sources.linear in sources.json / hub.json first.",
-    );
-  if (
-    !sources.registries.some(({ location }) =>
-      location.trackerInstanceIds.includes(linear.organizationId),
-    )
-  )
-    throw new BindSourceError(
-      "sources.registries[].trackerInstanceIds",
-      `Add organization "${linear.organizationId}" to sources.registries[].trackerInstanceIds. Without a registry, bind the team in the running Hub: bind-source <hub.json> bind ${team.id}`,
     );
   if (!linear.teamIds.includes(team.id))
     throw new BindSourceError(

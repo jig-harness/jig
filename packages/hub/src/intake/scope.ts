@@ -74,13 +74,21 @@ export interface BindingScopeOptions {
   /** Keep a verified answer for `forMs` instead of asking the registry at every
    * check. A source that moved away can be served that much longer. */
   readonly reuse?: { readonly forMs: number; readonly nowMs: () => number };
+  /** Told what a registry says of a source. Nothing rests on an answer that
+   * this could not record. */
+  readonly onVerified?: (binding: VerifiedBinding) => Promise<boolean>;
 }
 
 /** Only a managed binding pinned to this instance serves a source. A source
  * that no registry covers, or whose owner keeps none, is outside; one that several registries cover, or
  * whose verification fails, stays unknown. */
 async function verify(
-  { registries, instanceId, priorityRegistries }: BindingScopeOptions,
+  {
+    registries,
+    instanceId,
+    priorityRegistries,
+    onVerified,
+  }: BindingScopeOptions,
   subject: SourceSubject,
   priority: boolean,
 ): Promise<ScopeAnswer> {
@@ -96,6 +104,8 @@ async function verify(
     return binding.reason.startsWith(NO_REGISTRY)
       ? OUTSIDE
       : unavailable(refusalCause(binding.code, binding.reason));
+  if (onVerified && !(await onVerified(binding)))
+    return unavailable("answer-not-recorded");
   return answerOf(binding, instanceId, "registry");
 }
 
@@ -104,12 +114,19 @@ async function verify(
 export type StoredScope = (subject: SourceSubject) =>
   | {
       readonly confirmed: boolean;
+      readonly inRegistry?: boolean;
+      readonly otherHub?: string;
       readonly record: StoredRecord | undefined;
     }
   | undefined;
 
 /** Why a source waits after a restore: another Hub may serve its owner. */
 export const UNCONFIRMED = "restore-unconfirmed";
+/** Why a source waits whose owner moved its bindings into a registry that the
+ * configuration no longer names. The store never answers in its place. */
+export const REGISTRY_REQUIRED = "registry-required";
+/** Why a source waits in which another Hub was seen at work. */
+export const ANOTHER_HUB = "another-hub";
 
 /** Each source has one place that says who serves it: the store when it answers,
  * and `registry` for every other source. */
@@ -126,7 +143,9 @@ export function createStoreScope({
     async check(subject, priority) {
       const own = stored(subject);
       if (!own) return await registry.check(subject, priority);
+      if (own.inRegistry) return unavailable(REGISTRY_REQUIRED);
       if (!own.confirmed) return unavailable(UNCONFIRMED);
+      if (own.otherHub) return unavailable(ANOTHER_HUB);
       return answerOf(own.record, instanceId, "hub");
     },
   };

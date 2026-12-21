@@ -36,14 +36,20 @@ import {
   type ProbeSend,
   runProbe,
 } from "../core/governed-call.ts";
+import type { VerifiedBinding } from "../core/source-bindings/binding.ts";
 import { createSourceBindings } from "../core/source-bindings/service.ts";
+import type { SourceSubject } from "../core/source-bindings/subjects.ts";
 import type { ForgeReader } from "../effects/forge-reading.ts";
 import {
   configuredSource,
+  type BindingScopeOptions,
   createBindingScope,
   createBoundScope,
   createStoreScope,
+  ANOTHER_HUB,
   createGithubReader,
+  type HubMark,
+  subjectPartition,
   createInventoryScanner,
   createIssueLister,
   createPullLister,
@@ -214,18 +220,13 @@ type ApiOf = (
   ownerId: string,
 ) => ConstructorParameters<typeof GitHubRefStore>[0]["api"];
 
-/** The registries that can bind a configured source: those the operator named,
- * and the conventional one of every other repository owner, by the owner's ID. */
-export function registriesOf(
-  { registries, github, checkpointKeys }: SourcesConfig,
+/** The registries the operator named, for a program that reads or writes them. */
+export const namedRegistries = (
+  { registries, checkpointKeys }: SourcesConfig,
   apiOf: ApiOf,
   nowMs: () => number,
-) {
-  const keysOf = (owner: string) =>
-    checkpointKeys
-      .filter(({ ownerId }) => ownerId === owner)
-      .map(({ keyId, publicKey }) => ({ keyId, publicKey }));
-  const named = registries.map((registry) =>
+) =>
+  registries.map((registry) =>
     createSourceBindings({
       store: new GitHubRefStore({
         api: apiOf(registry.location.ownerId),
@@ -234,9 +235,24 @@ export function registriesOf(
       }),
       location: registry.location,
       nowMs,
-      checkpointKeys: keysOf(registry.location.ownerId),
+      checkpointKeys: keysOf(checkpointKeys, registry.location.ownerId),
     }),
   );
+
+const keysOf = (keys: SourcesConfig["checkpointKeys"], owner: string) =>
+  keys
+    .filter(({ ownerId }) => ownerId === owner)
+    .map(({ keyId, publicKey }) => ({ keyId, publicKey }));
+
+/** The registries that can bind a configured source: those the operator named,
+ * and the conventional one of every other repository owner, by the owner's ID. */
+export function registriesOf(
+  config: SourcesConfig,
+  apiOf: ApiOf,
+  nowMs: () => number,
+) {
+  const { registries, github, checkpointKeys } = config;
+  const named = namedRegistries(config, apiOf, nowMs);
   const covered = new Set(registries.map(({ location }) => location.ownerId));
   const owners = new Map(
     (github?.repositories ?? [])
@@ -251,7 +267,7 @@ export function registriesOf(
         owner,
         ownerId,
         nowMs,
-        checkpointKeys: keysOf(ownerId),
+        checkpointKeys: keysOf(checkpointKeys, ownerId),
       }),
     ]),
   );
@@ -268,6 +284,7 @@ export function sourceScope({
   stored,
   nowMs,
   reuseMs,
+  onVerified,
 }: {
   readonly config: SourcesConfig;
   readonly registries: ReturnType<typeof registriesOf>;
@@ -276,6 +293,7 @@ export function sourceScope({
   readonly stored: StoredScope;
   readonly nowMs: () => number;
   readonly reuseMs?: number;
+  readonly onVerified?: BindingScopeOptions["onVerified"];
 }): SourceScope {
   return createStoreScope({
     stored: (subject) =>
@@ -293,6 +311,7 @@ export function sourceScope({
         : {}),
       instanceId,
       ...(reuseMs === undefined ? {} : { reuse: { forMs: reuseMs, nowMs } }),
+      ...(onVerified ? { onVerified } : {}),
     }),
   });
 }
@@ -409,16 +428,24 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
   const sources = configuredSubjects(config).map((subject) =>
     configuredSource(subject, targetRepositoryOf(config, subject)),
   );
+  const storedHere = (subject: SourceSubject) =>
+    storage.storedSource(subject, storage.fence.recoveryEpoch);
+  /** The store has to know when a named registry has gone its own way. One that
+   * never bound the owner has nothing to note, so no answer waits for a write. */
+  const noteRegistry = async (binding: VerifiedBinding) =>
+    !inNamedRegistry(config, binding.subject) ||
+    !storedHere(binding.subject) ||
+    (await storage.noteRegistry(binding)).ok;
   const scope = createBoundScope({
     scope: sourceScope({
       config,
       registries,
       priorityRegistries,
       instanceId,
-      stored: (subject) =>
-        storage.storedSource(subject, storage.fence.recoveryEpoch),
+      stored: storedHere,
       nowMs,
       reuseMs: reuseFor(sources.length),
+      onVerified: noteRegistry,
     }),
     sources,
     storage,
@@ -449,6 +476,21 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
       requestId: randomUUID,
     };
   };
+  /** Another Hub's pull request stops a source that only this store binds. */
+  async function noteHub(mark: HubMark) {
+    if (mark.instanceId === instanceId || inNamedRegistry(config, mark.subject))
+      return;
+    const noted = await storage.noteOtherHub(mark);
+    // The read fails with it. Nothing of the pull request is stored, and the
+    // next delivery or hourly reading asks for it again.
+    if (!noted.ok) throw new Refusal("storage-unavailable", noted);
+    if (!noted.changed) return;
+    onDefect({
+      stage: "scope",
+      partition: subjectPartition(mark.subject),
+      cause: ANOTHER_HUB,
+    });
+  }
   const { github, linear } = config;
   const githubReader =
     github &&
@@ -476,6 +518,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
             comparisonFiles: true,
             tracksReadiness: (repo, number) =>
               storage.tracksPullReadiness(repo, number),
+            onHubMark: noteHub,
           }),
         ]),
       ),
@@ -680,6 +723,8 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
       scope,
       keepsRegistry: async (ownerId) =>
         (await registries.conventional.get(ownerId)?.shown()) ?? false,
+      registryOf: (subject) =>
+        priorityRegistries.named.find((registry) => registry.covers(subject)),
       onChange: () => schedule?.rebind(),
     }),
     confirmMissing: (scan) => schedule?.confirmMissing(scan),

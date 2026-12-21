@@ -369,10 +369,12 @@ docker rm -f jig-hub-postgres-primary jig-hub-postgres-standby
 docker network rm jig-hub-postgres
 ```
 
-`HUB_POSTGRES_NAME` (the `jig-hub-postgres` prefix above), `HUB_POSTGRES_PORT`
-(host port, default 57432), `HUB_POSTGRES_VERSION` (image tag) and
-`HUB_POSTGRES_DEADLINE_SECONDS` change the defaults. The cluster owner is
-`hub_owner`.
+Docker assigns a loopback host port, which the script includes in the URL.
+Set a distinct `HUB_POSTGRES_NAME` prefix for each concurrent pair and use that
+prefix in its cleanup commands. `HUB_POSTGRES_PORT` requests a specific host
+port. `HUB_POSTGRES_VERSION` sets the image tag and
+`HUB_POSTGRES_DEADLINE_SECONDS` sets the timeout for each wait. The cluster
+owner is `hub_owner`.
 
 ## Recovery gate
 

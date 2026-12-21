@@ -289,10 +289,10 @@ test("Work accepts a phone decision and the signed host feed leads to one exact 
       { title: preview.title, draft: true, base: baseBranch },
     ]);
     const pull = scratch.forge.pulls[0];
-    expect(pull?.body).toMatch(/\n\n<!-- jig:publication [a-f0-9]{32} -->$/);
-    expect(
-      pull?.body.replace(/\n\n<!-- jig:publication [a-f0-9]{32} -->$/, ""),
-    ).toBe(preview.body);
+    const marks =
+      /\n\n<!-- jig:publication [a-f0-9]{32} -->\n<!-- jig:hub [\w.-]+ -->$/;
+    expect(pull?.body).toMatch(marks);
+    expect(pull?.body.replace(marks, "")).toBe(preview.body);
     expect(await world.show()).toMatchObject({
       canApprove: false,
       canWithdraw: false,
