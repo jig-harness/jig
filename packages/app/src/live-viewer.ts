@@ -48,6 +48,9 @@ import {
   pause,
   replyServerTime,
   readable,
+  type ScopeStamp,
+  INBOX_PAGES_MAX,
+  healthPages,
 } from "./viewer-rules.ts";
 import { deviceNow } from "./wall-time.ts";
 
@@ -79,17 +82,6 @@ type Answer<N extends SessionRoute> = Exclude<
   ViewerCalls[N]["reply"],
   { kind: "error" }
 >["payload"];
-type ScopeStamp = Partial<
-  Pick<
-    Authority,
-    "serverTimeMs" | "grantRevision" | "grantExpiresAtMs" | "scopeDigest"
-  >
->;
-/** Pages one fresh Inbox read may take before the question counts as unread. */
-const INBOX_PAGES_MAX = 10;
-
-// Health carries no rows, so a longer health snapshot is a fault in the reply.
-const healthPages = 20;
 /** The most rows the contract lets one snapshot page carry. The Hub counts
  * requests per person and minute, so small pages would spend that count on a
  * few page loads of a long history. */
@@ -218,10 +210,17 @@ export class LiveViewer {
     this.#forget(false);
   }
 
-  /** Removes the list kept on this device. After a sign-out (`leaving`) this
-   * page keeps none again. */
+  /** Removes the list kept on this device, and from the screen while the
+   * Hub has not confirmed it. After a sign-out (`leaving`) none is kept. */
   forgetDevice(leaving = false): Promise<void> {
-    return this.#start.forgetDevice(leaving);
+    const shown = this.#start.kept;
+    const cleared = this.#start.forgetDevice(leaving);
+    if (shown) {
+      this.#forget(false);
+      if (this.#loop) this.#begin();
+      else this.#emit();
+    }
+    return cleared;
   }
 
   async list(payload: WorkListRequest["payload"], signal: AbortSignal) {

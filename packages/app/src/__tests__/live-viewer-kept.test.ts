@@ -454,3 +454,19 @@ test("a phone that slept past the grant does not show the kept list on waking", 
     viewer.dispose();
   }
 });
+
+test("forgetting the device takes a kept list off the screen before hello", async () => {
+  const { viewer } = viewerWith(keptList(), (message, signal) => {
+    if (message.kind === "viewer.hello") return pending(signal);
+    throw new Error("Unexpected read");
+  });
+  try {
+    viewer.setActive(true);
+    await until(viewer, (state) => state.kept === true);
+    await viewer.forgetDevice();
+    expect(viewer.state.view).toBeUndefined();
+    expect(viewer.state.kept).toBeFalsy();
+  } finally {
+    viewer.dispose();
+  }
+});

@@ -10,6 +10,18 @@ import type { CommittedView } from "./viewer-state.ts";
 
 type Authority = ViewerHelloReply["payload"];
 
+/** The scope fields a reply carries, checked against the session's. */
+export type ScopeStamp = Partial<
+  Pick<
+    Authority,
+    "serverTimeMs" | "grantRevision" | "grantExpiresAtMs" | "scopeDigest"
+  >
+>;
+/** Pages one fresh Inbox read may take before the question counts as unread. */
+export const INBOX_PAGES_MAX = 10;
+// Health carries no rows, so a longer health snapshot is a fault in the reply.
+export const healthPages = 20;
+
 /** Host capacity carries no work rows, so a feed update leaves it usable. */
 export function readable(kind: string, phase: string): boolean {
   return (
