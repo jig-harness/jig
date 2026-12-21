@@ -11,11 +11,18 @@ import {
 } from "./github-changed-files.ts";
 import { ok } from "../core/outcome.ts";
 import type { SourceSubject } from "../core/source-bindings/subjects.ts";
+import type { PullReadinessFacts } from "../core/pull-readiness.ts";
+import {
+  PULL_BATCH_SIZE,
+  pullBatchQuery,
+  pullPage,
+} from "./github-pull-batch.ts";
 import { object } from "../server/wire.ts";
 import { repoPartition, trackerPartition } from "../storage/records.ts";
 import type {
   CoverageGapReason,
   InventoryScope,
+  SourceTarget,
 } from "../storage/source-model.ts";
 import {
   commitFacts,
@@ -208,6 +215,8 @@ function nodesOf(connection: unknown): readonly unknown[] | undefined {
   return Array.isArray(nodes) ? nodes : undefined;
 }
 
+type ChangedFiles = NonNullable<PullReadinessFacts["changedFiles"]>;
+
 /** One read in progress: its pages, and the repository it asks about. */
 interface Session {
   readonly forgeId: string;
@@ -215,6 +224,7 @@ interface Session {
   readonly pages: PageReader;
   readonly comparisonFiles: boolean;
   readonly markOf: (pull: Json) => Promise<void>;
+  readonly comparisons: Map<string, ChangedFiles>;
 }
 
 const address = ({ owner, name }: GithubRepository) => ({ owner, name });
@@ -366,6 +376,20 @@ function pullReadFailure(reason: CoverageGapReason, managed: boolean) {
     : answer;
 }
 
+/** Keep a bounded set of verified comparisons between immutable commits. */
+function rememberComparison(
+  comparisons: Session["comparisons"],
+  key: string,
+  inventory: ChangedFiles,
+) {
+  comparisons.delete(key);
+  if (comparisons.size >= 500) {
+    const oldest = comparisons.keys().next();
+    if (!oldest.done) comparisons.delete(oldest.value);
+  }
+  comparisons.set(key, inventory);
+}
+
 async function withFileModes(
   session: Session,
   { inventory, files, baseTree }: NonNullable<ReturnType<typeof changedFiles>>,
@@ -398,6 +422,18 @@ async function withFileModes(
     : null;
 }
 
+/** Whether a later look at an open pull still shows the comparison read. */
+function stillCompares(current: ReadOutcome<Located>, found: Found): boolean {
+  if (!current.ok || current.value.kind !== "item" || current.value.partial)
+    return false;
+  const now = againstBaseTip(current.value.item);
+  return (
+    now.state === "OPEN" &&
+    !comparisonMoved(now) &&
+    comparison(now) === comparison(found.item)
+  );
+}
+
 async function withChangedFiles(
   session: Session,
   number: number,
@@ -414,6 +450,24 @@ async function withChangedFiles(
   const headSha = commitSha(found.item.headRefOid);
   const baseSha = commitSha(found.item.baseRefOid);
   if (!headSha || !baseSha) return pullReadFailure("source-moved", true);
+  // The protected paths decide which file modes were read.
+  const globs =
+    answer.value.pullReadiness.policy?.dashboardMerge?.protectedGlobs ?? [];
+  const cacheKey = JSON.stringify([
+    session.repository.repositoryId,
+    number,
+    globs,
+  ]);
+  const cached = session.comparisons.get(cacheKey);
+  const known =
+    cached?.headSha === headSha && cached.baseSha === baseSha
+      ? cached
+      : undefined;
+  if (known)
+    return ok({
+      ...answer.value,
+      pullReadiness: { ...answer.value.pullReadiness, changedFiles: known },
+    });
   const files = await session.pages.page({
     operation: COMPARE_OPERATION,
     query: "",
@@ -426,7 +480,7 @@ async function withChangedFiles(
     (await withFileModes(
       session,
       changed,
-      answer.value.pullReadiness.policy?.dashboardMerge?.protectedGlobs ?? [],
+      globs,
       object(object(found.item.headTreeRef)?.target),
     ));
   if (inventory) {
@@ -439,15 +493,9 @@ async function withChangedFiles(
       },
       { field: "pullRequest", id: "number", value: number },
     );
-    if (
-      !current.ok ||
-      current.value.kind !== "item" ||
-      current.value.partial ||
-      current.value.item.state !== "OPEN" ||
-      comparisonMoved(againstBaseTip(current.value.item)) ||
-      comparison(againstBaseTip(current.value.item)) !== comparison(found.item)
-    )
+    if (!stillCompares(current, found))
       return pullReadFailure("source-moved", true);
+    rememberComparison(session.comparisons, cacheKey, inventory);
   }
   return ok({
     ...answer.value,
@@ -473,6 +521,7 @@ async function readPull(
   session: Session,
   number: number,
   managed: boolean,
+  firstPage?: ReadOutcome<Located>,
 ): Promise<ReadOutcome<TargetAnswer>> {
   const operation = managed ? "JigPullReadiness" : "JigPull";
   const query = managed ? PULL_READINESS_QUERY : PULL_QUERY;
@@ -484,11 +533,14 @@ async function readPull(
       threads: threads.cursor,
       history: timeline.cursor,
     };
-    const located = await seek(
-      session,
-      { operation, query, variables },
-      { field: "pullRequest", id: "number", value: number },
-    );
+    const located =
+      firstPage ??
+      (await seek(
+        session,
+        { operation, query, variables },
+        { field: "pullRequest", id: "number", value: number },
+      ));
+    firstPage = undefined;
     if (!located.ok) return located;
     // A pull that disappears between two pages settles nothing.
     if (located.value.kind === "absent")
@@ -501,6 +553,50 @@ async function readPull(
     if (read.done) return finishPull(session, number, found, read, managed);
   }
   return unread("incomplete-read");
+}
+
+/** Failures of a query for several pulls that one pull alone may not meet. */
+const BATCH_ONLY: readonly CoverageGapReason[] = [
+  "invalid-reply",
+  "deadline-passed",
+];
+
+/** Read several pulls by one query. A pull it does not show is read again
+ * alone, because the query can fail for its size or for another pull in it. */
+async function readPullBatch(
+  session: Session,
+  numbers: readonly number[],
+  continueRead: (origin?: Parameters<typeof startRead>[3]) => Session,
+): Promise<readonly ReadOutcome<TargetAnswer>[]> {
+  const page = await session.pages.page({
+    operation: "JigPullBatch",
+    query: pullBatchQuery(numbers),
+    variables: address(session.repository),
+  });
+  if (!page.ok && !BATCH_ONLY.includes(page.failure.code))
+    return numbers.map(() => page);
+  const answers: ReadOutcome<TargetAnswer>[] = [];
+  for (const [index, number] of numbers.entries()) {
+    if (!page.ok) {
+      answers.push(await readPull(continueRead(), number, true));
+      continue;
+    }
+    const first = locate(pullPage(page.value, index), session.repository, {
+      field: "pullRequest",
+      id: "number",
+      value: number,
+    });
+    const origin = {
+      startedAtMs: session.pages.startedAtMs,
+      authorityGeneration: page.value.authorityGeneration,
+    };
+    answers.push(
+      first.ok
+        ? await readPull(continueRead(origin), number, true, first)
+        : await readPull(continueRead(), number, true),
+    );
+  }
+  return answers;
 }
 
 async function readIssue(
@@ -638,6 +734,11 @@ export interface ManagedBase {
 }
 
 export interface GithubReader extends SourceReader {
+  readPulls(
+    repositoryId: string,
+    targets: readonly SourceTarget[],
+    signal?: AbortSignal,
+  ): Promise<readonly ReadOutcome<TargetAnswer>[]>;
   openIssues(
     repositoryId: string,
     cursor: string | null,
@@ -859,12 +960,18 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
       });
   }
 
-  const open = (repository: GithubRepository, signal?: AbortSignal) => ({
+  const comparisons: Session["comparisons"] = new Map();
+  const open = (
+    repository: GithubRepository,
+    signal?: AbortSignal,
+    origin?: Parameters<typeof startRead>[3],
+  ) => ({
     forgeId,
     repository,
-    pages: startRead(options, subject(repository), signal),
+    pages: startRead(options, subject(repository), signal, origin),
     comparisonFiles: options.comparisonFiles === true,
     markOf: (pull: Json) => markOf(repository, pull),
+    comparisons,
   });
 
   const lastBase = new Map<string, ManagedBase>();
@@ -892,6 +999,28 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
             options.tracksReadiness,
           )
         : unread("outside-scope");
+    },
+    async readPulls(repositoryId, targets, signal) {
+      const repository = byId.get(repositoryId);
+      if (!repository) return targets.map(() => unread("outside-scope"));
+      const session = open(repository, signal);
+      const numbers = targets.flatMap((target) => {
+        const parsed = parseTarget(target);
+        return parsed?.kind === "pull" &&
+          itemNumber(parsed.prNumber) !== undefined &&
+          byPartition.get(target.partition) === repository
+          ? [parsed.prNumber]
+          : [];
+      });
+      if (numbers.length !== targets.length || numbers.length > PULL_BATCH_SIZE)
+        return targets.map(() => unread("outside-scope"));
+      if (numbers.length < 2)
+        return Promise.all(
+          numbers.map((number) => readPull(session, number, true)),
+        );
+      return readPullBatch(session, numbers, (origin) =>
+        open(repository, signal, origin),
+      );
     },
     async openIssues(repositoryId, cursor, signal) {
       const repository = byId.get(repositoryId);

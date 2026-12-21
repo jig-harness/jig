@@ -169,6 +169,12 @@ async function serve(
           clock,
           fetch: (url, init) => fetch(url, init),
           onDefect,
+          onBudgetExhausted: ({ source, retryAtMs }) =>
+            logger.log({
+              level: "warn",
+              event: "hub.source-budget-exhausted",
+              fields: { source, retryAtMs },
+            }),
         })
       : undefined;
   const connectors = connectConnectors({
@@ -433,6 +439,10 @@ export async function run(command: "start" | "provision", args: string[]) {
           family: { labels: ["repository", "tracker", "work"] },
           fault: "identifier",
           detail: "identifier",
+        },
+        "hub.source-budget-exhausted": {
+          source: "identifier",
+          retryAtMs: "finite",
         },
         "hub.measurement": {
           family: { labels: ["repository", "tracker", "work"] },

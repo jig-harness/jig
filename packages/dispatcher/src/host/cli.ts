@@ -1,6 +1,6 @@
 // Scope: the commands of the host's loop. `run` is what the unit starts, and
 // its events go to standard output as one JSON line each.
-import { realpathSync, rmSync } from "node:fs";
+import { realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
@@ -17,7 +17,9 @@ import { writePrivate } from "../private-file.ts";
 import type { HostPorts } from "./attempt.ts";
 import { type HostConfig, readHostConfig } from "./config.ts";
 import { hostHub } from "./hub.ts";
+import { keepReport, measureInstalled } from "./installed.ts";
 import { runHost } from "./loop.ts";
+import { endPauses } from "./pause.ts";
 import { holdAlone, isInUnit, openGroup, StillRunning } from "./process.ts";
 import { hostEffects, type ResumePublication } from "./publication.ts";
 import { reportLimit } from "./quotas.ts";
@@ -77,6 +79,9 @@ export async function follow(
   const signIn = takeSignIn();
   const state = openEnrollmentState(config.state, config.instance);
   const digest = measureProgram(import.meta.dir);
+  const installed = config.installation
+    ? measureInstalled(config, digest)
+    : undefined;
   using _alone = holdAlone(join(config.state, `${config.instance}.lock`));
   // Found out now and not by the first attempt, which it would spend.
   await openGroup("check")?.clear(clock);
@@ -96,8 +101,12 @@ export async function follow(
         join(config.state, `${config.instance}.attempt.json`),
       ),
       async takeOver() {
-        const host = hostLifecycle(state, digest, clock);
-        hub.speakAs((await host.restart()).incarnation);
+        const host = hostLifecycle(state, digest, clock, installed);
+        const { incarnation, rollout } = await host.restart();
+        hub.speakAs(incarnation);
+        if (!installed) return;
+        keepReport(config, { incarnation, installed });
+        log("packages-reported", { installed, rollout: rollout ?? null });
       },
       clock,
       log,
@@ -162,7 +171,7 @@ function perform(
       writePrivate(config.pauseFile, "");
       return log("paused");
     case "resume":
-      rmSync(config.pauseFile, { force: true });
+      endPauses(config.pauseFile);
       return log("resumed");
     case "unit": {
       const program = realpathSync(process.argv[1] ?? "");

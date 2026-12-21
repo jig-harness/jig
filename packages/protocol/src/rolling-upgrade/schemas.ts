@@ -57,7 +57,9 @@ const signed = {
   }),
 };
 
-/** One package. It is the same files on every platform, so it has one digest. */
+/** One package by one digest that is the same on every platform. The harness has
+ * a program for each platform, so its digest is that of its release manifest,
+ * which names all of them. */
 const COMPONENT = closed(
   { component: oneOf(COMPONENT_NAMES), version: text(VERSION_PATTERN), digest },
   { toolId: text(TOOL) },

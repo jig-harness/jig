@@ -13,6 +13,8 @@ import type { ListedIssues } from "./github-reader.ts";
 import type { ReadHold, ReadOutcome } from "./read.ts";
 import type { SourceRefresher } from "./refresh.ts";
 import type { StoragePort } from "./storage-port.ts";
+import { PULL_BATCH_SIZE } from "./github-pull-batch.ts";
+import type { GithubReader } from "./github-reader.ts";
 
 export type IssueListerOptions = (
   | { readonly forgeId: string }
@@ -69,24 +71,37 @@ const RETRY_PAGE: readonly CoverageGapReason[] = [
 /** Refresh the pulls opened by this Hub through the same intake as a delivery. */
 export function createPullLister(options: {
   readonly targets: (repositoryId: string) => readonly SourceTarget[];
-  readonly refresher: Pick<SourceRefresher, "refresh">;
+  readonly refresher: Pick<SourceRefresher, "refreshBatch">;
+  readonly reader: Pick<GithubReader, "readPulls">;
   readonly onDefect: OnDefect;
 }): IssueLister {
+  const { reader, refresher } = options;
   return {
     async list(repositoryId, signal) {
+      const targets = options.targets(repositoryId);
       let read = 0;
-      for (const target of options.targets(repositoryId)) {
-        if (signal.aborted) break;
-        const result = await options.refresher.refresh(target, signal);
-        if (result.kind === "refused")
-          options.onDefect({
-            stage: "refresh",
-            partition: target.partition,
-            cause: result.code,
-          });
-        if (result.kind === "unread" && ENDS_PASS.includes(result.reason))
-          return { read, holdUntilAtMs: result.holdUntilAtMs };
-        read += 1;
+      for (
+        let index = 0;
+        index < targets.length && !signal.aborted;
+        index += PULL_BATCH_SIZE
+      ) {
+        const batch = targets.slice(index, index + PULL_BATCH_SIZE);
+        const first = batch[0];
+        if (!first) break;
+        const results = await refresher.refreshBatch(batch, (idle) =>
+          reader.readPulls(repositoryId, idle, signal),
+        );
+        for (const result of results) {
+          if (result.kind === "refused")
+            options.onDefect({
+              stage: "refresh",
+              partition: first.partition,
+              cause: result.code,
+            });
+          if (result.kind === "unread" && ENDS_PASS.includes(result.reason))
+            return { read, holdUntilAtMs: result.holdUntilAtMs };
+          read += 1;
+        }
       }
       return { read, holdUntilAtMs: null };
     },
