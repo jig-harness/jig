@@ -490,3 +490,39 @@ test("item and scope switches discard details and late replies", async () => {
   await until(() => said()?.includes("Active attempt 5") ?? false);
   view.dispose();
 });
+
+test("a review summary reads as the Markdown it is", async () => {
+  const { view, show, fixture } = await details(issue);
+  const thread = {
+    threadId: "T1",
+    threadRevision: 1,
+    status: "open" as const,
+    updatedAtMs: NOW,
+  };
+  fixture.viewer.show = async () => ({
+    ...scope,
+    row: issue,
+    activeAttempt: 1,
+    threads: [thread],
+  });
+  fixture.viewer.thread = async ({ workId, threadId }) => ({
+    ...scope,
+    threadId,
+    workId,
+    repoId: issue.repoId,
+    threadRevision: 1,
+    resolved: false,
+    summary: "Drop `sum()`:\n\n```ts\nreturn 0;\n```",
+  });
+  show(fixture.set({ dataVersion: 8 }));
+  const open = () =>
+    view.root.querySelector<HTMLElement>('[data-focus="thread-T1"]');
+  await until(() => open() !== null);
+  open()?.click();
+  const extra = ".extra-detail :is(code, .th-keyword)";
+  await until(() => view.root.querySelector(extra) !== null);
+  expect(
+    [...view.root.querySelectorAll(extra)].map((part) => part.textContent),
+  ).toEqual(["sum()", "return 0;", "return"]);
+  view.dispose();
+});

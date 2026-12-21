@@ -198,6 +198,12 @@ test("an answer is confirmed in its own words, edited without losing it, and rec
     "Include",
     "Add it",
   ]);
+  expect(said(view.detail, ".answer-picked p strong")).toEqual(["it"]);
+  // What stands here is what GitHub gets, marks and all.
+  const sent = view.detail.querySelector("pre");
+  expect(sent?.textContent).toStartWith("answer scope: choose Include");
+  expect(sent?.textContent).toEndWith("-->");
+  expect(sent?.querySelector(".th-comment")?.textContent).toStartWith("<!--");
   // styles.css hides the options by this while there is nothing to choose.
   const chosen = () =>
     view.detail.querySelector(".send-panel")?.hasAttribute("data-chosen");
@@ -296,5 +302,43 @@ test("an answer with no reply from GitHub is not called answered", async () => {
   await until(() => !!view.detail.textContent?.includes("Outcome unknown"));
   expect(said(view.detail, ".inbox-stage")).toEqual(["Outcome unknown"]);
   expect(said(view.root, ".inbox-stage")).toEqual(["Outcome unknown"]);
+  view.dispose();
+});
+
+test("a question reads as the Markdown it is", async () => {
+  const { decision } = question;
+  if (!decision) throw new Error("No decision");
+  const { call } = decision.framing;
+  const [yes, no] = call.options;
+  if (!yes || !no) throw new Error("No options");
+  const { view, said } = await open([
+    asked("marked", {
+      facts: [{ text: "`main` has it", source: "https://example.com/1" }],
+      steps: ["Run `bun test`"],
+      alreadyDone: "**Both** drafts",
+      call: {
+        ...call,
+        question: "Keep `draft.md`?",
+        why: "- one\n- two",
+        options: [
+          { ...yes, summary: "Adds `a.md`", pay: ["*Slow*"] },
+          { ...no, obligation: "Then `rm draft.md`" },
+        ],
+      },
+    }),
+  ]);
+  expect(said(view.root, ".record-title code")).toEqual(["draft.md"]);
+  expect(said(view.detail, "h2 code")).toEqual(["draft.md"]);
+  expect(said(view.detail, ".inbox-question li")).toEqual(["one", "two"]);
+  expect(said(view.detail, ".inbox-evidence :is(code, strong)")).toEqual([
+    "main",
+    "Both",
+  ]);
+  expect(said(view.detail, ".answer-form ul code")).toEqual(["bun test"]);
+  expect(said(view.detail, "small :is(code, em)")).toEqual([
+    "rm draft.md",
+    "a.md",
+    "Slow",
+  ]);
   view.dispose();
 });

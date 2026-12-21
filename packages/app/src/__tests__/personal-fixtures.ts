@@ -49,7 +49,12 @@ export const question: ViewerInboxItem = {
         id: "a",
         question: "Include the draft?",
         options: [
-          { id: "yes", name: "Include", summary: "Add it", pay: ["Review"] },
+          {
+            id: "yes",
+            name: "Include",
+            summary: "Add **it**",
+            pay: ["Review"],
+          },
           { id: "no", name: "Wait", summary: "Defer it", pay: ["Delay"] },
         ],
         recommended: "no",
