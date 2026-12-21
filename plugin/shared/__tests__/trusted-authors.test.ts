@@ -81,6 +81,41 @@ describe("GitHub repository author trust", () => {
     expect(calls).toBe(0);
   });
 
+  test("a bot author from a GraphQL listing, without its [bot] suffix, needs no lookup", async () => {
+    const asked: string[] = [];
+    const trusted = repositoryAuthorTrust("example/repo", {
+      readPermission: async (_repo, login) => {
+        asked.push(login);
+        return "write";
+      },
+      permissionStore: null,
+    });
+    const comments = [
+      {
+        author: { login: "jig", __typename: "Bot" },
+        authorAssociation: "NONE",
+      },
+      {
+        author: { login: "person", __typename: "User" },
+        authorAssociation: "NONE",
+      },
+      { author: { login: "unknown" }, authorAssociation: "NONE" },
+    ];
+    const observed = await verifyGitHubComments(comments, trusted, () => true);
+    // The bot reads as the suffixed login does: unreadable, never a writer.
+    expect(observed.map((c) => c.authorRepositoryWriter)).toEqual([
+      null,
+      true,
+      true,
+    ]);
+    // A user account and an author whose type is missing are still read.
+    expect(asked).toEqual(["person", "unknown"]);
+    // The account the credential signs in as stays trusted, named either way.
+    expect(await trusted("jig", "NONE", "jig[bot]", "Bot")).toBe(true);
+    expect(await trusted("jig", "NONE", "jig", "Bot")).toBe(true);
+    expect(asked).toEqual(["person", "unknown"]);
+  });
+
   test("an association without permission evidence fails closed", () => {
     expect(isTrustedAuthor("writer", "OWNER", null)).toBe(false);
     expect(isTrustedAuthor("writer", "OWNER", null, true)).toBe(true);

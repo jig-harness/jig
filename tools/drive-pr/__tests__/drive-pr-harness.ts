@@ -721,27 +721,30 @@ function threadCommentNodes(
   const cs: NonNullable<FixtureThread["comments"]> = t.comments ?? [
     { authorAssociation: t.authorAssociation ?? "NONE", body: "a finding" },
   ];
-  return cs.map((c, i) => ({
-    url:
-      t.comments === undefined
-        ? `https://example.invalid/${t.id}`
-        : `https://example.invalid/${t.id}/comment-${i}${c.id === undefined ? "" : `#discussion_r${c.id}`}`,
-    author: {
-      login:
-        c.author ??
-        (c.authorAssociation === "OWNER" ||
-        c.authorAssociation === "MEMBER" ||
-        c.authorAssociation === "COLLABORATOR"
-          ? "example-user-2"
-          : "example-review[bot]"),
-      __typename: (c.bot ?? t.bot) ? "Bot" : "User",
-    },
-    authorAssociation: c.authorAssociation ?? "NONE",
-    createdAt: new Date(Date.UTC(2026, 8, 10, 10, 0, i)).toISOString(),
-    lastEditedAt: null,
-    body: c.body,
-    originalCommit: { oid: originalCommitOid },
-  }));
+  return cs.map((c, i) => {
+    const login =
+      c.author ??
+      (c.authorAssociation === "OWNER" ||
+      c.authorAssociation === "MEMBER" ||
+      c.authorAssociation === "COLLABORATOR"
+        ? "example-user-2"
+        : "example-review[bot]");
+    // A thread's `bot` names who opened it; a reply is typed as GitHub types
+    // its own author, so a person answering a bot's thread is a `User`.
+    const bot = c.bot ?? (i === 0 ? t.bot : login.endsWith("[bot]"));
+    return {
+      url:
+        t.comments === undefined
+          ? `https://example.invalid/${t.id}`
+          : `https://example.invalid/${t.id}/comment-${i}${c.id === undefined ? "" : `#discussion_r${c.id}`}`,
+      author: { login, __typename: bot ? "Bot" : "User" },
+      authorAssociation: c.authorAssociation ?? "NONE",
+      createdAt: new Date(Date.UTC(2026, 8, 10, 10, 0, i)).toISOString(),
+      lastEditedAt: null,
+      body: c.body,
+      originalCommit: { oid: originalCommitOid },
+    };
+  });
 }
 
 /**
