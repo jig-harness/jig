@@ -48,7 +48,8 @@ identifiers are assumed fresh and each recorded step is a first attempt.
 On a pull request, the [Linux job](../.github/workflows/gates.yml) checks
 proofs and fresh examples when the change touches an input in the catalog's
 `formal-proofs` area or changes the catalog itself. Pushes run the proof job
-as part of the full gate set. CI hold and mirror runs skip this job.
+as part of the full gate set. [CI hold](../GLOSSARY.md#ci-hold) and
+[mirror runs](../GLOSSARY.md#mirror-run) skip this job.
 The [Quint](../GLOSSARY.md#quint) check for delegated merge uses the
 [standalone checker](../tools/formal/check-quint.sh). Contributors can replay the drive lease examples with
 `bun test ./tools/formal/` without installing the proof tools.
