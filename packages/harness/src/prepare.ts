@@ -5,7 +5,6 @@
 import { join } from "node:path";
 import { agentEnv } from "./agent-env.ts";
 import { checkAntigravityPolicy, probeAntigravityCli } from "./antigravity.ts";
-import { admissionProblem } from "./antigravity-admission.ts";
 import type { Inbox } from "./inbox.ts";
 import { type Installed, programProblem } from "./installed.ts";
 import { operationProblem } from "./manifest.ts";
@@ -78,16 +77,14 @@ function toolPolicyPrecheck(
   snapshotPath: string,
 ): Refusal | undefined {
   if (tool.id !== "antigravity") return undefined;
-  return (
-    checkAntigravityPolicy({
-      orderKind: order.kind,
-      workspace,
-      outputDir,
-      snapshotPath,
-      pluginRoot: tool.pluginRoot,
-      env: process.env,
-    }) ?? admissionProblem(order, process.env, now())
-  );
+  return checkAntigravityPolicy({
+    orderKind: order.kind,
+    workspace,
+    outputDir,
+    snapshotPath,
+    pluginRoot: tool.pluginRoot,
+    env: process.env,
+  });
 }
 
 /** Async tool-specific CLI probes honoring deadlines and pending cancellations. */
