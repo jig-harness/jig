@@ -21,13 +21,12 @@ import { administer } from "./administration-cli.ts";
 import { type ProvisionConfig, readConfig } from "./config.ts";
 import { Refusal } from "./failure.ts";
 import {
-  configuredSubjects,
   GITHUB_FORGE,
-  inNamedRegistry,
   registryTokenFile,
   type SourcesConfig,
 } from "./sources-config.ts";
 import { registriesOf } from "./sources.ts";
+import { asksRunningHub } from "./bind-source-route.ts";
 import {
   BindSourceError,
   createBindGitHubApi,
@@ -150,33 +149,6 @@ function loadHubConfig(configFile: string): {
       "Hub configuration has no sources section; configure sources first.",
     );
   return { config, sources: config.sources };
-}
-
-/** Whether the running Hub answers: for `confirm`, for a repository, and for
- * what no named registry holds. The options belong to the registry's commands,
- * so with one of them nothing is ever written to the Hub's store. */
-function asksRunningHub(cli: ParsedCli, sources: SourcesConfig): boolean {
-  if (cli.action === "confirm") return true;
-  const { claimState, settleState, claimAssignee } = cli.overrides;
-  const forRegistry =
-    cli.dryRun ||
-    cli.drained ||
-    [
-      cli.publisherFile,
-      cli.registryTokenFile,
-      claimState,
-      settleState,
-      claimAssignee,
-    ].some((given) => given !== undefined);
-  if (cli.action === "check" || forRegistry) return false;
-  const isNamed = (subject: SourceSubject) => inNamedRegistry(sources, subject);
-  if (cli.action === "list") return !configuredSubjects(sources).every(isNamed);
-  const { linear } = sources;
-  return (
-    cli.positionals[0]?.includes("/") === true ||
-    !linear ||
-    !isNamed(trackerSubjectOf(linear.organizationId, ""))
-  );
 }
 
 type ReadableBindings = Pick<SourceBindings, "covers" | "verify">;
@@ -975,7 +947,7 @@ export async function runBindSource(args: readonly string[]): Promise<void> {
     const cli = parseCli(args);
     if (!cli) return;
     const { config, sources } = loadHubConfig(cli.configFile);
-    if (asksRunningHub(cli, sources))
+    if (asksRunningHub(cli, args, sources))
       await administer("bind-source", [
         cli.configFile,
         cli.action,
