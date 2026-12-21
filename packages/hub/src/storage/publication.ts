@@ -193,12 +193,21 @@ export function openedPulls(
   ref: SourceItemRef,
 ): readonly OpenedPull[] {
   const id = workIdOf(ref);
-  if (id === undefined) return [];
-  const [kind, forge = "", repository = "", number = ""] = id.split(":");
+  return id === undefined ? [] : readOpenedPulls(db, id);
+}
+
+/** Every pull request that an attempt opened, in one read. */
+export const allOpenedPulls = (db: Queries): readonly OpenedPull[] =>
+  readOpenedPulls(db);
+
+function readOpenedPulls(db: Queries, id?: string): readonly OpenedPull[] {
+  const [kind, forge = "", repository = "", number = ""] = id?.split(":") ?? [];
   const sought =
     kind === "pull"
       ? sql`${openedPullNumber}=${number} AND ${opensPullInRepo(forge, repository)}`
-      : sql`e.work_id=${id}`;
+      : id === undefined
+        ? sql`1`
+        : sql`e.work_id=${id}`;
   return db
     .all<{
       work_id: string;

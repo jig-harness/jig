@@ -3,6 +3,8 @@
 // already filed. The host reads it with its own gh, and a worker sees it only
 // in the attempt's snapshot, as data that other people wrote.
 import { issueItemOfBranch, issueOfBranch } from "@jig/protocol/attempt-branch";
+import { HubRefusal } from "@jig/protocol/enrollment-failure";
+import type { HostHub } from "./hub.ts";
 import { parseLinearWorkId } from "../publisher/linear.ts";
 import { marksOf } from "../publisher/marks.ts";
 import { publisherDirectory } from "../publisher/publications.ts";
@@ -173,4 +175,27 @@ async function read(
     },
     followup: { mergeSha, owedArms },
   };
+}
+
+/** The host reads review evidence through the Hub's budgeted GitHub reader. */
+export async function readMergeWithThreads(
+  world: () => ReturnType<HostHub["world"]>,
+  evidenceRevision: number,
+  ...[config, repo, target, limits, readLinear]: Parameters<typeof readMerge>
+): Promise<Evidence> {
+  const merged = await readMerge(config, repo, target, limits, readLinear);
+  const review = await world().catch((error: unknown) => {
+    // Older Hubs can still serve the tracker arm.
+    if (error instanceof HubRefusal && error.code === "not-found")
+      return undefined;
+    throw error;
+  });
+  if (
+    review &&
+    (review.repo !== repo || review.evidenceRevision !== evidenceRevision)
+  )
+    throw new ProgramFailed(
+      "The Hub's review evidence does not match the follow-up",
+    );
+  return { ...merged, ...(review?.threads ? { threads: review.threads } : {}) };
 }
