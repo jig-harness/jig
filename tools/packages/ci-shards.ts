@@ -246,14 +246,47 @@ function validateInstallStep(
   return installIdx;
 }
 
+const BOUNDARY_COMMAND = [
+  'if [ "$EVENT_NAME" = pull_request ]; then',
+  "bun run packages --base HEAD^1",
+  'elif [ -z "$BEFORE_SHA" ] || [ "$BEFORE_SHA" = 0000000000000000000000000000000000000000 ]; then',
+  "bun run packages --all",
+  "else",
+  'git cat-file -e "$BEFORE_SHA^{commit}" 2>/dev/null \\',
+  '|| git fetch --no-tags origin "$BEFORE_SHA" \\',
+  '|| { echo "::error::the previous tip $BEFORE_SHA cannot be loaded, so obligations cannot be compared with it"; exit 1; }',
+  'git merge-base --is-ancestor "$BEFORE_SHA" HEAD \\',
+  '|| { echo "::error::the previous tip $BEFORE_SHA is not an ancestor of the pushed tip (rewritten history), so obligations cannot be compared with it"; exit 1; }',
+  'bun run packages --all --base "$BEFORE_SHA"',
+  "fi",
+].join("\n");
+
+function validateBoundaryStep(
+  steps: readonly WorkflowStep[],
+  problems: string[],
+): void {
+  const boundary = steps.find((s) => s.name === "Run package boundary checks");
+  if (boundary?.if !== `${EXPR_OPEN} matrix.shard == 'boundary' }}`)
+    problems.push("packages boundary step must run on the boundary shard");
+  if (boundary?.["continue-on-error"] !== undefined)
+    problems.push("packages boundary step must not set continue-on-error");
+  validateShell(boundary?.shell, "packages boundary step", problems);
+  const env = isRecord(boundary?.env) ? boundary.env : {};
+  if (
+    shellLines(boundary?.run).join("\n") !== BOUNDARY_COMMAND ||
+    env.EVENT_NAME !== `${EXPR_OPEN} github.event_name }}` ||
+    env.BEFORE_SHA !== `${EXPR_OPEN} github.event.before }}`
+  )
+    problems.push(
+      "packages boundary step must run package checks against the event's base",
+    );
+}
+
 function validatePostgresSetupStep(
   steps: readonly WorkflowStep[],
   problems: string[],
 ): number {
   const installIdx = validateInstallStep(steps, problems);
-  const boundary = steps.find((s) => s.name === "Run package boundary checks");
-  if (boundary)
-    validateShell(boundary.shell, "packages boundary step", problems);
   const pgIdx = steps.findIndex((s) => s.id === "hub-postgres");
   if (pgIdx < 0) {
     problems.push("packages job has no 'hub-postgres' step");
@@ -513,6 +546,7 @@ export function validateWorkflowShards(
     problems,
   );
   const steps = (pkg.steps ?? []).filter(isRecord);
+  validateBoundaryStep(steps, problems);
   const pgIdx = validatePostgresSetupStep(steps, problems);
   const byPhase = collectShardRunnerSteps(steps, problems);
   for (const phase of byPhase.keys()) {

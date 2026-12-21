@@ -1,6 +1,10 @@
 // Scope: the sources one Hub is configured to read, and the partitions their
 // facts need. A source counts as served only once its registry has bound it
 // here and its partitions exist, so no write can come before its partition.
+import {
+  sameTargetRepository,
+  type TargetRepository,
+} from "../core/source-bindings/mode-record.ts";
 import type { SourceSubject } from "../core/source-bindings/subjects.ts";
 import { subjectKey } from "../core/source-bindings/subjects.ts";
 import {
@@ -20,11 +24,16 @@ export interface ScanTarget {
 export interface ConfiguredSource {
   readonly subject: SourceSubject;
   readonly scans: readonly ScanTarget[];
+  /** For a mapped tracker namespace, the target repository the active binding must pin. */
+  readonly targetRepository?: TargetRepository;
 }
 
 /** A repository keeps its pulls in its own partition and its issues in the
  * one its forge has as a tracker. A team keeps its issues in its tracker's. */
-export function configuredSource(subject: SourceSubject): ConfiguredSource {
+export function configuredSource(
+  subject: SourceSubject,
+  targetRepository?: TargetRepository,
+): ConfiguredSource {
   if (subject.kind === "tracker")
     return {
       subject,
@@ -34,6 +43,7 @@ export function configuredSource(subject: SourceSubject): ConfiguredSource {
           scope: { kind: "issues", namespace: subject.trackerNamespace },
         },
       ],
+      ...(targetRepository === undefined ? {} : { targetRepository }),
     };
   return {
     subject,
@@ -88,9 +98,16 @@ export function createBoundScope({
       const source = known.get(subjectKey(subject));
       if (!source) return { kind: "outside" };
       const answer = await scope.check(subject);
-      return answer.kind === "served"
-        ? ((await addPartitions(source.scans)) ?? answer)
-        : answer;
+      if (answer.kind !== "served") return answer;
+      if (
+        source.targetRepository !== undefined &&
+        !sameTargetRepository(
+          answer.trackerBinding?.targetRepository,
+          source.targetRepository,
+        )
+      )
+        return { kind: "outside" };
+      return (await addPartitions(source.scans)) ?? answer;
     },
   };
 }

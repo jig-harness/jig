@@ -542,6 +542,9 @@ function bindingOf(
       mode: "managed",
       pinnedInstanceId: latest.pinnedInstanceId as string,
       authorityGeneration: latest.authorityGeneration,
+      ...(latest.trackerBinding === undefined
+        ? {}
+        : { trackerBinding: latest.trackerBinding }),
       ...facts,
     };
   const unmanaged = (proof: UnmanagedProof): VerifiedBinding => ({
@@ -581,6 +584,14 @@ export async function readSubject(
     modeBaseline?.text ?? null,
   );
   const modeHistory = verifyModeHistoryFrom(path, modeBaseline, recordVersions);
+  if (
+    subject.kind === "repository" &&
+    (modeBaseline?.record.trackerBinding !== undefined ||
+      modeHistory.records.some((r) => r.trackerBinding !== undefined))
+  )
+    refuse(
+      `history-disputed: repository record ${path} carries a trackerBinding`,
+    );
 
   const declBaseline = await baselineForDeclaration(pass, loaded.checkpoint);
   const declarationVersions = await versionsOf(
