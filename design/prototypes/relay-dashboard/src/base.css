@@ -156,7 +156,6 @@ summary {
 .app-tabs a,
 .app-badge,
 .app-controls,
-.app-menu,
 .app-logo {
 	display: flex;
 	align-items: center;
@@ -215,26 +214,6 @@ summary {
 	color: var(--muted);
 	font-size: 12px;
 }
-.app-menu {
-	position: relative;
-	gap: 4px;
-}
-.app-menu :is(svg:first-child, svg:last-child) {
-	position: absolute;
-	pointer-events: none;
-	color: var(--mint);
-	left: 11px;
-}
-.app-menu svg:last-child {
-	left: auto;
-	right: 9px;
-	color: var(--muted);
-}
-.app-menu select {
-	padding-inline: 34px;
-	appearance: none;
-	cursor: pointer;
-}
 .app-main {
 	padding-block: 28px 60px;
 }
@@ -256,7 +235,7 @@ summary {
 	flex-wrap: wrap;
 	gap: 16px;
 }
-@media (max-width: 980px) {
+@media (max-width: 1120px) {
 	.app-badge {
 		display: none;
 	}
@@ -267,7 +246,7 @@ summary {
 		gap: 18px;
 	}
 }
-@media (max-width: 800px) {
+@media (max-width: 920px) {
 	.app-tabs {
 		position: fixed;
 		inset: auto 0 0;
@@ -312,15 +291,6 @@ summary {
 	.app-record {
 		padding: 18px;
 		margin: 0;
-	}
-	.app-menu select {
-		height: 44px;
-		font-size: 13px;
-		border: 0;
-		background: transparent;
-	}
-	.app-menu option {
-		background: var(--panel);
 	}
 	h1 {
 		font-size: 30px;
@@ -371,47 +341,47 @@ html[data-theme="light"] .record-id {
 	color: #135986;
 	text-decoration-color: #8cafc4;
 }
-.app-theme {
-	position: relative;
-	display: grid;
-	place-items: center;
-	min-height: 44px;
-	min-width: 44px;
-	color: var(--muted);
-	border-radius: 8px;
-	cursor: pointer;
-}
-.app-theme:hover,
-.app-theme:focus-within {
-	color: var(--mint);
-	background: var(--panel2);
-}
-.app-theme select {
-	position: absolute;
-	inset: 0;
-	width: 100%;
-	height: 100%;
-	opacity: 0;
-}
-.app-theme option {
-	background: var(--panel);
-	color: var(--text);
-}
-@media (max-width: 800px) {
+@media (max-width: 920px) {
 	.app-controls {
 		gap: 0;
 	}
 	.app-strip {
 		padding-right: 7px;
 	}
-	.app-menu select {
-		padding-inline: 29px;
-		font-size: 12px;
+}
+.wk-name,
+.mg-change,
+.wk-detail,
+.mg-picked,
+.app-record,
+.app-main h2,
+.app-main strong {
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+.wk-name > a,
+.mg-target {
+	display: block;
+	line-height: 1.4;
+	text-wrap: pretty;
+}
+.wk-name > div {
+	margin-top: 5px;
+}
+@media (max-width: 1050px) {
+	.wk-selected .activity-wrap {
+		display: none;
 	}
-	.app-menu svg {
-		max-width: 14px;
+}
+@media (max-width: 360px) {
+	.app-strip {
+		padding-inline: 8px;
+		gap: 4px;
 	}
-	.app-menu option {
-		background: var(--panel);
+	.app-controls {
+		gap: 3px;
+	}
+	.app-tabs a {
+		font-size: 11px;
 	}
 }

@@ -48,6 +48,11 @@ export function openReview({
   const pull = {
     id: "PR_sample",
     number,
+    state: "OPEN",
+    labels: {
+      nodes: [] as { name: string }[],
+      pageInfo: { hasNextPage: false },
+    },
     repository: { nameWithOwner: repo },
   };
   const state = {

@@ -48,7 +48,10 @@ import {
 } from "../../../../../plugin/shared/changelog/consumer-actions.ts";
 import { releasedIds } from "./consumer-actions-record.ts";
 import { ok } from "../../../../../plugin/shared/outcome.ts";
-import { checkBase } from "../../../../../plugin/shared/changelog/branches.ts";
+import {
+  checkBase,
+  releaseRef,
+} from "../../../../../plugin/shared/changelog/branches.ts";
 import {
   creditRefusals,
   isBreaking,
@@ -103,6 +106,11 @@ export interface CheckOptions extends NotesConfig {
   authors: boolean;
   /** The branch the change merges into; null checks only the notes. */
   base: string | null;
+  /**
+   * The default branch, where releases are made, when it is not the base: what
+   * the branch merged from it is not the branch's own work.
+   */
+  releases?: string | null;
   /** `changelog.consumer_actions`: a breaking entry declares a consumer action. */
   consumerActions?: boolean;
   /** `changelog.consumer_actions_record`: where the record is derived; null or absent, none. */
@@ -122,11 +130,34 @@ interface Branch {
   changed: string[];
   mergeBase: string;
   atBase: FileReader;
+  /** The version and the changelog the branch started from or merged last. */
+  atRelease: FileReader;
   now: FileReader;
 }
 
 /** NUL-separated git output as a list; git quotes unusual names otherwise. */
 const paths = (out: string) => out.split("\0").filter(Boolean);
+
+/**
+ * The newest commit of the default branch `releases` that the branch, or the
+ * merge open on it, holds and its base does not; null when it merged none.
+ */
+function mergedReleases(
+  root: string,
+  mergeBase: string,
+  releases: string,
+  incoming: string | undefined,
+): string | null {
+  const merged = tryGit(root, [
+    "merge-base",
+    releases,
+    "HEAD",
+    ...(incoming ? [incoming] : []),
+  ])?.trim();
+  if (!merged) return null;
+  const held = tryGit(root, ["merge-base", merged, mergeBase])?.trim();
+  return held === merged ? null : merged;
+}
 
 /**
  * The branch against its merge base with `base`; `skipped` on the base
@@ -135,6 +166,7 @@ const paths = (out: string) => out.split("\0").filter(Boolean);
 function readBranch(
   root: string,
   base: string,
+  releases: string | null,
 ): Branch | { skipped: string } | { failed: string } {
   const head = tryGit(root, ["rev-parse", "HEAD"])?.trim();
   // An open merge's resulting commit has both parents. Compare the working
@@ -156,29 +188,35 @@ function readBranch(
       failed: `the branch cannot be compared with ${base} (no such revision, or no merge base): fetch it, or give a base git can find`,
     };
   const status = tryGit(root, ["status", "--porcelain", "-z"]);
-  const diff = tryGit(root, [
-    "diff",
-    "--name-only",
-    "--no-renames",
-    "-z",
-    mergeBase,
-  ]);
+  const differing = (from: string) =>
+    tryGit(root, ["diff", "--name-only", "--no-renames", "-z", from]);
+  const diff = differing(mergeBase);
+  const merged = releases
+    ? mergedReleases(root, mergeBase, releases, incoming)
+    : null;
+  const own = merged === null ? diff : differing(merged);
   const untracked = tryGit(root, [
     "ls-files",
     "--others",
     "--exclude-standard",
     "-z",
   ]);
-  if (status === null || diff === null || untracked === null)
+  if (status === null || diff === null || own === null || untracked === null)
     return {
       failed: `git could not list what the branch changes against ${base}`,
     };
   if (head === mergeBase && !paths(status).length)
     return { skipped: `HEAD is ${base}` };
+  // A file as the default branch has it came with the merge.
+  const written = new Set(paths(own));
   return {
-    changed: [...paths(diff), ...paths(untracked)],
+    changed: [
+      ...paths(diff).filter((file) => written.has(file)),
+      ...paths(untracked),
+    ],
     mergeBase,
     atBase: (path) => fileAt(root, mergeBase, path),
+    atRelease: (path) => fileAt(root, merged ?? mergeBase, path),
     now: workingTree(root),
   };
 }
@@ -186,7 +224,7 @@ function readBranch(
 function versionFindings(options: CheckOptions, branch: Branch): string[] {
   if (options.version.kind !== "files") return [];
   return options.version.files.flatMap((file) => {
-    const before = versionIn(file, branch.atBase(file.path));
+    const before = versionIn(file, branch.atRelease(file.path));
     const after = versionIn(file, branch.now(file.path));
     return before !== null && before !== after
       ? [
@@ -197,7 +235,7 @@ function versionFindings(options: CheckOptions, branch: Branch): string[] {
 }
 
 function changelogFindings(options: CheckOptions, branch: Branch): string[] {
-  const before = branch.atBase(options.changelog);
+  const before = branch.atRelease(options.changelog);
   const after = branch.now(options.changelog);
   if (before === null) return [];
   if (after === null)
@@ -339,7 +377,7 @@ function withoutSharedTail(was: Placed[], now: Placed[]): [Placed[], Placed[]] {
 /** Unreleased entries the branch corrected or removed, named for the reviewer. */
 function correctedUnreleased(options: CheckOptions, branch: Branch): string[] {
   if (!options.format.hasUnreleased) return [];
-  const before = branch.atBase(options.changelog);
+  const before = branch.atRelease(options.changelog);
   const after = branch.now(options.changelog);
   if (before === null || after === null) return [];
   const was = unreleasedSection(before);
@@ -542,7 +580,11 @@ export function checkNotes(options: CheckOptions): CheckResult {
   ];
   if (!options.base)
     return { findings, notices: [], skipped: "no base branch given" };
-  const branch = readBranch(options.root, options.base);
+  const branch = readBranch(
+    options.root,
+    options.base,
+    options.releases ?? null,
+  );
   if ("failed" in branch)
     return {
       findings: [...findings, branch.failed],
@@ -746,6 +788,7 @@ export function checkBranch(
       notePaths: atBase.notePaths,
       authors: atBase.authors,
       base,
+      releases: releaseRef(root, env),
       consumerActions: atBase.consumerActions,
       record: atBase.consumerActionsRecord,
     });

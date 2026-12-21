@@ -78,6 +78,7 @@ export function openTracker(forge: Forge, repo: string) {
       merge_commit_sha: isMerged ? end.sha : null,
       merged_at: isMerged ? end.at : null,
       state: end ? "closed" : "open",
+      labels: [],
       head: {
         ref: pull.head,
         sha: forge.head(pull.head),

@@ -88,6 +88,7 @@ import { outboundOperations } from "./outbound.ts";
 import { roundOfferOperations } from "./round-offers.ts";
 import { takeOverOperations } from "./take-over-pull.ts";
 import { pickupOperations } from "./pickups.ts";
+import { repoHoldLabelOperations } from "./repo-hold-labels.ts";
 import { operatorOperations } from "./operator-resolution.ts";
 import { publicationDecisionOperations } from "./publication-decisions.ts";
 import { resultOperations } from "./result.ts";
@@ -603,6 +604,7 @@ export async function recoverHubStorage(
       ),
       Object.assign(
         hosts,
+        repoHoldLabelOperations(writer.mutate, read),
         Object.assign(
           publicationDecisionOperations(writer.mutate, read, now),
           mergeWishOperations(writer.mutate, read, fence.recoveryEpoch, now),

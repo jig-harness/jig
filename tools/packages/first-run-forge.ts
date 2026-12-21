@@ -122,6 +122,7 @@ export function openForge(root: string, repo: string, token: string) {
     body: pull.body,
     title: pull.title,
     state: "open",
+    labels: [],
     head: {
       ref: pull.head,
       sha: git(bare, "rev-parse", pull.head),
