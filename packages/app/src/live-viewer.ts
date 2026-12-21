@@ -10,6 +10,7 @@ import type {
   ViewerSnapshotRequest,
   WorkListRequest,
 } from "@jig/protocol/contract";
+import type { PushSubscribeRequest } from "@jig/protocol/web-push";
 import {
   currentApproval,
   mergeDeadline,
@@ -54,6 +55,7 @@ type SessionRoute =
   | "request.show"
   | "rollout.status"
   | "viewer.token.list"
+  | "push.config"
   | Mutation;
 type Answer<N extends SessionRoute> = Exclude<
   ViewerCalls[N]["reply"],
@@ -97,6 +99,32 @@ const healthPages = 20;
  * requests per person and minute, so small pages would spend that count on a
  * few page loads of a long history. */
 const SNAPSHOT_ROWS = 200;
+interface SnapshotLoad {
+  readonly views: ViewerSnapshotRequest["payload"]["views"];
+  readonly authority: Authority;
+  readonly signal: AbortSignal;
+  /** Whether a wait the Hub asks for in the middle of the load is waited out. */
+  readonly resumable: boolean;
+  /** Rows asked of each page, halved for a link that cannot carry them. */
+  size: number;
+  /** Refusals in a row that the load waited out. */
+  waits: number;
+}
+
+/** What a failed snapshot page asks of its load, if anything but its end. */
+function pageFailure(
+  error: unknown,
+  { signal, resumable, size }: SnapshotLoad,
+  cursor: string | undefined,
+): "wait" | "smaller" | undefined {
+  if (signal.aborted) return undefined;
+  const tooMuch =
+    (error instanceof DOMException && error.name === "TimeoutError") ||
+    (error instanceof ViewerError && error.code === "payload-too-large");
+  if (tooMuch) return size > 1 ? "smaller" : undefined;
+  const busy = error instanceof ViewerError && busyText.has(error.code);
+  return busy && resumable && cursor !== undefined ? "wait" : undefined;
+}
 /** How often the plain list is read again where the Hub serves no feed. */
 const LIST_MS = 5_000;
 /** A session the Hub refuses again at once is not opened again at once. */
@@ -246,6 +274,8 @@ export class LiveViewer {
   /** The rows shown are the first pages of a snapshot still being read. */
   #partial = false;
   #progress: LiveState["progress"];
+  /** The person signed out here: nothing more is kept on the device. */
+  #leaving = false;
 
   constructor(
     protocol: ViewerProtocol,
@@ -322,8 +352,10 @@ export class LiveViewer {
     this.#forget(false);
   }
 
-  /** Removes the list kept on this device, as at sign-out. */
-  forgetDevice(): Promise<void> {
+  /** Removes the list kept on this device. After a sign-out (`leaving`) this
+   * page keeps none again. */
+  forgetDevice(leaving = false): Promise<void> {
+    this.#leaving ||= leaving;
     return this.#keep?.clear() ?? Promise.resolve();
   }
 
@@ -403,37 +435,34 @@ export class LiveViewer {
     authority: Authority,
     signal: AbortSignal,
     pageLimit = Number.POSITIVE_INFINITY,
-    staged = false,
+    resumable = false,
   ): Promise<CommittedView> {
     const key = views.join(",");
-    const resumed = staged ? this.#resumable(key) : undefined;
+    const resumed = resumable ? this.#resumable(key) : undefined;
     const pages = resumed?.pages ?? new SnapshotAssembly();
     const startedAtMs = resumed?.startedAtMs ?? deviceNow();
     const scopeEpoch = this.#scopeEpoch;
+    const load: SnapshotLoad = {
+      views,
+      authority,
+      signal,
+      resumable,
+      size: SNAPSHOT_ROWS,
+      waits: 0,
+    };
     let cursor = resumed?.cursor;
     for (let page = 0; page < pageLimit; page += 1) {
-      this.#assertRetryReady();
-      const sent = this.#clock.mark();
-      const reply = await this.#protocol.read(
-        "viewer.snapshot",
-        {
-          views,
-          limit: SNAPSHOT_ROWS,
-          ...(cursor === undefined ? {} : { pageCursor: cursor }),
-        },
-        authority.capabilities,
-        signal,
-      );
+      const { reply, sent } = await this.#snapshotPage(load, cursor);
       signal.throwIfAborted();
       if (scopeEpoch !== this.#scopeEpoch) throw new ViewerError("superseded");
       this.#checkStamp(reply.payload, reply.meta?.serverTimeMs, sent);
       const result = pages.add(reply.payload);
       if (typeof result !== "string") {
-        if (staged) this.#staged = undefined;
+        if (resumable) this.#staged = undefined;
         return result;
       }
       cursor = result;
-      if (staged) {
+      if (resumable) {
         this.#staged = { scopeEpoch, views: key, pages, cursor, startedAtMs };
         this.#shown(pages, reply.payload.page.totalEstimate ?? undefined);
       }
@@ -470,6 +499,53 @@ export class LiveViewer {
       }
     }
     this.#emit();
+  }
+
+  /**
+   * One page of a snapshot. The Hub keeps the pages of one moment for minutes
+   * and lets each page be of its own size, so a page is asked for again rather
+   * than the whole load: after the wait the Hub asked for in its middle, and
+   * in halves while it is too large or too slow for the link. Starting over
+   * would spend the same budget, or meet the same limit, again and again.
+   */
+  async #snapshotPage(load: SnapshotLoad, cursor: string | undefined) {
+    const { views, authority, signal } = load;
+    while (true) {
+      try {
+        this.#assertRetryReady();
+        const sent = this.#clock.mark();
+        const reply = await this.#protocol.read(
+          "viewer.snapshot",
+          {
+            views,
+            limit: load.size,
+            ...(cursor === undefined ? {} : { pageCursor: cursor }),
+          },
+          authority.capabilities,
+          signal,
+        );
+        load.waits = 0;
+        return { reply, sent };
+      } catch (error) {
+        const failure = pageFailure(error, load, cursor);
+        if (!failure) throw error;
+        if (failure === "smaller") {
+          load.size = Math.floor(load.size / 2);
+          continue;
+        }
+        this.#recordRefusal(error);
+        this.#disconnected(error);
+        // Without a wait named by the Hub, each refusal doubles the pause.
+        const backoff = Math.min(20_000, 500 * 2 ** Math.min(load.waits, 6));
+        load.waits += 1;
+        const remaining = this.#retryUntilLocal - this.#clock.mark();
+        await pause(Math.max(backoff, remaining), signal);
+        this.#phase = "catching-up";
+        this.#problem = undefined;
+        this.#diagnostic = undefined;
+        this.#emit();
+      }
+    }
   }
 
   #authorityLost(
@@ -581,6 +657,29 @@ export class LiveViewer {
       signal,
       this.#authority?.csrfToken,
     );
+  }
+
+  pushConfig(endpoint: string | undefined, signal: AbortSignal) {
+    const csrfToken = this.#authority?.csrfToken;
+    if (csrfToken === undefined)
+      return Promise.reject(new ViewerRefusal("csrf-failed"));
+    return this.#call(
+      "push.config",
+      endpoint === undefined ? {} : { endpoint },
+      signal,
+      csrfToken,
+    );
+  }
+
+  pushSubscribe(payload: PushSubscribeRequest["payload"], signal: AbortSignal) {
+    return this.change("push.subscribe", payload, signal);
+  }
+
+  pushUnsubscribe(
+    selector: { readonly endpoint?: string; readonly subscriptionId?: string },
+    signal: AbortSignal,
+  ) {
+    return this.change("push.unsubscribe", selector, signal);
   }
 
   async #query<N extends DataRoute>(
@@ -755,7 +854,8 @@ export class LiveViewer {
   /** Keeps the newest confirmed list on the device, for the next start. */
   #keepView(view: CommittedView): void {
     const authority = this.#authority;
-    if (!this.#keep || !authority || view.listed !== undefined) return;
+    if (!this.#keep || this.#leaving || !authority || view.listed !== undefined)
+      return;
     this.#keep.keep({
       scope: {
         instanceId: authority.instanceId,
@@ -909,13 +1009,7 @@ export class LiveViewer {
     if (hasHealth(authority.capabilities)) {
       views.push("health");
     }
-    return this.#readSnapshot(
-      views,
-      authority,
-      signal,
-      Number.POSITIVE_INFINITY,
-      true,
-    );
+    return this.#readSnapshot(views, authority, signal, undefined, true);
   }
 
   async #batch(

@@ -351,6 +351,17 @@ test("a snapshot that needs pages reads its rows once, to keep them", async () =
     scopeDigest: "scope",
     audience: "app",
   } as never;
+  // Health has no rows, and one pull request fits in a page: neither is kept.
+  for (const [views, rows] of [
+    [["health"], 0],
+    [["merge"], 1],
+  ] as const) {
+    const answer = feed.snapshot({ views: [...views], limit: 1 }, reader);
+    assert(answer?.ok, "a page that needs no other was not answered at once");
+    expect(answer.value.rows).toHaveLength(rows);
+    if (rows === 0) expect(read).toBe(0);
+  }
+  read = 0;
   const query = { views: ["work" as const], limit: 1 };
   expect(feed.snapshot(query, reader)).toBeUndefined();
   expect(read).toBe(0);

@@ -185,7 +185,11 @@ test("a page that ends in the middle of a write leaves the last whole list", asy
   // The second step of the new generation never finishes: the page is gone.
   let stages = 0;
   db.stallOn((step) =>
-    step === "stage" && ++stages === 2 ? new Promise(() => {}) : undefined,
+    step === "stage" && ++stages === 2
+      ? new Promise<void>(() => {
+          // The page is gone: the step never ends.
+        })
+      : undefined,
   );
   stalled.keep(keptOf(viewOf(rowsOf(400), "feed-next")));
   void stalled.flush();

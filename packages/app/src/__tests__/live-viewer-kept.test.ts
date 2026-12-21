@@ -303,3 +303,23 @@ test("lost authority removes the kept list from the device", async () => {
     viewer.dispose();
   }
 });
+
+test("after a sign-out the page keeps nothing more on the device", async () => {
+  const { viewer, calls } = viewerWith(undefined, (message, signal) => {
+    if (message.kind === "viewer.hello")
+      return respond(message, "viewer.hello", hello);
+    if (message.kind === "viewer.snapshot")
+      return respond(message, "viewer.snapshot", snapshot);
+    if (message.kind !== "viewer.changes") throw new Error("Unexpected read");
+    if (message.payload.waitMs) return pending(signal);
+    return respond(message, "viewer.batch", heartbeat);
+  });
+  try {
+    await viewer.forgetDevice(true);
+    viewer.setActive(true);
+    await until(viewer, (state) => state.phase === "live");
+    expect(calls).toEqual(["clear", "load"]);
+  } finally {
+    viewer.dispose();
+  }
+});

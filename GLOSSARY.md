@@ -2977,6 +2977,12 @@ make, use the entry's term instead.
   the browser replaces a page's colours with a few system colours the
   person chose. A page that tells things apart only by colour loses the
   difference there, so it keeps shapes and borders that still show.
+- <a id="indexeddb"></a>**IndexedDB** — the database a browser gives each
+  site for its own pages, written in transactions that either finish or leave
+  nothing. Relay keeps its last confirmed list of work there so that a page
+  started again shows it at once; the browser may remove it under storage
+  pressure, and Safari removes it after 7 days of browsing without a visit
+  unless the page is installed.
 - <a id="service-worker"></a>**Service worker** — a script a browser starts on demand, apart from the
   page itself, to handle events such as network requests when offline or
   incoming push messages; the browser stops it whenever it has nothing to
@@ -4153,9 +4159,12 @@ make, use the entry's term instead.
   again. A due hold with an unknown result stays active until a validated
   probe closes it.
 - <a id="degraded-source"></a>**Degraded source** — a source named in
-  `health.degradedSources[]`. [Fleet Health](#fleet-health) shows it as
-  degraded. A viewer without `health.read` cannot infer source health from
-  an empty list.
+  `health.degradedSources[]`: a repository or tracker with a read that the
+  Hub still owes itself, that it cannot read now, or that it never listed to
+  the end. [Fleet Health](#fleet-health) shows it as degraded.
+  An empty list says that no source is short of facts only beside
+  `health.hubCircuitBreakers`, which a viewer without `health.read` does not
+  get.
 - <a id="escalated-effect"></a>**Escalated effect** — a Hub-managed effect
   whose outcome needs a person to settle. The Hub counts these effects in
   `health.escalatedEffects`.

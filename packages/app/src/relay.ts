@@ -18,7 +18,10 @@ import { mergeStatus } from "./merge-evidence.ts";
 import { SearchPalette } from "./palette.ts";
 import { PersonalWrites } from "./personal-write.ts";
 import { ViewerProtocol } from "./protocol.ts";
+import { endDevicePush, PushVisits } from "./push-device.ts";
+import { PushSettings } from "./push-settings.ts";
 import { QueueView } from "./queue-view.ts";
+import { ReadyBadge } from "./ready-badge.ts";
 import { relayHref, relayRoute, type Section } from "./routes.ts";
 import { indexedRecords, ViewStore } from "./view-store.ts";
 import { destinations } from "./shortcuts.ts";
@@ -126,7 +129,16 @@ function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
     locks: navigator.locks,
   });
   const writes = new PersonalWrites(viewer, vault);
-  const profile = new ProfileMenu(themeControl(signal));
+  const visits = new PushVisits(viewer);
+  let push: PushSettings | undefined;
+  const endDevice = async () => {
+    // Signing out leaves no list of this person's work on the device.
+    await viewer.forgetDevice(true);
+    const ended = await endDevicePush(viewer);
+    await push?.recheck();
+    return ended;
+  };
+  const profile = new ProfileMenu(themeControl(signal), endDevice);
   const apple = /Mac|iPhone|iPad/.test(navigator.platform);
   const frame = new Frame(profile.root, apple ? "⌘ K" : "Ctrl K");
   const { find } = frame;
@@ -157,6 +169,7 @@ function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
   condition.setAttribute("role", "status");
   const detail = new WorkDetail(viewer, new WorkActions(viewer, writes));
   const credentials = new CredentialsView(vault, isPhone);
+  const badge = new ReadyBadge();
   const grid = h("div", "view-grid");
   const main = h(
     "main",
@@ -257,27 +270,38 @@ function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
       content = fleet;
       grid.replaceChildren(fleet.root, detail.root);
     } else if (route.section === "account") {
+      const settings = new PushSettings(viewer);
+      push = settings;
       const tokens = new CommandTokens(
         viewer,
         storage,
         globalThis.navigator?.locks,
       );
-      const card = new AccountCard();
+      const card = new AccountCard(endDevice);
       const device = new DeviceKeep(storage, () => viewer.forgetDevice());
       refresh = () => {
         card.update(state);
+        settings.update(state);
         credentials.update();
         tokens.update(state);
       };
       content = {
         dispose: () => {
+          settings.dispose();
           credentials.clear();
           tokens.dispose();
         },
       };
       grid.replaceChildren(
         card.root,
-        h("div", "list-column", credentials.root, tokens.root, device.root),
+        h(
+          "div",
+          "list-column",
+          settings.root,
+          credentials.root,
+          tokens.root,
+          device.root,
+        ),
       );
     } else mountRecords(route.section);
   }
@@ -301,6 +325,19 @@ function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
     };
   }
 
+  function syncReadyBadge(listed: boolean, ready: number) {
+    const auth = state.authority;
+    if (!auth || listed) {
+      badge.setScope(undefined);
+      return;
+    }
+    badge.setScope(
+      `${auth.instanceId}\0${auth.principalId}\0${auth.scopeDigest}`,
+    );
+    if (state.view) badge.update(ready);
+    else if (state.phase === "unavailable") badge.clear(false);
+  }
+
   function paintTop() {
     const { section, workId } = route;
     const { view, phase } = state;
@@ -310,6 +347,7 @@ function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
       .map((row) => mergeStatus(row, state.now))
       .filter((status) => status !== undefined);
     const ready = pulls.filter((status) => status === "ready").length;
+    syncReadyBadge(listed, ready);
     frame.update({
       section,
       workId,
@@ -426,6 +464,7 @@ function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
     bindCredentials();
     const scopeChanged = next.scopeEpoch !== prior.scopeEpoch;
     if (scopeChanged) {
+      badge.setScope(undefined);
       palette.clear();
       const clear = relayHref(route.section);
       history.replaceState(history.state, "", clear);
@@ -433,6 +472,7 @@ function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
       rebuild();
     }
     syncWorkerAfterState(prior, next, scopeChanged);
+    visits.update(next);
     palette.update(
       next,
       prior.dataVersion !== next.dataVersion || prior.phase !== next.phase,
@@ -519,6 +559,8 @@ function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
     unsubscribeVault();
     unsubscribeWrites();
     vault.close();
+    badge.dispose();
+    visits.dispose();
     content?.dispose();
     detail.dispose();
     viewer.dispose();

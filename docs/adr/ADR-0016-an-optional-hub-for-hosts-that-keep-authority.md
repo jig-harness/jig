@@ -4,7 +4,7 @@ type: adr
 status: amended
 description: "The local harness runs without a service. After the hosted hub cutover, automation requires a hub that owns workflow records and a dispatcher that controls execution."
 lifecycle: permanent
-version: "1.14"
+version: "1.15"
 last_updated: 2026-12-21
 owner: maintainers
 decision_date: 2026-11-17
@@ -454,6 +454,48 @@ implementation of the storage port. That no hub code path edits a host's record 
 host's session is review's to hold.
 
 ## Amendments
+
+### 2026-12-21 · The dashboard keeps its last list on the device (v1.15)
+
+Touches the [one feed for the whole dashboard](../../design/hub-application.md#one-feed-for-the-whole-dashboard)
+rules, which kept the committed view only in the page's memory. The
+dashboard now also keeps its last confirmed view and that view's cursor in
+the browser's own database
+([IndexedDB](../../GLOSSARY.md#indexeddb)), so a page that starts again
+shows it at once and asks the Hub only for what changed since.
+
+- **What it holds.** The rows, questions and health summary the list shows,
+  the feed cursor, and whose they are (instance, principal, grant revision,
+  scope digest, grant expiry). No credential, synchronizer token, thread,
+  receipt or comment body. The titles of private repositories are in it, so
+  it is cleared at sign-out, when the Hub refuses or narrows the grant, when
+  the person, Hub or scope differs at hello, on `version-incompatible`, and
+  when the person chooses *Forget this device*, which also stops keeping.
+- **What it allows.** Nothing. A kept row is shown as of the time the Hub
+  last confirmed it, and its merge readiness counts as spent until the Hub
+  has said what changed since; every act still waits for a live feed and
+  the owning service's own checks. A cursor from the device is a position
+  the Hub may refuse like any other: then the page reads a new snapshot and
+  shows the kept rows as old until the new ones are whole.
+- **How it is written.** Only confirmed views, at most every 10 seconds and
+  when the page is hidden: a few changes in one transaction, a whole list in
+  steps of 250 rows under a new generation that its head names last, so a
+  page that ends in the middle leaves the previous list whole. Two pages
+  never write into one generation. A list older than 7 days, past its
+  grant's expiry, from a clock set back, in another format or in a row shape
+  the contract refuses is removed unread.
+- **Where it fails.** Private browsing keeps it for the window only; a full
+  disk, an evicted database or a browser without IndexedDB leaves the page as
+  it was. Safari removes script-written storage of a site not used for 7 days
+  of browsing unless the page is installed on the home screen. The list
+  belongs to the browser profile: two people sharing one profile behind the
+  same gateway would see each other's last list until hello, so they use
+  *Forget this device*.
+
+The Hub keeps changes for a cursor as long as its last 20,000 decisions and
+2,000 changed items reach. On a day of reading in repositories, 2,000 items
+changed within about 8,000 decisions, about 4 hours, so a night away needs a
+new snapshot; a longer window helps only where most rows did not change.
 
 ### 2026-12-21 · One person's several GitHub owners are one hub's scope (v1.14)
 

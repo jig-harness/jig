@@ -82,6 +82,14 @@ export interface RecoveredFeedOptions {
   readonly budgetHealth?: (
     repositoryIds: readonly string[],
   ) => ViewerHealthSummary["sourceBudgetWaits"];
+  /** What is held back from the sources of these repositories, and which of
+   * them are short of facts. Only a Hub that reads sources can say, so an empty
+   * list of sources means that none is short only where holds come with it. */
+  readonly sourceHealth?: (
+    repositoryIds: readonly string[],
+  ) => Required<
+    Pick<ViewerHealthSummary, "hubCircuitBreakers" | "degradedSources">
+  >;
   readonly repoIcons?: (
     repositories: readonly BoundRepository[],
   ) => Readonly<Record<string, string>>;
@@ -167,6 +175,7 @@ export function createRecoveredFeed({
   recoveryEpoch,
   now,
   budgetHealth,
+  sourceHealth,
   repoIcons,
 }: RecoveredFeedOptions) {
   const { visible, rowOf } = workRows({ storage, repositories });
@@ -256,6 +265,9 @@ export function createRecoveredFeed({
     return {
       ...summary,
       ...(sourceBudgetWaits?.length ? { sourceBudgetWaits } : {}),
+      ...(access.capabilities.includes("health.read")
+        ? sourceHealth?.(repositoryIds)
+        : {}),
       quarantineActive: storage.quarantine().active,
       activeHosts: access.visibleHostIds.length,
       hosts: fleet.hosts(access).items,
@@ -270,6 +282,9 @@ export function createRecoveredFeed({
   function build(access: ViewerAccess, query: Query) {
     const nowMs = now();
     const position = storage.feedPosition(nowMs);
+    // Health and the Inbox have no rows, and Health is asked for often.
+    if (!query.views.some((view) => view === "work" || view === "merge"))
+      return { position, rows: [] };
     const found = storage.openWorkItems(within(access, query), MAX_ROWS);
     if (found.total > MAX_ROWS) return undefined;
     const rows = found.items
@@ -419,10 +434,13 @@ export function createRecoveredFeed({
         true,
         allowIcons,
       );
-    // `keep` reads every row itself, so rows that need pages are only counted.
-    const { total } = storage.openWorkItems(within(access, query), 0);
-    if (total > MAX_ROWS) return tooMany();
-    if (total > limit) return undefined;
+    // `keep` reads every row itself. Work shows all that is counted here, so
+    // more than a page of it needs no reading first.
+    if (query.views.includes("work")) {
+      const { total } = storage.openWorkItems(within(access, query), 0);
+      if (total > MAX_ROWS) return tooMany();
+      if (total > limit) return undefined;
+    }
     const built = build(access, query);
     if (!built) return tooMany();
     const { rows, position } = built;

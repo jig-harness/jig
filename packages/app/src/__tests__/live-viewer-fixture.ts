@@ -72,6 +72,7 @@ export function pending(signal: AbortSignal): Promise<Response> {
 export function until(
   viewer: LiveViewer,
   condition: (state: LiveState) => boolean,
+  deadlineMs = 3_000,
 ): Promise<LiveState> {
   const initial = viewer.state;
   if (condition(initial)) return Promise.resolve(initial);
@@ -79,7 +80,7 @@ export function until(
     const timer = setTimeout(() => {
       stop();
       reject(new Error("Relay state did not arrive before the test deadline"));
-    }, 3_000);
+    }, deadlineMs);
     const stop = viewer.subscribe((state) => {
       if (!condition(state)) return;
       clearTimeout(timer);
