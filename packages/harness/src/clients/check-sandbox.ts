@@ -313,6 +313,11 @@ export function initSmokeRepo(scratch: string): Outcome<string> {
   const init = runGit(["init", "-q", "-b", "main"]);
   if (init.status !== 0)
     return refuse("dependency-unavailable", "git init failed for smoke repo");
+  // A commit starts maintenance in the background, which would change the
+  // repository between the digests taken before and after the candidate ran.
+  const quiet = runGit(["config", "maintenance.auto", "false"]);
+  if (quiet.status !== 0)
+    return refuse("dependency-unavailable", "git config failed for smoke repo");
   const add = runGit(["add", "README.md"]);
   if (add.status !== 0)
     return refuse("dependency-unavailable", "git add failed for smoke repo");

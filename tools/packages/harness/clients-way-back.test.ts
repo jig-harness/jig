@@ -18,6 +18,7 @@ import {
   readAttempt,
 } from "../../../packages/harness/src/attempts.ts";
 import { checkCandidate } from "../../../packages/harness/src/clients/check.ts";
+import { initSmokeRepo } from "../../../packages/harness/src/clients/check-sandbox.ts";
 import {
   readClientState,
   switchInstallationTool,
@@ -172,6 +173,41 @@ describe.skipIf(skipsIsolation("client-way-back"))(
         value: { results: [{ status: "updated", version: "1.6.1" }] },
       });
     }, 60_000);
+
+    test("a rollback killed right after the switch stands too", async () => {
+      const at = await host("killed-rollback-host");
+      fx.publishAgy("1.6.1");
+      expect((await at.update()).ok).toBe(true);
+      const before = readClientState(at.home);
+      const target = before.ok && before.value.tools.antigravity?.previous;
+      if (!target) throw new Error("expected a client to go back to");
+      // As above: the run stops at the switch, which is then made without it.
+      await exclusiveInstallLock(async () => {
+        await rollbackClient({ ...at, tool: "antigravity" });
+      }, at.installLockRoot);
+      const switched = await switchInstallationTool(
+        at.place,
+        "antigravity",
+        target,
+        { installLockRoot: at.installLockRoot },
+      );
+      expect(switched.ok).toBe(true);
+      expect(await at.update()).toMatchObject({
+        ok: true,
+        value: { results: [{ status: "skipped-refused", version: "1.6.1" }] },
+      });
+      expect(at.report().activeProgram).toBe(at.own);
+    }, 60_000);
+
+    test("the check's own repository starts no maintenance behind the check's back", () => {
+      const scratch = join(fx.scratch, "smoke-repo");
+      mkdirSync(scratch);
+      const repo = initSmokeRepo(scratch);
+      if (!repo.ok) throw new Error(repo.reason);
+      expect(readFileSync(join(repo.value, ".git", "config"), "utf8")).toMatch(
+        /\[maintenance\]\s+auto = false/,
+      );
+    });
 
     test("a publisher that offers an older version changes nothing", async () => {
       const at = await host("downgrade-host");

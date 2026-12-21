@@ -813,6 +813,17 @@ export async function rollbackClient(
     const verified = verifyRollbackTarget(reconciled, options);
     if (!verified.ok) return verified;
     const target = verified.value;
+    const at = now();
+    const refusedAfter = refusedAfterRollback(reconciled, target, at);
+    // On record before the switch, so that a rollback killed right after it stands.
+    const prepared = writeClientState(
+      options.home,
+      updateStateEntry(stateRead.value, options.tool, {
+        ...reconciled,
+        ...refusedAfter,
+      }),
+    );
+    if (!prepared.ok) return prepared;
     const switched = await switchInstallationTool(
       options.place,
       options.tool,
@@ -831,7 +842,6 @@ export async function rollbackClient(
     );
     if (!switched.ok) return switched;
 
-    const at = now();
     const prevActive = reconciled.active;
     const nextActive: KeptVersion = { ...target, lastActiveAtMs: at };
     const nextToolState: ToolClientState = {
@@ -840,7 +850,7 @@ export async function rollbackClient(
         ? {}
         : { previous: { ...prevActive, lastActiveAtMs: at } }),
       kept: keptWith(reconciled.kept, nextActive),
-      ...refusedAfterRollback(reconciled, target, at),
+      ...refusedAfter,
     };
     const nextState = updateStateEntry(
       stateRead.value,
