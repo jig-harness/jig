@@ -101,12 +101,15 @@ async function attempt<T>(
 ): Promise<Attempt<T>> {
   try {
     if (signal === undefined) return { ok: true, value: await call() };
-    // A stop ends the wait even for a call that never settles.
+    // A stop ends the wait even for a call that never settles. The call comes
+    // first, so one that throws at once leaves no stop promise behind.
+    const called = call();
     const stopped = Promise.withResolvers<never>();
     const onAbort = () => stopped.reject(signal.reason);
     signal.addEventListener("abort", onAbort, { once: true });
+    if (signal.aborted) onAbort();
     try {
-      return { ok: true, value: await Promise.race([call(), stopped.promise]) };
+      return { ok: true, value: await Promise.race([called, stopped.promise]) };
     } finally {
       signal.removeEventListener("abort", onAbort);
     }

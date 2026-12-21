@@ -229,6 +229,31 @@ describe("missing history and denied lookups fail closed (403 authority-unverifi
     );
   });
 
+  test("a read that stops the pass and throws at once leaves no unhandled rejection", async () => {
+    const store = await withHistory([recordText()]);
+    const stop = new AbortController();
+    const throwing = delegate(store, {
+      readRef: () => {
+        stop.abort();
+        throw new Error("the store closed");
+      },
+    });
+    let unhandled = 0;
+    const count = () => {
+      unhandled += 1;
+    };
+    process.on("unhandledRejection", count);
+    try {
+      expect(await service(throwing).verify(REPO, stop.signal)).toMatchObject(
+        refused("stopped"),
+      );
+      await Bun.sleep(5);
+      expect(unhandled).toBe(0);
+    } finally {
+      process.off("unhandledRejection", count);
+    }
+  });
+
   test("a pass of a dozen reads at 500 ms each verifies within its pass deadline", async () => {
     const first = recordText();
     const second = await next(first, {
