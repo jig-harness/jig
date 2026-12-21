@@ -96,6 +96,7 @@ test("Antigravity reaches Google's model hosts, or the ones it is given", () => 
     ok: true,
     value: [
       { host: "cloudcode-pa.googleapis.com", port: 443 },
+      { host: "daily-cloudcode-pa.googleapis.com", port: 443 },
       { host: "oauth2.googleapis.com", port: 443 },
     ],
   });

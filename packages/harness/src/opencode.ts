@@ -59,6 +59,8 @@ const LOOPBACK_RE = /^(?:127\.\d{1,3}\.\d{1,3}\.\d{1,3}|\[::1\])$/;
 const HOST_PORT_RE =
   /^(?<host>[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?):(?<port>[1-9][0-9]{0,4})$/;
 const KEY_FILE_MAX_BYTES = 4096;
+/** A line of an environment file, which may hold another account's sign-in: no key. */
+const VARIABLE_RE = /^[A-Z][A-Z0-9_]*=[^=]/;
 const OPENCODE_LOOK_MS = 10_000;
 const TOKENS = whole(0);
 
@@ -238,7 +240,7 @@ export function readOpencodeKey(
   );
   if (!read.ok) return refuse("credential-revoked", read.problem);
   const key = read.bytes.toString("utf8").split(/\r?\n/, 1)[0]?.trim() ?? "";
-  if (key === "" || /\s|\p{Cc}/u.test(key))
+  if (key === "" || /\s|\p{Cc}/u.test(key) || VARIABLE_RE.test(key))
     return refuse(
       "credential-revoked",
       `${OPENCODE_KEY_FILE_ENV} holds no valid API key on its first line`,

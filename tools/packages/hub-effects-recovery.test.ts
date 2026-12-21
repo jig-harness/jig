@@ -8,7 +8,10 @@ import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
 import type { EffectTry } from "../../packages/dispatcher/src/effects/journal.ts";
-import { MAX_TRIES } from "../../packages/dispatcher/src/effects/ledger.ts";
+import {
+  type Effect,
+  MAX_TRIES,
+} from "../../packages/dispatcher/src/effects/ledger.ts";
 import { EnrollmentFailure } from "../../packages/protocol/src/enrollment-failure.ts";
 import { openAdministration } from "../../packages/hub/src/program/administration-channel.ts";
 import {
@@ -609,7 +612,7 @@ const launchAgain = (on: On) => async () => {
 };
 
 /** Look for the end of the one launch, as the dispatcher does after a start. */
-async function launchStays(on: On, effect: typeof launch | typeof isolated) {
+async function launchStays(on: On, effect: Effect) {
   using ledger = on.open();
   await ledger.recover();
   const { state } = await ledger.perform(on.lease, effect, launchAgain(on));
@@ -713,6 +716,73 @@ test("a worker that could leave the service, or a launch outside one, is held un
     machine.start("boot-2");
     expect(await launchStays(on, effect)).toBe(false);
   }
+});
+
+test("an Antigravity gemini launch settles after a service restart without a reboot", async () => {
+  await using on = await attemptOnHub({ realTime: true });
+  const geminiLaunch = {
+    ...isolated,
+    target: { ...isolated.target, model: "gemini-4-neon-high" },
+  };
+  on.machine.service("run-1");
+  await killAt(on, geminiLaunch, "after sending");
+  await on.host.restart();
+  on.machine.service("run-2");
+  expect(await launchStays(on, geminiLaunch)).toBe(false);
+});
+
+test("an OpenCode provider/model launch settles after a service restart without a reboot", async () => {
+  await using on = await attemptOnHub({ realTime: true });
+  const opencodeLaunch = {
+    ...isolated,
+    target: { ...isolated.target, model: "example-provider/model-1" },
+  };
+  on.machine.service("run-1");
+  await killAt(on, opencodeLaunch, "after sending");
+  await on.host.restart();
+  on.machine.service("run-2");
+  expect(await launchStays(on, opencodeLaunch)).toBe(false);
+});
+
+test("a custom-endpoint Claude model persists isolation at launch rather than inferring it from later config", async () => {
+  await using on = await attemptOnHub({ realTime: true });
+  const customLaunch = {
+    ...isolated,
+    target: { ...isolated.target, model: "custom-model-1" },
+  };
+  on.machine.service("run-1");
+  // Handed over without isolatedModels: later config cannot retroactively mark it isolated.
+  await killAt(on, customLaunch, "after sending");
+  await on.host.restart();
+  on.machine.service("run-2");
+  {
+    using later = on.open({ isolatedModels: new Set(["custom-model-1"]) });
+    await later.recover();
+    const { state } = await later.perform(
+      on.lease,
+      customLaunch,
+      launchAgain(on),
+    );
+    expect(state).toBe("uncertain");
+  }
+
+  // Handed over with isolatedModels: recorded on the journaled place, so recovery
+  // settles on service restart even if the later ledger omits isolatedModels.
+  await using on2 = await attemptOnHub({ realTime: true });
+  on2.machine.service("run-1");
+  {
+    using launcher = on2.open({
+      isolatedModels: new Set(["custom-model-1"]),
+    });
+    const crashing = async () => {
+      on2.destination.send("launch");
+      throw new Error("killed");
+    };
+    await launcher.perform(on2.lease, customLaunch, crashing);
+  }
+  await on2.host.restart();
+  on2.machine.service("run-2");
+  expect(await launchStays(on2, customLaunch)).toBe(false);
 });
 
 for (const arrived of [true, false])
