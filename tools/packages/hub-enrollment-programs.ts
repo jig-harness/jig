@@ -37,6 +37,7 @@ export function enrollmentPrograms(
   preload: readonly string[],
   hub: { instanceId: string; hubUrl: string; hubKeyFingerprint: string },
   repository = "sample/widgets",
+  state = "state",
 ) {
   const command = (program: string, args: string[]) => [
     process.execPath,
@@ -51,7 +52,7 @@ export function enrollmentPrograms(
     label: LABEL,
     scope: { repositories: [repository], queues: ["default"] },
   };
-  const hostArguments = ["--instance", hub.instanceId, "--state", "state"];
+  const hostArguments = ["--instance", hub.instanceId, "--state", state];
 
   async function run(program: string, args: string[], code = 0) {
     const child = Bun.spawn(command(program, args), {
@@ -265,6 +266,6 @@ export function enrollmentPrograms(
     allowViewer,
     walk,
     walkViewer,
-    enrollmentFile: join(cwd, "state", `${hub.instanceId}.json`),
+    enrollmentFile: join(cwd, state, `${hub.instanceId}.json`),
   };
 }
