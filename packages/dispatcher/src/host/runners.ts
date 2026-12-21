@@ -133,9 +133,12 @@ function claudeSignIn(file: string): Env {
     : { [CLAUDE_SIGN_IN]: token };
 }
 
+/** A line of an environment file, such as Claude's own sign-in: no key. */
+const VARIABLE = /^[A-Z][A-Z0-9_]*=[^=]/;
+
 function providerKeySignIn(file: string, baseUrl: string): Env {
   const key = readFileSync(file, "utf8").split(/\r?\n/, 1)[0]?.trim();
-  if (!key) throw new ProgramFailed("It holds no key");
+  if (!key || VARIABLE.test(key)) throw new ProgramFailed("It holds no key");
   return {
     [ANTHROPIC_AUTH_TOKEN]: key,
     [ANTHROPIC_BASE_URL]: baseUrl,

@@ -227,6 +227,16 @@ describe("runner kinds sign-in isolation and skip recovery", () => {
       [CLAUDE_SIGN_IN]: "of-the-unit",
     });
 
+    // Claude's own token never goes to another provider's address.
+    writeFileSync(keyFile, `${CLAUDE_SIGN_IN}=of-its-own\n`);
+    expect(await runners.ready(custom, signal)).toBeUndefined();
+    writeFileSync(keyFile, "provider-secret-key-2==\n");
+    utimesSync(keyFile, 1, 1);
+    expect(await runners.ready(custom, signal)).toMatchObject({
+      ANTHROPIC_AUTH_TOKEN: "provider-secret-key-2==",
+    });
+    writeFileSync(keyFile, "provider-secret-key\n");
+
     // A claude runner without signIn preserves unit ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN + ANTHROPIC_BASE_URL.
     const claudeFile = join(scratch, "claude-sign-in.env");
     writeFileSync(claudeFile, `${CLAUDE_SIGN_IN}=of-its-own\n`);
@@ -374,355 +384,77 @@ describe("runner kinds configuration validation", () => {
     );
   });
 
-  test.each<[string, object, string]>([
-    [
-      "a wrong model on antigravity",
-      {
-        runners: [
-          {
-            ...RUNNER,
-            name: "agy",
-            kind: "antigravity",
-            model: "claude-sonnet-5-5",
-          },
-        ],
-      },
-      "model",
-    ],
-    [
-      "a relative signIn on antigravity",
-      {
-        runners: [
-          {
-            ...RUNNER,
-            name: "agy",
-            kind: "antigravity",
-            model: "gemini-4-neon-high",
-            signIn: "antigravity",
-          },
-        ],
-      },
-      "signIn",
-    ],
-    [
-      "the person's own home as antigravity signIn",
-      {
-        runners: [
-          {
-            ...RUNNER,
-            name: "agy",
-            kind: "antigravity",
-            model: "gemini-4-neon-high",
-            signIn: homedir(),
-          },
-        ],
-      },
-      "signIn",
-    ],
-    [
-      "a baseUrl on antigravity",
-      {
-        runners: [
-          {
-            ...RUNNER,
-            name: "agy",
-            kind: "antigravity",
-            model: "gemini-4-neon-high",
-            baseUrl: "https://provider.example/v1",
-          },
-        ],
-      },
-      "baseUrl",
-    ],
-    [
-      "an unsupported procedure on antigravity",
-      {
-        runners: [
-          {
-            ...RUNNER,
-            name: "agy",
-            kind: "antigravity",
-            model: "gemini-4-neon-high",
-            procedure: "fix-ci",
-          },
-        ],
-      },
-      "procedure",
-    ],
-    [
-      "followup procedure on antigravity in execution-only form",
-      {
-        execution: {
-          model: "gemini-4-neon-high",
-          procedure: "followup",
-          minutes: 30,
-        },
-      },
-      "procedure",
-    ],
-    [
-      "a model without provider on opencode",
-      {
-        runners: [
-          {
-            ...RUNNER,
-            name: "oc",
-            kind: "opencode",
-            model: "claude-sonnet-5-5",
-            baseUrl: "https://provider.example/v1",
-            signIn: "/srv/jig/opencode/key",
-          },
-        ],
-      },
-      "model",
-    ],
-    [
-      "missing baseUrl on opencode",
-      {
-        runners: [
-          {
-            ...RUNNER,
-            name: "oc",
-            kind: "opencode",
-            model: "example-provider/model-1",
-            signIn: "/srv/jig/opencode/key",
-          },
-        ],
-      },
-      "baseUrl",
-    ],
-    [
-      "an http baseUrl on opencode",
-      {
-        runners: [
-          {
-            ...RUNNER,
-            name: "oc",
-            kind: "opencode",
-            model: "example-provider/model-1",
-            baseUrl: "http://provider.example/v1",
-            signIn: "/srv/jig/opencode/key",
-          },
-        ],
-      },
-      "baseUrl",
-    ],
-    [
-      "a baseUrl with query on opencode",
-      {
-        runners: [
-          {
-            ...RUNNER,
-            name: "oc",
-            kind: "opencode",
-            model: "example-provider/model-1",
-            baseUrl: "https://provider.example/v1?x=1",
-            signIn: "/srv/jig/opencode/key",
-          },
-        ],
-      },
-      "baseUrl",
-    ],
-    [
-      "a baseUrl with credentials on opencode",
-      {
-        runners: [
-          {
-            ...RUNNER,
-            name: "oc",
-            kind: "opencode",
-            model: "example-provider/model-1",
-            baseUrl: "https://user:pass@provider.example/v1",
-            signIn: "/srv/jig/opencode/key",
-          },
-        ],
-      },
-      "baseUrl",
-    ],
-    [
-      "missing signIn on opencode",
-      {
-        runners: [
-          {
-            ...RUNNER,
-            name: "oc",
-            kind: "opencode",
-            model: "example-provider/model-1",
-            baseUrl: "https://provider.example/v1",
-          },
-        ],
-      },
-      "signIn",
-    ],
-    [
-      "relative signIn on opencode",
-      {
-        runners: [
-          {
-            ...RUNNER,
-            name: "oc",
-            kind: "opencode",
-            model: "example-provider/model-1",
-            baseUrl: "https://provider.example/v1",
-            signIn: "opencode/key",
-          },
-        ],
-      },
-      "signIn",
-    ],
-    [
-      "an http baseUrl on claude",
-      {
-        runners: [
-          {
-            ...RUNNER,
-            model: "vendor/model-v1",
-            baseUrl: "http://provider.example/anthropic",
-            signIn: "/srv/jig/provider/key",
-          },
-        ],
-      },
-      "baseUrl",
-    ],
-    [
-      "a baseUrl without signIn on claude",
-      {
-        runners: [
-          {
-            ...RUNNER,
-            model: "vendor/model-v1",
-            baseUrl: "https://provider.example/anthropic",
-          },
-        ],
-      },
-      "signIn",
-    ],
-    [
-      "a relative signIn with baseUrl on claude",
-      {
-        runners: [
-          {
-            ...RUNNER,
-            model: "vendor/model-v1",
-            baseUrl: "https://provider.example/anthropic",
-            signIn: "provider/key",
-          },
-        ],
-      },
-      "signIn",
-    ],
-    [
-      "an invalid model with baseUrl on claude",
-      {
-        runners: [
-          {
-            ...RUNNER,
-            model: "--bad-flag",
-            baseUrl: "https://provider.example/anthropic",
-            signIn: "/srv/jig/provider/key",
-          },
-        ],
-      },
-      "model",
-    ],
-    [
-      "a non-Claude model without baseUrl on claude",
-      {
-        runners: [{ ...RUNNER, model: "vendor/model-v1" }],
-      },
-      "model",
-    ],
-    [
-      "a loopback baseUrl on claude",
-      {
-        runners: [
-          {
-            ...RUNNER,
-            model: "vendor/model-v1",
-            baseUrl: "https://127.0.0.1/anthropic",
-            signIn: "/srv/jig/provider/key",
-          },
-        ],
-      },
-      "baseUrl",
-    ],
-    [
-      "localhost baseUrl on opencode",
-      {
-        runners: [
-          {
-            ...RUNNER,
-            name: "oc",
-            kind: "opencode",
-            model: "example-provider/model-1",
-            baseUrl: "https://localhost/v1",
-            signIn: "/srv/jig/opencode/key",
-          },
-        ],
-      },
-      "baseUrl",
-    ],
-    [
-      "a metadata-service baseUrl on opencode",
-      {
-        runners: [
-          {
-            ...RUNNER,
-            name: "oc",
-            kind: "opencode",
-            model: "example-provider/model-1",
-            baseUrl: "https://169.254.169.254/latest",
-            signIn: "/srv/jig/opencode/key",
-          },
-        ],
-      },
-      "baseUrl",
-    ],
-    [
-      "a private IPv4 baseUrl on claude",
-      {
-        runners: [
-          {
-            ...RUNNER,
-            model: "vendor/model-v1",
-            baseUrl: "https://10.0.0.1/anthropic",
-            signIn: "/srv/jig/provider/key",
-          },
-        ],
-      },
-      "baseUrl",
-    ],
-    [
-      "an IPv6 loopback baseUrl on claude",
-      {
-        runners: [
-          {
-            ...RUNNER,
-            model: "vendor/model-v1",
-            baseUrl: "https://[::1]/anthropic",
-            signIn: "/srv/jig/provider/key",
-          },
-        ],
-      },
-      "baseUrl",
-    ],
-    [
-      "an IPv6 link-local baseUrl on claude",
-      {
-        runners: [
-          {
-            ...RUNNER,
-            model: "vendor/model-v1",
-            baseUrl: "https://[fe90::1]/anthropic",
-            signIn: "/srv/jig/provider/key",
-          },
-        ],
-      },
-      "baseUrl",
-    ],
-  ])("refuses %s naming the setting", (_what, edit, setting) => {
-    expect(() => parseHostConfig({ ...BASE_CONFIG, ...edit })).toThrow(
-      new RegExp(`\\b${setting}\\b`, "i"),
+  const antigravity: Runner = {
+    ...RUNNER,
+    kind: "antigravity",
+    model: "gemini-4-neon-high",
+    signIn: "/srv/jig/antigravity",
+  };
+  const opencode: Runner = {
+    ...RUNNER,
+    kind: "opencode",
+    model: "example-provider/model-1",
+    baseUrl: "https://provider.example/v1",
+    signIn: "/srv/jig/opencode/key",
+  };
+  const provider: Runner = {
+    ...RUNNER,
+    model: "vendor/model-v1",
+    baseUrl: "https://provider.example/anthropic",
+    signIn: "/srv/jig/provider/key",
+  };
+  const home = homedir();
+  const parse = (edit: object) => () =>
+    parseHostConfig({ ...BASE_CONFIG, ...edit });
+
+  test("reads the runners that the refused ones below differ from", () => {
+    const { runners } = parse({
+      runners: [antigravity, opencode, provider].map((runner, at) => ({
+        ...runner,
+        name: `runner-${at}`,
+      })),
+    })();
+    expect(runners).toHaveLength(3);
+  });
+
+  type Edit = Readonly<Record<string, unknown>>;
+  test.each<[string, Runner, Edit, string]>([
+    ["wrong", antigravity, { model: "claude-sonnet-5-5" }, "model"],
+    ["relative", antigravity, { signIn: "antigravity" }, "signIn"],
+    ["missing", antigravity, { signIn: undefined }, "signIn"],
+    ["person's own", antigravity, { signIn: home }, "signIn"],
+    ["person's own", antigravity, { signIn: `${home}/.` }, "signIn"],
+    ["person's own", antigravity, { signIn: `/${home}` }, "signIn"],
+    ["foreign", antigravity, { baseUrl: opencode.baseUrl }, "baseUrl"],
+    ["unsupported", antigravity, { procedure: "fix-ci" }, "procedure"],
+    ["wrong", opencode, { model: "claude-sonnet-5-5" }, "model"],
+    ["missing", opencode, { signIn: undefined }, "signIn"],
+    ["relative", opencode, { signIn: "opencode/key" }, "signIn"],
+    ["missing", opencode, { baseUrl: undefined }, "baseUrl"],
+    ["http", opencode, { baseUrl: "http://provider.example/v1" }, "baseUrl"],
+    ["query", opencode, { baseUrl: `${opencode.baseUrl}?x=1` }, "baseUrl"],
+    ["credentials", opencode, { baseUrl: "https://u:p@x.example" }, "baseUrl"],
+    ["local", opencode, { baseUrl: "https://localhost/v1" }, "baseUrl"],
+    ["metadata", opencode, { baseUrl: "https://169.254.169.254" }, "baseUrl"],
+    ["invalid", provider, { model: "--bad-flag" }, "model"],
+    ["provider's own", RUNNER, { model: "vendor/model-v1" }, "model"],
+    ["missing", provider, { signIn: undefined }, "signIn"],
+    ["relative", provider, { signIn: "provider/key" }, "signIn"],
+    ["http", provider, { baseUrl: "http://provider.example" }, "baseUrl"],
+    ["loopback", provider, { baseUrl: "https://127.0.0.1/a" }, "baseUrl"],
+    ["private", provider, { baseUrl: "https://10.0.0.1/a" }, "baseUrl"],
+    ["loopback", provider, { baseUrl: "https://[::1]/a" }, "baseUrl"],
+    ["link-local", provider, { baseUrl: "https://[fe90::1]/a" }, "baseUrl"],
+  ])("refuses a %s setting (case %#)", (_what, runner, edit, setting) => {
+    expect(parse({ runners: [{ ...runner, ...edit }] })).toThrow(
+      new RegExp(`"${setting}"`),
     );
+  });
+
+  test("refuses a followup procedure on antigravity in execution-only form", () => {
+    const execution = { ...EXECUTION, model: antigravity.model };
+    expect(
+      parse({ execution: { ...execution, procedure: "followup" } }),
+    ).toThrow('"procedure"');
   });
 });
