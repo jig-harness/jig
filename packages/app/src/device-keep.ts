@@ -11,6 +11,22 @@ export function keepsView(storage: Flags): boolean {
   return storage.getItem(KEEP_KEY) !== "off";
 }
 
+/** Removes the kept list; where the browser would not, this device keeps and
+ * shows none from now on, so nobody after the person sees it. */
+export async function forgetOrRefuse(
+  storage: Flags,
+  forget: () => Promise<void>,
+): Promise<boolean> {
+  try {
+    await forget();
+    return true;
+  } catch (error) {
+    void error;
+    storage.setItem(KEEP_KEY, "off");
+    return false;
+  }
+}
+
 /** The Account page's panel for what this device keeps. */
 export class DeviceKeep {
   readonly root = h("section", "account-panel");
@@ -46,8 +62,9 @@ export class DeviceKeep {
   async #toggle(keeps: boolean): Promise<void> {
     if (keeps) {
       this.#storage.setItem(KEEP_KEY, "off");
-      await this.#forget();
-      this.#said = "Forgotten. This device keeps no list now.";
+      this.#said = (await forgetOrRefuse(this.#storage, this.#forget))
+        ? "Forgotten. This device keeps no list now."
+        : "The browser did not remove the list. This device shows it no more; clearing this site's data in the browser's settings removes it.";
     } else {
       this.#storage.removeItem(KEEP_KEY);
       this.#said = "";

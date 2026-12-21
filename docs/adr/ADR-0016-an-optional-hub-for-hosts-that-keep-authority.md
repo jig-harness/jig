@@ -485,8 +485,10 @@ shows it at once and asks the Hub only for what changed since.
   grant's expiry, from a clock set back, in another format or in a row shape
   the contract refuses is removed unread.
 - **Where it fails.** Private browsing keeps it for the window only; a full
-  disk, an evicted database or a browser without IndexedDB leaves the page as
-  it was. Safari removes script-written storage of a site not used for 7 days
+  disk, an evicted database or a browser without IndexedDB or without
+  [Web Locks](https://developer.mozilla.org/en-US/docs/Web/API/Web_Locks_API)
+  leaves the page as it was. A list the browser will not remove is never
+  shown again: the device stops keeping. Safari removes script-written storage of a site not used for 7 days
   of browsing unless the page is installed on the home screen. The list
   belongs to the browser profile: two people sharing one profile behind the
   same gateway would see each other's last list until hello, so they use

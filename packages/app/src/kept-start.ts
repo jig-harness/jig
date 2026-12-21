@@ -59,6 +59,8 @@ export class KeptStart {
   #shown: ReadonlyMap<string, ViewerRowUpdate> | undefined;
   /** The person signed out here: nothing more is kept on the device. */
   #leaving = false;
+  /** Counts forgets, so a read begun before one shows nothing. */
+  #forgets = 0;
 
   constructor(keep?: ViewKeep) {
     this.#keep = keep;
@@ -78,12 +80,13 @@ export class KeptStart {
 
   /** The kept list, read once and waited for a short while at most. */
   load(): Promise<KeptView | undefined> {
+    const forgets = this.#forgets;
     this.#loading ??= Promise.race([
       this.#keep?.load().catch(() => undefined),
       new Promise<undefined>((resolve) =>
         setTimeout(() => resolve(undefined), RESTORE_MS),
       ),
-    ]);
+    ]).then((kept) => (forgets === this.#forgets ? kept : undefined));
     return this.#loading;
   }
 
@@ -160,14 +163,21 @@ export class KeptStart {
 
   /** Forgets the kept rows here, and on the device when `drop`. */
   forget(drop: boolean): void {
-    this.replaced();
-    if (drop) void this.#keep?.clear();
+    this.#forgotten();
+    if (drop) void this.#keep?.clear().catch(() => undefined);
   }
 
   /** Removes the list kept on this device. After a sign-out (`leaving`) this
    * page keeps none again. */
   forgetDevice(leaving: boolean): Promise<void> {
     this.#leaving ||= leaving;
+    this.#forgotten();
     return this.#keep?.clear() ?? Promise.resolve();
+  }
+
+  #forgotten(): void {
+    this.replaced();
+    this.#forgets += 1;
+    this.#loading = Promise.resolve(undefined);
   }
 }

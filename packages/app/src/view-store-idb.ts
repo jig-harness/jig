@@ -50,7 +50,8 @@ export function indexedRecords(
   factory: IDBFactory | undefined = globalThis.indexedDB,
   locks: LockManager | undefined = globalThis.navigator?.locks,
 ): KeptRecords | undefined {
-  if (!factory) return undefined;
+  // Without a lock across tabs, two could write at once: keep nothing.
+  if (!factory || !locks) return undefined;
   let opened: Promise<IDBDatabase> | undefined;
   const db = () => {
     opened ??= openDatabase(factory);
@@ -122,7 +123,6 @@ export function indexedRecords(
         tx.objectStore(HEADS).clear();
         tx.objectStore(ROWS).clear();
       }),
-    exclusive: (task) =>
-      locks ? locks.request(`${DB_NAME}-write`, task) : task(),
+    exclusive: (task) => locks.request(`${DB_NAME}-write`, task),
   };
 }

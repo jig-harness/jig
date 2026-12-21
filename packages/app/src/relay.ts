@@ -4,7 +4,7 @@ import { Activity } from "./activity.ts";
 import { CommandTokens } from "./command-tokens.ts";
 import { CredentialVault } from "./credential-vault.ts";
 import { CredentialsView } from "./credentials-view.ts";
-import { DeviceKeep, keepsView } from "./device-keep.ts";
+import { DeviceKeep, forgetOrRefuse, keepsView } from "./device-keep.ts";
 import { isPhone, PHONE_QUERY } from "./device.ts";
 import { h, link, timestamp } from "./dom.ts";
 import { EpicView } from "./epic-view.ts";
@@ -135,7 +135,7 @@ function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
   let push: PushSettings | undefined;
   const endDevice = async () => {
     // Signing out leaves no list of this person's work on the device.
-    await viewer.forgetDevice(true);
+    await forgetOrRefuse(storage, () => viewer.forgetDevice(true));
     const ended = await endDevicePush(viewer);
     await push?.recheck();
     return ended;

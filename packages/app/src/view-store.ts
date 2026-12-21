@@ -319,7 +319,7 @@ export class ViewStore {
       const read = await records.read();
       if (!read) return undefined;
       const kept = keptView(read.head, read.rows, this.#now());
-      if (!kept) await this.clear();
+      if (!kept) await this.clear().catch(() => undefined);
       return kept;
     } catch (error) {
       void error;
@@ -351,7 +351,8 @@ export class ViewStore {
     return this.#queue;
   }
 
-  /** Removes the kept list, after any write already under way. */
+  /** Removes the kept list, after any write already under way. Fails when the
+   * browser would not remove it. */
   clear(): Promise<void> {
     clearTimeout(this.#timer);
     this.#timer = undefined;
@@ -359,10 +360,11 @@ export class ViewStore {
     this.#written = undefined;
     const records = this.#records;
     if (!records) return Promise.resolve();
-    this.#queue = this.#queue.then(() =>
-      records.exclusive(() => records.clear()).catch(() => undefined),
+    const cleared = this.#queue.then(() =>
+      records.exclusive(() => records.clear()),
     );
-    return this.#queue;
+    this.#queue = cleared.catch(() => undefined);
+    return cleared;
   }
 
   async #write(kept: KeptView): Promise<void> {

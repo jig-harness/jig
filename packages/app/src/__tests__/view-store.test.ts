@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import type { ViewerRowUpdate } from "@jig/protocol/contract";
+import { forgetOrRefuse, keepsView } from "../device-keep.ts";
 import {
   type KeptHead,
   type KeptRecords,
@@ -313,4 +314,28 @@ test("a write the disk refuses leaves the page working without a kept list", asy
   await page.flush();
   expect(db.head).toBeUndefined();
   expect(db.steps.at(-1)).toBe("clear");
+});
+
+test("a list the browser will not remove is shown no more", async () => {
+  const db = memoryRecords();
+  const flags = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => flags.get(key) ?? null,
+    setItem: (key: string, value: string) => void flags.set(key, value),
+    removeItem: (key: string) => void flags.delete(key),
+  };
+  const page = new ViewStore(db.records, {
+    allowed: () => keepsView(storage),
+    writeMs: 60_000,
+    now: () => NOW,
+  });
+  page.keep(keptOf(viewOf(rowsOf(2))));
+  await page.flush();
+  db.records.clear = () => Promise.reject(new Error("UnknownError"));
+  expect(await forgetOrRefuse(storage, () => page.clear())).toBe(false);
+  expect(db.head).toBeDefined();
+  expect(await page.load()).toBeUndefined();
+  page.keep(keptOf(viewOf(rowsOf(2), "feed-next")));
+  await page.flush();
+  expect(db.head?.cursor).toBe("feed-start");
 });

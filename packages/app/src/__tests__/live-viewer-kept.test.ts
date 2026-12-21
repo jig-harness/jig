@@ -319,7 +319,36 @@ test("after a sign-out the page keeps nothing more on the device", async () => {
     await viewer.forgetDevice(true);
     viewer.setActive(true);
     await until(viewer, (state) => state.phase === "live");
-    expect(calls).toEqual(["clear", "load"]);
+    expect(calls).toEqual(["clear"]);
+  } finally {
+    viewer.dispose();
+  }
+});
+
+test("a kept list still being read at a sign-out never shows", async () => {
+  let read: (kept: KeptView) => void = () => undefined;
+  const keep: ViewKeep = {
+    load: () => new Promise<KeptView>((resolve) => (read = resolve)),
+    keep: () => undefined,
+    flush: () => Promise.resolve(),
+    clear: () => Promise.resolve(),
+  };
+  const viewer = new LiveViewer(
+    fixture((message, signal) => {
+      if (message.kind === "viewer.hello") return pending(signal);
+      throw new Error("Unexpected read");
+    }),
+    undefined,
+    keep,
+  );
+  const shown: number[] = [];
+  viewer.subscribe(({ view }) => shown.push(view?.rows.size ?? 0));
+  try {
+    viewer.setActive(true);
+    await viewer.forgetDevice(true);
+    read(keptList());
+    await Bun.sleep(0);
+    expect(Math.max(...shown)).toBe(0);
   } finally {
     viewer.dispose();
   }
