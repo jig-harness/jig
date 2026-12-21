@@ -2,6 +2,7 @@
 // the remote: fetching a branch, and creating one or moving it on. It reads
 // no git configuration and runs no hook of this account or of an agent.
 import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -21,6 +22,8 @@ export const MOVED =
 /** And once there is another commit to merge. */
 export const BASE_MOVED =
   "The base branch moved while the round resolved its conflict";
+export const BASE_REWRITTEN =
+  "The base branch no longer contains the round's recorded base commit";
 /** The lines by which Git marks a conflict in a file, at each of these widths. */
 const markerOf = (widths: Iterable<number>) =>
   `^(${[...widths].map((n) => `<{${n}}|[|]{${n}}|={${n}}|>{${n}}`).join("|")})([[:space:]]|$)`;
@@ -357,6 +360,31 @@ export function gitRepository(
           "person",
           "The base branch does not contain the commit the attempt started from",
         );
+    },
+
+    /** Fetch a private snapshot so another round cannot change its policy ref. */
+    async roundBaseTip(branch: string, ancestor: string) {
+      const ref = `refs/jig/round/${randomUUID()}`;
+      try {
+        const fetched = await remote([
+          "fetch",
+          "--quiet",
+          "--no-tags",
+          "--no-write-fetch-head",
+          url,
+          `+refs/heads/${branch}:${ref}`,
+        ]);
+        if (fetched.code !== 0)
+          throw new Unanswered("The base branch could not be fetched");
+        const tip = await done(["rev-parse", ref]);
+        if (
+          (await git(["merge-base", "--is-ancestor", ancestor, tip])).code !== 0
+        )
+          throw new PublicationProblem("failed", BASE_REWRITTEN);
+        return tip;
+      } finally {
+        await done(["update-ref", "-d", ref]);
+      }
     },
 
     /** Whether the fetched base branch has undone a commit: by a later one that

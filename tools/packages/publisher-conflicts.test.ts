@@ -249,7 +249,7 @@ test.each([
       remote.git("push", "--quiet", "origin", "main:refs/heads/release");
       forge.pulls = forge.pulls.map((pull) => ({ ...pull, base: "release" }));
     },
-    "The pull request no longer uses the recorded base and head branches",
+    "The pull request was retargeted to a different base branch",
   ],
   [
     "its commit has another second parent",

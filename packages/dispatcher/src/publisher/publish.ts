@@ -19,11 +19,7 @@ import type {
   ThreadTarget,
 } from "./effects.ts";
 import { attemptBranch } from "@jig/protocol/attempt-branch";
-import {
-  previewOf,
-  protectedPaths,
-  requireUnguarded,
-} from "./dashboard-preview.ts";
+import { previewOf, protectedPaths } from "./dashboard-preview.ts";
 import {
   makeWrite,
   prepareFollowup,
@@ -39,9 +35,10 @@ import {
   comparisonMoved,
   prepareRound,
   requireRoundComparison,
+  RoundProtectionChanged,
   roundWriteRefusal,
 } from "./prepare-round.ts";
-import { PublicationProblem, Unanswered } from "./problem.ts";
+import { PublicationProblem } from "./problem.ts";
 import {
   digestOf,
   patchDigestOf,
@@ -64,7 +61,8 @@ import {
 } from "./publications.ts";
 import { type PublisherSettings, tokenUse } from "./settings.ts";
 import { githubThreads, type ThreadPlace, type Written } from "./threads.ts";
-import { pushEffect, savedApproval } from "./recovery.ts";
+import { savedApproval } from "./recovery.ts";
+import { checkRoundBase, observePush, pushPrepared } from "./push.ts";
 import {
   ApprovalEnded,
   type Cause,
@@ -278,32 +276,13 @@ export function createPublisher(options: PublisherOptions) {
   }
 
   /** Whether the owner approves it first: a pickup only for a protected file. */
-  const asks = ({ protectedFiles: some }: Prepared) =>
-    settings.approval && (some === undefined || some.length > 0);
+  const asks = ({ protectedFiles: some, round }: Prepared) =>
+    round?.protectionChanged === true ||
+    (settings.approval &&
+      (round !== undefined || some === undefined || some.length > 0));
 
-  /** What the remote shows of the push, if it shows that it happened. Somebody
-   * may have pushed on top of it since. */
-  async function pushed({
-    repo,
-    branch,
-    baseSha,
-    commit,
-  }: Prepared): Promise<AppliedProof | undefined> {
-    const { git } = places(repo);
-    const head = await git.head(branch);
-    const isThere =
-      head === commit ||
-      (head !== undefined &&
-        head !== baseSha &&
-        (await git.contains(branch, head, commit)));
-    return isThere
-      ? {
-          kind: "git-push-applied",
-          observedCommitSha: commit,
-          observedAtMs: now(),
-        }
-      : undefined;
-  }
+  const pushed = (prepared: Prepared) =>
+    observePush(places(prepared.repo).git, prepared, now);
 
   const openedAs = ({ number, pullRequest }: ShownPull): AppliedProof => ({
     kind: "forge-write-applied",
@@ -376,125 +355,18 @@ export function createPublisher(options: PublisherOptions) {
     }
   }
 
-  /** Refuse the push of a conflict round unless it is one merge of exactly the
-   * two commits that the round was offered for. */
-  async function requireMerge({ repo, commit, baseSha, round }: Prepared) {
-    if (!round?.merges) return;
-    const parents = await places(repo).git.parents(commit);
-    if (parents.join() !== [baseSha, round.merges].join())
-      throw new PublicationProblem(
-        "failed",
-        "The commit does not merge the base branch into the pull request",
-      );
-  }
-
-  /** Whether the push is there already. Before it is sent, a conflict round
-   * ends here once the base moved on from the commit it merges. */
-  async function pushedOrDue(prepared: Prepared) {
-    const proof = await pushed(prepared);
-    const { repo, baseBranch, round } = prepared;
-    if (proof || !round?.merges) return proof;
-    if ((await places(repo).git.head(baseBranch)) !== round.merges)
-      throw new PublicationProblem("failed", BASE_MOVED);
-    return undefined;
-  }
-
-  async function checkRoundBase(
-    { claim }: Pick<ResumeRequest, "claim">,
-    prepared: Prepared,
-  ) {
-    const { repo, branch, round } = prepared;
-    if (round && (round.merges || claim.baseBranch !== undefined))
-      await places(repo).forge.requireBase(
-        round.prNumber,
-        branch,
-        prepared.baseBranch,
-      );
-  }
-
-  async function checkApprovedBase(
-    { claim }: Pick<ResumeRequest, "claim">,
-    prepared: Prepared,
-  ) {
-    const { git, forge } = places(prepared.repo);
-    const currentDefault = await forge.defaultBranch();
-    if (
-      prepared.branch === currentDefault ||
-      (claim.baseBranch === undefined && currentDefault !== prepared.baseBranch)
-    )
-      throw person(
-        "The default branch changed after the proposal was prepared",
-      );
-    await git.prepare(prepared.baseBranch, prepared.baseSha);
-    const config = await git.publicationPolicy();
-    if (
-      previewOf(prepared, config, prepared.preview?.diff)?.digest !==
-      prepared.preview?.digest
-    )
-      throw person(
-        "The protected files changed after the proposal was prepared",
-      );
-  }
-
-  async function push(
+  const push = (
     work: Work,
     prepared: Prepared,
     patchDigest: string,
-    publicationDecisionId?: string,
-  ) {
-    const { request } = work;
-    const { repo, branch, commit, baseSha, round } = prepared;
-    const { git } = places(repo);
-    const from = round ? baseSha : null;
-    let isSent = false;
-    await requireMerge(prepared);
-    await carryOut(
-      work,
-      pushEffect(request.claim, prepared, patchDigest, publicationDecisionId),
-      `Pushing ${branch}`,
-      async () => {
-        const applied = await (isSent
-          ? pushed(prepared)
-          : pushedOrDue(prepared));
-        if (applied) return applied;
-        if (round) {
-          if (publicationDecisionId)
-            await requireRoundComparison(prepared, baseSha, places(repo));
-          else await checkRoundBase(request, prepared);
-        } else if (publicationDecisionId)
-          await checkApprovedBase(request, prepared);
-        return undefined;
-      },
-      async () => {
-        const reason =
-          round &&
-          publicationDecisionId &&
-          (await roundWriteRefusal(prepared, baseSha, places(repo)));
-        if (reason)
-          return {
-            refused: { kind: "git-lease-rejected", reason, refusedAtMs: now() },
-          };
-        isSent = true;
-        const result = await git.push(branch, from, commit);
-        // Git sends a push again when the connection ends before the answer.
-        // The second one is refused, because the first moved the branch.
-        const proof = await pushed(prepared);
-        if (proof) return { applied: proof };
-        if (result.kind === "refused")
-          return {
-            refused: {
-              kind: "git-lease-rejected",
-              refusedAtMs: now(),
-              reason: result.reason || "The remote rejected the branch",
-            },
-          };
-        throw new Unanswered("The pushed branch is not there");
-      },
-      !round && settings.approval && !asks(prepared)
-        ? () => requireUnguarded(git, prepared)
-        : undefined,
-    );
-  }
+    decision?: string,
+  ) =>
+    pushPrepared(work, prepared, patchDigest, {
+      ...places(prepared.repo),
+      now,
+      checkUnguarded: settings.approval && !asks(prepared),
+      decision,
+    });
 
   async function openPull(work: Work, prepared: Prepared, recovering = false) {
     const { request } = work;
@@ -596,22 +468,27 @@ export function createPublisher(options: PublisherOptions) {
         action === "reply-thread" ? "Replying to a thread" : "Resolving it",
         async () => {
           const applied = await seen();
-          if (!applied) {
-            if (publicationDecisionId)
-              await requireRoundComparison(
-                prepared,
-                prepared.commit,
-                places(repo),
-              );
-            else await checkRoundBase(work.request, prepared);
-          }
+          if (applied) return;
+          if (prepared.round?.comparisonBaseSha || publicationDecisionId)
+            await requireRoundComparison(
+              prepared,
+              prepared.commit,
+              places(repo),
+            );
+          else
+            await checkRoundBase(
+              work.request.claim,
+              prepared,
+              places(repo).forge,
+            );
         },
         async () => {
           const before = await seen();
           if (before) return { applied: before };
-          const reason = publicationDecisionId
-            ? await roundWriteRefusal(prepared, prepared.commit, places(repo))
-            : undefined;
+          const reason =
+            prepared.round?.comparisonBaseSha || publicationDecisionId
+              ? await roundWriteRefusal(prepared, prepared.commit, places(repo))
+              : undefined;
           const written = reason ? { refused: reason } : await write();
           return "id" in written
             ? { applied: wroteAs(written.id) }
@@ -693,10 +570,9 @@ export function createPublisher(options: PublisherOptions) {
         if (!(error instanceof PublicationProblem)) throw error;
         const { git } = places(prepared.repo);
         const head = await work.pause.answered(() => git.head(prepared.branch));
-        throw new PublicationProblem(
-          "failed",
-          head === prepared.baseSha ? error.message : BRANCH_MOVED,
-        );
+        throw head === prepared.baseSha
+          ? error
+          : new PublicationProblem("failed", BRANCH_MOVED);
       }
     await answerThreads(work, prepared, round, decision);
     return { state: "published", pullRequest: round.prNumber };
@@ -810,7 +686,12 @@ export function createPublisher(options: PublisherOptions) {
     previousDecision?: string,
   ) {
     const { id, preview } = prepared;
-    const cause = { for: "approval", reason: `approve ${id}` } as const;
+    const cause = {
+      for: "approval",
+      reason: prepared.round?.protectionChanged
+        ? `The base branch now protects a changed file. Approve ${id}`
+        : `approve ${id}`,
+    } as const;
     while (asks(prepared) && !publication.approved(id)) {
       const decision =
         settings.dashboardApproval &&
@@ -864,6 +745,38 @@ export function createPublisher(options: PublisherOptions) {
     }
   }
 
+  async function carryRound(
+    work: Work,
+    request: PublishRequest,
+    prepared: Prepared,
+    round: PreparedRound,
+  ) {
+    for (;;) {
+      await propose(request, work.pause, prepared);
+      try {
+        return await afterApproval(work, prepared, (decision) =>
+          publishRound(work, prepared, round, decision),
+        );
+      } catch (error) {
+        if (!(error instanceof RoundProtectionChanged)) throw error;
+        // The check runs before handover. The same commit can be approved
+        // locally under a new ID, even if the Hub already admitted the old push.
+        const {
+          id: _id,
+          version: _version,
+          preview: _preview,
+          ...content
+        } = prepared;
+        round = { ...round, protectionChanged: true };
+        prepared = work.publication.prepare({
+          ...content,
+          round,
+          protectedFiles: error.paths,
+        });
+      }
+    }
+  }
+
   async function carry(work: Work, request: PublishRequest): Promise<Ended> {
     const { publication, pause } = work;
     return outcome(async () => {
@@ -874,12 +787,9 @@ export function createPublisher(options: PublisherOptions) {
         throw person("The publication's destination is no longer configured");
       if (prepared.patchDigest !== patchDigestOf(request.proposal))
         throw person("The attempt already proposed another patch");
-      await propose(request, pause, prepared);
       const { round, followup, patchDigest } = prepared;
-      if (round)
-        return await afterApproval(work, prepared, (decision) =>
-          publishRound(work, prepared, round, decision),
-        );
+      if (round) return await carryRound(work, request, prepared, round);
+      await propose(request, pause, prepared);
       if (followup) {
         await approved(work, prepared);
         return await publishFollowup(work, prepared, followup);
@@ -1037,6 +947,29 @@ export function createPublisher(options: PublisherOptions) {
       }
     },
     resume,
+
+    /** A conflict worker may only start from the exact tip it will merge. */
+    async refuseStaleConflict(
+      request: Pick<PublishRequest, "claim" | "signal">,
+    ) {
+      const { claim } = request;
+      const merges = claim.round?.merges;
+      if (!merges) return undefined;
+      const { forge, git } = places(claim.repo);
+      const stale = await pauses(request, publications.of(instanceId, claim))
+        .answered(
+          async () =>
+            (await git.head(
+              claim.baseBranch ?? (await forge.defaultBranch()),
+            )) !== merges,
+        )
+        .catch((error: unknown) => {
+          if (error instanceof Interrupted) return false;
+          throw error;
+        });
+      if (!stale) return undefined;
+      return finish(request, () => ({ state: "failed", reason: BASE_MOVED }));
+    },
 
     /** Close an attempt at the hub that has nothing to publish. */
     fail: (request: Pick<PublishRequest, "claim" | "signal">, reason: string) =>

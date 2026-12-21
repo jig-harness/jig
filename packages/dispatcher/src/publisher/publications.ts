@@ -32,6 +32,8 @@ export interface PreparedReply {
 
 /** What a repair round changes instead of opening a pull request. */
 export interface PreparedRound {
+  readonly comparisonBaseSha?: string;
+  readonly protectionChanged?: true;
   readonly prNumber: number;
   readonly replies: readonly PreparedReply[];
   /** The second parent that the commit must have. */

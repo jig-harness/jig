@@ -51,6 +51,7 @@ export function openReview({
   };
   const state = {
     baseBranch,
+    recordedBase: undefined as string | undefined,
     state: "OPEN",
     /** What happens after a reply is there and before the forge says so. */
     afterReply: (() => undefined) as () => Promise<void> | void,
@@ -107,7 +108,7 @@ export function openReview({
     /** What the Hub's reader gets for the pull request. */
     read() {
       const oid = head();
-      const baseOid = base();
+      const baseOid = state.recordedBase ?? base();
       const isConflicting = conflicts();
       const conclusion = checks.get(oid) ?? "PENDING";
       const isPending = conclusion === "PENDING";

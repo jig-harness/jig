@@ -10,6 +10,7 @@ import { openEffectJournal } from "../effects/journal.ts";
 import { effectLedger } from "../effects/ledger.ts";
 import { publisherMergeCycle } from "../publisher/merge-send.ts";
 import { createPublisher } from "../publisher/publish.ts";
+import type { PublicationClaim } from "../publisher/proposal.ts";
 import { publisherDirectory } from "../publisher/publications.ts";
 import { hubResults } from "../publisher/results.ts";
 import { readSettings, storedToken } from "../publisher/settings.ts";
@@ -30,6 +31,7 @@ type Effects = Pick<
   | "ledger"
   | "finish"
   | "refuses"
+  | "refuseStaleConflict"
   | "over"
   | "mergeTick"
   | "mergePrivatePaths"
@@ -37,7 +39,7 @@ type Effects = Pick<
 > & { readonly resume: ResumePublication };
 
 /** What the publisher needs to know of a claim. */
-function claimOf({ offer, grant }: Held) {
+function claimOf({ offer, grant }: Held): PublicationClaim | undefined {
   const { target } = offer;
   const { workId, attempt, leaseId, evidenceRevision, authorityGeneration } =
     grant;
@@ -189,6 +191,18 @@ export function hostEffects(
       };
     },
     ledger: { ...ledger, recover },
+    async refuseStaleConflict(offer, grant, signal) {
+      const claim = claimOf({ offer, grant });
+      if (!claim?.round?.merges) return false;
+      const ended = await publisher.refuseStaleConflict({ claim, signal });
+      if (!ended) return false;
+      log("finished", {
+        workId: claim.workId,
+        attempt: claim.attempt,
+        ...ended,
+      });
+      return true;
+    },
     refuses: ({ repo }) =>
       settings.repositories.includes(repo)
         ? undefined

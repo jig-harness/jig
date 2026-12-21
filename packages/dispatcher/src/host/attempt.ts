@@ -153,6 +153,11 @@ export interface HostPorts {
   readonly refuses?: (offer: Offer) => string | undefined;
   /** An attempt is over for this host, however it ended. */
   readonly over?: (grant: Grant) => void;
+  readonly refuseStaleConflict?: (
+    offer: Offer,
+    grant: Grant,
+    signal: AbortSignal,
+  ) => Promise<boolean>;
   /** The agent's sign-in, for the harness alone. */
   readonly mergePrivatePaths?: readonly string[];
   readonly signIn?: Readonly<Record<string, string>>;
@@ -529,6 +534,9 @@ export function hostAttempts(ports: HostPorts, shutdown: AbortSignal) {
     const { signal } = halt;
     const { workId, attempt } = grant;
     const assignment = assign(offer, grant);
+    const staleConflict = () =>
+      ports.refuseStaleConflict?.(offer, grant, signal);
+    if (await staleConflict()) return "refused-before-launch";
     const workspace: Workspace = workspaceOf(offer, grant);
     const evidence = async (name: string, timeoutMs: number) =>
       workspace.freeze(
@@ -542,6 +550,8 @@ export function hostAttempts(ports: HostPorts, shutdown: AbortSignal) {
     await workspace.create({ sha: commit, base }, signal);
     const order = assignment.order(await evidence("1", READ_MS));
     if (signal.aborted) return "refused-before-launch";
+    if ((await staleConflict()) || signal.aborted)
+      return "refused-before-launch";
     const started = await launch(offer, grant, ledger, assignment);
     if (!started) return "refused-before-launch";
     const { session, runId, mismatch } = started;
