@@ -4,7 +4,7 @@
  * Shared fixtures live in drive-pr-harness.ts and drive-loop-harness.ts.
  */
 
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, setDefaultTimeout } from "bun:test";
 import {
   existsSync,
   mkdtempSync,
@@ -158,6 +158,11 @@ function blockedAccountDriver(heartbeat: string) {
   });
   return { ...fixture, account, proc, ...markers };
 }
+
+// These cases start many real processes, and the suite's 30s default is a
+// machine-speed assumption they cannot make: a starved runner needs longer.
+// This is the budget the suite's other driver cases declare.
+setDefaultTimeout(120_000);
 
 describe("drive.ts loop control", () => {
   it("keeps suite transcript roots in scrubbed child environments", () => {

@@ -1,11 +1,19 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { API } from "typescript/unstable/async";
+import { TEST_ARGS } from "../../../scripts/test.ts";
 import {
+  buildWithinDeadlineRetrying,
   cachedSingleFileProgram,
   clearSingleFileProgramCache,
+  closeTypeScriptService,
+  createSingleFileProgram,
+  PROGRAM_BUILD_BUDGET_MS,
+  ProgramBuildTimeout,
   requireFreshModule,
+  withProgramBuildBudget,
   withinProgramBuildDeadline,
 } from "./terminal-states-ts-service.ts";
 
@@ -88,6 +96,135 @@ describe("cachedSingleFileProgram", () => {
         1,
       ),
     ).rejects.toThrow("TypeScript program build timed out after 1ms");
+  });
+});
+
+describe("program build budget", () => {
+  test("leaves time for the rest of the test after the build budget", () => {
+    const testTimeoutMs = Number(TEST_ARGS[TEST_ARGS.indexOf("--timeout") + 1]);
+    expect(PROGRAM_BUILD_BUDGET_MS).toBeLessThan(testTimeoutMs);
+  });
+
+  test("expires a queued build while its predecessor is still active", async () => {
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const updateSnapshot = API.prototype.updateSnapshot;
+    const snapshots = spyOn(
+      API.prototype,
+      "updateSnapshot",
+    ).mockImplementationOnce(async function (this: API, params) {
+      entered.resolve();
+      await release.promise;
+      return updateSnapshot.call(this, params);
+    });
+    const active = createSingleFileProgram("active.ts", "export {};");
+    try {
+      await Promise.race([entered.promise, active]);
+      const queued = withProgramBuildBudget(
+        () => createSingleFileProgram("queued.ts", "export {};"),
+        10,
+      )();
+      const cached = withProgramBuildBudget(
+        () => createSingleFileProgram("active.ts", "export {};"),
+        10,
+      )();
+      await Promise.all(
+        [queued, cached].map((program) =>
+          expect(withinProgramBuildDeadline(program, 1_000)).rejects.toThrow(
+            "TypeScript program build budget exhausted",
+          ),
+        ),
+      );
+      release.resolve();
+      await active;
+      await closeTypeScriptService();
+      // Only the active program opened and closed a project.
+      expect(snapshots).toHaveBeenCalledTimes(2);
+    } finally {
+      release.resolve();
+      snapshots.mockRestore();
+      await closeTypeScriptService();
+    }
+  });
+
+  test("shares one budget across sequential builds", async () => {
+    let now = 0;
+    const clock = spyOn(performance, "now").mockImplementation(() => now);
+    const snapshots = spyOn(API.prototype, "updateSnapshot");
+    try {
+      await withProgramBuildBudget(async () => {
+        await createSingleFileProgram("first.ts", "export {};");
+        now = PROGRAM_BUILD_BUDGET_MS;
+        await expect(
+          createSingleFileProgram("second.ts", "export {};"),
+        ).rejects.toThrow("TypeScript program build budget exhausted");
+      })();
+      await closeTypeScriptService();
+      expect(snapshots).toHaveBeenCalledTimes(2);
+    } finally {
+      snapshots.mockRestore();
+      clock.mockRestore();
+      await closeTypeScriptService();
+    }
+  });
+});
+
+describe("buildWithinDeadlineRetrying", () => {
+  const never = (): Promise<never> =>
+    new Promise<never>(() => {
+      // Intentionally never settles: the deadline owns completion.
+    });
+
+  test("abandons a server that outlives the deadline and succeeds on a fresh attempt", async () => {
+    let attempts = 0;
+    let abandoned = 0;
+    const result = await buildWithinDeadlineRetrying(
+      () => (++attempts === 1 ? never() : Promise.resolve({ ok: true })),
+      () => {
+        abandoned += 1;
+      },
+      1,
+      2,
+    );
+    expect(result).toEqual({ ok: true });
+    expect([attempts, abandoned]).toEqual([2, 1]);
+  });
+
+  test("gives up after the last attempt times out", async () => {
+    let attempts = 0;
+    let abandoned = 0;
+    const outcome = buildWithinDeadlineRetrying(
+      () => {
+        attempts += 1;
+        return never();
+      },
+      () => {
+        abandoned += 1;
+      },
+      1,
+      2,
+    );
+    await expect(outcome).rejects.toBeInstanceOf(ProgramBuildTimeout);
+    expect([attempts, abandoned]).toEqual([2, 2]);
+  });
+
+  test("does not retry a build that fails for another reason", async () => {
+    let attempts = 0;
+    let abandoned = 0;
+    await expect(
+      buildWithinDeadlineRetrying(
+        async () => {
+          attempts += 1;
+          throw new Error("not a timeout");
+        },
+        () => {
+          abandoned += 1;
+        },
+        1_000,
+        2,
+      ),
+    ).rejects.toThrow("not a timeout");
+    expect([attempts, abandoned]).toEqual([1, 0]);
   });
 });
 

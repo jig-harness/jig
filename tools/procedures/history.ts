@@ -389,23 +389,15 @@ async function entryAt(
   return listed.ok ? ok(entryIn(listed.value, path)) : listed;
 }
 
-/** The closest parent of a path that is there, when it is a submodule whose path leads into it. */
-async function parentEntry(
-  source: Source,
-  revision: "base" | "head",
-  path: string,
-): ReturnType<typeof entryAt> {
+/** A path's parents, closest first. */
+function* parentPaths(path: string): Generator<string> {
   for (
     let end = path.lastIndexOf("/");
     end > 0;
     end = path.lastIndexOf("/", end - 1)
   ) {
-    const parent = await entryAt(source, revision, path.slice(0, end));
-    if (!parent.ok) return parent;
-    if (parent.value !== null)
-      return ok(parent.value.kind === "submodule" ? parent.value : null);
+    yield path.slice(0, end);
   }
-  return ok(null);
 }
 
 /** What the tree holds at `path`, or a submodule when the path leads into one: its closest parent that is there decides. */
@@ -416,11 +408,57 @@ async function entryOrSubmodule(
 ): ReturnType<typeof entryAt> {
   const own = await entryAt(source, revision, path);
   if (!own.ok || own.value !== null) return own;
-  return parentEntry(source, revision, path);
+  for (const name of parentPaths(path)) {
+    const parent = await entryAt(source, revision, name);
+    if (!parent.ok) return parent;
+    if (parent.value !== null)
+      return ok(parent.value.kind === "submodule" ? parent.value : null);
+  }
+  return ok(null);
 }
 
 /** How many paths one targeted `ls-tree` lookup carries in its arguments. */
 const LOOKUP_BATCH = 64;
+
+/** How many bytes of paths one lookup carries; a longer path still goes alone. */
+const LOOKUP_BYTES = 16 * 1024;
+
+/** How many names a path has, its own included. */
+const depthOf = (path: string): number => path.split("/").length;
+
+/**
+ * Lookups for `paths` that git answers exactly. Two paths of one depth never
+ * contain each other: a path and one inside it in the same lookup would make
+ * git list other entries of that directory, or omit the directory itself.
+ */
+function lookupBatches(paths: readonly string[]): string[][] {
+  const byDepth = new Map<number, string[]>();
+  for (const path of paths) {
+    const same = byDepth.get(depthOf(path));
+    if (same === undefined) byDepth.set(depthOf(path), [path]);
+    else same.push(path);
+  }
+  const batches: string[][] = [];
+  for (const same of byDepth.values()) {
+    let batch: string[] = [];
+    let bytes = 0;
+    for (const path of same) {
+      const size = Buffer.byteLength(path) + 1;
+      if (
+        batch.length === LOOKUP_BATCH ||
+        (batch.length > 0 && bytes + size > LOOKUP_BYTES)
+      ) {
+        batches.push(batch);
+        batch = [];
+        bytes = 0;
+      }
+      batch.push(path);
+      bytes += size;
+    }
+    if (batch.length > 0) batches.push(batch);
+  }
+  return batches;
+}
 
 /** The entries git lists at `paths`, in as few targeted lookups as arguments allow. */
 async function entriesAt(
@@ -432,8 +470,7 @@ async function entriesAt(
   // could fail the whole lookup and lose the answers of valid siblings.
   const unique = [...new Set(paths)].filter(canBeInTree);
   const entries = new Map<string, Entry>();
-  for (let at = 0; at < unique.length; at += LOOKUP_BATCH) {
-    const some = unique.slice(at, at + LOOKUP_BATCH);
+  for (const some of lookupBatches(unique)) {
     const listed = await listedAt(source, revision, some);
     if (!listed.ok) return listed;
     for (const record of listed.value.split("\0").slice(0, -1)) {
@@ -579,29 +616,79 @@ type Looked =
   | { kind: "not-found" }
   | { kind: "no-file" };
 
-/** What the tree holds at `path`, as a file read's lookup sees it. */
-async function lookedAt(
-  source: Source,
-  revision: "base" | "head",
+/** A submodule that contains an absent path, if it is the closest parent in the tree. */
+function submoduleParent(
   path: string,
   found: ReadonlyMap<string, Entry>,
+  parents: ReadonlyMap<string, Entry>,
+): Entry | undefined {
+  for (const name of parentPaths(path)) {
+    const parent = found.get(name) ?? parents.get(name);
+    if (parent !== undefined)
+      return parent.kind === "submodule" ? parent : undefined;
+  }
+  return undefined;
+}
+
+/** Parents to look up, stopping at an entry already known or a parent already queued. */
+function unknownParents(
+  missing: ReadonlySet<string>,
+  found: ReadonlyMap<string, Entry>,
+): string[] {
+  const names = new Set<string>();
+  for (const path of missing) {
+    for (const name of parentPaths(path)) {
+      if (found.has(name) || names.has(name)) break;
+      names.add(name);
+    }
+  }
+  return [...names];
+}
+
+/**
+ * The entries of the unknown parents of absent paths, shallowest first. A
+ * parent under one that is absent, a file or a submodule is not looked up:
+ * the closest parent that is there already decides.
+ */
+async function parentEntries(
+  source: Source,
+  revision: "base" | "head",
+  missing: ReadonlySet<string>,
+  found: ReadonlyMap<string, Entry>,
+): Promise<Outcome<Map<string, Entry>, "unreadable">> {
+  const names = unknownParents(missing, found);
+  const entries = new Map<string, Entry>();
+  const depths = [...new Set(names.map(depthOf))].sort((a, b) => a - b);
+  for (const depth of depths) {
+    const some = names.filter((name) => {
+      if (depthOf(name) !== depth) return false;
+      const up = name.slice(0, name.lastIndexOf("/"));
+      return (
+        depth === 1 || (found.get(up) ?? entries.get(up))?.kind === "other"
+      );
+    });
+    const listed = await entriesAt(source, revision, some);
+    if (!listed.ok) return listed;
+    for (const [name, entry] of listed.value) entries.set(name, entry);
+  }
+  return ok(entries);
+}
+
+/** What the tree entry means for a file read. */
+function lookedAt(
+  source: Source,
+  revision: "base" | "head",
+  entry: Entry | undefined,
   mostEach: number,
-): Promise<Outcome<Looked, "unreadable">> {
-  if (!canBeInTree(path)) return ok({ kind: "not-found" });
-  const own = found.get(path);
-  const entry =
-    own === undefined
-      ? await entryOrSubmodule(source, revision, path)
-      : ok(own);
-  if (!entry.ok) return entry;
-  if (entry.value === null) return ok({ kind: "not-found" });
-  if (entry.value.kind !== "file") return ok({ kind: "no-file" });
-  if (entry.value.size === null)
+): Outcome<Looked, "unreadable"> {
+  if (entry === undefined) return ok({ kind: "not-found" });
+  if (entry.kind !== "file") return ok({ kind: "no-file" });
+  if (entry.size === null)
     return source.gitFailed(`a file at the ${revision} could not be read`);
   return ok(
-    entry.value.size > mostEach
+    entry.size > mostEach
       ? { kind: "too-large" }
-      : { kind: "file", id: entry.value.id, size: entry.value.size },
+      : { kind: "file", id: entry.id, size: entry.size },
   );
 }
 
@@ -686,9 +773,21 @@ async function readFiles(
   // non-UTF-8 name elsewhere in the tree is no reason to refuse the read.
   const found = await entriesAt(source, revision, paths);
   if (!found.ok) return found;
-  const looked = await Promise.all(
-    paths.map((path) =>
-      lookedAt(source, revision, path, found.value, most.each),
+  // Only an absent path needs a parent lookup to distinguish a submodule
+  // from a missing file. Deduplicate those lookups and use the same batches.
+  const missing = new Set(
+    paths.filter((path) => canBeInTree(path) && !found.value.has(path)),
+  );
+  const parents = await parentEntries(source, revision, missing, found.value);
+  if (!parents.ok) return parents;
+  const looked = paths.map((path) =>
+    lookedAt(
+      source,
+      revision,
+      missing.has(path)
+        ? submoduleParent(path, found.value, parents.value)
+        : found.value.get(path),
+      most.each,
     ),
   );
   const files = sizesWithin(looked, most.together, source, revision);

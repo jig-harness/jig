@@ -119,6 +119,7 @@ export async function openOffers({
     ...(recovery ? { recovery } : {}),
     ...(rollout ? { rollout } : {}),
     withoutDeclines,
+    pickupLabels: ["ready"],
     ...(wrapLog ? { wrapLog } : {}),
     repositories: [{ repositoryId: String(REPO_ID), repoId: REPO }],
   });

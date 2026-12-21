@@ -239,7 +239,7 @@ export function narrowSuites(catalog: SharedCatalog): string[] {
  * for the generator's sake, and the generator's check covers it, so it does
  * not make the file the area's to test.
  */
-function areasOf(file: string, catalog: SharedCatalog): string[] {
+export function areasOf(file: string, catalog: SharedCatalog): string[] {
   return Object.keys(catalog.areas).filter((id) =>
     catalog.areas[id]?.paths.some((glob) => matchesGlob(file, glob)),
   );

@@ -564,7 +564,14 @@ export async function recoverHubStorage(
     },
   );
   const effects = Object.assign(
-    effectOperations(writer.mutate, read, fence.instanceId, writer.sign, now),
+    effectOperations(
+      writer.mutate,
+      read,
+      fence.instanceId,
+      writer.sign,
+      now,
+      config.pickupLabels,
+    ),
     Object.assign(
       settlementOperations(writer.mutate, read, fence.instanceId, now),
       effectOutcomeOperations(writer.mutate, now),
