@@ -364,20 +364,29 @@ know, and an older dispatcher then waits for approval before it publishes.
 
 ### Publishing
 
-A finished pickup on the hosted Hub opens its draft pull request at once,
-unless it changes a file in the publisher's fixed approval list — automation
-and forge files that can act or alter gates on a push or checkout (`.github/**`,
-`.config/**`, any `CODEOWNERS` file, any `action.yml` or `action.yaml`,
-`.gitmodules`, and any symbolic link or submodule) plus checked-in hook paths
-(any `hooks/`, `.githooks/`, `.husky/` or `.lefthook/` directory, Lefthook's
-configuration files, and `.pre-commit-config.yaml`) and the settings from which
-an agent runs commands when it opens the checkout (`.claude/settings.json`,
-`.claude/settings.local.json`, `.codex/config.toml`, `.codex/hooks.json` and
-`.mcp.json`, in any directory) — or a path matched by
+A finished pickup on the hosted Hub opens its draft pull request at once, unless
+it changes a path in the fixed approval list or one matched by
 `pull_requests.publish.protected_paths` in `.config/jig.yaml` on the branch the
-pull request goes into. Repositories whose branch-push workflows invoke
-additional scripts or local action helper files outside those paths should list
-them in `pull_requests.publish.protected_paths`.
+pull request goes into. Dashboard merges use the same fixed list, matched
+without regard to letter case: `.github/**`, `.config/**`, any `CODEOWNERS`,
+`action.yml`, `action.yaml`, `.gitmodules`, `.mcp.json` or `hooks.json`, git
+hook and hook-manager paths (`.githooks/`, `.husky/`, `.lefthook/`, Lefthook,
+`pre-commit`, Overcommit, `rusty-hook` and `simple-git-hooks` files), agent and
+editor folders at any depth (`.claude/`, `.codex/`, `.cursor/`, `.gemini/`,
+`.agents/`, `.opencode/`, `.vscode/` and their peers), and every `hooks/`
+folder. The one exception: a regular JavaScript, TypeScript, Vue or Svelte file
+in a `hooks/` folder below `src/` or `app/` (such as
+`apps/web/src/hooks/use-auth.ts`; not `.mjs`, `.cjs`, `.mts` or `.cts`) without
+the executable bit, unless its path has a git hook name, a hidden folder, a
+`script`, `scripts`, `tool`, `tools`, `git`, `ci` or `bin` folder, or a folder
+whose name contains `plugin`, `extension` or an agent's name (`claude`, `codex`,
+`cursor`, `gemini`, `opencode`). Publishing also waits for any symbolic link or
+submodule, wherever it lies. The dashboard reads file modes only for such source
+files and for paths that an exclusion names, and exempts no renamed one. Neither
+place sees what a hook, an agent setting or a package script calls, or a local
+`core.hooksPath`: list such files, and scripts that branch-push workflows run,
+in `pull_requests.publish.protected_paths` and
+`pull_requests.merge.protected_paths`.
 
 The publisher reads the committed regular file `.config/jig.yaml` on the base
 branch directly (never from the user layer or environment overrides). When
@@ -1271,7 +1280,7 @@ the pass itself keeps the agent's own
 
 | Field | Type | When absent | Read by | What it does |
 |-------|------|-------------|---------|--------------|
-| `routing.complex_flags` | list of labels | `[has-migration, api-change, dpa-relevant]`, the sensitivity names `decide` uses | do-item | Labels that make an item `complex` at any type and size, matched as [rule matchers](protocol/rule-matchers.md) say: one the item carries, or one an area it seeds (through `do_item.agents.codearea_areas`, and their `impliedBy` closure) declares under `tracker.flags`. `[]` turns the rule off. A catalog that is declared and cannot be read is taken to carry one |
+| `routing.complex_flags` | list of labels | `[has-migration, api-change, dpa-relevant]`, the sensitivity names `decide` uses | do-item | Labels that make an item `complex` at any type and size, matched as [rule matchers](protocol/rule-matchers.md) say: one the item carries, or one an area it seeds (through `do_item.agents.codearea_areas`, and their `impliedBy` closure) declares under `tracker.flags`. `[]` turns the rule off. A catalog that is declared and cannot be read is taken to carry one. To force the complex tier without a sensitivity, name a flag whose only meaning is that — one that fires no review, gate or promotion block and is outside the applicable `routing.raise.flags` (or a catalog area's `tracker.flags` where `routing.raise.flags` is `catalog`) — and list it here; the route record names it as the reason for the tier where it is the first matching entry in this list |
 | `routing.types` | map from a work type to `{tier, effort}` | The table below | do-item | Each type's effort (`low`, `medium`, `high`, `max`), and a tier (`simple`, `standard`, `complex`) that replaces the [complexity table](#the-complexity-table)'s for that type; a complex flag still sets `complex`. An entry overrides single fields and keeps the rest of the row; a type outside the default list must set both. `execution` and `strategic`, the tier names of earlier releases, read as `standard` and `complex`. Refused: an entry for a type outside `issue_tracker.types`, an entry for `unknown`, and a value outside the lists |
 | `routing.raise.flags` | list of labels, or `catalog` | `catalog`: every flag the catalog's areas declare under `tracker.flags` | do-item | Flag labels that move the effort up one step, matched as [rule matchers](protocol/rule-matchers.md) say |
 | `routing.raise.sizes` | list of sizes | The known sizes (the size facet's values where the label taxonomy has a size group, with `work_batch.sizes`, else `issue_tracker.labels.batch_sizes`, and `review.taxonomy.sizes`) outside `issue_tracker.labels.batch_sizes`; `[large]` where that leaves none | do-item | Sizes that move the effort up one step, matched as [rule matchers](protocol/rule-matchers.md) say: against the item's size facet where the repository has one, else against its labels. A batchable size never raises by default |

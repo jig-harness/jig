@@ -8,6 +8,7 @@ import type {
   WorkRoundsPayload,
 } from "@jig/protocol/work-rounds";
 import { h, paint } from "./dom.ts";
+import { icon } from "./icons.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import { diagnostic, ViewerError } from "./protocol.ts";
 
@@ -105,8 +106,7 @@ function markerGlyph(
           cls: positiveGlyph === "×" ? "wr-fail" : "wr-warn",
         }
       : { glyph: "·", cls: "wr-ok" };
-  if (value.kind === "withheld") return { glyph: "?", cls: "wr-warn" };
-  if (value.kind === "withdrawn") return { glyph: "×", cls: "wr-fail" };
+  // Unread, withheld and withdrawn all look unknown: never passed or failed.
   return { glyph: "?", cls: "wr-muted" };
 }
 
@@ -115,6 +115,8 @@ interface PlotGeom {
   readonly w: number;
   readonly x: (i: number) => number;
   readonly y: (v: number) => number;
+  /** Where the selected round's number stands. */
+  readonly selectedLabelX: number;
 }
 
 function appendCommentBar(
@@ -139,19 +141,16 @@ function appendCommentBar(
     );
     return;
   }
-  const markCls =
-    r.newComments.kind === "withheld"
-      ? "wr-warn"
-      : r.newComments.kind === "withdrawn"
-        ? "wr-fail"
-        : "wr-muted";
-  svg.append(
-    svgEl(
-      "text",
-      { x: cx, y: 112, class: `wr-mark ${markCls}` },
-      r.newComments.kind === "withdrawn" ? "×" : "?",
-    ),
-  );
+  svg.append(svgEl("text", { x: cx, y: 112, class: "wr-mark wr-muted" }, "?"));
+}
+
+/** Round numbers stand at least this far apart, at the phone's label size. */
+const labelGap = 30;
+const labelSteps = [1, 2, 5, 10, 20, 50, 100];
+
+/** A number at the right edge stays whole inside the plot. */
+function labelX(cx: number, round: number): number {
+  return Math.min(cx, 390 - String(round).length * 4.5);
 }
 
 function appendRoundColumn(
@@ -164,12 +163,15 @@ function appendRoundColumn(
 ): void {
   const cx = geom.x(i);
   const selected = i === selectedIndex;
-  if (geom.n <= 10 || selected || i === 0 || (i + 1) % 5 === 0)
+  const step = labelSteps.find((s) => s * geom.w >= labelGap) ?? 500;
+  const x = labelX(cx, r.round);
+  const nearSelected = Math.abs(x - geom.selectedLabelX) < labelGap;
+  if (selected || (r.round % step === 0 && !nearSelected))
     svg.append(
       svgEl(
         "text",
         {
-          x: cx,
+          x,
           y: 16,
           class: selected ? "wr-round-num wr-selected" : "wr-round-num",
         },
@@ -214,7 +216,7 @@ function appendThreadPoint(
   if (!r) return;
   const cx = geom.x(i);
   if (r.openThreads.kind !== "measured") {
-    svg.append(svgEl("text", { x: cx, y: 66, class: "wr-mark wr-warn" }, "?"));
+    svg.append(svgEl("text", { x: cx, y: 66, class: "wr-mark wr-muted" }, "?"));
     return;
   }
   const prev = i > 0 ? rounds[i - 1] : undefined;
@@ -254,11 +256,13 @@ function buildPlot(
     ),
   );
   const w = 330 / n;
+  const x = (i: number) => 60 + (i + 0.5) * w;
   const geom: PlotGeom = {
     n,
     w,
-    x: (i) => 60 + (i + 0.5) * w,
+    x,
     y: (v) => 121 - (v * 93) / peak,
+    selectedLabelX: labelX(x(selectedIndex), rounds[selectedIndex]?.round ?? 0),
   };
   const svg = svgEl("svg", {
     viewBox: "0 0 390 186",
@@ -294,13 +298,29 @@ function buildPlot(
   return svg;
 }
 
+/** A known outcome has its mark's colour; one that is not known has none. */
+function outcomeClass(value: RoundMeasuredCount, found: string): string {
+  if (value.kind !== "measured") return "";
+  return value.count > 0 ? found : "wr-passed";
+}
+
 function readingNodes(round: WorkRound): (Node | string)[] {
   return [
     h("b", "", formatCount(round.newComments, "new comment")),
     " · ",
     h("b", "", formatCount(round.openThreads, "open thread")),
     h("br"),
-    `${formatBuild(round.failures)} · ${formatConflict(round.conflicts)}`,
+    h(
+      "span",
+      outcomeClass(round.failures, "wr-fail"),
+      formatBuild(round.failures),
+    ),
+    " · ",
+    h(
+      "span",
+      outcomeClass(round.conflicts, "wr-warn"),
+      formatConflict(round.conflicts),
+    ),
   ];
 }
 
@@ -442,14 +462,14 @@ export class WorkRoundsSection {
     const current = rounds[at];
     if (!current) return;
 
-    const prevBtn = h("button", "wr-step-btn", "←");
+    const prevBtn = h("button", "wr-step-btn", icon("back", 17));
     prevBtn.type = "button";
     prevBtn.dataset.focus = "wr-prev";
     prevBtn.setAttribute("aria-label", "Previous round");
     prevBtn.disabled = at === 0;
     prevBtn.addEventListener("click", () => this.#step(at - 1, "prev"));
 
-    const nextBtn = h("button", "wr-step-btn", "→");
+    const nextBtn = h("button", "wr-step-btn", icon("open", 17));
     nextBtn.type = "button";
     nextBtn.dataset.focus = "wr-next";
     nextBtn.setAttribute("aria-label", "Next round");
@@ -511,7 +531,7 @@ export class WorkRoundsSection {
       h(
         "p",
         "wr-caption",
-        "× Failed · ◆ Conflict · ? Unread / withheld · Click a round to inspect",
+        "× Failed  ◆ Conflict  · None  ? Unread, withheld or withdrawn",
       ),
       h(
         "div",
