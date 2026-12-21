@@ -64,6 +64,8 @@ export interface HubRecoveryOptions {
   readonly start?: { readonly hubDigest: string; readonly cleanStop: boolean };
   /** The cause, and the partition and entry it concerns when one is known. */
   readonly onFailure?: (error: unknown, context?: FailureContext) => void;
+  /** A rehearsal that succeeded shows what the recovery would leave. */
+  readonly onRehearsed?: (read: Queries) => void;
 }
 
 interface SerialPosition {
@@ -631,6 +633,7 @@ function tryReplay(
   replay: Replay,
   fence: RecoveryFence,
   place: RecoveryPlace,
+  onRehearsed: HubRecoveryOptions["onRehearsed"],
 ) {
   const directory = mkdtempSync(`${config.databasePath}-rehearsal-`);
   const databasePath = join(directory, "hub.sqlite");
@@ -641,6 +644,7 @@ function tryReplay(
     try {
       sqlite.run("BEGIN IMMEDIATE");
       applyReplay(sqlite, db, replay, fence, place);
+      onRehearsed?.(db);
     } finally {
       sqlite.close();
     }
@@ -693,7 +697,13 @@ export async function rehearseRecovery(
     const current = await currentGeneration(config, options);
     verifyGeneration(local, current, options.reason);
     if (replay.adopted.length + replay.entries.length)
-      tryReplay(config, files, replay, next, place);
+      tryReplay(config, files, replay, next, place, options.onRehearsed);
+    else if (options.onRehearsed)
+      readStored(
+        config,
+        options.onRehearsed,
+        files.foreignLog ? files : undefined,
+      );
     return success(undefined);
   } catch (error) {
     diagnose(options.onFailure, error, place.of(error));

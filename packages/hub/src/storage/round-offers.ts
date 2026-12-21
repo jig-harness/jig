@@ -30,6 +30,7 @@ import {
   quarantined,
 } from "./records.ts";
 import type { RecoveryMutation } from "./recovered.ts";
+import { type HeldSources, sourceIds } from "./source-bindings.ts";
 import { latestWatermark } from "./source-reads.ts";
 import { targetKey, insertOffer, offerBody } from "./work.ts";
 import { sourceItemOf } from "./work-id.ts";
@@ -49,7 +50,12 @@ const isOffered = (tx: Queries, workId: string, nowMs: number) =>
     )
     .some((offer) => claimable(tx, offer, nowMs));
 
-function decide(tx: Queries, terms: RoundTerms, nowMs: number): Decision {
+function decide(
+  tx: Queries,
+  terms: RoundTerms,
+  nowMs: number,
+  held: HeldSources,
+): Decision {
   const { workId, offerId, hostId, boot, grantRevision } = terms;
   if (quarantined(tx, nowMs)) return refuse("quarantine-active");
   if (!hostGrantMatches(tx, "work", { ...terms, nowMs }))
@@ -68,6 +74,7 @@ function decide(tx: Queries, terms: RoundTerms, nowMs: number): Decision {
     repositoryId,
     ref: `refs/heads/${branch}`,
   } as const;
+  if (held(tx, sourceIds([target]))) return refuse("recovery-paused");
   const { kind, id } = targetKey(target);
   if (
     first(
@@ -130,6 +137,7 @@ export function roundOfferOperations(
   mutate: RecoveryMutation,
   read: Queries,
   now: () => number,
+  held: HeldSources,
 ) {
   return {
     /** The pull requests of a repository whose next round can be offered. */
@@ -157,7 +165,7 @@ export function roundOfferOperations(
       const partition = sourceItemOf(workId)?.partition;
       if (!partition) return Promise.resolve(refuse("not-found"));
       return mutate("work", ["directory", partition], (tx) =>
-        decide(tx, terms, safeInteger(now(), "Hub clock")),
+        decide(tx, terms, safeInteger(now(), "Hub clock"), held),
       );
     },
 

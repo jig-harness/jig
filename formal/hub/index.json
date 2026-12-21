@@ -1959,11 +1959,12 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "99bdd334467b02a8db5c4b0c0f281a22ac07911a2bc787e708501785a1290543",
+      "specSha256": "7937779de294032770fdef02a9b2bcf0af620028b563fe926170ce28af709597",
       "disposition": "deferred",
       "rules": [],
       "reason": "Not one of the required rules; its ordering and authority checks stay in the verification matrix until a model covers it.",
-      "issue": "#3690"
+      "issue": "#3690",
+      "unchangedReason": "No model covers where a source binding is kept; the operation stays deferred to the verification matrix."
     },
     {
       "id": "OP-ID-12",
