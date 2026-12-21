@@ -21,7 +21,7 @@ import type { OrderName } from "./protocol.ts";
 import { type Parsed, parseJson, whole, type Fields, fields } from "./shape.ts";
 
 /** What one model used, as the tool reported it. */
-interface ModelUsage {
+export interface ModelUsage {
   readonly provider?: string | undefined;
   readonly model: string;
   readonly input: number;

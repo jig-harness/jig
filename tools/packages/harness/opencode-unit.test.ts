@@ -23,6 +23,7 @@ import {
   type ModelHost,
 } from "../../../packages/harness/src/model-gateway.ts";
 import {
+  createOpencodeUsageStream,
   isOpencodeGoBaseUrl,
   lookAtOpencode,
   OPENCODE_BASE_URL_ENV,
@@ -311,6 +312,28 @@ describe("opencode model routing and configuration", () => {
         }),
       ),
     ).toBeUndefined();
+
+    // Streaming usage aggregation survives >4 MiB of output between step_finish lines.
+    const stream = createOpencodeUsageStream("opencode-go/glm-5.3");
+    stream.write(
+      `${JSON.stringify({ type: "step_finish", part: { tokens: { input: 70, output: 20, cache: { read: 10, write: 5 } } } })}\n`,
+    );
+    const filler = `${"x".repeat(65_536)}\n`;
+    for (let i = 0; i < 80; i += 1) stream.write(filler);
+    stream.write(
+      `${JSON.stringify({ type: "step_finish", part: { tokens: { input: 30, output: 10, reasoning: 4, cache: { read: 5, write: 0 } } } })}\n`,
+    );
+    expect(stream.finish()).toEqual([
+      {
+        provider: "opencode-go",
+        model: "opencode-go/glm-5.3",
+        input: 100,
+        output: 30,
+        cacheRead: 15,
+        cacheWrite: 5,
+        reasoning: 4,
+      },
+    ]);
   });
 });
 
@@ -458,11 +481,46 @@ describe("opencode gateway and limits", () => {
       );
       expect(received.at(-1)?.headers["x-goog-api-key"]).toBe(FAKE_KEY);
 
-      // Path traversal and write methods other than POST/GET are refused.
+      // Path traversal (plain and percent-encoded) and write methods other than POST/GET are refused.
       expect((await sendViaSocket(sock, "POST", "/../secret")).status).toBe(
         403,
       );
+      expect(
+        (await sendViaSocket(sock, "POST", "/%2e%2e/%2e%2e/other")).status,
+      ).toBe(403);
+      expect((await sendViaSocket(sock, "POST", "/%2E%2E/secret")).status).toBe(
+        403,
+      );
       expect((await sendViaSocket(sock, "DELETE", "/models")).status).toBe(403);
+
+      // IPv6 loopback authority matches bracketed CONNECT target.
+      const v6Server = createNetServer((s) => s.end());
+      await new Promise<void>((r) => v6Server.listen(0, "::1", r));
+      const v6Addr = v6Server.address();
+      const v6Port =
+        typeof v6Addr === "object" && v6Addr !== null ? v6Addr.port : 0;
+      const v6Sock = join(scratch, "v6.sock");
+      const v6Base = new URL(`http://[::1]:${v6Port}/zen/go/v1`);
+      const v6Opened = await openOpencodeGateway(
+        v6Sock,
+        v6Base,
+        FAKE_KEY,
+        opencodeAllowedHosts(v6Base, []),
+      );
+      expect(v6Opened.ok).toBe(true);
+      if (v6Opened.ok) {
+        try {
+          expect(await askGateway(v6Sock, `[::1]:${v6Port}`, 5_000)).toBe(
+            "200",
+          );
+          expect(await askGateway(v6Sock, `[::1]:${v6Port + 1}`, 5_000)).toBe(
+            "403",
+          );
+        } finally {
+          v6Opened.value.close();
+        }
+      }
+      v6Server.close();
 
       // CONNECT admits base URL host and operator-listed host, refuses unlisted host.
       expect(await askGateway(sock, `127.0.0.1:${extraPort}`, 5_000)).toBe(

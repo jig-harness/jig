@@ -4,23 +4,19 @@
 // the key file and forwards them to the provider's base URL alone, without
 // following redirects. CONNECT tunnels admit only the base URL's host and
 // operator-listed extra hosts, with no key injected, and refuse every other host.
-import { once } from "node:events";
-import {
-  createServer,
-  type IncomingHttpHeaders,
-  type IncomingMessage,
-  request as plain,
-  type ServerResponse,
-} from "node:http";
-import { request as encrypted } from "node:https";
-import { connect } from "node:net";
 import type { Duplex } from "node:stream";
-import { swallow } from "../../../plugin/shared/errors.ts";
 import { parseHttpDateMs } from "../../../plugin/shared/time.ts";
-import { resetAt, resetText } from "./codex-sign-in.ts";
-import type { ModelHost } from "./model-gateway.ts";
 import {
-  errorName,
+  boundedBodyReader,
+  type HttpHeaders,
+  type HttpRequest,
+  type HttpResponse,
+  openUnixHttpServer,
+  sendUpstreamHttp,
+} from "./codex-gateway.ts";
+import { resetAt, resetText } from "./codex-sign-in.ts";
+import { authorityOf, type ModelHost, tunnelConnect } from "./model-gateway.ts";
+import {
   limitReached,
   ok,
   type Outcome,
@@ -30,12 +26,7 @@ import {
 import { type Fields, fields, parseJson } from "./shape.ts";
 import { now } from "./time.ts";
 
-const BEGIN_MS = 120_000;
-const CONNECT_MS = 30_000;
-const MOST_CLIENTS = 64;
 const REFUSAL_BYTES = 64 * 1024;
-const HELD_BYTES = 64 * 1024 * 1024;
-const ARRIVE_MS = 30_000;
 const HEAD_BYTES = 8 * 1024;
 const HEAD_END = "\r\n\r\n";
 
@@ -55,9 +46,9 @@ const HOP_BY_HOP = new Set([
   "x-api-key",
   "x-goog-api-key",
 ]);
-const NOT_PASSED_BACK = new Set(["connection", "keep-alive", "set-cookie"]);
 const ALLOWED_METHODS = new Set(["GET", "POST"]);
 const AUTH_ERROR_TYPES = new Set(["AuthError", "EntitlementError"]);
+const ENCODED_TRAVERSAL_RE = /%(?:2[ef]|5c)/i;
 
 export interface OpencodeGateway {
   /** Why the provider turned the agent away on the latest request, or undefined. */
@@ -78,10 +69,7 @@ function retryAfterSeconds(raw: string | undefined): number | undefined {
     : undefined;
 }
 
-function resetsAt(
-  headers: IncomingHttpHeaders,
-  error: Fields,
-): number | undefined {
+function resetsAt(headers: HttpHeaders, error: Fields): number | undefined {
   const retryMs = numberOf(error.retryAfterMs);
   const left =
     numberOf(error.resets_in_seconds) ??
@@ -94,7 +82,7 @@ function resetsAt(
 }
 
 function refusalOf(
-  { statusCode, headers }: IncomingMessage,
+  { statusCode, headers }: HttpRequest,
   body: string,
 ): Refusal | undefined {
   const parsed = parseJson(body, fields, "refusal");
@@ -126,7 +114,7 @@ function refusalOf(
   return undefined;
 }
 
-/** Validates `rawUrl` as a clean relative path under `baseUrl` (no traversal, no control chars). */
+/** Validates `rawUrl` as a clean relative path staying strictly beneath `baseUrl`'s prefix. */
 function upstreamUrlFor(
   baseUrl: URL,
   rawUrl: string | undefined,
@@ -138,19 +126,24 @@ function upstreamUrlFor(
   if (
     pathname.startsWith("//") ||
     pathname.includes("//") ||
+    ENCODED_TRAVERSAL_RE.test(pathname) ||
     pathname.split("/").some((part) => part === "." || part === "..")
   )
     return undefined;
   const prefix = baseUrl.pathname.replace(/\/+$/, "");
-  return new URL(`${baseUrl.origin}${prefix}${pathname}${search}`);
+  const built = new URL(`${baseUrl.origin}${prefix}${pathname}${search}`);
+  const staysUnderPrefix =
+    prefix === "" ||
+    built.pathname === prefix ||
+    built.pathname.startsWith(`${prefix}/`);
+  return built.origin === baseUrl.origin && staysUnderPrefix
+    ? built
+    : undefined;
 }
 
 /** Copies safe client headers and injects the real key into whichever auth header the client used. */
-function forwardedHeaders(
-  incoming: IncomingHttpHeaders,
-  key: string,
-): IncomingHttpHeaders {
-  const out: IncomingHttpHeaders = {};
+function forwardedHeaders(incoming: HttpHeaders, key: string): HttpHeaders {
+  const out: HttpHeaders = {};
   for (const [name, value] of Object.entries(incoming)) {
     if (value !== undefined && !HOP_BY_HOP.has(name.toLowerCase()))
       out[name] = value;
@@ -169,118 +162,33 @@ function forwardedHeaders(
   return out;
 }
 
-function responseHeaders(incoming: IncomingHttpHeaders): IncomingHttpHeaders {
-  return Object.fromEntries(
-    Object.entries(incoming).filter(
-      ([name]) => !NOT_PASSED_BACK.has(name.toLowerCase()),
-    ),
-  );
-}
-
-function bodyReader(): (
-  client: IncomingMessage,
-) => Promise<Buffer | undefined> {
-  let held = 0;
-  return async (client) => {
-    const chunks: Buffer[] = [];
-    let size = 0;
-    const late = setTimeout(() => client.destroy(), ARRIVE_MS);
-    try {
-      for await (const chunk of client as AsyncIterable<Buffer>) {
-        size += chunk.length;
-        held += chunk.length;
-        if (held > HELD_BYTES) return undefined;
-        chunks.push(chunk);
-      }
-      return Buffer.concat(chunks);
-    } catch (error) {
-      swallow(error, "a request that breaks off is not passed on");
-      return undefined;
-    } finally {
-      clearTimeout(late);
-      held -= size;
-    }
-  };
-}
-
 function forwardRequest(
-  client: IncomingMessage,
+  client: HttpRequest,
   body: Buffer,
-  reply: ServerResponse,
+  reply: HttpResponse,
   target: URL,
   key: string,
   heard: (refusal: Refusal | undefined) => void,
 ): void {
+  const method = client.method ?? "POST";
   const headers = forwardedHeaders(client.headers, key);
-  if (client.method === "POST")
-    headers["content-length"] = String(body.byteLength);
-  const ask = (target.protocol === "https:" ? encrypted : plain)(target, {
-    method: client.method,
+  if (method === "POST") headers["content-length"] = String(body.byteLength);
+  sendUpstreamHttp(
+    target,
+    method,
     headers,
-  });
-  const giveUp = (): void => {
-    ask.destroy();
-    if (reply.headersSent) reply.destroy();
-    else reply.writeHead(502).end();
-  };
-  ask.setTimeout(BEGIN_MS, giveUp);
-  ask.once("error", giveUp);
-  reply.once("close", () => ask.destroy());
-  ask.once("response", (answer) => {
-    ask.setTimeout(0);
-    answer.once("error", giveUp);
-    reply.writeHead(answer.statusCode ?? 502, responseHeaders(answer.headers));
-    if ((answer.statusCode ?? 0) >= 400) {
-      let said = "";
-      answer.on("data", (chunk: Buffer) => {
-        if (said.length < REFUSAL_BYTES) said += chunk.toString("utf8");
-      });
-      answer.once("end", () => heard(refusalOf(answer, said)));
-    } else heard(undefined);
-    answer.pipe(reply);
-  });
-  if (client.method === "POST") ask.end(body);
-  else ask.end();
-}
-
-function joinSockets(a: Duplex, b: Duplex): void {
-  for (const [from, to] of [
-    [a, b],
-    [b, a],
-  ] as const) {
-    from.on("error", () => to.destroy());
-    from.on("close", () => to.end());
-    from.pipe(to);
-  }
-}
-
-function tunnelTo(
-  target: ModelHost,
-  client: Duplex,
-  head: Buffer,
-  tracked: Set<Duplex>,
-): void {
-  const upstream = connect(target.port, target.host);
-  tracked.add(client);
-  tracked.add(upstream);
-  client.once("close", () => {
-    tracked.delete(client);
-    upstream.destroy();
-  });
-  upstream.once("close", () => tracked.delete(upstream));
-  const giveUp = (): void => {
-    client.destroy();
-  };
-  upstream.setTimeout(CONNECT_MS, giveUp);
-  upstream.once("close", giveUp);
-  upstream.once("error", giveUp);
-  upstream.once("connect", () => {
-    upstream.setTimeout(0);
-    upstream.off("close", giveUp);
-    client.write(`HTTP/1.1 200 Connection Established${HEAD_END}`);
-    if (head.length > 0) upstream.write(head);
-    joinSockets(client, upstream);
-  });
+    method === "POST" ? body : undefined,
+    reply,
+    (answer) => {
+      if ((answer.statusCode ?? 0) >= 400) {
+        let said = "";
+        answer.on("data", (chunk: Buffer) => {
+          if (said.length < REFUSAL_BYTES) said += chunk.toString("utf8");
+        });
+        answer.once("end", () => heard(refusalOf(answer, said)));
+      } else heard(undefined);
+    },
+  );
 }
 
 /** Listens on the Unix socket `path` for OpenCode's model requests and CONNECT tunnels. */
@@ -298,12 +206,12 @@ export async function openOpencodeGateway(
     heard = turn;
     last = refusal;
   };
-  const bodyOf = bodyReader();
+  const bodyOf = boundedBodyReader();
   const tunnels = new Set<Duplex>();
 
   const answer = async (
-    client: IncomingMessage,
-    reply: ServerResponse,
+    client: HttpRequest,
+    reply: HttpResponse,
   ): Promise<void> => {
     const target =
       client.method && ALLOWED_METHODS.has(client.method)
@@ -323,38 +231,27 @@ export async function openOpencodeGateway(
     forwardRequest(client, body, reply, target, key, noteFor(asked));
   };
 
-  const server = createServer(
-    { maxHeaderSize: HEAD_BYTES },
-    (client, reply) => {
-      void answer(client, reply);
+  const closeServer = await openUnixHttpServer(
+    path,
+    (client, reply) => void answer(client, reply),
+    (request, socket, head) => {
+      socket.on("error", () => socket.destroy());
+      const matched = allowedHosts.find(
+        (entry) => request.url === authorityOf(entry),
+      );
+      if (matched === undefined) {
+        socket.end(`HTTP/1.1 403 Forbidden${HEAD_END}`);
+        return;
+      }
+      tunnelConnect(matched, socket, head, tunnels);
     },
+    { maxHeaderSize: HEAD_BYTES },
   );
-  server.on("connect", (request, socket, head) => {
-    socket.on("error", () => socket.destroy());
-    const matched = allowedHosts.find(
-      ({ host, port }) => request.url === `${host}:${port}`,
-    );
-    if (matched === undefined) {
-      socket.end(`HTTP/1.1 403 Forbidden${HEAD_END}`);
-      return;
-    }
-    tunnelTo(matched, socket, head, tunnels);
-  });
-  server.maxConnections = MOST_CLIENTS;
-  server.listen(path);
-  try {
-    await once(server, "listening");
-  } catch (error) {
-    return refuse(
-      "dependency-unavailable",
-      `the way to the model could not be opened (${errorName(error)})`,
-    );
-  }
+  if (!closeServer.ok) return closeServer;
   return ok({
     refusal: () => last,
     close: () => {
-      server.close();
-      server.closeAllConnections();
+      closeServer.value();
       for (const socket of tunnels) socket.destroy();
     },
   });

@@ -11,7 +11,11 @@ import { confirm } from "./confirm.ts";
 import { gitViewDigest } from "./git-metadata.ts";
 import { type GuardedAttempt, guardedAttempt } from "./guard.ts";
 import { type Isolation, isolate, signInsOf, VERDICT } from "./isolation.ts";
-import { opencodeStdoutRefusal } from "./opencode.ts";
+import {
+  createOpencodeUsageStream,
+  opencodeStdoutRefusal,
+  type OpencodeUsageStream,
+} from "./opencode.ts";
 import { ORDER_KINDS } from "./orders.ts";
 import { dyingWithHarness, startFailureOf } from "./parent-death.ts";
 import { lastWords } from "./last-words.ts";
@@ -64,6 +68,7 @@ function launch(
   { root, say }: Session,
   attempt: GuardedAttempt,
   isolation: Isolation | undefined,
+  usageStream: OpencodeUsageStream | undefined,
 ): Agent {
   const { tool, workspace, outputDir } = prepared;
   const { model, effort, deadlineAtMs } = order.payload.execution;
@@ -105,6 +110,9 @@ function launch(
     mark: attempt.mark,
     started: attempt.registered,
     input: spec.promptOnStdin === false ? "" : prompt,
+    ...(usageStream === undefined
+      ? {}
+      : { onStdoutChunk: (chunk: Buffer) => usageStream.write(chunk) }),
     ...stderrRules(tool.id, isolation),
   });
   attempt.started(agent);
@@ -164,8 +172,16 @@ async function runWatchedAgent(
   session: Session,
   attempt: GuardedAttempt,
   isolation: Isolation | undefined,
+  usageStream: OpencodeUsageStream | undefined,
 ): Promise<Awaited<ReturnType<typeof watch>>> {
-  const agent = launch(order, prepared, session, attempt, isolation);
+  const agent = launch(
+    order,
+    prepared,
+    session,
+    attempt,
+    isolation,
+    usageStream,
+  );
   const end = await watch(agent, order, session);
   return "stdout" in end ? startFailureOf(end) : end;
 }
@@ -264,6 +280,7 @@ async function answerOf(
   end: Extract<Awaited<ReturnType<typeof watch>>, { stdout: unknown }>,
   startedAtMs: number,
   isolation: Isolation | undefined,
+  usageStream: OpencodeUsageStream | undefined,
 ): Promise<{ readonly reply: string } | Ending> {
   const payload = proposalOf(
     order,
@@ -271,6 +288,7 @@ async function answerOf(
     end,
     startedAtMs,
     isolation?.secrets,
+    usageStream === undefined ? undefined : { models: usageStream.finish() },
   );
   if (!payload.ok)
     return accountRefusal(prepared.tool.id, end, isolation, payload) ?? payload;
@@ -397,12 +415,17 @@ async function runVerified(
   const drift = verified.confirm(checkpoint);
   if (drift !== undefined) return drift;
   const startedAtMs = now();
+  const usageStream =
+    prepared.tool.id === "opencode"
+      ? createOpencodeUsageStream(order.payload.execution.model)
+      : undefined;
   const end = await runWatchedAgent(
     order,
     prepared,
     session,
     attempt,
     isolation,
+    usageStream,
   );
   if (!("stdout" in end)) return end;
   if (isolation !== undefined) {
@@ -425,7 +448,15 @@ async function runVerified(
     isolation?.gitView,
   );
   if (workspaceEnding !== undefined) return workspaceEnding;
-  return answerOf(order, prepared, session, end, startedAtMs, isolation);
+  return answerOf(
+    order,
+    prepared,
+    session,
+    end,
+    startedAtMs,
+    isolation,
+    usageStream,
+  );
 }
 
 /** Why this session takes no order at all. */

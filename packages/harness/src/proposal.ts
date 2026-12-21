@@ -18,7 +18,7 @@ import {
   type ResultField,
 } from "./result.ts";
 import { now } from "./time.ts";
-import { readsOnly, TOOLS } from "./tools.ts";
+import { type ModelUsage, readsOnly, TOOLS } from "./tools.ts";
 
 /** The tokens the tool reported, in the protocol's form. */
 function usageOf(
@@ -27,9 +27,13 @@ function usageOf(
   end: AgentEnd,
   startedAtMs: number,
   secrets: readonly string[],
+  streamedUsage?: { readonly models: readonly ModelUsage[] | undefined },
 ): Outcome<unknown> {
   const { provider, usage } = TOOLS[tool.id];
-  const models = usage(end.stdout, order.payload.execution.model);
+  const models =
+    streamedUsage === undefined
+      ? usage(end.stdout, order.payload.execution.model)
+      : streamedUsage.models;
   if (models === undefined)
     return refuse(
       "dependency-unavailable",
@@ -121,6 +125,7 @@ export function proposalOf(
   end: AgentEnd,
   startedAtMs: number,
   extraSecrets: readonly string[] = [],
+  streamedUsage?: { readonly models: readonly ModelUsage[] | undefined },
 ): Outcome<Readonly<Record<string, unknown>>> {
   const ended = endProblem(prepared.tool.id, end);
   if (ended !== undefined) return ended;
@@ -163,7 +168,14 @@ export function proposalOf(
     held,
   );
   if (!made.ok) return made;
-  const usage = usageOf(order, prepared.tool, end, startedAtMs, secrets);
+  const usage = usageOf(
+    order,
+    prepared.tool,
+    end,
+    startedAtMs,
+    secrets,
+    streamedUsage,
+  );
   return usage.ok
     ? proposalPayload(
         order,

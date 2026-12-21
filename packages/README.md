@@ -505,11 +505,13 @@ checked isolation:
   standard error and refused if found in an output file.
 - **Global policy pin and inline settings.** The harness mounts a read-only
   `XDG_CONFIG_HOME` (`/run/jig/opencode-config`) holding `opencode/opencode.json`
-  with earliest-wins `policies` allowing `provider.use` for the order's
-  provider alone and denying every plugin and interactive/web tool
-  (`websearch`, `webfetch`, `question`), alongside last-wins
-  `OPENCODE_CONFIG_CONTENT` pinning `providers.<provider>.settings.baseURL` to
-  the local gateway and disabling sharing and updates.
+  in OpenCode 2.x's earliest-loaded global policy layer (so repository
+  `opencode.json` cannot outrank it), with `deny *` followed by
+  `allow <provider>` for `provider.use` (last matching rule wins within a
+  policy list) and denials for plugins and interactive/web tools (`websearch`,
+  `webfetch`, `question`), alongside last-wins `OPENCODE_CONFIG_CONTENT`
+  pinning `providers.<provider>.settings.baseURL` to the local gateway and
+  disabling sharing and updates.
 - **Limits and refusals.** `jig limits opencode` checks `JIG_OPENCODE_KEY_FILE`
   (`credential-revoked` when missing or unusable). When `JIG_OPENCODE_BASE_URL`
   names an OpenCode Go endpoint (`/zen/go/...`), it reads `/zen/go/v1/usage`

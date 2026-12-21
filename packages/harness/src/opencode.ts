@@ -16,7 +16,7 @@ import { classifyProviderRefusal } from "../../../plugin/shared/outbound/provide
 import type { Environment } from "./agent-env.ts";
 import { readRegularSync } from "./bounded.ts";
 import { resetText } from "./codex-sign-in.ts";
-import { MODEL_PORT, type ModelHost } from "./model-gateway.ts";
+import { authorityOf, MODEL_PORT, type ModelHost } from "./model-gateway.ts";
 import { insideCheckout } from "./outside-checkout.ts";
 import { overlaps } from "./paths.ts";
 import {
@@ -163,7 +163,7 @@ export function opencodeAllowedHosts(
   const seen = new Set<string>();
   const out: ModelHost[] = [];
   for (const entry of [primary, ...extraHosts]) {
-    const key = `${entry.host}:${entry.port}`;
+    const key = authorityOf(entry);
     if (seen.has(key)) continue;
     seen.add(key);
     out.push(entry);
@@ -396,21 +396,37 @@ function addStep(totals: UsageTotals, step: StepTokens): void {
   totals.reasoning = addOptional(totals.reasoning, step.reasoning);
 }
 
-/** Sums `step_finish` token counts from OpenCode NDJSON stdout; fails closed on malformed JSON lines. */
-export function opencodeUsage(
-  stdout: string,
-  model: string,
-):
-  | readonly {
-      readonly provider?: string | undefined;
-      readonly model: string;
-      readonly input: number;
-      readonly output: number;
-      readonly cacheRead?: number | undefined;
-      readonly cacheWrite?: number | undefined;
-      readonly reasoning?: number | undefined;
-    }[]
-  | undefined {
+const MAX_STREAM_LINE_CHARS = 1024 * 1024;
+
+export interface OpencodeUsageEntry {
+  readonly provider?: string | undefined;
+  readonly model: string;
+  readonly input: number;
+  readonly output: number;
+  readonly cacheRead?: number | undefined;
+  readonly cacheWrite?: number | undefined;
+  readonly reasoning?: number | undefined;
+}
+
+export interface OpencodeUsageStream {
+  write(chunk: Buffer | string): void;
+  finish(): readonly OpencodeUsageEntry[] | undefined;
+}
+
+function consumeStepLine(line: string, totals: UsageTotals): boolean {
+  const trimmed = line.trim();
+  if (!trimmed.startsWith("{")) return true;
+  const event = held(parseJson(trimmed, fields, "event"));
+  if (event === undefined) return false;
+  if (event.type !== "step_finish") return true;
+  const step = readStepTokens(held(fields(event.part, "part")));
+  if (step === undefined) return false;
+  addStep(totals, step);
+  return true;
+}
+
+/** Incrementally aggregates `step_finish` usage across arbitrary stdout lengths beyond the tail buffer. */
+export function createOpencodeUsageStream(model: string): OpencodeUsageStream {
   const totals: UsageTotals = {
     steps: 0,
     input: 0,
@@ -419,28 +435,71 @@ export function opencodeUsage(
     cacheWrite: undefined,
     reasoning: undefined,
   };
-  for (const raw of stdout.split("\n")) {
-    const line = raw.trim();
-    if (!line.startsWith("{")) continue;
-    const event = held(parseJson(line, fields, "event"));
-    if (event === undefined) return undefined;
-    if (event.type !== "step_finish") continue;
-    const step = readStepTokens(held(fields(event.part, "part")));
-    if (step === undefined) return undefined;
-    addStep(totals, step);
-  }
-  if (totals.steps === 0) return undefined;
-  return [
-    {
-      provider: opencodeProviderOf(model) ?? "opencode",
-      model,
-      input: totals.input,
-      output: totals.output,
-      cacheRead: totals.cacheRead,
-      cacheWrite: totals.cacheWrite,
-      reasoning: totals.reasoning,
+  let valid = true;
+  let pending = "";
+  let skippingOverlong = false;
+  const decoder = new TextDecoder("utf-8");
+
+  const handleLine = (line: string): void => {
+    if (valid && !consumeStepLine(line, totals)) valid = false;
+  };
+
+  const feedText = (text: string): void => {
+    let cursor = text;
+    if (skippingOverlong) {
+      const nl = cursor.indexOf("\n");
+      if (nl < 0) return;
+      skippingOverlong = false;
+      cursor = cursor.slice(nl + 1);
+    }
+    const lines = `${pending}${cursor}`.split("\n");
+    pending = lines.pop() ?? "";
+    for (const line of lines) handleLine(line);
+    if (pending.length > MAX_STREAM_LINE_CHARS) {
+      if (pending.trimStart().startsWith("{")) valid = false;
+      pending = "";
+      skippingOverlong = true;
+    }
+  };
+
+  return {
+    write(chunk: Buffer | string): void {
+      if (!valid) return;
+      const text =
+        typeof chunk === "string"
+          ? chunk
+          : decoder.decode(chunk, { stream: true });
+      feedText(text);
     },
-  ];
+    finish(): readonly OpencodeUsageEntry[] | undefined {
+      const rest = decoder.decode();
+      if (rest !== "") feedText(rest);
+      if (!skippingOverlong && pending !== "") handleLine(pending);
+      pending = "";
+      if (!valid || totals.steps === 0) return undefined;
+      return [
+        {
+          provider: opencodeProviderOf(model) ?? "opencode",
+          model,
+          input: totals.input,
+          output: totals.output,
+          cacheRead: totals.cacheRead,
+          cacheWrite: totals.cacheWrite,
+          reasoning: totals.reasoning,
+        },
+      ];
+    },
+  };
+}
+
+/** Sums `step_finish` token counts from OpenCode NDJSON stdout; fails closed on malformed JSON lines. */
+export function opencodeUsage(
+  stdout: string,
+  model: string,
+): readonly OpencodeUsageEntry[] | undefined {
+  const stream = createOpencodeUsageStream(model);
+  stream.write(stdout);
+  return stream.finish();
 }
 
 /** Maps an OpenCode JSON `error` event on stdout to the agreed refusal codes. */
