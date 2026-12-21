@@ -34,6 +34,32 @@ function codexFacts(stdout: string): string {
   return `(${count("command_execution")} commands, ${count("file_change")} file changes)`;
 }
 
+/** What OpenCode did, counted from the step_finish events it printed. */
+function opencodeFacts(stdout: string): string {
+  let steps = 0;
+  let cost = 0;
+  let hasCost = false;
+  for (const text of stdout.split("\n")) {
+    const line = parseJson(text, fields, "line");
+    if (!line.ok || line.value.type !== "step_finish") continue;
+    steps += 1;
+    const part = fields(line.value.part, "part");
+    if (
+      part.ok &&
+      typeof part.value.cost === "number" &&
+      Number.isFinite(part.value.cost)
+    ) {
+      hasCost = true;
+      cost += part.value.cost;
+    }
+  }
+  const parts = [
+    ...(steps > 0 ? [`${steps} steps`] : []),
+    ...(hasCost ? [`$${cost.toFixed(2)}`] : []),
+  ];
+  return parts.length === 0 ? "" : `(${parts.join(", ")})`;
+}
+
 /** What the tool reports of the run, each part only when it is there. */
 function facts(line: Fields): string {
   const number = (name: string, show: (value: number) => string): string[] => {
@@ -67,8 +93,14 @@ export function lastWords(
 ): string {
   const line = resultLine(end.stdout);
   const words = typeof line.result === "string" ? line.result : end.stdout;
+  const summary =
+    tool === "codex"
+      ? codexFacts(end.stdout)
+      : tool === "opencode"
+        ? opencodeFacts(end.stdout)
+        : facts(line);
   return [
-    `${tool} ended with ${end.signal ?? `exit code ${end.code}`} ${tool === "codex" ? codexFacts(end.stdout) : facts(line)}`.trimEnd(),
+    `${tool} ended with ${end.signal ?? `exit code ${end.code}`} ${summary}`.trimEnd(),
     filesIn(outputDir),
     finalOutput(words),
   ].join("; ");

@@ -25,6 +25,8 @@ export interface AgentLaunch {
   readonly redactStderr?: ((text: string) => string) | undefined;
   /** Optional pattern latched across the entire stderr stream so early hits survive tail truncation. */
   readonly stderrWatch?: RegExp | undefined;
+  /** Optional observer for every stdout chunk before the bounded tail discards early bytes. */
+  readonly onStdoutChunk?: ((chunk: Buffer) => void) | undefined;
 }
 
 export interface AgentEnd {
@@ -224,6 +226,8 @@ export function startAgent(launch: AgentLaunch): Agent {
     killMarked(mark);
   };
   process.on(ENDING, atExit);
+  if (launch.onStdoutChunk !== undefined)
+    child.stdout.on("data", launch.onStdoutChunk);
   const stdout = tail(child.stdout);
   const stderr = collectStderr(
     child.stderr,

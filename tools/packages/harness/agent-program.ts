@@ -27,6 +27,8 @@ export interface Try {
   readonly run?: readonly string[];
   readonly signal?: number;
   readonly connect?: { readonly path: string } | { readonly port: number };
+  /** Send HTTP CONNECT <target> through HTTPS_PROXY; resolves to the HTTP status code. */
+  readonly connectProxy?: string;
 }
 
 /** What the suite plans: files by relative path, output, an exit code, and how long to stay. */
@@ -100,8 +102,43 @@ async function askAsCodex(path: string, body: string): Promise<string> {
   return answer.text();
 }
 
+const objectField = (value: unknown, key: string): unknown =>
+  typeof value === "object" && value !== null && key in value
+    ? (value as Record<string, unknown>)[key]
+    : undefined;
+
+const stringField = (value: unknown, key: string, fallback: string): string => {
+  const got = objectField(value, key);
+  return typeof got === "string" ? got : fallback;
+};
+
+/** One request to the model as OpenCode makes it: to the local gateway baseURL with its placeholder key. */
+async function askAsOpencode(path: string, body: string): Promise<string> {
+  const raw: unknown = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT ?? "{}");
+  const providers = objectField(raw, "providers");
+  const firstProvider =
+    typeof providers === "object" && providers !== null
+      ? Object.values(providers)[0]
+      : undefined;
+  const settings = objectField(firstProvider, "settings");
+  const base = stringField(settings, "baseURL", "");
+  const key = stringField(settings, "apiKey", "jig-gateway");
+  const answer = await fetch(`${base}${path}`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${key}`,
+      "content-type": "application/json",
+    },
+    body: body === "" ? "{}" : body,
+  });
+  return answer.text();
+}
+
 const isCodex = process.argv[2] === "exec";
-const askModel = isCodex ? askAsCodex : ask;
+const isOpencode =
+  process.argv[2] === "run" &&
+  process.env.OPENCODE_CONFIG_CONTENT !== undefined;
+const askModel = isCodex ? askAsCodex : isOpencode ? askAsOpencode : ask;
 const atModel: Suite = {
   plan: async () => JSON.parse(await askModel("/plan", "")),
   log: async (entry) => {
@@ -129,7 +166,14 @@ const { plan: planned, log } = isIsolated ? atModel : inFiles(first);
 
 const isSkill = args.some((arg) => arg.includes("/jig:"));
 const input = isSkill ? "" : await Bun.stdin.text();
-const outputDir = args[args.indexOf("--add-dir") + 1] ?? "";
+const addDirIndex = args.indexOf("--add-dir");
+const outputDir =
+  addDirIndex >= 0
+    ? (args[addDirIndex + 1] ?? "")
+    : (input.match(/Write every file of your proposal in ([^,]+),/)?.[1] ?? "");
+const opencodePolicyPath = process.env.XDG_CONFIG_HOME
+  ? join(process.env.XDG_CONFIG_HOME, "opencode", "opencode.json")
+  : undefined;
 await log({
   event: "started",
   pid: process.pid,
@@ -145,6 +189,9 @@ await log({
           "utf8",
         ),
       }
+    : {}),
+  ...(opencodePolicyPath !== undefined && existsSync(opencodePolicyPath)
+    ? { opencodePolicy: readFileSync(opencodePolicyPath, "utf8") }
     : {}),
 });
 
@@ -197,9 +244,35 @@ function reached(to: NonNullable<Try["connect"]>): Promise<string> {
   });
 }
 
+/** Sends HTTP CONNECT <target> through HTTPS_PROXY and returns the status code. */
+function proxyConnect(target: string): Promise<string> {
+  const proxy = new URL(process.env.HTTPS_PROXY ?? "");
+  return new Promise((resolve, reject) => {
+    const socket = connect(Number(proxy.port), proxy.hostname);
+    let heard = "";
+    socket.once("error", reject);
+    socket.on("data", (chunk) => {
+      heard += chunk.toString("latin1");
+      if (heard.includes("\r\n\r\n")) {
+        socket.destroy();
+        resolve(heard.split(" ")[1] ?? "");
+      }
+    });
+    socket.write(`CONNECT ${target} HTTP/1.1\r\n\r\n`);
+  });
+}
+
 /** What came of one try: what it found, or why it failed. */
-async function tried({ read, run, signal, connect: to }: Try): Promise<Entry> {
+async function tried({
+  read,
+  run,
+  signal,
+  connect: to,
+  connectProxy,
+}: Try): Promise<Entry> {
   try {
+    if (connectProxy !== undefined)
+      return { found: await proxyConnect(connectProxy) };
     if (read !== undefined)
       return {
         found: statSync(read).isDirectory()
