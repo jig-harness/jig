@@ -1,7 +1,8 @@
-### Fixed
+### Added
 
-- A hosted dispatcher puts each agent under its own memory, swap and task
-  ceilings. An agent that exceeds its memory or task ceiling reports the limit
-  that ended it and its remaining processes are cleared.
-  **Consumer action:** advised at machine. Update the dispatcher and harness
-  together and restart the dispatcher in its delegated Linux systemd unit.
+- A hosted dispatcher can limit the memory and the number of processes and
+  threads of each agent with `agentLimits` in the host's configuration. It is off
+  until you set it. At the memory limit the kernel ends the agent's largest
+  process, and an attempt that fails at a limit names it.
+  **Consumer action:** optional at machine. Update the dispatcher and harness
+  together, then set `agentLimits` and restart the dispatcher.

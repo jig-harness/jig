@@ -825,9 +825,9 @@ killed or stops because it could not account for a process, and only then does
 systemd start it again. Without that guard `run` refuses to start.
 
 Within the unit each attempt has a control group of its own, the kernel's list of
-its processes, which the unit's `Delegate=memory pids` allows. When the harness
-has ended, the dispatcher kills the processes left in that group. A harness
-that crashes ends its own
+its processes, which the line
+`Delegate=yes` allows. When the harness has ended, the dispatcher kills what is
+left in that group and in no other. So a harness that crashes ends its own
 attempt and the other agents work on. Print and install the unit again after an
 upgrade from a version that ran one attempt at a time.
 
@@ -965,25 +965,33 @@ claims nothing more, Fleet Health shows it as limited by load and the Hub
 offers the work to another host. The host lowers the number at once and raises it only
 after three minutes of room. Running agents are never ended for it. While a
 figure cannot be read the host keeps its last number, and the journal says
-`memory-unreadable`. The host checks admission by memory when `memory` is set.
+`memory-unreadable`. Without `memory` the host's memory limits nothing.
 
-**Each attempt has a hard ceiling.** The dispatcher's Linux systemd unit
-delegates the memory and task controllers to each attempt's control group. The
-agent and everything it starts get 8 GiB of memory by default or 125% of
-`memory.perAgentMiB` rounded up to the next MiB, zero swap, and at most 512
-processes and threads (`MemoryMax`, `MemorySwapMax` and `TasksMax`). The
-attempt's outer group allows another 512 MiB and 64 tasks so the harness can
-finish cleanup after the agent hits its ceiling. A kernel out-of-memory event
-at the memory ceiling ends the attempt with `agent-memory-limit`. A denied
-process or thread creation ends it with `agent-tasks-limit`. At the memory
-ceiling the kernel can reclaim memory and let the agent continue. An allocation
-that the kernel rejects without an out-of-memory event surfaces through the
-agent's usual result. The dispatcher clears the group before finishing the
-attempt. A host whose unit cannot delegate these controllers refuses to start.
-The standalone harness has no dispatcher-imposed ceilings.
+**To limit a single agent**, add `agentLimits` with one or both of these:
 
-Choose a memory estimate that leaves room for the Hub and other services,
-especially on hosts with less than 8 GiB available to the dispatcher.
+```json
+"agentLimits": { "memoryMiB": 24576, "tasks": 4096 }
+```
+
+Without it nothing limits one agent but the service's own `MemoryMax` and
+`TasksMax`. `memory` above is what an agent usually needs, and never ends one.
+The limits hold for the agent with everything it starts, and the agent gets no
+swap once `memoryMiB` is set. File cache counts toward the memory, but the kernel
+drops it first. When that is not enough, the kernel kills the largest process of
+that agent, usually a test run, and the agent works on. Beyond `tasks`, a new
+process or thread is refused. An attempt that then ends without a result says
+`agent-memory-limit` or `agent-tasks-limit`, and like any failed attempt it is
+not started again by itself.
+
+Choose a memory limit well above what your heaviest test suite uses: on one host,
+sessions that ran large suites peaked at 10 to 22 GiB with their file cache, and
+at more than 1,000 processes and threads.
+
+The limits need Linux with systemd and control groups v2, and the unit that
+`unit` prints. A host that cannot set them works on without them, and its journal
+says `agent-limits-unavailable`; otherwise it says `agent-limits`. Work that you
+start with the harness alone has no such limits. A dispatcher older than this
+setting does not start with it, so remove it before you go back.
 
 ### The workspace of an attempt
 

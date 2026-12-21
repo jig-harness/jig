@@ -86,7 +86,7 @@ await follow(config, (hub, { now }) => {
             const [, unit] = readFileSync("/proc/self/cgroup", "utf8")
               .trim()
               .split("::");
-            const group = `/sys/fs/cgroup${dirname(unit ?? "")}/attempt-${leaseId}/harness`;
+            const group = `/sys/fs/cgroup${unit}/attempt-${leaseId}`;
             const left = Bun.spawn(
               [
                 "/bin/sh",

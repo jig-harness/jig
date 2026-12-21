@@ -153,39 +153,25 @@ async function within<T>(
   }
 }
 
-/** Fork failures leave the process alive. End the whole attempt when its
- * kernel counter records one, even if its harness cannot answer. */
-async function boundedAnswer(
-  group: Group,
-  reply: Promise<Answer>,
-): Promise<Answer> {
-  const check = (): Answer | undefined => {
-    const limit = group.stopAtLimit();
-    if (limit === undefined) return undefined;
-    return {
-      kind: "refused",
-      code: `agent-${limit}-limit`,
-      reason:
-        limit === "memory"
-          ? "The agent ran out of memory"
-          : "The agent reached its process and thread limit",
-    };
+/** What a lost agent looks like to the harness, which cannot tell the cause. */
+const LOST = ["dependency-unavailable", "proposal-mismatch", "internal-defect"];
+
+/** Name the limit that an attempt without a result met. A limit that the agent
+ * got over, as when only a test run was killed, changes nothing. */
+function nameLimit(answer: Answer, group: Group | undefined): Answer {
+  if (answer.kind === "proposed") return answer;
+  if (answer.kind === "refused" && !LOST.includes(answer.code)) return answer;
+  const met = group?.limitMet();
+  if (!met) return answer;
+  const what =
+    met === "memory"
+      ? "The agent reached its memory limit"
+      : "The agent reached its limit of processes and threads";
+  return {
+    kind: "refused",
+    code: `agent-${met}-limit`,
+    reason: answer.kind === "refused" ? `${what}: ${answer.reason}` : what,
   };
-  const { promise, resolve, reject } = Promise.withResolvers<Answer>();
-  const timer = setInterval(() => {
-    try {
-      const ending = check();
-      if (ending) resolve(ending);
-    } catch (error) {
-      reject(error);
-    }
-  }, 100);
-  try {
-    const answer = await Promise.race([reply, promise]);
-    return check() ?? answer;
-  } finally {
-    clearInterval(timer);
-  }
 }
 
 /** Start the harness in `cwd`. It has no order yet, so it starts nothing.
@@ -207,7 +193,9 @@ export async function startHarness(
       ...process.env,
       ...signIn,
       JIG_CHECKOUT_GIT: checkoutGit,
-      ...(apart && { JIG_ATTEMPT_AGENT_GROUP: apart.group.agentPath }),
+      ...(apart?.group.agentPath && {
+        JIG_ATTEMPT_AGENT_GROUP: apart.group.agentPath,
+      }),
     },
     stdio: ["pipe", "pipe", "inherit"],
   });
@@ -293,7 +281,6 @@ export async function startHarness(
         managedMode: true,
       });
       const reply = await within(next(), HANDSHAKE_MS);
-      if (apart?.group.stopAtLimit()) return undefined;
       if (isErrorEnvelope(reply))
         return `${reply.payload.code}: ${reply.payload.reason}`;
       if (!isHarnessHandshakeReply(reply))
@@ -307,10 +294,9 @@ export async function startHarness(
     },
 
     /** Hand over the one order of the session. From here an agent may run. */
-    run(order: Order, refresh: () => Promise<Delivery>): Promise<Answer> {
+    async run(order: Order, refresh: () => Promise<Delivery>): Promise<Answer> {
       send(order.kind, order.payload);
-      const reply = answer(order, refresh);
-      return apart ? boundedAnswer(apart.group, reply) : reply;
+      return nameLimit(await answer(order, refresh), apart?.group);
     },
 
     /** Ask the harness to end its agent. `end` waits for that. */

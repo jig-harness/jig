@@ -9,89 +9,99 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import {
   type Order,
   startHarness,
 } from "../../packages/dispatcher/src/host/harness.ts";
 import {
-  configureGroups,
+  limitAgents,
   openGroup,
 } from "../../packages/dispatcher/src/host/process.ts";
 import { startAgent } from "../../packages/harness/src/agent.ts";
 import { newMark } from "../../packages/harness/src/marked.ts";
 
+/** Each agent goes on after its greedy child, and leaves one that detached. */
+const AGENTS: Readonly<Record<string, string>> = {
+  memory: "python3 -c 'block = bytearray(160 * 1024 * 1024)'; echo child $?",
+  tasks:
+    'python3 -c \'import subprocess as s\nfor i in range(40): s.Popen(["sleep", "30"])\' 2>/dev/null; echo child $?',
+};
+const DETACHED = "setsid sleep 60 >/dev/null 2>&1 &\n";
+
 async function fakeHarness(resource: string, marker: string) {
+  const group = process.env.JIG_ATTEMPT_AGENT_GROUP;
   const agent = startAgent({
     program: "/bin/sh",
     args: [
       "-c",
-      resource === "memory"
-        ? "exec python3 -c 'block = bytearray(96 * 1024 * 1024)'"
-        : "for i in $(seq 1 16); do sleep 30 & done; wait",
+      `${DETACHED}cat /proc/self/cgroup; ${AGENTS[resource] ?? "echo child 0"}`,
     ],
     cwd: process.cwd(),
     env: { PATH: "/usr/bin:/bin" },
     mark: newMark(),
-    controlGroup: process.env.JIG_ATTEMPT_AGENT_GROUP,
+    ...(group === undefined ? {} : { controlGroup: group }),
+    started: () => true,
     input: "",
   });
-  const result = await agent.ended;
-  assert.equal(result.cleanupConfirmed, true);
-  writeFileSync(marker, "cleaned");
+  const { code, stdout } = await agent.ended;
+  writeFileSync(marker, `${stdout}agent ${code}\n`);
 }
 
 async function probe(resource: string) {
   const clock = { now: Date.now, sleep: Bun.sleep };
   const scratch = mkdtempSync(join(tmpdir(), "jig-agent-limit-"));
+  const logged: string[] = [];
+  // A second process in the unit's group keeps it from passing limits on.
+  const blocker =
+    resource === "blocked" ? Bun.spawn(["sleep", "60"]) : undefined;
   try {
-    configureGroups({ memoryBytes: 32 * 1024 * 1024, tasks: 12 });
+    limitAgents(
+      resource === "unset" ? undefined : { memoryMiB: 64, tasks: 24 },
+      (event) => logged.push(event),
+    );
+    const isLimited = resource === "memory" || resource === "tasks";
+    const said = resource === "blocked" ? ["agent-limits-unavailable"] : [];
+    assert.deepEqual(logged, isLimited ? ["agent-limits"] : said);
     const neighbor = openGroup("neighbor");
     const group = openGroup("probe");
     assert(neighbor && group);
-    const read = (file: string) =>
-      readFileSync(join(group.agentPath, file), "utf8").trim();
-    assert.equal(read("memory.max"), String(32 * 1024 * 1024));
-    assert.equal(read("memory.swap.max"), "0");
-    assert.equal(read("pids.max"), "12");
-    const marker = join(scratch, "cleaned");
+    assert.equal(group.agentPath !== undefined, isLimited);
+    const marker = join(scratch, "marker");
     const program = join(scratch, "harness");
     writeFileSync(
       program,
-      `#!/bin/sh
-read -r order
-exec "${process.execPath}" "${import.meta.path}" "${resource}" "${marker}"
-`,
+      `#!/bin/sh\nread -r order\nexec "${process.execPath}" "${import.meta.path}" "${resource}" "${marker}"\n`,
     );
     chmodSync(program, 0o700);
     const release = { program, manifestDigest: "", packageDigest: "" };
     const session = await startHarness(release, scratch, {}, { group, clock });
     const order = { kind: "pickup.execute", payload: {} } as Order;
-    try {
-      const answer = await session.run(order, () => {
-        assert.fail("Unexpected evidence refresh");
-      });
-      assert.equal(answer.kind, "refused");
-      assert.equal(answer.code, `agent-${resource}-limit`);
-    } finally {
-      await session.end();
-    }
-    assert.equal(readFileSync(marker, "utf8"), "cleaned");
-    assert(
-      !existsSync(dirname(group.agentPath)),
-      "the attempt's cgroups must be gone",
+    const answer = await session.run(order, () =>
+      assert.fail("Unexpected evidence refresh"),
     );
-    assert(
-      existsSync(neighbor.agentPath),
-      "another attempt's cgroups must stay",
-    );
+    await session.end();
+    const left = readFileSync(marker, "utf8");
+    assert.match(left, /agent 0$/m, "the agent outlives its greedy child");
+    if (isLimited) {
+      assert.match(left, /\/probe\/agent$/m);
+      assert.equal(
+        answer.kind === "refused" && answer.code,
+        `agent-${resource}-limit`,
+      );
+    } else assert.equal(answer.kind, "ended");
+    if (resource === "memory") assert.match(left, /child 137$/m);
+    const own = readFileSync("/proc/self/cgroup", "utf8").trim().slice(3);
+    const root = join("/sys/fs/cgroup", own.replace(/\/dispatcher$/, ""));
+    assert(!existsSync(join(root, "probe")), "nothing of the attempt is left");
+    assert(existsSync(join(root, "neighbor")), "another attempt stays");
     await neighbor.clear(clock);
     console.log(`${resource}: cleared`);
   } finally {
+    blocker?.kill();
     rmSync(scratch, { recursive: true, force: true });
   }
 }
 
-const [, , resource, marker] = process.argv;
-assert(resource === "memory" || resource === "tasks");
+const [, , resource = "", marker] = process.argv;
 await (marker === undefined ? probe(resource) : fakeHarness(resource, marker));

@@ -23,23 +23,6 @@ export interface MemoryReading {
 }
 
 const MIB = 1024 * 1024;
-const DEFAULT_AGENT_MIB = 8192;
-const AGENT_TASKS_MAX = 512;
-
-export interface AgentLimits {
-  readonly memoryBytes: number;
-  readonly tasks: number;
-}
-
-/** Give the hard ceiling a quarter more room than the admission estimate. */
-export function agentLimits(memory?: MemorySettings): AgentLimits {
-  return {
-    memoryBytes:
-      (memory ? Math.ceil(memory.perAgentMiB * 1.25) : DEFAULT_AGENT_MIB) * MIB,
-    tasks: AGENT_TASKS_MAX,
-  };
-}
-
 /** A new agent may not use its memory yet. Until then the host holds it back. */
 export const WARM_MS = 120_000;
 /** How long room must last before the host takes more. */
