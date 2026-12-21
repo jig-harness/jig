@@ -195,6 +195,7 @@ export interface LedgerParts {
   readonly observe?: (effect: EffectTry) => Observation;
   /** The machine itself, instead of its stand-in. */
   readonly runtime?: Runtime;
+  readonly isolatedModels?: ReadonlySet<string>;
 }
 
 /** The ledger of the host whose enrollment lies in `directory`. */
@@ -206,6 +207,7 @@ export function openLedger(
     wrap = (hub) => hub,
     observe = () => undefined,
     runtime = machine(directory).runtime,
+    isolatedModels,
   }: LedgerParts = {},
 ) {
   const enrollment = openEnrollmentState(directory, instanceId).current();
@@ -230,6 +232,7 @@ export function openLedger(
     now,
     observe: async (effect) => observe(effect),
     runtime,
+    ...(isolatedModels ? { isolatedModels } : {}),
   });
   return {
     ...ledger,
