@@ -228,9 +228,30 @@ function hostedDispatchSummary(
   return "Dispatch through the Hub";
 }
 
+/** Refusal codes produced only after the Hub checked replay lookup and
+ * confirmed the original idempotency key had not committed. */
+const PROVES_UNCOMMITTED = new Set([
+  "work-stopped",
+  "effect-forbidden",
+  "exclusivity-held",
+  "attempt-closed",
+  "budget-exhausted",
+  "stale-revision",
+  "key-reused",
+]);
+
+export function refusalProvesUncommitted(code: string): boolean {
+  return PROVES_UNCOMMITTED.has(code);
+}
+
 type HubDispatchStep =
   | { readonly ok: true }
-  | { readonly ok: false; readonly refused: true; readonly reason: string }
+  | {
+      readonly ok: false;
+      readonly refused: true;
+      readonly code: string;
+      readonly reason: string;
+    }
   | { readonly ok: false; readonly refused: false; readonly reason: string };
 
 /** Step 1 of ADR-0023 v1.2: send `work.dispatch` directly to the Hub. */
@@ -253,7 +274,12 @@ export async function runHubDispatch(
     return { ok: true };
   } catch (error) {
     return error instanceof ViewerRefusal
-      ? { ok: false, refused: true, reason: hubDispatchReason(error) }
+      ? {
+          ok: false,
+          refused: true,
+          code: error.code,
+          reason: hubDispatchReason(error),
+        }
       : {
           ok: false,
           refused: false,
@@ -279,8 +305,7 @@ export async function executeHostedLabel<
     readonly target: string;
     readonly place: Place;
     readonly row: Pick<ViewerRowUpdate, "workId" | "evidenceRevision">;
-    readonly idempotencyKey?: string;
-    readonly recovery?: HostedDispatchRecovery;
+    readonly idempotencyKey?: string | undefined;
   },
 >(
   prepared: T,
@@ -571,13 +596,13 @@ export function savedHostedDispatchRecovery(
     readonly target: string;
     readonly place: Place;
     readonly row: Pick<ViewerRowUpdate, "workId" | "evidenceRevision">;
-    readonly idempotencyKey?: string;
-    readonly recovery?: HostedDispatchRecovery;
+    readonly idempotencyKey?: string | undefined;
+    readonly recovery?: HostedDispatchRecovery | undefined;
   },
   extra: {
-    readonly idempotencyKey?: string;
-    readonly reason?: string;
-    readonly labelUncertain?: boolean;
+    readonly idempotencyKey?: string | undefined;
+    readonly reason?: string | undefined;
+    readonly labelUncertain?: boolean | undefined;
   },
 ): HostedDispatchRecovery | undefined {
   const key =

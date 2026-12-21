@@ -70,7 +70,7 @@ function sharedLocks(): LockManager {
     request: async (
       name: string,
       options: LockOptions,
-      callback: LockGrantedCallback,
+      callback: (lock: Lock | null) => Promise<unknown>,
     ) => {
       if (options.ifAvailable && held.has(name)) return await callback(null);
       held.add(name);
@@ -281,11 +281,33 @@ test("a lost Hub reply survives reload with its idempotency key, blocks new keys
   // Reloading restores hub-unknown with the exact same idempotencyKey & revision.
   const next = reload();
   expect(find(next.panel.root, "Repeat the same dispatch")).toBeDefined();
+
+  // A pre-replay refusal (e.g. csrf-failed or outside-scope) must preserve hub-unknown
+  // and its recovery key rather than allowing a new dispatch with a fresh key.
+  const subject = next.writes.dispatchSubject(hostedRow);
+  const originalChange = fixture.viewer.change;
+  fixture.viewer.change = (async (kind: string, payload: unknown) => {
+    calls.push({ kind, payload: payload as Record<string, unknown> });
+    throw new ViewerRefusal("csrf-failed");
+  }) as typeof fixture.viewer.change;
+  await expect(next.writes.retryHubDispatch(subject, signal)).rejects.toThrow(
+    "session check",
+  );
+  expect(next.writes.outcome(subject)).toMatchObject({
+    state: "hub-unknown",
+    idempotencyKey: firstKey,
+  });
+  await expect(next.writes.prepareDispatch(hostedRow, signal)).rejects.toThrow(
+    "earlier Hub dispatch",
+  );
+
+  // Once the session is valid again, repeating still sends the exact original key.
+  fixture.viewer.change = originalChange;
   dropReply = false;
   press(next.panel.root, "Repeat the same dispatch");
   await until(() => fixture.github.labels.includes("jig:hub-pickup"));
-  expect(calls).toHaveLength(2);
-  expect(calls[1]?.payload).toEqual({
+  expect(calls).toHaveLength(3);
+  expect(calls[2]?.payload).toEqual({
     workId: hostedRow.workId,
     expectedEvidenceRevision: 12,
     idempotencyKey: firstKey,

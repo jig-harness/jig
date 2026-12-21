@@ -30,6 +30,7 @@ import {
   issuePlace,
   type Place,
   readDispatchRecovery,
+  refusalProvesUncommitted,
   restoredDispatchFields,
   restoredHostedFields,
   runHubDispatch,
@@ -906,13 +907,14 @@ export class PersonalWrites {
   ): Promise<void> {
     const { subject, row } = prepared;
     const prior = this.#outcomes.get(subject);
+    const retrying = prior?.state === "hub-unknown";
     const pending: PreparedDispatch = {
       ...prepared,
       idempotencyKey,
       recovery: hostedDispatchRecovery(prepared, "pending", idempotencyKey),
     };
     if (!this.#put(subject, { state: "writing", attempt: pending })) {
-      this.#put(subject, prior?.state === "hub-unknown" ? prior : undefined);
+      this.#put(subject, retrying ? prior : undefined);
       refuse(
         "This browser refused to keep the recovery record, so nothing was sent.",
       );
@@ -924,9 +926,11 @@ export class PersonalWrites {
       signal,
     );
     if (!step.ok) {
+      const definitive =
+        step.refused && (!retrying || refusalProvesUncommitted(step.code));
       this.#record(
         subject,
-        step.refused
+        definitive
           ? { state: "refused", attempt: prepared, reason: step.reason }
           : {
               state: "hub-unknown",
@@ -942,23 +946,18 @@ export class PersonalWrites {
 
   async #labelAfterHubDispatch(prepared: PreparedDispatch): Promise<void> {
     const { subject, place } = prepared;
-    const recovery =
-      prepared.recovery?.kind === "dispatch" ? prepared.recovery : undefined;
-    await executeHostedLabel(
-      { ...prepared, recovery },
-      {
-        accountFor: (repo) => this.vault.accountFor(repo),
-        verifyActor: (who) => this.#actor(who, true),
-        verifyTarget: (who) => this.#target(place, who),
-        saveWriting: (attempt) =>
-          this.#put(subject, { state: "writing", attempt }),
-        finish: (result) =>
-          this.#record(
-            subject,
-            result.state === "sent" ? { ...result, url: undefined } : result,
-          ),
-      },
-    );
+    await executeHostedLabel(prepared, {
+      accountFor: (repo) => this.vault.accountFor(repo),
+      verifyActor: (who) => this.#actor(who, true),
+      verifyTarget: (who) => this.#target(place, who),
+      saveWriting: (attempt) =>
+        this.#put(subject, { state: "writing", attempt }),
+      finish: (result) =>
+        this.#record(
+          subject,
+          result.state === "sent" ? { ...result, url: undefined } : result,
+        ),
+    });
   }
 
   async #confirmed(
