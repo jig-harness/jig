@@ -1725,9 +1725,9 @@ the Hub reads only the other.
 - **Linear's allowance** keeps one fifth of `linear.callsPerHour`, rounded down,
   for the issues that a webhook or a report names and for the checks before an
   offer. Listings, and the reads they ask for, stop at the other four fifths. So a
-  newly labelled issue is offered within seconds while the first read of a
-  large team runs. The log names the listing's share as
-  `linear-reads.background`.
+  webhook's issue does not wait for the first read of a large team, as long as
+  webhooks and those checks have not used the rest of the hour's allowance
+  themselves. The log names the listing's share as `linear-reads.background`.
 - **Choosing the GitHub allowance.** Start with `github.callsPerHour: 1200`
   for a Hub serving 40 managed pulls. The Hub gives one fifth of each owner's
   allowance to reads needed for publication, pickup and repairs. Each configured

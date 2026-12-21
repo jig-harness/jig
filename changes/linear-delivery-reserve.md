@@ -1,6 +1,6 @@
 ### Fixed
 
-- A Linear issue that a webhook names is read at once while the hosted Hub's
-  first read of a large team runs, and after its listings have used their share
-  of `sources.linear.callsPerHour`. One fifth of that allowance now stays free
-  of listings. Before, such an issue could wait until the next full hour.
+- One fifth of `sources.linear.callsPerHour` now stays free of the hosted Hub's
+  listings, for issues that a webhook names and for the checks before an offer.
+  Before, the first read of a large team could use the whole allowance, and such
+  an issue waited until the next full hour.
