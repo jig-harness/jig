@@ -247,14 +247,23 @@ export function openRunners(options: RunnersOptions) {
     env: Env,
     signal: AbortSignal,
   ): Promise<Look | undefined> {
-    const cwd = mkdtempSync(join(tmpdir(), "jig-limits-"));
+    let cwd: string;
+    try {
+      cwd = mkdtempSync(join(tmpdir(), "jig-limits-"));
+    } catch (error) {
+      limitsUnavailable(runner, String(error));
+      return undefined;
+    }
     try {
       const { program } = config.harness;
       const limits = { cwd, signal, timeoutMs: LOOK_MS, env };
       const said: unknown = JSON.parse(
         await runTool(program, ["limits", runner.kind], limits),
       );
-      if (isLook(said)) return said;
+      if (isLook(said)) {
+        limitsFailures.delete(runner);
+        return said;
+      }
       limitsUnavailable(
         runner,
         "The harness returned an invalid limits answer",
@@ -277,7 +286,11 @@ export function openRunners(options: RunnersOptions) {
         throw error;
       }
     } finally {
-      rmSync(cwd, { force: true, recursive: true });
+      try {
+        rmSync(cwd, { force: true, recursive: true });
+      } catch {
+        // A leftover in the temporary directory stands in no attempt's way.
+      }
     }
     return undefined;
   }
