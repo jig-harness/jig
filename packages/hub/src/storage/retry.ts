@@ -1,5 +1,6 @@
 // A viewer may restore one spent claim slot after an attempt ends. The slot
 // and its request are recorded by the same recovered writer.
+import { holdsWork } from "./lapse.ts";
 import { madeEffect } from "./publication.ts";
 import { sql } from "drizzle-orm/sql";
 import { first, type Queries, refuse, storedInteger } from "./connection.ts";
@@ -15,8 +16,8 @@ function sourceIssue(tx: Queries, workId: string) {
   const row = first<{ repo: string | null; closed: bigint; held: bigint }>(
     tx,
     sql`SELECT i.repo,
-      (i.source_state IS NOT 'open' OR i.closed_ms IS NOT NULL OR
-        i.workflow IN ('done','cancelled')) IS TRUE AS closed,
+      (NOT (i.closed_ms IS NULL AND i.source_state IS NOT 'closed' AND
+        COALESCE(i.source_state='open' OR i.workflow IN ('backlogged','queued','in-progress'), 0))) AS closed,
       EXISTS (SELECT 1 FROM item_facet f WHERE f.p=i.p AND f.item=i.item
         AND f.facet='issue-label' AND f.value_text=${HOLD_LABEL}) AS held
       FROM source_item i WHERE i.p=${ref.partition} AND i.item=${ref.item}
@@ -41,8 +42,7 @@ export function retryPublicationObstacle(
   if (
     first(
       tx,
-      sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId}
-      AND status IN ('possibly-started','running','possibly-sent','escalated') LIMIT 1`,
+      sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId} AND ${holdsWork} LIMIT 1`,
     )
   )
     return { code: "publication-unsettled" };

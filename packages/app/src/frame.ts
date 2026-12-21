@@ -46,10 +46,9 @@ export class Frame {
     Tab,
     { node: HTMLAnchorElement; count: HTMLElement }
   >();
-  readonly #account = h("a", "app-tool", icon("account", 19));
   readonly #phase = h("span", "connection");
 
-  constructor(theme: HTMLElement, shortcut: string) {
+  constructor(profile: HTMLElement, shortcut: string) {
     const brand = h("a", "brand", logo());
     brand.href = "#work";
     brand.setAttribute("aria-label", "Jig Relay home");
@@ -62,9 +61,6 @@ export class Frame {
       nav.append(node);
       this.#tabs.set(section, { node, count });
     }
-    this.#account.href = relayHref("account");
-    this.#account.title = "Account";
-    this.#account.setAttribute("aria-label", "Account");
     this.#phase.setAttribute("role", "status");
     const keys = h("kbd", "", shortcut);
     keys.setAttribute("aria-hidden", "true");
@@ -81,7 +77,7 @@ export class Frame {
         "app-strip",
         brand,
         nav,
-        h("div", "app-controls", this.#phase, this.find, this.#account, theme),
+        h("div", "app-controls", this.#phase, this.find, profile),
       ),
     );
   }
@@ -108,7 +104,6 @@ export class Frame {
     }
     this.#linkLists(shown, workId);
     this.find.hidden = listed;
-    setCurrent(this.#account, section === "account");
     const text = phaseText[phase];
     if (this.#phase.textContent !== text) this.#phase.textContent = text;
     this.#phase.dataset.phase = phase;
@@ -165,7 +160,6 @@ export class QuickLinks {
 const themes = { system: "System", light: "Light", dark: "Dark" } as const;
 type Theme = keyof typeof themes;
 
-/** An icon with the native select over it, so it opens as any other menu. */
 export function themeControl(signal: AbortSignal): HTMLElement {
   const control = h(
     "select",
@@ -174,7 +168,7 @@ export function themeControl(signal: AbortSignal): HTMLElement {
   );
   control.setAttribute("aria-label", "Theme");
   const sign = h("span", "");
-  const root = h("label", "app-tool theme-control", sign, control);
+  const root = h("label", "theme-control", sign, control);
   const scheme = matchMedia("(prefers-color-scheme: dark)");
   const url = new URL(location.href);
   let saved: string | null = null;
@@ -191,7 +185,7 @@ export function themeControl(signal: AbortSignal): HTMLElement {
     document.documentElement.dataset.theme =
       chosen === "system" ? (scheme.matches ? "dark" : "light") : chosen;
     root.title = `Theme · ${themes[chosen]}${note}`;
-    sign.replaceChildren(icon(chosen, 19));
+    sign.replaceChildren(icon(chosen, 16));
   };
   control.addEventListener(
     "change",

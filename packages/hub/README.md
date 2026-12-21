@@ -376,24 +376,25 @@ held the prior grant has applied the new one. If the command fails with
 the prior grant admits nothing, and the next start finishes it. Run the command
 again to see it confirmed.
 
-## Offer an issue to the host
+## Offer an issue to a host
 
-An administrator offers one GitHub issue to the enrolled host:
+An administrator offers one GitHub issue to an enrolled host:
 
 ```sh
 bun main.js dispatch hub.json example-owner/sample#12
 ```
 
 The Hub reads the issue from GitHub at that moment, stores one offer, and
-prints its work ID, its offer ID and the host. The host finds the offer in its
-feed. A refusal stores no offer and names the reason:
+prints its work ID, its offer ID and the host it chose ([Several hosts](#several-hosts)).
+That host finds the offer in its feed. A refusal stores no offer and names the reason:
 
 | Refusal | Why |
 | --- | --- |
 | `quarantine-active` | The Hub is in its first six minutes, or recovers from a restore. |
 | `not-bound`, `binding-unverified` | The configuration does not name the repository, its source binding gives it to another Hub, or the binding could not be verified now. |
-| `no-host`, `several-hosts`, `outside-scope` | Not exactly one host is enrolled, or its grant does not name the repository. |
-| `grant-unavailable` | The host has not connected with its current grant. |
+| `no-host`, `outside-scope` | No host is enrolled, or no host's grant names the repository. |
+| `grant-unavailable` | No host whose grant names the repository has connected with its current grant, or, with several hosts, asked for its feed in the last two minutes. |
+| `hosts-busy` | With several hosts, each host that may serve the repository has no free slot; or each one reported that none of its runners can start an agent. |
 | `not-found`, `closed`, `held`, `work-held` | The issue does not exist or is not open, has the label `jig:hold`, or was held or stopped in the Hub. |
 | `already-offered`, `already-claimed` | A host can still claim an earlier offer, or works on the issue. |
 | `work-completed`, `already-published`, `attempts-exhausted` | An attempt completed or published the work, or the issue has spent its attempt budget. |
@@ -431,8 +432,8 @@ it. Anyone who can label an issue of the repository can start an agent on it.
 The Hub evaluates all labelled issues after each of its decisions, such as a
 webhook, a read of an issue, a claim or a hold, and when a stored deadline
 passes. No timer picks work. The
-[evaluator](src/core/eligibility/index.ts) offers an issue to the one enrolled
-host unless one of these holds it:
+[evaluator](src/core/eligibility/index.ts) offers an issue to one enrolled
+host ([Several hosts](#several-hosts)) unless one of these holds it:
 
 - the label `jig:hold`, or a hold or stop recorded in the Hub;
 - an issue that blocks it on GitHub and is still open. A blocking issue in a
@@ -441,8 +442,11 @@ host unless one of these holds it:
   one read shows;
 - an open offer, a running attempt, or an attempt that already ended. The Hub
   starts an issue once;
-- the recovery quarantine, a binding that is not verified, or a host that is not
-  connected, is not the only one, or has no grant for the repository.
+- the recovery quarantine, a binding that is not verified, or no connected host
+  with a grant for the repository;
+- with several hosts, no such host with a free slot (`capacity-limit`). The
+  Hub looks again within a minute, since a slot frees or a host returns without
+  a decision of its own.
 
 The Hub stores each offer with its generation, and for each issue that waits,
 the reasons. An answer about an earlier generation records nothing. Both
@@ -458,9 +462,50 @@ command. The
 enrolls a host and offers it an issue both ways through the installed programs.
 The test sends signed feed and claim requests after restarting the Hub.
 
-Not yet there: a choice between several hosts, fair turns between repositories,
+Not yet there: fair turns between repositories,
 overlap with open pull requests, batches of small issues, red-base holds,
 and `host.ack` and `host.resync`.
+
+### Several hosts
+
+A Hub offers work to every enrolled dispatcher host. Each offer names one
+host, and the Hub keeps one offer a host may claim and one running attempt per
+issue or pull request, so two hosts never work on the same one. The Hub
+chooses, for each offer, among the hosts whose grant has not ended and names the
+repository and that have connected with that grant. A host whose process
+reported that none of its runners can start an agent gets nothing until it
+reports otherwise. With more than one host, a host must also have a free slot:
+the slots approved at its enrollment, less the attempts it holds (one whose
+result waits for its owner too) and the offers it may still claim. These slots
+are the most attempts the Hub gives such a host at once; a host that should
+take more joins again with more. A host that has not asked for its feed in the
+last two minutes is passed over too, so work does not wait on a host that went
+away. A single host is offered every issue and claims each as it can. Among
+the rest the Hub prefers, for a repair round or a follow-up, the host of the
+pull request's last attempt, or of the attempt that opened it, and otherwise
+the host with the most free slots. It chooses in the same turn as it records
+the offer, so two offers never take one slot.
+
+A host can stop in the middle of an attempt. Every 30 seconds the Hub ends each
+attempt whose lease ran out more than a minute ago and that has no result
+waiting for its owner, as `released:lease-lapsed`, and logs
+`hub.attempt-lapsed` with the host. It first looks six minutes after its own
+start, so a host can still hand in what it finished while the Hub was away. The
+issue's spent attempt is given back the first time this happens to it, so
+another host takes it; after a second lapse it waits for `jig hub work retry`.
+The attempt's agent launch stays for its host to settle when it returns, and
+keeps back no other round, follow-up or retry: an isolated agent reaches no
+forge, and the ended attempt can reserve no push, pull request or tracker
+write. A host that returns finds the attempt closed. An attempt whose result
+waits for its owner is never ended this way, because only its own host holds
+the change: a pull request is therefore published once, by that host.
+
+Relay can approve results only while `dashboardApprovalHosts` names every
+active dispatcher host. Until a new host's ID is added there, the results of
+the first host too are approved on the host. A dashboard merge with
+`"identity": "publisher"` stops once a second host is enrolled; it needs the
+App. The [two-host suite](../../tools/packages/hub-several-hosts.test.ts)
+covers the choice, a host killed mid-attempt and the follow-ups.
 
 ## Run work on a host
 
@@ -675,6 +720,10 @@ target repository. For installations without a Jig merge-check runner, set
 pull requests merge into. GitHub's required checks and Jig's existing readiness checks still
 apply.
 
+To enable Merge when ready, set `pull_requests.merge.when_ready: true` in
+`.config/jig.yaml` on the pull request's base branch. The switch expires after
+seven days and follows repair pushes the Hub can prove for that pull request.
+
 Add a `merge` object to the private `publisher.json`. Set `dashboardOrigin`
 to the dashboard's HTTPS origin, `browserState` to the absolute path holding
 its browser authentication state, and `frontSecretFile` to the absolute path
@@ -702,20 +751,26 @@ write and checks both parents on read-back. If the base moves between the read
 and the write, read-back can detect it after the merge.
 
 An unanswered send stays in Verifying. The publisher reads the pull request
-and its merge commit to settle it. A contradictory result keeps the repository
-paused for a person. After checking the result on GitHub, a Hub administrator
-can release the repository by running `jig hub resolve-effect CONFIG REQUEST_ID
+and its merge commit to settle it. A contradictory result keeps that base
+branch paused for a person. After checking the result on GitHub, a Hub
+administrator can release the branch by running `jig hub resolve-effect CONFIG REQUEST_ID
 --merge-contradiction --checked "what GitHub showed"`. This records the
 acknowledgment and never authorizes another send for that wish.
 
 A host that stops after the Hub admitted a send, and before GitHub took it,
-leaves a wish in Verifying that GitHub never confirms. It holds the repository's
-other merges. The dispatcher's log names its request ID as `merge-unconfirmed`.
+leaves a wish in Verifying that GitHub never confirms. It holds the other
+merges into its base branch. The dispatcher's log names its request ID as `merge-unconfirmed`.
 A dispatcher never writes later than 25 seconds after the Hub admitted the
 send; it checks the wall clock as well, so a host that slept does not send when
 it wakes. When GitHub still shows the pull request open after ten minutes, and
 the dispatcher that held the send has stopped or restarted since, the same
 command ends the wish, and the person can press again.
+
+Merges into one base branch go one at a time. After a merge the next request
+needs a fresh read of the new base. If someone resets the branch to a commit
+that a dashboard merge already replaced, its pull requests keep waiting for
+fresh facts. Any new commit on the branch frees them, such as one merge on
+GitHub.
 
 A finished pickup becomes its draft pull request at once: the pull request is
 where the change is checked, reviewed and gated by its merge. The publisher
@@ -850,8 +905,9 @@ fixed in each repository that `resolveThreads` in `publisher.json` names:
 A thread that somebody wrote to meanwhile stays open. When a reply is refused,
 the attempt ends as `failed` and keeps what the agent proposed, as above.
 
-The host carries out rounds only for a branch that the publisher named, and the
-Hub offers them only while exactly one host is enrolled.
+The host carries out rounds only for a branch that the publisher named. The Hub
+offers a round as it offers an issue, to the host of the pull request's last
+round while that host may take it.
 
 ### Resolve a conflict with the base branch
 
@@ -910,7 +966,7 @@ The issue and the pull request say so in Work and Merge, and where the follow-up
 stands.
 
 A merge is owed one follow-up. The Hub offers it under the pull request's ID as
-`followup.execute`, when it has exactly one enrolled host. It is an attempt like
+`followup.execute`, to a host chosen as for a round. It is an attempt like
 the others: the host claims it, the agent reads the merged code, the issue and
 its latest comments in isolation, and the owner of the host approves its result
 with `approve <id>`. `proposals` lists each text under `followup.writes`. The
@@ -1229,7 +1285,9 @@ the Hub reads only the other.
     "tokenFile": "/run/secrets/linear-read-token",
     "callsPerHour": 500,
     "organizationId": "<Linear organization ID>",
-    "teamIds": ["<Linear team ID>"]
+    "teamIds": ["<Linear team ID>"],
+    "pickupLabel": "ready-for-hub",
+    "teamRepositories": { "<Linear team ID>": "1001" }
   }
 }
 ```
@@ -1255,15 +1313,18 @@ the Hub reads only the other.
   `hub.json` itself. List the new key beside the old one to rotate.
 - **Secret files** follow the rules of the Hub's other secret files. Each one
   holds one value, and a message names the file at most. `webhookSecretFiles`
-  takes one or two files, each with at least 16 characters. To rotate, list the
-  new secret beside the old one and restart the Hub, change the secret at the
-  source, then remove the old file from the list.
+  takes one or two files, each with at least 16 characters; `linear` may omit
+  `webhookSecretFiles` for read-only polling without webhooks (deliveries to
+  `/webhooks/linear` are then refused). To rotate, list the new secret beside
+  the old one and restart the Hub, change the secret at the source, then remove
+  the old file from the list.
 - **Token files** hold a GitHub token (a personal one, or an installation token
-  of a GitHub App) and a Linear API key or access token. The Hub reads the file
-  again for every request, so the host can
-  [renew a token that expires](#renewing-the-github-tokens). Read
-  access to the repositories and teams is enough, and for the registry token
-  read access to its metadata and contents, given an attestation.
+  of a GitHub App) and a Linear personal API key (`lin_api_…`, sent bare) or
+  OAuth access token (sent as `Bearer`). The Hub reads the file again for every
+  request, so the host can
+  [renew a token that expires](#renewing-the-github-tokens). Read access to the
+  repositories and teams is enough, and for the registry token read access to
+  its metadata and contents, given an attestation.
 - **`callsPerHour`** is the most requests the Hub sends to that source in an
   hour of its clock. Verifying the bindings has its own budget of 4,500. A
   restart or a restore does not start the hour again. After a jump of the clock
@@ -1282,10 +1343,18 @@ the Hub reads only the other.
   offered keeps its recorded base through publication, repair and settlement.
   The branch must exist and must be outside the namespace used for attempt
   branches.
-- **`pickupLabel`** is optional and stands in `github`. An open issue with this
-  label is [offered without a command](#offers-without-the-command). It is
+- **`pickupLabel`** is optional in `github` and in `linear`. An open issue with
+  this label is [offered without a command](#offers-without-the-command). It is
   compared exactly, has at most 64 characters, and cannot be `jig:hold`.
-  Without it only `dispatch` makes offers.
+  Without it only `dispatch` makes GitHub offers.
+- **`teamRepositories`** is optional in `linear` (required when `linear.pickupLabel`
+  is set). It maps each Linear team ID in `teamIds` to the stable `repositoryId`
+  of a configured GitHub repository so that team's issues appear in Work and
+  target that repository when offered. Claiming and settling a Linear issue on
+  Linear itself stay manual in this step: a later step adds host Linear reads
+  (`world.read` or a read-only Linear snapshot), `tracker.write` effect
+  admission, and a Linear write credential for assignment, comments, and
+  closing after merge.
 - **IDs** are the sources' stable IDs, of at most 128 characters. The Hub takes
   up to 50 repositories and 50 teams.
 
@@ -1550,11 +1619,16 @@ and every scan has its own turn, so a busy source holds up no other.
   did not finish starts again after five minutes, or when the hold that stopped
   it ends.
 - **Listings.** Every five minutes it lists the open issues of each GitHub
-  repository, up to ten pages of 100 with the newest change first. It then reads
-  the ones the Hub never read, the ones that changed since it did, and the ones
-  the Hub holds as open but the source no longer lists, at most 100 in a pass.
-  A lost issue delivery is repaired this way. An issue that did not change is
-  not read again, because that would end an offer that rests on it.
+  repository (up to ten pages of 100, newest change first) and each Linear team
+  (up to twenty pages of 50, excluding `completed`, `canceled`, `duplicate` and
+  trashed issues, newest change first). It then reads the ones the Hub never
+  read, the ones that changed since it did, and the ones the Hub holds as open
+  but the source no longer lists, at most 100 in a pass. A lost issue delivery
+  is repaired this way, and polling-only Linear workspaces stay current without
+  webhooks. An issue that did not change is not read again, because that would
+  end an offer that rests on it. On Linear `RATELIMITED` or HTTP 429 answers,
+  the transport reads `x-ratelimit-complexity-*`, `x-complexity`, and
+  `x-ratelimit-requests-*` headers to hold until the spent window resets.
 
 A source is first read once its registry has been asked about it. Four sources
 are asked about at a time, so one slow registry does not hold up the others.
@@ -1589,17 +1663,16 @@ leading codes of a refusal.
   through.
 - The check of the bindings before a restore has no storage yet. It counts its
   requests by itself and does not see an open hold.
-- Nothing lists the open pull requests of a repository or the issues of a
-  Linear team for a read, so one the Hub has never read waits for its next
-  delivery. So does a pull request whose approval has expired.
+- Nothing lists the open pull requests of a repository for a read, so one the
+  Hub has never read waits for its next delivery. So does a pull request whose
+  approval has expired.
 - The queries have run against scripted answers only, never against GitHub or
   Linear themselves.
-- A lost delivery of a pull request or a Linear issue is not repaired by itself.
-  Nothing asks for a failed delivery again, and a scan does not queue the items
-  it lists for a read.
-- A listing holds the 1,000 open issues that changed last. In a repository with
-  more, an older issue stays unknown until it changes, and one that was closed
-  without a delivery stays open in the Hub.
+- A lost delivery of a pull request is not repaired by itself without
+  `sources.github.app`. A scan does not queue the items it lists for a read.
+- A listing holds the 1,000 open issues that changed last. In a repository or
+  Linear team with more, an older issue stays unknown until it changes, and one
+  that was closed without a delivery stays open in the Hub.
 - More than 100 checks on a commit, or one check of an unknown state, hide the
   commit's whole CI state. The Hub records no part of such a set and reads it
   again every hour.

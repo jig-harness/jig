@@ -8,6 +8,7 @@ import {
   readEnrollments,
   type StoredEnrollment,
 } from "./enrollment-records.ts";
+import { baseAdvanced, branchWishes } from "./merge-branch.ts";
 import {
   currentMergeWish,
   readMergeWish,
@@ -15,6 +16,7 @@ import {
 } from "./merge-wish-rows.ts";
 import { comparisonEnd } from "./pull-readiness.ts";
 import type { SourceItemView } from "./source-model.ts";
+import { standingEnd, standingStatus } from "./standing-merge.ts";
 import { workIdOf } from "./work-id.ts";
 import { workItemOperations, type WorkItem } from "./work-items.ts";
 
@@ -116,18 +118,34 @@ function originsOf(
   pull: WorkItem,
   ids: readonly string[],
 ) {
+  const linked = items
+    .linkedItems(pull.item, ids)
+    .links.filter(
+      ({ relation, peer }) => relation === "closes" && peer.kind === "issue",
+    )
+    .flatMap(({ peer }) => workIdOf(peer) ?? []);
   return [
-    ...new Set(openedPulls(db, pull.item).map(({ workId }) => workId)),
+    ...new Set([
+      ...linked,
+      ...openedPulls(db, pull.item).map(({ workId }) => workId),
+    ]),
   ].flatMap((workId) => items.workItem(workId, ids) ?? []);
 }
 
-function waits({ work, pull, origins }: Pull, nowMs: number) {
+function waits(
+  db: Queries,
+  { work, pull, origins, repoId }: Pull,
+  nowMs: number,
+) {
   const relevant = [work, pull, ...origins];
   const pending = relevant.flatMap(({ attempt }) =>
     attempt?.terminal === null ? [attempt] : [],
   );
   const controls = relevant.flatMap((item) => item.controls);
   const reasons = [...(pull.pullJudgment?.reasons ?? ["evidence" as const])];
+  const { baseSha, approval } = pull.item;
+  if (baseAdvanced(db, repoId, approval?.baseRef, baseSha ?? undefined))
+    reasons.push("evidence");
   if (pending.some(({ leaseExpiresAtMs }) => leaseExpiresAtMs <= nowMs))
     reasons.push("evidence");
   if (pending.some(({ publication }) => publication?.state === "waiting"))
@@ -184,7 +202,7 @@ function controlsFor(
       identityReady: readiness?.identityReady === true,
       isolated: readiness?.identityReady === true && hostsIsolated(db, scope),
       closed: state === "closed" || state === "merged",
-      reasons: waits(target, nowMs),
+      reasons: waits(db, target, nowMs),
       ...(pull.pullJudgment?.files ? { files: pull.pullJudgment.files } : {}),
       ...(check ? { check } : {}),
       ...(headSha ? { headSha } : {}),
@@ -211,7 +229,14 @@ export function canSendWish(
     scope.epoch,
     db,
   );
-  if (liveMergeWish(db, record, item, scope).stage === "ended") return false;
+  const live = liveMergeWish(db, record, item, scope);
+  if (live.stage === "ended" || live.headSha !== record.wish.headSha)
+    return false;
+  if (
+    record.wish.mode === "when-ready" &&
+    (standingStatus(db, record)?.pending || pullSwitchDisabled(target))
+  )
+    return false;
   const check = readiness?.check && projectCheck(readiness.check, item, false);
   const controls = controlsFor(db, target, scope, readiness, check, false);
   return (
@@ -223,8 +248,10 @@ export function canSendWish(
   );
 }
 
-/** Read this inside the work decision before treating any instruction as live.
- * Until the Hub recognises Jig's own pushes, any new head ends a switch too. */
+const pullSwitchDisabled = ({ pull }: Pull) =>
+  pull.pullJudgment?.files?.whenReady !== true;
+
+/** Read this inside the work decision before treating any instruction as live. */
 export function liveMergeWish(
   db: Queries,
   stored: StoredMergeWish,
@@ -233,6 +260,14 @@ export function liveMergeWish(
 ) {
   const wish = currentMergeWish(stored, epoch, nowMs);
   if (!["waiting", "checking", "sending"].includes(wish.stage)) return wish;
+  if (wish.mode === "when-ready") {
+    const standing = standingStatus(db, stored);
+    const endReason = standingEnd(db, stored, nowMs);
+    if (endReason) return { ...wish, stage: "ended" as const, endReason };
+    if (standing && !standing.pending)
+      return { ...wish, headSha: standing.head };
+    return wish;
+  }
   const endReason = comparisonEnd(db, item, {
     ...stored,
     headSha: wish.headSha,
@@ -245,6 +280,110 @@ export function liveMergeWish(
   return reason
     ? { ...wish, stage: "ended" as const, endReason: reason }
     : wish;
+}
+
+function fullMergeDetails(
+  { pull, work, origins }: Pull,
+  scope: MergeDecisionScope,
+) {
+  const judgment = pull.pullJudgment;
+  const changed = judgment?.changedFiles;
+  const inventory = changed?.files;
+  const releases = scope.access.capabilities.includes("work.operate")
+    ? [
+        ...new Map(
+          [work, pull, ...origins]
+            .filter(({ controls }) => controls.length)
+            .map(({ workId, item, order }) => [
+              workId,
+              {
+                workId,
+                // What `work.release` compares: the order's, once it has one.
+                evidenceRevision:
+                  order?.evidenceRevision ?? item.evidenceRevision,
+              },
+            ]),
+        ).values(),
+      ].slice(0, 20)
+    : [];
+  return {
+    ...(releases.length ? { releases } : {}),
+    ...(changed &&
+    inventory &&
+    inventory.length <= 299 &&
+    judgment?.checkDetails
+      ? {
+          comparison: {
+            baseSha: changed.baseSha,
+            files: inventory.map(({ path, previousPath }) => ({
+              path,
+              ...(previousPath ? { previousPath } : {}),
+            })),
+            checks: [...judgment.checkDetails],
+          },
+        }
+      : {}),
+  };
+}
+
+function baseQueue(
+  db: Queries,
+  target: Pull,
+  scope: MergeDecisionScope,
+): MergeControl["baseQueue"] {
+  const { item } = target.pull;
+  const { nowMs, epoch } = scope;
+  const baseRef = item.approval?.baseRef;
+  const repositoryId = item.repositoryId;
+  if (
+    !baseRef ||
+    !repositoryId ||
+    !scope.access.capabilities.includes("work.merge")
+  )
+    return undefined;
+  const records = branchWishes(db, target.repoId, baseRef, nowMs, epoch);
+  const items = workItemOperations(db, () => nowMs);
+  const entries: NonNullable<MergeControl["baseQueue"]>["entries"] = [];
+  for (const record of records) {
+    const entry = branchEntry(
+      db,
+      record,
+      items.workItem(record.pullId, [repositoryId])?.item,
+      scope,
+    );
+    if (!entry) continue;
+    if (entries.length === 20) return { entries, more: true };
+    entries.push(entry);
+  }
+  return { entries, more: false };
+}
+
+function branchEntry(
+  db: Queries,
+  record: StoredMergeWish,
+  peer: SourceItemView | undefined,
+  scope: MergeDecisionScope,
+) {
+  if (!peer?.prNumber) return undefined;
+  const { stage } = liveMergeWish(db, record, peer, scope);
+  if (stage === "ended" || stage === "merged") return undefined;
+  return {
+    workId: record.pullId,
+    prNumber: peer.prNumber,
+    stage,
+    ...(peer.title ? { title: peer.title } : {}),
+  };
+}
+
+function wishWaits(
+  db: Queries,
+  stored: StoredMergeWish | undefined,
+  waitsFor: MergeControl["waitsFor"],
+) {
+  return stored?.wish.mode === "when-ready" &&
+    standingStatus(db, stored)?.pending
+    ? [...new Set([...waitsFor, "jig-working" as const])]
+    : waitsFor;
 }
 
 export function describeMergePull(
@@ -267,6 +406,8 @@ export function describeMergePull(
   const stored = readMergeWish(db, pull.workId);
   const wish = stored && liveMergeWish(db, stored, item, scope);
   const controls = controlsFor(db, target, scope, readiness, check, full);
+  const waitsFor = wishWaits(db, stored, controls.waitsFor);
+  const queue = full ? baseQueue(db, target, scope) : undefined;
   const active =
     wish &&
     controls.unavailable !== "not-permitted" &&
@@ -274,11 +415,14 @@ export function describeMergePull(
     wish.stage !== "merged";
   return {
     ...identity,
+    ...(full ? fullMergeDetails(target, scope) : {}),
+    ...(queue ? { baseQueue: queue } : {}),
     workId: work.workId,
     evidenceRevision,
     ...(approval ? { baseRef: approval.baseRef } : {}),
     ...(title ? { title } : {}),
     ...controls,
+    waitsFor,
     ...(active
       ? {
           button: "none",
@@ -288,4 +432,39 @@ export function describeMergePull(
     ...(wish ? { wish } : {}),
     ...(check ? { check } : {}),
   };
+}
+
+/** A switch follows the latest proved head and re-enters the queue against the
+ * current base tip. An existing reservation always keeps its pinned target. */
+export function standingComparison(
+  db: Queries,
+  stored: StoredMergeWish,
+  scope: MergeDecisionScope,
+): StoredMergeWish {
+  if (stored.wish.mode !== "when-ready") return stored;
+  for (const target of mergePulls(db, stored.pullId, scope)) {
+    const { item } = target.pull;
+    const wish = liveMergeWish(db, stored, item, scope);
+    if (wish.stage === "ended") return { ...stored, wish };
+    if (
+      stored.wish.stage === "sending" &&
+      (stored.send?.until ?? 0) > scope.nowMs
+    )
+      return stored;
+    if (
+      wish.headSha !== item.headSha ||
+      !item.baseSha ||
+      stored.baseRef !== item.approval?.baseRef
+    )
+      return stored;
+    if (stored.baseSha === item.baseSha && stored.wish.headSha === wish.headSha)
+      return stored;
+    return {
+      ...stored,
+      wish,
+      baseSha: item.baseSha,
+      evidenceRevision: item.evidenceRevision,
+    };
+  }
+  return stored;
 }

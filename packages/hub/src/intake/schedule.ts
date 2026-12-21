@@ -29,6 +29,8 @@ export interface ScheduleOptions extends WorkNotice {
   };
   /** Lists the open issues of a repository, when a source is one. */
   readonly lister?: IssueLister;
+  /** Lists the open issues of a Linear team, when a source is one. */
+  readonly linearLister?: IssueLister;
   readonly pulls?: IssueLister;
   /** Let each held dependency try its recovery check, if that is due. */
   readonly recover: (signal: AbortSignal) => Promise<void>;
@@ -232,11 +234,17 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
     interval: number,
   ): Promise<void> {
     const { subject } = source;
-    if (!lister || subject.kind !== "repository") return;
-    const listed = {
-      partition: trackerPartition(subject.forgeId),
-      repositoryId: subject.repoId,
-    };
+    if (!lister) return;
+    const listed =
+      subject.kind === "repository"
+        ? {
+            partition: trackerPartition(subject.forgeId),
+            repositoryId: subject.repoId,
+          }
+        : {
+            partition: trackerPartition(subject.trackerInstanceId),
+            repositoryId: subject.trackerNamespace,
+          };
     while (!signal.aborted) {
       const wait = unbound.has(source)
         ? IDLE_MS
@@ -248,9 +256,14 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
   /** The loops of one source need its partitions, so its check comes first. */
   async function sourceLoops(source: ConfiguredSource): Promise<void> {
     await checked.get(source)?.promise;
+    const { subject } = source;
     await Promise.all([
-      listLoop(source, options.lister, LIST_MS),
-      listLoop(source, options.pulls, PULL_MS),
+      ...(subject.kind === "repository"
+        ? [
+            listLoop(source, options.lister, LIST_MS),
+            listLoop(source, options.pulls, PULL_MS),
+          ]
+        : [listLoop(source, options.linearLister, LIST_MS)]),
       ...source.scans.flatMap((target) => {
         const { partition } = target;
         // Sources on one tracker share a partition, which one loop serves.

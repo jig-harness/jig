@@ -257,7 +257,7 @@ test("consumption rechecks authority and fresh comparison evidence", async () =>
   });
 });
 
-test("definite refusing sends retry a switch three times, then end it", async () => {
+test("a definitive forge refusal ends a standing wish after one send", async () => {
   using scratch = enrollmentScratch();
   await using hub = await openWork(scratch);
   const { headers, signed } = await configuredPublisher(scratch, hub);
@@ -269,35 +269,36 @@ test("definite refusing sends retry a switch three times, then end it", async ()
   const requestId = await newWish(hub, headers, "run-refused", "when-ready");
   scratch.advance(1);
   await keep(hub, scratch.clock.now(), { paths: ["src/widget.ts"] });
-  for (const stage of ["waiting", "waiting", "ended"] as const) {
-    const ready = await signed({
-      step: "reserve",
+  const ready = await signed({
+    step: "reserve",
+    requestId,
+    evidence: EVIDENCE,
+  });
+  expect(ready.status).toBe(200);
+  const { reservation } = ready.payload as { reservation: string };
+  expect(
+    await signed({
+      step: "consume",
       requestId,
+      reservation,
       evidence: EVIDENCE,
-    });
-    expect(ready.status).toBe(200);
-    const { reservation } = ready.payload as { reservation: string };
-    expect(
-      await signed({
-        step: "consume",
-        requestId,
-        reservation,
-        evidence: EVIDENCE,
-      }),
-    ).toMatchObject({ status: 200, payload: { step: "admitted" } });
-    expect(
-      await signed({
-        step: "settle",
-        requestId,
-        reservation,
-        outcome: { kind: "refused" },
-      }),
-    ).toMatchObject({ status: 200 });
-    expect((await firstControl(hub, headers)).wish?.stage).toBe(stage);
-  }
-  expect((await firstControl(hub, headers)).wish?.endReason).toBe(
-    "forge-refused",
-  );
+    }),
+  ).toMatchObject({ status: 200, payload: { step: "admitted" } });
+  expect(
+    await signed({
+      step: "settle",
+      requestId,
+      reservation,
+      outcome: { kind: "refused" },
+    }),
+  ).toMatchObject({ status: 200 });
+  expect((await firstControl(hub, headers)).wish).toMatchObject({
+    stage: "ended",
+    endReason: "forge-refused",
+  });
+  expect(await signed(publisherPoll)).toMatchObject({
+    payload: { step: "idle" },
+  });
 });
 
 test("the publisher does not consume after the requester loses their grant", async () => {
@@ -423,6 +424,10 @@ test("a hold the Hub records ends the wish, and lifting it does not revive it", 
   expect((await show(hub, headers, [ISSUE])).items[0]?.wish).toMatchObject(
     ended,
   );
+  // The page lifts it with the revision that this answer gives.
+  const [release] =
+    (await show(hub, headers, [ISSUE])).items[0]?.releases ?? [];
+  assert(release);
   expect(
     await ask(
       hub,
@@ -430,9 +435,9 @@ test("a hold the Hub records ends the wish, and lifting it does not revive it", 
       "/feed/requests/release",
       headers,
       frame("work.release", {
-        workId: ISSUE,
+        workId: release.workId,
         idempotencyKey: "release-1",
-        expectedEvidenceRevision: 41,
+        expectedEvidenceRevision: release.evidenceRevision,
       }),
     ),
   ).toMatchObject({ status: 200 });
@@ -609,4 +614,19 @@ test("a later ready switch gets the next bounded publisher page", async () => {
   ).toMatchObject({
     payload: { step: "prepare", target: { prNumber: 58 } },
   });
+  // End enough of the earlier comparisons to cross a queue page.
+  for (let number = 7; number <= 40; number++) {
+    scratch.advance(1);
+    await keep(hub, scratch.clock.now(), {
+      paths: ["src/widget.ts"],
+      prNumber: number,
+      head: "d".repeat(40),
+    });
+  }
+  const [detail] = (await show(hub, headers, ["pull:github.com:1001:57"]))
+    .items;
+  expect(detail?.baseQueue).toMatchObject({ more: false });
+  expect(detail?.baseQueue?.entries.map(({ prNumber }) => prNumber)).toEqual(
+    Array.from({ length: 18 }, (_, index) => 41 + index),
+  );
 });
