@@ -485,6 +485,7 @@ describe("an agent tool", () => {
       "ANTHROPIC_API_KEY",
       "GH_CONFIG_DIR",
       "GIT_ALLOW_PROTOCOL",
+      "GIT_ATTR_NOSYSTEM",
       "GIT_CONFIG_GLOBAL",
       "GIT_CONFIG_NOSYSTEM",
       "GIT_TERMINAL_PROMPT",

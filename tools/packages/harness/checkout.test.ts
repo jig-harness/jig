@@ -19,6 +19,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
+import { writeGitView } from "../../../packages/harness/src/git-view.ts";
 import { verifyCheckout } from "../../../packages/harness/src/checkout.ts";
 import { GitObjects } from "../../../packages/harness/src/git-objects.ts";
 import {
@@ -111,6 +112,177 @@ describe.skipIf(
 )("the prepared checkout", () => {
   test("a clean worktree of loose objects is accepted", async () => {
     expect(await check()).toBeUndefined();
+  });
+
+  async function convertedCheckout(
+    name: string,
+    attributes: string,
+    content: Buffer | string,
+    checkWorktree: (
+      workspace: string,
+      verify: () => Promise<string | undefined>,
+    ) => Promise<void>,
+    config?: readonly [string, string],
+  ) {
+    const working = join(scratch, "converted");
+    try {
+      if (config) git(repository, ["config", ...config]);
+      writeFileSync(join(repository, ".gitattributes"), attributes);
+      writeFileSync(join(repository, name), content);
+      git(repository, ["add", "--", ".gitattributes", name]);
+      git(repository, ["commit", "-qm", "converted"]);
+      const at = git(repository, ["rev-parse", "HEAD"]);
+      git(repository, ["worktree", "add", "--detach", working, at]);
+      const verify = async () =>
+        reasonOf(
+          await checkoutProblem(
+            working,
+            order({ headSha: at }),
+            snapshot(),
+            RULES,
+          ),
+        );
+      await checkWorktree(working, verify);
+    } finally {
+      git(repository, ["worktree", "remove", "--force", working]);
+      git(repository, ["reset", "--hard", head]);
+      if (config) git(repository, ["config", "--unset", config[0]]);
+    }
+  }
+
+  test.each([
+    ["line.cmd", "*.cmd text eol=crlf", "first\r\nsecond\r\n", undefined],
+    ["line.eml", "*.eml text=auto eol=crlf", "first\r\nsecond\r\n", undefined],
+    ["line.txt", "*.txt text", "first\r\nsecond\r\n", ["core.eol", "crlf"]],
+    [
+      "line.txt",
+      "# no attributes",
+      "first\r\nsecond\r\n",
+      ["core.autocrlf", "true"],
+    ],
+    ["id.txt", "*.txt ident", "$Id$\n", undefined],
+    [
+      "utf.txt",
+      "*.txt text working-tree-encoding=UTF-16LE",
+      Buffer.from("first\nsecond\n", "utf16le"),
+      undefined,
+    ],
+  ] as const)(
+    "accepts Git's checkout of %s and rejects its raw blob",
+    async (name, attr, content, config) => {
+      await convertedCheckout(
+        name,
+        `${attr}\n`,
+        content,
+        async (working, verify) => {
+          expect(await verify()).toBeUndefined();
+          writeFileSync(
+            join(working, name),
+            `${git(repository, ["cat-file", "blob", `HEAD:${name}`])}\n`,
+          );
+          expect(await verify()).toContain(`${name} changed`);
+        },
+        config,
+      );
+    },
+  );
+
+  test("uses committed attributes even if the working tree and local overrides disagree", async () => {
+    await convertedCheckout(
+      "line.cmd",
+      "*.cmd text eol=crlf\n",
+      "first\r\n",
+      async (working, verify) => {
+        const override = join(repository, ".git", "info", "attributes");
+        writeFileSync(override, "*.cmd -text\n");
+        try {
+          expect(await verify()).toBeUndefined();
+          writeFileSync(join(working, "line.cmd"), "first\n");
+          writeFileSync(join(working, ".gitattributes"), "*.cmd -text\n");
+          expect(await verify()).toMatch(
+            /(?:line\.cmd|\.gitattributes) changed/,
+          );
+        } finally {
+          unlinkSync(override);
+        }
+      },
+    );
+  });
+
+  test("refuses a named filter without executing its smudge program", async () => {
+    await convertedCheckout(
+      "filtered.txt",
+      "filtered.txt filter=custom\n",
+      "pointer\n",
+      async (_working, verify) => {
+        const sentinel = join(scratch, "filter-was-called");
+        git(repository, [
+          "config",
+          "filter.custom.smudge",
+          `touch '${sentinel}' && cat`,
+        ]);
+        try {
+          expect(await verify()).toContain(
+            "filtered.txt which uses the external Git filter custom",
+          );
+          expect(() => readFileSync(sentinel)).toThrow();
+        } finally {
+          git(repository, ["config", "--unset", "filter.custom.smudge"]);
+        }
+      },
+    );
+  });
+
+  test("a CRLF patch from the agent's Git view applies to canonical blobs", async () => {
+    await convertedCheckout(
+      "line.txt",
+      "# no per-path rules\n",
+      "old\r\nsecond\r\n",
+      async (working) => {
+        const at = git(repository, ["rev-parse", "HEAD"]);
+        const checked = await verifyCheckout(
+          working,
+          order({ headSha: at }),
+          snapshot(),
+          RULES,
+        );
+        if (!("ok" in checked) || !checked.ok)
+          throw new Error("checkout refused");
+        const gitView = join(scratch, "agent-git");
+        const publisher = join(scratch, "publisher-git");
+        mkdirSync(gitView);
+        expect(
+          writeGitView(
+            checked.value.binding,
+            working,
+            gitView,
+            join(repository, ".git", "objects"),
+          ).ok,
+        ).toBe(true);
+        const agent = (args: string[]) =>
+          git(working, [
+            "--git-dir",
+            join(gitView, "worktrees", "converted"),
+            "--work-tree",
+            working,
+            ...args,
+          ]);
+        writeFileSync(join(working, "line.txt"), "new\r\nupdated\r\n");
+        agent(["add", "--", "line.txt"]);
+        const patch = agent(["diff", "--cached", "--binary", at, "--"]);
+        git(scratch, ["clone", "-q", "--bare", repository, publisher]);
+        git(publisher, ["read-tree", at]);
+        git(
+          publisher,
+          ["apply", "--cached", "--whitespace=nowarn", "-"],
+          `${patch}\n`,
+        );
+        expect(git(publisher, ["rev-parse", ":line.txt"])).toBe(
+          git(publisher, ["hash-object", "--stdin"], "new\nupdated\n"),
+        );
+      },
+      ["core.autocrlf", "true"],
+    );
   });
 
   test("a clean worktree of packed objects is accepted", async () => {
