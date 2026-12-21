@@ -7,6 +7,14 @@ import {
   mcp,
   type RouteBinding,
 } from "@jig/protocol/bindings/mcp";
+import {
+  HELLO_V2_PATH,
+  isHelloV2Reply,
+  isHelloV2Request,
+  isSwitchReply,
+  isSwitchRequest,
+  SWITCH_PATH,
+} from "@jig/protocol/rolling-upgrade-host";
 import { RequestRefusal } from "./refusal.ts";
 import { digestHex, isNonNegativeInteger } from "./startup.ts";
 import type { HubListener, HubPrincipal, WebhookSource } from "./types.ts";
@@ -73,6 +81,52 @@ function mountBinding(
   }
 }
 
+/** What a host says in a rolling upgrade. The frozen contract does not have
+ * these messages, so an installation that never uses them is not concerned. */
+const ROLLOUT_ROUTES = [
+  {
+    name: "host.hello.v2",
+    path: HELLO_V2_PATH,
+    kind: "host.hello",
+    version: 2,
+    isRequest: isHelloV2Request,
+    isReply: isHelloV2Reply,
+  },
+  {
+    name: "rollout.switch",
+    path: SWITCH_PATH,
+    kind: "rollout.switch",
+    version: 1,
+    isRequest: isSwitchRequest,
+    isReply: isSwitchReply,
+  },
+] as const;
+
+function mountRollout(table: ListenerRoutes): void {
+  for (const { name, path, kind, version, ...route } of ROLLOUT_ROUTES)
+    addRoute(table, path, "POST", {
+      audience: "host",
+      name,
+      contract: {
+        name,
+        opIds: [],
+        endpoints: [
+          {
+            method: "POST",
+            path,
+            listener: "host",
+            direction: "client-to-hub",
+          },
+        ],
+        version,
+        idempotencyClass: "state-idempotent",
+        request: { kind, check: route.isRequest },
+        replies: [{ kind, check: route.isReply }],
+        deliveries: [],
+      },
+    });
+}
+
 function routeTables(): Record<HubListener, ListenerRoutes> {
   const tables: Record<HubListener, ListenerRoutes> = {
     host: new Map(),
@@ -90,6 +144,7 @@ function routeTables(): Record<HubListener, ListenerRoutes> {
   for (const [audience, binding] of Object.entries(bindings)) {
     mountBinding(tables, audience as Audience, binding);
   }
+  mountRollout(tables.host);
   for (const source of ["github", "linear"] as const) {
     addRoute(tables.webhooks, `/webhooks/${source}`, "POST", {
       audience: "native",
@@ -244,13 +299,20 @@ export function selectRoute(
     (route) => route.audience === audience || route.audience === "native",
   );
   if (!allowed.length) throw new RequestRefusal("outside-scope");
-  const route = allowed.find(
+  const asked = allowed.filter(
     (candidate) =>
       candidate.audience === "native" ||
       (candidate.tool === tool &&
         (candidate.contract.bodiless ||
           candidate.contract.request?.kind === message?.kind)),
   );
+  // One path can carry two versions of a message.
+  const route =
+    asked.find(
+      (candidate) =>
+        candidate.audience !== "native" &&
+        candidate.contract.version === message?.v,
+    ) ?? asked[0];
   if (!route) throw new RequestRefusal("invalid-request");
   if (route.audience === "native") return route;
   checkContractRequest(route, message, compatibleDigests);

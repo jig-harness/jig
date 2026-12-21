@@ -2,11 +2,7 @@
 // governed source read and offer it to one enrolled host that may take it. Every reason not
 // to offer it is refused by name, and nothing is recorded then.
 import type { HubClock } from "../core/clock.ts";
-import {
-  type GithubRepository,
-  type RefreshResult,
-  UNCONFIRMED,
-} from "../intake/index.ts";
+import type { GithubRepository, RefreshResult } from "../intake/index.ts";
 import type { StoredEnrollment } from "../storage/enrollment-records.ts";
 import type { RecoveredHubStorage } from "../storage/index.ts";
 import { RefusedCommand } from "./administration-input.ts";
@@ -20,7 +16,6 @@ import {
   repoName,
   repositorySubject,
 } from "./issue-offers.ts";
-import { bindHint, confirmHint } from "./source-binding-commands.ts";
 
 export interface DispatchOptions {
   readonly storage: RecoveredHubStorage;
@@ -55,7 +50,6 @@ const REASONS = {
   "already-published": "an attempt has published a pull request for this issue",
   "attempts-exhausted": "the issue has no attempts remaining",
   "stale-evidence": "the issue keeps changing; try again",
-  "recovery-paused": "the repository's binding ended meanwhile",
 } as const;
 
 function refused(code: string): RefusedCommand {
@@ -118,14 +112,7 @@ async function boundRepository(
   if (answer.kind === "outside")
     throw new RefusedCommand(
       "not-bound",
-      answer.bindings === "registry"
-        ? "the registry of its owner does not bind the repository to this Hub"
-        : `the repository is not bound to this Hub. ${bindHint(repo)}`,
-    );
-  if (answer.kind === "unavailable" && answer.cause === UNCONFIRMED)
-    throw new RefusedCommand(
-      UNCONFIRMED,
-      confirmHint(repository.owner.toLowerCase()),
+      "the repository is not bound to this Hub",
     );
   if (answer.kind === "unavailable")
     throw new RefusedCommand(

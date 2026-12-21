@@ -41,8 +41,10 @@ export function revokedBy(
   return undefined;
 }
 
-export const packagesOf = (set: RunningSet): readonly string[] => [
-  set.hub,
+export const packagesOf = (
+  set: HostSet & { readonly hub?: string },
+): readonly string[] => [
+  ...(set.hub ? [set.hub] : []),
   set.dispatcher,
   set.harness,
   ...Object.values(set.plugins),
@@ -51,11 +53,12 @@ export const packagesOf = (set: RunningSet): readonly string[] => [
 
 type Tested = Pick<Transition, "steps" | "platforms">;
 
-const toolsOf = ({ plugins }: HostSet) => Object.keys(plugins).toSorted();
+const toolsOf = ({ plugins }: HostSet) => Object.keys(plugins);
 
 /** Whether two hosts have the same tools, and both a poller or neither. */
 export const sameKind = (one: HostSet, other: HostSet): boolean =>
-  toolsOf(one).join() === toolsOf(other).join() &&
+  toolsOf(one).length === toolsOf(other).length &&
+  toolsOf(one).every((tool) => Object.hasOwn(other.plugins, tool)) &&
   (one.integration === undefined) === (other.integration === undefined);
 
 const sameSet = (one: HostSet, other: HostSet): boolean =>

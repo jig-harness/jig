@@ -15,7 +15,6 @@ import type {
 import { probeResult } from "./graphql-transport.ts";
 import {
   errorsOf,
-  type Fetch,
   type HttpAnswer,
   type HttpOptions,
   type HttpRequest,
@@ -95,12 +94,6 @@ export function createRegistryApi(options: RegistryApiOptions): {
     { signal, deadlineAt }: Pick<Bounds, "signal" | "deadlineAt">,
     graphql?: Fields,
   ): Promise<Called<HttpAnswer>> {
-    let status = 0;
-    const noting: Fetch = async (address, init) => {
-      const response = await options.fetch(address, init);
-      ({ status } = response);
-      return response;
-    };
     const outcome = await governedCall<HttpAnswer>(governed, {
       key,
       cost: 1,
@@ -111,20 +104,11 @@ export function createRegistryApi(options: RegistryApiOptions): {
       }),
       requestId: requestId(),
       send: ({ deadline }) =>
-        sendRead(
-          { ...options, fetch: noting },
-          request(url, deadline, graphql),
-        ),
+        sendRead(options, request(url, deadline, graphql)),
     });
     if (outcome.ok) return outcome;
     const { code } = outcome.failure;
-    // GitHub hides what a credential may not see behind the same answer.
-    return failed(
-      code === "access-missing" && status === 404
-        ? "not-found"
-        : (CLASS[code] ?? code),
-      `the registry read ended: ${code}`,
-    );
+    return failed(CLASS[code] ?? code, `the registry read ended: ${code}`);
   }
 
   const api: GitHubApi = {

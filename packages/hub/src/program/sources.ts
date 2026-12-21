@@ -34,12 +34,13 @@ import {
   runProbe,
 } from "../core/governed-call.ts";
 import { createSourceBindings } from "../core/source-bindings/service.ts";
+import type { TargetRepository } from "../core/source-bindings/mode-record.ts";
+import type { SourceSubject } from "../core/source-bindings/subjects.ts";
 import type { ForgeReader } from "../effects/forge-reading.ts";
 import {
   configuredSource,
   createBindingScope,
   createBoundScope,
-  createStoreScope,
   createGithubReader,
   createInventoryScanner,
   createIssueLister,
@@ -52,19 +53,13 @@ import {
   faultKind,
   type IntakeDefect,
   type SourceSchedule,
-  type SourceScope,
   startSourceSchedule,
-  type StoredScope,
 } from "../intake/index.ts";
 import { startDeliveryRepair } from "../intake/delivery-repair.ts";
 import type { HubAuth, HubHandlers } from "../server/types.ts";
 import { type RecoveredHubStorage, repoPartition } from "../storage/index.ts";
 import type { IssueSource } from "./issue-offers.ts";
 import { Refusal } from "./failure.ts";
-import {
-  createSourceBindingCommands,
-  type SourceBindingCommands,
-} from "./source-binding-commands.ts";
 import {
   byOwner,
   forgeByOwner,
@@ -76,11 +71,9 @@ import {
 import {
   configuredSubjects,
   GITHUB_FORGE,
-  inNamedRegistry,
   readToken,
   type SourcesConfig,
   type SourceSecrets,
-  targetRepositoryOf,
 } from "./sources-config.ts";
 
 export interface SourceIntakeOptions {
@@ -103,8 +96,6 @@ export interface SourceIntake {
   readonly issues?: IssueSource;
   /** Reads a repository, when a GitHub source is configured. */
   readonly forge?: ForgeReader;
-  /** The operator's commands on the bindings this Hub keeps itself. */
-  readonly bindings: SourceBindingCommands;
   /** Start reading. The listeners must be open, so nothing runs for a Hub
    * that could not start. */
   start(): AsyncDisposable;
@@ -199,15 +190,13 @@ export function governance({
   };
 }
 
-type ApiOf = (
-  ownerId: string,
-) => ConstructorParameters<typeof GitHubRefStore>[0]["api"];
-
 /** The registries that can bind a configured source: those the operator named,
- * and the conventional one of every other repository owner, by the owner's ID. */
-export function registriesOf(
+ * and the conventional one of every other repository owner. */
+export function bindings(
   { registries, github, checkpointKeys }: SourcesConfig,
-  apiOf: ApiOf,
+  apiOf: (
+    ownerId: string,
+  ) => ConstructorParameters<typeof GitHubRefStore>[0]["api"],
   nowMs: () => number,
 ) {
   const keysOf = (owner: string) =>
@@ -232,9 +221,9 @@ export function registriesOf(
       .filter(({ ownerId }) => !covered.has(ownerId))
       .map(({ ownerId, owner }) => [ownerId, owner]),
   );
-  const conventional = new Map(
-    [...owners].map(([ownerId, owner]) => [
-      ownerId,
+  return [
+    ...named,
+    ...[...owners].map(([ownerId, owner]) =>
       conventionalBindings({
         api: apiOf(ownerId),
         owner,
@@ -242,38 +231,8 @@ export function registriesOf(
         nowMs,
         checkpointKeys: keysOf(ownerId),
       }),
-    ]),
-  );
-  return { named, conventional };
-}
-
-/** Which Hub each configured source is bound to: what a registry says, or this
- * Hub's own store for an owner whose bindings are there. */
-export function sourceScope({
-  config,
-  registries: { named, conventional },
-  instanceId,
-  stored,
-  nowMs,
-  reuseMs,
-}: {
-  readonly config: SourcesConfig;
-  readonly registries: ReturnType<typeof registriesOf>;
-  readonly instanceId: string;
-  readonly stored: StoredScope;
-  readonly nowMs: () => number;
-  readonly reuseMs?: number;
-}): SourceScope {
-  return createStoreScope({
-    stored: (subject) =>
-      inNamedRegistry(config, subject) ? undefined : stored(subject),
-    instanceId,
-    registry: createBindingScope({
-      registries: [...named, ...conventional.values()],
-      instanceId,
-      ...(reuseMs === undefined ? {} : { reuse: { forMs: reuseMs, nowMs } }),
-    }),
-  });
+    ),
+  ];
 }
 
 function mappedLinearSource(
@@ -329,6 +288,26 @@ function buildLinearReader(
   });
 }
 
+/** Expected target repository for a mapped tracker subject, if configured. */
+export function targetRepositoryOf(
+  config: SourcesConfig,
+  subject: SourceSubject,
+): TargetRepository | undefined {
+  if (subject.kind !== "tracker") return undefined;
+  const repoId = config.linear?.teamRepositories?.[subject.trackerNamespace];
+  if (repoId === undefined) return undefined;
+  const repo = config.github?.repositories.find(
+    (known) => known.repositoryId === repoId,
+  );
+  return repo
+    ? {
+        forgeId: GITHUB_FORGE,
+        ownerId: repo.ownerId,
+        repoId: repo.repositoryId,
+      }
+    : undefined;
+}
+
 export function connectSources(options: SourceIntakeOptions): SourceIntake {
   const { config, secrets, instanceId, storage, clock, onDefect } = options;
   const nowMs = clock.wallMs;
@@ -358,20 +337,14 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
   const registry = registryApis(config, KEYS.registry, (owner) =>
     createRegistryApi({ ...http, governed, ...owner }),
   );
-  const apiOf: ApiOf = (ownerId) => registry(ownerId).api;
-  const registries = registriesOf(config, apiOf, nowMs);
   const sources = configuredSubjects(config).map((subject) =>
     configuredSource(subject, targetRepositoryOf(config, subject)),
   );
   const scope = createBoundScope({
-    scope: sourceScope({
-      config,
-      registries,
+    scope: createBindingScope({
+      registries: bindings(config, (owner) => registry(owner).api, nowMs),
       instanceId,
-      stored: (subject) =>
-        storage.storedSource(subject, storage.fence.recoveryEpoch),
-      nowMs,
-      reuseMs: reuseFor(sources.length),
+      reuse: { forMs: reuseFor(sources.length), nowMs },
     }),
     sources,
     storage,
@@ -608,15 +581,6 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
       },
     },
     wake: () => schedule?.wake(),
-    bindings: createSourceBindingCommands({
-      config,
-      storage,
-      instanceId,
-      scope,
-      keepsRegistry: async (ownerId) =>
-        (await registries.conventional.get(ownerId)?.shown()) ?? false,
-      onChange: () => schedule?.rebind(),
-    }),
     confirmMissing: (scan) => schedule?.confirmMissing(scan),
     ...(github && githubReader
       ? {

@@ -692,11 +692,7 @@ test("a verified answer about a source is reused only as long as allowed", async
     instanceId: "test-hub",
     reuse: { forMs: 30_000, nowMs: () => nowMs },
   });
-  const served = {
-    kind: "served",
-    authorityGeneration: 1,
-    bindings: "registry",
-  } as const;
+  const served = { kind: "served", authorityGeneration: 1 } as const;
   const unavailable = {
     kind: "unavailable" as const,
     cause: expect.stringContaining("authority-unverified"),

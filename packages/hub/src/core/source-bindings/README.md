@@ -5,15 +5,11 @@ each need one writer at a time: either people working locally with no hub,
 or exactly one [hub instance](../../../../../GLOSSARY.md#hub-instance). If
 the answer lived in the repository's own files, a fresh clone, a policy file
 reverted to an older version or a rival hub could each claim the source and
-publish conflicting changes. So the answer, the
-[source binding](../../../../../GLOSSARY.md#source-binding), lives outside every
-checkout.
-
-By default the hub keeps it in
-[its own store](../../../README.md#binding-a-source), which takes one command and
-does not exclude another hub. For an owner who wants that enforced, it lives
-outside every hub backup too, in a registry the owner controls: a protected Git
-repository whose history can only grow. Both hold the same records. This module reads and changes that registry, and decides whether a
+publish conflicting changes. So the answer lives outside every checkout and
+every hub backup, in a registry the source's owner controls: a protected Git
+repository whose history can only grow. A
+[source binding](../../../../../GLOSSARY.md#source-binding) is one entry in
+it. This module reads and changes that registry, and decides whether a
 publication may go ahead. It implements `OP-ID-11` `mode.verify` of the
 [protocol catalog](../../../../../design/hub-protocol/catalog-identity-and-sources.md)
 under the rules of [who may publish](../../../../../design/hosted-hub.md#who-may-publish)

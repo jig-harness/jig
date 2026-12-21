@@ -32,7 +32,6 @@ import type { WorkItem } from "./work-items.ts";
 import { decidedNow, quarantined } from "./records.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import { checkReplay, replayIdentity, saveReplay } from "./replay.ts";
-import { repositoryPaused } from "./source-bindings.ts";
 
 export type MergeCommand = MergeWishRequest | MergeWithdrawRequest;
 type Scope = Omit<MergeDecisionScope, "nowMs" | "epoch">;
@@ -120,11 +119,6 @@ function recordWish(
     return refuse("stale-revision");
   if (!caller.forgeLogin) return refuse("outside-scope");
   const { nowMs, epoch } = scope;
-  if (
-    item.repositoryId &&
-    repositoryPaused(db, scope.repositories, item.repositoryId, epoch)
-  )
-    return refuse("recovery-paused");
   const prior = readMergeWish(db, pullId);
   if (prior) {
     const { stage } = liveMergeWish(db, prior, item, scope);

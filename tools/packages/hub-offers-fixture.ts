@@ -88,7 +88,13 @@ export function feedOf(
   };
 }
 
-export async function openOffers({ partition = true } = {}) {
+export async function openOffers({
+  partition = true,
+  rollout,
+}: {
+  partition?: boolean;
+  rollout?: NonNullable<Parameters<typeof openHub>[2]>["rollout"];
+} = {}) {
   const scratch = enrollmentScratch();
   const database = postgresAddress
     ? await recoveryDatabase(INSTANCE_ID, ["directory", "work"])
@@ -101,6 +107,7 @@ export async function openOffers({ partition = true } = {}) {
   };
   const hub = await openHub(scratch, INSTANCE_ID, {
     ...(recovery ? { recovery } : {}),
+    ...(rollout ? { rollout } : {}),
     repositories: [{ repositoryId: String(REPO_ID), repoId: REPO }],
   });
   if (partition) expect((await hub.hub.addPartition(PARTITION)).ok).toBe(true);

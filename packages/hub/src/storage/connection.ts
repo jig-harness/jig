@@ -16,9 +16,6 @@ export interface ListenerStorageConfig {
     readonly generation: number;
     readonly manifestDigest: string;
   };
-  /** The IDs of the repositories and teams that a named registry binds. What
-   * the store holds of them decides nothing. */
-  readonly registrySources?: readonly string[];
 }
 
 export type StorageRefusal =
@@ -63,7 +60,11 @@ export type StorageRefusal =
   | "outside-scope"
   | "host-conflict"
   | "credential-revoked"
-  | "incarnation-fenced";
+  | "incarnation-fenced"
+  /** A rollout or a revocation does not allow the host's packages. */
+  | "combination-refused"
+  /** A rollout decision that cannot be made now. It says why. */
+  | "rollout-refused";
 
 /** Closed error classes thrown by the SQLite Hub storage adapter.
  * - `invalid-input`: caller supplied arguments outside the storage contract.

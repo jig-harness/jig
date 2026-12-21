@@ -694,12 +694,7 @@ program that is not the tested one is named on standard error and does not stop
 a local run; it would stop managed work.
 
 **What is proven.** The run starts only when every repository it can name
-beforehand is proven not to be managed by a hub. The proof reads the owner's
-[registry](../GLOSSARY.md#binding-registry). A hub that keeps its
-[bindings in its own store](hub/README.md#binding-a-source) cannot be seen from
-here: in the repository of a personal account the run then starts, so do not run
-one on an issue that hub may pick up. In an organization's repository without a
-registry the run is refused. What is proven:
+beforehand is proven not to be managed by a hub:
 
 - every remote of the checkout, for fetching and for publishing, as git
   rewrites its address, and every remote a branch names by address;

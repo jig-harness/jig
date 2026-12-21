@@ -20,6 +20,7 @@ import {
 } from "./inbox-card.ts";
 import type { LiveState } from "./live-viewer.ts";
 import { answerRepo, type PersonalWrites } from "./personal-write.ts";
+import { prose, proseLine } from "./prose.ts";
 import { relayHref } from "./routes.ts";
 import { SendPanel } from "./send-panel.ts";
 import { stable } from "./stable.ts";
@@ -261,10 +262,10 @@ export class InboxView {
       h(
         "blockquote",
         "inbox-question",
-        h("h2", "", title),
-        ...[why, item.summary]
-          .filter((text) => text && text !== title)
-          .map((text) => h("p", "muted", text)),
+        h("h2", "", ...proseLine(title)),
+        ...[why, item.summary].flatMap((text) =>
+          text && text !== title ? [prose(text, "muted")] : [],
+        ),
       ),
       ...(reframed ? [notice("The question changed. Choose again.")] : []),
       this.#origin,
@@ -302,7 +303,7 @@ export class InboxView {
       "answer-form",
       steps.length > 0 && h("h3", "", "Needed whichever you choose"),
       steps.length > 0 &&
-        h("ul", "", ...steps.map((step) => h("li", "", step))),
+        h("ul", "", ...steps.map((step) => h("li", "", prose(step)))),
       h(
         "fieldset",
         "",

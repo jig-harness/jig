@@ -731,7 +731,7 @@ export function effectOperations(
         (tx, opId) => {
           const input = decidedNow(request, now);
           const { nowMs } = input;
-          const checked = checkWorkReplay(tx, input, identity);
+          const checked = checkWorkReplay(tx, input, identity, "continue");
           if (!checked.ok) return checked;
           if (checked.replay.kind === "prior")
             return replayReservation(checked.replay.outcome);
@@ -831,7 +831,7 @@ export function effectOperations(
       const result = await mutate("work", ["directory"], (tx, opId) => {
         const input = decidedNow(request, now);
         const { nowMs } = input;
-        const refusal = workAdmissionRefusal(tx, input);
+        const refusal = workAdmissionRefusal(tx, input, "continue");
         if (refusal) return refusal;
         const checked = unspentReservation(tx, input);
         if (!checked.ok) return checked;

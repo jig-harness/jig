@@ -35,10 +35,10 @@ export interface RecoveryPorts {
   readonly logPath?: string;
   /** Receives what stopped a recovery or its rehearsal, or paused the Hub. */
   readonly onFailure?: NonNullable<HubRecoveryOptions["onFailure"]>;
-  /** Looks at what the recovery will leave, while it is rehearsed. */
-  readonly onRehearsed?: NonNullable<HubRecoveryOptions["onRehearsed"]>;
   /** Runs after the rehearsal. What it refuses has changed nothing. */
   readonly beforeFence?: () => Promise<void>;
+  /** The package that starts, for a handover that was prepared to it. */
+  readonly hubDigest?: string;
 }
 
 function verified<T>(
@@ -118,8 +118,8 @@ export async function recoverAuthority(
     coordinator,
     logPath,
     onFailure,
-    onRehearsed,
     beforeFence,
+    hubDigest,
   }: RecoveryPorts,
   storage: ListenerStorageConfig,
   clock: HubClock,
@@ -149,6 +149,7 @@ export async function recoverAuthority(
     report("local-ahead");
     throw Refusal.olderLog(logPath);
   }
+  let cleanStop = false;
   if (reason === "reconcile") {
     const recorded = reported(await coordinator.readRun(instance.instanceId));
     if (
@@ -159,6 +160,7 @@ export async function recoverAuthority(
       report("restore-required");
       throw Refusal.restore();
     }
+    cleanStop = typeof recorded?.stoppedCommits === "number";
   }
   const options = {
     log,
@@ -166,14 +168,10 @@ export async function recoverAuthority(
     expectedFence,
     reason,
     now: clock.wallMs,
+    ...(hubDigest === undefined ? {} : { start: { hubDigest, cleanStop } }),
     ...(onFailure ? { onFailure } : {}),
   };
-  verified(
-    await rehearseRecovery(storage, {
-      ...options,
-      ...(onRehearsed ? { onRehearsed } : {}),
-    }),
-  );
+  verified(await rehearseRecovery(storage, options));
   await beforeFence?.();
   const authority = verified(await recoverHubStorage(storage, options));
   try {
@@ -269,7 +267,10 @@ export async function connectRecovery(
   clock: HubClock,
   logger: Logger,
   reason: Reason = "reconcile",
-  checks: Pick<RecoveryPorts, "onRehearsed" | "beforeFence"> = {},
+  {
+    beforeFence,
+    hubDigest,
+  }: Pick<RecoveryPorts, "beforeFence" | "hubDigest"> = {},
 ) {
   const connection = connect(source, logger);
   const { log, logPath } = connection;
@@ -281,7 +282,8 @@ export async function connectRecovery(
         coordinator,
         onFailure: failures(logger),
         ...(logPath === undefined ? {} : { logPath }),
-        ...checks,
+        ...(beforeFence ? { beforeFence } : {}),
+        ...(hubDigest === undefined ? {} : { hubDigest }),
       },
       storage,
       clock,

@@ -45,7 +45,7 @@ import {
 } from "./records.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import { checkedGenerationAndGrant } from "./replay.ts";
-import { repositoryPaused } from "./source-bindings.ts";
+import { combinationProblem } from "./rollout-gate.ts";
 import { readViewer } from "./viewers.ts";
 
 type Request = PublisherMergeRequest["payload"];
@@ -330,11 +330,7 @@ function prepareWish(
   const branch = JSON.stringify([record.repoId, record.baseRef]);
   const blocked = flights.get(branch) ?? flightIn(db, record, nowMs, epoch);
   flights.set(branch, blocked);
-  if (
-    !blocked &&
-    !repositoryPaused(db, repositories, target.repositoryId, epoch) &&
-    liveEvidence(db, record, scope)
-  )
+  if (!blocked && liveEvidence(db, record, scope))
     return { ...unchanged, payload: { step: "prepare", target } };
   return undefined;
 }
@@ -349,11 +345,7 @@ function decideSend(
   const { nowMs } = caller;
   const proof = proofOf(db, caller, nowMs, epoch);
   const target = wireTarget(stored, context.repositories);
-  if (
-    !proof?.repositories.includes(stored.repoId) ||
-    !target ||
-    repositoryPaused(db, context.repositories, target.repositoryId, epoch)
-  )
+  if (!proof?.repositories.includes(stored.repoId) || !target)
     return refuse("effect-forbidden");
   const { stage } = currentMergeWish(stored, epoch, nowMs);
   if (stage === "verifying" || stage === "merged" || stage === "needs-person")
@@ -612,6 +604,9 @@ export function mergePublisherOperations(
         if (request.step === "settle")
           return settle(db, stored, request, caller, epoch);
         if (quarantined(db, caller.nowMs)) return refuse("quarantine-active");
+        const act = request.step === "reserve" ? "start" : "continue";
+        if (combinationProblem(db, caller, act))
+          return refuse("combination-refused");
         if (request.step === "access-ended") {
           const wish = currentMergeWish(stored, epoch, caller.nowMs);
           const proof = proofOf(db, caller, caller.nowMs, epoch);

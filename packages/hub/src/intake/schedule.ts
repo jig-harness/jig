@@ -40,8 +40,6 @@ export interface ScheduleOptions extends WorkNotice {
 export interface SourceSchedule extends AsyncDisposable {
   /** A delivery or a report was recorded: read what is stale soon. */
   wake(): void;
-  /** A binding changed: check the sources that are not served yet soon. */
-  rebind(): void;
   /** A connector listed a whole scope: ask about the rows it missed. */
   confirmMissing(scan: EnumeratedScan): void;
 }
@@ -93,7 +91,6 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
   );
   /** The sources no check has found served yet, with their next check. */
   const unbound = new Map(sources.map((source) => [source, 0]));
-  const bindAlarm = wakeable(clock);
   /** The partitions that have their refresh loop. */
   const read = new Set<string>();
   /** Settled for a source once it has been checked for the first time. */
@@ -143,7 +140,7 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
   async function bindLoop(): Promise<void> {
     while (!signal.aborted) {
       await bind();
-      await bindAlarm.wait(IDLE_MS, signal);
+      await clock.sleep(IDLE_MS, signal);
     }
     // A stop can come before the first check of a source.
     for (const { resolve } of checked.values()) resolve();
@@ -316,10 +313,6 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
     },
     wake() {
       for (const alarm of alarms.values()) alarm.wake();
-    },
-    rebind() {
-      for (const source of unbound.keys()) unbound.set(source, 0);
-      bindAlarm.wake();
     },
     async [Symbol.asyncDispose]() {
       stopping.abort();

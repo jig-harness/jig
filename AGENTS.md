@@ -132,9 +132,7 @@ Details in [CONTRIBUTING.md](CONTRIBUTING.md).
   [ADR-0013](docs/adr/ADR-0013-records-not-a-daemon.md),
   [ADR-0014](docs/adr/ADR-0014-addresses-are-derived-and-requests-are-records.md)
   and [ADR-0016](docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md)
-  (dispatch, requests and hub authority),
-  [ADR-0035](docs/adr/ADR-0035-a-hub-keeps-its-bindings-until-an-owner-adds-a-registry.md)
-  (a hub's source bindings), and
+  (dispatch, requests and hub authority), and
   [ADR-0032](docs/adr/ADR-0032-procedure-permissions.md) (procedure permissions).
 - **HITL (human-in-the-loop) decisions**: publishing/visibility, licence,
   deleting seed material, and anything touching the origin-reference boundary —

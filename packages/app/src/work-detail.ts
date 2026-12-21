@@ -22,6 +22,7 @@ import {
 } from "./merge-evidence.ts";
 import { mergeIdentity, mergeImpact, mergeProof } from "./merge-detail.ts";
 import { othersReady } from "./merge-order.ts";
+import { prose } from "./prose.ts";
 import { PublicationReview } from "./publication-review.ts";
 import { diagnostic, ViewerError } from "./protocol.ts";
 import { displayHost, visibleHosts } from "./query.ts";
@@ -58,7 +59,7 @@ function extraDetails(extra: { item?: Extra; message?: string }): HTMLElement {
     "div",
     "extra-detail",
     h("strong", "", extraSummary(item) ?? message ?? "Loading detail…"),
-    item?.summary && h("p", "", item.summary),
+    item?.summary && prose(item.summary),
     item && "recordedAtMs" in item ? timestamp(item.recordedAtMs) : undefined,
   );
 }

@@ -81,7 +81,7 @@ test("the installed Hub refuses an unsafe source configuration without quoting i
       keys({ ...key, ownerId: "9999" }),
       keys({ ...key, unexpected: true }),
       { ...sources, github: undefined, linear: undefined },
-      { ...sources, registryTokenFile: undefined },
+      { ...sources, registries: [] },
       { ...sources, registryTokenFile: "relative" },
       repositories({ repositoryId: tooLong }),
       repositories({ ownerId: tooLong }),

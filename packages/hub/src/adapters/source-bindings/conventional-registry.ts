@@ -10,7 +10,6 @@ import {
 } from "../../core/source-bindings/refusals.ts";
 import {
   CONVENTION_REPOSITORY,
-  NO_REGISTRY,
   resolveRegistryLocation,
 } from "../../core/source-bindings/registry-location.ts";
 import {
@@ -44,18 +43,12 @@ async function discover({
   owner,
   ownerId,
   nowMs,
-}: Omit<ConventionalRegistryOptions, "checkpointKeys">): Promise<
-  Registry | Refusal
-> {
+}: ConventionalRegistryOptions): Promise<Registry | Refusal> {
   const answer = await api.rest({
     path: `repos/${encodeURIComponent(owner)}/${CONVENTION_REPOSITORY}`,
     signal: new AbortController().signal,
     deadlineAt: nowMs() + DISCOVERY_MS,
   });
-  if (!answer.ok && answer.failure.code === "not-found")
-    return authorityUnverified(
-      `${NO_REGISTRY}: there is no ${owner}/${CONVENTION_REPOSITORY} that this credential can see`,
-    );
   if (!answer.ok)
     return authorityUnverified(
       `registry-undiscovered: ${CONVENTION_REPOSITORY} could not be read (${answer.failure.code})`,
@@ -88,13 +81,6 @@ async function discover({
   return { location, repositoryId: String(found.id), rulesetAttestations: [] };
 }
 
-export interface ConventionalRegistry
-  extends Pick<SourceBindings, "covers" | "verify"> {
-  /** Whether GitHub shows one now. A refusal leaves that open, also for one
-   * that this Hub verified before and cannot see any more. */
-  shown(): Promise<boolean | Refusal>;
-}
-
 const sameRegistry = (one: Registry, other: Registry) =>
   one.repositoryId === other.repositoryId &&
   one.location.branch === other.location.branch;
@@ -106,20 +92,14 @@ const sameRegistry = (one: Registry, other: Registry) =>
  * none of that history, so it is refused until the Hub starts again. */
 export function conventionalBindings(
   options: ConventionalRegistryOptions,
-): ConventionalRegistry {
+): Pick<SourceBindings, "covers" | "verify"> {
   const { api, nowMs, checkpointKeys } = options;
   let known: { registry: Registry; service: SourceBindings } | undefined;
   let discovery: Promise<SourceBindings | Refusal> | undefined;
   let foundAtMs = 0;
   async function find(): Promise<SourceBindings | Refusal> {
     const registry = await discover(options);
-    // One that this Hub verified before has not become no registry at all.
-    if (isRefusal(registry))
-      return known && registry.reason.startsWith(NO_REGISTRY)
-        ? authorityUnverified(
-            "registry-undiscovered: the conventional repository this Hub verified cannot be seen any more",
-          )
-        : registry;
+    if (isRefusal(registry)) return registry;
     known ??= {
       registry,
       service: createSourceBindings({
@@ -141,11 +121,6 @@ export function conventionalBindings(
       subject.kind === "repository" &&
       subject.forgeId === FORGE_ID &&
       subject.ownerId === options.ownerId,
-    async shown() {
-      const found = await find();
-      if (!isRefusal(found)) return true;
-      return found.reason.startsWith(NO_REGISTRY) ? false : found;
-    },
     async verify(subject) {
       const age = nowMs() - foundAtMs;
       if (discovery === undefined || age < 0 || age >= DISCOVERED_FOR_MS) {

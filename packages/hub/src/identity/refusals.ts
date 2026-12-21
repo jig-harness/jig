@@ -21,6 +21,8 @@ function requestRefusal({ code }: Refused): RequestRefusal {
     case "key-reused":
     case "reconciliation-proof-invalid":
       return new RequestRefusal(code);
+    case "combination-refused":
+      return new RequestRefusal("version-incompatible");
     default:
       return new RequestRefusal("recovery-paused", 2_000);
   }

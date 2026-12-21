@@ -23,8 +23,6 @@ import { workItemOperations, type WorkItem } from "./work-items.ts";
 export interface MergeRepository {
   readonly repositoryId: string;
   readonly repoId: string;
-  /** The operator named a registry that says which Hub works it. */
-  readonly inRegistry?: boolean;
 }
 
 export interface MergeReadiness {

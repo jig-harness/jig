@@ -85,14 +85,7 @@ export interface StoredRevocation {
   readonly reason: RevocationReason;
 }
 
-type EventFamily =
-  | "join"
-  | "enrollment"
-  | "revocation"
-  | "audit"
-  | "viewer"
-  | "source-binding"
-  | "source-owner";
+type EventFamily = "join" | "enrollment" | "revocation" | "audit" | "viewer";
 
 function storedBody<T>(body: string, family: EventFamily): T {
   const value = parseStoredJson(body);

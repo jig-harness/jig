@@ -26,6 +26,7 @@ import { startLapses } from "./lapses.ts";
 import { startMeasurementUpkeep } from "./measurement-upkeep.ts";
 import { startPickups } from "./pickups.ts";
 import { startRounds } from "./rounds.ts";
+import { createRolloutCommands, rolloutOptions } from "./rollout-commands.ts";
 import { reserveListeners } from "./ports.ts";
 import { provisionHub } from "./provision.ts";
 import { connectRecovery } from "./recovery.ts";
@@ -129,6 +130,7 @@ async function serve(
   // Refuse a wrong package before the anchor's fence moves for this start.
   if (packageDigest !== expectedPackageDigest)
     throw new Refusal("package-incompatible");
+  const hubDigest = `sha256:${packageDigest}`;
   const relay = checked("relay-incompatible", () =>
     loadRelay(config.relayPath, config.expectedRelayDigest),
   );
@@ -139,19 +141,20 @@ async function serve(
     storage,
     clock,
     logger,
+    "reconcile",
+    { hubDigest },
   );
   const { authority } = anchor;
+  const settled = await authority.settleHubStart(hubDigest);
+  if (!settled.ok) throw new Refusal("recovery-unavailable", settled);
   // A stop between a revocation and its last partition left work to finish.
   const resumed = await authority.resumeGrants();
   if (!resumed.ok) throw new Refusal("recovery-unavailable", resumed);
   const { sources, sourceSecrets } = config;
   const repositories = (sources?.github?.repositories ?? []).map(
-    ({ repositoryId, ownerId, owner, name }) => ({
+    ({ repositoryId, owner, name }) => ({
       repositoryId,
       repoId: `${owner}/${name}`.toLowerCase(),
-      inRegistry: (sources?.registries ?? []).some(
-        ({ location }) => location.ownerId === ownerId,
-      ),
     }),
   );
   const { repositoryOf } = createRecoveredWorkProjection({
@@ -180,8 +183,10 @@ async function serve(
     onDefect,
   });
   const issueSource = intake?.issues;
+  const rollout = rolloutOptions(config, hubDigest);
   const identityOptions = {
     hub: authority,
+    rollout,
     // A restore moved the generation past the one in the configuration.
     instance: {
       ...storage.instance,
@@ -294,7 +299,7 @@ async function serve(
     },
     {
       ...identity.administration,
-      bindings: intake?.bindings,
+      rollout: createRolloutCommands(authority, rollout, hubDigest),
       dispatch: createDispatch({
         storage: authority,
         clock,

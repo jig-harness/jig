@@ -30,11 +30,8 @@ export {
 export {
   type BindingScopeOptions,
   createBindingScope,
-  createStoreScope,
   type ScopeAnswer,
   type SourceScope,
-  type StoredScope,
-  UNCONFIRMED,
 } from "./scope.ts";
 export type {
   GovernedSource,
