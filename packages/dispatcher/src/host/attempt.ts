@@ -59,7 +59,7 @@ import {
 import { outsideRoute, type Route, stageOf } from "./runner-choice.ts";
 import type { Runners } from "./runners.ts";
 import type { Seat, Seats } from "./seats.ts";
-import type { Offer, Slot, Slots } from "./slot.ts";
+import { launchedHeld, type Offer, type Slot, type Slots } from "./slot.ts";
 import {
   attemptWorkspace,
   type Evidence,
@@ -120,6 +120,7 @@ interface Assignment {
   readonly beforeRead?: (signal: AbortSignal) => Promise<void>;
   /** Take that claim back, because no agent starts. */
   readonly undoClaim?: (ended: AbortSignal, why?: unknown) => Promise<void>;
+  readonly claim?: ClaimRecord;
   /** Its time starts when this is called. */
   readonly order: (
     frozen: ReturnType<Workspace["freeze"]>,
@@ -195,6 +196,7 @@ export interface HostPorts {
       grant: Grant,
       signal: AbortSignal,
       record?: ClaimRecord,
+      save?: () => void,
     ) => Promise<void>;
     /** Take the claim back, and log what it leaves on the issue. */
     readonly undoClaim: (
@@ -469,10 +471,13 @@ export function hostAttempts(
     offer: Offer,
     grant: Grant,
     target: Extract<Offer["target"], { targetKind: "pickup" }>,
+    slot: Slot,
   ): Assignment {
     const { itemId, baseSha } = target;
     const linear = isLinear(grant.workId) ? ports.linear : undefined;
     const record: ClaimRecord = {};
+    const save = () =>
+      slot.write({ phase: "granted", offer, grant, claim: record });
     return {
       workflow: "pickup",
       commit: baseSha,
@@ -480,9 +485,10 @@ export function hostAttempts(
       ...(linear
         ? {
             beforeRead: (signal: AbortSignal) =>
-              linear.claim(offer, grant, signal, record),
+              linear.claim(offer, grant, signal, record, save),
             undoClaim: (ended: AbortSignal, why?: unknown) =>
               linear.undoClaim(grant, record, ended, why),
+            claim: record,
           }
         : {}),
       async read(signal, timeoutMs, isRunning) {
@@ -593,13 +599,14 @@ export function hostAttempts(
   }
 
   /** The hub may grant only what it offered. */
-  function assign(offer: Offer, grant: Grant): Assignment {
+  function assign(offer: Offer, grant: Grant, slot: Slot): Assignment {
     const { target } = grant;
     if (
       "targetKind" in target &&
       target.targetKind === offer.target.targetKind
     ) {
-      if (target.targetKind === "pickup") return pickup(offer, grant, target);
+      if (target.targetKind === "pickup")
+        return pickup(offer, grant, target, slot);
       if (target.targetKind === "followup")
         return followup(offer, grant, target);
       const round = roundOf({ ...offer, target });
@@ -613,7 +620,7 @@ export function hostAttempts(
   async function launch(
     { slot, offer, grant, seat }: Claimed,
     ledger: LaunchLedger,
-    { workflow, commit, order: orderOf }: Assignment,
+    { workflow, commit, order: orderOf, claim }: Assignment,
     given: Parameters<Assignment["order"]>[0],
     {
       signIn,
@@ -671,7 +678,7 @@ export function hostAttempts(
         async () => {
           // The ledger may have been busy with another attempt meanwhile.
           if (signal.aborted) return notLaunched("The attempt ended first");
-          slot.write({ phase: "launched", offer, grant });
+          slot.write(launchedHeld(offer, grant, claim));
           let group: Group | undefined;
           try {
             order = orderOf(frozen, seat.runner());
@@ -786,10 +793,10 @@ export function hostAttempts(
     halt: Halt,
     lease: KeptLease,
   ): Promise<ReleaseReason | undefined> {
-    const { offer, grant, seat } = claimed;
+    const { slot, offer, grant, seat } = claimed;
     const { signal } = halt;
     const { workId, attempt } = grant;
-    const assignment = assign(offer, grant);
+    const assignment = assign(offer, grant, slot);
     const staleConflict = (afterAdmission: boolean) =>
       ports.conflictRefusal?.(offer, grant, signal, afterAdmission);
     const beforeSetup = await staleConflict(false);
