@@ -133,7 +133,7 @@ export function repairBaseCases(getSuite: () => Suite) {
                 else {
                   const pull = forge.pulls[0];
                   assert(pull, "Missing pull request");
-                  forge.pulls[0] = { ...pull, base: "main" };
+                  Object.assign(pull, { base: "main" });
                 }
               };
             planResolution(suite, "The sample, resolved.");
