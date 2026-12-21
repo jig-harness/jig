@@ -21,6 +21,7 @@ import {
   isolate,
   isolationRefusal,
 } from "../../../packages/harness/src/isolation.ts";
+import { askGateway } from "../../../packages/harness/src/model-gateway.ts";
 import { removeWritten } from "../../../packages/harness/src/paths.ts";
 import type { ToolId } from "../../../packages/harness/src/tools.ts";
 import type { Try } from "./agent-program.ts";
@@ -76,7 +77,7 @@ describe.skipIf(skipsIsolation("isolation"))("an isolated agent", () => {
     const attempt = newAttempt(suite, name);
     const session = new Dispatcher(suite, installed, attempt.root, env);
     await session.send(handshake(installed, true));
-    expect((await session.next())?.kind).toBe("harness.handshake");
+    expect(await session.next()).toMatchObject({ kind: "harness.handshake" });
     await session.send(attempt.order({}, execution));
     const first = await session.next();
     if (first?.kind !== "worker.evidence.refresh")
@@ -264,6 +265,72 @@ describe.skipIf(skipsIsolation("isolation"))("an isolated agent", () => {
       payload: { code: "budget-exhausted" },
     });
     expectSpawnExit(ran, 1, "a limit reached");
+  });
+
+  test("claude with a custom baseUrl runs a non-Claude model and reaches only that base host", async () => {
+    const customEnv = {
+      CLAUDE_CODE_OAUTH_TOKEN: "",
+      ANTHROPIC_BASE_URL: suite.model.url,
+      ANTHROPIC_AUTH_TOKEN: "provider-secret-key",
+      ANTHROPIC_API_KEY: "",
+    };
+    // Gateway inside isolation admits the custom baseUrl host and refuses api.anthropic.com.
+    const { linked } = repository("custom-baseurl-gateway");
+    const { isolation } = await built(linked, customEnv, "claude-code");
+    try {
+      const sock = isolation
+        .enter("/bin/true", [])
+        .args.find((arg) => arg.endsWith("/model.sock"));
+      expect(sock).toBeDefined();
+      if (sock) {
+        expect(
+          await askGateway(sock, new URL(suite.model.url).host, 2_000),
+        ).toBe("200");
+        expect(await askGateway(sock, "api.anthropic.com:443", 2_000)).toBe(
+          "403",
+        );
+      }
+    } finally {
+      isolation.end();
+    }
+
+    planAgent(suite, {
+      ...conflictPlan(),
+      stdout: JSON.stringify({
+        type: "result",
+        usage: { input_tokens: 10, output_tokens: 5 },
+      }),
+    });
+    const { answer, ran } = await order("custom-baseurl", customEnv, {
+      model: "vendor/model-v1",
+    });
+    expectSpawnExit(ran, 0, "custom baseUrl order");
+    expect(answer).toMatchObject({ kind: "conflict.proposed" });
+    const [started] = agentLog(suite);
+    const given = started?.env as Record<string, string>;
+    expect(given.ANTHROPIC_AUTH_TOKEN).toBe("provider-secret-key");
+    expect(given.ANTHROPIC_BASE_URL).toBe(suite.model.url);
+    expect(given.ANTHROPIC_API_KEY).toBe("");
+    expect(given.CLAUDE_CODE_OAUTH_TOKEN).toBe("");
+
+    // Provider 401/402/429 refusals map to unauthorized / budget-exhausted.
+    for (const [status, code] of [
+      [401, "unauthorized"],
+      [402, "budget-exhausted"],
+      [429, "budget-exhausted"],
+    ] as const) {
+      planAgent(suite, {
+        exitCode: 1,
+        stdout: JSON.stringify({ type: "result", api_error_status: status }),
+      });
+      const refused = await order(`custom-baseurl-${status}`, customEnv, {
+        model: "vendor/model-v1",
+      });
+      expect(refused.answer).toMatchObject({
+        kind: "worker.refused",
+        payload: { code },
+      });
+    }
   });
 
   /** The isolation of a real worktree, built as the harness builds it. */
