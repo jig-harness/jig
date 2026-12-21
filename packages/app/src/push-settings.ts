@@ -67,6 +67,10 @@ export class PushSettings {
   );
   #epoch: number;
   #live = false;
+  #human = false;
+  /** The Hub can send: until it says so, nothing here is shown. */
+  #offered = false;
+  readonly #lifetime = new AbortController();
   #hubState: HubPushState = "unknown";
   #vapidPublicKey: string | undefined;
   #subscriptionId: string | undefined;
@@ -126,17 +130,26 @@ export class PushSettings {
       fieldset,
       this.#status,
     );
+    // The person may block notices in the browser's or the phone's settings
+    // and come back to this page.
+    globalThis.document?.addEventListener(
+      "visibilitychange",
+      () => {
+        if (document.visibilityState === "visible") void this.recheck();
+      },
+      { signal: this.#lifetime.signal },
+    );
     this.#paint();
   }
 
   update(state: LiveState): void {
     if (state.scopeEpoch !== this.#epoch) {
-      this.dispose();
+      this.#task.stop();
       this.#epoch = state.scopeEpoch;
       this.#resetState();
     }
-    this.root.hidden = state.authority?.principalKind !== "human";
-    const live = state.phase === "live" && !this.root.hidden;
+    this.#human = state.authority?.principalKind === "human";
+    const live = state.phase === "live" && this.#human;
     const wasLive = this.#live;
     if (live === wasLive && this.#hubState !== "unknown") return;
     this.#live = live;
@@ -170,11 +183,13 @@ export class PushSettings {
   }
 
   dispose(): void {
+    this.#lifetime.abort();
     this.#task.stop();
   }
 
   #resetState(): void {
     this.#hubState = "unknown";
+    this.#offered = false;
     this.#vapidPublicKey = undefined;
     this.#subscriptionId = undefined;
     this.#maxDevices = MAX_PUSH_DEVICES_PER_VIEWER;
@@ -225,7 +240,8 @@ export class PushSettings {
     this.#maxDevices = reply.maxDevices;
     this.#activeCount = reply.activeCount;
     this.#termDays = reply.termDays;
-    if (!reply.enabled || !reply.vapidPublicKey) {
+    this.#offered = Boolean(reply.enabled && reply.vapidPublicKey);
+    if (!this.#offered) {
       this.#hubState = "disabled";
       this.#vapidPublicKey = undefined;
       this.#subscriptionId = undefined;
@@ -254,15 +270,12 @@ export class PushSettings {
   async #load(signal: AbortSignal): Promise<void> {
     const epoch = this.#epoch;
     this.#notice = undefined;
+    // The Hub is asked first, so that no advice is given for notices it
+    // cannot send.
     const unsupported = unsupportedBrowserReason(this.#env);
-    if (unsupported) {
-      this.#hubState = "disabled";
-      this.#enabled = false;
-      this.#subscriptionId = undefined;
-      this.#notice = unsupported;
-      return;
-    }
-    const { subscription } = await currentSubscription(this.#env);
+    const { subscription } = unsupported
+      ? { subscription: null }
+      : await currentSubscription(this.#env);
     if (this.#isCancelled(signal, epoch)) return;
     try {
       const reply = await this.#viewer.pushConfig(
@@ -271,6 +284,12 @@ export class PushSettings {
       );
       if (this.#isCancelled(signal, epoch)) return;
       this.#applyConfig(reply, subscription);
+      if (unsupported && this.#offered) {
+        this.#hubState = "disabled";
+        this.#enabled = false;
+        this.#subscriptionId = undefined;
+        this.#notice = unsupported;
+      }
     } catch (error) {
       if (this.#isCancelled(signal, epoch)) return;
       if (error instanceof ViewerError && error.code === "not-found") {
@@ -605,6 +624,12 @@ export class PushSettings {
   }
 
   #paint(): void {
+    this.root.hidden =
+      !this.#human ||
+      !(
+        this.#offered ||
+        (this.#hubState === "unknown" && this.#task.message !== undefined)
+      );
     this.#paintTerm();
     const usable =
       this.#live &&

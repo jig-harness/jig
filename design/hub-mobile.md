@@ -209,7 +209,10 @@ access, so such a subscription has a term:
 - **Term.** 7 days without a visit, or the operator's `pushFrontTermDays` (1 to
   30). The Hub checks the term before it encrypts a notice and again right
   before it sends, and its sweep every 30 seconds deletes what has lapsed. A
-  Hub that no longer trusts a front ends these subscriptions at once.
+  Hub that no longer trusts a front ends these subscriptions at once. A visit
+  dated more than a term ahead of the Hub's clock counts as lapsed, and the
+  next visit records the clock's time, so a clock set back stretches a term to
+  at most twice its length.
 - **Visit.** While it is open, on any page, the dashboard asks `push.config`
   once an hour with this browser's subscription. The Hub renews the term only
   for the same person, the same device and a request through the front, and
@@ -316,7 +319,9 @@ shell over the exact same Hub-served dashboard without rewriting the UI:
    External VAPID key storage (`push-init`), `push.config` / `push.subscribe` /
    `push.unsubscribe` operations, grant re-verification before send, egress
    checks with DNS pinning, deduplication, burst summary, `404`/`410` cleanup,
-   Dashboard Account per-device switch with 4 plain-word event kinds, service
+   Dashboard Account per-device switch with 4 plain-word event kinds (shown
+   only when the Hub can send; it rechecks the browser when the page is shown
+   again), service
    worker `push`/`notificationclick` handlers, and ready-to-merge count on the
    page title and app icon badge.
 3. **Live physical-phone verification (not built).** Verify Home Screen

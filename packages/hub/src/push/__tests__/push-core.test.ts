@@ -715,6 +715,24 @@ describe("PushStore cap, viewer isolation, and lock-screen payload privacy", () 
     expect(store.listSubscriptions()).toEqual([]);
   });
 
+  test("a clock set back neither stretches a term without bound nor blocks the next visit", () => {
+    using store = new PushStore(":memory:", "inst-1");
+    // Renewed while the clock ran 400 days ahead, then the clock is put right.
+    store.upsertSubscription({
+      ...device("front:alice", generateClientKeys()),
+      nowMs: 400 * 24 * HOUR,
+    });
+    expect(subscriptionLapsed(only(store), TERM, TERM - 1)).toBe(true);
+    // A visit after a smaller correction records the corrected time.
+    using back = new PushStore(":memory:", "inst-1");
+    back.upsertSubscription({
+      ...device("front:alice", generateClientKeys()),
+      nowMs: 3 * 24 * HOUR,
+    });
+    expect(back.visitDevice(visit("front:alice", HOUR))).not.toBeNull();
+    expect(only(back).renewedAtMs).toBe(HOUR);
+  });
+
   test("a browser session's device has no term, and a saved choice renews one that has", () => {
     using store = new PushStore(":memory:", "inst-1");
     const alice = device("front:alice", generateClientKeys());

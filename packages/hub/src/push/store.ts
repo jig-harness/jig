@@ -173,13 +173,17 @@ function toPending(row: RawPendingRow): StoredPendingPush | undefined {
 /** Whether a device subscribed through a trusted front has not been seen for
  * the whole term. The front ends access without telling the Hub, so only a
  * request it lets through proves that the person still has any. A browser
- * session has an end of its own. */
+ * session has an end of its own. A visit dated more than a term ahead came
+ * from a clock that was later set back, and proves nothing. */
 export function subscriptionLapsed(
   { sessionHash, renewedAtMs }: StoredPushSubscription,
   frontTermMs: number,
   nowMs: number,
 ): boolean {
-  return sessionHash === null && renewedAtMs + frontTermMs <= nowMs;
+  if (sessionHash !== null) return false;
+  return (
+    renewedAtMs + frontTermMs <= nowMs || renewedAtMs - nowMs > frontTermMs
+  );
 }
 
 /** Companion local SQLite path beside the Hub database, never in backups. */
@@ -361,7 +365,8 @@ export class PushStore implements Disposable {
     if (
       throughFront &&
       found.sessionHash === null &&
-      nowMs - found.renewedAtMs >= RENEWAL_INTERVAL_MS
+      (nowMs - found.renewedAtMs >= RENEWAL_INTERVAL_MS ||
+        found.renewedAtMs > nowMs)
     )
       this.#db.run(
         "UPDATE push_subscription SET renewed_at_ms=? WHERE instance_id=? AND subscription_id=?",

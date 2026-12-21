@@ -297,6 +297,39 @@ describe("PushSettings", () => {
     expect(settings.root.textContent).toContain("already have 10 devices");
   });
 
+  test("shows Off when the person blocks notices elsewhere and comes back to this page", async () => {
+    const existing = makeFakeSubscription("https://push.example.test/device");
+    const fakeEnv = makeFakeEnv({
+      initialSub: existing.sub,
+      permission: "granted",
+    });
+    const viewer = makeFakeViewer({
+      async pushConfig(endpoint) {
+        return {
+          enabled: true,
+          vapidPublicKey: VAPID_PUBLIC_KEY,
+          maxDevices: 10,
+          activeCount: 1,
+          subscription: endpoint
+            ? { subscriptionId: "sub_1", eventKinds: ["pr-ready"] }
+            : null,
+        };
+      },
+    });
+    const settings = new PushSettings(viewer, fakeEnv.env);
+    settings.update(humanLiveState());
+    await flush();
+    const toggle = settings.root.querySelector<HTMLInputElement>(
+      'input[role="switch"]',
+    );
+    expect(toggle?.checked).toBe(true);
+    fakeEnv.setPermission("denied");
+    document.dispatchEvent(new Event("visibilitychange"));
+    await flush();
+    expect(toggle?.checked).toBe(false);
+    settings.dispose();
+  });
+
   test("falls back gracefully on older Hubs (404), Hubs without a VAPID key, and unsupported browsers", async () => {
     // Older Hub returning 404
     const olderViewer = makeFakeViewer({
@@ -307,13 +340,8 @@ describe("PushSettings", () => {
     const olderSettings = new PushSettings(olderViewer, makeFakeEnv().env);
     olderSettings.update(humanLiveState());
     await flush();
-    expect(
-      olderSettings.root.querySelector<HTMLInputElement>('input[role="switch"]')
-        ?.disabled,
-    ).toBe(true);
-    expect(olderSettings.root.textContent).toContain(
-      "not available on this Hub",
-    );
+    // A Hub that cannot send shows nothing that cannot work.
+    expect(olderSettings.root.hidden).toBe(true);
 
     // Hub with Web Push off (no VAPID key)
     const offViewer = makeFakeViewer({
@@ -330,21 +358,34 @@ describe("PushSettings", () => {
     const offSettings = new PushSettings(offViewer, makeFakeEnv().env);
     offSettings.update(humanLiveState());
     await flush();
-    expect(
-      offSettings.root.querySelector<HTMLInputElement>('input[role="switch"]')
-        ?.disabled,
-    ).toBe(true);
-    expect(offSettings.root.textContent).toContain("off on this Hub");
+    expect(offSettings.root.hidden).toBe(true);
 
-    // iOS Safari not added to Home Screen
+    // iOS Safari not added to Home Screen: no advice to install for a Hub that
+    // cannot send, the way there for one that can.
     const iosEnv = makeFakeEnv({
       hasPushManager: false,
       isAppleMobile: true,
       isStandalone: false,
     });
-    const iosSettings = new PushSettings(offViewer, iosEnv.env);
+    const iosOff = new PushSettings(offViewer, iosEnv.env);
+    iosOff.update(humanLiveState());
+    await flush();
+    expect(iosOff.root.hidden).toBe(true);
+    const onViewer = makeFakeViewer({
+      async pushConfig() {
+        return {
+          enabled: true,
+          vapidPublicKey: VAPID_PUBLIC_KEY,
+          maxDevices: 10,
+          activeCount: 0,
+          subscription: null,
+        };
+      },
+    });
+    const iosSettings = new PushSettings(onViewer, iosEnv.env);
     iosSettings.update(humanLiveState());
     await flush();
+    expect(iosSettings.root.hidden).toBe(false);
     expect(
       iosSettings.root.querySelector<HTMLInputElement>('input[role="switch"]')
         ?.disabled,

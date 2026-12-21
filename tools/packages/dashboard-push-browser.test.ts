@@ -11,6 +11,7 @@ import type { BrowserWindow } from "happy-dom";
 import { chromium } from "playwright-core";
 import { skipsOnWindows } from "../../lib/test-helpers/windows-skip.ts";
 import { createFront } from "../../packages/front/src/front.ts";
+import { PUSH_CONFIG_PATH } from "../../packages/protocol/src/web-push.ts";
 import { loadRelay } from "../../packages/hub/src/program/artifacts.ts";
 import { buildPackage } from "./build-package.ts";
 import { enrollmentScratch, FRONT_SECRET } from "./hub-enrollment-fixture.ts";
@@ -545,7 +546,7 @@ test.skipIf(
       expect(swResult.opened).toEqual([`${proxy.origin}/`]);
       await page2.close();
 
-      // Switch to a Hub WITHOUT a VAPID key -> Dashboard disables toggle gracefully.
+      // Switch to a Hub WITHOUT a VAPID key: the dashboard shows no switch.
       assetsFront.close();
       feedFront.close();
       await hub[Symbol.asyncDispose]();
@@ -567,17 +568,18 @@ test.skipIf(
       assetsSocket = assetsFront.socketPath;
       feedSocket = feedFront.socketPath;
 
+      const answered = page1.waitForResponse(
+        (response) => new URL(response.url()).pathname === PUSH_CONFIG_PATH,
+        { timeout: 10_000 },
+      );
       await page1.reload({
         waitUntil: "domcontentloaded",
       });
+      await answered;
+      // A Hub that cannot send shows nothing that cannot work.
       await page1
-        .getByText("Push notifications are off on this Hub.", { exact: true })
-        .waitFor({ timeout: 10_000 });
-      expect(
-        await page1
-          .getByRole("switch", { name: "Notify this device" })
-          .isDisabled(),
-      ).toBe(true);
+        .locator(".push-panel")
+        .waitFor({ state: "hidden", timeout: 10_000 });
       expect(pageErrors).toEqual([]);
     } finally {
       await context.close();
