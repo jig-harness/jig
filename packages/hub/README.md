@@ -1435,6 +1435,31 @@ configured source, and for at least a minute. A source that moves to another Hub
 can be served that much longer. A verification that found a source outside
 this Hub is reused for five seconds. An outage is never kept as an answer.
 
+#### Binding and checking Linear teams (`bind-source`)
+
+The installed Hub includes `bind-source` to inspect and manage Linear team
+bindings in the authority registry using the Linear read token alone (it never
+reads a Linear write key and never sends Linear mutations):
+
+```sh
+# Check a workspace read-only: verify org, team, states, repo mapping, and list
+# which issues would be offered and why others would not (label, state, assignee, team, blocked).
+bun --no-env-file --no-install main.js bind-source hub.json check <TEAM-KEY-OR-UUID> <owner/repo> --publisher publisher.json
+
+# Preview a binding change without writing anything.
+bun --no-env-file --no-install main.js bind-source hub.json bind <TEAM-KEY-OR-UUID> <owner/repo> --publisher publisher.json --registry-token <write-token-file> --dry-run
+
+# Activate or remove a Linear team binding (stop the Hub and dispatcher first).
+bun --no-env-file --no-install main.js bind-source hub.json bind <TEAM-KEY-OR-UUID> <owner/repo> --publisher publisher.json --registry-token <write-token-file> --drained
+bun --no-env-file --no-install main.js bind-source hub.json list
+bun --no-env-file --no-install main.js bind-source hub.json remove <TEAM-KEY-OR-UUID> --registry-token <write-token-file> --drained
+```
+
+`bind` and `remove` are idempotent (a second run writes nothing) and update the
+registry branch with a conditional ref swap so a mid-flight kill leaves either
+the old or the new binding intact. Add `--json` on any subcommand for
+machine-readable output.
+
 ### Recovering GitHub deliveries
 
 With `sources.github.app` set, the Hub checks the App delivery log at startup
