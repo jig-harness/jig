@@ -140,30 +140,82 @@ test("an offer waits while a read of its issue fails, and an attempt goes on", a
   ).toMatchObject({ ok: true });
 });
 
-test("the feed cursor cannot skip an offer while its read is suspended", async () => {
+test("a closed issue at the front does not hold back later offers", async () => {
+  await using offers = await openOffers();
+  const { reads, feed, dispatch } = offers;
+  await offers.join();
+  await dispatch();
+  const front = await feed.poll(null);
+  reads.answer("JigIssue", ({ variables }) =>
+    issueAnswer(
+      variables.number === 12
+        ? {
+            state: "CLOSED",
+            stateReason: "COMPLETED",
+            closedAt: "2026-12-16T11:00:00Z",
+          }
+        : { number: variables.number },
+    ),
+  );
+  expect(
+    await reads.refresher.refresh({ partition: PARTITION, target: TARGET }),
+  ).toMatchObject({ kind: "refreshed" });
+  expect(await claim(offers, front)).toMatchObject({ code: "stale-evidence" });
+  const first = await dispatch({ repo: REPO, number: "13" });
+  const second = await dispatch({ repo: REPO, number: "14" });
+
+  const next = await feed.poll(null, { maxEvents: 1 });
+  expect(next.events).toMatchObject([{ payload: { offerId: first.offerId } }]);
+  expect(await claim(offers, next)).toMatchObject({ ok: true });
+  const last = await feed.poll(next.cursor, { maxEvents: 1 });
+  expect(last.events).toMatchObject([{ payload: { offerId: second.offerId } }]);
+  expect(await claim(offers, last, LEASE)).toMatchObject({ ok: true });
+  expect((await feed.poll(last.cursor)).events).toEqual([]);
+  expect((await feed.poll(null)).events).toEqual([]);
+});
+
+test("the feed cursor revisits offers whose reads were suspended", async () => {
   await using offers = await openOffers();
   const { hub, reads, feed, dispatch } = offers;
   await offers.join();
-  await dispatch();
-  const target = { partition: PARTITION, target: TARGET };
-  reads.answer("JigIssue", () => refused("quota-wait"));
-  expect(
-    await reads.refresher.refreshUnmoved(hub.hub.captureSourceTarget(target)),
-  ).toMatchObject({ kind: "unread" });
   reads.answer("JigIssue", ({ variables }) =>
     issueAnswer({ number: variables.number }),
   );
-  await dispatch({ repo: REPO, number: "13" });
-  const held = await feed.poll(null);
-  expect(held.events).toEqual([]);
-
-  expect(await reads.refresher.refresh(target)).toMatchObject({
-    kind: "refreshed",
-  });
-  expect((await feed.poll(held.cursor)).events).toMatchObject([
-    { payload: { target: { itemId: "12" } } },
-    { payload: { target: { itemId: "13" } } },
+  const first = await dispatch();
+  const second = await dispatch({ repo: REPO, number: "13" });
+  const targets = ["12", "13"].map((item) => ({
+    partition: PARTITION,
+    target: JSON.stringify([String(REPO_ID), item]),
+  }));
+  reads.answer("JigIssue", () => refused("quota-wait"));
+  for (const target of targets)
+    expect(
+      await reads.refresher.refreshUnmoved(hub.hub.captureSourceTarget(target)),
+    ).toMatchObject({ kind: "unread" });
+  reads.answer("JigIssue", ({ variables }) =>
+    issueAnswer({ number: variables.number }),
+  );
+  const later = await dispatch({ repo: REPO, number: "14" });
+  const passed = await feed.poll(null, { maxEvents: 1 });
+  expect(passed.events).toMatchObject([
+    { payload: { offerId: later.offerId } },
   ]);
+  expect((await feed.poll(passed.cursor)).events).toEqual([]);
+
+  await hub.restart(Number(new URL(hub.pin.hubUrl).port));
+  for (const target of targets)
+    expect(await reads.refresher.refresh(target)).toMatchObject({
+      kind: "refreshed",
+    });
+  const resumed = await feed.poll(passed.cursor, { maxEvents: 1 });
+  expect(resumed.events).toMatchObject([
+    { payload: { offerId: first.offerId } },
+  ]);
+  const last = await feed.poll(resumed.cursor);
+  expect(last.events).toMatchObject([{ payload: { offerId: second.offerId } }]);
+  expect(await claim(offers, resumed)).toMatchObject({ ok: true });
+  expect(await claim(offers, last, LEASE)).toMatchObject({ ok: true });
+  expect((await feed.poll(last.cursor)).events).toEqual([]);
 });
 
 test("a later offer of the same issue has its own position", async () => {
@@ -734,10 +786,11 @@ test("a cursor is worth something only to its own host and grant", async () => {
     after: 0,
     limit: 9,
     takesOver: true,
+    deferred: [],
     boot: host.state.read()?.incarnation ?? "",
   };
   const open = (id: string) =>
-    hub.hub.openOffers({ ...mine, grantRevision, hostId: id });
+    hub.hub.openOffers({ ...mine, grantRevision, hostId: id }).ready;
   expect(open(hostId)).toHaveLength(1);
   expect(open(other.state.read()?.hostId ?? "")).toEqual([]);
 
