@@ -236,27 +236,48 @@ http.Server.prototype.emit = function(event, req) {
   });
 }, 30_000);
 
-test("installed Hub bounds listener draining by the remaining shutdown budget after earlier disposals", async () => {
+async function serveWithPartialWebhook(options: {
+  readonly shutdownMs: number;
+  readonly adminDelayMs: number;
+  readonly dbCloseDelayMs?: number;
+}) {
   await withProgram(async ({ config, run, serve }) => {
     const dir = dirname(config.databasePath);
     const marker = join(dir, "partial-arrived");
+    const dbClosed = join(dir, "db-closed");
     const overrides = {
       ...logAt(join(dir, "recovery-log.sqlite")),
-      shutdownMs: 2_000,
+      shutdownMs: options.shutdownMs,
     };
-    const delayAdmin = join(dir, "delay-admin-close.js");
+    const dbDelayPatch = options.dbCloseDelayMs
+      ? `const { Database } = require("bun:sqlite");
+let stopping = false;
+process.on("SIGTERM", () => { stopping = true; });
+const origDbClose = Database.prototype.close;
+Database.prototype.close = function() {
+  if (stopping) {
+    stopping = false;
+    const until = performance.now() + ${options.dbCloseDelayMs};
+    while (performance.now() < until) {}
+    writeFileSync(${JSON.stringify(dbClosed)}, "");
+  }
+  return origDbClose.apply(this, arguments);
+};`
+      : "";
+    const preload = join(dir, "delay-shutdown.js");
     writeFileSync(
-      delayAdmin,
+      preload,
       `const { writeFileSync } = require("node:fs");
 const http = require("node:http");
 const net = require("node:net");
 const origClose = http.Server.prototype.close;
 http.Server.prototype.close = function(cb) {
   if (typeof this.address?.() === "string") {
-    return setTimeout(() => origClose.call(this, cb), 800);
+    return setTimeout(() => origClose.call(this, cb), ${options.adminDelayMs});
   }
   return origClose.call(this, cb);
 };
+${dbDelayPatch}
 const origEmit = net.Server.prototype.emit;
 net.Server.prototype.emit = function(event, socket) {
   if (event === "connection" && typeof this.address?.() !== "string") {
@@ -279,73 +300,62 @@ net.Server.prototype.emit = function(event, socket) {
           socket.write("POST /webhooks/github HTTP/1.1\r\n");
           await eventually("partial request arrives", () => existsSync(marker));
         },
-        { overrides, preload: delayAdmin },
-      );
-    } finally {
-      for (const socket of sockets) socket.destroy();
-    }
-  });
-}, 30_000);
-
-test("installed Hub preserves the full post-listener reserve for storage close after slow earlier disposals", async () => {
-  await withProgram(async ({ config, run, serve }) => {
-    const dir = dirname(config.databasePath);
-    const marker = join(dir, "partial-arrived");
-    const overrides = {
-      ...logAt(join(dir, "recovery-log.sqlite")),
-      shutdownMs: 3_000,
-    };
-    const preload = join(dir, "delay-admin-and-db-close.js");
-    writeFileSync(
-      preload,
-      `const { writeFileSync } = require("node:fs");
-const http = require("node:http");
-const net = require("node:net");
-const { Database } = require("bun:sqlite");
-let stopping = false;
-process.on("SIGTERM", () => { stopping = true; });
-const origClose = http.Server.prototype.close;
-http.Server.prototype.close = function(cb) {
-  if (typeof this.address?.() === "string") {
-    return setTimeout(() => origClose.call(this, cb), 2_400);
-  }
-  return origClose.call(this, cb);
-};
-const origDbClose = Database.prototype.close;
-Database.prototype.close = function() {
-  if (stopping) {
-    stopping = false;
-    const until = performance.now() + 200;
-    while (performance.now() < until) {}
-  }
-  return origDbClose.apply(this, arguments);
-};
-const origEmit = net.Server.prototype.emit;
-net.Server.prototype.emit = function(event, socket) {
-  if (event === "connection" && typeof this.address?.() !== "string") {
-    socket?.once("data", () => writeFileSync(${JSON.stringify(marker)}, ""));
-  }
-  return origEmit.apply(this, arguments);
-};
-`,
-    );
-    run("provision", overrides);
-    const sockets: ReturnType<typeof connect>[] = [];
-    try {
-      await serve(
-        async ({ webhooks }) => {
-          const socket = connect(Number(new URL(webhooks).port), "127.0.0.1");
-          socket.on("error", () => undefined);
-          sockets.push(socket);
-          await new Promise<void>((resolve) => socket.once("connect", resolve));
-          socket.write("POST /webhooks/github HTTP/1.1\r\n");
-          await eventually("partial request arrives", () => existsSync(marker));
-        },
         { overrides, preload },
       );
     } finally {
       for (const socket of sockets) socket.destroy();
     }
+    if (options.dbCloseDelayMs) expect(existsSync(dbClosed)).toBe(true);
+  });
+}
+
+test("installed Hub bounds listener draining by the remaining shutdown budget after earlier disposals", async () => {
+  await serveWithPartialWebhook({ shutdownMs: 2_000, adminDelayMs: 800 });
+}, 30_000);
+
+test("installed Hub preserves the full post-listener reserve for storage close after slow earlier disposals", async () => {
+  await serveWithPartialWebhook({
+    shutdownMs: 3_000,
+    adminDelayMs: 2_400,
+    dbCloseDelayMs: 200,
+  });
+}, 30_000);
+
+test("installed Hub enforces the shutdown deadline when teardown outlives shutdownMs", async () => {
+  await withProgram(async ({ config, run, serve }) => {
+    const dir = dirname(config.databasePath);
+    const overrides = {
+      ...logAt(join(dir, "recovery-log.sqlite")),
+      shutdownMs: 400,
+    };
+    const preload = join(dir, "stall-admin-close.js");
+    writeFileSync(
+      preload,
+      `const http = require("node:http");
+const origClose = http.Server.prototype.close;
+http.Server.prototype.close = function(cb) {
+  if (typeof this.address?.() === "string") {
+    return setTimeout(() => origClose.call(this, cb), 5_000);
+  }
+  return origClose.call(this, cb);
+};
+`,
+    );
+    run("provision", overrides);
+    const failure = await serve(async () => undefined, {
+      overrides,
+      preload,
+    }).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    expect(failure).toBeInstanceOf(Error);
+    expect((failure as Error).message).toContain(
+      "stop: expected exit 0, got 137",
+    );
+    expect((failure as Error).message).toContain(
+      '{"event":"hub.shutdown-deadline"}',
+    );
   });
 }, 30_000);
 
