@@ -170,6 +170,12 @@ export function openRunners(options: RunnersOptions) {
   return {
     isUsable,
 
+    /** Say of each runner whose time has come that it is back. The Hub offers
+     * nothing to a host without one, so no offer would make it look. */
+    lookAgain() {
+      for (const runner of skips.keys()) isUsable(runner);
+    },
+
     /** The runner's sign-in for one harness, or undefined when the runner
      * cannot work now and is passed over from here. */
     async ready(runner: Runner, signal: AbortSignal): Promise<Env | undefined> {

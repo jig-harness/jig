@@ -3,6 +3,7 @@
 // of them leaves the others alone.
 import { Database } from "bun:sqlite";
 import { rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import {
   afterAll,
   beforeAll,
@@ -366,6 +367,54 @@ describe.skipIf(noIsolation)("several attempts at once", () => {
           [workIdOf(21), 2, "claude-sonnet-5-5"],
         ]);
         expect(orders(world)).toHaveLength(1);
+      },
+      SLOW,
+    );
+
+    test(
+      "a host with no runner left says so, and that one is back, while no work is offered",
+      async () => {
+        await using world = await openExecutionHost(suite, "none-left");
+        const signIn = world.path("codex-home");
+        world.planCodex({ refusal: { code: "credential-revoked" } });
+        world.configure(
+          {},
+          {
+            runners: [
+              {
+                name: "codex",
+                kind: "codex",
+                model: "gpt-6.2-sol",
+                signIn,
+                slots: 1,
+              },
+            ],
+          },
+        );
+        const newest = () =>
+          JSON.parse(
+            String(
+              query(
+                world,
+                "SELECT json_extract(details,'$.payload') FROM observation WHERE source='host-status' ORDER BY revision DESC LIMIT 1",
+              )[0]?.[0] ?? "{}",
+            ),
+          );
+        const loop = world.start();
+        await loop.event("following");
+        await offer(world, [21]);
+        await loop.event("runner-skipped");
+        await loop.event("released");
+        // The Hub offers such a host nothing more.
+        await eventually("no runner and no attempt", () => {
+          const { degraded, availableSlots, activeAttempts } = newest();
+          return degraded && availableSlots === 0 && activeAttempts === 0;
+        });
+        writeFileSync(join(signIn, "auth.json"), '{"renewed":true}');
+        world.feed.push("repo.default-branch-moved", world.branchMoved());
+        await loop.event("runner-back");
+        await eventually("a free runner", () => newest().availableSlots === 1);
+        expect(newest()).toMatchObject({ degraded: false, accountWalls: [] });
       },
       SLOW,
     );

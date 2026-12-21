@@ -52,7 +52,10 @@ export async function runHost(
     log,
     changed: (skipped) => status.say(skipped),
   });
-  const seats = openSeats(config, runners.isUsable, () => poll.abort());
+  const seats = openSeats(config, runners.isUsable, () => {
+    poll.abort();
+    status.freed();
+  });
   const status = statusReport(ports, seats.counts, ending);
   const attempts = hostAttempts(ports, seats, runners, ending);
 
@@ -258,6 +261,7 @@ export async function runHost(
     while (!ending.aborted) {
       recoverNowAndThen();
       mergeNowAndThen();
+      runners.lookAgain();
       if (canRetry()) {
         missed = undefined;
         cursor = null;

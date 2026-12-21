@@ -81,6 +81,8 @@ export function feedChangeOf(
       row.consumed_ms !== null &&
       !before?.consumed_ms;
     if (asked || launched) work.add(String(row.work_id));
+    if (row.effect_kind === "git.push" && before?.status !== after?.status)
+      items.add(String(row.work_id));
     if (opened) items.add(String(row.work_id));
   }
 
@@ -90,6 +92,9 @@ export function feedChangeOf(
     switch (write.table) {
       case "source_item":
         source(write, row);
+        break;
+      case "merge_wish":
+        items.add(String(row.pull_id));
         break;
       case "item_facet":
         touch(row.p, row.item);

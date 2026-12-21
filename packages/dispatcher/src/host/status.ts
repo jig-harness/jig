@@ -54,13 +54,20 @@ export function statusReport(
     }
   }
 
+  function say(latest: readonly Skip[]) {
+    skipped = latest;
+    hasNews = true;
+    sending ??= send().finally(() => {
+      sending = undefined;
+    });
+  }
+
   return {
-    say(latest: readonly Skip[]) {
-      skipped = latest;
-      hasNews = true;
-      sending ??= send().finally(() => {
-        sending = undefined;
-      });
+    say,
+    /** An attempt let go of its place. Only beside a runner that is passed
+     * over does the Hub go by the attempts that are left. */
+    freed() {
+      if (skipped.length > 0) say(skipped);
     },
     ended: () => sending,
   };
