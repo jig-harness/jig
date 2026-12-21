@@ -146,3 +146,93 @@ test("audit checks the pushed branch against the remote default branch", () => {
     rmSync(scratch, { recursive: true, force: true });
   }
 });
+
+test("audit compares a pull_request event against its base branch instead of origin/main", () => {
+  const scratch = mkdtempSync(join(tmpdir(), "jig-audit-pr-"));
+  const cwd = join(scratch, "checkout");
+  mkdirSync(cwd);
+  const git = (...args: string[]) => {
+    const result = Bun.spawnSync(["git", ...args], { cwd });
+    expectSpawnExit(result, 0, args.join(" "));
+    return result.stdout.toString().trim();
+  };
+  try {
+    git("init", "--initial-branch=main");
+    git("config", "user.name", "Audit Test");
+    git("config", "user.email", "audit@example.invalid");
+    git("init", "--bare", join(scratch, "remote"));
+    git("remote", "add", "origin", join(scratch, "remote"));
+    writeFileSync(join(cwd, ".gitignore"), "node_modules/\n");
+    writeFileSync(
+      join(cwd, "package.json"),
+      JSON.stringify({
+        scripts: {
+          audit: packageJson.scripts.audit.replace(
+            "scripts/audit.ts",
+            JSON.stringify(join(import.meta.dir, "audit.ts")),
+          ),
+        },
+      }),
+    );
+    writeFileSync(
+      join(cwd, ".fallowrc.json"),
+      JSON.stringify({ entry: ["index.ts", "other.ts"] }),
+    );
+    writeFileSync(join(cwd, "index.ts"), "console.log('main');\n");
+    writeFileSync(join(cwd, "other.ts"), "console.log('other');\n");
+    git("add", ".");
+    git("commit", "-m", "Main base");
+    git("push", "-u", "origin", "main");
+
+    // Program branch diverges from main with a pre-existing complex function.
+    git("switch", "-c", "program-base");
+    const branches = Array.from(
+      { length: 30 },
+      (_, i) => `if (value === ${i}) return "${i}";`,
+    );
+    writeFileSync(
+      join(cwd, "index.ts"),
+      `function preexisting(value: number) {\n${branches.join("\n")}\nreturn "";\n}\nconsole.log(preexisting(0));\n`,
+    );
+    git("commit", "-am", "Program base work");
+    git("push", "-u", "origin", "program-base");
+    const programBase = git("rev-parse", "HEAD");
+
+    // PR targets program-base and only makes a clean edit to other.ts.
+    git("switch", "-c", "pr-topic");
+    writeFileSync(join(cwd, "other.ts"), "console.log('updated');\n");
+    git("commit", "-am", "Clean PR edit");
+
+    const eventPath = join(scratch, "event.json");
+    writeFileSync(
+      eventPath,
+      JSON.stringify({ pull_request: { base: { ref: "program-base" } } }),
+    );
+    const prRun = Bun.spawnSync([process.execPath, "run", "audit"], {
+      cwd,
+      env: {
+        ...Bun.env,
+        GITHUB_EVENT_NAME: "pull_request",
+        GITHUB_EVENT_PATH: eventPath,
+      },
+    });
+    expectSpawnExit(prRun, 0, "PR targeting program-base");
+    expect(prRun.stdout.toString()).toContain(programBase);
+    expect(prRun.stdout.toString()).toContain(
+      "refs/remotes/origin/program-base",
+    );
+
+    // A pull_request event with an unreadable payload fails closed.
+    const broken = Bun.spawnSync([process.execPath, "run", "audit"], {
+      cwd,
+      env: {
+        ...Bun.env,
+        GITHUB_EVENT_NAME: "pull_request",
+        GITHUB_EVENT_PATH: join(scratch, "missing-event.json"),
+      },
+    });
+    expectSpawnExit(broken, 2, "unreadable PR event");
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+});

@@ -120,13 +120,26 @@ function lineFinder(text: string): (offset: number) => number {
   };
 }
 
-/** The child nodes and lists of `node`, never its parent link. */
-function childrenOf(node: AstNode): unknown[] {
-  return Object.entries(node)
-    .filter(
-      ([key, v]) => key !== "parent" && typeof v === "object" && v !== null,
-    )
-    .map(([, v]) => v);
+const NEEDS_FULL_WALK = /\b(?:require|mock|declare)\b|import\s*\(|\\u/u;
+
+const SKIP_KEYS = new Set(["parent", "type", "start", "end"]);
+
+function walkObjectValues(
+  value: unknown,
+  visit: (node: AstNode) => void,
+): void {
+  if (Array.isArray(value)) {
+    for (const item of value) walkObjectValues(item, visit);
+    return;
+  }
+  if (!isNode(value)) return;
+  visit(value);
+  for (const key in value) {
+    if (SKIP_KEYS.has(key)) continue;
+    const child = value[key];
+    if (typeof child === "object" && child !== null)
+      walkObjectValues(child, visit);
+  }
 }
 
 /** A source file the check cannot read or parse. */
@@ -143,21 +156,23 @@ export function importsOf(text: string, file = "source.ts"): Import[] {
   const parsed = parseSync(file, text, { sourceType: "unambiguous" });
   if (parsed.errors.length > 0)
     throw new UnreadableSource(parsed.errors.map((e) => e.message).join("; "));
-  const lineAt = lineFinder(text);
-  const found: Import[] = [];
-  const visit = (value: unknown): void => {
-    if (Array.isArray(value)) {
-      value.forEach(visit);
-      return;
-    }
-    if (!isNode(value)) return;
-    const path = importedPath(value);
-    if (path !== null && /^\.{1,2}\//.test(path[0]))
-      found.push({ specifier: path[0], line: lineAt(path[1]) });
-    childrenOf(value).forEach(visit);
+  const hits: [string, number][] = [];
+  const record = (node: AstNode): void => {
+    const path = importedPath(node);
+    if (path !== null && /^\.{1,2}\//.test(path[0])) hits.push(path);
   };
-  visit(parsed.program);
-  return found.sort((a, b) => a.line - b.line);
+  const program = parsed.program as unknown as AstNode;
+  if (!NEEDS_FULL_WALK.test(text)) {
+    for (const statement of program.body as AstNode[])
+      if (SOURCED.has(statement.type)) record(statement);
+  } else {
+    walkObjectValues(program, record);
+  }
+  if (hits.length === 0) return [];
+  const lineAt = lineFinder(text);
+  return hits
+    .map(([specifier, offset]) => ({ specifier, line: lineAt(offset) }))
+    .sort((a, b) => a.line - b.line);
 }
 
 /** An import resolved to the repository file it reaches. */

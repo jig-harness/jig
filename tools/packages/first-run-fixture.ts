@@ -79,6 +79,28 @@ export async function openFirstRun(
   const { cwd, config, enrollment } = program;
   const at = (...parts: string[]) => join(cwd, ...parts);
   const apis = await openSources(config.instanceId);
+  // Shorten the Hub's 10 s intake collapse wait in walkthrough suites that send
+  // one event at a time; burst-collapsing suites do not use openFirstRun.
+  const hubPreload = at("fast-collapse.js");
+  writeFileSync(
+    hubPreload,
+    `require(${JSON.stringify(apis.start.preload)});
+const wait = globalThis.setTimeout;
+globalThis.setTimeout = Object.assign(
+  (run, ms, ...rest) => {
+    const isCollapseSleep =
+      typeof run === "function" &&
+      run.name === "" &&
+      ms > 200 &&
+      ms < 10_000 &&
+      (!Number.isInteger(ms) || (ms > 2_000 && ms !== 5_000));
+    return wait(run, isCollapseSleep ? 50 : ms, ...rest);
+  },
+  wait,
+);
+`,
+  );
+  apis.start.preload = hubPreload;
   const forgeRoot = at("forge");
   mkdirSync(forgeRoot);
   const forge = openForge(forgeRoot, REPO, FORGE_TOKEN);
@@ -158,7 +180,8 @@ exec /bin/cat "${cwd}/issue-\${last##*/}.json"
   const proposals = () =>
     parsed(cli(["proposals", "--state", state]), isProposal);
 
-  // A minute between two renewals is three seconds here. No other time differs.
+  // Shorten lease renewal and pause-retry sleeps without altering real
+  // handshake, cleanup, or attempt deadlines.
   const clock = at("renews-sooner.js");
   const killBeforeReport = at("kill-before-pull-report");
   const restartGate = at("restart-gate");
@@ -182,7 +205,12 @@ globalThis.fetch = Object.assign((url, options) => {
 }, fetch);
 const wait = globalThis.setTimeout;
 globalThis.setTimeout = Object.assign(
-  (run, ms, ...rest) => wait(run, ms === ${RENEW_MS} ? 3_000 : ms, ...rest),
+  (run, ms, ...rest) => {
+    if (ms === ${RENEW_MS}) return wait(run, 400, ...rest);
+    if (typeof run === "function" && run.name === "done" && ms >= 5_000)
+      return wait(run, 200, ...rest);
+    return wait(run, ms, ...rest);
+  },
   wait,
 );
 `,
@@ -210,7 +238,7 @@ globalThis.setTimeout = Object.assign(
       [
         "[Service]",
         ...variables,
-        "RestartSec=1",
+        "RestartSec=100ms",
         `StandardOutput=append:${output}`,
         `StandardError=append:${at("dispatcher.err")}`,
         "",

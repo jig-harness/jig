@@ -274,11 +274,16 @@ export async function runGate(options: GateOptions = {}): Promise<GateReport> {
   }
   await stage("host-revocation", () => replayRevocation(root));
   await stage("faults", async () => {
+    const [contractRan, storageRan, restoreRan] = await Promise.all([
+      contractFaults(all, make),
+      storageFaults(root, all, storage),
+      restoreFaults(root, all, storage),
+    ]);
     faults = [
       ...modelFaults(all),
-      ...(await contractFaults(all, make)),
-      ...(await storageFaults(root, all, storage)),
-      ...(await restoreFaults(root, all, storage)),
+      ...contractRan,
+      ...storageRan,
+      ...restoreRan,
     ];
     return [
       ...Object.keys(STORAGE_FAULTS)

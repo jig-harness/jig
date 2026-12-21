@@ -7,7 +7,11 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { cli } from "../lib/cli.ts";
 import { markdownFiles } from "../lib/files.ts";
-import { decode, markdownLinks } from "../lib/markdown-links.ts";
+import {
+  decode,
+  markdownLinks,
+  markdownLinkTargets,
+} from "../lib/markdown-links.ts";
 import {
   couldNotCheck,
   type Finding,
@@ -16,6 +20,13 @@ import {
 } from "../lib/findings.ts";
 
 const RULE = "md-links";
+const NON_RELATIVE = /^([a-z][a-z0-9+.-]*:|#)/i;
+
+function linkMissing(dir: string, target: string): boolean {
+  if (NON_RELATIVE.test(target)) return false;
+  const path = target.split(/[?#]/)[0] ?? "";
+  return Boolean(path) && !existsSync(join(dir, decode(path)));
+}
 
 export function checkLinks(root = "."): number {
   const files = markdownFiles(root, [
@@ -29,10 +40,13 @@ export function checkLinks(root = "."): number {
   const findings: Finding[] = [];
   for (const file of files) {
     const content = readFileSync(file, "utf8");
+    const dir = dirname(file);
+    if (
+      !markdownLinkTargets(content).some((target) => linkMissing(dir, target))
+    )
+      continue;
     for (const { target, line } of markdownLinks(content)) {
-      if (/^([a-z][a-z0-9+.-]*:|#)/i.test(target)) continue;
-      const path = target.split(/[?#]/)[0] ?? "";
-      if (path && !existsSync(join(dirname(file), decode(path))))
+      if (linkMissing(dir, target))
         findings.push({
           rule: RULE,
           file: repoPath(root, file),

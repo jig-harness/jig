@@ -228,7 +228,7 @@ test.skipIf(!postgres)(
 
             // A report is admitted while another write holds up the log, and the
             // administrator takes its source away before it can commit.
-            const release = await holdLog(postgres ?? "");
+            const release = await holdLog(anchor.owner);
             const committing = report("b");
             await Bun.sleep(500);
             const waiting = report("c");

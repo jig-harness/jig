@@ -539,8 +539,32 @@ async function measureBase(
       config.configs.map((c) => [c.path, ordering(c.kind, tree, c.path)]),
     );
     const own = await measureOwn(tree, config.counters);
-    copyHeadConfiguration(root, tree, config);
-    const counts = await measureAllAsync(tree, config.counters, true);
+    const changedFiles = copyHeadConfiguration(root, tree, config);
+    const unchanged = (c: Counter): boolean => {
+      if (changedFiles.length === 0) return true;
+      if (c.format === "file-lines" || c.format === "grep") {
+        const only = new RegExp(c.files ?? "");
+        return !changedFiles.some((f) => only.test(f));
+      }
+      return false;
+    };
+    const toMeasure = config.counters.filter(
+      (c) => own.get(c.name) instanceof Error || !unchanged(c),
+    );
+    const remeasured =
+      toMeasure.length > 0
+        ? await measureAllAsync(tree, toMeasure, true)
+        : new Map<string, Measured>();
+    const counts = new Map<string, Measured>(
+      config.counters.map((c) => {
+        const measured = remeasured.get(c.name) ?? own.get(c.name);
+        if (!measured || measured instanceof Error)
+          throw (
+            measured ?? new Error(`ratchet: missing base count for ${c.name}`)
+          );
+        return [c.name, measured];
+      }),
+    );
     return {
       counts,
       own,

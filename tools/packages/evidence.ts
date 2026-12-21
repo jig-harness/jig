@@ -115,6 +115,40 @@ function globalInputs(root: string): string[] {
   return names.filter((f) => existsSync(join(root, f))).sort();
 }
 
+function packageHasher(root: string, packages: PackageInfo[]) {
+  const byName = new Map(packages.map((p) => [p.name, p]));
+  const pkgCache = new Map<string, string>();
+  const dirCache = new Map<string, string>();
+  const dirDigest = (dir: string): string => {
+    const cached = dirCache.get(dir);
+    if (cached !== undefined) return cached;
+    const digest = digestFiles(join(root, dir), inputFiles(join(root, dir)));
+    dirCache.set(dir, digest);
+    return digest;
+  };
+  const globalDigest = digestFiles(root, globalInputs(root));
+  const seen = new Set<string>();
+  const one = (pkgName: string): string => {
+    const cached = pkgCache.get(pkgName);
+    if (cached !== undefined) return cached;
+    const pkg = byName.get(pkgName);
+    if (!pkg) throw new EvidenceError(`no package ${pkgName}`);
+    if (seen.has(pkgName))
+      throw new EvidenceError(`dependency cycle at ${pkgName}`);
+    seen.add(pkgName);
+    const parts = [
+      dirDigest(pkg.dir),
+      ...[...(pkg.bundledSources ?? [])].sort().map(dirDigest),
+      ...[...pkg.deps].sort().map(one),
+    ];
+    seen.delete(pkgName);
+    const digest = sha256(parts.join("\n"));
+    pkgCache.set(pkgName, digest);
+    return digest;
+  };
+  return (name: string): string => sha256([one(name), globalDigest].join("\n"));
+}
+
 /**
  * The digest of a package's inputs: its own files, the digests of the
  * workspace packages it depends on, and the global inputs (lockfile, tool
@@ -126,26 +160,7 @@ export function inputDigest(
   name: string,
   packages: PackageInfo[] = listPackages(root),
 ): string {
-  const seen = new Set<string>();
-  const one = (pkgName: string): string => {
-    const pkg = packages.find((p) => p.name === pkgName);
-    if (!pkg) throw new EvidenceError(`no package ${pkgName}`);
-    if (seen.has(pkgName))
-      throw new EvidenceError(`dependency cycle at ${pkgName}`);
-    seen.add(pkgName);
-    const parts = [
-      digestFiles(join(root, pkg.dir), inputFiles(join(root, pkg.dir))),
-      ...[...(pkg.bundledSources ?? [])]
-        .sort()
-        .map((dir) =>
-          digestFiles(join(root, dir), inputFiles(join(root, dir))),
-        ),
-      ...[...pkg.deps].sort().map(one),
-    ];
-    seen.delete(pkgName);
-    return sha256(parts.join("\n"));
-  };
-  return sha256([one(name), digestFiles(root, globalInputs(root))].join("\n"));
+  return packageHasher(root, packages)(name);
 }
 
 /** The current input digest and optional dist output digest of each workspace package. */
@@ -156,9 +171,10 @@ export function packageDigests(
   digests: Record<string, string>;
   outputDigests: Record<string, string | undefined>;
 } {
+  const digestOf = packageHasher(root, packages);
   return {
     digests: Object.fromEntries(
-      packages.map((p) => [p.name, inputDigest(root, p.name, packages)]),
+      packages.map((p) => [p.name, digestOf(p.name)]),
     ),
     outputDigests: Object.fromEntries(
       packages.map((p) => {

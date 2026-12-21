@@ -51,12 +51,35 @@ interface Read {
   email: boolean;
 }
 
+/** Every link destination `content` declares, without resolving line numbers
+ * or email autolink schemes. Fast single-pass scan for callers that only need
+ * full placement when a candidate target fails validation. */
+export function markdownLinkTargets(content: string): string[] {
+  const targets: string[] = [];
+  Bun.markdown.render(content, {
+    link(_children, meta) {
+      if (typeof meta?.href === "string")
+        targets.push(unescapeDestination(meta.href));
+      return "";
+    },
+    image(_children, meta) {
+      if (typeof meta?.src === "string")
+        targets.push(unescapeDestination(meta.src));
+      return "";
+    },
+  });
+  return targets;
+}
+
 /** Every link destination `content` declares, ordered by line. */
 export function markdownLinks(content: string): MarkdownLink[] {
   const lineOf = lineFinder(content);
   const digits = markAlphabet(content);
   const strip = stripper(digits);
-  const plain = render(content, strip);
+  // `digits` contains only code points absent from `content`, so the unmarked
+  // render needs stripping only when `content` itself already holds `SCHEME`.
+  const plainStrip = content.includes(SCHEME) ? strip : (text: string) => text;
+  const plain = render(content, plainStrip);
   const links = place(content, plain, digits, strip).map(
     ({ href, at, email }) => ({
       target: email ? `mailto:${href}` : unescapeDestination(href),
@@ -493,11 +516,31 @@ function markAlphabet(content: string): string[] {
   return marks;
 }
 
+function codePointRange(start: number, end: number): string {
+  const hex = (cp: number) => `\\u{${cp.toString(16)}}`;
+  return start === end ? hex(start) : `${hex(start)}-${hex(end)}`;
+}
+
 /** Text with every marker digit and `SCHEME` removed. */
 function stripper(digits: string[]): (text: string) => string {
-  const held = new Set(digits);
-  return (text) =>
-    [...text.replaceAll(SCHEME, "")].filter((char) => !held.has(char)).join("");
+  if (digits.length === 0) return (text) => text.replaceAll(SCHEME, "");
+  const points = digits
+    .map((digit) => digit.codePointAt(0) as number)
+    .sort((a, b) => a - b);
+  const ranges: string[] = [];
+  let start = points[0] as number;
+  let end = start;
+  for (let i = 1; i < points.length; i++) {
+    const point = points[i] as number;
+    if (point === end + 1) end = point;
+    else {
+      ranges.push(codePointRange(start, end));
+      start = end = point;
+    }
+  }
+  ranges.push(codePointRange(start, end));
+  const pattern = new RegExp(`${SCHEME}|[${ranges.join("")}]`, "gu");
+  return (text) => text.replace(pattern, "");
 }
 
 function indexesOf(content: string, text: string): number[] {

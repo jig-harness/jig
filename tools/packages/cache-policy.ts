@@ -51,6 +51,7 @@ export const REQUIRED_GLOBAL_DEPENDENCIES = [
   "tools/packages/inputs.ts",
   "tools/packages/exit-status.ts",
   "tools/packages/artifact-check.ts",
+  "tools/packages/artifact-scope.ts",
   "tools/packages/child.ts",
   "lib/cli.ts",
   "lib/files.ts",

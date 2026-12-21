@@ -197,9 +197,9 @@ test.skipIf(!postgres)(
           expect(await signIn.open("front:nobody")).toMatchObject(heldSession);
           // A second start on the same ports and database refuses before it
           // moves the fence, so the running hub still signs and reports ready.
-          const fence = await readFenceToken(postgres ?? "");
+          const fence = await readFenceToken(anchor.owner);
           run("start", {}, "listener-bind-failed");
-          expect(await readFenceToken(postgres ?? "")).toBe(fence);
+          expect(await readFenceToken(anchor.owner)).toBe(fence);
           expect(await readiness(feed)).toBe(notice);
           const foreign = await sendRequest(new URL(auth), {
             method: "GET",
@@ -316,7 +316,7 @@ test.skipIf(!postgres)(
       }
       // Every start that reaches the listeners fenced the anchor once; the two
       // refused starts above never touched it.
-      expect(await readFenceToken(postgres ?? "")).toBe(2);
+      expect(await readFenceToken(anchor.owner)).toBe(2);
       // A restart halfway through keeps the end it stored.
       clock.set(-holdMs / 2);
       await serve(async ({ auth, feed, host }) => {
@@ -374,12 +374,12 @@ test.skipIf(!postgres)(
           grantRevision: 1,
         });
       });
-      expect(await readFenceToken(postgres ?? "")).toBe(4);
+      expect(await readFenceToken(anchor.owner)).toBe(4);
       // Another hub's start moves the fence: this one can no longer decide,
       // so it must stop answering as ready before any request finds out.
       const fencedLogs = await serve(async ({ feed }) => {
         await ready(feed);
-        await fenceAnchor(postgres ?? "");
+        await fenceAnchor(anchor.owner);
         const reply = await sendRequest(new URL(feed), {
           path: "/ready",
           method: "GET",
@@ -387,7 +387,7 @@ test.skipIf(!postgres)(
         expect(reply.status).toBe(503);
         expect(reply.bytes.toString()).toBe("not ready");
       });
-      expect(await readFenceToken(postgres ?? "")).toBe(6);
+      expect(await readFenceToken(anchor.owner)).toBe(6);
       // A pause reaches the Hub's log once, with its code and the partition and
       // entry it concerns, and with nothing a person or a secret file supplied.
       const pauses = (logs: typeof fencedLogs) => {
@@ -405,7 +405,7 @@ test.skipIf(!postgres)(
       expect(pauses(fencedLogs)).toEqual([{ code: "stale-fence", ...entry }]);
       const appendLogs = await serve(async ({ feed, host }) => {
         await ready(feed);
-        await refuseAppends(postgres ?? "");
+        await refuseAppends(anchor.owner);
         expect(await enrollment(host).host("restart", [], 1)).not.toBe("");
         const reply = await sendRequest(new URL(feed), {
           path: "/ready",
@@ -423,10 +423,10 @@ test.skipIf(!postgres)(
           ["b".repeat(64)],
         );
       }
-      const fence = await readFenceToken(postgres ?? "");
+      const fence = await readFenceToken(anchor.owner);
       run("start", {}, "recovery-unsafe");
       run("restore", {}, "recovery-unsafe");
-      expect(await readFenceToken(postgres ?? "")).toBe(fence);
+      expect(await readFenceToken(anchor.owner)).toBe(fence);
     });
   },
   90000,
@@ -458,8 +458,8 @@ test.skipIf(!postgres)(
   async () => {
     await withProgram(async ({ config, run, serve, enrollment, clock }) => {
       const { databasePath } = config;
-      const owner = postgres ?? "";
-      const anchor = await provisionAnchor(owner);
+      const anchor = await provisionAnchor(postgres ?? "");
+      const { owner } = anchor;
       writeFileSync(config.recoveryUrlFile, anchor.writer);
       writeFileSync(config.recoveryOperatorUrlFile, anchor.operator);
       const backup = join(dirname(databasePath), "backup.sqlite");

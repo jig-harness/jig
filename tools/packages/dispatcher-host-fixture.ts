@@ -5,12 +5,16 @@ import { strict as assert } from "node:assert";
 import { createHash } from "node:crypto";
 import {
   chmodSync,
+  cpSync,
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readdirSync,
   readFileSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import type { Offer } from "../../packages/dispatcher/src/host/slot.ts";
@@ -86,16 +90,35 @@ function scriptedFeed() {
   };
 }
 
-/** The loop's program as one bundle, whose digest the Hub admits. */
+let cachedProgramDir: Promise<string> | undefined;
+
+/** The loop's program as one bundle, built once per process and copied into
+ * each test's scratch directory so mutations stay isolated. */
 async function buildProgram(directory: string) {
-  const built = await Bun.build({
-    entrypoints: [join(import.meta.dir, "dispatcher-host-program.ts")],
-    outdir: directory,
-    naming: "main.js",
-    target: "bun",
-  });
-  assert(built.success, built.logs.join("\n"));
-  writeFileSync(join(directory, "package.json"), '{"type":"module"}');
+  if (!cachedProgramDir) {
+    cachedProgramDir = (async () => {
+      const cache = mkdtempSync(join(tmpdir(), "jig-dispatcher-host-program-"));
+      try {
+        const built = await Bun.build({
+          entrypoints: [join(import.meta.dir, "dispatcher-host-program.ts")],
+          outdir: cache,
+          naming: "main.js",
+          target: "bun",
+        });
+        assert(built.success, built.logs.join("\n"));
+        writeFileSync(join(cache, "package.json"), '{"type":"module"}');
+        return cache;
+      } catch (error) {
+        rmSync(cache, { recursive: true, force: true });
+        throw error;
+      }
+    })().catch((error) => {
+      cachedProgramDir = undefined;
+      throw error;
+    });
+  }
+  const cache = await cachedProgramDir;
+  cpSync(cache, directory, { recursive: true });
 }
 
 function createClone(at: string, files: Readonly<Record<string, string>>) {

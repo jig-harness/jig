@@ -263,14 +263,16 @@ export function observedInput(
   packages: PackageInfo[],
   dirs: string[],
 ): (path: string) => boolean {
-  const inDirs = (files: (path: string) => string[]) =>
-    new Set(
-      dirs.flatMap((dir) =>
-        files(nodePath.join(root, dir)).map((f) => `${dir}/${f}`),
-      ),
-    );
-  const hashed = inDirs(inputFiles);
-  const listed = inDirs(repoFiles);
+  const hashed = new Set<string>();
+  const listed = new Set<string>();
+  for (const dir of dirs) {
+    for (const f of repoFiles(nodePath.join(root, dir))) {
+      const full = `${dir}/${f}`;
+      listed.add(full);
+      if (!OUTPUT_DIRS.some((o) => f === o || f.startsWith(`${o}/`)))
+        hashed.add(full);
+    }
+  }
   const generated = new Set(
     packages
       .filter((p) => dirs.includes(p.dir) && p.tasks.includes("generate"))

@@ -263,7 +263,7 @@ still denies and records calls to bind a socket.
 | `cache-policy.ts`                                                 | The cache policy (pure).                                      |
 | `evidence.ts`                                                     | Evidence records and input digests.                           |
 | `task.ts`, `build-package.ts`                                     | What the package scripts run.                                 |
-| `artifact-check.ts`, `deny-network.ts`                            | The artifact check and install test.                          |
+| `artifact-check.ts`, `artifact-scope.ts`, `deny-network.ts`       | The artifact check, scope analysis and install test.          |
 | `turbo.ts`, `git-source.ts`                                       | The pinned Turborepo and git as sources.                      |
 | `harness/release.ts`                                              | Compiles and signs a release of the standalone harness.       |
 | `harness/suite.ts`, `session.ts`, `agent-program.ts`              | Test support: an installed harness, its dispatcher and agent. |
@@ -344,21 +344,20 @@ for no password and is reachable from this machine only. Locally:
 ```sh
 JIG_HUB_POSTGRES_TEST_URL=$(tools/packages/start-hub-postgres.sh) &&
   export JIG_HUB_POSTGRES_TEST_URL &&
-  bun run test --parallel=1 ./tools/packages/hub-program.test.ts \
+  bun run test ./tools/packages/hub-program.test.ts \
     ./tools/packages/hub-sources-program.test.ts \
     ./tools/packages/hub-dispatch-program.test.ts \
     ./tools/packages/hub-connector-program.test.ts
 ```
 
-Each test clears and provisions the one database, so they cannot run side by
-side.
+Each walkthrough provisions and drops its own database on the disposable server,
+so the files run side by side.
 
 `recovery-log/hub-start.test.ts` runs the Hub's start against the same server,
 and `recovery-log/postgres-checkpoint.test.ts` the log reads beneath it, each
 in databases that it creates and removes. They damage the log below the Hub's
 checkpoint, trigger each pause and start on a log of 400,000 entries, which
-takes about 30 seconds and a gigabyte of memory. Run them after the
-walkthroughs, which refuse a server that holds another database.
+takes about 30 seconds and a gigabyte of memory.
 
 The script never removes containers, and the walkthroughs need a fresh pair, so
 remove the pair after each run:

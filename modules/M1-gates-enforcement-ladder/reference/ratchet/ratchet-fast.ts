@@ -3,7 +3,16 @@
 // - run subprocess counters concurrently with bounded concurrency and a
 //   per-command deadline, stopping the pool at the first fatal failure so
 //   every active worker settles before the caller cleans up.
-import { cpSync, existsSync, mkdirSync, rmSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+} from "node:fs";
 import { availableParallelism } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { swallow } from "../../../../plugin/shared/errors.ts";
@@ -95,22 +104,63 @@ export async function runAsync(
   return { code, stdout: stdout.text, stderr: stderr.text };
 }
 
-/** Give `tree` the head's configuration and support files. */
+function filesEqual(a: string, b: string): boolean {
+  const sa = lstatSync(a, { throwIfNoEntry: false });
+  const sb = lstatSync(b, { throwIfNoEntry: false });
+  if (!sa || !sb) return !sa && !sb;
+  if (sa.isSymbolicLink() && sb.isSymbolicLink())
+    return readlinkSync(a) === readlinkSync(b);
+  if (sa.isFile() && sb.isFile())
+    return sa.size === sb.size && readFileSync(a).equals(readFileSync(b));
+  return false;
+}
+
+/** Collect every relative file path under `rel` that differs between `root` and `tree`. */
+function collectChangedFiles(
+  root: string,
+  tree: string,
+  rel: string,
+  out: string[],
+): void {
+  const a = join(root, rel);
+  const b = join(tree, rel);
+  const sa = lstatSync(a, { throwIfNoEntry: false });
+  const sb = lstatSync(b, { throwIfNoEntry: false });
+  if (!sa && !sb) return;
+  if (sa?.isDirectory() || sb?.isDirectory()) {
+    const names = new Set<string>([
+      ...(sa?.isDirectory() ? readdirSync(a) : []),
+      ...(sb?.isDirectory() ? readdirSync(b) : []),
+    ]);
+    for (const name of names)
+      collectChangedFiles(root, tree, `${rel}/${name}`, out);
+    return;
+  }
+  if (!filesEqual(a, b)) out.push(rel);
+}
+
+/** Give `tree` the head's configuration and support files, returning the
+ * relative file paths whose presence or content changed. */
 export function copyHeadConfiguration(
   root: string,
   tree: string,
   config: RatchetConfig,
-): void {
+): string[] {
   const paths = [
     ...config.configs.map((c) => c.path),
     ...(config.support ?? []),
   ];
+  const changed: string[] = [];
   for (const p of paths) {
+    const beforeLen = changed.length;
+    collectChangedFiles(root, tree, p.replace(/\/+$/, ""), changed);
+    if (changed.length === beforeLen) continue;
     rmSync(join(tree, p), { recursive: true, force: true });
     if (!existsSync(join(root, p))) continue;
     mkdirSync(dirname(join(tree, p)), { recursive: true });
     cpSync(join(root, p), join(tree, p), { recursive: true });
   }
+  return changed;
 }
 
 export function interpretCommandResult(

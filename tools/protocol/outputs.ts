@@ -401,14 +401,23 @@ function chapterOutputs(
   );
   return {
     outputs: [
-      { kind: "json", path: dataFile(chapter.id), data, text: dataText(data) },
+      {
+        kind: "json",
+        path: dataFile(chapter.id),
+        data,
+        get text() {
+          return dataText(data);
+        },
+      },
       ...(chapter.schemas ?? []).map(({ name, shape }) => {
         const schema = schemaOf(chapter, name, shape);
         return {
           kind: "json" as const,
           path: schemaFile(name),
           data: schema,
-          text: jsonText(schema),
+          get text() {
+            return jsonText(schema);
+          },
         };
       }),
       ...(markdown.output ? [markdown.output] : []),

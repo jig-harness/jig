@@ -189,9 +189,9 @@ function writeAgent(dir: string): string {
 }
 
 /** The same agent as one program, for an isolation in which neither this repository nor its runtime is there. */
-function compileAgent(dir: string): string {
+async function compileAgent(dir: string): Promise<string> {
   const program = join(dir, "isolated-agent");
-  const built = Bun.spawnSync(
+  const child = Bun.spawn(
     [
       process.execPath,
       "build",
@@ -204,10 +204,12 @@ function compileAgent(dir: string): string {
     ],
     { cwd: dir, stdout: "pipe", stderr: "pipe" },
   );
-  if (built.exitCode !== 0)
-    throw new ReleaseError(
-      `the agent did not compile: ${built.stderr.toString()}`,
-    );
+  const [stderr, exitCode] = await Promise.all([
+    child.stderr.text(),
+    child.exited,
+  ]);
+  if (exitCode !== 0)
+    throw new ReleaseError(`the agent did not compile: ${stderr}`);
   // Codex is installed with these beside it, and refused without them.
   for (const name of ["codex-code-mode-host", "codex-exec-server"])
     writeFileSync(join(dir, name), "", { mode: 0o755 });
@@ -302,19 +304,22 @@ export async function startSuite({
   const started = performance.now();
   const { privateKey: key } = generateKeyPairSync("ed25519");
   const release = at("release");
-  const manifest = await makeRelease({
-    root: ROOT,
-    out: release,
-    key,
-    sequence: 3,
-    ...(editHarness && { edit: editHarness }),
-    tools: [
-      lockedTool("claude-code", claudePluginRoot ?? pluginRoot),
-      lockedTool("codex", pluginRoot),
-    ],
-  });
-  const buildMs = performance.now() - started;
   const agentDir = at("agent");
+  const [manifest, isolatedAgent] = await Promise.all([
+    makeRelease({
+      root: ROOT,
+      out: release,
+      key,
+      sequence: 3,
+      ...(editHarness && { edit: editHarness }),
+      tools: [
+        lockedTool("claude-code", claudePluginRoot ?? pluginRoot),
+        lockedTool("codex", pluginRoot),
+      ],
+    }),
+    managed ? compileAgent(agentDir) : Promise.resolve(undefined),
+  ]);
+  const buildMs = performance.now() - started;
   const agent = writeAgent(agentDir);
   const decoys = at("decoys");
   writeDecoys(decoys);
@@ -330,7 +335,7 @@ export async function startSuite({
   const model = startModel();
   writeSignIn(at("codex-sign-in"));
   return {
-    isolatedAgent: managed ? compileAgent(agentDir) : undefined,
+    isolatedAgent,
     model,
     scratch,
     forge,

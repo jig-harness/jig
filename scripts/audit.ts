@@ -1,9 +1,10 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, isAbsolute, join, relative, resolve } from "node:path";
 import { cli } from "../lib/cli.ts";
 import { couldNotCheck } from "../lib/findings.ts";
+import { isRecord } from "../lib/record.ts";
 
 const systemDirs =
   process.platform === "win32"
@@ -57,6 +58,54 @@ function gitError(result: ReturnType<typeof git>): string {
   return result.error?.message ?? result.stderr.trim();
 }
 
+function readEventPayload(
+  path: string,
+): { payload: unknown } | { error: string } {
+  try {
+    return { payload: JSON.parse(readFileSync(path, "utf8")) };
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    return {
+      error: `could not read the pull_request event payload ${path}: ${detail}`,
+    };
+  }
+}
+
+function eventBaseBranch(payload: unknown): string | undefined {
+  if (!isRecord(payload) || !isRecord(payload.pull_request)) return undefined;
+  const { base } = payload.pull_request;
+  return isRecord(base) && typeof base.ref === "string" ? base.ref : undefined;
+}
+
+/** Trusted pull-request target branch from GitHub Actions' event payload, or null outside a PR event. */
+function pullRequestBaseRef(
+  env: Readonly<Record<string, string | undefined>>,
+): { ref: string } | { error: string } | null {
+  if (env.GITHUB_EVENT_NAME !== "pull_request") return null;
+  const path = env.GITHUB_EVENT_PATH;
+  if (!path)
+    return {
+      error:
+        "could not read the pull_request event payload: $GITHUB_EVENT_PATH is not set",
+    };
+  const read = readEventPayload(path);
+  if ("error" in read) return read;
+  const baseRef = eventBaseBranch(read.payload);
+  if (!baseRef || !/^[^\s~^:?*[\]\\]+$/.test(baseRef))
+    return {
+      error: `the pull_request event payload has no valid base branch name (found ${JSON.stringify(baseRef) ?? "nothing"})`,
+    };
+  return { ref: `refs/remotes/origin/${baseRef}` };
+}
+
+function defaultRemoteRef(): { ref: string } | { error: string } {
+  const defaultRef = git("symbolic-ref", "--quiet", "refs/remotes/origin/HEAD");
+  if (defaultRef.status !== 0 && defaultRef.status !== 1)
+    return { error: `cannot read origin/HEAD: ${gitError(defaultRef)}` };
+  // CI can fetch the remote branches without setting origin/HEAD.
+  return { ref: defaultRef.stdout.trim() || "refs/remotes/origin/main" };
+}
+
 function mergeBase(): { ref: string; commit: string } | string {
   const shallow = git("rev-parse", "--is-shallow-repository");
   if (shallow.status !== 0)
@@ -64,15 +113,12 @@ function mergeBase(): { ref: string; commit: string } | string {
   if (shallow.stdout.trim() === "true")
     return "the checkout is shallow. Fetch the full history (git fetch --unshallow) and rerun.";
 
-  const defaultRef = git("symbolic-ref", "--quiet", "refs/remotes/origin/HEAD");
-  if (defaultRef.status !== 0 && defaultRef.status !== 1)
-    return `cannot read origin/HEAD: ${gitError(defaultRef)}`;
-  // CI can fetch the remote branches without setting origin/HEAD.
-  const ref = defaultRef.stdout.trim() || "refs/remotes/origin/main";
-  const base = git("merge-base", "HEAD", ref);
+  const target = pullRequestBaseRef(process.env) ?? defaultRemoteRef();
+  if ("error" in target) return target.error;
+  const base = git("merge-base", "HEAD", target.ref);
   if (base.status !== 0)
-    return `cannot find a merge base with ${ref}. Fetch the default branch and check that it shares history with HEAD.`;
-  return { ref, commit: base.stdout.trim() };
+    return `cannot find a merge base with ${target.ref}. Fetch the default branch and check that it shares history with HEAD.`;
+  return { ref: target.ref, commit: base.stdout.trim() };
 }
 
 async function audit(): Promise<number> {

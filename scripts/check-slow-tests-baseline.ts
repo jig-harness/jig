@@ -359,36 +359,55 @@ export function renamesSince(
   };
 }
 
+type RenamesResult = { renames: Renames } | { error: string };
+type GetRenames = () => RenamesResult;
+
+function missingRemedy(
+  path: string,
+  listed: ReadonlySet<string>,
+  renames: Renames,
+): string {
+  const movedTo = renames.map.get(path);
+  if (movedTo === undefined || !TEST_FILE.test(movedTo))
+    return `remove ${path} from ${SLOW_TESTS_BASELINE_FILE}`;
+  return listed.has(movedTo)
+    ? `${path} was renamed to ${movedTo}, which ${SLOW_TESTS_BASELINE_FILE} already lists: remove the obsolete ${path} entry`
+    : `${path} was renamed to ${movedTo}: change its path in ${SLOW_TESTS_BASELINE_FILE} to ${movedTo} in the same change`;
+}
+
 /** Findings for entries that do not name a tracked test file inside `root`. */
 function missingFileFindings(
   root: string,
   entries: readonly SlowTestEntry[],
-  renames: Renames,
+  getRenames: GetRenames,
   env: Env,
-): { findings: Finding[]; errors: string[] } {
+): { findings: Finding[]; errors: string[]; renameError?: string } {
   const findings: Finding[] = [];
   const errors: string[] = [];
+  let renameError: string | undefined;
   const listed = new Set(entries.map((entry) => entry.path));
   for (const entry of entries) {
     const problem = fileProblem(root, entry.path, env);
     if (problem === null) continue;
-    const movedTo = renames.map.get(entry.path);
-    const remedy =
-      movedTo === undefined || !TEST_FILE.test(movedTo)
-        ? `remove ${entry.path} from ${SLOW_TESTS_BASELINE_FILE}`
-        : listed.has(movedTo)
-          ? `${entry.path} was renamed to ${movedTo}, which ${SLOW_TESTS_BASELINE_FILE} already lists: remove the obsolete ${entry.path} entry`
-          : `${entry.path} was renamed to ${movedTo}: change its path in ${SLOW_TESTS_BASELINE_FILE} to ${movedTo} in the same change`;
-    if (problem.startsWith("could not check whether ")) errors.push(problem);
-    else
-      findings.push({
-        rule: RULE,
-        file: SLOW_TESTS_BASELINE_FILE,
-        problem,
-        remedy,
-      });
+    if (problem.startsWith("could not check whether ")) {
+      errors.push(problem);
+      continue;
+    }
+    const found = getRenames();
+    if ("error" in found) renameError ??= found.error;
+    const renames = "renames" in found ? found.renames : NO_RENAMES;
+    findings.push({
+      rule: RULE,
+      file: SLOW_TESTS_BASELINE_FILE,
+      problem,
+      remedy: missingRemedy(entry.path, listed, renames),
+    });
   }
-  return { findings, errors };
+  return {
+    findings,
+    errors,
+    ...(renameError === undefined ? {} : { renameError }),
+  };
 }
 
 type NameStatus = { status: string; from: string; to: string };
@@ -679,26 +698,57 @@ function loadBase(root: string, explicit: string | null, env: Env): BaseState {
 
 const LOOSEN_TRAILER = `Ratchet-Loosen: ${RULE}: <reason>`;
 
+function unrenamedAdditions(
+  root: string,
+  entries: readonly SlowTestEntry[],
+  base: { sha: string; entries: readonly SlowTestEntry[] },
+  getRenames: GetRenames,
+  env: Env,
+):
+  | { added: { finding: Finding; path: string }[]; complete: boolean }
+  | { error: string } {
+  const allowed = new Set(base.entries.map((entry) => entry.path));
+  if (entries.every((entry) => allowed.has(entry.path)))
+    return { added: [], complete: true };
+  const found = getRenames();
+  if ("error" in found) return found;
+  return {
+    added: addedEntryFindings(
+      entries,
+      base.entries,
+      found.renames,
+      baseMoves(root, base.entries, env),
+    ),
+    complete: found.renames.complete,
+  };
+}
+
+function incompleteRenamesError(added: readonly { path: string }[]): {
+  error: string;
+} {
+  const plural = added.length === 1 ? "y" : "ies";
+  const names = added.map(({ path }) => oneLine(path)).join(", ");
+  return {
+    error: `git skipped rename detection because more than ${RENAME_LIMIT} files changed, so ${added.length} added baseline entr${plural} (${names}) cannot be told from a move; split the change or add the commit trailer "${LOOSEN_TRAILER}" if a person asked for it`,
+  };
+}
+
 function compareWithMergeBase(
   root: string,
   entries: readonly SlowTestEntry[],
   base: BaseState,
-  renames: Renames,
+  getRenames: GetRenames,
   env: Env,
 ): BaseComparison {
   if ("error" in base) return base;
   if ("note" in base) return { findings: [], note: base.note };
-  const addedEntries = addedEntryFindings(
-    entries,
-    base.entries,
-    renames,
-    baseMoves(root, base.entries, env),
-  );
-  const added = addedEntries.map(({ finding }) => ({
+  const checked = unrenamedAdditions(root, entries, base, getRenames, env);
+  if ("error" in checked) return checked;
+  if (checked.added.length === 0) return { findings: [], note: "" };
+  const added = checked.added.map(({ finding }) => ({
     ...finding,
     remedy: `${finding.remedy}; only if a person asked for the addition, add the commit trailer "${LOOSEN_TRAILER}"`,
   }));
-  if (added.length === 0) return { findings: [], note: "" };
   const loosened = loosenNames(
     root,
     base.sha,
@@ -707,19 +757,18 @@ function compareWithMergeBase(
   );
   if ("error" in loosened) return loosened;
   if (!loosened.names.has(RULE)) {
-    if (!renames.complete)
-      return {
-        error: `git skipped rename detection because more than ${RENAME_LIMIT} files changed, so ${added.length} added baseline entr${added.length === 1 ? "y" : "ies"} (${addedEntries.map(({ path }) => oneLine(path)).join(", ")}) cannot be told from a move; split the change or add the commit trailer "${LOOSEN_TRAILER}" if a person asked for it`,
-      };
-    return { findings: added, note: "" };
+    return checked.complete
+      ? { findings: added, note: "" }
+      : incompleteRenamesError(checked.added);
   }
   for (const finding of added)
     console.log(
       `${RULE}: LOOSENED with a Ratchet-Loosen trailer: ${oneLine(finding.problem)}`,
     );
+  const plural = added.length === 1 ? "y" : "ies";
   return {
     findings: [],
-    note: ` except ${added.length} entr${added.length === 1 ? "y" : "ies"} accepted by a Ratchet-Loosen trailer`,
+    note: ` except ${added.length} entr${plural} accepted by a Ratchet-Loosen trailer`,
   };
 }
 
@@ -768,15 +817,20 @@ export function checkSlowTestsBaseline(
   }));
   const explicit = options.base ?? (env[BASE_ENV]?.trim() || null);
   const base = loadBase(root, explicit, env);
-  const found =
-    "sha" in base ? renamesSince(root, base.sha, env) : { renames: NO_RENAMES };
-  const renames = "renames" in found ? found.renames : NO_RENAMES;
-  const checkedFiles = missingFileFindings(root, entries, renames, env);
+  let cachedRenames: RenamesResult | undefined;
+  const getRenames: GetRenames = () => {
+    cachedRenames ??=
+      "sha" in base
+        ? renamesSince(root, base.sha, env)
+        : { renames: NO_RENAMES };
+    return cachedRenames;
+  };
+  const checkedFiles = missingFileFindings(root, entries, getRenames, env);
   findings.push(...checkedFiles.findings);
   const compared =
-    "error" in found
-      ? found
-      : compareWithMergeBase(root, entries, base, renames, env);
+    checkedFiles.renameError !== undefined
+      ? { error: checkedFiles.renameError }
+      : compareWithMergeBase(root, entries, base, getRenames, env);
   const status = reportBaseline(compared, findings, checkedFiles.errors, env);
   if (status !== 0 || "error" in compared) return status;
   console.log(

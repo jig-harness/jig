@@ -68,10 +68,10 @@ test.skipIf(!postgres)(
     await withProgram(async ({ cwd, config, run, runBeside, serve }) => {
       await using apis = await openSources(config.instanceId);
       const { databasePath } = config;
-      const owner = postgres ?? "";
       const overrides = { sources: sourcesConfig(cwd, apis.registry) };
       const start = { ...apis.start, overrides };
-      const anchor = await provisionAnchor(owner);
+      const anchor = await provisionAnchor(postgres ?? "");
+      const { owner } = anchor;
       writeFileSync(config.recoveryUrlFile, anchor.writer);
       writeFileSync(config.recoveryOperatorUrlFile, anchor.operator);
       run("provision", overrides);

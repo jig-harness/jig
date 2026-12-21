@@ -101,7 +101,17 @@ export async function recoveryDatabase(
   try {
     const creator = new SQL(admin, { max: 1 });
     cleanups.push(() => creator.close());
-    await creator.unsafe(`CREATE DATABASE ${database}`).simple();
+    await creator`SELECT pg_advisory_lock(hashtext('jig_create_database'))`;
+    try {
+      for (const role of Object.values(roles)) {
+        const [known] =
+          await creator`SELECT 1 FROM pg_roles WHERE rolname=${role}`;
+        if (!known) await creator.unsafe(`CREATE ROLE ${role} LOGIN`).simple();
+      }
+      await creator.unsafe(`CREATE DATABASE ${database}`).simple();
+    } finally {
+      await creator`SELECT pg_advisory_unlock(hashtext('jig_create_database'))`;
+    }
     cleanups.push(() =>
       creator.unsafe(`DROP DATABASE ${database} WITH (FORCE)`).simple(),
     );
@@ -116,11 +126,6 @@ export async function recoveryDatabase(
     const grants = (readme.match(/```sql\n([\s\S]*?)\n```/)?.[1] ?? "")
       .replaceAll("hub_writer", roles.writer)
       .replaceAll("recovery_operator", roles.operator);
-    for (const role of Object.values(roles))
-      await owner
-        .unsafe(`CREATE ROLE ${role} LOGIN`)
-        .simple()
-        .catch(() => undefined);
     await owner.unsafe(grants).simple();
     await owner`INSERT INTO public.coordinator VALUES (${instanceId}, 1, 0)`;
     for (const partition of partitions)
@@ -172,17 +177,33 @@ export async function fillLog(
     .unsafe(`DO $$
     DECLARE
       previous text := '${digestBytes(new Uint8Array())}';
+      prefix text := '21:jig-recovery-entry-v1'
+        || octet_length('${instanceId}') || ':${instanceId}'
+        || '4:work1:1';
       body bytea; body_digest text; transition text; made text;
+      si text; sp text; op text;
     BEGIN
+      SET LOCAL synchronous_commit = off;
       FOR i IN 1..${length} LOOP
-        body := decode(repeat(md5(i::text), 75), 'hex');
+        si := i::text;
+        sp := (i - 1)::text;
+        op := 'op-' || si;
+        body := decode(repeat(md5(si), 75), 'hex');
         body_digest := 'sha256:' || encode(sha256(body), 'hex');
-        transition := '{"kind":"sqlite-redo-v1","opId":"op-' || (i - 1) || '","serial":' || i || '}';
-        SELECT 'sha256:' || encode(sha256(convert_to(string_agg(octet_length(field) || ':' || field, '' ORDER BY n), 'UTF8')), 'hex') INTO made
-        FROM unnest(ARRAY['jig-recovery-entry-v1', '${instanceId}', 'work', '1', i::text, (i - 1)::text, previous, '1', 'op-' || i, 'n', body_digest, transition])
-          WITH ORDINALITY AS fields(field, n);
+        transition := '{"kind":"sqlite-redo-v1","opId":"op-' || sp || '","serial":' || si || '}';
+        made := 'sha256:' || encode(sha256(convert_to(
+          prefix
+          || octet_length(si) || ':' || si
+          || octet_length(sp) || ':' || sp
+          || octet_length(previous) || ':' || previous
+          || '1:1'
+          || octet_length(op) || ':' || op
+          || '1:n'
+          || octet_length(body_digest) || ':' || body_digest
+          || octet_length(transition) || ':' || transition,
+          'UTF8')), 'hex');
         INSERT INTO public.recovery_payload VALUES ('${instanceId}', body_digest, body);
-        INSERT INTO public.recovery_entry VALUES ('${instanceId}', 'work', i, 1, i - 1, previous, made, 1, 'op-' || i, NULL, body_digest, transition);
+        INSERT INTO public.recovery_entry VALUES ('${instanceId}', 'work', i, 1, i - 1, previous, made, 1, op, NULL, body_digest, transition);
         previous := made;
       END LOOP;
       UPDATE public.anchor_head SET seq = ${length}, digest = previous WHERE p = 'work';

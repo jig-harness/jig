@@ -439,6 +439,13 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: jdx/mise-action@6612f0ef07ed2a736cd1e00a94a065522dd41195 # v5.2.5
+      - name: Cache Bun packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('mise.toml', 'bun.lock') }}
+          restore-keys: |
+            bun-${{ runner.os }}-
       - name: Install locked dependencies, scripts off
         run: bun install --frozen-lockfile --ignore-scripts
       # The archive is a 579 MB download, so keep the verified toolchain
@@ -469,6 +476,16 @@ jobs:
             rm "$dir/lean.tar.zst"
           fi
           echo "$dir/lean-${version}-linux/bin" >> "$GITHUB_PATH"
+      # Lake verifies per-module .trace input hashes on every build, so caching
+      # its build directory avoids recompiling unchanged Lean modules while
+      # still rebuilding any changed module and running axiom/vector checks.
+      - name: Cache Lean 4 Lake build
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ github.workspace }}/.context/formal-lake
+          key: formal-lake-${{ runner.os }}-${{ hashFiles('formal/lean-toolchain', 'formal/lakefile.toml', 'formal/**/*.lean') }}
+          restore-keys: |
+            formal-lake-${{ runner.os }}-${{ hashFiles('formal/lean-toolchain', 'formal/lakefile.toml') }}-
       - name: Verify Lean 4 proofs and vector freshness
         env:
           JIG_REQUIRE_LEAN: "1"
@@ -647,8 +664,9 @@ jobs:
           # An empty URL would skip the walkthrough and pass.
           : "${JIG_HUB_POSTGRES_TEST_URL:?the PostgreSQL setup step gave no URL}"
           set -o pipefail
-          # The files provision this one database, so one runs after the other.
-          bun run test --parallel=1 ./tools/packages/hub-program.test.ts ./tools/packages/hub-sources-program.test.ts ./tools/packages/hub-connector-program.test.ts ./tools/packages/hub-dispatch-program.test.ts ./tools/packages/first-run.test.ts ./tools/packages/repair-rounds.test.ts ./tools/packages/after-merge.test.ts ./tools/packages/hub-merge-readiness.test.ts 2>&1 | tee "$RUNNER_TEMP/hub-program.out"
+          # Each walkthrough provisions its own database on the disposable server,
+          # so the files run in parallel.
+          bun run test ./tools/packages/hub-program.test.ts ./tools/packages/hub-sources-program.test.ts ./tools/packages/hub-connector-program.test.ts ./tools/packages/hub-dispatch-program.test.ts ./tools/packages/first-run.test.ts ./tools/packages/repair-rounds.test.ts ./tools/packages/after-merge.test.ts ./tools/packages/hub-merge-readiness.test.ts 2>&1 | tee "$RUNNER_TEMP/hub-program.out"
           # The other cases need no database and would pass if one of these
           # were skipped or renamed away.
           for walk in \

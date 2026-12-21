@@ -24,9 +24,16 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
 import { isBuiltin } from "node:module";
-import { analyze } from "eslint-scope";
 import { parseSync } from "oxc-parser";
 import { isRecord } from "../../lib/record.ts";
+import {
+  type AstNode,
+  GLOBAL_NAMES,
+  isNode,
+  renameDeclaredNames,
+  ROOT_NAMES,
+  walkAst,
+} from "./artifact-scope.ts";
 import { exitProblem } from "./exit-status.ts";
 
 /** What an artifact holds: the program and its manifest. */
@@ -150,35 +157,9 @@ const modulesFor = (name: string | undefined): ReadonlySet<string> =>
       []),
   ]);
 
-type AstNode = { type: string; [key: string]: unknown };
-
-function isNode(value: unknown): value is AstNode {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    typeof (value as AstNode).type === "string"
-  );
-}
-
-function childNodes(node: AstNode): AstNode[] {
-  const out: AstNode[] = [];
-  for (const [key, value] of Object.entries(node)) {
-    if (key === "type" || key === "start" || key === "end") continue;
-    if (Array.isArray(value)) {
-      for (const item of value) if (isNode(item)) out.push(item);
-    } else if (isNode(value)) out.push(value);
-  }
-  return out;
-}
-
-function walkAst(
-  node: AstNode,
-  visit: (node: AstNode, parent: AstNode | undefined) => void,
-  parent?: AstNode,
-): void {
-  visit(node, parent);
-  for (const child of childNodes(node)) walkAst(child, visit, node);
-}
+const JS_SCANNER = new Bun.Transpiler({ loader: "js" });
+const TS_SCANNER = new Bun.Transpiler({ loader: "ts" });
+const TSX_SCANNER = new Bun.Transpiler({ loader: "tsx" });
 
 /** The name a member expression reads: `x.name` or `x["name"]`. */
 function propertyName(member: AstNode): string | undefined {
@@ -191,9 +172,6 @@ function propertyName(member: AstNode): string | undefined {
     return property.value;
   return undefined;
 }
-
-/** The names the global object answers to. */
-const GLOBAL_NAMES = new Set(["globalThis", "self", "global"]);
 
 /** Whether `node` reads `name`: the bare identifier or a member of the global object. */
 function readsGlobal(node: AstNode, names: Set<string>): boolean {
@@ -211,8 +189,6 @@ function readsGlobal(node: AstNode, names: Set<string>): boolean {
 
 const isBun = (node: AstNode): boolean => readsGlobal(node, new Set(["Bun"]));
 
-/** The objects whose members reach the network, a process or a module. */
-const ROOT_NAMES = new Set([...GLOBAL_NAMES, "Bun", "process"]);
 const isRoot = (node: AstNode): boolean => readsGlobal(node, ROOT_NAMES);
 
 function isBunFetch(node: AstNode): boolean {
@@ -314,71 +290,6 @@ function isLoaderShape(node: AstNode, parent: AstNode): boolean {
   if (parent.type === "VariableDeclarator" && parent.init === node)
     return isNode(parent.id) && parent.id.name === "__require";
   return isReadShape(node, parent);
-}
-
-/**
- * The runtime's names that code also gives its own variables. A loader is not
- * one: the bundler declares `__require` for the runtime's.
- */
-const SHADOWABLE = new Set([...ROOT_NAMES, "module"]);
-
-type Variable = ReturnType<
-  typeof analyze
->["scopes"][number]["variables"][number];
-
-/** A script's top-level `var`: CommonJS keeps the runtime's value under it. */
-const isRuntimeVar = (variable: Variable): boolean =>
-  variable.scope.block.type === "Program" &&
-  variable.defs.every(
-    (def) => def.type === "Variable" && def.parent?.kind === "var",
-  );
-
-/** Where each of the code's own variables is declared and read. */
-function ownNameStarts(program: AstNode, isModule: boolean): Set<unknown> {
-  // CommonJS runs a script inside a function, so it gets that scope here too.
-  const { scopes } = analyze(
-    program as unknown as Parameters<typeof analyze>[0],
-    {
-      ecmaVersion: 2026,
-      sourceType: isModule ? "module" : "script",
-      nodejsScope: !isModule,
-    },
-  );
-  const own = scopes
-    .flatMap((scope) => scope.variables)
-    .filter(
-      (variable) =>
-        SHADOWABLE.has(variable.name) &&
-        variable.defs.length > 0 &&
-        (isModule || !isRuntimeVar(variable)),
-    );
-  return new Set(
-    own
-      .flatMap((variable) => [
-        ...variable.identifiers,
-        ...variable.references.map((reference) => reference.identifier),
-      ])
-      .map((identifier) => identifier.range?.[0]),
-  );
-}
-
-/**
- * Renames each of the runtime's names where the code declares its own, so that
- * no check below takes the variable for the runtime's object. What the runtime
- * hands such a variable is refused where it is handed over. An identifier is
- * matched by its position, which a shorthand property's key shares.
- */
-function renameDeclaredNames(program: AstNode, isModule: boolean): void {
-  const own = ownNameStarts(program, isModule);
-  walkAst(program, (node) => {
-    if (
-      node.type === "Identifier" &&
-      typeof node.name === "string" &&
-      SHADOWABLE.has(node.name) &&
-      own.has(node.start)
-    )
-      node.name = `${node.name} (declared)`;
-  });
 }
 
 /**
@@ -641,9 +552,7 @@ function pluginModuleProblems(
   file: string,
 ): string[] {
   const text = readFileSync(importer, "utf8").replace(/^#!.*/, "");
-  const scanner = new Bun.Transpiler({
-    loader: file.endsWith("x") ? "tsx" : "ts",
-  });
+  const scanner = file.endsWith("x") ? TSX_SCANNER : TS_SCANNER;
   try {
     const problems = computedPluginLoads(file, scanner.transformSync(text));
     if (problems === null) return ["its runtime imports could not be parsed"];
@@ -786,9 +695,7 @@ function importProblems(
   allowHubServer: boolean,
 ): string[] {
   const problems: string[] = [];
-  for (const entry of new Bun.Transpiler({ loader: "js" }).scanImports(
-    text.replace(/^#!.*/, ""),
-  )) {
+  for (const entry of JS_SCANNER.scanImports(text.replace(/^#!.*/, ""))) {
     if (
       !allowed.has(moduleName(entry.path)) &&
       !(allowHubServer && hubImports(entry.path))
