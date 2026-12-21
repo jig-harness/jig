@@ -95,6 +95,8 @@ const healthPages = 20;
  * requests per person and minute, so small pages would spend that count on a
  * few page loads of a long history. */
 const SNAPSHOT_ROWS = 200;
+/** What it asks for once a page of that many was more than it may read. */
+const LARGE_ROWS = 50;
 /** How often the plain list is read again where the Hub serves no feed. */
 const LIST_MS = 5_000;
 /** A session the Hub refuses again at once is not opened again at once. */
@@ -329,19 +331,31 @@ export class LiveViewer {
     const pages = new SnapshotAssembly();
     const scopeEpoch = this.#scopeEpoch;
     let cursor: string | undefined;
+    let limit = SNAPSHOT_ROWS;
     for (let page = 0; page < pageLimit; page += 1) {
       this.#assertRetryReady();
       const sent = this.#clock.mark();
-      const reply = await this.#protocol.read(
-        "viewer.snapshot",
-        {
-          views,
-          limit: SNAPSHOT_ROWS,
-          ...(cursor === undefined ? {} : { pageCursor: cursor }),
-        },
-        authority.capabilities,
-        signal,
-      );
+      const reply = await this.#protocol
+        .read(
+          "viewer.snapshot",
+          {
+            views,
+            limit,
+            ...(cursor === undefined ? {} : { pageCursor: cursor }),
+          },
+          authority.capabilities,
+          signal,
+        )
+        .catch((error: unknown) => {
+          const isLarge =
+            error instanceof ViewerError && error.code === "payload-too-large";
+          if (!isLarge || limit === LARGE_ROWS) throw error;
+        });
+      // A cursor names a place, so a smaller page can go on from it.
+      if (!reply) {
+        limit = LARGE_ROWS;
+        continue;
+      }
       signal.throwIfAborted();
       if (scopeEpoch !== this.#scopeEpoch) throw new ViewerError("superseded");
       this.#checkStamp(reply.payload, reply.meta?.serverTimeMs, sent);

@@ -445,6 +445,46 @@ test("a capacity read survives a feed update split across pages", async () => {
   }
 });
 
+test("a page too large to read is asked for again in smaller ones", async () => {
+  const asked: unknown[] = [];
+  const viewer = new LiveViewer(
+    fixture((message, signal) => {
+      if (message.kind === "viewer.hello")
+        return respond(message, "viewer.hello", hello);
+      if (message.kind === "viewer.snapshot") {
+        const { limit, pageCursor } = message.payload;
+        asked.push([limit, pageCursor]);
+        if (pageCursor === undefined)
+          return respond(message, "viewer.snapshot", {
+            ...snapshot,
+            page: { ...snapshot.page, hasMore: true, nextCursor: "page-two" },
+          });
+        return limit === 200
+          ? new Response(" ".repeat(4_194_305), {
+              headers: { "content-type": "application/json" },
+            })
+          : respond(message, "viewer.snapshot", { ...snapshot, rows: [] });
+      }
+      if (message.kind !== "viewer.changes") throw new Error("Unexpected read");
+      return message.payload.waitMs
+        ? pending(signal)
+        : respond(message, "viewer.batch", heartbeat);
+    }),
+  );
+  try {
+    viewer.setActive(true);
+    const { view } = await until(viewer, ({ phase }) => phase === "live");
+    expect(view?.rows.size).toBe(1);
+    expect(asked).toEqual([
+      [200, undefined],
+      [200, "page-two"],
+      [50, "page-two"],
+    ]);
+  } finally {
+    viewer.dispose();
+  }
+});
+
 test("a health refresh replaces the summary without losing feed rows", async () => {
   let health = snapshot.health;
   const asked: Message["payload"][] = [];
