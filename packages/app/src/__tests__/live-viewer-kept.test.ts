@@ -432,3 +432,25 @@ test("a clock set back does not keep a kept list past its grant", async () => {
     viewer.dispose();
   }
 });
+
+test("a phone that slept past the grant does not show the kept list on waking", async () => {
+  const kept = keptList();
+  const later = {
+    ...kept,
+    scope: { ...kept.scope, grantExpiresAtMs: NOW + 3_600_000 },
+  };
+  const { viewer } = viewerWith(later, (message, signal) => {
+    if (message.kind === "viewer.hello") return pending(signal);
+    throw new Error("Unexpected read");
+  });
+  try {
+    viewer.setActive(true);
+    await until(viewer, (state) => state.kept === true);
+    // Its own clock went on through the sleep; the page's paused.
+    setSystemTime(new Date(Date.now() + 2 * 3_600_000));
+    await until(viewer, (state) => state.view === undefined);
+  } finally {
+    setSystemTime();
+    viewer.dispose();
+  }
+});

@@ -26,8 +26,8 @@ export interface Staged {
 const STAGED_MS = 4 * 60_000;
 /** A start waits at most this long for the list kept on this device. */
 const RESTORE_MS = 2_000;
-/** The longest wait a browser timer holds. */
-const TIMER_MAX_MS = 2 ** 31 - 1;
+/** How often a shown kept list asks whether its grant has ended. */
+const EXPIRY_CHECK_MS = 1_000;
 
 /** Whether `staged` is the same load of the same scope, young enough. */
 export function stillStaged(
@@ -101,21 +101,21 @@ export class KeptStart {
     );
     this.#kept = kept;
     this.#shown = shown;
-    // Timed on the monotonic clock: setting the device's clock back does not
-    // keep the rows past their grant.
-    const left = kept.scope.grantExpiresAtMs - this.now();
-    this.#expireAt(performance.now() + left, expired);
+    const atMs = kept.scope.grantExpiresAtMs;
+    this.#expireAt(atMs, performance.now() + atMs - this.now(), expired);
     return { ...kept.view, rows: shown };
   }
 
-  #expireAt(atMark: number, expired: () => void): void {
+  /** Ends the kept list once either clock says its grant has ended: the
+   * monotonic one ignores a clock set back, the device's counts a sleep. */
+  #expireAt(atMs: number, atMark: number, expired: () => void): void {
     const waitMs = Math.max(0, atMark - performance.now());
     this.#expiry = setTimeout(
       () => {
-        if (performance.now() >= atMark) expired();
-        else this.#expireAt(atMark, expired);
+        if (performance.now() >= atMark || this.now() >= atMs) expired();
+        else this.#expireAt(atMs, atMark, expired);
       },
-      Math.min(waitMs, TIMER_MAX_MS),
+      Math.min(waitMs, EXPIRY_CHECK_MS),
     );
   }
 
