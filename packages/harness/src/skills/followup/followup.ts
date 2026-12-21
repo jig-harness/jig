@@ -816,7 +816,8 @@ async function releaseCommand(args: string[]): Promise<number> {
   });
   const { dir, run: loaded } = loadRun(values.pr);
   const { facts } = loaded;
-  const notesDir = notesDirOf((await settingsOf(dir, facts)).values);
+  const policy = await settingsOf(dir, facts);
+  const notesDir = notesDirOf(policy.values);
   const integrationRef = `${facts.remote}/${facts.integrationBranch}`;
   const fetched = await gitIn(
     dir,
@@ -837,7 +838,8 @@ async function releaseCommand(args: string[]): Promise<number> {
       : facts.range === null
         ? { notes: [], error: "the facts hold no diff range" }
         : await mergeNotes(local, facts.range, notesDir, integrationRef);
-  const status = await statusInCheckout(local, integrationRef, (checkout) =>
+  const refs = { integrationRef, policyRef: policy.ref };
+  const status = await statusInCheckout(local, refs, (checkout) =>
     runSibling("changelog", "status", ["--root", checkout, "--json"], {
       cwd: dir,
       timeoutSec: STATUS_TIMEOUT_SEC,
