@@ -3,7 +3,6 @@
 import { createHash } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { errnoCode, swallow } from "../../../../plugin/shared/errors.ts";
 import { readPrivate, writePrivate } from "../private-file.ts";
 import type { HostConfig, QuotaWindow, Runner } from "./config.ts";
 import { holdAlone } from "./process.ts";
@@ -36,6 +35,12 @@ export function quotaPrivatePaths(
     : {};
 }
 
+function fileError(error: unknown): boolean {
+  return (
+    error instanceof Error && "code" in error && typeof error.code === "string"
+  );
+}
+
 export function quotaSignIn(profile: string): string | undefined {
   try {
     const file = join(profile, ".credentials.json");
@@ -52,12 +57,9 @@ export function quotaSignIn(profile: string): string | undefined {
       ? oauth.accessToken
       : undefined;
   } catch (error) {
-    // Parser errors can include the credential file's contents.
-    swallow(
-      errnoCode(error) ?? "unreadable credential",
-      "Claude quota sign-in unavailable",
-    );
-    return undefined;
+    // A parse error can include the credential file's contents.
+    if (error instanceof SyntaxError || fileError(error)) return undefined;
+    throw error;
   }
 }
 
@@ -159,8 +161,8 @@ export function outsideLimit(config: ReportsConfig, runner: Runner) {
   try {
     return recorded(reportFile(config, runner));
   } catch (error) {
-    swallow(error, "Outside limit report unavailable");
-    return undefined;
+    if (fileError(error)) return undefined;
+    throw error;
   }
 }
 
