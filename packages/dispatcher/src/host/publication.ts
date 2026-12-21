@@ -14,6 +14,7 @@ import {
   parseLinearWorkId,
 } from "../publisher/linear.ts";
 import { publisherMergeCycle } from "../publisher/merge-send.ts";
+import { privateFiles } from "../publisher/merge-proof.ts";
 import {
   createPublisher,
   type PublisherOptions,
@@ -284,9 +285,10 @@ export function hostEffects(
   const privatePaths = [
     ...(mergeTick && settings.merge
       ? [
-          settings.merge.browserState,
-          settings.merge.frontSecretFile,
-          ...Object.values(settings.merge.tokenFiles),
+          ...privateFiles(settings.merge),
+          ...(settings.merge.send
+            ? Object.values(settings.merge.tokenFiles)
+            : []),
         ]
       : []),
     ...Object.values(settings.linear ?? {}).map(({ tokenFile }) => tokenFile),

@@ -191,9 +191,11 @@ test("fleet access names no repository outside the viewer's own", async () => {
   expect(narrowed).not.toContain("sample/secrets");
 });
 
-test("a host that reports only changes stays online while it asks for its feed", async () => {
-  using scratch = enrollmentScratch();
-  await using hub = await openHub(scratch, "older-host");
+/** One host that reported once, and a reader of the whole fleet. */
+async function reportedOnce(
+  scratch: ReturnType<typeof enrollmentScratch>,
+  hub: Awaited<ReturnType<typeof openHub>>,
+) {
   const host = openHost(scratch, hub);
   const enrollment = await host.join();
   const report = signedBy(
@@ -216,8 +218,23 @@ test("a host that reports only changes stays online while it asks for its feed",
     capabilities: ["work.read", "health.read"],
     fleetScope: "all",
   });
-  const read = () =>
-    ask(hub, "feed", "/feed/fleet/hosts", asAlice, frame("host.capacity", {}));
+  return {
+    host,
+    read: () =>
+      ask(
+        hub,
+        "feed",
+        "/feed/fleet/hosts",
+        asAlice,
+        frame("host.capacity", {}),
+      ),
+  };
+}
+
+test("a host that reports only changes stays online while it asks for its feed", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openHub(scratch, "older-host");
+  const { host, read } = await reportedOnce(scratch, hub);
   scratch.advance(600_000);
   await feedOf(host, hub, scratch).poll(null);
   expect(await read()).toMatchObject({
@@ -227,6 +244,28 @@ test("a host that reports only changes stays online while it asks for its feed",
   expect(await read()).toMatchObject({
     payload: { items: [{ status: "offline" }] },
   });
+});
+
+test("a Hub that restarts gives its hosts time to call again before it calls them silent", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openHub(scratch, "restarted");
+  const { read } = await reportedOnce(scratch, hub);
+  // Down for ten minutes: the host's last report is old when the Hub is back.
+  await hub.restart(Number(new URL(hub.pin.hubUrl).port), undefined, () =>
+    scratch.advance(600_000),
+  );
+  expect(await read()).toMatchObject({
+    payload: { items: [{ status: "online" }] },
+  });
+  scratch.advance(121_000);
+  const silent = await read();
+  expect(silent).toMatchObject({
+    payload: { items: [{ status: "offline" }] },
+  });
+  const [entry] = (
+    silent.payload as unknown as { items: { lastSeenAtMs: number }[] }
+  ).items;
+  expect(entry?.lastSeenAtMs).toBeLessThan(scratch.clock.now() - 700_000);
 });
 
 test("fleet viewers opt in to capacity reasons while older viewers keep their reply shape", async () => {
