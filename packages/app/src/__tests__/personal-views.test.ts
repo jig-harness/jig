@@ -259,7 +259,7 @@ test("Work offers dispatch beside a ready issue and names what blocks another", 
   fixture.rows(done, issue, blocked);
   const actions = new WorkActions(fixture.viewer, fixture.writes);
   actions.update(fixture.state, blocked);
-  expect(find(actions.root, "Dispatch")?.disabled).toBe(true);
+  expect(find(actions.root, "Dispatch")).toBeUndefined();
   expect(actions.root.textContent).toContain("Blocked by 7.");
   actions.update(fixture.state, issue);
   press(actions.root, "Dispatch");
