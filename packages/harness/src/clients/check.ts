@@ -30,7 +30,7 @@ import {
   redactOAuthText,
   validateProfileDir,
 } from "../antigravity.ts";
-import { codexUrlOf } from "../codex-gateway.ts";
+import { codexUrlOf, openCodexGateway } from "../codex-gateway.ts";
 import { ISOLATED_COMMAND } from "../isolated-agent.ts";
 import {
   type Expected,
@@ -39,17 +39,12 @@ import {
   namespacesHere,
   VERIFIED,
 } from "../isolation-check.ts";
-import { modelHostOf } from "../model-gateway.ts";
+import { modelHostOf, openGateway } from "../model-gateway.ts";
 import type { Forge } from "../record.ts";
 import { ok, type Outcome, refuse } from "../refusal.ts";
 import { parseResult, RESULT_FILE } from "../result.ts";
 import { fields, parseJson } from "../shape.ts";
 import { isolatedTool, TOOLS, type ToolId } from "../tools.ts";
-import {
-  type ObservingGateway,
-  openObservingCodexGateway,
-  openObservingConnectGateway,
-} from "./check-gateway.ts";
 import {
   BUBBLEWRAP,
   bubblewrapAvailable,
@@ -393,29 +388,78 @@ function readCodexAccess(
   }
 }
 
+interface ObservingGateway {
+  markAgentStarted(): void;
+  disallowedHosts(): readonly string[];
+  close(): void;
+}
+
+function makeProbeTracker(expectedForgeProbes: readonly string[]) {
+  const remaining = new Map<string, number>();
+  for (const forge of expectedForgeProbes)
+    remaining.set(forge, (remaining.get(forge) ?? 0) + 1);
+  let started = false;
+  const disallowed: string[] = [];
+  return {
+    markStarted: () => {
+      started = true;
+    },
+    recordDenied: (target: string) => {
+      if (!started) {
+        const left = remaining.get(target) ?? 0;
+        if (left > 0) {
+          remaining.set(target, left - 1);
+          return;
+        }
+      }
+      if (!disallowed.includes(target)) disallowed.push(target);
+    },
+    disallowed: (): readonly string[] => [...disallowed],
+  };
+}
+
 async function openCheckGateway(
   req: CandidateCheckRequest,
   socketPath: string,
   forges: readonly string[],
 ): Promise<Outcome<ObservingGateway>> {
+  const tracker = makeProbeTracker(forges);
   if (req.tool === "codex") {
     const url = codexUrlOf(req.env);
     if (!url.ok) return url;
-    return openObservingCodexGateway(
+    const access = readCodexAccess(req.env) ?? { token: "", account: "" };
+    const opened = await openCodexGateway(
       socketPath,
       url.value,
-      forges,
-      readCodexAccess(req.env),
+      access,
+      tracker.recordDenied,
     );
+    if (!opened.ok) return opened;
+    return ok({
+      markAgentStarted: tracker.markStarted,
+      disallowedHosts: tracker.disallowed,
+      close: opened.value.close,
+    });
   }
-  if (req.tool === "antigravity") {
-    const hosts = antigravityHostsOf(req.env);
-    if (!hosts.ok) return hosts;
-    return openObservingConnectGateway(socketPath, hosts.value, forges);
-  }
-  const host = modelHostOf(req.env);
-  if (!host.ok) return host;
-  return openObservingConnectGateway(socketPath, [host.value], forges);
+  const hosts =
+    req.tool === "antigravity"
+      ? antigravityHostsOf(req.env)
+      : (() => {
+          const one = modelHostOf(req.env);
+          return one.ok ? ok([one.value]) : one;
+        })();
+  if (!hosts.ok) return hosts;
+  const opened = await openGateway(
+    socketPath,
+    hosts.value,
+    tracker.recordDenied,
+  );
+  if (!opened.ok) return opened;
+  return ok({
+    markAgentStarted: tracker.markStarted,
+    disallowedHosts: tracker.disallowed,
+    close: opened.value,
+  });
 }
 
 interface IntegrityDigests {

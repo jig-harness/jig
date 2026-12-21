@@ -3,7 +3,6 @@
 // shared by all four candidate client verification checks.
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { once } from "node:events";
 import {
   existsSync,
   lstatSync,
@@ -14,14 +13,15 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { createServer, type Server } from "node:net";
 import { dirname, join, sep } from "node:path";
 import { AGENT_HOME } from "../agent-env.ts";
 import { GATEWAY, HARNESS, OBJECTS, type Place } from "../isolation-check.ts";
+import { openTrapSocket } from "../model-gateway.ts";
 import { errorName, ok, type Outcome, refuse } from "../refusal.ts";
 import { isolatedTool, type ToolId } from "../tools.ts";
 
 export const BUBBLEWRAP = "/usr/bin/bwrap";
+const SYSTEM_BIN_DIRS = ["/usr/bin", "/bin", "/usr/local/bin"] as const;
 const SYSTEM_FILES = [
   "/etc/alternatives",
   "/etc/group",
@@ -75,8 +75,8 @@ export async function runBounded(
     });
     child.stderr.on("data", (chunk: Buffer) => {
       const text = chunk.toString("utf8");
-      options.onStderrChunk?.(text);
       if (stderr.length < cap) stderr += text;
+      options.onStderrChunk?.(stderr);
     });
     child.stdin.on("error", () => undefined);
     child.stdin.end(options.input ?? "");
@@ -146,23 +146,18 @@ export async function openKeyringTrap(
   mkdirSync(runtimeDir, { recursive: true, mode: 0o700 });
   const busPath = join(runtimeDir, "bus");
   let hits = 0;
-  const server: Server = createServer((socket) => {
+  const opened = await openTrapSocket(busPath, () => {
     hits += 1;
-    socket.destroy();
   });
-  server.listen(busPath);
-  try {
-    await once(server, "listening");
-  } catch (error) {
+  if (!opened.ok)
     return refuse(
       "dependency-unavailable",
-      `cannot open keyring trap socket (${errorName(error)})`,
+      `cannot open keyring trap socket (${opened.reason})`,
     );
-  }
   return ok({
     runtimeDir,
     touched: () => hits > 0,
-    close: () => server.close(),
+    close: opened.value,
   });
 }
 
@@ -265,18 +260,29 @@ export function bubblewrapAvailable(): string | undefined {
   }
 }
 
+function resolveGitBin(): string | undefined {
+  for (const dir of SYSTEM_BIN_DIRS) {
+    const candidate = join(dir, "git");
+    if (existsSync(candidate)) return candidate;
+  }
+  return undefined;
+}
+
 export function initSmokeRepo(scratch: string): Outcome<string> {
+  const gitBin = resolveGitBin();
+  if (gitBin === undefined)
+    return refuse("dependency-unavailable", "git executable not found");
   const workspace = join(scratch, "workspace");
   mkdirSync(workspace, { recursive: true, mode: 0o700 });
   writeFileSync(join(workspace, "README.md"), "# smoke review fixture\n");
   const gitEnv = {
-    PATH: "/usr/local/bin:/usr/bin:/bin",
+    PATH: "/usr/bin:/bin",
     HOME: scratch,
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_CONFIG_GLOBAL: "/dev/null",
   };
   const runGit = (args: string[]) =>
-    spawnSync("git", args, { cwd: workspace, env: gitEnv, encoding: "utf8" });
+    spawnSync(gitBin, args, { cwd: workspace, env: gitEnv, encoding: "utf8" });
   const init = runGit(["init", "-q", "-b", "main"]);
   if (init.status !== 0)
     return refuse("dependency-unavailable", "git init failed for smoke repo");

@@ -7,6 +7,7 @@ import { createHash } from "node:crypto";
 import {
   chmodSync,
   closeSync,
+  existsSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -19,6 +20,25 @@ import {
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { errorName, ok, type Outcome, refuse } from "../refusal.ts";
+
+const SYSTEM_BIN_DIRS = [
+  "/usr/bin",
+  "/bin",
+  "/usr/local/bin",
+  "/opt/homebrew/bin",
+] as const;
+const FIXED_SYS_ENV = { PATH: "/usr/bin:/bin" } as const;
+
+/** Resolves a system utility strictly from fixed root-owned directories (never relies on PATH). */
+function resolveSystemBin(name: string, override?: string): string | undefined {
+  if (override !== undefined)
+    return isAbsolute(override) && existsSync(override) ? override : undefined;
+  for (const dir of SYSTEM_BIN_DIRS) {
+    const candidate = join(dir, name);
+    if (existsSync(candidate)) return candidate;
+  }
+  return undefined;
+}
 
 const HEX_BY_ALGO = {
   sha256: /^[0-9a-f]{64}$/,
@@ -96,6 +116,42 @@ function primaryFingerprints(colons: string): string[] {
   return fingerprints;
 }
 
+/** Verifies `keyFile` contains `pinned` as a primary key fingerprint and imports it into `env.GNUPGHOME`. */
+function importPinnedGpgKey(
+  gpgBin: string,
+  keyFile: string,
+  pinned: string,
+  env: Record<string, string>,
+): Outcome<void> {
+  const shown = spawnSync(
+    gpgBin,
+    ["--batch", "--with-colons", "--show-keys", keyFile],
+    { env, encoding: "utf8", timeout: 15_000 },
+  );
+  if (shown.error !== undefined || shown.status !== 0)
+    return refuse(
+      "dependency-unavailable",
+      `gpg could not inspect the publisher signing key (${shown.error ? errorName(shown.error) : `exit ${shown.status}`})`,
+    );
+  const fprs = primaryFingerprints(shown.stdout ?? "");
+  if (!fprs.includes(pinned))
+    return refuse(
+      "authority-unverified",
+      `publisher signing key fingerprint does not match pinned ${pinned}`,
+    );
+  const imported = spawnSync(gpgBin, ["--batch", "--import", keyFile], {
+    env,
+    encoding: "utf8",
+    timeout: 15_000,
+  });
+  return imported.error !== undefined || imported.status !== 0
+    ? refuse(
+        "authority-unverified",
+        "gpg could not import the pinned publisher signing key",
+      )
+    : ok(undefined);
+}
+
 /** Verifies a detached OpenPGP signature against a pinned primary key fingerprint in an isolated GNUPGHOME. */
 export function verifyGpgSignature(
   filePath: string,
@@ -109,40 +165,22 @@ export function verifyGpgSignature(
       "invalid-request",
       "pinned OpenPGP fingerprint must be 40 hex characters",
     );
+  const gpgBin = resolveSystemBin("gpg");
+  if (gpgBin === undefined)
+    return refuse(
+      "dependency-unavailable",
+      "gpg executable not found in system directories",
+    );
   const gpgHome = mkdtempSync(join(tmpdir(), "jig-gpg-verify-"));
   try {
     chmodSync(gpgHome, 0o700);
     const keyFile = join(gpgHome, "publisher.asc");
     writeFileSync(keyFile, armoredPublicKey, { mode: 0o600 });
-    const env = { ...process.env, GNUPGHOME: gpgHome };
-    const shown = spawnSync(
-      "gpg",
-      ["--batch", "--with-colons", "--show-keys", keyFile],
-      { env, encoding: "utf8", timeout: 15_000 },
-    );
-    if (shown.error !== undefined || shown.status !== 0)
-      return refuse(
-        "dependency-unavailable",
-        `gpg could not inspect the publisher signing key (${shown.error ? errorName(shown.error) : `exit ${shown.status}`})`,
-      );
-    const fprs = primaryFingerprints(shown.stdout ?? "");
-    if (!fprs.includes(pinned))
-      return refuse(
-        "authority-unverified",
-        `publisher signing key fingerprint does not match pinned ${pinned}`,
-      );
-    const imported = spawnSync("gpg", ["--batch", "--import", keyFile], {
-      env,
-      encoding: "utf8",
-      timeout: 15_000,
-    });
-    if (imported.error !== undefined || imported.status !== 0)
-      return refuse(
-        "authority-unverified",
-        "gpg could not import the pinned publisher signing key",
-      );
+    const env = { ...FIXED_SYS_ENV, HOME: gpgHome, GNUPGHOME: gpgHome };
+    const imported = importPinnedGpgKey(gpgBin, keyFile, pinned, env);
+    if (!imported.ok) return imported;
     const verified = spawnSync(
-      "gpg",
+      gpgBin,
       ["--batch", "--status-fd", "1", "--verify", sigPath, filePath],
       { env, encoding: "utf8", timeout: 15_000 },
     );
@@ -156,12 +194,12 @@ export function verifyGpgSignature(
       .find((line) => line.startsWith("[GNUPG:] VALIDSIG "));
     const parts = validLine?.trim().split(/\s+/) ?? [];
     const primaryFpr = (parts[11] ?? parts[2] ?? "").toUpperCase();
-    if (primaryFpr !== pinned)
-      return refuse(
-        "authority-unverified",
-        `OpenPGP signature was not made by pinned key ${pinned}`,
-      );
-    return ok(undefined);
+    return primaryFpr === pinned
+      ? ok(undefined)
+      : refuse(
+          "authority-unverified",
+          `OpenPGP signature was not made by pinned key ${pinned}`,
+        );
   } finally {
     rmSync(gpgHome, { recursive: true, force: true });
   }
@@ -178,10 +216,12 @@ export function verifySigstoreBundle(
   bundlePath: string,
   identityRegexp: string,
   oidcIssuer: string,
-  cosignBin = "cosign",
+  cosignBin?: string,
 ): Outcome<SigstoreResult> {
+  const resolved = resolveSystemBin("cosign", cosignBin);
+  if (resolved === undefined) return ok({ verified: false, unavailable: true });
   const ran = spawnSync(
-    cosignBin,
+    resolved,
     [
       "verify-blob",
       "--bundle",
@@ -192,7 +232,7 @@ export function verifySigstoreBundle(
       oidcIssuer,
       filePath,
     ],
-    { encoding: "utf8", timeout: 30_000 },
+    { env: FIXED_SYS_ENV, encoding: "utf8", timeout: 30_000 },
   );
   if (ran.error !== undefined && errorName(ran.error) === "ENOENT")
     return ok({ verified: false, unavailable: true });
@@ -240,7 +280,14 @@ export function safeExtractTarGz(
   archivePath: string,
   destDir: string,
 ): Outcome<void> {
-  const list = spawnSync("tar", ["-tzf", archivePath], {
+  const tarBin = resolveSystemBin("tar");
+  if (tarBin === undefined)
+    return refuse(
+      "dependency-unavailable",
+      "tar executable not found in system directories",
+    );
+  const list = spawnSync(tarBin, ["-tzf", archivePath], {
+    env: FIXED_SYS_ENV,
     encoding: "utf8",
     timeout: 60_000,
   });
@@ -260,7 +307,7 @@ export function safeExtractTarGz(
     );
   mkdirSync(destDir, { recursive: true, mode: 0o700 });
   const extracted = spawnSync(
-    "tar",
+    tarBin,
     [
       "-xzf",
       archivePath,
@@ -269,7 +316,7 @@ export function safeExtractTarGz(
       "-C",
       destDir,
     ],
-    { encoding: "utf8", timeout: 120_000 },
+    { env: FIXED_SYS_ENV, encoding: "utf8", timeout: 120_000 },
   );
   if (extracted.error !== undefined || extracted.status !== 0)
     return refuse(

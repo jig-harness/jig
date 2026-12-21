@@ -312,12 +312,33 @@ describe.skipIf(
     expect(fetched.ok).toBe(true);
     if (!fetched.ok) return;
     expect(fetched.value.version).toBe("0.180.0");
+    const helperPath = join(fetched.value.program, "..", "codex-exec-server");
     expect(
       existsSync(join(fetched.value.program, "..", "codex-code-mode-host")),
     ).toBe(true);
+    expect(existsSync(helperPath)).toBe(true);
+
+    // If a helper in the canonical dir is tampered with, re-fetching must NOT reuse that dir
+    chmodSync(helperPath, 0o755);
+    writeFileSync(helperPath, "#!/bin/sh\necho tampered-helper\n", {
+      mode: 0o555,
+    });
+    const refetched = await fetchClientCandidate({
+      tool: "codex",
+      home,
+      platform: "linux-x64",
+      allowLoopbackSource: true,
+      sources: { codexApiBaseUrl: baseUrl },
+    });
+    expect(refetched.ok).toBe(true);
+    if (!refetched.ok) return;
+    expect(refetched.value.dir).not.toBe(fetched.value.dir);
     expect(
-      existsSync(join(fetched.value.program, "..", "codex-exec-server")),
-    ).toBe(true);
+      readFileSync(
+        join(refetched.value.program, "..", "codex-exec-server"),
+        "utf8",
+      ),
+    ).toBe("#!/bin/sh\nexit 0\n");
 
     // Refuse without codex-package_SHA256SUMS
     routes.set("/repos/openai/codex/releases/latest", (_req, res) =>

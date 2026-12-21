@@ -24,7 +24,7 @@ import { programDigest } from "../installed.ts";
 import { ok, type Outcome, type Refusal, refuse } from "../refusal.ts";
 import { type Fields, fields, parseJson } from "../shape.ts";
 import { now } from "../time.ts";
-import type { ToolId } from "../tools.ts";
+import { isolatedTool, type ToolId } from "../tools.ts";
 import { fetchBytes, streamDownload } from "./http.ts";
 import {
   CLIENT_METADATA_SCHEMA,
@@ -114,6 +114,37 @@ function syncPath(path: string): void {
   }
 }
 
+/** Checks that `existingDir` matches the staged main executable AND every helper binary byte-for-byte. */
+function matchesStagedExecutables(
+  existingDir: string,
+  stagedContentDir: string,
+  relativeProgram: string,
+  tool: ToolId,
+): boolean {
+  const relBinDir = dirname(relativeProgram);
+  const relPaths = [
+    relativeProgram,
+    ...(isolatedTool(tool)?.helpers ?? []).map((helper) =>
+      relBinDir === "." ? helper : join(relBinDir, helper),
+    ),
+  ];
+  for (const rel of relPaths) {
+    const stagedFile = join(stagedContentDir, rel);
+    const existingFile = join(existingDir, rel);
+    if (!existsSync(existingFile) || !lstatSync(existingFile).isFile())
+      return false;
+    const stagedDigest = programDigest(stagedFile, tool);
+    const existingDigest = programDigest(existingFile, tool);
+    if (
+      !stagedDigest.ok ||
+      !existingDigest.ok ||
+      stagedDigest.value !== existingDigest.value
+    )
+      return false;
+  }
+  return true;
+}
+
 /** Publishes a staged candidate directory atomically into a new immutable versioned folder. */
 function publishVersionDir(
   home: string,
@@ -136,20 +167,19 @@ function publishVersionDir(
   mkdirSync(versionsRoot, { recursive: true, mode: 0o755 });
   const canonical = join(versionsRoot, version);
   const installedAtMs = now();
-  if (existsSync(canonical)) {
-    const canonicalProgram = join(canonical, relativeProgram);
-    const existingCanonical = programDigest(canonicalProgram, tool);
-    if (existingCanonical.ok && existingCanonical.value === digest.value) {
-      return ok({
-        tool,
-        version,
-        dir: canonical,
-        program: canonicalProgram,
-        programDigest: digest.value,
-        verification,
-        installedAtMs,
-      });
-    }
+  if (
+    existsSync(canonical) &&
+    matchesStagedExecutables(canonical, stagedContentDir, relativeProgram, tool)
+  ) {
+    return ok({
+      tool,
+      version,
+      dir: canonical,
+      program: join(canonical, relativeProgram),
+      programDigest: digest.value,
+      verification,
+      installedAtMs,
+    });
   }
   const shortHex = hexOf(digest.value).slice(0, 12);
   const targetDir = existsSync(canonical)
@@ -157,8 +187,14 @@ function publishVersionDir(
     : canonical;
   const finalProgram = join(targetDir, relativeProgram);
   if (existsSync(targetDir)) {
-    const existingDigest = programDigest(finalProgram, tool);
-    if (existingDigest.ok && existingDigest.value === digest.value) {
+    if (
+      matchesStagedExecutables(
+        targetDir,
+        stagedContentDir,
+        relativeProgram,
+        tool,
+      )
+    ) {
       return ok({
         tool,
         version,

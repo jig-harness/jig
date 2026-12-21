@@ -419,8 +419,7 @@ describe.skipIf(skipsIsolation("client-checks"))(
         forges: [{ host: "github.com", apiBase: "https://api.github.com" }],
         env: baseEnv("antigravity"),
       });
-      expect(agyRes.ok).toBe(false);
-      if (!agyRes.ok) expect(agyRes.check).toBe("settings");
+      expect(agyRes).toMatchObject({ ok: false, check: "settings" });
 
       const codexDir = join(scratch, "cand-codex-settings");
       const codexBin = writeCandidate(
@@ -439,8 +438,7 @@ describe.skipIf(skipsIsolation("client-checks"))(
         forges: [{ host: "github.com", apiBase: "https://api.github.com" }],
         env: baseEnv("codex"),
       });
-      expect(codexRes.ok).toBe(false);
-      if (!codexRes.ok) expect(codexRes.check).toBe("settings");
+      expect(codexRes).toMatchObject({ ok: false, check: "settings" });
     }, 60_000);
 
     test("rejects candidate that reaches for the desktop keyring or whose account is not signed in", async () => {

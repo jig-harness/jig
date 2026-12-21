@@ -37,6 +37,7 @@ import {
   updateClients,
 } from "../../../packages/harness/src/clients/update.ts";
 import { newMark } from "../../../packages/harness/src/marked.ts";
+import { readRecord } from "../../../packages/harness/src/installed.ts";
 import { exclusiveInstallLock } from "../../../packages/harness/src/shared/gc-lock.ts";
 import { now } from "../../../packages/harness/src/time.ts";
 import { skipsIsolation } from "./isolated-host.ts";
@@ -319,10 +320,14 @@ describe.skipIf(skipsIsolation("client-hardening"))(
         expect(agyRep?.refused?.check).toBe("verify");
       }
 
-      // 4. Persistence failure when saving state.json after switch must propagate
+      // 4. Persistence failure when saving state.json AFTER readClientState & switch must propagate and roll back installation.json
       publishAgy("1.6.9");
-      rmSync(statePath(home), { force: true });
-      mkdirSync(statePath(home), { recursive: true, mode: 0o700 });
+      const orig169 = routes.get("/agy/1.6.9.tar.gz");
+      routes.set("/agy/1.6.9.tar.gz", (req, res) => {
+        rmSync(statePath(home), { force: true });
+        mkdirSync(statePath(home), { recursive: true, mode: 0o700 });
+        orig169?.(req, res);
+      });
       const failSave = await updateClients({
         home,
         place,
@@ -333,6 +338,14 @@ describe.skipIf(skipsIsolation("client-hardening"))(
       });
       expect(failSave.ok).toBe(false);
       rmSync(statePath(home), { recursive: true, force: true });
+      const recAfterFailSave = readRecord(recPath, place.caller);
+      expect(recAfterFailSave.ok).toBe(true);
+      if (recAfterFailSave.ok) {
+        const agyAfterFail = recAfterFailSave.value.tools.find(
+          (t) => t.id === "antigravity",
+        );
+        expect(agyAfterFail?.clientVersion).toBe("1.6.2");
+      }
 
       // 5. Concurrent exclusiveInstallLock contention refuses switchInstallationTool cleanly
       const lockRoot = join(scratch, "install-lock-contention");
