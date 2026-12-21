@@ -32,7 +32,9 @@ import {
   switchInstallationTool,
   validateClientState,
   verifyExecutableLayout,
+  type WriteClientStateResult,
   writeClientState,
+  writeClientStateDetailed,
 } from "./state.ts";
 import {
   type AttemptClientVersion,
@@ -202,15 +204,21 @@ async function recordFailedCandidate(
   });
 }
 
-/** Restores `previous` after a failed `state.json` write only if `installation.json` still matches `switchedRevision`. */
+/** Restores `previous` after a pre-publication `state.json` write failure only if `installation.json` still matches `switchedRevision` and on-disk state was not published. */
 async function revertFailedStateWrite(
-  options: Pick<UpdateClientsOptions, "place" | "installLockRoot">,
+  options: Pick<UpdateClientsOptions, "home" | "place" | "installLockRoot">,
   toolId: ToolId,
   previous: KeptVersion | undefined,
+  nextActiveDir: string,
   switchedRevision: string,
-  saved: Extract<Outcome<void>, { ok: false }>,
+  saved: Extract<WriteClientStateResult, { ok: false }>,
 ): Promise<Extract<Outcome<never>, { ok: false }>> {
-  if (previous === undefined) return saved;
+  const onDisk = readClientState(options.home);
+  const alreadyPublished =
+    saved.published ||
+    (onDisk.ok && onDisk.value.tools[toolId]?.active?.dir === nextActiveDir);
+  if (alreadyPublished) return refuse(saved.code, saved.reason);
+  if (previous === undefined) return refuse(saved.code, saved.reason);
   const reverted = await switchInstallationTool(
     options.place,
     toolId,
@@ -227,7 +235,7 @@ async function revertFailedStateWrite(
       installLockRoot: options.installLockRoot,
     },
   );
-  if (reverted.ok) return saved;
+  if (reverted.ok) return refuse(saved.code, saved.reason);
   return refuse(
     saved.code,
     `${saved.reason}; rollback left newer installation untouched (${reverted.reason})`,
@@ -309,12 +317,13 @@ async function commitVerifiedCandidate(
       nextState: state,
     });
   }
-  const saved = writeClientState(options.home, nextState);
+  const saved = writeClientStateDetailed(options.home, nextState);
   if (!saved.ok) {
     return revertFailedStateWrite(
       options,
       toolId,
       previous,
+      nextActive.dir,
       installationRevision(switched.value.updated),
       saved,
     );

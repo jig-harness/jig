@@ -74,8 +74,8 @@ function syncDir(dir: string): void {
   }
 }
 
-/** Atomically writes UTF-8 text to `target` with fsync of file and parent directory. */
-function writeAtomic(target: string, body: string, mode = 0o600): void {
+/** Atomically writes UTF-8 text to `target` with fsync of file and parent directory. Returns any post-rename `syncDir` error instead of throwing after publication. */
+function writeAtomic(target: string, body: string, mode = 0o600): unknown {
   const parent = dirname(target);
   mkdirSync(parent, { recursive: true, mode: 0o700 });
   const temp = join(parent, `${STAGING_PREFIX}write-${process.pid}`);
@@ -88,9 +88,14 @@ function writeAtomic(target: string, body: string, mode = 0o600): void {
       closeSync(fd);
     }
     renameSync(temp, target);
-    syncDir(parent);
   } finally {
     rmSync(temp, { force: true });
+  }
+  try {
+    syncDir(parent);
+    return undefined;
+  } catch (error) {
+    return error;
   }
 }
 
@@ -138,22 +143,61 @@ export function validateClientState(state: ClientState): Outcome<ClientState> {
       );
 }
 
+export type WriteClientStateResult =
+  | { readonly ok: true; readonly value: void }
+  | {
+      readonly ok: false;
+      readonly code: "internal-defect" | "dependency-unavailable";
+      readonly reason: string;
+      /** True when `renameSync` already published `state.json` and only directory `fsync` failed. */
+      readonly published: boolean;
+    };
+
+/** Atomically persists `<home>/harness/clients/state.json`, reporting whether publication occurred before any failure. */
+export function writeClientStateDetailed(
+  home: string,
+  state: ClientState,
+): WriteClientStateResult {
+  const checked = validateClientState(state);
+  if (!checked.ok)
+    return {
+      ok: false,
+      code: "internal-defect",
+      reason: checked.reason,
+      published: false,
+    };
+  try {
+    const syncError = writeAtomic(
+      statePath(home),
+      `${JSON.stringify(state, null, 2)}\n`,
+      0o600,
+    );
+    if (syncError !== undefined) {
+      return {
+        ok: false,
+        code: "dependency-unavailable",
+        reason: `cannot fsync client state directory after publishing state (${errorName(syncError)})`,
+        published: true,
+      };
+    }
+    return ok(undefined);
+  } catch (error) {
+    return {
+      ok: false,
+      code: "dependency-unavailable",
+      reason: `cannot write client state (${errorName(error)})`,
+      published: false,
+    };
+  }
+}
+
 /** Atomically persists `<home>/harness/clients/state.json`. */
 export function writeClientState(
   home: string,
   state: ClientState,
 ): Outcome<void> {
-  const checked = validateClientState(state);
-  if (!checked.ok) return checked;
-  try {
-    writeAtomic(statePath(home), `${JSON.stringify(state, null, 2)}\n`, 0o600);
-    return ok(undefined);
-  } catch (error) {
-    return refuse(
-      "dependency-unavailable",
-      `cannot write client state (${errorName(error)})`,
-    );
-  }
+  const res = writeClientStateDetailed(home, state);
+  return res.ok ? res : refuse(res.code, res.reason);
 }
 
 /** Reads `metadata.json` beside `program` (or its parent `bin/..`) when present. */
@@ -302,7 +346,16 @@ export async function switchInstallationTool(
       const verified = parseRecord(recordText(candidateRecord));
       if (!verified.ok) return verified;
       try {
-        writeAtomic(place.recordPath, recordText(verified.value), 0o600);
+        const syncError = writeAtomic(
+          place.recordPath,
+          recordText(verified.value),
+          0o600,
+        );
+        if (syncError !== undefined)
+          swallow(
+            syncError,
+            "directory fsync failed after installation.json was already renamed into place",
+          );
         return ok({ previous, updated: verified.value });
       } catch (error) {
         return refuse(
