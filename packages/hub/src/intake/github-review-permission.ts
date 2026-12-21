@@ -1,5 +1,4 @@
 import { object } from "../server/wire.ts";
-import type { GithubRepository } from "./github-reader.ts";
 import type { PageReader } from "./read.ts";
 import { type Json, stableId } from "./values.ts";
 
@@ -19,14 +18,14 @@ function userId(value: unknown): string | undefined {
 
 async function writerId(
   pages: PageReader,
-  { owner, name }: GithubRepository,
+  repositoryId: string,
   login: string,
 ): Promise<string | undefined> {
   const answer = await pages.page(
     {
       operation: PERMISSION_OPERATION,
       query: "",
-      variables: { owner, name, login },
+      variables: { repositoryId, login },
     },
     "background",
   );
@@ -70,9 +69,8 @@ export function createReviewPermissionCache(now: () => number) {
   }
 
   return (
-    repository: GithubRepository,
+    repositoryId: string,
     pages: PageReader,
-    repo: string,
     number: number,
   ): ReviewPermission => {
     let reads = 0;
@@ -87,12 +85,11 @@ export function createReviewPermissionCache(now: () => number) {
         actor?.__typename !== "User" ||
         !id ||
         !login ||
-        generation === undefined ||
-        repo !== `${repository.owner}/${repository.name}`.toLowerCase()
+        generation === undefined
       )
         return undefined;
 
-      const key = `${repository.repositoryId}:${login}`;
+      const key = `${repositoryId}:${login}`;
       const nowMs = now();
       expire(nowMs);
       let entry = entries.get(key);
@@ -104,10 +101,12 @@ export function createReviewPermissionCache(now: () => number) {
           startedAtMs: nowMs,
           expiresAtMs: nowMs + TTL_MS,
           generation,
-          writerId: writerId(pages, repository, login),
+          writerId: writerId(pages, repositoryId, login),
         };
         entries.set(key, entry);
       }
+      // The old authority's result is unusable, and its request still counts
+      // against this repository and login until the interval ends.
       if (entry.generation !== generation || entry.startedAtMs > nowMs)
         return undefined;
       const proven = await entry.writerId;
@@ -120,7 +119,7 @@ export function createReviewPermissionCache(now: () => number) {
       // Start farther along on the next refresh so that expired answers
       // near the start of a busy pull cannot crowd out its other authors.
       startAt(count) {
-        const key = `${repository.repositoryId}:${number}`;
+        const key = `${repositoryId}:${number}`;
         const offset = cursors.get(key) ?? 0;
         cursors.delete(key);
         if (count <= MAX_READS_PER_PULL) return 0;

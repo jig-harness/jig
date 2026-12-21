@@ -54,7 +54,15 @@ function restPath({
   operation,
   variables,
 }: Pick<Parameters<SourceTransport>[0], "operation" | "variables">) {
-  const { owner, name, login, base, head } = variables;
+  const { owner, name, repositoryId, login, base, head } = variables;
+  // Use GitHub's numeric route so a name change cannot retarget the lookup.
+  if (operation === PERMISSION_OPERATION)
+    return typeof repositoryId === "string" &&
+      /^[1-9]\d{0,127}$/.test(repositoryId) &&
+      typeof login === "string" &&
+      GITHUB_LOGIN.test(login)
+      ? `/repositories/${repositoryId}/collaborators/${login}/permission`
+      : undefined;
   if (
     typeof owner !== "string" ||
     typeof name !== "string" ||
@@ -65,10 +73,6 @@ function restPath({
   )
     return undefined;
   const repo = `/repos/${owner}/${name}`;
-  if (operation === PERMISSION_OPERATION)
-    return typeof login === "string" && GITHUB_LOGIN.test(login)
-      ? `${repo}/collaborators/${login}/permission`
-      : undefined;
   if (
     typeof base !== "string" ||
     typeof head !== "string" ||

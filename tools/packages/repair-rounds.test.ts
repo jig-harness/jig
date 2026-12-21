@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { chromium } from "playwright-core";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { readHub, until } from "./hub-sources-fixture.ts";
+import { REPO_ID } from "./hub-intake-fixture.ts";
 import { type FirstRun, REPO } from "./first-run-fixture.ts";
 import {
   agentEvent,
@@ -300,7 +301,7 @@ test.skipIf(isSkipped)(
       });
 
       apis.state.rest = (path) =>
-        path === `repos/${REPO}/collaborators/reviewer/permission`
+        path === `repositories/${REPO_ID}/collaborators/reviewer/permission`
           ? Response.json({
               permission: "write",
               user: { type: "User", login: "reviewer", id: 42 },

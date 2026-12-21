@@ -33,6 +33,7 @@ function fixture() {
   const budget = createGithubBudget(clock.wallMs);
   const paths: string[] = [];
   const queries: string[] = [];
+  let generation = 1;
   const admissions: {
     budgetKey: string | undefined;
     priority: boolean | undefined;
@@ -102,7 +103,9 @@ function fixture() {
     budgetFor: (id, priority) => (priority ? "reserve" : `repo-${id}`),
     requestId: uniqueRequestId,
     tracksReadiness: () => true,
-    scope: { check: async () => ({ kind: "served", authorityGeneration: 1 }) },
+    scope: {
+      check: async () => ({ kind: "served", authorityGeneration: generation }),
+    },
   });
   return {
     clock,
@@ -110,6 +113,9 @@ function fixture() {
     paths,
     queries,
     admissions,
+    rebind: () => {
+      generation++;
+    },
     threads: (next: typeof threads) => {
       threads = next;
     },
@@ -159,7 +165,7 @@ test.each([
   ]);
   expect(run.queries[0]).toContain("reviewActor: author");
   expect(run.paths).toEqual([
-    `/repos/Example-Owner/Sample/collaborators/${login}/permission`,
+    `/repositories/${REPOSITORY.repositoryId}/collaborators/${login}/permission`,
   ]);
   expect(run.admissions).toEqual([
     { budgetKey: `repo-${REPOSITORY.repositoryId}`, priority: false },
@@ -277,6 +283,30 @@ test("reuses one lookup across concurrent reads and threads, with its original e
   expect(run.paths).toHaveLength(3);
 });
 
+test("the permission read addresses the verified repository ID even if its name was reused", async () => {
+  const run = fixture();
+  run.reply((path) =>
+    path.startsWith("/repos/") ? permission("write") : permission("none"),
+  );
+  const evidence = await run.read();
+  expect(evidence.reviewPermissionPoints).toBeUndefined();
+  expect(evidence.reviewPermissionSkipped).toBe(true);
+  expect(run.paths).toEqual([
+    `/repositories/${REPOSITORY.repositoryId}/collaborators/writer/permission`,
+  ]);
+});
+
+test("a new authority generation cannot borrow a cached grant or bypass the read interval", async () => {
+  const run = fixture();
+  expect((await run.read()).reviewPermissionPoints).toHaveLength(1);
+  run.rebind();
+  expect((await run.read()).reviewPermissionPoints).toBeUndefined();
+  expect(run.paths).toHaveLength(1);
+  await run.clock.advance(120_000);
+  expect((await run.read()).reviewPermissionPoints).toHaveLength(1);
+  expect(run.paths).toHaveLength(2);
+});
+
 test("looks up only newest comments of open threads, and bounds the cost of 100 distinct strangers", async () => {
   const run = fixture();
   run.reply(() => permission("none"));
@@ -352,8 +382,8 @@ test("the per-pull bound still reaches a writer behind previously checked strang
     ...Array.from(
       { length: 8 },
       (_, i) =>
-        `/repos/Example-Owner/Sample/collaborators/outside-${i}/permission`,
+        `/repositories/${REPOSITORY.repositoryId}/collaborators/outside-${i}/permission`,
     ),
-    "/repos/Example-Owner/Sample/collaborators/writer/permission",
+    `/repositories/${REPOSITORY.repositoryId}/collaborators/writer/permission`,
   ]);
 });

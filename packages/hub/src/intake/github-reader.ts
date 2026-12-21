@@ -521,9 +521,8 @@ async function finishPull(
   const readiness = answer.value.pullReadiness;
   if (!readiness?.points || found.item.state !== "OPEN") return answer;
   const permission = session.permissions(
-    session.repository,
+    session.repository.repositoryId,
     session.pages,
-    found.repo,
     number,
   );
   const evidence = await reviewEvidence(read.threads.nodes, permission);
