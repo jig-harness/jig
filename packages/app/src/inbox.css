@@ -1,0 +1,11 @@
+.inbox-stage[data-stage="Needs check"] {
+  color: var(--error);
+}
+.inbox-stage[data-stage="Ready"] {
+  color: var(--accent);
+}
+.inbox-guidance {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.55;
+}

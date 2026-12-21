@@ -528,9 +528,13 @@ test("the signed escalation preserves exclusivity at the pending Inbox projectio
     status: 200,
     payload: {
       rows: expect.arrayContaining([expect.objectContaining({ workId: WORK })]),
-      // The Inbox projection is owed in #3797. The independent contract
-      // case separately requires this item, using the ID from the reply.
-      inbox: [],
+      inbox: [
+        expect.objectContaining({
+          inboxId: escalated.inboxItemId,
+          workId: WORK,
+          category: "escalated-effect",
+        }),
+      ],
     },
   });
 });

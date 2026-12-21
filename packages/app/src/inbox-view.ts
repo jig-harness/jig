@@ -1,5 +1,7 @@
-// Scope: the Inbox. Questions a person owes an answer stay apart from answers
-// sent from this page and from items that are settled at their source.
+// Scope: the Inbox. Items waiting for a person appear in priority order
+// (escalated writes, publications waiting for approval, handed-off rounds and
+// follow-ups, merge-ready pull requests, then remaining items), apart from
+// structured questions and answers sent from this page.
 import type {
   ViewerDecision,
   ViewerInboxItem,
@@ -12,9 +14,12 @@ import {
   type Entry,
   entryRow,
   evidence,
+  guidanceOf,
+  inboxRank,
   optionField,
   type Origin,
   originOf,
+  stageOf,
   stageText,
   titleOf,
 } from "./inbox-card.ts";
@@ -29,22 +34,32 @@ import { hostText } from "./work-detail.ts";
 
 const PENDING =
   "Waiting for the station to report what it did. This shows only that GitHub has the answer.";
+const UNCOVERED_QUESTIONS =
+  "Not covered yet. This Hub does not collect agent questions yet, so open questions are not shown here.";
+const PARTIAL_EMPTY = "Unknown while source coverage is partial.";
 
 type Group = {
+  readonly id: "answers" | "actions" | "outcomes";
   readonly title: string;
   readonly sign: IconName;
   readonly entries: readonly Entry[];
   /** What the group says when it has nothing, if it stands even then. */
   readonly empty?: string;
-  /** Whether the Hub reports such items, so that none of them means zero. */
+  /** Whether the Hub reports such items completely, so none means zero. */
   readonly known?: boolean;
 };
 
-/** Work that waits for a decision while the Hub sends no question for it. */
+/** Work that waits for a decision while the Hub sends no Inbox item covering
+ * that wait (approvals and handed-off rounds are covered by their Inbox items). */
 export function unasked(view: LiveState["view"]): ViewerRowUpdate[] {
   const known = new Set(
     [...(view?.inbox.values() ?? [])]
-      .filter(({ category }) => category === "needs-decision")
+      .filter(
+        ({ category }) =>
+          category === "needs-decision" ||
+          category === "review-ready" ||
+          category === "budget-exhausted",
+      )
       .map(({ workId }) => workId),
   );
   return [...(view?.rows.values() ?? [])].filter(
@@ -90,6 +105,21 @@ function unaskedLine(waiting: readonly ViewerRowUpdate[]): HTMLElement[] {
   ];
 }
 
+function byUrgency(a: ViewerInboxItem, b: ViewerInboxItem): number {
+  return (
+    inboxRank(a) - inboxRank(b) ||
+    a.createdAtMs - b.createdAtMs ||
+    (a.inboxId < b.inboxId ? -1 : a.inboxId > b.inboxId ? 1 : 0)
+  );
+}
+
+function byTime(a: ViewerInboxItem, b: ViewerInboxItem): number {
+  return (
+    a.createdAtMs - b.createdAtMs ||
+    (a.inboxId < b.inboxId ? -1 : a.inboxId > b.inboxId ? 1 : 0)
+  );
+}
+
 export class InboxView {
   readonly root = h("section", "list-column inbox-list");
   readonly detail = h("aside", "work-detail");
@@ -97,14 +127,14 @@ export class InboxView {
   readonly #send: SendPanel;
   #state: LiveState;
   #item: ViewerInboxItem | undefined;
-  /** The question that stands open without a choice, kept while it is here so
-   * that an answer's receipt is not replaced by the next question. */
+  /** The item that stands open without a choice, kept while it is here so
+   * that an answer's receipt is not replaced by the next item. */
   #first: string | undefined;
-  /** The Hub has sent a question. One that sends none at all leaves the Inbox
-   * as empty as one without an open question. */
+  /** The Hub has sent a framed question. One that sends none at all does not
+   * cover structured questions yet. */
   #asks = false;
   readonly #top = h("div", "detail-top");
-  readonly #back = link("← All decisions", relayHref("inbox"), "detail-back");
+  readonly #back = link("← Inbox", relayHref("inbox"), "detail-back");
   readonly #stage = h("span", "");
   readonly #origin = h("div", "inbox-origin");
   #optionId: string | undefined;
@@ -117,7 +147,7 @@ export class InboxView {
     this.#send = new SendPanel(writes);
     this.root.tabIndex = -1;
     this.detail.tabIndex = -1;
-    this.detail.setAttribute("aria-label", "Question");
+    this.detail.setAttribute("aria-label", "Inbox item");
     this.#back.dataset.focus = "close-detail";
   }
 
@@ -127,13 +157,11 @@ export class InboxView {
     opensFirst = false,
   ): void {
     this.#state = state;
-    const cards = [...(state.view?.inbox.values() ?? [])].sort(
-      (a, b) => a.createdAtMs - b.createdAtMs,
-    );
-    this.#asks ||= cards.some(({ category }) => category === "needs-decision");
-    const open = cards
+    const all = [...(state.view?.inbox.values() ?? [])];
+    this.#asks ||= all.some(({ category }) => category === "needs-decision");
+    const open = all
       .filter((item) => !this.#writes.answered(item))
-      .map((item): Entry => ({ item, stage: "Open" }));
+      .map((item): Entry => ({ item, stage: stageOf(item) }));
     // A question asked again or reworded takes its card back from the old answer.
     const asked = new Set(open.map(({ item }) => item.inboxId));
     const outcomes = this.#writes
@@ -145,34 +173,58 @@ export class InboxView {
           stage: outcome.state === "sent" ? "Answered" : "Outcome unknown",
         }),
       );
-    const decision = ({ item }: Entry) => item.category === "needs-decision";
-    const questions = open.filter(decision);
-    const actions = open.filter((entry) => !decision(entry));
-    const entries = [...outcomes, ...questions, ...actions];
+    const isDecision = ({ item }: Entry) => item.category === "needs-decision";
+    const questions = open
+      .filter(isDecision)
+      .sort((a, b) => byTime(a.item, b.item));
+    const actions = open
+      .filter((entry) => !isDecision(entry))
+      .sort((a, b) => byUrgency(a.item, b.item));
+    const degraded = (state.view?.health.degradedSources.length ?? 0) > 0;
+    const actionsFirst = actions.length > 0 && questions.length === 0;
+    const entries = actionsFirst
+      ? [...actions, ...questions, ...outcomes]
+      : [...outcomes, ...questions, ...actions];
     const find = (inboxId: string | undefined) =>
       entries.find(({ item }) => item.inboxId === inboxId);
     if (!find(this.#first))
-      this.#first = (questions[0] ?? actions[0])?.item.inboxId;
+      this.#first = (
+        actionsFirst
+          ? (actions[0] ?? questions[0])
+          : (questions[0] ?? actions[0])
+      )?.item.inboxId;
     const shown = selected ?? (opensFirst ? this.#first : undefined);
+    const answersGroup: Group = {
+      id: "answers",
+      title: "Needs your answer",
+      sign: "question",
+      entries: questions,
+      known: this.#asks && !degraded,
+      empty: degraded
+        ? PARTIAL_EMPTY
+        : this.#asks
+          ? "No open requests in this view."
+          : UNCOVERED_QUESTIONS,
+    };
+    const actionsGroup: Group = {
+      id: "actions",
+      title: "Needs your action",
+      sign: "warning",
+      entries: actions,
+      known: !degraded,
+      ...(actions.length === 0 && degraded ? { empty: PARTIAL_EMPTY } : {}),
+    };
+    const outcomesGroup: Group = {
+      id: "outcomes",
+      title: "Recent outcomes",
+      sign: "clock",
+      entries: outcomes,
+      empty: "Answers you send from this page appear here.",
+    };
     this.#renderList(
-      [
-        {
-          title: "Needs your answer",
-          sign: "question",
-          entries: questions,
-          known: this.#asks,
-          empty: this.#asks
-            ? "No open requests in this view."
-            : "Unknown. The Hub has sent no question, and does not say whether one is open.",
-        },
-        { title: "Needs your action", sign: "warning", entries: actions },
-        {
-          title: "Recent outcomes",
-          sign: "clock",
-          entries: outcomes,
-          empty: "Answers you send from this page appear here.",
-        },
-      ],
+      actionsFirst
+        ? [actionsGroup, answersGroup, outcomesGroup]
+        : [answersGroup, actionsGroup, outcomesGroup],
       shown,
     );
     this.#renderCard(find(shown), shown, selected !== undefined);
@@ -197,11 +249,19 @@ export class InboxView {
       paint(this.root, [notice("Waiting for the Hub feed.")]);
       return;
     }
-    paint(
-      this.root,
-      groups
+    const degraded = view.health.degradedSources;
+    const warning = degraded.length
+      ? [
+          notice(
+            `Source coverage is partial (${degraded.join(", ")}). Items waiting there may be missing.`,
+          ),
+        ]
+      : [];
+    paint(this.root, [
+      ...warning,
+      ...groups
         .filter(({ entries, empty }) => entries.length || empty)
-        .map(({ title, sign, entries, empty, known = true }, index) =>
+        .map(({ id, title, sign, entries, empty, known = true }) =>
           h(
             "section",
             "",
@@ -223,10 +283,10 @@ export class InboxView {
                   ),
                 )
               : h("p", "muted", empty),
-            ...(index ? [] : unaskedLine(unasked(view))),
+            ...(id === "answers" ? unaskedLine(unasked(view)) : []),
           ),
         ),
-    );
+    ]);
   }
 
   #renderCard(
@@ -255,11 +315,11 @@ export class InboxView {
 
   #card(item: ViewerInboxItem | undefined, reframed: boolean): HTMLElement[] {
     const top = this.#top;
-    if (!item)
-      return [top, notice("This question is no longer in your Inbox.")];
+    if (!item) return [top, notice("This item is no longer in your Inbox.")];
     const title = titleOf(item);
     const why = item.decision?.framing.call.why;
-    const read = answerable(item);
+    const isDecision = item.category === "needs-decision";
+    const read = isDecision ? answerable(item) : undefined;
     return [
       top,
       h("div", "inbox-line", cardHead(item), this.#stage),
@@ -271,21 +331,27 @@ export class InboxView {
           text && text !== title ? [prose(text, "muted")] : [],
         ),
       ),
-      ...(reframed ? [notice("The question changed. Choose again.")] : []),
+      ...(reframed && isDecision
+        ? [notice("The question changed. Choose again.")]
+        : []),
       this.#origin,
       evidence(item),
-      ...("fault" in read
-        ? [notice(read.fault)]
-        : [
-            this.#form(read.decision),
-            this.#send.root,
-            h(
-              "p",
-              "muted inbox-note",
-              icon("checked", 16),
-              "You answer as yourself. Nothing is sent until you confirm it.",
-            ),
-          ]),
+      ...(!isDecision
+        ? [h("p", "muted inbox-guidance", guidanceOf(item))]
+        : read && "fault" in read
+          ? [notice(read.fault)]
+          : read
+            ? [
+                this.#form(read.decision),
+                this.#send.root,
+                h(
+                  "p",
+                  "muted inbox-note",
+                  icon("checked", 16),
+                  "You answer as yourself. Nothing is sent until you confirm it.",
+                ),
+              ]
+            : []),
     ];
   }
 

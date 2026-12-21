@@ -7,6 +7,7 @@ import type {
   ViewerBatchReply,
   ViewerChangesRequest,
   ViewerHealthSummary,
+  ViewerInboxItem,
   ViewerRowUpdate,
   ViewerSnapshotReply,
   ViewerSnapshotRequest,
@@ -43,6 +44,12 @@ import {
   MAX_FEED_REPLY_BYTES,
   MAX_REPO_ICONS_BYTES,
 } from "./icon-budget.ts";
+import {
+  createInboxItems,
+  inboxItemHash,
+  inboxStampOf,
+  type InboxStorage,
+} from "./inbox-items.ts";
 import { type BoundRepository, workRows } from "./work-rows.ts";
 
 type View = ViewerSnapshotRequest["payload"]["views"][number];
@@ -72,7 +79,8 @@ export interface RecoveredFeedOptions {
     | "enrollments"
     | "evaluatedCapacityWaits"
   > &
-    FleetOptions["storage"];
+    FleetOptions["storage"] &
+    InboxStorage;
   readonly repositories: readonly BoundRepository[];
   /** A secret of this Hub instance for nothing but these cursors. */
   readonly cursorKey: Uint8Array;
@@ -98,7 +106,10 @@ export interface RecoveredFeedOptions {
 const healthStampOf = (health: ViewerHealthSummary) =>
   createHash("sha256").update(JSON.stringify(health)).digest("base64url");
 const watchesHealth = (views: readonly View[]) =>
-  views.includes("health") || views.includes("work");
+  views.includes("health") || views.includes("work") || views.includes("inbox");
+const watchesInbox = (views: readonly View[]) => views.includes("inbox");
+/** Maximum distinct inbox states remembered for incremental change diffing. */
+const MAX_SEEN_INBOX = 256;
 
 const PAGE = 50;
 /** Rows one snapshot may have. The Hub refuses more, and never cuts a list. */
@@ -123,6 +134,7 @@ interface FeedCursor {
   readonly streamSeq: number;
   readonly healthStamp?: string;
   readonly iconDigest?: string | undefined;
+  readonly inboxStamp?: string | undefined;
 }
 
 interface PageCursor {
@@ -179,8 +191,16 @@ export function createRecoveredFeed({
   repoIcons,
 }: RecoveredFeedOptions) {
   const { visible, rowOf } = workRows({ storage, repositories });
+  const inboxSource = createInboxItems({ storage, repositories });
   const cursors = viewerCursors(cursorKey);
   const held = new Map<string, HeldBatch>();
+  const seenInbox = new Map<
+    string,
+    {
+      readonly items: readonly ViewerInboxItem[];
+      readonly hashes: ReadonlyMap<string, string>;
+    }
+  >();
   const fleet = createHostCapacity({
     storage,
     repositories,
@@ -188,6 +208,28 @@ export function createRecoveredFeed({
     recoveryEpoch,
     now,
   });
+
+  function rememberInbox(stamp: string, items: readonly ViewerInboxItem[]) {
+    if (seenInbox.has(stamp)) return;
+    if (seenInbox.size >= MAX_SEEN_INBOX) {
+      const oldest = seenInbox.keys().next().value;
+      if (oldest !== undefined) seenInbox.delete(oldest);
+    }
+    seenInbox.set(stamp, {
+      items,
+      hashes: new Map(items.map((item) => [item.inboxId, inboxItemHash(item)])),
+    });
+  }
+
+  function inboxFor(
+    access: ViewerAccess,
+    query: Query,
+    nowMs: number,
+  ): readonly ViewerInboxItem[] {
+    return watchesInbox(query.views)
+      ? inboxSource.items(access, within(access, query), nowMs)
+      : [];
+  }
 
   const ownerOf = (access: ViewerAccess) => cursorOwner(access, recoveryEpoch);
 
@@ -239,7 +281,8 @@ export function createRecoveredFeed({
     return Object.keys(bounded).length > 0 ? bounded : undefined;
   }
 
-  function health(access: ViewerAccess, views: readonly View[]) {
+  function health(access: ViewerAccess, query: Query) {
+    const { views } = query;
     const summary: ViewerHealthSummary = {
       quarantineActive: false,
       activeHosts: 0,
@@ -259,7 +302,17 @@ export function createRecoveredFeed({
           now(),
         ),
       );
-    if (!canSeeHealth(access, views)) return summary;
+    if (!canSeeHealth(access, views)) {
+      if (
+        watchesInbox(views) &&
+        access.capabilities.includes("health.read") &&
+        sourceHealth
+      ) {
+        const { degradedSources } = sourceHealth(within(access, query));
+        return { ...summary, degradedSources };
+      }
+      return summary;
+    }
     const repositoryIds = visible(access);
     const sourceBudgetWaits = budgetHealth?.(repositoryIds);
     return {
@@ -282,9 +335,15 @@ export function createRecoveredFeed({
   function build(access: ViewerAccess, query: Query) {
     const nowMs = now();
     const position = storage.feedPosition(nowMs);
+    const inbox = inboxFor(access, query, nowMs);
+    const inboxStamp = watchesInbox(query.views)
+      ? inboxStampOf(inbox)
+      : undefined;
+    if (inboxStamp !== undefined) rememberInbox(inboxStamp, inbox);
+    const stamp = inboxStamp !== undefined ? { inboxStamp } : {};
     // Health and the Inbox have no rows, and Health is asked for often.
     if (!query.views.some((view) => view === "work" || view === "merge"))
-      return { position, rows: [] };
+      return { position, rows: [], ...stamp };
     const found = storage.openWorkItems(within(access, query), MAX_ROWS);
     if (found.total > MAX_ROWS) return undefined;
     const rows = found.items
@@ -296,7 +355,7 @@ export function createRecoveredFeed({
         workId: row.workId,
         body: JSON.stringify(row),
       }));
-    return { position, rows };
+    return { position, rows, ...stamp };
   }
 
   function page(
@@ -308,6 +367,7 @@ export function createRecoveredFeed({
       readonly rows: readonly SnapshotRow[];
       readonly total: number;
       readonly position: FeedPosition;
+      readonly inboxStamp?: string;
     },
     includeIcons: boolean,
     allowIcons: boolean,
@@ -316,8 +376,22 @@ export function createRecoveredFeed({
     const rows = found.rows.slice(0, limit);
     const last = rows.at(-1);
     const hasMore = found.rows.length > limit;
-    const summary = health(access, query.views);
+    const summary = health(access, query);
     const availableIcons = iconsOf(access, query, allowIcons);
+    let inboxStamp = found.inboxStamp;
+    let inbox: readonly ViewerInboxItem[] = [];
+    if (watchesInbox(query.views)) {
+      const remembered =
+        inboxStamp === undefined ? undefined : seenInbox.get(inboxStamp);
+      if (remembered) {
+        inbox = includeIcons ? remembered.items : [];
+      } else {
+        const fresh = inboxFor(access, query, found.position.atMs);
+        inboxStamp = inboxStampOf(fresh);
+        rememberInbox(inboxStamp, fresh);
+        inbox = includeIcons ? fresh : [];
+      }
+    }
     const base = {
       page: {
         limit,
@@ -336,7 +410,7 @@ export function createRecoveredFeed({
       },
       streamSeq: watermark,
       rows: rows.map(({ body }) => storedRow(body)),
-      inbox: [],
+      inbox: [...inbox],
       health: summary,
     };
     const delivered =
@@ -356,6 +430,7 @@ export function createRecoveredFeed({
         streamSeq: watermark,
         healthStamp: healthStampOf(summary),
         iconDigest: iconsDigest(cursorIcons),
+        ...(inboxStamp !== undefined ? { inboxStamp } : {}),
       }),
       ...base,
       ...(shownIcons ? { repoIcons: shownIcons } : {}),
@@ -443,7 +518,7 @@ export function createRecoveredFeed({
     }
     const built = build(access, query);
     if (!built) return tooMany();
-    const { rows, position } = built;
+    const { rows, position, inboxStamp } = built;
     return rows.length > limit
       ? undefined
       : page(
@@ -455,6 +530,7 @@ export function createRecoveredFeed({
             rows,
             position,
             total: rows.length,
+            ...(inboxStamp !== undefined ? { inboxStamp } : {}),
           },
           true,
           allowIcons,
@@ -498,12 +574,19 @@ export function createRecoveredFeed({
     cursorAt: (streamSeq: number) => string,
     healthDelta: ViewerHealthSummary | undefined,
     repoIconsDelta: Readonly<Record<string, string>> | undefined,
+    inboxUpdates: readonly ViewerInboxItem[],
+    inboxRemovals: readonly string[],
   ): readonly Batch[] {
     const rowParts = Math.max(1, Math.ceil(deltas.length / MAX_DELTAS));
     const slices = Array.from({ length: rowParts }, (_, index) =>
       deltas.slice(index * MAX_DELTAS, (index + 1) * MAX_DELTAS),
     );
     const firstPart = slices[0] ?? [];
+    const hasInbox = inboxUpdates.length > 0 || inboxRemovals.length > 0;
+    const inboxFields = {
+      ...(inboxUpdates.length ? { inboxUpdates: [...inboxUpdates] } : {}),
+      ...(inboxRemovals.length ? { inboxRemovals: [...inboxRemovals] } : {}),
+    };
     const firstRowsBytes = jsonBytes({
       updates: firstPart.flatMap((delta) =>
         "row" in delta ? [delta.row] : [],
@@ -513,15 +596,23 @@ export function createRecoveredFeed({
       ),
       ...(healthDelta ? { healthDelta } : {}),
     });
+    const separateInbox =
+      hasInbox &&
+      firstPart.length > 0 &&
+      firstRowsBytes + jsonBytes(inboxFields) + 64 > MAX_FEED_REPLY_BYTES;
+    const inboxBytesOnFirst = separateInbox ? 0 : jsonBytes(inboxFields);
     const separateIcons =
       repoIconsDelta !== undefined &&
-      firstPart.length > 0 &&
-      firstRowsBytes + jsonBytes(repoIconsDelta) + 64 > MAX_FEED_REPLY_BYTES;
-    const total = rowParts + (separateIcons ? 1 : 0);
+      (firstPart.length > 0 || (hasInbox && !separateInbox)) &&
+      firstRowsBytes + inboxBytesOnFirst + jsonBytes(repoIconsDelta) + 64 >
+        MAX_FEED_REPLY_BYTES;
+    const inboxPartIndex = separateInbox ? rowParts : 0;
+    const total = rowParts + (separateInbox ? 1 : 0) + (separateIcons ? 1 : 0);
     const batchId = crypto.randomUUID().replaceAll("-", "");
     return Array.from({ length: total }, (_, index) => {
       const part = slices[index] ?? [];
       const seq = streamSeq + index;
+      const attachInbox = hasInbox && index === inboxPartIndex;
       const attachIcons =
         repoIconsDelta !== undefined &&
         (separateIcons ? index === total - 1 : index === 0);
@@ -532,6 +623,7 @@ export function createRecoveredFeed({
           : {}),
         streamSeq: seq,
         ...(index === 0 && healthDelta ? { healthDelta } : {}),
+        ...(attachInbox ? inboxFields : {}),
         ...(attachIcons ? { repoIcons: repoIconsDelta } : {}),
         updates: part.flatMap((delta) => ("row" in delta ? [delta.row] : [])),
         removals: part.flatMap((delta) =>
@@ -595,6 +687,37 @@ export function createRecoveredFeed({
       : { nowMs, position: changes.position, deltas };
   }
 
+  function inboxDiff(
+    cursor: FeedCursor,
+    access: ViewerAccess,
+    nowMs: number,
+  ):
+    | {
+        readonly inboxStamp: string | undefined;
+        readonly updates: readonly ViewerInboxItem[];
+        readonly removals: readonly string[];
+      }
+    | undefined {
+    if (!watchesInbox(cursor.query.views))
+      return { inboxStamp: undefined, updates: [], removals: [] };
+    const current = inboxFor(access, cursor.query, nowMs);
+    const nextStamp = inboxStampOf(current);
+    if (nextStamp === cursor.inboxStamp)
+      return { inboxStamp: nextStamp, updates: [], removals: [] };
+    const prior =
+      cursor.inboxStamp === undefined
+        ? undefined
+        : seenInbox.get(cursor.inboxStamp)?.hashes;
+    if (!prior) return undefined;
+    const currentIds = new Set(current.map(({ inboxId }) => inboxId));
+    const updates = current.filter(
+      (item) => prior.get(item.inboxId) !== inboxItemHash(item),
+    );
+    const removals = [...prior.keys()].filter((id) => !currentIds.has(id));
+    rememberInbox(nextStamp, current);
+    return { inboxStamp: nextStamp, updates, removals };
+  }
+
   function changesFrom(
     cursor: FeedCursor,
     sent: string,
@@ -605,7 +728,9 @@ export function createRecoveredFeed({
     const found = read(query, cursor.position, access);
     if (!found) return reset("cursor-expired", streamSeq);
     const { nowMs, position, deltas } = found;
-    const summary = health(access, query.views);
+    const inbox = inboxDiff(cursor, access, nowMs);
+    if (!inbox) return reset("cursor-expired", streamSeq);
+    const summary = health(access, query);
     const healthStamp = healthStampOf(summary);
     const healthDelta =
       watchesHealth(query.views) && healthStamp !== cursor.healthStamp
@@ -623,8 +748,17 @@ export function createRecoveredFeed({
         streamSeq: seq,
         healthStamp,
         iconDigest: nextIconDigest,
+        ...(inbox.inboxStamp !== undefined
+          ? { inboxStamp: inbox.inboxStamp }
+          : {}),
       });
-    if (!deltas.length && !healthDelta && repoIconsDelta === undefined)
+    if (
+      !deltas.length &&
+      !healthDelta &&
+      repoIconsDelta === undefined &&
+      !inbox.updates.length &&
+      !inbox.removals.length
+    )
       return {
         cursor: cursorAt(streamSeq),
         streamSeq,
@@ -637,6 +771,8 @@ export function createRecoveredFeed({
       cursorAt,
       healthDelta,
       repoIconsDelta,
+      inbox.updates,
+      inbox.removals,
     );
     if (parts.length > 1)
       hold(
@@ -716,7 +852,13 @@ export function createRecoveredFeed({
         return undefined;
       if (
         watchesHealth(cursor.query.views) &&
-        cursor.healthStamp !== healthStampOf(health(access, cursor.query.views))
+        cursor.healthStamp !== healthStampOf(health(access, cursor.query))
+      )
+        return undefined;
+      if (
+        watchesInbox(cursor.query.views) &&
+        cursor.inboxStamp !==
+          inboxStampOf(inboxFor(access, cursor.query, now()))
       )
         return undefined;
       if (

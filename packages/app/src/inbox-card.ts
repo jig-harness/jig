@@ -1,4 +1,4 @@
-// Scope: how one question of the Inbox is drawn, in its list and opened. What
+// Scope: how one item of the Inbox is drawn, in its list and opened. What
 // is chosen and sent is inbox-view.ts.
 import type {
   ViewerDecision,
@@ -13,9 +13,16 @@ import { recordLinks } from "./record-presentation.ts";
 import { type RepoIcons, repoName } from "./repo.ts";
 import { relayHref } from "./routes.ts";
 
-export type Stage = "Open" | "Answered" | "Outcome unknown";
+export type Stage =
+  | "Open"
+  | "Answered"
+  | "Outcome unknown"
+  | "Needs check"
+  | "Waiting"
+  | "Handed off"
+  | "Ready";
 export type Entry = { readonly item: ViewerInboxItem; readonly stage: Stage };
-/** The record a question is about, as far as this viewer sees it. */
+/** The record an Inbox item is about, as far as this viewer sees it. */
 export type Origin = {
   readonly row: ViewerRowUpdate | undefined;
   readonly host: string | undefined;
@@ -23,12 +30,76 @@ export type Origin = {
 };
 type Option = ViewerDecision["framing"]["call"]["options"][number];
 
+/** Urgency order for Inbox action items: escalated writes, waiting
+ * publications, handed-off rounds/follow-ups, merge-ready, then the rest. */
+export function inboxRank({ category, inboxId }: ViewerInboxItem): number {
+  switch (category) {
+    case "escalated-effect":
+      return 0;
+    case "review-ready":
+      return 1;
+    case "budget-exhausted":
+      return inboxId.startsWith("round:") || inboxId.startsWith("followup:")
+        ? 2
+        : 4;
+    case "merge-ready":
+      return 3;
+    case "needs-decision":
+      return 5;
+  }
+}
+
+export function stageOf({ category }: ViewerInboxItem): Stage {
+  switch (category) {
+    case "escalated-effect":
+      return "Needs check";
+    case "review-ready":
+      return "Waiting";
+    case "budget-exhausted":
+      return "Handed off";
+    case "merge-ready":
+      return "Ready";
+    case "needs-decision":
+      return "Open";
+  }
+}
+
 export function titleOf({ decision, summary }: ViewerInboxItem): string {
   return decision?.framing.call.question ?? summary;
 }
 
-function kindOf({ decision, category }: ViewerInboxItem): string {
-  return words(decision?.framing.class ?? category);
+function kindOf({ decision, category, inboxId }: ViewerInboxItem): string {
+  if (category === "needs-decision")
+    return words(decision?.framing.class ?? "Decision");
+  if (category === "escalated-effect")
+    return inboxId.startsWith("merge-escalation:")
+      ? "Unknown merge"
+      : "Unknown write";
+  if (category === "review-ready") return "Needs approval";
+  if (category === "merge-ready") return "Ready to merge";
+  if (inboxId.startsWith("round:")) return "Repair handed off";
+  if (inboxId.startsWith("followup:")) return "Follow-up handed off";
+  return "Attempts spent";
+}
+
+/** Plain-language next step for Inbox items that are not structured questions. */
+export function guidanceOf({ category, inboxId }: ViewerInboxItem): string {
+  switch (category) {
+    case "escalated-effect":
+      return "Jig could not confirm whether this write succeeded. Check the destination on GitHub before resolving it with the Hub’s resolve-effect command.";
+    case "review-ready":
+      return "Open this item in Work to inspect the prepared changes and approve or reject publication.";
+    case "merge-ready":
+      return "Checks and review requirements are met for this commit. Open it in Merge to inspect the diff and merge.";
+    case "budget-exhausted":
+      if (inboxId.startsWith("round:"))
+        return "Automatic repair rounds stopped for this pull request. Open it in Work to inspect the latest rounds and take over.";
+      if (inboxId.startsWith("followup:"))
+        return "Automatic follow-up retries are exhausted. Open it in Work to inspect what failed or grant another retry.";
+      return "No automatic attempts remain for this item. Open it in Work to review what happened or grant a retry.";
+    case "needs-decision":
+      return "Open the source to settle this one.";
+  }
 }
 
 /** The name an answer goes to, then what is asked; one word when they agree. */
@@ -60,6 +131,8 @@ export function entryRow(
   title.append(...proseLine(titleOf(item), { links: false }));
   title.dataset.focus = item.inboxId;
   if (opened) title.setAttribute("aria-current", "true");
+  const ageSuffix =
+    item.category === "needs-decision" ? " since it was asked" : " waiting";
   return h(
     "li",
     `work-row inbox-row${opened ? " selected" : ""}`,
@@ -71,7 +144,7 @@ export function entryRow(
         "span",
         "",
         age(item.createdAtMs, now),
-        h("span", "sr-only", " since it was asked"),
+        h("span", "sr-only", ageSuffix),
       ),
     ),
     h("div", "inbox-line", title, icon("open", 18)),
@@ -83,14 +156,24 @@ export function cardHead(item: ViewerInboxItem): HTMLElement {
   return h("span", "eyebrow", nameOf(item, " / "));
 }
 
-/** Where the question comes from, with a way to it. */
-export function originOf(item: ViewerInboxItem, origin: Origin): HTMLElement[] {
-  const { row } = origin;
-  const open = link("Open work", relayHref("work", item.workId), "open-work");
+function actionLink(item: ViewerInboxItem): HTMLAnchorElement {
+  const [label, section] =
+    item.category === "merge-ready"
+      ? (["Open in Merge", "merge"] as const)
+      : item.category === "review-ready"
+        ? (["Review in Work", "work"] as const)
+        : (["Open work", "work"] as const);
+  const open = link(label, relayHref(section, item.workId), "open-work");
   open.append(icon("arrow", 15));
   open.dataset.focus = "open-work";
+  return open;
+}
+
+/** Where the item comes from, with a direct link to act on it. */
+export function originOf(item: ViewerInboxItem, origin: Origin): HTMLElement[] {
+  const { row } = origin;
   return [
-    h("div", "inbox-line", place(item, origin), open),
+    h("div", "inbox-line", place(item, origin), actionLink(item)),
     ...(row
       ? [
           h(
@@ -113,6 +196,8 @@ export function evidence(item: ViewerInboxItem): HTMLElement {
   const { alreadyDone, facts = [] } = item.decision?.framing ?? {};
   const summary = h("summary", "", "Evidence");
   summary.dataset.focus = "evidence";
+  const label =
+    item.category === "needs-decision" ? "Asked " : "Waiting since ";
   return h(
     "details",
     "detail-fold inbox-evidence",
@@ -132,7 +217,7 @@ export function evidence(item: ViewerInboxItem): HTMLElement {
         ),
       ),
     alreadyDone && h("div", "", "Done so far: ", prose(alreadyDone)),
-    h("p", "", "Asked ", timestamp(item.createdAtMs)),
+    h("p", "", label, timestamp(item.createdAtMs)),
   );
 }
 

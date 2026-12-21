@@ -11,8 +11,13 @@ import {
   storedInteger,
 } from "./connection.ts";
 import { FEED_DECISIONS, type FeedChange } from "./feed-changes.ts";
-import { readMergeWish, type StoredMergeWish } from "./merge-wish-rows.ts";
+import {
+  readMergeWish,
+  readMergeWishRow,
+  type StoredMergeWish,
+} from "./merge-wish-rows.ts";
 import { managedPulls } from "./publication.ts";
+import { everTaken } from "./pull-takeover.ts";
 import { parseStoredJson } from "./records.ts";
 import { readPosition } from "./recover.ts";
 import { controlInForce } from "./work.ts";
@@ -55,12 +60,14 @@ export interface SnapshotContent {
   /** The repositories whose items its rows may show. */
   readonly repositoryIds: readonly string[];
   readonly rows: readonly SnapshotRow[];
+  readonly inboxStamp?: string;
 }
 
 export interface SnapshotPage {
   readonly rows: readonly SnapshotRow[];
   readonly total: number;
   readonly position: FeedPosition;
+  readonly inboxStamp?: string;
 }
 
 type KeepDerived = <T>(
@@ -76,11 +83,21 @@ const owned = (key: SnapshotKey) =>
     AND scope_digest=${key.scopeDigest} AND audience=${key.audience}
     AND operation='viewer.snapshot' AND query_digest=${key.queryDigest}`;
 
-function storedPosition(body: string): FeedPosition {
-  const value = parseStoredJson(body) as Partial<FeedPosition> | null;
+function storedHeader(body: string): {
+  readonly position: FeedPosition;
+  readonly inboxStamp?: string;
+} {
+  const value = parseStoredJson(body) as
+    | (Partial<FeedPosition> & { readonly inboxStamp?: unknown })
+    | null;
   if (typeof value?.serial !== "number" || typeof value.atMs !== "number")
     throw new HubStorageError("invalid-database", "invalid stored feed place");
-  return { serial: value.serial, atMs: value.atMs };
+  return {
+    position: { serial: value.serial, atMs: value.atMs },
+    ...(typeof value.inboxStamp === "string"
+      ? { inboxStamp: value.inboxStamp }
+      : {}),
+  };
 }
 
 /** Work whose lease, offer or readiness ended in this time, and the targets of
@@ -300,7 +317,7 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
       build: () => SnapshotContent,
     ) {
       return keepDerived((tx) => {
-        const { position, repositoryIds, rows } = build();
+        const { position, repositoryIds, rows, inboxStamp } = build();
         tx.run(
           sql`DELETE FROM query_snapshot WHERE p='work' AND valid_until<=${nowMs}`,
         );
@@ -318,7 +335,7 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
         tx.run(sql`INSERT INTO query_snapshot (p,principal,grant_rev,scope_digest,audience,
             operation,query_digest,watermark,stream_heads,valid_until)
           VALUES ('work',${key.principalId},${key.grantRevision},${key.scopeDigest},${key.audience},
-            'viewer.snapshot',${key.queryDigest},${watermark},${JSON.stringify({ ...position, repositoryIds })},${nowMs + SNAPSHOT_LIFETIME_MS})`);
+            'viewer.snapshot',${key.queryDigest},${watermark},${JSON.stringify({ ...position, repositoryIds, ...(inboxStamp !== undefined ? { inboxStamp } : {}) })},${nowMs + SNAPSHOT_LIFETIME_MS})`);
         for (const { sort, workId, body } of rows)
           tx.run(sql`INSERT INTO query_row (p,watermark,sort_tuple,stable_id,body)
             VALUES ('work',${watermark},${sort},${workId},${body})`);
@@ -354,6 +371,7 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
               AND (sort_tuple,stable_id)>(${after.sort},${after.workId})
             ORDER BY sort_tuple,stable_id LIMIT ${limit}`,
         );
+        const { position, inboxStamp } = storedHeader(header.stream_heads);
         return {
           rows: rows.map(({ sort_tuple, stable_id, body }) => ({
             sort: sort_tuple,
@@ -361,7 +379,8 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
             body,
           })),
           total: storedInteger(header.total, "snapshot row count"),
-          position: storedPosition(header.stream_heads),
+          position,
+          ...(inboxStamp !== undefined ? { inboxStamp } : {}),
         };
       });
     },
@@ -391,6 +410,68 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
     /** Stored merge wish for one pull request (primary-key O(1) lookup). */
     mergeWishOf: (pullId: string): StoredMergeWish | undefined =>
       readQuery(() => readMergeWish(db, pullId)),
+
+    /** Unacknowledged merge wishes whose outcome needs a person. */
+    needsPersonMergeWishes: (): readonly StoredMergeWish[] =>
+      readQuery(() =>
+        db
+          .all<{ body: string }>(
+            sql`SELECT body FROM merge_wish
+                WHERE p='work'
+                  AND json_extract(body,'$.wish.stage')='needs-person'
+                  AND json_extract(body,'$.send.acknowledged') IS NULL
+                ORDER BY pull_id`,
+          )
+          .map((row) => readMergeWishRow(row))
+          .filter((wish): wish is StoredMergeWish => wish !== undefined),
+      ),
+
+    /** Candidate work IDs that may produce an Inbox item, without scanning
+     * idle backlog issues. Callers still scope each item via `workItem`. */
+    inboxCandidateWorkIds: (
+      repositoryIds: readonly string[],
+      nowMs: number,
+    ): readonly string[] =>
+      readQuery(() => {
+        if (repositoryIds.length === 0) return [];
+        const openPulls = db
+          .all<{ partition: string; item: string }>(
+            sql`SELECT p AS partition, item FROM source_item
+                WHERE p LIKE 'repo:%' AND source_kind='pull'
+                  AND closed_ms IS NULL AND source_state IS NOT 'closed' AND source_state IS NOT 'merged'
+                  AND repo IN (SELECT value FROM json_each(${list(repositoryIds)}))`,
+          )
+          .map(workIdOf)
+          .filter((id): id is string => id !== undefined);
+        const waiting = db
+          .all<{ work_id: string }>(
+            sql`SELECT DISTINCT work_id FROM attempt
+                WHERE p='work' AND terminal IS NULL AND proposal IS NOT NULL AND expires_ms>${nowMs}`,
+          )
+          .map(({ work_id }) => work_id);
+        const pullAttempts = db
+          .all<{ work_id: string }>(
+            sql`SELECT DISTINCT work_id FROM attempt
+                WHERE p='work' AND work_id LIKE 'pull:%'`,
+          )
+          .map(({ work_id }) => work_id);
+        const exhausted = db
+          .all<{ work_id: string }>(
+            sql`SELECT work_id FROM work_order
+                WHERE p='work' AND remaining=0`,
+          )
+          .map(({ work_id }) => work_id);
+        const taken = [...everTaken(db)].filter((id) => id.startsWith("pull:"));
+        return [
+          ...new Set([
+            ...openPulls,
+            ...waiting,
+            ...pullAttempts,
+            ...exhausted,
+            ...taken,
+          ]),
+        ];
+      }),
 
     /** Open pull request work IDs across `repositoryIds`, used only for
      * startup/gap seeding of the Web Push ready-count index (never per send). */
