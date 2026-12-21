@@ -97,37 +97,43 @@ worse:
 1. **Icons and immutable content-hashed static files only.** Cache Storage
    holds only the explicit icon allowlist (`/apple-touch-icon.png`,
    `/favicon.svg`, `/icon-192.png`, `/icon-512.png`, `/icon-maskable-512.png`,
-   served with `Cache-Control: private, max-age=3600`) and any future
-   content-hashed immutable static assets under `/assets/` whose response
-   carries `immutable`. Cache names embed a deterministic build digest of the
-   icons; on `activate`, every older cache bucket is deleted.
+   served with `Cache-Control: private, max-age=3600` and
+   `X-Jig-Cacheable: static`) and any future content-hashed immutable static
+   assets under `/assets/` whose response carries both `X-Jig-Cacheable: static`
+   and `immutable`. Cache names embed a deterministic build digest under the
+   `jig-relay-` prefix; on `activate`, every older `jig-relay-` bucket is
+   deleted without touching other apps' caches on the same origin. Cache
+   Storage errors fall back to the network response cleanly.
 2. **Never cache the page, unhashed bundles, API answers, feeds or credentials.**
    `/`, `/relay.html`, `/relay.js`, `/styles.css`, `/manrope.ttf`,
    `/license.third-party.txt`, `/manifest.webmanifest`, `/sw.js`, `/feed/*`,
    `/github/*`, `/auth/*`, `/v1/*`, `/webhooks/*`, `/mcp`, `/ready`, `/health`,
    any non-`GET` request, any URL with query parameters, any cross-origin
-   request, any `Cache-Control: no-store` response, and any response with
-   `Set-Cookie` are never cached. Non-navigation dynamic requests are not
-   intercepted by `fetch`, so 30-second [long poll](../GLOSSARY.md#long-poll)
-   feeds (`POST /feed/changes`) and GitHub requests never contend with the
-   worker.
+   request, any `Cache-Control: no-store` response, and any response lacking
+   the server-controlled `X-Jig-Cacheable: static` header are never cached.
+   Non-navigation dynamic requests are not intercepted by `fetch`, so 30-second
+   [long poll](../GLOSSARY.md#long-poll) feeds (`POST /feed/changes`) and
+   GitHub requests never contend with the worker.
 3. **Next load uses the new Hub release.** Because HTML, JavaScript and CSS are never
    cached by the worker and are served with `Cache-Control: no-store`, the
    very next load after a Hub release runs the new page and bundles
-   immediately. On `version-incompatible`, Relay purges Cache Storage and asks
-   the browser to check `/sw.js` for updates right away.
+   immediately. On `version-incompatible`, Relay purges its Cache Storage
+   buckets and asks the browser to check `/sw.js` for updates right away.
 4. **Server-side permanent kill switch.** Setting `"serviceWorker": false` in
    `hub.json` causes the Hub to answer `GET /sw.js` with
    `X-Jig-Service-Worker: off` and a tiny self-unregistering worker (no
-   `fetch` handler) that calls `skipWaiting()`, deletes every Cache Storage
-   bucket and calls `registration.unregister()`. New pages see the header and
-   skip registration; browsers with an earlier worker unregister it and clear
-   caches on the next load. The page works identically without a worker.
-5. **Backward and forward compatibility.** An older page (`relay.html`)
-   loading from a newer Hub requests only `/relay.js`, `/styles.css`,
-   `/manrope.ttf`, `/favicon.svg` and `/license.third-party.txt`, all served
-   unchanged. A newer page loading from an older Hub or front receives `404`
-   for `/sw.js`, skips worker registration silently and works identically.
+   `fetch` handler) that calls `skipWaiting()`, deletes every `jig-relay-`
+   Cache Storage bucket and calls `registration.unregister()`. New pages see
+   the header and skip registration; browsers with an earlier Relay worker
+   unregister `/sw.js` and clear `jig-relay-` caches on the next load without
+   affecting other workers or caches on the same origin. The page works
+   identically without a worker.
+5. **Backward and forward compatibility.** `loadRelay` accepts both the
+   current 14-file PWA artifact and the previous 8-file pre-PWA artifact
+   (verified against `expectedRelayDigest`), so a newer Hub loads and serves
+   an older page bundle unchanged. A newer page loading from an older Hub or
+   front receives `404` for `/sw.js`, skips worker registration silently and
+   works identically.
 6. **Plain offline navigation page.** When a `GET` navigation request fails
    because the network is down or the front/proxy answers `502`/`503`/`504`
    with a non-HTML body (Hub unreachable), the worker returns a minimal static

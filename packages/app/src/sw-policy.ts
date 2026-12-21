@@ -8,8 +8,24 @@
 //   manifests, `/sw.js`, feeds, API calls, credentials, query-bearing URLs,
 //   cross-origin URLs, non-GET requests, `no-store` responses and `Set-Cookie`
 //   responses are never cached.
+// - Only responses marked with the server-controlled `X-Jig-Cacheable: static`
+//   header (never set on authenticated, dynamic or cookie-setting replies) may
+//   be stored; `no-store` is always rejected.
+// - Cache Storage deletion is scoped strictly to Relay's `jig-relay-` prefix.
 // - Token-gated URLs (`?token=...`) never register a service worker.
 // - A server may disable the worker permanently via `X-Jig-Service-Worker: off`.
+
+/** Prefix of every Cache Storage bucket owned by Relay. */
+const CACHE_PREFIX = "jig-relay-";
+
+/** Server header explicitly opting a static asset response into Cache Storage. */
+const CACHEABLE_HEADER = "x-jig-cacheable";
+const CACHEABLE_VALUE = "static";
+
+/** Whether `name` is a Cache Storage bucket owned by Relay. */
+export function isRelayCacheName(name: string): boolean {
+  return name.startsWith(CACHE_PREFIX);
+}
 
 /** Static non-sensitive icons that may be cached by build digest. */
 export const STATIC_ICON_PATHS = [
@@ -92,7 +108,7 @@ export function shouldStoreResponse(
     response.type !== "default"
   )
     return false;
-  if (response.headers.get("set-cookie") !== null) return false;
+  if (response.headers.get(CACHEABLE_HEADER) !== CACHEABLE_VALUE) return false;
   const directives = (response.headers.get("cache-control") ?? "")
     .toLowerCase()
     .split(",")

@@ -30,6 +30,7 @@ const iconAsset = (type: string): AssetSpec => ({
   type,
   cacheControl: "private, max-age=3600",
   policy,
+  extraHeaders: { "X-Jig-Cacheable": "static" },
 });
 
 const workerSpec: AssetSpec = {
@@ -45,7 +46,8 @@ const KILL_SWITCH_WORKER = Buffer.from(
     'self.addEventListener("activate", (event) => {',
     "  event.waitUntil(",
     "    self.caches.keys()",
-    "      .then((names) => Promise.all(names.map((name) => self.caches.delete(name))))",
+    '      .then((names) => Promise.all(names.filter((name) => name.startsWith("jig-relay-")).map((name) => self.caches.delete(name))))',
+    "      .catch(() => undefined)",
     "      .then(() => self.registration.unregister())",
     "  );",
     "});",

@@ -399,14 +399,15 @@ function mountRelay(
     const prior = state;
     state = next;
     bindCredentials();
-    if (next.scopeEpoch !== prior.scopeEpoch) {
+    const scopeChanged = next.scopeEpoch !== prior.scopeEpoch;
+    if (scopeChanged) {
       palette.clear();
-      void clearDashboardServiceWorkerCache();
       const clear = relayHref(route.section);
       history.replaceState(history.state, "", clear);
       route = relayRoute(clear);
       rebuild();
-    } else handleAccessDrop(prior, next);
+    }
+    syncWorkerAfterState(prior, next, scopeChanged);
     palette.update(
       next,
       prior.dataVersion !== next.dataVersion || prior.phase !== next.phase,
@@ -499,10 +500,17 @@ function mountRelay(
   };
 }
 
-function handleAccessDrop(prior: LiveState, next: LiveState): void {
-  if (next.phase !== "unavailable" || prior.phase === "unavailable") return;
-  void clearDashboardServiceWorkerCache();
-  if (next.problem?.includes("(version-incompatible)"))
+function syncWorkerAfterState(
+  prior: LiveState,
+  next: LiveState,
+  scopeChanged: boolean,
+): void {
+  const dropped = next.phase === "unavailable" && prior.phase !== "unavailable";
+  if (scopeChanged || dropped) void clearDashboardServiceWorkerCache();
+  if (
+    next.phase === "unavailable" &&
+    next.problem?.includes("(version-incompatible)")
+  )
     void updateDashboardServiceWorker();
 }
 

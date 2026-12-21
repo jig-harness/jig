@@ -2885,36 +2885,36 @@ make, use the entry's term instead.
   permissions, whether it has a webhook) that GitHub turns into a new App
   when a person posts it, so the App is created with exactly the
   permissions written down rather than ones picked by hand.
-- **Web app manifest** — a small JSON file a page names so a phone's browser
+- <a id="web-app-manifest"></a>**Web app manifest** — a small JSON file a page names so a phone's browser
   can offer to install it as an app: it gives the app's name, start address,
   colours and icons. Unrelated to an *App manifest*, which describes a
   *GitHub App*.
-- **Maskable icon** — an app icon drawn to fill a full square, with its mark
+- <a id="maskable-icon"></a>**Maskable icon** — an app icon drawn to fill a full square, with its mark
   kept near the middle, so a launcher that crops icons to its own shape (a
   circle, a rounded square) does not cut the mark off.
 - **Forced colours** — an operating system's high-contrast mode, in which
   the browser replaces a page's colours with a few system colours the
   person chose. A page that tells things apart only by colour loses the
   difference there, so it keeps shapes and borders that still show.
-- **Service worker** — a script a browser starts on demand, apart from the
+- <a id="service-worker"></a>**Service worker** — a script a browser starts on demand, apart from the
   page itself, to handle events such as network requests when offline or
   incoming push messages; the browser stops it whenever it has nothing to
   handle. Relay registers a cache-safe worker on tokenless secure origins that
   caches only icons and immutable content-hashed static files, bypasses every
   page, feed, API call and credential, can be switched off permanently from the
   Hub, and shows a plain offline notice when the Hub is unreachable.
-- **Progressive Web App (PWA)** — a web application with a *web app manifest*,
+- <a id="progressive-web-app-pwa"></a>**Progressive Web App (PWA)** — a web application with a *web app manifest*,
   launcher icons and a *service worker* that a phone or desktop browser can
   install onto the home screen in its own window without an app store.
-- **Web Push** — a browser standard that lets a server wake a subscribed
+- <a id="web-push"></a>**Web Push** — a browser standard that lets a server wake a subscribed
   device's *service worker* through the browser vendor's push service (Apple,
   Google or Mozilla) to show native notifications without a native app binary
   or a central push relay.
-- **VAPID (Voluntary Application Server Identification)** — a per-hub
+- <a id="vapid-voluntary-application-server-identification"></a>**VAPID (Voluntary Application Server Identification)** — a per-hub
   asymmetric key pair (ECDSA P-256) used to sign *Web Push* requests so each
   self-hosted hub authenticates directly to browser push services without
   shared publisher credentials.
-- **Content Security Policy (CSP)** — a browser response header telling the
+- <a id="content-security-policy-csp"></a>**Content Security Policy (CSP)** — a browser response header telling the
   page which scripts, workers, connections, frames and manifests it is
   allowed to load, so injected content cannot run code or leak credentials.
 - **Release pull request** — a pull request holding a release step's

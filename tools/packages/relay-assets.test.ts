@@ -2,12 +2,13 @@
 // loaded by the Hub and passed on by the front, each unchanged.
 import { Glob } from "bun";
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { copyFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createFront } from "../../packages/front/src/front.ts";
 import { loadRelay } from "../../packages/hub/src/program/artifacts.ts";
 import { artifactFiles, buildPackage } from "./build-package.ts";
+import { artifactDigest } from "./evidence.ts";
 import {
   enrollmentScratch,
   FRONT_SECRET,
@@ -132,8 +133,10 @@ test("the Hub and the front hand a browser every file unchanged with security he
         expect(reply.headers.get("cache-control")).toBe(
           "private, max-age=3600",
         );
+        expect(reply.headers.get("x-jig-cacheable")).toBe("static");
       } else {
         expect(reply.headers.get("cache-control")).toBe("no-store");
+        expect(reply.headers.get("x-jig-cacheable")).toBeNull();
         expect(reply.headers.get("content-security-policy")).toContain(
           "worker-src 'self'",
         );
@@ -178,6 +181,7 @@ test("turning the service worker off on the Hub serves a self-unregistering work
     const script = await reply.text();
     expect(script).toContain("unregister");
     expect(script).toContain("caches.delete");
+    expect(script).toContain("jig-relay-");
     expect(script).not.toContain("fetch");
     // The page itself still loads normally with the worker switched off.
     const page = await fetch("http://localhost/", {
@@ -192,5 +196,52 @@ test("turning the service worker off on the Hub serves a self-unregistering work
   } finally {
     front.closeAllConnections();
     front.close();
+  }
+});
+
+test("a newer Hub still loads and serves an older 8-file Relay artifact", async () => {
+  const legacyDir = mkdtempSync(join(tmpdir(), "jig-relay-legacy-"));
+  try {
+    for (const file of [
+      "favicon.svg",
+      "license.third-party.txt",
+      "main.js",
+      "manrope.ttf",
+      "package.json",
+      "relay.html",
+      "relay.js",
+      "styles.css",
+    ]) {
+      copyFileSync(join(out, file), join(legacyDir, file));
+    }
+    const legacyDigest = artifactDigest(legacyDir);
+    using scratch = enrollmentScratch();
+    await using hub = await openHub(scratch, "hub", {
+      relay: loadRelay(legacyDir, legacyDigest),
+    });
+    const { auth } = hub.listeners;
+    if (!auth) throw new TypeError("This Hub serves no page");
+    const unix = join(scratch.directory, "front-legacy.sock");
+    const front = createFront({
+      hubUrl: auth.origin,
+      dashboardOrigin: ORIGIN,
+      secret: FRONT_SECRET,
+    });
+    await new Promise<void>((resolve) => front.listen(unix, resolve));
+    try {
+      const headers = {
+        "X-Forwarded-Host": new URL(ORIGIN).host,
+        "Tailscale-User-Login": "alice@example.com",
+      };
+      const page = await fetch("http://localhost/", { unix, headers });
+      expect(page.status).toBe(200);
+      const sw = await fetch("http://localhost/sw.js", { unix, headers });
+      expect(sw.status).toBe(404);
+    } finally {
+      front.closeAllConnections();
+      front.close();
+    }
+  } finally {
+    rmSync(legacyDir, { recursive: true, force: true });
   }
 });

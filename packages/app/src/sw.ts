@@ -7,6 +7,7 @@
 // `JIG_SW_CLEAR_CACHE`.
 import {
   CLEAR_CACHE_MESSAGE,
+  isRelayCacheName,
   OFFLINE_NAVIGATION_HTML,
   STATIC_ICON_PATHS,
   shouldCacheAsset,
@@ -79,7 +80,12 @@ async function precacheStaticIcons(
   worker: WorkerGlobalLike,
   cacheName: string,
 ): Promise<void> {
-  const cache = await worker.caches.open(cacheName);
+  let cache: CacheLike;
+  try {
+    cache = await worker.caches.open(cacheName);
+  } catch {
+    return;
+  }
   await Promise.all(
     STATIC_ICON_PATHS.map(async (path) => {
       try {
@@ -103,12 +109,16 @@ async function deleteCaches(
   worker: WorkerGlobalLike,
   keep?: string,
 ): Promise<void> {
-  const names = await worker.caches.keys();
-  await Promise.all(
-    names
-      .filter((name) => name !== keep)
-      .map((name) => worker.caches.delete(name)),
-  );
+  try {
+    const names = await worker.caches.keys();
+    await Promise.all(
+      names
+        .filter((name) => isRelayCacheName(name) && name !== keep)
+        .map((name) => worker.caches.delete(name)),
+    );
+  } catch {
+    // Ignore Cache Storage failures so worker activation never blocks.
+  }
 }
 
 async function serveStaticAsset(
@@ -117,12 +127,17 @@ async function serveStaticAsset(
   request: Request,
   url: URL,
 ): Promise<Response> {
-  const cache = await worker.caches.open(cacheName);
-  const cached = await cache.match(request);
-  if (cached) return cached;
+  let cache: CacheLike | undefined;
+  try {
+    cache = await worker.caches.open(cacheName);
+    const cached = await cache.match(request);
+    if (cached) return cached;
+  } catch {
+    cache = undefined;
+  }
   const response = await worker.fetch(request);
-  if (shouldStoreResponse(url, response)) {
-    await cache.put(request, response.clone());
+  if (cache && shouldStoreResponse(url, response)) {
+    await cache.put(request, response.clone()).catch(() => undefined);
   }
   return response;
 }

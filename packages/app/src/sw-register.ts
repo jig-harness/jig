@@ -4,9 +4,17 @@ import {
   CLEAR_CACHE_MESSAGE,
   SERVICE_WORKER_OFF_HEADER,
   canRegisterServiceWorker,
+  isRelayCacheName,
 } from "./sw-policy.ts";
 
+interface ServiceWorkerLike {
+  readonly scriptURL?: string;
+}
+
 interface ServiceWorkerRegistrationLike {
+  readonly active?: ServiceWorkerLike | null;
+  readonly waiting?: ServiceWorkerLike | null;
+  readonly installing?: ServiceWorkerLike | null;
   unregister(): Promise<boolean>;
   update?(): Promise<unknown>;
 }
@@ -28,12 +36,30 @@ export interface ServiceWorkerSyncEnv {
   readonly caches?: CacheStorageClearLike;
 }
 
+function isRelayRegistration(
+  registration: ServiceWorkerRegistrationLike,
+): boolean {
+  const workers = [
+    registration.active,
+    registration.waiting,
+    registration.installing,
+  ];
+  return workers.some(
+    (worker) =>
+      typeof worker?.scriptURL === "string" &&
+      URL.canParse(worker.scriptURL) &&
+      new URL(worker.scriptURL).pathname === "/sw.js",
+  );
+}
+
 async function clearBuckets(
   caches: CacheStorageClearLike | undefined,
 ): Promise<void> {
   if (!caches) return;
   const names = await caches.keys();
-  await Promise.all(names.map((name) => caches.delete(name)));
+  await Promise.all(
+    names.filter(isRelayCacheName).map((name) => caches.delete(name)),
+  );
 }
 
 /**
@@ -63,9 +89,9 @@ export async function syncServiceWorker(
       .getRegistrations()
       .catch(() => [] as readonly ServiceWorkerRegistrationLike[]);
     await Promise.all(
-      registrations.map((registration) =>
-        registration.unregister().catch(() => false),
-      ),
+      registrations
+        .filter(isRelayRegistration)
+        .map((registration) => registration.unregister().catch(() => false)),
     );
     await clearBuckets(env.caches).catch(() => undefined);
     return;

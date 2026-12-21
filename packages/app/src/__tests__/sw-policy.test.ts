@@ -164,14 +164,17 @@ describe("sw-policy allowlist and response safety", () => {
     ).toBe(false);
   });
 
-  test("refuses to store no-store, Set-Cookie, non-200, opaque, or non-immutable hashed responses", () => {
+  test("requires X-Jig-Cacheable: static and refuses no-store, non-200, opaque, or non-immutable hashed responses", () => {
     const iconUrl = new URL("/icon-192.png", ORIGIN);
     const hashedUrl = new URL("/assets/relay.a1b2c3d4.js", ORIGIN);
     expect(
       shouldStoreResponse(iconUrl, {
         status: 200,
         type: "basic",
-        headers: new Headers({ "cache-control": "private, max-age=3600" }),
+        headers: new Headers({
+          "cache-control": "private, max-age=3600",
+          "x-jig-cacheable": "static",
+        }),
       }),
     ).toBe(true);
     expect(
@@ -180,6 +183,7 @@ describe("sw-policy allowlist and response safety", () => {
         type: "basic",
         headers: new Headers({
           "cache-control": "private, max-age=31536000, immutable",
+          "x-jig-cacheable": "static",
         }),
       }),
     ).toBe(true);
@@ -187,37 +191,49 @@ describe("sw-policy allowlist and response safety", () => {
       shouldStoreResponse(hashedUrl, {
         status: 200,
         type: "basic",
-        headers: new Headers({ "cache-control": "private, max-age=3600" }),
+        headers: new Headers({
+          "cache-control": "private, max-age=3600",
+          "x-jig-cacheable": "static",
+        }),
       }),
     ).toBe(false);
     for (const bad of [
       {
         status: 200,
         type: "basic",
-        headers: new Headers({ "cache-control": "no-store" }),
+        headers: new Headers({ "cache-control": "private, max-age=3600" }),
       },
       {
         status: 200,
         type: "basic",
         headers: new Headers({
-          "cache-control": "private, max-age=3600",
-          "set-cookie": "__Host-jig_session=abc",
+          "cache-control": "no-store",
+          "x-jig-cacheable": "static",
         }),
       },
       {
         status: 206,
         type: "basic",
-        headers: new Headers({ "cache-control": "private, max-age=3600" }),
+        headers: new Headers({
+          "cache-control": "private, max-age=3600",
+          "x-jig-cacheable": "static",
+        }),
       },
       {
         status: 403,
         type: "basic",
-        headers: new Headers({ "cache-control": "private, max-age=3600" }),
+        headers: new Headers({
+          "cache-control": "private, max-age=3600",
+          "x-jig-cacheable": "static",
+        }),
       },
       {
         status: 200,
         type: "opaque",
-        headers: new Headers({ "cache-control": "private, max-age=3600" }),
+        headers: new Headers({
+          "cache-control": "private, max-age=3600",
+          "x-jig-cacheable": "static",
+        }),
       },
     ]) {
       expect(shouldStoreResponse(iconUrl, bad)).toBe(false);
@@ -320,7 +336,10 @@ describe("attachServiceWorker lifecycle and fetch isolation", () => {
         if (url.pathname.endsWith(".png") || url.pathname === "/favicon.svg") {
           return new Response("icon-bytes", {
             status: 200,
-            headers: { "cache-control": "private, max-age=3600" },
+            headers: {
+              "cache-control": "private, max-age=3600",
+              "x-jig-cacheable": "static",
+            },
           });
         }
         if (url.pathname === "/down") {
@@ -346,7 +365,10 @@ describe("attachServiceWorker lifecycle and fetch isolation", () => {
           },
         });
       },
-      { "jig-relay-old": new Map([["/icon-192.png", new Response("old")]]) },
+      {
+        "jig-relay-old": new Map([["/icon-192.png", new Response("old")]]),
+        "other-app-v1": new Map([["/other", new Response("keep")]]),
+      },
     );
     attachServiceWorker(harness.worker, "jig-relay-new");
 
@@ -358,7 +380,10 @@ describe("attachServiceWorker lifecycle and fetch isolation", () => {
 
     await harness.dispatch("activate", {});
     expect(harness.claimed()).toBe(true);
-    expect([...harness.caches.buckets.keys()]).toEqual(["jig-relay-new"]);
+    expect([...harness.caches.buckets.keys()].sort()).toEqual([
+      "jig-relay-new",
+      "other-app-v1",
+    ]);
 
     const beforeIcon = networkCalls;
     const iconReply = await harness.dispatch("fetch", {
@@ -413,9 +438,63 @@ describe("attachServiceWorker lifecycle and fetch isolation", () => {
     expect(stoppedReply?.status).toBe(503);
     expect(await stoppedReply?.text()).toBe(OFFLINE_NAVIGATION_HTML);
 
-    // Purge message removes every cache bucket.
+    // Purge message removes only Relay's buckets, leaving other apps' caches intact.
     await harness.dispatch("message", { data: { type: CLEAR_CACHE_MESSAGE } });
-    expect(harness.caches.buckets.size).toBe(0);
+    expect([...harness.caches.buckets.keys()]).toEqual(["other-app-v1"]);
+  });
+
+  test("falls back to network response when Cache Storage throws", async () => {
+    const listeners = new Map<string, ((event: unknown) => void)[]>();
+    const worker: WorkerGlobalLike = {
+      location: { origin: ORIGIN },
+      caches: {
+        async open() {
+          throw new Error("QuotaExceededError");
+        },
+        async keys() {
+          throw new Error("CacheStorageDisabled");
+        },
+        async delete() {
+          return false;
+        },
+      },
+      clients: {
+        async claim() {
+          return undefined;
+        },
+      },
+      async skipWaiting() {
+        return undefined;
+      },
+      async fetch() {
+        return new Response("live-icon", {
+          status: 200,
+          headers: {
+            "cache-control": "private, max-age=3600",
+            "x-jig-cacheable": "static",
+          },
+        });
+      },
+      addEventListener(type: string, listener: (event: never) => void) {
+        const list = listeners.get(type) ?? [];
+        list.push(listener as (event: unknown) => void);
+        listeners.set(type, list);
+      },
+    };
+    attachServiceWorker(worker, "jig-relay-new");
+    let responded: Promise<Response> | undefined;
+    for (const fn of listeners.get("fetch") ?? []) {
+      fn({
+        request: new Request(`${ORIGIN}/icon-192.png`),
+        waitUntil() {
+          return undefined;
+        },
+        respondWith(r: Response | Promise<Response>) {
+          responded = Promise.resolve(r);
+        },
+      });
+    }
+    expect(await (await responded)?.text()).toBe("live-icon");
   });
 });
 
@@ -445,11 +524,13 @@ describe("syncServiceWorker server kill switch and compatibility", () => {
     ]);
   });
 
-  test("unregisters and clears caches when server sends kill switch header", async () => {
+  test("unregisters only Relay's /sw.js and clears only jig-relay- caches when server sends kill switch header", async () => {
     const registered: string[] = [];
-    let unregistered = 0;
+    let relayUnregistered = 0;
+    let otherUnregistered = 0;
     const caches = fakeCaches({
       "jig-relay-v1": new Map([["/icon-192.png", new Response("x")]]),
+      "other-app-v1": new Map([["/other", new Response("y")]]),
     });
     await syncServiceWorker({
       fetch: async () =>
@@ -468,8 +549,16 @@ describe("syncServiceWorker server kill switch and compatibility", () => {
         async getRegistrations() {
           return [
             {
+              active: { scriptURL: `${ORIGIN}/sw.js` },
               async unregister() {
-                unregistered += 1;
+                relayUnregistered += 1;
+                return true;
+              },
+            },
+            {
+              active: { scriptURL: `${ORIGIN}/other/sw.js` },
+              async unregister() {
+                otherUnregistered += 1;
                 return true;
               },
             },
@@ -479,8 +568,9 @@ describe("syncServiceWorker server kill switch and compatibility", () => {
       caches: caches.storage,
     });
     expect(registered).toEqual([]);
-    expect(unregistered).toBe(1);
-    expect(caches.buckets.size).toBe(0);
+    expect(relayUnregistered).toBe(1);
+    expect(otherUnregistered).toBe(0);
+    expect([...caches.buckets.keys()]).toEqual(["other-app-v1"]);
   });
 
   test("skips cleanly when an older Hub or front returns 404 for /sw.js", async () => {
