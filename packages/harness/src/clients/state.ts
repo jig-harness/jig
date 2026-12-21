@@ -639,13 +639,63 @@ function isReferencedByRecord(
   return false;
 }
 
+/** Whether two helper-digest lists contain the exact same `(name, digest)` pairs. */
+function helperDigestsMatch(
+  actual: readonly HelperDigest[] | undefined,
+  expected: readonly HelperDigest[] | undefined,
+): boolean {
+  const a = actual ?? [];
+  const b = expected ?? [];
+  if (a.length !== b.length) return false;
+  const map = new Map<string, string>();
+  for (const item of a) {
+    if (map.has(item.name)) return false;
+    map.set(item.name, item.digest);
+  }
+  return b.every((item) => map.get(item.name) === item.digest);
+}
+
+/** Confirms `existingDir/metadata.json` is valid and matches the candidate's tool, version, paths, digest and helpers. */
+export function matchesExistingMetadata(
+  existingDir: string,
+  tool: ToolId,
+  version: string,
+  relativeProgram: string,
+  expectedDigest: string,
+  expectedHelpers?: readonly HelperDigest[],
+): boolean {
+  const metaPath = join(existingDir, METADATA_FILE);
+  if (!existsSync(metaPath) || !lstatSync(metaPath).isFile()) return false;
+  let body: string;
+  try {
+    body = readFileSync(metaPath, "utf8");
+  } catch (error) {
+    swallow(error, "unreadable existing metadata prevents directory reuse");
+    return false;
+  }
+  const parsed = parseJson(
+    body,
+    versionMetadataRecord,
+    "client version metadata",
+  );
+  if (!parsed.ok) return false;
+  return (
+    parsed.value.tool === tool &&
+    parsed.value.version === version &&
+    parsed.value.dir === existingDir &&
+    parsed.value.program === join(existingDir, relativeProgram) &&
+    parsed.value.programDigest === expectedDigest &&
+    helperDigestsMatch(parsed.value.helperDigests, expectedHelpers)
+  );
+}
+
 export interface DiscardCandidateTarget {
   readonly version: string;
   readonly program: string;
   readonly programDigest: string;
 }
 
-/** Validates that `meta` matches `toolId`, `realDir`, on-disk executable bytes, and optional `expected` candidate fields. */
+/** Validates that `meta` matches `toolId`, `realDir`, on-disk executable/helper bytes, and optional `expected` candidate fields. */
 function metadataMatchesCandidate(
   meta: VersionMetadata,
   toolId: ToolId,
@@ -666,6 +716,12 @@ function metadataMatchesCandidate(
   }
   const actualDigest = programDigest(meta.program, toolId);
   if (!actualDigest.ok || actualDigest.value !== meta.programDigest)
+    return false;
+  const actualHelpers = helperDigestsOf(meta.program, toolId);
+  if (
+    !actualHelpers.ok ||
+    !helperDigestsMatch(meta.helperDigests, actualHelpers.value)
+  )
     return false;
   if (expected !== undefined) {
     if (

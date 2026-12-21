@@ -747,6 +747,44 @@ describe.skipIf(
       "1.6.4",
     ]);
 
+    // 3b. Stale helperDigests in existing metadata.json prevents canonical reuse
+    const metaFile = join(
+      toolVersionsDir(home, "antigravity"),
+      "1.6.4",
+      "metadata.json",
+    );
+    const origMeta = JSON.parse(readFileSync(metaFile, "utf8")) as Record<
+      string,
+      unknown
+    >;
+    chmodSync(metaFile, 0o644);
+    writeFileSync(
+      metaFile,
+      JSON.stringify({
+        ...origMeta,
+        helperDigests: [
+          {
+            name: "stale-helper",
+            digest: `sha256:${"a".repeat(64)}`,
+          },
+        ],
+      }),
+    );
+    const third = await fetchClientCandidate({
+      tool: "antigravity",
+      home,
+      platform: "linux-x64",
+      allowLoopbackSource: true,
+      sources: { antigravityBaseUrl: baseUrl },
+    });
+    expect(third.ok).toBe(true);
+    if (third.ok) {
+      expect(third.value.dir).not.toBe(
+        join(toolVersionsDir(home, "antigravity"), "1.6.4"),
+      );
+      expect(third.value.helperDigests).toBeUndefined();
+    }
+
     // 4. Dead lock + dead takeover guard must recover cleanly without manual intervention
     const deadHome = freshHome("dead-guard");
     mkdirSync(clientsDir(deadHome), { recursive: true, mode: 0o700 });

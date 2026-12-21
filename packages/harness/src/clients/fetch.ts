@@ -12,14 +12,12 @@ import {
   mkdirSync,
   mkdtempSync,
   openSync,
-  readFileSync,
   renameSync,
   rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { swallow } from "../../../../plugin/shared/errors.ts";
 import { antigravityVersionProblem } from "../antigravity.ts";
 import { hexOf } from "../digest.ts";
 import { programDigest } from "../installed.ts";
@@ -28,7 +26,7 @@ import { type Fields, fields, parseJson } from "../shape.ts";
 import { now } from "../time.ts";
 import { isolatedTool, type ToolId } from "../tools.ts";
 import { fetchBytes, streamDownload } from "./http.ts";
-import { helperDigestsOf } from "./state.ts";
+import { helperDigestsOf, matchesExistingMetadata } from "./state.ts";
 import {
   CLIENT_METADATA_SCHEMA,
   CLIENT_VERSION_RE,
@@ -40,7 +38,6 @@ import {
   toolVersionsDir,
   type VerificationRecord,
   type VersionMetadata,
-  versionMetadataRecord,
 } from "./types.ts";
 import {
   safeExtractTarGz,
@@ -153,38 +150,6 @@ function matchesStagedExecutables(
   return true;
 }
 
-/** Confirms `existingDir/metadata.json` is valid and matches the candidate being published. */
-function matchesExistingMetadata(
-  existingDir: string,
-  tool: ToolId,
-  version: string,
-  relativeProgram: string,
-  expectedDigest: string,
-): boolean {
-  const metaPath = join(existingDir, METADATA_FILE);
-  if (!existsSync(metaPath) || !lstatSync(metaPath).isFile()) return false;
-  let body: string;
-  try {
-    body = readFileSync(metaPath, "utf8");
-  } catch (error) {
-    swallow(error, "unreadable existing metadata prevents directory reuse");
-    return false;
-  }
-  const parsed = parseJson(
-    body,
-    versionMetadataRecord,
-    "client version metadata",
-  );
-  if (!parsed.ok) return false;
-  return (
-    parsed.value.tool === tool &&
-    parsed.value.version === version &&
-    parsed.value.dir === existingDir &&
-    parsed.value.program === join(existingDir, relativeProgram) &&
-    parsed.value.programDigest === expectedDigest
-  );
-}
-
 function buildCandidateResult(
   tool: ToolId,
   version: string,
@@ -257,6 +222,7 @@ function publishVersionDir(
       version,
       relativeProgram,
       digest.value,
+      helperDigests,
     )
   )
     return ok(makeCandidate(canonical));
@@ -277,6 +243,7 @@ function publishVersionDir(
         version,
         relativeProgram,
         digest.value,
+        helperDigests,
       )
       ? ok(makeCandidate(targetDir))
       : refuse(
