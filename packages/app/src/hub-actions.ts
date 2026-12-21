@@ -51,7 +51,7 @@ const reasonUse =
 /** The reason the Hub keeps where a person gives none. */
 const NO_REASON = "Asked from the dashboard";
 const quick: Record<
-  "stop" | "hold" | "release",
+  "stop" | "hold" | "release" | "retry",
   { readonly open: string; readonly ask: string; readonly send: string }
 > = {
   stop: {
@@ -64,6 +64,11 @@ const quick: Record<
     ask: "Hold this work? Its host ends the attempt when it next renews its lease, or when the lease ends. Nothing starts again until someone releases it.",
     send: "Hold it",
   },
+  retry: {
+    open: "Retry follow-up",
+    ask: "Ask the Hub for another follow-up attempt?",
+    send: "Retry it",
+  },
   release: {
     open: "Release",
     ask: "Release this work? The Hub may offer it to a host again.",
@@ -75,7 +80,11 @@ type Quick = keyof typeof quick;
 /** What one press can ask for where the work stands now. */
 function quickVerbs(row: ViewerRowUpdate): readonly Quick[] {
   if (isRunning(row)) return ["stop", "hold"];
-  return blocked(row) ? ["release"] : [];
+  if (blocked(row)) return ["release"];
+  return row.state === "merged" &&
+    /\bFollow-up attempt \d+ failed\./.test(row.reason ?? "")
+    ? ["retry"]
+    : [];
 }
 
 const blocked = ({ blockerKinds = [] }: ViewerRowUpdate): boolean =>

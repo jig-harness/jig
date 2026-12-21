@@ -34,6 +34,7 @@ export interface Try {
 /** What the suite plans: files by relative path, output, an exit code, and how long to stay. */
 export interface Plan {
   readonly files?: Readonly<Record<string, string>>;
+  readonly correctedFiles?: Readonly<Record<string, string>>;
   /** Files below the working directory to read and write down, by relative path. */
   readonly reads?: readonly string[];
   readonly tries?: readonly Try[];
@@ -44,6 +45,8 @@ export interface Plan {
   readonly asksLast?: boolean | "and waits";
   /** Stay until a signal ends the program, or until it is killed. */
   readonly stays?: "until signalled" | "until killed";
+  /** The same for the one correction of a refused hand-in. */
+  readonly correctionStays?: Plan["stays"];
   /** Leave a process in a session of its own that holds this program's output, with this program's environment or with none. */
   readonly leaves?: "a marked process" | "an unmarked process";
 }
@@ -305,13 +308,16 @@ for (const name of plan.reads ?? []) {
     await log({ event: "unreadable", file: name, error: String(error) });
   }
 }
-for (const [name, body] of Object.entries(plan.files ?? {})) {
+const isCorrection = input.includes("You have one correction pass.");
+const files = isCorrection ? (plan.correctedFiles ?? plan.files) : plan.files;
+const stays = isCorrection ? (plan.correctionStays ?? plan.stays) : plan.stays;
+for (const [name, body] of Object.entries(files ?? {})) {
   mkdirSync(dirname(join(outputDir, name)), { recursive: true });
   writeFileSync(join(outputDir, name), body);
 }
 if (plan.leaves !== undefined)
   await leave(plan.leaves === "a marked process" ? process.env : {});
-if (plan.stays !== undefined) await stay(plan.stays === "until killed");
+if (stays !== undefined) await stay(stays === "until killed");
 if (plan.asksLast) await askModel("/answer", "");
 if (plan.asksLast === "and waits") await Bun.sleep(60_000);
 process.stderr.write(plan.stderr ?? "");

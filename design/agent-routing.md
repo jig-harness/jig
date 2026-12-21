@@ -30,10 +30,12 @@ line in the build order and the launcher items under left out) holds on
 derives the route from the rules alone. The
 derivation and the complexity tiers ([build order](#build-order) steps 1
 and 2) are built, of step 4 the known-families list, `routing.family_tiers`
-and the loader's checks, and of step 5 the forwarding in dispatched passes behind a declared
-`routing` section; the rest is not. References below to `jig dispatch`, its
-pickup admission, and `route: rules` describe the frozen `main` release; this
-branch has no dispatcher producer for them.
+and the loader's checks, and of step 5 the forwarding in dispatched passes
+behind a declared `routing` section. Step 7 has the
+[model profiles](#model-profiles) catalog, its loader and `jig models`.
+References below to `jig dispatch`, its pickup admission, and `route: rules`
+describe the frozen `main` release. This branch has no dispatcher producer
+for them.
 It builds on the agent selection that exists
 (`packages/harness/src/skills/do-item/determine_agent.ts`) and on the
 [work type](../GLOSSARY.md) derivation of item 27
@@ -461,6 +463,106 @@ from it; it does not yet score or validate route records. Collecting recent pull
 `## Route` records and reporting the shares routed by rules, chosen by a
 person, or recorded but not applied is planned work.
 
+### Model profiles
+
+The tiers say how hard an item is and `plugin/shared/model-families.ts`
+says which model a family names. A [model profile](../GLOSSARY.md#model-profile)
+records capabilities, prices and source dates so a person can choose a
+runner's model and effort and spot a family's reference to a retiring model.
+
+A profile informs and never routes. The limits are standing ones:
+[ADR-0009](../docs/adr/ADR-0009-routes-are-derived-by-rules-as-data.md)
+derives a route "by rules as data", lets no complexity tier map the
+implementer to a Scout family "by default or by configuration", and rejects
+rules that move themselves, "a tier decided by a number no one checked".
+[M0's policy](../modules/M0-instruction-architecture/reference/model-routing-policy.md)
+moves a tier for cost only on "a measured cost per completed task, not an
+argument". So a profile holds no tier of its own: it names the model's
+family, and the tier shown beside it comes from the families list. A model
+without a listed family is shown as not classified, and
+`routing.model_tiers` stays the place that classifies it.
+
+**The form.** One catalog, `packages/harness/src/models/catalog.yaml`,
+ships with the harness. One file rather than one per model: a price review
+reads every row at once. A model has its family, its limits, what it
+accepts, its effort levels with advice in words, its speed, its public
+scores, and one line each for its strength, its caution, the work it suits
+and the work it does not. Under it, each supplier that serves the model has
+its own identifiers, the harnesses that run it, its price per million
+tokens and the plan that covers it, since one model costs different amounts
+from different suppliers.
+
+- **Every fact names its source and the day it was read.** The loader
+  refuses a fact without them, an unknown field, a value of the wrong kind
+  and an identifier used twice, and names the field.
+- **A fact older than the current 30-day threshold is marked old.** It is
+  never dropped and never fails a gate. The owner still needs to confirm
+  the threshold.
+- **An installation adds its own file**, `~/.jig/models.yaml`, in the same
+  form. It replaces single fields, adds suppliers and adds models. Every
+  value keeps the layer it came from, `jig` or `installation`, and its own
+  source.
+- **Measurements are a separate block**, accepted only from an
+  installation, since they describe its repositories and prompts. They are
+  shown above the vendor's claims, with the number of runs, and are marked
+  preliminary below 30 runs.
+- **Nothing is fetched.** The catalog changes in a pull request, where
+  somebody reads the sources.
+
+`jig models` prints the merged profiles and `jig models <model>` one of
+them, with each value's layer, source and age. It also says where a family
+in the list names another model than the profile does.
+
+**Who reads it**, in the order of value:
+
+| Reader | What it does | Changes a route? |
+| --- | --- | --- |
+| `jig models` | shows a person the facts when they set a runner | no |
+| a check of the Hub's runners when a host starts | warns about an effort the model does not take, a retired or unknown model, and flags a Scout family set for pickup or repair | the owner still needs to decide whether to warn or refuse for each stage |
+| the runner's default model and effort per stage and tier | proposes both where a person left them out, with the profile's advice as the reason | only once a person accepts the proposal into the configuration |
+| Work's page for an attempt | shows the cost at list price and the day of that price, beside the runner's existing reason | no |
+| the tier table in [M0's mappings](../modules/M0-instruction-architecture/mappings.md#model-tiers-per-vendor) | is written from the families list and the catalog, and checked | no |
+
+What changes a route stays what it is: `routing.models` and `routing.types`
+in a repository, a runner's stages, tiers, weight, model and effort in a
+Hub's host file, and the families list in a release. A person edits each.
+A public score decides none of them, alone or combined: the suppliers'
+tables run one benchmark at different efforts and in different harnesses,
+and report different numbers for the same model.
+
+**Open owner decisions.** Moving `terra` to `gpt-6.1-terra`, `fable`
+to `claude-fable-5-2`, or `astra` to `gpt-6.3-astra` requires a separate routing
+decision. Profiles for the `gemini`, `deepseek`, `glm` and `kimi` model
+lines remain unclassified pending tier decisions. The owner also still needs to decide whether to build attempt
+recording next and whether the Hub should warn or refuse when a Scout
+runner is set for pickup or repair.
+
+**What measurement requires.** A Hub keeps an attempt's model, stage,
+tokens, start, end and result. For profiles to improve from use, the
+report would also need these fields:
+
+- the effort, the complexity tier, the runner and the supplier, as they
+  were applied, and the model that answered where the runtime reports it;
+- whether the first attempt was published without another attempt;
+- the repair rounds until the merge, and whether it merged;
+- the class of a failure, with the account's limits and sign-ins apart
+  from the work's own failures;
+- the tokens of each stream that is billed apart: uncached input, cache
+  writes, cache reads and output;
+- the day of the price that a cost was computed from.
+
+A supplier's price has a rate for each of those streams. A stream the
+runtime does not report, or one the profile has no rate for, is stored as
+unknown and never as zero, and the attempt's cost is then unknown too. A
+report counts such attempts beside its median.
+
+A report then groups by stage, tier, model and effort: the share published
+at the first attempt, the repair rounds, the minutes, and the list cost
+per merged change. Two models are compared only within one stage and tier,
+since a rule that sends the hard work to one of them would otherwise make
+it look worse. The report's rows go into the installation's file through a
+person, not by themselves.
+
 ## Configuration
 
 | Field | Type | Default | Read by |
@@ -569,6 +671,14 @@ refused `do_item` section does today; it is never read as absent.
    records written by `route.ts` and parsed back to the same values and
    markers, a reported value holding a delimiter recorded `unknown`.
 6. **`work-batch` and the audit criterion.**
+7. **Model profiles.** The catalog, its loader and `jig models`; then the
+   proposed attempt fields, subject to the owner's decision; then the
+   Hub's runner check and the cost on Work; then M0's table written from
+   the catalog; last the
+   proposed defaults, once the records hold enough runs for a stage and tier.
+   Done when a runner set to an effort its model does not take is
+   reported at the host's start, and a price changed in the catalog
+   changes every place that shows it.
 
 ## Left out
 
@@ -583,6 +693,10 @@ refused `do_item` section does today; it is never read as absent.
   person moves the rule, with the report beside the change, as M0 asks for
   every move between tiers. An automatic move would be a tier decided by
   a number no one checked.
+- **A route from a profile.** A profile's price, score or advice moves no
+  rule, and neither does a measurement in it: that is the case above with
+  another name. A person changes the rule and names the profile as the
+  reason.
 - **Routing on by default.** The default rows are M0's ladder applied, not
   a measurement; until a working repository has validated them they stay a
   record a repository reads before it opts in, so an upgrade changes no
