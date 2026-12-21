@@ -27,6 +27,7 @@ import {
   it,
 } from "bun:test";
 import { spawnSync } from "../guarded-git-spawn.ts";
+import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { spendFirstSpawn } from "../../../lib/test-helpers/first-spawn.ts";
 import type { SpawnSyncOptions } from "node:child_process";
 import {
@@ -295,6 +296,45 @@ describe.skipIf(process.platform === "win32")("ghConditionalGet", () => {
       ok: true,
       changed: false,
     });
+  });
+
+  it("reports an unwritable cache directory and returns the fresh response", () => {
+    const path = "repos/acme/widgets/pulls/7";
+    const body = pull("open", false, SHA);
+    serve(path, body);
+    // A file at the directory path blocks writes even under a privileged user.
+    writeFileSync(cacheDir, "");
+    const config = join(fixDir, "bunfig.toml");
+    writeFileSync(config, "");
+    const module = join(
+      import.meta.dir,
+      "../../../packages/harness/src/shared/gh-conditional.ts",
+    );
+    const result = Bun.spawnSync(
+      [
+        process.execPath,
+        "--no-env-file",
+        `--config=${config}`,
+        "-e",
+        `import { ghConditionalGet } from ${JSON.stringify(module)};
+         console.log(JSON.stringify(await ghConditionalGet(${JSON.stringify(path)})));`,
+      ],
+      {
+        env: { ...process.env, JIG_LOG: "debug", JIG_LOG_FORMAT: "text" },
+        stdout: "pipe",
+        stderr: "pipe",
+        timeout: 20_000,
+      },
+    );
+    expectSpawnExit(result, 0);
+    expect(JSON.parse(result.stdout.toString())).toEqual({
+      ok: true,
+      changed: true,
+      body: JSON.stringify(body),
+    });
+    expect(result.stderr.toString()).toContain(
+      "could not write the GitHub cache entry",
+    );
   });
 
   it("fails on a non-2xx, non-304 status and never caches it", async () => {
