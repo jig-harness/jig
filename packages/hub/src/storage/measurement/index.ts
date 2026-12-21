@@ -36,6 +36,7 @@ import {
   readRows,
   readTotals,
 } from "./reads.ts";
+import { readWorkRounds } from "./rounds.ts";
 import { expireTotals, trimEvidence } from "./retention.ts";
 import {
   foldReviewPage,
@@ -182,6 +183,8 @@ function reading(read: Queries, clock: () => number) {
       readQuery(() => readFirstMerge(read, reader, clock())),
     hostMetrics24h: (reader: MeasurementReader, hostId: string) =>
       readQuery(() => readHostMetrics(read, reader, hostId, clock())),
+    workRounds: (reader: MeasurementReader, workId: string) =>
+      readQuery(() => readWorkRounds(read, reader, workId, clock())),
   };
 }
 
