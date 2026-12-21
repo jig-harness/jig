@@ -1,0 +1,351 @@
+// End-to-end dispatcher loop tests for runner kinds (`antigravity`, `opencode`,
+// and `claude` with a custom `baseUrl`) using a stand-in harness: proves one
+// attempt end to end, strict per-runner sign-in isolation, and skipping limited
+// or revoked runners.
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { eventually, openExecutionHost } from "./dispatcher-host-fixture.ts";
+import { startSuite, type Suite } from "./harness/suite.ts";
+import { hex, workIdOf } from "./hub-offer-fixture.ts";
+
+const SLOW = 60_000;
+const STAND_IN = join(import.meta.dir, "runner-kind-harness-program.ts");
+
+type World = Awaited<ReturnType<typeof openExecutionHost>>;
+interface HarnessCall {
+  readonly call: string;
+  readonly kind?: string;
+  readonly model?: string;
+  readonly workId?: string;
+  readonly attempt?: number;
+  readonly env: Readonly<Record<string, string>>;
+}
+
+function installStandIn(world: World, plan: object): string {
+  writeFileSync(world.path("runner-kind-plan.json"), JSON.stringify(plan));
+  const wrapper = world.path("stand-in-harness");
+  writeFileSync(
+    wrapper,
+    `#!/bin/sh\nexec '${process.execPath}' --no-env-file '${STAND_IN}' '${world.path()}' "$@"\n`,
+  );
+  chmodSync(wrapper, 0o755);
+  return wrapper;
+}
+
+function readHarnessCalls(world: World): HarnessCall[] {
+  const file = world.path("runner-kind-calls.jsonl");
+  if (!existsSync(file)) return [];
+  return readFileSync(file, "utf8")
+    .trim()
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as HarnessCall);
+}
+
+describe("dispatcher runner kinds", () => {
+  let suite: Suite;
+  beforeAll(async () => {
+    suite = await startSuite({ managed: false });
+  }, SLOW);
+  afterAll(() => suite?.stop());
+
+  test(
+    "antigravity runs one attempt end to end with isolated sign-in and skips when revoked",
+    async () => {
+      await using world = await openExecutionHost(suite, "agy-loop");
+      const agyHome = world.path("agy-home");
+      mkdirSync(agyHome, { recursive: true, mode: 0o700 });
+      const claudeFile = world.path("claude.env");
+      writeFileSync(claudeFile, "CLAUDE_CODE_OAUTH_TOKEN=claude-only-secret\n");
+      const wrapper = installStandIn(world, {
+        limits: {
+          antigravity: { state: "unknown", reason: "signed in" },
+          claude: { state: "unknown", reason: "no profile scope" },
+        },
+      });
+      world.configure(
+        { program: wrapper },
+        {
+          runners: [
+            {
+              name: "agy",
+              kind: "antigravity",
+              model: "gemini-4-neon-high",
+              procedure: "do-item",
+              minutes: 15,
+              slots: 1,
+              signIn: agyHome,
+            },
+            {
+              name: "claude",
+              kind: "claude",
+              model: "claude-sonnet-5-5",
+              procedure: "do-item",
+              minutes: 15,
+              slots: 1,
+              signIn: claudeFile,
+            },
+          ],
+        },
+      );
+      const loop = world.start({
+        CLAUDE_CODE_OAUTH_TOKEN: "unit-claude-secret",
+        CODEX_HOME: world.path("unit-codex"),
+        JIG_ANTIGRAVITY_HOME: world.path("unit-agy"),
+      });
+      await loop.event("following");
+      await world.offer({ item: 31, offerId: hex("1") });
+      expect(await loop.event("released")).toMatchObject({
+        workId: workIdOf(31),
+        reason: "completed",
+      });
+      const orders = readHarnessCalls(world).filter((c) => c.call === "order");
+      expect(orders).toHaveLength(1);
+      expect(orders[0]?.model).toBe("gemini-4-neon-high");
+      expect(orders[0]?.env).toEqual({ JIG_ANTIGRAVITY_HOME: agyHome });
+      expect(world.calls().filter((c) => c.call === "finish")).toHaveLength(1);
+
+      // Now revoke Antigravity and verify the next offer skips it and runs on Claude
+      // with ONLY Claude's sign-in and neither Antigravity's nor Codex's.
+      writeFileSync(
+        world.path("runner-kind-plan.json"),
+        JSON.stringify({
+          limits: {
+            antigravity: {
+              state: "credential-revoked",
+              reason: "sign-in expired",
+            },
+            claude: { state: "unknown", reason: "no profile scope" },
+          },
+        }),
+      );
+      await world.offer({ item: 32, offerId: hex("2") });
+      expect(await loop.event("runner-skipped")).toMatchObject({
+        runner: "agy",
+        why: "sign-in",
+      });
+      await eventually(
+        "second order finished on claude",
+        () =>
+          readHarnessCalls(world).filter((c) => c.call === "order").length ===
+          2,
+      );
+      const allOrders = readHarnessCalls(world).filter(
+        (c) => c.call === "order",
+      );
+      expect(allOrders[1]?.model).toBe("claude-sonnet-5-5");
+      expect(allOrders[1]?.env).toEqual({
+        CLAUDE_CODE_OAUTH_TOKEN: "claude-only-secret",
+      });
+    },
+    SLOW,
+  );
+
+  test(
+    "opencode runs one attempt end to end with isolated key/baseUrl and skips when limited or revoked",
+    async () => {
+      await using world = await openExecutionHost(suite, "oc-loop");
+      const keyFile = world.path("opencode.key");
+      writeFileSync(keyFile, "opencode-test-key\n", { mode: 0o600 });
+      const claudeFile = world.path("claude.env");
+      writeFileSync(claudeFile, "CLAUDE_CODE_OAUTH_TOKEN=claude-only-secret\n");
+      const wrapper = installStandIn(world, {
+        limits: {
+          opencode: { state: "ok", reason: "usage remaining" },
+          claude: { state: "unknown", reason: "no profile scope" },
+        },
+      });
+      world.configure(
+        { program: wrapper },
+        {
+          runners: [
+            {
+              name: "oc",
+              kind: "opencode",
+              model: "example-provider/model-1",
+              baseUrl: "https://provider.example/v1",
+              procedure: "do-item",
+              minutes: 15,
+              slots: 1,
+              signIn: keyFile,
+            },
+            {
+              name: "claude",
+              kind: "claude",
+              model: "claude-sonnet-5-5",
+              procedure: "do-item",
+              minutes: 15,
+              slots: 1,
+              signIn: claudeFile,
+            },
+          ],
+        },
+      );
+      const loop = world.start({
+        CLAUDE_CODE_OAUTH_TOKEN: "unit-claude-secret",
+        CODEX_HOME: world.path("unit-codex"),
+        JIG_ANTIGRAVITY_HOME: world.path("unit-agy"),
+        JIG_OPENCODE_KEY_FILE: world.path("unit-oc.key"),
+        JIG_OPENCODE_BASE_URL: "https://unit.example/v1",
+      });
+      await loop.event("following");
+      await world.offer({ item: 41, offerId: hex("3") });
+      expect(await loop.event("released")).toMatchObject({
+        workId: workIdOf(41),
+        reason: "completed",
+      });
+      const orders = readHarnessCalls(world).filter((c) => c.call === "order");
+      expect(orders).toHaveLength(1);
+      expect(orders[0]?.model).toBe("example-provider/model-1");
+      expect(orders[0]?.env).toEqual({
+        JIG_OPENCODE_KEY_FILE: keyFile,
+        JIG_OPENCODE_BASE_URL: "https://provider.example/v1",
+      });
+
+      writeFileSync(
+        world.path("runner-kind-plan.json"),
+        JSON.stringify({
+          limits: {
+            opencode: {
+              state: "rate-limited",
+              resetsAtMs: world.clock.now() + 600_000,
+              reason: "window spent",
+            },
+            claude: { state: "unknown", reason: "no profile scope" },
+          },
+        }),
+      );
+      await world.offer({ item: 42, offerId: hex("4") });
+      expect(await loop.event("runner-skipped")).toMatchObject({
+        runner: "oc",
+        why: "limit",
+      });
+      await eventually(
+        "second order finished on claude",
+        () =>
+          readHarnessCalls(world).filter((c) => c.call === "order").length ===
+          2,
+      );
+      const allOrders = readHarnessCalls(world).filter(
+        (c) => c.call === "order",
+      );
+      expect(allOrders[1]?.model).toBe("claude-sonnet-5-5");
+      expect(allOrders[1]?.env).toEqual({
+        CLAUDE_CODE_OAUTH_TOKEN: "claude-only-secret",
+      });
+    },
+    SLOW,
+  );
+
+  test(
+    "claude with baseUrl runs one attempt end to end with only its key and skips when refused",
+    async () => {
+      await using world = await openExecutionHost(suite, "claude-baseurl-loop");
+      const providerKey = world.path("provider.key");
+      writeFileSync(providerKey, "provider-only-secret\n", { mode: 0o600 });
+      const claudeFile = world.path("claude.env");
+      writeFileSync(claudeFile, "CLAUDE_CODE_OAUTH_TOKEN=claude-only-secret\n");
+      const wrapper = installStandIn(world, {
+        limits: {
+          claude: { state: "unknown", reason: "no subscription scope" },
+        },
+      });
+      world.configure(
+        { program: wrapper },
+        {
+          runners: [
+            {
+              name: "provider",
+              kind: "claude",
+              model: "vendor/model-v1",
+              baseUrl: "https://provider.example/anthropic",
+              procedure: "do-item",
+              minutes: 15,
+              slots: 1,
+              signIn: providerKey,
+            },
+            {
+              name: "claude",
+              kind: "claude",
+              model: "claude-sonnet-5-5",
+              procedure: "do-item",
+              minutes: 15,
+              slots: 1,
+              signIn: claudeFile,
+            },
+          ],
+        },
+      );
+      const loop = world.start({
+        CLAUDE_CODE_OAUTH_TOKEN: "unit-claude-secret",
+        ANTHROPIC_AUTH_TOKEN: "unit-provider-secret",
+        ANTHROPIC_BASE_URL: "https://unit-endpoint.example/anthropic",
+        ANTHROPIC_API_KEY: "unit-api-key",
+        CODEX_HOME: world.path("unit-codex"),
+      });
+      await loop.event("following");
+      await world.offer({ item: 51, offerId: hex("5") });
+      expect(await loop.event("released")).toMatchObject({
+        workId: workIdOf(51),
+        reason: "completed",
+      });
+      const orders = readHarnessCalls(world).filter((c) => c.call === "order");
+      expect(orders).toHaveLength(1);
+      expect(orders[0]?.model).toBe("vendor/model-v1");
+      expect(orders[0]?.env).toEqual({
+        ANTHROPIC_AUTH_TOKEN: "provider-only-secret",
+        ANTHROPIC_BASE_URL: "https://provider.example/anthropic",
+        ANTHROPIC_API_KEY: "",
+      });
+
+      // Provider returns budget-exhausted: spends attempt, skips provider runner,
+      // and the next offer runs on standard Claude with ONLY its sign-in.
+      writeFileSync(
+        world.path("runner-kind-plan.json"),
+        JSON.stringify({
+          limits: {
+            claude: { state: "unknown", reason: "no subscription scope" },
+          },
+          refusals: {
+            "vendor/model-v1": {
+              code: "budget-exhausted",
+              retryMs: 600_000,
+              reason: "provider rate limit",
+            },
+          },
+        }),
+      );
+      await world.offer({ item: 52, offerId: hex("6") });
+      expect(await loop.event("runner-skipped")).toMatchObject({
+        runner: "provider",
+        why: "limit",
+      });
+      await loop.event("released");
+      await world.offer({ item: 53, offerId: hex("7") });
+      await eventually(
+        "third order finished on standard claude",
+        () =>
+          readHarnessCalls(world).filter((c) => c.call === "order").length ===
+          3,
+      );
+      const allOrders = readHarnessCalls(world).filter(
+        (c) => c.call === "order",
+      );
+      expect(allOrders[2]?.model).toBe("claude-sonnet-5-5");
+      // Standard Claude with signIn and no baseUrl receives only its own token
+      // (plus any unit ANTHROPIC_BASE_URL gateway), never provider credentials.
+      expect(allOrders[2]?.env).toEqual({
+        CLAUDE_CODE_OAUTH_TOKEN: "claude-only-secret",
+        ANTHROPIC_BASE_URL: "https://unit-endpoint.example/anthropic",
+      });
+    },
+    SLOW,
+  );
+});

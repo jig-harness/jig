@@ -17,8 +17,36 @@ const LONGEST_MS = 31 * 86_400_000;
 const LOOK_MS = 20_000;
 /** The name of Claude Code's sign-in in a file of environment variables. */
 export const CLAUDE_SIGN_IN = "CLAUDE_CODE_OAUTH_TOKEN";
-/** And the directory of Codex's. */
+/** And the directories of Codex's and Antigravity's. */
 const CODEX_HOME = "CODEX_HOME";
+const ANTIGRAVITY_HOME = "JIG_ANTIGRAVITY_HOME";
+const ANTIGRAVITY_TOKEN = join(
+  ".gemini",
+  "antigravity-cli",
+  "antigravity-oauth-token",
+);
+const OPENCODE_KEY_FILE = "JIG_OPENCODE_KEY_FILE";
+const OPENCODE_BASE_URL = "JIG_OPENCODE_BASE_URL";
+const ANTHROPIC_AUTH_TOKEN = "ANTHROPIC_AUTH_TOKEN";
+const ANTHROPIC_BASE_URL = "ANTHROPIC_BASE_URL";
+const ANTHROPIC_API_KEY = "ANTHROPIC_API_KEY";
+/** Unit-provided Claude credentials and endpoint inherited when a claude runner
+ * omits its own `signIn` and `baseUrl`. */
+const CLAUDE_UNIT_VARS = [
+  CLAUDE_SIGN_IN,
+  ANTHROPIC_API_KEY,
+  ANTHROPIC_AUTH_TOKEN,
+  ANTHROPIC_BASE_URL,
+] as const;
+/** Sign-in variables taken out of the host process's environment at start so
+ * only the matching runner's harness receives each one. */
+export const SIGN_IN_VARS = [
+  ...CLAUDE_UNIT_VARS,
+  CODEX_HOME,
+  ANTIGRAVITY_HOME,
+  OPENCODE_KEY_FILE,
+  OPENCODE_BASE_URL,
+] as const;
 
 type Env = Readonly<Record<string, string>>;
 
@@ -38,16 +66,30 @@ const WHY: Readonly<Record<string, Skip["why"]>> = {
   unauthorized: "sign-in",
 };
 
-/** Codex without a sign-in of its own uses the one the unit names. */
-function signInFile({ kind, signIn }: Runner): string | undefined {
-  if (kind !== "codex") return signIn;
-  const home = signIn ?? process.env[CODEX_HOME];
-  return home && join(home, "auth.json");
+/** The file whose change signals that a failed sign-in was renewed. */
+function signInFile(
+  { kind, signIn }: Runner,
+  unitSignIn: Env,
+): string | undefined {
+  if (kind === "codex") {
+    const home = signIn ?? unitSignIn[CODEX_HOME] ?? process.env[CODEX_HOME];
+    return home && join(home, "auth.json");
+  }
+  if (kind === "antigravity") {
+    const home =
+      signIn ?? unitSignIn[ANTIGRAVITY_HOME] ?? process.env[ANTIGRAVITY_HOME];
+    return home && join(home, ANTIGRAVITY_TOKEN);
+  }
+  if (kind === "opencode")
+    return (
+      signIn ?? unitSignIn[OPENCODE_KEY_FILE] ?? process.env[OPENCODE_KEY_FILE]
+    );
+  return signIn;
 }
 
 /** Changes whenever the owner, or the harness, renews the sign-in. */
-function stampOf(runner: Runner): string {
-  const file = signInFile(runner);
+function stampOf(runner: Runner, unitSignIn: Env): string {
+  const file = signInFile(runner, unitSignIn);
   if (!file) return "";
   const { mtimeMs = 0, ino = 0 } =
     statSync(file, { throwIfNoEntry: false }) ?? {};
@@ -61,6 +103,16 @@ function claudeSignIn(file: string): Env {
   const token = line?.slice(CLAUDE_SIGN_IN.length + 1).trim();
   if (!token) throw new ProgramFailed(`It holds no ${CLAUDE_SIGN_IN}`);
   return { [CLAUDE_SIGN_IN]: token };
+}
+
+function providerKeySignIn(file: string, baseUrl: string): Env {
+  const key = readFileSync(file, "utf8").split(/\r?\n/, 1)[0]?.trim();
+  if (!key) throw new ProgramFailed("It holds no key");
+  return {
+    [ANTHROPIC_AUTH_TOKEN]: key,
+    [ANTHROPIC_BASE_URL]: baseUrl,
+    [ANTHROPIC_API_KEY]: "",
+  };
 }
 
 interface Look {
@@ -112,7 +164,7 @@ export function openRunners(options: RunnersOptions) {
       Math.min(Math.max(resetsAtMs, nowMs + SHORTEST_MS), nowMs + LONGEST_MS),
     );
     const { name } = runner;
-    const stamp = stampOf(runner);
+    const stamp = stampOf(runner, unitSignIn);
     skips.set(runner, { runner: name, why, untilMs, stamp });
     const until = Temporal.Instant.fromEpochMilliseconds(untilMs).toString();
     log("runner-skipped", { runner: name, why, reason, until });
@@ -125,7 +177,8 @@ export function openRunners(options: RunnersOptions) {
     if (!skipped) return true;
     // A renewed sign-in mends a failed one. It does not end a limit.
     const isMended =
-      skipped.why === "sign-in" && stampOf(runner) !== skipped.stamp;
+      skipped.why === "sign-in" &&
+      stampOf(runner, unitSignIn) !== skipped.stamp;
     if (clock.now() < skipped.untilMs && !isMended) return false;
     skips.delete(runner);
     log("runner-back", { runner: runner.name });
@@ -154,12 +207,42 @@ export function openRunners(options: RunnersOptions) {
     }
   }
 
+  const singleVar = (name: string, value: string | undefined): Env =>
+    value ? { [name]: value } : {};
+
   function envOf(runner: Runner): Env | undefined {
-    const { kind, signIn } = runner;
-    if (kind === "codex") return signIn ? { [CODEX_HOME]: signIn } : {};
-    if (!signIn) return unitSignIn;
+    const { kind, signIn, baseUrl } = runner;
+    if (kind === "codex")
+      return singleVar(CODEX_HOME, signIn ?? unitSignIn[CODEX_HOME]);
+    if (kind === "antigravity")
+      return singleVar(
+        ANTIGRAVITY_HOME,
+        signIn ?? unitSignIn[ANTIGRAVITY_HOME],
+      );
+    if (kind === "opencode")
+      return {
+        ...singleVar(
+          OPENCODE_KEY_FILE,
+          signIn ?? unitSignIn[OPENCODE_KEY_FILE],
+        ),
+        ...singleVar(
+          OPENCODE_BASE_URL,
+          baseUrl ?? unitSignIn[OPENCODE_BASE_URL],
+        ),
+      };
+    if (!signIn)
+      return Object.fromEntries(
+        CLAUDE_UNIT_VARS.flatMap((name) =>
+          unitSignIn[name] ? [[name, unitSignIn[name]]] : [],
+        ),
+      );
     try {
-      return claudeSignIn(signIn);
+      return baseUrl
+        ? providerKeySignIn(signIn, baseUrl)
+        : {
+            ...singleVar(ANTHROPIC_BASE_URL, unitSignIn[ANTHROPIC_BASE_URL]),
+            ...claudeSignIn(signIn),
+          };
     } catch (error) {
       const said = error instanceof Error ? error.message : String(error);
       skip(runner, "sign-in", `The sign-in file cannot be used: ${said}`);

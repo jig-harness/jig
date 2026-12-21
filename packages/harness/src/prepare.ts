@@ -42,7 +42,7 @@ export interface Prepared {
 /** The installed tool that runs the order's model. */
 function toolOf(order: Order, installed: Installed): Outcome<InstalledTool> {
   const { model } = order.payload.execution;
-  const id = toolFor(model);
+  const id = toolFor(model, process.env);
   const tool = installed.record.tools.find((entry) => entry.id === id);
   if (tool === undefined)
     return refuse("dependency-unavailable", `no installed tool runs ${model}`);
