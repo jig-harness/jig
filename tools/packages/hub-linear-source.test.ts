@@ -7,6 +7,8 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { hostAttempts } from "../../packages/dispatcher/src/host/attempt.ts";
+import type { Runner } from "../../packages/dispatcher/src/host/config.ts";
+import { openSeats } from "../../packages/dispatcher/src/host/seats.ts";
 import { createGraphqlTransport } from "../../packages/hub/src/adapters/sources/graphql-transport.ts";
 import {
   createIssueLister,
@@ -751,6 +753,8 @@ describe("Linear pickup offer rules (same rules as GitHub)", () => {
   test("existing dispatcher refuses a Linear pickup offer before claiming it", async () => {
     let claimed = 0;
     const events: { event: string; details?: object }[] = [];
+    const runner = { name: "claude", kind: "claude", slots: 1 } as Runner;
+    const seats = openSeats({ runners: [runner], limit: 1 }, () => undefined);
     const attempts = hostAttempts(
       {
         config: {
@@ -760,12 +764,6 @@ describe("Linear pickup offer rules (same rules as GitHub)", () => {
           unpublished: "/tmp/unused-unpublished",
           git: "/usr/bin/git",
           gh: "/usr/bin/gh",
-          execution: {
-            model: "claude-opus-5-5",
-            effort: "medium",
-            procedure: "do-item",
-            minutes: 10,
-          },
           harness: {
             program: "/usr/bin/true",
             manifestDigest: "a".repeat(64),
@@ -779,7 +777,7 @@ describe("Linear pickup offer rules (same rules as GitHub)", () => {
             throw new HubFixtureError("must not claim Linear pickup");
           },
         } as never,
-        slot: {} as never,
+        slots: {} as never,
         ledger: {} as never,
         finish: async () => undefined,
         clock: {
@@ -789,23 +787,21 @@ describe("Linear pickup offer rules (same rules as GitHub)", () => {
         log: (event, details) =>
           events.push({ event, ...(details ? { details } : {}) }),
       },
+      seats,
       new AbortController().signal,
     );
-    const result = await attempts.take(
-      {
-        streamSeq: 1,
-        offerId: "offer-linear-1",
-        workId: `issue:${WORKSPACE}:${TEAM}:12`,
-        repo: REPO,
-        actionKind: "pickup",
-        target: { targetKind: "pickup", itemId: "12", baseSha: "a".repeat(40) },
-        evidenceRevision: 1,
-        evaluationGeneration: 1,
-        grantRevision: 1,
-        offerExpiresAtMs: 1_765_900_600_000,
-      },
-      () => undefined,
-    );
+    const result = await attempts.take({
+      streamSeq: 1,
+      offerId: "offer-linear-1",
+      workId: `issue:${WORKSPACE}:${TEAM}:12`,
+      repo: REPO,
+      actionKind: "pickup",
+      target: { targetKind: "pickup", itemId: "12", baseSha: "a".repeat(40) },
+      evidenceRevision: 1,
+      evaluationGeneration: 1,
+      grantRevision: 1,
+      offerExpiresAtMs: 1_765_900_600_000,
+    });
     expect(result).toBe("refused");
     expect(claimed).toBe(0);
     expect(events).toContainEqual({

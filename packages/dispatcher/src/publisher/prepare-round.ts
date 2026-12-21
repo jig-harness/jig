@@ -28,6 +28,9 @@ import { requireOwnBranch } from "./threads.ts";
 type Git = ReturnType<typeof gitRepository>;
 type Forge = ReturnType<typeof githubForge>;
 type Round = NonNullable<PublicationClaim["round"]>;
+/** Runs what fetches into the repository's copy and reads what it fetched,
+ * while no other attempt fetches into it. */
+type Alone = <T>(run: () => Promise<T>) => Promise<T>;
 
 const RETARGETED = "The pull request was retargeted to a different base branch";
 
@@ -61,8 +64,7 @@ function repliesOf(
 }
 
 async function roundParents(
-  forge: Forge,
-  git: Git,
+  { forge, git, alone }: { forge: Forge; git: Git; alone: Alone },
   claim: PublicationClaim,
   { branch, prNumber, merges }: Round,
   hasComparison: boolean,
@@ -77,8 +79,10 @@ async function roundParents(
     );
   if (!hasComparison && claim.baseBranch !== undefined)
     await forge.requireBase(prNumber, branch, baseBranch);
-  if (merges) await git.prepare(baseBranch, merges, BASE_MOVED);
-  await git.prepare(branch, claim.baseSha, BRANCH_MOVED);
+  await alone(async () => {
+    if (merges) await git.prepare(baseBranch, merges, BASE_MOVED);
+    await git.prepare(branch, claim.baseSha, BRANCH_MOVED);
+  });
   return baseBranch;
 }
 
@@ -194,11 +198,13 @@ export async function prepareRound(
   {
     forge,
     git,
+    alone,
     settings,
     now,
   }: {
     readonly forge: Forge;
     readonly git: Git;
+    readonly alone: Alone;
     readonly settings: PublisherSettings;
     readonly now: () => number;
   },
@@ -210,8 +216,7 @@ export async function prepareRound(
   const patchDigest = patchDigestOf(proposal);
   const dashboard = settings.dashboardApproval === true && settings.approval;
   const baseBranch = await roundParents(
-    forge,
-    git,
+    { forge, git, alone },
     claim,
     round,
     comparisonBaseSha !== undefined,

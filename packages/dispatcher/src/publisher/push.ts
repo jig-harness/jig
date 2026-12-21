@@ -12,6 +12,7 @@ import { carryOut, person, type Work } from "./work.ts";
 
 type Git = ReturnType<typeof gitRepository>;
 type Forge = ReturnType<typeof githubForge>;
+type Alone = <T>(run: () => Promise<T>) => Promise<T>;
 
 export async function observePush(
   git: Git,
@@ -46,7 +47,7 @@ export async function checkRoundBase(
 async function checkApprovedBase(
   claim: PublicationClaim,
   prepared: Prepared,
-  { git, forge }: { git: Git; forge: Forge },
+  { git, forge, alone }: { git: Git; forge: Forge; alone: Alone },
 ) {
   const currentDefault = await forge.defaultBranch();
   if (
@@ -54,8 +55,10 @@ async function checkApprovedBase(
     (claim.baseBranch === undefined && currentDefault !== prepared.baseBranch)
   )
     throw person("The default branch changed after the proposal was prepared");
-  await git.prepare(prepared.baseBranch, prepared.baseSha);
-  const config = await git.publicationPolicy();
+  const config = await alone(async () => {
+    await git.prepare(prepared.baseBranch, prepared.baseSha);
+    return await git.publicationPolicy();
+  });
   if (
     previewOf(prepared, config, prepared.preview?.diff)?.digest !==
     prepared.preview?.digest
@@ -70,6 +73,7 @@ export async function pushPrepared(
   options: {
     git: Git;
     forge: Forge;
+    alone: Alone;
     now: () => number;
     checkUnguarded: boolean;
     decision: string | undefined;
@@ -125,7 +129,7 @@ export async function pushPrepared(
     round
       ? check
       : options.checkUnguarded
-        ? () => requireUnguarded(git, prepared)
+        ? () => options.alone(() => requireUnguarded(git, prepared))
         : undefined,
   );
 }

@@ -1,0 +1,695 @@
+// Scope: hosted GitHub direct dispatch (`OP-VIEW-21`, ADR-0023 v1.2,
+// ADR-0019 v1.3) and dispatch eligibility helpers. Relay sends `work.dispatch`
+// to the Hub FIRST and adds the configured pickup label (`jig:hub-pickup`) on
+// GitHub SECOND, so a label from Relay never exists without a Hub dispatch
+// behind it and Hub refusals write no label. If the label step fails after Hub
+// acceptance, Relay states that clearly and offers to add the label without
+// dispatching again.
+import type {
+  IssueDependencyRef,
+  ViewerRowUpdate,
+} from "@jig/protocol/contract";
+import type { Account } from "./credential-vault.ts";
+import {
+  GitHubError,
+  gitHubReason,
+  type GitHubTarget,
+  isGitHubRepositoryId,
+} from "./github.ts";
+import type { LiveState, LiveViewer } from "./live-viewer.ts";
+import { diagnostic, ViewerError, ViewerRefusal } from "./protocol.ts";
+import { issueNumber } from "./structured-answer.ts";
+
+type Pickup = { repositoryId: string; label: string };
+export type Place = {
+  repo: string;
+  number: number;
+  id: string;
+  pull: boolean;
+  pickup?: Pickup;
+};
+
+export function isPlace(value: unknown): value is Place {
+  if (typeof value !== "object" || value === null) return false;
+  const read = value as Record<string, unknown>;
+  return (
+    typeof read.repo === "string" &&
+    typeof read.number === "number" &&
+    typeof read.id === "string" &&
+    typeof read.pull === "boolean" &&
+    (read.pickup === undefined || isPickup(read.pickup))
+  );
+}
+
+function isPickup(value: unknown): value is Pickup {
+  if (typeof value !== "object" || value === null) return false;
+  const { repositoryId, label } = value as Record<string, unknown>;
+  return (
+    isGitHubRepositoryId(repositoryId) &&
+    typeof label === "string" &&
+    label.length > 0 &&
+    Array.from(label).length <= 64
+  );
+}
+
+/** GitHub intake uses the repository database ID and the issue number. */
+export function hostedIssue(row: {
+  readonly workId: string;
+  readonly issueRef?: ViewerRowUpdate["issueRef"];
+}): boolean {
+  const ref = row.issueRef;
+  return (
+    !!ref &&
+    ref.trackerInstanceId === "github.com" &&
+    isGitHubRepositoryId(ref.namespace) &&
+    ref.issueId === ref.issueKey &&
+    row.workId === `issue:github.com:${ref.namespace}:${ref.issueId}`
+  );
+}
+
+export function issuePlace(ref: IssueDependencyRef): Place | undefined {
+  const number = issueNumber(ref);
+  return number === undefined ||
+    !/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(ref.namespace)
+    ? undefined
+    : { repo: ref.namespace, number, id: ref.issueId, pull: false };
+}
+
+export function dispatchPlace(
+  row: ViewerRowUpdate,
+  label?: string,
+): Place | undefined {
+  const ref = row.issueRef;
+  if (!ref) return undefined;
+  if (!hostedIssue(row)) return issuePlace(ref);
+  const number = issueNumber(ref);
+  if (number === undefined) return undefined;
+  return {
+    repo: row.repoId,
+    number,
+    id: ref.issueId,
+    pull: false,
+    ...(label ? { pickup: { repositoryId: ref.namespace, label } } : {}),
+  };
+}
+
+export function sameIssue(
+  a: IssueDependencyRef,
+  b: IssueDependencyRef,
+): boolean {
+  return (
+    a.trackerInstanceId === b.trackerInstanceId &&
+    a.namespace === b.namespace &&
+    a.issueId === b.issueId
+  );
+}
+
+function openDependencies(row: ViewerRowUpdate, state: LiveState): string[] {
+  if (!row.blockedBy?.length) return [];
+  const hosted = hostedIssue(row);
+  const rows = [...(state.view?.rows.values() ?? [])];
+  return row.blockedBy
+    .filter((ref) => {
+      const known = rows.filter(
+        ({ issueRef }) => issueRef !== undefined && sameIssue(issueRef, ref),
+      );
+      return hosted
+        ? known.some(({ state }) => state !== "closed")
+        : !known.some(({ workflowState }) => workflowState === "done");
+    })
+    .map(({ issueKey }) => issueKey);
+}
+
+function hostedWaiting(row: ViewerRowUpdate): boolean {
+  return (
+    row.state === "waiting" &&
+    (!row.hostId || !row.linkedPulls?.length) &&
+    !row.blockerKinds?.includes("human-decision")
+  );
+}
+
+export function activeWork(row: ViewerRowUpdate): string | undefined {
+  if (
+    row.state === "stopped" ||
+    row.driveState === "stopped" ||
+    row.driveState === "held" ||
+    row.blockerKinds?.some((kind) => kind === "stopped" || kind === "hold")
+  )
+    return "A stop or hold is active on this issue.";
+  if (
+    row.prNumber !== undefined ||
+    row.driveState !== undefined ||
+    row.linkedPulls?.some(({ state }) => state === "open")
+  )
+    return "Work on this issue has already started.";
+  const waiting = hostedIssue(row)
+    ? hostedWaiting(row)
+    : row.workflowState === "queued" || row.workflowState === "backlogged";
+  return waiting ? undefined : "This issue is not waiting to start.";
+}
+
+function hostedDispatchFault(
+  row: ViewerRowUpdate,
+  state: LiveState,
+): string | undefined {
+  const { authority } = state;
+  if (!authority?.capabilities.includes("work.operate"))
+    return "Your Hub grant does not allow dispatch.";
+  if (state.view?.health.quarantineActive)
+    return "The Hub is in recovery quarantine.";
+  if (!row.issueLabels) return "Issue labels are unknown.";
+  if (row.issueLabels.includes("jig:hold"))
+    return "A stop or hold is active on this issue.";
+  return authority.githubPickupLabel &&
+    row.issueLabels.includes(authority.githubPickupLabel)
+    ? "This issue already has the pickup label."
+    : undefined;
+}
+
+/** Why the Hub's evidence does not let this issue be dispatched. */
+export function dispatchFault(
+  row: ViewerRowUpdate,
+  state: LiveState,
+): string | undefined {
+  const { issueRef } = row;
+  if (!issueRef || issueRef.issueKey !== row.issueKey)
+    return "This issue's identity is not verified.";
+  const hosted = hostedIssue(row);
+  const hostedFault = hosted ? hostedDispatchFault(row, state) : undefined;
+  if (hostedFault) return hostedFault;
+  if (!dispatchPlace(row, state.authority?.githubPickupLabel))
+    return "Dispatch from the browser supports GitHub issues only.";
+  if (row.blockedBy === undefined) return "Dependencies are unknown.";
+  const open = openDependencies(row, state);
+  if (open.length) return `Blocked by ${open.join(", ")}.`;
+  if (row.blockerKinds?.includes("dependency-blocked"))
+    return "A dependency still blocks this issue.";
+  const active = activeWork(row);
+  if (active) return active;
+  if (hosted) return undefined;
+  if (row.assignee === undefined) return "Assignment is unknown.";
+  return row.assignee === null
+    ? undefined
+    : `Already assigned to ${row.assignee}.`;
+}
+
+const HUB_DISPATCH_REASONS: Readonly<Record<string, string>> = {
+  "work-stopped": "A stop or hold is active on this issue.",
+  "effect-forbidden": "An open dependency blocks this issue.",
+  "outside-scope": "Your Hub grant does not allow dispatch.",
+  "quarantine-active": "The Hub is in recovery quarantine.",
+  "exclusivity-held": "Work on this issue is already offered or started.",
+  "attempt-closed": "This issue is closed or already completed.",
+  "budget-exhausted": "This issue has no attempts remaining.",
+  "stale-revision": "The issue changed before dispatch. Review it again.",
+  "dependency-unavailable":
+    "The Hub cannot dispatch this issue right now (no eligible host or unreadable source).",
+  "not-found": "The Hub could not find this issue.",
+  "csrf-failed": "The browser session check failed. Reload and try again.",
+};
+
+function hubDispatchReason(error: unknown): string {
+  if (error instanceof ViewerError) {
+    const known = HUB_DISPATCH_REASONS[error.code];
+    if (known) return known;
+  }
+  return diagnostic(error, "The Hub refused dispatch.");
+}
+
+/** Confirmation text describing what direct dispatch will send. */
+function hostedDispatchSummary(
+  label: string | undefined,
+  login: string | undefined,
+): string {
+  if (label && login)
+    return `Dispatch through the Hub, then add label ${label} as ${login}`;
+  if (label)
+    return `Dispatch through the Hub (label ${label} will not be added without an unlocked token)`;
+  return "Dispatch through the Hub";
+}
+
+/** Refusal codes produced only after the Hub checked replay lookup and
+ * confirmed the original idempotency key had not committed. */
+const PROVES_UNCOMMITTED = new Set([
+  "work-stopped",
+  "effect-forbidden",
+  "exclusivity-held",
+  "attempt-closed",
+  "budget-exhausted",
+  "stale-revision",
+  "key-reused",
+]);
+
+export function refusalProvesUncommitted(code: string): boolean {
+  return PROVES_UNCOMMITTED.has(code);
+}
+
+type HubDispatchStep =
+  | { readonly ok: true }
+  | {
+      readonly ok: false;
+      readonly refused: true;
+      readonly code: string;
+      readonly reason: string;
+    }
+  | { readonly ok: false; readonly refused: false; readonly reason: string };
+
+/** Step 1 of ADR-0023 v1.2: send `work.dispatch` directly to the Hub. */
+export async function runHubDispatch(
+  viewer: LiveViewer,
+  row: Pick<ViewerRowUpdate, "workId" | "evidenceRevision">,
+  idempotencyKey: string,
+  signal: AbortSignal,
+): Promise<HubDispatchStep> {
+  try {
+    await viewer.change(
+      "work.dispatch",
+      {
+        workId: row.workId,
+        expectedEvidenceRevision: row.evidenceRevision,
+        idempotencyKey,
+      },
+      signal,
+    );
+    return { ok: true };
+  } catch (error) {
+    return error instanceof ViewerRefusal
+      ? {
+          ok: false,
+          refused: true,
+          code: error.code,
+          reason: hubDispatchReason(error),
+        }
+      : {
+          ok: false,
+          refused: false,
+          reason: diagnostic(error, "The Hub did not confirm dispatch."),
+        };
+  }
+}
+
+type LabelStep =
+  | { readonly ok: true; readonly requests: number }
+  | {
+      readonly ok: false;
+      readonly reason: string;
+      readonly uncertain: boolean;
+    };
+
+/** Step 2 of ADR-0023 v1.2: add the visible pickup label on GitHub after Hub
+ * acceptance, persisting recovery before sending the write. */
+export async function executeHostedLabel<
+  T extends {
+    readonly subject: string;
+    readonly sender: Sender;
+    readonly target: string;
+    readonly place: Place;
+    readonly row: Pick<ViewerRowUpdate, "workId" | "evidenceRevision">;
+    readonly idempotencyKey?: string | undefined;
+  },
+>(
+  prepared: T,
+  hooks: {
+    readonly accountFor: (repo: string) => Account | undefined;
+    readonly verifyActor: (account: Account) => Promise<void>;
+    readonly verifyTarget: (account: Account) => Promise<GitHubTarget>;
+    readonly saveWriting: (attempt: T) => boolean;
+    readonly finish: (
+      result:
+        | {
+            readonly state: "sent";
+            readonly attempt: T;
+            readonly requests: number;
+          }
+        | {
+            readonly state: "unlabelled";
+            readonly attempt: T;
+            readonly reason: string;
+            readonly labelUncertain?: boolean;
+          },
+    ) => void;
+  },
+): Promise<void> {
+  const { place } = prepared;
+  const { pickup } = place;
+  if (!pickup)
+    return hooks.finish({ state: "sent", attempt: prepared, requests: 0 });
+  const account = hooks.accountFor(place.repo);
+  if (!account)
+    return hooks.finish({
+      state: "unlabelled",
+      attempt: prepared,
+      reason: `No unlocked token answers for ${place.repo.split("/")[0]}.`,
+    });
+  const sender: Sender = {
+    login: account.login,
+    dispatchTo: account.dispatchTo,
+    revision: account.revision,
+  };
+  const labelled: T = {
+    ...prepared,
+    sender,
+    recovery: hostedDispatchRecovery(
+      { ...prepared, sender },
+      "labelling",
+      prepared.idempotencyKey ?? "",
+    ),
+  };
+  if (!hooks.saveWriting(labelled))
+    return hooks.finish({
+      state: "unlabelled",
+      attempt: labelled,
+      reason:
+        "This browser refused to keep the recovery record, so the label was not added.",
+    });
+  const step = await runPickupLabel(
+    account,
+    { repo: place.repo, number: place.number, pickup },
+    hooks.verifyActor,
+    hooks.verifyTarget,
+    (error) => writeReason(error, "The label was not added."),
+  );
+  hooks.finish(
+    step.ok
+      ? { state: "sent", attempt: labelled, requests: step.requests }
+      : {
+          state: "unlabelled",
+          attempt: labelled,
+          reason: step.reason,
+          labelUncertain: step.uncertain,
+        },
+  );
+}
+
+/** Step 2 helper: perform actor/target checks and mark the issue on GitHub. */
+async function runPickupLabel(
+  account: Account,
+  place: {
+    readonly repo: string;
+    readonly number: number;
+    readonly pickup: { readonly repositoryId: string; readonly label: string };
+  },
+  verifyActor: (account: Account) => Promise<void>,
+  verifyTarget: (account: Account) => Promise<GitHubTarget>,
+  describeError: (error: unknown) => string,
+): Promise<LabelStep> {
+  const { door } = account;
+  door.takeCount();
+  try {
+    await verifyActor(account);
+    const live = await verifyTarget(account);
+    if (!live.labels?.includes(place.pickup.label)) {
+      await door.markForPickup(
+        place.pickup.repositoryId,
+        place.number,
+        place.pickup.label,
+      );
+    }
+    return { ok: true, requests: door.takeCount() };
+  } catch (error) {
+    return {
+      ok: false,
+      reason: describeError(error),
+      uncertain: error instanceof GitHubError && error.uncertain,
+    };
+  }
+}
+
+/** `meaning` is what a failure before any write leaves true. */
+export function writeReason(
+  error: unknown,
+  meaning = "Nothing was sent.",
+): string {
+  if (error instanceof GitHubError) {
+    const reason = gitHubReason(error);
+    return error.uncertain
+      ? `${reason} The change may or may not have been made.`
+      : `${reason} ${meaning}`;
+  }
+  if (error instanceof ViewerError)
+    return diagnostic(error, `The Hub could not confirm this. ${meaning}`);
+  if (error instanceof DOMException && error.name === "AbortError")
+    return `Cancelled. ${meaning}`;
+  reportError(error);
+  return "Could not be completed.";
+}
+
+type HostedRecoveryPhase = "pending" | "unlabelled" | "labelling";
+
+interface HostedRecovery {
+  readonly phase: HostedRecoveryPhase;
+  readonly workId: string;
+  readonly evidenceRevision: number;
+  readonly idempotencyKey: string;
+  readonly reason?: string;
+}
+
+const HOSTED_REASON_MAX = 512;
+
+function bounded(value: unknown, max: number): value is string {
+  return typeof value === "string" && value.length > 0 && value.length <= max;
+}
+
+function readHostedRecovery(value: unknown): HostedRecovery | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const { phase, workId, evidenceRevision, idempotencyKey, reason } =
+    value as Record<string, unknown>;
+  const validPhase =
+    phase === "pending" || phase === "unlabelled" || phase === "labelling";
+  const validRev =
+    typeof evidenceRevision === "number" &&
+    Number.isSafeInteger(evidenceRevision) &&
+    evidenceRevision >= 1;
+  const validReason =
+    reason === undefined ||
+    (typeof reason === "string" && reason.length <= HOSTED_REASON_MAX);
+  if (
+    !validPhase ||
+    !validRev ||
+    !validReason ||
+    !bounded(workId, 256) ||
+    !bounded(idempotencyKey, 128)
+  )
+    return undefined;
+  return {
+    phase,
+    workId,
+    evidenceRevision,
+    idempotencyKey,
+    ...(reason === undefined ? {} : { reason }),
+  };
+}
+
+function hostedRecoveryFor(
+  row: Pick<ViewerRowUpdate, "workId" | "evidenceRevision">,
+  phase: HostedRecoveryPhase,
+  idempotencyKey: string,
+  reason?: string,
+): HostedRecovery {
+  return {
+    phase,
+    workId: row.workId,
+    evidenceRevision: row.evidenceRevision,
+    idempotencyKey,
+    ...(reason === undefined
+      ? {}
+      : {
+          reason:
+            reason.length <= HOSTED_REASON_MAX
+              ? reason
+              : reason.slice(0, HOSTED_REASON_MAX),
+        }),
+  };
+}
+
+export function hostedConfirmationChanged(
+  confirmed: {
+    readonly target: string;
+    readonly write: string;
+    readonly warning: string | undefined;
+    readonly sender: { readonly login: string; readonly revision: string };
+  },
+  again: {
+    readonly target: string;
+    readonly write: string;
+    readonly warning: string | undefined;
+    readonly sender: { readonly login: string; readonly revision: string };
+  },
+): boolean {
+  return (
+    again.target !== confirmed.target ||
+    again.write !== confirmed.write ||
+    again.warning !== confirmed.warning ||
+    again.sender.login !== confirmed.sender.login ||
+    again.sender.revision !== confirmed.sender.revision
+  );
+}
+
+export interface Sender {
+  readonly login: string;
+  readonly dispatchTo: string;
+  readonly revision: string;
+}
+
+export interface HostedDispatchRecovery {
+  readonly kind: "dispatch";
+  readonly subject: string;
+  readonly sender: Sender;
+  readonly target: string;
+  readonly place: Place;
+  readonly hosted?: HostedRecovery;
+}
+
+export function isSender(value: unknown): value is Sender {
+  if (typeof value !== "object" || value === null) return false;
+  const who = value as Record<string, unknown>;
+  return (
+    typeof who.login === "string" &&
+    typeof who.dispatchTo === "string" &&
+    typeof who.revision === "string"
+  );
+}
+
+export function readDispatchRecovery(
+  read: Record<string, unknown>,
+): HostedDispatchRecovery | undefined {
+  const hosted =
+    read.hosted === undefined ? undefined : readHostedRecovery(read.hosted);
+  if (read.hosted !== undefined && !hosted) return undefined;
+  return {
+    kind: "dispatch",
+    subject: read.subject as string,
+    sender: read.sender as Sender,
+    target: read.target as string,
+    place: read.place as Place,
+    ...(hosted ? { hosted } : {}),
+  };
+}
+
+export function hostedDispatchRecovery(
+  attempt: {
+    readonly subject: string;
+    readonly sender: Sender;
+    readonly target: string;
+    readonly place: Place;
+    readonly row: Pick<ViewerRowUpdate, "workId" | "evidenceRevision">;
+  },
+  phase: HostedRecoveryPhase,
+  idempotencyKey: string,
+  reason?: string,
+): HostedDispatchRecovery {
+  return {
+    kind: "dispatch",
+    subject: attempt.subject,
+    sender: attempt.sender,
+    target: attempt.target,
+    place: attempt.place,
+    hosted: hostedRecoveryFor(attempt.row, phase, idempotencyKey, reason),
+  };
+}
+
+export function savedHostedDispatchRecovery(
+  state: "unknown" | "writing" | "hub-unknown" | "unlabelled",
+  attempt: {
+    readonly subject: string;
+    readonly sender: Sender;
+    readonly target: string;
+    readonly place: Place;
+    readonly row: Pick<ViewerRowUpdate, "workId" | "evidenceRevision">;
+    readonly idempotencyKey?: string | undefined;
+    readonly recovery?: HostedDispatchRecovery | undefined;
+  },
+  extra: {
+    readonly idempotencyKey?: string | undefined;
+    readonly reason?: string | undefined;
+    readonly labelUncertain?: boolean | undefined;
+  },
+): HostedDispatchRecovery | undefined {
+  const key =
+    state === "hub-unknown" ? extra.idempotencyKey : attempt.idempotencyKey;
+  if (!key) return attempt.recovery;
+  if (state === "hub-unknown")
+    return hostedDispatchRecovery(attempt, "pending", key, extra.reason);
+  if (state === "unlabelled")
+    return hostedDispatchRecovery(
+      attempt,
+      extra.labelUncertain ? "labelling" : "unlabelled",
+      key,
+      extra.reason,
+    );
+  return attempt.recovery ?? hostedDispatchRecovery(attempt, "pending", key);
+}
+
+export function restoredDispatchFields(recovery: HostedDispatchRecovery) {
+  const { hosted } = recovery;
+  return {
+    kind: "dispatch" as const,
+    place: recovery.place,
+    ...(hosted
+      ? {
+          hosted: true as const,
+          idempotencyKey: hosted.idempotencyKey,
+          row: {
+            workId: hosted.workId,
+            evidenceRevision: hosted.evidenceRevision,
+          } as unknown as ViewerRowUpdate,
+        }
+      : { row: {} as unknown as ViewerRowUpdate }),
+  };
+}
+
+export function restoredHostedFields(hosted: HostedRecovery) {
+  if (hosted.phase === "pending")
+    return {
+      state: "hub-unknown" as const,
+      idempotencyKey: hosted.idempotencyKey,
+      reason:
+        hosted.reason ??
+        "The Hub did not confirm dispatch before this page closed.",
+    };
+  if (hosted.phase === "labelling")
+    return {
+      state: "unlabelled" as const,
+      reason:
+        hosted.reason ??
+        "GitHub's answer did not arrive before this page closed.",
+      labelUncertain: true as const,
+    };
+  return {
+    state: "unlabelled" as const,
+    reason: hosted.reason ?? "The pickup label was not added on GitHub.",
+    labelUncertain: false as const,
+  };
+}
+
+export function buildHostedPrepared(
+  row: ViewerRowUpdate,
+  place: Place,
+  subject: string,
+  idempotencyKey: string,
+  account: Account | undefined,
+) {
+  const label = place.pickup?.label;
+  return {
+    kind: "dispatch" as const,
+    hosted: true as const,
+    idempotencyKey,
+    subject,
+    sender: account
+      ? {
+          login: account.login,
+          dispatchTo: account.dispatchTo,
+          revision: account.revision,
+        }
+      : { login: "", dispatchTo: "", revision: "" },
+    row,
+    place,
+    target: `${place.repo} #${place.number}`,
+    write: hostedDispatchSummary(label, account?.login),
+    warning:
+      label && !account
+        ? `No unlocked token answers for ${place.repo.split("/")[0]}. The Hub will dispatch without adding ${label} on GitHub.`
+        : undefined,
+    requests: 0,
+  };
+}

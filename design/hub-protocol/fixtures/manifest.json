@@ -1861,6 +1861,12 @@
       "schemaRef": "host.schema.json#/$defs/workPublicationApprovedEvent",
       "expect": "accept",
       "description": "The host receives an approval for exactly one prepared result"
+    },
+    {
+      "path": "accepted/work-dispatch.json",
+      "schemaRef": "viewer.schema.json#/$defs/workDispatchRequest",
+      "expect": "accept",
+      "description": "A dashboard dispatch names the issue work ID, expected revision and idempotency key"
     }
   ]
 }
