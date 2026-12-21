@@ -7,7 +7,7 @@ import {
   rankItems,
   weightedWalk,
 } from "../ranking.ts";
-import type { RankingPolicy, WeightedLane } from "../types.ts";
+import type { RankingPolicy, WeekCharge, WeightedLane } from "../types.ts";
 
 function candidate(
   id: string,
