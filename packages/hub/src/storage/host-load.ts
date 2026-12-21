@@ -13,6 +13,7 @@ import {
   storedInteger,
 } from "./connection.ts";
 import type { StoredEnrollment } from "./enrollment-records.ts";
+import { declinedHosts } from "./offer-declines.ts";
 import { claimable, type PendingOffer } from "./offers.ts";
 import { opensPull } from "./publication.ts";
 import { hostGrantMatches, hostPartition, parseStoredJson } from "./records.ts";
@@ -110,7 +111,12 @@ export function hostLoadOperations(read: Queries, now: () => number) {
       });
     },
 
-    /** How recently each host let an offer go unclaimed since the last claim. */
+    declinedHosts: (workId: string, hosts: readonly Host[]) =>
+      readQuery(() =>
+        declinedHosts(read, workId, hosts, safeInteger(now(), "Hub clock")),
+      ),
+
+    /** Expiry turns count pending or invalidated offers since the last claim. */
     expiredOfferTurns(workId: string): ReadonlyMap<string, number> {
       return readQuery(() => {
         const nowMs = safeInteger(now(), "Hub clock");

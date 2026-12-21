@@ -626,7 +626,7 @@ describe("Linear end-to-end host lifecycle", () => {
         config: {
           ...rawHostCfg,
           state: probeState,
-          repositories: { [REPO]: "/tmp/a", [OTHER_REPO]: "/tmp/b" },
+          repositories: { [REPO]: probeState, [OTHER_REPO]: probeState },
           registries: {},
           attempts: join(probeState, "attempts"),
           unpublished: join(probeState, "unpublished"),
@@ -690,7 +690,10 @@ describe("Linear end-to-end host lifecycle", () => {
           grantRevision: 1,
           offerExpiresAtMs: 1_900_000_000_000,
         });
-        expect(outcome).toBe("refused");
+        expect(outcome).toEqual({
+          reason: "policy-refused",
+          legacy: "refused",
+        });
         expect(refusals.splice(0)).toEqual(["not-claimed"]);
       }
     } finally {

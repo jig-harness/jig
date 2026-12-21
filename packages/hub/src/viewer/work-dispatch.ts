@@ -328,7 +328,11 @@ export function workDispatchActions(
         await boundTarget(source, target);
         const free = hub.offerObstacle(issue.work);
         if (!free.ok) throw mapDispatchRefusal(free.code);
-        const { host } = hostChoice(hub, clock.wallMs()).pick(repo);
+        const { host } = hostChoice(hub, clock.wallMs()).pick(
+          repo,
+          undefined,
+          issue.work.workId,
+        );
         if (!host) throw new RequestRefusal("dependency-unavailable");
         const signal = AbortSignal.any([
           request.signal,
