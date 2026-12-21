@@ -199,20 +199,20 @@ describe("the branch a follow-up settles into", () => {
 
   test("is the pull request's base when the forge names it the policy branch", async () => {
     expect(await settlingBranch("next", "main", "main", forge("next"))).toEqual(
-      ok("next"),
+      ok({ integration: "next", policy: "next" }),
     );
   });
 
   test("stays the integration branch when the base takes direct pushes", async () => {
     expect(
       await settlingBranch("layer", "main", "main", forge("main")),
-    ).toEqual(ok("main"));
+    ).toEqual(ok({ integration: "main", policy: "main" }));
   });
 
   test("asks the forge nothing for a pull request into the default branch", async () => {
     asked.length = 0;
     expect(await settlingBranch("main", "main", "main", forge("next"))).toEqual(
-      ok("main"),
+      ok({ integration: "main", policy: "main" }),
     );
     expect(asked).toEqual([]);
   });
@@ -231,10 +231,10 @@ describe("the branch a follow-up settles into", () => {
         "main",
         forge("main", { next: true }),
       ),
-    ).toEqual(ok("next"));
+    ).toEqual(ok({ integration: "next", policy: "next" }));
   });
 
-  test("gives a configured integration branch open to direct pushes way to the default branch", async () => {
+  test("settles into a configured integration branch open to direct pushes under the default branch's settings", async () => {
     expect(
       await settlingBranch(
         "next",
@@ -242,7 +242,7 @@ describe("the branch a follow-up settles into", () => {
         "main",
         forge("main", { next: false }),
       ),
-    ).toEqual(ok("main"));
+    ).toEqual(ok({ integration: "next", policy: "main" }));
     expect(
       await settlingBranch(
         "layer",
@@ -250,7 +250,7 @@ describe("the branch a follow-up settles into", () => {
         "main",
         forge("main", { next: false }),
       ),
-    ).toEqual(ok("main"));
+    ).toEqual(ok({ integration: "next", policy: "main" }));
   });
 
   test("fails when the integration branch's rules do not read", async () => {

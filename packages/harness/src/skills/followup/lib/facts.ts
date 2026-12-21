@@ -119,6 +119,8 @@ export interface Facts {
   mode: Mode;
   remote: string;
   integrationBranch: string;
+  /** The branch the follow-up's settings are read from when not `integrationBranch`: an integration branch open to direct pushes keeps the default branch's. */
+  policyBranch?: string;
   baseBranch: string;
   headRefName: string;
   headRefOid: string;

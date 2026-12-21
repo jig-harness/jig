@@ -50,55 +50,66 @@ export interface SettlingForge {
   reviewed: (branch: string) => Promise<Outcome<boolean, "unreadable">>;
 }
 
+/** The branch a follow-up settles a merge into, and the one its settings come from. */
+export interface Settling {
+  integration: string;
+  policy: string;
+}
+
 /**
- * The branch a follow-up settles a merge into and reads its settings from.
- * It is the pull request's base when that differs from the integration
- * branch `chosen` and the forge names it the pull request's policy branch
- * (`pullPolicyBranch`: it takes changes through pull requests only).
- * Otherwise it is `chosen` when that is the remote's default branch
- * `defaulted`, or the forge takes changes into it by pull request only;
- * an integration branch open to direct pushes gives way to `defaulted`.
- * A failed read fails the whole, so the follow-up never settles under a
- * branch it could not check.
+ * Where a follow-up settles a merge, and where it reads its settings. It
+ * settles into the pull request's base when that differs from the
+ * integration branch `chosen` and the forge names it the pull request's
+ * policy branch (`pullPolicyBranch`: it takes changes through pull
+ * requests only), and reads that base's settings. Otherwise it settles
+ * into `chosen`, and reads `chosen`'s settings when that is the remote's
+ * default branch `defaulted` or the forge takes changes into it by pull
+ * request only; an integration branch open to direct pushes keeps the
+ * default branch's settings. A failed read fails the whole, so the
+ * follow-up never reads settings from a branch it could not check.
  */
 export async function settlingBranch(
   base: string,
   chosen: string,
   defaulted: string,
   forge: SettlingForge,
-): Promise<Outcome<string, "unreadable">> {
+): Promise<Outcome<Settling, "unreadable">> {
   if (base !== chosen) {
     const read = await forge.policy();
     if (!read.ok) return read;
-    if (read.value.branch === base) return ok(base);
+    if (read.value.branch === base)
+      return ok({ integration: base, policy: base });
   }
-  if (chosen === defaulted) return ok(chosen);
+  if (chosen === defaulted) return ok({ integration: chosen, policy: chosen });
   const reviewed = await forge.reviewed(chosen);
   if (!reviewed.ok) return reviewed;
-  return ok(reviewed.value ? chosen : defaulted);
+  return ok({
+    integration: chosen,
+    policy: reviewed.value ? chosen : defaulted,
+  });
 }
 
 /**
  * `settlingBranch` for pull request `pr` of the clone at `dir`, asking the
- * forge; a base it takes other than `chosen` and `defaulted` is first
- * fetched to the remote's tip, so its settings are read from the branch as
- * it is, never a stale or missing copy, and a failed fetch fails the whole.
+ * forge; a base it settles into other than `chosen` is first fetched to
+ * the remote's tip, so its settings are read from the branch as it is,
+ * never a stale or missing copy, and a failed fetch fails the whole.
  */
 export async function settlingBase(
   dir: string,
   remote: string,
   pr: number,
   branches: { base: string; chosen: string; defaulted: string },
-): Promise<Outcome<string, "unreadable">> {
+): Promise<Outcome<Settling, "unreadable">> {
   const { base, chosen, defaulted } = branches;
-  const branch = await settlingBranch(base, chosen, defaulted, {
+  const settled = await settlingBranch(base, chosen, defaulted, {
     policy: async () => {
       const repo = await repoTarget(dir);
       return repo.ok ? pullPolicyBranch(repo.value, pr) : repo;
     },
     reviewed: reviewedBranchOf(dir),
   });
-  if (!branch.ok || branch.value !== base || base === chosen) return branch;
+  if (!settled.ok || settled.value.integration === chosen) return settled;
   const fetched = await gitIn(
     dir,
     FETCH_TIMEOUT_SEC,
@@ -109,7 +120,7 @@ export async function settlingBase(
     `+refs/heads/${base}:refs/remotes/${remote}/${base}`,
   ]);
   return fetched.code === 0
-    ? branch
+    ? settled
     : failed(
         "unreadable",
         `${remote}/${base} could not be fetched, so PR #${pr}'s follow-up settings cannot be read: ${fetched.stderr.trim()}`,

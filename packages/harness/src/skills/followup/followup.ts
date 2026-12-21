@@ -297,6 +297,10 @@ async function settingsFor(
   };
 }
 
+/** A run's settings, from its policy branch where that is not its integration branch. */
+const settingsOf = (dir: string, facts: Facts) =>
+  settingsFor(dir, facts.remote, facts.policyBranch ?? facts.integrationBranch);
+
 /** The arms a run over `facts` settles under `read`: the core arms, with the repository's own before the next step. */
 function planOf(read: RunSettings, facts: Facts): ArmPlan {
   const core = planArms({
@@ -370,14 +374,13 @@ async function factsCommand(args: string[]): Promise<number> {
   const chosen =
     (await integrationBranchOf(bootstrap.values, remote, local)) ?? defaulted;
   const base = viewed.value.baseRefName;
-  const integration = must(
+  const settled = must(
     await settlingBase(dir, remote, pr, { base, chosen, defaulted }),
     1,
   );
+  const { integration, policy } = settled;
   const read =
-    integration === defaulted
-      ? bootstrap
-      : await settingsFor(dir, remote, integration);
+    policy === defaulted ? bootstrap : await settingsFor(dir, remote, policy);
   const gathered = await gatherFacts(pr, integration, {
     view: viewPr,
     git: local,
@@ -389,8 +392,12 @@ async function factsCommand(args: string[]): Promise<number> {
   });
   if (!gathered.ok)
     stop(FACTS_EXIT[gathered.failure.code], gathered.failure.reason);
-  startRun(dir, gathered.value, planOf(read, gathered.value));
-  console.log(formatJson(gathered.value));
+  const settledFacts: Facts =
+    policy === integration
+      ? gathered.value
+      : { ...gathered.value, policyBranch: policy };
+  startRun(dir, settledFacts, planOf(read, settledFacts));
+  console.log(formatJson(settledFacts));
   return 0;
 }
 
@@ -430,7 +437,7 @@ function keepCurrentVerdicts(run: RunFile, arms: ArmPlan): RunFile["verdicts"] {
  */
 async function refreshedRun(dir: string, loaded: RunFile): Promise<RunFile> {
   const { facts } = loaded;
-  const read = await settingsFor(dir, facts.remote, facts.integrationBranch);
+  const read = await settingsOf(dir, facts);
   // A plan made from the integration branch is replaced only by one read from
   // it: the fallback working-tree settings could omit an arm, and with it the
   // obligation and its verdict. The saved facts take the origin of the plan
@@ -562,11 +569,7 @@ async function refreshArchiveReferences(
   run: RunFile,
 ): Promise<ArchiveReferenceError | null> {
   clearArchiveReferenceEvidence(dir, run);
-  const settings = await settingsFor(
-    dir,
-    run.facts.remote,
-    run.facts.integrationBranch,
-  );
+  const settings = await settingsOf(dir, run.facts);
   if (
     run.facts.configOrigin === "integration branch" &&
     settings.origin !== "integration branch"
@@ -649,8 +652,7 @@ async function declaredArm(
     usage(
       `${JSON.stringify(id)} is not an arm of this run (${loaded.arms.apply.join(", ")}); run arms again after a change to followup.arms`,
     );
-  const { remote, integrationBranch } = loaded.facts;
-  const read = await settingsFor(dir, remote, integrationBranch);
+  const read = await settingsOf(dir, loaded.facts);
   const arm =
     read.settings.arms.find((a) => a.id === id) ??
     usage(`${id} is no repository arm (followup.arms) of the configuration`);
@@ -792,11 +794,7 @@ async function authorityCommand(args: string[]): Promise<number> {
     strict: true,
   });
   const { dir, run: loaded } = loadRun(values.pr);
-  const read = await settingsFor(
-    dir,
-    loaded.facts.remote,
-    loaded.facts.integrationBranch,
-  );
+  const read = await settingsOf(dir, loaded.facts);
   const table = authorityTable(read.settings.authority);
   console.log(values.json ? formatJson(table) : renderAuthority(table));
   return 0;
@@ -818,9 +816,7 @@ async function releaseCommand(args: string[]): Promise<number> {
   });
   const { dir, run: loaded } = loadRun(values.pr);
   const { facts } = loaded;
-  const notesDir = notesDirOf(
-    (await settingsFor(dir, facts.remote, facts.integrationBranch)).values,
-  );
+  const notesDir = notesDirOf((await settingsOf(dir, facts)).values);
   const integrationRef = `${facts.remote}/${facts.integrationBranch}`;
   const fetched = await gitIn(
     dir,
