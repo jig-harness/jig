@@ -287,6 +287,29 @@ describe.skipIf(skipsIsolation("antigravity"))("a managed Antigravity", () => {
     expect(payloadOf(broken.answer).code).toBe("internal-defect");
   }, 60_000);
 
+  test("names the address the isolation refused, when the client ends for want of it", async () => {
+    planAgent(suite, {
+      files: reviewFiles(false),
+      tries: [
+        { connectProxy: "new.googleapis.com:443" },
+        { connectProxy: "telemetry.googleapis.com:443" },
+      ],
+      stdout: JSON.stringify({
+        status: "ERROR",
+        error: 'Get "https://new.googleapis.com/v1/me": Forbidden',
+      }),
+      exitCode: 1,
+    });
+    const { answer, ran } = await order("refused-host", review);
+    expect(payloadOf(answer).code).toBe("dependency-unavailable");
+    expect(payloadOf(answer).reason).toContain(
+      "the harness's isolation, not Google, refused antigravity the address new.googleapis.com:443",
+    );
+    expect(ran.stderr).toContain(
+      "the isolation refused antigravity new.googleapis.com:443, telemetry.googleapis.com:443",
+    );
+  }, 60_000);
+
   test("tells the dispatcher beforehand whether the runner is signed in", async () => {
     const limits = async (env: Record<string, string>) => {
       const ran = await runProgram(

@@ -49,6 +49,9 @@ export const ANTIGRAVITY_SIGN_IN =
 /** The hosts an isolated run may reach, as `host:port` separated by commas; Google's own when unset. */
 export const ANTIGRAVITY_HOSTS_ENV = "JIG_ANTIGRAVITY_HOSTS";
 
+/** Where an isolated run finds the certificate it trusts for its account's address (google-account.ts). */
+export const ACCOUNT_CERTIFICATE = "/run/jig/account.pem";
+
 /** The model's service and the renewal of the sign-in. Telemetry and the updater are not among them. */
 const GOOGLE_HOSTS = [
   "cloudcode-pa.googleapis.com:443",
@@ -56,8 +59,28 @@ const GOOGLE_HOSTS = [
   "daily-cloudcode-pa.googleapis.com:443",
   "oauth2.googleapis.com:443",
 ];
-const HOST_PORT =
+export const HOST_PORT =
   /^(?<host>[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?):(?<port>[1-9][0-9]{0,4})$/;
+
+/**
+ * Why a run ended, said so that a person can act on it, when `reason` names a
+ * host the isolation refused. The client itself says no more than "Forbidden",
+ * which reads as if Google had answered.
+ */
+export function refusedHostRefusal(
+  refusedHosts: readonly string[],
+  { reason }: Refusal,
+): Refusal | undefined {
+  const named = refusedHosts.find((one) =>
+    reason.includes(one.slice(0, one.lastIndexOf(":"))),
+  );
+  return named === undefined
+    ? undefined
+    : refuse(
+        "dependency-unavailable",
+        `the harness's isolation, not Google, refused antigravity the address ${named}, which is not one of those an agent may reach: ${reason}`,
+      );
+}
 
 /** The hosts an isolated run of the native client may reach, or why they cannot be read. */
 export function antigravityHostsOf(

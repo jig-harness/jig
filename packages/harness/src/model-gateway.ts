@@ -12,6 +12,8 @@ import { errorName, ok, type Outcome, refuse } from "./refusal.ts";
 export interface ModelHost {
   readonly host: string;
   readonly port: number;
+  /** The harness's own socket file that stands for this host, when it is not connected to itself. */
+  readonly socket?: string | undefined;
 }
 
 const ANTHROPIC = "https://api.anthropic.com";
@@ -68,7 +70,10 @@ export function tunnelConnect(
   rest: Buffer,
   tracked?: Set<Duplex>,
 ): void {
-  const upstream = connect(model.port, model.host.replace(/^\[|\]$/g, ""));
+  const upstream =
+    model.socket === undefined
+      ? connect(model.port, model.host.replace(/^\[|\]$/g, ""))
+      : connect(model.socket);
   if (tracked !== undefined) {
     tracked.add(client);
     tracked.add(upstream);

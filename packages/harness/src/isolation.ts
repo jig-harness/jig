@@ -18,6 +18,8 @@ import { dirname, join, sep } from "node:path";
 import type { AgentEnd } from "./agent.ts";
 import { AGENT_HOME, type Environment, isolatedEnv } from "./agent-env.ts";
 import {
+  ACCOUNT_CERTIFICATE,
+  HOST_PORT,
   ANTIGRAVITY_PROFILE_ENV,
   antigravityHome,
   antigravityHostsOf,
@@ -42,6 +44,7 @@ import {
   type Place,
   VERIFIED,
 } from "./isolation-check.ts";
+import { certificateIn, openGoogleGateway } from "./google-account.ts";
 import { modelHostOf, openGateway } from "./model-gateway.ts";
 import {
   isOpencodeGoBaseUrl,
@@ -140,6 +143,8 @@ export interface Isolation {
   readonly env: Readonly<Record<string, string>>;
   /** Why the model's service turned the agent away when it was last asked, where the harness hears it. */
   refusal(): Refusal | undefined;
+  /** The `host:port`s the agent asked for and was refused, where the harness keeps them. */
+  refusedHosts(): readonly string[];
   /** The settings file the tool is started with, for a tool that takes one. */
   readonly settingsFile?: string | undefined;
   /** Secrets read outside isolation that must still be redacted from stderr and rejected in output. */
@@ -226,7 +231,12 @@ function shownFor(
     tool.id === "antigravity"
       ? { at: AGENT_HOME, access: "writable", from: join(scratch, "home") }
       : { at: AGENT_HOME, access: "scratch" },
-    ...(tool.id === "antigravity" ? [readOnly(join(scratch, "agy"))] : []),
+    ...(tool.id === "antigravity"
+      ? [
+          readOnly(join(scratch, "agy")),
+          readOnly(ACCOUNT_CERTIFICATE, certificateIn(scratch)),
+        ]
+      : []),
     ...(tool.id === "opencode"
       ? [readOnly(OPENCODE_CONFIG_DIR, join(scratch, "opencode-config"))]
       : []),
@@ -287,7 +297,11 @@ export async function mergeIsolationProbe(
   const mounts: Shown[] = [
     ...shown,
     ...SYSTEM_FILES.filter(existsSync).map(
-      (at): Shown => ({ at, from: at, access: "read-only" }),
+      (at): Shown => ({
+        at,
+        from: at,
+        access: "read-only",
+      }),
     ),
     { at: "/proc", access: "processes" },
     { at: "/dev", access: "devices" },
@@ -402,6 +416,11 @@ function entered(
       ],
     }),
     refusal: () => way.refusal?.(),
+    // The check inside asks for every forge, to see it refused.
+    refusedHosts: () =>
+      (way.refusedHosts?.() ?? []).filter(
+        (target) => !expected.forges.includes(target),
+      ),
     settingsFile: way.settingsFile,
     secrets: way.secrets,
     gitView: join(scratch, "git"),
@@ -409,10 +428,14 @@ function entered(
   });
 }
 
+/** How many refused addresses of one run are kept: enough for a client, and a bound on an agent that tries many. */
+const MOST_REFUSED = 20;
+
 /** The open way from an isolated agent to its model. */
 interface Way {
   close(): void;
   refusal?(): Refusal | undefined;
+  refusedHosts?(): readonly string[];
   readonly settingsFile?: string | undefined;
   readonly opencodeConfig?: string | undefined;
   readonly secrets?: readonly string[] | undefined;
@@ -504,8 +527,14 @@ async function wayFor(
     const hosts = antigravityHostsOf(from);
     if (!hosts.ok) return hosts;
     return ok(async (socket) => {
-      const close = await openGateway(socket, hosts.value);
-      return close.ok ? ok({ close: close.value }) : close;
+      const refused = new Set<string>();
+      const close = await openGoogleGateway(socket, hosts.value, (target) => {
+        if (HOST_PORT.test(target) && refused.size < MOST_REFUSED)
+          refused.add(target);
+      });
+      return close.ok
+        ? ok({ close: close.value, refusedHosts: () => [...refused] })
+        : close;
     });
   }
   if (tool.id === "opencode")

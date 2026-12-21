@@ -189,7 +189,7 @@ export function sendUpstreamHttp(
   headers: IncomingHttpHeaders,
   body: Buffer | string | undefined,
   reply: ServerResponse,
-  onResponse: (answer: IncomingMessage) => void,
+  onResponse?: (answer: IncomingMessage) => void,
 ): void {
   const ask = (target.protocol === "https:" ? encrypted : plain)(target, {
     method,
@@ -211,7 +211,7 @@ export function sendUpstreamHttp(
       answer.statusCode ?? 502,
       only(answer.headers, (name) => !NOT_PASSED_BACK.includes(name)),
     );
-    onResponse(answer);
+    onResponse?.(answer);
     answer.pipe(reply);
   });
   if (body !== undefined) ask.end(body);

@@ -4,7 +4,7 @@
 // for and the dispatcher confirms the evidence still stands.
 import { dirname, join } from "node:path";
 import { agentEnv, MANAGED_MARK } from "./agent-env.ts";
-import { redactOAuthText } from "./antigravity.ts";
+import { redactOAuthText, refusedHostRefusal } from "./antigravity.ts";
 import { type Agent, type AgentEnd, startAgent } from "./agent.ts";
 import { checkoutRules, verifyCheckout } from "./checkout.ts";
 import {
@@ -314,7 +314,11 @@ async function answerOf(
     original,
   );
   if (!payload.ok)
-    return accountRefusal(prepared.tool.id, end, isolation, payload) ?? payload;
+    return (
+      refusedHostRefusal(isolation?.refusedHosts() ?? [], payload) ??
+      accountRefusal(prepared.tool.id, end, isolation, payload) ??
+      payload
+    );
   const body = replyBody(
     order.kind,
     ORDER_KINDS[order.kind].reply,
@@ -486,8 +490,12 @@ async function runVerified(
     );
     if (end === LATE) return isolation?.refusal() ?? end;
     if (!("stdout" in end)) return end;
-    if (isolation !== undefined)
+    if (isolation !== undefined) {
       session.say(lastWords(id, end, prepared.outputDir));
+      const refused = isolation.refusedHosts();
+      if (refused.length > 0)
+        session.say(`the isolation refused ${id} ${refused.join(", ")}`);
+    }
     const workspaceEnding = await verifyReadOnlyWorkspace(
       order,
       prepared,
