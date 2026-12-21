@@ -37,7 +37,9 @@ function liveState(): LiveState {
 
 function makePayload(
   rounds: WorkRoundsPayload["rounds"],
-  extra: Partial<Pick<WorkRoundsPayload, "totalRounds" | "truncated">> = {},
+  extra: Partial<
+    Pick<WorkRoundsPayload, "totalRounds" | "truncated" | "keptFromMs">
+  > = {},
 ): WorkRoundsPayload {
   return {
     ...scope,
@@ -46,6 +48,7 @@ function makePayload(
     covers: ["example/app"],
     totalRounds: extra.totalRounds ?? rounds.length,
     truncated: extra.truncated ?? false,
+    keptFromMs: extra.keptFromMs ?? null,
     rounds,
   };
 }
@@ -149,7 +152,7 @@ test("WorkRoundsSection names withdrawn failures/conflicts and truncation", asyn
           conflicts: { kind: "measured", count: 0 },
         },
       ],
-      { totalRounds: 501, truncated: true },
+      { totalRounds: 501, truncated: true, keptFromMs: Date.UTC(2026, 4, 3) },
     ),
   );
   const section = new WorkRoundsSection(viewer);
@@ -157,8 +160,9 @@ test("WorkRoundsSection names withdrawn failures/conflicts and truncation", asyn
     section.update(state, "pull:github.com:123:7");
     await until(() => section.root.querySelector("svg.wr-svg") !== null);
     expect(section.root.textContent).toContain(
-      "Showing latest 1 of 501 rounds.",
+      "Showing latest 1 of 501 rounds. Rounds before May 3 UTC are no longer kept.",
     );
+    expect(section.root.querySelector("h3")?.textContent).toBe("1 kept round");
     expect(section.root.textContent).toContain(
       "Some rounds were withdrawn after evidence retention or purge.",
     );

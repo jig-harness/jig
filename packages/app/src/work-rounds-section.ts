@@ -12,6 +12,11 @@ import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import { diagnostic, ViewerError } from "./protocol.ts";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
+const utcDate = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  timeZone: "UTC",
+});
 const readMs = 60_000;
 const unservedMs = 10 * readMs;
 
@@ -463,6 +468,9 @@ export class WorkRoundsSection {
       payload.truncated
         ? `Showing latest ${n} of ${payload.totalRounds} rounds.`
         : undefined,
+      payload.keptFromMs === null
+        ? undefined
+        : `Rounds before ${utcDate.format(payload.keptFromMs)} UTC are no longer kept.`,
       hasKind("withheld")
         ? "Some rounds rest on work outside your grant and are withheld."
         : undefined,
@@ -478,7 +486,11 @@ export class WorkRoundsSection {
       h(
         "div",
         "wr-head",
-        h("h3", "wr-title", `${n} ${n === 1 ? "round" : "rounds"}`),
+        h(
+          "h3",
+          "wr-title",
+          `${n} ${payload.keptFromMs === null ? "" : "kept "}${n === 1 ? "round" : "rounds"}`,
+        ),
         h("span", "muted", commentSummary(rounds)),
       ),
       ...(this.#problem && phase === "live"

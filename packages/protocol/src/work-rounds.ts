@@ -8,9 +8,9 @@
 // reads in chronological order. Consecutive observations of the same `headSha`
 // belong to the same round; observing a different `headSha` ends the active
 // round (`endedAtMs = nextRound.startedAtMs`) and starts the next round.
-// The final round ends at `landed.occurredAtMs` once merged, at `closedAtMs`
-// (or the earliest trusted `state === "closed"` observation time when absent)
-// once closed without merging, or stays open (`endedAtMs: null`) while active.
+// The final round ends at `landed.occurredAtMs` once merged, else at `closedAtMs`
+// (or the earliest trusted merged or closed observation time when absent), or
+// stays open (`endedAtMs: null`) while active.
 // At most `MAX_WORK_ROUNDS` (500) newest rounds are returned; `totalRounds` and
 // `truncated` report when older rounds were omitted.
 //
@@ -120,6 +120,9 @@ const WORK_ROUNDS_PAYLOAD = closed({
   covers: listOf(repoSlug, 0, 500),
   totalRounds: safeInt(0),
   truncated: bool,
+  /** Set when reads of earlier rounds are no longer kept: the counted rounds
+   * begin here, so neither their number nor their numbering is the whole. */
+  keptFromMs: nullable(safeInt(0)),
   rounds: listOf(WORK_ROUND, 0, MAX_WORK_ROUNDS),
 });
 export type WorkRoundsPayload = ReadShape<typeof WORK_ROUNDS_PAYLOAD>;
