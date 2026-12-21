@@ -2,6 +2,7 @@
 // and Merge are one set of rows, read at one position, so a change reaches both
 // in one batch. Every reply is built within the viewer's repositories, and a
 // cursor serves only the viewer, the grant and the query that it was made for.
+import { createHash } from "node:crypto";
 import type {
   ViewerBatchReply,
   ViewerChangesRequest,
@@ -31,6 +32,7 @@ import {
   type SnapshotRow,
   type WorkItem,
 } from "../../storage/index.ts";
+import { accountHealth } from "./account-budgets.ts";
 import { inConflict, isOpenPull } from "./merge-facts.ts";
 import { type BoundRepository, workRows } from "./work-rows.ts";
 
@@ -56,6 +58,10 @@ export interface RecoveredFeedOptions {
     | "snapshotPage"
     | "escalatedWork"
     | "quarantine"
+    | "accountReports"
+    | "pendingOfferHosts"
+    | "enrollments"
+    | "evaluatedCapacityWaits"
   >;
   readonly repositories: readonly BoundRepository[];
   /** A secret of this Hub instance for nothing but these cursors. */
@@ -64,6 +70,9 @@ export interface RecoveredFeedOptions {
   readonly recoveryEpoch: number;
   readonly now: () => number;
 }
+
+const healthStampOf = (health: ViewerHealthSummary) =>
+  createHash("sha256").update(JSON.stringify(health)).digest("base64url");
 
 const PAGE = 50;
 /** Rows one snapshot may have. The Hub refuses more, and never cuts a list. */
@@ -83,6 +92,7 @@ interface FeedCursor {
   readonly query: Query;
   readonly position: FeedPosition;
   readonly streamSeq: number;
+  readonly healthStamp?: string;
 }
 
 interface PageCursor {
@@ -159,6 +169,20 @@ export function createRecoveredFeed({
       degradedSources: [],
       escalatedEffects: 0,
     };
+    const repositoryIds = visible(access);
+    if (views.includes("health") || views.includes("work"))
+      Object.assign(
+        summary,
+        accountHealth(
+          storage,
+          access,
+          repositories.filter(({ repoId }) =>
+            access.repositories.includes(repoId),
+          ),
+          views.includes("health"),
+          now(),
+        ),
+      );
     const { capabilities } = access;
     if (
       !views.includes("health") ||
@@ -168,7 +192,6 @@ export function createRecoveredFeed({
       )
     )
       return summary;
-    const repositoryIds = visible(access);
     return {
       ...summary,
       quarantineActive: storage.quarantine().active,
@@ -213,6 +236,7 @@ export function createRecoveredFeed({
     const rows = found.rows.slice(0, limit);
     const last = rows.at(-1);
     const hasMore = found.rows.length > limit;
+    const summary = health(access, query.views);
     return succeed({
       // Every page names the place the first one was read at, so following the
       // feed from it misses nothing that changed between the pages.
@@ -221,6 +245,7 @@ export function createRecoveredFeed({
         query,
         position: found.position,
         streamSeq: watermark,
+        healthStamp: healthStampOf(summary),
       }),
       page: {
         limit,
@@ -240,7 +265,7 @@ export function createRecoveredFeed({
       streamSeq: watermark,
       rows: rows.map(({ body }) => storedRow(body)),
       inbox: [],
-      health: health(access, query.views),
+      health: summary,
     });
   }
 
@@ -428,21 +453,30 @@ export function createRecoveredFeed({
     const found = read(query, cursor.position, access);
     if (!found) return reset("cursor-expired", streamSeq);
     const { nowMs, position, deltas } = found;
+    const summary = health(access, query.views);
+    const healthStamp = healthStampOf(summary);
+    const changed =
+      (query.views.includes("health") || query.views.includes("work")) &&
+      healthStamp !== cursor.healthStamp;
     const cursorAt = (seq: number) =>
       feedCursor({
         owner,
         query,
         position,
         streamSeq: seq,
+        healthStamp,
       });
-    if (!deltas.length)
+    if (!deltas.length && !changed)
       return {
         cursor: cursorAt(streamSeq),
         streamSeq,
         updates: [],
         removals: [],
       };
-    const parts = split(deltas, Math.max(nowMs, streamSeq + 1), cursorAt);
+    const parts = split(deltas, Math.max(nowMs, streamSeq + 1), cursorAt).map(
+      (part, index) =>
+        changed && index === 0 ? { ...part, healthDelta: summary } : part,
+    );
     if (parts.length > 1)
       hold(
         {

@@ -2,6 +2,7 @@ import type {
   HostCapacityEntry,
   HostCapacityReply,
 } from "@jig/protocol/contract";
+import { paintAccountBudgets } from "./account-budgets.ts";
 import { button, choice, h, notice, paint } from "./dom.ts";
 import { holdRefreshDue, nextHoldDeadline } from "./health-model.ts";
 import {
@@ -61,6 +62,7 @@ export class FleetHealth {
   readonly #capacity = h("div", "");
   readonly #reports = h("div", "");
   readonly #details: HTMLElement;
+  readonly #accounts = h("section", "health-card budget-list");
   readonly #notice = notice("");
   readonly #hosts = h("div", "results-panel");
   readonly #picker = h("select");
@@ -159,6 +161,7 @@ export class FleetHealth {
           this.#reports,
         ),
       ),
+      this.#accounts,
       this.#details,
       howToRead(),
     );
@@ -643,6 +646,12 @@ export class FleetHealth {
   }
 
   #render(): void {
+    paintAccountBudgets(
+      this.#accounts,
+      this.#state.view?.health,
+      readsHosts(this.#state),
+      this.#state.now,
+    );
     const hosts = readsHosts(this.#state) ? this.#listed() : [];
     this.#renderSummary(hosts);
     this.#renderPicker();

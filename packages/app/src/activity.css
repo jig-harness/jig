@@ -58,3 +58,24 @@
 @media (forced-colors: active) {
   .act i { forced-color-adjust: none; }
 }
+
+/* Account budgets in Fleet Health. */
+.budget-list { margin-block: 18px; }
+.account-budget { border-top: 1px solid var(--line); font-size: 13px; }
+.account-budget summary { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) max-content; align-items: center; gap: 8px; padding-block: 9px; cursor: pointer; }
+.budget-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.budget-name::before { content: "› "; }
+.account-budget[open] .budget-name::before { content: "⌄ "; }
+.budget-usage { display: flex; align-items: center; gap: 5px; white-space: nowrap; }
+.budget-usage meter { min-width: 22px; max-width: 110px; width: 100%; height: 12px; }
+.budget-timing { display: flex; gap: 5px; align-items: baseline; white-space: nowrap; }
+.budget-timing small { color: var(--muted); }
+.budget-windows { margin: 0 0 8px; padding-inline-start: 20px; }
+.budget-window > * { margin-inline-end: 8px; }
+.budget-window { line-height: 1.6; }
+.account-budget .budget-window strong { font-size: inherit; font-weight: 650; }
+.relay-nav .count.health { font-weight: 750; color: var(--text); border: 1px solid currentColor; }
+@media (max-width: 470px) {
+  .account-budget summary { grid-template-columns: minmax(0, 1fr) minmax(70px, .7fr) max-content; gap: 5px; font-size: 12px; }
+  .budget-usage meter { min-width: 15px; }
+}

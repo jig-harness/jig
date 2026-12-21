@@ -867,6 +867,26 @@ export const hostPart1 = {
           accountWalls: Type.Optional(
             Type.Array(Type.Ref("#/$defs/accountWallSample"), { maxItems: 32 }),
           ),
+          accountBudgets: Type.Optional(
+            Type.Array(Type.Ref("common.schema.json#/$defs/accountBudget"), {
+              maxItems: 32,
+            }),
+          ),
+          quotaBlockedUntilMs: Type.Optional(
+            Type.Ref("common.schema.json#/$defs/epochMs"),
+          ),
+          quotaWaits: Type.Optional(
+            Type.Array(
+              Type.Object(
+                {
+                  workId: Type.Ref("common.schema.json#/$defs/subjectId"),
+                  untilMs: Type.Ref("common.schema.json#/$defs/epochMs"),
+                },
+                { additionalProperties: false },
+              ),
+              { maxItems: 32 },
+            ),
+          ),
           unplacedWork: Type.Optional(
             Type.Array(Type.Ref("#/$defs/unplacedWorkSample"), {
               maxItems: 32,

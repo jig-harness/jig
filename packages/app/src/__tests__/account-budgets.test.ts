@@ -1,0 +1,75 @@
+import { expect, test } from "bun:test";
+import type { AccountBudget } from "@jig/protocol/contract";
+import { useDocument } from "./dom.ts";
+import { NOW } from "./fixtures.ts";
+import { setup } from "./health-case.ts";
+
+useDocument();
+
+const gateway: AccountBudget = {
+  name: "Gateway",
+  provider: "openscale",
+  shared: false,
+  readAtMs: null,
+  windows: [],
+  limitUntilMs: NOW + 60_000,
+};
+const subscription: AccountBudget = {
+  name: "Team Claude",
+  provider: "anthropic",
+  shared: true,
+  readAtMs: NOW - 8 * 60_000,
+  limitUntilMs: null,
+  windows: [
+    {
+      name: "short",
+      usedPercent: 88,
+      reservePercent: 10,
+      resetsAtMs: NOW + 3_600_000,
+    },
+  ],
+};
+
+test("Accounts order real figures ahead of unknowns and disclose reserves on opening", async () => {
+  const view = setup({
+    fleetScope: "all",
+    health: { accounts: [gateway, subscription] },
+  });
+  try {
+    await view.settled();
+    const rows = [
+      ...view.fleet.root.querySelectorAll(".account-budget summary"),
+    ];
+    expect(rows).toHaveLength(2);
+    expect(rows[0]?.textContent).toContain("Team Claude");
+    expect(rows[0]?.textContent).toContain("12% left");
+    expect(rows[0]?.textContent).toContain("8 min old");
+    expect(rows[1]?.textContent).toContain("Not reported");
+    const detail = rows[0]?.closest("details");
+    if (!detail) throw new Error("account has no disclosure");
+    detail.open = true;
+    expect(detail.textContent).toContain("10% reserved");
+    expect(detail.textContent).toContain("Shared account");
+  } finally {
+    view.fleet.dispose();
+  }
+});
+
+test("viewers without fleet scope see only when work waits for capacity", async () => {
+  const view = setup({
+    fleetScope: "none",
+    health: {
+      accounts: [gateway, subscription],
+      capacityWaitUntilMs: NOW + 60_000,
+    },
+  });
+  try {
+    await view.settled();
+    expect(view.text()).toContain("Work waits for capacity");
+    expect(view.text()).not.toContain("Team Claude");
+    expect(view.text()).not.toContain("Gateway");
+    expect(view.text()).not.toContain("12% left");
+  } finally {
+    view.fleet.dispose();
+  }
+});

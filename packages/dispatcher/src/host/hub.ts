@@ -122,7 +122,21 @@ export function hostHub(state: EnrollmentState, clock: HostClock) {
     },
 
     async status(sample: HostStatusRequest["payload"]): Promise<void> {
-      await ask("/v1/status", "host.status", sample, isHostStatusReply);
+      const { accountBudgets, quotaWaits, quotaBlockedUntilMs, ...prior } =
+        sample;
+      try {
+        await ask("/v1/status", "host.status", sample, isHostStatusReply);
+      } catch (error) {
+        if (
+          (!accountBudgets &&
+            !quotaWaits &&
+            quotaBlockedUntilMs === undefined) ||
+          !(error instanceof HubRefusal) ||
+          error.code !== "invalid-request"
+        )
+          throw error;
+        await ask("/v1/status", "host.status", prior, isHostStatusReply);
+      }
     },
 
     async claim(claim: Claim): Promise<Grant> {

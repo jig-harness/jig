@@ -5,6 +5,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { HostClock } from "@jig/protocol/hub-client";
+import { accountBudgets } from "./account-budgets.ts";
 import type { HostConfig, Runner } from "./config.ts";
 import type { Answer } from "./harness.ts";
 import { ProgramFailed, runTool, ToolFailed } from "./process.ts";
@@ -13,6 +14,7 @@ import {
   type Look,
   outsideLimit,
   quotaSignIn,
+  reportLimit,
   reserveReached,
   sharedQuota,
 } from "./quotas.ts";
@@ -176,6 +178,7 @@ export interface RunnersOptions {
 export function openRunners(options: RunnersOptions) {
   const { config, unitSignIn, forEvery = {}, clock, log, changed } = options;
   const shared = sharedQuota(clock);
+  const budgets = accountBudgets(config.runners);
   const skips = new Map<Runner, Skip & { readonly stamp: string }>();
 
   const skippedRunners = () =>
@@ -199,6 +202,7 @@ export function openRunners(options: RunnersOptions) {
     const until = Temporal.Instant.fromEpochMilliseconds(untilMs).toString();
     log("runner-skipped", { runner: name, why, reason, until });
     tell();
+    return untilMs;
   }
 
   /** Whether the runner is not passed over, or no longer. */
@@ -262,7 +266,7 @@ export function openRunners(options: RunnersOptions) {
       );
       if (isLook(said)) {
         limitsFailures.delete(runner);
-        return said;
+        return { ...said, readAtMs: clock.now() };
       }
       limitsUnavailable(
         runner,
@@ -372,12 +376,57 @@ export function openRunners(options: RunnersOptions) {
         );
       });
     }
-    return runner.reserve
+    return runner.reserve || runner.account
       ? shared(runner, () => look(runner, env, signal))
       : look(runner, env, signal);
   }
 
+  async function measure(runner: Runner, env: Env, signal: AbortSignal) {
+    const seen = await seeLimits(runner, env, signal);
+    if (seen?.readAtMs !== undefined)
+      budgets.remember(runner, seen, seen.readAtMs);
+    return seen;
+  }
+
+  function learnLimit(runner: Runner, untilMs: number) {
+    const { state, instance } = config;
+    if (!state || !instance) return;
+    try {
+      reportLimit({ state, instance }, runner, clock.now(), untilMs);
+    } catch {
+      log("runner-limit-not-saved", { runner: runner.name });
+    }
+  }
+
+  function limitedUntil(runner: Runner): number | null {
+    const skip = skips.get(runner);
+    return skip?.why === "limit" && skip.untilMs > clock.now()
+      ? skip.untilMs
+      : null;
+  }
+
   return {
+    accountBudgets: () => budgets.report(limitedUntil),
+
+    /** A future reset only when every candidate is stopped by an account limit. */
+    capacityUntil(candidates: readonly Runner[]): number | undefined {
+      const limits = candidates.map(limitedUntil);
+      return limits.length && limits.every((until) => until !== null)
+        ? Math.min(...limits)
+        : undefined;
+    },
+
+    async refreshBudgets(signal: AbortSignal) {
+      for (const runner of config.runners) {
+        if (signal.aborted) return;
+        // Only a full Claude sign-in or a harness with a quota endpoint can
+        // supply idle readings. Setup tokens and gateways learn from attempts.
+        if (!runner.account || (!runner.quotaSource && runner.kind !== "codex"))
+          continue;
+        const env = envOf(runner);
+        if (env) await measure(runner, env, signal);
+      }
+    },
     isUsable,
     isUnread,
     canLaunch,
@@ -396,7 +445,7 @@ export function openRunners(options: RunnersOptions) {
       const signIn = envOf(runner);
       const env = signIn && { ...signIn, ...forEvery };
       if (!env) return undefined;
-      const seen = await seeLimits(runner, env, signal);
+      const seen = await measure(runner, env, signal);
       if (!canLaunch(runner)) return undefined;
       const reserve = seen && reserveReached(seen, runner.reserve, clock.now());
       if (reserve) {
@@ -413,7 +462,9 @@ export function openRunners(options: RunnersOptions) {
     learn(runner: Runner, answer: Answer) {
       if (answer.kind !== "refused") return;
       const why = WHY[answer.code];
-      if (why) skip(runner, why, answer.reason, answer.retryAtMs);
+      if (!why) return;
+      const untilMs = skip(runner, why, answer.reason, answer.retryAtMs);
+      if (why === "limit") learnLimit(runner, untilMs);
     },
   };
 }

@@ -32,6 +32,7 @@ export interface FrameState {
   readonly listed: boolean;
   readonly ready: number;
   readonly decisions: number;
+  readonly capacityWaiting?: boolean;
 }
 
 function setCurrent(node: HTMLAnchorElement, current: boolean): void {
@@ -95,6 +96,15 @@ export class Frame {
     for (const [name, { node, count }] of this.#tabs) {
       node.hidden = listed && name !== "work";
       setCurrent(node, name === shown);
+      if (name === "health") {
+        count.hidden = !state.capacityWaiting;
+        if (state.capacityWaiting && !count.textContent)
+          count.append(
+            "!",
+            h("span", "sr-only", " Work waits for account capacity"),
+          );
+        continue;
+      }
       const [number, words] = waiting[name] ?? [0, ""];
       const said = number ? `${number}${words}` : "";
       count.hidden = !said;

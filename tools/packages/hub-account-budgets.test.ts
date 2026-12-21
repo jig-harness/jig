@@ -1,0 +1,160 @@
+import { expect, test } from "bun:test";
+import {
+  enrollmentScratch,
+  openHost,
+  openHub,
+  signedBy,
+} from "./hub-enrollment-fixture.ts";
+import { asAlice, ask, frame, terms } from "./hub-viewer-requests.ts";
+import { ISSUE, openWork, storeWork } from "./hub-work-fixture.ts";
+
+test("the Hub shows one shared budget, keeps unknowns, and excludes account data outside the fleet grant", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openHub(scratch, "budget-test");
+  const first = await openHost(scratch, hub).join();
+  const second = await openHost(scratch, hub, "second").join();
+  const nowMs = scratch.clock.now();
+  const shared = {
+    name: "Team Claude",
+    provider: "anthropic",
+    shared: true,
+    readAtMs: nowMs,
+    limitUntilMs: null,
+    windows: [
+      {
+        name: "weekly",
+        usedPercent: 0,
+        resetsAtMs: nowMs + 86_400_000,
+        reservePercent: 20,
+      },
+    ],
+  };
+  const unknown = {
+    name: "Gateway",
+    provider: "openscale",
+    shared: false,
+    readAtMs: null,
+    limitUntilMs: nowMs + 3_600_000,
+    windows: [],
+  };
+  const tell = (
+    host: typeof first,
+    accountBudgets: object[],
+    hostSampleSeq = 1,
+  ) =>
+    signedBy(
+      host,
+      hub.pin,
+      scratch.clock,
+      "/v1/status",
+      frame("host.status", {
+        hostSampleSeq,
+        sampledAtMs: nowMs,
+        totalSlots: 4,
+        availableSlots: 4,
+        activeAttempts: 0,
+        degraded: false,
+        accountBudgets,
+      }),
+    )();
+
+  expect((await tell(first, [shared, unknown])).status).toBe(200);
+  expect((await tell(second, [shared])).status).toBe(200);
+  expect(
+    (await tell(first, [{ ...unknown, token: "secret-field" }], 2)).status,
+  ).toBe(400);
+  const allow = (fleetScope: "all" | "none") =>
+    hub.admin.allowViewer({
+      ...terms,
+      capabilities: ["work.read", "health.read"],
+      fleetScope,
+    });
+  const read = () =>
+    ask(
+      hub,
+      "feed",
+      "/feed/snapshot",
+      asAlice,
+      frame("viewer.snapshot", { views: ["health"] }),
+    );
+  await allow("all");
+  expect(await read()).toMatchObject({
+    status: 200,
+    payload: { health: { accounts: [shared, unknown] } },
+  });
+  await allow("none");
+  const narrow = await read();
+  expect(narrow.status).toBe(200);
+  expect(JSON.stringify(narrow.payload)).not.toContain("Team Claude");
+  expect(JSON.stringify(narrow.payload)).not.toContain("Gateway");
+});
+
+test("only viewers of waiting work get its recovery time, without an account name", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const host = await openHost(scratch, hub).join();
+  const nowMs = scratch.clock.now();
+  const untilMs = nowMs + 600_000;
+  storeWork(hub, (db) =>
+    db.run(
+      "INSERT INTO work_order(p,work_id,target,evidence_rev,evaluation,remaining,eligibility) VALUES ('work',?,?,1,1,1,?)",
+      [
+        ISSUE,
+        ISSUE,
+        JSON.stringify({
+          waiting: { status: "waiting", reasons: [{ code: "capacity-limit" }] },
+        }),
+      ],
+    ),
+  );
+  const tell = signedBy(
+    host,
+    hub.pin,
+    scratch.clock,
+    "/v1/status",
+    frame("host.status", {
+      hostSampleSeq: 1,
+      sampledAtMs: nowMs,
+      availableSlots: 0,
+      activeAttempts: 0,
+      degraded: true,
+      quotaBlockedUntilMs: untilMs,
+      accountBudgets: [
+        {
+          name: "Team Claude",
+          provider: "anthropic",
+          shared: true,
+          readAtMs: null,
+          limitUntilMs: untilMs,
+          windows: [],
+        },
+      ],
+    }),
+  );
+  expect((await tell()).status).toBe(200);
+  const read = () =>
+    ask(
+      hub,
+      "feed",
+      "/feed/snapshot",
+      asAlice,
+      frame("viewer.snapshot", { views: ["work"] }),
+    );
+  const shown = await read();
+  expect(shown).toMatchObject({
+    status: 200,
+    payload: { health: { capacityWaitUntilMs: untilMs } },
+  });
+  expect(JSON.stringify(shown.payload)).not.toContain("Team Claude");
+
+  await hub.admin.allowViewer({ ...terms, repositories: ["sample/secrets"] });
+  expect(JSON.stringify((await read()).payload)).not.toContain(
+    "capacityWaitUntilMs",
+  );
+
+  await hub.admin.allowViewer(terms);
+  scratch.advance(121_000);
+  expect(JSON.stringify((await read()).payload)).not.toContain(
+    "capacityWaitUntilMs",
+  );
+});
