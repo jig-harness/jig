@@ -509,7 +509,9 @@ export function decideWorkClaim(
   const body = decodeOffer(offer.payload);
   // An offer outlives the quarantine of a restore, so one from before it waits
   // for the operator's confirmation, as a new one does.
-  if (held(tx, offeredSources(offer.work_id, body.targets)))
+  const { issue } = body.followup ?? {};
+  const items = [offer.work_id, ...(issue ? [issue] : [])];
+  if (held(tx, offeredSources(items, body.targets)))
     return refuse("work-unavailable");
   if (body.inputs.some(({ partition }) => !readHead(tx, partition)))
     return refuse("missing-partition");

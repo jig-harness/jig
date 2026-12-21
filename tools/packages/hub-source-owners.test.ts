@@ -91,6 +91,7 @@ async function open() {
     ...opened.storage,
     fence: { instanceId: INSTANCE, coordinatorFenceToken: 1, recoveryEpoch: 1 },
     serving: () => true,
+    noteRegistry: async () => ({ ok: true, changed: false }),
     addPartition: async () => ({ ok: true, changed: true }),
   } as unknown as RecoveredHubStorage;
   const intake = connectSources({

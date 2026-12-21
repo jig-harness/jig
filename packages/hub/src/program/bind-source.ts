@@ -17,16 +17,22 @@ import {
   type SourceBindings,
 } from "../core/source-bindings/service.ts";
 import type { SourceSubject } from "../core/source-bindings/subjects.ts";
-import { administer } from "./administration-cli.ts";
+import { administer, askHub } from "./administration-cli.ts";
 import { type ProvisionConfig, readConfig } from "./config.ts";
 import { Refusal } from "./failure.ts";
+import type { KnownBinding } from "./source-binding-commands.ts";
 import {
   GITHUB_FORGE,
+  inNamedRegistry,
   registryTokenFile,
   type SourcesConfig,
 } from "./sources-config.ts";
 import { registriesOf } from "./sources.ts";
-import { asksRunningHub } from "./bind-source-route.ts";
+import {
+  asksRunningHub,
+  isOfTheHub,
+  teamsInRegistry,
+} from "./bind-source-route.ts";
 import {
   BindSourceError,
   createBindGitHubApi,
@@ -38,6 +44,7 @@ import {
   activeBindingDrift,
   assertActiveBindingMatches,
   expectedTrackerBinding,
+  requireTeamRegistry,
   resolveLinearTeam,
   type StateOverrides,
   validateLinearTeamSetup,
@@ -48,10 +55,19 @@ import {
   emitJsonPlan,
   formatStates,
   printBindPlan,
+  printCheckReport,
   printRemovePlan,
 } from "./bind-source-preview.ts";
 
-const ACTIONS = ["bind", "list", "check", "remove", "confirm"] as const;
+const ACTIONS = [
+  "bind",
+  "list",
+  "check",
+  "remove",
+  "confirm",
+  "to-registry",
+  "from-registry",
+] as const;
 type Action = (typeof ACTIONS)[number];
 
 const HUB_OFFER_LIMITATIONS =
@@ -60,6 +76,8 @@ const HUB_OFFER_LIMITATIONS =
 const USAGE = `Usage: bind-source <hub.json> <bind|remove> <owner/repo or team ID>
        bind-source <hub.json> list
        bind-source <hub.json> confirm <owner>
+       bind-source <hub.json> to-registry <owner> --registry-token <file>
+       bind-source <hub.json> from-registry <owner> --without-outside-check
 These ask the running Hub, which keeps the bindings of an owner without a registry.
 
 For a Linear team whose organization has a named registry:
@@ -94,6 +112,7 @@ function parseCli(args: readonly string[]): ParsedCli | undefined {
         "claim-assignee": { type: "string" },
         "dry-run": { type: "boolean", default: false },
         drained: { type: "boolean", default: false },
+        "without-outside-check": { type: "boolean" },
         json: { type: "boolean", default: false },
         help: { type: "boolean" },
       },
@@ -262,6 +281,36 @@ function registryFor(
   return { service, setting };
 }
 
+/** What the running Hub says of a source that no named registry holds. */
+async function askBinding(
+  config: ProvisionConfig,
+  subject: SourceSubject,
+  target: string,
+): Promise<VerifiedBinding> {
+  let answer: Awaited<ReturnType<typeof askHub>>;
+  try {
+    answer = await askHub(config, { command: "bind-source-read", target });
+  } catch (error) {
+    if (!(error instanceof Refusal)) throw error;
+    throw new BindSourceError(
+      "hub-unreachable",
+      `The Hub keeps the binding of ${target} itself, so it has to run. Start it and try again.`,
+    );
+  }
+  if (!answer.ok) throw new BindSourceError(answer.code, answer.reason);
+  const { isBound, authorityGeneration, trackerBinding } =
+    answer.value as KnownBinding;
+  const facts = { subject, authorityGeneration, head: "", verifiedAtMs: 0 };
+  return isBound
+    ? {
+        ...facts,
+        mode: "managed",
+        pinnedInstanceId: config.server.instanceId,
+        ...(trackerBinding ? { trackerBinding } : {}),
+      }
+    : { ...facts, mode: "unmanaged", proof: "explicit-record" };
+}
+
 function requireLinearConfig(sources: SourcesConfig) {
   if (!sources.linear)
     throw new BindSourceError(
@@ -372,6 +421,7 @@ async function handleBind(
       registryTokenFile: cli.registryTokenFile,
     },
   );
+  requireTeamRegistry(sources, team.id);
   const setup = await validateLinearTeamSetup({
     sources,
     workspace,
@@ -746,11 +796,13 @@ function resolveCheckTeam(
   cli: ParsedCli,
   teams: readonly LinearTeamInfo[],
   configuredIds: readonly string[],
+  keptByHub: boolean,
 ): LinearTeamInfo {
   const [teamArg] = cli.positionals;
   const opts = {
     configFile: cli.configFile,
     registryTokenFile: cli.registryTokenFile,
+    keptByHub,
   };
   if (teamArg !== undefined) return resolveLinearTeam(teams, teamArg, opts);
   if (configuredIds.length !== 1 || !configuredIds[0])
@@ -760,80 +812,6 @@ function resolveCheckTeam(
       2,
     );
   return resolveLinearTeam(teams, configuredIds[0], opts);
-}
-
-function printCheckReport(
-  instanceId: string,
-  report: {
-    readonly team: LinearTeamInfo;
-    readonly repository: { readonly name: string };
-    readonly publisherChecked: boolean;
-    readonly binding: {
-      readonly team: ReturnType<typeof bindingSummary>;
-      readonly repository: ReturnType<typeof bindingSummary>;
-    };
-    readonly truncated: boolean;
-    readonly hubOfferLimitations: string;
-    readonly linearMatches: readonly {
-      readonly identifier: string;
-      readonly state: string;
-      readonly title: string;
-      readonly claimRefusals?: readonly {
-        readonly kind: string;
-        readonly detail: string;
-      }[];
-    }[];
-    readonly linearExclusions: readonly {
-      readonly identifier: string;
-      readonly teamKey: string;
-      readonly state: string;
-      readonly reasons: readonly {
-        readonly kind: string;
-        readonly detail: string;
-      }[];
-    }[];
-  },
-) {
-  console.log(
-    `Check Linear team ${report.team.key} (${report.team.id}) -> ${report.repository.name} (read-only)`,
-  );
-  console.log(
-    `  binding: team=${report.binding.team.mode}@${report.binding.team.authorityGeneration}, repository=${report.binding.repository.mode}@${report.binding.repository.authorityGeneration}`,
-  );
-  if (!report.binding.team.boundToThisHub)
-    console.log(
-      `  note: team ${report.team.key} is not yet bound to ${instanceId}; a binding is required for Hub offers.`,
-    );
-  if (!report.binding.repository.boundToThisHub)
-    console.log(
-      `  note: repository ${report.repository.name} is not yet bound to ${instanceId}.`,
-    );
-  if (!report.publisherChecked)
-    console.log(
-      "  note: publisher.json was not checked (pass --publisher <file> to check claim.state, claim.assignee, and settleState).",
-    );
-  if (report.truncated)
-    console.log(
-      "  warning: issue listing hit the page limit; results are partial and some workspace issues were not inspected.",
-    );
-  console.log(report.hubOfferLimitations);
-  console.log(`Matches in Linear (${report.linearMatches.length}):`);
-  for (const item of report.linearMatches) {
-    const claimNote =
-      item.claimRefusals && item.claimRefusals.length > 0
-        ? ` [claim refusal: ${item.claimRefusals.map((r) => `${r.kind}: ${r.detail}`).join("; ")}]`
-        : "";
-    console.log(
-      `  + ${item.identifier} [${item.state}] ${item.title}${claimNote}`,
-    );
-  }
-  console.log(`Excluded by Linear checks (${report.linearExclusions.length}):`);
-  for (const item of report.linearExclusions) {
-    const why = item.reasons.map((r) => `${r.kind}: ${r.detail}`).join("; ");
-    console.log(
-      `  - ${item.identifier} (${item.teamKey}) [${item.state}] ${why}`,
-    );
-  }
 }
 
 async function handleCheck(
@@ -855,7 +833,12 @@ async function handleCheck(
     organizationId: linear.organizationId,
   });
   const workspace = await client.readWorkspace();
-  const targetTeam = resolveCheckTeam(cli, workspace.teams, linear.teamIds);
+  const targetTeam = resolveCheckTeam(
+    cli,
+    workspace.teams,
+    linear.teamIds,
+    !teamsInRegistry(sources),
+  );
 
   const setup = await validateLinearTeamSetup({
     sources,
@@ -873,17 +856,16 @@ async function handleCheck(
     setup.repository.ownerId,
     setup.repository.repositoryId,
   );
-  const trackerReg = registryFor(sources, trackerSubject, nowMs);
-  const trackerBinding = await verifyOrThrow(
-    trackerReg.service,
-    trackerSubject,
-    trackerReg.setting,
-  );
-  const repoReg = registryFor(sources, repoSubject, nowMs);
-  const repoBinding = await verifyOrThrow(
-    repoReg.service,
+  const bindingOf = (subject: SourceSubject, source: string) => {
+    if (!inNamedRegistry(sources, subject))
+      return askBinding(config, subject, source);
+    const { service, setting } = registryFor(sources, subject, nowMs);
+    return verifyOrThrow(service, subject, setting);
+  };
+  const trackerBinding = await bindingOf(trackerSubject, targetTeam.id);
+  const repoBinding = await bindingOf(
     repoSubject,
-    repoReg.setting,
+    `${setup.repository.owner}/${setup.repository.name}`,
   );
   assertActiveBindingMatches({
     binding: trackerBinding,
@@ -947,7 +929,8 @@ export async function runBindSource(args: readonly string[]): Promise<void> {
     const cli = parseCli(args);
     if (!cli) return;
     const { config, sources } = loadHubConfig(cli.configFile);
-    if (cli.action === "confirm" || asksRunningHub(cli, args, sources))
+    if (isOfTheHub(cli.action)) await administer("bind-source", [...args]);
+    else if (asksRunningHub(cli, args, sources))
       await administer("bind-source", [
         cli.configFile,
         cli.action,

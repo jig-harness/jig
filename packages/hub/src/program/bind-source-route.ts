@@ -8,7 +8,7 @@ import {
 } from "./sources-config.ts";
 
 /** Whether a registry that the configuration names holds the teams' bindings. */
-const teamsInRegistry = (sources: SourcesConfig): boolean =>
+export const teamsInRegistry = (sources: SourcesConfig): boolean =>
   sources.linear !== undefined &&
   inNamedRegistry(sources, {
     kind: "tracker",
@@ -35,8 +35,16 @@ const ASKS_HUB: Readonly<
 const asksForSource = (sources: SourcesConfig, target: string): boolean =>
   target.includes("/") || !teamsInRegistry(sources);
 
-/** Whether the running Hub carries out a command other than `confirm`, which is
- * always its own. Every option but `--json` belongs to the
+/** The commands about an owner. The running Hub carries out each, and says
+ * itself which options it takes. */
+const OF_THE_HUB: ReadonlySet<string> = new Set([
+  "confirm",
+  "to-registry",
+  "from-registry",
+]);
+export const isOfTheHub = (action: string): boolean => OF_THE_HUB.has(action);
+
+/** Whether the running Hub carries out a command about sources. Every option but `--json` belongs to the
  * registry's commands, so with one of them nothing is ever written to the Hub's
  * store. */
 export function asksRunningHub(

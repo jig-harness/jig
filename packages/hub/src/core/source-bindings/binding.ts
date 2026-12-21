@@ -1,4 +1,4 @@
-import type { TrackerBinding } from "./mode-record.ts";
+import type { ModeRecord, TrackerBinding } from "./mode-record.ts";
 import type { SourceSubject } from "./subjects.ts";
 
 /** How an unmanaged source was proven unmanaged (`OP-ID-11`). */
@@ -10,6 +10,9 @@ export type UnmanagedProof =
 interface BindingFacts {
   subject: SourceSubject;
   authorityGeneration: number;
+  /** The record that says so. It names its predecessor by digest, so an equal
+   * record has an equal history. */
+  record?: ModeRecord;
   /** The registry commit the verification read. */
   head: string;
   verifiedAtMs: number;

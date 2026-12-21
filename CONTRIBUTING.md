@@ -315,11 +315,11 @@ says how a suite gets there), and Windows support is deferred, as is the
 supervision of a hook on a server's host: the plan's "Orca: what is left"
 item in [design/plan.md](design/plan.md) lists both.
 
-A dispatched session's resource limits (`process.tasks_max` and
-`process.memory_max`,
-[CONFIGURATION.md](plugin/CONFIGURATION.md)) are systemd service properties:
-Task Scheduler tasks on Windows, launchd jobs and detached cron runs have
-none.
+The standalone dispatcher in `v0.442.5` applied `process.tasks_max` and
+`process.memory_max` as systemd service properties. Its Task Scheduler
+tasks on Windows, launchd jobs and detached cron runs had neither limit.
+See [running work on a Hub host](packages/hub/README.md#run-work-on-a-host)
+for the current service setup.
 
 ## Quality gates
 
@@ -680,7 +680,8 @@ excuses hook failures in that scope whose message contains the recorded text.
 `describe`, `test` or `it` titles as the test file or a file it imports
 declares them. The gate reads the source without running it, so a computed
 title or a shared helper nothing calls can keep an entry; the nightly reports
-such an entry as stale once its file's results no longer name it.
+such an entry as stale once the report is complete, includes results for that
+file, has no failed hook in that file, and no longer names the entry.
 
 ### Where Jig's gates fall short
 
