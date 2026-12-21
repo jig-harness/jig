@@ -415,6 +415,10 @@ test("the packages job starts the PostgreSQL pair before the walkthrough and ref
       "do nothing twice when the Hub, the dispatcher or the harness is killed",
     ],
     [
+      "first-run-owners.test.ts",
+      "take an issue of each owner to a draft with that owner's tokens alone",
+    ],
+    [
       "after-merge.test.ts",
       "settle a merge once and follow it up, also when nobody told the Hub",
     ],
