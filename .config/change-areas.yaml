@@ -848,10 +848,9 @@ areas:
       ownTests: "bun run test ./tools/packages/ ./tools/design/"
 
   packages-shared:
-    title: "The stand-in packages' shared files: boundary map, base config, README"
+    title: "The stand-in packages' shared boundary map and base configuration"
     category: library
     paths:
-      - "packages/README.md"
       - "packages/boundaries.json"
       - "packages/bunfig.toml"
       - "packages/tsconfig.base.json"
@@ -866,9 +865,9 @@ areas:
   packages:
     title: "Workspace packages and their boundary check"
     category: tooling
-    paths: ["packages/**", "tools/packages/**"]
+    paths: ["packages/*/**", "tools/packages/**"]
     workspace: []
-    impliedBy: [toolchain, shared-lib]
+    impliedBy: [toolchain, shared-lib, packages-shared]
     deployTier: none
     validation:
       profile: area
@@ -1280,7 +1279,7 @@ areas:
       profile: deep
     generated:
       - outputs: ["bun.lock"]
-        source: ["package.json", "packages/*"]
+        source: ["package.json", "packages/*.{json,toml}"]
         command: "bun install"
         check: "bun install --frozen-lockfile --dry-run --silent"
         parallel: true
@@ -1370,7 +1369,7 @@ areas:
       separateSuite: true
     generated:
       - outputs: ["website/bun.lock"]
-        source: ["website/package.json", "packages/*"]
+        source: ["website/package.json", "packages/*.{json,toml}"]
         command: "bun install --cwd website"
         check: "bun install --cwd website --frozen-lockfile --dry-run --silent"
         parallel: true
@@ -1429,6 +1428,7 @@ areas:
     category: docs
     paths:
       - "*.md"
+      - "packages/README.md"
       - "LICENSE"
       - "LICENSE-MIT-0"
       - "NOTICE"

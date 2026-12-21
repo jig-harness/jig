@@ -661,7 +661,7 @@ jobs:
             echo "XDG_RUNTIME_DIR=/run/user/$uid"
             echo "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus"
           } >> "$GITHUB_ENV"
-      - name: Run this shard's walkthroughs on PostgreSQL
+      - name: Run both halves of this shard on PostgreSQL
         if: ${{ !cancelled() && steps.hub-postgres.outcome == 'success' }}
         env:
           PACKAGE_SHARD: ${{ matrix.shard }}
@@ -672,27 +672,7 @@ jobs:
         run: |
           # An empty URL would skip the PostgreSQL tests and pass.
           : "${JIG_HUB_POSTGRES_TEST_URL:?the PostgreSQL setup step gave no URL}"
-          bun tools/packages/ci-shards.ts --run "$PACKAGE_SHARD" --phase walkthrough
-      - name: Run every Hub retry case on PostgreSQL
-        if: ${{ !cancelled() && matrix.shard == 'program' && steps.hub-postgres.outcome == 'success' }}
-        env:
-          PACKAGE_SHARD: ${{ matrix.shard }}
-          JIG_HUB_POSTGRES_TEST_URL: ${{ steps.hub-postgres.outputs.url }}
-          JIG_SELECTION_AUDIT_RESULTS: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && format('{0}/selection-audit-results', runner.temp) || '' }}
-          JIG_SELECTION_AUDIT_PRODUCER: packages (linux, ${{ matrix.shard }})
-        run: |
-          : "${JIG_HUB_POSTGRES_TEST_URL:?the PostgreSQL setup step gave no URL}"
-          bun tools/packages/ci-shards.ts --run "$PACKAGE_SHARD" --phase retry
-      - name: Run the Hub's start from its checkpoint on PostgreSQL
-        if: ${{ !cancelled() && matrix.shard == 'program' && steps.hub-postgres.outcome == 'success' }}
-        env:
-          PACKAGE_SHARD: ${{ matrix.shard }}
-          JIG_HUB_POSTGRES_TEST_URL: ${{ steps.hub-postgres.outputs.url }}
-          JIG_SELECTION_AUDIT_RESULTS: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && format('{0}/selection-audit-results', runner.temp) || '' }}
-          JIG_SELECTION_AUDIT_PRODUCER: packages (linux, ${{ matrix.shard }})
-        run: |
-          : "${JIG_HUB_POSTGRES_TEST_URL:?the PostgreSQL setup step gave no URL}"
-          bun tools/packages/ci-shards.ts --run "$PACKAGE_SHARD" --phase checkpoint
+          bun tools/packages/ci-shards.ts --run "$PACKAGE_SHARD"
       - name: Upload selection-audit failure records
         if: ${{ failure() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

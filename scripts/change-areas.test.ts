@@ -234,3 +234,17 @@ test("a catalog that repeats an area is refused, not read as its last copy", () 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("the package overview routes as prose and package inputs still select package checks", () => {
+  const catalog = readCatalog(CATALOG) as { areas: Catalog };
+  expect(resolveAreas(["packages/README.md"], catalog.areas).areas).toEqual([
+    "docs",
+  ]);
+  for (const path of [
+    "packages/hub/README.md",
+    "packages/boundaries.json",
+    "packages/hub/src/main.ts",
+  ]) {
+    expect(resolveAreas([path], catalog.areas).areas).toContain("packages");
+  }
+});

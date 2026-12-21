@@ -30,6 +30,11 @@ import {
   validateWorkflowShards,
   verifyPhaseJunit,
 } from "./ci-shards.ts";
+import {
+  planPackageHalves,
+  validatePackageHalves,
+  withDiscoveredPackageTests,
+} from "./ci-shard-halves.ts";
 import { requiredRetryCases } from "./hub-retry-cases.ts";
 
 const ROOT = resolve(import.meta.dir, "../..");
@@ -78,7 +83,7 @@ function minimalValidWorkflow(overrides: Partial<Record<string, string>> = {}) {
     overrides.walkRun ??
     [
       `          ${URL_GUARD}`,
-      '          bun tools/packages/ci-shards.ts --run "$PACKAGE_SHARD" --phase walkthrough',
+      '          bun tools/packages/ci-shards.ts --run "$PACKAGE_SHARD"',
     ].join("\n");
   const walkExtra = overrides.walkExtra ?? "";
   const extraStep = overrides.extraStep ?? "";
@@ -423,14 +428,14 @@ test("workflow validation rejects matrix exclusions, bad timeouts, commented or 
       "commented shard command",
       {
         walkRun:
-          '          # bun tools/packages/ci-shards.ts --run "$PACKAGE_SHARD" --phase walkthrough\n          echo noop',
+          '          # bun tools/packages/ci-shards.ts --run "$PACKAGE_SHARD"\n          echo noop',
       },
       "must have exactly one step executing",
     ],
     [
       "literal shard argument",
       {
-        walkRun: `          ${URL_GUARD}\n          bun tools/packages/ci-shards.ts --run one --phase walkthrough`,
+        walkRun: `          ${URL_GUARD}\n          bun tools/packages/ci-shards.ts --run one`,
       },
       "must guard JIG_HUB_POSTGRES_TEST_URL and run only",
     ],
@@ -442,7 +447,7 @@ test("workflow validation rejects matrix exclusions, bad timeouts, commented or 
           `        if: ${EXPR} !cancelled() && steps.hub-postgres.outcome == 'success' }}`,
           "        run: |",
           `          ${URL_GUARD}`,
-          '          bun tools/packages/ci-shards.ts --run "$PACKAGE_SHARD" --phase "walkthrough"',
+          '          bun tools/packages/ci-shards.ts --run "$PACKAGE_SHARD"',
         ].join("\n"),
       },
       "must have exactly one step executing",
@@ -457,7 +462,7 @@ test("workflow validation rejects matrix exclusions, bad timeouts, commented or 
           '          bun tools/packages/ci-shards.ts --run "$PACKAGE_SHARD" --phase retry',
         ].join("\n"),
       },
-      "invokes unowned phase 'retry'",
+      "must have exactly one step executing",
     ],
     [
       "custom workflow default shell",
@@ -791,4 +796,55 @@ test("ci-shards --check and scripts/check-package-shards.ts pass as standalone C
     });
     expectSpawnExit(result, 0, args.join(" "));
   }
+});
+
+test("a newly discovered PostgreSQL file runs whole in one half and omissions fail", () => {
+  const added = "tools/packages/new-walkthrough.test.ts";
+  const program = withDiscoveredPackageTests(PACKAGE_SHARDS, [added]).find(
+    (shard) => shard.name === "program",
+  );
+  if (!program) throw new Error("program shard is missing");
+  const halves = planPackageHalves(program.phases);
+  expect(
+    halves.flat().filter((batch) => batch.files.includes(added)),
+  ).toHaveLength(1);
+  expect(validatePackageHalves(program.phases, halves)).toEqual([]);
+  expect(
+    validatePackageHalves(
+      program.phases,
+      halves.map((half) =>
+        half.filter((batch) => !batch.files.includes(added)),
+      ),
+    ),
+  ).toContain(`${added}: is in no package half`);
+});
+
+test("JUnit checks every case owned by the half and refuses a case run in the wrong half", () => {
+  const file = "tools/packages/first-run.test.ts";
+  const name = "case (with punctuation)";
+  const report = (cases: string) =>
+    `<testsuite name="${file}" file="${file}">${cases}</testsuite>`;
+  const selected = `<testcase name="${name}" />`;
+  const other = '<testcase name="different case"><skipped /></testcase>';
+  const batch = {
+    kind: "walkthrough" as const,
+    files: [file],
+    selection: { names: [name], include: true },
+    requiredCases: { [file]: [name] },
+  };
+  expect(verifyPhaseJunit(batch, report(selected + other), ROOT)).toEqual([]);
+  expect(
+    verifyPhaseJunit(
+      batch,
+      report(`${selected}<testcase name="different case" />`),
+      ROOT,
+    ),
+  ).toContain(`${file}: unselected case 'different case' passed`);
+  expect(
+    verifyPhaseJunit(
+      batch,
+      report(`<testcase name="${name}"><skipped /></testcase>${other}`),
+      ROOT,
+    ),
+  ).toContain(`${file}: case '${name}' skipped (expected passed)`);
 });

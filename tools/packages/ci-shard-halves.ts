@@ -1,0 +1,193 @@
+import type { PackageShard, ShardPhase } from "./ci-shards-manifest.ts";
+
+interface CaseSelection {
+  readonly names: readonly string[];
+  readonly include: boolean;
+}
+
+export interface PackageTestBatch extends ShardPhase {
+  readonly selection?: CaseSelection;
+}
+
+type PackageHalves = [PackageTestBatch[], PackageTestBatch[]];
+
+// Medians from the hosted serial package runs in #4289, summed by case.
+// A new case in a split file belongs to the complement of the named cases.
+const splitFiles: Readonly<
+  Record<
+    string,
+    {
+      readonly names: readonly string[];
+      readonly seconds: readonly [number, number];
+    }
+  >
+> = {
+  "tools/packages/repair-base.test.ts": {
+    names: [
+      "review repair with a recorded base SHA: advance",
+      "a conflict never launches an agent for a stale offer",
+      "a conflict never launches an agent for a base advance during admission",
+      "a token that is lost during admission ends its own attempt and not the host",
+      "a round waits when the live policy newly protects its file during the agent run",
+      "a round waits when the live policy newly protects its file after push admission",
+      "a repair against an advancing base pushes at most once when killed before reservation",
+      "a repair against an advancing base pushes at most once when killed after consume",
+      "a repair against an advancing base pushes at most once when killed before reconciliation",
+    ],
+    seconds: [185, 158],
+  },
+  "tools/packages/first-run.test.ts": {
+    names: [
+      "take an issue from dispatch to one draft pull request, and then the next issue",
+      "recover an approved attempt after SIGKILL before the Hub heard of the draft",
+      "recover an approved attempt after SIGKILL with the branch replaced",
+      "recover an approved attempt after SIGKILL with a hold",
+      "outlive every token while a timer renews them, and wait when none does",
+    ],
+    seconds: [248, 248],
+  },
+  "tools/packages/repair-rounds.test.ts": {
+    names: [
+      "Chromium approves installed repair rounds and refuses a moved head",
+      "answer a review and repair the checks, one bounded round after the other",
+      "repair the original base after changing the setting and refuse a retargeted pull",
+    ],
+    seconds: [223, 221],
+  },
+};
+
+export function withDiscoveredPackageTests(
+  shards: readonly PackageShard[],
+  discovered: readonly string[],
+): readonly PackageShard[] {
+  const declared = new Set(
+    shards.flatMap((shard) => shard.phases.flatMap((phase) => phase.files)),
+  );
+  const files = discovered.filter((file) => !declared.has(file));
+  if (files.length === 0) return shards;
+  return shards.map((shard) =>
+    shard.name === "program"
+      ? { ...shard, phases: [...shard.phases, { kind: "walkthrough", files }] }
+      : shard,
+  );
+}
+
+function fileBatch(phase: ShardPhase, file: string): PackageTestBatch {
+  return {
+    kind: phase.kind,
+    files: [file],
+    requiredCases: { [file]: phase.requiredCases?.[file] ?? [] },
+  };
+}
+
+/** Bun receives complementary patterns and reports the filtered cases as skipped. */
+export function packageCasePattern(selection: CaseSelection): RegExp {
+  const names = selection.names.map((name) => RegExp.escape(name)).join("|");
+  return new RegExp(
+    selection.include ? `^(?:${names})$` : `^(?!(?:${names})$)`,
+  );
+}
+
+function splitBatch(
+  batch: PackageTestBatch,
+  selection: CaseSelection,
+): PackageTestBatch {
+  const file = batch.files[0] as string;
+  const pattern = packageCasePattern(selection);
+  const required = (batch.requiredCases?.[file] ?? []).filter((name) =>
+    pattern.test(name),
+  );
+  return {
+    ...batch,
+    selection,
+    requiredCases: { [file]: selection.include ? selection.names : required },
+  };
+}
+
+// The same runs supply whole-file estimates. Unknown files start at 30 seconds.
+const fileSeconds: Readonly<Record<string, number>> = {
+  "tools/packages/first-run-owners.test.ts": 27,
+  "tools/packages/hub-program.test.ts": 28,
+  "tools/packages/hub-sources-program.test.ts": 116,
+  "tools/packages/hub-connector-program.test.ts": 27,
+  "tools/packages/hub-dispatch-program.test.ts": 8,
+  "tools/packages/hub-restore-bindings.test.ts": 3,
+  "tools/packages/after-merge.test.ts": 189,
+  "tools/packages/hub-merge-readiness.test.ts": 8,
+  "tools/packages/hub-retry.test.ts": 10,
+  "tools/packages/recovery-log/hub-start.test.ts": 103,
+  "tools/packages/recovery-log/postgres-checkpoint.test.ts": 8,
+};
+
+export function planPackageHalves(
+  phases: readonly ShardPhase[],
+): PackageHalves {
+  const halves: PackageHalves = [[], []];
+  const seconds = [0, 0] as [number, number];
+  const whole: { batch: PackageTestBatch; seconds: number }[] = [];
+  for (const phase of phases) {
+    for (const file of phase.files) {
+      const batch = fileBatch(phase, file);
+      const split = splitFiles[file];
+      if (split) {
+        const { names, seconds: timing } = split;
+        halves[0].push(splitBatch(batch, { names, include: true }));
+        halves[1].push(splitBatch(batch, { names, include: false }));
+        seconds[0] += timing[0];
+        seconds[1] += timing[1];
+      } else {
+        whole.push({ batch, seconds: fileSeconds[file] ?? 30 });
+      }
+    }
+  }
+  for (const task of whole.sort(
+    (left, right) => right.seconds - left.seconds,
+  )) {
+    const half = seconds[0] <= seconds[1] ? 0 : 1;
+    halves[half].push(task.batch);
+    seconds[half] += task.seconds;
+  }
+  return halves;
+}
+
+export function validatePackageHalves(
+  phases: readonly ShardPhase[],
+  halves: readonly (readonly PackageTestBatch[])[],
+): string[] {
+  const problems: string[] = [];
+  const expected = new Set(phases.flatMap((phase) => phase.files));
+  for (const file of expected) {
+    const byHalf = halves.map((half) =>
+      half.filter((batch) => batch.files.includes(file)),
+    );
+    const runs = byHalf.flat();
+    if (runs.length === 0) problems.push(`${file}: is in no package half`);
+    else if (
+      byHalf.some((half) => half.length > 1) ||
+      !validBatchCoverage(runs)
+    )
+      problems.push(
+        `${file}: package halves do not cover the file exactly once`,
+      );
+  }
+  for (const file of halves.flat().flatMap((batch) => batch.files)) {
+    if (!expected.has(file))
+      problems.push(`${file}: unexpected file in a package half`);
+  }
+  return problems;
+}
+
+function validBatchCoverage(runs: readonly PackageTestBatch[]): boolean {
+  if (runs.length === 1) return runs[0]?.selection === undefined;
+  const first = runs[0]?.selection;
+  const second = runs[1]?.selection;
+  return (
+    runs.length === 2 &&
+    first !== undefined &&
+    second !== undefined &&
+    first.names.length > 0 &&
+    first.include !== second.include &&
+    first.names.length === second.names.length &&
+    first.names.every((name, index) => name === second.names[index])
+  );
+}
