@@ -553,7 +553,7 @@ doctor read also records which read failed. Dispatch reports those read
 failures as **read failed**, tool errors as **tool failed**, and failed gates
 or CI checks as **gates failed**.
 
-**Targeted local checks.** `--targeted-checks` (on `arm-drive.ts` or
+**[Targeted local checks](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#targeted-local-checks).** `--targeted-checks` (on `arm-drive.ts` or
 `drive.ts`) opts the drive in to a repository's targeted form of its local
 checks. The driver records the choice with the drive (`targetedChecks` in the
 drive state and, like `roundsGranted`, in the ledger), so a re-arm, a restart
