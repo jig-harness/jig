@@ -43,7 +43,7 @@
  * rules refuse.
  */
 
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import {
   consumerRoot,
   parseReviewConfig,
@@ -65,6 +65,7 @@ import {
   taxonomySetting,
 } from "../../../../../plugin/shared/taxonomy/config.ts";
 import { lintTaxonomyFile } from "../../../../../plugin/shared/taxonomy/taxonomy.ts";
+import { labelCodec } from "../../shared/tracker/facets/label.ts";
 import { declaresLabel } from "../../shared/taxonomy/validate.ts";
 import { determineAgents, loadCatalog } from "./determine_agent.ts";
 import {
@@ -75,6 +76,7 @@ import {
 } from "../../shared/pickup/agent-routing.ts";
 import {
   deriveType,
+  issueFacts,
   type IssueFacts,
   printDerived,
   typeSettings,
@@ -584,6 +586,7 @@ function readRouteSettings(
       catalogPath: catalogPathFromOverlay(config),
       labels,
       sizes: knownSizes(config, labels.batchSizes),
+      typeFacet: facets.type,
       sizeFacet: usable(facets.size) ? facets.size : null,
       sizeProblem: usable(facets.size) ? null : facets.size.problem,
     };
@@ -632,11 +635,22 @@ function readCatalogFacts(
 /** The facts and the rules from the configuration, an error naming its source. */
 async function readInputs(
   issue: IssueFacts,
-): Promise<{ facts: RouteFacts; rules: RoutingRules }> {
+  snapshot?: { fields?: Readonly<Record<string, unknown>> },
+) {
   const config = readConfig();
   const { workTypes, titleConvention } = typeSettings(config);
-  const verdict = await deriveType(issue, workTypes, titleConvention);
   const settings = readRouteSettings(config, workTypes, consumerRoot());
+  const needsFields = Boolean(
+    snapshot &&
+      !snapshot.fields &&
+      [settings.typeFacet, settings.sizeFacet].some(
+        (facet) => facet?.store === "field",
+      ),
+  );
+  const item = snapshot
+    ? withSnapshotFacets(issue, settings, snapshot.fields)
+    : issue;
+  const verdict = await deriveType(item, workTypes, titleConvention);
   const { catalog, facts } = readCatalogFacts(
     settings.catalogPath,
     issue,
@@ -658,9 +672,32 @@ async function readInputs(
     batchSizes: settings.labels.batchSizes,
     runtime: process.env.JIG_ROUTE_RUNTIME || (detectHarness()?.name ?? null),
   };
-  return settings.sizeFacet === null
-    ? { facts: base, rules: settings.rules }
-    : bySizeFacet(base, settings.rules, settings.sizeFacet, issue);
+  const routed =
+    settings.sizeFacet === null
+      ? { facts: base, rules: settings.rules }
+      : bySizeFacet(base, settings.rules, settings.sizeFacet, item);
+  return { ...routed, needsFields };
+}
+
+/** Decode the host's raw tracker snapshot with the same facet values as get_issue. */
+function withSnapshotFacets(
+  issue: IssueFacts,
+  { typeFacet, sizeFacet }: ReturnType<typeof readRouteSettings>,
+  fields?: Readonly<Record<string, unknown>>,
+): IssueFacts {
+  const value = (facet: ResolvedFacet): string | null => {
+    if (facet.store === "label") return labelCodec(facet).read(issue.labels);
+    const raw =
+      facet.store === "native" ? issue.nativeType : fields?.[facet.field ?? ""];
+    return typeof raw === "string"
+      ? (facet.map?.fromTracker(raw) ?? null)
+      : null;
+  };
+  return {
+    ...issue,
+    ...(usable(typeFacet) ? { type: value(typeFacet) } : {}),
+    ...(sizeFacet ? { size: value(sizeFacet) } : {}),
+  };
 }
 
 /**
@@ -708,3 +745,29 @@ export const main = (argv: string[]): Promise<number> =>
     const { facts, rules } = await readInputs(issue);
     return deriveRoute(facts, rules);
   });
+
+/** Compute the tier without starting an agent or opening the tracker. */
+export async function snapshotTier([file]: string[]): Promise<number> {
+  if (!file) return 2;
+  const raw: unknown = JSON.parse(readFileSync(file, "utf8"));
+  const issue = issueFacts(raw);
+  if (typeof issue === "string") return 2;
+  const values =
+    raw && typeof raw === "object" && "issueFields" in raw
+      ? raw.issueFields
+      : undefined;
+  const fields =
+    values && typeof values === "object"
+      ? Object.fromEntries(Object.entries(values))
+      : undefined;
+  const { facts, rules, needsFields } = await readInputs(
+    issue,
+    fields ? { fields } : {},
+  );
+  console.log(
+    JSON.stringify(
+      needsFields ? { needsFields } : { tier: deriveRoute(facts, rules).tier },
+    ),
+  );
+  return 0;
+}
