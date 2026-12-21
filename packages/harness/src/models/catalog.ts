@@ -87,6 +87,8 @@ export interface Profile {
   readonly scores: readonly Score[];
   readonly suppliers: Readonly<Record<string, Supplier>>;
   readonly measured: readonly Measurement[];
+  /** The fields without a source of their own that the installation's file states, such as `name` or `suppliers.openai.ids`. */
+  readonly installed: readonly string[];
 }
 
 export type Profiles = Readonly<Record<string, Profile>>;
@@ -483,6 +485,16 @@ function mergedSuppliers(at: string, base: Partly, over: Partly) {
   );
 }
 
+/** The names and identifiers `over` states; they carry no source that would tell their layer. */
+const installedNames = (over: Partly): string[] => [
+  ...(["name", "maker", "family"] as const).filter((name) => over[name]),
+  ...Object.entries(over.suppliers ?? {}).flatMap(([key, offer]) =>
+    (["ids", "harnesses"] as const)
+      .filter((name) => offer[name])
+      .map((name) => `suppliers.${key}.${name}`),
+  ),
+];
+
 function merged(at: string, base: Partly, over: Partly): Profile {
   const {
     name,
@@ -502,17 +514,22 @@ function merged(at: string, base: Partly, over: Partly): Profile {
     scores,
     suppliers: mergedSuppliers(`${at}.suppliers`, base, over),
     measured,
+    installed: installedNames(over),
   };
 }
 
-/** Refuses an identifier that two offers claim, since a lookup by it would have two answers. */
+/** Refuses an identifier that another offer or another model's key claims, since a lookup by it would have two answers. */
 function uniqueIds(profiles: Profiles): void {
   const seen = new Map<string, string>();
   for (const [key, { suppliers }] of Object.entries(profiles))
     for (const [supplier, { ids }] of Object.entries(suppliers))
       for (const id of ids) {
         const at = `models.${key}.suppliers.${supplier}.ids`;
-        const other = seen.get(id);
+        const other =
+          seen.get(id) ??
+          (id !== key && Object.hasOwn(profiles, id)
+            ? `models.${id}`
+            : undefined);
         if (other !== undefined)
           refuse(at, `an identifier other than ${id}, which ${other} has`);
         seen.set(id, at);

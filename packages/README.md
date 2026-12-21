@@ -599,7 +599,9 @@ models:
 - Every fact names one of the model's `sources` in the same file: an address
   and the day somebody read it. A list, such as `scores`, is replaced whole.
 - Each value is shown with the layer it came from, `jig` or `installation`,
-  its source and its day. A fact older than 30 days is marked `OLD`.
+  its source and its day. A fact older than 30 days is marked `OLD`. Names,
+  identifiers and harnesses need no source; those the installation set are
+  listed.
 - `measured` holds what the installation measured in its own work and is
   shown before what anybody claims, marked `PRELIMINARY` below 30 runs. The
   shipped file may not hold any.

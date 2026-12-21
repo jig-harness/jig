@@ -122,6 +122,9 @@ export function describe(key: string, profile: Profile, today: string): string {
     `${profile.name} (${key}), ${profile.maker}`,
     `  tier: ${tierText(profile)}`,
     ...driftLines(profile),
+    ...(profile.installed.length > 0
+      ? [`  set by the installation: ${profile.installed.join(", ")}`]
+      : []),
     "Measured here",
     ...(profile.measured.length > 0
       ? profile.measured.map(measuredLine)
@@ -138,40 +141,61 @@ export function describe(key: string, profile: Profile, today: string): string {
   ].join("\n");
 }
 
-/** Every source a profile rests on. */
-function sourcesOf(profile: Profile): Source[] {
-  return [
-    ...Object.values(profile.facts),
-    ...profile.scores,
-    ...Object.values(profile.suppliers).flatMap(({ facts }) =>
-      Object.values(facts),
+/** The names of the facts and scores that are old. */
+function oldFacts(profile: Profile, today: string): string[] {
+  const facts: [string, Source][] = [
+    ...Object.entries(profile.facts).map(
+      ([name, { source }]): [string, Source] => [name, source],
     ),
-  ].map(({ source }) => source);
+    ...profile.scores.map(({ name, version, source }): [string, Source] => [
+      `scores.${name} ${version}`,
+      source,
+    ]),
+    ...Object.entries(profile.suppliers).flatMap(([supplier, { facts }]) =>
+      Object.entries(facts).map(([name, { source }]): [string, Source] => [
+        `suppliers.${supplier}.${name}`,
+        source,
+      ]),
+    ),
+  ];
+  return facts
+    .filter(([, source]) => isOld(source, today))
+    .map(([name]) => name);
+}
+
+/** What the overview adds to a value that is old or not Jig's own. */
+function marks({ layer, source }: Fact, today: string): string {
+  const said = [
+    ...(layer === "jig" ? [] : [layer]),
+    ...(isOld(source, today) ? ["OLD"] : []),
+  ];
+  return said.length > 0 ? ` (${said.join(", ")})` : "";
+}
+
+function priceText(supplier: string, fact: Fact | undefined, today: string) {
+  if (!fact || !isPrice(fact.value)) return [];
+  const { currency, input, output } = fact.value;
+  return [`${supplier} ${currency} ${input}/${output}${marks(fact, today)}`];
 }
 
 /** One line for each model, with what a person compares first. */
 export function overview(profiles: Profiles, today: string): string {
   return Object.entries(profiles)
-    .map(([key, profile]) => {
+    .flatMap(([key, profile]) => {
       const { default_effort: effort } = profile.facts;
       const prices = Object.entries(profile.suppliers).flatMap(
-        ([supplier, { facts }]) =>
-          facts.price && isPrice(facts.price.value)
-            ? [
-                `${supplier} ${facts.price.value.currency} ${facts.price.value.input}/${facts.price.value.output}`,
-              ]
-            : [],
+        ([supplier, { facts }]) => priceText(supplier, facts.price, today),
       );
-      const old = sourcesOf(profile).filter((each) => isOld(each, today));
-      return [
+      const old = oldFacts(profile, today).length;
+      const parts = [
         `${key}: ${tierText(profile)}`,
-        effort ? `default effort ${shown(effort.value)}` : "",
-        prices.join(", "),
-        old.length > 0 ? `OLD facts: ${old.length}` : "",
-      ]
-        .filter((part) => part !== "")
-        .join("; ")
-        .concat(...driftLines(profile).map((note) => `\n${note}`));
+        ...(effort
+          ? [`default effort ${shown(effort.value)}${marks(effort, today)}`]
+          : []),
+        ...(prices.length > 0 ? [prices.join(", ")] : []),
+        ...(old > 0 ? [`OLD facts: ${old}`] : []),
+      ];
+      return [parts.join("; "), ...driftLines(profile)];
     })
     .join("\n");
 }
@@ -213,7 +237,7 @@ const argumentsOf = (args: readonly string[]) =>
   attempt("invalid-request", USAGE, () =>
     parseArgs({
       args: [...args],
-      options: { json: { type: "boolean" } },
+      options: { json: { type: "boolean" }, help: { type: "boolean" } },
       allowPositionals: true,
     }),
   );
@@ -222,6 +246,10 @@ export function runModels(args: readonly string[], home: string): number {
   const parsed = argumentsOf(args);
   if (!parsed.ok) return refused(parsed.failure.reason);
   const { positionals, values } = parsed.value;
+  if (values.help) {
+    console.log(USAGE);
+    return EXIT.done;
+  }
   if (positionals.length > 1) return refused(USAGE);
   const read = installed(home);
   if (!read.ok) return refused(read.failure.reason);
@@ -240,7 +268,12 @@ export function runModels(args: readonly string[], home: string): number {
           (found ? [found] : Object.entries(read.value)).map(
             ([key, profile]) => [
               key,
-              { ...profile, tier: tierOf(profile) ?? null },
+              {
+                ...profile,
+                tier: tierOf(profile) ?? null,
+                familiesListNames: driftOf(profile)?.model ?? null,
+                oldFacts: oldFacts(profile, today),
+              },
             ],
           ),
         ),

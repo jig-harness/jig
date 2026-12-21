@@ -804,7 +804,7 @@ models:
         effort: max
         from: index
     caution:
-      value: "6.62 USD per task of the index at max effort, above Helium with a much higher score"
+      value: "Dearer on the index than Gemini Helium, which scores 55 for 3.80 USD per task: 37 for 6.62 USD, both at their highest effort"
       from: index
     suppliers:
       opencode-go:

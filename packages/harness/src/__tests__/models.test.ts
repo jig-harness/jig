@@ -156,6 +156,21 @@ models:
     );
   });
 
+  test("an identifier that is another model's key", () => {
+    const other = `version: 1
+models:
+  other:
+    name: Other
+    maker: Someone
+    suppliers:
+      someone: { ids: [sol], harnesses: [opencode] }
+`;
+    const shipped = SHIPPED.replace("  gpt-6.2-sol:\n", "  sol:\n");
+    expect(reasonOf(shipped, other)).toContain(
+      "expected an identifier other than sol, which models.sol has",
+    );
+  });
+
   test("a new model that says too little, by the file that adds it", () => {
     expect(
       reasonOf(SHIPPED, "version: 1\nmodels:\n  other: { maker: Someone }"),
@@ -185,6 +200,27 @@ group("an installation's file", () => {
       source: { url: "https://example.com/sol", readOn: "2026-12-20" },
       layer: "jig",
     });
+  });
+
+  test("is named where it sets an identifier, which has no source", () => {
+    const profile = solOf(
+      SHIPPED,
+      ownFile("    suppliers:\n      openai: { ids: [gpt-6.2-sol, ours] }\n"),
+    );
+    expect(profile.installed).toEqual(["suppliers.openai.ids"]);
+    expect(describe("gpt-6.2-sol", profile, TODAY)).toContain(
+      "set by the installation: suppliers.openai.ids",
+    );
+    expect(solOf(SHIPPED).installed).toEqual([]);
+  });
+
+  test("is marked in the overview on the price it replaces", () => {
+    expect(overview(profilesOf(SHIPPED, own), TODAY)).toContain(
+      "openai EUR 1/5 (installation)",
+    );
+    expect(overview(profilesOf(SHIPPED), "2027-01-20")).toContain(
+      "openai USD 2/10 (OLD)",
+    );
   });
 
   test("cannot lean on a source the shipped file states", () => {
@@ -268,6 +304,22 @@ group("jig models", () => {
     const { code, out } = answer([]);
     expect(code).toBe(0);
     expect(out).toContain("claude-opus-5-5: strategic; default effort medium");
+  });
+
+  test("says in JSON which facts are old and what the families list names", () => {
+    const old = ownFile(
+      '    sources:\n      ours: { url: "https://example.com/ours", read_on: 2020-01-01 }\n    context_tokens: { value: 5, from: ours }\n    suppliers:\n      openai: { ids: [gpt-9-sol] }\n',
+    );
+    const { models } = JSON.parse(answer(["gpt-9-sol", "--json"], old).out);
+    expect(models["gpt-6.2-sol"].oldFacts).toContain("context_tokens");
+    expect(models["gpt-6.2-sol"].familiesListNames).toBe("gpt-6.2-sol");
+  });
+
+  test("answers --help with its usage", () => {
+    expect(answer(["--help"])).toMatchObject({
+      code: 0,
+      out: "usage: jig models [<model>] [--json]",
+    });
   });
 
   test("prints one model as JSON with the installation's value and layer", () => {
