@@ -47,7 +47,7 @@ test("Accounts put a reached limit first, mark old figures and disclose reserves
     expect(rows[0]?.textContent).toContain("Limit reached");
     expect(rows[1]?.textContent).toContain("Team Claude");
     expect(rows[1]?.textContent).toContain("Was 12% left");
-    expect(rows[1]?.textContent).toContain("8 min old");
+    expect(rows[1]?.textContent).toContain("8m old");
     expect(rows[1]?.querySelector("meter")).toBeNull();
     const detail = rows[1]?.closest("details");
     if (!detail) throw new Error("account has no disclosure");

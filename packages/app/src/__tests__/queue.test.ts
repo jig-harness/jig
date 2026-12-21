@@ -214,6 +214,12 @@ test("a line tells what an issue waits for and who has it", () => {
     "On a host",
   ]);
   expect(said(view, ".rq-priority")).toEqual(["Urgent priority"]);
+  // The column names the time, or the line itself where there is no column.
+  expect(said(view, ".rq-head > :last-child")).toEqual(["Last update"]);
+  expect(said(view, ".rq-age").slice(0, 2)).toEqual([
+    "Last update 1m",
+    "Last update 2m",
+  ]);
   expect(said(view, ".rq-facets button")).toEqual([
     "All 6",
     "Unclaimed 4",

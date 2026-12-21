@@ -84,7 +84,7 @@ function report(
     ciStatus &&
       ciStatus !== "unknown" &&
       fact("Checks", words(ciStatus), ciStatus === "failed" ? "bad" : ""),
-    fact("Updated", `${age(updatedAtMs, now)} ago`),
+    fact("Last update", age(updatedAtMs, now)),
   );
 }
 
@@ -121,7 +121,7 @@ export function tableRow(
     h(
       "span",
       `record-elapsed${time ? "" : " none"}`,
-      time && h("span", "elapsed-word", "Elapsed "),
+      time && h("span", "column-word", "Elapsed "),
       time ?? "—",
     ),
     report(row, (row.hostId && hosts.get(row.hostId)) || undefined, now),

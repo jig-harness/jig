@@ -20,30 +20,31 @@ export function reported(value: number | null | undefined): string {
 /** A measured duration in its two largest units. */
 export function duration(ms: number): string {
   const seconds = Math.round(ms / second);
-  if (seconds < 1) return `${Math.round(ms)} ms`;
-  if (seconds < 60) return `${seconds} s`;
+  if (seconds < 1) return `${Math.round(ms)}ms`;
+  if (seconds < 60) return `${seconds}s`;
   const units = [
     [day / second, "d", hour / second, "h"],
-    [hour / second, "h", minute / second, "min"],
-    [minute / second, "min", 1, "s"],
+    [hour / second, "h", minute / second, "m"],
+    [minute / second, "m", 1, "s"],
   ] as const;
   for (const [size, name, part, partName] of units) {
     if (seconds < size) continue;
     const rest = Math.floor((seconds % size) / part);
-    const whole = `${Math.floor(seconds / size)} ${name}`;
-    return rest ? `${whole} ${rest} ${partName}` : whole;
+    const whole = `${Math.floor(seconds / size)}${name}`;
+    return rest ? `${whole} ${rest}${partName}` : whole;
   }
-  return `${seconds} s`;
+  return `${seconds}s`;
 }
 
 /** An age or a wait in its largest unit, rounded by the caller's direction. */
 function span(ms: number, round: (value: number) => number): string {
-  if (ms < minute) return "under a minute";
-  if (round(ms / minute) < 60) return `${round(ms / minute)} min`;
-  if (round(ms / hour) < 24) return `${round(ms / hour)} h`;
-  return `${round(ms / day)} d`;
+  if (ms < minute) return "<1m";
+  if (round(ms / minute) < 60) return `${round(ms / minute)}m`;
+  if (round(ms / hour) < 24) return `${round(ms / hour)}h`;
+  return `${round(ms / day)}d`;
 }
 
+/** Say "ago" only where no label or column header names the time. */
 export function age(sinceMs: number, now: number): string {
   return span(Math.max(0, now - sinceMs), Math.floor);
 }

@@ -97,7 +97,7 @@ code, kbd, .mono { font-family: var(--mono); font-size: 0.86em; }
 kbd { color: var(--muted); font-size: 0.76em; font-weight: normal; }
 small { font-size: 11.5px; font-weight: 500; }
 .icon { flex: 0 0 auto; }
-.sr-only, .elapsed-word {
+.sr-only, .column-word {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -886,7 +886,7 @@ a.host-report:hover { color: var(--accent); text-decoration: none; }
   .record-columns > .none { display: none; }
   .record-diff { grid-area: 3 / 2; text-align: end; }
   .record-elapsed { grid-column: 1 / -1; color: var(--muted); font-size: 12px; }
-  .elapsed-word { position: static; width: auto; height: auto; clip-path: none; white-space: pre; }
+  .record-elapsed .column-word { position: static; width: auto; height: auto; clip-path: none; white-space: pre; }
   .record-report { justify-content: space-between; gap: 6px; padding: 8px 10px; border-radius: 8px; background: color-mix(in srgb, var(--muted) 9%, transparent); }
   .merge-table { border-block-start: 0; }
   .merge-section { margin-block: 14px 12px; font-size: 12px; }

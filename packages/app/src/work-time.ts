@@ -10,12 +10,12 @@ const MINUTE = 60_000;
  * keeps its width. */
 function lasted(ms: number): string {
   const minutes = Math.floor(ms / MINUTE);
-  if (minutes < 1) return "<1 min";
-  if (minutes < 60) return `${minutes} min`;
+  if (minutes < 1) return "<1m";
+  if (minutes < 60) return `${minutes}m`;
   const hours = Math.floor(minutes / 60);
   return hours < 24
-    ? `${hours} h ${minutes % 60} min`
-    : `${Math.floor(hours / 24)} d ${hours % 24} h`;
+    ? `${hours}h ${minutes % 60}m`
+    : `${Math.floor(hours / 24)}d ${hours % 24}h`;
 }
 
 /** The host's clock may be ahead of the Hub's. */

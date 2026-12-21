@@ -380,20 +380,20 @@ test("a line says how long the work runs or took, and how long it waits", () => 
     cell(row, "elapsed"),
     cell(row, "time"),
   ];
-  expect(times(started)).toEqual(["Elapsed 1 h 12 min", undefined]);
+  expect(times(started)).toEqual(["Elapsed 1h 12m", undefined]);
   const done = { ...started, agentEndedAtMs: NOW - 49 * MINUTE };
-  expect(times(done)).toEqual(["Elapsed 23 min", undefined]);
+  expect(times(done)).toEqual(["Elapsed 23m", undefined]);
   expect(
     times({
       ...done,
       state: "waiting",
       approvalAskedAtMs: NOW - 8 * MINUTE,
     }),
-  ).toEqual(["Elapsed 23 min", "8 min"]);
+  ).toEqual(["Elapsed 23m", "8m"]);
   // A pull request says it as well.
   expect(
     cell({ ...ready, agentStartedAtMs: NOW, agentEndedAtMs: NOW }, "elapsed"),
-  ).toBe("Elapsed <1 min");
+  ).toBe("Elapsed <1m");
   // Nobody knows how long an agent worked that was lost, or when one started
   // before the Hub kept that.
   expect(times({ ...started, state: "checking" })).toEqual(["—", undefined]);
@@ -401,12 +401,12 @@ test("a line says how long the work runs or took, and how long it waits", () => 
 });
 
 test("the line below the columns holds only what the Hub reports", () => {
-  expect(report(issue)).toEqual(["Updated 17 min ago"]);
+  expect(report(issue)).toEqual(["Last update 17m"]);
   const checked = { ...issue, ciStatus: "failed" } as const;
   expect(report(checked, new Map([["host-1", "Cedar"]]))).toEqual([
     "Host Cedar",
     "Checks Failed",
-    "Updated 17 min ago",
+    "Last update 17m",
   ]);
   expect(line(checked).querySelector(".record-report .bad")).not.toBeNull();
   const passed = { ...issue, ciStatus: "passed" } as const;
@@ -450,9 +450,9 @@ test("the clock of a line and of the details goes on in place", async () => {
   const clock = () => list.root.querySelector("[data-since]");
   // Its line is written anew only when the age of its last change moves on.
   const first = clock();
-  expect(first?.textContent).toBe("1 h 12 min");
+  expect(first?.textContent).toBe("1h 12m");
   list.update({ ...fixture.state, now: NOW + MINUTE / 2 }, undefined, true);
-  expect(clock()?.textContent).toBe("1 h 13 min");
+  expect(clock()?.textContent).toBe("1h 13m");
   expect(clock()).toBe(first);
   list.dispose();
 
@@ -460,10 +460,10 @@ test("the clock of a line and of the details goes on in place", async () => {
   await Bun.sleep(0);
   show();
   const summary = view.root.querySelector(".detail-fold summary");
-  expect(summary?.textContent).toBe("Time since pickup · 1 h 12 min");
+  expect(summary?.textContent).toBe("Time since pickup · 1h 12m");
   show({ ...other.state, now: NOW + MINUTE });
   expect(view.root.querySelector(".detail-fold summary")).toBe(summary);
-  expect(summary?.textContent).toBe("Time since pickup · 1 h 13 min");
+  expect(summary?.textContent).toBe("Time since pickup · 1h 13m");
   view.dispose();
 });
 
@@ -478,7 +478,7 @@ test("the details keep the wait for approval apart from the agent's time", async
     [...view.root.querySelectorAll(".detail-fold summary")].map(
       ({ textContent }) => textContent,
     ),
-  ).toEqual(["Waiting for approval · 8 min", "Time taken · 23 min"]);
+  ).toEqual(["Waiting for approval · 8m", "Time taken · 23m"]);
   view.dispose();
 });
 
@@ -545,7 +545,7 @@ test("a line that grows older keeps the focus on its links", async () => {
   list.update(fixture.set({ now: NOW + 120_000 }), undefined, true);
   expect(
     list.root.querySelector(".record-report > :last-child")?.textContent,
-  ).toBe("Updated 19 min ago");
+  ).toBe("Last update 19m");
   expect(page()).not.toBe(first);
   expect(document.activeElement).toBe(page());
   list.dispose();
