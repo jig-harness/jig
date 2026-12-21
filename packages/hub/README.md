@@ -181,7 +181,11 @@ Start it again to read the whole line.
 No command makes a lost or refused log again, and a database backup cannot be
 opened without it. Set up a new Hub:
 
-1. Stop the Hub. Keep a copy of the database to look things up in.
+1. Stop the Hub, keep it from starting again by itself throughout the rebuild,
+   and verify the Hub process is no longer running before moving files,
+   rotating credentials, or reinstalling. Keep any preserved copy of the
+   database, configuration, or evidence restricted to the service account
+   (0600 files in a 0700 directory) and encrypt any copy moved off-host.
 2. Move the old database, the log and every file whose name begins with theirs
    out of the directory.
 3. Give the configuration a new `instanceId` and a new signing key, so nothing
@@ -198,7 +202,8 @@ Take a backup with the `backup` command. The Hub may keep serving. The command
 writes the committed state to a new file that only the service account can
 read, and refuses a file that exists. First it rehearses the restore of that
 file, which reads every entry of the recovery log: a log that lost or changed
-an entry is found now, not when you need the backup. Store the file away from the Hub machine.
+an entry is found now, not when you need the backup. Encrypt the file and
+store it away from the Hub machine.
 The backup does not contain the recovery log, and cannot be restored without it.
 
 ```sh
@@ -207,7 +212,8 @@ bun --no-env-file --no-install main.js backup hub.json /srv/backups/hub.sqlite
 
 To restore it:
 
-1. Stop the Hub, and keep it from starting again by itself.
+1. Stop the Hub, keep it from starting again by itself, and verify the Hub
+   process is no longer running before touching the database files.
 2. Delete the database with its `-wal` and `-shm` files, and copy the backup to
    `databasePath`, owned by the service account.
 3. Open the copy with the `restore` command. It verifies the

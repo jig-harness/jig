@@ -168,8 +168,8 @@ export const NOT_BUILT: Record<string, Actor[]> = {
     {
       kind: "todo",
       item: "9",
-      text: "a converged drive arming the merge it certified",
-      note: "would change “a person merges”; decided on its own",
+      text: "hardening delegated merge against branch edits and settling merge labels",
+      note: "main's standalone dispatcher supports certified-head opt-in; item 9 binds policy and labels at the forge",
     },
   ],
 };
