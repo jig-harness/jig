@@ -489,20 +489,23 @@ the offer, so two offers never take one slot.
 A host can stop in the middle of an attempt. Every 30 seconds the Hub ends each
 attempt whose lease ran out more than a minute ago and that has no result
 waiting for its owner, as `released:lease-lapsed`, and logs
-`hub.attempt-lapsed` with the host. The issue's spent attempt is given back the
-first time this happens to it, so another host takes it; after a second lapse
-it waits for `jig hub work retry`. The attempt's agent launch stays for its host
-to settle when it returns, and keeps back no other round, follow-up or retry:
-an isolated agent reaches no forge, and the ended attempt can reserve no push,
-pull request or tracker write. A host that returns
-finds the attempt closed. An attempt whose result waits for its owner is never
-ended this way, because only its own host holds the change: a pull request is
-therefore published once, by that host.
+`hub.attempt-lapsed` with the host. It first looks six minutes after its own
+start, so a host can still hand in what it finished while the Hub was away. The
+issue's spent attempt is given back the first time this happens to it, so
+another host takes it; after a second lapse it waits for `jig hub work retry`.
+The attempt's agent launch stays for its host to settle when it returns, and
+keeps back no other round, follow-up or retry: an isolated agent reaches no
+forge, and the ended attempt can reserve no push, pull request or tracker
+write. A host that returns finds the attempt closed. An attempt whose result
+waits for its owner is never ended this way, because only its own host holds
+the change: a pull request is therefore published once, by that host.
 
-Approving a second host's results in Relay needs its host ID in
-`dashboardApprovalHosts`; otherwise its owner approves on the host. The
-[two-host suite](../../tools/packages/hub-several-hosts.test.ts) covers the
-choice, a host killed mid-attempt and the follow-ups.
+Relay can approve results only while `dashboardApprovalHosts` names every
+active dispatcher host. Until a new host's ID is added there, the results of
+the first host too are approved on the host. A dashboard merge with
+`"identity": "publisher"` stops once a second host is enrolled; it needs the
+App. The [two-host suite](../../tools/packages/hub-several-hosts.test.ts)
+covers the choice, a host killed mid-attempt and the follow-ups.
 
 ## Run work on a host
 

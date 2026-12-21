@@ -205,6 +205,77 @@ test("the running Hub ends a lapsed attempt by itself and says which host left",
   ]);
 });
 
+test("a result that waited out the Hub's absence is taken before its attempt can lapse", async () => {
+  await using offers = await openOffers();
+  const { hub, scratch, host, feed } = offers;
+  await host.join({ ...request, scope: SCOPE, totalSlots: 1 });
+  await feed.poll(null);
+  await offers.dispatch(ISSUE);
+  const served = await feed.poll(null);
+  expect(await claim(offers, served, "lease-1", LEASE_MS)).toMatchObject({
+    ok: true,
+  });
+  const [offered] = served.events;
+  if (offered?.kind !== "work.offered") throw new Error("nothing was offered");
+  // The agent finished while the Hub was away for longer than the lease.
+  await hub.restart(0, undefined, () => scratch.advance(10 * 60_000));
+  const waits: number[] = [];
+  const looked = Promise.withResolvers<void>();
+  const loop = startLapses({
+    storage: hub.hub,
+    clock: {
+      async sleep(ms) {
+        waits.push(ms);
+        if (waits.length > 1) {
+          looked.resolve();
+          await Bun.sleep(1);
+          return "elapsed";
+        }
+        const nowMs = scratch.clock.now();
+        await hub.hub.recordWorkResult({
+          hostId: host.state.current().hostId,
+          authorityGeneration: 1,
+          nowMs,
+          id: "proposal",
+          result: {
+            idempotencyKey: "proposal",
+            workId: WORK_ID,
+            attempt: 1,
+            leaseId: "lease-1",
+            resultKind: "proposal",
+            outcome: "proposed",
+            evidenceRevision: offered.payload.evidenceRevision,
+            patchDigest: `sha256:${"7".repeat(64)}`,
+            completedAtMs: nowMs,
+          },
+        });
+        return "elapsed";
+      },
+    },
+    onLapse: () => {
+      throw new Error("the finished work was given up");
+    },
+    onDefect: () => {
+      throw new Error("a defect");
+    },
+  });
+  await looked.promise;
+  await loop[Symbol.asyncDispose]();
+  // A host asks again after at most five minutes.
+  expect(waits[0]).toBeGreaterThan(5 * 60_000);
+  const { hostId, incarnation: boot, grantRevision } = host.state.current();
+  expect(
+    await hub.hub.renewLeases({
+      hostId,
+      boot,
+      grantRevision,
+      authorityGeneration: 1,
+      nowMs: scratch.clock.now(),
+      leases: [{ leaseId: "lease-1", workId: WORK_ID, attempt: 1 }],
+    }),
+  ).toMatchObject({ ok: true, value: [{ status: "renewed" }] });
+});
+
 test("with several hosts one that stopped asking for its feed gets no offer", async () => {
   const { offers, hosts, idOf } = await twoHosts();
   await using _offers = offers;

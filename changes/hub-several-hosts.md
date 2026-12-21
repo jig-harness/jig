@@ -13,4 +13,6 @@
 - An attempt whose host stopped mid-attempt no longer holds its issue for good.
   A minute after its lease runs out, the Hub ends it as `released:lease-lapsed`
   and gives the issue's attempt back once, so another host takes it. An attempt
-  whose result waits for its owner stays with its own host.
+  whose result waits for its owner stays with its own host. After its own start
+  the Hub waits six minutes first, so that a host can hand in what it finished
+  while the Hub was away.

@@ -7,6 +7,10 @@ import type { LapsedAttempt } from "../storage/lapse.ts";
 
 /** How often the Hub looks for attempts whose lease ran out. */
 const LOOK_MS = 30_000;
+/** How long after its start the Hub first looks. While it was away no lease
+ * could be renewed and no result handed in. A host asks again at least every
+ * five minutes, so finished work arrives before its attempt can lapse. */
+const START_MS = 360_000;
 
 export interface LapseOptions {
   readonly storage: Pick<RecoveredHubStorage, "lapseAttempts">;
@@ -22,6 +26,7 @@ export function startLapses(options: LapseOptions): AsyncDisposable {
   const { signal } = stopping;
 
   async function run(): Promise<void> {
+    await clock.sleep(START_MS, signal);
     while (!signal.aborted) {
       try {
         const ended = await storage.lapseAttempts();
