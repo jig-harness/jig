@@ -27,7 +27,7 @@ const fixturePull = () => ({
   mergeStateStatus: "CLEAN",
   headRefOid: target.headSha,
   baseRefName: target.baseRef,
-  baseRef: { target: { oid: target.baseSha } },
+  baseRef: { target: { oid: target.baseSha, file: null } },
   headRef: { target: { oid: target.headSha, statusCheckRollup: null } },
   labels: empty,
   reviewThreads: { ...empty, totalCount: 0 },
@@ -38,11 +38,14 @@ test("publisher mode requires the exact GitHub CLEAN comparison and requester wr
   let permission = "write";
   const request = async (url: string) => {
     if (url.endsWith("/permission")) return Response.json({ permission });
+    if (url.includes("/rules/branches/")) return Response.json([]);
     return Response.json({
       data: {
         repository: {
           databaseId: 1001,
           nameWithOwner: "Sample/Widgets",
+          mergeCommitAllowed: true,
+          squashMergeAllowed: true,
           pullRequest: pull,
         },
       },
@@ -57,6 +60,7 @@ test("publisher mode requires the exact GitHub CLEAN comparison and requester wr
   expect(await forge.inspect(target)).toEqual({
     kind: "ready",
     evidence: mergeReadFingerprint(pull),
+    method: "merge",
   });
   for (const patch of [
     { mergeStateStatus: "HAS_HOOKS" },
@@ -101,6 +105,8 @@ test("the dedicated App requires evidence of installation and enforceable branch
         repository: {
           databaseId: 1001,
           nameWithOwner: target.repo,
+          mergeCommitAllowed: true,
+          squashMergeAllowed: true,
           pullRequest: fixturePull(),
         },
       },
@@ -152,6 +158,8 @@ test("the dedicated App merges under rulesets it cannot bypass, and under nothin
         repository: {
           databaseId: 1001,
           nameWithOwner: target.repo,
+          mergeCommitAllowed: true,
+          squashMergeAllowed: true,
           pullRequest: fixturePull(),
         },
       },

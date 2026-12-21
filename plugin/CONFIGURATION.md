@@ -386,6 +386,7 @@ records the decision.
 |-------|------|------------|
 | `pull_requests.merge.mode` | `merge`, `shadow` | Whether the policy merges, or only records what it would do |
 | `pull_requests.merge.check` | `none`, `always` (default) | Whether the Hub requires a separate Jig check before it will send a dashboard merge |
+| `pull_requests.merge.method` | `merge`, `squash` | Method the publisher sends for a dashboard merge when GitHub allows it (defaults to `merge` when allowed, else `squash`) |
 | `pull_requests.merge.identity.app_id` | positive integer | The dedicated GitHub App that makes the merge |
 | `pull_requests.merge.identity.installation_id` | positive integer | The App installation, which must select exactly the target repository |
 | `pull_requests.merge.protected_paths` | list of path globs | Paths that refuse a delegated merge or require confirmation to merge from the dashboard (does not affect publishing) |
@@ -2603,6 +2604,7 @@ pull_requests:
   merge:                                 # opt in on the default branch after provisioning the merge App
     mode: merge                          # or shadow: record what it would merge, merge nothing
     check: always                        # require a Jig check before a dashboard send
+    method: squash                       # or merge: method sent for dashboard merges when allowed by GitHub
     identity:
       app_id: 12345
       installation_id: 67890

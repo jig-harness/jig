@@ -38,7 +38,7 @@ const RAW = {
   mergeStateStatus: "CLEAN",
   labels: EMPTY,
   reviewThreads: { ...EMPTY, totalCount: 0 },
-  baseRef: { target: { oid: BASE } },
+  baseRef: { target: { oid: BASE, file: null } },
   headRef: { target: { oid: HEAD, statusCheckRollup: null } },
 };
 const POLICY = {
@@ -194,6 +194,8 @@ async function browserMerge(standing: boolean) {
             repository: {
               nameWithOwner: "sample/widgets",
               databaseId: 1001,
+              mergeCommitAllowed: true,
+              squashMergeAllowed: true,
               pullRequest: raw,
               policy,
             },
@@ -201,6 +203,7 @@ async function browserMerge(standing: boolean) {
         });
       if (path.endsWith("/permission"))
         return Response.json({ permission: "write" });
+      if (path.includes("/rules/branches/")) return Response.json([]);
       if (request.method === "PUT") {
         writes.push(await request.json());
         handedOff.resolve();

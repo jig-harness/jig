@@ -107,6 +107,8 @@ function standInForge() {
           repository: {
             databaseId: IDS[repo],
             nameWithOwner: repo,
+            mergeCommitAllowed: true,
+            squashMergeAllowed: true,
             pullRequest: {
               number: 7,
               state: "OPEN",
@@ -115,7 +117,7 @@ function standInForge() {
               mergeStateStatus: "CLEAN",
               headRefOid: HEAD,
               baseRefName: "main",
-              baseRef: { target: { oid: BASE } },
+              baseRef: { target: { oid: BASE, file: null } },
               headRef: { target: { oid: HEAD, statusCheckRollup: null } },
               labels: empty,
               reviewThreads: { ...empty, totalCount: 0 },
@@ -424,8 +426,10 @@ const ONE_OWNER = [
     "publish-a-token",
     [
       "GET permission",
+      "GET main",
       "POST graphql",
       "GET permission",
+      "GET main",
       "POST graphql",
       ...READ_AFTER,
     ],
