@@ -1,12 +1,13 @@
 // Scope: what a person sets up on a host before it takes work: the harness it
 // expects, the checkouts it works from, and how a worker runs. Every program
 // is named by its absolute path.
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { EnrollmentFailure } from "@jig/protocol/enrollment-failure";
 import { defaultStateDirectory } from "../enrollment/state.ts";
 import type { HarnessRelease } from "./harness.ts";
+import { isPausedBy } from "./pause.ts";
 
 const EFFORTS = ["low", "medium", "high", "max"] as const;
 type Effort = (typeof EFFORTS)[number];
@@ -43,7 +44,7 @@ export type RunnerStage = (typeof STAGES)[number];
 export type RunnerTier = (typeof TIERS)[number];
 
 /** One agent this host may start: which, how, and how many at once. */
-export interface Runner {
+export interface Runner extends RunnerQuota {
   readonly name: string;
   readonly kind: Kind;
   readonly model: string;
@@ -426,7 +427,7 @@ function readRunners(config: Fields): Pick<HostConfig, "runners" | "limit"> {
     throw invalid('Name "execution" or "runners", and not both');
   if (!Array.isArray(listed) || listed.length === 0)
     throw invalid('"runners" is a list of at least one runner');
-  const runners = listed.map(readRunner);
+  const runners = listed.map(readRunnerWithQuota);
   if (new Set(runners.map(({ name }) => name)).size !== runners.length)
     throw invalid("Two runners have the same name");
   if (runners.every(({ weight }) => weight === 0))
@@ -482,7 +483,7 @@ export function parseHostConfig(value: unknown): HostConfig {
     unpublished: join(state, "unpublished"),
     publisherFile: join(state, "publisher.json"),
     pauseFile,
-    isPaused: () => existsSync(pauseFile),
+    isPaused: () => isPausedBy(pauseFile),
   };
 }
 
@@ -494,4 +495,51 @@ export function readHostConfig(file: string): HostConfig {
     throw invalid("The configuration file cannot be read", error);
   }
   return parseHostConfig(value);
+}
+
+const QUOTA_WINDOWS = ["short", "weekly"] as const;
+export type QuotaWindow = (typeof QUOTA_WINDOWS)[number];
+
+interface RunnerQuota {
+  /** A full Claude login for quota reads, kept outside every agent mount. */
+  readonly quotaSource?: string;
+  readonly reserve?: Readonly<Partial<Record<QuotaWindow, number>>>;
+}
+
+function quotaOf(runner: Fields, kind: Kind): RunnerQuota {
+  if (
+    runner.quotaSource !== undefined &&
+    (kind !== "claude" || runner.baseUrl !== undefined)
+  )
+    throw invalid('"quotaSource" is a full Claude sign-in directory');
+  const reserve =
+    runner.reserve === undefined
+      ? undefined
+      : fields(runner.reserve, "reserve", [...QUOTA_WINDOWS]);
+  if (
+    reserve &&
+    Object.values(reserve).some(
+      (value) =>
+        typeof value !== "number" ||
+        !Number.isFinite(value) ||
+        value < 0 ||
+        value > 100,
+    )
+  )
+    throw invalid('"reserve" percentages are between 0 and 100');
+  return {
+    ...(runner.quotaSource === undefined
+      ? {}
+      : { quotaSource: path(runner, "quotaSource") }),
+    ...(reserve === undefined ? {} : { reserve }),
+  };
+}
+
+function readRunnerWithQuota(value: unknown): Runner {
+  const { quotaSource, reserve, ...execution } = fields(value, "A runner");
+  const runner = readRunner(execution);
+  return {
+    ...runner,
+    ...quotaOf({ ...execution, quotaSource, reserve }, runner.kind),
+  };
 }

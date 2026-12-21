@@ -72,6 +72,8 @@ const RETRY_MS = 5_000;
 const NAMES_RUNNER = "runner:";
 const READ_TRIES = 3;
 
+class RunnerLimited extends Error {}
+
 const WORKFLOWS: Readonly<
   Record<Offer["target"]["targetKind"], Workflow | undefined>
 > = {
@@ -129,6 +131,7 @@ export interface LaunchLedger {
       { readonly applied: AppliedProof } | { readonly refused: RefusalProof }
     >,
     beforeHandOver?: () => Promise<void>,
+    beforeReserve?: () => Promise<void>,
   ): Promise<{ readonly state: string; readonly code?: string }>;
   exited(
     workId: string,
@@ -667,6 +670,20 @@ export function hostAttempts(
     let session: HarnessSession | undefined;
     let order: Order | undefined;
     let mismatch: string | undefined;
+    const verifyRunner = () => {
+      if (!runners.canLaunch(seat.runner())) throw new RunnerLimited();
+    };
+    const prepareReserve = async () => {
+      const runner = seat.runner();
+      verifyRunner();
+      // A slow ledger may have outlasted the governed reading. Reuse an
+      // answer still in its read window and ask again once that window ends.
+      if (
+        (runner.reserve || runner.quotaSource) &&
+        !(await runners.ready(runner, signal))
+      )
+        throw new RunnerLimited();
+    };
     const notLaunched = (why: string) => ({
       refused: {
         kind: "launch-spawn-failed" as const,
@@ -722,7 +739,11 @@ export function hostAttempts(
             },
           };
         },
-        beforeHandOver,
+        async () => {
+          await beforeHandOver();
+          verifyRunner();
+        },
+        prepareReserve,
       )
       .catch(async (error: unknown) => {
         await session?.end();
@@ -762,6 +783,47 @@ export function hostAttempts(
     }
   }
 
+  /** Launch on a runner that can still work when its turn in the ledger comes,
+   * and on another one when it cannot. */
+  async function launchWhenReady(
+    claimed: Claimed,
+    ledger: LaunchLedger,
+    assignment: Assignment,
+    read: (timeoutMs: number) => Promise<ReturnType<Workspace["freeze"]>>,
+    {
+      signal,
+      beforeHandOver,
+    }: { signal: AbortSignal; beforeHandOver: () => Promise<void> },
+  ) {
+    let sourceClaimed = false;
+    while (!signal.aborted) {
+      const ready = await readyToLaunch(claimed, signal, async () => {
+        if (!sourceClaimed) {
+          await assignment.beforeRead?.(signal);
+          sourceClaimed = true;
+        }
+        return read(READ_MS);
+      });
+      if (!ready) return undefined;
+      const runner = claimed.seat.runner();
+      const signIn =
+        runner.reserve || runner.quotaSource
+          ? await runners.ready(runner, signal)
+          : ready.signIn;
+      if (!signIn) continue;
+      try {
+        return await launch(claimed, ledger, assignment, ready.frozen, {
+          signIn,
+          signal,
+          beforeHandOver,
+        });
+      } catch (error) {
+        if (!(error instanceof RunnerLimited)) throw error;
+      }
+    }
+    return undefined;
+  }
+
   /** Carry out a granted attempt, and say how its lease ends. */
   async function work(
     claimed: Claimed,
@@ -791,28 +853,24 @@ export function hostAttempts(
       );
     const { commit, base } = assignment;
     await workspace.create({ sha: commit, base }, signal);
-    await assignment.beforeRead?.(signal);
     let reads = 0;
     const read = (timeoutMs: number) => {
       reads += 1;
       return evidence(String(reads), timeoutMs);
     };
-    const ready = await readyToLaunch(claimed, signal, () => read(READ_MS));
-    if (!ready) return "refused-before-launch";
-    const { signIn, frozen } = ready;
     const prevented = new ProgramFailed("The attempt can no longer launch");
     let refusal: (() => Promise<void>) | undefined;
     const beforeHandOver = async () => {
       refusal = await staleConflict(true);
       if (refusal || signal.aborted) throw prevented;
     };
-    const started = await launch(claimed, ledger, assignment, frozen, {
-      signIn,
+    const started = await launchWhenReady(claimed, ledger, assignment, read, {
       signal,
       beforeHandOver,
     }).catch(async (error: unknown) => {
       if (error !== prevented) throw error;
-      await refusal?.();
+      if (refusal) await refusal();
+      else log("launch-refused", { workId, attempt, state: "refused" });
       return undefined;
     });
     if (!started) return "refused-before-launch";
@@ -925,11 +983,11 @@ export function hostAttempts(
       const { wish, route } = routing;
       const seat = seats.take(wish, route);
       if (!seat) return unavailableRunner(offer.workId, wish, route);
-      place(offer.workId);
       let taken: Taken | undefined;
       try {
         const signIn = await signInAt(seat, shutdown);
-        if (!signIn) return "no-runner";
+        if (!signIn) return unavailableRunner(offer.workId, wish, route);
+        place(offer.workId);
         const problem = await harnessProblem(workflow, signIn);
         if (problem) return refuse(problem);
         if (shutdown.aborted || config.isPaused()) return "refused";

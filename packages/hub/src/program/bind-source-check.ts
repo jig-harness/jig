@@ -218,8 +218,10 @@ export function activeBindingDrift(options: {
       };
     }
   }
+  // A Hub that kept the binding itself recorded the team's ID as its name.
   if (
     team !== undefined &&
+    recorded.namespaceKey !== team.id &&
     (recorded.namespaceKey !== team.key || recorded.namespaceName !== team.name)
   )
     return {
@@ -510,7 +512,7 @@ export async function validateLinearTeamSetup(options: {
   )
     throw new BindSourceError(
       "sources.registries[].trackerInstanceIds",
-      `Add organization "${linear.organizationId}" to sources.registries[].trackerInstanceIds.`,
+      `Add organization "${linear.organizationId}" to sources.registries[].trackerInstanceIds. Without a registry, bind the team in the running Hub: bind-source <hub.json> bind ${team.id}`,
     );
   if (!linear.teamIds.includes(team.id))
     throw new BindSourceError(

@@ -19,6 +19,7 @@ import {
 import type { Dispatch, IssueName } from "./dispatch.ts";
 import { effectCommands } from "./effect-commands.ts";
 import type { RolloutCommands } from "./rollout-commands.ts";
+import type { SourceBindingCommands } from "./source-binding-commands.ts";
 import { viewerCommands } from "./viewer-commands.ts";
 
 const MAX_BODY = 1_048_576;
@@ -47,6 +48,7 @@ function scopeIn(input: Input): HostScope {
 /** What the commands act on. */
 export type Operations = Administration & {
   readonly dispatch?: Dispatch;
+  readonly bindings?: SourceBindingCommands | undefined;
   readonly rollout?: RolloutCommands;
 };
 
@@ -57,6 +59,12 @@ function issueIn(input: Input): IssueName {
   if (!repo || !number)
     throw new InvalidCommand("name the issue as <owner>/<repository>#<number>");
   return { repo, number };
+}
+
+function bindingsOf({ bindings }: Operations): SourceBindingCommands {
+  if (!bindings)
+    throw new RefusedCommand("not-found", "the configuration has no sources");
+  return bindings;
 }
 
 const commands: Readonly<
@@ -72,6 +80,13 @@ const commands: Readonly<
     return operations.dispatch(issueIn(input));
   },
   ...effectCommands,
+  "bind-source-bind": (operations, input) =>
+    bindingsOf(operations).bind(text(input, "target"), text(input, "actor")),
+  "bind-source-remove": (operations, input) =>
+    bindingsOf(operations).remove(text(input, "target"), text(input, "actor")),
+  "bind-source-list": (operations) => bindingsOf(operations).list(),
+  "bind-source-confirm": (operations, input) =>
+    bindingsOf(operations).confirm(text(input, "target"), text(input, "actor")),
   rollout: (operations, input) => {
     if (!operations.rollout) throw new InvalidCommand("unknown command");
     return operations.rollout(input);

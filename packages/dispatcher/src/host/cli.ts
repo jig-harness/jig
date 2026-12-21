@@ -1,6 +1,6 @@
 // Scope: the commands of the host's loop. `run` is what the unit starts, and
 // its events go to standard output as one JSON line each.
-import { realpathSync, rmSync } from "node:fs";
+import { realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
@@ -19,13 +19,15 @@ import { type HostConfig, readHostConfig } from "./config.ts";
 import { hostHub } from "./hub.ts";
 import { keepReport, measureInstalled } from "./installed.ts";
 import { runHost } from "./loop.ts";
+import { endPauses } from "./pause.ts";
 import { holdAlone, isInUnit, openGroup, StillRunning } from "./process.ts";
 import { hostEffects, type ResumePublication } from "./publication.ts";
+import { reportLimit } from "./quotas.ts";
 import { SIGN_IN_VARS } from "./runners.ts";
 import { openSlots } from "./slot.ts";
 import { hostUnit, REPLACED } from "./unit.ts";
 
-const COMMANDS = ["run", "pause", "resume", "unit"] as const;
+const COMMANDS = ["run", "pause", "resume", "unit", "report-limit"] as const;
 type Command = (typeof COMMANDS)[number];
 
 export const isHostCommand = (
@@ -114,9 +116,48 @@ export async function follow(
   if (!isOver) process.exitCode = REPLACED;
 }
 
-function perform(command: Command, file: string): Promise<void> | void {
+function resetOf(reset: string | undefined, nowMs: number): number | undefined {
+  if (reset === undefined) return undefined;
+  try {
+    const at = Temporal.Instant.from(reset).epochMilliseconds;
+    if (at > nowMs) return at;
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error;
+  }
+  throw new EnrollmentFailure(
+    "invalid-arguments",
+    "--reset names a future instant",
+  );
+}
+
+function report(
+  config: HostConfig,
+  options: { runner?: string; reset?: string },
+) {
+  const runner = config.runners.find(({ name }) => options.runner === name);
+  if (!runner)
+    throw new EnrollmentFailure(
+      "invalid-arguments",
+      "Name a configured runner with --runner",
+    );
+  const nowMs = clock.now();
+  const reset = resetOf(options.reset, nowMs);
+  const untilMs = reportLimit(config, runner, nowMs, reset);
+  log("runner-limit-reported", {
+    runner: runner.name,
+    until: Temporal.Instant.fromEpochMilliseconds(untilMs).toString(),
+  });
+}
+
+function perform(
+  command: Command,
+  file: string,
+  reportOptions: Parameters<typeof report>[1],
+): Promise<void> | void {
   const config = readHostConfig(file);
   switch (command) {
+    case "report-limit":
+      return report(config, reportOptions);
     case "run":
       if (!isInUnit())
         throw new EnrollmentFailure(
@@ -130,7 +171,7 @@ function perform(command: Command, file: string): Promise<void> | void {
       writePrivate(config.pauseFile, "");
       return log("paused");
     case "resume":
-      rmSync(config.pauseFile, { force: true });
+      endPauses(config.pauseFile);
       return log("resumed");
     case "unit": {
       const program = realpathSync(process.argv[1] ?? "");
@@ -143,16 +184,24 @@ function perform(command: Command, file: string): Promise<void> | void {
 
 export async function host(command: Command, args: string[]) {
   try {
-    const { config } = parseArgs({
+    const { config, runner, reset } = parseArgs({
       args,
-      options: { config: { type: "string" } },
+      options: {
+        config: { type: "string" },
+        ...(command === "report-limit"
+          ? ({ runner: { type: "string" }, reset: { type: "string" } } as const)
+          : {}),
+      },
     }).values;
     if (!config)
       throw new EnrollmentFailure(
         "invalid-arguments",
         "Name the configuration file with --config",
       );
-    await perform(command, config);
+    await perform(command, config, {
+      ...(typeof runner === "string" ? { runner } : {}),
+      ...(typeof reset === "string" ? { reset } : {}),
+    });
   } catch (error) {
     console.error(
       error instanceof EnrollmentFailure || error instanceof HubRefusal

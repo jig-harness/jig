@@ -46,6 +46,7 @@ import {
 import type { RecoveryMutation } from "./recovered.ts";
 import { checkedGenerationAndGrant } from "./replay.ts";
 import { combinationProblem } from "./rollout-gate.ts";
+import { repositoryPaused } from "./source-bindings.ts";
 import { readViewer } from "./viewers.ts";
 
 type Request = PublisherMergeRequest["payload"];
@@ -330,7 +331,11 @@ function prepareWish(
   const branch = JSON.stringify([record.repoId, record.baseRef]);
   const blocked = flights.get(branch) ?? flightIn(db, record, nowMs, epoch);
   flights.set(branch, blocked);
-  if (!blocked && liveEvidence(db, record, scope))
+  if (
+    !blocked &&
+    !repositoryPaused(db, repositories, target.repositoryId, epoch) &&
+    liveEvidence(db, record, scope)
+  )
     return { ...unchanged, payload: { step: "prepare", target } };
   return undefined;
 }
@@ -345,7 +350,11 @@ function decideSend(
   const { nowMs } = caller;
   const proof = proofOf(db, caller, nowMs, epoch);
   const target = wireTarget(stored, context.repositories);
-  if (!proof?.repositories.includes(stored.repoId) || !target)
+  if (
+    !proof?.repositories.includes(stored.repoId) ||
+    !target ||
+    repositoryPaused(db, context.repositories, target.repositoryId, epoch)
+  )
     return refuse("effect-forbidden");
   const { stage } = currentMergeWish(stored, epoch, nowMs);
   if (stage === "verifying" || stage === "merged" || stage === "needs-person")

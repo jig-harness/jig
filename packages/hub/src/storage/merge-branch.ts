@@ -13,7 +13,7 @@ function activeWish(nowMs: number, epoch: number) {
     AND CAST(json_extract(body,'$.wish.endsAtMs') AS INTEGER)>${nowMs})`;
 }
 
-function inFlight(nowMs: number, epoch: number) {
+export function inFlight(nowMs: number, epoch: number) {
   return sql`(${unresolvedMerge} OR (json_extract(body,'$.wish.stage')='sending'
     AND ${activeWish(nowMs, epoch)}
     AND CAST(json_extract(body,'$.send.until') AS INTEGER)>${nowMs}))`;

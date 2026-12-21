@@ -11,6 +11,10 @@ import {
   keepReport,
   measureInstalled,
 } from "../../../packages/dispatcher/src/host/installed.ts";
+import {
+  endPauses,
+  pauseForSwitch,
+} from "../../../packages/dispatcher/src/host/pause.ts";
 import { prepareSwitch } from "../../../packages/dispatcher/src/host/switch.ts";
 import type { HostClock } from "../../../packages/protocol/src/hub-client.ts";
 import {
@@ -203,11 +207,17 @@ test("a switch that is stopped shows no permission and ends no other pause", asy
   );
   expect(await one.ask().catch(String)).toContain("given up");
 
-  // A command that was killed left its pause, and the next one ends it.
-  writeFileSync(host.config.pauseFile, "switch killed");
+  expect(paused()).toBe(false);
+
+  // Nobody can tell whether a killed command had its permission, so its pause
+  // stays until somebody resumes.
+  pauseForSwitch(host.config.pauseFile);
   const again = hostOf(world);
   again.turns.push(() => again.stop.abort());
   expect(await again.ask().catch(String)).toContain("given up");
+  expect(paused()).toBe(true);
+  writeFileSync(host.config.pauseFile, "");
+  endPauses(host.config.pauseFile);
   expect(paused()).toBe(false);
 
   // It is stopped while the Hub permits the switch.

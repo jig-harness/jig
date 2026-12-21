@@ -32,6 +32,7 @@ import { provisionHub } from "./provision.ts";
 import { connectRecovery } from "./recovery.ts";
 import { armShutdownDeadline } from "./shutdown.ts";
 import { connectSources } from "./sources.ts";
+import { mergeRepositories } from "./sources-config.ts";
 import { feedReads } from "../viewer/feed-reads.ts";
 import { publicationActions } from "../viewer/publication-actions.ts";
 import { rolloutStatusHandler } from "../viewer/rollout-status.ts";
@@ -152,12 +153,7 @@ async function serve(
   const resumed = await authority.resumeGrants();
   if (!resumed.ok) throw new Refusal("recovery-unavailable", resumed);
   const { sources, sourceSecrets } = config;
-  const repositories = (sources?.github?.repositories ?? []).map(
-    ({ repositoryId, owner, name }) => ({
-      repositoryId,
-      repoId: `${owner}/${name}`.toLowerCase(),
-    }),
-  );
+  const repositories = mergeRepositories(sources);
   const { repositoryOf } = createRecoveredWorkProjection({
     storage: authority,
     repositories,
@@ -301,6 +297,7 @@ async function serve(
     },
     {
       ...identity.administration,
+      bindings: intake?.bindings,
       rollout: createRolloutCommands(authority, rollout, hubDigest),
       dispatch: createDispatch({
         storage: authority,
