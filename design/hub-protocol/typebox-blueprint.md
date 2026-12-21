@@ -4217,6 +4217,7 @@ const launchTargetFields = {
     Type.Literal("owner.duty"),
   ]),
   model: Type.String({ minLength: 1, maxLength: 128 }),
+  runnerChoice: Type.Optional(Type.String({ minLength: 1, maxLength: 512 })),
   workspaceDigest: Sha256Digest,
   bindingAuthorityGeneration: PosSeq,
 };

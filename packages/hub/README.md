@@ -655,10 +655,15 @@ agent, with a number of slots:
 | `model`, `effort`, `procedure`, `minutes` | As in `execution`. `effort` may be left out. The model must be one of the kind. |
 | `signIn` | Where the runner's sign-in is, as an absolute path. For `claude`, a private file like `agent.env`; without it, `agent.env` itself. For `codex`, the directory of a sign-in made for this host alone, never your own `~/.codex`; without it, the `CODEX_HOME` of the dispatcher's environment. |
 | `slots` | How many agents of this runner may run at once. All runners together have at most 200. |
+| `stages` | Kinds of work this runner serves. Choose from `pickup`, `repair`, `followup` and `review`. Leave out to serve every kind. |
+| `tiers` | Pickup complexity tiers this runner serves. Choose from `simple`, `standard` and `complex`. Leave out to serve every tier. The host reads the same route as do-item from the offered commit. An unreadable route uses `complex`. |
+| `weight` | Relative share of eligible launches. When any runner names a weight, omitted weights count as 1. A weight of 0 holds the runner out. |
+| `stageCaps` | Maximum occupied slots for each named stage, for example `{"repair": 2}`. Other stages can use the runner's remaining slots. |
 | `limit` | How many attempts the host holds at once, all runners together. Without it, the sum of the slots. |
 
-A new attempt takes the first runner in the list that has a free slot and can
-work. A later attempt of the same work chooses again, and so does each [repair
+A new attempt takes the next eligible runner by weight, or in list order when
+no runner names a weight. The host keeps the weighted turn across restarts.
+Work and the host journal give the reason for the choice. A later attempt of the same work chooses again, and so does each [repair
 round](#repair-the-pull-request) of its pull request, so they may run on another
 runner. The host looks again at the offers beyond the slots as soon as a slot is
 free. An offer ends after ten minutes. The Hub then replaces the offer of an
@@ -667,7 +672,8 @@ waiting. An issue that you offered with `dispatch` needs the command again.
 
 **To choose the runner of one issue**, give the issue the label `runner:<name>`
 before you dispatch it. Then it waits for that runner. The host does not claim an
-issue that names two runners, or one it does not have.
+issue that names two runners, one it does not have, or one held out by its stage,
+tier or weight.
 
 **A runner that cannot work is skipped**: one whose account has reached its
 limit, until the time the limit ends, and one whose sign-in failed, until the

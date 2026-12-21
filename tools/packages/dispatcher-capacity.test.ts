@@ -470,6 +470,44 @@ describe.skipIf(noIsolation)("several attempts at once", () => {
     );
 
     test(
+      "a complex pickup passes over runners that only serve simpler work",
+      async () => {
+        await using world = await openExecutionHost(suite, "complex-pickup");
+        world.configure(
+          {},
+          {
+            runners: [
+              { name: "simple", slots: 1, tiers: ["simple", "standard"] },
+              {
+                name: "frontier",
+                slots: 1,
+                stages: ["pickup"],
+                tiers: ["complex"],
+              },
+              { name: "repair", slots: 1, stages: ["repair"] },
+            ],
+          },
+        );
+        const loop = world.start();
+        await loop.event("following");
+        await world.offer({
+          item: 21,
+          offerId: hex("1"),
+          labels: ["route-complex"],
+        });
+        expect(await loop.event("started")).toMatchObject({
+          workId: workIdOf(21),
+          runner: "frontier",
+          reason: expect.stringContaining(
+            "simple does not serve complex pickups",
+          ),
+        });
+        expect(models(world)).toHaveLength(1);
+      },
+      SLOW,
+    );
+
+    test(
       "an issue that names a runner waits for that one, and others go on",
       async () => {
         await using world = await openExecutionHost(suite, "named");

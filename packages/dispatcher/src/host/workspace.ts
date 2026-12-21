@@ -69,7 +69,20 @@ export function attemptWorkspace(
     }
   }
 
+  const checkout = (sha: string, signal: AbortSignal) =>
+    inClone(
+      ["worktree", "add", "--detach", join(root, WORKSPACE), sha],
+      signal,
+    );
+
   return {
+    /** Read repository routing from the offered commit without running setup. */
+    async checkout(sha: string, signal: AbortSignal) {
+      await have(sha, signal);
+      await checkout(sha, signal);
+      return join(root, WORKSPACE);
+    },
+
     /** Check out `sha` and prepare it. How is the word of `base`, the base
      * commit the order names, and never of `sha` when that is another one. */
     async create(
@@ -82,7 +95,7 @@ export function attemptWorkspace(
       if (base !== sha) await have(base, signal);
       const setup = await readSetup(inClone, base, signal);
       const at = join(root, WORKSPACE);
-      await inClone(["worktree", "add", "--detach", at, sha], signal);
+      await checkout(sha, signal);
       await prepareWorkspace(root, at, setup, signal, { registries });
     },
 

@@ -1,7 +1,13 @@
 // Scope: one offer, from asking whether this host may run it to giving its
 // lease back. Every step is on disk before it is taken (slot.ts). The launch
 // itself goes through the effect ledger, which never hands it over twice.
-import { mkdirSync, mkdtempSync, renameSync, rmSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type {
@@ -35,10 +41,17 @@ import {
   type FollowupTarget,
   readMerge,
 } from "./followup.ts";
-import { type Issue, labelsOfOpenIssue, readOpenIssue } from "./issue.ts";
+import { type Issue, readOpenIssue, readOpenIssueWithLabels } from "./issue.ts";
 import { keepLease, type KeptLease, pause } from "./lease.ts";
-import { type Group, openGroup, ProgramFailed, ToolFailed } from "./process.ts";
+import {
+  type Group,
+  openGroup,
+  ProgramFailed,
+  runTool,
+  ToolFailed,
+} from "./process.ts";
 import { PROCEDURES, roundOf, roundReader } from "./round.ts";
+import { outsideRoute, type Route } from "./runner-choice.ts";
 import type { Runners } from "./runners.ts";
 import type { Seat, Seats } from "./seats.ts";
 import type { Offer, Slot, Slots } from "./slot.ts";
@@ -223,7 +236,7 @@ export function hostAttempts(
 ) {
   const { config, hub, slots, clock, log } = ports;
   /** The runner each offered issue names. A changed issue is a new offer. */
-  const wishes = new Map<string, string | undefined>();
+  const wishes = new Map<string, { wish: string | undefined; route: Route }>();
 
   const rootOf = ({ leaseId }: Grant) => join(config.attempts, leaseId);
   const workspaceOf = (offer: Offer, grant: Grant) =>
@@ -267,26 +280,81 @@ export function hostAttempts(
     }
   }
 
-  /** The runner that the issue names in a label, if it names one. */
-  async function wishOf({ offerId, workId, repo, target }: Offer) {
-    if (wishes.has(offerId) || target.targetKind !== "pickup")
-      return wishes.get(offerId);
+  async function tierOf(
+    repo: string,
+    baseSha: string,
+    issue: Issue,
+    signal: AbortSignal,
+  ): Promise<NonNullable<Route["tier"]>> {
+    const clone = config.repositories[repo];
+    if (!clone) return "complex";
+    const root = mkdtempSync(join(tmpdir(), "jig-route-"));
+    const workspace = attemptWorkspace(config.git, clone, root, []);
+    try {
+      const checkout = await workspace.checkout(baseSha, signal);
+      const input = join(root, "issue.json");
+      writeFileSync(input, JSON.stringify(issue), { mode: 0o600 });
+      const output = await runTool(
+        config.harness.program,
+        ["skill", "--cwd", checkout, "do-item", "determine_route", input],
+        { signal, timeoutMs: READ_MS, env: { JIG_CONSUMER_ROOT: checkout } },
+      );
+      const { tier } = JSON.parse(output) as { tier?: unknown };
+      return tier === "simple" || tier === "standard" ? tier : "complex";
+    } catch (error) {
+      if (!(error instanceof ProgramFailed || error instanceof SyntaxError))
+        throw error;
+      return "complex";
+    } finally {
+      await workspace.remove();
+    }
+  }
+
+  /** Select from the issue's pin and the same route facts used by do-item. */
+  async function wishOf({
+    offerId,
+    workId,
+    repo,
+    target,
+  }: Offer): Promise<{ wish: string | undefined; route: Route }> {
+    if (target.targetKind !== "pickup") {
+      const stage = target.targetKind === "followup" ? "followup" : "repair";
+      return { wish: undefined, route: { stage } };
+    }
+    const previous = wishes.get(offerId);
+    if (previous) return previous;
     const limits = { signal: shutdown, timeoutMs: READ_MS };
     const linear = isLinear(workId) ? ports.linear : undefined;
-    const labels = linear
-      ? (await linear.readIssue(workId, repo, limits, { openOnly: true }))
-          .labels
-      : await labelsOfOpenIssue(config.gh, repo, target.itemId, limits);
+    const source = linear
+      ? await linear
+          .readIssue(workId, repo, limits, { openOnly: true })
+          .then((issue) => ({ issue, labels: issue.labels }))
+      : await readOpenIssueWithLabels(config.gh, repo, target.itemId, limits);
+    const { issue, labels } = source;
     const named = labels
       .filter((label) => label.startsWith(NAMES_RUNNER))
       .map((label) => label.slice(NAMES_RUNNER.length));
     const [wish] = named;
     if (named.length > 1)
       throw new ProgramFailed("The issue names more than one runner");
-    if (wish !== undefined && !config.runners.some((r) => r.name === wish))
-      throw new ProgramFailed(`This host has no runner named ${wish}`);
-    wishes.set(offerId, wish);
-    return wish;
+    const tier =
+      issue && config.runners.some(({ tiers }) => tiers !== undefined)
+        ? await tierOf(repo, target.baseSha, issue, shutdown)
+        : undefined;
+    const route: Route = { stage: "pickup", ...(tier ? { tier } : {}) };
+    if (wish !== undefined) {
+      const runner = config.runners.find(
+        (candidate) => candidate.name === wish,
+      );
+      if (!runner)
+        throw new ProgramFailed(`This host has no runner named ${wish}`);
+      const reason = outsideRoute(runner, route);
+      if (reason)
+        throw new ProgramFailed(`The issue pins ${wish}, but ${reason}`);
+    }
+    const result = { wish, route };
+    wishes.set(offerId, result);
+    return result;
   }
 
   /** The sign-in of the seat's runner, after a move to another one if it
@@ -577,6 +645,7 @@ export function hostAttempts(
   ) {
     const { workId, attempt, leaseId, grantRevision, evidenceRevision } = grant;
     const runId = randomId();
+    const runnerChoice = seat.reason();
     let session: HarnessSession | undefined;
     let order: Order | undefined;
     let mismatch: string | undefined;
@@ -595,6 +664,7 @@ export function hostAttempts(
           target: {
             workflow,
             model: seat.runner().model,
+            ...(runnerChoice ? { runnerChoice } : {}),
             workspaceDigest: workspaceDigest(offer.repo, commit),
             bindingAuthorityGeneration: grant.authorityGeneration,
           },
@@ -623,6 +693,7 @@ export function hostAttempts(
             slot.write({ phase: "launched", offer, grant, process: name });
           const startedAtMs = clock.now();
           mismatch = await session.handshake(workflow);
+          seat.started();
           return {
             applied: {
               kind: "launch-started",
@@ -713,6 +784,7 @@ export function hostAttempts(
       attempt,
       runner: runner.name,
       model: runner.model,
+      ...(seat.reason() ? { reason: seat.reason() } : {}),
       process: session.name?.pid,
     });
     const refresh = async () => (await read(REFRESH_MS)).delivery;
@@ -804,16 +876,21 @@ export function hostAttempts(
       const against = unfit(offer);
       const workflow = workflowOf(offer);
       if (against || !ledger || !workflow) return refuse(against);
-      let wish: string | undefined;
+      let routing: Awaited<ReturnType<typeof wishOf>>;
       try {
-        wish = await wishOf(offer);
+        routing = await wishOf(offer);
       } catch (error) {
         if (!(error instanceof ProgramFailed)) throw error;
         const mayPass = error instanceof ToolFailed;
         return refuse(error.message, mayPass ? "refused-for-now" : "refused");
       }
-      const seat = seats.take(wish);
-      if (!seat) return "no-runner";
+      const { wish, route } = routing;
+      const seat = seats.take(wish, route);
+      if (!seat) {
+        const reason = seats.explain(wish, route);
+        if (reason) log("runner-unavailable", { workId: offer.workId, reason });
+        return "no-runner";
+      }
       let taken: Taken | undefined;
       try {
         const signIn = await signInAt(seat, shutdown);

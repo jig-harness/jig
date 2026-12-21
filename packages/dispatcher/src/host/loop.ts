@@ -1,3 +1,4 @@
+import { join } from "node:path";
 // Scope: the host's loop. It first settles what an earlier process left, then
 // follows the feed and takes offers while a slot is free. The feed is followed
 // while attempts run, because that is how a stop arrives at once.
@@ -52,10 +53,15 @@ export async function runHost(
     log,
     changed: (skipped) => status.say(skipped),
   });
-  const seats = openSeats(config, runners.isUsable, () => {
-    poll.abort();
-    status.freed();
-  });
+  const seats = openSeats(
+    config,
+    runners.isUsable,
+    () => {
+      poll.abort();
+      status.freed();
+    },
+    join(config.state, `${config.instance}.runner-turns.json`),
+  );
   const status = statusReport(ports, seats.counts, ending);
   const attempts = hostAttempts(ports, seats, runners, ending);
 

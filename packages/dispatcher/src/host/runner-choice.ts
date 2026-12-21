@@ -1,0 +1,61 @@
+// The runner's kind of work, pickup tier and share are independent of its sign-in.
+import { readPrivate, writePrivate } from "../private-file.ts";
+import type { Runner, RunnerStage, RunnerTier } from "./config.ts";
+
+export interface Route {
+  readonly stage: RunnerStage;
+  readonly tier?: RunnerTier;
+}
+
+export function routingEnabled(runner: Runner): boolean {
+  return [runner.stages, runner.tiers, runner.stageCaps, runner.weight].some(
+    (field) => field !== undefined,
+  );
+}
+
+export function outsideRoute(runner: Runner, { stage, tier }: Route) {
+  if (runner.stages && !runner.stages.includes(stage))
+    return `${runner.name} does not serve ${stage}`;
+  if (tier && runner.tiers && !runner.tiers.includes(tier))
+    return `${runner.name} does not serve ${tier} pickups`;
+  if (runner.weight === 0) return `${runner.name} has weight 0`;
+  return undefined;
+}
+
+/** Smooth weighted turns: each eligible runner earns its weight, and the
+ * chosen runner spends the total. An unavailable runner earns nothing. */
+export function runnerTurn(file?: string) {
+  const text = file && readPrivate(file);
+  const credits = new Map<string, number>(
+    text ? Object.entries(JSON.parse(text)) : [],
+  );
+  const pending = new Map<Runner, number>();
+  const weight = (runner: Runner) => runner.weight ?? 1;
+  const totalOf = (eligible: readonly Runner[]) =>
+    eligible.reduce((sum, runner) => sum + weight(runner), 0);
+  const credit = (runner: Runner) => credits.get(runner.name) ?? 0;
+  return {
+    reserve(runner: Runner, change: 1 | -1) {
+      pending.set(runner, (pending.get(runner) ?? 0) + change);
+    },
+    started(chosen: Runner, eligible: readonly Runner[]) {
+      const total = totalOf(eligible);
+      for (const runner of eligible)
+        credits.set(
+          runner.name,
+          credit(runner) + weight(runner) - (runner === chosen ? total : 0),
+        );
+      if (file) writePrivate(file, JSON.stringify(Object.fromEntries(credits)));
+    },
+    choose(eligible: readonly Runner[]) {
+      const total = totalOf(eligible);
+      const score = (runner: Runner) =>
+        credit(runner) + weight(runner) - (pending.get(runner) ?? 0) * total;
+      return eligible.reduce<Runner | undefined>(
+        (best, runner) =>
+          !best || score(runner) > score(best) ? runner : best,
+        undefined,
+      );
+    },
+  };
+}

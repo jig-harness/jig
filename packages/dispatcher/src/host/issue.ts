@@ -19,18 +19,16 @@ export const clip = (text: string, limit: number, mark = "") =>
 export async function readOpenIssue(
   ...asked: Parameters<typeof readIssue>
 ): Promise<Issue> {
-  const { issue } = await readIssue(...asked);
-  requireOpen(issue);
-  return issue;
+  return (await readOpenIssueWithLabels(...asked)).issue;
 }
 
-/** Every label of an open issue, whole. A snapshot holds only some of them. */
-export async function labelsOfOpenIssue(
+/** All raw labels for runner pins, alongside the bounded worker snapshot. */
+export async function readOpenIssueWithLabels(
   ...asked: Parameters<typeof readIssue>
-): Promise<readonly string[]> {
-  const { issue, labels } = await readIssue(...asked);
-  requireOpen(issue);
-  return labels;
+) {
+  const snapshot = await readIssue(...asked);
+  requireOpen(snapshot.issue);
+  return snapshot;
 }
 
 function requireOpen({ state }: Issue) {

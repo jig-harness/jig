@@ -35,6 +35,7 @@ export interface WorkAttempt {
   readonly terminal: string | null;
   /** The model its agent runs. Absent until the agent was started. */
   readonly model?: string;
+  readonly runnerChoice?: string;
   readonly refusal?: string;
   /** Absent until it has a result. */
   readonly publication?: PublicationWithApproval;
@@ -134,6 +135,7 @@ export function workItemOperations(db: Queries, now: () => number) {
       proposal: string | null;
       generation: bigint;
       model: string | null;
+      runner_choice: string | null;
       refusal: string | null;
     }>(
       db,
@@ -142,6 +144,9 @@ export function workItemOperations(db: Queries, now: () => number) {
           (SELECT json_extract(e.target_body,'$.model') FROM effect AS e
             WHERE e.p=a.p AND e.work_id=a.work_id AND e.attempt_no=a.attempt_no
               AND e.effect_kind='launch' AND e.consumed_ms IS NOT NULL LIMIT 1) AS model,
+          (SELECT json_extract(e.target_body,'$.runnerChoice') FROM effect AS e
+            WHERE e.p=a.p AND e.work_id=a.work_id AND e.attempt_no=a.attempt_no
+              AND e.effect_kind='launch' AND e.consumed_ms IS NOT NULL LIMIT 1) AS runner_choice,
           (SELECT json_extract(c.arguments,'$.refusal') FROM control_request AS c
             WHERE c.p=a.p AND c.target=a.work_id AND c.action='hold' AND c.actor='hub'
             AND c.request_id LIKE 'refused:%' AND json_extract(c.arguments,'$.attempt')=a.attempt_no
@@ -170,6 +175,9 @@ export function workItemOperations(db: Queries, now: () => number) {
         leaseExpiresAtMs: storedInteger(row.expires_ms, "attempt.expires_ms"),
         terminal: row.terminal,
         ...(row.model === null ? {} : { model: row.model }),
+        ...(row.runner_choice == null
+          ? {}
+          : { runnerChoice: row.runner_choice }),
         ...(refusal ? { refusal } : {}),
         ...(publication ? { publication } : {}),
       },
