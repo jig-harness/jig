@@ -241,7 +241,7 @@ export async function openExecutionHost(
     chmodSync(at("harness"), 0o755);
   }
   function configure(
-    edit: { manifestDigest?: string } = {},
+    edit: { manifestDigest?: string; program?: string } = {},
     runners?: { runners: readonly object[]; limit?: number },
   ) {
     const execution = {
@@ -326,11 +326,11 @@ export async function openExecutionHost(
   }
 
   /** Start the dispatcher. Its events are read from its output file. */
-  function start() {
+  function start(extraEnv: Record<string, string> = {}) {
     const output = at(`events-${started.length}.jsonl`);
     const child = Bun.spawn(command, {
       cwd: scratch.directory,
-      env: homeEnv(suite, home.home),
+      env: homeEnv(suite, home.home, extraEnv),
       stdout: Bun.file(output),
       stderr: "inherit",
     });

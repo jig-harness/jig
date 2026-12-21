@@ -195,6 +195,12 @@ describe("opencode model routing and configuration", () => {
         },
       );
 
+      const token = "CLAUDE_CODE_OAUTH_TOKEN=of-another-account\n";
+      const variable = writeKeyFile(dir, "variable.key", token);
+      const refused = readOpencodeKey({ [OPENCODE_KEY_FILE_ENV]: variable });
+      expect(refused).toMatchObject({ ok: false, code: "credential-revoked" });
+      expect(JSON.stringify(refused)).not.toContain("of-another-account");
+
       const repo = join(dir, "repo");
       mkdirSync(join(repo, ".git"), { recursive: true });
       const inRepo = writeKeyFile(repo, "inside.key");
