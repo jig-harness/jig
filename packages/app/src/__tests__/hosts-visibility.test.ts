@@ -346,6 +346,18 @@ describe("hosts-4 view visibility for users and administrators", () => {
     expect(userQueue.root.textContent).not.toContain("Cedar");
   });
 
+  test("Queue tells an administrator that work with an earlier host is offered again", () => {
+    const again: ViewerRowUpdate = {
+      ...sampleIssue,
+      workflowState: "queued",
+      state: "queued",
+    };
+    const queue = new QueueView(makeState("all", [again]));
+    expect(queue.root.querySelector(".rq-host")?.textContent).toBe(
+      "CedarOffered",
+    );
+  });
+
   test("Inbox omits host for users and keeps host for admins", async () => {
     const item: ViewerInboxItem = {
       inboxId: "in-1",

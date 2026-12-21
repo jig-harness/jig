@@ -90,11 +90,15 @@ function dispatch(
 ): HTMLElement {
   const host = showHost && row.hostId ? hosts.get(row.hostId) : undefined;
   const said = standing(row);
+  // Beside a host's name the word that it is offered again has its own line.
+  const offered = host !== undefined && row.state === "queued";
   return h(
     "span",
     "rq-host",
     host ?? queueStanding(row),
-    said !== undefined && h("small", "checking-text", said),
+    said !== undefined
+      ? h("small", "checking-text", said)
+      : offered && h("small", "", "Offered"),
   );
 }
 

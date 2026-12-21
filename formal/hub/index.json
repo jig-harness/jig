@@ -2140,7 +2140,7 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "cd3a771b87397a50ca91ff94c9543869d9c9985c842cac797a32dcad7d8ed4f4",
+      "specSha256": "c7e17580e50ec5c234992e4bc692a8ff7a3520742bae7eff0ac43ed47e7236ab",
       "disposition": "modeled",
       "rules": ["instance-boundary"],
       "unchangedReason": "The instance boundary model checks the grant for the requested work. The opt-in ranOn display field (shared label or null) carries no host ID and leaves the modeled instance-boundary grant check unchanged."
@@ -2243,7 +2243,7 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "2524b1ae6456c5b47cfd49ca04f4368adf6f2c4d843266540097019a1118383e",
+      "specSha256": "8b05d6d9a2714c316251f35c4bcd881ef8b17c45b90986a21be5369e3d0ddf68",
       "disposition": "deferred",
       "rules": [],
       "reason": "Not one of the required rules; its ordering and authority checks stay in the verification matrix until a model covers it.",
