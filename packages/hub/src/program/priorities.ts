@@ -30,6 +30,28 @@ const DAY_MS = 86_400_000;
 export const weekStart = (nowMs: number) =>
   (Math.floor((Math.floor(nowMs / DAY_MS) + 3) / 7) * 7 - 3) * DAY_MS;
 
+const WEEK_MS = 7 * DAY_MS;
+
+/** What the peripheral lane is owed when the week opens: the share that the
+ * last week's starts gave it and that its own starts did not repay. A debt
+ * carries for one week, so the week before the last one is enough to know it. */
+export function openingDebt(
+  charges: readonly WeekCharge[],
+  weekStartMs: number,
+): number {
+  let debt = 0;
+  for (const fromMs of [weekStartMs - 2 * WEEK_MS, weekStartMs - WEEK_MS]) {
+    const week = charges.filter(
+      ({ atMs, lane }) =>
+        atMs >= fromMs && atMs < fromMs + WEEK_MS && isWeightedLane(lane),
+    );
+    const floor = week.reduce((sum, c) => sum + c.peripheralShare, 0);
+    const peripheral = week.filter(({ lane }) => lane === "peripheral").length;
+    debt = Math.max(0, floor - Math.max(0, peripheral - debt));
+  }
+  return debt;
+}
+
 export interface PriorityOptions {
   readonly storage: Pick<
     RecoveredHubStorage,
@@ -144,12 +166,13 @@ export function createPriorities({ storage, clock, source }: PriorityOptions) {
       const records = recordsNow();
       if (records.governing.size === 0) return undefined;
       const weekStartMs = weekStart(clock.wallMs());
-      const charges = chargesOf(records, weekStartMs);
+      const earlier = chargesOf(records, weekStartMs - 2 * WEEK_MS);
+      const charges = earlier.filter(({ atMs }) => atMs >= weekStartMs);
       const { startN = {} } = turns?.week === weekStartMs ? turns : {};
       const common = {
         enforce: true,
         weights: records.lanes,
-        week: { d0: 0, charges },
+        week: { d0: openingDebt(earlier, weekStartMs), charges },
         epochs: { startN },
       };
       return {

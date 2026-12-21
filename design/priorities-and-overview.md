@@ -10,7 +10,9 @@ shortlist, a scheduled review spots lack of progress across work, and one
 overview shows the goals, activity and decisions together.
 
 This is the design of [plan.md](plan.md) item 58, accepted by the person on
-2026-11-17. None of it is built; its build steps are issues under epic
+2026-11-17. The hosted hub ranks by the records and lanes described here
+([Start work by declared priorities](../packages/hub/README.md#start-work-by-declared-priorities));
+the rest is not built. Its build steps are issues under epic
 #1177, in the order [Build order](#build-order) gives, and the overview's
 visual design round (#1182) comes before its user interface. It extends [M9's computed prioritization
 invariant](../modules/M9-tasks-memory/README.md#computed-prioritization),
@@ -759,7 +761,7 @@ visual design round (#1182) precedes its user interface.
 
 ## Left out
 
-This design does not build ranking, the review stage, dashboard components or
+This design does not build the review stage, dashboard components or
 browser writes. It does not select a person's next item, change dispatch's
 start authority before the opt-in of build step 2, reserve slots for a lane,
 grant the steward more remit, or settle the pass trust boundary. The visual brief and design round are subsequent work. A browser without

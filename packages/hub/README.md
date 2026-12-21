@@ -1346,7 +1346,9 @@ in one lane, each record gets an equal part of it. An objective with nothing to
 start lends its share to the others. A lane with
 weight 0 starts nothing, and its issues wait with `lane-paused`. Each attempt
 and each open offer of this week counts as one start. What a start earned the
-`peripheral` lane stays as the weights of its time gave it. A lane that had
+`peripheral` lane stays as the weights of its time gave it. What the
+`peripheral` lane was owed and did not get last week goes to it first this week,
+for one week. A lane that had
 nothing to start, not even an offer that no host took yet, does not catch up for
 that time.
 

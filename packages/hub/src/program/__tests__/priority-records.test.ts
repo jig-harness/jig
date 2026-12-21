@@ -16,7 +16,7 @@ import {
   placeOf,
   priorityRecords,
 } from "../priority-records.ts";
-import { weekStart } from "../priorities.ts";
+import { openingDebt, weekStart } from "../priorities.ts";
 
 const SHOP = "example-owner/shop";
 const SITE = "example-owner/site";
@@ -372,4 +372,48 @@ test("a week begins on Monday at midnight UTC", () => {
   expect(weekStart(monday)).toBe(monday);
   expect(weekStart(monday - 1)).toBe(monday - 7 * 86_400_000);
   expect(weekStart(monday + 6 * 86_400_000)).toBe(monday);
+});
+
+describe("the debt a week opens with", () => {
+  const MONDAY = weekStart(Date.UTC(2026, 0, 14));
+  const WEEK = 7 * 86_400_000;
+  /** Starts of one week: so many in other lanes, so many peripheral ones. */
+  const week = (fromMs: number, others: number, peripheral: number) =>
+    Array.from(
+      { length: others + peripheral },
+      (_, at): WeekCharge => ({
+        claimId: `${fromMs}-${at}`,
+        lane: at < others ? "core" : "peripheral",
+        objective: null,
+        peripheralShare: 0.1,
+        atMs: fromMs + at,
+      }),
+    );
+
+  test("the last week's unmet floor carries over, as in the design's sample week", () => {
+    // 16 weighted starts with one peripheral one leave 0.6 of a start owed.
+    expect(openingDebt(week(MONDAY - WEEK, 15, 1), MONDAY)).toBeCloseTo(0.6);
+    // Then 14 with two peripheral ones repay it and earn this week's floor.
+    const both = [
+      ...week(MONDAY - 2 * WEEK, 15, 1),
+      ...week(MONDAY - WEEK, 12, 2),
+    ];
+    expect(openingDebt(both, MONDAY)).toBeCloseTo(0);
+    // A peripheral start repays the opening debt before it earns the floor.
+    const repaid = [
+      ...week(MONDAY - 2 * WEEK, 15, 1),
+      ...week(MONDAY - WEEK, 9, 1),
+    ];
+    expect(openingDebt(repaid, MONDAY)).toBeCloseTo(0.6);
+  });
+
+  test("an older debt is dropped, never added up", () => {
+    expect(openingDebt(week(MONDAY - 2 * WEEK, 14, 0), MONDAY)).toBe(0);
+    // Urgent work and this week's starts earn the floor nothing.
+    const urgent = {
+      ...week(MONDAY - WEEK, 1, 0)[0],
+      lane: "urgent",
+    } as WeekCharge;
+    expect(openingDebt([urgent, ...week(MONDAY, 10, 0)], MONDAY)).toBe(0);
+  });
 });
