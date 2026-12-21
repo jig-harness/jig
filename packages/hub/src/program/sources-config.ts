@@ -440,6 +440,18 @@ export const registrySources = (
     config && inNamedRegistry(config, subject) ? [subjectId(subject)] : [],
   );
 
+/** The repositories whose pull requests the dashboard can merge. */
+export const mergeRepositories = (config: SourcesConfig | undefined) =>
+  (config?.github?.repositories ?? []).map(
+    ({ repositoryId, ownerId, owner, name }) => ({
+      repositoryId,
+      repoId: `${owner}/${name}`.toLowerCase(),
+      inRegistry: !!config?.registries.some(
+        ({ location }) => location.ownerId === ownerId,
+      ),
+    }),
+  );
+
 /** The repositories the Hub reads itself, as a connector's grant names them. */
 export const readRepositories = (
   config: SourcesConfig | undefined,
