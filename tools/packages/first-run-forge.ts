@@ -101,6 +101,7 @@ export function openForge(root: string, repo: string, token: string) {
     /** Refuse the publisher's token. */
     refusesToken: false,
     hidePulls: false,
+    recordedBase: undefined as string | undefined,
     beforePush: (() => undefined) as () =>
       | boolean
       | undefined
@@ -108,6 +109,7 @@ export function openForge(root: string, repo: string, token: string) {
     afterPush: (() => undefined) as Hook,
     afterPull: (() => undefined) as Hook,
     beforePullRead: (() => undefined) as Hook,
+    beforeRoundRead: (() => undefined) as Hook,
     /** What answers about the review of a pull request. */
     graphql: undefined as ((request: Request) => Promise<Response>) | undefined,
     /** What answers about issues and about one pull request. */
@@ -125,7 +127,10 @@ export function openForge(root: string, repo: string, token: string) {
       sha: git(bare, "rev-parse", pull.head),
       repo: { full_name: repo },
     },
-    base: { ref: pull.base, sha: git(bare, "rev-parse", pull.base) },
+    base: {
+      ref: pull.base,
+      sha: state.recordedBase ?? git(bare, "rev-parse", pull.base),
+    },
   });
 
   async function rest(request: Request, path: string, search: string) {
@@ -139,7 +144,10 @@ export function openForge(root: string, repo: string, token: string) {
     const pull = state.pulls.find(
       ({ number }) => path === `/repos/${repo}/pulls/${number}`,
     );
-    if (pull && request.method === "GET") return Response.json(shown(pull));
+    if (pull && request.method === "GET") {
+      await state.beforeRoundRead();
+      return Response.json(shown(pull));
+    }
     if (path !== `/repos/${repo}/pulls`)
       return Response.json({}, { status: 404 });
     if (request.method === "GET") {

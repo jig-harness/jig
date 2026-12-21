@@ -3,7 +3,8 @@ import { publicationPreviewBytes } from "@jig/protocol/publication-preview";
 import { digestOf } from "./proposal.ts";
 import type { ChangedFile, gitRepository } from "./git.ts";
 import { PublicationProblem } from "./problem.ts";
-import type { Prepared } from "./publications.ts";
+import type { Prepared, Publication } from "./publications.ts";
+import type { PublisherSettings } from "./settings.ts";
 
 const alwaysProtected = [
   new Bun.Glob(".github/**"),
@@ -54,15 +55,50 @@ export function protectedPaths(
     .map(({ path }) => path);
 }
 
-/** Nobody approved a pickup prepared with no protected file, so its base
- * branch, as it is right before the push, may protect none of them either. A
+/** Merge two file lists by path, keeping any link mark from either side. */
+export function combineFiles(
+  primary: readonly ChangedFile[],
+  extra: readonly ChangedFile[],
+): ChangedFile[] {
+  const combined = new Map(primary.map((file) => [file.path, file]));
+  for (const file of extra) {
+    const existing = combined.get(file.path);
+    if (!existing) combined.set(file.path, file);
+    else if (file.link && !existing.link)
+      combined.set(file.path, { ...existing, link: true });
+  }
+  return [...combined.values()];
+}
+
+/** The files that a result itself changes. What a conflict round only takes
+ * over from the base branch is there already, so it needs nobody's approval. */
+export async function ownFiles(
+  git: Pick<ReturnType<typeof gitRepository>, "joinedFiles">,
+  { baseSha, commit, files }: Pick<Prepared, "baseSha" | "commit" | "files">,
+  merges: string | undefined,
+): Promise<readonly ChangedFile[]> {
+  return merges
+    ? combineFiles(files, await git.joinedFiles(baseSha, merges, commit))
+    : files;
+}
+
+/** Nobody approved a result prepared with no protected file, so its merge
+ * target, as it is right before the write, may protect none of them either. A
  * base that cannot be fetched is asked again. */
 export async function requireUnguarded(
   git: ReturnType<typeof gitRepository>,
-  { baseBranch, baseSha, files }: Prepared,
+  prepared: Prepared,
 ): Promise<void> {
-  await git.prepare(baseBranch, baseSha);
-  if (protectedPaths(files, await git.publicationPolicy()).length > 0)
+  const { baseBranch, baseSha, round } = prepared;
+  if (round) {
+    if (round.comparisonBaseSha)
+      await git.prepare(baseBranch, round.comparisonBaseSha);
+    else await git.fetchBase(baseBranch);
+  } else {
+    await git.prepare(baseBranch, baseSha);
+  }
+  const own = await ownFiles(git, prepared, round?.merges);
+  if (protectedPaths(own, await git.publicationPolicy()).length > 0)
     throw new PublicationProblem(
       "person",
       "The base branch protects a changed file since the proposal was prepared",
@@ -79,6 +115,7 @@ export function previewOf(
   config: string | undefined,
   diff: string | undefined,
   round?: PublicationPreview["round"],
+  own: readonly ChangedFile[] = files,
 ): PublicationPreview | undefined {
   const paths = files.map(({ path }) => path).sort();
   if (
@@ -97,7 +134,7 @@ export function previewOf(
     paths.some((path) => path.length > 512 || /[\p{C}\uFFFD]/u.test(path))
   )
     return undefined;
-  const protectedFiles = protectedPaths(files, config).sort();
+  const protectedFiles = protectedPaths(own, config).sort();
   const material = {
     commit,
     title,
@@ -112,4 +149,21 @@ export function previewOf(
   if (round && Buffer.byteLength(JSON.stringify(material)) > 128 * 1024)
     return undefined;
   return { ...material, digest: digestOf(publicationPreviewBytes(material)) };
+}
+
+/** Record a prepared result with its protected paths and, when waiting on the
+ * dashboard, its diff-less preview. */
+export function prepareGuarded(
+  publication: Publication,
+  settings: Pick<PublisherSettings, "approval" | "dashboardApproval">,
+  content: Omit<Prepared, "id" | "version">,
+  config: string | undefined,
+): Prepared {
+  if (!settings.approval) return publication.prepare(content);
+  const protectedFiles = protectedPaths(content.files, config).sort();
+  const guarded = { ...content, protectedFiles };
+  if (!settings.dashboardApproval || protectedFiles.length === 0)
+    return publication.prepare(guarded);
+  const preview = previewOf(content, config, undefined);
+  return publication.prepare({ ...guarded, ...(preview ? { preview } : {}) });
 }
