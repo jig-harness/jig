@@ -3,12 +3,19 @@
 // Caches only explicitly allowlisted icons and immutable content-hashed static
 // assets keyed by build digest; leaves the page, unhashed bundles, manifests,
 // API calls, feeds and credentials strictly on the network; shows a plain 503
-// offline page when the Hub is unreachable; and purges all caches on
-// `JIG_SW_CLEAR_CACHE`.
+// offline page when the Hub is unreachable; purges all caches on
+// `JIG_SW_CLEAR_CACHE`; and handles Web Push notices and read-only click
+// navigation strictly within this dashboard's origin.
+import {
+  parsePushNotificationPayload,
+  type PushEventKind,
+} from "@jig/protocol/web-push";
+import { applyAppBadge, type AppBadgeHost } from "./ready-badge.ts";
 import {
   CLEAR_CACHE_MESSAGE,
   isRelayCacheName,
   OFFLINE_NAVIGATION_HTML,
+  resolvePushClickUrl,
   STATIC_ICON_PATHS,
   shouldCacheAsset,
   shouldServeOfflineNavigation,
@@ -45,10 +52,60 @@ interface MessageEventLike extends ExtendableEventLike {
   readonly data: unknown;
 }
 
+interface PushMessageDataLike {
+  json?(): unknown;
+  text?(): string;
+}
+
+interface PushEventLike extends ExtendableEventLike {
+  readonly data?: PushMessageDataLike | null;
+}
+
+interface NotificationOptionsLike {
+  readonly body?: string;
+  readonly tag?: string;
+  readonly icon?: string;
+  readonly badge?: string;
+  readonly data?: unknown;
+}
+
+interface NotificationLike {
+  readonly data?: unknown;
+  close(): void;
+}
+
+interface NotificationClickEventLike extends ExtendableEventLike {
+  readonly notification: NotificationLike;
+}
+
+interface WindowClientLike {
+  readonly url: string;
+  focus(): Promise<unknown>;
+  navigate?(url: string): Promise<unknown>;
+}
+
+interface ClientsLike {
+  claim(): Promise<void>;
+  matchAll?(options?: {
+    readonly type?: string;
+    readonly includeUncontrolled?: boolean;
+  }): Promise<readonly WindowClientLike[]>;
+  openWindow?(url: string): Promise<unknown>;
+}
+
+interface RegistrationLike {
+  showNotification(
+    title: string,
+    options?: NotificationOptionsLike,
+  ): Promise<void>;
+}
+
 export interface WorkerGlobalLike {
   readonly location: { readonly origin: string };
   readonly caches: CacheStorageLike;
-  readonly clients: { claim(): Promise<void> };
+  readonly clients: ClientsLike;
+  readonly registration?: RegistrationLike;
+  readonly navigator?: AppBadgeHost;
   skipWaiting(): Promise<void>;
   fetch(request: Request): Promise<Response>;
   addEventListener(
@@ -62,6 +119,14 @@ export interface WorkerGlobalLike {
   addEventListener(
     type: "message",
     listener: (event: MessageEventLike) => void,
+  ): void;
+  addEventListener(
+    type: "push",
+    listener: (event: PushEventLike) => void,
+  ): void;
+  addEventListener(
+    type: "notificationclick",
+    listener: (event: NotificationClickEventLike) => void,
   ): void;
 }
 
@@ -165,6 +230,123 @@ async function navigateOnlineOrOffline(
   }
 }
 
+function readPushPayload(data: PushMessageDataLike | null | undefined) {
+  if (!data) return undefined;
+  let raw: unknown;
+  try {
+    if (typeof data.json === "function") {
+      raw = data.json();
+    } else if (typeof data.text === "function") {
+      raw = JSON.parse(data.text());
+    }
+  } catch (error) {
+    void error;
+  }
+  return raw === undefined ? undefined : parsePushNotificationPayload(raw);
+}
+
+const PUSH_TITLES: Record<PushEventKind, string> = {
+  "need-parked": "Decision waits for you",
+  "pr-ready": "Ready to merge",
+  "followup-failed": "Follow-up failed",
+  "publication-waiting": "Result waits for approval",
+};
+
+async function handlePushEvent(
+  worker: WorkerGlobalLike,
+  event: PushEventLike,
+): Promise<void> {
+  const payload = readPushPayload(event.data);
+  if (!payload) return;
+  const target = new URL(
+    resolvePushClickUrl(payload.path, worker.location.origin),
+  );
+  const title = target.hash.includes("/")
+    ? PUSH_TITLES[payload.kind]
+    : "Work needs your attention";
+  const tasks: Promise<unknown>[] = [];
+  if (worker.registration) {
+    tasks.push(
+      worker.registration
+        .showNotification(title, {
+          body: "Open Relay to review.",
+          tag: payload.tag,
+          icon: "/icon-192.png",
+          badge: "/icon-192.png",
+          data: { path: `/${target.hash}` },
+        })
+        .catch(() => undefined),
+    );
+  }
+  if (typeof payload.readyCount === "number") {
+    tasks.push(applyAppBadge(worker.navigator, payload.readyCount));
+  }
+  await Promise.all(tasks);
+}
+
+function sameOriginClient(client: WindowClientLike, origin: string): boolean {
+  return URL.canParse(client.url) && new URL(client.url).origin === origin;
+}
+
+async function tryFocusClient(
+  client: WindowClientLike,
+  targetUrl: string,
+): Promise<boolean> {
+  let focused = false;
+  try {
+    if (client.url !== targetUrl) {
+      if (typeof client.navigate !== "function") return false;
+      const navigated = await client.navigate(targetUrl);
+      if (navigated === null) return false;
+    }
+    await client.focus();
+    focused = true;
+  } catch (error) {
+    void error;
+  }
+  return focused;
+}
+
+function readClickPath(data: unknown): unknown {
+  if (typeof data !== "object" || data === null) return undefined;
+  return (data as { path?: unknown }).path;
+}
+
+async function focusExistingWindow(
+  worker: WorkerGlobalLike,
+  targetUrl: string,
+): Promise<boolean> {
+  if (!worker.clients.matchAll) return false;
+  const existing = await worker.clients.matchAll({
+    type: "window",
+    includeUncontrolled: true,
+  });
+  for (const entry of existing) {
+    if (!sameOriginClient(entry, worker.location.origin)) continue;
+    if (await tryFocusClient(entry, targetUrl)) return true;
+  }
+  return false;
+}
+
+async function handleNotificationClick(
+  worker: WorkerGlobalLike,
+  event: NotificationClickEventLike,
+): Promise<void> {
+  event.notification.close();
+  const targetUrl = resolvePushClickUrl(
+    readClickPath(event.notification.data),
+    worker.location.origin,
+  );
+  try {
+    if (await focusExistingWindow(worker, targetUrl)) return;
+    if (typeof worker.clients.openWindow === "function") {
+      await worker.clients.openWindow(targetUrl);
+    }
+  } catch {
+    // Click navigation is best-effort and never throws into the worker runtime.
+  }
+}
+
 /** Binds lifecycle, allowlisted static caching, offline fallback and purge handlers. */
 export function attachServiceWorker(
   worker: WorkerGlobalLike,
@@ -209,6 +391,14 @@ export function attachServiceWorker(
       event.waitUntil(deleteCaches(worker));
     }
   });
+
+  worker.addEventListener("push", (event) => {
+    event.waitUntil(handlePushEvent(worker, event));
+  });
+
+  worker.addEventListener("notificationclick", (event) => {
+    event.waitUntil(handleNotificationClick(worker, event));
+  });
 }
 
 // Read members of `self` by literal name so the artifact static check never
@@ -227,6 +417,12 @@ if (
       location: { origin: self.location.origin },
       caches: self.caches,
       clients: (self as unknown as WorkerGlobalLike).clients,
+      ...((self as unknown as WorkerGlobalLike).registration
+        ? { registration: (self as unknown as WorkerGlobalLike).registration }
+        : {}),
+      ...(typeof navigator !== "undefined"
+        ? { navigator: navigator as unknown as AppBadgeHost }
+        : {}),
       skipWaiting: () => (self as unknown as WorkerGlobalLike).skipWaiting(),
       fetch: (request) => fetch(request),
       addEventListener: (type: string, listener: (event: never) => void) =>
