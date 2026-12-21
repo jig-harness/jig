@@ -7,11 +7,18 @@ import { expect, test } from "bun:test";
 import { hostChoice } from "../../packages/hub/src/program/host-choice.ts";
 import { LAPSE_GRACE_MS } from "../../packages/hub/src/storage/lapse.ts";
 import { effectDigest } from "../../packages/protocol/src/effect-journal.ts";
+import type {
+  ViewerBatchReply,
+  ViewerSnapshotReply,
+  WorkListReply,
+  WorkShowReply,
+} from "../../packages/protocol/src/contract/entry.ts";
 import type { PublishEffect } from "../../packages/dispatcher/src/publisher/effects.ts";
 import { openHost, request, scope } from "./hub-enrollment-fixture.ts";
 import {
   attemptOnHub,
   launch,
+  launched,
   opened,
   PATCH,
   pullRequest,
@@ -35,6 +42,7 @@ import {
   REFRESHED,
   success,
 } from "./hub-read-fixture.ts";
+import { asAlice, ask, frame, terms } from "./hub-viewer-requests.ts";
 
 const REPO = "example-owner/sample";
 const ISSUE = `issue:${FORGE}:${REPO_ID}:12`;
@@ -292,6 +300,110 @@ const moved = (expectedHeadSha: string | null) =>
       patchDigest: PATCH,
     },
   }) as const;
+
+test("Work counts only started repair rounds on a pull request the Hub opened", async () => {
+  await using on = await pullOnHub();
+  const { hub, scratch, ledger } = on;
+  await hub.admin.allowViewer({ ...terms, repositories: [REPO] });
+  await on.read({ "thread-1": 1 });
+  const atMs = scratch.clock.now();
+  expect(
+    await hub.hub.recordTrustedRead({
+      captured: hub.hub.captureSourceTarget({
+        partition: REPO_PARTITION,
+        target: '["pull",8]',
+      }),
+      coverage: "complete",
+      sourceUpdatedAtMs: atMs,
+      reads: [
+        {
+          kind: "forge",
+          repositoryId: String(REPO_ID),
+          observation: {
+            sourceInstanceId: FORGE,
+            repo: REPO,
+            prNumber: 8,
+            observedAtMs: atMs,
+            headSha: HEAD,
+            baseSha: BASE,
+            mergeableState: "clean",
+            state: "open",
+            unresolvedThreadCount: 0,
+          },
+        },
+      ],
+    }),
+  ).toMatchObject({ ok: true, changed: true });
+  const headers = { ...asAlice, "x-jig-work-run-facts": "1" };
+  const read = async (path: string, kind: string, payload: object) => {
+    const answer = await ask(
+      hub,
+      "feed",
+      `/feed/${path}`,
+      headers,
+      frame(kind, payload),
+    );
+    expect(answer.status).toBe(200);
+    return answer.payload;
+  };
+  const snapshot = async () =>
+    (await read("snapshot", "viewer.snapshot", {
+      views: ["work"],
+    })) as unknown as ViewerSnapshotReply["payload"];
+  const other = `pull:${FORGE}:${REPO_ID}:8`;
+  const first = await snapshot();
+  expect(first.rows.find(({ workId }) => workId === ROUND)).toMatchObject({
+    repairRounds: 0,
+  });
+  const external = first.rows.find(({ workId }) => workId === other);
+  expect(external).toMatchObject({ workId: other });
+  expect(external).not.toHaveProperty("repairRounds");
+
+  expect(await on.offer()).toMatchObject({ ok: true });
+  const lease = await on.claim();
+  assert(typeof lease === "object", String(lease));
+  const claimed = await snapshot();
+  expect(claimed.rows.find(({ workId }) => workId === ROUND)).toMatchObject({
+    repairRounds: 0,
+  });
+  let poll: ReturnType<typeof read> | undefined;
+  expect(
+    await ledger.perform(
+      lease,
+      { ...launch, target: { ...launch.target, workflow: "review.respond" } },
+      async () => {
+        const admitted = await snapshot();
+        expect(
+          admitted.rows.find(({ workId }) => workId === ROUND),
+        ).toMatchObject({
+          repairRounds: 0,
+        });
+        poll = read("changes", "viewer.changes", {
+          cursor: admitted.cursor,
+          waitMs: 2_000,
+        });
+        return { applied: { ...launched, startedAtMs: scratch.clock.now() } };
+      },
+    ),
+  ).toMatchObject({ state: "running" });
+  assert(poll);
+  const batch = (await poll) as unknown as ViewerBatchReply["payload"];
+  expect(batch.updates.find(({ workId }) => workId === ROUND)).toMatchObject({
+    repairRounds: 1,
+  });
+  const list = (await read(
+    "work/list",
+    "work.list",
+    {},
+  )) as unknown as WorkListReply["payload"];
+  expect(list.items.find(({ workId }) => workId === ROUND)).toMatchObject({
+    repairRounds: 1,
+  });
+  const detail = (await read("work/show", "work.show", {
+    workId: ROUND,
+  })) as unknown as WorkShowReply["payload"];
+  expect(detail.row).toMatchObject({ repairRounds: 1 });
+});
 
 test("a round writes only to what it was offered for, and once", async () => {
   await using on = await pullOnHub();

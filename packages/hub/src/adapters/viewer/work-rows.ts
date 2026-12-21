@@ -256,6 +256,17 @@ function timesOf(
   };
 }
 
+function runFactsOf(
+  { attempt, repairRounds }: WorkItem,
+  hostVisible: boolean,
+): Partial<Row> {
+  const agentModel = hostVisible ? attempt?.agentRun?.model : undefined;
+  return {
+    ...(agentModel ? { agentModel } : {}),
+    ...(repairRounds === undefined ? {} : { repairRounds }),
+  };
+}
+
 export interface WorkRowOptions {
   readonly storage: Pick<RecoveredHubStorage, "linkedItems">;
   readonly repositories: readonly BoundRepository[];
@@ -320,6 +331,7 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
       ...linkTo(work.workId, repoId),
       ...linkFacts(item, linked, nameOf, visibleHostIds),
       ...timesOf(work, linked, repoId, visibleHostIds, nowMs),
+      ...runFactsOf(work, hostVisible),
       ...mergeRow(work, repoId, nowMs),
       state: stateOf(work, nowMs, hostVisible),
       evidenceRevision,

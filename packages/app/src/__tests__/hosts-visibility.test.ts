@@ -139,7 +139,7 @@ describe("hosts-4 view visibility for users and administrators", () => {
     expect(waits.host).toBe("free capacity");
   });
 
-  test("protocol opts into work.show ranOn header", async () => {
+  test("protocol opts into the optional Work detail fields", async () => {
     let sentHeaders: Headers | undefined;
     const protocol = new ViewerProtocol(browser, async (_wire, headers) => {
       sentHeaders = headers;
@@ -159,6 +159,7 @@ describe("hosts-4 view visibility for users and administrators", () => {
       )
       .catch(() => undefined);
     expect(sentHeaders?.get("x-jig-work-ran-on")).toBe("1");
+    expect(sentHeaders?.get("x-jig-work-run-facts")).toBe("1");
   });
 
   test("Work list shows host below columns for admin and hides host and filter for user", async () => {
