@@ -2,7 +2,10 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Runner } from "../../packages/dispatcher/src/host/config.ts";
+import {
+  parseHostConfig,
+  type Runner,
+} from "../../packages/dispatcher/src/host/config.ts";
 import { openSeats } from "../../packages/dispatcher/src/host/seats.ts";
 
 const runner = (name: string, fields: Partial<Runner> = {}): Runner => ({
@@ -94,4 +97,98 @@ test("a 100/25/0 weighted replay survives a restart and spreads 100 launches", (
   } finally {
     rmSync(state, { recursive: true, force: true });
   }
+});
+
+const hostOf = (runners: readonly object[]) =>
+  parseHostConfig({
+    instance: "hub",
+    state: "/srv/jig",
+    harness: {
+      program: "/usr/local/bin/jig",
+      manifestDigest: `sha256:${"a".repeat(64)}`,
+      packageDigest: `sha256:${"a".repeat(64)}`,
+    },
+    repositories: { "acme/app": "/srv/app" },
+    runners,
+    git: "/usr/bin/git",
+    gh: "/usr/bin/gh",
+  });
+const written = (fields: object) => ({
+  name: "a",
+  kind: "claude",
+  model: "claude-sonnet",
+  procedure: "do-item",
+  minutes: 45,
+  slots: 2,
+  ...fields,
+});
+
+test.each([
+  ["stages", { stages: [] }],
+  ["stages", { stages: ["pickup", "pickup"] }],
+  ["stages", { stages: ["steward"] }],
+  ["tiers", { tiers: "simple" }],
+  ["tiers", { tiers: ["huge"] }],
+  ["weight", { weight: -1 }],
+  ["weight", { weight: 0.5 }],
+  ["weight", { weight: "1" }],
+  ["stageCaps", { stageCaps: { steward: 1 } }],
+  ["repair", { stageCaps: { repair: 0 } }],
+  ["repair", { stageCaps: { repair: 3 } }],
+])("a wrong %s is refused at start by its name: %j", (name, fields) => {
+  expect(() => hostOf([written(fields)])).toThrow(name);
+});
+
+test("a host whose runners all have weight 0 is refused, for it would take nothing", () => {
+  expect(() =>
+    hostOf([written({ weight: 0 }), written({ name: "b", weight: 0 })]),
+  ).toThrow("weight");
+  expect(
+    hostOf([written({ weight: 0 }), written({ name: "b" })]).runners,
+  ).toHaveLength(2);
+});
+
+test("Antigravity gets only the pickups and reviews that its harness takes", () => {
+  const gemini = {
+    kind: "antigravity",
+    model: "gemini-4-neon-high",
+    signIn: "/srv/jig/antigravity",
+  };
+  const { runners, limit } = hostOf([
+    written({ ...gemini, name: "agy" }),
+    written({ name: "claude" }),
+  ]);
+  const seats = openSeats(
+    { runners, limit },
+    () => true,
+    () => undefined,
+  );
+  const on = (stage: "pickup" | "repair" | "followup" | "review") =>
+    seats.take(undefined, { stage })?.runner().name;
+  expect([on("pickup"), on("review")]).toEqual(["agy", "agy"]);
+  expect([on("repair"), on("followup")]).toEqual(["claude", "claude"]);
+  expect(() =>
+    hostOf([written({ ...gemini, stages: ["pickup", "repair"] })]),
+  ).toThrow("stages");
+});
+
+test("why nobody takes the work fits in Work, what may pass first", () => {
+  const seats = openSeats(
+    {
+      runners: [
+        ...Array.from({ length: 8 }, (_, n) =>
+          runner(`frontier-account-${n}`, { stages: ["pickup"] }),
+        ),
+        runner("provider", { stages: ["repair"] }),
+      ],
+      limit: 9,
+    },
+    ({ name }) => name !== "provider",
+    () => undefined,
+  );
+  const reason = seats.explain(undefined, { stage: "repair" }) ?? "";
+  expect(reason.length).toBeLessThanOrEqual(180);
+  expect(reason).toStartWith(
+    "No runner is available for repair because provider is temporarily unavailable",
+  );
 });

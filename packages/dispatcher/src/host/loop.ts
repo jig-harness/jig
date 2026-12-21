@@ -63,7 +63,7 @@ export async function runHost(
     join(config.state, `${config.instance}.runner-turns.json`),
   );
   const status = statusReport(ports, seats.counts, ending);
-  const attempts = hostAttempts(ports, seats, runners, ending);
+  const attempts = hostAttempts(ports, seats, runners, ending, status.place);
 
   async function patiently(ask: () => Promise<unknown>) {
     for (;;)

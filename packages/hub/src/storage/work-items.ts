@@ -4,7 +4,7 @@
 import { publicationRefusals } from "@jig/protocol/publication-preview";
 import { sql } from "drizzle-orm/sql";
 import { first, type Queries, readQuery, storedInteger } from "./connection.ts";
-import { type SkippedRunner, skippedRunners } from "./host.ts";
+import { type SkippedRunner, hostWord } from "./host.ts";
 import { roundState, type RoundView } from "./drive-rounds.ts";
 import { type FollowupState, followupState } from "./followup.ts";
 import {
@@ -61,6 +61,8 @@ export interface WorkItem {
   readonly offeredTo?: {
     readonly hostId: string;
     readonly skipped: readonly SkippedRunner[];
+    /** Why none of its runners takes the work. */
+    readonly unplaced?: string;
   };
   readonly baseChanged?: true;
   readonly pullJudgment?: NonNullable<ReturnType<typeof pullJudgment>>;
@@ -195,7 +197,7 @@ export function workItemOperations(db: Queries, now: () => number) {
         offeredUntilMs: storedInteger(row.expires_ms, "offer.expires_ms"),
         offeredTo: {
           hostId: row.host_id,
-          skipped: skippedRunners(db, row.host_id, nowMs),
+          ...hostWord(db, row.host_id, workId, nowMs),
         },
       }
     );

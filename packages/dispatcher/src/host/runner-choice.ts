@@ -1,6 +1,10 @@
 // The runner's kind of work, pickup tier and share are independent of its sign-in.
 import { readPrivate, writePrivate } from "../private-file.ts";
 import type { Runner, RunnerStage, RunnerTier } from "./config.ts";
+import { clip } from "./issue.ts";
+
+/** Work shows a sentence whole or not at all, beside when the offer ends. */
+export const REASON_LIMIT = 180;
 
 export interface Route {
   readonly stage: RunnerStage;
@@ -20,7 +24,11 @@ export function choiceReason(
 ): string {
   const work = route.tier ? `${route.tier} pickup` : route.stage;
   if (!runner)
-    return `No runner is available for ${work}${passed.length ? ` because ${passed.join(", ")}` : ""}.`;
+    return clip(
+      `No runner is available for ${work}${passed.length ? ` because ${passed.join(", ")}` : ""}.`,
+      REASON_LIMIT,
+      "….",
+    );
   const start = `Chose ${runner.name} for ${work} ${decision}`;
   if (!passed.length) return `${start}.`;
   const reason = `${start} (${passed.join(", ")}).`;

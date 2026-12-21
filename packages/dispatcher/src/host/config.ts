@@ -30,6 +30,8 @@ const ANTIGRAVITY_FORBIDDEN_PROCEDURES = new Set([
   "followup.execute",
   "owner.duty",
 ]);
+/** The harness takes no other order for it, so no other work may reach it. */
+const ANTIGRAVITY_STAGES = ["pickup", "review"] as const;
 const UNSAFE_DIR = /[()*\p{Cc}]/u;
 type Kind = keyof typeof KINDS;
 const isKind = (value: unknown): value is Kind =>
@@ -215,9 +217,16 @@ function selection<T extends string>(
 
 function routingOf(
   runner: Fields,
+  kind: Kind,
   slots: number,
 ): Pick<Runner, "stages" | "tiers" | "weight" | "stageCaps"> {
-  const { stages, tiers, weight, stageCaps } = runner;
+  const served = kind === "antigravity" ? ANTIGRAVITY_STAGES : STAGES;
+  const {
+    stages = kind === "antigravity" ? served : undefined,
+    tiers,
+    weight,
+    stageCaps,
+  } = runner;
   const caps =
     stageCaps === undefined
       ? undefined
@@ -230,7 +239,7 @@ function routingOf(
   return {
     ...(stages === undefined
       ? {}
-      : { stages: selection(stages, "stages", STAGES) }),
+      : { stages: selection(stages, "stages", served) }),
     ...(tiers === undefined ? {} : { tiers: selection(tiers, "tiers", TIERS) }),
     ...(weight === undefined ? {} : { weight: Number(weight) }),
     ...(caps === undefined
@@ -381,7 +390,7 @@ function readRunner(value: unknown): Runner {
     ),
     kind,
     slots,
-    ...routingOf(runner, slots),
+    ...routingOf(runner, kind, slots),
     ...execution,
     ...(signIn === undefined ? {} : { signIn }),
     ...(baseUrl === undefined ? {} : { baseUrl }),
@@ -402,7 +411,9 @@ function readRunners(config: Fields): Pick<HostConfig, "runners" | "limit"> {
       "claude";
     if (kind === "antigravity") checkAntigravity(only.procedure);
     return {
-      runners: [{ name: kind, kind, slots: 1, ...only }],
+      runners: [
+        { name: kind, kind, slots: 1, ...routingOf({}, kind, 1), ...only },
+      ],
       limit: 1,
     };
   }
@@ -413,6 +424,8 @@ function readRunners(config: Fields): Pick<HostConfig, "runners" | "limit"> {
   const runners = listed.map(readRunner);
   if (new Set(runners.map(({ name }) => name)).size !== runners.length)
     throw invalid("Two runners have the same name");
+  if (runners.every(({ weight }) => weight === 0))
+    throw invalid('Give at least one runner a "weight" above 0');
   const sum = runners.reduce((all, { slots }) => all + slots, 0);
   if (sum > MOST_SLOTS)
     throw invalid(`The runners have more than ${MOST_SLOTS} slots together`);

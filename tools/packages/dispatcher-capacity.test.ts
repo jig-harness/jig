@@ -523,6 +523,60 @@ describe.skipIf(noIsolation)("several attempts at once", () => {
     );
 
     test(
+      "the Hub hears why nobody takes an offer, until somebody does",
+      async () => {
+        await using world = await openExecutionHost(suite, "unplaced");
+        world.configure(
+          {},
+          {
+            runners: [
+              { name: "claude", slots: 2, stageCaps: { pickup: 1 } },
+              { name: "repairs", slots: 1, stages: ["repair"] },
+            ],
+          },
+        );
+        const unplaced = () =>
+          JSON.parse(
+            String(
+              query(
+                world,
+                "SELECT json_extract(details,'$.payload.unplacedWork') FROM observation WHERE source='host-status' ORDER BY revision DESC LIMIT 1",
+              )[0]?.[0] ?? "[]",
+            ),
+          );
+        const loop = world.start();
+        await loop.event("following");
+        await offer(world, [21]);
+        await loop.event("started");
+        await offer(world, [22]);
+        const capped = {
+          workId: workIdOf(22),
+          reason:
+            "No runner is available for pickup because claude reached its pickup cap of 1, repairs does not serve pickup.",
+        };
+        await eventually("the cap", () => unplaced().length === 1);
+        expect(unplaced()).toEqual([capped]);
+        await world.offer({
+          item: 23,
+          offerId: hex("3"),
+          labels: ["runner:repairs"],
+        });
+        await eventually("the pin", () => unplaced().length === 2);
+        const pinned = {
+          workId: workIdOf(23),
+          reason: "The issue pins repairs, but repairs does not serve pickup",
+        };
+        expect(unplaced()).toEqual([capped, pinned]);
+        const [agent] = await alive(1);
+        process.kill(agent ?? 0, "SIGTERM");
+        await eventually("the next pickup", () => models(world).length === 2);
+        await eventually("no reason", () => unplaced().length === 1);
+        expect(unplaced()).toEqual([pinned]);
+      },
+      SLOW,
+    );
+
+    test(
       "an issue that names a runner waits for that one, and others go on",
       async () => {
         await using world = await openExecutionHost(suite, "named");

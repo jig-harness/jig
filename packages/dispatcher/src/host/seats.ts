@@ -72,11 +72,13 @@ export function openSeats(
 
   function choose(name: string | undefined, route: Route) {
     const eligible: Runner[] = [];
+    // What may pass comes before what only the configuration can change.
     const passed: string[] = [];
+    const outside: string[] = [];
     for (const runner of runners) {
       if (name !== undefined && runner.name !== name) continue;
       const reason = blocked(runner, route);
-      if (reason) passed.push(reason);
+      if (reason) (outsideRoute(runner, route) ? outside : passed).push(reason);
       else eligible.push(runner);
     }
     const runner =
@@ -90,7 +92,7 @@ export function openSeats(
     return {
       runner,
       eligible,
-      reason: choiceReason(runner, route, decision, passed),
+      reason: choiceReason(runner, route, decision, [...passed, ...outside]),
     };
   }
 

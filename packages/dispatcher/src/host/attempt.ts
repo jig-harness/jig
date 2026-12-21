@@ -36,6 +36,7 @@ import {
   readMerge,
 } from "./followup.ts";
 import {
+  clip,
   type Issue,
   readIssueFields,
   readOpenIssue,
@@ -45,7 +46,12 @@ import { keepLease, type KeptLease, pause } from "./lease.ts";
 import { type Group, openGroup, ProgramFailed, ToolFailed } from "./process.ts";
 import { PROCEDURES, roundOf, roundReader } from "./round.ts";
 import { tierOf } from "./pickup-tier.ts";
-import { outsideRoute, type Route, stageOf } from "./runner-choice.ts";
+import {
+  outsideRoute,
+  REASON_LIMIT,
+  type Route,
+  stageOf,
+} from "./runner-choice.ts";
 import type { Runners } from "./runners.ts";
 import type { Seat, Seats } from "./seats.ts";
 import type { Offer, Slot, Slots } from "./slot.ts";
@@ -235,6 +241,9 @@ export function hostAttempts(
   seats: Seats,
   runners: Runners,
   shutdown: AbortSignal,
+  /** Tells the Hub why no runner takes a work, or that one does. False when it
+   * knew that. */
+  place: (workId: string, reason?: string) => boolean = () => true,
 ) {
   const { config, hub, slots, clock, log } = ports;
   /** The runner each offered issue names. A changed issue is a new offer. */
@@ -345,7 +354,8 @@ export function hostAttempts(
     route: Route,
   ) {
     const reason = seats.explain(wish, route);
-    if (reason) log("runner-unavailable", { workId, reason });
+    if (reason && place(workId, reason))
+      log("runner-unavailable", { workId, reason });
     return "no-runner" as const;
   }
 
@@ -903,11 +913,13 @@ export function hostAttempts(
       } catch (error) {
         if (!(error instanceof ProgramFailed)) throw error;
         const mayPass = error instanceof ToolFailed;
+        if (!mayPass) place(offer.workId, clip(error.message, REASON_LIMIT));
         return refuse(error.message, mayPass ? "refused-for-now" : "refused");
       }
       const { wish, route } = routing;
       const seat = seats.take(wish, route);
       if (!seat) return unavailableRunner(offer.workId, wish, route);
+      place(offer.workId);
       let taken: Taken | undefined;
       try {
         const signIn = await signInAt(seat, shutdown);

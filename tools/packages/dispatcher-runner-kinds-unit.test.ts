@@ -321,6 +321,7 @@ describe("runner kinds configuration validation", () => {
         procedure: "resolve-review-comments",
         minutes: 45,
         slots: 2,
+        stages: ["pickup", "review"],
         signIn: "/srv/jig/antigravity",
       },
       {
