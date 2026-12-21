@@ -54,7 +54,10 @@ import {
 } from "../../packages/hub/src/program/issue-offers.ts";
 import { publicationActions } from "../../packages/hub/src/viewer/publication-actions.ts";
 import { workDispatchActions } from "../../packages/hub/src/viewer/work-dispatch.ts";
-import { feedReads } from "../../packages/hub/src/viewer/feed-reads.ts";
+import {
+  type FeedReadOptions,
+  feedReads,
+} from "../../packages/hub/src/viewer/feed-reads.ts";
 import { rolloutStatusHandler } from "../../packages/hub/src/viewer/rollout-status.ts";
 import {
   workReadHandlers,
@@ -172,6 +175,8 @@ export async function openHub(
     readonly rollout?: () => Rollout;
     /** Leave the Hub's initial recovery quarantine active. */
     readonly quarantine?: boolean;
+    /** Optional repository icon store for browser viewer feeds. */
+    readonly repoIcons?: FeedReadOptions["repoIcons"];
   } = {},
 ) {
   const { dashboardOrigin = ORIGIN } = options;
@@ -263,7 +268,10 @@ export async function openHub(
       repositories,
       now: scratch.clock.now,
     };
-    const feed = feedReads(views);
+    const feed = feedReads({
+      ...views,
+      ...(options.repoIcons ? { repoIcons: options.repoIcons } : {}),
+    });
     const viewReads = {
       ...workReadHandlers(views),
       ...rolloutStatusHandler({ ...views, rollout: starting.rollout }),

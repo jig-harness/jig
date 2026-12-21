@@ -16,7 +16,7 @@ interface AssetSpec {
 // The browser applies this header and the page's own policy, so it has to
 // allow what the app calls (its GitHub client) and nothing wider.
 const policy =
-  "default-src 'self'; connect-src 'self' https://api.github.com; worker-src 'self'; manifest-src 'self'; base-uri 'none'; frame-ancestors 'none'; object-src 'none'";
+  "default-src 'self'; img-src 'self' data:; connect-src 'self' https://api.github.com; worker-src 'self'; manifest-src 'self'; base-uri 'none'; frame-ancestors 'none'; object-src 'none'";
 const workerPolicy =
   "default-src 'none'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; object-src 'none'";
 

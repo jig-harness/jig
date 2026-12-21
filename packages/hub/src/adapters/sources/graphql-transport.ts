@@ -7,6 +7,7 @@ import {
   COMPARE_OPERATION,
   TREE_OPERATION,
 } from "../../intake/github-changed-files.ts";
+import { BLOB_OPERATION } from "../../intake/github-repo-icon.ts";
 import {
   GITHUB_LOGIN,
   PERMISSION_OPERATION,
@@ -55,7 +56,7 @@ function restPath({
   operation,
   variables,
 }: Pick<Parameters<SourceTransport>[0], "operation" | "variables">) {
-  const { owner, name, repositoryId, login, base, head } = variables;
+  const { owner, name, repositoryId, login, base, head, oid } = variables;
   // Use GitHub's numeric route so a name change cannot retarget the lookup.
   if (operation === PERMISSION_OPERATION)
     return typeof repositoryId === "string" &&
@@ -74,6 +75,10 @@ function restPath({
   )
     return undefined;
   const repo = `/repos/${owner}/${name}`;
+  if (operation === BLOB_OPERATION)
+    return typeof oid === "string" && /^[a-f0-9]{40}$/.test(oid)
+      ? `${repo}/git/blobs/${oid}`
+      : undefined;
   if (
     typeof base !== "string" ||
     typeof head !== "string" ||
@@ -192,6 +197,7 @@ export function createGraphqlTransport(options: GraphqlTransportOptions): {
     if (
       operation === COMPARE_OPERATION ||
       operation === TREE_OPERATION ||
+      operation === BLOB_OPERATION ||
       operation === PERMISSION_OPERATION
     )
       return githubRest({

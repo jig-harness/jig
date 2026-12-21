@@ -184,7 +184,11 @@ export class InboxView {
 
   #originOf({ workId }: ViewerInboxItem): Origin {
     const row = this.#state.view?.rows.get(workId);
-    return { row, host: row && hostText(row, this.#state) };
+    return {
+      row,
+      host: row && hostText(row, this.#state),
+      repoIcons: this.#state.view?.repoIcons,
+    };
   }
 
   #renderList(groups: readonly Group[], shown: string | undefined): void {

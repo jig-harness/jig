@@ -423,7 +423,7 @@ export class QueueView {
       h(
         "div",
         "rq-issue",
-        repoName(row.repoId, true),
+        repoName(row.repoId, true, this.#state.view?.repoIcons),
         " ",
         h("code", "", recordId(row)),
         priorityTag(row),
