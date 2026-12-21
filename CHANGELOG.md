@@ -501,6 +501,12 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.442.6] - 2026-12-21
+
+### Changed
+
+- The [Hub guide](https://github.com/jig-harness/jig/blob/main/docs/architecture/hub.md) explains which work can continue during an outage, how to grant access and how the proposed hosted service changes scheduling and recovery.
+
 ## [0.442.5] - 2026-12-18
 
 ### Added
@@ -15929,7 +15935,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.442.5...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.442.6...HEAD
+[0.442.6]: https://github.com/jig-harness/jig/compare/v0.442.5...v0.442.6
 [0.442.5]: https://github.com/jig-harness/jig/compare/v0.442.4...v0.442.5
 [0.442.4]: https://github.com/jig-harness/jig/compare/v0.442.3...v0.442.4
 [0.442.3]: https://github.com/jig-harness/jig/compare/v0.442.2...v0.442.3
