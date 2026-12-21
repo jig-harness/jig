@@ -376,6 +376,21 @@ export function passCommandNamesModel(argv: readonly string[]): boolean {
   return own !== null && PASS_MODEL_PATTERN.test(own.value);
 }
 
+/**
+ * The CI repair pass's model for the role's `written` model: as written
+ * where a Claude Code command chooses its own settings, for Claude Code to
+ * resolve under them; else the model `runtimeModel` gives.
+ */
+function repairModel(
+  runtime: string,
+  written: string,
+  argv: readonly string[],
+): string {
+  return runtime === PASS_RUNTIME && loadsOwnSettings(argv)
+    ? written
+    : runtimeModel(runtime, written);
+}
+
 /** Whether the pass's own pinned model is `model`, however either is written. */
 function keepsPinned(
   runtime: string,
@@ -441,7 +456,7 @@ export function ciRepairPassModel(
     return argv;
   }
   if (cell === undefined) return argv;
-  const model = runtimeModel(harness.runtime, cell.model);
+  const model = repairModel(harness.runtime, cell.model, argv);
   if (harness.parseProviderModel !== undefined) {
     const qualified = harness.parseProviderModel(model);
     if (qualified === null)

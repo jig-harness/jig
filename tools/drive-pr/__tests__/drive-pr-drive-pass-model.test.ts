@@ -122,6 +122,43 @@ describe("the CI repair pass model", () => {
     });
   });
 
+  it("leaves the role's family alias as written when the pass command chooses its own settings", () => {
+    const argv = [
+      "claude",
+      "--model",
+      "sonnet",
+      "--settings",
+      "provider.json",
+      ...CLAUDE_PASS.slice(1),
+    ];
+    const overlay = {
+      routing: {
+        subagents: { ci_repair: { "claude-code": "standard" } },
+        stages: { rearm: { models: { "claude-code": { standard: "opus" } } } },
+      },
+    };
+    const out = probeChild(
+      {},
+      `
+        const argv = ${JSON.stringify(argv)};
+        const overlay = () => (${JSON.stringify(overlay)});
+        process.stdout.write(JSON.stringify({
+          rearm: ciRepairPassModel(argv, overlay, "rearm"),
+        }));
+      `,
+    );
+    expect(out).toEqual({
+      rearm: [
+        "claude",
+        "--model",
+        "opus",
+        "--settings",
+        "provider.json",
+        ...CLAUDE_PASS.slice(1),
+      ],
+    });
+  });
+
   it("refuses a role on another provider than the admitted account", () => {
     const overlay = () => ({
       routing: {
