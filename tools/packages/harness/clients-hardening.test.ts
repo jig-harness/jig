@@ -145,6 +145,7 @@ describe.skipIf(skipsIsolation("client-hardening"))(
         place,
         tools: ["antigravity"],
         env,
+        force: true,
         allowLoopbackSource: true,
         sources: { antigravityBaseUrl: fx.publisherUrl },
         installLockRoot,

@@ -313,6 +313,13 @@ function parseClaudeManifestEntry(
     entry?.ok && typeof entry.value.binary === "string"
       ? entry.value.binary
       : "claude";
+  // The signature covers the manifest, not the address it was fetched from: an
+  // older signed manifest served as this version would be a hidden downgrade.
+  if (parsed.value.version !== version)
+    return refuse(
+      "authority-unverified",
+      `the signed Claude Code manifest is not the one of ${version}`,
+    );
   if (!/^[a-z0-9._-]+$/i.test(binaryName))
     return refuse("authority-unverified", "unsafe binary name in manifest");
   const expectedSize =

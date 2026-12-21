@@ -122,6 +122,7 @@ of it is published yet.
 | `jig verify [--managed]` | Checks the installed set again; `--managed` checks the agent plugins as managed work does. |
 | `jig gc` | Resource collection: reports what agent sessions leave behind and, with `--collect`, removes what is finished. `jig gc install` schedules the daily job. |
 | `jig budget` | What the outbound calls and each provider account spent. |
+| `jig clients <update, rollback, prune, status, install-timer, uninstall-timer>` | [Keeps the agent clients current](#agent-clients-update-themselves), each one checked before it is used. Nothing runs by itself until `install-timer --yes`. |
 | `jig version` | Its version and protocol. |
 
 `jig gc` and `jig budget` are host-local commands: they run on one machine,
@@ -553,6 +554,63 @@ load code are not on it, and git and gh are pointed away from the person's
 configuration. Git may use no transport but local files
 (`GIT_ALLOW_PROTOCOL=file`). These variables are inherited, not enforced, so
 for such a tool the boundary is still the dispatcher's to set.
+
+### Agent clients update themselves
+
+`jig clients update` brings each installed Claude Code, Codex and Antigravity
+to its publisher's newest release, but only after a check. It is off until
+somebody installs its daily timer with `jig clients install-timer --yes`
+(without `--yes` it prints the units). A host that never does so keeps the
+programs that `jig install` pinned.
+
+**Where the trust comes from.** Every download goes over HTTPS to a fixed
+address, each redirect is checked against the publisher's hosts, and no byte
+of the client runs before its checksum matched. What that proves differs:
+
+| Client | Compared with | What it proves |
+| --- | --- | --- |
+| Claude Code | The SHA-256 in a manifest that the publisher signed with its key (checked with `gpg`, which must be installed). The key is downloaded, its fingerprint is written in the harness. | The holder of that key made this file for this version. Whoever controls the download server alone cannot replace it. |
+| Codex | The SHA-256 in the release's own list and in GitHub's record of the file. A Sigstore signature is checked only when the release has one and `cosign` is installed. | Without `cosign`: that the file is whole and is the one GitHub shows. The checksum comes from the same place as the file, so it is no protection against someone who can change the release. |
+| Antigravity | The SHA-512 in the publisher's manifest. There is no signature. | That the file is whole and is the one the manifest names. Whoever controls the manifest can replace both. |
+
+The `metadata.json` in a version's folder names what was checked. An archive
+with a link or a path outside its folder is refused. So is a release older than
+the client in use, unless `--version` asks for it.
+
+**The check.** The new client goes into a folder of its own below
+`<jig home>/harness/clients/`; the one in use is not touched. It then runs only
+inside bubblewrap: its sign-in status with no network and no desktop keyring,
+its version, and one small read-only order through the
+[agent's isolation](#the-agents-isolation), which must end with a result and a
+token count. That order uses the account, a few cents or a little of its
+allowance. The client gets what a managed agent of that tool gets, and for its
+sign-in status a read-only view of `CODEX_HOME`, or a copy of Antigravity's
+sign-in. The check writes no sign-in back, and blanks sign-ins in what it
+records.
+
+- The sign-in comes from the environment, as for `jig stdio`:
+  `CLAUDE_CODE_OAUTH_TOKEN`, `CODEX_HOME`, `JIG_ANTIGRAVITY_HOME`. The timer's
+  unit holds none, so give it a systemd drop-in with an `EnvironmentFile=`. One
+  account per tool is checked, not every account of the host.
+- `JIG_CLIENTS_MODEL_CLAUDE_CODE`, `JIG_CLIENTS_MODEL_CODEX` and
+  `JIG_CLIENTS_MODEL_ANTIGRAVITY` name another model for the small order.
+- Antigravity 1.6 asks Google when it is asked for its sign-in status, which
+  the check does not allow. Its updates are therefore refused for now, and it
+  stays on the pinned version.
+
+**The switch and the way back.** A client that passed is used from the next
+work order on; a running attempt keeps its own. A client that failed is not
+tried again until there is a newer version or `--force` is given, also when the
+check failed because a sign-in was missing. `jig clients rollback <tool>` goes
+back to the client before, and the timer then leaves the one you left alone.
+`--to <version>` picks another kept one. Clients unused for 14 days
+(`--prune-days`) are removed, never the one in use, the one before it or one of
+a running attempt.
+
+An installation that names a program with `--tool` puts that program back in
+use, and a harness release from before this command refuses an installation
+record that names a client's version. Install that release again to go back
+to it.
 
 ### Installed dependencies
 

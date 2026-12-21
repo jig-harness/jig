@@ -291,6 +291,11 @@ async function commitVerifiedCandidate(
   const nextState = updateStateEntry(state, toolId, updatedToolState);
   const validState = validateClientState(nextState);
   if (!validState.ok) return validState;
+  // Both clients are on record before the switch, so a run killed right after
+  // it, or one that cannot write any more, still knows the way back.
+  const before = updateStateEntry(state, toolId, { ...reconciled, kept });
+  const prepared = writeClientState(options.home, before);
+  if (!prepared.ok) return prepared;
 
   const switched = await switchInstallationTool(
     options.place,
@@ -314,7 +319,7 @@ async function commitVerifiedCandidate(
         check: "switch",
         reason: switched.reason,
       },
-      nextState: state,
+      nextState: before,
     });
   }
   const saved = writeClientStateDetailed(options.home, nextState);
@@ -411,6 +416,16 @@ async function handleFetchFailure(
   });
 }
 
+/** Whether `offered` is an older release than `current`; false when either is not a plain version. */
+function isOlder(offered: string, current: string | undefined): boolean {
+  const [a, b] = [offered, current ?? ""].map((version) =>
+    /^(\d+)\.(\d+)\.(\d+)/.exec(version)?.slice(1).map(Number),
+  );
+  if (a === undefined || b === undefined) return false;
+  const at = a.findIndex((part, index) => part !== b[index]);
+  return at >= 0 && (a[at] ?? 0) < (b[at] ?? 0);
+}
+
 /** Updates one installed tool: fetch, verify, check, and switch atomically on pass. */
 async function updateOneTool(
   tool: InstalledTool,
@@ -469,12 +484,8 @@ async function updateOneTool(
       nextState,
     });
   }
-  if (
-    !options.force &&
-    reconciled.refused?.version === cand.version &&
-    reconciled.refused.check !== "fetch"
-  ) {
-    await discardUnkeptCandidate(
+  const discard = () =>
+    discardUnkeptCandidate(
       options.home,
       options.place,
       tool.id,
@@ -488,6 +499,31 @@ async function updateOneTool(
         programDigest: cand.programDigest,
       },
     );
+  // A signature or checksum says who made a client, not that it is the newest:
+  // an old release with a known hole passes both.
+  if (
+    !options.force &&
+    options.requestedVersion === undefined &&
+    isOlder(cand.version, currentVersion)
+  ) {
+    await discard();
+    return ok({
+      result: {
+        tool: tool.id,
+        status: "refused",
+        version: cand.version,
+        check: "verify",
+        reason: `the publisher offers ${cand.version}, older than ${currentVersion} in use; pass --version ${cand.version} to go back`,
+      },
+      nextState,
+    });
+  }
+  if (
+    !options.force &&
+    reconciled.refused?.version === cand.version &&
+    reconciled.refused.check !== "fetch"
+  ) {
+    await discard();
     return ok({
       result: {
         tool: tool.id,
@@ -728,6 +764,31 @@ function verifyRollbackTarget(
   return ok(target);
 }
 
+/** What the next run must not install: the version a person just left, unless they went on to a newer one. */
+function refusedAfterRollback(
+  { active, refused }: ToolClientState,
+  target: KeptVersion,
+  atMs: number,
+): Pick<ToolClientState, "refused"> {
+  if (
+    active === undefined ||
+    active.version === target.version ||
+    isOlder(active.version, target.version)
+  )
+    return refused === undefined ? {} : { refused };
+  // A newer version that failed its check stays refused: the publisher offers that one.
+  if (refused !== undefined && isOlder(active.version, refused.version))
+    return { refused };
+  return {
+    refused: {
+      version: active.version,
+      check: "switch",
+      reason: `rolled back to ${target.version}`,
+      atMs,
+    },
+  };
+}
+
 /** One-command rollback to the kept previous version (or an explicit `--to <version>`). */
 export async function rollbackClient(
   options: RollbackOptions,
@@ -779,9 +840,7 @@ export async function rollbackClient(
         ? {}
         : { previous: { ...prevActive, lastActiveAtMs: at } }),
       kept: keptWith(reconciled.kept, nextActive),
-      ...(reconciled.refused === undefined
-        ? {}
-        : { refused: reconciled.refused }),
+      ...refusedAfterRollback(reconciled, target, at),
     };
     const nextState = updateStateEntry(
       stateRead.value,

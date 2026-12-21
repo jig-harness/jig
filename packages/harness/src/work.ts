@@ -338,11 +338,14 @@ async function attemptOrder(
     session.attemptsDir,
     order.payload,
     session.say,
-    {
-      tool: prepared.value.tool.id,
-      version: clientVersion,
-      programDigest: prepared.value.tool.programDigest,
-    },
+    // Without a version there is no managed client, and nothing to record.
+    clientVersion === undefined
+      ? undefined
+      : {
+          tool: prepared.value.tool.id,
+          version: clientVersion,
+          programDigest: prepared.value.tool.programDigest,
+        },
   );
   if (!attempt.ok) return attempt;
   if (clientVersion !== undefined) {

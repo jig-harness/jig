@@ -372,6 +372,10 @@ export async function switchInstallationTool(
   }
 }
 
+/** Whether an update put `program` where it is: only such a client is ever switched away from and pruned. */
+export const isManagedClient = ({ id, program }: InstalledTool): boolean =>
+  program.includes(join(sep, "harness", "clients", id, "versions", sep));
+
 /**
  * Pins the tools selected for an incoming work order before asynchronous
  * preparation runs so concurrent pruning cannot remove the selected version.

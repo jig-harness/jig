@@ -46,6 +46,16 @@ export interface ShownMount extends Place {
   readonly from?: string;
 }
 
+/** `text` with every one of `secrets` blanked. */
+export const withoutSecrets = (
+  text: string,
+  secrets: readonly string[] = [],
+): string =>
+  secrets.reduce(
+    (held, secret) => held.replaceAll(secret, "[redacted-sign-in]"),
+    text,
+  );
+
 /** Runs one bounded subprocess without ignoring stderr. */
 export async function runBounded(
   program: string,
@@ -56,6 +66,8 @@ export async function runBounded(
     readonly input?: string;
     readonly timeoutMs: number;
     readonly onStderrChunk?: (chunk: string) => void;
+    /** What the returned output must not hold. */
+    readonly secrets?: readonly string[] | undefined;
   },
 ): Promise<SubprocessOutput> {
   return new Promise((resolve) => {
@@ -92,20 +104,23 @@ export async function runBounded(
         child.kill("SIGKILL");
       }
     }, options.timeoutMs);
+    const said = () => ({
+      stdout: withoutSecrets(stdout, options.secrets),
+      stderr: withoutSecrets(stderr, options.secrets),
+    });
     child.once("error", (error) => {
       clearTimeout(timer);
       resolve({
         code: null,
         signal: null,
-        stdout,
-        stderr,
+        ...said(),
         failure: errorName(error),
         timedOut,
       });
     });
     child.once("close", (code, signal) => {
       clearTimeout(timer);
-      resolve({ code, signal, stdout, stderr, timedOut });
+      resolve({ code, signal, ...said(), timedOut });
     });
   });
 }
@@ -226,6 +241,7 @@ export function runCandidateSandboxed(
     readonly env: Record<string, string>;
     readonly extraMounts?: readonly ShownMount[] | undefined;
     readonly timeoutMs: number;
+    readonly secrets?: readonly string[] | undefined;
   },
 ): Promise<SubprocessOutput> {
   const { links, base } = baseSandboxMounts(tool, program, true);
@@ -254,6 +270,7 @@ export function runCandidateSandboxed(
     cwd: "/tmp",
     env: options.env,
     timeoutMs: options.timeoutMs,
+    secrets: options.secrets,
   });
 }
 

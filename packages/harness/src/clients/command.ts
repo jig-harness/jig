@@ -1,6 +1,7 @@
 // Scope: `jig clients` command line: `update`, `rollback`, `prune`, `status`,
 // `install-timer`, `uninstall-timer`. Refuses under `JIG_MANAGED_WORKER` so an
 // isolated agent can never alter installed client binaries or host timers.
+import { mkdirSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { MANAGED_MARK } from "../agent-env.ts";
 import { type Place, readInstalled } from "../installed.ts";
@@ -16,6 +17,7 @@ import {
 } from "../refusal.ts";
 import { TOOL_IDS, type ToolId } from "../tools.ts";
 import { clientsTimerStatus, manageClientsTimer } from "./timer.ts";
+import { clientsDir } from "./types.ts";
 import {
   pruneClientVersions,
   readClientReport,
@@ -122,6 +124,17 @@ function parseUpdateArgs(args: readonly string[]): Outcome<ParsedUpdateArgs> {
   });
 }
 
+/**
+ * The place as the timer's run reads it. A scheduler starts the run in the
+ * home directory, which holds the installation, and an installation below the
+ * caller's directory is refused: there it could be a checkout's own.
+ */
+function scheduledPlace(home: string, place: Place): Place {
+  const cwd = clientsDir(home);
+  mkdirSync(cwd, { recursive: true, mode: 0o700 });
+  return { ...place, caller: { ...place.caller, cwd } };
+}
+
 async function handleUpdate(
   args: readonly string[],
   home: string,
@@ -131,7 +144,7 @@ async function handleUpdate(
   if (!parsed.ok) return refused(parsed);
   const res = await updateClients({
     home,
-    place,
+    place: parsed.value.scheduled ? scheduledPlace(home, place) : place,
     tools: parsed.value.tools,
     requestedVersion: parsed.value.requestedVersion,
     force: parsed.value.force,

@@ -236,6 +236,28 @@ describe.skipIf(
     expect(fetched.value.verification.signatureVerified).toBe(true);
     expect(readFileSync(fetched.value.program)).toEqual(binary);
 
+    // Refuse the signed manifest of an older version served as a newer one
+    routes.set("/2.1.500/manifest.json", (_req, res) => res.end(manifest));
+    routes.set("/2.1.500/manifest.json.sig", (_req, res) => res.end(sig));
+    routes.set("/2.1.500/linux-x64/claude", (_req, res) => res.end(binary));
+    const replayed = await fetchClientCandidate({
+      tool: "claude-code",
+      home: freshHome("claude-replayed"),
+      platform: "linux-x64",
+      requestedVersion: "2.1.500",
+      allowLoopbackSource: true,
+      sources: {
+        claudeBaseUrl: baseUrl,
+        claudeKeyUrl: `${baseUrl}/keys/claude-code.asc`,
+        claudeKeyFingerprint: gpgKey.fingerprint,
+      },
+    });
+    expect(replayed).toMatchObject({
+      ok: false,
+      code: "authority-unverified",
+      version: "2.1.500",
+    });
+
     // Refuse when signature is missing (404)
     routes.delete("/2.1.400/manifest.json.sig");
     const noSig = await fetchClientCandidate({

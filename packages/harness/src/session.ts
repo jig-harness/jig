@@ -4,7 +4,7 @@
 import { realpathSync } from "node:fs";
 import { dirname } from "node:path";
 import { attemptsDir } from "./attempts.ts";
-import { pinSessionClients } from "./clients/state.ts";
+import { isManagedClient, pinSessionClients } from "./clients/state.ts";
 import { HANDSHAKE_BYTES } from "./frames.ts";
 import { type Arrival, Inbox, STOPS } from "./inbox.ts";
 import {
@@ -167,9 +167,14 @@ function refreshInstalledAtOrder(
  * before the pin became visible to concurrent pruning (Dekker ordering).
  */
 function acquirePinnedInstalled(
+  shaken: Installed,
   asked: Handshake["payload"],
   place: Place,
 ): Outcome<{ readonly installed: Installed; readonly release: () => void }> {
+  // Nothing removes a client that no update installed: such a host needs no
+  // pin, and its order runs what the handshake checked.
+  if (!shaken.record.tools.some(isManagedClient))
+    return ok({ installed: shaken, release: () => undefined });
   const home = dirname(dirname(place.recordPath));
   for (let attempt = 0; attempt < 3; attempt++) {
     const first = refreshInstalledAtOrder(asked, place);
@@ -217,8 +222,8 @@ async function converse(
           refuse("invalid-request", "a session has one handshake"),
           order.id,
         );
-  const { asked, isManaged } = shaken.value;
-  const pinned = acquirePinnedInstalled(asked, place);
+  const { asked, installed, isManaged } = shaken.value;
+  const pinned = acquirePinnedInstalled(installed, asked, place);
   if (!pinned.ok) return fail(write, pinned, order.id);
   try {
     const end = await runOrder(order, isManaged, {

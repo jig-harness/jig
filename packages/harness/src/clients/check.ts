@@ -21,6 +21,7 @@ import { swallow } from "../../../../plugin/shared/errors.ts";
 import { AGENT_HOME, type Environment, isolatedEnv } from "../agent-env.ts";
 import {
   ANTIGRAVITY_PROFILE_ENV,
+  ANTIGRAVITY_SIGN_IN,
   antigravityHome,
   antigravityHostsOf,
   antigravityVersionProblem,
@@ -39,6 +40,7 @@ import {
   namespacesHere,
   VERIFIED,
 } from "../isolation-check.ts";
+import { signInsOf } from "../isolation.ts";
 import { modelHostOf, openGateway } from "../model-gateway.ts";
 import type { Forge } from "../record.ts";
 import { ok, type Outcome, refuse } from "../refusal.ts";
@@ -59,6 +61,7 @@ import {
   type ShownMount,
   type SubprocessOutput,
   unsetEnvArgs,
+  withoutSecrets,
 } from "./check-sandbox.ts";
 import { type ClientCheckName, isCodexTool } from "./types.ts";
 
@@ -98,11 +101,50 @@ const AUTH_REFUSAL_RE =
   /\b(?:401\b|unauthorized|unauthenticated|authentication required|not signed in|invalid credentials)\b/i;
 
 const DEFAULT_SMOKE_MODEL: Readonly<Record<ToolId, string>> = {
-  "claude-code": "claude-haiku-4-5-20251001",
-  codex: "gpt-5.3-codex",
-  antigravity: "gemini-2.5-flash",
+  "claude-code": "claude-haiku-5-5",
+  codex: "gpt-6.2-sol",
+  antigravity: "gemini-4-neon-high",
   opencode: "opencode/default",
 };
+
+/** The model of a tool's smoke run: `JIG_CLIENTS_MODEL_CODEX` and the like, for an account that lacks the default. */
+function smokeModelOf(req: CandidateCheckRequest): Outcome<string> {
+  const name = `JIG_CLIENTS_MODEL_${req.tool.replaceAll("-", "_").toUpperCase()}`;
+  const model =
+    req.smokeModel ?? (req.env[name] || DEFAULT_SMOKE_MODEL[req.tool]);
+  return TOOLS[req.tool].models.test(model)
+    ? ok(model)
+    : refuse("invalid-request", `${name} names no model of ${req.tool}`);
+}
+
+/** Every string of 12 characters or more in the JSON file at `path`, a sign-in's own file. */
+function stringsIn(path: string): string[] {
+  const found: string[] = [];
+  try {
+    JSON.parse(readFileSync(path, "utf8"), (_key, value: unknown) => {
+      if (typeof value === "string" && value.length >= 12) found.push(value);
+      return value;
+    });
+  } catch (error) {
+    swallow(error, "a sign-in file that cannot be read signs nothing in");
+  }
+  return found;
+}
+
+/** The sign-ins the candidate is given: what no reason, record or log line may hold. */
+function signInsGiven(req: CandidateCheckRequest): string[] {
+  const envs = [req.env, ...(req.accounts ?? [])];
+  const given = envs.flatMap((env) => {
+    if (isCodexTool(req.tool))
+      return env.CODEX_HOME ? stringsIn(join(env.CODEX_HOME, "auth.json")) : [];
+    const profile = env[ANTIGRAVITY_PROFILE_ENV];
+    if (req.tool === "antigravity")
+      return profile ? stringsIn(join(profile, ANTIGRAVITY_SIGN_IN)) : [];
+    return signInsOf(req.tool, env);
+  });
+  // The longest first, so that no secret is cut by a shorter one inside it.
+  return [...new Set(given)].sort((a, b) => b.length - a.length);
+}
 
 export interface CandidateCheckRequest {
   readonly tool: ToolId;
@@ -259,6 +301,7 @@ async function checkOneAccountSignIn(
     {
       env: spec.value.env,
       extraMounts: spec.value.mounts,
+      secrets: signInsGiven(req),
       timeoutMs: Math.min(req.timeoutMs ?? 20_000, 20_000),
     },
   );
@@ -709,8 +752,23 @@ function buildBwrapCommand(
 export async function checkCandidate(
   req: CandidateCheckRequest,
 ): Promise<CandidateCheckOutcome> {
+  const outcome = await runChecks(req);
+  return outcome.ok
+    ? outcome
+    : {
+        ...outcome,
+        reason: withoutSecrets(outcome.reason, signInsGiven(req)),
+      };
+}
+
+async function runChecks(
+  req: CandidateCheckRequest,
+): Promise<CandidateCheckOutcome> {
   const bwrapProblem = bubblewrapAvailable();
   if (bwrapProblem !== undefined) return failCheck("isolation", bwrapProblem);
+  const smokeModel = smokeModelOf(req);
+  if (!smokeModel.ok) return failCheck("smoke", smokeModel.reason);
+  const model = smokeModel.value;
 
   const scratch = realpathSync.native(
     mkdtempSync(join(tmpdir(), "jig-client-check-")),
@@ -753,7 +811,6 @@ export async function checkCandidate(
     if (!opened.ok) return failCheck("isolation", opened.reason);
     gateway = opened.value;
 
-    const model = req.smokeModel ?? DEFAULT_SMOKE_MODEL[req.tool];
     const cmd = buildBwrapCommand(
       req,
       workspace,
@@ -778,6 +835,7 @@ export async function checkCandidate(
       env: cmd.isoEnv,
       input: cmd.stdinInput,
       timeoutMs: req.timeoutMs ?? 60_000,
+      secrets: signInsGiven(req),
       onStderrChunk: (chunk) => {
         if (!verified && chunk.includes(VERIFIED)) {
           verified = true;
