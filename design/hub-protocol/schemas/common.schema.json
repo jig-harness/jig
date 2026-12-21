@@ -331,6 +331,12 @@
       "maxLength": 200,
       "pattern": "^[a-z0-9._-]+/[a-z0-9._-]+$"
     },
+    "repoIconDataUrl": {
+      "type": "string",
+      "minLength": 30,
+      "maxLength": 87500,
+      "pattern": "^data:image/(?:svg\\+xml|png);base64,[A-Za-z0-9+/]+={0,2}$"
+    },
     "branchName": {
       "type": "string",
       "minLength": 1,

@@ -1867,6 +1867,20 @@
       "schemaRef": "viewer.schema.json#/$defs/workDispatchRequest",
       "expect": "accept",
       "description": "A dashboard dispatch names the issue work ID, expected revision and idempotency key"
+    },
+    {
+      "path": "accepted/repo-icon-data-url.json",
+      "schemaRef": "common.schema.json#/$defs/repoIconDataUrl",
+      "expect": "accept",
+      "description": "A bounded base64 SVG data URI for a repository icon"
+    },
+    {
+      "path": "rejected/repo-icon-data-url-external.json",
+      "schemaRef": "common.schema.json#/$defs/repoIconDataUrl",
+      "expect": "reject",
+      "expectedKeywords": ["pattern"],
+      "expectedInstancePath": "",
+      "description": "Repository icons reject external URLs"
     }
   ]
 }

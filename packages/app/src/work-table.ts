@@ -9,6 +9,7 @@ import {
   recordTitle,
   statusBadges,
 } from "./record-presentation.ts";
+import type { RepoIcons } from "./repo.ts";
 import { relayHref } from "./routes.ts";
 import { lineTime } from "./work-time.ts";
 
@@ -74,11 +75,12 @@ export interface RowContext {
   readonly listed: boolean;
   readonly hosts: ReadonlyMap<string, string>;
   readonly selected: string | undefined;
+  readonly repoIcons?: RepoIcons | undefined;
 }
 
 export function tableRow(
   row: ViewerRowUpdate,
-  { now, listed, hosts, selected }: RowContext,
+  { now, listed, hosts, selected, repoIcons }: RowContext,
 ): HTMLLIElement {
   const active = selected === row.workId;
   const title = recordTitle(row, relayHref("work", row.workId));
@@ -102,7 +104,7 @@ export function tableRow(
     "li",
     `work-row record-columns${active ? " selected" : ""}`,
     priorityMark(row.priority) ?? h("span", "record-priority none"),
-    h("div", "record-name", title, recordIdentity(row)),
+    h("div", "record-name", title, recordIdentity(row, repoIcons)),
     state,
     diffCell(row),
     commentsCell(row),

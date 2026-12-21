@@ -30,7 +30,7 @@ import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import { ViewerError } from "./protocol.ts";
 import { recentDays, visibleHosts } from "./query.ts";
 import { priorityMark } from "./record-presentation.ts";
-import { repoName } from "./repo.ts";
+import { type RepoIcons, repoName } from "./repo.ts";
 import { relayHref } from "./routes.ts";
 
 /** Pages of recently closed work one read may take before it counts as partial. */
@@ -207,13 +207,16 @@ function picker(label: string): HTMLSelectElement {
 }
 
 /** Which epic it is: where it is kept, its ID, its rank, and its own page. */
-function epicFacts({ repoId, key, own, href }: Epic): HTMLElement[] {
+function epicFacts(
+  { repoId, key, own, href }: Epic,
+  icons?: RepoIcons,
+): HTMLElement[] {
   const id = sourceLink(key, own?.url);
   id.dataset.focus = "epic-source";
   const open = link("Open epic →", href);
   open.dataset.focus = "epic-open";
   return [
-    repoId && repoName(repoId),
+    repoId && repoName(repoId, false, icons),
     id,
     priorityMark(own?.priority),
     open,
@@ -490,8 +493,9 @@ export class Activity {
     const epic = epics.find(({ id }) => id === this.#epicId) ?? busiest(epics);
     if (!epic) return false;
     this.#epicId = epic.id;
-    this.#epic.update(epics, epic.id, this.#whole, this.#letters.on);
-    paint(this.#about, epicFacts(epic));
+    const icons = this.#state.view?.repoIcons;
+    this.#epic.update(epics, epic.id, this.#whole, this.#letters.on, icons);
+    paint(this.#about, epicFacts(epic, icons));
     const total = epic.children.length;
     const noun = total === 1 ? "child" : "children";
     paint(this.#note, [

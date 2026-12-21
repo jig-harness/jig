@@ -5,6 +5,7 @@ import type {
   ViewerRowUpdate,
   ViewerSnapshotReply,
 } from "@jig/protocol/contract";
+import { isRepoIconDataUrl } from "@jig/protocol/repo-icon";
 import { ViewerError } from "./protocol.ts";
 
 type SnapshotPage = ViewerSnapshotReply["payload"];
@@ -16,9 +17,22 @@ export interface CommittedView {
   readonly rows: ReadonlyMap<string, ViewerRowUpdate>;
   readonly inbox: ReadonlyMap<string, ViewerInboxItem>;
   readonly health: ViewerHealthSummary;
+  /** Validated base64 `data:` icon URIs keyed by lowercased `owner/name`. */
+  readonly repoIcons?: ReadonlyMap<string, string>;
   /** Set when the Hub serves no feed yet and these rows are its plain list of
    * the newest work: how much work that list counts in all. */
   readonly listed?: number;
+}
+
+function parseRepoIcons(
+  raw: Readonly<Record<string, string>> | undefined,
+): ReadonlyMap<string, string> | undefined {
+  if (raw === undefined) return undefined;
+  const icons = new Map<string, string>();
+  for (const [repoId, uri] of Object.entries(raw)) {
+    if (isRepoIconDataUrl(uri)) icons.set(repoId.toLowerCase(), uri);
+  }
+  return icons;
 }
 
 export class SnapshotAssembly {
@@ -51,12 +65,14 @@ export class SnapshotAssembly {
       this.#seen.add(nextCursor);
       return nextCursor;
     }
+    const repoIcons = parseRepoIcons(first.repoIcons);
     return {
       cursor: first.cursor,
       streamSeq: first.streamSeq,
       rows: this.#rows,
       inbox: this.#inbox,
       health: first.health,
+      ...(repoIcons !== undefined ? { repoIcons } : {}),
     };
   }
 }
@@ -133,6 +149,7 @@ export class BatchAssembly {
     let rows: Map<string, ViewerRowUpdate> | undefined;
     let inbox: Map<string, ViewerInboxItem> | undefined;
     let health = this.#base.health;
+    let repoIcons = this.#base.repoIcons;
     for (const part of this.#parts) {
       if (part.updates.length || part.removals.length) {
         rows ??= new Map(this.#base.rows);
@@ -143,6 +160,8 @@ export class BatchAssembly {
         applyInbox(inbox, part);
       }
       health = part.healthDelta ?? health;
+      if (part.repoIcons !== undefined)
+        repoIcons = parseRepoIcons(part.repoIcons);
     }
     return {
       cursor,
@@ -150,6 +169,7 @@ export class BatchAssembly {
       rows: rows ?? this.#base.rows,
       inbox: inbox ?? this.#base.inbox,
       health,
+      ...(repoIcons !== undefined ? { repoIcons } : {}),
     };
   }
 }
@@ -160,7 +180,8 @@ function hasChanges(part: BatchPart): boolean {
       part.removals.length ||
       part.inboxUpdates?.length ||
       part.inboxRemovals?.length ||
-      part.healthDelta,
+      part.healthDelta ||
+      part.repoIcons !== undefined,
   );
 }
 

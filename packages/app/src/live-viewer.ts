@@ -793,7 +793,8 @@ export class LiveViewer {
       !this.#view ||
       view.rows !== this.#view.rows ||
       view.inbox !== this.#view.inbox ||
-      view.health !== this.#view.health
+      view.health !== this.#view.health ||
+      view.repoIcons !== this.#view.repoIcons
     );
   }
 

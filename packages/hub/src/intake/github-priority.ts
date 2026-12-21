@@ -1,7 +1,8 @@
 // Scope: read an issue's rank from the repository's configured GitHub field.
 import { object } from "../server/wire.ts";
+import { issueLabels } from "./github-facts.ts";
 import type { answerErrors } from "./graphql.ts";
-import type { Json } from "./values.ts";
+import { instantMs, itemNumber, type Json } from "./values.ts";
 
 export const PRIORITY_POLICY =
   "priorityPolicy: object(expression: $policy) { ... on Blob { text isTruncated } }";
@@ -131,4 +132,23 @@ export function failedListedPriority({ path }: GraphqlError) {
     listField === "issueFieldValues"
     ? index
     : undefined;
+}
+export function listedIssue(
+  node: unknown,
+  rank: ReturnType<typeof issuePriority>,
+  denied: boolean,
+) {
+  const issue = object(node);
+  const number = itemNumber(issue?.number);
+  const updatedAtMs = instantMs(issue?.updatedAt);
+  if (!issue || number === undefined || updatedAtMs === undefined) return [];
+  const priority = denied ? null : rank(issue);
+  return [
+    {
+      itemId: String(number),
+      updatedAtMs,
+      labels: issueLabels(issue) ?? null,
+      ...(priority === undefined ? {} : { priority }),
+    },
+  ];
 }

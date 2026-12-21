@@ -1,7 +1,7 @@
 // Scope: the viewer definitions of the hosted hub contract, part 1 of
 // 2 of the TypeBox declaration of design/hub-protocol/schemas/viewer.schema.json.
 import { Type } from "typebox";
-import { OneOf } from "../portable.ts";
+import { OneOf, OpaqueMap } from "../portable.ts";
 
 export const viewerPart1 = {
   viewerMergeTarget: Type.Object(
@@ -766,6 +766,12 @@ export const viewerPart1 = {
             maxItems: 200,
           }),
           health: Type.Ref("#/$defs/viewerHealthSummary"),
+          repoIcons: Type.Optional(
+            OpaqueMap(Type.Ref("common.schema.json#/$defs/repoIconDataUrl"), {
+              maxProperties: 500,
+              propertyNames: { pattern: "^[a-z0-9._-]+/[a-z0-9._-]+$" },
+            }),
+          ),
         },
         { additionalProperties: false },
       ),
@@ -830,6 +836,12 @@ export const viewerPart1 = {
             }),
           ),
           healthDelta: Type.Optional(Type.Ref("#/$defs/viewerHealthSummary")),
+          repoIcons: Type.Optional(
+            OpaqueMap(Type.Ref("common.schema.json#/$defs/repoIconDataUrl"), {
+              maxProperties: 500,
+              propertyNames: { pattern: "^[a-z0-9._-]+/[a-z0-9._-]+$" },
+            }),
+          ),
           scopeInvalidation: Type.Optional(
             Type.Ref("#/$defs/scopeInvalidation"),
           ),

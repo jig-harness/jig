@@ -9,6 +9,7 @@ import type {
 import { createRecoveredFeed } from "../adapters/viewer/recovered-feed.ts";
 import type { BoundRepository } from "../adapters/viewer/work-rows.ts";
 import type { ViewerAccess } from "../core/viewer/ports.ts";
+import type { RepoIconStore } from "../intake/repo-icons.ts";
 import { viewerValue } from "../identity/refusals.ts";
 import { sessionOf } from "../identity/viewer-handlers.ts";
 import type { ViewerSessions } from "../identity/viewer-sessions.ts";
@@ -29,6 +30,7 @@ export interface FeedReadOptions {
   readonly budgetHealth?: Parameters<
     typeof createRecoveredFeed
   >[0]["budgetHealth"];
+  readonly repoIcons?: Pick<RepoIconStore, "iconsFor" | "onChange">;
 }
 
 type Route = "viewer.changes" | "viewer.snapshot";
@@ -43,6 +45,7 @@ export function feedReads({
   repositories,
   now,
   budgetHealth,
+  repoIcons,
 }: FeedReadOptions): FeedReads {
   const feed = createRecoveredFeed({
     storage: hub,
@@ -51,6 +54,7 @@ export function feedReads({
     recoveryEpoch: hub.fence.recoveryEpoch,
     now,
     ...(budgetHealth ? { budgetHealth } : {}),
+    ...(repoIcons ? { repoIcons: (shown) => repoIcons.iconsFor(shown) } : {}),
   });
   const admit = viewerLimiter(now);
   const ended = new AbortController();
@@ -127,6 +131,7 @@ export function feedReads({
     ]);
     // Listen before the first read, so no decision falls between the two.
     const unsubscribe = hub.onDecision(wake);
+    const unsubscribeIcons = repoIcons?.onChange(wake);
     over.addEventListener("abort", wake, { once: true });
     try {
       let since: ReturnType<typeof feed.quietSince>;
@@ -138,6 +143,7 @@ export function feedReads({
       }
     } finally {
       unsubscribe();
+      unsubscribeIcons?.();
       over.removeEventListener("abort", wake);
     }
   }

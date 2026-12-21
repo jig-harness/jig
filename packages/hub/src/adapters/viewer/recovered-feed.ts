@@ -67,6 +67,9 @@ export interface RecoveredFeedOptions {
   readonly budgetHealth?: (
     repositoryIds: readonly string[],
   ) => ViewerHealthSummary["sourceBudgetWaits"];
+  readonly repoIcons?: (
+    repositories: readonly BoundRepository[],
+  ) => Readonly<Record<string, string>>;
 }
 
 const PAGE = 50;
@@ -88,6 +91,7 @@ interface FeedCursor {
   readonly position: FeedPosition;
   readonly streamSeq: number;
   readonly budgetDigest?: string | undefined;
+  readonly iconDigest?: string | undefined;
 }
 
 interface PageCursor {
@@ -140,6 +144,7 @@ export function createRecoveredFeed({
   recoveryEpoch,
   now,
   budgetHealth,
+  repoIcons,
 }: RecoveredFeedOptions) {
   const { visible, rowOf } = workRows({ storage, repositories });
   const cursors = viewerCursors(cursorKey);
@@ -174,6 +179,32 @@ export function createRecoveredFeed({
     waits === undefined
       ? undefined
       : createHash("sha256").update(JSON.stringify(waits)).digest("hex");
+
+  const wantsIcons = (access: ViewerAccess, views: readonly View[]) =>
+    access.audience === "browser" &&
+    (views.includes("work") ||
+      views.includes("merge") ||
+      views.includes("inbox"));
+
+  function iconsOf(access: ViewerAccess, query: Query) {
+    if (!wantsIcons(access, query.views) || !repoIcons) return undefined;
+    const allowed = new Set(within(access, query));
+    const icons = repoIcons(
+      repositories.filter(({ repositoryId }) => allowed.has(repositoryId)),
+    );
+    return Object.keys(icons).length > 0 ? icons : undefined;
+  }
+
+  const iconDigest = (icons: Readonly<Record<string, string>> | undefined) =>
+    icons === undefined
+      ? undefined
+      : createHash("sha256")
+          .update(
+            JSON.stringify(
+              Object.entries(icons).sort(([a], [b]) => a.localeCompare(b)),
+            ),
+          )
+          .digest("hex");
 
   function health(
     access: ViewerAccess,
@@ -228,12 +259,14 @@ export function createRecoveredFeed({
       readonly total: number;
       readonly position: FeedPosition;
     },
+    includeIcons: boolean,
   ): ViewerResult<Snapshot> {
     const owner = ownerOf(access);
     const rows = found.rows.slice(0, limit);
     const last = rows.at(-1);
     const hasMore = found.rows.length > limit;
     const waits = budgetWaits(access, query.views);
+    const icons = iconsOf(access, query);
     return succeed({
       // Every page names the place the first one was read at, so following the
       // feed from it misses nothing that changed between the pages.
@@ -243,6 +276,7 @@ export function createRecoveredFeed({
         position: found.position,
         streamSeq: watermark,
         budgetDigest: budgetDigest(waits),
+        iconDigest: iconDigest(icons),
       }),
       page: {
         limit,
@@ -263,6 +297,7 @@ export function createRecoveredFeed({
       rows: rows.map(({ body }) => storedRow(body)),
       inbox: [],
       health: health(access, query.views, waits),
+      ...(includeIcons && icons ? { repoIcons: icons } : {}),
     });
   }
 
@@ -279,6 +314,7 @@ export function createRecoveredFeed({
     query: Query,
     limit: number,
     { watermark, sort, workId }: Omit<PageCursor, "owner">,
+    includeIcons: boolean,
   ): ViewerResult<Snapshot> | undefined {
     const found = storage.snapshotPage(
       snapshotKey(access, query),
@@ -287,7 +323,7 @@ export function createRecoveredFeed({
       limit + 1,
       now(),
     );
-    return found && page(access, query, limit, watermark, found);
+    return found && page(access, query, limit, watermark, found, includeIcons);
   }
 
   function laterPage(
@@ -303,7 +339,7 @@ export function createRecoveredFeed({
       return refuse("grant-changed", "The grant changed between the pages.");
     return (
       (own?.owner.epoch === owner.epoch
-        ? keptPage(access, query, limit, own)
+        ? keptPage(access, query, limit, own, false)
         : undefined) ??
       refuse("cursor-invalid", "No such page of this snapshot is kept.")
     );
@@ -319,21 +355,34 @@ export function createRecoveredFeed({
     watermark: number | undefined,
   ): ViewerResult<Snapshot> | undefined {
     if (watermark !== undefined)
-      return keptPage(access, query, limit, {
-        watermark,
-        sort: "",
-        workId: "",
-      });
+      return keptPage(
+        access,
+        query,
+        limit,
+        {
+          watermark,
+          sort: "",
+          workId: "",
+        },
+        true,
+      );
     const built = build(access, query);
     if (!built) return tooMany();
     const { rows, position } = built;
     return rows.length > limit
       ? undefined
-      : page(access, query, limit, position.atMs, {
-          rows,
-          position,
-          total: rows.length,
-        });
+      : page(
+          access,
+          query,
+          limit,
+          position.atMs,
+          {
+            rows,
+            position,
+            total: rows.length,
+          },
+          true,
+        );
   }
 
   function reset(reason: ResetReason, streamSeq = 0): Batch {
@@ -372,6 +421,7 @@ export function createRecoveredFeed({
     streamSeq: number,
     cursorAt: (streamSeq: number) => string,
     healthDelta: ViewerHealthSummary | undefined,
+    repoIconsDelta: Readonly<Record<string, string>> | undefined,
   ): readonly Batch[] {
     const total = Math.max(1, Math.ceil(deltas.length / MAX_DELTAS));
     const batchId = crypto.randomUUID().replaceAll("-", "");
@@ -385,6 +435,9 @@ export function createRecoveredFeed({
           : {}),
         streamSeq: seq,
         ...(index === 0 && healthDelta ? { healthDelta } : {}),
+        ...(index === 0 && repoIconsDelta !== undefined
+          ? { repoIcons: repoIconsDelta }
+          : {}),
         updates: part.flatMap((delta) => ("row" in delta ? [delta.row] : [])),
         removals: part.flatMap((delta) =>
           "gone" in delta ? [delta.gone] : [],
@@ -458,6 +511,10 @@ export function createRecoveredFeed({
       cursor.budgetDigest === digest
         ? undefined
         : health(access, query.views, waits);
+    const icons = iconsOf(access, query);
+    const nextIconDigest = iconDigest(icons);
+    const repoIconsDelta =
+      cursor.iconDigest === nextIconDigest ? undefined : (icons ?? {});
     const cursorAt = (seq: number) =>
       feedCursor({
         owner,
@@ -465,8 +522,9 @@ export function createRecoveredFeed({
         position,
         streamSeq: seq,
         budgetDigest: digest,
+        iconDigest: nextIconDigest,
       });
-    if (!deltas.length && !healthDelta)
+    if (!deltas.length && !healthDelta && repoIconsDelta === undefined)
       return {
         cursor: cursorAt(streamSeq),
         streamSeq,
@@ -478,6 +536,7 @@ export function createRecoveredFeed({
       Math.max(nowMs, streamSeq + 1),
       cursorAt,
       healthDelta,
+      repoIconsDelta,
     );
     if (parts.length > 1)
       hold(
@@ -556,6 +615,8 @@ export function createRecoveredFeed({
         cursor.budgetDigest !==
         budgetDigest(budgetWaits(access, cursor.query.views))
       )
+        return undefined;
+      if (cursor.iconDigest !== iconDigest(iconsOf(access, cursor.query)))
         return undefined;
       const found = read(cursor.query, since ?? cursor.position, access);
       return found?.deltas.length === 0 ? found.position : undefined;

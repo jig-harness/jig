@@ -1,5 +1,5 @@
 /* The sign and name of a repository. The build puts this file in the place of
    its import in styles.css. */
-.repo-icon { flex: none; border-radius: 4px; vertical-align: -3px; }
+.repo-icon { flex: none; display: inline-block; object-fit: contain; border-radius: 4px; vertical-align: -3px; }
 .repo-name { overflow-wrap: anywhere; }
 .repo-name .repo-icon { margin-inline-end: 6px; }
