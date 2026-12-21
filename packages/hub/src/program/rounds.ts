@@ -26,6 +26,7 @@ export interface RoundOptions {
 }
 
 async function offerRounds(
+  signal: AbortSignal,
   options: RoundOptions,
   source: IssueSource,
 ): Promise<void> {
@@ -39,6 +40,7 @@ async function offerRounds(
     const bound = await source.scope.check(
       repositorySubject(source, repository),
       true,
+      signal,
     );
     if (bound.kind !== "served") continue;
     for (const workId of due)
@@ -77,7 +79,7 @@ export function startRounds(
           // Read before the offers, so one made meanwhile counts as new.
           seen = decisions;
           dueAtMs = clock.wallMs() + AGAIN_MS;
-          await offerRounds(options, from);
+          await offerRounds(signal, options, from);
         }
       } catch {
         onDefect();

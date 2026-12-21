@@ -24,7 +24,6 @@ import { publisherDirectory } from "../publisher/publications.ts";
 import { hubResults } from "../publisher/results.ts";
 import {
   checkTokens,
-  onlyTokenFile,
   readSettings,
   tokenUse,
   SettingsProblem,
@@ -261,7 +260,7 @@ export function hostEffects(
       ? [
           settings.merge.browserState,
           settings.merge.frontSecretFile,
-          settings.merge.tokenFile ?? onlyTokenFile(settings),
+          ...Object.values(settings.merge.tokenFiles),
         ]
       : []),
     ...Object.values(settings.linear ?? {}).map(({ tokenFile }) => tokenFile),

@@ -1,6 +1,7 @@
 // Scope: the administrator's commands about viewers, as the administration
 // socket runs them: list, allow, issue a token, and revoke a viewer or a token.
 import type { ViewerCapability } from "@jig/protocol/contract";
+import { type ForgeLogins, repositoryOwner } from "../core/viewer/ports.ts";
 import type { Administration } from "../identity/index.ts";
 import {
   type Input,
@@ -31,6 +32,49 @@ const isCapability = (value: unknown): value is ViewerCapability =>
 const isRepository = (value: unknown): value is string =>
   typeof value === "string" && REPOSITORY.test(value);
 
+/** A person's login for each owner of the scope's repositories. */
+function loginsByOwner(
+  value: unknown,
+  owners: ReadonlySet<string>,
+): Readonly<Record<string, string>> {
+  const refuse = (problem = "") => {
+    throw new InvalidCommand(`invalid scope forgeLogins${problem}`);
+  };
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    return refuse();
+  const logins: Record<string, string> = {};
+  for (const [owner, login] of Object.entries(value)) {
+    if (!owners.has(owner)) return refuse(`: no repository of ${owner}`);
+    if (typeof login !== "string") return refuse(`: no login for ${owner}`);
+    logins[owner] = login;
+  }
+  return logins;
+}
+
+/** The scope's GitHub login, or its logins by owner. To merge, a person needs
+ * one for every owner. */
+function scopeLogins(
+  { forgeLogin, forgeLogins }: Record<string, unknown>,
+  repositories: readonly string[],
+  merges: boolean,
+): ForgeLogins {
+  if (forgeLogin !== undefined && typeof forgeLogin !== "string")
+    throw new InvalidCommand("invalid scope forgeLogin");
+  if (forgeLogin !== undefined && forgeLogins !== undefined)
+    throw new InvalidCommand(
+      "invalid scope forgeLogins: name forgeLogin or forgeLogins",
+    );
+  if (forgeLogin !== undefined) return { forgeLogin };
+  const owners = new Set(repositories.map(repositoryOwner));
+  const logins = loginsByOwner(forgeLogins ?? {}, owners);
+  const missing = [...owners].find((owner) => !Object.hasOwn(logins, owner));
+  if (merges && missing !== undefined)
+    throw new InvalidCommand(
+      `invalid scope forgeLogins: no login for ${missing}`,
+    );
+  return forgeLogins === undefined ? {} : { forgeLogins: logins };
+}
+
 /** A viewer's scope file: exactly its capabilities, repositories and fleet. */
 function viewerScope(value: unknown) {
   const scope = typeof value === "object" && value !== null ? value : {};
@@ -38,6 +82,7 @@ function viewerScope(value: unknown) {
     capabilities,
     repositories,
     forgeLogin,
+    forgeLogins,
     fleetScope = "none",
     ...unknown
   } = scope as Record<string, unknown>;
@@ -56,10 +101,12 @@ function viewerScope(value: unknown) {
     throw new InvalidCommand("invalid scope repositories");
   if (fleetScope !== "none" && fleetScope !== "all")
     throw new InvalidCommand("invalid scope fleetScope");
-  if (forgeLogin !== undefined && typeof forgeLogin !== "string")
-    throw new InvalidCommand("invalid scope forgeLogin");
   return {
-    ...(forgeLogin === undefined ? {} : { forgeLogin }),
+    ...scopeLogins(
+      { forgeLogin, forgeLogins },
+      repositories,
+      capabilities.includes("work.merge"),
+    ),
     capabilities: [...new Set(capabilities)].sort(),
     repositories: [...new Set(repositories)].sort(),
     fleetScope,
