@@ -574,6 +574,51 @@ test("an offered, claimed or stopped issue is refused before it is read again", 
   expect(reads.requests).toHaveLength(read);
 });
 
+test("an unchanged read keeps an offer and its claim standing before the drain", async () => {
+  await using offers = await openOffers();
+  const { hub, reads, feed, dispatch } = offers;
+  await offers.join();
+  await dispatch();
+  const served = await feed.poll(null);
+  const [event] = served.events;
+  if (event?.kind !== "work.offered") throw new Error("nothing was offered");
+  const offered = event.payload.evidenceRevision;
+  // A scan's direct read commits the next revision before its drain applies it.
+  const target = { partition: PARTITION, target: TARGET };
+  const captured = await hub.hub.captureSourceTarget(target);
+  const answer = await reads.github.read(target, new AbortController().signal);
+  expect(await reads.refresher.settle(captured, answer)).toEqual({
+    kind: "refreshed",
+  });
+  const current = (await hub.hub.captureSourceTarget(target)).watermark;
+  expect([offered, current]).toEqual([1, 2]);
+  expect(hub.hub.nextSourceInvalidation(PARTITION)).toMatchObject({
+    watermark: current,
+  });
+  expect((await feed.poll(null)).events).toEqual(served.events);
+  expect(await claim(offers, served)).toMatchObject({ ok: true });
+});
+
+test("a pending read that changes the issue still withholds the offer and its claim", async () => {
+  await using offers = await openOffers();
+  const { hub, reads, feed, dispatch } = offers;
+  await offers.join();
+  await dispatch();
+  const served = await feed.poll(null);
+  reads.answer("JigIssue", () => issueAnswer({ title: "Changed" }));
+  const target = { partition: PARTITION, target: TARGET };
+  const captured = await hub.hub.captureSourceTarget(target);
+  const answer = await reads.github.read(target, new AbortController().signal);
+  expect(await reads.refresher.settle(captured, answer)).toEqual({
+    kind: "refreshed",
+  });
+  expect((await feed.poll(null)).events).toEqual([]);
+  expect(await claim(offers, served)).toMatchObject({
+    ok: false,
+    code: "stale-evidence",
+  });
+});
+
 test("a delivery during the read leads to another read", async () => {
   await using offers = await openOffers();
   const { hub, reads, dispatch, feed } = offers;

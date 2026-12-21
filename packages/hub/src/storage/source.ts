@@ -239,6 +239,15 @@ function appliedSource(tx: Queries, p: string, target: string) {
   );
 }
 
+/** The newest watermark recorded for a target, applied or not. */
+function latestSourceWatermark(tx: Queries, p: string, target: string) {
+  const fence = first<{ latest: bigint }>(
+    tx,
+    sql`SELECT latest FROM source_fence WHERE p=${p} AND target=${target}`,
+  );
+  return fence ? storedInteger(fence.latest, "source_fence.latest", 1) : 0;
+}
+
 interface SourceDelta {
   readonly kind: "tracker" | "forge" | "ci";
   readonly entity: string;
@@ -472,12 +481,6 @@ export function startedEvidenceMatches(
 ): boolean {
   if (sourceEvidenceMatches(tx, input)) return true;
   const { partition, target, watermark } = input;
-  const current = appliedSource(tx, partition, target)?.watermark ?? 0;
-  if (
-    current <= watermark ||
-    !sourceEvidenceMatches(tx, { partition, target, watermark: current })
-  )
-    return false;
   const admitted = trackerFacts(tx, partition, target, watermark)?.facts;
   if (admitted === undefined) return false;
   // After a claim write, the facts of the admission are a person's undoing of it.
@@ -486,11 +489,22 @@ export function startedEvidenceMatches(
     (claimed === undefined
       ? admitted === latest.facts
       : sameAfterClaim(admitted, latest.facts, claimed, latest.revision));
-  return (
-    same(trackerFacts(tx, partition, target, current)) ||
+  const standsAt = (at: number) =>
+    same(trackerFacts(tx, partition, target, at)) ||
     (addedLabel !== undefined &&
-      same(trackerFacts(tx, partition, target, current, addedLabel)))
-  );
+      same(trackerFacts(tx, partition, target, at, addedLabel)));
+  const current = appliedSource(tx, partition, target)?.watermark ?? 0;
+  if (
+    current > watermark &&
+    sourceEvidenceMatches(tx, { partition, target, watermark: current }) &&
+    standsAt(current)
+  )
+    return true;
+  // A read committed since the work partition applied the last one is still
+  // unread there. While it states the same facts, it leaves the offer and the
+  // attempt standing before the drain carries it over.
+  const latest = latestSourceWatermark(tx, partition, target);
+  return latest > Math.max(watermark, current) && standsAt(latest);
 }
 
 export function sourceEvidenceMatches(
