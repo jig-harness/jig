@@ -654,19 +654,30 @@ describe.skipIf(
       expectNoneLeft();
     });
 
-    test("leaves nothing when the harness itself is killed", async () => {
-      planAgent(suite, {
-        stays: "until killed",
-        leaves: "an unmarked process",
-      });
-      const session = await begin(newAttempt(suite, "killed-harness"));
-      await agentEvent(suite, "staying");
-      await session.killed();
-      const until = performance.now() + 10_000;
-      while (isolatedProcesses(suite).length > 0 && performance.now() < until)
-        await Bun.sleep(10);
-      expectNoneLeft();
-    });
+    test.each([
+      ["agent", { stays: "until killed" }, 1],
+      [
+        "correction",
+        { ...conflictPlan({ summary: 1 }), correctionStays: "until killed" },
+        2,
+      ],
+    ] as const)(
+      "leaves nothing when the harness itself is killed during its %s",
+      async (name, plan, starts) => {
+        planAgent(suite, { ...plan, leaves: "an unmarked process" });
+        const session = await begin(newAttempt(suite, `killed-${name}`));
+        await agentEvent(suite, "staying");
+        await session.killed();
+        const started = agentLog(suite).filter(
+          (one) => one.event === "started",
+        );
+        expect(started).toHaveLength(starts);
+        const until = performance.now() + 10_000;
+        while (isolatedProcesses(suite).length > 0 && performance.now() < until)
+          await Bun.sleep(10);
+        expectNoneLeft();
+      },
+    );
 
     test(
       "kills an agent that will not end before the cleanup deadline",
