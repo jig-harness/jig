@@ -46,6 +46,13 @@
 .account-card section > p { margin-block-start: 16px; color: var(--muted); font-size: 13px; }
 .account-more { display: none; }
 
+.push-switch, .push-kind { display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; }
+.push-switch { margin-block-start: 14px; font-weight: 650; }
+.push-kinds { margin: 12px 0 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; }
+.push-kinds legend { padding: 0 6px; color: var(--muted); font-size: 13px; font-weight: 650; }
+.push-status { margin-block-start: 12px; }
+.push-status > p { margin: 0; font-size: 13px; }
+
 @media (max-width: 920px) {
   .profile-menu { inset: calc(52px + env(safe-area-inset-top, 0px)) max(12px, env(safe-area-inset-right, 0px)) auto auto; }
   [data-section="account"] > .page-heading { margin-block-end: 15px; }

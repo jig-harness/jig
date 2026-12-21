@@ -20,7 +20,7 @@ This design extends [the hosted hub](hosted-hub.md),
 | Installable [Progressive Web App (PWA)](../GLOSSARY.md#progressive-web-app-pwa) shell ([web app manifest](../GLOSSARY.md#web-app-manifest), PNG icons 192/512/maskable and 180 Apple touch icon, standalone metadata, four-edge safe-area insets) | **Built** | `packages/app/src/{relay.html,manifest.webmanifest,styles.css,account.css,apple-touch-icon.png,icon-192.png,icon-512.png,icon-maskable-512.png}` |
 | Cache-safe [service worker](../GLOSSARY.md#service-worker) (`/sw.js`), server-side permanent kill switch (`"serviceWorker": false`), offline navigation fallback, and cache purge on scope change or revocation | **Built** | `packages/app/src/{sw-policy.ts,sw.ts,sw-register.ts,relay.ts}`, `tools/packages/build-package.ts`, `packages/hub/src/{program/artifacts.ts,program/config.ts,server/relay.ts}`, `packages/front/src/front.ts` |
 | Private-network sign-in through the trusted front (`authMode: "front"`) and browser-local GitHub credentials ([ADR-0019](../docs/adr/ADR-0019-the-dashboard-page-answers-as-the-person.md), [ADR-0023](../docs/adr/ADR-0023-browser-actions-use-a-local-unlock.md)) | **Built** | `packages/front/src/{front.ts,github-sign-in.ts}`, `packages/app/src/{credential-vault.ts,credentials-view.ts,github-sign-in.ts}` |
-| [Web Push](../GLOSSARY.md#web-push) notifications (Hub: per-hub [VAPID](../GLOSSARY.md#vapid-voluntary-application-server-identification) key, device subscriptions, `push.*` operations, governed delivery; Dashboard: settings switch, worker `push`/`notificationclick`, ready-to-merge badge) | **Hub built; Dashboard next** | `packages/protocol/src/web-push.ts`, `packages/hub/src/{push/*,viewer/push-handlers.ts,program/push-cli.ts,server/routes.ts}` (tracked in [#4205](https://github.com/jig-harness/jig/issues/4205)) |
+| [Web Push](../GLOSSARY.md#web-push) notifications (Hub: per-hub [VAPID](../GLOSSARY.md#vapid-voluntary-application-server-identification) key, device subscriptions, `push.*` operations, governed delivery; Dashboard: settings switch, worker `push`/`notificationclick`, ready-to-merge badge) | **Built** | `packages/protocol/src/web-push.ts`, `packages/hub/src/{push/*,viewer/push-handlers.ts,program/push-cli.ts,server/routes.ts}`, `packages/app/src/{push-settings.ts,ready-badge.ts,sw.ts,sw-policy.ts,protocol.ts,live-viewer.ts,relay.ts}` (tracked in [#4205](https://github.com/jig-harness/jig/issues/4205)) |
 | Hub-native browser authentication (`auth` listener `/auth/login`, GitHub OAuth, [OIDC](../GLOSSARY.md#oidc), `__Host-jig_session` cookies) | **Not built (design only)** | Specified in [hub-enterprise-auth.md](hub-enterprise-auth.md) |
 | Post-1.0 thin hosted-URL native shell | **Not built (deferred past Hub 1.0)** | Extension path below |
 
@@ -148,14 +148,15 @@ worse:
    `JIG_SW_CLEAR_CACHE` to the active worker and deletes `window.caches`
    whenever `scopeEpoch` advances or viewer access becomes `unavailable`.
 
-### Web Push notifications in Hub 1.0 (Hub built; Dashboard next)
+### Web Push notifications in Hub 1.0 (built)
 
 Web Push delivers native lock-screen alerts on Android browsers and on iOS
 16.4+ for home-screen PWAs without an app-store binary or central push server.
-The Hub server side (`push-init`, local subscription store, `push.*` routes,
-and governed delivery) is built; the Dashboard settings toggle, service worker
-`push`/`notificationclick` handlers, and ready-to-merge badge land in the
-follow-up pull request.
+Both the Hub server side (`push-init`, local subscription store, `push.*`
+routes, and governed delivery) and the Dashboard side (Account per-device
+switch with plain-word event kinds, service worker `push` and
+`notificationclick` handlers, and ready-to-merge count on the page title and
+app icon badge) are built.
 
 #### Key management and storage
 
@@ -225,12 +226,12 @@ acknowledging.
   and an optional ready-to-merge count. Never place repository names, issue or
   PR titles, tokens, code diffs, secret values, or comment bodies on the lock
   screen.
-- **Safe click routing.** `isSafePushTargetPath` (shipped in `@jig/protocol/web-push`)
+- **Safe click routing.** `isSafePushTargetPath` (in `@jig/protocol/web-push`)
   validates that click target paths are strictly same-origin relative paths
   starting with `/` (rejecting `//`, `/\`, backslashes, control characters,
   and external origins). The service worker's `notificationclick` handler
-  (in the Dashboard follow-up PR) will fall back to `/` for any rejected path
-  and navigate only; no push payload can authorize or submit a write.
+  falls back to `/` for any rejected path and navigates only; no push payload
+  can authorize or submit a write.
 - **Incremental inspection, deduplication, burst summary, and backlog suppression.**
   The delivery worker reads only changed work IDs from `stream_delta` (never
   scanning all items per send) and persists bounded pending work atomically
@@ -276,12 +277,13 @@ shell over the exact same Hub-served dashboard without rewriting the UI:
    `/sw.js` static serving through Hub and front, server kill switch
    (`"serviceWorker": false`), offline fallback page, and Chromium phone
    verification.
-2. **Hub Web Push storage, VAPID provisioning and governed delivery (Hub built; Dashboard next).**
+2. **Hub Web Push storage, VAPID provisioning, governed delivery, and Dashboard UI (built).**
    External VAPID key storage (`push-init`), `push.config` / `push.subscribe` /
    `push.unsubscribe` operations, grant re-verification before send, egress
-   checks with DNS pinning, deduplication, burst summary, `404`/`410` cleanup
-   (built); Dashboard settings switch, worker `push`/`notificationclick`
-   handlers, and ready-to-merge badge (next pull request).
+   checks with DNS pinning, deduplication, burst summary, `404`/`410` cleanup,
+   Dashboard Account per-device switch with 4 plain-word event kinds, service
+   worker `push`/`notificationclick` handlers, and ready-to-merge count on the
+   page title and app icon badge.
 3. **Live physical-phone verification (not built).** Verify Home Screen
    installation, safe-area rendering, offline fallback, foreground feed resume
    and Web Push delivery on iOS Safari (16.4+) and Android Chrome over real

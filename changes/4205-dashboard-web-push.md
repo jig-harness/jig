@@ -1,0 +1,3 @@
+### Added
+
+- Dashboard [Web Push](../GLOSSARY.md#web-push) settings, service worker notification handlers, and ready-to-merge badge counts in Relay: adds a per-device switch in Account with the four plain-word event kinds (*A decision waits for you*, *Ready to merge*, *A follow-up failed*, *A result waits for approval*) that falls back cleanly on older Hubs or Hubs without a [VAPID](../GLOSSARY.md#vapid-voluntary-application-server-identification) key; handles `push` payloads and read-only same-origin `notificationclick` navigation in `/sw.js`; and shows the ready-to-merge count on the page title and app icon (where supported), staying aligned across open windows and clearing cleanly at zero ([design](../design/hub-mobile.md)).

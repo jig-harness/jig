@@ -14,6 +14,9 @@
 // - Cache Storage deletion is scoped strictly to Relay's `jig-relay-` prefix.
 // - Token-gated URLs (`?token=...`) never register a service worker.
 // - A server may disable the worker permanently via `X-Jig-Service-Worker: off`.
+// - Push notification clicks open only validated same-origin relative paths
+//   starting with `/` and never perform writes.
+import { isSafePushTargetPath } from "@jig/protocol/web-push";
 
 /** Prefix of every Cache Storage bucket owned by Relay. */
 const CACHE_PREFIX = "jig-relay-";
@@ -153,4 +156,22 @@ export function canRegisterServiceWorker(env: {
 }): boolean {
   if (!env.isSecureContext || !env.hasServiceWorker) return false;
   return !new URLSearchParams(env.search).has("token");
+}
+
+/**
+ * Resolves a push notification click target to a strictly same-origin URL
+ * under `sameOrigin`, falling back to `/` for any invalid or cross-origin path.
+ */
+export function resolvePushClickUrl(
+  rawPath: unknown,
+  sameOrigin: string,
+): string {
+  const fallback = new URL("/", sameOrigin).href;
+  if (!isSafePushTargetPath(rawPath)) return fallback;
+  try {
+    const resolved = new URL(rawPath, sameOrigin);
+    return resolved.origin === sameOrigin ? resolved.href : fallback;
+  } catch {
+    return fallback;
+  }
 }

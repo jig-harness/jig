@@ -9,6 +9,7 @@ import type {
   ViewerSnapshotRequest,
   WorkListRequest,
 } from "@jig/protocol/contract";
+import type { PushSubscribeRequest } from "@jig/protocol/web-push";
 import {
   currentApproval,
   mergeDeadline,
@@ -52,6 +53,7 @@ type SessionRoute =
   | "request.show"
   | "rollout.status"
   | "viewer.token.list"
+  | "push.config"
   | Mutation;
 type Answer<N extends SessionRoute> = Exclude<
   ViewerCalls[N]["reply"],
@@ -457,6 +459,26 @@ export class LiveViewer {
       signal,
       this.#authority?.csrfToken,
     );
+  }
+
+  pushConfig(endpoint: string | undefined, signal: AbortSignal) {
+    const csrfToken = this.#authority?.csrfToken;
+    if (csrfToken === undefined)
+      return Promise.reject(new ViewerRefusal("csrf-failed"));
+    return this.#call(
+      "push.config",
+      endpoint === undefined ? {} : { endpoint },
+      signal,
+      csrfToken,
+    );
+  }
+
+  pushSubscribe(payload: PushSubscribeRequest["payload"], signal: AbortSignal) {
+    return this.change("push.subscribe", payload, signal);
+  }
+
+  pushUnsubscribe(endpoint: string, signal: AbortSignal) {
+    return this.change("push.unsubscribe", { endpoint }, signal);
   }
 
   async #query<N extends DataRoute>(

@@ -17,7 +17,9 @@ import { mergeStatus } from "./merge-evidence.ts";
 import { SearchPalette } from "./palette.ts";
 import { PersonalWrites } from "./personal-write.ts";
 import { ViewerProtocol } from "./protocol.ts";
+import { PushSettings } from "./push-settings.ts";
 import { QueueView } from "./queue-view.ts";
+import { ReadyBadge } from "./ready-badge.ts";
 import { relayHref, relayRoute, type Section } from "./routes.ts";
 import { destinations } from "./shortcuts.ts";
 import {
@@ -140,6 +142,7 @@ function mountRelay(
   condition.setAttribute("role", "status");
   const detail = new WorkDetail(viewer, new WorkActions(viewer, writes));
   const credentials = new CredentialsView(vault, isPhone);
+  const badge = new ReadyBadge();
   const grid = h("div", "view-grid");
   const main = h(
     "main",
@@ -240,6 +243,7 @@ function mountRelay(
       content = fleet;
       grid.replaceChildren(fleet.root, detail.root);
     } else if (route.section === "account") {
+      const push = new PushSettings(viewer);
       const tokens = new CommandTokens(
         viewer,
         storage,
@@ -248,18 +252,20 @@ function mountRelay(
       const card = new AccountCard();
       refresh = () => {
         card.update(state);
+        push.update(state);
         credentials.update();
         tokens.update(state);
       };
       content = {
         dispose: () => {
+          push.dispose();
           credentials.clear();
           tokens.dispose();
         },
       };
       grid.replaceChildren(
         card.root,
-        h("div", "list-column", credentials.root, tokens.root),
+        h("div", "list-column", push.root, credentials.root, tokens.root),
       );
     } else mountRecords(route.section);
   }
@@ -292,6 +298,8 @@ function mountRelay(
       .map((row) => mergeStatus(row, state.now))
       .filter((status) => status !== undefined);
     const ready = pulls.filter((status) => status === "ready").length;
+    if (view && !listed) badge.update(ready);
+    else if (phase === "unavailable") badge.clear(false);
     frame.update({
       section,
       workId,
@@ -407,6 +415,7 @@ function mountRelay(
     bindCredentials();
     const scopeChanged = next.scopeEpoch !== prior.scopeEpoch;
     if (scopeChanged) {
+      badge.clear(false);
       palette.clear();
       const clear = relayHref(route.section);
       history.replaceState(history.state, "", clear);
@@ -500,6 +509,7 @@ function mountRelay(
     unsubscribeVault();
     unsubscribeWrites();
     vault.close();
+    badge.dispose();
     content?.dispose();
     detail.dispose();
     viewer.dispose();
