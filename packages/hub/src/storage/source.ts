@@ -522,18 +522,26 @@ function stillAdmits(
   claims: ClaimedTrackerFields | undefined,
   readRevision: number,
   holdLabels: readonly string[],
+  pickupLabels: readonly string[],
 ): boolean {
-  // A read older than the claim's state write shows the state before it.
-  const moved = claims?.stateMoved;
-  const stateMoved =
-    moved && moved.revision <= readRevision ? moved.value : undefined;
+  // A read older than a write of the claim shows the field before it.
+  const shown = (field?: ClaimedField) =>
+    field && field.revision <= readRevision ? field.value : undefined;
+  const stateMoved = shown(claims?.stateMoved);
+  const assignedTo = shown(claims?.assignedTo);
   const admitted = observed(admittedRaw);
   const current = observed(currentRaw);
   if (!admitted || !current) return false;
   // Labels and the close must be stated: an omitted one is unknown.
   const labels = current.issueLabels;
+  const before = admitted.issueLabels;
   if (
     !Array.isArray(labels) ||
+    !Array.isArray(before) ||
+    // A pickup label taken off withdraws the start.
+    pickupLabels.some((one) => before.includes(one) && !labels.includes(one)) ||
+    // The claim gave the issue to the Hub, and a person took it back.
+    (assignedTo !== undefined && current.assigneeId !== assignedTo) ||
     current.closedAtMs !== null ||
     (current.workflowState !== undefined &&
       !OPEN_WORKFLOWS.has(String(current.workflowState))) ||
@@ -561,7 +569,8 @@ function stillAdmits(
  * read again since the admission. The newer read must be as complete as for an
  * offer. It may differ in the title, the labels, the priority, the assignee and
  * the parent, which a person sorts while the agent works, and in what this
- * attempt's claim wrote. A closed issue, one of `holdLabels`, or any other
+ * attempt's claim wrote. A closed issue, one of `holdLabels`, one of
+ * `pickupLabels` taken off, an assignee other than the claim's, or any other
  * change stops the result.
  */
 export function editedEvidenceMatches(
@@ -570,9 +579,11 @@ export function editedEvidenceMatches(
   {
     claimed,
     holdLabels = DEFAULT_HOLD_LABELS,
+    pickupLabels = [],
   }: {
     readonly claimed?: ClaimedTrackerFields | undefined;
     readonly holdLabels?: readonly string[];
+    readonly pickupLabels?: readonly string[];
   } = {},
 ): boolean {
   if (sourceEvidenceMatches(tx, input)) return true;
@@ -588,7 +599,14 @@ export function editedEvidenceMatches(
   return (
     admitted !== undefined &&
     latest !== undefined &&
-    stillAdmits(admitted, latest.facts, claimed, latest.revision, holdLabels)
+    stillAdmits(
+      admitted,
+      latest.facts,
+      claimed,
+      latest.revision,
+      holdLabels,
+      pickupLabels,
+    )
   );
 }
 

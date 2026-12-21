@@ -12,14 +12,15 @@ import { appliedClaimFields, decodeOffer } from "./work.ts";
 /** Whether the proposed result of a pickup may still be pushed and opened as a
  * draft, although its issue was read again with other facts. The work must be
  * neither held nor stopped, its sources still kept and read without a failure
- * since, and its issue open, without a hold label, and changed only in what a
- * person edits. */
+ * since, and its issue open, without a hold label, still marked for pickup and
+ * assigned as the claim left it, and changed only in what a person edits. */
 export function editedIssueAdmits(
   tx: Queries,
   workId: string,
   attempt: number,
   expectedRevision: number,
   nowMs: number,
+  pickupLabels: readonly string[],
 ): boolean {
   const record = first<{ payload: string; target: string }>(
     tx,
@@ -40,6 +41,6 @@ export function editedIssueAdmits(
       readHead(tx, position.partition) !== undefined &&
       // A failed read since can hide a hold or a close.
       !latestGap(tx, position)?.open &&
-      editedEvidenceMatches(tx, position, { claimed }),
+      editedEvidenceMatches(tx, position, { claimed, pickupLabels }),
   );
 }
