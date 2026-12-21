@@ -26,6 +26,7 @@ import {
   withIssueKey,
 } from "../../packages/dispatcher/src/publisher/linear.ts";
 import { followupTrackerFor } from "../../packages/dispatcher/src/publisher/linear-tracker.ts";
+import { Unanswered } from "../../packages/dispatcher/src/publisher/problem.ts";
 import {
   parseSettings,
   readSettings,
@@ -509,6 +510,77 @@ describe("Linear pickup reader and org/team isolation", () => {
     await expect(
       deepClient.commented(TEAM_A, "lin-deep", "<!-- missing -->"),
     ).rejects.toThrow("more comment pages");
+
+    // HTTP 408 and HTTP 200 with GraphQL errors on mutations are ambiguous (Unanswered),
+    // never definite refusals, so the ledger reconciles against Linear instead of retrying blind.
+    for (const mode of ["timeout-408", "partial-errors"] as const) {
+      let calls = 0;
+      const flaky = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        async fetch(req) {
+          calls += 1;
+          const body = (await req.json()) as { query?: string };
+          if (body.query?.trimStart().startsWith("mutation")) {
+            return mode === "timeout-408"
+              ? Response.json(
+                  { errors: [{ message: "Timeout" }] },
+                  { status: 408 },
+                )
+              : Response.json({
+                  data: { commentCreate: { success: true, comment: null } },
+                  errors: [{ message: "Partial field error after write" }],
+                });
+          }
+          return Response.json({
+            data: {
+              organization: { id: ORG_A },
+              viewer: VIEWER_A,
+              team: {
+                id: TEAM_A,
+                states: { nodes: DEFAULT_STATES },
+                issues: {
+                  nodes: [
+                    {
+                      id: "lin-ambig",
+                      identifier: "ENG-7",
+                      title: "Ambiguous mutation",
+                      description: "Body",
+                      url: "https://linear.example/issue/ENG-7",
+                      trashed: false,
+                      updatedAt: "2026-12-20T10:00:00.000Z",
+                      state: DEFAULT_STATES[0],
+                      assignee: null,
+                      labels: { nodes: [] },
+                      comments: {
+                        nodes: [],
+                        pageInfo: { hasNextPage: false, endCursor: null },
+                      },
+                      attachments: { nodes: [] },
+                      relations: { nodes: [] },
+                      inverseRelations: { nodes: [] },
+                    },
+                  ],
+                },
+              },
+            },
+          });
+        },
+      });
+      try {
+        const c = linearClient(
+          ORG_A,
+          `${flaky.url.origin}/graphql`,
+          () => LINEAR_WRITE_KEY_A,
+        );
+        await expect(
+          c.comment(TEAM_A, "lin-ambig", "Merged PR"),
+        ).rejects.toThrow(Unanswered);
+        expect(calls).toBe(2);
+      } finally {
+        await flaky.stop(true);
+      }
+    }
   });
 });
 

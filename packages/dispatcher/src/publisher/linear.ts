@@ -339,7 +339,7 @@ async function readBoundedText(response: Response): Promise<string> {
 }
 
 function parseGraphqlReply(status: number, raw: string) {
-  if (status >= 500 || status === 429)
+  if (status >= 500 || status === 429 || status === 408)
     throw new Unanswered(`Linear answered ${status}`);
   const rawJson: unknown = raw ? JSON.parse(raw) : {};
   const parsed = obj(rawJson);
@@ -571,9 +571,13 @@ export function linearClient(
     if (answer.status >= 400 && answer.status < 500 && answer.status !== 408)
       return { refused: answer.status };
     if (answer.status !== 200 || answer.hasErrors || !answer.data)
-      return { refused: answer.status === 200 ? 400 : answer.status };
+      throw new Unanswered(
+        `Linear mutation answer was ambiguous (status ${answer.status})`,
+      );
     const result = obj(answer.data[field]);
-    if (result.success !== true) return { refused: 400 };
+    if (result.success === false) return { refused: 400 };
+    if (result.success !== true)
+      throw new Unanswered("Linear mutation did not confirm success");
     const record = obj(result[nested]);
     return { revision: epochMs(record.updatedAt) };
   }
