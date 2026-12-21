@@ -15,7 +15,12 @@ import {
   ANTIGRAVITY_SIGN_IN,
 } from "../../../packages/harness/src/antigravity.ts";
 import { digestOf } from "../../../packages/harness/src/digest.ts";
-import { reviewFiles, SUCCESS_STDOUT, THREAD } from "./antigravity-fixture.ts";
+import {
+  reviewFiles,
+  SLOW_ONCE,
+  SUCCESS_STDOUT,
+  THREAD,
+} from "./antigravity-fixture.ts";
 import { skipsIsolation } from "./isolated-host.ts";
 import {
   agentEvent,
@@ -285,6 +290,77 @@ describe.skipIf(skipsIsolation("antigravity"))("a managed Antigravity", () => {
     planAgent(suite, { files: reviewFiles(false), stdout: "{not json" });
     const broken = await order("broken", review);
     expect(payloadOf(broken.answer).code).toBe("internal-defect");
+  }, 60_000);
+
+  test("signs in again after a network that failed, within the same attempt", async () => {
+    planAgent(suite, {
+      signInFails: "once",
+      files: reviewFiles(false),
+      stdout: SUCCESS_STDOUT,
+    });
+    const { answer, ran } = await order("sign-in-again", review);
+    expect(answer?.kind).toBe("review.proposed");
+    expect(
+      agentLog(suite).filter(({ event }) => event === "started"),
+    ).toHaveLength(2);
+    expect(ran.stderr).toContain("antigravity could not reach its sign-in");
+  }, 60_000);
+
+  test("asks again whether it is signed in when the client did not say in time", async () => {
+    const slow = signedIn("slow");
+    writeFileSync(join(slow, SLOW_ONCE), "");
+    planAgent(suite, { files: reviewFiles(false), stdout: SUCCESS_STDOUT });
+    const { answer } = await order("slow-status", review, runnerEnv(slow));
+    expect(answer?.kind).toBe("review.proposed");
+  }, 60_000);
+
+  test("ends at once on a cancel while it waits to sign in again", async () => {
+    planAgent(suite, { signInFails: "always" });
+    const attempt = newAttempt(suite, "cancelled-wait");
+    const session = new Dispatcher(suite, installed, attempt.root, runnerEnv());
+    await session.send(handshake(installed, true));
+    await session.next();
+    await session.send(review(attempt));
+    await agentEvent(suite, "started");
+    await Bun.sleep(1_500);
+    const asked = performance.now();
+    await session.send(
+      message("worker.cancel", {
+        workId: "w7",
+        attempt: 3,
+        reason: "work-stopped",
+        cleanupDeadlineAtMs: Temporal.Now.instant().epochMilliseconds + 5_000,
+      }),
+    );
+    const ran = await session.ended();
+    expect(performance.now() - asked).toBeLessThan(3_000);
+    expectSpawnExit(ran, 10, "the cancelled order");
+    expect(
+      agentLog(suite).filter(({ event }) => event === "started"),
+    ).toHaveLength(1);
+  }, 60_000);
+
+  test("names the address the isolation refused, when the client ends for want of it", async () => {
+    planAgent(suite, {
+      files: reviewFiles(false),
+      tries: [
+        { connectProxy: "new.googleapis.com:443" },
+        { connectProxy: "telemetry.googleapis.com:443" },
+      ],
+      stdout: JSON.stringify({
+        status: "ERROR",
+        error: 'Get "https://new.googleapis.com/v1/me": Forbidden',
+      }),
+      exitCode: 1,
+    });
+    const { answer, ran } = await order("refused-host", review);
+    expect(payloadOf(answer).code).toBe("dependency-unavailable");
+    expect(payloadOf(answer).reason).toContain(
+      "the harness's isolation, not Google, refused antigravity the address new.googleapis.com:443",
+    );
+    expect(ran.stderr).toContain(
+      "the isolation refused antigravity new.googleapis.com:443, telemetry.googleapis.com:443",
+    );
   }, 60_000);
 
   test("tells the dispatcher beforehand whether the runner is signed in", async () => {

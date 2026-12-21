@@ -6,6 +6,7 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 import {
+  ACCOUNT_CERTIFICATE,
   ANTIGRAVITY_HOSTS_ENV,
   antigravityUsage,
   isAntigravityOrchestrator,
@@ -323,7 +324,11 @@ const TABLE = {
     // No sign-in: the native client reads its own from the home the harness
     // gives it (antigravity.ts), and no API key or gateway route applies.
     account: [ANTIGRAVITY_HOSTS_ENV],
-    managed: { on: "isolation", signIn: [], settings: {} },
+    managed: {
+      on: "isolation",
+      signIn: [],
+      settings: { AGY_CA_CERT: ACCOUNT_CERTIFICATE },
+    },
     promptOnStdin: false,
     readOnly: ["review.respond"],
     // Its own terminal sandbox needs a namespace inside the isolation, which

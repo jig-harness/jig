@@ -49,6 +49,9 @@ export const ANTIGRAVITY_SIGN_IN =
 /** The hosts an isolated run may reach, as `host:port` separated by commas; Google's own when unset. */
 export const ANTIGRAVITY_HOSTS_ENV = "JIG_ANTIGRAVITY_HOSTS";
 
+/** Where an isolated run finds the certificate it trusts for its account's address (google-account.ts). */
+export const ACCOUNT_CERTIFICATE = "/run/jig/account.pem";
+
 /** The model's service and the renewal of the sign-in. Telemetry and the updater are not among them. */
 const GOOGLE_HOSTS = [
   "cloudcode-pa.googleapis.com:443",
@@ -56,8 +59,33 @@ const GOOGLE_HOSTS = [
   "daily-cloudcode-pa.googleapis.com:443",
   "oauth2.googleapis.com:443",
 ];
-const HOST_PORT =
+export const HOST_PORT =
   /^(?<host>[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?):(?<port>[1-9][0-9]{0,4})$/;
+
+/**
+ * Why a run ended, said so that a person can act on it, when `reason` names a
+ * host the isolation refused. The client itself says no more than "Forbidden",
+ * which reads as if Google had answered.
+ */
+export function refusedHostRefusal(
+  refusedHosts: readonly string[],
+  { reason }: Refusal,
+): Refusal | undefined {
+  // Go says of a proxy that refuses only its status: `Get "https://host/": Forbidden`.
+  const named = refusedHosts.find((one) => {
+    const host = one.slice(0, one.lastIndexOf(":")).replaceAll(".", "\\.");
+    return new RegExp(
+      `(?<![\\w.-])${host}(?![\\w-]|\\.\\w).*\\bForbidden\\b`,
+      "s",
+    ).test(reason);
+  });
+  return named === undefined
+    ? undefined
+    : refuse(
+        "dependency-unavailable",
+        `the harness's isolation, not Google, refused antigravity the address ${named}, which is not one of those an agent may reach: ${reason}`,
+      );
+}
 
 /** The hosts an isolated run of the native client may reach, or why they cannot be read. */
 export function antigravityHostsOf(
@@ -834,6 +862,19 @@ function classifySignalText(combined: string): Refusal | undefined {
     );
   return undefined;
 }
+
+/** What agy 1.6 says when it could not reach Google to sign in; a sign-in that Google refused reads otherwise. */
+const LOST_RE =
+  /authentication failed or timed out|Eligibility check failed(?!.*(?:invalid_grant|Forbidden))/s;
+
+/**
+ * Whether a client that ended had only failed to sign in, so that it can be
+ * started again: it does no work before its account was looked up.
+ */
+export const isSignInLost = (
+  { code, stdout, stderr = "" }: AgentEnd,
+  isSignedIn: boolean,
+): boolean => !isSignedIn && code !== 0 && LOST_RE.test(`${stdout}\n${stderr}`);
 
 function errorSuffix(envError: string): string {
   return envError ? `: ${redactOAuthText(envError).slice(0, 280)}` : "";
