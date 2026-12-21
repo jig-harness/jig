@@ -5,6 +5,8 @@
 # already contains it, or no checked document uses it): delete such an entry.
 
 # file names
+DESIGN
+IMPLEMENTATION
 AGENTS
 FEATURES
 CLAUDE

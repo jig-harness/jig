@@ -128,6 +128,11 @@ test("a base branch with a readable config and no publish.protected_paths protec
     "tools/local/action.yaml",
     ".githooks/pre-push",
     ".husky/pre-commit",
+    ".claude/hooks/run.sh",
+    ".codex/hooks/run.sh",
+    ".cursor/hooks.json",
+    "hooks/pre-commit",
+    "scripts/hooks/pre-push",
     ".gitmodules",
     "CODEOWNERS",
   ]) {
@@ -140,6 +145,72 @@ test("a base branch with a readable config and no publish.protected_paths protec
       guarded.request(guarded.propose(patch), { baseSha }),
     );
   }
+});
+
+test("ordinary src/hooks and app/hooks source files publish without approval, while symlinks there wait", async () => {
+  for (const path of [
+    "src/hooks/useAuth.ts",
+    "apps/web/app/hooks/useSession.tsx",
+  ]) {
+    await using open = publisherScratch();
+    const baseSha = open.remote.commit(POLICY, "gates: { command: test }\n");
+    open.remote.git("push", "--quiet", "origin", "main");
+    const patch = patchFile(
+      open,
+      path,
+      "export const useHook = () => 1;\n",
+      baseSha,
+    );
+    await publishesAtOnce(open, open.request(open.propose(patch), { baseSha }));
+  }
+
+  for (const link of ["src/hooks/useAuth.ts", "src/hooks"]) {
+    await using guarded = publisherScratch();
+    const baseSha = guarded.remote.commit(POLICY, "gates: { command: test }\n");
+    guarded.remote.git("push", "--quiet", "origin", "main");
+    const top = guarded.remote.git("rev-parse", "--show-toplevel").trim();
+    mkdirSync(join(top, dirname(link)), { recursive: true });
+    symlinkSync("../.githooks", join(top, link));
+    guarded.remote.git("add", link);
+    const patch = guarded.remote.git("diff", "--cached", "--binary");
+    guarded.remote.git("reset", "--quiet", "--hard", baseSha);
+    guarded.remote.git("clean", "-dfq");
+    await waitsForApproval(
+      guarded,
+      guarded.request(guarded.propose(patch), { baseSha }),
+    );
+  }
+
+  // A module marked executable is a script that something can start.
+  await using script = publisherScratch();
+  const scriptBase = script.remote.commit(POLICY, "gates: { command: test }\n");
+  script.remote.git("push", "--quiet", "origin", "main");
+  const executable = patchFile(
+    script,
+    "src/hooks/guard.ts",
+    "#!/usr/bin/env bun\n",
+    scriptBase,
+  ).replace("new file mode 100644", "new file mode 100755");
+  expect(executable).toContain("100755");
+  await waitsForApproval(
+    script,
+    script.request(script.propose(executable), { baseSha: scriptBase }),
+  );
+
+  // Moving a protected hook into src/hooks/ still changes the protected old path.
+  await using movedHook = publisherScratch();
+  movedHook.remote.commit(POLICY, "gates: { command: test }\n");
+  const movedBase = movedHook.remote.commit("hooks/pre-commit", "#!/bin/sh\n");
+  movedHook.remote.git("push", "--quiet", "origin", "main");
+  const movedTop = movedHook.remote.git("rev-parse", "--show-toplevel").trim();
+  mkdirSync(join(movedTop, "src", "hooks"), { recursive: true });
+  movedHook.remote.git("mv", "hooks/pre-commit", "src/hooks/useAuth.ts");
+  const movedPatch = movedHook.remote.git("diff", "--cached", "--binary", "-M");
+  movedHook.remote.git("reset", "--quiet", "--hard", movedBase);
+  await waitsForApproval(
+    movedHook,
+    movedHook.request(movedHook.propose(movedPatch), { baseSha: movedBase }),
+  );
 });
 
 test.each([

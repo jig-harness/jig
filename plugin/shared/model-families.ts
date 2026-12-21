@@ -7,7 +7,9 @@
  *
  * A runtime that takes the alias itself (Claude Code resolves `sonnet` to
  * the latest Sonnet) is given the alias; one that takes only a model id
- * (Codex's `-m`) is given the model the alias names here.
+ * (Codex's `-m`) is given the model the alias names here. A family's newer
+ * models are classified with it before its alias names them, so a
+ * configuration may pin one to compare it with the model in use.
  */
 
 /** M0's model tiers, cheapest first. */
@@ -26,6 +28,8 @@ export interface ModelFamily {
   model: string;
   /** Earlier model ids the family named and existing configurations may pin. */
   legacyModels?: readonly string[];
+  /** Newer model ids of the family a configuration may pin before the alias names them. */
+  newerModels?: readonly string[];
   tier: M0Tier;
 }
 
@@ -40,8 +44,18 @@ const MODEL_FAMILIES: Readonly<Record<string, RuntimeFamilies>> = {
     takesAlias: true,
     families: [
       { alias: "haiku", model: "claude-haiku-5-5", tier: "scout" },
-      { alias: "sonnet", model: "claude-sonnet-5-5", tier: "execution" },
-      { alias: "opus", model: "claude-opus-5-5", tier: "strategic" },
+      {
+        alias: "sonnet",
+        model: "claude-sonnet-5-5",
+        newerModels: ["claude-sonnet-5-6"],
+        tier: "execution",
+      },
+      {
+        alias: "opus",
+        model: "claude-opus-5-5",
+        newerModels: ["claude-opus-5-6"],
+        tier: "strategic",
+      },
       {
         alias: "fable",
         model: "claude-fable-5-2",
@@ -97,7 +111,10 @@ export function familyOfModel(
   model: string,
 ): ModelFamily | undefined {
   return familiesOf(runtime)?.families.find(
-    (f) => f.model === model || f.legacyModels?.includes(model),
+    (f) =>
+      f.model === model ||
+      f.legacyModels?.includes(model) ||
+      f.newerModels?.includes(model),
   );
 }
 
