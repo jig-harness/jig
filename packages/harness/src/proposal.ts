@@ -10,13 +10,14 @@ import { fileBelow } from "./paths.ts";
 import type { Prepared } from "./prepare.ts";
 import type { Order } from "./protocol.ts";
 import type { InstalledTool } from "./record.ts";
-import { ok, type Outcome, refuse } from "./refusal.ts";
+import { malformedHandIn, ok, type Outcome, refuse } from "./refusal.ts";
 import {
   parseResult,
   RESULT_BYTES,
   RESULT_FILE,
   type ResultField,
 } from "./result.ts";
+import { correctionProblem, type RefusedHandIn } from "./refused-handin.ts";
 import { now } from "./time.ts";
 import { type ModelUsage, readsOnly, TOOLS } from "./tools.ts";
 
@@ -118,6 +119,34 @@ function readOnlyArtifactProblem(
   return undefined;
 }
 
+/** Reads the result envelope and all listed files with the same checks as hand-in. */
+export function readHandIn(
+  kind: Order["kind"],
+  outputDir: string,
+  held: readonly import("./artifacts.ts").Secret[] = [],
+) {
+  const { artifacts, fields } = ORDER_KINDS[kind];
+  const body = fileBelow(outputDir, RESULT_FILE, "the agent's result", {
+    most: RESULT_BYTES,
+  });
+  if (!body.ok) return malformedHandIn(body.reason);
+  if (isDiscarded(outputDir, body.value, held))
+    return refuse("internal-defect", "the agent's result held its sign-in");
+  const proposal = parseResult(
+    body.value.toString("utf8"),
+    Object.keys(fields) as ResultField[],
+  );
+  if (!proposal.ok) return proposal;
+  const made = collectArtifacts(
+    outputDir,
+    proposal.value.artifacts,
+    artifacts,
+    CONTENT_CHECKS,
+    held,
+  );
+  return made.ok ? ok({ proposal: proposal.value, made: made.value }) : made;
+}
+
 /** The proposal the agent's files make, checked and measured. */
 export function proposalOf(
   order: Order,
@@ -126,19 +155,10 @@ export function proposalOf(
   startedAtMs: number,
   extraSecrets: readonly string[] = [],
   streamedUsage?: { readonly models: readonly ModelUsage[] | undefined },
+  original?: RefusedHandIn,
 ): Outcome<Readonly<Record<string, unknown>>> {
   const ended = endProblem(prepared.tool.id, end);
   if (ended !== undefined) return ended;
-  const { artifacts, fields } = ORDER_KINDS[order.kind];
-  const body = fileBelow(
-    prepared.outputDir,
-    RESULT_FILE,
-    "the agent's result",
-    {
-      most: RESULT_BYTES,
-    },
-  );
-  if (!body.ok) return refuse("proposal-mismatch", body.reason);
   const secrets = [
     ...signInsOf(prepared.tool.id, process.env),
     ...extraSecrets,
@@ -147,27 +167,18 @@ export function proposalOf(
     ...secrets,
     ...(prepared.tool.id === "antigravity" ? GOOGLE_TOKENS : []),
   ];
-  if (isDiscarded(prepared.outputDir, body.value, held))
-    return refuse("internal-defect", "the agent's result held its sign-in");
-  const proposal = parseResult(
-    body.value.toString("utf8"),
-    Object.keys(fields) as ResultField[],
-  );
-  if (!proposal.ok) return proposal;
+  const handIn = readHandIn(order.kind, prepared.outputDir, held);
+  if (!handIn.ok) return handIn;
+  const { proposal, made } = handIn.value;
   const readOnly = readOnlyArtifactProblem(
     prepared.tool.id,
     order.kind,
-    proposal.value,
+    proposal,
   );
   if (readOnly !== undefined) return readOnly;
-  const made = collectArtifacts(
-    prepared.outputDir,
-    proposal.value.artifacts,
-    artifacts,
-    CONTENT_CHECKS,
-    held,
-  );
-  if (!made.ok) return made;
+  const changed =
+    original && correctionProblem(order.kind, original, proposal, made);
+  if (changed !== undefined) return changed;
   const usage = usageOf(
     order,
     prepared.tool,
@@ -177,12 +188,6 @@ export function proposalOf(
     streamedUsage,
   );
   return usage.ok
-    ? proposalPayload(
-        order,
-        prepared.targets,
-        proposal.value,
-        made.value,
-        usage.value,
-      )
+    ? proposalPayload(order, prepared.targets, proposal, made, usage.value)
     : usage;
 }
