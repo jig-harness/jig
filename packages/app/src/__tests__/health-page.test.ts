@@ -245,8 +245,11 @@ test("a card with nothing to count says zero only when the Hub reported it", asy
   const holds = (complete: boolean) => ({
     health: { hubCircuitBreakers: { complete, holds: [] } },
   });
-  expect(await figures(holds(true))).toEqual(["0", "Unknown", "0"]);
-  expect(await figures(holds(false))).toEqual(["Unknown", "Unknown", "0"]);
+  expect(await figures(holds(true))).toEqual(["0", "0", "0"]);
+  // A hold that cannot be read says nothing against the list of sources.
+  expect(await figures(holds(false))).toEqual(["Unknown", "0", "0"]);
+  // A Hub that never looks at its sources sends an empty list as well.
+  expect(await figures({})).toEqual(["Unknown", "Unknown", "0"]);
   expect(
     await figures({ health: { degradedSources: ["tracker-feed"] } }),
   ).toEqual(["Unknown", "1", "0"]);

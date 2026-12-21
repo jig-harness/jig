@@ -1,6 +1,7 @@
 // Scope: shared wiring helper for opening the optional Web Push store,
 // revocation/logout cleanup hooks, viewer handlers, and background delivery
 // loop from both `program/run.ts` and the test fixture.
+import { DEFAULT_PUSH_TERM_DAYS } from "@jig/protocol/web-push";
 import type { BoundRepository } from "../adapters/viewer/work-rows.ts";
 import type { HubClock } from "../core/clock.ts";
 import type { ViewerSessions } from "../identity/viewer-sessions.ts";
@@ -14,6 +15,8 @@ import type { DnsLookup } from "./egress.ts";
 import { PushStore, pushStorePath } from "./store.ts";
 import { createPushTransport, type RawPushSender } from "./transport.ts";
 import type { VapidKeyPair } from "./vapid.ts";
+
+const DAY_MS = 24 * 3_600_000;
 
 export interface PushCleanupHooks {
   readonly onViewerRevoked?: (principalId: string) => void;
@@ -30,6 +33,8 @@ export interface PushCleanupHooks {
 
 export interface PushRuntimeConfig {
   readonly vapid: VapidKeyPair;
+  /** 0 where the Hub trusts no front, so no device keeps notices through one. */
+  readonly frontTermDays?: number;
   readonly lookup?: DnsLookup;
   readonly allowedHosts?: readonly string[];
   readonly sendRaw?: RawPushSender;
@@ -41,8 +46,9 @@ export interface PushRuntimeConfig {
 
 export function pushRuntimeConfig(
   vapid: VapidKeyPair | undefined,
+  frontTermDays: number,
 ): PushRuntimeConfig | undefined {
-  return vapid ? { vapid } : undefined;
+  return vapid ? { vapid, frontTermDays } : undefined;
 }
 
 export function openOptionalPushStore(
@@ -97,6 +103,7 @@ export function optionalPushHandlers(input: {
       ? {
           push: {
             vapidPublicKey: config.vapid.publicKey,
+            frontTermDays: config.frontTermDays ?? DEFAULT_PUSH_TERM_DAYS,
             store,
             ...(config.lookup ? { lookup: config.lookup } : {}),
             ...(config.allowedHosts
@@ -157,6 +164,7 @@ export function startOptionalPushDelivery(input: {
     transport,
     repositories: input.repositories,
     clock: input.clock,
+    frontTermMs: (config.frontTermDays ?? DEFAULT_PUSH_TERM_DAYS) * DAY_MS,
     ...(coalesceMs !== undefined ? { coalesceMs } : {}),
     ...(input.onDefect ? { onDefect: input.onDefect } : {}),
   });

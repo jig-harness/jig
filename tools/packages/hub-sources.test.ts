@@ -695,6 +695,50 @@ test("a token that ended sends nothing, and the Hub reads again soon after its r
   expect(gap(hub.db).status).toBe("closed");
 });
 
+const shortOf = (hub: OpenHub, repositoryId = REPO_ID) =>
+  hub.intake.sourceHealth([String(repositoryId)]).degradedSources;
+
+test("Health names a source whose sign-in is missing at the start, though an earlier run read it whole", async () => {
+  await using hub = await open(
+    (sources) => ({ ...sources, linear: undefined }),
+    { registryToken: "" },
+  );
+  expect(shortOf(hub)).toEqual(["example-owner/sample"]);
+  for (const [partition, binding] of [
+    [REPO_PARTITION, '{"kind":"pulls"}'],
+    [ISSUE_PARTITION, `{"kind":"issues","namespace":"${REPO_ID}"}`],
+  ] as const)
+    hub.db
+      .query(
+        "INSERT INTO event_record VALUES (?,'inventory-scan','earlier',1,?,1,'{\"completedAtMs\":1}')",
+      )
+      .run(partition, binding);
+  expect(shortOf(hub)).toEqual([]);
+  await using _running = hub.intake.start();
+  await hub.pass(
+    () => hub.defects.some(({ stage }) => stage === "scope"),
+    60_000,
+  );
+  expect(shortOf(hub)).toEqual(["example-owner/sample"]);
+  expect(shortOf(hub, 9)).toEqual([]);
+});
+
+test("Health names a source whose listing is refused, until it is listed again", async () => {
+  await using hub = await open((sources) => ({
+    ...sources,
+    linear: undefined,
+  }));
+  const { tokenFile } = hub.sources.github;
+  await using _running = hub.intake.start();
+  await hub.pass(() => shortOf(hub).length === 0, 120_000);
+  writeFileSync(tokenFile, "");
+  // The next whole scan is an hour away. The next listing is not.
+  await hub.pass(() => shortOf(hub).length > 0, 600_000);
+  expect(shortOf(hub)).toEqual(["example-owner/sample"]);
+  writeFileSync(tokenFile, TOKENS.github);
+  await hub.pass(() => shortOf(hub).length === 0, 1_800_000);
+});
+
 test("a stop does not wait for a registry that never answers", async () => {
   await using hub = await open(undefined, { silent: true });
   const running = hub.intake.start();

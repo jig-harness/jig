@@ -70,20 +70,49 @@ function person(who: Identity | undefined): HTMLElement {
 const whoIn = ({ authority }: LiveState) =>
   authority && identity(authority.principalId);
 
+/** Ends this device's notices before the person leaves: the gateway tells the
+ * Hub nothing when they sign out there. It has no address the Hub knows, so
+ * the last step is said rather than taken. */
+class SignOut {
+  readonly root = h("div", "sign-out");
+  readonly #button = h("button", "button", "Sign out");
+  readonly #said = h("p", "");
+
+  constructor(endDevice: () => Promise<boolean>) {
+    this.#button.type = "button";
+    this.#button.dataset.focus = "sign-out";
+    this.#said.setAttribute("role", "status");
+    this.#button.addEventListener("click", () => {
+      if (this.#button.getAttribute("aria-disabled") === "true") return;
+      this.#button.setAttribute("aria-disabled", "true");
+      this.#said.textContent = "Ending notices on this device…";
+      void endDevice().then((ended) => {
+        this.#button.removeAttribute("aria-disabled");
+        this.#said.textContent = ended
+          ? "This device gets no more notices. To finish, sign out at your organization’s access gateway."
+          : "Notices could not be ended on this device. Block them in the browser’s settings for this site, then sign out at your organization’s access gateway.";
+      });
+    });
+    this.root.append(this.#button, this.#said);
+  }
+
+  /** Forgets what it said to the person before. */
+  clear(): void {
+    this.#said.textContent = "";
+  }
+}
+
 /** The initials in the bar, and what opens under them. */
 export class ProfileMenu {
   readonly root = h("div", "profile");
   readonly #open = h("button", "app-tool profile-open");
   readonly #menu = h("dialog", "profile-menu");
   readonly #head = h("header", "");
-  readonly #leave = h(
-    "p",
-    "",
-    "To sign out, use your organization’s access gateway.",
-  );
+  readonly #leave: SignOut;
   #key: string | undefined;
 
-  constructor(theme: HTMLElement) {
+  constructor(theme: HTMLElement, endDevice: () => Promise<boolean>) {
+    this.#leave = new SignOut(endDevice);
     this.#open.type = "button";
     this.#open.setAttribute("aria-haspopup", "dialog");
     this.#open.addEventListener("click", () => this.#menu.showModal());
@@ -97,7 +126,7 @@ export class ProfileMenu {
       this.#head,
       account,
       h("div", "profile-theme", "Appearance", theme),
-      this.#leave,
+      this.#leave.root,
     );
     this.root.append(this.#open, this.#menu);
   }
@@ -119,7 +148,8 @@ export class ProfileMenu {
     close.setAttribute("aria-label", "Close profile");
     close.addEventListener("click", () => this.#menu.close());
     replaceWithFocus(this.#head, avatar(who?.initials), person(who), close);
-    this.#leave.hidden = who?.via !== GATEWAY;
+    this.#leave.clear();
+    this.#leave.root.hidden = who?.via !== GATEWAY;
   }
 }
 
@@ -168,6 +198,11 @@ export class AccountCard {
   #key: string | undefined;
   /** A narrow page folds the facts away until a person asks for them. */
   #folded = true;
+  readonly #leave: SignOut;
+
+  constructor(endDevice: () => Promise<boolean>) {
+    this.#leave = new SignOut(endDevice);
+  }
 
   update(state: LiveState): void {
     const { authority } = state;
@@ -205,8 +240,7 @@ export class AccountCard {
             managed ? "Managed externally" : "Unknown",
           ],
         ),
-        managed &&
-          h("p", "", "Sign out through your organization’s access gateway."),
+        managed && this.#leave.root,
       ),
       h(
         "section",

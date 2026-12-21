@@ -122,16 +122,21 @@ function holdsFact(
   );
 }
 
-// The installed Hub sends an empty list without checking source health.
-function sourcesFact(health: ViewerHealthSummary) {
+/** A Hub that knows how its sources are says what it holds back from them too.
+ * An empty list from any other Hub establishes nothing. */
+function sourcesFact(health: ViewerHealthSummary, live: boolean) {
   const sources = health.degradedSources;
-  if (!sources.length)
+  if (!sources.length) {
+    const known = health.hubCircuitBreakers !== undefined;
     return fact(
       "Degraded sources",
       "health",
-      "Source health unknown.",
-      figure(undefined),
+      known
+        ? `No source is short of facts${live ? "" : " at the last report"}.`
+        : "Source health unknown.",
+      figure(known ? 0 : undefined),
     );
+  }
   return fact(
     "Degraded sources",
     "health",
@@ -169,7 +174,7 @@ function tokensFact(
   return fact(
     "Tokens over 24 hours",
     "clock",
-    `${coverageOf(count, complete)}, through each host's last report.`,
+    `${coverageOf(count, complete)}, for the runs that reported their use.`,
     facts(
       ...tokenFields.map(
         ([field, label]): Fact => [label, tallyText(tokens[field], count)],
@@ -191,7 +196,7 @@ export function healthFacts(
 ): HTMLElement[] {
   return [
     holdsFact(health, now, live),
-    sourcesFact(health),
+    sourcesFact(health, live),
     ...sourceBudgetFacts(health, now),
     effectsFact(health, known),
     ...(scope.wholeFleet && !scope.hostId && hosts.length

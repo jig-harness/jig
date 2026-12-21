@@ -522,7 +522,7 @@ const trustedDelta = (alias: string) =>
     `CASE WHEN json_valid(${alias}.delta) THEN json_extract(${alias}.delta,'$.trust') END`,
   );
 
-const openGap = (alias: string) =>
+export const openGap = (alias: string) =>
   sql.raw(`${alias}.family='coverage-gap' AND json_extract(${alias}.body,'$.status')='open'
     AND ${alias}.revision=(SELECT MAX(g.revision) FROM event_record AS g
       WHERE g.p=${alias}.p AND g.family=${alias}.family AND g.entity=${alias}.entity)`);
