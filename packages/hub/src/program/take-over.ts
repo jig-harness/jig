@@ -31,6 +31,8 @@ export interface TakeOverRequest extends IssueName {
   /** A number in the same repository, or a tracker key. */
   readonly issue?: string;
   readonly actor: string;
+  /** Only when one of these opened it and it needs work. */
+  readonly authors?: readonly string[];
 }
 
 const REFUSALS: Record<TakeoverRefusal, string> = {
@@ -40,6 +42,9 @@ const REFUSALS: Record<TakeoverRefusal, string> = {
   "other-base":
     "it goes into another branch than the managed one; change its base first",
   "own-pull": "this Hub opened it and looks after it already",
+  "other-author": "its author is not one of those that the configuration lists",
+  "no-work": "it needs no repair now",
+  held: "the issue behind it is held or stopped",
   "issue-unknown":
     "the Hub knows no such issue in the repository of the pull request",
   "several-issues": "several issues may be behind it; name one with --issue",
@@ -116,6 +121,24 @@ async function basesOf(
   return { defaultBranch, baseBranch: baseBranch ?? defaultBranch };
 }
 
+/** The decision on a read that nothing overtook meanwhile. */
+async function settled(
+  read: () => Promise<RefreshResult>,
+  decide: () => ReturnType<RecoveredHubStorage["takeOverPull"]>,
+) {
+  for (let tries = 1; ; tries += 1) {
+    const decided = readAgain(await read())
+      ? ({ ok: false, code: "stale-evidence" } as const)
+      : await decide();
+    if (decided.ok) {
+      if ("refused" in decided.value) throw refusal(decided.value);
+      return { changed: decided.changed, value: decided.value.taken };
+    }
+    if (decided.code !== "stale-evidence" || tries === MAX_TRIES)
+      throw notRecorded(decided.code);
+  }
+}
+
 export function createTakeOver({ storage, clock, source }: TakeOverOptions) {
   /** Why nobody would work on it yet. The takeover holds all the same. */
   function waitsFor(repo: string) {
@@ -130,45 +153,41 @@ export function createTakeOver({ storage, clock, source }: TakeOverOptions) {
       : { waitsFor: NO_HOST[chosen.why as NoHost] ?? chosen.why };
   }
 
-  return async ({ repo, number, issue, actor }: TakeOverRequest) => {
+  return async (
+    { repo, number, issue, actor, authors }: TakeOverRequest,
+    stopping?: AbortSignal,
+  ) => {
     const { source: bound, repository } = await boundRepository(source, repo);
     const { forgeId } = bound;
     const { repositoryId } = repository;
-    const signal = AbortSignal.timeout(READ_MS);
+    const deadline = AbortSignal.timeout(READ_MS);
+    const signal = stopping ? AbortSignal.any([stopping, deadline]) : deadline;
     const bases = await basesOf(bound, repository, signal);
     const target = {
       partition: repoPartition(forgeId, repositoryId),
       target: pullItem(Number(number)),
     };
-    for (let tries = 1; ; tries += 1) {
-      const again = readAgain(
-        await bound.refresher.refresh(target, signal, "pickup"),
-      );
-      const decided = again
-        ? ({ ok: false, code: "stale-evidence" } as const)
-        : await storage.takeOverPull({
-            forgeId,
-            repositoryId,
-            number: Number(number),
-            repo,
-            actor,
-            ...bases,
-            ...(issue === undefined ? {} : { issue }),
-          });
-      if (decided.ok) {
-        if ("refused" in decided.value) throw refusal(decided.value);
-        const { branch, issue: behind } = decided.value.taken;
-        return {
-          workId: `pull:${forgeId}:${repositoryId}:${number}`,
-          issue: behind,
-          branch,
-          recorded: decided.changed,
-          ...waitsFor(repo),
-        };
-      }
-      if (decided.code !== "stale-evidence" || tries === MAX_TRIES)
-        throw notRecorded(decided.code);
-    }
+    const taken = await settled(
+      () => bound.refresher.refresh(target, signal, "pickup"),
+      () =>
+        storage.takeOverPull({
+          forgeId,
+          repositoryId,
+          number: Number(number),
+          repo,
+          actor,
+          ...bases,
+          ...(issue === undefined ? {} : { issue }),
+          ...(authors ? { authors } : {}),
+        }),
+    );
+    return {
+      workId: `pull:${forgeId}:${repositoryId}:${number}`,
+      issue: taken.value.issue,
+      branch: taken.value.branch,
+      recorded: taken.changed,
+      ...waitsFor(repo),
+    };
   };
 }
 

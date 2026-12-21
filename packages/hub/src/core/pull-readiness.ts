@@ -107,6 +107,9 @@ export interface PullReadinessFacts {
   /** What the earlier dispatcher line recorded in the comments. Null when they
    * are too many to read, and absent for a pull request of the Hub's own. */
   readonly earlierLine?: EarlierLine | null;
+  /** The login of its author, with `[bot]` behind that of an app. Read together
+   * with `earlierLine`. */
+  readonly author?: string;
   /** The commit that a merge made. Only once GitHub names it. */
   readonly mergeSha?: string;
 }

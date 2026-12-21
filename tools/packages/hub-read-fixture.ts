@@ -1,6 +1,7 @@
 // Scope: the trusted readers over a provisioned storage with a scripted
 // transport, and answers in the shape each source sends. Nothing here reaches
 // a network: a test says what every query answers.
+import { byListedAuthor } from "../../packages/hub/src/program/adoptions.ts";
 import { object } from "../../packages/hub/src/server/wire.ts";
 import {
   createHarness,
@@ -82,6 +83,8 @@ export async function openReads(
     teamRepositories?: ReadonlyMap<string, string>;
     /** The storage of a whole Hub, in place of one for the reads alone. */
     storage?: RecoveredHubStorage;
+    /** The authors whose pull requests the Hub takes over. */
+    takeOverAuthors?: readonly string[];
   } = {},
 ) {
   const opened = openIntakeStorage();
@@ -107,6 +110,17 @@ export async function openReads(
       return withAskedFields(request, await answer(request));
     },
   };
+  const { takeOverAuthors } = options;
+  const isListed =
+    options.storage &&
+    byListedAuthor(
+      {
+        repositories: [
+          { ...REPOSITORY, ...(takeOverAuthors ? { takeOverAuthors } : {}) },
+        ],
+      },
+      options.storage,
+    );
   const github = createGithubReader({
     ...source,
     forgeId,
@@ -117,7 +131,7 @@ export async function openReads(
           tracksReadiness: (repo, number) =>
             options.storage?.tracksPullReadiness(repo, number) ?? false,
           isTakenOver: (workId) =>
-            options.storage?.isTakenOver(workId) ?? false,
+            options.storage?.isTakenOver(workId) || isListed?.(workId) || false,
         }
       : {}),
   });
