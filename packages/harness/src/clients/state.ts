@@ -7,23 +7,28 @@ import {
   closeSync,
   existsSync,
   fsyncSync,
+  lstatSync,
   mkdirSync,
   openSync,
+  readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, sep } from "node:path";
 import { swallow } from "../../../../plugin/shared/errors.ts";
+import { attemptsDir, idOfFile, readAttempt } from "../attempts.ts";
 import { hexOf } from "../digest.ts";
 import {
   installationRevision,
   programDigest,
+  readInstalled,
   readRecord,
   type Place,
 } from "../installed.ts";
-import { thisProcess } from "../proc.ts";
+import { standingOf, thisProcess } from "../proc.ts";
 import {
   type InstallationRecord,
   type InstalledTool,
@@ -43,6 +48,7 @@ import {
   CLIENT_PIN_SCHEMA,
   CLIENT_STATE_SCHEMA,
   type ClientPin,
+  clientPinRecord,
   type ClientState,
   clientStateRecord,
   clientsDir,
@@ -53,6 +59,7 @@ import {
   STAGING_PREFIX,
   statePath,
   type ToolClientState,
+  toolVersionsDir,
   type VersionMetadata,
   versionMetadataRecord,
 } from "./types.ts";
@@ -475,5 +482,215 @@ export function readAttemptClientVersions(
   } catch (error) {
     swallow(error, "unreadable attempt client-version log returns empty list");
     return [];
+  }
+}
+
+/** Confirms `candidateDir` is a real, non-symlink direct child of `<home>/harness/clients/<tool>/versions`. */
+export function isManagedVersionDir(
+  home: string,
+  toolId: ToolId,
+  candidateDir: string,
+): boolean {
+  const root = toolVersionsDir(home, toolId);
+  if (!existsSync(root) || !existsSync(candidateDir)) return false;
+  try {
+    if (lstatSync(candidateDir).isSymbolicLink()) return false;
+    const realRoot = realpathSync.native(root);
+    const realCandidate = realpathSync.native(candidateDir);
+    return (
+      realCandidate.startsWith(`${realRoot}${sep}`) &&
+      dirname(realCandidate) === realRoot
+    );
+  } catch (error) {
+    swallow(
+      error,
+      "unresolvable candidate path is treated as unmanaged and never pruned",
+    );
+    return false;
+  }
+}
+
+/** Reads one pre-launch session pin file, reaping provably dead harnesses and failing closed on unreadable pins. */
+function collectOneSessionPin(
+  file: string,
+  name: string,
+  digests: Set<string>,
+  versions: Set<string>,
+): Outcome<void> {
+  let body: string;
+  try {
+    body = readFileSync(file, "utf8");
+  } catch (error) {
+    if (errorName(error) === "ENOENT") return ok(undefined);
+    return refuse(
+      "dependency-unavailable",
+      `cannot read session pin ${name} (${errorName(error)}); refusing to prune client versions`,
+    );
+  }
+  const parsed = parseJson(body, clientPinRecord, "client pin");
+  if (!parsed.ok)
+    return refuse(
+      "dependency-unavailable",
+      `session pin ${name} is invalid at ${parsed.at}; refusing to prune client versions`,
+    );
+  const standing = standingOf(parsed.value.harness);
+  if (standing === "gone") {
+    rmSync(file, { force: true });
+    return ok(undefined);
+  }
+  if (standing !== "running")
+    return refuse(
+      "dependency-unavailable",
+      `session pin ${name} cannot be proven dead; refusing to prune client versions`,
+    );
+  for (const entry of parsed.value.tools) {
+    digests.add(entry.programDigest);
+    if (entry.clientVersion !== undefined)
+      versions.add(`${entry.tool}:${entry.clientVersion}`);
+  }
+  return ok(undefined);
+}
+
+/** Collects active pre-launch session pins from `<home>/harness/clients/pins/`, reaping provably dead harnesses. */
+function collectSessionPins(
+  home: string,
+  digests: Set<string>,
+  versions: Set<string>,
+): Outcome<void> {
+  const dir = pinsDir(home);
+  if (!existsSync(dir)) return ok(undefined);
+  let names: string[];
+  try {
+    names = readdirSync(dir);
+  } catch (error) {
+    return refuse(
+      "dependency-unavailable",
+      `cannot inspect session pins directory ${dir} (${errorName(error)}); refusing to prune client versions`,
+    );
+  }
+  for (const name of names) {
+    if (!name.startsWith("pin-") || !name.endsWith(".json")) continue;
+    const step = collectOneSessionPin(join(dir, name), name, digests, versions);
+    if (!step.ok) return step;
+  }
+  return ok(undefined);
+}
+
+/** Collects program digests and versions referenced by any active attempt or pre-launch session pin on disk; fails closed on unreadable records. */
+export function activeAttemptPins(
+  home: string,
+  recordPath: string,
+): Outcome<{
+  readonly digests: Set<string>;
+  readonly versions: Set<string>;
+}> {
+  const digests = new Set<string>();
+  const versions = new Set<string>();
+  const sessionPins = collectSessionPins(home, digests, versions);
+  if (!sessionPins.ok) return sessionPins;
+  const dir = attemptsDir(recordPath);
+  if (!existsSync(dir)) return ok({ digests, versions });
+  let names: string[];
+  try {
+    names = readdirSync(dir);
+  } catch (error) {
+    return refuse(
+      "dependency-unavailable",
+      `cannot inspect active attempts directory ${dir} (${errorName(error)}); refusing to prune client versions`,
+    );
+  }
+  for (const name of names) {
+    if (idOfFile(name) === undefined) continue;
+    const read = readAttempt(join(dir, name));
+    if (!read.ok)
+      return refuse(
+        read.code,
+        `cannot inspect active attempt ${name} (${read.reason}); refusing to prune client versions`,
+      );
+    if (read.value === undefined) continue;
+    if (read.value.programDigest !== undefined)
+      digests.add(read.value.programDigest);
+    if (
+      read.value.clientTool !== undefined &&
+      read.value.clientVersion !== undefined
+    )
+      versions.add(`${read.value.clientTool}:${read.value.clientVersion}`);
+  }
+  return ok({ digests, versions });
+}
+
+/** Whether any tool in `record` points into `realDir`. */
+function isReferencedByRecord(
+  record: InstallationRecord,
+  realDir: string,
+): boolean {
+  const prefix = `${realDir}${sep}`;
+  for (const installedTool of record.tools) {
+    const raw = installedTool.program;
+    if (raw === realDir || raw.startsWith(prefix)) return true;
+    try {
+      const resolved = realpathSync.native(raw);
+      if (resolved === realDir || resolved.startsWith(prefix)) return true;
+    } catch (error) {
+      swallow(error, "unresolvable tool path checked against raw path");
+    }
+  }
+  return false;
+}
+
+/** Whether `dir`'s metadata is corrupt or referenced by an active attempt/session pin. */
+function isCandidatePinned(
+  home: string,
+  recordPath: string,
+  toolId: ToolId,
+  dir: string,
+): boolean {
+  const pins = activeAttemptPins(home, recordPath);
+  if (!pins.ok) return true;
+  const metaPath = join(dir, ".jig-client.json");
+  if (!existsSync(metaPath)) return false;
+  const meta = parseJson(
+    readFileSync(metaPath, "utf8"),
+    versionMetadataRecord,
+    "client version metadata",
+  );
+  if (!meta.ok) return true;
+  return (
+    pins.value.digests.has(meta.value.programDigest) ||
+    pins.value.versions.has(`${toolId}:${meta.value.version}`)
+  );
+}
+
+/** Removes an unreferenced managed candidate dir under `exclusiveInstallLock` after revalidating live installation state. */
+export async function discardUnkeptCandidate(
+  home: string,
+  place: Place,
+  toolId: ToolId,
+  dir: string,
+  activeDir: string | undefined,
+  kept: readonly KeptVersion[],
+  installLockRoot?: string,
+): Promise<void> {
+  if (
+    dir === activeDir ||
+    kept.some((k) => k.dir === dir) ||
+    !isManagedVersionDir(home, toolId, dir)
+  )
+    return;
+  try {
+    await exclusiveInstallLock(async () => {
+      if (!isManagedVersionDir(home, toolId, dir)) return;
+      const latest = readInstalled(place);
+      if (!latest.ok) return;
+      if (isReferencedByRecord(latest.value.record, realpathSync.native(dir)))
+        return;
+      if (isCandidatePinned(home, place.recordPath, toolId, dir)) return;
+      rmSync(dir, { recursive: true, force: true });
+    }, installLockRoot);
+  } catch (error) {
+    swallow(
+      error,
+      "contended install lock defers candidate cleanup to future pruning",
+    );
   }
 }

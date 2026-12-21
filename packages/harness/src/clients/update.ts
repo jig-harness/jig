@@ -4,27 +4,16 @@
 // appears or --force is given), one-command rollback, and age-based pruning
 // that never removes the active version, rollback target or any in-flight
 // attempt's version.
-import {
-  existsSync,
-  lstatSync,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-} from "node:fs";
-import { dirname, join, sep } from "node:path";
-import { swallow } from "../../../../plugin/shared/errors.ts";
+import { existsSync, rmSync } from "node:fs";
+import { dirname } from "node:path";
 import type { Environment } from "../agent-env.ts";
-import { attemptsDir, idOfFile, readAttempt } from "../attempts.ts";
 import {
   installationRevision,
   type Place,
   readInstalled,
 } from "../installed.ts";
-import { standingOf } from "../proc.ts";
 import type { InstallationRecord, InstalledTool } from "../record.ts";
 import { errorName, ok, type Outcome, refuse } from "../refusal.ts";
-import { parseJson } from "../shape.ts";
 import { exclusiveInstallLock } from "../shared/gc-lock.ts";
 import { now } from "../time.ts";
 import type { ToolId } from "../tools.ts";
@@ -32,6 +21,9 @@ import { checkCandidate } from "./check.ts";
 import { fetchClientCandidate, type PublisherSources } from "./fetch.ts";
 import { cleanStagingDirs, withClientLock } from "./lock.ts";
 import {
+  activeAttemptPins,
+  discardUnkeptCandidate,
+  isManagedVersionDir,
   readAttemptClientVersions,
   readClientState,
   reconcileToolState,
@@ -44,16 +36,13 @@ import {
 import {
   type AttemptClientVersion,
   type ClientCheckName,
-  clientPinRecord,
   type ClientState,
   CLIENT_VERSION_RE,
   DEFAULT_PRUNE_DAYS,
   type KeptVersion,
   MS_PER_DAY,
-  pinsDir,
   type RefusedUpdate,
   type ToolClientState,
-  toolVersionsDir,
 } from "./types.ts";
 
 export interface UpdateClientsOptions {
@@ -71,6 +60,7 @@ export interface UpdateClientsOptions {
   readonly allowLoopbackSource?: boolean | undefined;
   readonly sources?: PublisherSources | undefined;
   readonly timeoutMs?: number | undefined;
+  readonly installLockRoot?: string | undefined;
 }
 
 export interface ToolUpdateResult {
@@ -139,140 +129,6 @@ export interface ClientReport {
   readonly recentAttempts: readonly AttemptClientVersion[];
 }
 
-/** Confirms `candidateDir` is a real, non-symlink direct child of `<home>/harness/clients/<tool>/versions`. */
-function isManagedVersionDir(
-  home: string,
-  toolId: ToolId,
-  candidateDir: string,
-): boolean {
-  const root = toolVersionsDir(home, toolId);
-  if (!existsSync(root) || !existsSync(candidateDir)) return false;
-  try {
-    if (lstatSync(candidateDir).isSymbolicLink()) return false;
-    const realRoot = realpathSync.native(root);
-    const realCandidate = realpathSync.native(candidateDir);
-    return (
-      realCandidate.startsWith(`${realRoot}${sep}`) &&
-      dirname(realCandidate) === realRoot
-    );
-  } catch (error) {
-    swallow(
-      error,
-      "unresolvable candidate path is treated as unmanaged and never pruned",
-    );
-    return false;
-  }
-}
-
-/** Reads one pre-launch session pin file, reaping provably dead harnesses and failing closed on unreadable pins. */
-function collectOneSessionPin(
-  file: string,
-  name: string,
-  digests: Set<string>,
-  versions: Set<string>,
-): Outcome<void> {
-  let body: string;
-  try {
-    body = readFileSync(file, "utf8");
-  } catch (error) {
-    if (errorName(error) === "ENOENT") return ok(undefined);
-    return refuse(
-      "dependency-unavailable",
-      `cannot read session pin ${name} (${errorName(error)}); refusing to prune client versions`,
-    );
-  }
-  const parsed = parseJson(body, clientPinRecord, "client pin");
-  if (!parsed.ok)
-    return refuse(
-      "dependency-unavailable",
-      `session pin ${name} is invalid at ${parsed.at}; refusing to prune client versions`,
-    );
-  const standing = standingOf(parsed.value.harness);
-  if (standing === "gone") {
-    rmSync(file, { force: true });
-    return ok(undefined);
-  }
-  if (standing !== "running")
-    return refuse(
-      "dependency-unavailable",
-      `session pin ${name} cannot be proven dead; refusing to prune client versions`,
-    );
-  for (const entry of parsed.value.tools) {
-    digests.add(entry.programDigest);
-    if (entry.clientVersion !== undefined)
-      versions.add(`${entry.tool}:${entry.clientVersion}`);
-  }
-  return ok(undefined);
-}
-
-/** Collects active pre-launch session pins from `<home>/harness/clients/pins/`, reaping provably dead harnesses. */
-function collectSessionPins(
-  home: string,
-  digests: Set<string>,
-  versions: Set<string>,
-): Outcome<void> {
-  const dir = pinsDir(home);
-  if (!existsSync(dir)) return ok(undefined);
-  let names: string[];
-  try {
-    names = readdirSync(dir);
-  } catch (error) {
-    return refuse(
-      "dependency-unavailable",
-      `cannot inspect session pins directory ${dir} (${errorName(error)}); refusing to prune client versions`,
-    );
-  }
-  for (const name of names) {
-    if (!name.startsWith("pin-") || !name.endsWith(".json")) continue;
-    const step = collectOneSessionPin(join(dir, name), name, digests, versions);
-    if (!step.ok) return step;
-  }
-  return ok(undefined);
-}
-
-/** Collects program digests and versions referenced by any active attempt or pre-launch session pin on disk; fails closed on unreadable records. */
-function activeAttemptPins(
-  home: string,
-  recordPath: string,
-): Outcome<{
-  readonly digests: Set<string>;
-  readonly versions: Set<string>;
-}> {
-  const digests = new Set<string>();
-  const versions = new Set<string>();
-  const sessionPins = collectSessionPins(home, digests, versions);
-  if (!sessionPins.ok) return sessionPins;
-  const dir = attemptsDir(recordPath);
-  if (!existsSync(dir)) return ok({ digests, versions });
-  let names: string[];
-  try {
-    names = readdirSync(dir);
-  } catch (error) {
-    return refuse(
-      "dependency-unavailable",
-      `cannot inspect active attempts directory ${dir} (${errorName(error)}); refusing to prune client versions`,
-    );
-  }
-  for (const name of names) {
-    if (idOfFile(name) === undefined) continue;
-    const read = readAttempt(join(dir, name));
-    if (!read.ok)
-      return refuse(
-        read.code,
-        `cannot inspect active attempt ${name} (${read.reason}); refusing to prune client versions`,
-      );
-    if (read.value === undefined) continue;
-    if (read.value.programDigest !== undefined)
-      digests.add(read.value.programDigest);
-    if (
-      read.value.clientTool !== undefined &&
-      read.value.clientVersion !== undefined
-    )
-      versions.add(`${read.value.clientTool}:${read.value.clientVersion}`);
-  }
-  return ok({ digests, versions });
-}
-
 function updateStateEntry(
   state: ClientState,
   tool: ToolId,
@@ -293,25 +149,9 @@ function keptWith(
   return [...kept.filter((item) => item.dir !== entry.dir), entry];
 }
 
-/** Removes a freshly fetched managed candidate directory unless it is active or kept. */
-function discardUnkeptCandidate(
-  home: string,
-  toolId: ToolId,
-  dir: string,
-  activeDir: string | undefined,
-  kept: readonly KeptVersion[],
-): void {
-  if (
-    dir !== activeDir &&
-    !kept.some((k) => k.dir === dir) &&
-    isManagedVersionDir(home, toolId, dir)
-  )
-    rmSync(dir, { recursive: true, force: true });
-}
-
 /** Records a failed candidate check in `state.json` and discards its managed directory. */
-function recordFailedCandidate(
-  home: string,
+async function recordFailedCandidate(
+  options: Pick<UpdateClientsOptions, "home" | "place" | "installLockRoot">,
   toolId: ToolId,
   candVersion: string,
   candDir: string | undefined,
@@ -320,12 +160,23 @@ function recordFailedCandidate(
   state: ClientState,
   check: ClientCheckName | "fetch" | "verify",
   reason: string,
-): Outcome<{
-  readonly result: ToolUpdateResult;
-  readonly nextState: ClientState;
-}> {
-  if (candDir !== undefined)
-    discardUnkeptCandidate(home, toolId, candDir, activeDir, reconciled.kept);
+): Promise<
+  Outcome<{
+    readonly result: ToolUpdateResult;
+    readonly nextState: ClientState;
+  }>
+> {
+  if (candDir !== undefined) {
+    await discardUnkeptCandidate(
+      options.home,
+      options.place,
+      toolId,
+      candDir,
+      activeDir,
+      reconciled.kept,
+      options.installLockRoot,
+    );
+  }
   const refused: RefusedUpdate = {
     version: candVersion,
     check,
@@ -333,7 +184,7 @@ function recordFailedCandidate(
     atMs: now(),
   };
   const nextState = updateStateEntry(state, toolId, { ...reconciled, refused });
-  const saved = writeClientState(home, nextState);
+  const saved = writeClientState(options.home, nextState);
   if (!saved.ok) return saved;
   return ok({
     result: {
@@ -408,7 +259,7 @@ async function commitVerifiedCandidate(
         ? {}
         : { helperDigests: cand.helperDigests }),
     },
-    { expectedRevision },
+    { expectedRevision, installLockRoot: options.installLockRoot },
   );
   if (!switched.ok) {
     return ok({
@@ -449,8 +300,11 @@ async function commitVerifiedCandidate(
 }
 
 /** Handles a failed publisher fetch or verification, persisting refusal memory when version is known. */
-function handleFetchFailure(
-  home: string,
+async function handleFetchFailure(
+  options: Pick<
+    UpdateClientsOptions,
+    "home" | "place" | "force" | "installLockRoot"
+  >,
   toolId: ToolId,
   activeDir: string,
   reconciled: ToolClientState,
@@ -460,11 +314,12 @@ function handleFetchFailure(
     readonly reason: string;
     readonly version?: string | undefined;
   },
-  force: boolean | undefined,
-): Outcome<{
-  readonly result: ToolUpdateResult;
-  readonly nextState: ClientState;
-}> {
+): Promise<
+  Outcome<{
+    readonly result: ToolUpdateResult;
+    readonly nextState: ClientState;
+  }>
+> {
   const check =
     failed.code === "authority-unverified" ||
     failed.code === "version-incompatible"
@@ -475,7 +330,7 @@ function handleFetchFailure(
       ? failed.version
       : undefined;
   if (
-    !force &&
+    !options.force &&
     version !== undefined &&
     reconciled.refused?.version === version &&
     reconciled.refused.check !== "fetch"
@@ -492,8 +347,8 @@ function handleFetchFailure(
     });
   }
   if (version !== undefined) {
-    return recordFailedCandidate(
-      home,
+    return await recordFailedCandidate(
+      options,
       toolId,
       version,
       undefined,
@@ -546,14 +401,13 @@ async function updateOneTool(
     timeoutMs: options.timeoutMs,
   });
   if (!fetched.ok) {
-    return handleFetchFailure(
-      options.home,
+    return await handleFetchFailure(
+      options,
       tool.id,
       activeDir,
       reconciled,
       nextState,
       fetched,
-      options.force,
     );
   }
   const cand = fetched.value;
@@ -579,12 +433,14 @@ async function updateOneTool(
     reconciled.refused?.version === cand.version &&
     reconciled.refused.check !== "fetch"
   ) {
-    discardUnkeptCandidate(
+    await discardUnkeptCandidate(
       options.home,
+      options.place,
       tool.id,
       cand.dir,
       reconciled.active?.dir,
       reconciled.kept,
+      options.installLockRoot,
     );
     return ok({
       result: {
@@ -611,8 +467,8 @@ async function updateOneTool(
     timeoutMs: options.timeoutMs,
   });
   if (!checked.ok) {
-    return recordFailedCandidate(
-      options.home,
+    return await recordFailedCandidate(
+      options,
       tool.id,
       cand.version,
       cand.dir,
@@ -787,6 +643,7 @@ export async function updateClients(
 
     const pruned = await pruneUnderLock(options.home, options.place, state, {
       pruneDays: options.pruneDays,
+      installLockRoot: options.installLockRoot,
     });
     if (!pruned.ok) return pruned;
     return ok({ results, pruned: pruned.value.pruned });

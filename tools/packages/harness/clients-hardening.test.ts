@@ -17,6 +17,7 @@ import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { attemptsDir } from "../../../packages/harness/src/attempts.ts";
 import {
+  discardUnkeptCandidate,
   pinSessionClients,
   switchInstallationTool,
 } from "../../../packages/harness/src/clients/state.ts";
@@ -377,7 +378,56 @@ describe.skipIf(skipsIsolation("client-hardening"))(
         expect(contendedPrune.ok).toBe(false);
         if (!contendedPrune.ok)
           expect(contendedPrune.code).toBe("dependency-unavailable");
+
+        // Contended install lock also defers discardUnkeptCandidate
+        const deferredDir = join(toolVersionsDir(home, "antigravity"), "1.9.7");
+        mkdirSync(deferredDir, { recursive: true });
+        await discardUnkeptCandidate(
+          home,
+          place,
+          "antigravity",
+          deferredDir,
+          undefined,
+          [],
+          lockRoot,
+        );
+        expect(existsSync(deferredDir)).toBe(true);
       }, lockRoot);
+
+      // 8. discardUnkeptCandidate revalidates live installation.json and never removes a newly activated candidate
+      const liveRec = readRecord(recPath, place.caller);
+      expect(liveRec.ok).toBe(true);
+      if (liveRec.ok) {
+        const liveAgy = liveRec.value.tools.find((t) => t.id === "antigravity");
+        expect(liveAgy).toBeDefined();
+        if (liveAgy !== undefined) {
+          const liveDir = join(liveAgy.program, "..");
+          await discardUnkeptCandidate(
+            home,
+            place,
+            "antigravity",
+            liveDir,
+            "/stale/previous-active",
+            [],
+            lockRoot,
+          );
+          expect(existsSync(liveAgy.program)).toBe(true);
+        }
+      }
+      const unreferencedDir = join(
+        toolVersionsDir(home, "antigravity"),
+        "1.9.7",
+      );
+      await discardUnkeptCandidate(
+        home,
+        place,
+        "antigravity",
+        unreferencedDir,
+        undefined,
+        [],
+        lockRoot,
+      );
+      expect(existsSync(unreferencedDir)).toBe(false);
     }, 60_000);
   },
 );
